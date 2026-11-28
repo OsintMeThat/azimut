@@ -129,7 +129,9 @@ jobs:
             asset: azimut-linux-x86_64
             ffmpeg_target: linux-x86_64
           - os: windows-latest
-            asset: azimut-windows-x86_64.exe
+            # the name Windows users download and pin; the one-click update finds
+            # its own file by these names, so they never change (engine/updates.py)
+            asset: Azimut.exe
             ffmpeg_target: windows-x86_64
           - os: macos-latest
             asset: azimut-macos-arm64
@@ -175,7 +177,10 @@ jobs:
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            mv dist-bin/azimut.exe "dist-bin/${{ matrix.asset }}"
+            # through another name: azimut.exe to Azimut.exe only changes case,
+            # which a case-blind file system can take for the same file
+            mv dist-bin/azimut.exe dist-bin/renaming.exe
+            mv dist-bin/renaming.exe "dist-bin/${{ matrix.asset }}"
           else
             mv dist-bin/azimut "dist-bin/${{ matrix.asset }}"
           fi
@@ -211,7 +216,7 @@ jobs:
           test "$(find artifacts/dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find artifacts/dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           test -s artifacts/azimut-linux-x86_64/azimut-linux-x86_64
-          test -s artifacts/azimut-windows-x86_64.exe/azimut-windows-x86_64.exe
+          test -s artifacts/Azimut.exe/Azimut.exe
           test -s artifacts/azimut-macos-arm64/azimut-macos-arm64
 
   release:

@@ -113,7 +113,7 @@ def test_check_never_raises_on_network_error(monkeypatch):
 
 RELEASE_ASSETS = [
     {"name": "azimut-linux-x86_64"},
-    {"name": "azimut-windows-x86_64.exe"},
+    {"name": "Azimut.exe"},
     {"name": "azimut-macos-arm64"},
     {"name": "azimut-0.3.4-py3-none-any.whl"},
 ]
@@ -123,7 +123,7 @@ RELEASE_ASSETS = [
     "system,machine,expected",
     [
         ("linux", "x86_64", "azimut-linux-x86_64"),
-        ("windows", "AMD64", "azimut-windows-x86_64.exe"),
+        ("windows", "AMD64", "Azimut.exe"),
         ("macos", "arm64", "azimut-macos-arm64"),
         ("linux", "aarch64", None),  # no ARM Linux build
         ("macos", "x86_64", None),  # no Intel Mac build
@@ -146,10 +146,10 @@ def test_check_links_straight_to_this_machines_binary(monkeypatch):
         "get",
         lambda *a, **k: FakeResponse({"tag_name": "v0.3.4", "assets": RELEASE_ASSETS}),
     )
-    result = updates.check("0.3.3", asset="azimut-windows-x86_64.exe")
-    assert result["asset"] == "azimut-windows-x86_64.exe"
+    result = updates.check("0.3.3", asset="Azimut.exe")
+    assert result["asset"] == "Azimut.exe"
     assert result["download_url"] == (
-        "https://github.com/OsintMeThat/azimut/releases/download/v0.3.4/azimut-windows-x86_64.exe"
+        "https://github.com/OsintMeThat/azimut/releases/download/v0.3.4/Azimut.exe"
     )
 
 
@@ -231,7 +231,7 @@ def test_update_endpoint_links_a_binary_to_its_download(client, monkeypatch, tmp
         lambda *a, **k: FakeResponse({"tag_name": "v0.3.4", "assets": RELEASE_ASSETS}),
     )
     body = client.get("/api/settings/update?check=true").json()
-    assert body["download_url"].endswith("/v0.3.4/azimut-windows-x86_64.exe")
+    assert body["download_url"].endswith("/v0.3.4/Azimut.exe")
     assert body["install"]["kind"] == "binary"
     assert body["install"]["system"] == "windows"
     assert body["install"]["program"] == str((tmp_path / "azimut.exe").resolve())
@@ -338,3 +338,28 @@ def test_without_a_stand_in_the_check_asks_github(monkeypatch):
     )
     updates.check("0.3.4")
     assert asked == [updates.LATEST_RELEASE_URL]
+
+
+def test_the_release_builds_the_binaries_the_update_looks_for():
+    """Every installed copy finds its own file in a release by these names, so the
+    workflow and the code cannot drift apart without every update falling back
+    to the manual download."""
+    import re as _re
+
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8"
+    )
+    built = set(_re.findall(r"^\s+asset: (\S+)$", workflow, _re.M))
+    assert built == set(updates.ASSETS.values())
+    for name in updates.ASSETS.values():
+        assert f"artifacts/{name}/{name}" in workflow  # the release set checks each one
+
+
+def test_the_names_installed_copies_look_for_stay_put():
+    """Changing one turns that system's one-click update into a manual download for
+    every copy already out there. Change it only knowing that."""
+    assert updates.ASSETS == {
+        ("linux", "x86_64"): "azimut-linux-x86_64",
+        ("windows", "x86_64"): "Azimut.exe",
+        ("macos", "arm64"): "azimut-macos-arm64",
+    }

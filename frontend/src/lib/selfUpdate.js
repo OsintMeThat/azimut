@@ -107,11 +107,13 @@ export function afterRestart(target, running) {
 }
 
 /**
- * The name the previous version keeps beside the new one (engine/selfupdate.py
- * `old_path`): the extension stays last, so a Windows program is still an .exe.
+ * The name the replaced version keeps beside the new one, after its version
+ * (engine/selfupdate.py `old_path`): Azimut-0.3.4.old.exe. The extension stays
+ * last, so a Windows program is still an .exe.
  */
-export function oldName(program) {
+export function oldName(program, version) {
   const name = String(program ?? '').split(/[\\/]/).pop() || 'azimut';
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? `${name.slice(0, dot)}.old${name.slice(dot)}` : `${name}.old`;
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  return `${stem}-${version}.old${extension}`;
 }

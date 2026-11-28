@@ -156,7 +156,7 @@ opens Azimut in your browser.
 
 | OS | Asset |
 |----|-------|
-| Windows | `azimut-windows-x86_64.exe` |
+| Windows | `Azimut.exe` |
 | macOS (Apple Silicon) | `azimut-macos-arm64` |
 | macOS (Intel, 14+) | No standalone binary; install with `pipx` or `pip` |
 | Linux (glibc 2.38+) | `azimut-linux-x86_64` |
@@ -192,8 +192,9 @@ Ticking **Download new versions automatically** in that pop-up (or in Settings â
 System, off by default) has the binary fetch each new release beside itself, check
 the project's signature and try it once. Nothing is installed until you press
 **Install and restart**: Azimut then swaps the program in place, opens again on the
-new version and keeps the previous one beside it as `<name>.old`, the file to rename
-back if a new version will not start. A binary in a folder it cannot write to, such as
+new version and keeps the previous one beside it, named after its version (for
+example `Azimut-0.3.4.old.exe`): the file to rename back if a new version will not
+start. Only that one is kept. A binary in a folder it cannot write to, such as
 Program Files, keeps the manual download.
 
 The downloadable binaries bundle a static **ffmpeg** (and ffprobe), so video

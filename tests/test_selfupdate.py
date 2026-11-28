@@ -416,7 +416,8 @@ def test_finish_swaps_the_files_and_starts_the_new_binary_on_the_same_port(
     selfupdate.install(8477)
     selfupdate.finish()
     assert binary.read_bytes() == NEW
-    assert selfupdate.old_path(binary).read_bytes() == b"the old binary"
+    assert selfupdate.old_path(binary, "0.3.4").read_bytes() == b"the old binary"
+    assert selfupdate.old_path(binary, "0.3.4").name == "azimut-linux-x86_64-0.3.4.old"
     assert not selfupdate.staged_path(binary).exists()
     assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
 
@@ -434,7 +435,7 @@ def test_a_swap_that_fails_puts_the_old_binary_back_and_starts_it(key, binary, t
     selfupdate.staged_path(binary).unlink()  # the second move can only fail now
     selfupdate.finish()
     assert binary.read_bytes() == b"the old binary"
-    assert not selfupdate.old_path(binary).exists()
+    assert not selfupdate.old_path(binary, "0.3.4").exists()
     assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
 
 
@@ -516,16 +517,44 @@ def test_nothing_is_imported_between_the_swap_and_the_new_start(key, binary, tri
 
 
 def test_a_swap_replaces_the_previous_old_binary(tmp_path):
-    binary, staged, old = tmp_path / "azimut", tmp_path / "azimut.new", tmp_path / "azimut.old"
-    binary.write_bytes(b"2"), staged.write_bytes(b"3"), old.write_bytes(b"1")
+    binary, staged = tmp_path / "azimut", tmp_path / "azimut.new"
+    old = selfupdate.old_path(binary, "0.3.5")
+    binary.write_bytes(b"2"), staged.write_bytes(b"3"), old.write_bytes(b"stale copy of 0.3.5")
     selfupdate.swap(binary, staged, old)
     assert (binary.read_bytes(), old.read_bytes(), staged.exists()) == (b"3", b"2", False)
 
 
 def test_a_windows_binary_keeps_its_extension_beside_itself(tmp_path):
-    exe = tmp_path / "azimut-windows-x86_64.exe"
-    assert selfupdate.staged_path(exe).name == "azimut-windows-x86_64.new.exe"
-    assert selfupdate.old_path(exe).name == "azimut-windows-x86_64.old.exe"
+    exe = tmp_path / "Azimut.exe"
+    assert selfupdate.staged_path(exe).name == "Azimut.new.exe"
+    assert selfupdate.old_path(exe, "0.3.4").name == "Azimut-0.3.4.old.exe"
+
+
+def test_only_the_version_just_replaced_is_kept(tmp_path):
+    """Each backup is a few hundred megabytes: the earlier ones go once a swap has
+    succeeded, and nothing of the analyst's that merely looks alike."""
+    binary, staged = tmp_path / "Azimut.exe", tmp_path / "Azimut.new.exe"
+    binary.write_bytes(b"0.3.5"), staged.write_bytes(b"0.3.6")
+    earlier = [tmp_path / "Azimut-0.3.4.old.exe", tmp_path / "Azimut.old.exe"]
+    theirs = [tmp_path / "Azimut-notes.old.exe", tmp_path / "Other-0.3.4.old.exe", tmp_path / "Azimut-0.3.4.old.exe.txt"]
+    for path in earlier + theirs:
+        path.write_bytes(b"x")
+    selfupdate.swap(binary, staged, selfupdate.old_path(binary, "0.3.5"))
+    assert binary.read_bytes() == b"0.3.6"
+    assert (tmp_path / "Azimut-0.3.5.old.exe").read_bytes() == b"0.3.5"
+    assert not any(path.exists() for path in earlier)
+    assert all(path.exists() for path in theirs)
+
+
+def test_a_failed_swap_keeps_the_earlier_backups(tmp_path):
+    binary, staged = tmp_path / "Azimut.exe", tmp_path / "Azimut.new.exe"
+    binary.write_bytes(b"0.3.5")
+    earlier = tmp_path / "Azimut-0.3.4.old.exe"
+    earlier.write_bytes(b"0.3.4")
+    with pytest.raises(OSError):
+        selfupdate.swap(binary, staged, selfupdate.old_path(binary, "0.3.5"))  # nothing staged
+    assert binary.read_bytes() == b"0.3.5"
+    assert earlier.read_bytes() == b"0.3.4"
 
 
 def test_a_running_binary_can_be_swapped(tmp_path):
@@ -544,7 +573,7 @@ def test_a_running_binary_can_be_swapped(tmp_path):
     staged.write_bytes(b"the new one")
     running = subprocess.Popen([str(held), *args], stdout=subprocess.DEVNULL)
     try:
-        selfupdate.swap(held, staged, selfupdate.old_path(held))
+        selfupdate.swap(held, staged, selfupdate.old_path(held, "0.3.4"))
         assert held.read_bytes() == b"the new one"
         assert running.poll() is None  # still running, from the file moved aside
     finally:

@@ -10,9 +10,9 @@ this one.
 
 Any failure before the swap leaves the installed binary untouched, and the pop-up
 falls back to the manual download. The swap itself moves the running binary aside
-to ``<name>.old`` and the new one to ``<name>``, and puts the first back if the
-second move fails. ``<name>.old`` stays until the next update: it is what to rename
-back if a new version will not start.
+to ``<name>-<version>.old`` and the new one to ``<name>``, and puts the first back if
+the second move fails. That backup stays until the next update replaces it: it is
+what to rename back if a new version will not start.
 
 The swap waits for the very end on purpose. A PyInstaller binary reads its modules
 from its own file as it imports them, reopening it each time precisely so that the
@@ -90,8 +90,21 @@ def staged_path(binary: Path) -> Path:
     return _beside(binary, "new")
 
 
-def old_path(binary: Path) -> Path:
-    return _beside(binary, "old")
+def old_path(binary: Path, version: str) -> Path:
+    """Where the version being replaced is kept, named after it: Azimut-0.3.4.old.exe."""
+    return binary.with_name(f"{binary.stem}-{version}.old{binary.suffix}")
+
+
+def earlier_backups(binary: Path) -> list[Path]:
+    """The versions kept by earlier updates beside ``binary``. Only names this module
+    writes match, so no file of the analyst's is ever taken for one."""
+    shape = re.compile(
+        re.escape(binary.stem) + r"(-[0-9]+(\.[0-9]+){1,3})?\.old" + re.escape(binary.suffix)
+    )
+    try:
+        return sorted(p for p in binary.parent.iterdir() if shape.fullmatch(p.name))
+    except OSError:
+        return []
 
 
 def _part_path(binary: Path) -> Path:
@@ -431,7 +444,11 @@ def _replace(source: Path, target: Path, tries: int = 10) -> None:
 
 
 def swap(binary: Path, staged: Path, old: Path) -> None:
-    """``binary`` aside to ``old``, ``staged`` in its place, or nothing moved at all."""
+    """``binary`` aside to ``old``, ``staged`` in its place, or nothing moved at all.
+
+    Only the version just replaced is kept: each one is a few hundred megabytes, so
+    the backups of earlier updates go once this one has succeeded."""
+    earlier = [p for p in earlier_backups(binary) if p != old]
     if old.exists():
         old.unlink()
     _replace(binary, old)
@@ -440,6 +457,8 @@ def swap(binary: Path, staged: Path, old: Path) -> None:
     except OSError:
         _replace(old, binary)
         raise
+    for backup in earlier:
+        _remove(backup)  # best effort: one an antivirus still holds goes next time
 
 
 def _settle(timeout: float = SETTLE_SECONDS) -> None:
@@ -471,7 +490,7 @@ def finish() -> None:
     if command is None:
         return
     binary = Path(command[0])
-    staged, old = staged_path(binary), old_path(binary)
+    staged, old = staged_path(binary), old_path(binary, __version__)
     _settle()
     atexit._run_exitfuncs()
     try:

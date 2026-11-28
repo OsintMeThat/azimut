@@ -8,7 +8,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import AutoUpdateBox from './AutoUpdateBox.svelte';
 import UpdateButtons from './UpdateButtons.svelte';
 import UpdateRestart from './UpdateRestart.svelte';
-import { prefs } from '../lib/state.svelte.js';
+import { appInfo, prefs } from '../lib/state.svelte.js';
 import { adopt, restart, selfUpdate } from '../lib/selfUpdateState.svelte.js';
 import { AUTO } from '../lib/selfUpdate.js';
 
@@ -143,10 +143,11 @@ describe('the restart', () => {
 
   it('says what to rename when Azimut does not come back', () => {
     restart.phase = 'lost';
+    appInfo.version = '0.3.4';
     show(UpdateRestart);
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog.getAttribute('aria-label')).toBe('Azimut did not come back');
-    expect(dialog.textContent).toContain('azimut-linux-x86_64.old');
+    expect(dialog.textContent).toContain('azimut-linux-x86_64-0.3.4.old back to azimut-linux-x86_64');
   });
 });
 
