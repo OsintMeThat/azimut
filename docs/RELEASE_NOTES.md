@@ -1,161 +1,171 @@
-# Azimut v0.3.3
+# Azimut v0.3.4
 
 Azimut is a local OSINT workspace: media, geolocation work, proofs and notes in
 one portable case folder, on your own machine.
 
 ## In short
 
-- **Horizon**: stand on any point and see its skyline in 3D, then lay a photo
-  over it to match by hand.
-- **Find**, in beta: ranks the places of an area whose relief fits a photo's
-  skyline, for you to check.
-- **3D map**: Satellite's imagery stands on its relief, with your layers and
-  measures on it.
-- **Your own map layers**: draw on any map, every edit dated, then download
-  the layer or send it to My Maps.
-- **Map plates**: map pages ready to publish, exported as an image, a PDF or a
-  video of their days.
-- **Measure**: one tool for distances, areas, range rings, view cones, a
-  viewshed and the line of sight.
+- **Your notes, as finished reports**: write as it will read, cite the case with
+  `@`, and get a PDF, an offline web page or an article.
+- **Interactive maps and charts**: your layers as a web map readers play day by
+  day, and fifteen kinds of chart drawn as you fill them.
+- **Your own website**: publish a note to your own free site on GitHub Pages in
+  one press.
+- **For review**: send an article to osintmethat.com, get feedback, and see it
+  published under your name if it passes.
+- **Geolocate a video, then post it**: one proof per scene, threaded by Post as X
+  or Bluesky shows it.
+- **Updates in one press**: Azimut can get each new version ready; installing it
+  stays your press.
 
-The details follow, tool by tool.
+The details follow, by what you do with them.
 
-## Horizon
+## Reports from your notes
 
-- **Horizon** draws the terrain seen from a viewpoint in 3D, with named
-  summits, ridge lines, the sun and the moon, the haze, and buildings from open
-  sources that say where each height comes from. Buildings are in beta.
-- **Overlay** lays a photo over the view. Trace its skyline and ridges, then
-  match it by hand or press **Fit**.
-- A saved view reopens as it was, photo, trace and buildings included. After a
-  reload, **Resume** lays back the work no save had kept yet.
+- The Notebook opens on note cards with a search through their words. A note is
+  written on its drawn page, with no Markdown: a bubble on selected words, a
+  handle on every block, one insert menu, and tables that take a spreadsheet's
+  paste.
+- `@` cites anything in the case, `/` adds a block, and passages can be callouts
+  or tasks. A note stays beside every tool or opens in a tab of its own.
+- While a note is pinned, each tool's Add puts what it shows into it in one
+  press: a map view, a proof, a frame, a table, a plate page. Every picture is
+  filed and credited, and the add can be undone.
+- `/post` draws a post from X or Bluesky in the note's own look, kept in the case
+  with the proof it is geolocated by.
+- A note prints as Plain, Report, Brief or Journal, on A4 or Letter, with a cover
+  page of your own, contents, TLP marking, your logo and a handwritten signature.
+  Its pages show beside it while you write.
+- Passages can be marked internal. A report then prints as an internal or a public
+  edition, every PDF is kept with its fingerprint, and the correction line between
+  two public editions is drafted for you.
+- Every picture is credited from what the case recorded. A report ends on numbered
+  sources a reader can check: the archived copy, dates, SHA-256, and where to look
+  at a capture's imagery.
+- **Ready to publish?** lists what a note still needs before it leaves (a picture
+  with no credit or alt text, a link never archived, the marking) and fixes what it
+  can in one press.
+- A note also writes one HTML page that reads offline, with swipes, clips,
+  zoomable pictures and its sources on hover, laid out as an article or a story.
+  It goes out as a folder ready to host, or to WordPress as a draft.
+- Fourteen ready report templates, five of them showcases with their figures set
+  up. **Open the example case** shows them filled in, in a fictional case made
+  offline from public-domain photographs.
 
-## Find, in beta
+## Maps, charts and diagrams
 
-- **Find** ranks the places of an area whose relief fits the skyline traced on
-  a photo. The places are candidates for you to check, not an answer.
-- Find opens once on a notice about the beta. The `?` guide walks a real
-  search in **Search with Find**, and **Try this search** opens it in a case of
-  its own, ready to press Search.
-  [docs/FIND.md](https://github.com/OsintMeThat/azimut/blob/v0.3.3/docs/FIND.md)
-  says where Find is strong, where it fails and how to use it well.
-- **Prepare** runs four steps: Skyline, Area, Mesh and Search. What you know
-  about the photo narrows the grid before the search: which way it faces, the
-  ground the eye stands on, the sea in sight, the zoom, the sun on a given day.
-- The grid shows on the map before, during and after a search. Brush points
-  off or on, search several areas at once, or try a single point.
-- A result says how far its best place can be trusted (**Solid**, **Check it**
-  or **Weak**), what does not fit there and what the area scores by chance.
-  **Check against decoys** tries the places again with the trace mirrored and
-  upside down.
-- A collage of a pan is read frame by frame, and a video's lens is measured on
-  its pan.
-- **Save** (Ctrl+S) keeps a search in the case without running it. Searches go
-  to the Trash, travel in bundles and open from Files and the Board.
-- A search runs on several cores and stays within this computer's free memory.
+- A web map is a note that is your own layers on a page of their own. Readers play
+  the days, step from place to place, hide a layer or find a mark.
+- A note's map reads day by day too: offline in the file, live once hosted, a
+  picture in the PDF.
+- Fifteen kinds of chart, each started from a form and drawn as you fill it, in
+  the case's colours, saying "at least" where a count is a floor. Charts, a map
+  and key figures lay out as an infographic.
+- Flows, networks, organisations, timelines, mind maps and sequences are made from
+  a form too, or from the Graph and the case's dated events, with plain Mermaid
+  underneath.
+- A chart's or a map's look keeps as a template, without the case's data.
+- Sheets read days and numbers written in 113 languages, and a sheet whose rows
+  have places goes on the map as a layer in one press.
 
-## 3D map and Measure
+## Your own website
 
-- **3D** in Satellite stands the imagery on public relief, on a globe Azimut
-  draws itself. Your layers, places and measures show on it as on the flat map.
-- A tilted view files as a credited capture that reopens as it was taken.
-- On a slow computer, **Settings, General, 3D views** draws the 3D globe and
-  Horizon lighter, at Balanced or Light. Captures and plates stay at full
-  quality.
-- **Measure** is one tool for lines and areas, their legs, bearings and angles.
-  A line also works as range rings, a view cone, a shadow's height or a
-  viewshed.
-- Measure reads the ground and the line of sight under a line, flat and on the
-  globe.
-- Borders are OpenStreetMap lines on every map, with regions and districts in
-  their own weight.
+- A note publishes to your own free site on GitHub Pages in one press. The site's
+  home, lists, feed, sitemap and map of places keep themselves up to date, and
+  only files Azimut made are ever written.
+- Settings › Website is the site's hub: its name and logo, categories, your own
+  header and footer, upkeep, and reader numbers from GoatCounter or Cloudflare
+  Web Analytics, read on a press.
+- An article can name its own author and picture, can link its words to a web map
+  of the case, and can stay Unlisted, out of search engines.
 
-## Your own map layers
+## Send your article for review
 
-- Draw markers, lines and areas on any map, from a blank layer, a file or a My
-  Maps link.
-- A layer can follow the case's places, proofs and files, and takes pasted
-  coordinates, map links and posts.
-- Every edit is dated, so a layer reads on any day, with that day's changes
-  ringed. Its days show on its time strip and, if you want, on the Timeline.
-- Import your own icons in Settings: files, folders, zipped packs or SVG. A
-  colour is one press away among the recent ones, or pasted as a code.
-- A case key names what each colour and icon stands for.
-- Compare, Detect and Horizon offer every layer from one Layers menu, and each
-  case reopens on the layers its maps had on.
-- A layer downloads as KMZ with its icons, KML or GeoJSON, or goes to My Maps
-  as it stood on one day.
+- **Export › For review** writes one note as an Azimut file holding only what its
+  public page needs, never the rest of the case, signed with the name and picture
+  you give.
+- Send it from osintmethat.com/contribute. People read it and give you feedback;
+  if it passes, it goes online under your name.
 
-## Map plates
+## Geolocate a video, then post it
 
-- A plate lays a page out round the case's maps: title, legend, scale, north,
-  inset, tables, pictures and credits. Start from one of ten ready plates or
-  from your own template.
-- The map sits on one of ten vector grounds, a topographic one, 3D relief,
-  Sentinel-2 cloudless or a dated Sentinel-2 pass.
-- A look sets paper, colours and type in one press. A layer can take a role
-  (held, claimed, contested, front) named in the legend, and one country can be
-  lit with the rest drawn back.
-- A plate plays day by day and step by step, each with its own annotations,
-  framing and transition, and a step can run a case video.
-- Export a PNG, a print PDF, an MP4, a GIF or an evolution sheet. The export
-  runs while you work in another tool.
-- A plate's layout keeps as a template, shared as a file.
+- Mark each place a video shows as a scene in Inspect. While a scene is being
+  geolocated, the Geolocating pill gathers its captures and frames, and the map
+  drops numbered leads in the scene's colour.
+- **Make the proof** turns a scene into a proof. Geo Proof walks a clip's scenes,
+  and stamps small 3D vehicle models turned and tilted to match the picture.
+- **Post** is the new name of Geo Report. It saves itself, keeps drafts, ready and
+  posted posts apart, threads a video's proofs in four orders, and previews the
+  thread as X or Bluesky shows it.
+- On the map, a file's mark plays it in its card, and places and proof points can
+  be moved by hand.
 
-## Pictures, clips and proofs
+## Updates in one press
 
-- A reference window fades a case picture or clip over any map. Step or slow a
-  clip, keep a frame, pin the window to a corner or dock it in a column. The
-  capture extension has the same windows over other sites' maps.
-- Pictures, videos and sounds open in one full-screen viewer.
-- Inspect captures the very frame on screen and lays frames, marks and sound
-  along its bar.
-- Collage straightens a panorama: a line drawn along something level bends the
-  whole collage flat, seams kept.
-- Proof marks sit free on the page or tie across panels, at one line width on
-  every panel.
-- Drop a Media Library card on a sidebar folder to file it there.
+- Tick **Download new versions automatically**, in the new-version window or in
+  Settings → System. It is off until you tick it.
+- Azimut then fetches each new release from its GitHub releases only, keeps it
+  only if it carries the project's signature, and tries it once. Nothing installs
+  until you press **Install and restart**, which waits for any work under way.
+- The previous version stays beside the new one, named after its version (for
+  example `Azimut-0.3.4.old.exe`), in case you need to go back. Cases and settings
+  are not touched.
+- A copy in a folder it cannot write to, such as Program Files, keeps the manual
+  download. A `pip` install keeps its own command.
 
-## Getting started
+## And also
 
-- A newcomer is welcomed and shown the four stages of a case, ending on their
-  first case and the `?` guide.
-- Each new version opens on its What's new.
-- The `?` guide pictures every tool and opens in a tab of its own. It walks a
-  geolocation to its published thread, an analyzer through Detect and a search
-  through Find.
-- When a release is out, the update notice downloads the file for your system
-  and lists the steps to put it in place.
+- **Detect** reads a routine's passes as a dashboard of counts and spots, catches
+  up on the passes it missed, and puts them in a note as charts.
+- **Collage** makes a panorama from a video pan.
+- **Inspect** searches a zone drawn over a picture or a frame on the reverse-search
+  engines.
+- **Horizon** shows the photo over the live terrain, locked together or side by
+  side.
+- **Align** runs the line through two things lined up in a picture on past them.
+- **Map plates** gain a Layers tab, and bring the case's comparisons, proofs and
+  footage in from Add › From the case.
+- **Media** shows the files nothing in the case uses, and every delete lists what
+  it takes before it runs.
+- The **capture extension** opens in one press what the page is for, and holds the
+  note in a folding panel.
+- Eleven accent colours, and menus and dialogs that move briefly and quietly.
+- A **Tip** button in the top bar offers a tip, feedback and a problem report.
+- The `?` guide walks seven journeys on the real screens.
 
 ## Fixes and safety
 
-- An undo in a proof keeps the colour in hand and the zoom you drew at, and
-  mid-curve it takes the last point off.
-- A bundle made by a newer Azimut is refused with the version to install.
-- A settings backup merges its templates with yours, as it does icons.
-- Settings → Storage shows and resets the views and sheets export folders.
-- No other site can show Azimut inside a frame.
-- gallery-dl runs as a program of its own, so an update from Settings applies
-  without a restart.
+- A bundle from someone else is checked before it imports: a case database holding
+  what Azimut never makes is refused, and programs or disguised files are named
+  and left out unless you keep them.
+- Publishing puts Azimut's home page online before any article, never over your
+  own.
 
 ## Install or upgrade
 
-Download the ready-to-run file for Windows x86_64, Linux x86_64 or Apple
-Silicon macOS and run it. It includes the interface, `ffmpeg` and the PDF
-fonts. The Linux file needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13,
-Fedora 39 or later); on an older distribution, use `pipx install azimut`.
+Download the ready-to-run file for your system and run it. It includes the
+interface, `ffmpeg` and the PDF fonts.
 
-On Intel Macs (macOS 14 or newer), install the Python package instead:
-`pipx install azimut` or `pip install azimut`.
+| System | File |
+|--------|------|
+| Windows x86_64 | `Azimut.exe` |
+| macOS, Apple Silicon | `azimut-macos-arm64` |
+| Linux x86_64, glibc 2.38 or newer | `azimut-linux-x86_64` |
+
+On Intel Macs (macOS 14 or newer) and older Linux distributions, install the
+Python package instead: `pipx install azimut`.
 
 The downloads are unsigned, so your system warns you the first time. On macOS,
 run `chmod +x` on the file first. The README gives the steps for each platform.
 
-The capture extension changed. Chrome, Edge and Brave update it from Settings →
-Capture extension. Firefox updates the signed add-on by itself; for a new
-install, open `azimut-capture-0.3.3.xpi` from this release in `about:addons` →
-gear menu → **Install Add-on From File**.
+**From 0.3.3, update by hand this once.** Download the file above and put it in
+place of your old one. On Windows the program is now called `Azimut.exe`: replace
+the old `azimut-windows-x86_64.exe`, and point your shortcuts at the new file. From
+0.3.4 on, Download new versions automatically does the rest.
 
-Your cases open as they are and older bundles still import. If you go back to
-0.3.2, make your bundles in 0.3.3: a bundle 0.3.2 makes of a case leaves out
-its map plates and Horizon work.
+The capture extension changed. Chrome, Edge and Brave update it from Settings →
+Capture extension. Firefox updates the signed add-on by itself; for a new install,
+open `azimut-capture-0.3.4.xpi` from this release in `about:addons` → gear menu →
+**Install Add-on From File**.
+
+Your cases open as they are, and older bundles still import.

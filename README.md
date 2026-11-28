@@ -94,33 +94,33 @@ extension, and cross-platform binaries with a bundled ffmpeg.
 Every tool works one-shot (a scratch session, no setup) or inside a case, a
 plain directory holding the whole investigation.
 
-## New in v0.3.3
+## New in v0.3.4
 
-- **Horizon** draws the terrain seen from a viewpoint in 3D, with named summits
-  and buildings from open sources, lays a photo over it to match by hand, and
-  keeps the views you save. **Find**, in beta, ranks the places of an area whose
-  relief fits the skyline traced on a photo, for you to check. Its
-  [guide](https://github.com/OsintMeThat/azimut/blob/main/docs/FIND.md) says where
-  it is strong, where it fails and how to use it well.
-- **Map plates** lay a page out round the case's maps, from ten ready plates or
-  your own template, on vector, topographic, 3D or Sentinel-2 grounds. They export
-  as a PNG or a print PDF, or play their days and steps as an MP4 or a GIF.
-- **Your own map layers**: draw markers, lines and areas on any map, from a blank
-  layer, a file or a My Maps link, fed by the case's places, proofs and files.
-  Every edit is dated, so a layer reads on any day, and it downloads as KMZ, KML
-  or GeoJSON.
-- Your own icons, imported in Settings, for every layer's palette.
-- Satellite's 3D stands the imagery on relief on a globe of the app's own, with
-  your layers, places and measures, and files a tilted view as a capture.
-- **Measure** is one tool for lines and areas, range rings, view cones, a
-  shadow's height, a viewshed and the ground and line of sight under a line.
-- A reference window fades a case picture or clip over any map, in the app and
-  the extension.
-- Pictures, videos and sounds open in one full-screen viewer.
-- A newcomer is shown around, each new version opens on its What's new, and the
-  `?` guide pictures every tool.
-- When a release is out, the update notice downloads the binary for your system
-  and lists the steps to put it in place.
+- **Your notes, as finished reports.** The Notebook is written as it will read,
+  with no Markdown, and cites the case with `@`. A note prints as a PDF in four
+  styles, writes one HTML page that reads offline or a folder ready to host, or
+  goes to WordPress as a draft. Ready to publish? lists what it still needs first.
+- **Interactive maps and charts.** Your layers become a web map whose readers play
+  the days, step from place to place and hide a layer. Fifteen kinds of chart,
+  diagrams and infographics are drawn from a form as you fill it.
+- **Your own website.** A note publishes to your own free site on GitHub Pages in
+  one press, and its home, lists, feed and map of places keep themselves up to
+  date.
+- **Send your article for review.** Export › For review sends an article to
+  osintmethat.com, where people read it and give you feedback. If it passes, it
+  goes online under your name.
+- **Geolocate a video, then post it.** Mark each place a video shows as a scene,
+  find it on the map and make the proof. Post, formerly Geo Report, threads the
+  proofs as X or Bluesky shows them.
+- **Updates in one press.** Tick Download new versions automatically and each new
+  release is fetched, checked against the project's signature and tried; Install
+  and restart puts it in place and keeps the previous version beside it. On
+  Windows the program is now `Azimut.exe`.
+- Also new: Detect's routine dashboard, panoramas from a video pan in Collage,
+  zone search in Inspect, Horizon side by side with its photo, Align on the map, a
+  Layers tab in Map plates, Media's unused files, 3D vehicle models in Geo Proof,
+  a one-press capture extension and eleven accent colours.
+- The `?` guide walks seven journeys on the real screens.
 - Existing cases open as they are, and older bundles still import.
 
 ## Cases on disk
