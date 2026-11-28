@@ -141,6 +141,17 @@ describe('the restart', () => {
     expect(dialog.textContent).toContain('This tab comes back on its own.');
   });
 
+  it('says a slow start is slow, without calling it lost', () => {
+    restart.phase = 'restarting';
+    restart.version = '0.3.5';
+    restart.slow = true;
+    show(UpdateRestart);
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog.getAttribute('aria-label')).toBe('Updating to 0.3.5');
+    expect(dialog.textContent).toContain('Taking longer than usual');
+    restart.slow = false;
+  });
+
   it('says what to rename when Azimut does not come back', () => {
     restart.phase = 'lost';
     appInfo.version = '0.3.4';

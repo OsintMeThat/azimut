@@ -22,7 +22,7 @@
 >
   {#if lost}
     <p class="sub">
-      It did not answer within five minutes; this tab still reloads if it does. Otherwise
+      It did not answer within two minutes; this tab still reloads if it does. Otherwise
       start Azimut again, and if it will not start, rename
       <span class="mono">{oldName(program, appInfo.version)}</span> back to <span class="mono">{program}</span>.
     </p>
@@ -39,6 +39,9 @@
         </li>
       {/each}
     </ul>
+    {#if restart.slow}
+      <p class="slow">Taking longer than usual: a first start can take a minute or two.</p>
+    {/if}
     <p class="foot">Cases and settings are not touched.</p>
   {/if}
 </Modal>
@@ -96,6 +99,11 @@
     .now .mark {
       animation: none;
     }
+  }
+  .slow {
+    margin-top: 10px;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
   }
   .foot {
     margin-top: 10px;
