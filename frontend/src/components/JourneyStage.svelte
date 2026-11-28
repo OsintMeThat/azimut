@@ -129,6 +129,8 @@
     onpressed,
     onback,
     onchoose,
+    /** A choice that goes on in a journey of its own (`journey`), opened by its id. */
+    onjourney = () => {},
     onshow,
     onexample,
     onbegin = () => {},
@@ -311,13 +313,18 @@
             <p class="eyebrow"><Icon name="help" size={13} />{step.label}{#if branch}<span class="branch"><Icon name={branch.icon} size={12} />{branch.label}</span>{/if}</p>
             <h3>{step.text}</h3>
             <div class="cards">
-              {#each step.choices as choice (choice.to)}
+              {#each step.choices as choice (choice.to ?? choice.journey)}
                 {@const next = here?.here === step.id && here.next.includes(choice.to)}
-                <button type="button" class="choice" class:next onclick={() => onchoose(choice.to)}>
-                  <span class="icon"><Icon name={iconOf(choice.to)} size={19} /></span>
+                <button
+                  type="button"
+                  class="choice"
+                  class:next
+                  onclick={() => (choice.journey ? onjourney(choice.journey) : onchoose(choice.to))}
+                >
+                  <span class="icon"><Icon name={choice.journey ? (choice.icon ?? 'external') : iconOf(choice.to)} size={19} /></span>
                   <strong>{choice.label}</strong>
                   <span>{choice.text}</span>
-                  {#if nodeOf(choice.to)?.optional}<em>Optional</em>{/if}
+                  {#if choice.journey}<em>Its own journey</em>{:else if nodeOf(choice.to)?.optional}<em>Optional</em>{/if}
                 </button>
               {/each}
             </div>

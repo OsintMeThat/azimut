@@ -159,7 +159,7 @@ describe('the pages as written', () => {
     for (const [version, entry] of Object.entries(WHATS_NEW)) {
       expect(versionParts(version), version).not.toBeNull();
       expect(entry.pages.length, version).toBeGreaterThan(0);
-      expect(entry.pages.length, `${version}: five pages at most`).toBeLessThanOrEqual(5);
+      expect(entry.pages.length, `${version}: six pages at most`).toBeLessThanOrEqual(6);
       for (const page of entry.pages) {
         const where = `${version} "${page.title}"`;
         expect(page.title, where).toBeTruthy();

@@ -278,6 +278,32 @@ describe('journeys', () => {
     ]);
   });
 
+  it('open a journey of its own from a choice, which adds no way to the trail it leaves', () => {
+    const ids = JOURNEYS.map((journey) => journey.id);
+    const leaving = JOURNEYS.flatMap((journey) =>
+      journey.steps.flatMap((step) => (step.choices ?? []).filter((choice) => choice.journey).map((choice) => ({ journey, step, choice })))
+    );
+    expect(leaving.length).toBeGreaterThan(0);
+    for (const { journey, step, choice } of leaving) {
+      expect(ids, choice.label).toContain(choice.journey);
+      expect(choice.journey).not.toBe(journey.id);
+      expect(choice.to, `${choice.label} both branches and leaves`).toBeUndefined();
+      expect(journeyEdges(journey).filter((edge) => edge.from === step.id)).toHaveLength(step.choices.length - 1);
+    }
+    // the article's Where to? keeps its three branches and offers osintmethat.com beside them
+    const where = JOURNEYS.find((journey) => journey.id === 'write-an-article').steps.find((step) => step.id === 'where');
+    expect(where.choices.map((choice) => choice.to ?? `journey:${choice.journey}`)).toEqual(['pdf', 'site', 'wordpress', 'journey:send-an-article']);
+  });
+
+  it('send an article for review without promising it goes online', () => {
+    const send = JOURNEYS.find((journey) => journey.id === 'send-an-article');
+    expect(send.steps.map((step) => step.id)).toEqual(['export', 'review', 'sign', 'file', 'send']);
+    // walked straight: one row, so its trail has room
+    expect(new Set(journeyNodes(send).map((node) => node.at[1]))).toEqual(new Set([0]));
+    expect(send.result.text).toMatch(/feedback/);
+    expect(send.result.text).toMatch(/if it passes/);
+  });
+
   it('start from a photo or a video, and read on as the start picked', () => {
     const geolocate = JOURNEYS.find((journey) => journey.id === 'geolocate');
     const starts = journeyNodes(geolocate).filter((node) => node.at[0] === 0);

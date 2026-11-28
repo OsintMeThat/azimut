@@ -1400,7 +1400,7 @@
         <button class="btn" onclick={closeExport}>{wordpress && draftSent ? 'Close' : 'Cancel'}</button>
         {#if review}
           <button class="btn btn-primary" disabled={reviewBusy || !reviewReady} aria-busy={reviewBusy}
-            onclick={() => reviewBody?.send()}>{reviewBusy ? 'Exporting…' : 'Export'}</button>
+            data-guide="notebook.export-go" onclick={() => reviewBody?.send()}>{reviewBusy ? 'Exporting…' : 'Export'}</button>
         {:else if !wordpress}
           <button class={web && !several && githubSet ? 'btn' : 'btn btn-primary'} disabled={exportBusy || githubBusy || Boolean(problem)}
             data-guide="notebook.export-go" onclick={() => runExport(exportIds)}>

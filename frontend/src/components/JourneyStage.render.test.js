@@ -148,6 +148,19 @@ describe('a question', () => {
     cards[0].click();
     expect(calls.onchoose).toHaveBeenCalledWith('reverse');
   });
+
+  it('opens a journey of its own from a card that leaves this one, and says so', async () => {
+    const article = JOURNEYS.find((journey) => journey.id === 'write-an-article');
+    const where = article.steps.find((one) => one.id === 'where');
+    const onjourney = vi.fn();
+    play({ step: { ...where, shot: stepShot(where), marks: [] }, nodes: journeyNodes(article), onjourney });
+    await settle();
+    const card = [...document.querySelectorAll('.fork .choice')].find((one) => one.querySelector('strong').textContent === 'OSINT Me That');
+    expect(card.querySelector('em').textContent).toBe('Its own journey');
+    card.click();
+    expect(onjourney).toHaveBeenCalledWith('send-an-article');
+    expect(calls.onchoose).not.toHaveBeenCalled();
+  });
 });
 
 describe('the result', () => {

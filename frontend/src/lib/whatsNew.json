@@ -44,6 +44,45 @@
         ]
       },
       {
+        "title": "Send your article to OSINT Me That",
+        "text": "Export › For review sends an article to osintmethat.com. People read it and give you feedback; if it passes, it goes online under your name.",
+        "reel": [
+          {
+            "shot": "article-review",
+            "ring": "notebook.format-review",
+            "label": "For review",
+            "light": 0.4,
+            "from": [0.5, 0.3, 1],
+            "to": [0.55, 0.25, 1.2],
+            "seconds": 2.4,
+            "chip": "Notebook › Export"
+          },
+          {
+            "shot": "article-review",
+            "ring": "notebook.review-author",
+            "label": "Who signs it",
+            "above": true,
+            "light": 0.4,
+            "from": [0.5, 0.6, 1.05],
+            "to": [0.5, 0.72, 1.25],
+            "seconds": 2.6,
+            "chip": "Your name and picture"
+          },
+          {
+            "shot": "article-review-sent",
+            "ring": "notebook.review-contribute",
+            "label": "osintmethat.com/contribute",
+            "above": true,
+            "light": 0.5,
+            "from": [0.5, 0.6, 1.05],
+            "to": [0.5, 0.7, 1.25],
+            "seconds": 2.6,
+            "chip": "Where to send it"
+          },
+          { "shot": "contribute", "from": [0.3, 0.4, 1], "to": [0.22, 0.42, 1.35], "seconds": 3.2, "chip": "Read by people, then feedback" }
+        ]
+      },
+      {
         "title": "Geolocate a video, then post it",
         "text": "Mark each place a video shows as a scene, find it on the map and Make the proof. Post threads the proofs as X or Bluesky shows them.",
         "reel": [
@@ -74,7 +113,7 @@
       },
       {
         "title": "And also",
-        "update": { "icon": "download", "text": "Azimut can download its next versions for you.", "more": "Installing stays one press on Install and restart." },
+        "update": { "icon": "download", "text": "Azimut can get each new version ready for you.", "more": "Tick Download new versions automatically; installing stays one press." },
         "models": {
           "name": "Geo Proof",
           "text": "3D vehicle models, turned and tilted to match the picture",
@@ -99,7 +138,7 @@
           { "icon": "brush", "name": "Settings", "text": "Eleven accents" }
         ],
         "kofi": true,
-        "help": "The guide now walks six journeys on the real screens."
+        "help": "The guide now walks seven journeys on the real screens."
       }
     ]
   },

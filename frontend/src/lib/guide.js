@@ -3308,6 +3308,7 @@ export const JOURNEYS = [
           { to: 'pdf', label: 'A PDF', text: 'Pages to print, attach or send, its map as a picture.' },
           { to: 'site', label: 'My own site', text: 'A free web page on GitHub Pages. It shows your GitHub name until the site has its own.' },
           { to: 'wordpress', label: 'A WordPress site', text: 'A draft on a WordPress you host, not WordPress.com. The live map stays out.' },
+          { journey: 'send-an-article', icon: 'upload', label: 'OSINT Me That', text: 'No site of your own? People read it and give you feedback, and it may go online under your name.' },
         ],
       },
       {
@@ -3511,6 +3512,76 @@ export const JOURNEYS = [
     result: {
       shot: 'article-result',
       text: 'The web page as readers get it, from the headline to the correction, the map live.',
+    },
+  },
+  {
+    id: 'send-an-article',
+    title: 'Send an article to OSINT Me That',
+    lead: 'From a finished article to osintmethat.com: people read it and give you feedback, and if it passes, it goes online under your name.',
+    steps: [
+      {
+        id: 'export',
+        tool: 'notebook',
+        icon: 'download',
+        label: 'Export',
+        shot: 'article-page-public',
+        text: 'Open the finished article in the Notebook.',
+        marks: [{ anchor: 'notebook.pdf', title: 'Export' }],
+        does: { 'notebook.pdf': 'Press Export in the article’s header.' },
+        then: 'The Export dialog, on the format used last.',
+      },
+      {
+        id: 'review',
+        tool: 'notebook',
+        icon: 'file',
+        label: 'For review',
+        shot: 'article-review',
+        text: 'For review writes one note as a file holding only what its page needs.',
+        marks: [{ anchor: 'notebook.format-review', title: 'For review' }],
+        does: { 'notebook.format-review': 'Press For review, the last format. What leaves lists the article, its pictures and the maps it shows.' },
+        tip: 'Internal passages and the rest of the case stay on your computer.',
+        then: 'What leaves and what stays, its size beside them.',
+      },
+      {
+        id: 'sign',
+        tool: 'notebook',
+        icon: 'user',
+        label: 'Who signs it',
+        shot: 'article-review',
+        text: 'The article goes online under the name and picture given here.',
+        marks: [{ anchor: 'notebook.review-author', title: 'Author' }],
+        does: { 'notebook.review-author': 'Check Author and Author picture. They start from your name and logo in Settings › Publishing.' },
+        tip: 'Source videos stay out unless you tick them: the page reads the same without them.',
+      },
+      {
+        id: 'file',
+        tool: 'notebook',
+        icon: 'save',
+        label: 'The file',
+        shot: 'article-review',
+        text: 'The file is one .azimut.zip, up to 1 GB.',
+        marks: [{ anchor: 'notebook.export-go', title: 'Export' }],
+        does: { 'notebook.export-go': 'Press Export, then Download or Show in folder for the file.' },
+        then: 'Written, the file’s name, and where to send it.',
+      },
+      {
+        id: 'send',
+        tool: 'notebook',
+        icon: 'upload',
+        label: 'Send it',
+        shot: 'article-review-sent',
+        text: 'The file goes to osintmethat.com, on its Contribute page.',
+        marks: [{ anchor: 'notebook.review-contribute', title: 'osintmethat.com/contribute' }],
+        does: {
+          'notebook.review-contribute': 'Press osintmethat.com/contribute. On its page, give your name, your e-mail, the title and a category, tick the three boxes and send the file.',
+        },
+        tip: 'Sending is not publishing: people read the article first. A question before sending? Ask on the Discord.',
+        then: 'The Contribute page on osintmethat.com.',
+      },
+    ],
+    result: {
+      shot: 'contribute',
+      text: 'Sent. People read it and give you feedback, and if it passes the review, it goes online under your name. That can take a while.',
     },
   },
   {
@@ -4727,7 +4798,8 @@ export function journeyNodes(journey) {
 export function journeyEdges(journey) {
   const nodes = journeyNodes(journey);
   return nodes.flatMap((node, index) => {
-    const to = node.choices?.map((choice) => choice.to) ?? node.next ?? (nodes[index + 1] ? [nodes[index + 1].id] : []);
+    // a choice that opens a journey of its own leaves this one: no way on its trail
+    const to = node.choices?.flatMap((choice) => (choice.to ? [choice.to] : [])) ?? node.next ?? (nodes[index + 1] ? [nodes[index + 1].id] : []);
     return to.map((id) => ({ from: node.id, to: id }));
   });
 }

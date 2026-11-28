@@ -2,7 +2,7 @@
  * Photograph the guide's pages in the real app.
  *
  *     npm run guide:shots                  # every picture
- *     npm run guide:shots -- media proof   # only these, and the ones they start from
+ *     npm run guide:shots -- media proof   # only these; the ones they start from are staged, not rewritten
  *
  * Starts a private Azimut on a throwaway workspace, files the demo case into it through
  * the routes the app itself uses (demo.mjs), serves the current frontend over it, and
@@ -394,6 +394,12 @@ async function run() {
         if (!outside) await page.setViewportSize(stage.window ?? DEFAULT_WINDOW);
         if (stage.from) await pause(300);
         await stage.run({ page, go, demo, ext, passes });
+        // a picture named on the command line is written; the ones it starts from are
+        // staged for it and keep the pictures they have
+        if (wanted.length && !wanted.includes(stage.shot)) {
+          say(`${stage.shot}  staged`);
+          continue;
+        }
         // The case sidebar is a second column the tool pages do not explain. A picture
         // taken from another keeps it as it was: pressing the toggle would close the
         // menu that picture is about.

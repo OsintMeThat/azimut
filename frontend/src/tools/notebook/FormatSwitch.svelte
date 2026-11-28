@@ -10,7 +10,7 @@
   let { value = PDF, tight = false, page = false, review = false, onchange = () => {} } = $props();
 
   // what the guide's pictures frame (`lib/guide.js`)
-  const GUIDES = { [PDF]: 'notebook.format-pdf', [WEB]: 'notebook.format-web', [WORDPRESS]: 'notebook.format-wordpress' };
+  const GUIDES = { [PDF]: 'notebook.format-pdf', [WEB]: 'notebook.format-web', [WORDPRESS]: 'notebook.format-wordpress', [REVIEW]: 'notebook.format-review' };
   const PAGE_GUIDES = { [HTML]: 'notebook.page-html' };
   const offered = $derived(page ? PAGE_FORMATS : review ? [...FORMATS, REVIEW] : FORMATS);
   const shown = $derived(offered.includes(value) ? value : PDF);

@@ -99,7 +99,7 @@
 </script>
 
 {#snippet invite()}
-  <p class="review-invite">Want it published on osintmethat.com under your name? Send this file at <a href={CONTRIBUTE} target="_blank" rel="noopener noreferrer">osintmethat.com/contribute</a>: it is read first, and nothing goes online before you agree.</p>
+  <p class="review-invite">Want it published on osintmethat.com under your name? Send this file at <a href={CONTRIBUTE} target="_blank" rel="noopener noreferrer" data-guide="notebook.review-contribute">osintmethat.com/contribute</a>. People read it and give you their feedback, and it goes online only if it passes and you agree.</p>
 {/snippet}
 
 <section class="review" aria-label="For review">
@@ -131,7 +131,7 @@
     </section>
     <p class="review-quiet">{METADATA}</p>
 
-    <div class="review-fields">
+    <div class="review-fields" data-guide="notebook.review-author">
       <label class="review-field" title="The name the page is signed with">
         <span>Author</span>
         <input class="input" bind:value={author} maxlength="120" placeholder="Whoever publishes it" disabled={busy} />
