@@ -96,7 +96,7 @@ describe('the press is the say-so for an install', () => {
     api.post.mockResolvedValue({ restarting: true, version: '0.3.5' });
     await store.installNow();
     expect(api.post).toHaveBeenCalledWith('/api/settings/update/install');
-    expect(store.restart).toEqual({ phase: 'restarting', version: '0.3.5' });
+    expect(store.restart).toEqual({ phase: 'restarting', version: '0.3.5', slow: false });
     expect(localStorage.getItem(store.MARK)).toBe('0.3.5');
     expect(state.updateState.show).toBe(false);
   });
@@ -110,13 +110,23 @@ describe('the press is the say-so for an install', () => {
     expect(state.uiState.toasts.at(-1).message).toContain('media download');
   });
 
-  it('says it lost Azimut when nothing answers for two minutes', async () => {
+  it('says it is slow after a minute, lost after two, and still reloads when it answers later', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    const health = vi.fn().mockRejectedValue(new TypeError('offline'));
+    vi.stubGlobal('fetch', health);
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
     api.post.mockResolvedValue({ restarting: true, version: '0.3.5' });
     await store.installNow();
-    await vi.advanceTimersByTimeAsync(121_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.restart).toMatchObject({ phase: 'restarting', slow: false });
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(store.restart).toMatchObject({ phase: 'restarting', slow: true });
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(store.restart.phase).toBe('lost');
+    health.mockResolvedValue({ json: async () => ({ status: 'ok', version: '0.3.5' }) });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(reload).toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 });

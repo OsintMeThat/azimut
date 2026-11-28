@@ -109,6 +109,7 @@ def binary(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(selfupdate, "_armed", None)
     monkeypatch.setattr(selfupdate, "_stop_server", None)
     monkeypatch.setattr(selfupdate, "_writable", {})
+    monkeypatch.setattr(selfupdate, "finishing", threading.Event())
     return program.resolve()
 
 
@@ -416,7 +417,8 @@ def test_finish_swaps_the_files_and_starts_the_new_binary_on_the_same_port(
     selfupdate.install(8477)
     selfupdate.finish()
     assert binary.read_bytes() == NEW
-    assert selfupdate.old_path(binary).read_bytes() == b"the old binary"
+    assert selfupdate.old_path(binary, "0.3.4").read_bytes() == b"the old binary"
+    assert selfupdate.old_path(binary, "0.3.4").name == "azimut-linux-x86_64-0.3.4.old"
     assert not selfupdate.staged_path(binary).exists()
     assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
 
@@ -434,7 +436,7 @@ def test_a_swap_that_fails_puts_the_old_binary_back_and_starts_it(key, binary, t
     selfupdate.staged_path(binary).unlink()  # the second move can only fail now
     selfupdate.finish()
     assert binary.read_bytes() == b"the old binary"
-    assert not selfupdate.old_path(binary).exists()
+    assert not selfupdate.old_path(binary, "0.3.4").exists()
     assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
 
 
@@ -516,16 +518,44 @@ def test_nothing_is_imported_between_the_swap_and_the_new_start(key, binary, tri
 
 
 def test_a_swap_replaces_the_previous_old_binary(tmp_path):
-    binary, staged, old = tmp_path / "azimut", tmp_path / "azimut.new", tmp_path / "azimut.old"
-    binary.write_bytes(b"2"), staged.write_bytes(b"3"), old.write_bytes(b"1")
+    binary, staged = tmp_path / "azimut", tmp_path / "azimut.new"
+    old = selfupdate.old_path(binary, "0.3.5")
+    binary.write_bytes(b"2"), staged.write_bytes(b"3"), old.write_bytes(b"stale copy of 0.3.5")
     selfupdate.swap(binary, staged, old)
     assert (binary.read_bytes(), old.read_bytes(), staged.exists()) == (b"3", b"2", False)
 
 
 def test_a_windows_binary_keeps_its_extension_beside_itself(tmp_path):
-    exe = tmp_path / "azimut-windows-x86_64.exe"
-    assert selfupdate.staged_path(exe).name == "azimut-windows-x86_64.new.exe"
-    assert selfupdate.old_path(exe).name == "azimut-windows-x86_64.old.exe"
+    exe = tmp_path / "Azimut.exe"
+    assert selfupdate.staged_path(exe).name == "Azimut.new.exe"
+    assert selfupdate.old_path(exe, "0.3.4").name == "Azimut-0.3.4.old.exe"
+
+
+def test_only_the_version_just_replaced_is_kept(tmp_path):
+    """Each backup is a few hundred megabytes: the earlier ones go once a swap has
+    succeeded, and nothing of the analyst's that merely looks alike."""
+    binary, staged = tmp_path / "Azimut.exe", tmp_path / "Azimut.new.exe"
+    binary.write_bytes(b"0.3.5"), staged.write_bytes(b"0.3.6")
+    earlier = [tmp_path / "Azimut-0.3.4.old.exe", tmp_path / "Azimut.old.exe"]
+    theirs = [tmp_path / "Azimut-notes.old.exe", tmp_path / "Other-0.3.4.old.exe", tmp_path / "Azimut-0.3.4.old.exe.txt"]
+    for path in earlier + theirs:
+        path.write_bytes(b"x")
+    selfupdate.swap(binary, staged, selfupdate.old_path(binary, "0.3.5"))
+    assert binary.read_bytes() == b"0.3.6"
+    assert (tmp_path / "Azimut-0.3.5.old.exe").read_bytes() == b"0.3.5"
+    assert not any(path.exists() for path in earlier)
+    assert all(path.exists() for path in theirs)
+
+
+def test_a_failed_swap_keeps_the_earlier_backups(tmp_path):
+    binary, staged = tmp_path / "Azimut.exe", tmp_path / "Azimut.new.exe"
+    binary.write_bytes(b"0.3.5")
+    earlier = tmp_path / "Azimut-0.3.4.old.exe"
+    earlier.write_bytes(b"0.3.4")
+    with pytest.raises(OSError):
+        selfupdate.swap(binary, staged, selfupdate.old_path(binary, "0.3.5"))  # nothing staged
+    assert binary.read_bytes() == b"0.3.5"
+    assert earlier.read_bytes() == b"0.3.4"
 
 
 def test_a_running_binary_can_be_swapped(tmp_path):
@@ -539,12 +569,14 @@ def test_a_running_binary_can_be_swapped(tmp_path):
         source = Path(shutil.which("sleep") or "/bin/sleep")
         held = tmp_path / "held"
         args = ["30"]
-    shutil.copy2(source, held)
+    # the bytes and the run bit only: macOS refuses to copy a system program's protected flags
+    shutil.copyfile(source, held)
+    held.chmod(0o755)
     staged = tmp_path / ("held.new" + held.suffix)
     staged.write_bytes(b"the new one")
     running = subprocess.Popen([str(held), *args], stdout=subprocess.DEVNULL)
     try:
-        selfupdate.swap(held, staged, selfupdate.old_path(held))
+        selfupdate.swap(held, staged, selfupdate.old_path(held, "0.3.4"))
         assert held.read_bytes() == b"the new one"
         assert running.poll() is None  # still running, from the file moved aside
     finally:
@@ -554,16 +586,26 @@ def test_a_running_binary_can_be_swapped(tmp_path):
 
 def test_the_new_binary_starts_afresh_with_the_same_arguments(monkeypatch):
     seen: dict = {}
+    class Ended(Exception):
+        """os._exit, which never returns: the process ends there."""
+
+    def end(code):
+        seen.update(code=code)
+        raise Ended
+
     if os.name == "nt":
         monkeypatch.setattr(
             selfupdate.subprocess, "Popen", lambda cmd, env: seen.update(cmd=cmd, env=env)
         )
-        monkeypatch.setattr(selfupdate.os, "_exit", lambda code: seen.update(code=code))
+        monkeypatch.setattr(selfupdate.os, "_exit", end)
     else:
         monkeypatch.setattr(
             selfupdate.os, "execve", lambda path, cmd, env: seen.update(path=path, cmd=cmd, env=env)
         )
-    selfupdate.relaunch(["/apps/azimut", "--no-browser", "--port", "8477"])
+    try:
+        selfupdate.relaunch(["/apps/azimut", "--no-browser", "--port", "8477"])
+    except Ended:
+        assert seen["code"] == 0
     assert seen["cmd"] == ["/apps/azimut", "--no-browser", "--port", "8477"]
     assert seen["env"][selfupdate.RESET_ENV] == "1"
 
@@ -658,3 +700,94 @@ def test_a_stop_for_restart_ends_the_event_streams_and_lets_the_port_go(tmp_path
         [sys.executable, "-c", STOP_PROBE, ending], capture_output=True, text=True, timeout=90, env=env
     )
     assert done.stdout.strip().splitlines()[-1:] == [expected], done.stderr[-2000:]
+
+
+
+# -- a server that will not stop ---------------------------------------------------
+
+
+class StuckServer:
+    """uvicorn's server as the stop sees it, one whose run never returns."""
+
+    should_exit = False
+    force_exit = False
+
+
+def test_the_watchdog_installs_when_the_server_will_not_return(monkeypatch, capfd):
+    """Seen on Windows: the server stopped answering but never returned, so the
+    swap never came. The watchdog goes ahead, and says where every thread stood."""
+    from azimut import launcher
+    from azimut.api import events
+
+    monkeypatch.setattr(launcher, "RESTART_GRACE", 0.05)
+    monkeypatch.setattr(launcher, "WATCHDOG_EXTRA", 0.05)
+    monkeypatch.setattr(events, "end_streams", lambda: None)
+    monkeypatch.setattr(selfupdate, "finishing", threading.Event())
+    took_over = threading.Event()
+    monkeypatch.setattr(selfupdate, "finish", took_over.set)
+    server = StuckServer()
+    launcher._stop_for_restart(server)
+    assert server.should_exit is True
+    assert took_over.wait(5)
+    said = capfd.readouterr()
+    assert "taking too long to stop" in said.out
+    assert "Thread" in said.err  # every thread's stack, for the bug report
+
+
+def test_the_watchdog_stands_down_once_the_install_has_begun(monkeypatch):
+    from azimut import launcher
+    from azimut.api import events
+
+    monkeypatch.setattr(launcher, "RESTART_GRACE", 0.05)
+    monkeypatch.setattr(launcher, "WATCHDOG_EXTRA", 0.05)
+    monkeypatch.setattr(events, "end_streams", lambda: None)
+    begun = threading.Event()
+    begun.set()
+    monkeypatch.setattr(selfupdate, "finishing", begun)
+    called = []
+    monkeypatch.setattr(selfupdate, "finish", lambda: called.append(True))
+    launcher._stop_for_restart(StuckServer())
+    __import__("time").sleep(0.5)
+    assert called == []
+
+
+def test_the_server_and_the_watchdog_install_once_between_them(key, binary, tried, relaunched):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    both = [threading.Thread(target=selfupdate.finish) for _ in range(2)]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(10)
+    assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
+    assert binary.read_bytes() == NEW
+
+
+def test_exit_work_that_hangs_does_not_hold_the_install_back(key, binary, tried, monkeypatch):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    from azimut.engine import workspacelock
+
+    released = []
+    monkeypatch.setattr(workspacelock, "release", lambda: released.append(True))
+    monkeypatch.setattr(selfupdate.atexit, "_run_exitfuncs", threading.Event().wait)
+    monkeypatch.setattr(selfupdate, "EXIT_WORK_SECONDS", 0.2)
+    started = []
+    monkeypatch.setattr(selfupdate, "relaunch", started.append)
+    selfupdate.finish()
+    assert released == [True]  # the lock the new version needs, first and whatever else hangs
+    assert binary.read_bytes() == NEW
+    assert len(started) == 1
+
+
+def test_the_console_says_each_step(key, binary, tried, relaunched, capsys):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    selfupdate.finish()
+    out = capsys.readouterr().out
+    for step in ("is stopping to install 9.9.9", "Azimut has stopped. Installing", "Installing Azimut 9.9.9... done",
+                 "Starting Azimut 9.9.9 in this window"):
+        assert step in out

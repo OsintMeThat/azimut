@@ -15,6 +15,7 @@ the browser anyway.
 from __future__ import annotations
 
 import atexit
+import faulthandler
 import json
 import os
 import socket
@@ -60,19 +61,39 @@ def _open_when_ready(server: uvicorn.Server, url: str) -> None:
 
 #: How long a stop for a restart waits on connections before it lets them go.
 RESTART_GRACE = 10.0
+#: How much longer the server may take to return before the install goes ahead without it.
+WATCHDOG_EXTRA = 10.0
 
 
 def _stop_for_restart(server: uvicorn.Server) -> None:
     """Stop serving so the new version can take the port. uvicorn waits for open
     responses before it lets go, and the event streams never end on their own, so
-    they are ended first; anything still open after the grace is let go."""
+    they are ended first; anything still open after the grace is let go.
+
+    A server that still has not returned after that is not waited for: a watchdog
+    prints where every thread stands, for the bug report, and installs anyway. The
+    one thing the swap needs is a port nobody listens on, and that is already so."""
     from .api import events
+    from .engine import selfupdate
 
     events.end_streams()
     server.should_exit = True
     giving_up = threading.Timer(RESTART_GRACE, lambda: setattr(server, "force_exit", True))
     giving_up.daemon = True
     giving_up.start()
+
+    def watchdog() -> None:
+        if selfupdate.finishing.wait(RESTART_GRACE + WATCHDOG_EXTRA):
+            return
+        selfupdate.say("Azimut is taking too long to stop. Where it is waiting:")
+        try:
+            faulthandler.dump_traceback(all_threads=True)
+        except (OSError, RuntimeError, ValueError):
+            pass  # no console to write it to; the install goes ahead all the same
+        selfupdate.say("Installing anyway.")
+        selfupdate.finish()
+
+    threading.Thread(target=watchdog, name="azimut-restart-watchdog", daemon=True).start()
 
 
 def _port_is_free(port: int) -> bool:

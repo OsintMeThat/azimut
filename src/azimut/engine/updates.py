@@ -36,9 +36,15 @@ logger = logging.getLogger(__name__)
 # The binary each release attaches per system and machine (release.yml names
 # them). A pair missing here has no binary: macOS on Intel and Linux on ARM
 # install with pipx, so they only get the release page.
+#
+# These names are a contract with every copy already installed: the one-click
+# update looks for its own binary by this name in each later release's manifest
+# (engine/selfupdate.py). Renaming one sends every installed copy of that system
+# back to the manual download. Windows gets a plain Azimut.exe, the name people
+# download, pin and keep; the update keeps whatever name the file has since.
 ASSETS = {
     ("linux", "x86_64"): "azimut-linux-x86_64",
-    ("windows", "x86_64"): "azimut-windows-x86_64.exe",
+    ("windows", "x86_64"): "Azimut.exe",
     ("macos", "arm64"): "azimut-macos-arm64",
 }
 

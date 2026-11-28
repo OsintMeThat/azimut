@@ -145,8 +145,9 @@ describe('after the restart', () => {
     expect(afterRestart('', '0.3.4')).toBeNull();
   });
 
-  it('names the previous version the way the server keeps it', () => {
-    expect(oldName('/home/u/Apps/azimut-linux-x86_64')).toBe('azimut-linux-x86_64.old');
-    expect(oldName('C:\\Users\\u\\azimut-windows-x86_64.exe')).toBe('azimut-windows-x86_64.old.exe');
+  it('names the previous version the way the server keeps it, after its version', () => {
+    expect(oldName('/home/u/Apps/azimut-linux-x86_64', '0.3.4')).toBe('azimut-linux-x86_64-0.3.4.old');
+    expect(oldName('C:\\Users\\u\\Azimut.exe', '0.3.4')).toBe('Azimut-0.3.4.old.exe');
+    expect(oldName('C:\\Users\\u\\Mon Azimut.exe', '0.3.4')).toBe('Mon Azimut-0.3.4.old.exe');
   });
 });

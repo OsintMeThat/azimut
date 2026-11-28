@@ -24,8 +24,11 @@ export const selfUpdate = $state({
   install: null,
 });
 
-/** The restart after the press: '' none, 'restarting' waiting, 'lost' it did not come back. */
-export const restart = $state({ phase: '', version: '' });
+/**
+ * The restart after the press: '' none, 'restarting' waiting, 'lost' it did not come
+ * back. `slow` once it takes longer than a usual start.
+ */
+export const restart = $state({ phase: '', version: '', slow: false });
 
 /** Kept across the reload, so the tab that comes back can say how it went. */
 export const MARK = 'azimut:update-installing';
@@ -117,10 +120,18 @@ export async function setAutoDownload(on) {
  * Wait for the server to come back, then reload. Back on the new version, or on the
  * old one after a swap that failed: the reloaded tab says which (announceRestart).
  */
-async function waitForVersion(version, { tries = 120, every = 1000 } = {}) {
+/**
+ * A minute before saying it is slower than usual, two before saying it did not come
+ * back. A first start on Windows unpacks the whole program while the antivirus reads
+ * each file, so past that the tab keeps listening, more slowly, and still reloads if
+ * Azimut answers.
+ */
+async function waitForVersion(version, { slow = 60, tries = 120, every = 1000, after = 5000 } = {}) {
   let wentDown = false;
-  for (let i = 0; i < tries; i += 1) {
-    await sleep(every);
+  for (let i = 0; ; i += 1) {
+    if (i === slow) restart.slow = true;
+    if (i === tries) restart.phase = 'lost';
+    await sleep(i < tries ? every : after);
     let running = '';
     try {
       const answer = await fetch('/api/health', { cache: 'no-store' });
@@ -134,7 +145,6 @@ async function waitForVersion(version, { tries = 120, every = 1000 } = {}) {
       return;
     }
   }
-  restart.phase = 'lost';
 }
 
 export async function installNow() {
@@ -149,6 +159,7 @@ export async function installNow() {
   updateState.show = false;
   restart.phase = 'restarting';
   restart.version = answer.version;
+  restart.slow = false;
   try {
     localStorage.setItem(MARK, answer.version);
   } catch {
