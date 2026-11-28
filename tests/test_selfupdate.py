@@ -569,7 +569,9 @@ def test_a_running_binary_can_be_swapped(tmp_path):
         source = Path(shutil.which("sleep") or "/bin/sleep")
         held = tmp_path / "held"
         args = ["30"]
-    shutil.copy2(source, held)
+    # the bytes and the run bit only: macOS refuses to copy a system program's protected flags
+    shutil.copyfile(source, held)
+    held.chmod(0o755)
     staged = tmp_path / ("held.new" + held.suffix)
     staged.write_bytes(b"the new one")
     running = subprocess.Popen([str(held), *args], stdout=subprocess.DEVNULL)
@@ -584,16 +586,26 @@ def test_a_running_binary_can_be_swapped(tmp_path):
 
 def test_the_new_binary_starts_afresh_with_the_same_arguments(monkeypatch):
     seen: dict = {}
+    class Ended(Exception):
+        """os._exit, which never returns: the process ends there."""
+
+    def end(code):
+        seen.update(code=code)
+        raise Ended
+
     if os.name == "nt":
         monkeypatch.setattr(
             selfupdate.subprocess, "Popen", lambda cmd, env: seen.update(cmd=cmd, env=env)
         )
-        monkeypatch.setattr(selfupdate.os, "_exit", lambda code: seen.update(code=code))
+        monkeypatch.setattr(selfupdate.os, "_exit", end)
     else:
         monkeypatch.setattr(
             selfupdate.os, "execve", lambda path, cmd, env: seen.update(path=path, cmd=cmd, env=env)
         )
-    selfupdate.relaunch(["/apps/azimut", "--no-browser", "--port", "8477"])
+    try:
+        selfupdate.relaunch(["/apps/azimut", "--no-browser", "--port", "8477"])
+    except Ended:
+        assert seen["code"] == 0
     assert seen["cmd"] == ["/apps/azimut", "--no-browser", "--port", "8477"]
     assert seen["env"][selfupdate.RESET_ENV] == "1"
 
