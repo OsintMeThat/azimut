@@ -117,10 +117,16 @@ export async function setAutoDownload(on) {
  * Wait for the server to come back, then reload. Back on the new version, or on the
  * old one after a swap that failed: the reloaded tab says which (announceRestart).
  */
-async function waitForVersion(version, { tries = 120, every = 1000 } = {}) {
+/**
+ * Five minutes before saying it did not come back: a first start on Windows unpacks
+ * the whole program while the antivirus reads each file. Past that the tab keeps
+ * listening, more slowly, and still reloads if Azimut answers.
+ */
+async function waitForVersion(version, { tries = 300, every = 1000, after = 5000 } = {}) {
   let wentDown = false;
-  for (let i = 0; i < tries; i += 1) {
-    await sleep(every);
+  for (let i = 0; ; i += 1) {
+    if (i === tries) restart.phase = 'lost';
+    await sleep(i < tries ? every : after);
     let running = '';
     try {
       const answer = await fetch('/api/health', { cache: 'no-store' });
@@ -134,7 +140,6 @@ async function waitForVersion(version, { tries = 120, every = 1000 } = {}) {
       return;
     }
   }
-  restart.phase = 'lost';
 }
 
 export async function installNow() {

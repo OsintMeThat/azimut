@@ -39,7 +39,7 @@ from typing import Any, Callable
 import httpx
 
 from .. import __version__
-from . import releasesign, updates
+from . import releasesign, updates, workspacelock
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,12 @@ _expected: releasesign.Asset | None = None
 _stop_server: Callable[[], None] | None = None
 _armed: list[str] | None = None
 _cancel = threading.Event()
+_finish_lock = threading.Lock()
+#: Set once the swap has begun, whichever thread began it (launcher.py's watchdog
+#: waits on it before taking over from a server that will not stop).
+finishing = threading.Event()
+#: How long the exit work may take before the swap goes ahead without it.
+EXIT_WORK_SECONDS = 10
 
 
 class UpdateRefused(RuntimeError):
@@ -425,6 +431,7 @@ def install(port: int) -> dict[str, Any]:
         discard()
         raise UpdateRefused("The downloaded version changed on disk; download it again.")
     _armed = [str(binary), "--no-browser", "--port", str(port)]
+    say(f"Azimut {__version__} is stopping to install {version}...")
     stop = _stop_server
     # a moment's grace so the answer reaches the tab before the server goes
     threading.Timer(0.3, stop).start()
@@ -479,54 +486,76 @@ def relaunch(command: list[str]) -> None:
     os.execve(command[0], command, environment)
 
 
+def _exit_work(timeout: float = EXIT_WORK_SECONDS) -> None:
+    """What a normal exit would do, within ``timeout``: the workspace lock first,
+    the one thing the new version needs released, then the rest of the exit
+    handlers, which must not hold the update back if one of them hangs."""
+    workspacelock.release()
+    worker = threading.Thread(target=atexit._run_exitfuncs, name="azimut-exit-work", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        say("Some exit work is still running; installing without waiting for it.")
+
+
 def finish() -> None:
     """After the server has stopped: swap the files and start the new binary.
 
+    The launcher calls it once its server returns, and its watchdog calls it if the
+    server does not; the second call waits for the first, which ends this process.
     Exit work runs first (the workspace lock, staged exports), since after the swap
     this process must import nothing. A swap that fails starts the old binary again,
     so the tab comes back either way and says what happened."""
+    with _finish_lock:
+        _finish()
+
+
+def _finish() -> None:
     global _armed
     command, _armed = _armed, None
     if command is None:
         return
+    finishing.set()
     binary = Path(command[0])
     staged, old = staged_path(binary), old_path(binary, __version__)
+    say("Azimut has stopped. Installing...")
     _settle()
-    atexit._run_exitfuncs()
+    _exit_work()
     try:
         swap(binary, staged, old)
         swapped = True
     except OSError as exc:
         swapped = False
-        _say(f"The update could not be installed ({exc}). Azimut {__version__} starts again.")
+        say(f"The update could not be installed ({exc}). Azimut {__version__} starts again.")
     if swapped:
-        _say(f"Installing Azimut {_state.get('version')}... done. Previous version kept as {old.name}.")
+        say(f"Installing Azimut {_state.get('version')}... done. Previous version kept as {old.name}.")
     if not binary.exists():
-        _say(f"Rename {old.name} back to {binary.name} to start Azimut.")
+        say(f"Rename {old.name} back to {binary.name} to start Azimut.")
         time.sleep(30)
         os._exit(1)
+    say(f"Starting Azimut {_state.get('version') if swapped else __version__} in this window...")
     try:
         relaunch(command)
     except OSError as exc:
         # the new binary would not start at all: the old one goes back and starts instead
-        _say(f"Azimut {_state.get('version')} would not start ({exc}).")
+        say(f"Azimut {_state.get('version')} would not start ({exc}).")
         if swapped:
             try:
                 _replace(binary, staged)
                 _replace(old, binary)
             except OSError:
-                _say(f"Rename {old.name} back to {binary.name} to start Azimut.")
+                say(f"Rename {old.name} back to {binary.name} to start Azimut.")
                 time.sleep(30)
                 os._exit(1)
         try:
             relaunch(command)
         except OSError as again:
-            _say(f"Azimut could not start again ({again}). Start it yourself.")
+            say(f"Azimut could not start again ({again}). Start it yourself.")
             time.sleep(30)
             os._exit(1)
 
 
-def _say(line: str) -> None:
+def say(line: str) -> None:
     """A line in the console, which a closed or broken console must not stop."""
     try:
         print(line, flush=True)

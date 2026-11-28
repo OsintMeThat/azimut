@@ -22,7 +22,8 @@
 >
   {#if lost}
     <p class="sub">
-      It did not answer within two minutes. Start Azimut again. If it will not start, rename
+      It did not answer within five minutes; this tab still reloads if it does. Otherwise
+      start Azimut again, and if it will not start, rename
       <span class="mono">{oldName(program, appInfo.version)}</span> back to <span class="mono">{program}</span>.
     </p>
   {:else}

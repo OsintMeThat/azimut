@@ -110,13 +110,21 @@ describe('the press is the say-so for an install', () => {
     expect(state.uiState.toasts.at(-1).message).toContain('media download');
   });
 
-  it('says it lost Azimut when nothing answers for two minutes', async () => {
+  it('says it lost Azimut after five minutes, and still reloads when it answers later', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    const health = vi.fn().mockRejectedValue(new TypeError('offline'));
+    vi.stubGlobal('fetch', health);
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
     api.post.mockResolvedValue({ restarting: true, version: '0.3.5' });
     await store.installNow();
     await vi.advanceTimersByTimeAsync(121_000);
+    expect(store.restart.phase).toBe('restarting'); // a slow first start on Windows is not lost yet
+    await vi.advanceTimersByTimeAsync(185_000);
     expect(store.restart.phase).toBe('lost');
+    health.mockResolvedValue({ json: async () => ({ status: 'ok', version: '0.3.5' }) });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(reload).toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 });

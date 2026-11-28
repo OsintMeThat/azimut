@@ -109,6 +109,7 @@ def binary(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(selfupdate, "_armed", None)
     monkeypatch.setattr(selfupdate, "_stop_server", None)
     monkeypatch.setattr(selfupdate, "_writable", {})
+    monkeypatch.setattr(selfupdate, "finishing", threading.Event())
     return program.resolve()
 
 
@@ -687,3 +688,94 @@ def test_a_stop_for_restart_ends_the_event_streams_and_lets_the_port_go(tmp_path
         [sys.executable, "-c", STOP_PROBE, ending], capture_output=True, text=True, timeout=90, env=env
     )
     assert done.stdout.strip().splitlines()[-1:] == [expected], done.stderr[-2000:]
+
+
+
+# -- a server that will not stop ---------------------------------------------------
+
+
+class StuckServer:
+    """uvicorn's server as the stop sees it, one whose run never returns."""
+
+    should_exit = False
+    force_exit = False
+
+
+def test_the_watchdog_installs_when_the_server_will_not_return(monkeypatch, capfd):
+    """Seen on Windows: the server stopped answering but never returned, so the
+    swap never came. The watchdog goes ahead, and says where every thread stood."""
+    from azimut import launcher
+    from azimut.api import events
+
+    monkeypatch.setattr(launcher, "RESTART_GRACE", 0.05)
+    monkeypatch.setattr(launcher, "WATCHDOG_EXTRA", 0.05)
+    monkeypatch.setattr(events, "end_streams", lambda: None)
+    monkeypatch.setattr(selfupdate, "finishing", threading.Event())
+    took_over = threading.Event()
+    monkeypatch.setattr(selfupdate, "finish", took_over.set)
+    server = StuckServer()
+    launcher._stop_for_restart(server)
+    assert server.should_exit is True
+    assert took_over.wait(5)
+    said = capfd.readouterr()
+    assert "taking too long to stop" in said.out
+    assert "Thread" in said.err  # every thread's stack, for the bug report
+
+
+def test_the_watchdog_stands_down_once_the_install_has_begun(monkeypatch):
+    from azimut import launcher
+    from azimut.api import events
+
+    monkeypatch.setattr(launcher, "RESTART_GRACE", 0.05)
+    monkeypatch.setattr(launcher, "WATCHDOG_EXTRA", 0.05)
+    monkeypatch.setattr(events, "end_streams", lambda: None)
+    begun = threading.Event()
+    begun.set()
+    monkeypatch.setattr(selfupdate, "finishing", begun)
+    called = []
+    monkeypatch.setattr(selfupdate, "finish", lambda: called.append(True))
+    launcher._stop_for_restart(StuckServer())
+    __import__("time").sleep(0.5)
+    assert called == []
+
+
+def test_the_server_and_the_watchdog_install_once_between_them(key, binary, tried, relaunched):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    both = [threading.Thread(target=selfupdate.finish) for _ in range(2)]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(10)
+    assert relaunched == [[str(binary), "--no-browser", "--port", "8477"]]
+    assert binary.read_bytes() == NEW
+
+
+def test_exit_work_that_hangs_does_not_hold_the_install_back(key, binary, tried, monkeypatch):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    from azimut.engine import workspacelock
+
+    released = []
+    monkeypatch.setattr(workspacelock, "release", lambda: released.append(True))
+    monkeypatch.setattr(selfupdate.atexit, "_run_exitfuncs", threading.Event().wait)
+    monkeypatch.setattr(selfupdate, "EXIT_WORK_SECONDS", 0.2)
+    started = []
+    monkeypatch.setattr(selfupdate, "relaunch", started.append)
+    selfupdate.finish()
+    assert released == [True]  # the lock the new version needs, first and whatever else hangs
+    assert binary.read_bytes() == NEW
+    assert len(started) == 1
+
+
+def test_the_console_says_each_step(key, binary, tried, relaunched, capsys):
+    prepare(Release(key))
+    armed_server()
+    selfupdate.install(8477)
+    selfupdate.finish()
+    out = capsys.readouterr().out
+    for step in ("is stopping to install 9.9.9", "Azimut has stopped. Installing", "Installing Azimut 9.9.9... done",
+                 "Starting Azimut 9.9.9 in this window"):
+        assert step in out
