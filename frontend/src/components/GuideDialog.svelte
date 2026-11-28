@@ -553,6 +553,10 @@
           onpressed={pressed}
           onback={stepBack}
           onchoose={pickNode}
+          onjourney={(id) => {
+            const entry = MENU_ITEMS.find((one) => one.id === `journey:${id}`);
+            if (entry) choose(entry);
+          }}
           onshow={showMe}
           onexample={tryExample}
           onbegin={begin}

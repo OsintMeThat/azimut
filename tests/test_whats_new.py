@@ -28,7 +28,7 @@ def _entry() -> dict:
 
 def test_the_version_being_made_has_a_whats_new():
     entry = _entry()
-    assert 1 <= len(entry["pages"]) <= 5
+    assert 1 <= len(entry["pages"]) <= 6
 
 
 @pytest.mark.skipif(not os.environ.get("AZIMUT_RELEASE"), reason="only a release refuses a draft")

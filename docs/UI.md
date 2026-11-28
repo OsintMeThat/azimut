@@ -245,7 +245,8 @@ presses *Read the guide* on it, which opens the guide on its start page.
   import to the published thread, through the scene it is marked as, the To-do, the pill
   and the leads on the map; a layer of your own drawn, a proof put on it and shared; a
   Map plate from its ground to its export; an article written with its map and
-  published; a search with Find on the 1901 photo of Half Dome; and an analyzer of your
+  published; that article sent to osintmethat.com for review, read there by people who
+  give feedback and put online only if it passes; a search with Find on the 1901 photo of Half Dome; and an analyzer of your
   own built in Detect, proved on two passes, run once or as a routine),
   then the **workspaces** with their tools as tabs, then the
   **reference**: every key by where it is pressed, Settings (a tab per section of its
@@ -288,8 +289,9 @@ presses *Read the guide* on it, which opens the guide on its start page.
   per kind of file says on every step which way is read, *A photo* or *A video*. *Next*
   (*Done* on a field to fill) brings the next step in under a line saying where the press landed: the To-do on the
   right, Satellite with the photo beside the map. A question (*Where?*, *Does it match?*) is asked
-  over its screen, blurred, its answers as cards; what may be skipped is marked
-  optional, and a step's tip stands in the bubble from its first action. A screen can
+  over its screen, blurred, its answers as cards, one of which may open a journey of its
+  own rather than branch (*OSINT Me That* under the article's *Where to?*, so the trail
+  keeps its three rows); what may be skipped is marked optional, and a step's tip stands in the bubble from its first action. A screen can
   play a short film in place of its picture (Horizon's photo fading into the terrain, leads
   dropped on the map, a passage dragged on Inspect's bar, boxes drawn on a proof). Under the stage, a trail
   (`components/JourneyTrail.svelte`): a waypoint per step with its tool's icon (numbered
@@ -348,7 +350,7 @@ presses *Read the guide* on it, which opens the guide on its start page.
   focuses the front door's name field. It is hard to leave by accident: the veil does
   nothing, Escape asks first, and only Skip or the last page end it; its page is kept
   as it turns, so a reload or the next start resumes there.
-- **A new version opens with What's new** in the same card: up to five pages from
+- **A new version opens with What's new** in the same card: up to six pages from
   `lib/whatsNew.json`, newest version first for someone who skipped one, with no
   button that leaves for a tool, since that would end the reading on its first page.
   A page may play a reel (`NewsReel.svelte`, `lib/newsReel.js`): a few beats fading one

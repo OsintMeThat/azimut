@@ -5784,6 +5784,59 @@ const ARTICLE_STAGES = [
     },
   },
   {
+    // For review pressed on the article: what leaves, what stays, who signs it, and Export;
+    // left open for the file written next
+    shot: 'article-review',
+    from: 'article-page-public',
+    after: false,
+    window: { width: 1400, height: 1020 },
+    clip: '.shell',
+    focus: ['[role="dialog"]'],
+    async run({ go, page }) {
+      await openArticle(go, page);
+      await exportOpen(page);
+      await exportAs(page, 'review');
+      await seen(page, '.review-groups').waitFor({ timeout: 60_000 });
+      await seen(page, '[data-guide="notebook.review-author"] input').fill('your-name');
+      await page.evaluate(() => document.activeElement?.blur?.());
+      await page.waitForTimeout(800);
+    },
+  },
+  {
+    // Export pressed: the file written, and where to send it
+    shot: 'article-review-sent',
+    from: 'article-review',
+    window: { width: 1400, height: 1020 },
+    clip: '.shell',
+    focus: ['[role="dialog"]'],
+    async run({ page }) {
+      await seen(page, '[data-guide="notebook.export-go"]').click();
+      await seen(page, '.review-done').waitFor({ timeout: 120_000 });
+      await page.waitForTimeout(800);
+    },
+  },
+  {
+    // osintmethat.com's Contribute page, where a file For review goes: what happens next, and the form
+    shot: 'contribute',
+    window: { width: 1400, height: 900 },
+    clip: '#guide-result',
+    crop: 'full',
+    settle: 3000,
+    async run({ page }) {
+      await page.goto('https://osintmethat.com/contribute/', { waitUntil: 'load' });
+      // its pictures load as they come into view: every one now, so none is left grey
+      await page.evaluate(() => document.querySelectorAll('img[loading="lazy"]').forEach((img) => (img.loading = 'eager')));
+      await page.evaluate(() => {
+        const form = document.getElementById('c-send');
+        window.scrollTo(0, form ? form.getBoundingClientRect().top + window.scrollY - 40 : 0);
+        const frame = document.createElement('div');
+        frame.id = 'guide-result';
+        Object.assign(frame.style, { position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh', pointerEvents: 'none' });
+        document.body.append(frame);
+      });
+    },
+  },
+  {
     // WordPress draft pressed, no site connected: the way to Settings
     shot: 'article-export-wp',
     window: DESK,

@@ -1,0 +1,24 @@
+{
+  "width": 1049,
+  "height": 692,
+  "anchors": {
+    "notebook.format-review": {
+      "x": 628.5,
+      "y": 128.4,
+      "w": 79.2,
+      "h": 23.3
+    },
+    "notebook.review-author": {
+      "x": 263.6,
+      "y": 473.4,
+      "w": 522,
+      "h": 57.2
+    },
+    "notebook.export-go": {
+      "x": 718.6,
+      "y": 614.2,
+      "w": 67,
+      "h": 31.2
+    }
+  }
+}
