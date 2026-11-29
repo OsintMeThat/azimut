@@ -12,6 +12,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
+from azimut import layout
 from azimut.engine import maplayers, notefill, notelook, notes_html, notes_maps, notes_web
 from azimut.engine.notelook import NoteLook
 
@@ -300,6 +301,9 @@ def test_a_web_maps_row_shows_its_grounds_picture_and_where_it_was_published(cli
     note = _note_with(client, cid, f"::: map\nlayer: Nothing\nground: {ground}\n:::\n", title="Road map")
     client.put(f"/api/cases/{cid}/notes/{note['id']}/look", json={"style": "article", "web": "map"})
     _note_with(client, cid, "Words.", title="Plain")
+    # as Windows writes them, every line ended with CRLF: the card still finds the map's ground
+    for file in layout.notes(case.path).rglob("*.md"):
+        file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     rows = {row["title"]: row for row in client.get(f"/api/cases/{cid}/notes/index").json()["items"]}
     assert "map" not in rows["Plain"]
     assert rows["Road map"]["map"] == {"picture": "media/ground.png", "address": ""}

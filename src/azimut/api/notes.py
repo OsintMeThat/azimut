@@ -386,10 +386,12 @@ def _notes_on_disk(case: Case) -> Iterator[_Listed]:
 
 
 def _read_head(file: Path) -> str:
-    """A note's text, up to the bound one listing reads of it."""
+    """A note's text, up to the bound one listing reads of it, its lines ended as the app reads
+    them: Windows writes a note's lines with CRLF, and a "\r" left on each line hid its blocks
+    (a web map's ground, its tasks) from the card."""
     try:
         with file.open("rb") as handle:
-            return handle.read(MAX_READ_BYTES).decode("utf-8", errors="replace")
+            return handle.read(MAX_READ_BYTES).decode("utf-8", errors="replace").replace("\r\n", "\n")
     except OSError:
         return ""
 
