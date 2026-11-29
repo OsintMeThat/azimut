@@ -846,7 +846,7 @@ def _build(case: "Case", found: Contents, staging: Path) -> "Case":
     graph = SqliteCase(db)
     filed = {rel: _file_unfiled(graph, tool, rel, label) for rel, label in found.unfiled.items()}
     look = found.look
-    logo = _file_logo(graph, tool) if found.logo else ""
+    logo = _file_logo(graph, root) if found.logo else ""
     if logo:
         look = look.model_copy(update={"author_image": logo})
     _write_note(graph, found.note_id, look)
@@ -1013,13 +1013,14 @@ def _file_unfiled(graph: SqliteCase, tool: Path, rel: str, label: str) -> str:
                          by="review-export")
 
 
-def _file_logo(graph: SqliteCase, tool: Path) -> str:
+def _file_logo(graph: SqliteCase, root: Path) -> str:
     """The exporter's logo filed in the copy as a picture, which the author's picture names."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    name = layout.visible_filename(f"author-{stamp}", ".png")
-    shutil.copyfile(config.signature_path(), tool / "media" / name)
-    return _file_picture(graph, tool, f"media/{name}", "Author", {"type": "upload", "original_name": "logo.png"},
-                         by="review-export")
+    path = layout.media(root) / layout.visible_filename(f"author-{stamp}", ".png")
+    shutil.copyfile(config.signature_path(), path)
+    tool = layout.tool_root(root)
+    return _file_picture(graph, tool, path.relative_to(tool).as_posix(), "Author",
+                         {"type": "upload", "original_name": "logo.png"}, by="review-export")
 
 
 #: A link written in a note: its words and its address, an image's left alone.
