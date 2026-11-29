@@ -2927,17 +2927,20 @@
    * so the system clipboard says which came last: the marked text pastes the
    * marks, from this tab or another, and an image there means it was copied since.
    * When the copy could not be written there, the older rule stands: a copy made
-   * here without leaving the window wins, and leaving it hands the chord back.
+   * here without leaving the window wins, over an image or marks copied before it,
+   * and leaving it hands the chord back.
    * Nothing is pasted into a field being typed in, nor behind a dialog.
    */
   function onPaste(e) {
     if (uiState.tool !== 'proof' || modalOpen || isTextTarget(e.target) || middleClickPaste()) return;
     const marked = readClip(e.clipboardData?.getData?.('text/plain') ?? '');
     const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
-    if (marked) {
+    // copied here since, and not written there: whatever the system clipboard holds is older
+    const unwritten = Boolean(clipboard) && shapeCopyFresh && !clipOnSystem;
+    if (marked && !unwritten) {
       e.preventDefault();
       pasteClip(marked.id === clipboard?.id ? clipboard : marked);
-    } else if (clipboard && (!item || (shapeCopyFresh && !clipOnSystem))) {
+    } else if (clipboard && (!item || unwritten)) {
       e.preventDefault();
       pasteClip(clipboard);
     } else if (item) {

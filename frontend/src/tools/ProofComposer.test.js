@@ -501,8 +501,11 @@ describe('Proof Composer pasted images', () => {
     // written there as marked text, which then says which copy came last.
     const body = bodyOfFn('onPaste');
     expect(body).toContain("const marked = readClip(e.clipboardData?.getData?.('text/plain') ?? '');");
-    expect(body).toContain('} else if (clipboard && (!item || (shapeCopyFresh && !clipOnSystem))) {');
-    expect(body.indexOf('if (marked)')).toBeLessThan(body.indexOf('addPastedImage'));
+    // a copy the system clipboard could not take outranks what it holds, marks copied earlier included
+    expect(body).toContain('const unwritten = Boolean(clipboard) && shapeCopyFresh && !clipOnSystem;');
+    expect(body).toContain('if (marked && !unwritten) {');
+    expect(body).toContain('} else if (clipboard && (!item || unwritten)) {');
+    expect(body.indexOf('if (marked && !unwritten)')).toBeLessThan(body.indexOf('addPastedImage'));
     expect(source).toContain('await navigator.clipboard.writeText(clipText(copy));');
     expect(source).toContain('shapeCopyFresh = true;');
   });
