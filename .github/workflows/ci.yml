@@ -21,7 +21,9 @@ jobs:
   backend:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 40, not 30: by 0.3.4 a Linux or macOS box ran the whole suite in 24 to 30
+    # minutes, and a slow runner stopped one at 99% with nothing failed.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -32,8 +34,8 @@ jobs:
         # swaps directories, and Windows won't delete an open file.
         #
         # `tests` is what each box runs. Everywhere but Windows that is the whole
-        # suite in one job, because -n auto finishes it in about three minutes.
-        # Windows pays roughly eight times as much per test — every one of these
+        # suite in one job (24 to 30 minutes by 0.3.4, hence the 40-minute bound).
+        # Windows pays several times as much per test — every one of these
         # builds a case, and a case is a database, folders and files — so it is the
         # one box that runs the suite in pieces, and the pieces are cut on measured
         # cost rather than on the alphabet. Neither signal predicts Windows alone:
@@ -61,6 +63,9 @@ jobs:
         # no longer decides a job's length. Anyone re-cutting these should start
         # from the `--durations` lines the Windows jobs print and prove it there.
         #
+        # The first piece (test_[a-b]*, test_[j-l]*, test_m[a-d]*) then ran 29 minutes
+        # one run and past 30 the next, so test_[a-b]* became a piece of its own.
+        #
         # By 0.3.4 the Notebook's tests had grown test_n* to 1,850 tests, and the
         # piece holding them with test_m[f-z]* and test_[o-p]* passed 30 minutes on
         # two runs in a row, so test_n* became a piece of its own. Its files import
@@ -82,35 +87,39 @@ jobs:
             os: macos-latest
             python: "3.12"
             tests: tests
-          - name: Backend (windows-latest, py3.12, 1/8)
+          - name: Backend (windows-latest, py3.12, 1/9)
             os: windows-latest
             python: "3.12"
-            tests: tests/test_[a-b]*.py tests/test_[j-l]*.py tests/test_m[a-d]*.py
-          - name: Backend (windows-latest, py3.12, 2/8)
+            tests: tests/test_[a-b]*.py
+          - name: Backend (windows-latest, py3.12, 2/9)
+            os: windows-latest
+            python: "3.12"
+            tests: tests/test_[j-l]*.py tests/test_m[a-d]*.py
+          - name: Backend (windows-latest, py3.12, 3/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[c-f]*.py
-          - name: Backend (windows-latest, py3.12, 3/8)
+          - name: Backend (windows-latest, py3.12, 4/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[g-h]*.py tests/test_me*.py
-          - name: Backend (windows-latest, py3.12, 4/8)
+          - name: Backend (windows-latest, py3.12, 5/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_i*.py tests/test_t[i-z]*.py tests/test_[u-z]*.py
-          - name: Backend (windows-latest, py3.12, 5/8)
+          - name: Backend (windows-latest, py3.12, 6/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_m[f-z]*.py tests/test_[o-p]*.py
-          - name: Backend (windows-latest, py3.12, 6/8)
+          - name: Backend (windows-latest, py3.12, 7/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_n*.py
-          - name: Backend (windows-latest, py3.12, 7/8)
+          - name: Backend (windows-latest, py3.12, 8/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[q-r]*.py tests/test_s[a-g]*.py tests/test_t[a-h]*.py
-          - name: Backend (windows-latest, py3.12, 8/8)
+          - name: Backend (windows-latest, py3.12, 9/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_s[h-z]*.py
