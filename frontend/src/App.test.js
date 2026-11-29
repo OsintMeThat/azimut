@@ -58,7 +58,8 @@ describe('Add event, from every tool', () => {
 describe('the ? in the topbar', () => {
   it('opens the guide over the tool it was pressed from, on every tool', () => {
     expect(markup).toContain('onclick={() => openGuide(uiState.tool)}');
-    expect(markup).toMatch(/\{#if uiState\.guide\}\s*<GuideDialog at=\{uiState\.guide\.at\} onclose=\{\(\) => \(uiState\.guide = null\)\} \/>/);
+    // keyed on the request, so a search hit or Go to opened while it shows lands where it points
+    expect(markup).toMatch(/\{#if uiState\.guide\}\s*\{#key uiState\.guide\}\s*<GuideDialog at=\{uiState\.guide\.at\} place=\{uiState\.guide\.place\} onclose=\{\(\) => \(uiState\.guide = null\)\} \/>/);
     // no Guide tab any more, so nothing hides the mark
     expect(markup).not.toContain("uiState.tool !== 'guide'");
     expect(source).not.toContain("tools/Guide.svelte");

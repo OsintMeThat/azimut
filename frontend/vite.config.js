@@ -38,6 +38,7 @@ export default defineConfig({
   resolve: process.env.VITEST ? { conditions: ['browser'] } : {},
   test: {
     include: ['src/**/*.test.js'],
+    setupFiles: ['./vitest.setup.js'],
   },
   // The map engine parses GeoJSON in a web worker, and asks for it by a URL it
   // builds at runtime (`new URL('./maplibre-gl-worker.mjs', import.meta.url)`).
