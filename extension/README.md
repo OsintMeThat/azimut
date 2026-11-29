@@ -35,8 +35,7 @@ It supports seven flows:
 - On Azimut's Google basemap, the in-app Capture button requests the current
   tab image without a screen-share prompt.
 - When Post publishes, it can open X or Bluesky with the thread already
-  typed, the proof attached and the pictures described when you wrote their alt
-  text, or open the reply box under the source post. It
+  typed and the proof attached, or open the reply box under the source post. It
   never presses Post: the composer is left filled, and publishing stays a human act.
   Once you have sent it, it offers Azimut the link of your post.
 - When Reverse Search opens an engine, it can hand the picture to the engine's
@@ -423,8 +422,8 @@ and the button is yours.
 
 **The banner.** While it works, the tab shows a small Azimut card in its top right
 corner with the step under way: *Filling your post…*, *Bringing the pictures from
-Azimut…* while the files come from the case, then *Post 2 of 3…*, *Adding pictures
-2 of 4…* and *Describing the pictures…*. It ends on *Ready. Check it, then press
+Azimut…* while the files come from the case, then *Post 2 of 3…* and *Adding
+pictures 2 of 4…*. It ends on *Ready. Check it, then press
 Post.* (or *Reply*), which fades after six seconds, or on *Stopped:* and the reason,
 which stays until you close it, with *The rest is on your clipboard.* when the
 extension put it there. A reply of several posts waits on your Reply in the words of
@@ -432,14 +431,9 @@ the notification. The card takes no click but its own ×, presses nothing on the
 and shrinks to a dot once you type in the composer; press the dot to read it again.
 It runs with the filling, so it asks for no permission of its own.
 
-**Pictures' descriptions.** When Post's **Alt text** box is ticked, each picture
-goes with its text. Once every post is in, the extension opens each picture's
-description (X's *Add description*, Bluesky's *ALT*), types the text and saves it.
-The only button it presses there is the one that keeps the description. If a
-picture offers no such control, its post keeps no description, the rest of the
-thread goes in all the same, and Azimut is told which post was missed (`alt-2`).
-Post's **Copy** beside each text is there for those, and for posting by hand. On X,
-the only trace of a description once posted is the small *ALT* badge on the picture.
+**Pictures' descriptions** stay yours to add. With Post's **Alt text** box ticked,
+press **Copy** beside a picture's text and paste it into the picture's description
+in the composer (X's *Add description*, Bluesky's *ALT*).
 
 **Reply under the source** opens the source post's own page instead, presses its
 reply button and fills the reply box that opens, the thread under it. Only an X
@@ -463,11 +457,9 @@ link, and keeps it only if you say so. For a thread it is the first post's link,
 for a reply the first reply's. On Bluesky this works only where the page shows a
 link to the post and names your account; otherwise nothing is sent.
 
-**Where it stopped.** When a hand-off stops short, or a picture's description did
-not go in, the notification says why, and
+**Where it stopped.** When a hand-off stops short, the notification says why, and
 Azimut gets a short report to paste into a bug report: the extension version and the site,
-the step (`open-reply`, `fill-1`, `add-2`, `alt-1`, `catch-link`), the posts whose
-pictures kept no description (`Missed: alt-1`), how many nodes each of the
+the step (`open-reply`, `fill-1`, `add-2`, `catch-link`), how many nodes each of the
 extension's selectors found there, and the test ids of the buttons in the dialog. It
 holds no word of the page, no handle, no post and no address beyond the site. The
 same lines go to the extension's console (`about:debugging` → This Firefox → Inspect).

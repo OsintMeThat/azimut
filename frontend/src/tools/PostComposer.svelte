@@ -2571,7 +2571,7 @@
    * app with its own pairing token, so no case file passes through the page.
    */
   function handoffPayload(firstText = tweet1, site = target) {
-    const handed = handoffThread([
+    return handoffThread([
       { text: bidiSafe(firstText, site), files: firstFiles() },
       ...(mediaEnabled && mediaType !== 'none'
         ? [{ text: bidiSafe(tweet2Text(), site), files: mediaPaths }]
@@ -2581,8 +2581,6 @@
         files: tweet.mediaPaths,
       })),
     ]);
-    // each picture's text beside its file, while the box is on
-    return altOn ? { ...handed, posts: withAltTexts(handed.posts, altRecord(altTexts, altPictures) ?? {}) } : handed;
   }
 
   /**
@@ -2654,12 +2652,17 @@
 
   // ---- the thread preview (post/ThreadPreview.svelte) ------------------------------
   // Write or Preview over the thread's column. The preview reads the posts as the
-  // extension would get them, and only while it is shown. A new post opens on Write, a
-  // saved one on Preview when it is Posted at opening (`loadDraft`), and nothing of the
-  // choice is kept. A recap map still to make shows the small preview its own column draws.
+  // extension would get them, and only while it is shown, with each picture's alt text
+  // while the box is on for its ALT badge. A new post opens on Write, a saved one on
+  // Preview when it is Posted at opening (`loadDraft`), and nothing of the choice is
+  // kept. A recap map still to make shows the small preview its own column draws.
   let previewing = $state(false);
   let recapShown = $state(null);
-  const previewed = $derived(previewing ? handoffPayload() : null);
+  const previewed = $derived.by(() => {
+    if (!previewing) return null;
+    const handed = handoffPayload();
+    return altOn ? { ...handed, posts: withAltTexts(handed.posts, altRecord(altTexts, altPictures) ?? {}) } : handed;
+  });
 
   let publishing = $state(false);
 

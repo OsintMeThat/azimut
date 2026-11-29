@@ -64,9 +64,9 @@ describe('the banner on the composer tab', () => {
     host().azimutSay({ kind: 'busy', text: 'Post 2 of 3…' });
     expect(said()).toBe('Azimut · Post 2 of 3…');
     // one banner, however many times it is put up
-    show({ kind: 'busy', text: 'Describing the pictures…' });
+    show({ kind: 'busy', text: 'Post 3 of 3…' });
     expect(document.querySelectorAll('azimut-banner')).toHaveLength(1);
-    expect(said()).toBe('Azimut · Describing the pictures…');
+    expect(said()).toBe('Azimut · Post 3 of 3…');
   });
 
   it('takes no press but its own close, and presses nothing on the page', () => {

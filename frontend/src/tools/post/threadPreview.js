@@ -163,7 +163,7 @@ export function previewText(target, text) {
  * A post's pictures as its preview shows them: each file a picture (`video` for a video)
  * on the thumbnail the case keeps for it, a proof's from the proofs list, else the file
  * itself, in a box sized before it loads; a video with no thumbnail shows no picture,
- * never its bytes. `alt` is the picture's text when the post hands one over.
+ * never its bytes. `alt` is the picture's text when the post carries one.
  */
 export function postPictures(files, { caseId = '', media = null, proofs = null, alt = null } = {}) {
   const proofThumbs = new Map((proofs ?? []).filter((row) => row?.png && row?.thumb).map((row) => [row.png, row.thumb]));

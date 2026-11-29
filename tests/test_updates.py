@@ -248,7 +248,7 @@ def test_update_endpoint_links_a_binary_to_its_download(client, monkeypatch, tmp
 # shipped file really changes, set the manifest to the current __version__ and
 # record the new digest here (the failing test prints it).
 EXTENSION_VERSION = "0.3.4"
-EXTENSION_PAYLOAD = "7ae7edb6b39d8f59a75da85840efc605bacc03d1d11b0ea6b817ca178aee798d"
+EXTENSION_PAYLOAD = "75f85cc81b4e35c9bc7d1c6bbffa18acca43c83a72e19de4596b74679d164b2a"
 
 # The digest itself lives in engine/extinstall.py, because the update button
 # compares the same number: what the app ships against what the installed folder

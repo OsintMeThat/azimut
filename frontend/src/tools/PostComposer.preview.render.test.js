@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 /**
  * The thread's preview inside Post, actually mounted: Preview stands in for the posts
- * being written and reads them as the extension would get them, the same texts, files
- * and alt texts, post by post; the platform picked switches its look and its limits; a
- * recap map still to make shows the column's small preview and is never made for it;
- * nothing is read from the case or the network to show it; and a new post opens on Write.
+ * being written and reads them as the extension would get them, the same texts and
+ * files, with each picture's alt text as its badge, post by post; the platform picked
+ * switches its look and its limits; a recap map still to make shows the column's small
+ * preview and is never made for it; nothing is read from the case or the network to
+ * show it; and a new post opens on Write.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';

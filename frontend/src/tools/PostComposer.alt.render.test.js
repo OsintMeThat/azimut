@@ -4,7 +4,7 @@
  * off by default. Off, the post is the one it always was: no field, the same draft and
  * the same hand-off. On, every picture of every post gets a field (never a video), with
  * its first words from the case, a counter against the platform's limit and Copy; the
- * draft keeps the texts by picture, and the extension takes them beside the files.
+ * draft keeps the texts by picture, and the extension gets the files without them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
@@ -292,7 +292,7 @@ describe('the box on', () => {
     expect(field('helicopters.png').value).toBe('Thirteen helicopters over a ridge');
   });
 
-  it('hands each picture\'s text to the extension beside its file', async () => {
+  it('hands the extension the files and keeps the texts for Copy', async () => {
     bridge.installed = '0.3.4';
     await mountPost();
     uiState.postProof = { ...PROOF };
@@ -303,9 +303,7 @@ describe('the box on', () => {
     await settle();
     const [message] = bridge.handOffPost.mock.calls[0];
     expect(Object.keys(message)).toEqual(['url', 'caseId', 'posts', 'draft']);
-    expect(message.posts).toEqual([
-      { text: expect.any(String), files: [PROOF.png], alt: { [PROOF.png]: 'Thirteen helicopters over a ridge' } },
-    ]);
+    expect(message.posts).toEqual([{ text: expect.any(String), files: [PROOF.png] }]);
   });
 });
 

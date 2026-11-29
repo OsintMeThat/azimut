@@ -140,6 +140,8 @@ The details follow, by what you do with them.
   and left out unless you keep them.
 - Publishing puts Azimut's home page online before any article, never over your
   own.
+- The capture extension no longer types the pictures' alt texts into X or Bluesky,
+  where it often missed and warned. Each text keeps its **Copy** in Post.
 
 ## Install or upgrade
 

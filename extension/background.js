@@ -382,26 +382,6 @@ async function handOff(payload) {
   return { ok: true, accepted: true };
 }
 
-/** The longest description a picture is handed (the app's `lib/postAlt.js` ALT_MAX). */
-const MAX_ALT = 2000;
-
-/**
- * A post's pictures' descriptions, as the app hands them (`alt`, a file's path to its
- * text): a bounded text for a file the post carries, and nothing else. A post without
- * one is handed over as it always was.
- */
-function altTexts(post, files) {
-  const given = post?.alt;
-  if (!given || typeof given !== "object" || Array.isArray(given)) return {};
-  const alt = {};
-  for (const path of files) {
-    const text = Object.hasOwn(given, path) ? given[path] : null;
-    // cut by character, never through the middle of one
-    if (typeof text === "string" && text.trim()) alt[path] = [...text.trim()].slice(0, MAX_ALT).join("");
-  }
-  return Object.keys(alt).length ? { alt } : {};
-}
-
 // --- the banner on the composer tab ---------------------------------------------
 //
 // While the hand-off works, the tab it opened shows Azimut's own banner (banner.js):
@@ -477,10 +457,10 @@ async function fillComposer(payload, backendUrl, token) {
     host: hostOf(payload.url),
     caseId: typeof payload.caseId === "string" ? payload.caseId : null,
     draft: payload.draft ?? null,
-    posts: (payload.posts ?? []).map((post) => {
-      const files = Array.isArray(post?.files) ? post.files.filter((path) => typeof path === "string") : [];
-      return { text: String(post?.text ?? ""), files, ...altTexts(post, files) };
-    }),
+    posts: (payload.posts ?? []).map((post) => ({
+      text: String(post?.text ?? ""),
+      files: Array.isArray(post?.files) ? post.files.filter((path) => typeof path === "string") : [],
+    })),
     reply: payload.reply === true,
     chain: false, // the posts go out one reply at a time
     done: 0, // posts filled so far
@@ -573,7 +553,6 @@ async function fillPosts(hand, posts, thread, backendUrl, token) {
         name: path.split("/").pop(),
         type: "application/octet-stream",
         parts: [],
-        ...(post.alt?.[path] ? { alt: post.alt[path] } : {}),
       };
     }),
   }));
@@ -608,31 +587,7 @@ async function fillPosts(hand, posts, thread, backendUrl, token) {
     world: "MAIN",
     files: ["handoff.js"],
   });
-  const result = done?.result ?? {};
-  // A thread that went in with a description missed goes on; a stop says it in its report.
-  if (!result.error && Array.isArray(result.missed) && result.missed.length) {
-    const sentence = await tellMissed(hand, result);
-    if (sentence) said.push(sentence);
-  }
-  return { ...result, said };
-}
-
-/**
- * Say which pictures' descriptions did not go in, while the thread itself did: a
- * notification for the analyst, and a report for the app naming the steps missed.
- * Answers the sentence said, for the banner.
- */
-async function tellMissed(hand, { missed, probe = null }) {
-  const steps = missed.filter((one) => /^alt-\d{1,3}$/.test(String(one)));
-  if (!steps.length) return null;
-  const numbers = steps.map((one) => one.slice(4));
-  const which = numbers.length === 1 ? `post ${numbers[0]}` : `posts ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
-  const sentence = `The picture descriptions of ${which} did not go in. Copy each one from Post into the composer.`;
-  notify("Azimut hand-off", sentence);
-  const report = handOffReport(hand, { step: steps[0], probe, missed: steps });
-  console.info(`Azimut hand-off: ${sentence}\n${report}`);
-  await tellApp({ type: "post-handoff-report", caseId: hand.caseId, draft: hand.draft, error: sentence, report, from: null });
-  return sentence;
+  return { ...(done?.result ?? {}), said };
 }
 
 const hostOf = (url) => {
@@ -673,7 +628,7 @@ async function tabGone(tabId) {
 const WATCH_KEY = "postWatches";
 const WATCH_MS = 10 * 60 * 1000;
 /** The steps a report may name. */
-const REPORT_STEP = /^(?:open-tab|inject|open-reply|open-composer|catch-link|(?:fill|add|alt)-\d{1,3})$/;
+const REPORT_STEP = /^(?:open-tab|inject|open-reply|open-composer|catch-link|(?:fill|add)-\d{1,3})$/;
 /** A test id the report may carry: one plain word, never an avatar's with a handle in it. */
 const REPORT_TEST_ID = /^[A-Za-z][A-Za-z0-9_]{0,48}$/;
 
@@ -1009,18 +964,14 @@ function plainError(error) {
  * Counts and test ids only, each checked here, since the page's world wrote them.
  * Never a word of the page, a handle, a post or an address beyond the host.
  */
-function handOffReport(hand, { step, stopped, probe, link, missed }) {
+function handOffReport(hand, { step, stopped, probe, link }) {
   const count = (value) => (Number.isInteger(value) && value >= -1 && value < 100000 ? value : 0);
   const lines = [`Azimut Capture ${api.runtime.getManifest().version} on ${hand.host || "an unknown host"}`];
   lines.push(`Step: ${REPORT_STEP.test(String(step)) ? step : "unknown"}`);
   if (stopped) lines.push(`Stopped: ${stopped}`);
-  const skipped = (Array.isArray(missed) ? missed : []).filter((one) => REPORT_STEP.test(String(one))).slice(0, 25);
-  if (skipped.length) lines.push(`Missed: ${skipped.join(", ")}`);
   const selectors = probe?.selectors;
   if (selectors && typeof selectors === "object") {
-    // the picture descriptions' controls, counted by a filler that looks for them
-    const looked = Array.isArray(selectors.alt) ? ["alt"] : [];
-    const roles = ["editors", "add", "files", "reply", ...looked].map((role) => {
+    const roles = ["editors", "add", "files", "reply"].map((role) => {
       const counts = Array.isArray(selectors[role]) ? selectors[role].slice(0, 8).map(count) : [];
       return `${role} ${counts.length ? counts.join("+") : "none"}`;
     });
@@ -1056,7 +1007,7 @@ function handOffReport(hand, { step, stopped, probe, link, missed }) {
  * chain's count of them unless the step that stopped says otherwise.
  */
 async function failHandOff(hand, stop) {
-  const { step, error, probe = null, link = null, stopped = null, gone = false, keep = false, missed = null } = stop;
+  const { step, error, probe = null, link = null, stopped = null, gone = false, keep = false } = stop;
   const handed = stop.handed ?? (hand.chain ? hand.done : null);
   const sentence = plainError(error);
   if (!keep) endWatch(hand, { gone });
@@ -1074,7 +1025,7 @@ async function failHandOff(hand, stop) {
   // The stop stays on the page until it is closed. The clipboard is named only where
   // the extension wrote the rest there itself.
   if (!gone) await banner(hand, { kind: "stopped", text: `Stopped: ${sentence}`, note: copied ? "The rest is on your clipboard." : "" });
-  const report = handOffReport(hand, { step, stopped, probe, link, missed });
+  const report = handOffReport(hand, { step, stopped, probe, link });
   // Also where about:debugging's Inspect shows it, for an app that does not show reports.
   console.info(`Azimut hand-off stopped: ${sentence}\n${report}`);
   const from = Number.isInteger(handed) && handed >= 0 && handed < hand.posts.length ? handed + 1 : null;

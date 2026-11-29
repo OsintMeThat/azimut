@@ -337,29 +337,22 @@ afterEach(() => {
   delete globalThis.AzimutPostLink;
 });
 
-describe('a picture\'s description the reply box does not offer', () => {
-  it('fills the reply all the same, and tells the app which post kept no description', async () => {
+describe('a picture\'s alt text an older Azimut hands over', () => {
+  it('fills the reply as if there were none, and says nothing of descriptions', async () => {
     const b = browser();
     const described = [{ ...POSTS[0], alt: { 'proofs/depot.png': 'A depot north of the bridge' } }, ...POSTS.slice(1)];
     await b.worker.handOff({ ...payload, posts: described });
 
-    await heard(b.notes, 'The picture descriptions of post 1 did not go in. Copy each one from Post into the composer.');
     await heard(b.notes, 'Post 1 of 3 is ready. Press Reply, then Azimut opens the next under it.');
     expect(b.box()).toBe(POSTS[0].text);
     expect(b.sends).toEqual([]);
-    const report = b.told.find((msg) => msg.type === 'post-handoff-report');
-    expect(report).toMatchObject({
-      caseId: 'case-1', draft: 'depot-strike', from: null,
-      error: 'The picture descriptions of post 1 did not go in. Copy each one from Post into the composer.',
+    expect(b.notes.join(' ')).not.toMatch(/description/i);
+    expect(b.told.find((msg) => msg.type === 'post-handoff-report')).toBeUndefined();
+    expect(b.shown()).toEqual({
+      kind: 'wait',
+      text: 'Post 1 of 3 is ready. Press Reply, then Azimut opens the next under it.',
+      note: '',
     });
-    expect(report.report.split('\n')).toEqual([
-      'Azimut Capture 9.9.9 on x.com',
-      'Step: alt-1',
-      'Missed: alt-1',
-      'Selectors: editors 1+1, add 0+0, files 1+1+1, reply 1, alt 0+0',
-      expect.stringMatching(/^Buttons in the dialog: /),
-    ]);
-    expect(report.report).not.toMatch(/depot|bridge/i);
   }, 30000);
 });
 
@@ -689,17 +682,5 @@ describe('the banner on the composer tab', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(b.shown()).toEqual({ kind: 'stopped', text: 'Stopped: Could not add the next post to the thread.', note: '' });
     expect(texts(b)).toEqual(['Filling your post…', 'Post 1 of 2…', 'Post 2 of 2…', 'Stopped: Could not add the next post to the thread.']);
-  }, 30000);
-
-  it('carries a description the reply box would not take into its last word', async () => {
-    const b = browser();
-    const described = [{ ...POSTS[0], alt: { 'proofs/depot.png': 'A depot north of the bridge' } }, ...POSTS.slice(1)];
-    await b.worker.handOff({ ...payload, posts: described });
-    await heard(b.notes, 'Post 1 of 3 is ready. Press Reply, then Azimut opens the next under it.');
-    expect(b.shown()).toEqual({
-      kind: 'wait',
-      text: 'Post 1 of 3 is ready. Press Reply, then Azimut opens the next under it.',
-      note: 'The picture descriptions of post 1 did not go in. Copy each one from Post into the composer.',
-    });
   }, 30000);
 });

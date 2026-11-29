@@ -9,9 +9,10 @@
  * **Kept by picture.** A draft's `alt` maps a case path to its text, so a description
  * follows its picture when a video thread is laid out again in another order and the
  * picture moves to another post. It is written only while the box is on and a text
- * exists, so a post without one keeps the shape it always had. The extension takes
- * each post's texts beside its files (`alt` on a hand-off post) and fills each
- * picture's description in the site's composer; nothing is posted.
+ * exists, so a post without one keeps the shape it always had. The analyst pastes each
+ * text into the site's composer with its field's Copy: the extension hands over the
+ * posts and their files, never the texts, since X and Bluesky change their media
+ * editors without notice.
  */
 import { isDefaultName } from './naming.js';
 
@@ -92,8 +93,8 @@ export function readAltRecord(record) {
 }
 
 /**
- * The hand-off's posts with their pictures' texts (`alt`, by file), on the posts that
- * carry one. A post without one is handed over as it always was.
+ * The thread's posts with their pictures' texts (`alt`, by file), on the posts that
+ * carry one, for the preview's ALT badge. A post without one keeps its shape.
  */
 export function withAltTexts(posts, texts) {
   return (posts ?? []).map((post) => {

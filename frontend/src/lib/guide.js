@@ -4391,7 +4391,7 @@ export const EXTENSION_SITES = {
     { view: 'Any other page', cells: ['Saved as a bookmark', 'no', 'no'] },
   ],
   elsewhere: [
-    { where: 'X and Bluesky', text: 'When Post publishes, it fills the composer with the thread, its pictures and their alt texts, or the reply box under the source post. Posting stays yours.' },
+    { where: 'X and Bluesky', text: 'When Post publishes, it fills the composer with the thread and its pictures, or the reply box under the source post. Posting stays yours.' },
     { where: 'Google Lens, Bing, Yandex, TinEye', text: 'When Reverse Search opens an engine, it hands the picture to the engine’s uploader.' },
   ],
 };
