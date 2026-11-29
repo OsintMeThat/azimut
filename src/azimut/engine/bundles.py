@@ -150,8 +150,9 @@ _secret_lock = threading.Lock()
 _job_secrets: dict[str, str] = {}
 _removed_jobs: dict[str, dict[str, Any]] = {}
 _MAX_MEMORY_JOBS = 100
-#: The cases an import of this process is still building, which a sweep leaves alone.
-_building: set[str] = set()
+#: The cases an import of this process is still building, which a sweep leaves alone, each
+#: with its import job as last known, which `job_status` answers while the folder is swapped.
+_building: dict[str, dict[str, Any]] = {}
 
 logger = logging.getLogger(__name__)
 UPLOAD_MAX_AGE = 24 * 60 * 60
@@ -1489,7 +1490,7 @@ def queue_import(
     _require_import_space(Path(source), header)
     case = create_import_case(name, as_is=True) if name else create_import_case(header["case_name"])
     with _secret_lock:
-        _building.add(case.id)
+        _building[case.id] = {}
     job = case.enqueue_job(
         IMPORT_JOB,
         payload={
@@ -1500,17 +1501,24 @@ def queue_import(
         },
         max_attempts=1,
     )
+    with _secret_lock:
+        _building[case.id] = dict(job)
     _remember_secret(job["id"], password)
     workqueue.wake(case)
     return case, job
 
 
 def job_status(case_id: str, job_id: str) -> dict[str, Any] | None:
-    """Read a live durable job, or the terminal error of a removed import shell."""
+    """Read a live durable job, or the terminal error of a removed import shell. An import
+    under way answers from memory: its folder is swapped for the imported one, so an open
+    then could find no folder, or a database moved under it."""
     with _secret_lock:
         removed = _removed_jobs.get(job_id)
+        building = _building.get(case_id)
     if removed is not None and removed.get("case_id") == case_id:
         return dict(removed)
+    if building and building.get("id") == job_id:
+        return dict(building)
     try:
         case = Case.open(case_id)
     except CaseError:
@@ -1532,6 +1540,9 @@ def _handle_export(case: Case, job: dict[str, Any]) -> None:
 
 
 def _handle_import(case: Case, job: dict[str, Any]) -> None:
+    with _secret_lock:
+        if case.id in _building:
+            _building[case.id] = {**job, "state": "running"}
     sealed = bool(job["payload"].get("sealed"))
     source = Path(job["payload"]["source"])
     password = _take_secret(job["id"])
@@ -1553,7 +1564,7 @@ def _handle_import(case: Case, job: dict[str, Any]) -> None:
         if job["payload"].get("cleanup_source"):
             source.unlink(missing_ok=True)
         with _secret_lock:
-            _building.discard(case.id)
+            _building.pop(case.id, None)
     with _secret_lock:
         _removed_jobs[job["id"]] = {
             **job,

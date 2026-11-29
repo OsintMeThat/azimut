@@ -1072,6 +1072,30 @@ def test_a_failed_import_removes_its_empty_case_shell(bundle_case):
     assert status["state"] == "failed"
 
 
+def test_an_import_says_it_runs_while_its_folder_is_swapped(bundle_case, monkeypatch):
+    """Between the shell set aside and the imported case moved in, there is no folder to open:
+    the browser asking then heard a 404 (a failed import to it) or a database moved under it."""
+    exported = bundles.export_case(bundle_case)
+    imported, job = bundles.queue_import(exported)
+    seen = []
+    unmark = layout.unmark_import_scaffold
+
+    def asked_mid_swap(path):
+        if path != imported.path:
+            seen.append((imported.path.exists(), bundles.job_status(imported.id, job["id"])))
+        return unmark(path)
+
+    monkeypatch.setattr(layout, "unmark_import_scaffold", asked_mid_swap)
+    assert bundles.job_status(imported.id, job["id"])["state"] == "queued"
+    assert workqueue.drain(imported) == 1
+
+    [(folder_there, status)] = seen
+    assert not folder_there
+    assert status["id"] == job["id"] and status["kind"] == bundles.IMPORT_JOB and status["state"] == "running"
+    assert bundles.job_status(imported.id, job["id"])["state"] == "ready"
+    assert bundles.job_status(imported.id, "not-this-one") is None
+
+
 def test_browser_upload_previews_then_imports_and_removes_staging(client, bundle_case):
     exported = bundles.export_case(bundle_case, password="secret")
     response = client.post(
