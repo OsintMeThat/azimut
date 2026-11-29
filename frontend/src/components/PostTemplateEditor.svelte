@@ -306,7 +306,8 @@
               <li class="block" data-block={block} class:dragging={dragging === i}
                 class:landing={dragging >= 0 && over === i && dragging !== i} class:from-below={dragging > i}
                 onpointerenter={() => rowEnter(i)}>
-                <div class="block-head" class:still={allInOne} onpointerdown={(event) => !allInOne && headDown(event, i)}
+                <!-- presentation: the drag is the pointer's way, the Move up and Move down buttons the keyboard's -->
+                <div class="block-head" role="presentation" class:still={allInOne} onpointerdown={(event) => !allInOne && headDown(event, i)}
                   title={allInOne ? undefined : 'Drag to move it'}>
                   {#if !allInOne}<span class="grip" aria-hidden="true"><Icon name="grip" size={14} stroke={3.4} /></span>{/if}
                   <span class="block-num">{i + 1}</span>

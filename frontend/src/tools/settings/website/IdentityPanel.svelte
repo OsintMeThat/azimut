@@ -6,7 +6,7 @@
    * picking one and going back are both on a press, checked here before anything is sent
    * (`lib/githubPages.js`). Nothing here reaches GitHub.
    */
-  import { appInfo, toast } from '../../../lib/state.svelte.js';
+  import { appInfo, prefs, toast } from '../../../lib/state.svelte.js';
   import { LOGO_MAX_BYTES } from '../../../lib/publishingHelp.js';
   import { removeSiteLogo, uploadSiteLogo } from '../../../lib/githubPages.js';
   import { hostOf } from '../../../lib/websiteHub.js';
@@ -23,7 +23,6 @@
 
   let {
     active = false,
-    prefs,
     savePrefs,
     /** What is typed in the two fields, shared with the hero. */
     name = $bindable(''),

@@ -511,6 +511,7 @@
             {fade}
             zoom={viewer.scale > MIN_SCALE ? zoomReset : null}
             onkeep={(still, at) => onkeep?.(viewer.id, still, at)}
+            onchange={(patch) => Object.assign(viewer, patch)}
           />
         </div>
       {:else}

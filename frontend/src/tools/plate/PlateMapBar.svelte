@@ -182,7 +182,7 @@
 
 {#if dayMenu && day}
   <FloatingMenu anchor={dayAnchor} width={260} column label="Ground's day" onclose={() => (dayMenu = false)}>
-    <PlateGroundDay {element} {releases} {years} {sentinel} {template} menu />
+    <PlateGroundDay {element} {releases} {years} {sentinel} {template} menu onchange={(patch) => Object.assign(element, patch)} />
   </FloatingMenu>
 {/if}
 

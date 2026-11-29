@@ -941,7 +941,7 @@
       {#if tab === 'general'}
         <GeneralTab
           {prefs}
-          {home}
+          bind:home
           {coordSample}
           {savePrefs}
           {saveHome}

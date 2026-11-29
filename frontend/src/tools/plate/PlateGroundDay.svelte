@@ -35,6 +35,8 @@
     template = false,
     /** Laid out for the bar's floating menu rather than the inspector. */
     menu = false,
+    /** `(patch)`: the fields to write onto the map, written by whoever holds it. */
+    onchange,
   } = $props();
 
   const s2 = $derived(sentinel?.s2 ?? null);
@@ -50,8 +52,9 @@
   const licence = $derived(year ? (year.free ? 'Free for any use, with its credit.' : 'Free for non-commercial use only, with its credit. 2016 is free for any use.') : '');
   const LAYERS_HINT = 'Draws the dated layers as they stood on the day this map\'s picture was taken, not on the plate\'s day';
 
-  const setRelease = (value) => { element.release = value ? Number(value) : null; };
-  const setYear = (value) => { element.year = value ? Number(value) : null; };
+  const setRelease = (value) => onchange({ release: value ? Number(value) : null });
+  const setYear = (value) => onchange({ year: value ? Number(value) : null });
+  const setLayered = (on) => onchange({ layers_on: on ? 'imagery' : 'plate' });
 
   // the inspector's calendar closes on a press anywhere else, as on Satellite's map
   let menuEl = $state();
@@ -104,7 +107,7 @@
   {#if layered}
     <div class="fm-sep"></div>
     <label class="fm-item layered" title={LAYERS_HINT} data-guide="plate.layers-that-day-menu">
-      <input type="checkbox" checked={element.layers_on === 'imagery'} onchange={(event) => (element.layers_on = event.currentTarget.checked ? 'imagery' : 'plate')} />
+      <input type="checkbox" checked={element.layers_on === 'imagery'} onchange={(event) => setLayered(event.currentTarget.checked)} />
       <span class="fm-grow">Layers as they stood that day</span></label>
     <p class="fm-note">Its dated layers, legend and counts read that day, not the plate's.</p>
   {/if}
@@ -139,7 +142,7 @@
   {/if}
   {#if layered}
     <label class="check" title={LAYERS_HINT} data-guide="plate.layers-that-day">
-      <input type="checkbox" checked={element.layers_on === 'imagery'} onchange={(event) => (element.layers_on = event.currentTarget.checked ? 'imagery' : 'plate')} />
+      <input type="checkbox" checked={element.layers_on === 'imagery'} onchange={(event) => setLayered(event.currentTarget.checked)} />
       Layers as they stood that day</label>
     <p class="note">Its dated layers, legend and counts read that day, not the plate's.</p>
   {/if}

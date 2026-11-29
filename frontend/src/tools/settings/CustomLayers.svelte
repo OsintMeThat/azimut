@@ -126,7 +126,7 @@
 
   {#if open}
     <CustomLayerForm
-      form={held}
+      bind:form={held}
       bases={dataSources(configured.map((id) => ({ id })), radarLayer)}
       {bands}
       taken={layers.filter((row) => row.id !== held.editing).map((row) => row.id)}

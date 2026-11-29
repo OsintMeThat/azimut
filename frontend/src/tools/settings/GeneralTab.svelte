@@ -15,7 +15,7 @@
 
   let {
     prefs,
-    home,
+    home = $bindable(),
     coordSample,
     savePrefs,
     saveHome,

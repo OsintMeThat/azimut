@@ -574,7 +574,7 @@
         <p class="note">Sentinel-2's dated passes need a Copernicus account, free and with no card:</p>
         <ol class="setup">{#each ACCOUNT_STEPS as line (line)}<li>{line}</li>{/each}</ol>
       {/if}
-      <PlateGroundDay {element} {releases} {years} {sentinel} {template} />
+      <PlateGroundDay {element} {releases} {years} {sentinel} {template} onchange={(patch) => Object.assign(element, patch)} />
       </PlateSection>
 
       <PlateSection title="3D" help="A tilted map has no scale bar and no grid" summary={(element.terrain ?? 0) > 0 ? `Tilted ${Math.round(framed.view.pitch ?? 0)}°` : 'Flat'}>

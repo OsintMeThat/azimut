@@ -179,7 +179,7 @@
 
   <OverviewPanel active={tab === 'overview'} {prefs} {github} {ready} {address} {counting} {logoFrom} {fallbackName} {updated} ongo={show}
     onupdate={update} />
-  <IdentityPanel active={tab === 'identity'} {prefs} {savePrefs} bind:name={nameText} bind:tagline={taglineText} {account} {fallbackName} {shownName}
+  <IdentityPanel active={tab === 'identity'} {savePrefs} bind:name={nameText} bind:tagline={taglineText} {account} {fallbackName} {shownName}
     {logoFrom} {logoUrl} {address} />
   <HostingPanel active={tab === 'hosting'} {ready} {address} {readKey} onchange={(value) => (github = value)} />
   <ArticlesPanel active={tab === 'articles'} {ready} {github} {readKey} onchange={kept} />
