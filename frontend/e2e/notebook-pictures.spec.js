@@ -146,6 +146,8 @@ test('a graphic picture is veiled in one press and drawn blurred, and its captio
 });
 
 test('a story is built from the case\'s pictures, reordered by a step\'s number, framed and written, each gesture one Undo', async ({ page }) => {
+  // tall enough for the three steps at once: a press outside the window never reaches Firefox
+  await page.setViewportSize({ width: 1280, height: 1100 });
   const text = 'Opening words.\n\n::: story\n<!--? A picture, then the words read beside it -->\n:::\n\nClosing words.';
   const state = await notebook(page, text);
   const story = page.locator('.cm-block-story');
@@ -164,8 +166,11 @@ test('a story is built from the case\'s pictures, reordered by a step\'s number,
   await expect.poll(() => state.text).toBe(built);
   await expect(story.locator('.cm-step-grip')).toHaveText(['1', '2', '3']);
 
-  // the third step, dragged by its number above the first
+  // the third step, dragged by its number above the first, both in the window
+  await story.locator('.cm-played-step').first().scrollIntoViewIfNeeded();
   const grip = story.locator('.cm-step-grip').nth(2);
+  await expect(story.locator('.cm-played-step').first()).toBeInViewport();
+  await expect(grip).toBeInViewport();
   const from = await grip.boundingBox();
   const first = await story.locator('.cm-played-step').first().boundingBox();
   await page.mouse.move(from.x + 8, from.y + 8);
@@ -187,7 +192,14 @@ test('a story is built from the case\'s pictures, reordered by a step\'s number,
   await page.mouse.move(image.x + image.width * 0.5, image.y + image.height * 0.5, { steps: 4 });
   await page.mouse.move(image.x + image.width * 0.7, image.y + image.height * 0.8, { steps: 4 });
   await page.mouse.up();
-  await expect.poll(() => state.text).toMatch(/\[\[media:yard\|Yard\]\]\{zoom=0\.2\d*,0\.2\d*,0\.[45]\d*,0\.[56]\d*\}/);
+  // the box as pressed and let go, to the whole pixel Firefox presses on (0.198 for 0.2 there)
+  const zoomOf = () => /\[\[media:yard\|Yard\]\]\{zoom=([\d.]+),([\d.]+),([\d.]+),([\d.]+)\}/.exec(state.text)?.slice(1).map(Number) ?? null;
+  await expect.poll(zoomOf).not.toBeNull();
+  const [zx, zy, zw, zh] = zoomOf();
+  expect(zx).toBeCloseTo(0.2, 1);
+  expect(zy).toBeCloseTo(0.2, 1);
+  expect(zw).toBeCloseTo(0.5, 1);
+  expect(zh).toBeCloseTo(0.6, 1);
   await expect(story.locator('.cm-zoom-box')).toHaveCount(1);
   const framed = await editorText(page);
 

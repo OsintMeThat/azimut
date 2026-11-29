@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CASE_ID, PANEL_PATH, installAppFixture } from './app.fixture.js';
+import { CASE_ID, PANEL_PATH, expectPostKind, installAppFixture } from './app.fixture.js';
 
 /**
  * To Post from the Notebook, end to end in the browser: a note holding a paragraph,
@@ -63,7 +63,7 @@ test('To Post sends the note and opens Post on a Free post of its public edition
 
   // Post lays the pieces out as a Free post: the paragraph through the Free post
   // template, the picture on the post it follows, and never the internal passage
-  await expect(page.locator('.kind-chip')).toHaveText('Free post');
+  await expectPostKind(page, 'Free post');
   await expect(page.locator('.tweet-block textarea').first()).toHaveValue(/Smoke rose over the quay at dawn\./);
   const written = await page.locator('.tweet-block textarea').evaluateAll((areas) => areas.map((area) => area.value).join('\n'));
   expect(written).not.toContain('port worker');
@@ -88,7 +88,7 @@ test('a chart handed over as its picture starts its Alt text field with the char
   await expect(page.locator('.cm-content')).toContainText('Smoke rose over the quay');
   await page.locator('.tool-header button[aria-label="More"]').click();
   await page.locator('.float-menu [data-guide="notebook.to-post"]').click();
-  await expect(page.locator('.kind-chip')).toHaveText('Free post');
+  await expectPostKind(page, 'Free post');
   await page.locator('.alt-box input').check();
   await expect(page.getByRole('textbox', { name: /^Alt text for / })).toHaveValue(chart);
 });

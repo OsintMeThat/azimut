@@ -35,6 +35,11 @@ test('turns its line on a press without ever moving the tip under the cursor', a
   const dialog = page.getByRole('dialog', { name: 'Support & feedback' });
   const words = dialog.locator('.words');
   const tip = dialog.getByRole('link', { name: 'Tip on Ko-fi' });
+  // measured once the dialog has finished coming in, which grows it the last few pixels
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((one) => Number.isFinite(one.effect?.getComputedTiming().endTime))
+    .map((one) => one.finished.catch(() => {}))));
   const firstTip = await tip.boundingBox();
   const firstWords = await words.boundingBox();
   // the tip takes its whole line, and the foot says who makes Azimut

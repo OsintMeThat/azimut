@@ -282,9 +282,11 @@ test('a corner drags while its ground is read, the chart following the pointer o
   await page.mouse.move(...at(740, 300), { steps: 8 });
   await page.mouse.move(...at(740, 440), { steps: 8 });
   await page.mouse.up();
-  const moved = await page.locator('.path-handle.named').last().boundingBox();
-  expect(moved.y).toBeGreaterThan(b.y + 100);
-  expect(moved.x).toBeLessThan(b.x - 20);
+  // the drop lays the handles again and asks the ground again, whose answer lays them once
+  // more: read B where it rests, whichever handle stands for it by then
+  const handle = page.locator('.path-handle.named').last();
+  await expect.poll(async () => (await handle.boundingBox({ timeout: 2_000 }).catch(() => null))?.y ?? -Infinity).toBeGreaterThan(b.y + 100);
+  await expect.poll(async () => (await handle.boundingBox({ timeout: 2_000 }).catch(() => null))?.x ?? Infinity).toBeLessThan(b.x - 20);
 });
 
 test('a line used as a viewshed reads the ground in sight from A', async ({ page }) => {

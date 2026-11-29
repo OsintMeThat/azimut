@@ -463,7 +463,8 @@ test('posts the video\'s slides as one thread from the strip: Recap first, saved
   await expect(page.getByTestId('video-thread').locator('.vt-order.on .vt-order-name')).toHaveText('Recap first');
   await expect.poll(() => fixture.draftWrites.at(-1)?.state?.sheet).toBe('media/Clip contact sheet.jpg');
   expect(sheets).toHaveLength(1);
-  expect(fixture.draftWrites.at(-1).state).toMatchObject({ kind: 'video', video: VIDEO, order: 'recap', first: 'recap' });
+  // the order is kept as its posts in turn, the Recap first preset (lib/threadOrder.js)
+  expect(fixture.draftWrites.at(-1).state).toMatchObject({ kind: 'video', video: VIDEO, order: ['recap', 'video', 'places'], first: 'recap' });
 
   // opened again from the case's posts, as it was saved
   await page.reload();

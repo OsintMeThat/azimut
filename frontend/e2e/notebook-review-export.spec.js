@@ -84,7 +84,7 @@ async function notebook(page) {
   return { state, fixture };
 }
 
-test('Export offers For review for one note, which says what leaves and what stays, then where its file went', async ({ page }) => {
+test('Export offers For review for one note, which says what leaves and what stays, then where its file went', async ({ page, browserName }) => {
   const { state, fixture } = await notebook(page);
   await page.goto('/#notebook');
   const formats = (dialog) => dialog.getByRole('group', { name: 'Format' }).getByRole('button');
@@ -133,11 +133,17 @@ test('Export offers For review for one note, which says what leaves and what sta
   await expect(dialog.locator('.review-done')).toHaveText(`Written: ${FILE}`);
   expect(state.exported).toEqual([{ author: 'Guest Analyst', picture: 'logo', videos: false }]);
 
-  // Download is the main press: the browser saves the file where an upload page will look for it
+  // Download is the main press: the browser saves the file where an upload page will look for it,
+  // the job's own file asked of the server. Chromium hands a link's download to its download
+  // manager past the page's routes, so the name the stand-in gives it is read in Firefox.
   const saved = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Download' }).click();
-  expect((await saved).suggestedFilename()).toBe(FILE);
-  expect(state.downloads).toBe(1);
+  const download = await saved;
+  expect(new URL(download.url()).pathname).toBe(`/api/cases/${CASE_ID}/bundle/jobs/review-job/download`);
+  if (browserName !== 'chromium') {
+    expect(download.suggestedFilename()).toBe(FILE);
+    expect(state.downloads).toBe(1);
+  }
   await dialog.getByRole('button', { name: 'Show in folder' }).click();
   await expect.poll(() => state.revealed).toBe(1);
   await dialog.getByRole('button', { name: 'Done' }).click();

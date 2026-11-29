@@ -20,9 +20,16 @@ test('clears capture rows before a different case index arrives', async ({ page 
       { id: CASE_ID, name: 'Case A', scratch: false, folders: [] },
       { id: secondId, name: 'Case B', scratch: false, folders: [] },
     ],
+    // a capture is listed and never drawn on a map, so each case has a place the map draws
     savedIndexes: {
-      [CASE_ID]: [{ id: 'capture-a', key: 'capture-a', kind: 'capture', title: 'Capture A', ...point }],
-      [secondId]: [{ id: 'capture-b', key: 'capture-b', kind: 'capture', title: 'Capture B', ...point }],
+      [CASE_ID]: [
+        { id: 'capture-a', key: 'capture-a', kind: 'capture', title: 'Capture A', ...point },
+        { id: 'place-a', key: 'place-a', kind: 'place', title: 'Place A', ...point },
+      ],
+      [secondId]: [
+        { id: 'capture-b', key: 'capture-b', kind: 'capture', title: 'Capture B', ...point },
+        { id: 'place-b', key: 'place-b', kind: 'place', title: 'Place B', ...point },
+      ],
     },
     savedIndexDelays: { [secondId]: 1200 },
   });
@@ -32,12 +39,14 @@ test('clears capture rows before a different case index arrives', async ({ page 
   const savedPanel = page.locator('.captures');
   await showSaved(page, 'Captures');
   await expect(savedPanel.getByText('Capture A', { exact: true })).toBeVisible();
-  await expect(page.locator('.saved-mark-capture')).toHaveCount(1);
+  await expect(page.locator('.saved-place-drop')).toHaveCount(1);
+  await expect(page.locator('.saved-mark-capture')).toHaveCount(0);
   await page.getByTitle('Switch case').click();
   await page.locator('.menu .item').filter({ hasText: 'Case B' }).click();
 
   await expect(savedPanel.getByText('Capture A', { exact: true })).toBeHidden({ timeout: 500 });
-  await expect(page.locator('.saved-mark-capture')).toBeHidden({ timeout: 500 });
+  await expect(page.locator('.saved-place-drop')).toBeHidden({ timeout: 500 });
   await expect(savedPanel.getByText('Capture B', { exact: true })).toBeVisible();
+  await expect(page.locator('.saved-place-drop')).toHaveCount(1);
   fixture.expectNoUnexpectedRequests();
 });

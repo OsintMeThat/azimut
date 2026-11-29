@@ -242,8 +242,8 @@ test('reads a shadow only when asked: the hour it was cast, how tall, and the sl
   await page.mouse.down();
   await page.mouse.move(box.x + 680, box.y + 380, { steps: 10 });
   await page.mouse.up();
-  const to = await tip.boundingBox();
-  expect(to.y).toBeGreaterThan(from.y + 60);
+  // read again where it lands, and drawn again with the answer: the tip read where it rests
+  await expect.poll(async () => (await tip.boundingBox({ timeout: 2_000 }).catch(() => null))?.y ?? -Infinity).toBeGreaterThan(from.y + 60);
   await expect.poll(() => asked.length).toBe(2);
   expect(Number(asked.at(-1).bearing)).toBeLessThan(260);
 

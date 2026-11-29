@@ -151,6 +151,10 @@ test('a site not set up shows the steps in the dialog and in Settings, and is co
   await expect(dialog.getByRole('button', { name: 'Send as a draft' })).toBeDisabled();
   await shoot(page, 'dialog-wordpress-setup');
   await dialog.getByRole('button', { name: 'Open Settings › Website' }).click();
+  // Website opens on its Overview; WordPress is the hub's last tab, as the guide's journey says
+  const wordpress = page.getByRole('tablist', { name: 'Website' }).getByRole('tab', { name: 'WordPress', exact: true });
+  await wordpress.click();
+  await expect(wordpress).toHaveAttribute('aria-selected', 'true');
 
   const section = page.getByRole('region', { name: 'WordPress', exact: true });
   await expect(section).toBeVisible();

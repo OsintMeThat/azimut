@@ -2670,6 +2670,17 @@ export async function showProofTab(page, name) {
 }
 
 /**
+ * The kind of the post open in Post, as its header says it: in words where the header
+ * has room, folded to its icon with the name on hover where it does not (`tight` in
+ * PostComposer.svelte). A runner's wider fonts fold it at 1280 px with the case panel open.
+ */
+export async function expectPostKind(page, label) {
+  const chip = page.locator('.kind-chip');
+  await expect(chip).toHaveCount(1);
+  await expect.poll(() => chip.evaluate((el) => el.textContent.trim() || el.getAttribute('title'))).toBe(label);
+}
+
+/**
  * Where a map is and how close, read as a user would: the point menu's DD row
  * at the map's centre, then 200 px right of it. The first is the place, the gap
  * between the two is the zoom. Read until two readings agree, so a glide or a

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { awaitMapReady, CASE_ID, installAppFixture, restingCamera } from './app.fixture.js';
+import { awaitMapReady, CASE_ID, expectPostKind, installAppFixture, restingCamera } from './app.fixture.js';
 import { STAMPS } from '../src/lib/icons/stamps.js';
 
 async function openCompare(page, providerB = 'Esri World Imagery', { routes } = {}) {
@@ -501,7 +501,7 @@ test('To Post keeps the comparison in the case and opens a Compare post carrying
   expect(saved).toHaveLength(1);
   expect(kept[0]).toContain('name="format"\r\n\r\npng');
   expect(kept[0]).toContain('name="reuse"\r\n\r\ntrue');
-  await expect(page.locator('.kind-chip')).toHaveText('Compare');
+  await expectPostKind(page, 'Compare');
   await expect(page.locator('.first-media .attach-chip a')).toHaveText('Comparison.png');
   await expect(page.locator('.first-pics img')).toHaveCount(1);
   expect(errors).toEqual([]);
@@ -516,7 +516,7 @@ test('a Blink GIF goes To Post alone, as the one video a post holds', async ({ p
   await expect.poll(() => kept.length).toBe(1);
   expect(kept[0]).toContain('name="format"\r\n\r\nblink');
   expect(kept[0]).toContain('name="image_b"');
-  await expect(page.locator('.kind-chip')).toHaveText('Compare');
+  await expectPostKind(page, 'Compare');
   await expect(page.locator('.first-media .attach-chip')).toHaveCount(1);
   await expect(page.locator('.first-media .attach-chip a')).toHaveText('Comparison blink.gif');
   expect(errors).toEqual([]);

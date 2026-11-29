@@ -102,8 +102,9 @@ function wordsBox(page, words) {
   }, words);
 }
 
-test('hover a chip: its card says what the case knows, and Copy reference copies its entry', async ({ page }) => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+test('hover a chip: its card says what the case knows, and Copy reference copies its entry', async ({ page, browserName }) => {
+  // Chromium asks for these; Firefox has no such permission to grant and lets the page use its clipboard
+  if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const state = await notebook(page);
   const chip = page.locator('.cm-content [data-chip][data-entity-id="v1"]');
   await chip.hover();

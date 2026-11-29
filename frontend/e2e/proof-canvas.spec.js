@@ -637,6 +637,10 @@ test('a copied shape outranks a screenshot the clipboard was already holding', a
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);
   await drawBox(page);
+  // Chromium refuses the write unasked; Firefox's test build allows it, so it is refused here too
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    configurable: true, value: () => Promise.reject(new DOMException('Write refused', 'NotAllowedError')),
+  }));
 
   await page.keyboard.press('Control+c');
   await sendPaste(page, { image: CLIPBOARD_PNG });

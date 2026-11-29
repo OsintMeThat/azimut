@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { awaitMapReady, installAppFixture, restingCamera } from './app.fixture.js';
+import { awaitMapReady, expectPostKind, installAppFixture, restingCamera } from './app.fixture.js';
 
 const recipe = { id: 'change', name: 'Surface change', method: 'surface', phenomenon: 'Surface change',
   colour: '#f6a81a', style: 'both', parameters: { sensitivity: 60, min_area: 0, max_area: 0,
@@ -522,7 +522,7 @@ test('a pin goes To Post with its picture, and the run offers its pins too', asy
   // the run's head carries its pins too, saying how many
   await expect(page.locator('.run-acts').getByRole('button', { name: 'To Post' })).toHaveAttribute('title', 'A free post with the pinned picture');
   await foot.getByRole('button', { name: 'To Post' }).click();
-  await expect(page.locator('.kind-chip')).toHaveText('Free post');
+  await expectPostKind(page, 'Free post');
   await expect(page.locator('.first-media .attach-chip a')).toHaveText('Burnt hangar.png');
   await expect(page.locator('#pc-desc')).toHaveCount(1);
   expect(errors).toEqual([]);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { CASE_ID, installAppFixture } from './app.fixture.js';
+import { CASE_ID, expectPostKind, installAppFixture } from './app.fixture.js';
 
 /**
  * Post, in a browser: the home a case with drafts and proofs opens on, the New post
@@ -485,7 +485,7 @@ test.describe('New post', () => {
     await page.locator('.tool-header').getByRole('button', { name: 'Posts' }).click();
     await page.getByTestId('post-home').getByRole('button', { name: 'New post' }).click();
     await gallery.locator('.np-card', { hasText: 'Free post' }).click();
-    await expect(page.locator('.kind-chip')).toHaveText('Free post');
+    await expectPostKind(page, 'Free post');
     await expect(page.locator('#pc-coords')).toHaveCount(0);
     await expect(page.getByText('First post', { exact: true })).toBeVisible();
     await page.locator('.first-media').getByRole('button', { name: 'Image' }).click();

@@ -990,7 +990,9 @@ test('groups share round icons, case places span layers, and popup removals can 
   await expect.poll(() => fixture.rows[0].title).toBe('Checked map');
   await page.screenshot({ path: test.info().outputPath('personal-layer-list.png') });
 
-  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // the layers' marks stand on the case place, under the drop the Places layer stands on its
+  // point: pressed where they show, below the drop's tip
+  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 + 6 };
   await clickCard(page, centre.x, centre.y);
   const card = page.locator('.layer-card');
   await expect(card).toContainText('Checked map');
@@ -1034,7 +1036,7 @@ test('a saved place exposes compact icon actions and previews deletion before ch
   await page.goto('/#satellite?ll=48.85,2.35&z=16');
   await awaitMapReady(page);
   await showSaved(page, 'Places');
-  await page.locator('.saved-mark-place').click();
+  await page.locator('.saved-place-drop').click(); // a place is drawn as its drop
   const popup = page.locator('.saved-popup');
   for (const label of ['Delete case place', 'Edit', 'Trace footprint']) {
     const button = popup.getByRole('button', { name: label, exact: true });

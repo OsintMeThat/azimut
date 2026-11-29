@@ -55,7 +55,8 @@ test('a note goes out as a web folder, to the address typed, and the dialog says
   await expect(page.locator('.cm-content')).toContainText('Seen at the quay.');
   await page.locator('[data-guide="notebook.pdf"]').click();
   const formats = page.getByRole('dialog').getByRole('group', { name: 'Format' });
-  await expect(formats.getByRole('button')).toHaveText(['PDF', 'HTML page', 'Web folder', 'WordPress draft']);
+  // one note, so For review is offered after the four (notebook-review-export.spec.js)
+  await expect(formats.getByRole('button')).toHaveText(['PDF', 'HTML page', 'Web folder', 'WordPress draft', 'For review']);
   await formats.getByRole('button', { name: 'Web folder' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Export note as a web folder' });

@@ -56,7 +56,7 @@ async function openCard(page) {
   await page.goto('/#satellite');
   await awaitMapReady(page);
   await showSaved(page, 'Places'); // the panel opens on Media; these are pins
-  await page.locator('.saved-mark').click();
+  await page.locator('.saved-place-drop').click(); // a place is drawn as its drop
   return fixture;
 }
 
@@ -98,7 +98,9 @@ test('writes a shape around the pin, and drops the circle it replaces', async ({
 
   await corners(page, [[-130, -120], [130, -120], [130, 120], [-130, 120]]);
 
-  await expect(page.locator('.footprint-panel')).toContainText('4 corners');
+  // past three corners the shape is whole, and the panel says how to reshape it
+  await expect(page.locator('.footprint-panel')).toContainText('Drag a corner to move it');
+  await expect(saveShape(page)).toBeEnabled();
   await saveShape(page).click();
 
   await expect.poll(() => fixture.entityWrites.length).toBe(1);
@@ -108,6 +110,7 @@ test('writes a shape around the pin, and drops the circle it replaces', async ({
   expect(written.body.attrs.footprint.type).toBe('Polygon');
   // the pin is inside what was drawn…
   const ring = written.body.attrs.footprint.coordinates[0];
+  expect(ring).toHaveLength(5); // the four corners clicked, closed
   expect(Math.min(...ring.map(([lon]) => lon))).toBeLessThan(HOME.lon);
   expect(Math.max(...ring.map(([lon]) => lon))).toBeGreaterThan(HOME.lon);
   // …and the radius goes with the shape that replaced it: one precision, one form

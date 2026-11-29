@@ -74,7 +74,7 @@ test('opens a stacked row’s relations without closing the card', async ({ page
   await page.goto('/#satellite');
   await awaitMapReady(page);
   await showSaved(page, 'Places'); // the panel opens on Media; these are pins
-  await page.locator('.saved-mark').click();
+  await page.locator('.saved-place-drop').click();
 
   const popup = page.locator('.saved-popup');
   await expect(popup.getByText('2 saved here')).toBeVisible();
@@ -99,7 +99,7 @@ test('corrects the reading of a relation in place, and takes one back', async ({
   await page.goto('/#satellite');
   await awaitMapReady(page);
   await showSaved(page, 'Places'); // the panel opens on Media; these are pins
-  await page.locator('.saved-mark').click();
+  await page.locator('.saved-place-drop').click();
 
   const popup = page.locator('.saved-popup');
   await expect(popup.getByText('roadside photo')).toBeVisible({ timeout: 15000 });
@@ -126,7 +126,7 @@ test('settles a suggested relation from the card, which survives the click', asy
   await page.goto('/#satellite');
   await awaitMapReady(page);
   await showSaved(page, 'Places'); // the panel opens on Media; these are pins
-  await page.locator('.saved-mark').click();
+  await page.locator('.saved-place-drop').click();
 
   const popup = page.locator('.saved-popup');
   // a lone mark opens its relations straight away
@@ -170,7 +170,7 @@ test('shows the findings on the card and leaves the pointers out', async ({ page
   await page.goto('/#satellite');
   await awaitMapReady(page);
   await showSaved(page, 'Places'); // the panel opens on Media; these are pins
-  await page.locator('.saved-mark').click();
+  await page.locator('.saved-place-drop').click();
 
   const popup = page.locator('.saved-popup');
   await expect(popup.getByText('roadside photo')).toBeVisible({ timeout: 15000 });

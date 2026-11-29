@@ -210,14 +210,22 @@ test('a view cone opens wider from an edge, and settles on a lens near one', asy
   await page.getByTitle(/^View cone/).click();
   await drag(page, { x: mid.x - 100, y: mid.y + 60 }, { x: mid.x - 100, y: mid.y - 80 });
   const before = (await save(page, fixture)).shapes[0];
-  // the right edge's handle, read off the canvas
-  const edge = await page.evaluate(() => {
+  // the right edge's handle, read off the canvas once the save has stopped moving it
+  const edgeAt = () => page.evaluate(() => {
     const stage = window.Konva.stages.find((s) => s.container().isConnected);
     const handles = stage.find('.endh').filter((h) => h.getClassName() === 'Rect');
     const c = stage.container().getBoundingClientRect();
     const p = handles.reduce((a, b) => (b.x() > a.x() ? b : a)).getAbsolutePosition();
     return { x: c.left + p.x, y: c.top + p.y };
   });
+  let edge = await edgeAt();
+  await expect.poll(async () => {
+    await canvasSettled(page);
+    const now = await edgeAt();
+    const still = now.x === edge.x && now.y === edge.y;
+    edge = now;
+    return still;
+  }).toBe(true);
   await drag(page, edge, { x: edge.x + 60, y: edge.y + 30 });
   const after = (await save(page, fixture)).shapes[0];
   expect(after.fov).toBeGreaterThan(before.fov);

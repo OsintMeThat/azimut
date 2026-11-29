@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CASE_ID, installAppFixture, needsWebGL } from './app.fixture.js';
+import { CASE_ID, expectPostKind, installAppFixture, needsWebGL } from './app.fixture.js';
 
 /**
  * The plate routes, kept in memory over the shared fixture: what was saved, what
@@ -482,7 +482,7 @@ test('To Post files the page in the case and opens Post on a Map plate post carr
   // the credits its face carries travel with it
   expect(sent).toMatch(/name="attribution"\r\n\r\n[^\r]*OpenStreetMap contributors/);
   // Post opens on a Map plate post, the page on its first post
-  await expect(page.locator('.kind-chip')).toHaveText('Map plate');
+  await expectPostKind(page, 'Map plate');
   await expect(page.locator('.first-media .attach-chip a')).toHaveText('Front.png');
   await expect(page.locator('.first-pics img')).toHaveCount(1);
 });
@@ -502,7 +502,7 @@ test('a played plate goes To Post as its video', async ({ page }) => {
   await expect.poll(() => store.exports.length, { timeout: 60_000 }).toBe(1);
   expect(store.exports[0]).toContain('name="into"\r\n\r\ncase');
   expect(store.exports[0]).not.toContain('name="kind"');
-  await expect(page.locator('.kind-chip')).toHaveText('Map plate');
+  await expectPostKind(page, 'Map plate');
   await expect(page.locator('.first-media .attach-chip a')).toHaveText('Front.mp4');
   await expect(page.locator('.first-media .media-tabs .btn-primary')).toHaveText('Video');
 });

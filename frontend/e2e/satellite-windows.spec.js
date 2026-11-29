@@ -105,7 +105,13 @@ test('binds a detached window to its parent case, not shared last-case storage',
   const fixture = await installAppFixture(second, { cases, lastCase: 'case-b' });
   await second.reload();
   await awaitMapReady(second);
+  // Save place drops a pin where the map is pressed, then asks its name
   await second.getByRole('button', { name: 'Save place', exact: true }).click();
+  const map = await second.locator('.map[data-map-ready="true"]').boundingBox();
+  await second.mouse.click(map.x + map.width / 2, map.y + map.height / 2);
+  const name = second.getByTestId('place-namer').getByRole('textbox', { name: 'Name of the place' });
+  await name.fill('Bridge');
+  await name.press('Enter');
 
   await expect.poll(() => fixture.placeWrites.length).toBe(1);
   expect(fixture.placeWrites[0].caseId).toBe('browser-test');

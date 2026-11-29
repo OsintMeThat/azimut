@@ -15,9 +15,13 @@ const mediaItem = (path, width, height, sha) => ({
 const PNG_1PX =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 
-/** A real system clipboard for the page, which the copy is written to and read back from. */
-test.beforeEach(async ({ context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+/**
+ * A real system clipboard for the page, which the copy is written to and read back from.
+ * Chromium asks for the two permissions; Firefox has no such permission to grant (Playwright
+ * refuses the names there) and its test build lets the page use the clipboard as it is.
+ */
+test.beforeEach(async ({ context, browserName }) => {
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 });
 
 async function pickBothPictures(page) {
@@ -207,8 +211,13 @@ test('marks copied in one proof paste into the next one, on the picture in the s
   await paste(page);
   await expect(page.locator('.shape-row')).toHaveCount(3);
   const spec = await save(page, fixture);
-  // on the first panel again, where they stood, since nothing there is covered
-  expect(spec.shapes.map((s) => [s.panel, s.n, s.x, s.y])).toEqual(drawn.map((s) => [newFrame.id, s.n, s.x, s.y]));
+  // on the first panel again, where they stood, since nothing there is covered (to a
+  // millionth of a pixel: the way through the picture rounds the last digit in Firefox)
+  expect(spec.shapes.map((s) => [s.panel, s.n])).toEqual(drawn.map((s) => [newFrame.id, s.n]));
+  spec.shapes.forEach((s, i) => {
+    expect(s.x).toBeCloseTo(drawn[i].x, 6);
+    expect(s.y).toBeCloseTo(drawn[i].y, 6);
+  });
   expect(newFrame.id).not.toBe(frame.id);
   fixture.expectNoUnexpectedRequests();
 });

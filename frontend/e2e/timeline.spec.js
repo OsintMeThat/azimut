@@ -1249,7 +1249,7 @@ test('draws the window and nothing else, framed on what it holds', async ({ page
   await awaitMapReady(page); // the marks are drawn on it, so it has to be up
 
   await expect(page.locator('.temporal-mark')).toHaveCount(1);
-  await expect(page.locator('.saved-mark-place')).toHaveCount(0);
+  await expect(page.locator('.saved-place-drop')).toHaveCount(0); // a place's drop
   // the case's own two layers step aside for the window
   for (const name of ['Places', 'Media']) {
     await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -1286,7 +1286,7 @@ test('says a window holds nothing placed instead of pulling the map out to say i
   // Nothing to draw is said in words, not by pulling the view out to two continents
   // of unrelated pins, which is what a map showing everything looks like.
   await expect(page.locator('.temporal-mark')).toHaveCount(0);
-  await expect(page.locator('.saved-mark-place')).toHaveCount(0);
+  await expect(page.locator('.saved-place-drop')).toHaveCount(0); // a place's drop
   fixture.expectNoUnexpectedRequests();
 });
 
