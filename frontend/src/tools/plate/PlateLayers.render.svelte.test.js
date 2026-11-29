@@ -112,6 +112,18 @@ describe('where the plate\'s maps get what they draw', () => {
   });
 });
 
+describe('in a narrow list', () => {
+  it('keeps every line inside the list: the columns may shrink and a button wraps its words', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const source = readFileSync(resolve(process.cwd(), 'src/tools/plate/PlateLayers.svelte'), 'utf8');
+    // an auto column took the widest one-line button's width and pushed the tab past the list's edge
+    expect(source).toMatch(/\.source \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(source).toMatch(/\.map \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(source).toMatch(/\.acts \.btn \{[^}]*white-space: normal/);
+  });
+});
+
 describe('the list\'s two tabs', () => {
   it('shows what the page holds, or where its maps get what they draw', () => {
     const spec = $state({ elements: [{ id: 'm', kind: 'map', box: [0, 0, 10, 10], layers: [] }], time: {} });

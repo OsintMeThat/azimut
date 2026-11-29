@@ -137,10 +137,12 @@
 </div>
 
 <style>
-  .source { display: grid; gap: 10px; }
+  /* one column that may shrink: an auto column took the widest line's width (a button's, which keeps to one
+     line) and pushed the whole tab past the list's edge, where its words were cut */
+  .source { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .lead { margin: 0; color: var(--text-2); font-size: 11px; line-height: 1.4; }
   .note { margin: 0; color: var(--text-3); font-size: 11px; line-height: 1.4; }
-  .map { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2); }
+  .map { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2); }
   .map-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
   .map-head h5 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--text-1); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .ground { margin: 0; color: var(--text-2); font-size: 11px; line-height: 1.35; }
@@ -165,4 +167,6 @@
     text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
   .said:hover, .said:focus-visible { color: var(--accent); }
   .acts { display: flex; flex-wrap: wrap; gap: 4px; }
+  /* in a narrow list a button's words wrap rather than run past the edge */
+  .acts .btn { max-width: 100%; white-space: normal; text-align: left; }
 </style>
