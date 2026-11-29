@@ -69,7 +69,7 @@
   );
 
   function applyToGroup(out) {
-    selectedGroup.forEach((n, i) => (n.quad = out[i]));
+    selectedGroup.forEach((n, i) => { n.quad = out[i]; });
   }
 
   const scaleGroupBy = (k) => applyToGroup(scaleQuads(selectedGroup.map((n) => n.quad), k));

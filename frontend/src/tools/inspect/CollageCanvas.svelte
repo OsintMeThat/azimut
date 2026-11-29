@@ -236,7 +236,7 @@
       // always re-derive from the quads captured at press: accumulating deltas
       // would drift the piece away from the pointer over a long drag
       const out = moveQuads(base, nx - px, ny - py);
-      group.forEach((n, i) => (n.quad = out[i]));
+      group.forEach((n, i) => { n.quad = out[i]; });
     };
     const up = () => {
       if (!moved && group.length > 1) selectedIds = [node.id];
@@ -263,7 +263,7 @@
     const start = toCanvas(e);
     const move = (ev) => {
       const out = transform(base, c, toCanvas(ev), start);
-      group.forEach((n, i) => (n.quad = out[i]));
+      group.forEach((n, i) => { n.quad = out[i]; });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);

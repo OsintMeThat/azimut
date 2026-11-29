@@ -15,9 +15,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 function render(props = {}) {
   const target = document.createElement('div');
   document.body.append(target);
+  // in $state, as Compare holds the settings it binds
+  const settings = $state(props.settings ?? changeSettings());
   const live = mount(DifferencePanel, {
     target,
-    props: { settings: changeSettings(), status: ready, ...props },
+    props: { status: ready, ...props, settings },
   });
   flushSync();
   return { target, done: () => { unmount(live); target.remove(); } };

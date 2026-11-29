@@ -189,7 +189,7 @@
         </div>
       {:else}
         <CustomLayerForm
-          form={held}
+          bind:form={held}
           {bases}
           {bands}
           taken={s2.layers

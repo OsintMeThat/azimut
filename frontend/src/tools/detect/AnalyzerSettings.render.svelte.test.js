@@ -14,8 +14,9 @@ afterEach(() => { if (live) unmount(live); live = null; target?.remove(); });
 
 function open(capability) {
   target = document.createElement('div'); document.body.append(target);
-  live = mount(AnalyzerSettings, { target, props: { recipe: { method: capability.id, parameters: { ...parameters } },
-    capability: { sizes: {}, ...capability }, expanded: true } });
+  // in $state, as every panel that binds a recipe holds it
+  const recipe = $state({ method: capability.id, parameters: { ...parameters } });
+  live = mount(AnalyzerSettings, { target, props: { recipe, capability: { sizes: {}, ...capability }, expanded: true } });
   flushSync();
   return target.textContent;
 }

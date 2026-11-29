@@ -108,7 +108,7 @@
           aria-selected={selected === spot.id}
           onclick={() => (selected = selected === spot.id ? null : spot.id)}
           onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selected = spot.id; } }}>
-          <strong class="id" role="cell">{spot.id}</strong>
+          <span class="id" role="cell"><strong>{spot.id}</strong></span>
           <span class={`kind ${spot.category}`} role="cell">{label[spot.category]}</span>
           {#if manyAreas}<span class="area" role="cell" title={names[spot.areaId]}>{names[spot.areaId] ?? 'Area'}</span>{/if}
           <span class="strip" class:dense={passes > 40} role="cell" title={presenceLine(spot.presence)}>

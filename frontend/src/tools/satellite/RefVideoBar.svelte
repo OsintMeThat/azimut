@@ -32,6 +32,8 @@
     zoom = null,
     /** The frame on screen, as a JPEG data URL, and its time. */
     onkeep,
+    /** `(patch)`: the viewer's speed, sound or shown cue, written by the window that holds it. */
+    onchange,
     /** How far the clip has played, as a width, for the hairline at rest. */
     progress = $bindable('0%'),
     /** The scene's moments as the hairline at rest marks them: `[{ left, width, color }]`. */
@@ -82,7 +84,7 @@
     const show = () => {
       clip.pause();
       seek(seekInto(at, viewer.fps, Number.isFinite(clip.duration) ? clip.duration : 0));
-      viewer.cue = null;
+      onchange({ cue: null });
     };
     if (clip.readyState >= 1) {
       show();
@@ -242,7 +244,7 @@
   <button
     class="vb-rate"
     class:lit={viewer.rate !== 1}
-    onclick={() => (viewer.rate = nextSlowRate(viewer.rate))}
+    onclick={() => onchange({ rate: nextSlowRate(viewer.rate) })}
     title={nextSlowRate(viewer.rate) === 1 ? 'Normal speed' : 'Slower'}
     aria-label="Speed"
   >
@@ -250,7 +252,7 @@
   </button>
   <button
     class="vb-btn"
-    onclick={() => (viewer.muted = !viewer.muted)}
+    onclick={() => onchange({ muted: !viewer.muted })}
     title={viewer.muted ? 'Sound on' : 'Mute'}
     aria-label={viewer.muted ? 'Sound on' : 'Mute'}
   >

@@ -17,11 +17,13 @@ let app;
 function open() {
   target = document.createElement('div');
   document.body.append(target);
+  // in $state, as Settings holds the home view it binds
+  const home = $state({ lat: '0', lon: '0', zoom: '3' });
   app = mount(GeneralTab, {
     target,
     props: {
       prefs: { coordFormat: 'dd', units: 'metric', quality3d: 'auto' },
-      home: { lat: 0, lon: 0, zoom: 3 },
+      home,
       coordSample: '0.0000, 0.0000',
       savePrefs: () => {},
       saveHome: () => {},

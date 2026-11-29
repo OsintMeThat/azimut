@@ -10,10 +10,12 @@ let target = null;
 function show(props = {}) {
   target = document.createElement('div');
   document.body.append(target);
+  // in $state, as Inspect holds its frames: the crop box binds the frame's crop
+  const frame = $state({ id: 'f1', url: 'blob:f1', w: 800, h: 600, crop: null, adjust: {} });
   live = mount(FrameViewer, {
     target,
     props: {
-      frame: { id: 'f1', url: 'blob:f1', w: 800, h: 600, crop: null, adjust: {} },
+      frame,
       preview: { filter: '', transform: '' },
       ...props,
     },

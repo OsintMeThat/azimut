@@ -43,12 +43,13 @@ async function editing({ features = [], refuse = null } = {}) {
   return { controller, api };
 }
 const finished = (api) => api.post.mock.calls.some(([path]) => path.endsWith('/edit/finish'));
-/** A stand-in editor with one feature selected, its sheet filled as the real one fills it. */
+/** A stand-in editor with one feature selected, its sheet filled as the real one fills it, in `$state` as the real one holds it. */
 function picked(feature, extra = {}) {
   const props = feature.properties;
+  let form = $state({ name: props.name ?? '', description: '', colour: props.colour || '#0072b2', symbol: props.symbol || 'pin', group: props.group ?? '',
+    date: '', status: '', bearing: props.bearing ?? '', links: [], provenance: '' });
   return { editor: { title: 'Working map' }, features: [feature], selected: feature, selection: [props.key], pending: 0,
-    form: { name: props.name ?? '', description: '', colour: props.colour || '#0072b2', symbol: props.symbol || 'pin', group: props.group ?? '',
-      date: '', status: '', bearing: props.bearing ?? '', links: [], provenance: '' }, ...extra };
+    get form() { return form; }, set form(next) { form = next; }, ...extra };
 }
 const type = (node, value) => { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
 const leave = (node) => { node.dispatchEvent(new Event('change', { bubbles: true })); flushSync(); };
@@ -900,7 +901,9 @@ describe('what the sheet says on hover', () => {
     unmount(held); held = null;
     // the map finds its place: the sheet says how to choose another
     const free = { ...line, properties: { ...line.properties, label: 'on' } };
-    show(LayerFeatureSheet, { controller: { ...picked(free, { groups: [{ id: 'g', name: 'Markers', stroke: 2 }] }), form: { ...controller.form } } });
+    const again = picked(free, { groups: [{ id: 'g', name: 'Markers', stroke: 2 }] });
+    again.form = { ...controller.form };
+    show(LayerFeatureSheet, { controller: again });
     unfold('look');
     expect(document.querySelector('.name-place').textContent).toBe('Drag the name on the map to move it');
     expect(byText('Back to the middle')).toBeUndefined();

@@ -95,7 +95,8 @@ describe('a reading on the frame', () => {
   });
 
   it('lays a picture reading over the frame, with its strength and its caveat', () => {
-    open(vi.fn(), null, { analysis: { ...ELA }, current: true });
+    const analysis = $state({ ...ELA }); // in $state, as Inspect holds the reading the tab binds
+    open(vi.fn(), null, { analysis, current: true });
     expect(target.textContent).toContain('Show over the frame');
     expect(target.textContent).toContain('A hint, not proof.');
     expect(target.querySelector('input[type="range"]')).not.toBeNull();
