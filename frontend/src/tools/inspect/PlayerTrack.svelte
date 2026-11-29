@@ -27,7 +27,8 @@
   // clip: pressed where the place shows, let go where it ends, both on frame edges and
   // catching on a marker close by, the clip showing the frame at the moving end.
   // `ondraw({ start, end })` hands it up on release; a click draws nothing and only
-  // moves the clip.
+  // moves the clip. `pending` is the passage P opened, from its first press to the frame
+  // on screen, drawn the same way until the second press keeps it.
   //
   // A click on a scene's pin, a press that stays where it landed, moves the clip like
   // any other and names that scene too (`onscene(key)`), which Inspect opens in its
@@ -62,6 +63,7 @@
     bandsOpen = true,
     drawing = false,
     ondraw,
+    pending = null,
   } = $props();
 
   const SNAP_PX = 6;
@@ -86,6 +88,12 @@
   let nearGrip = $state(false);
   let pressed = null; // where a press landed: { x, scene }
   let sketch = $state(null); // the passage being drawn: { from, to }
+  // The passage in hand: the one dragged, else the one P opened.
+  const band = $derived(
+    sketch ? { from: Math.min(sketch.from, sketch.to), to: Math.max(sketch.from, sketch.to) }
+      : drawing && pending ? { from: pending.start, to: pending.end } : null,
+  );
+  const drawCue = $derived(pending ? INSPECT_HELP.barDrawEnd : INSPECT_HELP.barDraw);
 
   const bars = $derived(waveformBars(waveform));
   // What the bar shows: the whole clip, or the stretch the wheel zoomed to.
@@ -382,7 +390,7 @@
   aria-valuemax={duration}
   aria-valuenow={time}
   aria-valuetext={preciseClock(time)}
-  title={hover ? '' : drawing ? INSPECT_HELP.barDraw : editing ? INSPECT_HELP.barScene : INSPECT_HELP.bar}
+  title={hover ? '' : drawing ? drawCue : editing ? INSPECT_HELP.barScene : INSPECT_HELP.bar}
   {onpointerdown}
   {onpointermove}
   {onpointerup}
@@ -414,13 +422,12 @@
       {/if}
     {/each}
     <span class="played" style:width={pct(Math.min(1, Math.max(0, windowFraction(time, view))))}></span>
-    {#if sketch}
-      {@const from = Math.min(sketch.from, sketch.to)}
+    {#if band}
       <span
         class="sketch"
         data-testid="passage-sketch"
-        style:left={at(from)}
-        style:width={across(from, Math.max(sketch.from, sketch.to))}
+        style:left={at(band.from)}
+        style:width={across(band.from, band.to)}
       ></span>
     {/if}
     {#if loop.a != null}
@@ -459,7 +466,7 @@
     {#if hover}<span class="hair" style:left={`${hover.x}px`}></span>{/if}
   </div>
   {#if drawing && !hover}
-    <div class="peek cue" data-testid="draw-cue">{INSPECT_HELP.barDraw}</div>
+    <div class="peek cue" data-testid="draw-cue">{drawCue}</div>
   {/if}
   {#if hover}
     <div class="peek" style:left={`${hoverLeft}px`}>

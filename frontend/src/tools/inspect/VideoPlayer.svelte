@@ -52,8 +52,10 @@
     onscene,
     bandsOpen = true,
     // Mark to geolocate's Passage: a drag across the bar draws one, handed up on release.
+    // `pending` is the one P opened, drawn on the bar until P ends it.
     drawing = false,
     ondraw,
+    pending = null,
     // Zone search (`ZoneSearch`): offered when the tool gives the zone's picture.
     // Open, it pauses the clip and stands it upright, the left button draws the zone
     // and the middle one pans.
@@ -334,6 +336,7 @@
       {bandsOpen}
       {drawing}
       {ondraw}
+      {pending}
     />
     <div class="controls">
       <button class="player-btn" onclick={togglePlay} aria-label={paused ? 'Play' : 'Pause'} title={INSPECT_HELP.play}>

@@ -253,6 +253,18 @@ export function drawnStretch(from, to, fps, duration = 0) {
   return end - start >= frameDuration(fps) - NOISE ? { start, end } : null;
 }
 
+/**
+ * The passage P bounds, from the frame on screen at its first press to the frame on
+ * screen now, both frames inside it: the earlier one starts it, the end of the later
+ * one ends it, never past the clip.
+ */
+export function keyedStretch(from, now, fps, duration = 0) {
+  if (!Number.isFinite(from) || !Number.isFinite(now)) return null;
+  const start = Math.max(0, Math.min(from, now));
+  const last = Math.max(from, now) + frameDuration(fps);
+  return { start, end: duration > 0 ? Math.min(last, duration) : last };
+}
+
 /** Frames drawn narrower than this get no line between them. */
 const GRID_PX = 6;
 

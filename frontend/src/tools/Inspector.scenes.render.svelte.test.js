@@ -612,6 +612,70 @@ describe('the Scenes tab on a video', () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it('keeps the passage bounded with P, both frames inside and none cut, either way round, Escape dropping its start', async () => {
+    const waiting = () => [target.querySelector('.track').classList.contains('drawing'), markKind('Passage').getAttribute('aria-pressed')];
+    const times = () => lastSpec().scenes.map((sc) => [Number(sc.start.toFixed(2)), Number(sc.end.toFixed(2))]);
+    await start();
+    await openFile('Convoy clip');
+    playheadAt(3);
+    press('p');
+    expect(waiting()).toEqual([true, 'true']);
+    expect(rows()).toHaveLength(0);
+    // the bar draws it up to the frame on screen
+    playheadAt(8);
+    expect(target.querySelector('[data-testid="passage-sketch"]')).not.toBeNull();
+    press('p');
+    await settle();
+    expect(toasts('Scene kept, 0:03–0:08')).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
+    expect(waiting()).toEqual([false, 'false']);
+    expect(target.querySelectorAll('.strip .pick')).toHaveLength(0);
+    await afterQuiet();
+    expect(times()).toEqual([[3, 8.04]]);
+    expect(lastSpec().frames).toEqual([]);
+
+    // from its end back to its start
+    playheadAt(15);
+    press('p');
+    playheadAt(12);
+    press('p');
+    await settle();
+    await afterQuiet();
+    expect(times()).toEqual([[3, 8.04], [12, 15.04]]);
+
+    // Escape drops the start, and the next P starts afresh
+    playheadAt(16);
+    press('p');
+    press('Escape');
+    expect(waiting()).toEqual([false, 'false']);
+    expect(target.querySelector('[data-testid="passage-sketch"]')).toBeNull();
+    playheadAt(18);
+    press('p');
+    playheadAt(19);
+    press('p');
+    await settle();
+    await afterQuiet();
+    expect(times().at(-1)).toEqual([18, 19.04]);
+  });
+
+  it('starts the passage with P once Passage readied the bar, and Passage pressed again drops it', async () => {
+    await start();
+    await openFile('Convoy clip');
+    markWith('Passage');
+    playheadAt(4);
+    press('p');
+    expect(markKind('Passage').getAttribute('aria-pressed')).toBe('true');
+    markWith('Passage');
+    expect(target.querySelector('[data-testid="passage-sketch"]')).toBeNull();
+    // a fresh P starts where the playhead is now, not where the dropped one did
+    playheadAt(6);
+    press('p');
+    playheadAt(7);
+    press('p');
+    await settle();
+    expect(toasts('Scene kept, 0:06–0:07')).toHaveLength(1);
+  });
+
   it('gives the drawn passage to the clip\'s one scene about the whole video', async () => {
     work(CLIP, [kept('sc_all', null, null, 'Market')]);
     await start();

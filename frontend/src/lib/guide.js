@@ -462,7 +462,7 @@ export const PAGES = {
       {
         anchor: 'inspect.scene',
         title: 'Mark to geolocate',
-        text: 'Keeps the whole video, a passage dragged across the bar, or the instant on screen (S) as a scene to find.',
+        text: 'Keeps the whole video, a passage dragged across the bar or bounded with P, or the instant on screen (S) as a scene to find.',
         opens: {
           shot: 'inspect-scenes',
           lead: 'Scenes lists each place to find in the video, in the colour the bar draws it in.',
@@ -1394,7 +1394,7 @@ export const JOURNEYS = [
             {
               anchor: 'inspect.whole',
               title: 'Whole video',
-              tip: 'Several places in one video? Passage marks the stretch you drag on the bar, and Instant or S marks the frame on screen.',
+              tip: 'Several places in one video? Passage or P marks a stretch, and Instant or S marks the frame on screen.',
             },
             { anchor: 'inspect.capture', shot: 'inspect-video-scene', title: 'Capture frame' },
           ],
@@ -4588,6 +4588,7 @@ export const KEYMAP = [
       { combo: 'R', does: 'draws a zone of the picture to search on the engines, or closes it' },
       { combo: 'S', does: 'keeps a scene to geolocate at the frame on screen' },
       { combo: 'Shift+S', does: 'ends the open scene, or the last one, at the frame on screen' },
+      { combo: 'P, then P', does: 'keeps a passage from the frame on screen at the first press to the one at the second' },
       { combo: 'Drag on the bar', does: 'after Mark to geolocate\'s Passage, keeps the passage dragged as a scene; Escape calls it off' },
       { combo: '↑ / ↓', does: 'in a scene\'s time, nudges it a frame, Shift for a second' },
       { combo: 'Escape', does: 'lets go of a scene\'s time, then closes the scenes' },

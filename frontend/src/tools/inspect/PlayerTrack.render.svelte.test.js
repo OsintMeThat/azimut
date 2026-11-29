@@ -371,7 +371,7 @@ describe('a passage drawn across the bar', () => {
     const scenes = [{ key: 'sc_1', start: 2, end: 5, color: 'red', label: 'Bridge', scene: { key: 'sc_1' } }];
     const track = open({ drawing: true, fps, ondraw, onedit, onscene, scenes, editing: { key: 'sc_1', start: 2, end: 5, color: 'red' } });
     expect(track.classList.contains('drawing')).toBe(true);
-    expect(target.querySelector('[data-testid="draw-cue"]').textContent).toBe('Drag across the bar from where the place shows to where it ends, Esc cancels');
+    expect(target.querySelector('[data-testid="draw-cue"]').textContent).toBe('Drag across the bar from where the place shows to where it ends, or press P at each end, Esc cancels');
     move(track, 50);
     expect(track.classList.contains('resize')).toBe(false);
     expect(target.querySelector('[data-testid="draw-cue"]')).toBeNull();
@@ -397,6 +397,26 @@ describe('a passage drawn across the bar', () => {
     up(track, 40);
     expect(ondraw).not.toHaveBeenCalled();
     expect(track.classList.contains('drawing')).toBe(false);
+  });
+
+  it('draws the passage P opened, says P ends it, and lets a drag take over', () => {
+    const ondraw = vi.fn();
+    const track = open({ drawing: true, fps, ondraw, pending: { start: 2, end: 5.1 } });
+    expect(sketch().style.left).toBe('20%');
+    expect(Number.parseFloat(sketch().style.width)).toBeCloseTo(31, 6);
+    expect(target.querySelector('[data-testid="draw-cue"]').textContent).toBe('Press P again where the place ends, Esc cancels');
+    // a drag draws its own passage over it, and is the one handed up
+    down(track, 60);
+    move(track, 80);
+    expect(sketch().style.left).toBe('60%');
+    up(track, 80);
+    expect(near(ondraw.mock.calls[0][0])).toEqual({ start: 6, end: 8 });
+  });
+
+  it('draws no passage P opened once the bar stops waiting', () => {
+    open({ drawing: false, fps, pending: { start: 2, end: 5.1 } });
+    expect(sketch()).toBeNull();
+    expect(target.querySelector('[data-testid="draw-cue"]')).toBeNull();
   });
 });
 

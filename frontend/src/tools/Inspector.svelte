@@ -9,7 +9,7 @@
     hasVideoEdits, normalizeRightAngleRotation, rotationOps, sourceStem, frameSaveNames,
     needsRender, previewOps, isNeutral, sliderFilters,
   } from '../lib/inspect.js';
-  import { captureMoment, frameDuration, preciseClock, seekInto, shownFrameTime } from '../lib/inspectPlayer.js';
+  import { captureMoment, frameDuration, keyedStretch, preciseClock, seekInto, shownFrameTime } from '../lib/inspectPlayer.js';
   import { INSPECT_HELP } from '../lib/inspectHelp.js';
   import {
     editClock, isAbandoned, isStretch, isWholeVideo, liveScenes, markablePicture, momentBefore, momentKey, momentsClash, newScene,
@@ -113,8 +113,8 @@
   // Bumped whenever the open file changes, so a render or a capture that returns
   // afterwards can tell it belongs to a file no longer open.
   let openRun = 0;
-  // The bar waits for a passage to be dragged across it; Escape, another file or a
-  // frame opened calls it off.
+  // The bar waits for a passage to be dragged across it or bounded with P; Escape,
+  // another file or a frame opened calls it off.
   let drawingPassage = $state(false);
   // Every preview blob this file made. A duplicated frame shares its original's,
   // so they are freed together when the file closes rather than one at a time.
@@ -955,6 +955,8 @@
         if (e.shiftKey) endSceneHere();
         else addSceneHere();
       },
+      // P bounds a passage: its start at the first press, its end at the second.
+      p: () => !e.repeat && passageKey(),
       // A time changed and not applied: Enter keeps it, Escape drops it. With none,
       // Escape folds the open row.
       ...(sceneEdit.changed ? { Enter: applySceneEdit, Escape: dropSceneEdit } : {}),
@@ -1354,7 +1356,32 @@
   // it draws the passage, kept as a scene on release. A second press calls it off.
   const drawPassage = () => (drawingPassage = isVideo && !drawingPassage);
 
-  /** The passage dragged across the bar, kept as a scene as Shift+S would end one. */
+  // P bounds a passage from the keyboard. Its first press puts the start at the frame on
+  // screen (`passageStart`) and readies the bar as Passage does, the bar drawing the
+  // passage up to the frame on screen; the second keeps it, as a drag let go would.
+  let passageStart = $state(null);
+  const passageInHand = $derived(
+    drawingPassage && passageStart != null
+      ? keyedStretch(passageStart, shownFrameTime(shared.currentTime, probeInfo?.fps, shared.frameTime), probeInfo?.fps, probeInfo?.duration ?? 0)
+      : null,
+  );
+  // The bar called off (Escape, Passage pressed again, another file) drops that start.
+  $effect(() => {
+    if (!drawingPassage) passageStart = null;
+  });
+
+  /** P: the first press starts a passage at the frame on screen, the second keeps it as a scene. */
+  function passageKey() {
+    if (!isVideo) return;
+    if (passageInHand) {
+      keepDrawnPassage({ ...passageInHand });
+      return;
+    }
+    drawingPassage = true;
+    passageStart = shownTime();
+  }
+
+  /** The passage dragged across the bar or bounded with P, kept as a scene as Shift+S would end one. */
   function keepDrawnPassage(stretch) {
     drawingPassage = false;
     keepScene(stretch, (scene) => `Scene kept, ${sceneTime(scene)}`);
@@ -2169,9 +2196,9 @@
   // A video with no live scene asks, in its Scenes tab, whether it is one place or several:
   // the whole video keeps one scene about all of it, several says how S marks them.
 
-  /** Several places: a word on how S and Shift+S mark them as the video plays. */
+  /** Several places: a word on how S and P mark them as the video plays. */
   function severalPlaces() {
-    toast('Press S where a place shows as the video plays, and Shift+S where it ends', 'info', 8000);
+    toast('Press S where a place shows as the video plays, or P where it starts and again where it ends', 'info', 8000);
   }
 
   // Why Mark to geolocate's Whole video is greyed: a scene says so, or
@@ -2421,6 +2448,7 @@
               bandsOpen={scenesShown}
               drawing={drawingPassage}
               ondraw={keepDrawnPassage}
+              pending={passageInHand}
             />
           {:else if activeFrame?.url}
             <FrameViewer

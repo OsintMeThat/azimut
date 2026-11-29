@@ -204,7 +204,7 @@ const mark = (page) => page.getByRole('group', { name: 'Mark to geolocate' });
 
 test('offers Mark to geolocate above the tabs: Whole video, Passage and Instant side by side', async ({ page }) => {
   await serve(page, { scenes: [] });
-  await expect(mark(page).getByRole('button')).toHaveText([/Whole video/, /Passage/, /Instant\s*S/]);
+  await expect(mark(page).getByRole('button')).toHaveText([/Whole video/, /Passage\s*P/, /Instant\s*S/]);
   await expect(mark(page).getByRole('button', { name: /Whole video/ })).toBeEnabled();
   // side by side on one row
   const [whole, instant] = await Promise.all([/Whole video/, /Instant/].map((name) => mark(page).getByRole('button', { name }).boundingBox()));
@@ -236,6 +236,28 @@ test('keeps a passage dragged across the bar once Passage is picked', async ({ p
   await expect(passage).toHaveAttribute('aria-pressed', 'false');
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first().getByRole('radio', { name: 'Passage' })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('keeps a passage bounded with P at each end, both frames inside and no frame cut', async ({ page }) => {
+  const { server } = await serve(page, { scenes: [] });
+  const passage = mark(page).getByRole('button', { name: /Passage/ });
+  for (let i = 0; i < 5; i += 1) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('p');
+  await expect(page.locator('.track')).toHaveClass(/drawing/);
+  await expect(passage).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('draw-cue')).toHaveText('Press P again where the place ends, Esc cancels');
+  // the bar draws it up to the frame on screen
+  for (let i = 0; i < 10; i += 1) await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('passage-sketch')).toBeVisible();
+  await shoot(page, 'passage-keyed');
+  await page.keyboard.press('p');
+  await expect.poll(() => server.saves.at(-1)?.spec?.scenes?.map((sc) => [sc.start, sc.end])).toEqual([
+    [expect.closeTo(0.2, 2), expect.closeTo(0.64, 2)],
+  ]);
+  await expect(passage).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('passage-sketch')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(frames(page)).toHaveCount(0);
 });
 
 test('greys Whole video once a scene holds a passage, in Mark to geolocate and in another scene\'s kinds, saying why', async ({ page }) => {

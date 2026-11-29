@@ -1980,7 +1980,9 @@ the frame on screen as **S** does. Passage, lit while it waits, rings the bar: a
 it, pressed where the place shows and let go where it ends, draws the passage on frame
 edges, catching on a marker close by, with the frame at the moving end on screen, and keeps
 it as a scene on release. A click there only moves the clip, and Escape or a second press on
-Passage calls it off. A scene is an instant until **End here** or
+Passage calls it off. **P** does the same from the keyboard: its first press starts the
+passage at the frame on screen and the bar draws it up to the playhead, the second keeps it
+with both frames inside, and neither press cuts a frame. A scene is an instant until **End here** or
 **Shift+S** gives it an end at the frame on screen, and then a stretch, the kind its row
 calls Passage. On
 screen, a scene's parts are its **passages**, each an instant or a stretch; the Moments
@@ -1991,7 +1993,7 @@ tab only, and elsewhere just moves the clip. The Scenes tab of a video with no l
 none or only abandoned ones and no proof resting on it, asks *One place or several?* once
 its list is read, with **The whole video: one place**, which keeps one scene about all of
 it, and **Several places: mark them as you watch S**, which only says in a toast how S and
-Shift+S mark them. The question stays while the clip holds no live scene and goes at the
+P mark them. The question stays while the clip holds no live scene and goes at the
 first; nothing of it is remembered. The strip says only that the frames captured are kept
 with the video.
 **An instant always keeps its frame.** One marked in Inspect (S, Mark to geolocate's

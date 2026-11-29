@@ -31,10 +31,11 @@ function render(props) {
 const kind = (root, name) => [...root.querySelectorAll('.kind')].find((b) => b.textContent.includes(name));
 
 describe('Mark to geolocate', () => {
-  it('names itself over the three kinds, in the order a scene\'s time names them, S said on Instant', () => {
+  it('names itself over the three kinds, in the order a scene\'s time names them, P said on Passage and S on Instant', () => {
     const root = render({});
     expect(root.querySelector('.mark-head').textContent.trim()).toBe('Mark to geolocate');
     expect([...root.querySelectorAll('.kind .name')].map((n) => n.textContent)).toEqual(['Whole video', 'Passage', 'Instant']);
+    expect(kind(root, 'Passage').querySelector('kbd').textContent).toBe('P');
     expect(kind(root, 'Instant').querySelector('kbd').textContent).toBe('S');
     expect(kind(root, 'Instant').getAttribute('title')).toBe('A scene at the frame on screen (S), and Shift+S ends one there');
     expect(kind(root, 'Whole video').getAttribute('title')).toBe('A scene about the whole video, with no timecode');
@@ -56,10 +57,10 @@ describe('Mark to geolocate', () => {
     const passage = kind(root, 'Passage');
     expect(passage.classList.contains('on')).toBe(true);
     expect(passage.getAttribute('aria-pressed')).toBe('true');
-    expect(passage.getAttribute('title')).toBe('Stop waiting for a drag across the bar (Esc)');
+    expect(passage.getAttribute('title')).toBe('Stop marking the passage (Esc)');
     const idle = render({});
     expect(kind(idle, 'Passage').getAttribute('aria-pressed')).toBe('false');
-    expect(kind(idle, 'Passage').getAttribute('title')).toBe('A scene over a passage you drag across the bar');
+    expect(kind(idle, 'Passage').getAttribute('title')).toBe('A scene over a passage you drag across the bar, or press P at its start and its end');
   });
 
   it('greys Whole video once a scene to geolocate says so already, the others still pressed', () => {

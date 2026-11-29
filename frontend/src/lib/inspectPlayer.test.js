@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FPS, FRAME_PX, SPEEDS, captureMoment, clampTime, clampWindow, drawnStretch, faster, followWindow, frameDuration,
-  frameGrid, frameIndex, histogram, isWholeWindow, loopIsSet, loopRestart, narrowestSpan, panWindow,
+  frameGrid, frameIndex, histogram, isWholeWindow, keyedStretch, loopIsSet, loopRestart, narrowestSpan, panWindow,
   preciseClock, seekInto, setLoopEnd, shownFrameTime, slower, sortedMarks, speedLabel, stepTarget, tileAt,
   tileScale, tileStyle, waveformBars, waveformColumns, wheelFactor, wholeWindow, windowFraction, windowTime,
   zoomLabel, zoomWindow,
@@ -202,6 +202,28 @@ describe('a passage drawn on the bar', () => {
     expect(drawnStretch(-1, 2, fps, 20)).toEqual({ start: 0, end: 2 });
     expect(drawnStretch(null, 2, fps, 20)).toBeNull();
     expect(drawnStretch(1, Number.NaN, fps, 20)).toBeNull();
+  });
+});
+
+describe('a passage bounded with P', () => {
+  // 10 fps: a frame is a tenth of a second
+  const fps = 10;
+  const near = (s) => s && { start: Number(s.start.toFixed(6)), end: Number(s.end.toFixed(6)) };
+
+  it('holds the frame on screen at both presses, whichever came first', () => {
+    expect(near(keyedStretch(2, 5, fps, 20))).toEqual({ start: 2, end: 5.1 });
+    expect(near(keyedStretch(5, 2, fps, 20))).toEqual({ start: 2, end: 5.1 });
+  });
+
+  it('is the one frame on screen when both presses land on it', () => {
+    expect(near(keyedStretch(3, 3, fps, 20))).toEqual({ start: 3, end: 3.1 });
+  });
+
+  it('stays inside the clip, and reads nothing from a time that is not one', () => {
+    expect(near(keyedStretch(18, 19.95, fps, 20))).toEqual({ start: 18, end: 20 });
+    expect(near(keyedStretch(-1, 2, fps, 20))).toEqual({ start: 0, end: 2.1 });
+    expect(keyedStretch(null, 2, fps, 20)).toBeNull();
+    expect(keyedStretch(1, Number.NaN, fps, 20)).toBeNull();
   });
 });
 

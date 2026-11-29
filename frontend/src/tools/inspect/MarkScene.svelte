@@ -4,9 +4,9 @@
 
   // Mark to geolocate, under Capture frame: the three kinds a scene's time takes, side by
   // side in the order its editor names them, each one press. Whole video keeps a scene
-  // about all of it; Passage readies the bar for a drag across it, lit while it waits
-  // (`drawing`), a second press calling it off; Instant keeps the frame on screen, as S
-  // does. `wholeOff` says why the whole video is not offered, greyed with those words on
+  // about all of it; Passage readies the bar for a drag across it or P at each end, lit
+  // while it waits (`drawing`), a second press calling it off; Instant keeps the frame on
+  // screen, as S does. `wholeOff` says why the whole video is not offered, greyed with those words on
   // hover: a scene says so already, or scenes hold passages of the video.
   let { wholeOff = '', drawing = false, oninstant, onpassage, onwhole } = $props();
 </script>
@@ -27,6 +27,7 @@
     >
       <Icon name="clock" size={13} />
       <span class="name">Passage</span>
+      <kbd>P</kbd>
     </button>
     <button class="btn btn-sm kind" onclick={() => oninstant?.()} title={INSPECT_HELP.markInstant}>
       <Icon name="pin" size={13} />
