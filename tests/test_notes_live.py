@@ -96,7 +96,8 @@ def test_a_folder_with_a_map_carries_maplibre_its_licence_and_the_readers_live_p
     assert said["style"] == "https://tiles.openfreemap.org/styles/liberty"
     # the reader's live part is the asset as written, a file of the folder named by its content
     assert re.fullmatch(r"assets/[0-9a-f]{8}-reader-live\.js", said["module"])
-    assert files[said["module"]] == (notes_html.ASSETS / "reader.live.js").read_bytes()
+    # the asset as git holds it: a Windows checkout ends its lines with CRLF
+    assert files[said["module"]] == (notes_html.ASSETS / "reader.live.js").read_bytes().replace(b"\r\n", b"\n")
     sheet = next(data for path, data in files.items() if path.endswith("-reader.css")).decode("utf-8")
     assert ".az-gl {" in sheet and ".az-gl-base" in sheet
     # every file the page and its config name is in the folder
