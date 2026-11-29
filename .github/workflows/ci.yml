@@ -222,7 +222,8 @@ jobs:
     # the map specs here (`needsWebGL`), so it needs fewer. By 0.3.4 the suite
     # had grown to about 1,040 tests a browser, which one worker runs in about
     # 65 minutes locally, so chromium went from three shards to six and Firefox
-    # from two to four. Each job installs only the browser it runs.
+    # from two to six: on a runner Firefox is the slower of the two, and two of four
+    # shards ran out of time with nothing failed. Each job installs only the browser it runs.
     strategy:
       fail-fast: false
       matrix:
@@ -233,10 +234,12 @@ jobs:
           - { browser: chromium, shard: 4/6 }
           - { browser: chromium, shard: 5/6 }
           - { browser: chromium, shard: 6/6 }
-          - { browser: firefox, shard: 1/4 }
-          - { browser: firefox, shard: 2/4 }
-          - { browser: firefox, shard: 3/4 }
-          - { browser: firefox, shard: 4/4 }
+          - { browser: firefox, shard: 1/6 }
+          - { browser: firefox, shard: 2/6 }
+          - { browser: firefox, shard: 3/6 }
+          - { browser: firefox, shard: 4/6 }
+          - { browser: firefox, shard: 5/6 }
+          - { browser: firefox, shard: 6/6 }
     defaults:
       run:
         working-directory: frontend
