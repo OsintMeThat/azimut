@@ -83,9 +83,10 @@
   const draftProof = (draft) => (draft?.proof ? (proofs ?? []).find((row) => row.png === draft.proof)?.name ?? null : null);
 
   // A card's ⋯, under it or at the pointer for a right-click: a post's, or a waiting proof's.
-  let menu = $state(null); // { draft?, proof?, anchor?, at? }
+  // Raw, so `menuFor` meets the card's own row rather than a proxy of it.
+  let menu = $state.raw(null); // { draft?, proof?, anchor?, at? }
   // Mark as posted… on a post's card: its popover, where its menu stood.
-  let marking = $state(null); // { draft, anchor?, at? }
+  let marking = $state.raw(null); // { draft, anchor?, at? }
   const menuFor = (one) => (menu && (menu.draft === one || menu.proof === one)) || marking?.draft === one;
   function openMenu(item, anchor) {
     menu = menuFor(item.draft ?? item.proof) ? null : { ...item, anchor };

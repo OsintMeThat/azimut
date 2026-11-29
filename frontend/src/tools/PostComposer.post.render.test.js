@@ -296,6 +296,20 @@ describe('the home in three parts', () => {
     flushSync();
     expect(document.querySelector('.float-menu[aria-label="Other"]')).not.toBeNull();
   });
+
+  it('says a card\'s ⋯ is open, and a second press puts its menu away', async () => {
+    lists.drafts = [row('Fresh', 'draft')];
+    await mountPost();
+    const more = home().querySelector('button[aria-label="More for Fresh"]');
+    more.click();
+    flushSync();
+    expect(document.querySelector('.float-menu[aria-label="Fresh"]')).not.toBeNull();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    more.click();
+    flushSync();
+    expect(document.querySelector('.float-menu[aria-label="Fresh"]')).toBeNull();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('deleting a post with a proof', () => {
