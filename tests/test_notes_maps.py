@@ -9,11 +9,12 @@ import io
 import json
 import os
 import re
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, features
 
 from azimut import layout
 from azimut.engine import layerediting, notes_html, notes_maps, notes_pdf, notes_web, tiles
@@ -532,7 +533,16 @@ def test_the_map_figure_fixture_is_what_the_engine_writes():
     written = notes_html._map_figure(_fixture_map(), "map-1", caption)
     if os.environ.get("UPDATE_MAP_FIXTURE"):
         FIXTURE.write_text(written, encoding="utf-8")
-    assert FIXTURE.read_text(encoding="utf-8") == written
+    kept = FIXTURE.read_text(encoding="utf-8")
+    if sys.platform.startswith("linux") and features.check("raqm"):
+        assert kept == written
+    else:
+        # the fixture is written on Linux; elsewhere the map's picture is drawn and compressed by other
+        # libraries (no Raqm in Pillow's macOS wheels), so only its bytes may differ
+        def unpictured(markup: str) -> str:
+            return re.sub(r"data:([\w/+.-]+);base64,[A-Za-z0-9+/=]+", r"data:\1;base64,…", markup)
+
+        assert unpictured(kept) == unpictured(written)
 
 
 def test_a_line_gone_by_the_maps_day_leaves_its_last_place_faint():

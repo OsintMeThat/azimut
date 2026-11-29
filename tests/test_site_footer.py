@@ -156,7 +156,8 @@ def test_the_footer_is_cleaned_as_the_bar_is_in_an_element_of_its_own():
 
 @pytest.mark.parametrize("data, said", [
     (None, ""),
-    (b"<footer>" + b"x" * site.MAX_OWN_BAR_BYTES + b"</footer>", site.OWN_FOOTER_TOO_LARGE),
+    # named, since its id would be the whole footer: past the 32,767 characters Windows lets the test's name hold
+    pytest.param(b"<footer>" + b"x" * site.MAX_OWN_BAR_BYTES + b"</footer>", site.OWN_FOOTER_TOO_LARGE, id="too-large"),
     (b"<footer>\xff\xfe</footer>", site.OWN_FOOTER_UNREAD),
     (b"<script>alert(1)</script>", site.OWN_FOOTER_UNREAD),
 ])

@@ -77,11 +77,13 @@ LOOKS = {"article": NoteLook(), "story": NoteLook.model_validate({"web": "story"
 #: open its card where a raised number did, and the Sources list groups them by kind with no numbers; twenty-two
 #: lines of reader.css in place of twenty, with the footnotes' eleven. The sheet before both put back gives the
 #: digests before, so nothing else.
+#: 2026-11-28: the bands round a map held whole on a stage of another shape, filled with its own ground blurred
+#: and darkened (52c1f0d7): eight lines of reader.map.css, read against 121c1678, and nothing else.
 GOLDEN = {
-    "single-article": "1451c2bebc6fc1c84e6983c05db36b3c8e97bc970b2169eb40816232e0220382",
-    "single-story": "20d98c5172e0dc837bf5711c2e39ee9af2f7079c413580e4257a5bad25d11af4",
-    "folder-article": "1018301f73e2c4de46fed7e056c826f34267703bad3a306c3f075e1ec19bbc26",
-    "folder-story": "2fded5f49d9a2d60ae14eacd7eda5271a5fa41dd40242dd63c59cca051bac14c",
+    "single-article": "c18485b64b99174f92cc955673471f2f78aa3b181a6071a11c3d4fb7e8cbdfde",
+    "single-story": "c43f573e166ccf3bf64153a1bdc82ee0cc47b7f85d89e39dfa942a3030243db8",
+    "folder-article": "e5a5114cd814514acfe6d4b885f3c374806f8a76eb4d66a91d2dcf0d10719b03",
+    "folder-story": "3fe48b3756a7fbeaa681acc232b0e3ecf74c388958de42312e5554ea34ad14eb",
 }
 
 

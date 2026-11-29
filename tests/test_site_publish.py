@@ -64,7 +64,9 @@ def _the_live_site(client, fake) -> None:
 def _live_repo() -> dict[str, bytes]:
     """The live site as its repository holds it: the cards, the marked pages, the feed, the sitemap and
     the list, and the analyst's own pages the sitemap lists."""
-    files = {path.relative_to(LIVE).as_posix(): path.read_bytes() for path in LIVE.rglob("*") if path.is_file()}
+    # the lines end as git holds them, not with the CRLF a Windows checkout gives them
+    files = {path.relative_to(LIVE).as_posix(): path.read_bytes().replace(b"\r\n", b"\n")
+             for path in LIVE.rglob("*") if path.is_file()}
     for page in ("about-contact", "registration", "legal-notice", "privacy"):
         files[f"{page}/index.html"] = f"<p>{page}, the analyst's own</p>".encode()
     for folder in ("bab-el-mandab-2026", "bab-el-mandab-2026-map", "operation-absolute-resolve-map"):

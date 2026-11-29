@@ -239,8 +239,10 @@ def test_the_same_svg_imported_again_is_the_icon_already_there(client):
     ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><use href="#a"/><path d="M8 4h32v16H8z"/></svg>', None),
     # a picture on a flat background loses it, which the copy would still draw
     ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path d="M8 4h32v16H8z"/></svg>', "white"),
-    # past what is read for a copy
-    ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path d="M8 4' + "h1" * 140_000 + 'z"/></svg>', None),
+    # past what is read for a copy, named since its id would be the whole drawing, past the 32,767
+    # characters Windows lets the test's name hold
+    pytest.param('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path d="M8 4' + "h1" * 140_000
+                 + 'z"/></svg>', None, id="too-long"),
     ("", None),
 ])
 def test_an_svg_whose_copy_would_not_draw_its_picture_keeps_the_picture_alone(client, svg, picture):

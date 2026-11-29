@@ -309,9 +309,9 @@ def test_a_pair_kept_before_its_sides_stays_a_still(report):
 
 def test_a_clip_plays_from_the_timecodes_that_name_it(report):
     figure = report["page"].one("figure", "az-figure", data_kind="clip")
-    video = figure.one("video", "az-clip")
     if not report["made"]["clip"]["real"]:
         pytest.skip("ffmpeg not installed: the clip is a link")
+    video = figure.one("video", "az-clip")
     assert video.attrs["id"] == "clip-1" and video.attrs["preload"] == "metadata"
     assert video.attrs["src"].startswith("data:video/mp4;base64,") and video.attrs["poster"].startswith("data:image/")
     times = report["page"].find("a", "az-time")

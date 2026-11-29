@@ -10,10 +10,11 @@ import io
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, features
 from pypdf import PdfReader
 
 from azimut.engine import notecharts, notefill, notepieces, notes_charts, notes_html, notes_pdf, notes_web
@@ -253,7 +254,13 @@ def test_the_chart_figure_fixture_is_what_the_engine_writes(tmp_workspace):
     fixture = Path(__file__).resolve().parents[1] / "frontend/src/lib/notes/chartFigure.fixture.html"
     if os.environ.get("UPDATE_CHART_FIXTURE"):
         fixture.write_text(written, encoding="utf-8")
-    assert fixture.read_text(encoding="utf-8") == written
+    kept = fixture.read_text(encoding="utf-8")
+    if sys.platform.startswith("linux") and features.check("raqm"):
+        assert kept == written
+    else:
+        # the fixture is written on Linux, where Raqm lays the words out; Pillow's basic layout
+        # (macOS wheels) measures them a fraction of a pixel apart, so only the measures may differ
+        assert re.sub(r"\d+\.\d+", "#", kept) == re.sub(r"\d+\.\d+", "#", written)
 
 
 # -- the case's colours --------------------------------------------------------------------------

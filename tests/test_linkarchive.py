@@ -115,11 +115,19 @@ class Archive:
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
+    connect = socket.socket.connect
+
     def refuse(*_args, **_kwargs):
         raise AssertionError("something reached the network")
 
+    def loopback_only(sock, address, *args, **kwargs):
+        # set before the test's client starts, whose event loop on Windows pairs two sockets over loopback
+        if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):
+            return connect(sock, address, *args, **kwargs)
+        refuse()
+
     monkeypatch.setattr(socket, "create_connection", refuse)
-    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect", loopback_only)
 
 
 @pytest.fixture()

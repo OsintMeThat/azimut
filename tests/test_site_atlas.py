@@ -86,7 +86,8 @@ def test_the_land_is_one_small_path_of_natural_earth_made_by_the_script_from_wha
     assert spec is not None and spec.loader is not None
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
-    assert script.make() == text
+    # a Windows checkout ends the file's lines with CRLF
+    assert script.make() == text.replace("\r\n", "\n")
     assert "Natural Earth" in json.loads((ROOT / "frontend/src/lib/plate/world.json").read_text())["source"]
 
 

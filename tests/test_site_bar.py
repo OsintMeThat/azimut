@@ -192,7 +192,8 @@ def test_the_bar_is_its_own_box_inherits_nothing_and_holds_an_unsized_svg_small(
 
 @pytest.mark.parametrize("data, said", [
     (None, ""),
-    (b"<header>" + b"x" * site.MAX_OWN_BAR_BYTES + b"</header>", site.OWN_BAR_TOO_LARGE),
+    # named, since its id would be the whole bar: past the 32,767 characters Windows lets the test's name hold
+    pytest.param(b"<header>" + b"x" * site.MAX_OWN_BAR_BYTES + b"</header>", site.OWN_BAR_TOO_LARGE, id="too-large"),
     (b"<header>\xff\xfe</header>", site.OWN_BAR_UNREAD),
     (b"", site.OWN_BAR_UNREAD),
     (b"<script>alert(1)</script><!-- nothing -->", site.OWN_BAR_UNREAD),
