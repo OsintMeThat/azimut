@@ -331,7 +331,9 @@ function drawRow(box, widget, view) {
   line.style.gap = `${GAP}px`;
   row.columns.forEach((column, index) => {
     const drawnColumn = drawColumn(view, column, { index, count: row.columns.length, info: widget.info, writable: widget.writable, sizing });
-    drawnColumn.style.flex = `${sizing ? 1 : shares[index] * 100} 1 0`;
+    // a picture the browser already holds has set its column's share as it was drawn: kept
+    const grow = drawnColumn.style.flexGrow || String(sizing ? 1 : shares[index] * 100);
+    drawnColumn.style.flex = `${grow} 1 0`;
     line.append(drawnColumn);
   });
   box.append(line);

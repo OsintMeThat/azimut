@@ -88,6 +88,29 @@ describe('a row drawn', () => {
     ]);
   });
 
+  it('gives a picture the browser already holds its shape’s share of the row at once', () => {
+    // a 400 × 300 roof and a 240 × 320 yard, both loaded before the row is drawn again
+    const proto = window.HTMLImageElement.prototype;
+    const kept = ['complete', 'naturalWidth', 'naturalHeight'].map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)]);
+    const roof = (img) => (img.getAttribute('src') ?? '').includes('roof');
+    Object.defineProperty(proto, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(proto, 'naturalWidth', { configurable: true, get() { return roof(this) ? 400 : 240; } });
+    Object.defineProperty(proto, 'naturalHeight', { configurable: true, get() { return roof(this) ? 300 : 320; } });
+    try {
+      editor(doc(PICTURES));
+      const columns = [...row().querySelectorAll('.cm-cols-row > .cm-col')];
+      const grows = columns.map((column) => Number(column.style.flexGrow));
+      expect(grows[0]).toBeCloseTo(400 / 300, 5);
+      expect(grows[1]).toBeCloseTo(240 / 320, 5);
+      expect(columns.map((column) => column.style.flexBasis)).toEqual(['0px', '0px']);
+    } finally {
+      for (const [name, descriptor] of kept) {
+        if (descriptor) Object.defineProperty(proto, name, descriptor);
+        else delete proto[name];
+      }
+    }
+  });
+
   it('shares words and a picture by the widths written, and offers the three widths', () => {
     editor(doc(WORDS.replace('::: column\nThe', '::: column width=66%\nThe')));
     const columns = [...row().querySelectorAll('.cm-cols-row > .cm-col')];
