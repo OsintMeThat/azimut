@@ -735,6 +735,9 @@ def test_a_collage_of_several_pictures_is_a_picture_and_its_mark_follows_it(clie
     scene = mark.json()["scene"]
     _geolocate(client, cid, first, scene["id"])
     shot = _capture(client, cid)
+    # the first picture's enrichment and thumbnail done, as they are long before an analyst saves
+    # again: under a loaded Windows runner they outlasted the rename's own wait
+    assert workqueue.wait_until_idle(timeout=WAIT)
 
     # saved again, changed: a new picture, and the mark goes with it, captures and all
     second = _export(client, cid, name, [(two, None), (one, None)], label="Both banks again")
@@ -756,6 +759,7 @@ def test_a_proved_collage_picture_keeps_its_mark_when_saved_again(client):
     _record_export(client, cid, name, "Both banks", pieces, first)
     client.post(f"/api/cases/{cid}/scenes/mark", json={"path": first})
     client.post(f"/api/cases/{cid}/proofs", json={"title": "Banks", "spec": {"panels": [{"id": "p0", "src": first}], "coordsText": PLACE}})
+    assert workqueue.wait_until_idle(timeout=WAIT)
     _export(client, cid, name, [(two, None), (one, None)], label="Both banks again")
     assert _queue(client, cid)["files"] == []
     listed = client.get(f"/api/cases/{cid}/scenes", params={"video": first}).json()
