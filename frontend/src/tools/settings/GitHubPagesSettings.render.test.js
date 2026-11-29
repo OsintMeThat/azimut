@@ -74,6 +74,29 @@ it('saves each name when left, and the token once, never shown again', async () 
   expect(target.querySelector('details.how').open).toBe(false);
 });
 
+it('keeps the repository being typed while the account saves, and saves it when left', async () => {
+  get.mockResolvedValue({ github: NOTHING });
+  let answer;
+  put.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  put.mockImplementation(async (_, patch) => ({ ...NOTHING, account: 'octo', ...patch }));
+  live = mount(GitHubPagesSettings, { target });
+  await settle();
+  type(field('your-name'), 'octo');
+  await settle();
+  // the next field typed in before the account's save answers
+  const repo = target.querySelector('#github-repo');
+  repo.value = 'desk';
+  repo.dispatchEvent(new Event('input', { bubbles: true }));
+  answer({ ...NOTHING, account: 'octo' });
+  await settle();
+  expect(field('your-name').value).toBe('octo');
+  expect(repo.value).toBe('desk');
+  repo.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(put).toHaveBeenLastCalledWith('/api/publishing/github', { repo: 'desk' });
+  expect(repo.value).toBe('desk');
+});
+
 it('tests on its press, says who and where, and what to mind', async () => {
   get.mockResolvedValue({ github: SET });
   live = mount(GitHubPagesSettings, { target });

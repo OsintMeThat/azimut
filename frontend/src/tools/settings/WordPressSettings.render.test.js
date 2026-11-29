@@ -68,6 +68,29 @@ it('saves the address and the username when left, and the password once, never s
   expect(target.querySelector('details.how').open).toBe(false);
 });
 
+it('keeps the username being typed while the address saves, and saves it when left', async () => {
+  get.mockResolvedValue({ wordpress: NOTHING });
+  let answer;
+  put.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  put.mockImplementation(async (_, patch) => ({ ...NOTHING, site: 'desk.example.org', ...patch }));
+  live = mount(WordPressSettings, { target });
+  await settle();
+  type(field('https://example.org'), 'desk.example.org');
+  await settle();
+  // the next field typed in before the address's save answers
+  const name = field('editor');
+  name.value = 'desk';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  answer({ ...NOTHING, site: 'desk.example.org' });
+  await settle();
+  expect(field('https://example.org').value).toBe('desk.example.org');
+  expect(name.value).toBe('desk');
+  name.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(put).toHaveBeenLastCalledWith('/api/publishing/wordpress', { user: 'desk' });
+  expect(name.value).toBe('desk');
+});
+
 it('tests the connection on its press and says who it signed in as, or why not', async () => {
   get.mockResolvedValue({ wordpress: SET });
   live = mount(WordPressSettings, { target });

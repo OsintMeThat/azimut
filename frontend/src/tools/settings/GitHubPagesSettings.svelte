@@ -52,24 +52,26 @@
     return () => { live = false; };
   });
 
-  function take(value) {
+  /** What the server keeps, shown again in the `fields` named, so a field being typed in keeps its words. */
+  function take(value, fields = ['account', 'repo', 'branch']) {
     state = value;
     onchange(value);
-    account = value.account;
-    repo = value.repo;
-    branch = value.branch;
+    if (fields.includes('account')) account = value.account;
+    if (fields.includes('repo')) repo = value.repo;
+    if (fields.includes('branch')) branch = value.branch;
   }
 
-  /** One field saved; what the server keeps is what the field shows after. */
+  /** One field saved; what the server keeps is what that field shows after. */
   async function save(patch) {
+    const fields = Object.keys(patch);
     saving = true;
     tested = null;
     try {
-      take(await saveGitHub(patch));
+      take(await saveGitHub(patch), fields);
       return true;
     } catch (error) {
       toast(error.message, 'danger', 6000);
-      if (state) take(state);
+      if (state) take(state, fields);
       return false;
     } finally {
       saving = false;
