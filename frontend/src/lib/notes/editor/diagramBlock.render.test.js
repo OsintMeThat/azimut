@@ -176,6 +176,27 @@ describe('each gesture of the form', () => {
     await oneStep(() => press(field('Move link 1 down')), 'n2 -->|"Yes"| n3\n  n1 --> n2');
   });
 
+  it('flips a message’s Reply and Arrow back and forth, each press from the line as it is now', async () => {
+    await openForm(`\`\`\`mermaid\n${writeDiagram(starterModel('sequence'))}\n\`\`\``);
+    const pressed = (label) => field(label).getAttribute('aria-pressed');
+    const flip = async (label, written) => {
+      press(field(label));
+      await settle();
+      expect(body()).toContain(written);
+    };
+    await flip('Dashed, message 1', 'n1-->>n2: Sends a video');
+    expect(pressed('Dashed, message 1')).toBe('true');
+    await flip('Dashed, message 1', 'n1->>n2: Sends a video');
+    expect(pressed('Dashed, message 1')).toBe('false');
+    await flip('Arrow, message 1', 'n1->n2: Sends a video');
+    await flip('Dashed, message 1', 'n1-->n2: Sends a video');
+    await flip('Arrow, message 1', 'n1-->>n2: Sends a video');
+    await flip('Arrow, message 1', 'n1-->n2: Sends a video');
+    expect([pressed('Dashed, message 1'), pressed('Arrow, message 1')]).toEqual(['true', 'false']);
+    // the next message is its own line
+    await flip('Dashed, message 3', 'n3->>n2: Approves');
+  });
+
   it('switches the direction, the style, the title and the legend, one Undo each', async () => {
     await openForm(`${NOTE.replace('  n2 -.->|"No"| n4', '  n2 -.->|"No"| n4\n  classDef c1 fill:#dde9f8,stroke:#2a78d6,color:#202124\n  class n1 c1\n  %% legend c1: Side')}`);
     const direction = form().querySelector('[aria-label="Direction"]');

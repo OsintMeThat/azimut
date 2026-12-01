@@ -407,12 +407,13 @@ export function diagramForm(panel, {
     dashed.dataset.key = `links:${at}:dashed`;
     dashed.setAttribute('aria-pressed', String(item.dashed));
     dashed.title = model.kind === 'sequence' ? 'A dashed line, as an answer' : 'A dashed line';
-    dashed.addEventListener('click', () => gesture((current) => changeLink(current, at, { dashed: !item.dashed })));
+    // a toggle flips the line as it is now: the row outlives `item` when only its values change
+    dashed.addEventListener('click', () => gesture((current) => changeLink(current, at, { dashed: !current.links[at]?.dashed })));
     const arrow = small('dg-toggle dg-arrow', { label: `Arrow, ${name}`, text: 'Arrow' });
     arrow.dataset.key = `links:${at}:arrow`;
     arrow.setAttribute('aria-pressed', String(item.arrow));
     arrow.title = 'An arrowhead at its end';
-    arrow.addEventListener('click', () => gesture((current) => changeLink(current, at, { arrow: !item.arrow })));
+    arrow.addEventListener('click', () => gesture((current) => changeLink(current, at, { arrow: !current.links[at]?.arrow })));
     // the two ends on a line, the words and the line's look under them
     const ends = element('div', 'dg-link-ends');
     ends.append(from, arrowSign, to);
