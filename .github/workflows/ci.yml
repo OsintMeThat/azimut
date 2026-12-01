@@ -222,7 +222,9 @@ jobs:
   browser:
     name: Browser canvas interactions (${{ matrix.browser }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # a shard took 19 minutes on a green run and past 20 on the next with nothing failed:
+    # the runner's speed varies, so the ceiling leaves it room
+    timeout-minutes: 30
     # One job per browser and per shard rather than one job running both. The
     # specs stay at a single Playwright worker on purpose — canvas startup times
     # out when MapLibre and Konva compete for a runner's cores — so the only way
