@@ -4,8 +4,10 @@ import { CASE_ID, installAppFixture } from './app.fixture.js';
 
 /**
  * Alt text in Post, in a browser: the box beside the proof, ticked; the field under the
- * proof starts with its sentence and takes the analyst's words; the post saves them,
- * opens again with them, and hands them to the extension beside the proof's file.
+ * proof starts with its sentence and takes the analyst's words; the post saves them and
+ * opens again with them. Each text is pasted by hand with its Copy: the extension is
+ * handed the posts and their files but never the texts, since X and Bluesky change their
+ * media editors without notice.
  *
  * The extension is played by the page itself: it marks the page as the real bridge
  * does and answers Post's hand-off, keeping what it was given. Nothing leaves the
@@ -48,7 +50,7 @@ const home = (page) => page.getByTestId('post-home');
 const box = (page) => page.locator('.alt-box input');
 const altField = (page) => page.getByRole('textbox', { name: 'Alt text for bridge.png' });
 
-test('an alt text typed under the proof is saved, opens again, and goes to the extension beside the picture', async ({ page }) => {
+test('an alt text typed under the proof is saved, opens again, and is copied by hand rather than handed to the extension', async ({ page }) => {
   const fixture = await installAppFixture(page, {
     proofList: PROOFS, lookupEntities: { 'proofs/bridge.png': { id: 'p-bridge', type: 'proof' } },
   });
@@ -76,12 +78,13 @@ test('an alt text typed under the proof is saved, opens again, and goes to the e
   await expect(altField(page)).toHaveValue('A convoy of trucks on a road bridge over a canal');
   await expect(box(page)).toBeChecked();
 
+  // the text goes by hand: its own Copy, beside the field
+  await expect(page.getByRole('button', { name: 'Copy' }).and(page.getByTitle('Copy this alt text'))).toBeEnabled();
+
   await page.locator('[data-guide="post.publish"]').click();
   await expect.poll(() => page.evaluate(() => window.__handoffs.length)).toBe(1);
   const [handed] = await page.evaluate(() => window.__handoffs);
-  expect(handed.posts[0]).toMatchObject({
-    files: ['proofs/bridge.png'],
-    alt: { 'proofs/bridge.png': 'A convoy of trucks on a road bridge over a canal' },
-  });
+  expect(handed.posts[0].files).toEqual(['proofs/bridge.png']);
+  expect(handed.posts[0]).not.toHaveProperty('alt'); // never typed into the site's composer
   fixture.expectNoUnexpectedRequests();
 });

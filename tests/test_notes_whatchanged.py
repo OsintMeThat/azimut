@@ -20,9 +20,10 @@ from PIL import Image
 from azimut import layout
 from azimut.api import notes as notes_api
 from azimut.engine import artifacts, bundles, notediff, noteeditions, notelook
-from azimut.engine import notes_html, notes_markdown
+from azimut.engine import notes_html, notes_markdown, workqueue
 from azimut.workspace import Case
 
+from jobwait import WAIT
 from notecase import make_case, make_note
 
 CHART = """::: chart
@@ -247,6 +248,8 @@ def test_the_doctor_never_reads_a_kept_text_as_a_note(client, article):
     _export(client, cid, note)
     case = Case.open(cid)
     assert case.resolve_inside(layout.note_editions_rel(note)).is_dir()
+    # the pictures' enrichment holds the database open a while; Windows refuses to delete an open file
+    assert workqueue.wait_until_idle(timeout=WAIT)
     case.db_path.unlink()
     repaired = client.post(f"/api/cases/{cid}/doctor/repair", json={"action": "rebuild"})
     assert repaired.status_code == 200, repaired.text

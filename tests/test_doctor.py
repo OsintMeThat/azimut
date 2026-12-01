@@ -279,6 +279,7 @@ def test_the_rebuild_states_every_loss_and_leaves_no_photo_behind(client):
     case = Case.open(case_id)
     photo = case.resolve_inside(added.json()["images"][0]["path"])
     assert photo.is_file()
+    assert workqueue.wait_until_idle(timeout=WAIT)  # the upload's enrichment holds the database open
     case.db_path.unlink()
 
     issue = client.get(f"/api/cases/{case_id}/doctor").json()["issues"][0]
@@ -312,6 +313,7 @@ def test_a_rebuilt_case_is_shaped_like_a_new_one(client):
         files={"file": ("logo.png", io.BytesIO(_png()), "image/png")},
     )
     case = Case.open(case_id)
+    assert workqueue.wait_until_idle(timeout=WAIT)  # the upload's enrichment holds the database open
     case.db_path.unlink()
     client.post(f"/api/cases/{case_id}/doctor/repair", json={"action": "rebuild"})
 

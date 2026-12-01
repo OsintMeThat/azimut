@@ -567,7 +567,8 @@ def test_a_running_binary_can_be_swapped(tmp_path):
         args = ["-n", "30", "127.0.0.1"]
     else:
         source = Path(shutil.which("sleep") or "/bin/sleep")
-        held = tmp_path / "held"
+        # its own name: a multi-call coreutils (uutils on recent Ubuntu) runs what it is called
+        held = tmp_path / source.name
         args = ["30"]
     # the bytes and the run bit only: macOS refuses to copy a system program's protected flags
     shutil.copyfile(source, held)
