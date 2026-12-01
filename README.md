@@ -30,7 +30,7 @@
     >
     <img
       src="https://raw.githubusercontent.com/OsintMeThat/azimut/main/docs/media/demo.gif"
-      alt="A tour of Azimut: from the globe down to the ground in 3D, Find ranking the places that fit a photo's skyline, the photo laid over the terrain, Horizon's view from Glacier Point, a map layer drawn on the imagery, a map plate in 3D and a picture faded over the map"
+      alt="Azimut 0.3.4: a dive from the globe to the ground in 3D, then a published article and its scrollytelling map, the same article written in the Notebook with its pages laid out beside, the ready-made site and osintmethat.com made with it, the passages of one video geolocated and made into a proof, the case's layers on a web map and a thread previewed as X shows it"
       width="900"
     >
   </picture>

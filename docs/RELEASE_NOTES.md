@@ -123,6 +123,8 @@ The details follow, by what you do with them.
 - **Horizon** shows the photo over the live terrain, locked together or side by
   side.
 - **Align** runs the line through two things lined up in a picture on past them.
+- **Sun and moon** reads a shadow on the imagery: click the foot of something, then
+  the tip of its shadow, and it gives the hour and how tall it stands.
 - **Map plates** gain a Layers tab, and bring the case's comparisons, proofs and
   footage in from Add › From the case.
 - **Media** shows the files nothing in the case uses, and every delete lists what
