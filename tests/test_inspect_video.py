@@ -408,6 +408,9 @@ def test_a_hard_cut_makes_two_shots(client, tmp_path):
     # the scan outlives the job: reopening the video gets it back
     again = client.post(f"/api/cases/{cid}/inspect/overview", json={"path": item["path"]}).json()
     assert again["scan"] == result
+    # the overview it starts writes into the case: let it end before the case goes
+    if "job_id" in again:
+        job_result(client, again["job_id"])
 
 
 @needs_ffmpeg
