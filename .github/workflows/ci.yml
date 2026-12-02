@@ -21,9 +21,10 @@ jobs:
   backend:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # 40, not 30: by 0.3.4 a Linux or macOS box ran the whole suite in 24 to 30
-    # minutes, and a slow runner stopped one at 99% with nothing failed.
-    timeout-minutes: 40
+    # 50: by 0.3.4 a Linux or macOS box ran the whole suite in 24 to 35 minutes,
+    # a slow runner stopped one at 99% with nothing failed, and the ffmpeg step
+    # below then added about 200 video tests that had always been skipped.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +153,22 @@ jobs:
       # --check fails if uv.lock drifted from pyproject.toml (forgot `uv lock`).
       - run: uv lock --check
       - run: uv sync --frozen --extra dev
+      # The video tests (scenes, post clips, Panorama, a note's clips) skip without
+      # ffmpeg, and no runner image ships it: without this step about 200 of them
+      # never ran on any system. It puts the pinned build the binaries bundle on PATH.
+      - name: Put the release binaries' ffmpeg on PATH
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) target=linux-x86_64 ;;
+            macOS) target=macos-arm64 ;;
+            Windows) target=windows-x86_64 ;;
+          esac
+          uv run --no-sync python scripts/vendor_ffmpeg.py "$target" --output "$RUNNER_TEMP/ffmpeg"
+          uv run --no-sync python -c "import os, pathlib; print(pathlib.Path(os.environ['RUNNER_TEMP'], 'ffmpeg').resolve(), file=open(os.environ['GITHUB_PATH'], 'a'))"
+      - name: Check the video tests will run
+        shell: bash
+        run: uv run --no-sync python -c "from azimut.engine import ffmpeg; assert ffmpeg.ffmpeg_available() and ffmpeg.ffprobe_available(), 'ffmpeg is not on PATH'"
       # -n auto spreads the work over the runner's cores. Every test builds its
       # case under `tmp_path` (see tests/conftest.py) and nothing is scoped wider
       # than a test, so there is nothing for two workers to collide over. bash on
