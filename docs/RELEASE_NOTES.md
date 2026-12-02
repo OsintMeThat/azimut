@@ -130,6 +130,7 @@ The details follow, by what you do with them.
   footage in from Add › From the case.
 - **Media** shows the files nothing in the case uses, and every delete lists what
   it takes before it runs.
+- **Your own fonts**: import them once in Settings › Fonts and set proofs in them.
 - The **capture extension** opens in one press what the page is for, and holds the
   note in a folding panel.
 - Eleven accent colours, and menus and dialogs that move briefly and quietly.

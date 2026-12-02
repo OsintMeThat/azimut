@@ -12,7 +12,7 @@
  * a legend, since the legend's words are a proof's own and no template holds them.
  */
 import { PAD, GAP, ROW_GAP, newSignature, newSignatureText, normalizeProofStyle } from './composer.js';
-import { DEFAULT_PROOF_FONT, PROOF_FONTS } from './proofFonts.js';
+import { DEFAULT_PROOF_FONT, proofFontLabel } from './proofFonts.js';
 
 /** A palette that reads on a white page: the shipped one, deeper, with black for white. */
 const ON_WHITE = ['#e53935', '#1e88e5', '#f9a825', '#43a047', '#8e24aa', '#fb8c00', '#212121'];
@@ -112,6 +112,5 @@ export function proofTemplateSummary(data) {
   const layout = look.layout === 'free'
     ? 'Free layout'
     : look.panelDirection === 'vertical' ? 'Stacked' : 'Side by side';
-  const face = PROOF_FONTS.find((font) => font.id === look.font)?.label ?? 'System font';
-  return `${layout} · ${face}`;
+  return `${layout} · ${proofFontLabel(look.font)}`;
 }

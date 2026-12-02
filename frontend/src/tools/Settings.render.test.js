@@ -64,7 +64,7 @@ function settingsBlob() {
 
 const { default: Settings } = await import('./Settings.svelte');
 
-const TABS = ['general', 'publishing', 'website', 'imagery', 'templates', 'icons', 'extension', 'storage', 'system'];
+const TABS = ['general', 'publishing', 'website', 'imagery', 'templates', 'icons', 'fonts', 'extension', 'storage', 'system'];
 
 let live = null;
 

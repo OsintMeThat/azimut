@@ -1,0 +1,18 @@
+{
+  "width": 1376,
+  "height": 856,
+  "anchors": {
+    "settings.fonts-import": {
+      "x": 186,
+      "y": 56.2,
+      "w": 604,
+      "h": 186.1
+    },
+    "settings.fonts-library": {
+      "x": 186,
+      "y": 242.3,
+      "w": 604,
+      "h": 155.8
+    }
+  }
+}

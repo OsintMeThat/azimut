@@ -27,6 +27,7 @@ from ..engine import (
     extinstall,
     ffmpeg,
     firms,
+    fontlibrary,
     githubpages,
     google_tiles,
     iconlibrary,
@@ -775,10 +776,11 @@ def export_settings() -> Response:
     """Download everything app-wide that isn't a case, so another machine can be
     set up identically (POST /settings/import).
 
-    Six things in one: portable settings, templates.json, the signature logo (with
+    Seven things in one: portable settings, templates.json, the signature logo (with
     the picture a framed one was drawn from), the website's own logo and the
-    handwritten signature reports print, each base64-encoded, and the icon
-    library, each icon's PNG base64-encoded. It carries the user's own API keys by
+    handwritten signature reports print, each base64-encoded, the icon library,
+    each icon's PNG base64-encoded, and the font library, each font file
+    base64-encoded. It carries the user's own API keys by
     design — it's a local download of secrets that already live in their workspace.
 
     Deliberately absent: export destinations (absolute paths chosen on this
@@ -815,6 +817,7 @@ def export_settings() -> Response:
         "site_logo_png": _signature_b64(config.site_logo_path()),
         "report_signature_png": _signature_b64(config.report_signature_path(), config.REPORT_SIGNATURE_MAX_BYTES),
         "icons": iconlibrary.backup(),
+        "fonts": fontlibrary.backup(),
     }
     payload = json.dumps(bundle, indent=2, ensure_ascii=False)
     return Response(
@@ -1231,6 +1234,14 @@ class ImportedIcon(BaseModel):
     svg: str = Field(default="", max_length=iconvector.MAX_SOURCE_BYTES)
 
 
+class ImportedFont(BaseModel):
+    """One face of a backed-up font library; the file faces the import's own checks."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    font_base64: str = Field(max_length=fontlibrary.MAX_BACKUP_B64)
+
+
 class ImportIn(BaseModel):
     """A previously exported backup. Only keys Azimut recognises are applied —
     anything else in the file is ignored, so a hand-edited or foreign JSON can't
@@ -1254,6 +1265,8 @@ class ImportIn(BaseModel):
     report_signature_png: str = Field(default="", max_length=REPORT_SIGNATURE_B64_MAX_CHARS)
     #: The icon library, each picture re-encoded as an import would be (`iconlibrary.restore`).
     icons: list[ImportedIcon] = Field(default_factory=list, max_length=iconlibrary.MAX_ICONS)
+    #: The font library, each file read again as an import reads it (`fontlibrary.restore`).
+    fonts: list[ImportedFont] = Field(default_factory=list, max_length=fontlibrary.MAX_FACES)
 
 
 @router.post("/settings/import")
@@ -1305,8 +1318,9 @@ def import_settings(body: ImportIn) -> dict[str, Any]:
         body.report_signature_png, config.report_signature_path(), config.REPORT_SIGNATURE_MAX_BYTES
     )
     icons = iconlibrary.restore([icon.model_dump() for icon in body.icons]) if body.icons else 0
+    fonts = fontlibrary.restore([font.model_dump() for font in body.fonts]) if body.fonts else 0
     return {"imported": applied, "templates": templates, "signature": signature, "site_logo": site_logo,
-            "report_signature": report_signature, "icons": icons}
+            "report_signature": report_signature, "icons": icons, "fonts": fonts}
 
 
 @router.post("/settings/keys/{provider}/status")

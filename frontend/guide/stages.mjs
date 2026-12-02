@@ -193,6 +193,26 @@ async function fileIcons(page) {
   if (!filed) throw new Error('the icon pack was refused');
 }
 
+/**
+ * A reader's own fonts, for Settings, Fonts: two families the app already ships for its
+ * reports (src/azimut/assets/fonts, under the OFL), picked in the tab as a reader would.
+ */
+const OWN_FONTS = ['Literata', 'IBMPlexSans'].flatMap((family) =>
+  ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) => ({
+    name: `${family}-${face}.ttf`,
+    mimeType: 'font/ttf',
+    buffer: readFileSync(new URL(`../../src/azimut/assets/fonts/${family}-${face}.ttf`, import.meta.url)),
+  }))
+);
+
+async function fileFonts(page) {
+  await page.locator('[data-guide="settings.fonts-import"] input[type="file"]').setInputFiles(OWN_FONTS);
+  await seen(page, '[data-guide="settings.fonts-library"] li[aria-label="Font IBM Plex Sans"]').waitFor();
+  await page.getByRole('button', { name: 'Close the report' }).click();
+  // the samples are drawn in the faces themselves: let them land before the picture
+  await page.evaluate(() => document.fonts.ready);
+}
+
 /** Where Geolocate first opens the map in the journeys: far out, nothing found yet. */
 const SEARCH_VIEW = { lat: 36.6, lon: -119.6, zoom: 6 };
 /** The channel once the search found it: the bridge's east tower, the Evergreen cranes and the west bank in one view. */
@@ -1752,6 +1772,7 @@ export const STAGES = [
     ['settings-imagery', 'Imagery', 'settings.eco'],
     ['settings-templates', 'Templates', 'settings.note-templates'],
     ['settings-icons', 'Icons', 'settings.icons-library'],
+    ['settings-fonts', 'Fonts', 'settings.fonts-library'],
     ['settings-storage', 'Storage', 'settings.backup'],
     ['settings-system', 'System', 'settings.downloaders'],
   ].map(([shot, section, last]) => ({
@@ -1772,6 +1793,7 @@ export const STAGES = [
       }
       await page.locator('[data-guide="settings.nav"] button', { hasText: section }).first().click();
       await seen(page, `[data-guide="${last}"]`).waitFor();
+      if (section === 'Fonts') await fileFonts(page);
       if (section === 'Storage') {
         await page.waitForTimeout(500);
         await page.unrouteAll({ behavior: 'ignoreErrors' });

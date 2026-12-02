@@ -32,7 +32,7 @@ from pydantic import (
 )
 
 from .. import config
-from ..engine import figuretemplates, mapplates, notelook, notes_infographic
+from ..engine import figuretemplates, fontlibrary, mapplates, notelook, notes_infographic
 from .notes import MAX_PREVIEW_BODY_BYTES as MAX_PREVIEW_BODY_BYTES
 from .notes import PreviewIn, preview_response
 
@@ -53,6 +53,9 @@ SpacingNumber = Annotated[FiniteFloat, Field(ge=0, le=200)]
 TextSize = Annotated[FiniteFloat, Field(ge=8, le=80)]
 Offset = Annotated[FiniteFloat, Field(ge=-100_000, le=100_000)]
 Ratio = Annotated[FiniteFloat, Field(ge=0, le=1)]
+#: One of the analyst's own font families (Settings → Fonts), named whether or not this
+#: machine holds it: a style made elsewhere keeps its font until it is imported here.
+OwnFont = Annotated[str, Field(max_length=fontlibrary.FAMILY_ID_MAX, pattern=fontlibrary.FAMILY_ID_PATTERN)]
 
 #: The classic layout (frontend `lib/post.js` DEFAULT_TWEET_BODY), for a template whose
 #: body is blank: a proof of a video prints its time under its description.
@@ -130,9 +133,10 @@ class ProofTemplateData(CanonicalModel):
     captionsEnabled: StrictBool = True
     panelDirection: Literal["horizontal", "vertical"] = "horizontal"
     # The typeface every word on the proof is set in, shipped with the app so a
-    # proof reads the same on every machine. A style stored before fonts existed
-    # keeps the system's, which is what it has always looked like.
-    font: Literal["system", "inter", "barlow", "oxanium", "plexmono"] = "system"
+    # proof reads the same on every machine, or one of the analyst's own. A style
+    # stored before fonts existed keeps the system's, which is what it has always
+    # looked like.
+    font: Literal["system", "inter", "barlow", "oxanium", "plexmono"] | OwnFont = "system"
     fontBold: StrictBool = True
     signature: ProofSignature | None = None
     signatureText: ProofSignatureText | None = None

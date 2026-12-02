@@ -20,7 +20,7 @@ export const PROOF_TEMPLATE_HELP = {
   betweenRows: 'The space between two rows of pictures',
 
   // the text
-  font: 'The typeface every word on the proof is set in, shipped with Azimut',
+  font: 'The typeface every word on the proof is set in, yours from Settings → Fonts included',
   bold: 'Sets the words of labels, callouts and tags in bold',
   captions: 'Off, added panels start blank',
   captionSize: 'The size of the words under a picture',

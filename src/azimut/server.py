@@ -353,7 +353,7 @@ def create_app() -> FastAPI:
     )
 
     from .api import (
-        analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, horizon,
+        analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, fonts, horizon,
         horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
         notecharts, noteinfographics, notemaps, notes, notes_archive, plates, postclips,
         proofimports, proofs, publishing,
@@ -406,6 +406,7 @@ def create_app() -> FastAPI:
     app.include_router(events.router)
     app.include_router(templates.router)
     app.include_router(icons.router)
+    app.include_router(fonts.router)
     # A sheet's CSV that the filesystem would not take. Handled once for the app rather
     # than at each of the ten routes that write one: the failure is the same wherever it
     # happens — a spreadsheet holding the file open on Windows, a read-only folder — and

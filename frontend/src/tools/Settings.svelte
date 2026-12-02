@@ -35,7 +35,9 @@
   import TemplatesTab from './settings/TemplatesTab.svelte';
   import FigureTemplateEditor from './settings/FigureTemplateEditor.svelte';
   import IconsTab from './settings/IconsTab.svelte';
+  import FontsTab from './settings/FontsTab.svelte';
   import { iconLibrary } from '../lib/iconLibrary.svelte.js';
+  import { fontLibrary } from '../lib/fontLibrary.svelte.js';
 
   // Keep workflow choices above app maintenance in the settings rail.
   const TABS = [
@@ -45,6 +47,7 @@
     { id: 'imagery', label: 'Imagery', icon: 'key' },
     { id: 'templates', label: 'Templates', icon: 'layers' },
     { id: 'icons', label: 'Icons', icon: 'star' },
+    { id: 'fonts', label: 'Fonts', icon: 'text' },
     { id: 'extension', label: 'Capture extension', icon: 'crop' },
     { id: 'storage', label: 'Storage', icon: 'folder' },
     { id: 'system', label: 'System', icon: 'compass' },
@@ -399,11 +402,13 @@
         r.site_logo ? 'site logo' : null,
         r.report_signature ? 'signature' : null,
         r.icons ? `${r.icons} icon${r.icons === 1 ? '' : 's'}` : null,
+        r.fonts ? `${r.fonts} font${r.fonts === 1 ? '' : 's'}` : null,
       ].filter(Boolean);
       toast(`Backup restored: ${restored.join(', ')}`, 'ok');
       await load();
       await loadTemplates();
       if (r.icons) iconLibrary.load(true);
+      if (r.fonts) fontLibrary.load(true);
       prefs.picturesRev += 1; // the logo and the signature changed on disk: ask for them again
     } catch (e) {
       toast(`Could not import the backup: ${e.message}`, 'danger');
@@ -1060,6 +1065,10 @@
 
       {#if tab === 'icons'}
         <IconsTab />
+      {/if}
+
+      {#if tab === 'fonts'}
+        <FontsTab />
       {/if}
     </div>
   </div>

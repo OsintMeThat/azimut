@@ -16,6 +16,7 @@ test('keeps app settings in focused sections', async ({ page }) => {
     'Imagery',
     'Templates',
     'Icons',
+    'Fonts',
     'Capture extension',
     'Storage',
     'System',
