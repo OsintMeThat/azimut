@@ -100,6 +100,8 @@ vi.mock('../lib/analysisSearch.svelte.js', () => ({ setAnalysisFilter, leaveAnal
 
 const openEntity = vi.fn();
 vi.mock('../lib/navigate.js', () => ({ openEntity, openGuide: vi.fn(), openTour: vi.fn(), openWhatsNew: vi.fn() }));
+const openExampleCase = vi.fn(async () => true);
+vi.mock('../lib/exampleCase.js', async (importOriginal) => ({ ...(await importOriginal()), openExampleCase }));
 
 // The registry is served by the backend and never loaded here, so the families it
 // would answer with are stated instead: without them every type falls into "other"
@@ -182,12 +184,13 @@ describe('with a case open', () => {
     ]);
   });
 
-  it('reads the case with five dashboard requests and its checklists', async () => {
+  it('reads the case with five dashboard requests, its checklists and the tasks in its notes', async () => {
     await open();
     const asked = get.mock.calls.map(([url]) => url);
     const paths = asked.filter((url) => url.startsWith('/api/cases/'));
-    expect(paths).toHaveLength(6);
+    expect(paths).toHaveLength(7);
     expect(paths).toContain('/api/cases/case-a/todos');
+    expect(paths).toContain('/api/cases/case-a/notes/tasks');
     // every one of them capped, counting, or the located-media index the map panel
     // opens its own first position on — never a whole-graph read
     expect(paths.filter((url) => url.includes('limit=')).length).toBe(3);
@@ -449,6 +452,15 @@ describe('with no case open', () => {
     create.click();
     await settle();
     expect(createCase).toHaveBeenCalledWith('Kharkiv strike');
+  });
+
+  it('opens the fictional example case in one press, saying what it is', async () => {
+    await open();
+    const press = [...target.querySelectorAll('.door-foot button')].find((b) => b.textContent.trim() === 'Open the example case');
+    expect(press.title).toBe('A fictional case with every kind of note filled in, made on this computer');
+    press.click();
+    await settle();
+    expect(openExampleCase).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to create a case with no name', async () => {

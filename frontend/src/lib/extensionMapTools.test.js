@@ -29,6 +29,10 @@ import * as appRefs from './refViewers.js';
 import * as appPlayer from './inspectPlayer.js';
 import * as appFires from './map/firms.js';
 import * as appCal from './calendar.js';
+import * as appScenes from './scenes.js';
+import * as appQueue from './sceneQueue.js';
+import * as appCounts from './sceneCounts.js';
+import * as appImpact from './deleteImpact.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const load = (name) => readFileSync(join(here, `../../../extension/${name}`), 'utf8');
@@ -372,15 +376,16 @@ describe('measure', () => {
 
 describe('saved points', () => {
   const VIEW = { lat: 48.8, lon: 2.3 };
-  const ROWS = [
+  const PLACES = [
     { id: 'a', key: 'a', kind: 'place', title: 'Gate', lat: 48.8584, lon: 2.2945 },
-    { id: 'b', key: 'b', kind: 'capture', title: 'Roof', lat: 48.8584, lon: 2.2945 },
     { id: 'c', key: 'c', kind: 'place', title: 'Far', lat: 48.9, lon: 2.4 },
   ];
+  const MEDIA = [{ id: 'b', key: 'b', kind: 'media', media_kind: 'image', title: 'Roof', lat: 48.8584, lon: 2.2945 }];
 
   const loaded = (zoom = 18) => {
     const tool = ext.createPins();
-    tool.load(ROWS);
+    tool.load('places', PLACES);
+    tool.load('media', MEDIA);
     tool.atZoom(zoom);
     return tool;
   };
@@ -434,7 +439,7 @@ describe('saved points', () => {
     expect(tool.marks).toHaveLength(2);
     const stacked = tool.shapes().find((s) => s.count === 2);
     expect(stacked).toBeTruthy();
-    // a stack of two kinds is drawn with the shared place glyph
+    // a place and a file at one spot are drawn with the place's glyph
     expect(stacked.glyph).toBe('pin');
     expect(tool.readout()).toBe('3 here, in 2 marks');
   });
@@ -446,15 +451,28 @@ describe('saved points', () => {
     expect(tool.marks).toHaveLength(1); // whole degrees: a country is one mark
   });
 
-  it('draws a lone place outlined and a capture filled, like the app', () => {
+  it('draws a place in its own colour, a stack in its first place’s, and a file in none', () => {
     const tool = ext.createPins();
-    tool.load([ROWS[2], { id: 'd', key: 'd', kind: 'capture', title: 'Shot', lat: 40, lon: 3 }]);
+    tool.load('places', [{ ...PLACES[1], color: '#1f77b4' }, { ...PLACES[0], color: '#00aa00' }, { ...PLACES[0], id: 'a2', key: 'a2', color: '#aa0000' }]);
+    tool.load('media', [{ id: 'd', key: 'd', kind: 'media', media_kind: 'image', title: 'Shot', lat: 40, lon: 3 }]);
     tool.atZoom(18);
-    const [place, capture] = tool.shapes();
+    const shapes = tool.shapes();
+    const near = (lat) => shapes.find((shape) => shape.at.lat === lat);
+    expect(near(48.9).colour).toBe('#1f77b4');
+    expect(near(48.8584)).toMatchObject({ colour: '#00aa00', count: 2 });
+    expect(near(40).colour).toBeUndefined();
+  });
+
+  it('draws a lone place outlined and a file filled, like the app', () => {
+    const tool = ext.createPins();
+    tool.load('places', [PLACES[1]]);
+    tool.load('media', [{ id: 'd', key: 'd', kind: 'media', media_kind: 'image', title: 'Shot', lat: 40, lon: 3 }]);
+    tool.atZoom(18);
+    const [place, file] = tool.shapes();
     expect(place.place).toBe(true);
     expect(place.glyph).toBe('pin');
-    expect(capture.place).toBe(false);
-    expect(capture.glyph).toBe('satellite');
+    expect(file.place).toBe(false);
+    expect(file.glyph).toBe('image');
   });
 
   it('finds the mark under a pointer, and nothing when there is none', () => {
@@ -478,7 +496,7 @@ describe('saved points', () => {
 
   it('draws footage with its own glyph, a stack of it only when all of it is', () => {
     const tool = ext.createPins();
-    tool.load([
+    tool.load('media', [
       { id: 'v', key: 'v', kind: 'media', media_kind: 'video', title: 'Clip', lat: 40, lon: 3 },
       { id: 'p', key: 'p', kind: 'media', media_kind: 'image', title: 'Photo', lat: 41, lon: 3 },
     ]);
@@ -486,7 +504,7 @@ describe('saved points', () => {
     expect(tool.shapes().map((shape) => shape.glyph)).toEqual(['video', 'image']);
 
     // one photograph in the stack and the mark is no longer footage of one kind
-    tool.load([
+    tool.load('media', [
       { id: 'v', key: 'v', kind: 'media', media_kind: 'video', title: 'Clip', lat: 40, lon: 3 },
       { id: 'p', key: 'p', kind: 'media', media_kind: 'image', title: 'Photo', lat: 40, lon: 3 },
     ]);
@@ -494,22 +512,34 @@ describe('saved points', () => {
     expect(tool.shapes()[0].glyph).toBe('image');
   });
 
-  it('opens on the footage, and drops the rows with the position it left', () => {
-    // media is not in the saved index: the rows belong to the position that
-    // asked for them, and the panel reads again rather than filtering
+  it('draws places and media together, each put away on its own, and no captures', () => {
+    // media is not in the saved index: each layer's rows are its own read, and
+    // a layer put away drops them, to be read again when it comes back
     const tool = loaded();
-    expect(tool.kind).toBe('media');
-    expect(tool.kinds.map((entry) => entry.id)).toEqual(['media', 'places', 'captures']);
+    expect(tool.kinds.map((entry) => entry.id)).toEqual(['places', 'media']);
+    expect(['places', 'media'].map((kind) => tool.isShown(kind))).toEqual([true, true]);
+    expect(tool.rows.map((row) => row.id)).toEqual(['a', 'c', 'b']);
 
-    expect(tool.setKind('captures')).toBe(true);
-    expect(tool.rows).toEqual([]);
-    expect(tool.marks).toEqual([]);
-    expect(tool.readout()).toBe('No captures in this case yet');
+    expect(tool.setShown('media', false)).toBe(true);
+    expect(tool.rows.map((row) => row.id)).toEqual(['a', 'c']);
+    expect(tool.marks).toHaveLength(2);
+    expect(tool.marks.every((mark) => mark.items.length === 1)).toBe(true);
+    // rows for a layer that is away are not kept
+    expect(tool.load('media', MEDIA)).toBe(false);
+    expect(tool.rows).toHaveLength(2);
+    expect(tool.setShown('media', true)).toBe(true);
+    expect(tool.rows).toHaveLength(2);
 
-    // the position it is already on, and one that does not exist, change nothing
-    expect(tool.setKind('captures')).toBe(false);
-    expect(tool.setKind('proofs')).toBe(false);
-    expect(tool.kind).toBe('captures');
+    expect(tool.setShown('places', false)).toBe(true);
+    expect(tool.readout()).toBe('No media in this case yet');
+    expect(tool.setShown('media', false)).toBe(true);
+    expect(tool.readout()).toBe('Places and media are put away');
+    expect(ext.createPins().readout()).toBe('No places or media in this case yet');
+
+    // the state it is already in, and a layer that does not exist, change nothing
+    expect(tool.setShown('media', false)).toBe(false);
+    expect(tool.setShown('captures', true)).toBe(false);
+    expect(tool.isShown('captures')).toBe(false);
   });
 
   it('works on a view without geometry', () => {
@@ -1174,5 +1204,176 @@ describe('the calendar, on both sides of the boundary', () => {
         );
       }
     }
+  });
+});
+
+describe('the scenes to geolocate, on both sides of the boundary', () => {
+  const row = (id, start, end, label = '', extra = {}) => ({
+    kind: 'draft', video: 'media/a.mp4', id, start, end, label, state: 'todo', captures: [], abandoned: null, ...extra,
+  });
+  const ROWS = [
+    row('w', null, null),
+    row('i', 3, null, 'Water tower'),
+    row('z', 0, null),
+    row('p', 238.96, 252.2, 'bridge?', { state: 'progress', captures: ['media/c1.png', 'media/c2.png'] }),
+    row('e', 61, 61),
+    row('h', 3725, 3790, 'جسر'),
+    row('q', 12, null, '', { state: 'progress', captures: ['media/c.png'] }),
+    row('a', 40, 45, 'Gone', { state: 'abandoned', abandoned: { reason: 'no', at: 'x' } }),
+    row('pic', null, null, '', { file_kind: 'image' }),
+    row('wall', null, null, 'Harbour wall', { file_kind: 'image' }),
+    // counted by a nudge before its list was read again
+    row('n', 30, 40, 'Ridge', { state: 'progress', captures: ['media/c1.png'], captureCount: 4 }),
+    // what the video gives each: its frames and collages in it
+    row('f', 12, 20, 'Depot', { footage: 6 }),
+    row('g', 12, 20, '', { state: 'progress', captures: ['media/c.png'], footage: 1 }),
+    row('bad', 12, 20, '', { footage: -2 }),
+    row('half', 12, 20, '', { footage: 2.5 }),
+    // one place showing again further on: every moment, the rest counted past two
+    row('j', 0, 7, '', { more: [{ start: 65, end: 72 }] }),
+    row('k', 0, 7, 'Bridge', { more: [{ start: 30, end: null }, { start: 65, end: 72 }] }),
+  ];
+
+  it('writes a time as the app writes it', () => {
+    for (const t of [0, 0.4, 59.96, 61, 3599.9, 3725, -2, Number.NaN]) {
+      expect(ext.sceneClock(t), String(t)).toBe(appScenes.shortClock(t));
+    }
+    for (const scene of ROWS) expect(ext.sceneTime(scene), scene.id).toBe(appScenes.sceneTime(scene));
+    expect(ext.WHOLE_VIDEO).toBe(appScenes.WHOLE_VIDEO);
+    expect(ext.WHOLE_PICTURE).toBe(appQueue.WHOLE_PICTURE);
+  });
+
+  it('names a row and counts it as the To-do does, its two counts in the same words', () => {
+    for (const scene of ROWS) {
+      expect(ext.queueTime(scene), scene.id).toBe(appQueue.queueTime(scene));
+      expect(ext.sceneName(scene), scene.id).toBe(appQueue.queueName(scene));
+      expect(ext.mapCount(scene), scene.id).toBe(appCounts.mapCount(scene));
+      expect(ext.videoCount(scene), scene.id).toBe(appCounts.videoCount(scene));
+      for (const live of [false, true]) {
+        expect(ext.sceneStage(scene, live), scene.id).toBe(appCounts.sceneStage(scene, live));
+        expect(ext.countWords(scene, live), scene.id).toBe(appCounts.countWords(scene, live));
+      }
+    }
+    for (const stage of ['live', 'progress', 'todo', 'abandoned', 'nonsense']) {
+      expect(ext.stageWords(stage), stage).toBe(appCounts.stageWords(stage));
+    }
+    for (const n of [0, 1, 2, 17]) {
+      expect(ext.mapWords(n)).toBe(appCounts.mapWords(n));
+      expect(ext.videoWords(n)).toBe(appCounts.videoWords(n));
+      expect(ext.videoWords(n, true)).toBe(appCounts.videoWords(n, true));
+    }
+    expect(ext.videoCount(null)).toBe(0);
+  });
+
+  it('takes a nudge the way the app does, before the queue is read again', () => {
+    const nudges = [
+      { draft: 'x' },
+      { draft: 'x', capture: 'media/c1.png', captures: 1 },
+      { draft: 'x', capture: 'media/c2.png', captures: 2 },
+      { draft: 'x', capture: 'media/c9.png', captures: 7 },
+      { draft: 'x', capture: '', captures: -1 },
+      { draft: 'x', capture: 3, captures: 1.5 },
+    ];
+    for (const scene of ROWS) {
+      expect(ext.captureCount(scene), scene.id).toBe(appQueue.captureCount(scene));
+      for (const nudge of nudges) {
+        expect(ext.gatheredScene(scene, nudge), `${scene.id} ${JSON.stringify(nudge)}`).toEqual(appQueue.gatheredScene(scene, nudge));
+      }
+    }
+    expect(ext.captureCount(null)).toBe(0);
+  });
+
+  it('offers the same open scenes, file by file', () => {
+    const files = [
+      { video: 'media/a.mp4', title: 'A', scenes: ROWS },
+      { video: 'media/b.mp4', title: 'B', scenes: [ROWS.at(-1)] },
+    ];
+    expect(ext.openScenes(files)).toEqual(appQueue.openScenes(files));
+    expect(ext.openScenes(null)).toEqual([]);
+  });
+
+  it('marks a passage as a band, an instant as a pin, the whole video not at all', () => {
+    expect(ext.sceneMark(row('p', 238, 252, 'bridge?'))).toEqual({
+      id: 'p', name: 'bridge?', time: '3:58–4:12', start: 238, end: 252, moments: [{ start: 238, end: 252 }], color: '#40c4ff',
+    });
+    expect(ext.sceneMark(row('i', 3, null))).toMatchObject({ start: 3, end: null, name: '0:03' });
+    expect(ext.sceneMark(row('e', 61, 61))).toMatchObject({ start: 61, end: null, moments: [{ start: 61, end: null }] });
+    expect(ext.sceneMark(row('w', null, null))).toMatchObject({ start: null, end: null, moments: [], name: 'Whole video' });
+  });
+
+  it('marks every moment of a scene showing its place again, as Inspect’s bar does', () => {
+    const scene = row('j', 0, 7, '', { more: [{ start: 30, end: null }, { start: 65, end: 72 }] });
+    expect(ext.sceneMark(scene)).toMatchObject({
+      start: 0, end: 7, time: '0:00–0:07 +2', moments: [{ start: 0, end: 7 }, { start: 30, end: null }, { start: 65, end: 72 }],
+    });
+    expect(ext.sceneMark(scene).moments).toEqual(appScenes.sceneMoments(scene));
+  });
+
+  it('holds a picture as a picture, named, with nothing to mark', () => {
+    const scene = row('pic', 12, 14, 'Harbour wall', { file_kind: 'image', video: 'media/harbour.png' });
+    expect(ext.sceneMark(scene)).toMatchObject({ start: null, end: null, name: 'Harbour wall', time: 'Whole picture' });
+    const held = ext.createRefs().holdScene(scene, 'Harbour photo');
+    expect(held).toMatchObject({ path: 'media/harbour.png', kind: 'image', title: 'Harbour wall · Harbour photo' });
+    expect(ext.createRefs().holdScene({ ...scene, label: '' })).toMatchObject({ title: 'Whole picture · Picture' });
+  });
+
+  it('colours a scene by its place among its video’s scenes, as Inspect does', () => {
+    expect(ext.sceneMark({ ...row('p', 238, 252), order: 1 }).color).toBe('#ff5252');
+    expect(ext.sceneMark({ ...row('p', 238, 252), order: 7 }).color).toBe('#ff5252');
+    expect(ext.sceneColor({ id: 'x' })).toBe('#40c4ff');
+  });
+
+  it('holds a scene in one window, and brings that one up when asked again', () => {
+    const refs = ext.createRefs();
+    refs.add({ path: 'media/other.jpg', kind: 'image', title: 'Other' });
+    const scene = row('p', 238, 252, 'bridge?');
+    const held = refs.holdScene(scene, 'Market walk');
+    expect(held).toMatchObject({ path: 'media/a.mp4', kind: 'video', title: 'bridge? · Market walk' });
+    expect(held.scene).toMatchObject({ id: 'p', start: 238, end: 252 });
+    refs.focus(refs.open[0].id);
+    held.collapsed = true;
+    expect(refs.holdScene(scene, 'Market walk')).toBe(held);
+    expect(refs.open).toHaveLength(2);
+    expect(held.collapsed).toBe(false);
+    expect(held.z).toBe(Math.max(...refs.open.map((v) => v.z)));
+    // another scene of the same video is a window of its own
+    expect(refs.holdScene(row('i', 3, null), 'Market walk')).not.toBe(held);
+  });
+});
+
+describe('what a delete touches, on both sides of the boundary', () => {
+  // the pill's delete of a capture says it in the app's own words
+  const row = (label, how = []) => ({ id: label, type: 'proof', label, path: null, how });
+  const ANSWERS = [
+    null,
+    { blocking: [], cascade: [], tombstone: [], touched: [], counts: { blocking: 0, cascade: 0, tombstone: 0, touched: 0 } },
+    {
+      blocking: [], cascade: [row('Frame strip')], tombstone: [row('Board card')],
+      touched: [row('Bridge proof', ['uses it as a panel', 'cites it'])],
+      counts: { blocking: 0, cascade: 1, tombstone: 1, touched: 7 },
+    },
+    {
+      blocking: [row('Night watch', ['watches it'])], cascade: [], tombstone: [], touched: [],
+      counts: { blocking: 1, cascade: 0, tombstone: 0, touched: 0 },
+    },
+    // an older answer with lists and no counts
+    { touched: [row('Quay note', ['mentions it'])] },
+  ];
+
+  it('counts, words and groups an answer as the app does', () => {
+    for (const impact of ANSWERS) {
+      expect(ext.impactTotal(impact)).toBe(appImpact.impactTotal(impact));
+      expect(ext.impactBlocked(impact)).toBe(appImpact.impactBlocked(impact));
+      expect(ext.impactLead(impact)).toBe(appImpact.impactLead(impact));
+      expect(ext.impactLead(impact, 'them')).toBe(appImpact.impactLead(impact, 'them'));
+      // the app draws an icon by each heading, which the panel does not
+      const without = (groups) => groups.map(({ icon, ...group }) => group);
+      expect(ext.impactGroups(impact)).toEqual(without(appImpact.impactGroups(impact)));
+      expect(ext.impactGroups(impact, 'them')).toEqual(without(appImpact.impactGroups(impact, 'them')));
+      for (const group of ext.impactGroups(impact)) {
+        for (const item of group.items) expect(ext.impactHow(item)).toBe(appImpact.impactHow(item));
+      }
+    }
+    expect(ext.impactUnknown()).toBe(appImpact.impactUnknown());
   });
 });

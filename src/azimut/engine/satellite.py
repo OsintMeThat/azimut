@@ -24,7 +24,7 @@ from typing import Any
 
 from ..repository import EntityStatus
 from ..workspace import Case, CaseError
-from . import comparisons, continents, horizon_views
+from . import comparisons, continents, copernicus_credit, horizon_views
 from . import coords as coords_engine
 from . import countries
 from . import geo as geo_engine
@@ -90,6 +90,18 @@ def save_place(
     attrs.update(extra_attrs or {})
     label = (title or "").strip() or coords_label(lat, lon)
     return case.add_entity("place", label, attrs=attrs, by=by, status=status)
+
+
+def place_words(place: dict[str, Any] | None) -> str:
+    """Where a place stands, as a label says it: its region and its country, in English
+    where the case has them, "Al Jawf, Yemen". Read off the geography the Locate pass
+    files (`attrs.geo`), so nothing is looked up here, and "" until it is known."""
+    geo = ((place or {}).get("attrs") or {}).get("geo")
+    if not isinstance(geo, dict) or geo.get("state") != "ok":
+        return ""
+    region = str(geo.get("region_en") or geo.get("region") or "").strip()
+    country = countries.name_for(geo.get("country_code")) or str(geo.get("country") or "").strip()
+    return ", ".join(part for part in (region, country) if part)
 
 
 #: Which attribute holds the rounded point two places are considered one at.
@@ -168,8 +180,7 @@ def place_for_proof(
     proof is the analyst's own act, and a review step over one's own answer is a
     step over nothing.
 
-    Files only. The caller decides *whether* to ask (``config.proof_place_auto``),
-    checks :func:`place_at` first so a point already in the case is never
+    Files only. The caller checks :func:`place_at` first so a point already in the case is never
     duplicated, and states the whole list at once
     (:func:`restate_proof_point`) — a point cannot be joined on its own without
     withdrawing the others the same proof concludes on.
@@ -180,6 +191,103 @@ def place_for_proof(
         case, lat, lon, title=label or None, by=by,
         extra_attrs={COORD_KEY: coord_key(lat, lon)},
     )
+
+
+class PlaceHeld(CaseError):
+    """A place a proof states cannot be moved on the map: the proof holds its own
+    coordinates, and its export prints them."""
+
+    def __init__(self, proofs: list[dict[str, Any]]) -> None:
+        names = ", ".join(str(proof.get("label") or proof["id"]) for proof in proofs)
+        super().__init__(f"A proof states this point ({names}). Move it in the proof")
+
+
+def proofs_stating(case: Case, place_id: str) -> list[dict[str, Any]]:
+    """The proofs that conclude on this place, in the order their edges were written.
+
+    A proof always ``depicts`` the points it states (:func:`_state_point`), so the
+    edge is the whole question, whoever wrote it: the composer or a sheet's build.
+    """
+    found: list[dict[str, Any]] = []
+    for link in case.links_of(place_id):
+        if link["to"] != place_id or link["type"] != links.DEPICTS:
+            continue
+        source = case.get_entity(link["from"])
+        if source is not None and source["type"] == "proof" and source not in found:
+            found.append(source)
+    return found
+
+
+def _shifted(geometry: Any, dlat: float, dlon: float) -> Any:
+    """A GeoJSON coordinate tree moved by a fixed offset, latitudes kept on the globe."""
+    if isinstance(geometry, list):
+        if len(geometry) >= 2 and all(isinstance(v, (int, float)) for v in geometry[:2]):
+            lon, lat = float(geometry[0]) + dlon, float(geometry[1]) + dlat
+            return [lon, max(-90.0, min(90.0, lat)), *geometry[2:]]
+        return [_shifted(part, dlat, dlon) for part in geometry]
+    if isinstance(geometry, dict):
+        return {
+            key: _shifted(value, dlat, dlon) if key in ("coordinates", "geometries", "geometry") else value
+            for key, value in geometry.items()
+        }
+    return geometry
+
+
+def move_place(case: Case, place_id: str, lat: float, lon: float) -> dict[str, Any]:
+    """Put a saved place somewhere else, with everything that stands on it.
+
+    The files located at it and the layer markers following it read its point, so
+    they move with it and nothing else is rewritten. A traced footprint moves by
+    the same offset, since it is the place's own shape. A place still named by its
+    coordinates is named by the new ones; a name the analyst gave stays.
+
+    **A point a proof states stays where the proof put it** (:class:`PlaceHeld`):
+    the proof keeps the coordinates in its spec and prints them on its export, so
+    moving the place alone would have the two disagree, and the proof's next save
+    file the old point again. It is moved in the proof.
+
+    Another place already standing on the new point is refused rather than merged:
+    two places one metre apart are the analyst's to tell apart. The geography is
+    the caller's to look up again (``locate_on_save``).
+    """
+    lat, lon = float(lat), float(lon)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise CaseError("The point is off the globe")
+    with case.lock:
+        place = case.get_entity(place_id)
+        if place is None or place["type"] != "place":
+            raise LookupError(place_id)
+        held = proofs_stating(case, place_id)
+        if held:
+            raise PlaceHeld(held)
+        there = place_at(case, lat, lon, keyed_only=False)
+        if there is not None and there["id"] != place_id:
+            raise CaseError(f"Another place already stands there: {there.get('label') or there['id']}")
+        attrs = place.get("attrs") or {}
+        old_lat, old_lon = attrs.get("lat"), attrs.get("lon")
+        patch: dict[str, Any] = {
+            "coords": coords_label(lat, lon, "dd"),
+            "lat": lat,
+            "lon": lon,
+            "plus_code": geo_engine.plus_code(lat, lon),
+            # the old answer is about the old point: unresolved until the caller looks
+            # the new one up, and the Locate pass picks it up if that lookup fails
+            "geo": None,
+        }
+        if attrs.get(COORD_KEY):
+            patch[COORD_KEY] = coord_key(lat, lon)
+        label = str(place.get("label") or "")
+        if old_lat is not None and old_lon is not None:
+            if attrs.get("footprint"):
+                patch["footprint"] = _shifted(attrs["footprint"], lat - float(old_lat), lon - float(old_lon))
+            named_by_numbers = {
+                coords_label(old_lat, old_lon),
+                coords_label(old_lat, old_lon, "dd"),
+                str(attrs.get("coords") or ""),
+            }
+            if label in named_by_numbers:
+                label = coords_label(lat, lon)
+        return case.update_entity(place_id, {"label": label, "attrs": patch})
 
 
 #: The two verbs a proof's point is stated with. `depicts` for the composition and
@@ -247,6 +355,67 @@ def restate_proof_point(
     for place_id, pov in wanted.items():
         _state_point(case, proof_id, place_id, material, pov=pov, by=by)
     return released
+
+
+def proof_leaving(
+    case: Case, proof_id: str, *, leaving: frozenset[str] = frozenset()
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """What a deleted proof takes with it: ``(places, links)``.
+
+    **A proof's conclusion goes with the proof.** Deleting it is withdrawing the
+    geolocation it stated, so its points come off the footage they were posed on,
+    and the map stops drawing a video where nothing says it stood any more.
+
+    - **places**: the points that were only this proof's — filed by a proof's save
+      (:data:`POINT_ROADS`), stated by no other proof, held by nothing but this proof
+      and what its saves posed there (a proposal nobody reviewed holds nothing). They
+      go to the Trash with the proof, their edges with them.
+    - **links**: what this proof's saves posed on a point it does not take — a place
+      the analyst saved by hand, or one another proof's footage also holds. The place
+      stays, and loses only those.
+
+    A point another proof still concludes on is left whole: its edges on the footage
+    say what that proof says too. ``leaving`` names the other proofs going in the same
+    delete, which hold nothing any more. Both lists go into the delete's own Trash
+    group (``delete_entities_deep``), so restoring the proof puts its geolocation back.
+    """
+    places: list[str] = []
+    posed_links: list[dict[str, Any]] = []
+    gone = leaving | {proof_id}
+    for place_id in _stated_places(case, proof_id):
+        if any(
+            link["to"] == place_id
+            and link["type"] in PLACE_VERBS
+            and link["from"] not in gone
+            and (case.get_entity(link["from"]) or {}).get("type") == "proof"
+            for link in case.links_of(place_id)
+        ):
+            continue
+        place = case.get_entity(place_id)
+        if place is None:
+            continue
+        incident = case.links_of(place_id)
+        posed = [
+            link
+            for link in incident
+            if link["to"] == place_id
+            and link["from"] not in gone
+            and link["type"] in PLACE_VERBS
+            and (link.get("provenance") or {}).get("by") in POINT_ROADS
+        ]
+        posed_ids = {link["id"] for link in posed}
+        held_elsewhere = any(
+            link["from"] not in gone
+            and link["id"] not in posed_ids
+            and not proposal_engine.unreviewed(link)
+            for link in incident
+        )
+        own = (place.get("provenance") or {}).get("by") in POINT_ROADS
+        if own and not held_elsewhere:
+            places.append(place_id)
+        else:
+            posed_links.extend(posed)
+    return places, posed_links
 
 
 def _material_of(case: Case, proof_id: str) -> list[dict[str, Any]]:
@@ -464,6 +633,11 @@ def _captures_of(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         source = item.get("source") or {}
         merged = {**source, **item}  # media fields (title/notes/path) win
+        if isinstance(merged.get("attribution"), str):
+            # an older capture's Copernicus credit, read in today's words
+            merged["attribution"] = copernicus_credit.normalise_attribution(
+                merged["attribution"], merged.get("imagery_date")
+            )
         lat, lon = merged.get("lat"), merged.get("lon")
         if not merged.get("title") and lat is not None and lon is not None:
             merged["title"] = coords_label(lat, lon)
@@ -596,6 +770,10 @@ def _saved_row(
         "source_url": attrs.get("source_url") or source.get("source_url"),
         "fetched_at": _saved_when(entity, capture),
         "imagery_date": source.get("imagery_date"),
+        # a capture taken with the layers on the map lists them, so it is never
+        # read as the imagery alone (`api/satellite.capture_oblique`)
+        **({"layers": source["layers"], "layer_names": source.get("layer_names") or []}
+           if capture is not None and source.get("layers") else {}),
         "notes": source.get("notes") or attrs.get("notes") or "",
         # How tightly the point is pinned (ONTOLOGY §2). Carried in the index
         # because the map overlay draws it: an approximate place is a circle or a
@@ -603,6 +781,10 @@ def _saved_row(
         # Absent stays absent — a point with no radius draws exactly as before.
         "radius_m": attrs.get("radius_m"),
         "footprint": attrs.get("footprint"),
+        # the colour a place's mark is drawn in; none is the app's pin red
+        **({"color": attrs.get("color") or None} if kind == "place" else {}),
+        # a place saved as a zone, whose pin follows its shape when it is reshaped
+        **({"zone": True} if kind == "place" and attrs.get("zone") else {}),
         # how many proofs were built on this point. `All` draws every point
         # once, so a worked row is marked rather than doubled by a proof
         # marker landing on the capture it composes.
@@ -644,7 +826,11 @@ def saved_index(case: Case) -> list[dict[str, Any]]:
     """Places, captures, comparisons and views as one flat list, newest first.
 
     Everything the Saved tree, the search modal and the map overlay read, and
-    nothing else: no media rows, no derivation, no edges. Work that hangs off a
+    nothing else: no media rows, no derivation, no edges.
+
+    **A place a proof filed under its footage is left out** (:func:`behind_its_file`):
+    the file's own mark already stands there, and a place drawn under it would
+    be the same point twice. Work that hangs off a
     point is a count (proofs, relations) rather than a list, so hundreds of rows
     stay in the tens of KB — which is what lets the panel load the whole set on
     case open instead of paging it. The popup loads the edges themselves from the
@@ -658,6 +844,9 @@ def saved_index(case: Case) -> list[dict[str, Any]]:
     # two grouped queries for the whole case rather than one per row: this list
     # is read on case open and must not walk the graph row by row
     worked = case.count_dependents(link_type=links.DERIVED_FROM, from_type="proof")
+    # a proof is composed from captures and *states* places, which it depicts
+    # (`_state_point`): a place's count is the proofs concluding on it
+    stated = case.count_dependents(link_type=links.DEPICTS, from_type="proof")
     related = case.count_incident_links(
         exclude_types=[
             *links.CHAIN_TYPES,
@@ -665,8 +854,11 @@ def saved_index(case: Case) -> list[dict[str, Any]]:
             *links.CLAIM_CONNECTION_TYPES,
         ]
     )
+    collected = _collected_files(items)
     rows = []
     for entity in saved_entities(case):
+        if behind_its_file(case, entity, collected):
+            continue
         attrs = entity.get("attrs") or {}
         is_image = entity["type"] == "capture"
         capture = by_path.get(attrs.get("path")) if is_image else None
@@ -682,7 +874,7 @@ def saved_index(case: Case) -> list[dict[str, Any]]:
                 case,
                 entity,
                 capture,
-                worked.get(entity["id"], 0),
+                (stated if entity["type"] == "place" else worked).get(entity["id"], 0),
                 related.get(entity["id"], 0),
                 comparison,
                 view,
@@ -693,6 +885,43 @@ def saved_index(case: Case) -> list[dict[str, Any]]:
     order = {row["id"]: i for i, row in enumerate(rows)}
     rows.sort(key=lambda r: (r["fetched_at"], order[r["id"]]), reverse=True)
     return rows
+
+
+def _collected_files(items: list[dict[str, Any]]) -> set[str]:
+    """The entities of the photos and videos the case collected, which the Media layer
+    draws: never what the app made out of them (``links.PRODUCED_HERE``)."""
+    return {
+        str(item["entity_id"])
+        for item in items
+        if item.get("entity_id")
+        and item.get("kind") in MAP_MEDIA_KINDS
+        and (item.get("source") or {}).get("type") not in links.PRODUCED_HERE
+    }
+
+
+def behind_its_file(case: Case, entity: dict[str, Any], collected: set[str]) -> bool:
+    """True for a place a proof filed that a collected file stands on.
+
+    A proof files its point as a place so that the footage behind it has somewhere
+    to stand (:func:`_state_point`), and the Media layer then draws that footage on
+    the point. The place is how the file is placed, not something the analyst saved:
+    listed or drawn, it would be the same point twice. It stays in the graph,
+    named and moved through its proof.
+
+    **Only a proof's own.** A place the analyst saved by hand stays in sight even when
+    a proof concludes on it and a file stands on it: that one was saved to be seen.
+    A proof with no footage (captures only, a sheet row) keeps its place in sight
+    too, since nothing else would draw its point.
+    """
+    if entity.get("type") != "place":
+        return False
+    if (entity.get("provenance") or {}).get("by") not in POINT_ROADS:
+        return False
+    place_id = entity["id"]
+    return any(
+        link["to"] == place_id and link["type"] in PLACE_VERBS and link["from"] in collected
+        for link in case.links_of(place_id)
+    )
 
 
 #: How many points one proof may state. A composition arguing fifteen positions is
@@ -1126,14 +1355,7 @@ def media_spots(
         point = _point(attrs.get("lat"), attrs.get("lon"))
         if point is None:
             continue
-        proposed = "suggested" in (
-            (link.get("provenance") or {}).get("status"),
-            (place.get("provenance") or {}).get("status"),
-        )
-        _stand(spots, point, {
-            "type": link["type"],
-            "status": "suggested" if proposed else "confirmed",
-        })
+        _stand(spots, point, {"type": link["type"], "status": road_status(link, place)})
     # A file with no chain edge derives from nothing and nothing derives from
     # it, so the walk could only come back empty: the edges are already read
     # here, and asking anyway is two queries per file on a whole library.
@@ -1151,6 +1373,38 @@ def media_spots(
             "status": "confirmed",
         })
     return list(spots.values())
+
+
+def road_status(link: dict[str, Any], place: dict[str, Any]) -> str:
+    """Whether an edge to a place is the analyst's: ``"suggested"`` while a tool only
+    proposed the edge or the place, ``"confirmed"`` otherwise. The Notebook's
+    ``placeOf`` reads an edge the same way (`lib/noteHere.svelte.js`)."""
+    proposed = "suggested" in (
+        (link.get("provenance") or {}).get("status"),
+        (place.get("provenance") or {}).get("status"),
+    )
+    return "suggested" if proposed else "confirmed"
+
+
+def is_confirmed(spot: dict[str, Any]) -> bool:
+    """A point stands confirmed once one road to it is the analyst's: a file placed
+    only by what a tool proposed is a proposal."""
+    return any(road.get("status") != "suggested" for road in spot.get("roads", []))
+
+
+def confirmed_spots(
+    case: Case,
+    entity_id: str,
+    *,
+    incident: list[dict[str, Any]] | None = None,
+    places: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """The points :func:`media_spots` puts one entity on that are the analyst's."""
+    return [
+        spot
+        for spot in media_spots(case, entity_id, incident=incident, places=places)
+        if is_confirmed(spot)
+    ]
 
 
 def _proof_name(entity: dict[str, Any]) -> str:
@@ -1216,9 +1470,7 @@ def _media_row(
         "fetched_at": _utc_stamp(item.get("added_at")),
         # a file placed only by what a tool proposed reads as a proposal; one road
         # the analyst stands behind is enough to make the point theirs
-        "status": "suggested"
-        if all(road["status"] == "suggested" for road in spot["roads"])
-        else "confirmed",
+        "status": "confirmed" if is_confirmed(spot) else "suggested",
         "roads": spot["roads"],
         "linked_proofs": linked_proofs,
     }

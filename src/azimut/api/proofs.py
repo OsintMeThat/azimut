@@ -8,6 +8,10 @@ A proof may also hold pasted images: pixels that belong to the composition
 alone, with no source in the case. They live in a ``<name>.assets`` folder
 beside the spec, named by their own hash, and they are never filed as media or
 as an entity — nothing in the graph claims a paste came from anywhere.
+
+A proof imported as published keeps its picture in the same folder, named the
+same way, under the spec's ``published`` list: the picture is the proof as it
+was published, with no background, margins or footer around it.
 """
 
 from __future__ import annotations
@@ -17,28 +21,35 @@ import binascii
 import hashlib
 import json
 import re
-import shutil
+import struct
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from PIL import Image
+from pydantic import BaseModel, Field, StrictBool
 
-from .. import config
 from ..engine import artifacts as artifact_engine
-from ..engine import exportdir, layerediting
+from ..engine import copernicus_credit
+from ..engine import exportdir, geolocate, inspectwork, layerediting
 from ..engine import links as link_engine
 from ..engine import localtime
 from ..engine import media as media_engine
+from ..engine import proofimport as import_engine
+from ..engine import renames as rename_engine
 from ..engine import reveal as reveal_engine
 from ..engine import satellite as satellite_engine
+from ..engine import scenes as scene_engine
 from ..engine import temporal
 from ..engine import thumbnails as thumbnail_engine
 from ..workspace import Case, CaseError, ensure_dir
+from . import events
 from .cases import delete_by_path, get_case
 from .cases.common import delete_entity_deep
-from .naming import case_only, holders, read_created_at, slugify
+from .inspect import say_geolocating
+from .naming import existing_stem, holders, is_default_name, read_created_at, slugify, technical_name
 from .satellite import locate_on_save
 from .. import layout
 
@@ -85,9 +96,11 @@ class ProofIn(BaseModel):
     # The filename always follows the title, so renaming a saved proof moves its
     # spec and its export. ``rename_from`` is the stem the composer is currently
     # bound to (absent on a first save); a save that lands elsewhere renames
-    # those files in place instead of leaving a copy under the old name.
+    # those files in place instead of leaving a copy under the old name. An empty
+    # title is no name: the proof files under a technical one, "Proof 3"
+    # (`technical_name`), which is how a name is cleared.
     rename_from: str | None = None
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)
     spec: dict[str, Any]
     # The rendered export, as the data URL's body. Bounded twice: the whole request by
     # `server.BulkBodyLimit`, and the decoded picture by `MAX_EXPORT_BYTES` below.
@@ -98,8 +111,33 @@ class ProofIn(BaseModel):
     assets: list[AssetIn] = Field(default_factory=list)
 
 
+class SceneIn(BaseModel):
+    """When in its video a proof happens: its moments, each ``{start, end}`` with
+    ``end`` null for an instant. Read by `scenes._stated_moments`, which refuses what
+    is not a time rather than letting Pydantic turn ``true`` into 1.
+
+    ``video`` moves the ★ to another video a panel was cut from, and ``draft`` names
+    the Inspect scene the proof takes up. Left out, each stays as it is. No moments is
+    the whole video, kept as stated; ``traced`` takes the proof back to its frames
+    instead, the Undo of its first time."""
+
+    moments: Any
+    video: Any = None
+    draft: Any = None
+    traced: StrictBool = False
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stored_scene(path: Path) -> Any:
+    """The ``scene`` a proof's spec on disk holds, or None."""
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data.get("scene") if isinstance(data, dict) else None
 
 
 def _write_spec(path: Path, spec: dict[str, Any]) -> None:
@@ -169,6 +207,58 @@ def _stated_description(spec: dict[str, Any]) -> str:
     return raw.strip()[:_STATED_TEXT_MAX] if isinstance(raw, str) else ""
 
 
+#: The longest credit kept on a proof: a hundred panels' providers, said once each.
+_CREDITS_MAX = 2000
+
+
+def imagery_credits(spec: dict[str, Any]) -> str:
+    """The credits a proof's pictures ask for, each said once, joined with `` · ``.
+
+    Mirrors ``imageryCredits`` in ``lib/composer.js``: each panel's credit as its
+    capture or picture kept it, read in today's words for the day it shows. The
+    footer prints them only when asked (``footerCredits``); the proof keeps them
+    either way, on its record and in its PNG.
+    """
+    parts: list[str] = []
+    for panel in spec.get("panels") or []:
+        meta = panel.get("meta") if isinstance(panel, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        day = meta.get("imagery_date")
+        credit = copernicus_credit.normalise_attribution(
+            meta.get("attribution") or "", day if isinstance(day, str) else None
+        )
+        for part in re.split(r"\s+·\s+", credit):
+            text = part.strip()
+            if text and text not in parts:
+                parts.append(text)
+    return " · ".join(parts)[:_CREDITS_MAX]
+
+
+#: The PNG text keyword the credits are written under. ``Copyright`` is one of the
+#: keywords the PNG specification predefines (a "Copyright notice"), so image
+#: viewers and exiftool show it by name; ``Credit`` is an IPTC field PNG does not
+#: define, and few readers would surface it.
+PNG_CREDIT_KEY = b"Copyright"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def with_credits(png: bytes, credits: str) -> bytes:
+    """The PNG with ``credits`` in a UTF-8 text chunk, right after its header.
+
+    The pixels are not decoded again: one ``iTXt`` chunk is spliced in after
+    ``IHDR``, which every reader accepts there. Anything that is not a PNG, or no
+    credits, comes back as it was.
+    """
+    if not credits or not png.startswith(_PNG_SIGNATURE) or png[12:16] != b"IHDR":
+        return png
+    header_end = 8 + 4 + 4 + struct.unpack(">I", png[8:12])[0] + 4
+    # keyword, then no compression, no language and no translated keyword
+    body = PNG_CREDIT_KEY + b"\x00\x00\x00\x00\x00" + credits.encode("utf-8")
+    chunk = struct.pack(">I", len(body)) + b"iTXt" + body + struct.pack(">I", zlib.crc32(b"iTXt" + body))
+    return png[:header_end] + chunk + png[header_end:]
+
+
 def _proof_thumb(case: Case, name: str, data: bytes | None = None) -> str | None:
     """Cached thumbnail for a proof's export, or None if it can't be produced.
 
@@ -214,31 +304,87 @@ def _decode_assets(assets: list[AssetIn]) -> dict[str, bytes]:
 
 
 def _referenced_assets(spec: dict[str, Any]) -> set[str]:
-    """Asset filenames the spec still shows."""
-    pastes = spec.get("pastes")
-    if not isinstance(pastes, list):
-        return set()
-    return {
-        p["asset"] for p in pastes if isinstance(p, dict) and isinstance(p.get("asset"), str)
-    }
+    """Asset filenames the spec still shows: its overlays and its published pictures."""
+    held: set[str] = set()
+    for key in ("pastes", "published"):
+        items = spec.get(key)
+        if isinstance(items, list):
+            held |= {
+                p["asset"] for p in items if isinstance(p, dict) and isinstance(p.get("asset"), str)
+            }
+    return held
 
 
-def _move_assets(src: Path, dst: Path) -> None:
-    """Carry a proof's assets folder over to its new name.
+def _published(spec: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The spec's published pictures, checked at the door, or None for a proof that is not one.
 
-    Windows refuses to rename onto an existing directory, so anything already
-    sitting at the destination is moved aside and deleted last.
+    Each names a file in the proof's own assets folder, so its name is held to the shape
+    a pasted overlay's is: the folder is read by it, and a name is never a path. Its size
+    is what the composer lays the page out from, held to the bounds it can export.
     """
-    if not src.is_dir():
-        return
-    if dst.exists():
-        stale = dst.with_name(dst.name + ".stale")
-        shutil.rmtree(stale, ignore_errors=True)
-        dst.rename(stale)
-        src.rename(dst)
-        shutil.rmtree(stale, ignore_errors=True)
-    else:
-        src.rename(dst)
+    raw = spec.get("published")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not 0 < len(raw) <= import_engine.MAX_PANELS:
+        raise HTTPException(status_code=422, detail="invalid published pictures")
+    entries: list[dict[str, Any]] = []
+    for one in raw:
+        natural = one.get("natural") if isinstance(one, dict) else None
+        if (
+            not isinstance(one, dict)
+            or not isinstance(one.get("id"), str)
+            or not 0 < len(one["id"]) <= 40
+            or not isinstance(one.get("asset"), str)
+            or not ASSET_NAME.match(one["asset"])
+            or not isinstance(natural, list)
+            or len(natural) != 2
+            or not all(
+                isinstance(n, int) and 0 < n <= import_engine.MAX_PAGE_SIDE for n in natural
+            )
+        ):
+            raise HTTPException(status_code=422, detail="invalid published picture")
+        url = one.get("url")
+        entries.append(
+            {
+                "id": one["id"],
+                "asset": one["asset"],
+                "natural": [natural[0], natural[1]],
+                **(
+                    {"url": url[:4000]}
+                    if isinstance(url, str) and media_engine.is_address(url)
+                    else {}
+                ),
+            }
+        )
+    return entries
+
+
+def published_export(
+    spec: dict[str, Any], incoming: dict[str, bytes], folder: Path
+) -> bytes | None:
+    """The export of a published proof nobody drew on, made from its own pictures.
+
+    Such a proof is the published picture and nothing else, so its export is that
+    picture, byte for byte where it can be (`proofimport.published_png`), rather than
+    the browser's redraw of it. A mark or an overlay makes it the composer's to draw,
+    and None hands the save back the picture the browser sent.
+    """
+    published = spec.get("published")
+    if not published or spec.get("shapes") or spec.get("pastes"):
+        return None
+    pictures: list[bytes] = []
+    for entry in published:
+        data = incoming.get(entry["asset"])
+        if data is None:
+            path = folder / entry["asset"]
+            if not path.is_file():
+                return None
+            data = path.read_bytes()
+        pictures.append(data)
+    try:
+        return import_engine.published_png(pictures)
+    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return None
 
 
 def _write_assets(folder: Path, incoming: dict[str, bytes], keep: set[str]) -> None:
@@ -265,8 +411,14 @@ def _write_assets(folder: Path, incoming: dict[str, bytes], keep: set[str]) -> N
 
 @router.get("/cases/{case_id}/proofs")
 def list_proofs(case_id: str) -> list[dict[str, Any]]:
+    """Every saved proof, newest first. A proof resting on a video says which and where
+    it stands among its slides (`scenes.proof_slides`): ``video``, ``order`` (its colour
+    on Inspect's bar) and ``slide`` of ``slides``. On photos, ``video`` is null."""
     case = get_case(case_id)
     proofs = []
+    specs: list[tuple[str, dict[str, Any]]] = []
+    # each proof's entity and each point's place, read once for the whole list
+    lookup = scene_engine.Lookup(case)
     for spec_path in sorted(case.subdir("proofs").joinpath(layout.META_DIR).glob("*.json")):
         try:
             spec = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -275,6 +427,7 @@ def list_proofs(case_id: str) -> list[dict[str, Any]]:
         if spec.get("azimut_proof") != 1:
             continue
         name = spec_path.stem
+        specs.append((name, spec))
         png = case.resolve_inside(layout.proof_export_rel(name))
         # Proofs saved before thumbnails existed (or whose cached file was
         # evicted) produce one here and record it, so this costs a hash of the
@@ -287,21 +440,34 @@ def list_proofs(case_id: str) -> list[dict[str, Any]]:
                 _write_spec(spec_path, spec)
             except OSError:
                 pass  # a read-only case still lists; it just re-renders next time
+        points = satellite_engine.spec_points(spec)
+        attrs = (lookup.proof(layout.proof_spec_rel(name)) or {}).get("attrs") or {}
+        # the date Details holds wins over the spec's, blank included (`load_proof`)
+        when = attrs["when"] if "when" in attrs else spec.get("when")
         proofs.append(
             {
                 "name": name,
                 "title": spec.get("title", name),
                 "updated_at": spec.get("updated_at"),
+                "created_at": spec.get("created_at"),
                 "panels": len(spec.get("panels", [])),
                 "shapes": len(spec.get("shapes", [])),
                 # the points the proof states for itself, read before its
                 # derivation so it keeps them when the capture is deleted
-                "points": satellite_engine.spec_points(spec),
+                "points": points,
+                # What a proof with no name of its own is labelled by (frontend
+                # `proofList.proofLabel`): its date, and where its conclusion stands
+                # as the case knows it.
+                "when": when if isinstance(when, str) and when.strip() else None,
+                "place": satellite_engine.place_words(lookup.place(points[0]["lat"], points[0]["lon"])) if points else "",
                 "png": layout.proof_export_rel(png.stem) if png.exists() else None,
                 "thumb": thumb,
                 "spec_path": layout.proof_spec_rel(spec_path.stem),
             }
         )
+    slides = scene_engine.proof_slides(case, specs)
+    for row in proofs:
+        row.update(slides.get(row["name"]) or {"video": None})
     proofs.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
     return proofs
 
@@ -379,6 +545,59 @@ def export_proof_png(case_id: str, name: str) -> dict[str, str]:
     return {"file": written.name, "folder": str(folder), "path": str(written)}
 
 
+class SeriesExportIn(BaseModel):
+    """A video's slides to copy out as one numbered set. ``folder`` names the set's
+    folder inside the proofs export folder, the video's own name when left out."""
+
+    video: str = Field(min_length=1, max_length=1024)
+    folder: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/cases/{case_id}/proofs/series-export")
+def export_proof_series(case_id: str, body: SeriesExportIn) -> dict[str, Any]:
+    """Copy the saved picture of every proof about one video into a folder of its own,
+    numbered in clip order: `<video>/01 Road bridge.png`, `02 …`.
+
+    Nothing is rendered again, since each slide is saved as it is left. The scenes
+    still to prove have no picture, so they are not slides here; a proof never
+    exported is left out and named in the answer. The numbers count what is written,
+    so the set has no gap. The folder is a new one each time, numbered past a set
+    already there, inside the destination saved for proofs: the browser names a
+    folder, never a path.
+    """
+    case = get_case(case_id)
+    try:
+        rows = scene_engine.slides(case, body.video)
+    except scene_engine.BadScene as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    pictured = [row for row in rows if row["png"]]
+    skipped = [{"proof": row["proof"], "title": row["title"]} for row in rows if not row["png"]]
+    if not pictured:
+        raise HTTPException(status_code=422, detail="no slide of this video has a picture yet")
+    width = max(2, len(str(len(pictured))))
+    files = []
+    for number, row in enumerate(pictured, start=1):
+        filename = layout.visible_filename(f"{number:0{width}d} {row['title']}", ".png", row["proof"])
+        files.append((row, case.resolve_inside(row["png"]), filename))
+    name = layout.slugify((body.folder or "").strip() or Path(body.video).stem, "Slides")
+    try:
+        destination = exportdir.destination("proofs", case.path)
+        folder = exportdir.copy_set([(png, filename) for _row, png, filename in files], destination, name)
+    except exportdir.ExportDirError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "folder": str(folder),
+        "name": folder.name,
+        "files": [
+            {"proof": row["proof"], "title": row["title"], "file": filename}
+            for row, _png, filename in files
+        ],
+        "skipped": skipped,
+    }
+
+
 @router.post("/cases/{case_id}/proofs/export/reveal")
 def reveal_proof_exports(case_id: str) -> dict[str, str]:
     """Open the proofs export folder, resolved here rather than sent by the browser."""
@@ -394,8 +613,17 @@ def reveal_proof_exports(case_id: str) -> dict[str, str]:
 @router.post("/cases/{case_id}/proofs")
 def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     case = get_case(case_id)
-    name = slugify(body.title, "Proof")
     case.subdir("proofs")  # born on first save, so the visible folder exists
+    bound = existing_stem(body.rename_from, "proof") if body.rename_from else None
+    meta_dir = case.subdir("proofs").joinpath(layout.META_DIR)
+    name = slugify(body.title, "Proof") if body.title.strip() else technical_name(meta_dir, "proof", bound)
+    # A number the app gave, landing where no proof is, moves past one a post or a note
+    # still cites: the proof that had it is gone, a new one under its name would be read
+    # as that one, and a rename of it would drag the post along.
+    if name != bound and is_default_name(name, "proof") and not holders(meta_dir, name):
+        cited = rename_engine.cited_stems(case, "proofs/", ".png")
+        if name.casefold() in cited:
+            name = technical_name(meta_dir, "proof", skip=cited)
     rel = layout.proof_spec_rel(name)
     spec_path = case.resolve_inside(rel)
 
@@ -405,14 +633,16 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     # a same-named proof — there the analyst is updating that one.
     # Taken is judged without case, the proof being saved excepted: two names that
     # differ only by case are one file on Windows and macOS.
-    old = slugify(body.rename_from, "proof") if body.rename_from else None
+    old = bound
     old_rel = layout.proof_spec_rel(old) if old and old != name else None
     if holders(spec_path.parent, name, source=old if old_rel else name):
         raise HTTPException(status_code=409, detail="another proof already uses that name")
-    recased = case_only(old, name)
 
     # Decoded up front: a bad batch must be refused before anything is written.
     incoming = _decode_assets(body.assets)
+    # Read up front too: a published picture names a file this save reads and keeps.
+    published = _published(body.spec)
+    published_url = next((one["url"] for one in published or [] if one.get("url")), "")
     # Read up front for the same reason: a date outside the profile is refused
     # before the rename below moves this proof's export and its pasted images.
     zone = _stated_zone(body.spec)
@@ -420,9 +650,10 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     # A zone only means something beside the date it reads.
     when_zone = zone if when else None
     description = _stated_description(body.spec)
-    # The export too, and for a stronger reason — the rename below deletes the
-    # old PNG and moves the assets folder, so a payload refused after that point
-    # would leave the proof under its old name with both of them gone.
+    credits = imagery_credits(body.spec)
+    # The export too, and for a stronger reason: the rename below moves the proof
+    # to its new name, so a payload refused after that point would leave it renamed
+    # by a save that answered an error.
     png_bytes: bytes | None = None
     if body.png_base64:
         try:
@@ -434,29 +665,29 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
                 status_code=413,
                 detail=f"the export must be under {MAX_EXPORT_BYTES // 1024 // 1024} MB",
             )
+        # the credits travel inside the file, wherever it is copied to
+        png_bytes = with_credits(png_bytes, credits)
 
-    if recased and old:
-        # One file under both names on Windows and macOS: each is renamed in place,
-        # and nothing is deleted as "the old one", which there is the same file.
-        for rel_of in (layout.proof_spec_rel, layout.proof_export_rel, layout.proof_assets_rel):
-            source = case.resolve_inside(rel_of(old))
-            if source.exists():
-                media_engine.rename_path(source, source.with_name(Path(rel_of(name)).name))
+    # A rename lands first, on its own: the spec, the export and the pasted images
+    # move to the new name, and every post, note, thread and record naming them
+    # follows (`engine/renames.py`), a change of case included. The rest of the save
+    # then writes onto the new name like any other, so a rename saved without fresh
+    # pixels keeps the export the proof already had.
+    renamed = bool(old_rel) and case.resolve_inside(str(old_rel)).is_file()
+    if renamed:
+        rename_engine.rename_record(case, "proof", str(old_rel), rel)
         spec_path = case.resolve_inside(rel)
-    # The export moves with the spec, so a rename saved without fresh pixels
-    # keeps the PNG the proof already had rather than dropping it.
-    elif old_rel and old:
-        old_png = case.resolve_inside(layout.proof_export_rel(old))
-        if old_png.exists():
-            if png_bytes is not None:
-                old_png.unlink()
-            else:
-                old_png.replace(case.resolve_inside(layout.proof_export_rel(name)))
-        # the pasted images follow the proof, exactly as its export does
-        _move_assets(
-            case.resolve_inside(layout.proof_assets_rel(old)),
+
+    # A published picture nobody drew on is its own export, whatever the browser drew.
+    # Read after the rename above, which carried its assets folder to this name.
+    if published:
+        own = published_export(
+            {**body.spec, "published": published},
+            incoming,
             case.resolve_inside(layout.proof_assets_rel(name)),
         )
+        if own is not None:
+            png_bytes = own
 
     # the export lands first: its thumbnail is recorded in the spec written below
     png_rel = thumb_rel = None
@@ -464,20 +695,30 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         case.resolve_inside(layout.proof_export_rel(name)).write_bytes(png_bytes)
         png_rel = layout.proof_export_rel(name)
         thumb_rel = _proof_thumb(case, name, png_bytes)
-    elif old_rel and case.resolve_inside(layout.proof_export_rel(name)).exists():
+    elif renamed and case.resolve_inside(layout.proof_export_rel(name)).exists():
         png_rel = layout.proof_export_rel(name)
         thumb_rel = _proof_thumb(case, name)
 
     spec = dict(body.spec)
     spec["azimut_proof"] = 1
     spec["title"] = name
+    if published is not None:
+        spec["published"] = published
     spec["when"] = when or None
     # The pick, not the answer: left empty, the zone follows the point each save.
     spec["whenZone"] = _chosen_zone(body.spec)
     spec.pop("whenZoneStated", None)
     spec["description"] = description or None
-    previous = case.resolve_inside(layout.proof_spec_rel(name if recased else old or name))
-    spec.setdefault("created_at", read_created_at(previous) or _now())
+    spec.setdefault("created_at", read_created_at(spec_path) or _now())
+    # Where in its video the proof happens is stated through its own route
+    # (`state_proof_scene`), so a save that does not name it keeps the one on disk:
+    # the composer, the sheet and an import write the rest of the proof and never
+    # this. One that does name it is read into its one shape.
+    scene = scene_engine.read_scene(body.spec["scene"] if "scene" in body.spec else _stored_scene(spec_path))
+    if scene is None:
+        spec.pop("scene", None)
+    else:
+        spec["scene"] = scene
     spec["updated_at"] = _now()
     if png_rel:
         spec["thumb"] = thumb_rel
@@ -490,13 +731,13 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         case.resolve_inside(layout.proof_assets_rel(name)), incoming, _referenced_assets(spec)
     )
 
-    # upsert the proof entity (analyst action → confirmed). A rename rebinds the
-    # entity the old name held rather than filing a second one, so the proof
-    # keeps its folder, notes and links.
-    existing = case.find_entity(attr="spec", value=old_rel or rel)
+    # upsert the proof entity (analyst action → confirmed). A rename above has
+    # rebound the entity the old name held rather than filing a second one, so the
+    # proof keeps its folder, notes and links.
+    existing = case.find_entity(attr="spec", value=rel)
     if existing:
         patch: dict[str, Any] = {"label": name}
-        attrs: dict[str, Any] = {"spec": rel} if old_rel else {}
+        attrs: dict[str, Any] = {}
         if png_rel and existing["attrs"].get("path") != png_rel:
             # a spec-only proof exported later gains its PNG here — without the
             # path the sidebar preview and delete_by_path can't see the file
@@ -518,6 +759,15 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
             attrs["when_zone"] = when_zone
         if existing["attrs"].get("notes", "") != description:
             attrs["notes"] = description
+        # kept for the record, printed only when the footer is asked to
+        if existing["attrs"].get("imagery_credits", "") != credits:
+            attrs["imagery_credits"] = credits
+        # the post a published picture came from, so it is found without opening the spec
+        if existing["attrs"].get(import_engine.PUBLISHED_URL, "") != published_url:
+            attrs[import_engine.PUBLISHED_URL] = published_url
+        # a proof given up on and saved with a place is proved: the word it was left with goes
+        if existing["attrs"].get("abandoned") is not None and scene_engine.states_place(spec):
+            attrs["abandoned"] = None
         if attrs:
             patch["attrs"] = attrs
         case.update_entity(existing["id"], patch)
@@ -533,11 +783,11 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
                 **({"when": when} if when else {}),
                 **({"when_zone": when_zone} if when_zone else {}),
                 **({"notes": description} if description else {}),
+                **({"imagery_credits": credits} if credits else {}),
+                **({import_engine.PUBLISHED_URL: published_url} if published_url else {}),
             },
             by="proof-composer",
         )["id"]
-    if old_rel and not recased:
-        case.resolve_inside(layout.proof_spec_rel(str(old))).unlink(missing_ok=True)
 
     # A proof is derived from what it composes *and* from what it rests on: the same
     # click that saves it files the chain (ONTOLOGY §3). Panels are the pictures laid
@@ -566,7 +816,6 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         name=name,
         old=old,
         rel=rel,
-        old_rel=old_rel,
         when=when,
         when_zone=when_zone,
         spec=spec,
@@ -576,6 +825,14 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     # The markers showing this proof in the analyst's layers say what it says now:
     # its description, day and sources, and the footage behind it is the same marker.
     layerediting.sync_followers(case, entity_id)
+    # A scene is proved once a proof of it states a checked place, a picture marked to
+    # geolocate once a proof laying it out does: its geolocating ends, the leads dropped
+    # for it go, and the queue may have lost a row.
+    if geolocate.settle(case):
+        say_geolocating(case)
+    stated = scene_engine.stated_scene(spec)
+    geolocate.settle_leads(case, [*scene_engine.panel_sources(spec), *([stated["video"]] if stated else [])])
+    events.publish({"type": "scenes", "case_id": case.id, "video": None})
     return {
         # The proof's entity, so the composer can ask what it shares with the case.
         "id": entity_id,
@@ -598,12 +855,12 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
 #: The attribute that binds the dating statement below to the proof that made it.
 #: Keyed by the spec path for the same reason the proof entity itself is found that
 #: way: it is the one value a proof owns, and a rename carries it.
-_STATED_BY = "proof"
+_STATED_BY = scene_engine.DATED_BY
 
 #: What the statement holds when nothing but this save has touched it. A Claim that
 #: has grown reasoning, a quote or a confidence is the analyst's own work by then,
 #: and clearing a date in the composer must not delete it.
-_OURS = {"when", "when_zone", "time_role", _STATED_BY}
+_OURS = {"when", "when_zone", "time_role", "span", _STATED_BY}
 
 
 def _source_material(case: Case, spec: dict[str, Any]) -> list[dict[str, Any]]:
@@ -620,8 +877,23 @@ def _source_material(case: Case, spec: dict[str, Any]) -> list[dict[str, Any]]:
     return link_engine.collected_roots(case, found)
 
 
-def _dating_label(name: str) -> str:
-    return f"Material of {name} was taken"
+def _dated_material(
+    case: Case, spec: dict[str, Any]
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """What a proof's date is about, and the moments of it, if the proof states any.
+
+    A proof about a video (its ★, `scenes.star_video`) dates that video alone. An
+    old clip often confirms a new fact, so another video among the panels, a photo or
+    a second angle never takes the date. The span says where in the video: the
+    moments the proof states, and none for the whole of it. A proof that rests on no
+    video dates everything it rests on, as it always has.
+    """
+    video, moments = scene_engine.star_video(case, spec)
+    if video is None:
+        return _source_material(case, spec), None
+    found, _missing = link_engine.resolve(case, [video])
+    span = {"path": video, "moments": moments} if moments else None
+    return link_engine.collected_roots(case, found), span
 
 
 def _date_the_material(
@@ -631,7 +903,6 @@ def _date_the_material(
     name: str,
     old: str | None,
     rel: str,
-    old_rel: str | None,
     when: str,
     spec: dict[str, Any],
     when_zone: str | None = None,
@@ -645,14 +916,16 @@ def _date_the_material(
     reports. Both readings then sit side by side on that file's Time panel, the
     statement above the file's own dates.
 
-    One statement per proof, about every source at once. A proof states one date, and
-    one statement about three files says exactly that, where three statements would
-    read as three findings and would have to be kept in step by hand.
+    One statement per proof. A proof about a video states its date for that video
+    alone, over the moments it shows the place in (``span``); one that rests on no
+    video states it about every source at once. A proof states one date, and one
+    statement about three files says exactly that, where three statements would read
+    as three findings and would have to be kept in step by hand.
     """
-    standing = case.find_entity(attr=_STATED_BY, value=old_rel or rel)
+    standing = case.find_entity(attr=_STATED_BY, value=rel)
     if standing is not None and standing.get("type") != "claim":
         standing = None
-    sources = _source_material(case, spec) if when else []
+    sources, span = _dated_material(case, spec) if when else ([], None)
     if not sources:
         # The date is gone, or nothing collected is left under the proof. The
         # statement goes with it — unless it has grown past what this save wrote,
@@ -663,8 +936,8 @@ def _date_the_material(
     # The wording is this save's only while nobody has rewritten it. A statement
     # reworded by hand is the analyst's sentence, and restating the date is no
     # reason to put our own back over it.
-    written = {_dating_label(name), _dating_label(old)} if old else {_dating_label(name)}
-    label = standing["label"] if standing and standing["label"] not in written else _dating_label(name)
+    written = {scene_engine.dating_label(name), scene_engine.dating_label(old)} if old else {scene_engine.dating_label(name)}
+    label = standing["label"] if standing and standing["label"] not in written else scene_engine.dating_label(name)
     case.save_temporal_claim(
         entity_id=standing["id"] if standing else None,
         label=label,
@@ -681,12 +954,51 @@ def _date_the_material(
             # What the file shows, as read by whoever composed the proof. The same
             # role the Timeline's own "this media was captured" correction uses.
             "time_role": "observed",
+            # where in the video, when the proof says
+            **({"span": span} if span else {}),
             _STATED_BY: rel,
         },
         connectors={"about": [e["id"] for e in sources], "at": [], "cites": [proof_id]},
         by="proof-composer",
     )
     return [str(e.get("label") or "") for e in sources]
+
+
+def _restate_dated_moments(case: Case, name: str) -> None:
+    """Carry a proof's new moments, or its new ★ video, onto the date it states.
+
+    The scene route writes the time and nothing else, so only what the time decides
+    moves: the span and the video the statement is about. Its date, its words and
+    whatever the analyst added stay as they are, and a proof that states no date yet
+    gets none here: its next save states it.
+    """
+    rel = layout.proof_spec_rel(name)
+    standing = case.find_entity(attr=_STATED_BY, value=rel)
+    proof = case.find_entity(attr="spec", value=rel)
+    if standing is None or standing.get("type") != "claim" or proof is None:
+        return
+    sources, span = _dated_material(case, read_spec(case, proof))
+    if not sources:
+        return
+    attrs = dict(standing.get("attrs") or {})
+    attrs.pop("span", None)
+    if span:
+        attrs["span"] = span
+    about = [e["id"] for e in sources]
+    held = [
+        link["to"]
+        for link in case.links_of(standing["id"])
+        if link["type"] == "about" and link["from"] == standing["id"]
+    ]
+    if attrs == (standing.get("attrs") or {}) and sorted(held) == sorted(about):
+        return
+    case.save_temporal_claim(
+        entity_id=standing["id"],
+        label=standing["label"],
+        attrs=attrs,
+        connectors={"about": about},
+        by="proof-composer",
+    )
 
 
 def _material_paths(spec: dict[str, Any]) -> list[str]:
@@ -708,33 +1020,29 @@ def _material_paths(spec: dict[str, Any]) -> list[str]:
 def _place_for(
     case: Case, proof_id: str, spec: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """File the points this proof carries, or hand the composer the question.
+    """File the points this proof carries.
 
     A proof is where a geolocation is concluded, so its points are what become
-    nodes — here, rather than on every capture taken while looking for them.
-    ``proof_place_auto`` decides which of the two happens; neither is a
-    suggestion, because both spell out the analyst's own answer.
+    nodes — here, rather than on every capture taken while looking for them. They
+    are filed without a question: the place is how the footage behind the proof
+    stands on the map, and a place filed under a file is not listed or drawn
+    beside it (``satellite.behind_its_file``). Nor is it a suggestion, because it
+    spells out the analyst's own answer.
 
     Every path restates what the proof says (``satellite.restate_proof_point``),
     which is what makes a *re*-save mean something: corrected coordinates move the
     edges instead of adding a second set, a point taken off the list rends its
     place, and POV moved to another line changes both verbs. The first half of the
-    answer is what the composer has to report — what was filed, and what it must
-    ask about — ``None`` when there is neither, so **a point the case already holds
-    is neither filed twice nor asked about** and a proof re-saved untouched stays
-    silent while still restating what it says. The second half is the points it let
-    go of.
+    answer is what the composer reports — what was filed, ``None`` when nothing
+    was, so **a point the case already holds is not filed twice** and a proof
+    re-saved untouched stays silent while still restating what it says. The
+    second half is the points it let go of.
     """
-    return _state_points(
-        case,
-        proof_id,
-        satellite_engine.spec_points(spec),
-        auto=bool(config.load_settings().get("proof_place_auto", True)),
-    )
+    return _state_points(case, proof_id, satellite_engine.spec_points(spec))
 
 
 def _state_points(
-    case: Case, proof_id: str, points: list[dict[str, Any]], *, auto: bool
+    case: Case, proof_id: str, points: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """File what has nowhere to live yet, then state the whole list at once.
 
@@ -746,13 +1054,11 @@ def _state_points(
 
     **A point nobody checked is never filed** (``proposed``, see
     ``satellite.spec_points``): it is the middle of a capture, and filing it would
-    put a guess on the case map as a conclusion. It is not asked about either, since
-    the composer just offered to check it and heard "later". A place the case
-    already holds there stays, so an older proof re-saved unchecked keeps its point.
+    put a guess on the case map as a conclusion. A place the case already holds
+    there stays, so an older proof re-saved unchecked keeps its point.
     """
     stated: list[dict[str, Any]] = []
     filed: list[dict[str, Any]] = []
-    asking: list[dict[str, Any]] = []
     for rank, point in enumerate(points):
         standing = satellite_engine.place_at(case, point["lat"], point["lon"], keyed_only=False)
         if standing is not None:
@@ -760,58 +1066,43 @@ def _state_points(
             continue
         if point.get("proposed"):
             continue
-        if not auto:
-            # the point moved somewhere the case cannot hold yet: the old claim is
-            # withdrawn either way, and the new one waits on the analyst's yes
-            asking.append(
-                {
-                    "lat": point["lat"],
-                    "lon": point["lon"],
-                    "label": point["label"],
-                    # so the question can say what the point will mean
-                    "pov": point["pov"],
-                }
-            )
-            continue
         place = satellite_engine.place_for_proof(case, point)
         if rank == 0:
             locate_on_save(case, place["id"], point["lat"], point["lon"])
         stated.append({"id": place["id"], "pov": point["pov"]})
         filed.append({"id": place["id"], "label": place["label"]})
     released = satellite_engine.restate_proof_point(case, proof_id, stated)
-    answer = {"filed": filed, "asking": asking} if (filed or asking) else None
-    return answer, released
+    return ({"filed": filed} if filed else None), released
 
 
-def file_proof_points(case: Case, proof: dict[str, Any]) -> list[dict[str, Any]]:
-    """File every point a saved proof states, whatever the setting says.
-
-    The composer's yes, and the sheet's way of filing a point the composer would
-    have asked about. The spec on disk is the authority — it was written a moment
-    ago by the save that raised the question, and re-reading it is what keeps the
-    answer about the proof rather than about whatever the caller still held.
-    """
-    points = satellite_engine.spec_points(read_spec(case, proof))
-    answer, _released = _state_points(case, proof["id"], points, auto=True)
-    return (answer or {}).get("filed", [])
-
-
-@router.post("/cases/{case_id}/proofs/{name}/place")
-def save_proof_place(case_id: str, name: str) -> list[dict[str, Any]]:
-    """File the points of a proof the composer just asked the analyst about.
-
-    The other half of ``proof_place_auto`` being off: the save reported points with
-    nowhere to live, the composer asked, and this is the yes. Everything is read
-    off the spec rather than taken from the request — the points, their labels,
-    which one is POV — so two open tabs answering the same question file one set of
-    places rather than two, and a point somebody filed in between is joined instead
-    of minted again.
-    """
+@router.put("/cases/{case_id}/proofs/{name}/scene")
+def state_proof_scene(case_id: str, name: str, body: SceneIn) -> dict[str, Any]:
+    """Say when in its video a proof happens. Writes the proof's scene, and the moments
+    the date it states is about (`_restate_dated_moments`)."""
     case = get_case(case_id)
-    proof = case.find_entity(attr="spec", value=layout.proof_spec_rel(slugify(name, "proof")))
-    if proof is None:
-        raise HTTPException(status_code=404, detail="no such proof")
-    return file_proof_points(case, proof)
+    try:
+        case.resolve_inside(layout.proof_spec_rel(name))
+    except CaseError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    try:
+        scene = scene_engine.state_proof_scene(case, name, body.moments, body.video, body.draft, body.traced)
+    except scene_engine.UnknownProof as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except scene_engine.BadScene as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # The date the proof states is about its moments: they moved, so it follows.
+    _restate_dated_moments(case, name)
+    # A scene a proof takes up leaves the queue. Its geolocating goes on until the proof
+    # states a checked place, what the map captures meanwhile joining that proof, which
+    # the pill now opens; then it ends and the leads dropped for it go.
+    if scene.get("draft"):
+        say_geolocating(case)
+        if scene.get("video"):
+            geolocate.settle_leads(case, [scene["video"]])
+    events.publish({"type": "scenes", "case_id": case.id, "video": scene.get("video")})
+    return scene
 
 
 def read_spec(case: Case, proof: dict[str, Any]) -> dict[str, Any]:
@@ -827,17 +1118,34 @@ def read_spec(case: Case, proof: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.delete("/cases/{case_id}/proofs/{name}")
-def delete_proof(case_id: str, name: str) -> dict[str, Any]:
+def delete_proof(case_id: str, name: str, scene: Literal["keep", "drop"] = "keep") -> dict[str, Any]:
+    """Send a proof to the Trash. Its scene goes back to its video's work to geolocate
+    again (``scene=keep``, `scenes.give_back`), or with ``scene=drop`` it goes with the
+    proof: the scenes to prove it took up or gave back leave the work, and none is given
+    back. Both in one go under the case's lock, the scenes put back if the delete fails.
+    Restored, the proof states its moments as it did, so nothing is lost but the draft."""
     case = get_case(case_id)
     # Named the way the save named it — see `api/satellite.delete_search_grid`.
-    rel = layout.proof_spec_rel(slugify(name, "proof"))
+    rel = layout.proof_spec_rel(existing_stem(name, "proof"))
     try:
         case.resolve_inside(rel)
     except CaseError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    result = delete_by_path(case, rel)
-    if not result["deleted"]:  # never filed as an entity: drop the files anyway
-        # The registry knows what a proof owns — spec, export and the pasted
-        # images beside them — so this path and the chokepoint cannot drift.
-        artifact_engine.delete(case, {"type": "proof", "attrs": {"spec": rel}})
-    return result
+    drop = scene == "drop"
+    with case.lock:
+        video, cited = scene_engine.scenes_cited(case, rel)
+        taken = inspectwork.remove_scenes(case, cited) if drop else []
+        try:
+            result = delete_by_path(case, rel, give_back=not drop)
+            if not result["deleted"]:  # never filed as an entity: drop the files anyway
+                # The registry knows what a proof owns — spec, export and the pasted
+                # images beside them — so this path and the chokepoint cannot drift.
+                artifact_engine.delete(case, {"type": "proof", "attrs": {"spec": rel}})
+        except Exception:
+            inspectwork.put_back_scenes(case, taken)
+            raise
+        dropped = [s["id"] for _subject, gone in taken for s in gone]
+    if video:
+        # its scene went back to the work, or left it: the strip, Inspect and the queue read again
+        events.publish({"type": "scenes", "case_id": case.id, "video": video})
+    return {**result, "scene": scene, "dropped": dropped}

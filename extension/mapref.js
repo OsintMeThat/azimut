@@ -9,7 +9,8 @@
  *
  * A window fades so the site's map shows and moves under it, unfolds what the
  * case knows about the file (dates, source, notes), plays a clip in a slim
- * player of its own (frame steps, slow motion, a frame kept as a picture), and
+ * player of its own (frame steps, slow motion, a frame kept as a picture, and
+ * back to the start of the scene being geolocated in it), and
  * is put in one of six places from the pin in its header: a column on either
  * side of the screen, or a corner, clear of the panel. Dragged into a corner,
  * it stays there too. Its controls lie over the bottom of the picture and come
@@ -199,8 +200,26 @@
       .rw-range { width: 0; opacity: 0; transition: width .15s, opacity .15s; }
       .rw-fade:hover .rw-range, .rw-fade:focus-within .rw-range, .rw-fade.on .rw-range { width: 52px; opacity: 1; }
       ${slider("rw-scrub")}
-      .rw-scrub { flex: 1; min-width: 60px; margin: 0 4px; }
+      .rw-track { position: relative; flex: 1; min-width: 60px; margin: 0 4px; display: flex; align-items: center; }
+      .rw-scrub { position: relative; z-index: 1; flex: 1; min-width: 0; margin: 0; }
       .rw-scrub:disabled { opacity: .5; cursor: default; }
+      /* The scene being geolocated, under the track in its own colour: a band over
+         each passage, a pin at each instant. The thumb's middle runs 5 px in from
+         either end, and the mark is laid on that same span. At rest, a line at the
+         window's foot says where it is. */
+      .rw-scene {
+        position: absolute; top: 50%; height: 9px; min-width: 6px; transform: translateY(-50%);
+        border-radius: 3px; background: var(--scene); opacity: .6; pointer-events: none;
+      }
+      .rw-scene.at { width: 3px; height: 14px; margin-left: -1.5px; border-radius: 2px; opacity: 1; }
+      .rw-rest {
+        position: absolute; bottom: 0; height: 2px; min-width: 3px; background: var(--scene);
+        pointer-events: none; transition: opacity .14s;
+      }
+      .rw-rest.at { width: 3px; height: 6px; margin-left: -1.5px; }
+      .rw:hover .rw-rest, .rw.see-through .rw-rest { opacity: 0; }
+      .rw-dot { flex: none; width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: var(--scene); }
+      .rw-foot .rw-to-scene svg { color: var(--scene); }
       .rw-time {
         flex: none; min-width: 58px; padding: 0 2px 0 6px; text-align: right;
         font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: ${t.text2};
@@ -283,19 +302,36 @@
     <button class="rw-zoom" data-rw="reset" title="Fit the image">100%</button>
     <button class="icon" data-rw="in" title="Zoom in">${icon("plus", 13)}</button>`;
 
+  /** The moments a held scene marks on the bar (`maptools.js` `sceneMark`): none for the
+   *  whole video, and the one it starts at for a mark from before it held several. */
+  const sceneMoments = (scene) =>
+    scene?.start == null ? [] : Array.isArray(scene.moments) && scene.moments.length ? scene.moments : [{ start: scene.start, end: scene.end }];
+
+  /** A scene as its pin's tooltip says it: its label and its time, or its time. */
+  const sceneWords = (scene) => (scene.name && scene.name !== scene.time ? `${scene.name} · ${scene.time}` : scene.time);
+
   /** The slim player under a clip: its own controls, since the native ones
-   *  would zoom with it. */
-  const clipBar = () => `
+   *  would zoom with it. A clip held for a scene marks it on the bar, and a pin
+   *  in its colour beside the frame steps goes back to where it starts, as the
+   *  app's window does (`tools/satellite/RefVideoBar.svelte`). Nothing for the
+   *  whole video, which starts where the clip does. */
+  const clipBar = (scene) => `
     <div class="rw-row">
       <button class="icon" data-rw="play" title="Play">${icon("play", 13)}</button>
-      <input class="rw-scrub" data-rw-input="seek" type="range" min="0" max="1" step="any"
-        value="0" aria-label="Position" style="--fill: 0%" disabled>
+      <span class="rw-track">
+        ${sceneMoments(scene).map((m) => `<span class="rw-scene${m.end == null ? " at" : ""}" hidden></span>`).join("")}
+        <input class="rw-scrub" data-rw-input="seek" type="range" min="0" max="1" step="any"
+          value="0" aria-label="Position" style="--fill: 0%" disabled>
+      </span>
       <span class="rw-time" title="Time of the frame on screen">0:00.000</span>
     </div>
     <div class="rw-row">
       ${fadeControl()}
       <span class="rw-gap"></span>
       <button class="rw-zoom" data-rw="reset" title="Fit the clip">100%</button>
+      ${scene?.start != null
+        ? `<button class="icon rw-to-scene" data-rw="scene" title="${esc(`Back to the start of the scene, ${sceneWords(scene)}`)}" aria-label="Back to the scene">${icon("pin", 13)}</button>`
+        : ""}
       <button class="icon" data-rw="back" title="Back one frame">${icon("chevronLeft", 13)}</button>
       <button class="icon" data-rw="forward" title="Forward one frame">${icon("chevronRight", 13)}</button>
       <button class="rw-rate" data-rw="rate" title="Slower">1×</button>
@@ -361,13 +397,17 @@
     function mount(viewer) {
       const moving = viewer.kind === "video";
       const facts = T.hasFacts(viewer.facts) ? viewer.facts : null;
+      // a clip marks its scene on the bar; a picture has none, and keeps the dot alone
+      const scene = viewer.scene ?? null;
       const el = document.createElement("div");
       el.className = "rw";
       el.dataset.guide = "ext.ref";
       el.tabIndex = 0;
+      if (scene) el.style.setProperty("--scene", scene.color);
       el.innerHTML = `
         <header>
           <span class="rw-grip">${icon("grip", 13)}</span>
+          ${scene ? '<span class="rw-dot"></span>' : ""}
           <span class="rw-title" title="${esc(viewer.title)}">${esc(viewer.title || "Reference")}</span>
           <span class="rw-places" role="group" aria-label="Places" style="display: none">
             ${T.PLACES.map(
@@ -386,8 +426,9 @@
             ${moving ? "" : "<canvas></canvas>"}
             <div class="rw-wait">Loading…</div>
           </div>
+          ${sceneMoments(scene).map((m) => `<div class="rw-rest${m.end == null ? " at" : ""}" hidden></div>`).join("")}
           ${moving ? '<div class="rw-line"></div>' : ""}
-          <div class="rw-foot${moving ? " clip" : ""}">${moving ? clipBar() : imageBar()}</div>
+          <div class="rw-foot${moving ? " clip" : ""}">${moving ? clipBar(scene) : imageBar()}</div>
         </div>
         <div class="rw-resize" title="Resize"></div>`;
       root.appendChild(el);
@@ -415,6 +456,10 @@
         zoom: q(".rw-zoom"),
         fade: q(".rw-fade"),
         range: q(".rw-range"),
+        sceneBars: [...el.querySelectorAll(".rw-scene")],
+        sceneRests: [...el.querySelectorAll(".rw-rest")],
+        sceneOn: 0, // the duration the scene's mark was laid out for
+        cued: false, // whether the clip was taken to the scene's start
       };
       wire(pane);
 
@@ -488,6 +533,8 @@
       video.muted = pane.viewer.muted;
       video.addEventListener("loadeddata", () => pane.wait.remove());
       video.addEventListener("loadedmetadata", () => measured(pane, video.videoWidth, video.videoHeight));
+      // a clip held for a scene opens paused on the scene's first frame, and plays from there as any clip
+      video.addEventListener("loadedmetadata", () => cue(pane));
       video.addEventListener("error", () =>
         refuse(pane, "this site will not play a video. Open it in Azimut")
       );
@@ -548,6 +595,50 @@
       scrub.style.setProperty("--fill", fill);
       pane.el.querySelector(".rw-line").style.width = fill;
       pane.el.querySelector(".rw-time").textContent = T.preciseClock(shown);
+      markScene(pane, duration);
+    }
+
+    /** Lay the scene's marks on the bar, one per moment, once the clip says how long it is. */
+    function markScene(pane, duration) {
+      const scene = pane.viewer.scene;
+      if (!scene || scene.start == null || !duration || pane.sceneOn === duration) return;
+      pane.sceneOn = duration;
+      sceneMoments(scene).forEach((moment, i) => {
+        const from = Math.min(1, moment.start / duration);
+        const span = moment.end == null ? null : Math.max(0, Math.min(moment.end, duration) - moment.start) / duration;
+        const bar = pane.sceneBars[i];
+        const rest = pane.sceneRests[i];
+        if (bar) {
+          bar.hidden = false;
+          bar.style.left = `calc(5px + (100% - 10px) * ${from})`;
+          if (span != null) bar.style.width = `calc((100% - 10px) * ${span})`;
+        }
+        if (rest) {
+          rest.hidden = false;
+          rest.style.left = `${from * 100}%`;
+          if (span != null) rest.style.width = `${span * 100}%`;
+        }
+      });
+    }
+
+    /** Take a clip held for a scene to the scene's start, once, and leave it paused. */
+    function cue(pane) {
+      const start = pane.viewer.scene?.start;
+      if (pane.cued || !pane.video || !(start > 0)) return;
+      pane.cued = true;
+      const duration = Number.isFinite(pane.video.duration) ? pane.video.duration : 0;
+      seek(pane, duration ? Math.min(start, duration) : start);
+    }
+
+    /** Back to the frame the scene starts on, paused: half a frame into it, as a
+     *  frame step lands. It plays on past the scene from there, as any clip. */
+    function toScene(pane) {
+      const video = pane.video;
+      const start = pane.viewer.scene?.start;
+      if (!video || start == null) return;
+      video.pause();
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      seek(pane, T.stepTarget(start, 0, pane.viewer.fps, duration));
     }
 
     function seek(pane, to) {
@@ -633,6 +724,7 @@
         else if (act === "fade") Object.assign(viewer, T.flipFade(viewer));
         else if (act === "play") togglePlay(pane);
         else if (act === "back" || act === "forward") step(pane, act === "back" ? -1 : 1);
+        else if (act === "scene") toScene(pane);
         else if (act === "rate") {
           viewer.rate = T.nextSlowRate(viewer.rate);
           if (pane.video) pane.video.playbackRate = viewer.rate;

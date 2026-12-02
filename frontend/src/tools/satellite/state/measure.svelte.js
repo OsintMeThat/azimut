@@ -19,12 +19,17 @@
  *   place, a pin or another measure's corner, the point is put on it, unless
  *   Alt is held.
  * - **A line of two points can be used as something**: rings round A, a cone
- *   from A toward B, a shadow from a foot at A to its tip at B, the ground in
- *   sight from A out to B (`lib/measures.js`).
+ *   from A toward B, the ground in sight from A out to B (`lib/measures.js`).
  * - **The ground is read on a press.** A line's heights and what its eye sees
  *   come from the terrain server, so they are read when the analyst turns the
  *   Ground switch on, or when the 3D view, which reads the relief anyway, is
- *   up. A viewshed or a shadow is asked for by choosing it.
+ *   up. A viewshed is asked for by choosing it.
+ *
+ * The Align seat is a second store made here with `align`: every line is an
+ * alignment after two clicks, run on past two things lined up in a picture,
+ * with the run and tolerance of the last one set, so three are drawn in six
+ * clicks and read where they meet. A tolerance lays the band the camera may
+ * stand in either side of the line. It reads no ground and offers no other use.
  *
  * The arithmetic is `lib/measure.js` and `lib/measures.js`; this holds what
  * has been clicked, what is selected, what the servers answered, and the
@@ -37,22 +42,30 @@
  * @param {(lat: number, lon: number) => string} deps.coords a point as the analyst's coordinates read
  * @param {() => boolean} [deps.relief] whether the 3D view, which reads the ground anyway, is up
  * @param {() => {lat: number, lon: number, label?: string}[]} [deps.snapTargets] what a click lands on
- * @param {() => string|null} [deps.pictureDate] the day the imagery on screen was taken, `YYYY-MM-DD`
  * @param {(text: string) => void} [deps.copy] a crossing's coordinates, to the clipboard
+ * @param {boolean} [deps.align] the Align seat: every line an alignment, after two clicks
+ * @param {ReturnType<typeof createUnitsChoice>} [deps.choice] the units set in the panel, shared by both seats
  * @param {(engine: object) => object} [deps.surface] the drawing layer factory
  */
 import { cornerHandles, ghostHandles } from '../../../lib/map/handles.js';
 import { createSurface } from '../../../lib/map/surface.js';
-import { destination, formatBearing, formatDistance, formatHeight, haversine } from '../../../lib/measure.js';
+import { destination, formatBearing, formatDistance, haversine } from '../../../lib/measure.js';
 import {
+  bands,
+  clampReach,
+  clampTolerance,
   crossings,
   headline,
   isPair,
   labels,
   MAX_RINGS,
+  meeting,
+  meetingWords,
   newMeasure,
   pairReading,
-  shadowSentence,
+  pathOf,
+  REACH,
+  runsOn,
   sightRuns,
   summary,
   useShapes,
@@ -66,12 +79,24 @@ const LINE = { stroke: AMBER, strokeWidth: 2.5, strokeOpacity: 0.95 };
 const QUIET = { stroke: AMBER, strokeWidth: 2, strokeOpacity: 0.7 };
 const CASING = { stroke: '#000', strokeWidth: 6, strokeOpacity: 0.35, interactive: false };
 const DOT = { radius: 4, stroke: '#fff', strokeWidth: 2, fill: AMBER, fillOpacity: 1, interactive: false };
+const READ_ID = 'read-at';
 const READ_AT = { radius: 6, stroke: '#4cc3ff', strokeWidth: 2.5, fill: '#111', fillOpacity: 1, interactive: false };
 const BLOCKED = { radius: 6, stroke: '#fff', strokeWidth: 2, fill: HIDDEN, fillOpacity: 1, interactive: false };
 // what a line is used as, in a bright cyan on a dark casing: apart from the amber line, and read on any ground
 const SKY = '#2de0ff';
 const RING = { stroke: SKY, strokeWidth: 2.5, strokeOpacity: 1, interactive: false };
 const CONE = { stroke: SKY, strokeWidth: 2.5, strokeOpacity: 1, fill: SKY, fillOpacity: 0.18, interactive: false };
+const RUN = { stroke: SKY, strokeWidth: 2, strokeOpacity: 1, interactive: false };
+// the ground an alignment's tolerance leaves the camera, and its sides, faint under the line
+const BAND = { strokeWidth: 0, strokeOpacity: 0, fill: SKY, fillOpacity: 0.13, interactive: false };
+const EDGE = { stroke: SKY, strokeWidth: 1.2, strokeOpacity: 0.85, dash: '4 3', interactive: false };
+// where the alignments meet: a dashed ring round their crossings, pressed to copy its middle; the
+// ground inside it still takes a click, as an area's does
+const MEET = { stroke: SKY, strokeWidth: 2, strokeOpacity: 1, dash: '5 4' };
+const MEET_FILL = { strokeWidth: 0, strokeOpacity: 0, fill: SKY, fillOpacity: 0.12, interactive: false };
+const USE_STYLE = { circle: RING, polygon: CONE, line: RUN, band: BAND, edge: EDGE };
+// what a use draws bare, with no dark casing under it
+const UNCASED = new Set(['band', 'edge']);
 const USE_CASING = { stroke: '#000', strokeWidth: 5.5, strokeOpacity: 0.5, interactive: false };
 // a fill alone: a surface strokes what names no stroke of its own
 const BARE = { strokeWidth: 0, strokeOpacity: 0 };
@@ -112,9 +137,22 @@ function remember(key, value) {
   }
 }
 
-/** A full day from the picture's date, or null for a bare year or nothing. */
-export function usableDate(text) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(text ?? '')) ? text : null;
+/**
+ * The units a measure reads in, when the analyst set them in the panel, or null
+ * to follow Settings. Measure and Align share one, so a distance reads the
+ * same in either seat, and it is remembered.
+ */
+export function createUnitsChoice() {
+  let value = $state(remembered(UNITS_KEY));
+  return {
+    get value() {
+      return value;
+    },
+    set(next) {
+      value = next || null;
+      remember(UNITS_KEY, value);
+    },
+  };
 }
 
 const plain = (point) => ({ lat: point.lat, lon: point.lon });
@@ -129,19 +167,19 @@ export function createMeasureState({
   coords,
   relief = () => false,
   snapTargets = () => [],
-  pictureDate = () => null,
   copy = () => {},
+  align = false,
+  choice = createUnitsChoice(),
   surface = createSurface,
 }) {
   let on = $state(false);
   let measures = $state([]);
   let drawingId = $state(null);
   let selectedId = $state(null);
-  let unitsChoice = $state(remembered(UNITS_KEY));
   let groundChoice = $state(remembered(GROUND_KEY) === 'on');
   let eyeHeight = $state(EYE_HEIGHT);
   let targetHeight = $state(TARGET_HEIGHT);
-  // what the servers answered, by measure: { ground, shadow, viewshed }, each
+  // what the servers answered, by measure: { ground, viewshed }, each
   // { question, answer, busy, error }
   let answers = $state({});
   // the pointer while a measure is drawn, and what it would land on
@@ -159,12 +197,15 @@ export function createMeasureState({
   let droppedAt = -Infinity; // when a corner was last let go
   // the heights chart, put away from its window or the panel until shown again
   let chartShown = $state(true);
+  // the Align seat's next line runs on as the last one was set
+  let run = { past: 'both', reach: REACH, tolerance: 0 };
 
-  const units = () => unitsChoice ?? appUnits() ?? 'metric';
+  const units = () => choice.value ?? appUnits() ?? 'metric';
   const byId = (id) => measures.find((m) => m.id === id) ?? null;
   const drawing = () => byId(drawingId);
   const selected = () => byId(selectedId);
-  const groundOn = () => groundChoice || relief();
+  // an alignment is read for where the camera stood, never for its ground
+  const groundOn = () => !align && (groundChoice || relief());
 
   function layers() {
     const map = engine();
@@ -194,7 +235,6 @@ export function createMeasureState({
   function readoutOf(m) {
     const words = headline(m, units());
     const answer = answers[m.id];
-    if (isPair(m) && m.use === 'shadow' && answer?.shadow?.answer) return shadowSentence(answer.shadow.answer, units());
     if (isPair(m) && m.use === 'viewshed' && answer?.viewshed?.answer) {
       return `${words} · ${Math.round(answer.viewshed.answer.share * 100)}% in sight`;
     }
@@ -245,8 +285,8 @@ export function createMeasureState({
       if (at >= 0) out.push({ id: `m${m.id}-blocked`, kind: 'dot', at: { lat: ground.lat[at], lon: ground.lon[at] }, style: BLOCKED });
     }
     for (const [i, shape] of useShapes(m).entries()) {
-      out.push({ ...shape, id: `m${m.id}-use-${i}-casing`, style: USE_CASING });
-      out.push({ ...shape, id: `m${m.id}-use-${i}`, style: shape.kind === 'circle' ? RING : CONE });
+      if (!UNCASED.has(shape.role)) out.push({ ...shape, id: `m${m.id}-use-${i}-casing`, style: USE_CASING });
+      out.push({ ...shape, id: `m${m.id}-use-${i}`, style: USE_STYLE[shape.role] ?? USE_STYLE[shape.kind] });
     }
     if (m.id === drawingId) {
       for (const point of points) out.push({ kind: 'dot', at: point, style: DOT });
@@ -292,9 +332,29 @@ export function createMeasureState({
       onClick: () => copy(coords(crossed.at.lat, crossed.at.lon)),
     }));
     const reading = readPoint();
-    shapes.set([...list, ...marks, reading && { kind: 'dot', at: reading, style: READ_AT }]);
+    shapes.set([...list, ...meetingShapes(), ...marks, reading && { id: READ_ID, kind: 'dot', at: reading, style: READ_AT }]);
     shapes.visible(on);
     drawWords();
+  }
+
+  /** Where the alignments meet, once two pairs of them or more cross. */
+  function meetingShapes() {
+    const meet = meeting(measures);
+    if (!meet?.at || meet.crossed < 2) return [];
+    const where = coords(meet.at.lat, meet.at.lon);
+    const radiusM = Math.max(meet.spread, 1);
+    return [
+      { id: 'meeting-fill', kind: 'circle', at: meet.at, radiusM, style: MEET_FILL },
+      {
+        id: 'meeting',
+        kind: 'circle',
+        at: meet.at,
+        radiusM,
+        style: { ...MEET, interactive: drawingId == null },
+        tip: `${meetingWords(meet, units()).lead} of ${where}. Click to copy`,
+        onClick: drawingId == null ? () => copy(where) : undefined,
+      },
+    ];
   }
 
   /**
@@ -385,19 +445,12 @@ export function createMeasureState({
     };
   }
 
-  /** What a line's use answered, written at A: a height from a shadow, a viewshed's share. */
+  /** What a line's use answered, written at A: a viewshed's share. */
   function useWord(m) {
-    if (!isPair(m)) return null;
-    let text = '';
-    if (m.use === 'shadow') {
-      const first = answers[m.id]?.shadow?.answer?.moments?.[0];
-      if (first) text = `≈ ${formatHeight(first.height_m, units())} tall`;
-    }
-    if (m.use === 'viewshed') {
-      const share = answers[m.id]?.viewshed?.answer?.share;
-      if (share != null) text = `${Math.round(share * 100)}% in sight`;
-    }
-    return text ? wordMark(m, { id: 'use', kind: m.use === 'viewshed' ? 'use reach' : 'use', at: m.points[0], text }) : null;
+    if (!isPair(m) || m.use !== 'viewshed') return null;
+    const share = answers[m.id]?.viewshed?.answer?.share;
+    if (share == null) return null;
+    return wordMark(m, { id: 'use', kind: 'use reach', at: m.points[0], text: `${Math.round(share * 100)}% in sight` });
   }
 
   function drawFills() {
@@ -484,7 +537,6 @@ export function createMeasureState({
     if (!kept) return;
     tickets.delete(`${id}:ground`);
     tickets.delete(`${id}:viewshed`);
-    tickets.delete(`${id}:shadow`);
     answers[id] = {};
   }
 
@@ -498,7 +550,6 @@ export function createMeasureState({
     if (!m || m.id === drawingId || m.points.length < 2) return;
     if (groundOn() && !m.closed && m.id === selectedId) readGround(m);
     if (isPair(m) && m.use === 'viewshed') readViewshed(m);
-    if (isPair(m) && m.use === 'shadow') readShadow(m);
   }
 
   async function fetchInto(m, which, question, call) {
@@ -550,24 +601,6 @@ export function createMeasureState({
     );
   }
 
-  function readShadow(m) {
-    const date = m.shadowDate ?? usableDate(pictureDate());
-    if (!date) {
-      slot(m.id, 'shadow', { question: null, answer: null, busy: false, error: '' });
-      return;
-    }
-    const [a] = m.points;
-    const { length, bearing } = pairReading(m);
-    const query = new URLSearchParams({
-      lat: a.lat.toFixed(6),
-      lon: a.lon.toFixed(6),
-      date,
-      bearing: bearing.toFixed(2),
-      length: Math.max(0.01, length).toFixed(2),
-    });
-    return fetchInto(m, 'shadow', { date }, () => api.get(`/api/geo/shadow?${query}`));
-  }
-
   // --- the store --------------------------------------------------------------
 
   function select(id) {
@@ -617,7 +650,7 @@ export function createMeasureState({
       ...snapTargets(),
       ...measures
         .filter((m) => m.id !== drawingId)
-        .flatMap((m) => m.points.map((p) => ({ ...plain(p), label: `Measure ${m.id}` }))),
+        .flatMap((m) => m.points.map((p) => ({ ...plain(p), label: `${align ? 'Alignment' : 'Measure'} ${m.id}` }))),
     ];
     let best = null;
     let bestPx = SNAP_PX;
@@ -636,7 +669,20 @@ export function createMeasureState({
   function showReading(index) {
     if (index === readIndex) return;
     readIndex = index;
-    draw();
+    placeReading();
+  }
+
+  /**
+   * The sample read, marked on the line, moved on its own. The pointer reads
+   * the chart over the handles too, and laying every shape again at each move
+   * dropped the handle under it before a drag could begin.
+   */
+  function placeReading() {
+    if (!layers()) return;
+    const at = readPoint();
+    if (!at) shapes.drop([READ_ID]);
+    else if (shapes.has(READ_ID)) shapes.patch(READ_ID, { at });
+    else shapes.add([{ id: READ_ID, kind: 'dot', at, style: READ_AT }]);
   }
 
   return {
@@ -663,7 +709,12 @@ export function createMeasureState({
     },
     /** The units the tool was set to itself, or null when it follows Settings. */
     get unitsChoice() {
-      return unitsChoice;
+      return choice.value;
+    },
+
+    /** The Align seat: every line an alignment after two clicks. */
+    get align() {
+      return align;
     },
     get groundOn() {
       return groundOn();
@@ -721,6 +772,7 @@ export function createMeasureState({
     get hint() {
       if (!on) return '';
       const m = drawing();
+      if (align) return m ? 'Click the second thing lined up' : 'Click two things lined up in the picture';
       if (!m) return measures.length ? 'Click to start another measure' : 'Click to start a measure';
       if (m.points.length === 1) return 'Click the next point';
       return m.points.length >= 3
@@ -748,7 +800,11 @@ export function createMeasureState({
         : m.points.length >= 2
           ? `${leg} · total ${formatDistance(total, units())}`
           : leg;
-      return { from, to, first: plain(m.points[0]), closing, text, label: snapped?.label ?? '' };
+      // an alignment to come shows how it will run on, and its band, so it can be aimed
+      const coming = { points: [from, to], closed: false, use: 'align', ...run };
+      const runs = align ? runsOn(coming).map((one) => one.points) : [];
+      const edges = align ? bands(coming).flatMap((band) => [band.left, band.right]) : [];
+      return { from, to, first: plain(m.points[0]), closing, text, label: snapped?.label ?? '', runs, edges };
     },
 
     open() {
@@ -799,6 +855,10 @@ export function createMeasureState({
         return true; // the second click of a double click on a lone point
       }
       m.points.push(point);
+      if (align && m.points.length === 2) {
+        Object.assign(m, { use: 'align', past: run.past, reach: run.reach, tolerance: run.tolerance });
+        return finish();
+      }
       draw();
       return true;
     },
@@ -896,9 +956,8 @@ export function createMeasureState({
 
     // --- what a measure is and reads ------------------------------------------
 
-    setUnits(choice) {
-      unitsChoice = choice || null;
-      remember(UNITS_KEY, unitsChoice);
+    setUnits(next) {
+      choice.set(next);
       draw();
     },
 
@@ -925,7 +984,11 @@ export function createMeasureState({
 
     /** Look from B toward A instead: the line turned round. */
     swap(id) {
-      change(id, (m) => m.points.reverse());
+      change(id, (m) => {
+        m.points.reverse();
+        // an alignment run on past one end keeps running on past the same place
+        if (m.past === 'a' || m.past === 'b') m.past = m.past === 'a' ? 'b' : 'a';
+      });
     },
 
     /** A line of two points given an exact length, B moved along its bearing. */
@@ -944,12 +1007,64 @@ export function createMeasureState({
       });
     },
 
-    /** What a line of two points is used as, or back to a plain line with the same press. */
+    /** What a line of two points is used as, or back to a plain line with the same press. An alignment stays one. */
     setUse(id, use) {
-      if (!isPair(byId(id))) return;
-      change(id, (m) => {
-        m.use = m.use === use ? null : use;
+      const m = byId(id);
+      if (!isPair(m) || m.use === 'align' || use === 'align') return;
+      change(id, (one) => {
+        one.use = one.use === use ? null : use;
       });
+    },
+
+    /** Which way an alignment runs on (`lib/measures.js` PAST); the next ones follow. */
+    setPast(id, past) {
+      if (!['a', 'b', 'both'].includes(past)) return;
+      change(id, (m) => {
+        m.past = past;
+      });
+      if (byId(id)?.use === 'align') run = { ...run, past };
+    },
+
+    /** How far an alignment runs on past its ends; the next ones follow. */
+    setReach(id, metres) {
+      if (!(Number(metres) > 0)) return;
+      const reach = clampReach(metres);
+      change(id, (m) => {
+        m.reach = reach;
+      });
+      if (byId(id)?.use === 'align') run = { ...run, reach };
+    },
+
+    /** How far off true, in degrees, an alignment may be; the next ones follow. */
+    setTolerance(id, degrees) {
+      const tolerance = clampTolerance(degrees);
+      change(id, (m) => {
+        m.tolerance = tolerance;
+      });
+      if (byId(id)?.use === 'align') run = { ...run, tolerance };
+    },
+
+    /** Where an alignment's band stops ruling anything out, when that is short of its run, or null. */
+    bandOpensAt(id) {
+      const m = byId(id);
+      return m ? (bands(m).find((band) => band.opensAt != null)?.opensAt ?? null) : null;
+    },
+
+    /**
+     * Where the alignments meet, with its middle as the analyst's coordinates
+     * read and what it says, or null until there are two alignments.
+     */
+    get meeting() {
+      const meet = meeting(measures);
+      if (!meet) return null;
+      const words = meetingWords(meet, units());
+      return { ...meet, ...words, where: meet.at ? coords(meet.at.lat, meet.at.lon) : '' };
+    },
+
+    /** The middle of where the alignments meet, to the clipboard. */
+    copyMeeting() {
+      const meet = meeting(measures);
+      if (meet?.at) copy(coords(meet.at.lat, meet.at.lon));
     },
 
     setRings(id, count) {
@@ -964,19 +1079,6 @@ export function createMeasureState({
       change(id, (m) => {
         m.aperture = value;
       });
-    },
-
-    /** The day a shadow was cast, when the picture's own date is not the one. */
-    setShadowDate(id, date) {
-      change(id, (m) => {
-        m.shadowDate = date || null;
-      });
-    },
-
-    /** The day a shadow is read on: the analyst's, else the picture's. */
-    shadowDate(id) {
-      const m = byId(id);
-      return m?.shadowDate ?? usableDate(pictureDate());
     },
 
     /** An open line of three points or more closed into an area, or an area opened. */
@@ -997,15 +1099,15 @@ export function createMeasureState({
       return summary(m, units(), {
         coords,
         ground: ground ? { corners: ground.corners, sight: isPair(m) ? ground.sight : null } : null,
-        shadow: answer.shadow?.answer,
         viewshed: answer.viewshed?.answer,
       });
     },
 
     /**
      * The measure as a feature of a personal layer: its shape, named by what it
-     * reads, with its text in the notes. Rings keep their outer circle and a
-     * cone its wedge; a shadow or a viewshed keeps its line and its answer.
+     * reads, with its text in the notes. Rings keep their outer circle, a cone
+     * its wedge and an alignment its whole run; a viewshed keeps its line and
+     * its answer.
      */
     feature(id) {
       const m = byId(id);
@@ -1014,6 +1116,7 @@ export function createMeasureState({
       const shape = isPair(m) ? useShapes(m).at(-1) : null;
       let geometry;
       if (m.closed) geometry = { type: 'Polygon', coordinates: [ring(m.points)] };
+      else if (shape?.kind === 'line') geometry = { type: 'LineString', coordinates: pathOf(m).map((p) => [p.lon, p.lat]) };
       else if (shape?.kind === 'circle') {
         const points = Array.from({ length: 64 }, (_, i) => destination(shape.at, (360 * i) / 64, shape.radiusM));
         geometry = { type: 'Polygon', coordinates: [ring(points)] };

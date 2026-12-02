@@ -17,10 +17,12 @@
    * A day can hold steps, played after it in order (the strip over the date bar).
    * What is added while a step is shown belongs to that step, over what the day
    * shows; a video stands on a step, and the step runs as long as its clip. So one
-   * day can play several videos one after another, each beside its place.
+   * day can play several videos one after another, each beside its place. The end of
+   * the bar says what the video plays, its days, its slides and its length, as the
+   * export counts them (`clip.playSaid`).
    *
    * A day or a step after the first keeps the framing before it until its map bar's
-   * "Keep the previous framing" is unticked; then its maps are framed for it alone.
+   * "Map stays where it was" is unticked; then its maps are framed for it alone.
    * With the video's transitions on, the MP4 goes from one to the next by a fade, the
    * maps moving to their new framing, and what is new fading in or drawn.
    *
@@ -39,6 +41,7 @@
   import BackButton from '../components/BackButton.svelte';
   import NoCase from '../components/NoCase.svelte';
   import Modal from '../components/Modal.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import FloatingMenu from '../components/FloatingMenu.svelte';
   import PlatePage from './plate/PlatePage.svelte';
   import PlateElements from './plate/PlateElements.svelte';
@@ -48,11 +51,21 @@
   import PlateAdd from './plate/PlateAdd.svelte';
   import PlateContextMenu from './plate/PlateContextMenu.svelte';
   import PanelEdge from '../components/PanelEdge.svelte';
-  import LayerTimeCursor from './satellite/LayerTimeCursor.svelte';
+  import PlateDays from './plate/PlateDays.svelte';
   import { api } from '../lib/api.js';
   import { createAutosave } from '../lib/autosave.svelte.js';
-  import { caseState, deleteTemplate, prefs, saveTemplate, toast, uiState } from '../lib/state.svelte.js';
+  import { caseState, deleteTemplate, prefs, reloadCase, saveTemplate, toast, uiState } from '../lib/state.svelte.js';
+  import { myLogoUrl } from '../lib/myLogo.js';
+  import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { mapOffer } from '../lib/notes/mapPut.js';
+  import {
+    faceCredits, figureName, figureScale, pageOffer, sheetOffer, sheetRefusal, slideCaption, slidesRefusal, stepsOffer,
+  } from './plate/plateNote.js';
+  import { plateFiled, platePostAbout } from './plate/platePost.js';
+  import { startPost } from './post/start.js';
   import { fileUrl } from '../lib/fileUrl.js';
+  import { touchesNothing } from '../lib/deleteImpact.js';
+  import { RESTORABLE } from '../lib/trash.js';
   import { addedLayers } from '../lib/map/addedLayersState.svelte.js';
   import { categoryColour } from '../lib/map/addedLayers.js';
   import { NEW_COLOUR, badgeImage, personalMarkerImage } from '../lib/map/addedLayer.js';
@@ -65,19 +78,19 @@
   import '../lib/plateFontFaces.js';
   import { creditParts, plateCredits } from '../lib/plate/credits.js';
   import { canvasBlob, composePage, copyPage, evolutionSheet, postExport, QUALITIES, release, scaleFor, scaleForWidth, stagedPictures, videoSize } from '../lib/plate/exportPlate.js';
-  import { KIND_LABELS, focusApart, PAPERS, longDay, MAP_KINDS, MAX_MAPS, MAX_STEPS, ON_THE_GROUND, PX_PER_MM, SIGNATURE, THEMES, TOO_MANY_MAPS, TOO_MANY_STEPS, facesOf, mapCount, inLook, addStep, pickedDays, skippedDays, beatKey, beatKeys, bornAt, currentStep, dayOf, framedAs, framingOf,
+  import { KIND_LABELS, focusApart, PAPERS, longDay, MAP_KINDS, MAX_MAPS, MAX_STEPS, ON_THE_GROUND, PX_PER_MM, SIGNATURE, THEMES, TOO_MANY_MAPS, TOO_MANY_STEPS, facesOf, mapCount, inLook, addStep, pickedDays, skippedDays, beatKey, beatKeys, bornAt, currentStep, dayOf, framedAs, framingOf, followsFraming,
     duplicatedStep, fromTemplate, hasSteps, houseLayout, labelBox, listedOf, mainMap, mapsFirst, movedStep, newId, onPaper, pageSize, placeOf, settleOn, shownOn, stepsOf, SYMBOL, templateOf, textMeasurer,
     transitionsOf, unsettled, withoutMaps, withoutStep, restacked, stepOf, bornOn } from '../lib/plate/page.js';
   import { TWEEN_FPS, changes, playedTransit, transitionInto as transitionIntoBeat, transitionPlan, tweenFrames } from '../lib/plate/tween.js';
   import { defaultSize } from '../lib/plate/words.js';
-  import { FIRST_SECONDS, beatClips, beats, boundSeconds, clipRange, daySeconds, gifPoster, isGif, plateSeconds, playDays, posterKey, posterOf, totalSeconds, videoDays } from '../lib/plate/clip.js';
+  import { FIRST_SECONDS, MOST_BEATS, STILL_SAID, beatClips, beats, boundSeconds, captionOf, clipRange, daySeconds, gifPoster, isGif, linkedMedia, plateSeconds, playDays, playSaid, posterKey, posterOf, totalSeconds, videoDays } from '../lib/plate/clip.js';
   import { legendRows } from '../lib/plate/legend.js';
   import { numbered, pasted, placeLabels, tableRows } from '../lib/plate/arrange.js';
   import { drawOver, pictureKey } from '../lib/plate/draw.js';
   import { inFrame, project, scaleRatio } from '../lib/plate/geo.js';
   import { WAYBACK_ID } from '../lib/wayback.js';
-  import { CLOUDLESS_ID, cloudlessSaid, cloudlessYear } from '../lib/plate/cloudless.js';
-  import { SENTINEL_ID, passCredit } from '../lib/plate/sentinelPass.js';
+  import { CLOUDLESS_ID } from '../lib/plate/cloudless.js';
+  import { SENTINEL_ID } from '../lib/plate/sentinelPass.js';
   import { endExport, exportShare, exportSays, plateExport, startExport, stopExport } from '../lib/plate/exportRun.svelte.js';
   import { countryAt } from '../lib/plate/spotlight.js';
   import { PLAIN_GROUNDS } from '../lib/plate/plainBasemap.js';
@@ -85,15 +98,25 @@
   import { FORMATS, GALLERY, formatPage, readyTemplate, relaid } from '../lib/plate/gallery.js';
   import { annotationsLayer } from '../lib/plate/toLayer.js';
   import { countFeatures } from '../lib/plate/counts.js';
+  import { hiddenName, isDated, keptMoments, keptOf, withHidden } from '../lib/plate/kept.js';
+  import { byDay, byHour, dayPart, daysPlayed, hasHours, momentsAs, timed, withHours } from '../lib/plate/hours.js';
   import { SEQUENCES, withSequence } from '../lib/plate/sequences.js';
   import { formatCoords, formatMGRS } from '../lib/coords.js';
   import NewPlateDialog from './plate/NewPlateDialog.svelte';
   import TemplateSketch from './plate/TemplateSketch.svelte';
-  import { inspectorWidth, layout, listWidth, togglePanel } from '../lib/plate/layout.svelte.js';
+  import { inspectorWidth, layout, listWidth, saveLayout, togglePanel } from '../lib/plate/layout.svelte.js';
+  import { imagerySaid, layersDayOf } from '../lib/plate/source.js';
+  import { comparisonOnPlate, lostSaid, pairOnComparison, sideDay } from '../lib/plate/fromCompare.js';
+  import { angleBoxes, anglesOf } from '../lib/plate/angles.js';
+  import PlateLayers from './plate/PlateLayers.svelte';
+  import PlateLayerPage from './plate/PlateLayerPage.svelte';
+  import PlateFromCase from './plate/PlateFromCase.svelte';
+  import { createPlateSentinel } from './plate/plateSentinel.svelte.js';
   import { plateTabs } from '../lib/plate/oneTab.js';
   import { buildHash, readSolo, splitHash } from '../lib/hash.js';
   import { settlePlace } from '../lib/backButton.js';
   import { followFullscreen } from '../lib/fullscreen.js';
+  import { overlayHoldsKeys } from '../lib/overlayStack.js';
 
   const caseId = $derived(caseState.current?.id ?? null);
   $effect(() => addedLayers.load(caseId, caseState.rev));
@@ -145,6 +168,14 @@
   let creating = $state(false);
   /** The button the Add panel opens under, while it is open. */
   let adding = $state(null);
+  /** Add › From the case, open: `{ anchor }`. */
+  let fromCase = $state(null);
+  /** One layer of one map on a page of its own in the inspector's place, `{ map, name }`: let go once that map is no longer the one picked. */
+  let layerPage = $state(null);
+  $effect(() => {
+    if (layerPage && (selection.length !== 1 || selection[0] !== layerPage.map)) layerPage = null;
+  });
+  const layerMap = $derived(layerPage ? plate?.spec?.elements.find((element) => element.id === layerPage.map && element.kind === 'map') ?? null : null);
   let addButton = $state(null);
   let focusAdd = $state(null);
   /** The page alone, the panels called back over it one by one. Never kept: it is a moment. */
@@ -152,6 +183,14 @@
   let floating = $state({ list: false, inspector: false });
   /** The play bar's height, which the panels floating in focus stop above. */
   let barHeight = $state(0);
+  let barWidth = $state(0);
+  /**
+   * Under this width, the play bar sets the day's steps under the days rather than beside them:
+   * past it, the steps keep about the room they had before the line saying what the video plays.
+   */
+  const NARROW_BAR = 1100;
+  /** Under this width, the play bar leaves out the line saying what the video plays, so the days and slides keep their room. */
+  const SAID_BAR = 640;
   /** What focus hands the screen to. */
   let toolEl = $state(null);
   const handles = new Map();
@@ -172,15 +211,14 @@
     api.get('/api/terrain/sources').then((info) => { relief = info; }, () => {});
     api.get('/api/satellite/cloudless/years').then((answer) => { years = answer?.years ?? []; }, () => {});
   });
-  /** The Wayback releases, read when a map is first set on one: the dates a dated ground offers. */
-  let releasesAsked = false;
+  /** The Wayback releases, read when a map is first set on one: the dates a dated ground offers. Read once; a failure lets the next ask try again. */
+  let releasesRead = null;
   function readReleases() {
-    if (releasesAsked) return;
-    releasesAsked = true;
-    api.get('/api/satellite/wayback/releases').then((answer) => {
+    releasesRead ??= api.get('/api/satellite/wayback/releases').then((answer) => {
       releases = (answer?.releases ?? []).map((entry) => ({ release: entry.release ?? entry.number, date: entry.date ?? entry.label ?? '' }))
         .filter((entry) => entry.release);
-    }, () => { releasesAsked = false; });
+    }, () => { releasesRead = null; });
+    return releasesRead;
   }
   $effect(() => { if (plate?.spec.elements.some((element) => element.basemap === WAYBACK_ID)) untrack(readReleases); });
 
@@ -249,24 +287,49 @@
 
   /**
    * A new plate as the questions answered it (`NewPlateDialog`): the house layout, a
-   * ready plate laid out for the paper picked or one of the analyst's templates set on
-   * it, over the ground the Map looks at or round the layers picked, in its own look or
-   * the one picked.
+   * ready plate laid out for the paper picked (Before and after set on a comparison of
+   * the case when one was picked), a blank page, or one of the analyst's templates set
+   * on it, over the ground the Map looks at or round the layers picked, in its own look
+   * or the one picked.
    */
-  function makePlate({ from, where, layers, format, look }) {
+  async function makePlate({ from, where, layers, format, look, comparison = '' }) {
     creating = false;
     const view = (where === 'layers' && framed(rows.filter((row) => layers.includes(row.name)).map((row) => row.bbox).filter(Boolean))) || mapGround(layers);
     const page = format ? formatPage(format) : null;
     let spec;
     if (from.kind === 'ready') spec = fromTemplate(readyTemplate(from.id, page), { view, layers });
+    else if (from.kind === 'empty') spec = { ...houseLayout(page ?? {}), elements: [] };
     else if (from.kind === 'mine') {
       const template = templates.find((entry) => entry.id === from.id);
       if (!template) { toast('That template is no longer kept', 'warn'); return; }
       spec = fromTemplate(template.data, { view, layers });
       if (page) spec = onPaper(spec, page);
     } else spec = houseLayout({ ...(page ?? {}), view, layers });
+    if (comparison) {
+      const before = { opened, caseId };
+      spec = await onComparison(spec, comparison);
+      // another plate or case opened while the comparison was read: this one is not wanted now
+      if (opened !== before.opened || caseId !== before.caseId) return;
+    }
     if (look) spec = inLook(spec, look);
     startPlate(spec);
+  }
+
+  /** A new Before and after with its two maps on a comparison's sides and days; as laid out, and said, when the comparison cannot be read. */
+  async function onComparison(spec, name) {
+    let session;
+    try { session = await api.get(`/api/cases/${caseId}/compare/sessions/${encodeURIComponent(name)}`); }
+    catch (error) { toast(`${error?.message ?? 'The comparison could not be read'}: the plate starts on its own grounds`, 'warn', 6000); return spec; }
+    if ([session?.spec?.a, session?.spec?.b].some((side) => side?.provider === WAYBACK_ID)) await readReleases();
+    const made = pairOnComparison(spec.elements, session, { offered: grounds.map(([id]) => id), dayOf: (map) => sideDay(map, { grounds, releases, years }) });
+    sayLost(made.lost);
+    return { ...spec, elements: made.elements };
+  }
+
+  /** Says which sides of a comparison a plate laid on World Imagery, and why. */
+  function sayLost(lost) {
+    const said = lostSaid(lost, providers);
+    if (said) toast(said, 'warn', 8000);
   }
 
   function startPlate(spec) {
@@ -283,6 +346,14 @@
     } catch (error) { toast(error.message, 'danger'); }
   }
 
+  /** The plate just opened shown on the day and the step a page in a note was filed on, as far as the plate still has them. */
+  async function landOn({ day = '', step = '' }) {
+    await tick();
+    if (!plate || plate.template) return;
+    if (day) pickDay(day);
+    if (step && stepsOf(spec, day || at).some((item) => item.id === step)) pickStep(step);
+  }
+
   /** A template opened to be edited, from Settings or from the list of plates, where Done goes back to. */
   async function editTemplate(id, from = 'plates') {
     await readTemplates();
@@ -296,8 +367,10 @@
   $effect(() => {
     const name = uiState.openPlate;
     if (uiState.tool !== 'plate' || !name || !caseId) return;
+    const where = uiState.openPlateAt;
     uiState.openPlate = null;
-    untrack(() => open(name));
+    uiState.openPlateAt = null;
+    untrack(async () => { await open(name); if (where) await landOn(where); });
   });
   $effect(() => {
     const id = uiState.openPlateTemplate;
@@ -428,6 +501,22 @@
     const name = plate?.name ?? null;
     untrack(() => tabs.hold(owner, name));
   });
+
+  // A plate goes to the Trash in one press, as it always has, unless something else in
+  // the case leans on it: then the dialog says what before anything goes.
+  let removing = $state(null); // { row, target } while that dialog is up
+  let asking = null; // the plate whose preview is on its way: a second press waits for it
+  async function askRemove(row) {
+    if (asking) return;
+    asking = row.name;
+    try {
+      const target = { caseId, named: [{ tool: 'plate', name: row.name }] };
+      if (await touchesNothing(target)) await remove(row);
+      else removing = { row, target };
+    } finally {
+      asking = null;
+    }
+  }
 
   async function remove(row) {
     try {
@@ -613,12 +702,22 @@
   /** The plate's tracked layers, on any of its maps. */
   const tracked = $derived(rows.filter((row) => isTracked(row) && elements.some((element) => element.kind === 'map'
     && element.layers?.some((entry) => entry.name === row.name))));
-  const moments = $derived([...new Set(tracked.flatMap((row) => addedLayers.moments(row.name)))].sort());
+  /** Each map's entry of a tracked layer: what one leaves out moves no day of the plate's. */
+  const trackedEntries = $derived(elements.filter((element) => element.kind === 'map')
+    .flatMap((map) => (map.layers ?? []).filter((entry) => tracked.some((row) => row.name === entry.name))));
+  const layerMoments = $derived([...new Set(trackedEntries.flatMap((entry) => keptMoments(addedLayers.collection(entry.name), entry)))].sort());
+  /** Whether the plate's layers are dated to the minute, so it may play hour by hour, and whether it does (`hours.js`). */
+  const canHours = $derived(hasHours(layerMoments));
+  const hourly = $derived(canHours && byHour(spec));
+  /** The moments the plate's layers change at, as it plays them: each day once, unless it plays hour by hour. */
+  const moments = $derived(momentsAs(layerMoments, hourly));
+  /** A layer as the plate reads it: each day as it ended, unless it plays hour by hour. */
+  const layerRead = (collection) => (hourly ? collection : byDay(collection));
   const playable = $derived(moments.length > 0 && !plate?.template);
-  const time = $derived(exportTime ?? (playBeat ? { ...(spec?.time ?? {}), at: playBeat.day } : spec?.time) ?? { at: null, trail: true, since: null, window: null });
+  const time = $derived({ ...(exportTime ?? (playBeat ? { ...(spec?.time ?? {}), at: playBeat.day } : spec?.time) ?? { at: null, trail: true, since: null, window: null }), hours: hourly });
   const at = $derived(time.at ?? null);
   /** The days a played plate goes through: each change of its layers, each day that holds steps, each day added to it. */
-  const playedDays = $derived(spec && playable ? playDays(spec, moments) : moments);
+  const playedDays = $derived(spec && playable ? daysPlayed(spec, moments, hourly) : moments);
   /** Whether the play goes through the day shown. */
   const dayPlayed = $derived(!playable || playedDays.includes(dayOf(at)));
   /** The played days the video goes through: all but those hidden from it, which the editor still shows. */
@@ -635,11 +734,40 @@
     if (!plate || !playable || plate.template || !unsettled(plate.spec)) return;
     untrack(() => {
       const saved = new Date(plate.savedAt ?? Date.now());
-      const day = momentNow(tracked[0]?.track, Number.isFinite(saved.getTime()) ? saved : new Date());
+      const day = momentNow(hourly ? tracked[0]?.track : { ...tracked[0]?.track, precision: 'day' }, Number.isFinite(saved.getTime()) ? saved : new Date());
       Object.assign(plate.spec, settleOn(plate.spec, day));
       remember();
     });
   });
+  // played day by day, a plate left on an hour stands on its day
+  $effect(() => {
+    if (!plate || !playable || hourly || !timed(plate.spec.time?.at)) return;
+    untrack(() => {
+      plate.spec.time.at = dayPart(plate.spec.time.at);
+      remember();
+    });
+  });
+
+  /** How many steps each day holds, for the days' track. */
+  const stepCounts = $derived(Object.fromEntries(Object.entries(spec?.steps ?? {}).map(([day, list]) => [day, list.length])));
+  /** The plate shown on another day, or moment, from its day itself. */
+  function pickDay(key) {
+    if (playing) stop();
+    if (key !== plate.spec.time.at) plate.spec.time.step = null;
+    plate.spec.time.at = key;
+  }
+  /** What the maps show of the past. */
+  function setPast(patch) {
+    if (playing) stop();
+    Object.assign(plate.spec.time, patch);
+  }
+  /** The plate played hour by hour, or day by day, the steps of each hour following it (`hours.withHours`). */
+  function setHours(on) {
+    if (playing) stop();
+    const made = withHours(spec, on, playDays(spec, layerMoments));
+    if (made.full) { toast(`${momentLabel(made.full)} would hold more than ${MAX_STEPS} slides day by day`, 'warn', 6000); return; }
+    Object.assign(spec, made);
+  }
 
   // -- the steps of the day ------------------------------------------------------------
 
@@ -648,8 +776,14 @@
   const stepId = $derived(playBeat ? playBeat.step : exportTime ? exportStep : currentStep(spec, at)?.id ?? null);
   const place = $derived(spec ? placeOf(spec, at, stepId) : null);
   const daySteps = $derived(spec ? stepsOf(spec, at) : []);
-  /** The play bar under the page: the plate's days, the day's steps; nothing on a plate that plays nothing. */
-  const barShown = $derived(!!plate && !plate.template && (moments.length > 0 || daySteps.length > 0));
+  /**
+   * The play bar under the page: the plate's days and the day's steps. A plate that plays nothing
+   * yet keeps it too, as tall, with + Slide, so a sequence is in sight and the first slide moves
+   * nothing on the page. A template keeps no steps, and has none.
+   */
+  const barShown = $derived(!!plate && !plate.template);
+  /** The plate plays nothing yet: no days from its layers, no steps. */
+  const still = $derived(!moments.length && !daySteps.length);
   const stepIndex = $derived(daySteps.findIndex((item) => item.id === stepId));
   /** How long a played map flies to the next framing: the share of the transition the video gives the move, none where it cuts in. */
   const glide = $derived(transit?.plan.move ? ((transit.plan.first / TWEEN_FPS) * 1000) / speed : 0);
@@ -679,7 +813,24 @@
     Object.assign(spec, { steps: made.steps, framing: made.framing, elements: made.elements, transitions: made.transitions });
     spec.time.step = made.step;
     selection = [];
-    toast(`${SEQUENCES[kind].label} added: each step is renamed, timed or removed from its ⋯`, 'ok', 5000);
+    toast(`${SEQUENCES[kind].label} added: each slide is renamed, timed or removed from its ⋯`, 'ok', 5000);
+  }
+  /**
+   * The picked elements a played plate shows on some days only, while a day (not a step) is shown:
+   * the pill over the page offers them every day, the rule that a mark belongs to its day kept.
+   */
+  const pickedDated = $derived(spec && playable && !stepId ? spec.elements.filter((element) => selection.includes(element.id) && (element.onward || element.until)) : []);
+  function everyDay() {
+    for (const element of pickedDated) Object.assign(element, { onward: null, until: null });
+  }
+  /** The step shown holds nothing of its own yet and follows another step: it can be that one's copy. */
+  const emptyStep = $derived(!!spec && stepIndex > 0 && !spec.elements.some((element) => element.step === stepId) && !spec.framing?.[stepId]);
+  /** The empty step shown made a copy of the one before it, marks and framing included, in its place. */
+  function copyPrevious() {
+    const previous = daySteps[stepIndex - 1];
+    if (!previous || !emptyStep) return;
+    dropStep(stepId);
+    duplicateStep(previous.id);
   }
   /** A copy of a step right after it, shown at once. */
   function duplicateStep(id) {
@@ -695,26 +846,34 @@
     selection = selection.filter((sid) => plate.spec.elements.some((element) => element.id === sid));
   }
   /** A step as the strip names it: its own name, else its place in the day. */
-  const stepName = (index, day = at) => stepsOf(spec, day)[index]?.name || `Step ${index + 1}`;
+  const stepName = (index, day = at) => stepsOf(spec, day)[index]?.name || `Slide ${index + 1}`;
   /** The days and steps the play goes through, from the plate's day when it has none followed over time. */
   const sequence = $derived(spec ? beats(spec, playable ? videoPlayed : [at]) : []);
-  /** How long a played export runs over `days`, each beat held its own seconds, an MP4's transitions included. */
-  const runtime = (days, format = 'mp4') => {
-    const list = beats(spec, playable ? days : [at]);
-    if (format !== 'mp4') return totalSeconds(list);
-    return totalSeconds(list) + list.reduce((sum, _, index) => sum + (transitionInto(list, index)?.frames ?? 0) / TWEEN_FPS, 0);
-  };
+  /** How long the beats `list` run in a played export, each held its own seconds, an MP4's transitions included. */
+  const runSeconds = (list, format = 'mp4') => totalSeconds(list)
+    + (format === 'mp4' ? list.reduce((sum, _, index) => sum + (transitionInto(list, index)?.frames ?? 0) / TWEEN_FPS, 0) : 0);
+  /** How long a played export runs over `days`, as many beats as it draws. */
+  const runtime = (days, format = 'mp4') => runSeconds(beats(spec, playable ? days : [at]).slice(0, MOST_BEATS), format);
   /** How the video comes into the beat `index` of `list` from the one before, or null where it cuts (`tween.transitionInto`). */
   const transitionInto = (list, index) => transitionIntoBeat(spec, list, index, order);
+  /** What the video plays, at the end of the bar: its days, its slides and how long it runs, counted as the export draws them. */
+  const playLine = $derived.by(() => {
+    if (!spec) return '';
+    const list = sequence.slice(0, MOST_BEATS);
+    return playSaid(list, runSeconds(list), !playable ? null : hourly ? 'moment' : 'day');
+  });
 
   // -- framing a map day by day ---------------------------------------------------------
 
   /** The days and steps in the order they are played, as their framings are kept; a day hidden from the video keeps its place. */
-  const order = $derived(spec ? beatKeys(beats(spec, playable ? playedDays : [at])) : []);
+  const framedBeats = $derived(spec ? beats(spec, playable ? playedDays : [at]) : []);
+  const order = $derived(beatKeys(framedBeats));
   /** The day or the step shown, as its framing is kept. */
   const shownKey = $derived(beatKey(at, stepId));
   /** How a map is framed on the day or step shown. */
   const framingFor = (map) => framingOf(spec, map, order, shownKey);
+  /** What moves with a map framed again by the hand on the day or step shown. */
+  const followsMap = (map) => followsFraming(spec, map, framedBeats, { day: at, step: stepId });
   /** The map framed by the hand on the day or step shown: its own framing there, or the map's view on the first. */
   function mapView(map, view) {
     const framed = framingFor(map);
@@ -725,6 +884,11 @@
   function keepFraming(map, keep) {
     spec.framing = framedAs(spec, shownKey, map.id, keep ? null : { ...framingFor(map).view });
   }
+
+  /** The map picked alone, whose Sentinel-2 pass the inspector and its bar pick on one calendar. */
+  const pickedMap = $derived(selection.length === 1 ? elements.find((element) => element.id === selection[0] && element.kind === 'map') ?? null : null);
+  const sentinel = createPlateSentinel({ target: () => pickedMap, place: (map) => { const { lat, lon } = framingFor(map).view; return { lat, lon }; },
+    notify: toast, api });
 
   function changeStep(id, patch) {
     const list = stepsOf(spec, at).map((item) => (item.id === id ? { ...item, ...patch } : item));
@@ -823,9 +987,12 @@
   }
 
   const BLOCK_KINDS = new Set(BLOCK_ADDS.map(([kind]) => kind));
+  /** Add › From the case: each tile, and the section of the panel it opens on. */
+  const FROM_CASE = { comparison: 'comparison', proof: 'proof', located: 'media' };
   function add(kind) {
     if (!spec) return;
     if (kind === 'step') { if (!plate.template) newStep(); return; }
+    if (FROM_CASE[kind]) { if (!plate.template) fromCase = { anchor: focus ? focusAdd : addButton, what: FROM_CASE[kind] }; return; }
     if (SEQUENCES[kind]) { if (!plate.template) addSequence(kind); return; }
     const was = placing;
     placing = null;
@@ -855,7 +1022,11 @@
     let element;
     switch (kind) {
       case 'map': element = { id, kind: 'map', box: box(width * 0.3, height * 0.3, width * 0.4, height * 0.4), view: { ...(main?.view ?? mapGround()) },
-        basemap: main?.basemap ?? 'plain', overlays: [...(main?.overlays ?? ['relief'])], layers: JSON.parse(JSON.stringify(main?.layers ?? [])), grid: 'none' }; break;
+        basemap: main?.basemap ?? 'plain', overlays: [...(main?.overlays ?? ['relief'])], grid: 'none',
+        // the page's first map draws what a new plate would (a template keeps none), on the ground of the page's look
+        layers: main ? JSON.parse(JSON.stringify(main.layers ?? [])) : plate.template ? [] : mapLayers().map((name) => ({ name, hidden: [], stroke: 1, icons: 1 })) };
+        if (!main && THEMES[spec.theme.preset]) element = inLook({ theme: spec.theme, elements: [element] }, spec.theme.preset).elements[0];
+        break;
       case 'detail': element = { id, kind: 'map', of, box: box(mx + mw - 64, my + 4, 60, 45), view: { ...main.view, zoom: Math.min(20, main.view.zoom + 2.5) },
         basemap: main.basemap, overlays: [...(main.overlays ?? [])], layers: JSON.parse(JSON.stringify(main.layers ?? [])), grid: 'none', name: 'Detail' }; break;
       case 'inset': element = { id, kind: 'inset', of, box: box(mx + mw - 52, my + mh - 42, 48, 38), border: true, zoom: null }; break;
@@ -895,6 +1066,96 @@
     put(element);
   }
 
+  /**
+   * A comparison of the case from Add › From the case: as two live maps side by side, each
+   * on its side's ground and day, grouped, a badge on each saying its day, and saying what a
+   * plate could not draw; or as the newest image kept from it, Compare's marks included.
+   */
+  /** What Add › From the case picked, laid on the page: a comparison, a proof's picture, a placed file pointing at its place, or files laid as angles. */
+  function putFromCase({ what, row, how }) {
+    if (what === 'comparison') { putComparison(row, how); return; }
+    if (what === 'angles') { layAngles(row, how); return; }
+    const main = mainMap(spec);
+    if (what === 'proof') {
+      const point = row.points?.[0];
+      const element = linked('image', main, row.png, point ? [point.lon, point.lat].map((value) => Math.round(value * 1e6) / 1e6) : null);
+      if (element) element.name = row.title || row.name;
+      return;
+    }
+    const media = linkedMedia({ media_path: row.path, media_kind: row.media_kind });
+    if (!media) return;
+    const element = linked(media.as === 'video' ? 'video' : 'image', main, row.path, [row.lon, row.lat].map((value) => Math.round(value * 1e6) / 1e6));
+    if (element && row.title) element.name = row.title;
+  }
+  /**
+   * Files filmed from several places laid as angles of one event: on the day, a view cone at
+   * each place facing the middle of them all (`lib/plate/angles.js`); then their files,
+   * each pointing at its place, either a slide each named for its angle (`apart`), played
+   * one after the other, or all on one slide along the foot of the page (`together`),
+   * played side by side. One file alone gets its cone facing north. The guess the cones
+   * make is said.
+   */
+  function layAngles(picked, how = 'apart') {
+    const main = mainMap(spec);
+    if (!main) { toast('Put a map on the page first', 'warn'); return; }
+    if (playing) stop();
+    const { aimed, cones } = anglesOf(picked.map((row) => [row.lon, row.lat]));
+    const day = bornAt(at, playable, null);
+    put(...cones.map((cone, index) => ({ id: newId('cone'), kind: 'cone', name: `Angle ${index + 1}`, of: main.id, at: cone.at, box: [0, 0, 1, 1],
+      bearing: cone.bearing, spread: 50, reach: cone.reach, look: 'fill', width: 1, size: defaultSize('cone'), ...day })));
+    const place = (row) => [row.lon, row.lat].map((value) => Math.round(value * 1e6) / 1e6);
+    if (how === 'together' && picked.length > 1) {
+      const slide = newStep();
+      if (!slide) return;
+      changeStep(slide, { name: `${picked.length} angles` });
+      const { width, height } = pageSize(spec.page);
+      const boxes = angleBoxes(picked.length, width, height);
+      put(...picked.map((row, index) => {
+        const media = linkedMedia({ media_path: row.path, media_kind: row.media_kind });
+        const shared = { id: newId(media?.as === 'video' ? 'video' : 'image'), name: `Angle ${index + 1}`, box: boxes[index], src: row.path,
+          at: place(row), of: main.id, leader: 'straight', step: slide, carry: false };
+        return media?.as === 'video'
+          ? { ...shared, kind: 'video', clip: [0, FIRST_SECONDS], sound: false, volume: 1, caption: true, text: '', size: 7, fit: 'contain', border: true }
+          : { ...shared, kind: 'image', fit: 'contain', data: null };
+      }));
+      for (const element of spec.elements.filter((item) => item.step === slide && item.kind === 'video')) sayCaption(element, element.src);
+    } else {
+      picked.forEach((row, index) => {
+        const slide = newStep();
+        if (!slide) return;
+        changeStep(slide, { name: `Angle ${index + 1}${row.title ? ` · ${row.title}` : ''}` });
+        const media = linkedMedia({ media_path: row.path, media_kind: row.media_kind });
+        const element = media && linked(media.as === 'video' ? 'video' : 'image', main, row.path, place(row));
+        if (element) element.name = `Angle ${index + 1}`;
+      });
+    }
+    const played = how === 'together' && picked.length > 1 ? 'played together' : 'a slide each';
+    toast(picked.length === 1 ? 'Laid with its cone facing north: drag its tip to where the camera looked'
+      : `${picked.length} angles laid, ${played}, their cones facing ${aimed ? 'the middle of the places' : 'north'}: drag a tip to turn one`, 'ok', 8000);
+  }
+  async function putComparison(row, how) {
+    const { width, height } = pageSize(spec.page);
+    const born = (element) => (stepId && !element.step ? { ...element, ...bornAt(at, playable, stepId) } : element);
+    if (how === 'picture') {
+      const picture = (row.kept ?? []).at(-1);
+      if (!picture) return;
+      put(born({ id: newId('image'), kind: 'image', name: row.title || row.session, src: picture.path, fit: 'contain',
+        box: [width / 2 - 50, height / 2 - 30, 100, 60].map((value) => Math.round(value * 10) / 10) }));
+      return;
+    }
+    if (mapCount(spec.elements) + 2 > MAX_MAPS) { toast(TOO_MANY_MAPS, 'warn', 6000); return; }
+    let session;
+    try { session = await api.get(`/api/cases/${plate.caseId ?? caseId}/compare/sessions/${encodeURIComponent(row.session)}`); }
+    catch (error) { toast(error?.message ?? 'The comparison could not be read', 'danger'); return; }
+    if ([session?.spec?.a, session?.spec?.b].some((side) => side?.provider === WAYBACK_ID)) await readReleases();
+    // a pass not picked yet has no day to write: the badge says Before or After
+    const made = comparisonOnPlate(session, { width, height, offered: grounds.map(([id]) => id), layers: mainMap(spec)?.layers ?? [],
+      theme: spec.theme, newId, group: newId('g'), dayOf: (map) => sideDay(map, { grounds, releases, years }) });
+    put(...made.elements.map(born));
+    selection = made.elements.map((element) => element.id);
+    sayLost(made.lost);
+  }
+
   /** The country under `point` lit on map `of`, the rest of the world drawn back, on the plate's day or step `day`. */
   async function focusAt(of, point, day) {
     const read = world ?? (world = (await import('../lib/plate/world.json')).default);
@@ -912,6 +1173,17 @@
     return element;
   }
 
+  /**
+   * A feature's name written as the plate's own text on the map where it was pressed, tied to
+   * the feature so it shows when the feature does: it moves and restyles, and the layer's own
+   * name for the feature is left out of this map while the label stands (PlatePage's
+   * `takenOf`). Deleting the label gives the layer's name back. The layer is never changed.
+   */
+  function featureNameLabel(map, hit) {
+    if (!hit?.name || !hit.key || !hit.at || !hit.point) return;
+    const page = [map.box[0] + hit.point[0] / PX_PER_MM, map.box[1] + hit.point[1] / PX_PER_MM];
+    put({ ...textOnMap(map.id, hit.at, page, hit.name), ref: { layer: hit.layer, key: hit.key } });
+  }
   /** A name of the ground, taken off it, written as the plate's own text on the map where it stood: it moves and restyles. */
   function nameToLabel(map, text, point, page) {
     const element = textOnMap(map.id, point, page, text);
@@ -1023,6 +1295,38 @@
     uiState.tool = 'satellite';
   }
 
+  /** A layer the analyst draws, opened for editing in the Map where `map` looks; Back comes back to the plate. */
+  async function openLayerInMap(map, row) {
+    await autosave.flush();
+    const view = views[map.id]?.view ?? map.view;
+    uiState.editLayer = { name: row.name, title: row.title, view: { lat: view.lat, lon: view.lon, zoom: view.zoom + 1 } };
+    uiState.tool = 'satellite';
+  }
+  /** A map framed as the other map of its group is, on the day or step shown (a comparison's pair). */
+  function sameView(map) {
+    const other = spec.elements.find((item) => item.kind === 'map' && item.group && item.group === map.group && item.id !== map.id);
+    if (other) mapView(map, { ...(views[other.id]?.view ?? framingFor(other).view) });
+  }
+  /** The list shown on its Layers tab, `map` picked, from the map's own bar. */
+  function showLayers(map) {
+    selection = [map.id];
+    if (!listShown) panel('list');
+    layout.tab = 'layers';
+    saveLayout();
+  }
+  /** A layer of `map` on a page of its own, where the inspector stands: its look, what shows of it and its names on that map. */
+  function openLayer(map, row) {
+    selection = [map.id];
+    if (!inspectorShown) panel('inspector');
+    layerPage = { map: map.id, name: row.name };
+  }
+  /** A map picked from the Layers tab, its own settings shown in the inspector. */
+  function mapSettings(map) {
+    selection = [map.id];
+    layerPage = null;
+    if (!inspectorShown) panel('inspector');
+  }
+
   /** What was drawn by hand on this map, made into a layer of the case it then draws in its place; Undo puts it back. */
   async function keepDrawn(map) {
     const title = `${plate?.title || 'Plate'}, drawn`;
@@ -1055,7 +1359,7 @@
     const live = views[map.id];
     if (!live) return;
     let collection;
-    try { collection = await addedLayers.drawing(caseId, row.name); } catch { return; }
+    try { collection = keptOf(layerRead(await addedLayers.drawing(caseId, row.name)), map.layers?.find((entry) => entry.name === row.name)); } catch { return; }
     const labelled = new Set(spec.elements.filter((item) => item.ref?.layer === row.name).map((item) => item.ref.key));
     const day = at ?? '￿';
     const found = [];
@@ -1115,8 +1419,50 @@
     if (!selection.includes(id)) selection = [id];
     pressedOnPage = true;
     const chosen = spec.elements.filter((item) => selection.includes(item.id));
-    contextMenu = chosen.length > 1 ? { at, title: `${chosen.length} picked`, items: manyItems(chosen) }
-      : { at, title: element.name || KIND_LABELS[element.kind] || 'Element', items: oneItems(element) };
+    contextMenu = chosen.length > 1 ? { at, title: `${chosen.length} picked`, items: [...featureItems(element, at), ...manyItems(chosen)] }
+      : { at, title: element.name || KIND_LABELS[element.kind] || 'Element', items: [...featureItems(element, at), ...oneItems(element)] };
+  }
+  /** On a map, over a feature of one of its layers: hide that feature on this map, and set the file it shows beside it. */
+  function featureItems(element, at) {
+    const hit = element.kind === 'map' ? handles.get(element.id)?.featureAt?.(at) : null;
+    if (!hit) return [];
+    const row = rows.find((item) => item.name === hit.layer);
+    return [...mediaItems(element, hit), { label: hit.name ? `Hide ${hit.name} on this map` : 'Hide this feature on this map', icon: 'eyeOff',
+      title: 'Only this map leaves it out, the layer keeps it', run: () => { element.layers = withHidden(element.layers, hit.layer, hit.id, true); } },
+    ...(hit.named && hit.at ? [{ label: 'Make its name a label to move', icon: 'text', title: 'Its name becomes a label of this plate alone, tied to it, to move by hand',
+      run: () => featureNameLabel(element, hit) }] : []),
+    ...(row && !plate.template ? [{ label: `${row.title} on this map…`, icon: 'layers', title: 'Its look, what shows of it and its names, on this map', run: () => openLayer(element, row) }] : []), 'sep'];
+  }
+  /**
+   * Over a feature that shows a file of the case, and only then: its video played on a
+   * step, or its picture set on the page, each pointing at the feature.
+   */
+  function mediaItems(map, hit) {
+    const point = anchor(hit.geometry);
+    if (!hit.media || !point || plate.template) return [];
+    const at = point.map((value) => Math.round(value * 1e6) / 1e6);
+    return hit.media.as === 'video'
+      ? [{ label: 'Add video', icon: 'video', title: 'Plays it on a slide, pointing at this place', run: () => linked('video', map, hit.media.path, at) }]
+      : [{ label: 'Add linked picture', icon: 'image', title: 'Sets it on the page, pointing at this place', run: () => linked('image', map, hit.media.path, at) }];
+  }
+  /**
+   * A video or a picture added as Add makes it, showing `path` and pointing at `point` on `map`
+   * (set on the page alone without a map); a video says its source. The element made, or none.
+   */
+  function linked(kind, map, path, point) {
+    const before = new Set(spec.elements.map((item) => item.id));
+    add(kind);
+    const element = spec.elements.find((item) => !before.has(item.id) && item.kind === kind);
+    if (!element) return null;
+    Object.assign(element, { src: path, ...(map && point ? { at: point, of: map.id, leader: 'straight' } : {}), ...(kind === 'image' ? { data: null } : {}) });
+    if (kind === 'video') sayCaption(element, path);
+    return element;
+  }
+  /** A video's line saying where it comes from, read from the file's record once it answers; left empty to write by hand when it cannot. */
+  function sayCaption(element, path) {
+    api.get(`/api/cases/${plate.caseId ?? caseId}/media/item?path=${encodeURIComponent(path)}`)
+      .then((item) => { if (element.src === path && !element.text) element.text = captionOf(item); })
+      .catch(() => { /* the line stays empty, to be written by hand */ });
   }
   function oneItems(element) {
     const owed = element.kind === 'credits' && spec.elements.filter((item) => item.kind === 'credits').length < 2;
@@ -1141,8 +1487,8 @@
     if (element.kind === 'video') return [];
     if (element.step) {
       return ['sep',
-        element.carry ? { label: 'Only on this step', icon: 'clock', title: 'Shown on its step alone', run: () => (element.carry = false) }
-          : { label: 'On this step and after', icon: 'clock', title: 'Shown on its step and the steps after it', run: () => (element.carry = true) },
+        element.carry ? { label: 'Only on this slide', icon: 'clock', title: 'Shown on its slide alone', run: () => (element.carry = false) }
+          : { label: 'On this slide and the next ones', icon: 'clock', title: 'Shown on its slide and the slides after it', run: () => (element.carry = true) },
         { label: 'Put it on the whole day', icon: 'calendar', run: () => Object.assign(element, { step: null, carry: false, ...bornOn(at, playable) }) }];
     }
     if (stepIndex >= 0 && element.kind !== 'credits' && !MAP_KINDS.includes(element.kind)) {
@@ -1158,7 +1504,7 @@
       { label: 'Duplicate', icon: 'copy', keys: 'Ctrl+D', run: () => { for (const element of chosen) if (element.kind !== 'credits') duplicate(element); } },
       { label: 'Copy', icon: 'clipboard', keys: 'Ctrl+C', run: copySelection },
       'sep',
-      { label: 'Group', icon: 'layers', keys: 'Ctrl+G', title: 'Picked and moved as one from now on', run: () => group(true) },
+      { label: 'Group', icon: 'layers', keys: 'Ctrl+G', title: 'Picked, moved and sized as one from now on', run: () => group(true) },
       ...(grouped ? [{ label: 'Ungroup', icon: 'layers', keys: 'Ctrl+Shift+G', run: () => group(false) }] : []),
       'sep',
       { label: hidden ? 'Show them' : 'Hide them', icon: hidden ? 'eye' : 'eyeOff', run: () => { for (const element of chosen) element.hidden = !hidden; } },
@@ -1198,7 +1544,7 @@
     const fresh = pasted(copied, mainMap(spec)?.id, new Set(spec.elements.map((item) => item.id)))
       .map(({ step, carry, ...item }) => (stepId || (ON_THE_GROUND.includes(item.kind) && playable) ? { ...item, ...birth() } : item))
       .filter((item) => item.kind !== 'video' || item.step);
-    if (!fresh.length) { toast(copied.some((item) => item.kind === 'video') ? 'A video goes on a step: show one, then paste' : 'Put a map on the page first', 'warn'); return; }
+    if (!fresh.length) { toast(copied.some((item) => item.kind === 'video') ? 'A video goes on a slide: show one, then paste' : 'Put a map on the page first', 'warn'); return; }
     if (mapCount(spec.elements) + mapCount(fresh) > MAX_MAPS) { toast(TOO_MANY_MAPS, 'warn', 6000); return; }
     spec.elements = mapsFirst([...spec.elements, ...fresh]);
     selection = fresh.map((item) => item.id);
@@ -1215,7 +1561,8 @@
       if (event.shiftKey) redo(); else undo();
       return;
     }
-    if (typing || document.querySelector('[role="dialog"], .float-menu')) return;
+    // a reference window left open in Satellite is no reason: only an overlay over the plate
+    if (typing || overlayHoldsKeys() || document.querySelector('.float-menu')) return;
     if (event.key === 'Escape') {
       if (placing) { placing = null; return; }
       if (!framing && selection.length) { selection = []; return; }
@@ -1253,6 +1600,8 @@
   // -- what the page shows beside its maps --------------------------------------------
 
   const symbolNames = Object.fromEntries(symbols.map((choice) => [choice.id, choice.label]));
+  /** The day a map draws its dated layers on when it is told its imagery's, else null and the plate's (`source.layersDayOf`). */
+  const layersDay = (map) => layersDayOf(map, { releases });
   const since = $derived(time.since === 'previous' ? 'the state before' : momentLabel(time.since));
   const legend = $derived.by(() => {
     if (!spec) return {};
@@ -1261,13 +1610,15 @@
       const map = elements.find((item) => item.id === element.of);
       if (!map) continue;
       const live = views[map.id];
+      // a map drawing its layers on its imagery's day lists them as they stood then
+      const own = layersDay(map);
       out[element.id] = legendRows({ ...map, offmap: element.offmap, off: element.off, order: element.order, names: element.names, extra: element.extra }, {
-        rows, collection: (name) => addedLayers.collection(name), view: live?.view, frame: live?.frame, place: live?.project,
-        days: legendDays ?? [at],
+        rows, collection: (name) => layerRead(addedLayers.collection(name)), view: live?.view, frame: live?.frame, place: live?.project,
+        days: own ? [own] : legendDays ?? [at],
         standing: (row, feature, day) => (isTracked(row) && hasHistory(feature) ? stateAt(feature, day ?? '￿') : feature),
         past: (row, collection, day) => (isTracked(row) ? asOf(collection, day, { trail: time.trail !== false, since: time.since ?? null, window: time.window ?? null }).features : []),
         colourName: (hex) => layerPalette.nameOf(hex), symbolName: (id) => symbolNames[id] ?? id, categoryColour, newColour: NEW_COLOUR, ink: spec.theme.ink,
-        newLabel: `New on ${momentLabel(at)}`, trailLabel: at ? `Before ${momentLabel(at)}` : 'The state before',
+        newLabel: `New on ${momentLabel(own ?? at)}`, trailLabel: (own ?? at) ? `Before ${momentLabel(own ?? at)}` : 'The state before',
         gainedLabel: `Gained since ${since}`, lostLabel: `Lost since ${since}`,
       });
     }
@@ -1279,9 +1630,12 @@
     if (!caseId || !names.length) return;
     untrack(() => { for (const name of names) if (!addedLayers.collection(name)) addedLayers.drawing(caseId, name).catch(() => {}); });
   });
-  /** The features a set of a map's layers holds, for its tables and its credits. */
-  function featuresOf(names) {
-    return names.flatMap((name) => addedLayers.collection(name)?.features ?? []);
+  /** What a feature hidden on a map is called, and whether a layer is dated at all, for the map's inspector. */
+  const featureName = (layer, id) => hiddenName(addedLayers.collection(layer), id);
+  const datedLayer = (name) => isDated(addedLayers.collection(name));
+  /** The features a set of a map's layers holds, for its tables and its credits, less what `map` leaves out of them. */
+  function featuresOf(names, map = null) {
+    return names.flatMap((name) => keptOf(layerRead(addedLayers.collection(name)), map?.layers?.find((entry) => entry.name === name))?.features ?? []);
   }
   /** What the plate's maps draw from, for its credits. */
   const creditSources = $derived.by(() => {
@@ -1299,18 +1653,20 @@
     const main = mainMap(spec);
     return Object.fromEntries(elements.filter((element) => element.kind === 'table').map((element) => {
       const names = element.layer ? [element.layer] : (main?.layers ?? []).map((entry) => entry.name);
-      return [element.id, tableRows(element, featuresOf(names), at)];
+      return [element.id, tableRows(element, featuresOf(names, main), at)];
     }));
   });
-  /** A label's feature is on the map on the plate's day: a label tied to it follows it. */
+  /** A label's feature is on the map on the plate's day, and that map keeps it: a label tied to it follows it. */
   function refShown(element) {
     if (!element.ref) return true;
-    const collection = addedLayers.collection(element.ref.layer);
+    const collection = layerRead(addedLayers.collection(element.ref.layer));
     if (!collection) return true;
-    const feature = collection.features?.find((item) => item.properties?.key === element.ref.key);
+    const map = elements.find((item) => item.id === element.of);
+    const kept = keptOf(collection, map?.layers?.find((entry) => entry.name === element.ref.layer));
+    const feature = kept.features?.find((item) => item.properties?.key === element.ref.key);
     if (!feature) return false;
     const row = rows.find((item) => item.name === element.ref.layer);
-    return !(row && isTracked(row) && hasHistory(feature)) || !!stateAt(feature, at ?? '￿');
+    return !(row && isTracked(row) && hasHistory(feature)) || !!stateAt(feature, (layersDay(map) ?? at) ?? '￿');
   }
   const numbers = $derived(spec ? numbered(elements, at, refShown, place) : []);
   /** The pictures the main map's features carry, offered to a picture that points at its feature. */
@@ -1319,12 +1675,13 @@
     if (!main) return [];
     const out = [];
     for (const entry of main.layers ?? []) {
-      for (const feature of addedLayers.collection(entry.name)?.features ?? []) {
+      for (const feature of keptOf(addedLayers.collection(entry.name), entry)?.features ?? []) {
         const said = feature.properties ?? {};
-        const path = said.entity_picture || said.source_picture;
+        // the picture a feature names for its card first, as its card shows it
+        const path = said.picture_path || said.entity_picture || said.source_picture;
         const point = anchor(feature.geometry);
         if (!path || !point || out.length >= 60) continue;
-        out.push({ key: `${entry.name}/${said.key ?? out.length}`, path, title: said.name || said.entity_label || 'Feature',
+        out.push({ key: `${entry.name}/${said.key ?? out.length}`, path, title: said.name || said.picture_label || said.entity_label || 'Feature',
           at: point.map((value) => Math.round(value * 1e6) / 1e6), of: main.id });
       }
     }
@@ -1332,13 +1689,7 @@
   });
   const updated = $derived(rows.filter((row) => elements.some((element) => element.kind === 'map' && element.layers?.some((entry) => entry.name === row.name)))
     .map((row) => String(row.updated_at ?? '').slice(0, 10)).sort().at(-1) ?? '');
-  const imagery = $derived.by(() => {
-    const main = mainMap(spec);
-    if (main?.basemap === CLOUDLESS_ID) return cloudlessSaid(cloudlessYear(main, years));
-    if (main?.basemap === SENTINEL_ID) return passCredit(main);
-    if (main?.basemap !== WAYBACK_ID) return '';
-    return (releases.find((entry) => entry.release === main.release) ?? releases[0])?.date ?? '';
-  });
+  const imagery = $derived(imagerySaid(mainMap(spec), { releases, years }));
   /** Where the main map looks on the day or step shown: its middle, for `{coords}` and `{mgrs}`. */
   const middle = $derived.by(() => {
     const main = mainMap(spec);
@@ -1353,8 +1704,8 @@
     const place = live.project ? (point) => live.project(point) : null;
     return (main.layers ?? []).flatMap((entry) => {
       const row = rows.find((item) => item.name === entry.name);
-      return (addedLayers.collection(entry.name)?.features ?? [])
-        .map((feature) => (row && isTracked(row) ? stateAt(feature, at ?? '￿') : feature))
+      return (keptOf(layerRead(addedLayers.collection(entry.name)), entry)?.features ?? [])
+        .map((feature) => (row && isTracked(row) ? stateAt(feature, (layersDay(main) ?? at) ?? '￿') : feature))
         .filter((feature) => feature && !(entry.hidden ?? []).includes(feature.properties?.category) && inFrame(feature.geometry, live.view, live.frame, 0, place));
     });
   });
@@ -1369,9 +1720,9 @@
   const sources = new Map();
   $effect(() => {
     const wanted = elements.filter((element) => element.kind === 'image' && (element.src || element.data))
-      .map((element) => [pictureKey(element), element.data ? element.data : element.src === SIGNATURE ? '/api/settings/signature.png' : caseId ? fileUrl(caseId, element.src) : null]);
+      .map((element) => [pictureKey(element), element.data ? element.data : element.src === SIGNATURE ? myLogoUrl() : caseId ? fileUrl(caseId, element.src) : null]);
     if (spec?.page?.background?.kind === 'image' && spec.page.background.data) wanted.push(['data:background', spec.page.background.data]);
-    if (elements.some((element) => element.kind === 'signature')) wanted.push(['@signature', '/api/settings/signature.png']);
+    if (elements.some((element) => element.kind === 'signature')) wanted.push(['@signature', myLogoUrl()]);
     // a video's frame where its clip starts, which an export draws under the running clip
     const posters = caseId ? elements.filter((element) => element.kind === 'video' && element.src) : [];
     untrack(() => {
@@ -1445,8 +1796,6 @@
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   /** Maps an export drew before all their tiles were in, so the file is not called whole when it is not. */
   let tilesMissing = 0;
-  /** At most this many frames of transitions in one video (`engine/mapplates.MAX_TWEENS`). */
-  const MAX_TWEENS = 480;
 
   /**
    * The page drawn at `scale` canvas pixels a millimetre, on the day `day` and its
@@ -1509,13 +1858,42 @@
     } catch { exportPreview = ''; }
   }
 
+  /** The page on each of `picked` days side by side, as one PNG (`evolutionSheet`); `check` throws when the export was stopped. */
+  async function drawSheet(picked, check) {
+    const scale = scaleForWidth(spec, 900);
+    const pages = [];
+    for (const [index, day] of picked.entries()) {
+      check();
+      exportSays(`Drawing ${momentLabel(day) || 'the page'} (${index + 1} of ${picked.length})…`, index, picked.length);
+      pages.push(await render(scale, day));
+    }
+    check();
+    exportSays('Writing…');
+    const sheet = evolutionSheet(pages, picked.map((day) => momentLabel(day) || 'The page'), spec.theme);
+    const drawn = await canvasBlob(sheet);
+    release(sheet, ...pages);
+    return drawn;
+  }
+
   /** The export under way, which Cancel stops between two pictures and on its way to the server. */
   let exportRun = null;
+  /** The days a played export drew, for what the post is told of them. */
+  let shownDays = [];
   const stopped = () => Object.assign(new Error('The export was stopped'), { stopped: true });
 
-  async function runExport({ format, quality, side, days, filename, pixels = 0, transparent = false }) {
+  async function runExport({ format, quality, side, days, filename, pixels = 0, transparent = false, post = false }) {
+    if (post) {
+      // what goes To Post is filed in the case under the plate, which the server reads as saved
+      await autosave.flush();
+      if (!plate?.name || plate.template) { toast('The plate is not saved yet. Try again in a moment', 'warn'); return; }
+    }
     const { width: widthMm, height: heightMm } = pageSize(spec.page);
     const name = filename || plate.title;
+    const owed = post ? faceCredits(credits, plateCredits(spec, creditSources)) : '';
+    // the day and step shown now, before an export of the days moves them
+    const shownAt = at ?? '';
+    const filed = post ? plateFiled({ name: plate.name, format, day: shownAt, step: stepId ?? '', credits: owed }) : null;
+    shownDays = [];
     const run = new AbortController();
     exportRun = run;
     startExport(name, plate.caseId ?? caseId ?? '', () => run.abort());
@@ -1536,28 +1914,18 @@
         release(canvas);
         answer = await postExport(caseId, { format, frames: [page], widthMm, heightMm, transparent: format === 'png' && transparent,
           filename: name === plate.title ? [name, spec.time.at?.replace('T', ' ').replaceAll(':', 'h'), stepIndex >= 0 ? stepName(stepIndex) : '']
-            .filter(Boolean).join(' ') : name, signal: run.signal });
+            .filter(Boolean).join(' ') : name, filed, signal: run.signal });
       } else {
         const picked = playable ? days.slice(0, 120) : [at];
         legendDays = picked;
+        shownDays = picked;
         if (format === 'sheet') {
-          const scale = scaleForWidth(spec, 900);
-          const pages = [];
-          for (const [index, day] of picked.entries()) {
-            check();
-            exportSays(`Drawing ${momentLabel(day) || 'the page'} (${index + 1} of ${picked.length})…`, index, picked.length);
-            pages.push(await render(scale, day));
-          }
-          check();
-          exportSays('Writing…');
-          const sheet = evolutionSheet(pages, picked.map((day) => momentLabel(day) || 'The page'), spec.theme);
-          const drawn = await canvasBlob(sheet);
-          release(sheet, ...pages);
-          answer = await postExport(caseId, { format: 'png', frames: [drawn], widthMm, heightMm, filename: `${name} evolution`, signal: run.signal });
+          const drawn = await drawSheet(picked, check);
+          answer = await postExport(caseId, { format: 'png', frames: [drawn], widthMm, heightMm, filename: `${name} evolution`, filed, signal: run.signal });
         } else {
           // each day, then each of its steps, each held its own seconds; a step's clips run over its picture in an MP4
           const scale = videoSize(spec, side).width / widthMm;
-          const list = beats(spec, picked).slice(0, 120);
+          const list = beats(spec, picked).slice(0, MOST_BEATS);
           pictures = stagedPictures(caseId, { signal: run.signal });
           const sent = [];
           // an MP4 goes from one beat to the next by the plate's transitions, drawn here from the two beats
@@ -1576,11 +1944,12 @@
               const changed = changes(spec, before, drawn);
               const into = beat.step ? stepsOf(spec, beat.day).find((item) => item.id === beat.step) : null;
               const plan = transitionPlan(moves, changed, { cut: into?.transition === 'none', seconds: into?.transition_seconds ?? null });
-              if (plan && pictures.count('tweens') + plan.frames <= MAX_TWEENS) {
+              // every transition goes in: the server keeps as many as a plate's beats can ask for (`engine/mapplates.MAX_TWEENS`)
+              if (plan) {
                 const start = pictures.count('tweens');
                 // a map on the move is drawn again by its own engine at each frame of the way
                 const sitting = (id) => handles.get(id)?.sitting?.(scale / PX_PER_MM) ?? null;
-                if (plan.move) exportSays(`Drawing the move to ${momentLabel(beat.day) || 'the next step'}…`, index, list.length);
+                if (plan.move) exportSays(`Drawing the move to ${momentLabel(beat.day) || 'the next slide'}…`, index, list.length);
                 for await (const canvas of tweenFrames(spec, scale, before, drawn, plan, changed, { sitting })) {
                   check();
                   await pictures.add('tweens', await canvasBlob(canvas, 'image/jpeg', 0.88));
@@ -1610,11 +1979,16 @@
           // beats all held alike and nothing else to say go out as one interval; otherwise each beat says its own
           const held = sent[0]?.seconds ?? 1;
           const alike = !stepped && !pictures.count('tweens') && sent.every((beat) => beat.seconds === held) && held >= 0.15 && held <= 6;
-          answer = await pictures.finish({ format, widthMm, heightMm, interval: Math.round(held * 1000), filename: name, beats: alike ? null : sent });
+          answer = await pictures.finish({ format, widthMm, heightMm, interval: Math.round(held * 1000), filename: name, beats: alike ? null : sent, filed });
         }
       }
+      if (post) {
+        await reloadCase();
+        toPost(answer, platePostAbout({ title: plate.title, caseName: caseState.current?.name ?? '', format, at: shownAt, days: shownDays, credits: owed }));
+        return;
+      }
       const show = { label: 'Show', onClick: () => revealPlates(caseId).catch((error) => toast(error.message, 'warn')) };
-      if (tilesMissing) toast(`${answer.file} written, but some map tiles had not loaded: a map may have blank patches. Export again once the map is drawn`, 'warn', 9000, show);
+      if (tilesMissing) toast(`${answer.file} written with blank patches where map tiles had not loaded: export again once the map is drawn`, 'warn', 9000, show);
       else toast(`${answer.file} written`, 'ok', 5200, show);
     } catch (error) {
       // the pictures already sent wait for nothing now
@@ -1631,6 +2005,22 @@
     }
   }
 
+  /**
+   * The export filed in the case goes on in Post, as a Map plate post carrying it. An
+   * analyst who went to another tool while it was drawn is asked rather than taken there.
+   */
+  function toPost(answer, about) {
+    const go = () => startPost('plate', [answer.path], about);
+    const warned = tilesMissing ? ', but some map tiles had not loaded: a map may have blank patches' : '';
+    const said = `${answer.file} ${answer.reused ? 'was already in the case' : 'filed in the case'}${warned}`;
+    if (uiState.tool === 'plate') {
+      toast(said, warned ? 'warn' : 'ok', warned ? 9000 : 2400);
+      go();
+    } else {
+      toast(said, warned ? 'warn' : 'ok', 9000, { label: 'Open in Post', onClick: go });
+    }
+  }
+
   async function copyImage() {
     try {
       const canvas = await render(scaleForWidth(spec, 1600));
@@ -1642,6 +2032,155 @@
       throw error;
     }
   }
+
+  // -- into the note pinned beside -------------------------------------------------------
+
+  /**
+   * The page at print resolution, or the plate's days side by side, drawn and filed in the
+   * case as a picture of this plate (`POST /map-plates/{name}/figure`), for the pinned
+   * note. The plate holds still while it is drawn, as for an export; a page filed in this
+   * very state (plate, day, step, size) is cited again rather than filed twice. A map that
+   * had not finished loading its tiles is no picture to file: it says so instead.
+   */
+  async function keepFigure(kind, { signal, days = null } = {}) {
+    if (!plate || plate.template || !plate.caseId) throw new Error('Open a plate first');
+    if (plateExport.running || playing || exportRun) throw new Error('The plate is busy. Try again in a moment');
+    const sheet = kind === 'sheet';
+    const picked = sheet ? [...(days ?? videoPlayed)] : [];
+    const refusal = sheet ? sheetRefusal(picked.length) : '';
+    if (refusal) throw new Error(refusal);
+    // the server reads the plate as it was saved
+    await autosave.flush();
+    if (!plate?.name) throw new Error('The plate is not saved yet');
+    const { caseId: owner, name: stem, title } = plate;
+    const day = sheet ? '' : at ?? '';
+    const step = sheet ? '' : stepId ?? '';
+    const stepWords = !sheet && stepIndex >= 0 ? stepName(stepIndex) : '';
+    const run = new AbortController();
+    signal?.addEventListener('abort', () => run.abort());
+    exportRun = run;
+    startExport(title, owner, () => run.abort());
+    const check = () => { if (run.signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
+    framing = ''; selection = [];
+    tilesMissing = 0;
+    let canvas = null;
+    try {
+      let blob;
+      let size = [0, 0];
+      if (sheet) {
+        legendDays = picked;
+        blob = await drawSheet(picked, check);
+      } else {
+        exportSays('Drawing the page…');
+        const { width: widthMm, height: heightMm } = pageSize(spec.page);
+        canvas = await render(figureScale(widthMm, heightMm, scaleFor(spec, QUALITIES.print.dpi)), undefined);
+        check();
+        size = [canvas.width, canvas.height];
+        exportSays('Writing…');
+        blob = await canvasBlob(canvas);
+      }
+      check();
+      if (tilesMissing) throw new Error('Some map tiles had not loaded, so the page would have blank patches. Try again once the map is drawn');
+      const form = new FormData();
+      form.append('frame', blob, 'page.png');
+      const label = figureName({ title, day, step: stepWords, sheet });
+      form.append('filename', label);
+      form.append('kind', sheet ? 'sheet' : 'page');
+      if (day) form.append('day', day);
+      if (step) form.append('step', step);
+      const owed = faceCredits(credits, plateCredits(spec, creditSources)).slice(0, 2000);
+      if (owed) form.append('attribution', owed);
+      form.append('reuse', 'true');
+      const kept = await api.post(`/api/cases/${owner}/map-plates/${encodeURIComponent(stem)}/figure`, form, { signal: run.signal });
+      if (!kept.reused) await reloadCase();
+      return { entity: { id: kept.entity }, label, fresh: !kept.reused, width: size[0], height: size[1] };
+    } finally {
+      if (canvas) release(canvas);
+      if (exportRun === run) exportRun = null;
+      exportTime = null;
+      exportStep = null;
+      legendDays = null;
+      endExport();
+    }
+  }
+
+  /**
+   * Every slide the plate plays (`sequence`: each day, then each of its steps), drawn
+   * one after the other at screen resolution and filed as a page of this plate, for a
+   * block of steps in the pinned note. A slide filed before in this very state is cited
+   * again. Each answers its label and the caption the note writes under it.
+   */
+  async function keepSlides({ signal } = {}) {
+    if (!plate || plate.template || !plate.caseId) throw new Error('Open a plate first');
+    if (plateExport.running || playing || exportRun) throw new Error('The plate is busy. Try again in a moment');
+    const slides = [...sequence];
+    const refusal = slidesRefusal(slides.length);
+    if (refusal) throw new Error(refusal);
+    await autosave.flush();
+    if (!plate?.name) throw new Error('The plate is not saved yet');
+    const { caseId: owner, name: stem, title } = plate;
+    const run = new AbortController();
+    signal?.addEventListener('abort', () => run.abort());
+    exportRun = run;
+    startExport(title, owner, () => run.abort());
+    const check = () => { if (run.signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
+    framing = ''; selection = [];
+    tilesMissing = 0;
+    const owed = faceCredits(credits, plateCredits(spec, creditSources)).slice(0, 2000);
+    const { width: widthMm, height: heightMm } = pageSize(spec.page);
+    const scale = figureScale(widthMm, heightMm, scaleFor(spec, QUALITIES.screen.dpi));
+    const kept = [];
+    try {
+      for (const [index, beat] of slides.entries()) {
+        exportSays(`Drawing slide ${index + 1} of ${slides.length}…`);
+        const canvas = await render(scale, beat.day, { step: beat.step });
+        let blob;
+        try {
+          check();
+          if (tilesMissing) throw new Error('Some map tiles had not loaded, so a slide would have blank patches. Try again once the map is drawn');
+          blob = await canvasBlob(canvas);
+        } finally {
+          release(canvas);
+        }
+        const day = beat.day ?? '';
+        const stepAt = beat.step ? stepsOf(spec, beat.day).findIndex((item) => item.id === beat.step) : -1;
+        const words = stepAt >= 0 ? stepName(stepAt, beat.day) : '';
+        const label = figureName({ title, day, step: words });
+        const form = new FormData();
+        form.append('frame', blob, 'page.png');
+        form.append('filename', label);
+        form.append('kind', 'page');
+        if (day) form.append('day', day);
+        if (beat.step) form.append('step', beat.step);
+        if (owed) form.append('attribution', owed);
+        form.append('reuse', 'true');
+        const filed = await api.post(`/api/cases/${owner}/map-plates/${encodeURIComponent(stem)}/figure`, form, { signal: run.signal });
+        kept.push({ entity: { id: filed.entity }, label, caption: slideCaption({ day, step: words }), fresh: !filed.reused });
+      }
+      if (kept.some((slide) => slide.fresh)) await reloadCase();
+      return kept;
+    } finally {
+      if (exportRun === run) exportRun = null;
+      exportTime = null;
+      exportStep = null;
+      endExport();
+    }
+  }
+
+  const notePage = pageOffer({ keep: (options) => keepFigure('page', options) });
+  const noteSlides = stepsOffer({ keep: keepSlides });
+  /** The days side by side, of `days` (the export's range) or of every day the plate plays. */
+  const noteSheet = (days = null) => sheetOffer({ keep: (options) => keepFigure('sheet', { ...options, days }) });
+  // the plate as a map a reader moves and plays in the HTML page, read as it was saved
+  const noteMap = mapOffer({
+    caseId: () => plate?.caseId,
+    hint: 'Its layers, days and slides, played in the HTML page; a picture in the PDF',
+    prepare: async () => { await autosave.flush(); if (!plate?.name) throw new Error('The plate is not saved yet'); },
+    request: () => ({ title: plate?.title ?? '', plate: plate?.name ?? '' }),
+  });
+  offerPuts('plate', () => (plate && !plate.template && plate.caseId
+    ? [notePage, ...(videoPlayed.length >= 2 ? [noteSheet()] : []), ...(sequence.length >= 2 ? [noteSlides] : []), noteMap] : []));
+  onDestroy(() => withdrawNote('plate'));
 
   // -- templates -----------------------------------------------------------------------
 
@@ -1680,7 +2219,7 @@
         <BackButton label="Plates" title="Back to the plates" onclick={close} guide="plate.home" />
       {/if}
       {#if plate.template}<span class="kind">Template</span>{/if}
-      <input class="input title-input" bind:value={titleField} onblur={commitTitle} maxlength="200"
+      <input class="input title-input" bind:value={titleField} onblur={commitTitle} maxlength="200" data-guide="plate.name"
         onkeydown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} aria-label="Plate name" />
       {#if autosave.state.status === 'saving' || autosave.state.status === 'pending'}<span class="status">Saving…</span>
       {:else if autosave.state.status === 'saved'}<span class="status"><Icon name="check" size={12} /> Saved</span>
@@ -1719,7 +2258,12 @@
       {#if listShown}
         <div class="dock left" style:width="{layout.listW}px" data-guide="plate.list">
           <PlateElements spec={plate.spec} bind:selection {at} {place} {playable} bind:ghosts {tokens} onrestack={restack} onhide={() => panel('list')}
-            oncontext={elementMenu} />
+            oncontext={elementMenu} bind:tab={() => layout.tab, (value) => { layout.tab = value; saveLayout(); }} layers={sourcePanel} />
+          {#snippet sourcePanel()}
+            <PlateLayers spec={plate.spec} {rows} {grounds} {releases} {years} template={!!plate.template}
+              onsettings={mapSettings} onlayer={plate.template ? null : openLayer} onopen={plate.template ? null : openLayerInMap} onnewlayer={plate.template ? null : newLayerHere}
+              onkeepdrawn={plate.template ? null : keepDrawn} />
+          {/snippet}
           <PanelEdge bind:width={layout.listW} helpers={listWidth} side="right" label="Resize the list" />
         </div>
       {/if}
@@ -1728,9 +2272,10 @@
         {#key opened}
           <PlatePage spec={plate.spec} bind:selection bind:framing {placing} onplace={placed} caseId={plate.caseId ?? caseId ?? ''} {rows} {providers} {relief}
             {time} stepPlace={place} {playing} {speed} bind:views {decor} bind:overflow {grounds} ghosts={ghosts && playable}
-            {framingFor} onmapview={mapView} onkeep={keepFraming} beat={shownKey} {written} onnamelabel={nameToLabel}
+            {framingFor} onmapview={mapView} onkeep={keepFraming} beat={shownKey} follows={followsMap} {written} onnamelabel={nameToLabel}
             {glide} oncontext={(id, point) => (id ? elementMenu(id, point) : pageMenu(point))}
-            onmap={(id, handle) => handles.set(id, handle)} top={focus ? 44 : 0} />
+            onmap={(id, handle) => handles.set(id, handle)} top={focus ? 44 : 0} onlayers={plate.template ? null : showLayers} onsameview={sameView} {layersDay}
+            onfeaturelabel={featureNameLabel} {releases} {years} {sentinel} template={!!plate.template} />
         {/key}
         {#if focus}
           <div class="focus-bar" role="toolbar" aria-label="The plate">
@@ -1756,22 +2301,29 @@
           </div>
         {/if}
         {#if stepId && !playing}
-          <p class="on-step">{stepName(stepIndex)}: what you add belongs to it</p>
+          <p class="on-step">{stepName(stepIndex)}: what you add shows on it only{#if emptyStep}<button type="button" class="pill-act"
+            title="Fills this slide with a copy of the one before it, marks and framing included" onclick={copyPrevious}>Copy the previous slide</button>{/if}</p>
+        {:else if playable && at && !playing && !focus}
+          <p class="on-step on-day">{momentLabel(at)}: what you add shows on this day only{#if pickedDated.length}<button type="button" class="pill-act"
+            title="Shows what is picked on every day the plate plays" data-guide="plate.every-day" onclick={everyDay}>Show {pickedDated.length === 1 ? 'it' : 'them'} every day</button>{/if}</p>
         {/if}
         {#if barShown}
           <!-- the plate's days and the day's steps on one bar; a plate that plays nothing has none, Add holds its first step -->
-          <div class="timebar" bind:clientHeight={barHeight}>
-            <button type="button" class="play" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause' : moments.length ? 'Play the days and their steps' : 'Play the steps'}
-              disabled={sequence.length < 2} onclick={play}><Icon name={playing ? 'pause' : 'play'} size={14} /></button>
-            <button type="button" class="speed" title="How fast the plate plays" onclick={() => (speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1)}>{speed}×</button>
-            <button type="button" class="speed" class:on={loop} aria-pressed={loop} title="Start again from the beginning" onclick={() => (loop = !loop)}>Loop</button>
+          <!-- fixed columns: what the day holds never moves the days' track; a narrow bar gives the steps a line of their own -->
+          <div class="timebar" data-guide="plate.slides" class:days={moments.length} class:narrow={barWidth > 0 && barWidth < NARROW_BAR} bind:clientHeight={barHeight} bind:clientWidth={barWidth}>
+            <div class="controls">
+              <button type="button" class="play" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause' : moments.length ? 'Play the days and their slides' : 'Play the slides'}
+                disabled={sequence.length < 2} onclick={play}><Icon name={playing ? 'pause' : 'play'} size={14} /></button>
+              <button type="button" class="speed" title="How fast the plate plays" onclick={() => (speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1)}>{speed}×</button>
+              <button type="button" class="speed" class:on={loop} aria-pressed={loop} title="Start again from the beginning" onclick={() => (loop = !loop)}>Loop</button>
+            </div>
             {#if moments.length}
-              <div class="cursor"><LayerTimeCursor time={time} moments={playedDays} faded={spec.skipped ?? []} precision={tracked[0]?.track?.precision ?? 'day'}
-                zone={tracked[0]?.track?.zone ?? 'UTC'} label="The plate's day"
-                onchange={(patch) => { if (playing) stop(); if ('at' in patch && patch.at !== plate.spec.time.at) plate.spec.time.step = null; Object.assign(plate.spec.time, patch); }} /></div>
+              <PlateDays keys={playedDays} {at} {time} faded={spec.skipped ?? []} steps={stepCounts} hours={hourly} {canHours}
+                zone={tracked[0]?.track?.zone ?? 'UTC'} onpick={pickDay} onchange={setPast} onhours={setHours} />
             {/if}
             <!-- the day itself and its steps, each tile saying how long it holds in the video -->
-            <PlateSteps steps={daySteps} current={stepId} dayLabel={at ? momentLabel(at) : 'The page'} elements={plate.spec.elements}
+            <PlateSteps steps={daySteps} current={stepId} day={dayOf(at)} dayLabel={!at ? 'The page' : timed(at) ? at.slice(11) : momentLabel(at)} elements={plate.spec.elements}
+              dated={playable && !!at} {still}
               transitions={transitionsOf(plate.spec).on} transitionSeconds={transitionsOf(plate.spec).seconds} daySeconds={daySeconds(plate.spec, at)} dayOwn={!!plate.spec.holds?.[dayOf(at)]}
               plateSeconds={plateSeconds(plate.spec)} ondayhold={holdDay}
               {dayPlayed} dayPicked={(plate.spec.days ?? []).includes(dayOf(at))}
@@ -1779,6 +2331,11 @@
               {daySkipped} onskipday={playable ? (on) => (spec.skipped = skippedDays(spec, dayOf(at), on)) : null}
               caseId={plate.caseId ?? caseId ?? ''} onpick={pickStep} onadd={newStep} onremove={dropStep} onchange={changeStep}
               onmove={(id, index) => (spec.steps = movedStep(spec, at, id, index))} onduplicate={duplicateStep} />
+            {#if playLine && !(barWidth > 0 && barWidth < SAID_BAR)}
+              {@const picture = playLine === STILL_SAID}
+              <p class="plays" title={picture ? 'Nothing plays yet, so an export is one picture' : 'What the video plays and how long it runs'}>
+                <Icon name={picture ? 'image' : 'video'} size={12} /><span>{playLine}</span></p>
+            {/if}
           </div>
         {/if}
       </div>
@@ -1786,13 +2343,18 @@
       {#if inspectorShown}
         <div class="dock right" style:width="{layout.inspectorW}px" data-guide="plate.inspector">
           <PanelEdge bind:width={layout.inspectorW} helpers={inspectorWidth} side="left" label="Resize the inspector" />
-          <PlateInspector bind:spec={plate.spec} {selection} caseId={plate.caseId ?? caseId ?? ''} {rows} {grounds} {releases} {years} {legend} {creditList} {framing} {at} moments={playable ? moments : []}
-            {place} step={stepIndex >= 0 ? { id: stepId, name: stepName(stepIndex) } : null}
-            {overflow} {featurePictures} onpaper={paper} ontheme={applyTheme} onremove={removeElement} onduplicate={duplicate} onorder={restackBy} canorder={(element, by) => stepOf(listed, element.id, by) !== null} ongroup={group} onwayback={readReleases} onnewlayer={newLayerHere} onkeepdrawn={keepDrawn}
-            {framingFor} onmapview={mapView} onkeep={keepFraming} plays={!plate.template && sequence.length > 1}
-            onsymbol={(style) => (lastSymbol = { ...lastSymbol, ...style })}
-            onframe={(element) => (framing = framing === element.id ? '' : element.id)} onlabels={labelFeatures}
-            onpoint={(element) => { if (!mainMap(spec)) { toast('Put a map on the page first', 'warn'); return; } placing = { kind: 'callout', id: element.id }; }} />
+          {#if layerMap}
+            <PlateLayerPage spec={plate.spec} map={layerMap} name={layerPage.name} {rows} {at} {featureName} {datedLayer} onback={() => (layerPage = null)}
+              onmap={(next) => openLayer(next, { name: layerPage.name })} onopen={plate.template ? null : openLayerInMap} onlabels={labelFeatures} />
+          {:else}
+            <PlateInspector bind:spec={plate.spec} {selection} caseId={plate.caseId ?? caseId ?? ''} {rows} {grounds} {releases} {years} {legend} {creditList} {framing} {at} moments={playable ? moments : []}
+              {place} step={stepIndex >= 0 ? { id: stepId, name: stepName(stepIndex) } : null}
+              {overflow} {featurePictures} onpaper={paper} ontheme={applyTheme} onremove={removeElement} onduplicate={duplicate} onorder={restackBy} canorder={(element, by) => stepOf(listed, element.id, by) !== null} ongroup={group} onwayback={readReleases}
+              {framingFor} onmapview={mapView} onkeep={keepFraming} plays={!plate.template && sequence.length > 1} {sentinel} template={!!plate.template}
+              onsymbol={(style) => (lastSymbol = { ...lastSymbol, ...style })}
+              onframe={(element) => (framing = framing === element.id ? '' : element.id)}
+              onpoint={(element) => { if (!mainMap(spec)) { toast('Put a map on the page first', 'warn'); return; } placing = { kind: 'callout', id: element.id }; }} />
+          {/if}
         </div>
       {/if}
     </div>
@@ -1800,6 +2362,10 @@
     <PlateContextMenu menu={contextMenu} onclose={() => (contextMenu = null)} />
     {#if adding}
       <PlateAdd anchor={adding} {placing} template={!!plate.template} onadd={add} onclose={() => (adding = null)} />
+    {/if}
+    {#if fromCase}
+      <PlateFromCase anchor={fromCase.anchor} caseId={plate.caseId ?? caseId ?? ''} room={MAX_MAPS - mapCount(plate.spec.elements)}
+        what={fromCase.what} mapped={!!mainMap(plate.spec)} onpick={putFromCase} onclose={() => (fromCase = null)} />
     {/if}
   {:else if !caseState.current}
     <NoCase icon="plate" what="lay out a map plate" />
@@ -1811,9 +2377,9 @@
             <h3>Map plates</h3>
             <p>A page laid out round the case's maps, exported as an image, a PDF or a video.</p>
           </div>
-          <button class="btn btn-primary" onclick={() => (creating = true)}><Icon name="plus" size={15} /> New plate</button>
+          <button class="btn btn-primary" data-guide="plate.new" onclick={() => (creating = true)}><Icon name="plus" size={15} /> New plate</button>
         </div>
-        <p class="hint">A plate opens where the Map is looking. A ready plate starts at once; New plate first asks for its layers, paper and look.</p>
+        <p class="hint">A plate opens where the Map is looking. A ready plate starts at once; New plate asks what it shows first.</p>
         <h4>In this case</h4>
         {#if plates.length}
           <div class="tiles">
@@ -1887,12 +2453,25 @@
     <div class="fm-sep"></div>
     <button type="button" class="fm-item" onclick={() => { const row = menu.row; menu = null; renaming = { kind: 'plate', row, value: row.title }; }}><Icon name="text" size={14} /><span class="fm-grow">Rename…</span></button>
     <div class="fm-sep"></div>
-    <button type="button" class="fm-item danger" onclick={() => { const row = menu.row; menu = null; remove(row); }}><Icon name="trash" size={14} /><span class="fm-grow">Move to the Trash</span></button>
+    <button type="button" class="fm-item danger" onclick={() => { const row = menu.row; menu = null; askRemove(row); }}><Icon name="trash" size={14} /><span class="fm-grow">Move to the Trash</span></button>
   </FloatingMenu>
 {/if}
 
+{#if removing}
+  <ConfirmDialog
+    title="Delete this plate?"
+    message={`“${removing.row.title}” goes to the Trash.`}
+    impact={removing.target}
+    restorable={RESTORABLE}
+    confirmLabel="Delete"
+    icon="trash"
+    onconfirm={() => { const row = removing.row; removing = null; remove(row); }}
+    oncancel={() => (removing = null)}
+  />
+{/if}
+
 {#if creating}
-  <NewPlateDialog {templates} {rows} layers={mapLayers()} onmake={makePlate} onclose={() => (creating = false)} />
+  <NewPlateDialog {templates} {rows} layers={mapLayers()} caseId={caseId ?? ''} onmake={makePlate} onclose={() => (creating = false)} />
 {/if}
 
 {#if templateMenu}
@@ -1907,8 +2486,9 @@
 
 {#if exporting}
   <PlateExportDialog moments={videoPlayed} {stepped} {runtime} past={pastBox} name={plate?.title ?? 'Map plate'} preview={exportPreview} transparent={!!spec?.page?.transparent}
+    onpost={(options) => runExport({ ...options, post: true })}
     page={spec?.page} hold={spec ? plateSeconds(spec) : 1} onhold={holdPlate}
-    onexport={runExport} oncopy={copyImage} onclose={() => (exporting = false)} />
+    {notePage} {noteSheet} onexport={runExport} oncopy={copyImage} onclose={() => (exporting = false)} />
 {/if}
 
 {#if naming}
@@ -1937,6 +2517,21 @@
 
 <style>
   .tool { position: relative; display: flex; flex-direction: column; height: 100%; }
+  /* the plate's sliders, light: a thin track and a small round grip, the accent under the hand */
+  .tool :global(input[type='range']) { -webkit-appearance: none; appearance: none; height: 16px; min-width: 0; margin: 0; padding: 0;
+    background: transparent; cursor: pointer; }
+  .tool :global(input[type='range']::-webkit-slider-runnable-track) { height: 3px; border-radius: 99px; background: var(--border-strong); }
+  .tool :global(input[type='range']::-moz-range-track) { height: 3px; border-radius: 99px; background: var(--border-strong); }
+  .tool :global(input[type='range']::-moz-range-progress) { height: 3px; border-radius: 99px; background: var(--text-3); }
+  .tool :global(input[type='range']::-webkit-slider-thumb) { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border: 2px solid var(--bg-1);
+    border-radius: 50%; background: var(--text-1); box-shadow: 0 0 0 1px var(--border-strong); transition: background .12s; }
+  .tool :global(input[type='range']::-moz-range-thumb) { width: 8px; height: 8px; border: 2px solid var(--bg-1); border-radius: 50%; background: var(--text-1);
+    box-shadow: 0 0 0 1px var(--border-strong); }
+  .tool :global(input[type='range']:hover::-webkit-slider-thumb), .tool :global(input[type='range']:active::-webkit-slider-thumb) { background: var(--accent); }
+  .tool :global(input[type='range']:hover::-moz-range-thumb), .tool :global(input[type='range']:active::-moz-range-thumb) { background: var(--accent); }
+  .tool :global(input[type='range']:disabled) { opacity: .4; cursor: default; }
+  .tool :global(input[type='range']:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
   .export-lock { position: absolute; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 8px;
     background: color-mix(in srgb, var(--bg-0, #0d0f12) 45%, transparent); }
   .export-card { display: flex; align-items: center; gap: 12px; min-width: 320px; max-width: 460px; padding: 12px 14px; border: 1px solid var(--border-strong);
@@ -1988,11 +2583,22 @@
   .fb-rule { width: 1px; height: 18px; margin: 0 3px; background: var(--border); }
   .on-step { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 7; margin: 0; padding: 3px 12px; border-radius: 999px;
     background: var(--accent); color: var(--accent-text); font-size: 11px; font-weight: 600; pointer-events: none; white-space: nowrap; }
-  .timebar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-top: 1px solid var(--border); background: var(--bg-1); }
-  .cursor { flex: 1 1 320px; min-width: 220px; max-width: 720px; }
-  .timebar > :global(.steps) { flex: 0 1 auto; }
-  .cursor + :global(.steps) { padding-left: 10px; border-left: 1px solid var(--border); }
-  .cursor :global(.cursor) { padding-left: 0; }
+  /* on a day the pill says the rule quietly; a step's is the accent, since what follows belongs to it alone */
+  .on-step.on-day { border: 1px solid var(--border); background: var(--bg-1); color: var(--text-2); font-weight: 500; }
+  .pill-act { margin-left: 8px; padding: 0 8px; border-radius: 999px; background: rgba(255, 255, 255, .22); color: inherit; font: inherit; font-weight: 700;
+    pointer-events: auto; cursor: pointer; }
+  .on-day .pill-act { background: var(--accent-soft); color: var(--accent); }
+  .pill-act:hover { text-decoration: underline; }
+  .timebar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 14px; border-top: 1px solid var(--border); background: var(--bg-1); }
+  .timebar.days { grid-template-columns: auto minmax(280px, 34%) minmax(0, 1fr) auto; }
+  .controls { display: flex; align-items: center; gap: 8px; }
+  .timebar.days > :global(.steps) { padding-left: 12px; border-left: 1px solid var(--border); }
+  .timebar.days.narrow { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 4px; }
+  .timebar.days.narrow > :global(.steps) { grid-column: 1 / -1; padding: 6px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  /* what the video plays, said quietly at the end; on a narrow bar it stays beside the days */
+  .plays { display: flex; align-items: center; gap: 5px; margin: 0; padding-left: 12px; border-left: 1px solid var(--border); color: var(--text-3);
+    font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .timebar.days.narrow > .plays { grid-row: 1; grid-column: 3; }
   .play { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--accent-text); cursor: pointer; }
   .play:disabled { opacity: .4; cursor: default; }
   .speed { min-width: 34px; height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-xs); cursor: pointer; }

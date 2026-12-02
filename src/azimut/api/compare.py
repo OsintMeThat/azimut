@@ -21,8 +21,11 @@ Finished copies go to the configured export destination and are not case state.
 They are named by those dates, so two comparisons of one pair would share a name,
 and none ever overwrites another. An export may also be kept in the case: it is then
 a media file of its own, stamped with the reading it shows and never replaced
-(`engine/comparisons.py`). An evolution, the dated pictures of one archive played
-in order, is only ever a finished copy.
+(`engine/comparisons.py`). A still kept for a note may bring its two sides, each
+half of the frame as a picture of its own: they are filed beside it as working
+files, the still records them under `sides` and is derived from them, and the
+note's HTML report draws the pair as a slider. An evolution, the dated pictures of one archive played
+in order, is a finished copy, or kept in the case as its GIF when a post carries it.
 
 A saved comparison stands on the map as saved work, at its frame's centre or its
 view's, and is listed with the captures in the Saved panel.
@@ -34,7 +37,6 @@ import io
 import json
 import warnings
 from datetime import datetime, timezone
-from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -44,13 +46,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import config, errors, layout
 from ..engine import artifacts as artifact_engine
-from ..engine import comparisons, exportdir, sentinel, tiles
+from ..engine import comparisons, exportdir, sentinel, snapshots, tiles
 from ..engine import links as link_engine
 from ..engine.analysis_models import RETIRED_OVERLAYS
 from ..engine import media as media_engine
+from ..engine import renames as rename_engine
 from ..workspace import Case, CaseError
 from .cases import delete_by_path, get_case
-from .naming import case_only, holders, read_created_at, slugify
+from .naming import case_only, existing_stem, holders, read_created_at, slugify
 from .satellite import locate_on_save, saved_changed
 
 router = APIRouter(prefix="/api", tags=["compare"])
@@ -58,12 +61,16 @@ router = APIRouter(prefix="/api", tags=["compare"])
 OVERLAYS = frozenset({
     "boundaries", "placenames", "roads", "railway", "power", "seamarks", "gpstraces",
     "firms", "nightlights", "saved",
+    # the case's own layers, which a side draws itself (`lib/map/layerCatalog.js`)
+    "places", "places-names", "media",
 })
 MAX_FRAME_BYTES = 24_000_000
 MAX_GIF_PIXELS = 16_000_000
 MAX_GIF_EDGE = 1280
 #: Two PNGs plus multipart framing, enforced before uploads are materialised.
 MAX_GIF_BODY_BYTES = MAX_FRAME_BYTES * 2 + 1_000_000
+#: A kept image: the frame, or a GIF's two, and a still's two sides.
+MAX_KEEP_BODY_BYTES = MAX_FRAME_BYTES * 4 + 1_000_000
 #: An evolution: the pictures of one point, one after another. The browser draws
 #: each at most `MAX_GIF_EDGE` across plus its header band, so a frame is a few
 #: megabytes at most and its pixel count is checked before it is decoded.
@@ -91,6 +98,20 @@ GIF_COLOURS = 256
 GIF_QUANTIZE_METHOD = Image.Quantize.FASTOCTREE
 MAX_KEPT_COLOURS = 32
 _KEPT_COLOURS = r"^(#[0-9a-fA-F]{6}(,#[0-9a-fA-F]{6}){0,31})?$"
+
+
+class EvolutionDay(BaseModel):
+    """One picture of an evolution sheet: its day, and whether the day is the picture's own."""
+
+    day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d:[0-5]\dZ)?$")
+    exact: bool = True
+
+
+class Evolution(BaseModel):
+    """The pictures an evolution sheet shows, side by side: whose imagery, and the day of each."""
+
+    provider: str = Field(min_length=1, max_length=64)
+    days: list[EvolutionDay] = Field(min_length=2, max_length=MAX_SEQUENCE_FRAMES)
 
 
 class CompareCamera(BaseModel):
@@ -213,12 +234,15 @@ class CompareAnnotation(BaseModel):
     #: What a numbered marker counts to. Its series is its colour's, and the
     #: browser assigns it; the ceiling is what one picture can carry legibly.
     number: int = Field(default=1, ge=1, le=999)
-    #: Which symbol a stamp draws, by name. Not checked against the drawing set:
+    #: Which symbol a stamp draws, by name: one of Geo Proof's stamps, a layer
+    #: badge's glyph or a vehicle model. Not checked against the drawing set:
     #: that set lives in the browser and grows there, and a name this build does
     #: not know is drawn as the first symbol rather than refused on the way in.
     glyph: str = Field(default="", max_length=40)
-    #: The compass direction that was up on the screen a box or an ellipse was
-    #: drawn on, in degrees: its sides run along that screen, not along north.
+    #: The compass direction a mark's own up runs along, in degrees. For a box or
+    #: an ellipse, the up of the screen it was drawn on, so its sides run along
+    #: that screen rather than along north; for a vehicle model, where its nose
+    #: points.
     angle: float = Field(default=0, allow_inf_nan=False)
 
     @field_validator("angle")
@@ -291,6 +315,9 @@ class CompareSpec(BaseModel):
 class SessionIn(BaseModel):
     rename_from: str | None = None
     overwrite: bool = False
+    #: A name made up for the analyst (a pair put in a note) takes the next free
+    #: one rather than being refused: nobody chose it, so nobody is asked.
+    unique: bool = False
     title: str = Field(min_length=1, max_length=200)
     spec: CompareSpec
 
@@ -487,7 +514,7 @@ def _save_session(
     """
     folder = case.subdir(layout.COMPARE_DIR)
     name = slugify(body.title, "Comparison")
-    old = slugify(body.rename_from, "Comparison") if body.rename_from else None
+    old = existing_stem(body.rename_from, "Comparison") if body.rename_from else None
     old_rel = layout.compare_session_rel(old) if old and old != name else None
     trashed = case.trashed_stems(layout.COMPARE_DIR)
     if old_rel:
@@ -499,28 +526,25 @@ def _save_session(
             )
     elif body.rename_from is None:
         if holders(folder, name, source=name if body.overwrite else None):
-            raise HTTPException(status_code=409, detail="a comparison already uses that name")
+            if not body.unique:
+                raise HTTPException(status_code=409, detail="a comparison already uses that name")
+            taken = {p.stem.casefold() for p in folder.glob("*.json")} | trashed
+            name = layout.free_stem(taken, name, "Comparison")
         if name.casefold() in trashed:
             taken = {p.stem.casefold() for p in folder.glob("*.json")} | trashed
             name = layout.free_stem(taken, name, "Comparison")
     rel = layout.compare_session_rel(name)
-    path = case.resolve_inside(rel)
-    if old_rel and case_only(old, name):
-        source = case.resolve_inside(old_rel)
-        # The name asked for, not `path`'s: Windows resolves a path to the case
-        # already on disk.
-        if source.is_file():
-            path = source.with_name(PurePosixPath(rel).name)
-            media_engine.rename_path(source, path)
-
-    previous = path if old_rel and case_only(old, name) else case.resolve_inside(
-        layout.compare_session_rel(old or name)
-    )
     reading = _validated_spec(body.spec)
+    # A rename lands first, on its own, a change of case included: the comparison moves
+    # with its entity, and the images kept from it and whatever else names it follow
+    # (`engine/renames.py`). The save then writes onto the new name like any other.
+    if old_rel and case.resolve_inside(old_rel).is_file():
+        rename_engine.rename_record(case, "compare-session", old_rel, rel)
+    path = case.resolve_inside(rel)
     saved = {
         "azimut_compare": 1,
         "title": name,
-        "created_at": read_created_at(previous) or _now(),
+        "created_at": read_created_at(path) or _now(),
         "updated_at": _now(),
         "spec": reading,
     }
@@ -528,7 +552,7 @@ def _save_session(
 
     # The comparison stands where its reading is: saved work, beside the captures.
     placed = comparisons.placement(reading)
-    existing = case.find_entity(attr="spec", value=old_rel or rel)
+    existing = case.find_entity(attr="spec", value=rel)
     if existing:
         stale = comparisons.moved(existing.get("attrs") or {}, placed)
         case.update_entity(existing["id"], {"label": name, "attrs": {"spec": rel, **placed}})
@@ -537,10 +561,6 @@ def _save_session(
         stale = True
         entity_id = case.add_entity("compare-session", name, attrs={"spec": rel, **placed},
                                     by="compare")["id"]
-    if old_rel:
-        comparisons.follow_rename(case, old_rel, rel)
-        if not case_only(old, name):
-            case.resolve_inside(old_rel).unlink(missing_ok=True)
     located = (entity_id, placed["lat"], placed["lon"]) if stale else None
     return {"name": name, "title": name, "spec_path": rel}, located
 
@@ -629,7 +649,7 @@ async def save_session_preview(
     becomes a new file (see the module docstring).
     """
     case = get_case(case_id)
-    canonical = slugify(name, "Comparison")
+    canonical = existing_stem(name, "Comparison")
     spec_rel = layout.compare_session_rel(canonical)
     session = _read_session(case, canonical)
     entity = case.find_entity(attr="spec", value=spec_rel)
@@ -719,25 +739,52 @@ async def keep_image(
     imagery_b: str = Form(default="", pattern=_PICTURE_DATE),
     imagery_a_exact: bool = Form(default=True),
     imagery_b_exact: bool = Form(default=True),
+    reuse: bool = Form(default=False),
+    evolution: str = Form(default="", max_length=8000),
+    side_a: UploadFile | None = File(default=None),
+    side_b: UploadFile | None = File(default=None),
 ) -> dict[str, Any]:
     """Keep one export in the case, as an image nothing replaces.
 
     The session's preview is redrawn by every save; this is the copy somebody chose
     to keep, so it carries the reading it was made from rather than the session's,
     which may have moved on since. It is named like the finished copy and never
-    written over another file.
+    written over another file. A still may come with its two sides (``side_a``,
+    ``side_b``), both or neither: each is filed as a working file of its own, dated
+    with its side's day, and the still records them (`_file_sides`).
     """
     case = get_case(case_id)
-    canonical = slugify(name, "Comparison")
-    spec_rel = layout.compare_session_rel(canonical)
-    if _read_session(case, canonical) is None or case.find_entity(attr="spec", value=spec_rel) is None:
-        raise HTTPException(status_code=404, detail="save the comparison before keeping its images")
-    try:
-        reading = _validated_spec(CompareSpec.model_validate_json(spec))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="that is not a comparison this image could show") from exc
+    spec_rel, reading = _kept_reading(case, name, spec)
 
+    shown: Evolution | None = None
+    if evolution:
+        # an evolution sheet: its pictures are the archive's days, not the two sides on screen
+        try:
+            shown = Evolution.model_validate_json(evolution)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="that is not an evolution this image could show") from exc
+        if format_ != "png":
+            raise HTTPException(status_code=422, detail="an evolution sheet is a still")
+    if (side_a is None) != (side_b is None):
+        raise HTTPException(status_code=422, detail="a pair's sides come two at a time")
+    if side_a is not None and (format_ != "png" or shown is not None):
+        raise HTTPException(status_code=422, detail="only a still keeps its two sides")
     a = await _read_png(image_a, "A")
+    halves = (
+        (await _read_png(side_a, "side A"), await _read_png(side_b, "side B"))
+        if side_a is not None and side_b is not None else None
+    )
+    # The reading drawn, its two dates and the picture's size: the same key is the
+    # same image, which a pair put in a note twice cites rather than keeps twice.
+    state_key = snapshots.view_key(
+        "compare", session=spec_rel, reading=reading, format=format_,
+        interval=None if format_ == "png" else interval, keep=None if format_ == "png" else keep,
+        imagery=[imagery_a, imagery_a_exact, imagery_b, imagery_b_exact], size=[a.width, a.height],
+        **({"evolution": shown.model_dump()} if shown else {}), **({"sides": True} if halves else {}),
+    )
+    if reuse and (filed_before := snapshots.filed_view(case, state_key)) is not None:
+        attrs_before = filed_before.get("attrs") or {}
+        return {"path": attrs_before.get("path"), "entity": filed_before["id"], "reused": True}
     if format_ == "png":
         out = io.BytesIO()
         a.save(out, "PNG", optimize=True)
@@ -748,13 +795,53 @@ async def keep_image(
         b = await _read_png(image_b, "B")
         data, suffix = _gif_bytes(a, b, format_, interval, _kept_colours(keep)), ".gif"
 
+    imagery = ((imagery_a, imagery_a_exact), (imagery_b, imagery_b_exact))
+    sides = _file_sides(case, spec_rel, reading, halves, filename, imagery) if halves else None
+    return _file_kept(case, spec_rel, reading, data, suffix, filename, state_key,
+                      animation=None if format_ == "png" else format_, shown=shown, imagery=imagery, sides=sides)
+
+
+def _file_sides(case: Case, spec_rel: str, reading: dict[str, Any], halves: tuple[Image.Image, Image.Image],
+                filename: str, imagery: tuple[tuple[str, bool], tuple[str, bool]]) -> dict[str, str]:
+    """File a still's two sides as working files, each stamped with its own side's
+    imagery and day, so each reads as the picture it is when cited alone."""
+    placed = comparisons.placement(reading)
+    filed: dict[str, str] = {}
+    for side, half, (day, exact) in zip(("a", "b"), halves, imagery):
+        source: dict[str, Any] = {
+            # not `kept`: a working file of the still, never listed as a kept image of its own
+            "type": SOURCE_TYPE, "session": spec_rel, "side": side,
+            "providers": {side: reading[side]["provider"]}, "lat": placed["lat"], "lon": placed["lon"],
+            "zoom": placed["zoom"], "rendered_at": _now(), "attribution_burned": True,
+        }
+        if day:
+            source[f"imagery_{side}"] = day
+            if not exact:
+                source[f"imagery_{side}_exact"] = False
+        out = io.BytesIO()
+        half.save(out, "PNG", optimize=True)
+        try:
+            kept = media_engine.import_rendered_bytes(case, out.getvalue(), f"{filename} - {side.upper()}", ".png",
+                                                      source, by="compare")
+        except (OSError, ValueError, CaseError) as exc:
+            raise HTTPException(status_code=409, detail=f"could not keep the side: {errors.explain(exc)}") from exc
+        filed[side] = kept["item"]["path"]
+    return filed
+
+
+def _file_kept(case: Case, spec_rel: str, reading: dict[str, Any], data: bytes, suffix: str, filename: str,
+               state_key: str, *, animation: str | None, shown: Evolution | None,
+               imagery: tuple[tuple[str, bool], tuple[str, bool]], sides: dict[str, str] | None = None) -> dict[str, Any]:
+    """File an image kept from a comparison: stamped with the reading it shows, its
+    point, the date of each picture and, for an evolution, every day it shows. A still
+    kept with its sides names them under ``sides`` and is derived from them."""
     placed = comparisons.placement(reading)
     source: dict[str, Any] = {
         "type": SOURCE_TYPE,
         "session": spec_rel,
         "kept": True,
         "mode": reading["mode"],
-        "animation": None if format_ == "png" else format_,
+        "animation": animation,
         "providers": {"a": reading["a"]["provider"], "b": reading["b"]["provider"]},
         "lat": placed["lat"],
         "lon": placed["lon"],
@@ -763,29 +850,98 @@ async def keep_image(
         "frame": reading.get("frame"),
         "rendered_at": _now(),
         "attribution_burned": True,
+        snapshots.VIEW_KEY: state_key,
     }
-    for key, value, exact in (("imagery_a", imagery_a, imagery_a_exact),
-                              ("imagery_b", imagery_b, imagery_b_exact)):
+    if shown:
+        source["evolution"] = shown.model_dump()
+    if sides:
+        source["sides"] = sides
+    for key, (value, exact) in zip(("imagery_a", "imagery_b"), imagery):
         if value:
             source[key] = value
             if not exact:
                 source[f"{key}_exact"] = False
-    attrs = {"lat": placed["lat"], "lon": placed["lon"], comparisons.SESSION_ATTR: spec_rel}
+    attrs = {"lat": placed["lat"], "lon": placed["lon"], comparisons.SESSION_ATTR: spec_rel,
+             snapshots.VIEW_KEY: state_key}
     try:
         filed = media_engine.import_rendered_bytes(
             case, data, filename, suffix, source, by="compare", extra_attrs=attrs
         )
     except (OSError, ValueError, CaseError) as exc:
         raise HTTPException(status_code=409, detail=f"could not keep the image: {errors.explain(exc)}") from exc
+    if sides:
+        # drawn from its two halves: deleting one says what loses it, and neither is unused
+        link_engine.link_all(case, filed["entity"]["id"], link_engine.DERIVED_FROM, [sides["a"], sides["b"]],
+                             by="compare")
     saved_changed(case)
-    return {"path": filed["item"]["path"], "entity": filed["entity"]["id"]}
+    return {"path": filed["item"]["path"], "entity": filed["entity"]["id"],
+            **({"sides": sides} if sides else {})}
+
+
+def _kept_reading(case: Case, name: str, spec: str) -> tuple[str, dict[str, Any]]:
+    """The saved comparison an image is kept under, and the reading it shows."""
+    canonical = existing_stem(name, "Comparison")
+    spec_rel = layout.compare_session_rel(canonical)
+    if _read_session(case, canonical) is None or case.find_entity(attr="spec", value=spec_rel) is None:
+        raise HTTPException(status_code=404, detail="save the comparison before keeping its images")
+    try:
+        return spec_rel, _validated_spec(CompareSpec.model_validate_json(spec))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="that is not a comparison this image could show") from exc
+
+
+@router.post("/cases/{case_id}/compare/sessions/{name}/evolution")
+async def keep_evolution(
+    case_id: str,
+    name: str,
+    frames: list[UploadFile] = File(),
+    interval: int = Form(default=800, ge=200, le=4000),
+    keep: str = Form(default="", pattern=_KEPT_COLOURS),
+    filename: str = Form(min_length=1, max_length=120),
+    spec: str = Form(min_length=2, max_length=MAX_SPEC_CHARS),
+    evolution: str = Form(min_length=2, max_length=8000),
+    reuse: bool = Form(default=False),
+) -> dict[str, Any]:
+    """Keep an evolution in the case as its GIF, the pictures of one archive in order.
+
+    The finished copy of an evolution is written out only; this is the copy a post
+    carries (Compare's To Post). It is kept like the comparison's other images, under
+    the saved comparison, stamped with every day it shows, its first and last as the
+    dates of its pictures. The same days, view, pace and size kept before are cited
+    again.
+    """
+    case = get_case(case_id)
+    spec_rel, reading = _kept_reading(case, name, spec)
+    try:
+        shown = Evolution.model_validate_json(evolution)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="that is not an evolution this image could show") from exc
+    if len(frames) != len(shown.days):
+        raise HTTPException(status_code=422, detail="an evolution sends one picture for each of its days")
+    pictures = await _evolution_frames(frames, _kept_colours(keep))
+    state_key = snapshots.view_key(
+        "compare", session=spec_rel, reading=reading, format="evolution", interval=interval, keep=keep,
+        evolution=shown.model_dump(), size=list(pictures[0].size),
+    )
+    if reuse and (filed_before := snapshots.filed_view(case, state_key)) is not None:
+        attrs_before = filed_before.get("attrs") or {}
+        return {"path": attrs_before.get("path"), "entity": filed_before["id"], "reused": True}
+    data = _sequence_bytes(pictures, interval)
+    first, last = shown.days[0], shown.days[-1]
+    return _file_kept(case, spec_rel, reading, data, ".gif", filename, state_key, animation="evolution", shown=shown,
+                      imagery=((first.day, first.exact), (last.day, last.exact)))
+
+
+def session_spec(name: str) -> str:
+    """The record a comparison's name stands for, as its delete and its preview read it."""
+    return layout.compare_session_rel(existing_stem(name, "Comparison"))
 
 
 @router.delete("/cases/{case_id}/compare/sessions/{name}")
 def delete_session(case_id: str, name: str) -> dict[str, Any]:
     """Delete the editable session. Its rendered image stays in Media."""
     case = get_case(case_id)
-    rel = layout.compare_session_rel(slugify(name, "Comparison"))
+    rel = session_spec(name)
     try:
         case.resolve_inside(rel)
     except CaseError as exc:
@@ -898,26 +1054,17 @@ def _sequence_bytes(frames: list[Image.Image], interval: int) -> bytes:
     return buf.getvalue()
 
 
-@router.post("/cases/{case_id}/compare/sequence")
-async def export_sequence(
-    case_id: str,
-    frames: list[UploadFile] = File(),
-    interval: int = Form(default=800, ge=200, le=4000),
-    keep: str = Form(default="", pattern=_KEPT_COLOURS),
-    filename: str = Form(default="comparison", min_length=1, max_length=120),
-) -> dict[str, Any]:
-    """Write an evolution, several dated pictures of one point in order, as a GIF.
+async def _evolution_frames(frames: list[UploadFile], kept: list[tuple[int, int, int]]) -> list[Image.Image]:
+    """An evolution's pictures, read and quantized one by one, each at the first one's size.
 
-    Each frame is quantized as soon as it is read, so the pictures wait at one byte
-    a pixel rather than three. Every frame takes the first one's size.
+    Each frame is quantized as soon as it is read, so the pictures wait at one byte a
+    pixel rather than three.
     """
-    case = get_case(case_id)
     if not 2 <= len(frames) <= MAX_SEQUENCE_FRAMES:
         raise HTTPException(
             status_code=422,
             detail=f"an evolution holds 2 to {MAX_SEQUENCE_FRAMES} pictures",
         )
-    kept = _kept_colours(keep)
     shown: list[Image.Image] = []
     size: tuple[int, int] | None = None
     for index, upload in enumerate(frames, start=1):
@@ -932,6 +1079,23 @@ async def export_sequence(
             frame = frame.resize(size, Image.Resampling.LANCZOS)
         size = frame.size
         shown.append(_quantize(frame, kept))
+    return shown
+
+
+@router.post("/cases/{case_id}/compare/sequence")
+async def export_sequence(
+    case_id: str,
+    frames: list[UploadFile] = File(),
+    interval: int = Form(default=800, ge=200, le=4000),
+    keep: str = Form(default="", pattern=_KEPT_COLOURS),
+    filename: str = Form(default="comparison", min_length=1, max_length=120),
+) -> dict[str, Any]:
+    """Write an evolution, several dated pictures of one point in order, as a GIF.
+
+    Every frame takes the first one's size (`_evolution_frames`).
+    """
+    case = get_case(case_id)
+    shown = await _evolution_frames(frames, _kept_colours(keep))
     data = _sequence_bytes(shown, interval)
     name = f"{layout.slugify(filename, 'comparison')}-evolution.gif"
     try:

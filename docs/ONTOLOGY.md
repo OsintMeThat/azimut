@@ -139,8 +139,8 @@ to one clause — no full stop, no em-dash, under a hundred characters.
 | `asset` | it is owned, appears, sits somewhere | `vehicle`, `vessel`, `aircraft`, `structure` |
 | `class` | a model the case counts with, never one particular object | `equipment-type` |
 | `identifier` | a handle on a system | `account`, `email`, `phone`, `domain`, `ip`, `network` |
-| `collected` | bytes gathered into the case rather than written, so one may depict a place | `media`, `capture` |
-| `document` | it is read rather than gathered: made or consulted | `proof`, `post`, `note`, `sheet`, `inspect-session`, `collage`, `map-plate`, `compare-session`, `horizon-view`, `horizon-find`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run`, `bookmark` |
+| `collected` | bytes gathered into the case rather than written, so one may depict a place | `media`, `capture`, `social-post` |
+| `document` | it is read rather than gathered: made or consulted | `proof`, `post`, `note`, `sheet`, `inspect-session`, `collage`, `map-plate`, `compare-session`, `horizon-view`, `horizon-find`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run`, `bookmark`, `publication` |
 | `place` | a point, never a thing | `place` |
 | `claim` | a statement about the graph, carrying its own reasoning | `claim` |
 
@@ -168,7 +168,7 @@ picture of the case is about it. The line that matters is between the first two 
 | Role | Reads as | Members | In the drawing |
 |---|---|---|---|
 | `subject` | the case is about it | `person`, `organization`, `vehicle`, `vessel`, `aircraft`, `structure`, `equipment-type`, `account`, `email`, `phone`, `domain`, `ip`, `network`, `media`, `place`, `claim` | a node |
-| `attestation` | a wrapper around something the case already holds | `bookmark`, `proof`, `capture` | folded into the edge that carries its provenance, drawn or not (below) |
+| `attestation` | a wrapper around something the case already holds | `bookmark`, `publication`, `proof`, `capture`, `social-post` | folded into the edge that carries its provenance, drawn or not (below) |
 | `annex` | consulted rather than seen, hanging off one node | `note`, `sheet`, `inspect-session`, `collage`, `compare-session`, `horizon-view`, `horizon-find`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run` | out of the case readings, drawn by **My work** |
 | `deliverable` | what the case produced | `post`, `map-plate` | out of the case readings, drawn by **My work** |
 
@@ -185,10 +185,11 @@ answer by omission (`tests/test_entities.py`).
 
 | Type | Family | Role | State | Produced by | Key `attrs` | File-backed |
 |---|---|---|---|---|---|---|
-| `media` | collected | subject | ✅ | media-library | `path`, `sha256`, `source_url?` | yes (+ sidecar) |
+| `media` | collected | subject | ✅ | media-library | `path`, `sha256`, `source_url?`; a figure filed for a note also `plate_spec`/`plate_day`/`plate_step` (a Map plate page, sidecar source `map-plate`) or `analysis_view`/`analysis_surface` (a Timeline or Graph reading, source `analysis-view`), and `view_key` for reuse | yes (+ sidecar) |
 | `capture` | collected | attestation | ✅ | satellite | `coords`, `lat`, `lon`, `plus_code`, `zoom`, `bearing`, `path`, `geo?` | yes (image) |
+| `social-post` | collected | attestation | ✅ | note (`/post`) | `spec` (json): the words, who posted it, when, its pictures as media paths; `url`, `post_key`, `site`, `handle`, `author`, `posted_at`, `archive_url?` | yes (spec + profile picture and video stills) |
 | `place` | place | subject | ✅ | satellite, ingest, enrich, map layers | `aliases?`, `coords`, `lat`, `lon`, `plus_code`, `zoom`, `bearing`, `notes?`, `geo?`, `source_url?`, `site?`, `enrich_coord_key?`, `layer_origin?`, plus the precision fields below | no (a point) |
-| `proof` | document | attestation | ✅ | proof-composer | `spec` (json), `path` (png) | yes |
+| `proof` | document | attestation | ✅ | proof-composer | `spec` (json), `path` (png), `imagery_credits` (read-only, written by each save), `posted_url` (where the analyst published it; a report links the proof there), `published_url` (read-only: the post an imported proof's picture came from) | yes |
 | `post` | document | deliverable | ✅ | post-composer | `draft` (json) | yes |
 | `inspect-session` | document | annex | ✅ | inspect | `spec` (json), one per file | yes |
 | `collage` | document | annex | ✅ | collage | `spec` (json) | yes |
@@ -201,9 +202,10 @@ answer by omission (`tests/test_entities.py`).
 | `analysis-zones` | document | annex | ✅ | detect | `spec` (json): an ordered group of shared area IDs; older shape sets migrate on read | yes (`.analysis/zones-<id>.json`) |
 | `analysis-follow-up` | document | annex | ✅ | detect | `spec` (json): an analyzer, its areas and a date rule | yes (`.analysis/followups-<id>.json`) |
 | `analysis-run` | document | annex | ✅ | detect | `spec` (json): candidates, frozen inputs and review decisions | yes (`.analysis/runs-<id>.json` + `.assets/` previews) |
-| `note` | document | annex | ✅ | notebook | `path`, `folder?` | yes (Markdown) |
+| `note` | document | annex | ✅ | notebook | `path`, `folder?`, `look?` (json): how it prints, its style and, once set, what it carries after its text (`sources_style`, `annexes`, `link_check`, `sources_list`); `link_archive?` (json): its last Archive every link run; the case notes keep both in the settings `notes.case_look` and `notes.case_link_archive` | yes (Markdown) |
 | `sheet` | document | annex | ✅ | sheet | `path` (csv) | yes (CSV + sidecar) |
-| `bookmark` | document | attestation | ✅ | capture extension | `url`, `fetched_at?`, `archive_url?`, `reliability?` | no (a URL) |
+| `bookmark` | document | attestation | ✅ | capture extension, Archive every link | `url`, `fetched_at?`, `author?`, `published_at?`, `archive_url?`, `archived_at?`, `reliability?`, `page_title?`, `page_title_tried?` (who put the page up and its day, typed in Details or the day read back from its copy by Archive every link with the page's own title) | no (a URL) |
+| `publication` | document | attestation | ✅ | analyst (Board › Work) | `author?`, `publisher?`, `year?`, `medium?` (Book, Report, Journal article, Chapter), `url?`, `archive_url?`: a book or a report a note cites by a mention, listed under Books and reports | no (a record) |
 | `person` | actor | subject | ✅ | analyst | `aliases`, `role`, `nationality` | no |
 | `organization` | actor | subject | ✅ | analyst | `aliases`, `echelon`, `country` | no |
 | `vehicle` | asset | subject | ✅ | analyst | `plate`, `make`, `model`, `colour`, `condition` | no |
@@ -258,6 +260,12 @@ Three modelling calls the table alone does not show:
   hidden groups, serials and removal journal. A revision guard refuses stale
   finishes. The checkpoint travels through the existing bundle and Trash lifecycle.
   Discarding a layer session does not delete separately promoted case places.
+  A layer made from a sheet (`engine/sheetmap.py`) keeps a `sheet` link in its spec:
+  the sheet's id, the columns it was made with, the file's stamp and a digest of what it
+  put on the map, so the row can say the sheet moved on. Each of its points keeps its
+  row's key (`sheet_row`) and what the sheet wrote for it last (`sheet_said`), which is how
+  an update tells the analyst's edits apart. The link is a use of the sheet
+  (`engine/uses.py`), not a graph edge: deleting the sheet leaves the layer and its points.
 - **Layer downloads strip case identities and provenance references.** KML and GeoJSON retain geometry and
   style fields; KMZ also bundles locally drawn or already imported pictograms.
   **Add from the case** stores an `entity_id` on a marker: a place, capture,
@@ -267,6 +275,11 @@ Three modelling calls the table alone does not show:
   feature only changes that layer and journals the last twenty removals for Undo.
   Deleting the entity keeps the marker at its last point; its stored ID becomes
   active again on Trash restore.
+  A feature's `picture` names a media item (a picture or a video), a capture or a proof
+  its card shows, without following it: the marker keeps its own point. It wins over
+  what a followed entity shows in the card. The stored feature keeps the ID alone; a
+  picture in the Trash leaves the card without one until restored. It is a use of
+  that entity (`engine/uses.py`), not a graph edge.
   The delete preview lists graph relations and layer memberships. Proof coordinates
   stay in their specs, independently of any place entity.
 
@@ -442,7 +455,11 @@ and `imagery-b`: a day, or a radar pass's UTC instant. The image shows two momen
 and argues nothing about what lies between them, so a change is a Claim the analyst
 files, citing the picture. An imagery date a provider only estimated (Esri, Wayback)
 is stored as the provider gave it with `exact: false` beside it, since a capture
-shows that date on its face, and the projection places it with a final `~`.
+shows that date on its face, and the projection places it with a final `~`. A still
+kept for a note may bring its two halves: each is a working file of its own, dated by
+its own side (`side`, `imagery_a` or `imagery_b`), the still names them in `sides`
+(`{"a": path, "b": path}`) and is `derived-from` both, and the note's HTML report
+draws the pair as a slider. A still with no `sides` stays a still.
 
 **A dated Proof states that date for the material it rests on.** The footage was shot
 when it was shot, whichever document argues about it, so saving the proof files one
@@ -542,7 +559,8 @@ a case actually sources from: `bookmark` (the page) and `account` (whoever poste
 |---|---|---|---|
 | `url` | `bookmark` | the save | where the page is |
 | `fetched_at` | `bookmark` | the save | when it was seen, UTC |
-| `archive_url` | `bookmark` | the analyst | the copy that outlives the page |
+| `archive_url` | `bookmark`, `media` | the analyst, or Archive every link | the copy that outlives the page |
+| `archived_at` | `bookmark`, `media` | Archive every link | when that copy was made, UTC |
 | `reliability` | `bookmark`, `account` | the analyst | how much the source is worth, A–E |
 
 `fetched_at` is stamped server-side by the route standing on the page, so the moment
@@ -550,6 +568,9 @@ is known rather than typed; a bookmark added by hand in the app carries none, an
 that absence is never flagged. It is what an archived copy is later dated against.
 It and `url` are tool-written, so neither is a declared field: the panel reports them
 under Info rather than offering them for edit.
+*Archive every link* (Notebook) writes `archive_url` and `archived_at` on the bookmark or
+the downloaded post a note's link finds, and files a bookmark for a link the case lacks,
+its `fetched_at` the moment it was archived (none when only an older copy was linked).
 
 **The grades are the Admiralty/NATO letters**, served with the registry as a `choice`
 field so the picker and the validator cannot drift:
@@ -572,8 +593,9 @@ sits on the line carrying the entity's name while the edge's own rating sits on 
 line below (§3). Nothing needs one: most bookmarks are never graded.
 
 The file-backed pointers of `proof`, `post`, `inspect-session`, `collage`,
-`compare-session`, `horizon-view` and `map-plate` are not stable: the file's name follows the label, so renaming
-one in its tool rewrites its `spec`, `draft` or `path` on the same entity. A
+`compare-session`, `horizon-view`, `map-plate` and `sheet` are not stable: the file's name follows the label, so renaming
+one in its tool or from Details rewrites its `spec`, `draft` or `path` on the same entity,
+and every other attribute holding the old path (`engine/renames.py`). A
 comparison's images follow it: its preview and every image kept from it name it in
 `compare_session`, which a rename rewrites. Each save also restates where the
 comparison stands (`engine/comparisons.py`): its frame's centre, or its view's, with
@@ -884,7 +906,17 @@ leaves a gap rather than voiding the layout, and the picture it exports is a
 - `attrs.lost_sources[]` stores `{label, type, path, sha256, source_url, at}`.
   Tombstones are keyed by path and never stacked.
 - Every UI deletion uses the same dependency-aware service. The confirmation
-  lists cascading deletions and surviving outputs before the action.
+  lists cascading deletions, surviving outputs, and every record left losing a link
+  (`engine/uses.py`): a confirmed relation at either end (`same-image-as` aside), a
+  pointer held at the target (`links.POINTER_TYPES`; one the target holds goes with
+  it), and what names it outside the graph: a plate, a collage, a Horizon view, the
+  bench or a search, a layer marker, a sheet, an entity photo, a note's map (its
+  layers, its plate and the pictures under it, read off its `::: map` block; its
+  period of proofs is a question asked of the case, not a name), a note's written link
+  (the file, bookmark, capture or imported proof the case holds at the link's address,
+  read live since what a link finds follows what the case holds). A Detect routine
+  watching an area is listed apart, as what refuses the delete. The Media Library's
+  Unused filter is the same rule read from the other end.
 - Losing a secondary source leaves a placeholder. Only losing the subject can
   invalidate a dependent session.
 - Relations are not chain types. Deleting either endpoint removes the edge but
@@ -899,7 +931,19 @@ leaves a gap rather than voiding the layout, and the picture it exports is a
   can name are reconciled (`links.EMBEDDED_TYPES`), which is what keeps a report's
   edge to the `post` draft it was composed in — that one is declared by
   `POST /notes` at creation, and no wording could restate it. A note typed by hand
-  keeps no chain.
+  keeps no chain. The picture on a note's cover (`attrs.look.cover.image`) is shown
+  the same way, so it joins the same restatement, from a look saved or a text saved.
+- **A note states its mentions from its own body too.** `[[entity:<id>]]` is a
+  pointer, so the same save restates the note's `mentions` edges, its own only
+  (`own_only`, `by="note"`): a mention stated by hand in Details is a separate claim
+  the text cannot take back. A case opened for the first time by a version that does
+  this restates every older note once (`engine/notelinks.py`), edges only, the files
+  untouched.
+- **A chapter is a mention, not a derivation.** `[[include:<note id>]]` prints that
+  note in the including one's PDF, read as it stands at print time: nothing of it is
+  copied, and a deleted chapter prints as a line saying it is gone. So it is a
+  pointer, restated with the `[[entity:…]]` mentions; the case notes (`case`) have no
+  entity and draw no edge.
 
 Free-typed labels remain valid in stored data. The registry defines what the UI
 understands and what the API will mint, not what a case may hold.
@@ -1032,9 +1076,10 @@ that deletes it withdraws it. Its POV is read off **this** proof's own footage �
 second proof's clip recorded at the same place answers for that proof and not this
 one.
 
-`proof_place_auto` (Settings → General → Proofs, on by default) decides whether
-the save files them or the composer asks first. Both write the same thing, and the
-question is plural when the list is.
+The save files them without a question: the place is how the footage behind the
+proof stands on the map. Such a place is not listed or drawn where a collected file
+stands on it, since the file's mark already draws the point
+(`satellite.behind_its_file`).
 
 **Only the conclusion is looked up at save.** Geography is a paced Nominatim call
 (`engine/geo._pace`, 1.1 s apart under one lock), so resolving three points would
@@ -1051,20 +1096,20 @@ chain.
 
 **An imported proof is filed by the same rules** (`engine/proofimport.py`). A
 post that publishes a geolocation is a proof and its material written in prose,
-so the import files every file the post points at as `media`, each picture it
-published as a `media` that proof composes, and writes their spec through the
-composer's own save route — one panel per published picture, since a post
-publishing a set published one geolocation. **Both halves are plural, and for
-opposite reasons**: a set of published pictures is one composition, while a thread
-states one point and hangs the photos and the clips it rests on off several posts.
+so the import files every file the post points at as `media` and writes the proof
+through the composer's own save route. **The picture it published is the proof, as
+it was published**: no panel, no background, margins or footer, and no `media` either.
+Its bytes live with the proof in `proofs/.meta/<name>.assets/`, the way a pasted overlay
+does, under the spec's `published` list, which also keeps the post each picture came
+from; the proof mirrors that post as `published_url`. A post publishing a set is one
+proof whose pictures are stacked as published. Proofs imported before this rule keep
+their panels and the media they composed.
 
-**The proof is the node they all hang off.** It composes the pictures and rests on the
-material, and both are its own `derived-from` edges — the same shape the composer writes
-by hand, and the reading somebody opening the graph is after, since the proof is the
-finding and a published picture is one file among the several it was read from. Hanging
-the material off the *picture* instead made a media node the centre of a geolocation and
-left the proof a leaf beside it. It also asked the import to say which photo of four a
-composite was laid out from, which is not something a post says.
+**The proof is the node the material hangs off.** It rests on the material through its
+own `derived-from` edges — the same shape the composer writes by hand, and the reading
+somebody opening the graph is after, since the proof is the finding. Hanging the material
+off a *picture* instead made a media node the centre of a geolocation and left the proof
+a leaf beside it.
 
 Nothing about the vocabulary changes: the proof `depicts`, the material takes the verb
 POV picks, and the point deduplicates on `COORD_KEY` like any other. The material reaches

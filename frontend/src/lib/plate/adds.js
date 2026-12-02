@@ -8,6 +8,8 @@ import { SEQUENCE_ADDS } from './sequences.js';
 
 /** `[kind, label, icon, words]`, by group. */
 export const ADDS = [
+  { title: 'From the case', cased: true, note: 'Work already done in the case', items: [['comparison', 'Comparison', 'compare', 'compare pair before after two dates change wayback'],
+    ['proof', 'Geo Proof', 'proof', 'geolocation proof picture point'], ['located', 'Footage on the map', 'media', 'footage placed located marker angle camera']] },
   { title: 'Maps', items: [['map', 'Map', 'satellite', 'ground 3d relief terrain tilt heights'], ['detail', 'Detail', 'zoomInset', 'zoom magnifier closer'],
     ['inset', 'Inset map', 'mapArea', 'locator overview']] },
   { title: 'On the map', note: 'Press the map to place it', items: [['label', 'Label', 'pin', 'callout name'],
@@ -25,7 +27,7 @@ export const ADDS = [
   { title: 'Signing', items: [['signature', 'Signature', 'edit', 'handle author'], ['brand', 'Made with Azimut', 'brand', 'mark logo']] },
   { title: 'Pictures and shapes', items: [['image', 'Picture', 'image', 'photo proof'], ['logo', 'Logo', 'shield', 'badge signature'],
     ['rect', 'Box', 'square', 'rectangle frame'], ['ellipse', 'Ellipse', 'circle', 'oval'], ['rule', 'Rule', 'lineSolid', 'separator divider']] },
-  { title: 'Playing', note: 'Played after the day', items: [['step', 'Step', 'stack', 'sequence beat'], ['video', 'Video', 'video', 'clip footage film'], ...SEQUENCE_ADDS] },
+  { title: 'Slides', plays: true, note: 'Played one after another in the video', items: [['step', 'Slide', 'stack', 'step sequence beat playing'], ['video', 'Video', 'video', 'clip footage film'], ...SEQUENCE_ADDS] },
 ];
 
 const plain = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

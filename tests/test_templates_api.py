@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -241,3 +242,199 @@ def test_a_proof_template_keeps_its_caption_colour(client):
     assert older["data"]["captionColor"] is None
     refused = client.post("/api/templates/proof", json={"name": "Bad", "data": {"captionColor": "amber"}})
     assert refused.status_code == 422
+
+
+# -- styles stored before the scene keys and the Azimut mark ------------------
+
+FIXTURE = Path(__file__).parent / "fixtures" / "proof-templates-0.3.3.json"
+
+
+def test_proof_templates_from_before_read_and_save_back_as_written(client):
+    """A templates.json written by 0.3.3 lists, and saves again, byte for byte.
+
+    The fixture holds what the editor never shows (a dragged logo's offsets and
+    ratios, a handle's opacity, a stack direction under free layout), so a save
+    that dropped or reset any of them would show here.
+    """
+    stored = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    config.save_templates(stored)
+
+    listed = client.get("/api/templates").json()["proof"]
+    assert [t["data"] for t in listed] == [t["data"] for t in stored["proof"]]
+
+    for record in stored["proof"]:
+        saved = client.post(
+            "/api/templates/proof",
+            json={"id": record["id"], "name": record["name"], "data": record["data"]},
+        )
+        assert saved.status_code == 200, saved.text
+        assert json.dumps(saved.json()["data"]) == json.dumps(record["data"])
+
+    on_disk = json.loads(config.templates_path().read_text(encoding="utf-8"))["proof"]
+    assert [json.dumps(t["data"]) for t in on_disk] == [json.dumps(t["data"]) for t in stored["proof"]]
+    assert [t["id"] for t in on_disk] == [t["id"] for t in stored["proof"]]
+
+
+def test_a_style_says_nothing_about_the_scene_keys_until_it_is_told(client):
+    older = client.post("/api/templates/proof", json={"name": "Before", "data": {"bg": "#101418"}}).json()
+    for key in ("sceneBadge", "footerCredits", "azimutMark"):
+        assert key not in older["data"]
+
+    stated = client.post(
+        "/api/templates/proof",
+        json={"name": "Series", "data": {"sceneBadge": True, "footerCredits": False}},
+    ).json()
+    assert stated["data"]["sceneBadge"] is True
+    assert stated["data"]["footerCredits"] is False
+
+    unset = client.post(
+        "/api/templates/proof",
+        json={"name": "Unset", "data": {"sceneBadge": None, "footerCredits": None, "azimutMark": None}},
+    ).json()
+    for key in ("sceneBadge", "footerCredits", "azimutMark"):
+        assert key not in unset["data"]
+
+
+def test_a_style_can_carry_the_azimut_mark(client):
+    saved = client.post(
+        "/api/templates/proof",
+        json={"name": "Marked", "data": {"azimutMark": {"anchor": "tl", "show": "logo"}}},
+    ).json()
+    assert saved["data"]["azimutMark"] == {"anchor": "tl", "show": "logo", "size": 28.0}
+    plain = client.post("/api/templates/proof", json={"name": "Lockup", "data": {"azimutMark": {}}}).json()
+    assert plain["data"]["azimutMark"] == {"anchor": "br", "show": "both", "size": 28.0}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"sceneBadge": "yes"},
+        {"footerCredits": 1},
+        {"azimutMark": True},
+        {"azimutMark": {"anchor": "middle"}},
+        {"azimutMark": {"size": 4}},
+        {"azimutMark": {"show": "icon"}},
+        {"azimutMark": {"show": True}},
+    ],
+)
+def test_unreadable_scene_keys_and_marks_are_refused(client, data):
+    assert client.post("/api/templates/proof", json={"name": "Bad", "data": data}).status_code == 422
+
+
+# -- post templates: a kind, a reply variant, and the ones from before --------------
+
+POST_FIXTURE = Path(__file__).parent / "fixtures" / "post-templates-0.3.3.json"
+
+
+def test_post_templates_from_before_read_and_save_back_as_written(client):
+    """A 0.3.3 thread layout has no kind and no reply variant: it lists as written, saves
+    back byte for byte, and gains neither key on the way (a Geolocation one, unchanged)."""
+    stored = json.loads(POST_FIXTURE.read_text(encoding="utf-8"))
+    config.save_templates(stored)
+
+    listed = client.get("/api/templates").json()["post"]
+    assert [t["data"] for t in listed] == [t["data"] for t in stored["post"]]
+
+    for record in stored["post"]:
+        saved = client.post(
+            "/api/templates/post",
+            json={"id": record["id"], "name": record["name"], "data": record["data"]},
+        )
+        assert saved.status_code == 200, saved.text
+        assert json.dumps(saved.json()["data"]) == json.dumps(record["data"])
+        assert "kind" not in saved.json()["data"] and "reply" not in saved.json()["data"]
+
+    on_disk = json.loads(config.templates_path().read_text(encoding="utf-8"))["post"]
+    assert [json.dumps(t["data"]) for t in on_disk] == [json.dumps(t["data"]) for t in stored["post"]]
+
+
+def test_a_post_template_can_say_its_kind_and_to_reply_by_default(client):
+    plate = client.post(
+        "/api/templates/post",
+        json={"name": "Plate", "data": {"body": "#description\n\n#credits", "kind": "plate", "reply": True}},
+    )
+    assert plate.status_code == 200, plate.text
+    assert plate.json()["data"]["kind"] == "plate"
+    assert plate.json()["data"]["reply"] is True
+
+    # Geolocation is what saying nothing means, so it has the one spelling; so is no reply
+    geo = client.post("/api/templates/post", json={"name": "Geo", "data": {"kind": "geolocation", "reply": False}}).json()
+    assert "kind" not in geo["data"] and "reply" not in geo["data"]
+
+    compare = client.post("/api/templates/post", json={"name": "Before after", "data": {"body": "#date", "kind": "compare"}})
+    assert compare.status_code == 200, compare.text
+    assert compare.json()["data"]["kind"] == "compare"
+
+    for bad in ({"kind": "telegram"}, {"reply": "maybe"}, {"reply": 1}):
+        assert client.post("/api/templates/post", json={"name": "Bad", "data": bad}).status_code == 422
+
+
+def test_a_video_thread_template_keeps_its_order_and_its_text_per_post(client):
+    data = {
+        "kind": "video",
+        "order": "proof",
+        "mention": "@Desk",
+        "body": "#video\n\n#scenes",
+        "mediaEnabled": False,
+        "posts": [
+            {"role": "video", "body": "Source: #source"},
+            {"role": "place", "body": "#description\n#timecode\n\n#coordinates"},
+            # a second text for a role is not the one a thread reads
+            {"role": "place", "body": "ignored"},
+        ],
+    }
+    saved = client.post("/api/templates/post", json={"name": "Thread", "data": data})
+    assert saved.status_code == 200, saved.text
+    out = saved.json()["data"]
+    # a ready order said by its name, as the first 0.3.4 builds wrote it, reads as its posts
+    assert out["order"] == ["first", "video", "places"]
+    assert out["posts"] == data["posts"][:2]
+
+    # saved back as it reads, byte for byte
+    again = client.post("/api/templates/post", json={"id": saved.json()["id"], "name": "Thread", "data": out})
+    assert json.dumps(again.json()["data"]) == json.dumps(out)
+    listed = client.get("/api/templates").json()["post"]
+    assert json.dumps(listed[0]["data"]) == json.dumps(out)
+
+    # a video thread that says no order or no texts writes neither
+    bare = client.post("/api/templates/post", json={"name": "Bare", "data": {"kind": "video", "body": "#video"}}).json()
+    assert "order" not in bare["data"] and "posts" not in bare["data"]
+
+    # the order and the texts shape a video thread only: another kind drops them
+    geo = client.post("/api/templates/post", json={"name": "Geo", "data": {"order": "all", "posts": data["posts"]}}).json()
+    assert "order" not in geo["data"] and "posts" not in geo["data"]
+
+    # an order of the analyst's own: the source in the recap, the video at the very end
+    own = client.post("/api/templates/post", json={"name": "Own", "data": {
+        "kind": "video", "body": "#scenes\n\nSource: #source", "order": ["recap", "places", "video"],
+    }}).json()
+    assert own["data"]["order"] == ["recap", "places", "video"]
+    solo = client.post("/api/templates/post", json={"name": "Solo", "data": {"kind": "video", "body": "#scenes", "order": ["all"]}})
+    assert solo.json()["data"]["order"] == ["all"]
+
+    for bad in (
+        {"kind": "video", "order": "random"},
+        {"kind": "video", "order": []},
+        {"kind": "video", "order": ["recap", "places"]},
+        {"kind": "video", "order": ["video", "recap"]},
+        {"kind": "video", "order": ["video", "places", "video"]},
+        {"kind": "video", "order": ["all", "video", "places"]},
+        {"kind": "video", "order": ["video", "places", "sheet"]},
+        {"kind": "video", "order": ["recap", "first", "video", "places", "recap"]},
+        {"kind": "video", "posts": [{"role": "recap", "body": "#scenes"}]},
+        {"kind": "video", "posts": [{"role": "place", "body": "x" * 4_001}]},
+        {"kind": "video", "posts": "Source: #source"},
+    ):
+        assert client.post("/api/templates/post", json={"name": "Bad", "data": bad}).status_code == 422
+
+
+def test_a_template_from_the_first_reply_builds_still_lists(client):
+    """The first 0.3.4 builds stored whether a reply kept its source line. Neither word
+    asks for a reply, so the template lists, reads as no default, and saves back without it."""
+    config.save_templates({"schema": 1, "proof": [], "map": [], "note": [], "post": [
+        {"id": "po_keep", "name": "Keep", "data": {"body": "#place", "reply": "keep-source"}},
+        {"id": "po_drop", "name": "Drop", "data": {"body": "#place", "reply": "drop-source"}},
+    ]})
+    listed = client.get("/api/templates").json()["post"]
+    assert [t["id"] for t in listed] == ["po_keep", "po_drop"]
+    assert all("reply" not in t["data"] for t in listed)

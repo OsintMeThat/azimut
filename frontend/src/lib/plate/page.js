@@ -160,6 +160,9 @@ export const SYMBOL = Object.freeze({ symbol: 'badge-crosshair', size: 7 });
  * takes. `measure(line)` gives a line's width in millimetres when the face is known
  * (`textMeasurer`); without it, a fair guess from the letter count.
  */
+/** The space between lines of words on a plate, as a share of their size: sized and drawn alike. */
+export const LEADING = 1.25;
+
 export function labelBox(element, measure = null) {
   const lines = String(element.text || ' ').split('\n');
   const size = element.size ?? 9;
@@ -170,7 +173,7 @@ export function labelBox(element, measure = null) {
   }
   const longest = measure ? Math.max(...lines.map((line) => measure(line, element))) : Math.max(...lines.map((line) => line.length)) * size * 0.19;
   const width = Math.min(160, Math.max(8, longest + (framed ? 3 : 1)));
-  const height = Math.max(4, lines.length * size * MM_PER_PT * (element.leading ?? 1.2) + (framed ? 2 : 0.5));
+  const height = Math.max(4, lines.length * size * MM_PER_PT * (element.leading ?? LEADING) + (framed ? 2 : 0.5));
   return [element.box[0], element.box[1], round(width), round(height)];
 }
 
@@ -312,10 +315,16 @@ export function stepOf(list, id, by) {
 /** The ids of the house layout, which a change of paper lays out again rather than stretches. */
 export const HOUSE_IDS = ['map', 'title', 'subtitle', 'legend', 'inset', 'cartouche', 'scale', 'north', 'credits'];
 
+/** The margins of a page, in millimetres: those the editor's guides draw and the house layout keeps. */
+export const pageMargin = (page) => {
+  const { width, height } = pageSize(page);
+  return Math.max(6, Math.round(Math.min(width, height) * 0.045));
+};
+
 /** The boxes of the house layout on a page: a column beside the map when landscape, a band under it when upright. */
 function houseBoxes(page) {
   const { width, height } = pageSize(page);
-  const margin = Math.max(6, Math.round(Math.min(width, height) * 0.045));
+  const margin = pageMargin(page);
   const band = 16;
   const mapTop = margin + band;
   if (height > width * 1.05) {
@@ -420,6 +429,24 @@ export function onPaper(spec, page) {
 }
 
 const round = (value) => Math.round(value * 10) / 10;
+
+/** Millimetres of a box left on the paper, across and down, under which the hand can no longer take it. */
+const GRIP_MM = 3;
+
+/** Whether an element held by its box stands off the paper `size`, or so nearly that the hand cannot take it again. */
+export function offPaper(element, size) {
+  if (!Array.isArray(element?.box) || (ON_THE_GROUND.includes(element.kind) && !BOXED_ON_THE_GROUND.includes(element.kind))) return false;
+  const [x, y, w, h] = element.box;
+  const across = Math.min(x + w, size.width) - Math.max(x, 0);
+  const down = Math.min(y + h, size.height) - Math.max(y, 0);
+  return across < Math.min(GRIP_MM, w) || down < Math.min(GRIP_MM, h);
+}
+
+/** The box brought back whole onto the paper `size`, by its top left corner when it is the larger. */
+export function backOnPaper(box, size) {
+  const [x, y, w, h] = box;
+  return [round(Math.max(0, Math.min(x, size.width - w))), round(Math.max(0, Math.min(y, size.height - h))), w, h];
+}
 
 /**
  * A plate's layout with its data taken out, as a template keeps it
@@ -570,6 +597,8 @@ export function dayBefore(a, b) {
 
 /** Whether the last day `until` is over by `day`: a day without its time lasts until it ends. */
 const over = (until, day) => dayBefore(until, day === PAGE ? day : day.slice(0, until.length));
+/** Whether `day` comes before the first day `onward`: a day without its time holds every hour of it. */
+const early = (day, onward) => dayBefore(day, day === PAGE ? onward : onward.slice(0, day.length));
 
 /** Whether an element belongs to some days rather than to every day. */
 export const dated = (element) => !!(element.onward || element.until);
@@ -592,7 +621,7 @@ export function endOn(element, day) {
 export function bringTo(element, at) {
   if (shownOn(element, at)) return element;
   const day = dayOf(at);
-  return element.onward && dayBefore(day, element.onward) ? startOn(element, day) : endOn(element, day);
+  return element.onward && early(day, element.onward) ? startOn(element, day) : endOn(element, day);
 }
 
 /** The element shown on `at` and every day after it. */
@@ -660,7 +689,7 @@ export const STEP_SECONDS = 3;
 /** At most this many steps on one day. */
 export const MAX_STEPS = 30;
 /** The words that say so, wherever a step would be one too many. */
-export const TOO_MANY_STEPS = `A day holds ${MAX_STEPS} steps at most`;
+export const TOO_MANY_STEPS = `A day holds ${MAX_STEPS} slides at most`;
 
 /** The steps of the plate's day `at`, in order. */
 export const stepsOf = (spec, at) => spec?.steps?.[dayOf(at)] ?? [];
@@ -693,7 +722,7 @@ export function shownOn(element, at, place = null) {
     return element.carry ? place.index >= index : place.index === index;
   }
   const day = dayOf(at);
-  if (element.onward && dayBefore(day, element.onward)) return false;
+  if (element.onward && early(day, element.onward)) return false;
   return !element.until || !over(element.until, day);
 }
 
@@ -831,6 +860,38 @@ export function framedAs(spec, key, id, view) {
 
 /** The keys of the beats a play goes through, in order (`clip.beats`). */
 export const beatKeys = (list) => list.map((beat) => beatKey(beat.day, beat.step));
+
+/**
+ * What stands beside a point of the map `map` and moves with it when the hand frames
+ * the map again on the beat `shown` (`{ day, step }`), among the beats `list` a play
+ * goes through: `(element) => boolean`. An element moves when that framing moves the
+ * map on a beat showing it and on none other showing it, since its one box serves every
+ * beat: a framing of one step never throws off what another step shows.
+ */
+export function followsFraming(spec, map, list, shown) {
+  // the beat each one takes its framing from, as `framingOf` reads it, null for the map's own view
+  const from = new Map();
+  let last = null;
+  for (const beat of list) {
+    const key = beatKey(beat.day, beat.step);
+    if (spec?.framing?.[key]?.[map.id]) last = key;
+    from.set(key, last);
+  }
+  const key = beatKey(shown.day, shown.step);
+  const all = from.has(key) ? list : [...list, shown];
+  if (!from.has(key)) from.set(key, spec?.framing?.[key]?.[map.id] ? key : null);
+  const moving = from.get(key);
+  const places = all.map((beat) => [beat, placeOf(spec, beat.day, beat.step), from.get(beatKey(beat.day, beat.step))]);
+  return (element) => {
+    let moved = false;
+    for (const [beat, place, source] of places) {
+      if (!shownOn(element, beat.day, place)) continue;
+      if (source !== moving) return false;
+      moved = true;
+    }
+    return moved;
+  };
+}
 
 // -- how the video goes from one beat to the next ------------------------------------------
 

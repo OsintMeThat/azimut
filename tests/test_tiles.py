@@ -1,15 +1,48 @@
 """Tile math and crop stitching (offline: injected fake tile fetcher)."""
 
+import ast
 import dataclasses
 import io
 import math
+from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 import pytest
 from PIL import Image
 
+import azimut
 from azimut import config
-from azimut.engine import geo, tiles
+from azimut.engine import geo, maplayers, media, sentinel, tiles, wayback
+
+
+def test_every_request_names_the_app_its_release_and_where_to_reach_it():
+    assert azimut.USER_AGENT == f"Azimut/{azimut.__version__} (+https://github.com/OsintMeThat/azimut)"
+    for module in (tiles, sentinel, wayback, maplayers, media):
+        assert module.USER_AGENT == azimut.USER_AGENT
+    # no request of ours borrows a browser's name, or keeps an old release's
+    for path in Path(azimut.__file__).parent.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "Mozilla/" not in text, path
+        assert "Azimut/0." not in text, path
+        # and none goes out under the HTTP library's default name
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in {"httpx", "requests"}
+                and node.func.attr in {"get", "post", "stream", "Client"}
+            ):
+                assert "headers" in {keyword.arg for keyword in node.keywords}, f"{path}:{node.lineno}"
+
+
+def test_the_esri_basemaps_carry_esris_current_credit():
+    providers = {provider.id: provider for provider in tiles.BUILTIN_PROVIDERS}
+    for ident in ("esri-world-imagery", wayback.BASE_ID):
+        assert providers[ident].attribution.startswith(
+            "Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+        )
 
 
 def test_project_roundtrip():
@@ -276,6 +309,20 @@ def test_get_provider_resolves_a_sentinel_variant(monkeypatch, tmp_path):
     assert "SWIR" in p.label and "2026-05-01" in p.label
 
 
+def test_a_sentinel_map_is_credited_as_copernicus_asks_with_the_year_it_shows(monkeypatch, tmp_path):
+    """The legal notice's words for adapted Sentinel data, the year being the
+    data's: a pass names its year, a window across New Year both, and the plain
+    basemap, which has no date, none."""
+    notice = "Contains modified Copernicus Sentinel data"
+    plain = _sentinel(monkeypatch, tmp_path)
+    assert plain.attribution == notice
+    assert tiles.get_provider("sentinel2~SWIR~2026-05-01~2026-05-31").attribution == f"{notice} 2026"
+    assert tiles.get_provider("sentinel2~TRUE_COLOR~2025-12-20~2026-01-10").attribution == f"{notice} 2025-2026"
+    assert tiles.get_provider("sentinel2~FALSE_COLOR").attribution == notice
+    # Sentinel Hub is the renderer, not the data's owner, and the CDSE terms ask for no mention
+    assert "Sentinel Hub" not in plain.attribution and "©" not in plain.attribution
+
+
 def test_get_provider_variant_without_a_window_keeps_the_default_time(monkeypatch, tmp_path):
     _sentinel(monkeypatch, tmp_path)
     p = tiles.get_provider("sentinel2~FALSE_COLOR")
@@ -474,7 +521,7 @@ def test_fetch_crop_mapbox_uses_512_tiles_and_meters_served(monkeypatch, tmp_pat
     assert all("/tiles/512/14/" in u for u in urls)
     assert prov["zoom"] == 15  # provenance keeps the visual zoom
     assert len(urls) <= 4  # a 512px crop needs at most 2×2 512px tiles, not 3×3 256s
-    assert prov["attribution"] == "© Mapbox © OpenStreetMap"
+    assert prov["attribution"] == "© Mapbox © OpenStreetMap © Maxar"
     assert prov["attribution_burned"] is False
     assert img.size == (512, 512)  # no footer band for Mapbox
     # exactly the tiles the provider served land in the monthly counter (§6)
@@ -620,7 +667,7 @@ def test_fetch_crop_google_remints_session_on_403(monkeypatch, tmp_path):
     assert invalidated == ["AIza.test"]
     assert prov["tiles_missing"] == 0
     # no viewport copyright reachable — static fallback still carried & burned
-    assert prov["attribution"] == "Google"
+    assert prov["attribution"] == f"Map data ©{datetime.now(timezone.utc).year} Google"
 
 
 def test_record_usage_rolls_months(monkeypatch, tmp_path):
@@ -899,6 +946,17 @@ def test_radar_is_given_longer_than_the_shared_ceiling(monkeypatch, tmp_path):
     assert tiles.get_provider("sentinel1~2026-10-06~151800").timeout == tiles.RADAR_TILE_TIMEOUT
 
 
+def test_a_radar_pass_is_credited_with_its_year(monkeypatch, tmp_path):
+    monkeypatch.setenv("AZIMUT_HOME", str(tmp_path))
+    config.save_settings(
+        {**config.DEFAULT_SETTINGS, "api_keys": {"sentinelhub": "inst-uuid"}, "sentinel1_layer": "RADAR"}
+    )
+    notice = "Contains modified Copernicus Sentinel data"
+    assert tiles.get_provider("sentinel1").attribution == notice
+    assert tiles.get_provider("sentinel1~2024-10-06~151800").attribution == f"{notice} 2024"
+    assert tiles.get_provider("sentinel1~2024-10-06").attribution == f"{notice} 2024"
+
+
 # -- what a provider says when it refuses -------------------------------------
 
 
@@ -958,7 +1016,7 @@ def test_a_credit_wider_than_the_image_goes_on_over_more_lines():
     assert wide.size == (900, 100 + tiles.ATTRIBUTION_BAND)
     # cut between the credits first, so each one reads whole
     font = tiles.ImageFont.load_default()
-    assert tiles._attribution_lines(text, font, 400) == [
+    assert tiles.attribution_lines(text, font, 400) == [
         "Esri, Maxar, Earthstar Geographics, and the GIS User Community",
         "Relief © Mapterhorn",
     ]

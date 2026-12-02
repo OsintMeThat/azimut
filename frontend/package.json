@@ -4,7 +4,7 @@
   "version": "0.1.2",
   "type": "module",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "calibrate:earth": "node calibration/earth.mjs",
     "guide:shots": "node guide/shots.mjs",
     "guide:hero": "node guide/hero.mjs",
+    "guide:news": "node guide/news.mjs",
     "check": "svelte-check --output human --threshold warning"
   },
   "devDependencies": {
@@ -30,6 +31,12 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
     "@fontsource/barlow-condensed": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/inter": "^5.3.0",
@@ -37,6 +44,7 @@
     "@fontsource/oxanium": "^5.2.8",
     "@fontsource/roboto-condensed": "^5.3.0",
     "@fontsource/source-serif-4": "^5.3.1",
+    "@lezer/highlight": "^1.2.5",
     "@mapbox/vector-tile": "^3.0.0",
     "@maplibre/maplibre-gl-style-spec": "^26.4.1",
     "dompurify": "^3.4.17",
@@ -44,8 +52,9 @@
     "konva": "^9.3.0",
     "maplibre-gl": "6.8.0",
     "marked": "^17.0.6",
-    "mermaid": "^11.16.1",
+    "mermaid": "^12.2.0",
     "pbf": "^5.1.2",
+    "pdfjs-dist": "^6.5.438",
     "polygon-clipping": "^0.15.7"
   }
 }

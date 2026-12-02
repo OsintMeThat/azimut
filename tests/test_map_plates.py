@@ -7,9 +7,11 @@ import zipfile
 
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 
 from azimut import layout
 from azimut.engine import ffmpeg, mapplates
+from azimut.engine import media as media_engine
 from azimut.workspace import Case
 
 
@@ -46,7 +48,7 @@ def test_a_plate_is_kept_as_its_layout_and_listed(client, owner):
     assert loaded["spec"]["elements"][0]["view"]["zoom"] == 12.4
     page = loaded["spec"]["page"]
     assert (page["paper"], page["orientation"], page["transparent"], page["background"]["kind"]) == ("a4", "landscape", False, "solid")
-    assert loaded["spec"]["time"] == {"at": None, "step": None, "trail": True, "since": None, "window": None, "hold": 1.0}
+    assert loaded["spec"]["time"] == {"at": None, "step": None, "trail": True, "since": None, "window": None, "hold": 1.0, "hours": None}
     listed = client.get(f"/api/cases/{owner}/map-plates").json()
     assert [(row["name"], row["maps"], row["thumb"]) for row in listed] == [("Situation", 1, None)]
     entity = Case.open(owner).find_entity(attr="spec", value=".mapplates/Situation.json")
@@ -568,6 +570,18 @@ def test_a_3d_map_keeps_its_tilt_its_heights_and_its_ridges(client, owner):
     assert map_["overlays"] == ["relief", "railway", "power", "seamarks"]
 
 
+def test_a_map_draws_its_layers_on_the_plate_s_day_unless_told_its_imagery_s(client, owner):
+    spec = plate_spec()
+    assert save(client, owner, spec=spec).status_code == 200
+    # a plate saved before the choice existed reads as it always has
+    assert client.get(f"/api/cases/{owner}/map-plates/Situation").json()["spec"]["elements"][0]["layers_on"] == "plate"
+    spec["elements"][0].update({"basemap": "esri-wayback", "release": 41, "layers_on": "imagery"})
+    assert save(client, owner, spec=spec, rename_from="Situation").status_code == 200
+    assert client.get(f"/api/cases/{owner}/map-plates/Situation").json()["spec"]["elements"][0]["layers_on"] == "imagery"
+    spec["elements"][0]["layers_on"] = "yesterday"
+    assert save(client, owner, spec=spec, rename_from="Situation").status_code == 422
+
+
 def test_a_transition_plays_its_frames_before_its_beat_holds(tmp_path):
     command = mapplates.tween_command("ffmpeg", tmp_path / "t%04d.png", 3, 24, tmp_path / "w.mp4")
     at = command.index(str(tmp_path / "t%04d.png"))
@@ -581,6 +595,32 @@ def test_a_transition_plays_its_frames_before_its_beat_holds(tmp_path):
     assert beats[1].tween == (0, 16)
     with pytest.raises(mapplates.ExportError):
         mapplates.read_beats(json.dumps([{"seconds": 1}, {"seconds": 1, "tween": [8, 16]}]), 2, 0, 16)
+
+
+def test_a_video_keeps_the_longest_transition_into_every_beat(client, owner, monkeypatch, tmp_path):
+    import tempfile
+
+    from azimut.api import mapplates as api_plates
+
+    # the longest a plate lets a transition run, into each of the most beats a video holds, all fit
+    longest = round(mapplates.MAX_TRANSITION_SECONDS * mapplates.TWEEN_FPS)
+    assert mapplates.MAX_TWEENS >= (mapplates.MAX_FRAMES - 1) * longest
+    with pytest.raises(ValidationError):
+        mapplates.Transitions(seconds=mapplates.MAX_TRANSITION_SECONDS + 0.1)
+    with pytest.raises(ValidationError):
+        mapplates.Step(id="s1", transition_seconds=mapplates.MAX_TRANSITION_SECONDS + 0.1)
+    beats = [{"seconds": 1}] + [{"seconds": 1, "tween": [index * longest, longest]} for index in range(mapplates.MAX_FRAMES - 1)]
+    read = mapplates.read_beats(json.dumps(beats), mapplates.MAX_FRAMES, 0, (mapplates.MAX_FRAMES - 1) * longest)
+    assert read[-1].tween == ((mapplates.MAX_FRAMES - 2) * longest, longest)
+    # what holds them on disk is their size in all, and past it the export says how to make it fit
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    frame = png(fmt="JPEG")
+    monkeypatch.setattr(mapplates, "MAX_TWEENS_TOTAL_BYTES", len(frame) * 2)
+    staged = stage(client, owner, "tweens", [frame] * 2).json()["staged"]
+    answer = stage(client, owner, "tweens", [frame], staged)
+    assert answer.status_code == 422
+    assert "smaller size, or with shorter transitions" in answer.json()["detail"]
+    assert staged not in api_plates._staged
 
 
 def test_only_a_video_plays_transitions(client, owner):
@@ -644,6 +684,23 @@ def test_a_plate_keeps_the_days_its_video_skips(client, owner):
     data = mapplates.template_of(spec)
     assert "skipped" not in data
     assert client.post("/api/templates/map", json={"name": "Skips", "data": {**data, "skipped": ["2026-10-13"]}}).status_code == 422
+
+
+def test_a_plate_keeps_whether_it_plays_hour_by_hour_and_the_hour_of_a_folded_step(client, owner):
+    # day by day, a step made on an hour waits under its day, keeping that hour
+    spec = plate_spec(time={"hours": False}, steps={"2026-10-15": [{"id": "s1"}, {"id": "s2", "hour": "08:30"}]})
+    saved = save(client, owner, spec=spec)
+    assert saved.status_code == 200, saved.text
+    loaded = client.get(f"/api/cases/{owner}/map-plates/Situation").json()["spec"]
+    assert loaded["time"]["hours"] is False
+    assert [step["hour"] for step in loaded["steps"]["2026-10-15"]] == [None, "08:30"]
+    # a plate saved before the choice says nothing, and reads as its work says
+    assert save(client, owner, title="Before", spec=plate_spec()).status_code == 200
+    assert client.get(f"/api/cases/{owner}/map-plates/Before").json()["spec"]["time"]["hours"] is None
+    for hour in ("8:30", "24:00", "08:60", "08:30:00"):
+        assert save(client, owner, spec=plate_spec(steps={"2026-10-15": [{"id": "s1", "hour": hour}]})).status_code == 422
+    # a template plays nothing of a case: it keeps no such choice
+    assert mapplates.template_of(spec)["time"] == {}
 
 
 def test_a_plate_draws_a_bounded_number_of_maps(client, owner):
@@ -887,6 +944,24 @@ def test_a_map_s_layer_keeps_what_it_stands_for_and_its_fill():
             mapplates.FrameLayer.model_validate({"name": "front", **bad})
 
 
+def test_a_map_s_layer_keeps_the_features_hidden_on_it_and_the_days_it_runs_between(client, owner):
+    entry = {"name": "front", "hidden": [], "hidden_features": ["4f2a", "~Strike@2.35000,48.86000"], "start": "2026-10-05", "end": "2026-10-20"}
+    spec = plate_spec()
+    spec["elements"][0]["layers"] = [entry]
+    assert save(client, owner, "Hidden", spec).status_code == 200
+    kept = client.get(f"/api/cases/{owner}/map-plates/Hidden").json()["spec"]["elements"][0]["layers"][0]
+    assert (kept["hidden_features"], kept["start"], kept["end"]) == (entry["hidden_features"], "2026-10-05", "2026-10-20")
+    bare = mapplates.FrameLayer.model_validate({"name": "front"})
+    assert (bare.start, bare.end) == (None, None)
+    # one day is a period too, and either end stands alone
+    for fine in ({"start": "2026-10-05", "end": "2026-10-05"}, {"end": "2026-10-20"}):
+        mapplates.FrameLayer.model_validate({"name": "front", **fine})
+    for bad in ({"start": "5 Oct"}, {"start": "2026-10-05T12:00"}, {"end": "20 Oct"}, {"start": "2026-10-20", "end": "2026-10-05"},
+                {"hidden_features": [""]}, {"hidden_features": ["x" * 201]}, {"hidden_features": ["k"] * 501}):
+        with pytest.raises(ValueError):
+            mapplates.FrameLayer.model_validate({"name": "front", **bad})
+
+
 def test_a_map_keeps_the_country_it_lights_and_how_it_draws_the_rest_back():
     spot = mapplates.Spotlight.model_validate({"country": "Ukraine", "dim": 0.4, "mode": "fade"})
     assert (spot.country, spot.dim, spot.mode) == ("Ukraine", 0.4, "fade")
@@ -937,3 +1012,138 @@ def test_a_country_focus_stands_on_its_map_s_ground_and_a_template_leaves_it():
         mapplates.PlateSpec.model_validate({**spec, "elements": [spec["elements"][0], {**focus, "of": None}]})
     # the country is the case's place: a template keeps none
     assert [element["kind"] for element in mapplates.template_of(spec)["elements"]] == ["map"]
+
+
+# -- a page filed in the case, for a note to show -----------------------------------------
+
+
+def figure(client, owner, name="Situation", size=(400, 300), colour=(240, 240, 240), **form):
+    data = {"filename": "Situation, 2026-03-02", "day": "2026-03-02", "step": "step1", "attribution": "Esri, Maxar", **form}
+    return client.post(f"/api/cases/{owner}/map-plates/{name}/figure", data=data,
+                       files={"frame": ("page.png", io.BytesIO(png(size, colour)), "image/png")})
+
+
+def test_a_page_is_filed_in_the_case_as_a_picture_that_names_its_plate_day_and_step(client, owner):
+    save(client, owner)
+    filed = figure(client, owner)
+    assert filed.status_code == 200, filed.text
+    case = Case.open(owner)
+    entity = case.find_entity(attr="path", value=filed.json()["path"])
+    assert entity["type"] == "media" and entity["id"] == filed.json()["entity"]
+    attrs = entity["attrs"]
+    assert (attrs["plate_spec"], attrs["plate_day"], attrs["plate_step"]) == (".mapplates/Situation.json", "2026-03-02", "step1")
+    source = media_engine.read_item(case, filed.json()["path"])["source"]
+    assert (source["type"], source["plate"], source["kind"], source["attribution"]) == (
+        "map-plate", ".mapplates/Situation.json", "page", "Esri, Maxar")
+    # it is a real PNG of the page the browser drew
+    assert Image.open(case.resolve_inside(filed.json()["path"])).size == (400, 300)
+
+
+def test_the_same_page_put_twice_is_one_figure_and_a_changed_plate_is_another(client, owner):
+    save(client, owner)
+    first = figure(client, owner, reuse="true")
+    again = figure(client, owner, reuse="true")
+    assert again.json()["reused"] is True and again.json()["entity"] == first.json()["entity"]
+    # another day, another step, another size, each is another picture
+    assert figure(client, owner, reuse="true", day="2026-03-03").json().get("reused") is None
+    assert figure(client, owner, reuse="true", step="step2").json().get("reused") is None
+    assert figure(client, owner, reuse="true", size=(800, 600)).json().get("reused") is None
+    # the plate edited since is another picture of it
+    save(client, owner, spec=plate_spec(page={"paper": "a3"}), rename_from="Situation")
+    assert figure(client, owner, reuse="true").json().get("reused") is None
+    # without asking to reuse, a figure is filed every time
+    assert figure(client, owner).json().get("reused") is None
+
+
+def test_a_figure_is_refused_for_a_plate_that_is_not_saved_or_a_picture_that_is_not_one(client, owner):
+    assert figure(client, owner, name="Nothing").status_code == 404
+    save(client, owner)
+    refused = client.post(f"/api/cases/{owner}/map-plates/Situation/figure", data={"filename": "x"},
+                          files={"frame": ("page.png", io.BytesIO(b"not a picture"), "image/png")})
+    assert refused.status_code == 422
+
+
+def test_a_figure_follows_its_plate_to_a_new_name_and_names_what_it_shows_in_the_annex(client, owner):
+    from azimut.engine import notesources
+
+    save(client, owner)
+    filed = figure(client, owner)
+    renamed = save(client, owner, title="Front, October", rename_from="Situation")
+    case = Case.open(owner)
+    entity = case.find_entity(attr="path", value=filed.json()["path"])
+    assert entity["attrs"]["plate_spec"] == layout.map_plate_rel(renamed.json()["name"])
+    source = notesources.Reader(case).entity(entity["id"])
+    assert source.noun == "Map plate" and source.arrival == "made"
+    assert source.credit() == notesources.Credit("Map", "Esri, Maxar")
+    assert "Esri, Maxar" in notesources.details(source)
+
+
+def test_the_pixels_a_figure_is_drawn_at_stay_under_what_the_server_takes():
+    """`plateNote.js` holds a page filed for a note under this bound, so a large paper is
+    drawn a little coarser rather than refused: its number has to stay under the engine's."""
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("frontend/src/tools/plate/plateNote.js").read_text(encoding="utf-8")
+    found = re.search(r"MAX_FIGURE_PIXELS = ([\d_]+);", source)
+    assert found, "plateNote.js no longer names MAX_FIGURE_PIXELS"
+    assert int(found.group(1).replace("_", "")) <= mapplates.MAX_PAGE_PIXELS
+
+
+# -- an export filed in the case, for a post to carry ---------------------------------------
+
+
+def test_an_export_for_a_post_is_filed_in_the_case_naming_its_plate_and_never_written_out(client, owner):
+    save(client, owner)
+    filed = export(client, owner, "png", [png()], into="case", plate="Situation", day="2026-03-02", step="step1",
+                   attribution="Esri, Maxar · Made with Azimut")
+    assert filed.status_code == 200, filed.text
+    answer = filed.json()
+    assert answer["path"].startswith("media/") and answer["file"] == "Front line.png"
+    case = Case.open(owner)
+    entity = case.find_entity(attr="path", value=answer["path"])
+    assert entity["id"] == answer["entity"]
+    assert (entity["attrs"]["plate_spec"], entity["attrs"]["plate_day"], entity["attrs"]["plate_step"]) == (
+        ".mapplates/Situation.json", "2026-03-02", "step1")
+    source = media_engine.read_item(case, answer["path"])["source"]
+    assert (source["type"], source["plate"], source["kind"], source["attribution"]) == (
+        "map-plate", ".mapplates/Situation.json", "page", "Esri, Maxar · Made with Azimut")
+    # nothing went to the folder saved for views
+    assert not (case.path / "exports" / "Front line.png").exists()
+    # the same picture again is the file filed before
+    again = export(client, owner, "png", [png()], into="case", plate="Situation")
+    assert again.json()["reused"] is True and again.json()["entity"] == answer["entity"]
+    assert export(client, owner, "png", [png(colour=(0, 0, 0))], into="case", plate="Situation").json().get("reused") is None
+
+
+def test_a_played_plate_for_a_post_is_filed_as_its_gif_with_no_day_of_its_own(client, owner):
+    save(client, owner)
+    answer = played(client, owner, "gif", [png(colour=(200, 0, 0)), png(colour=(0, 0, 200))], into="case", plate="Situation",
+                    day="2026-03-02")
+    assert answer.status_code == 200, answer.text
+    case = Case.open(owner)
+    item = media_engine.read_item(case, answer.json()["path"])
+    assert item["kind"] == "image" and answer.json()["path"].endswith(".gif")
+    assert item["source"]["kind"] == "played" and "day" not in item["source"]
+    with Image.open(case.resolve_inside(answer.json()["path"])) as gif:
+        assert gif.n_frames == 2
+    # an evolution sheet says so
+    sheet = export(client, owner, "png", [png((800, 300))], into="case", plate="Situation", kind="sheet", day="2026-03-02")
+    assert media_engine.read_item(case, sheet.json()["path"])["source"]["kind"] == "sheet"
+    assert "plate_day" not in case.find_entity(attr="path", value=sheet.json()["path"])["attrs"]
+
+
+def test_an_export_for_a_post_needs_a_saved_plate_and_leaves_a_pdf_out(client, owner):
+    assert export(client, owner, "png", [png()], into="case", plate="Nothing").status_code == 404
+    assert export(client, owner, "png", [png()], into="case").status_code == 404
+    save(client, owner)
+    assert export(client, owner, "pdf", [png()], into="case", plate="Situation").status_code == 422
+    assert export(client, owner, "png", [png()], into="elsewhere", plate="Situation").status_code == 422
+
+
+def test_an_export_filed_for_a_post_follows_its_plate_to_a_new_name(client, owner):
+    save(client, owner)
+    filed = export(client, owner, "png", [png()], into="case", plate="Situation")
+    renamed = save(client, owner, title="Front, October", rename_from="Situation")
+    entity = Case.open(owner).find_entity(attr="path", value=filed.json()["path"])
+    assert entity["attrs"]["plate_spec"] == layout.map_plate_rel(renamed.json()["name"])

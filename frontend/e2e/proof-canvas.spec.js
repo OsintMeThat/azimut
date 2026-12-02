@@ -71,15 +71,17 @@ test('a panel rotates from its round handle and crops in place on double-click',
   const transformed = fixture.proofSaves[0].spec.panels[0];
   expect(transformed.natural).toEqual([640, 360]); // source pixels stay intact
   expect(Math.abs(transformed.rotation)).toBeGreaterThan(5);
-  expect(transformed.crop.w).toBeGreaterThan(0);
-  expect(transformed.crop.h).toBeGreaterThan(0);
-  expect(transformed.crop.w).toBeLessThan(640);
+  // cropped the way it is seen: square on the page, every source pixel kept under it
+  expect(transformed).not.toHaveProperty('crop');
+  expect(transformed.cut.w).toBeGreaterThan(0);
+  expect(transformed.cut.h).toBeGreaterThan(0);
 
-  // The reset takes the crop and leaves the turn: they are two statements.
+  // The reset takes the cut and leaves the turn: they are two statements.
   await page.getByRole('button', { name: 'Reset panel crop' }).click();
   await page.getByRole('button', { name: 'Save proof', exact: true }).click();
   await expect.poll(() => fixture.proofSaves.length).toBe(2);
   expect(fixture.proofSaves[1].spec.panels[0]).not.toHaveProperty('crop');
+  expect(fixture.proofSaves[1].spec.panels[0]).not.toHaveProperty('cut');
   expect(Math.abs(fixture.proofSaves[1].spec.panels[0].rotation)).toBeGreaterThan(5);
   fixture.expectNoUnexpectedRequests();
 });
@@ -629,9 +631,16 @@ test('Ctrl+C then Ctrl+V duplicates the selected annotation', async ({ page }) =
 test('a copied shape outranks a screenshot the clipboard was already holding', async ({ page }) => {
   // The two clipboards answer one chord, and the analyst copied the shape last.
   // Reading the system one first pasted an hour-old screenshot over their rectangle.
+  // This page is not let write to the system clipboard, so the copy stays in memory
+  // and the rule is that a copy made here without leaving the window came last
+  // (e2e/proof-clipboard.spec.js runs the same chord with the clipboard written).
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);
   await drawBox(page);
+  // Chromium refuses the write unasked; Firefox's test build allows it, so it is refused here too
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    configurable: true, value: () => Promise.reject(new DOMException('Write refused', 'NotAllowedError')),
+  }));
 
   await page.keyboard.press('Control+c');
   await sendPaste(page, { image: CLIPBOARD_PNG });
@@ -941,7 +950,7 @@ test('stamps a symbol, keeps the tool in hand, and saves it', async ({ page }) =
   const cy = box.y + box.height / 2;
 
   await page.getByTitle('Symbol (s)').click();
-  await page.getByRole('button', { name: 'Tank', exact: true }).click();
+  await page.getByRole('button', { name: 'Tank, flat', exact: true }).click();
 
   await page.mouse.click(cx - 60, cy);
   await expect(page.locator('.shape-row')).toHaveCount(1);
@@ -971,7 +980,7 @@ test('a solid symbol takes a colour and offers no stroke width', async ({ page }
   await expect(page.getByTitle('Annotation colour')).toBeVisible();
 
   await page.getByTitle('Symbol (s)').click();
-  await page.getByRole('button', { name: 'Vehicle', exact: true }).click();
+  await page.getByRole('button', { name: 'Vehicle, flat', exact: true }).click();
   await expect(page.getByTitle('Stroke width')).toBeVisible();
 });
 
@@ -990,7 +999,7 @@ test('panels stay resizable and movable once a symbol tool exists', async ({ pag
   await expect(page.locator('.konva canvas').first()).toBeVisible();
 
   await page.getByTitle('Symbol (s)').click();
-  await page.getByRole('button', { name: 'Drone', exact: true }).click();
+  await page.getByRole('button', { name: 'Drone, flat', exact: true }).click();
   await page.getByTitle('Select / move (v)').click();
   await page.locator('.panel-thumb').click();
 

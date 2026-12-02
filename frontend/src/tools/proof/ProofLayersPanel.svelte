@@ -4,6 +4,7 @@
   import { iconByName } from '../../lib/proofIcons.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { shortcut } from '../../lib/keys.js';
+  import { isPublishedProof } from '../../lib/composer.js';
 
   let {
     proof,
@@ -41,6 +42,8 @@
     kindLabel,
     duplicateShape,
     deleteShape,
+    // `(shape, on)`: hold a zoom inset in place, or let it go
+    setLocked,
     markDirty,
   } = $props();
 
@@ -78,16 +81,26 @@
   const surfaceNames = $derived.by(() => {
     const names = new Map([['page', 'Page']]);
     proof.panels.forEach((panel, at) => names.set(panel.id, `P${at + 1}`));
+    // a published proof has no panel, so its pictures take the same numbers
+    (proof.published ?? []).forEach((picture, at) => names.set(picture.id, `P${at + 1}`));
     proof.pastes.forEach((paste, at) => names.set(paste.id, `I${at + 1}`));
+    // the marks drawn over a zoom inset's enlargement are on it, Z1, Z2, in the stack's order
+    proof.shapes.filter((shape) => shape.kind === 'zoom').forEach((inset, at) => names.set(inset.id, `Z${at + 1}`));
     return names;
   });
   const manySurfaces = $derived(new Set(proof.shapes.map((shape) => shape.panel)).size > 1);
+  // A picture as published: no panel to add, lay out or caption, and no legend.
+  const asPublished = $derived(isPublishedProof(proof));
 
   /** What a row is on: its picture, the page, or for a line the pictures its ends hold to. */
   function onWhat(shape) {
     if (!shape.ends?.some(Boolean)) {
       const name = surfaceNames.get(shape.panel) ?? '–';
-      return { short: name, long: shape.panel === 'page' ? 'Free on the page' : `Drawn on ${name}` };
+      const inset = proof.shapes.some((other) => other.id === shape.panel);
+      return {
+        short: name,
+        long: shape.panel === 'page' ? 'Free on the page' : inset ? `Drawn on zoom inset ${name.slice(1)}` : `Drawn on ${name}`,
+      };
     }
     const names = shape.ends.map((tie) => (tie ? surfaceNames.get(tie.panel) ?? '–' : 'Page'));
     return { short: names.join('→'), long: `From ${names[0]} to ${names[1]}` };
@@ -144,17 +157,19 @@
      thickness 0 or the cross takes it away. -->
 
 <!-- The crop button is the keyboard-accessible counterpart to double-clicking
-     an image. Rotation lives on the canvas as the round selection handle. -->
+     an image. Rotation lives on the canvas as the round selection handle. A turned
+     image is cut square on the page (`cut`) rather than cropped, and its reset
+     takes either back. -->
 {#snippet transformControl(item, label)}
   <div class="transform-ctl">
     <button
       class="btn btn-ghost btn-sm"
-      class:active={!!item.crop}
+      class:active={!!(item.crop || item.cut)}
       title={`Crop ${label}`}
       aria-label={`Crop ${label}`}
       onclick={() => openCrop(item)}
     ><Icon name="crop" size={13} /></button>
-    {#if item.crop}
+    {#if item.crop || item.cut}
       <button
         class="btn btn-ghost btn-sm"
         title={`Reset ${label} crop`}
@@ -165,7 +180,30 @@
   </div>
 {/snippet}
 
-<div class="side-title-row" style="margin-top: 14px" data-guide="proof.panels">
+{#if asPublished}
+<!-- The proof is the picture as it was published, so it has nothing to lay out. -->
+<div class="side-title-row" data-guide="proof.panels">
+  <span class="side-title">
+    <span>{proof.published.length > 1 ? 'Published pictures' : 'Published picture'}
+      {#if proof.published.length > 1}<span class="count">{proof.published.length}</span>{/if}</span>
+  </span>
+</div>
+<div class="none">Shown as it was published: no panels, captions or legend.</div>
+{#each proof.published as picture (picture.id)}
+  <div class="panel-row card published-row">
+    {#if picture.img}<img src={picture.img.src} alt="" />{/if}
+    <div class="published-facts">
+      <span>{picture.sourceNatural?.[0] ?? picture.natural[0]} × {picture.sourceNatural?.[1] ?? picture.natural[1]} px</span>
+      {#if picture.url}
+        <a href={picture.url} target="_blank" rel="noreferrer" title="Open the post that published it">
+          <Icon name="external" size={12} /> Post
+        </a>
+      {/if}
+    </div>
+  </div>
+{/each}
+{:else}
+<div class="side-title-row" data-guide="proof.panels">
   <button class="side-title collapsible" onclick={() => (collapsed.panels = !collapsed.panels)}>
     <span>
       <Icon name={collapsed.panels ? 'chevronRight' : 'chevronDown'} size={13} />
@@ -250,6 +288,7 @@
     </div>
   {/each}
 {/if}
+{/if}
 
 <!-- Overlays: images this proof owns, laid over the composition. They are not
      panels, so they never join a row, claim no source, and stay out of the case. -->
@@ -302,6 +341,7 @@
   {/each}
 {/if}
 
+{#if !asPublished}
 <button
   class="side-title collapsible spaced"
   onclick={() => (collapsed.annotations = !collapsed.annotations)}
@@ -336,6 +376,7 @@
       />
     </div>
   {/each}
+{/if}
 {/if}
 
 <button
@@ -418,6 +459,16 @@
         <!-- Numbered by where the row sits, so the count follows the eye down
              the list rather than the array underneath it. -->
         <span class="el-label">{rowLabel(shape)} <span class="el-id">#{seat + 1}</span></span>
+      {/if}
+      {#if shape.kind === 'zoom'}
+        <!-- Held in place: no press or drag on the canvas moves it, and the marks over it stay on it. -->
+        <button
+          class="btn btn-ghost btn-sm lock"
+          class:on={shape.locked === true}
+          title={shape.locked === true ? 'Unlock position' : 'Lock position'}
+          aria-pressed={shape.locked === true}
+          onclick={(event) => { event.stopPropagation(); setLocked(shape, shape.locked !== true); }}
+        ><Icon name={shape.locked === true ? 'lock' : 'unlock'} size={13} /></button>
       {/if}
       <button
         class="btn btn-ghost btn-sm"
@@ -551,6 +602,15 @@
     font-variant-numeric: tabular-nums;
   }
   .none { font-size: var(--fs-xs); color: var(--text-3); padding: 2px 2px 8px; }
+  .published-facts {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .published-facts a { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
   .anno-row {
     display: flex;
     align-items: center;
@@ -622,6 +682,10 @@
   .shape-row.landing { box-shadow: inset 0 -2px 0 var(--accent); }
   .shape-row.landing.from-below { box-shadow: inset 0 2px 0 var(--accent); }
   .chip { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  /* An unlocked inset's lock waits for the hover; a locked one keeps it, in the accent. */
+  .lock { opacity: 0; }
+  .shape-row:hover .lock, .shape-row:focus-within .lock, .lock:focus-visible { opacity: 0.7; }
+  .lock.on { opacity: 1; color: var(--accent); }
   .on-what {
     flex-shrink: 0;
     padding: 0 4px;

@@ -17,6 +17,7 @@
  * Pure: text in, readings out. No DOM, no case, no fetch, and no import from
  * `lib/sheet.js` — that one imports this, and the arrow points one way.
  */
+import { MONTH_NAMES, dayParts, readAmount, readDay } from './cellRead.js';
 
 /** Every role a column may hold. Mirrors `engine/sheetroles.ROLE_KINDS`. `url` is the
  *  column a promotion files as sources, `row` points at another row of the same sheet,
@@ -94,6 +95,67 @@ export function pictureRef(cell) {
   if (url) return { kind: 'url', value: url };
   const path = picturePath(cell);
   return path ? { kind: 'case', value: path } : null;
+}
+
+/** A cell holding one Notebook chip and nothing else. Mirrors `engine/sheets.CHIP_CELL`. */
+const CHIP_CELL = /^\[\[(media|entity):([A-Za-z0-9_-]+)(?:\|([^\]\n]*))?\]\](?:\{[^}\n]*\})?$/;
+
+/**
+ * A chip the cell still holds as text, as `{ id, label }`, or null.
+ *
+ * The engine reads a chip as the sheet's own link on every save and every read
+ * (`engine/sheets.adopt_chips`), so a cell only holds one for the moment between a paste
+ * and the save that settles it. The grid shows its label meanwhile, never the code.
+ */
+export function chipOf(cell) {
+  const found = CHIP_CELL.exec(String(cell ?? '').trim());
+  return found ? { id: found[2], label: (found[3] ?? '').trim() || found[2] } : null;
+}
+
+/** The words a cell shows: its text, or a chip's label. */
+export function cellWords(cell) {
+  return chipOf(cell)?.label ?? cell;
+}
+
+/** The ids the cells of a sheet's `picture` columns link. Mirrors `engine/sheets.picture_links`. */
+export function pictureLinks(meta) {
+  const columns = new Set(
+    Object.entries(meta?.roles ?? {})
+      .filter(([, role]) => role?.kind === 'picture')
+      .map(([name]) => name),
+  );
+  if (!columns.size) return [];
+  const found = new Set();
+  for (const cells of Object.values(meta?.links ?? {})) {
+    for (const [name, id] of Object.entries(cells ?? {})) if (columns.has(name) && id) found.add(id);
+  }
+  return [...found];
+}
+
+/**
+ * What a `picture` cell draws, or null.
+ *
+ * A cell linked to a picture of the case draws that picture's thumbnail under its words,
+ * `pictures` being what the read answers for each linked id (`engine/sheets.picture_info`).
+ * A video the case holds no still of has no file to draw, so it shows as a chip. With no
+ * link it is the address or the case path it holds (`pictureRef`), as before.
+ *
+ * Answers `{ kind, value, label, id, video }`: `kind` is `case` (a case file), `url` (an
+ * address) or `chip`; `value` the file or the address.
+ */
+export function cellPicture(cell, linked, pictures) {
+  const chip = chipOf(cell);
+  const id = chip?.id ?? linked ?? null;
+  const label = chip?.label ?? String(cell ?? '');
+  const known = id ? pictures?.[id] : null;
+  if (known) {
+    const video = known.kind === 'video';
+    if (known.thumb) return { kind: 'case', value: known.thumb, label: label || known.label, id, video };
+    return { kind: 'chip', value: '', label: label || known.label, id, video };
+  }
+  if (chip) return { kind: 'chip', value: '', label, id, video: false };
+  const shot = pictureRef(cell);
+  return shot ? { ...shot, label: shot.value, id: linked ?? null, video: false } : null;
 }
 
 /** The state vocabulary a column starts with. Ordered, least done first: that order
@@ -430,7 +492,8 @@ export function detectRole(values) {
   // definition, and a column of coordinates with `To be found` in a third of its rows is
   // still a column of coordinates.
   if (share((value) => parseLatLon(value)) >= 0.66) return 'latlon';
-  if (share((value) => parseWhen(value)) >= 0.66) return 'when';
+  // a bare year reads as a moment, and is as often an amount (1200, 1500): it never makes a column one
+  if (share((value) => { const read = parseWhen(value); return Boolean(read) && !/^\d{4}$/.test(read.text); }) >= 0.66) return 'when';
   // Suggested off the extension alone, and never off "it is a URL": a column of sources
   // is URLs too, and turning one into a wall of thumbnails would fetch forty pages the
   // analyst never asked for.
@@ -463,7 +526,8 @@ const NUMBER_CELL = /^[~≈<>±]?\s*([+-]?[\d\u00a0 ']*\d(?:[.,]\d+)?)\s*%?$/;
  */
 export function parseNumber(text) {
   const match = String(text ?? '').trim().match(NUMBER_CELL);
-  if (!match) return null;
+  // past its own grammar, the one reader of a cell the charts read: `1 200 €`, `at least 60`, `٦٠`
+  if (!match) return readAmount(text)?.value ?? null;
   const digits = match[1].replace(/[\u00a0 ']/g, '').replace(',', '.');
   const value = Number(digits);
   return Number.isFinite(value) ? value : null;
@@ -563,6 +627,10 @@ const DECIMAL_PAIR =
   /^\s*([+-]?\d{1,3}(?:[.,]\d+)?)\s*°?\s*([NnSs])?(\s*[,;/]\s*|\s+)([+-]?\d{1,3}(?:[.,]\d+)?)\s*°?\s*([EeWw])?\s*$/;
 const DMS =
   /(\d{1,3})\s*°\s*(\d{1,2})?\s*['′]?\s*([\d.]+)?\s*["″]?\s*([NnSsEeWw])/g;
+/** What a register writes around a point it is not sure of: `~` before it, and how far
+ *  off it may be after it, `(±450 m)`. Mirrors `engine/sheetroles` (`_APPROX`, `_RADIUS`). */
+const APPROX = /^\s*[~≈]\s*/;
+const RADIUS = /\s*\(?\s*±\s*(\d{1,6}(?:[.,]\d+)?)\s*(km|m)\s*\)?\s*$/i;
 
 function decimals(text) {
   const at = String(text).replace(',', '.').indexOf('.');
@@ -589,9 +657,20 @@ function signed(value, hemisphere, negatives) {
  * A comma is a decimal mark, so `48,8` is one number rather than two coordinates. It
  * separates a pair only where it cannot be decimal: a space after it, a hemisphere letter,
  * or a full stop already doing the job. Mirrors `engine/sheetroles.parse_latlon`.
+ *
+ * A register's hedges are read, not refused: `~12.7590, 43.4950 (±450 m)` is the point its
+ * writer could give and how far off they say it may be. `approx` is the `~`, `radius` the
+ * metres after `±` (null when the cell says nothing of it), and `hedge` the words around
+ * the pair as written, which a rewrite keeps.
  */
 export function parseLatLon(text) {
-  const body = String(text ?? '').trim();
+  let body = String(text ?? '').trim();
+  const approx = APPROX.test(body);
+  body = body.replace(APPROX, '');
+  const hedge = body.match(RADIUS);
+  const radius = hedge ? Number(hedge[1].replace(',', '.')) * (hedge[2].toLowerCase() === 'km' ? 1000 : 1) : null;
+  const said = { approx, radius, hedge: hedge ? hedge[0].trim() : '' };
+  if (hedge) body = body.slice(0, hedge.index).trimEnd();
   if (!body) return null;
 
   const pair = body.match(DECIMAL_PAIR);
@@ -606,6 +685,7 @@ export function parseLatLon(text) {
       lon,
       decimals: Math.min(decimals(rawLat), decimals(rawLon)),
       outOfBounds: Math.abs(lat) > 90 || Math.abs(lon) > 180,
+      ...said,
     };
   }
 
@@ -625,6 +705,7 @@ export function parseLatLon(text) {
       lon: lon.value,
       decimals: 4,
       outOfBounds: Math.abs(lat.value) > 90 || Math.abs(lon.value) > 180,
+      ...said,
     };
   }
   return null;
@@ -641,7 +722,9 @@ export function precisionMetres(places) {
  *  analyst asks for, and it lands in the undo stack like any other. */
 export function formatLatLon(point, places = 5) {
   if (!point) return '';
-  return `${point.lat.toFixed(places)}, ${point.lon.toFixed(places)}`;
+  // a hedge the cell wrote stays with the point: `~` before it, `(±450 m)` after it
+  const pair = `${point.lat.toFixed(places)}, ${point.lon.toFixed(places)}`;
+  return `${point.approx ? '~' : ''}${pair}${point.hedge ? ` ${point.hedge}` : ''}`;
 }
 
 const EARTH_M = 6_371_000;
@@ -715,7 +798,6 @@ export function offsetMoment(anchorAt, seconds) {
 
 const SLASH = /^(\d{1,4})[/.-](\d{1,2})[/.-](\d{2,4})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
-const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 const RFC = /^(?:\w{3},\s*)?(\d{1,2})\s+(\w{3})\w*\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/i;
 
 /**
@@ -757,10 +839,30 @@ function utc(year, month, day, hour = 0, minute = 0, second = 0) {
  * the binder's `Local time` column holds `01:57` for an event whose date lives in the
  * sheet's title, and inventing a date for it would be inventing evidence. `shape` says
  * which of the two a reading is, and `key` sorts within its own shape.
+ *
+ * A cell in none of those shapes is read as the charts read a day (`lib/cellRead.js`), in
+ * any language, at its precision: `5 mars 2026` is `2026-03-05`, `mars 2026` is `2026-03`,
+ * `2026` is `2026`. Only with its year, for the same reason a clock gets no date. A cell in
+ * one of them that does not hold stays unread: `03/13/2026` in a column that writes the day
+ * first is a question for the analyst, not a month-first day.
  */
 export function parseWhen(text, role = {}) {
   const body = String(text ?? '').trim();
   if (!body) return null;
+  const own = ownWhen(body, role);
+  return own === undefined ? cellWhen(body) : own;
+}
+
+function cellWhen(body) {
+  const read = readDay(body);
+  if (!read?.year) return null;
+  const { year, month, day } = dayParts(read);
+  const size = { day: 10, month: 7, year: 4 }[read.precision];
+  return { shape: 'moment', key: Date.UTC(year, month - 1, day), text: read.date.slice(0, size) };
+}
+
+/** The binders' shapes: a reading, null for a cell in one of them that does not hold, undefined for none. */
+function ownWhen(body, role) {
   const dayFirst = role.dayFirst === undefined ? true : Boolean(role.dayFirst);
 
   const clock = body.match(CLOCK);
@@ -776,7 +878,7 @@ export function parseWhen(text, role = {}) {
 
   const rfc = body.match(RFC);
   if (rfc) {
-    const month = MONTHS.indexOf(rfc[2].slice(0, 3).toLowerCase()) + 1;
+    const month = MONTH_NAMES.findIndex((name) => name.toLowerCase() === rfc[2].slice(0, 3).toLowerCase()) + 1;
     if (month) {
       if (!clockHolds(Number(rfc[4] ?? 0), Number(rfc[5] ?? 0), Number(rfc[6] ?? 0))) return null;
       const key = utc(Number(rfc[3]), month, Number(rfc[1]), Number(rfc[4] ?? 0), Number(rfc[5] ?? 0), Number(rfc[6] ?? 0));
@@ -803,7 +905,7 @@ export function parseWhen(text, role = {}) {
       text: new Date(key).toISOString().slice(0, hour ? 16 : 10),
     };
   }
-  return null;
+  return undefined;
 }
 
 /**

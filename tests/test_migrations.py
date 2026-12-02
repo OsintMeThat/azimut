@@ -11,7 +11,7 @@ from contextlib import closing
 
 import pytest
 import fullcase
-from legacy_case import rewind_case, unwrap_case, write_legacy_json_case
+from legacy_case import POST_WRAPPER_DIRS, rewind_case, unwrap_case, write_legacy_json_case
 
 from azimut import caselayout, config, layout, workspace
 from azimut.sqlite_backend import SQLITE_SCHEMA
@@ -419,6 +419,37 @@ def test_a_flattened_group_still_restores_to_its_original_path(tmp_workspace):
     assert not (opened.trash_dir / group_id).exists()
 
 
+def test_flattening_moves_nothing_from_outside_the_group(tmp_workspace, tmp_path):
+    """A journal naming a path that climbs out, or a group that is no folder name, is left
+    alone: the flattening only ever moves files the Trash itself put in the group."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not the case's\n", encoding="utf-8")
+    case = Case.create("Journal that climbs")
+    group_id = _mirrored_trash_group(case, "media/clip.mp4", b"payload")
+    group = case.get_trash_group(group_id)
+    payload = {**group["payload"], "files": ["media/clip.mp4", str(outside), "../../../outside.txt"]}
+    with closing(sqlite3.connect(case.db_path)) as conn:
+        conn.execute("UPDATE trash SET payload_json = ? WHERE id = ?", (json.dumps(payload), group_id))
+        conn.commit()
+    manifest = case.read()
+    manifest["azimut"]["schema"] = workspace.STORAGE_SCHEMA
+    case._write_json(manifest)
+
+    opened = Case.open(case.id)
+
+    assert outside.read_text(encoding="utf-8") == "not the case's\n"
+    assert (opened.trash_dir / group_id / "0").read_bytes() == b"payload"
+    assert not (opened.trash_dir / group_id / "1").exists()
+
+
+def test_a_slot_the_trash_never_gives_is_refused(tmp_workspace, tmp_path):
+    outside = tmp_path / "elsewhere.txt"
+    outside.write_text("theirs\n", encoding="utf-8")
+    with pytest.raises(CaseError, match="slot"):
+        trash_engine._moved({"files": ["media/x.txt"], "slots": [str(outside)]})
+    assert trash_engine._moved({"files": ["media/x.txt"], "slots": ["0"]}) == [("media/x.txt", "0")]
+
+
 def test_migrating_twice_leaves_the_slots_alone(tmp_workspace):
     """Idempotence, because an interrupted upgrade reopens and runs again."""
     case = Case.create("Migrated twice")
@@ -436,6 +467,16 @@ def test_migrating_twice_leaves_the_slots_alone(tmp_workspace):
 
 
 # -- folder normalizer: the tool's files move into `azimut/` ----------------
+
+
+def test_every_case_folder_is_known_to_the_rewind_as_old_or_born_after_the_wrapper():
+    """A folder the layout gains is either one a flat case already had (moved by the
+    wrapper) or one born after it (`POST_WRAPPER_DIRS`, never at a case root). One that
+    is neither is rewound to the root, where the wrapper rightly leaves it as the
+    analyst's own: `.posts` broke four migration tests that way."""
+    before = set(layout.UNWRAPPED_ENTRIES) | set(layout.PRE_HIDDEN_DIRS.values())
+    assert set(layout.CASE_SUBDIRS) - before - POST_WRAPPER_DIRS == set()
+    assert POST_WRAPPER_DIRS <= set(layout.CASE_SUBDIRS), "a folder the layout no longer makes"
 
 
 def test_open_wraps_a_flat_case_and_keeps_every_artifact(tmp_workspace):

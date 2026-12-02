@@ -7,7 +7,9 @@
  *     answer for later checks);
  *  2. relays the app's requests to the background worker and hands its answer
  *     back — capture, publish, reverse search, and the two the update
- *     button needs.
+ *     button needs — and the ones the worker hands the app: a map panel's
+ *     Make the proof, and what a hand-off to X or Bluesky caught or where it
+ *     stopped.
  *
  * The app keeps all judgment: registration, cropping, filing. The bridge
  * never touches the backend and never sees the pairing token — the app files
@@ -44,11 +46,51 @@
   // version: say so rather than waiting to be asked.
   post({ type: "bridge-hello", version: VERSION });
 
-  // The popup announces itself when opened on this tab: that click granted
-  // activeTab, so the app's Capture button works from now on. Relay it so the
-  // app can say "you're set — press Capture again".
+  // A press on the toolbar button on this tab granted activeTab, so the app's
+  // Capture button works from now on. Relay it so the app can say "you're set,
+  // press Capture again". The pairing popup's "Open it" asks the app for the
+  // Settings tab that holds the token.
   api.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === "app-activated" && current()) post({ type: "activated" });
+    if (!current()) return;
+    if (msg?.type === "app-activated") post({ type: "activated" });
+    if (msg?.type === "app-pairing") post({ type: "open-pairing" });
+  });
+
+  // A map panel's Make the proof, handed over by the worker (`background.js`,
+  // `scene-proof`): the scene goes to the page, and the page's answer back. It comes
+  // from the worker only, never from the page, which is why it is not a relay below.
+  // A page still loading says nothing, and the worker asks again.
+  const ANSWER_MS = 1500;
+  const answers = new Map(); // what each scene handed over waits to hear back
+  let handed = 0;
+  api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type !== "scene-proof" || !current()) return false;
+    const id = `scene-${generation}-${++handed}`;
+    const timer = setTimeout(() => reply({ ok: false, error: "Azimut did not answer" }), ANSWER_MS);
+    function reply(answer) {
+      clearTimeout(timer);
+      answers.delete(id);
+      sendResponse(answer);
+    }
+    answers.set(id, reply);
+    post({ type: "scene-proof", id, scene: msg.scene });
+    return true; // answered once the page has
+  });
+
+  // What a hand-off to X or Bluesky tells the app afterwards (`background.js`, "what
+  // was sent"): the link of the post just sent, for the app to offer, and where a
+  // hand-off stopped. From the worker only, like a scene above, and never relayed
+  // from the page. Only the named fields cross, and the page answers nothing.
+  const TOLD = {
+    "post-link-caught": ["caseId", "draft", "url", "site", "at"],
+    "post-handoff-report": ["caseId", "draft", "error", "report", "from"],
+  };
+  api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    const fields = TOLD[msg?.type];
+    if (!fields || !current()) return false;
+    post({ type: msg.type, ...Object.fromEntries(fields.map((name) => [name, msg[name] ?? null])) });
+    sendResponse({ ok: true });
+    return false;
   });
 
   // What the app may ask for, and what the answer is called coming back. The
@@ -56,7 +98,8 @@
   const RELAYS = {
     // screen pixels for the Google basemap's Capture button
     capture: { send: () => ({ type: "capture-tab" }), reply: "capture-result" },
-    // Geo Report's Publish: the thread, as paths and text. The worker reads the
+    // Post's Publish and Reply under the source: the thread, as paths and text, and
+    // for a reply the source post's address. The worker reads the
     // files from the app itself, so nothing of the case and nothing of the
     // pairing token passes through here.
     "post-handoff": {
@@ -140,6 +183,13 @@
     }
     if (msg.type === "map-link") {
       onLink(msg);
+      return;
+    }
+    if (msg.type === "scene-proof-result") {
+      const taken = msg.ok === true;
+      answers.get(msg.id)?.(
+        taken ? { ok: true } : { ok: false, refused: msg.refused === true, error: String(msg.error || "Azimut refused") }
+      );
       return;
     }
 

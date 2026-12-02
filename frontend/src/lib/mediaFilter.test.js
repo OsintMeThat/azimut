@@ -6,6 +6,7 @@ import {
   isGenericImage,
   isBroughtIn,
   isMadeHere,
+  isMarkable,
   MEDIA_CATEGORIES,
   isSatelliteMedia,
   mediaDisplayKind,
@@ -25,6 +26,29 @@ const item = (extra = {}) => ({
   size: 100,
   added_at: '2026-07-01T10:00:00Z',
   ...extra,
+});
+
+describe('what can be marked to geolocate', () => {
+  it('takes a picture or a video the analyst holds, a collage and an adjusted copy included', () => {
+    expect(isMarkable({ kind: 'image', source: { type: 'upload' } })).toBe(true);
+    expect(isMarkable({ kind: 'image', source: { type: 'clipboard' } })).toBe(true);
+    expect(isMarkable({ kind: 'video', source: { type: 'download' } })).toBe(true);
+    expect(isMarkable({ kind: 'image' })).toBe(true);
+    expect(isMarkable({ kind: 'image', source: { type: 'inspect', op: 'collage' } })).toBe(true);
+  });
+
+  it('leaves out what is not a picture or a video', () => {
+    expect(isMarkable({ kind: 'audio', source: { type: 'upload' } })).toBe(false);
+    expect(isMarkable({ kind: 'file', source: { type: 'upload' } })).toBe(false);
+    expect(isMarkable(null)).toBe(false);
+  });
+
+  it('leaves out a frame of a video, which belongs to its scenes, and what the app drew of a place', () => {
+    expect(isMarkable({ kind: 'image', source: { type: 'inspect', op: 'frame', from: 'media/a.mp4', time: 3 } })).toBe(false);
+    for (const type of ['satellite', 'screenshot', 'compare', 'horizon']) {
+      expect(isMarkable({ kind: 'image', source: { type } }), type).toBe(false);
+    }
+  });
 });
 
 describe('matchesQuery', () => {
@@ -109,7 +133,7 @@ describe('the shared facet list', () => {
   // on a large case and counts them itself on a small one, and the reference
   // picker counts them again, so a facet added on one side has to exist on both.
   const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-  const quoted = (text) => [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+  const quoted = (text) => [...text.matchAll(/"([a-z_-]+)"/g)].map((m) => m[1]);
 
   it('has the server categories, in the server order', () => {
     const rows = read('../../../src/azimut/store/rows.py');
@@ -125,6 +149,7 @@ describe('the shared facet list', () => {
       ...quoted(links.match(/^PRODUCED_HERE: .* = \(([^)]*)\)/m)[1]),
     ];
     expect(types).toContain('compare');
+    expect(types).toContain('map-plate');
     for (const type of types) expect(isMadeHere({ source: { type } }), type).toBe(true);
   });
 
@@ -293,6 +318,9 @@ describe('what the case made, apart from what it collected', () => {
     expect(isMadeHere(grabbed)).toBe(true);
     // A Compare render and a kept Detect finding: before/after the app drew.
     expect(isMadeHere(item({ source: { type: 'compare' } }))).toBe(true);
+    // What a note's Add files: a Map plate's page and a Graph or Timeline reading.
+    expect(isMadeHere(item({ source: { type: 'map-plate', kind: 'page' } }))).toBe(true);
+    expect(isMadeHere(item({ source: { type: 'analysis-view', surface: 'timeline' } }))).toBe(true);
     expect(isMadeHere(upload)).toBe(false);
     expect(isMadeHere(item())).toBe(false);
     expect(isMadeHere(null)).toBe(false);

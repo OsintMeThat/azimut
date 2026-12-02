@@ -2,7 +2,7 @@
 // shows for what is picked: a line's style, a label's box, a panel's border, a
 // view cone's lens and the proof's typeface.
 import { test, expect } from '@playwright/test';
-import { canvasSettled, installAppFixture, openProofWithPanel } from './app.fixture.js';
+import { canvasSettled, installAppFixture, openProofWithPanel, showProofTab } from './app.fixture.js';
 
 async function drag(page, from, to) {
   await page.mouse.move(from.x, from.y);
@@ -210,14 +210,22 @@ test('a view cone opens wider from an edge, and settles on a lens near one', asy
   await page.getByTitle(/^View cone/).click();
   await drag(page, { x: mid.x - 100, y: mid.y + 60 }, { x: mid.x - 100, y: mid.y - 80 });
   const before = (await save(page, fixture)).shapes[0];
-  // the right edge's handle, read off the canvas
-  const edge = await page.evaluate(() => {
+  // the right edge's handle, read off the canvas once the save has stopped moving it
+  const edgeAt = () => page.evaluate(() => {
     const stage = window.Konva.stages.find((s) => s.container().isConnected);
     const handles = stage.find('.endh').filter((h) => h.getClassName() === 'Rect');
     const c = stage.container().getBoundingClientRect();
     const p = handles.reduce((a, b) => (b.x() > a.x() ? b : a)).getAbsolutePosition();
     return { x: c.left + p.x, y: c.top + p.y };
   });
+  let edge = await edgeAt();
+  await expect.poll(async () => {
+    await canvasSettled(page);
+    const now = await edgeAt();
+    const still = now.x === edge.x && now.y === edge.y;
+    edge = now;
+    return still;
+  }).toBe(true);
   await drag(page, edge, { x: edge.x + 60, y: edge.y + 30 });
   const after = (await save(page, fixture)).shapes[0];
   expect(after.fov).toBeGreaterThan(before.fov);
@@ -226,12 +234,12 @@ test('a view cone opens wider from an edge, and settles on a lens near one', asy
   fixture.expectNoUnexpectedRequests();
 });
 
-test('a new proof is set in the shipped face, and the Advanced section changes it', async ({ page }) => {
+test('a new proof is set in the shipped face, and the Style tab changes it', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);
   expect(await save(page, fixture)).toMatchObject({ font: 'inter', fontBold: true });
 
-  await page.getByRole('button', { name: /Advanced/ }).click();
+  await showProofTab(page, 'Style');
   await page.getByLabel('proof font').selectOption('barlow');
   await page.getByLabel('Labels, callouts and tags in bold').uncheck();
   expect(await save(page, fixture)).toMatchObject({ font: 'barlow', fontBold: false });
@@ -252,4 +260,52 @@ test('a new proof is set in the shipped face, and the Advanced section changes i
   await expect.poll(face).toContain('Barlow Condensed');
   expect(await face()).toContain('| normal');
   fixture.expectNoUnexpectedRequests();
+});
+
+test('a narrow header keeps Save and To Post in sight, on the one line it always had', async ({ page }) => {
+  // 1280 px with the case panel open: the header is under 1030 px wide
+  await installAppFixture(page);
+  await openProofWithPanel(page);
+  const header = page.locator('.tool-header').first();
+  // inside the header itself, not run on under the case panel beside it
+  for (const name of ['Save proof', 'To Post']) {
+    const button = header.getByRole('button', { name, exact: true });
+    await expect.poll(async () => {
+      const [a, b] = [await button.boundingBox(), await header.boundingBox()];
+      return a.x + a.width <= b.x + b.width;
+    }).toBe(true);
+  }
+  // the secondary buttons keep their names, shown as icons
+  await expect(header.getByRole('button', { name: 'New proof', exact: true })).toBeVisible();
+  await expect.poll(() => header.getByRole('button', { name: 'New proof', exact: true }).locator('.words')
+    .evaluate((words) => words.getBoundingClientRect().width)).toBe(0);
+  // one line, so the unsaved badge coming and going never moves the canvas under it
+  const tops = await header.getByRole('button').evaluateAll((all) => all
+    .filter((b) => b.offsetParent && !b.closest('.export-menu'))
+    .map((b) => Math.round(b.getBoundingClientRect().top)));
+  expect(tops.length).toBeGreaterThanOrEqual(6);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+});
+
+test('a 1024 px screen keeps Proofs, Save and To Post whole, with the case panel open or not', async ({ page }) => {
+  await installAppFixture(page);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openProofWithPanel(page);
+  await page.getByRole('textbox', { name: 'Proof name' }).fill('Convoy at the north gate, seen from the tower');
+  const header = page.locator('.tool-header').first();
+  const overflow = () => header.evaluate((row) => {
+    const edge = row.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(row).paddingRight);
+    return Math.round(row.lastElementChild.getBoundingClientRect().right - edge);
+  });
+  const sidebar = page.locator('aside.sidebar');
+  for (const panel of [true, false]) {
+    if ((await sidebar.count() > 0) !== panel) await page.getByRole('button', { name: /Toggle case sidebar/ }).click();
+    await expect(sidebar).toHaveCount(panel ? 1 : 0);
+    await expect.poll(overflow).toBeLessThanOrEqual(0);
+    for (const name of ['Proofs', 'Save proof', 'To Post']) {
+      await expect(header.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    // the badge keeps its dot, still saying what it is
+    await expect(header.locator('.badge')).toHaveText('unsaved');
+  }
 });

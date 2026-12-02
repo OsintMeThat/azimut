@@ -34,7 +34,7 @@ import {
   summary as firmsSummary,
   tileParams as firmsTileParams,
 } from './firms.js';
-import { layerInfo, LAYERS, knownLayers } from './layerCatalog.js';
+import { CASE_POINT_LAYERS, layerInfo, LAYERS, knownLayers } from './layerCatalog.js';
 import { keptLayers } from './layerMemory.js';
 import {
   askable as nightAskable,
@@ -45,6 +45,9 @@ import {
   summary as nightSummary,
   tileParams as nightTileParams,
 } from './nightlights.js';
+
+/** Why a switch under another layer rests while that layer is off. */
+export const SHOWN_WITH = (id) => `Shown with ${layerInfo(id)?.label ?? id}`;
 
 export function createLayerSet({
   fireKey,
@@ -121,10 +124,10 @@ export function createLayerSet({
     toggle,
 
     /** What the surface lays over the picture (`lib/map/basemap.js`). The case's
-     *  saved work is the tool's to draw, so it is never among them. */
+     *  places and media are the tool's to draw, so they are never among them. */
     get overlays() {
       return on
-        .filter((id) => id !== 'saved' && usable(id))
+        .filter((id) => !CASE_POINT_LAYERS.includes(id) && usable(id))
         .map((id) => {
           if (id === 'firms') {
             const asked = firesAsked();
@@ -154,6 +157,8 @@ export function createLayerSet({
           toggle: () => toggle(layer.id),
         };
         if (!usable(layer.id)) Object.assign(row, { disabled: true, title: 'Only useful over satellite imagery' });
+        // a switch under another layer works while that one is on
+        if (layer.of) Object.assign(row, { of: layer.of, ...(on.includes(layer.of) ? {} : { disabled: true, title: SHOWN_WITH(layer.of) }) });
         if (layer.id === 'firms') Object.assign(row, fireRow(row.on));
         if (layer.id === 'nightlights') Object.assign(row, nightRow(row.on));
         return { ...row, ...patch[layer.id] };

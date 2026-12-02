@@ -44,10 +44,13 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { appInfo, caseState, ensureCase, fmtCoords, prefs, prefsReady, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { NOTE_AREA_HINT, areaKey, areaOffer } from './horizon/horizonNote.js';
   import { findBetaDue } from '../lib/onboarding.js';
   import { assignFolder } from '../lib/filing.js';
   import { reloadedInto, splitHash } from '../lib/hash.js';
   import { copyText } from '../lib/clipboard.js';
+  import { normaliseAttribution } from '../lib/copernicusCredit.js';
   import { holdsUnsaved, onBackForward, settlePlace } from '../lib/backButton.js';
   import { openMapAt } from '../lib/navigate.js';
   import { actionsFor, otherMapTools } from '../lib/map/contextMenu.js';
@@ -77,9 +80,11 @@
     viewFilename,
   } from '../lib/horizon/viewExport.js';
   import { canvasBlob, blobBase64 } from '../lib/map/compareExport.js';
+  import { keepInOrder, sendToGeoProof } from '../lib/toGeoProof.js';
   import { destinationLabel } from '../lib/exportDest.js';
   import { earthCameraLink } from '../lib/maplinks.js';
   import { verticalFov } from '../lib/horizon/camera.js';
+  import { SEAM, splitFrames, traceRays } from '../lib/horizon/sideBySide.js';
   import {
     fitFrame,
     fitToTrace,
@@ -119,7 +124,7 @@
   import { createLayerSet } from '../lib/map/layerSet.svelte.js';
   import { addedLayers } from '../lib/map/addedLayersState.svelte.js';
   import { createMapLayerMemory } from '../lib/map/layerMemory.js';
-  import { savedRow } from '../lib/geoTree.js';
+  import { casePointRows, casePoints } from '../lib/geoTree.js';
   import SavedOverlay from './satellite/SavedOverlay.svelte';
   import MapNavigation from './horizon/MapNavigation.svelte';
   import HorizonView from './horizon/HorizonView.svelte';
@@ -129,10 +134,18 @@
   import OverlayBar from './horizon/OverlayBar.svelte';
   import OverlayTransport from './horizon/OverlayTransport.svelte';
   import PhotoDialog from './horizon/PhotoDialog.svelte';
+  import RefViewer from './RefViewer.svelte';
+  import RefDock from './satellite/RefDock.svelte';
+  import RefPicker from './satellite/RefPicker.svelte';
+  import MapRail from './satellite/MapRail.svelte';
+  import { MAP_ACTIONS, railSections } from '../lib/map/tools.js';
+  import { createRefsState } from './satellite/state/refs.svelte.js';
   import ViewsMenu from './horizon/ViewsMenu.svelte';
   import ExportMenu from './horizon/ExportMenu.svelte';
   import CaptureMenu from './horizon/CaptureMenu.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import { touchesNothing } from '../lib/deleteImpact.js';
+  import { RESTORABLE } from '../lib/trash.js';
   import Icon from '../components/Icon.svelte';
   import BackButton from '../components/BackButton.svelte';
   import ViewSwitch from '../components/ViewSwitch.svelte';
@@ -284,8 +297,9 @@
       uiState.onboarding = { kind: 'beta' };
     }
   });
-  // Find's button is framed on its own in the pictured guide
-  const switchModes = MODES.map((one) => (one.id === 'find' ? { ...one, guide: 'horizon.find' } : one));
+  // Find's and Overlay's buttons are framed on their own in the pictured guide
+  const GUIDED_MODES = { find: 'horizon.find', overlay: 'horizon.lay' };
+  const switchModes = MODES.map((one) => (GUIDED_MODES[one.id] ? { ...one, guide: GUIDED_MODES[one.id] } : one));
   function showBeta() {
     if (!uiState.onboarding) uiState.onboarding = { kind: 'beta' };
   }
@@ -518,6 +532,48 @@
    * With `cut`, a pair's terrain is laid piece by piece as the search read a
    * cut collage (`drawPair`), as Side by side shows it.
    */
+  /**
+   * What an export of `kind` is composed from, once the view has drawn it: the pieces the
+   * header, the ruler and the credits are made of (`common`), the terrain's frame and
+   * tag, the title and the file's name.
+   */
+  function exportParts(kind, drawn, { trace = false, signed = true } = {}) {
+    const searched = drawn.searched ?? null;
+    const title = viewTitle.trim() || views.suggested;
+    return {
+      searched,
+      terrainFrame: searched?.frame ?? drawn.frames[1],
+      terrainTag: searched ? SEARCHED_TERRAIN_TAG : TERRAIN_TAG,
+      title,
+      filename: viewFilename(title, kind),
+      common: {
+        layers: searched?.layers ?? drawn.layers,
+        scale: drawn.scale,
+        title,
+        standing: standingText({ observer: view.observer, camera: drawn.camera, sky: { on: view.skyOn, date: view.skyDate, time: view.skyTime }, kind }),
+        credits: pictureCredits,
+        daylight: view.ground !== 'plain' || Boolean(photoOn && overlay.source),
+        trace,
+        signed,
+      },
+    };
+  }
+
+  /** The picture of a view or of a pair, composed from what the view drew (the blink is two such pictures, made apart). */
+  function exportPicture(kind, drawn, { searched, terrainFrame, terrainTag, common }) {
+    return kind === 'row' || kind === 'column'
+      ? composePair({
+          ...common,
+          photo: drawn.frames[0],
+          terrain: terrainFrame,
+          layout: kind,
+          reshaped: overlay.warped,
+          terrainTag,
+          seams: searched?.seams ?? [],
+        })
+      : composeView({ ...common, picture: drawn.frames[0], tag: reshapedShown() ? photoTag(true) : '' });
+  }
+
   async function exportView(kind, { keep = false, trace = false, signed = true, cut = false } = {}) {
     if (exportBusy || !viewPane || !view.observer) return;
     const pair = kind === 'row' || kind === 'column' || kind === 'blink';
@@ -529,21 +585,8 @@
         ? await drawPair({ cut })
         : await viewPane.exportPicture({ kind: kind === 'turn' ? 'turn' : 'view', variants: [{}] });
       if (!drawn) throw new Error('the view has not finished landing');
-      const searched = drawn.searched ?? null;
-      const terrainFrame = searched?.frame ?? drawn.frames[1];
-      const terrainTag = searched ? SEARCHED_TERRAIN_TAG : TERRAIN_TAG;
-      const title = viewTitle.trim() || views.suggested;
-      const common = {
-        layers: searched?.layers ?? drawn.layers,
-        scale: drawn.scale,
-        title,
-        standing: standingText({ observer: view.observer, camera: drawn.camera, sky: { on: view.skyOn, date: view.skyDate, time: view.skyTime }, kind }),
-        credits,
-        daylight: view.ground !== 'plain' || Boolean(photoOn && overlay.source),
-        trace,
-        signed,
-      };
-      const filename = viewFilename(title, kind);
+      const parts = exportParts(kind, drawn, { trace, signed });
+      const { terrainFrame, terrainTag, common, filename } = parts;
       let result;
       if (kind === 'blink') {
         const [photoFrame] = drawn.frames;
@@ -556,18 +599,7 @@
         form.append('filename', filename);
         result = await api.post(`/api/cases/${owner.id}/compare/gif`, form);
       } else {
-        const picture = pair
-          ? composePair({
-              ...common,
-              photo: drawn.frames[0],
-              terrain: terrainFrame,
-              layout: kind,
-              reshaped: overlay.warped,
-              terrainTag,
-              seams: searched?.seams ?? [],
-            })
-          : composeView({ ...common, picture: drawn.frames[0], tag: reshapedShown() ? photoTag(true) : '' });
-        const blob = await canvasBlob(picture);
+        const blob = await canvasBlob(exportPicture(kind, drawn, parts));
         result = await api.post(`/api/cases/${owner.id}/plates`, { filename, format: 'png', png: await blobBase64(blob), overwrite: false });
         if (keep && views.current) await keepPicture(owner.id, blob, kind, filename);
       }
@@ -582,16 +614,83 @@
     }
   }
 
-  /** A picture of the saved view kept in the case, listed under it. */
-  async function keepPicture(caseId, blob, kind, filename) {
+  // -- into the note pinned beside -----------------------------------------------------
+  // An area dragged over the view, kept under the view (saved first when it is not): the
+  // photo above the terrain it was matched on when a photo is laid, else the view alone with
+  // its names, ruler and credits. Find's score and ranking go nowhere.
+
+  /** Whether a photo is laid over the view, which makes an area a pair. */
+  const photoLaid = () => Boolean(photoOn && overlay.source);
+
+  /** Why an area cannot be drawn now, or ''. */
+  function areaBlocked() {
+    return exportBusy || captureBusy || !viewPane || !view.observer ? 'Horizon is busy. Try again in a moment' : '';
+  }
+
+  /**
+   * Keep an area of the view in the case under the saved view for a note: a box dragged over
+   * the view as it shows, the loupe kept, then the photo and the terrain of it one above the
+   * other with the ridge lines on both, or the view alone when no photo is laid. Escape or the
+   * put's Cancel call it off. An area kept in this very state (the view as saved, the same
+   * area, kind and size) is cited again rather than kept twice.
+   */
+  async function keepAreaForNote({ signal } = {}) {
+    const before = areaBlocked();
+    if (before) throw new Error(before);
+    const area = await viewPane.chooseArea({ hint: NOTE_AREA_HINT, signal });
+    if (!area) throw Object.assign(new Error('No area was drawn'), { name: 'AbortError' });
+    // the view may have moved on while the area was drawn
+    const after = areaBlocked();
+    if (after) throw new Error(after);
+    // the photo laid once the area is drawn is what the picture shows
+    const pair = photoLaid();
+    const kind = pair ? 'column' : 'view';
+    exportBusy = 'note';
+    try {
+      const owner = await ensureCase();
+      if (!views.current || unsaved) {
+        if (!(await views.save(viewTitle))) throw new Error(views.error || 'The view could not be saved');
+      }
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      const drawn = pair ? await drawPair({ area }) : await viewPane.exportPicture({ kind: 'screen', area });
+      if (!drawn) throw new Error('The view has not finished landing');
+      // the words say what the area faces, not what the whole view does
+      const faced = drawn.lens ? { ...drawn.camera, heading: drawn.lens.heading, fov: drawn.lens.fov } : drawn.camera;
+      const parts = exportParts(kind, { ...drawn, camera: faced });
+      const form = new FormData();
+      form.append('image', await canvasBlob(exportPicture(kind, drawn, parts)), 'view.png');
+      form.append('kind', kind);
+      form.append('filename', parts.filename);
+      form.append('area', areaKey(area, drawn.lens ?? faced));
+      if (pictureCredits) form.append('attribution', pictureCredits);
+      form.append('reuse', 'true');
+      const kept = await api.post(`/api/cases/${encodeURIComponent(owner.id)}/horizon/views/${encodeURIComponent(views.current.name)}/images`, form, signal ? { signal } : undefined);
+      await reloadCase();
+      const label = `${views.current.title}, ${pair ? 'photo above terrain' : 'area of the view'}`;
+      return { entity: { id: kept.entity }, label, fresh: !kept.reused };
+    } finally {
+      exportBusy = '';
+    }
+  }
+
+  const noteArea = areaOffer({ keep: keepAreaForNote, photo: photoLaid, unsaved: () => !views.current || unsaved });
+  offerPuts('horizon', () => (view.observer ? [noteArea] : []));
+  onDestroy(() => withdrawNote('horizon'));
+
+  /**
+   * A picture of the saved view kept in the case, listed under it. Answers the server's
+   * `{ path, scene }`, `scene` the one being geolocated that it was attached to.
+   * `reload` reads the case again once it is filed.
+   */
+  async function keepPicture(caseId, blob, kind, filename, { reload = true } = {}) {
     const form = new FormData();
     form.append('image', blob, 'view.png');
     form.append('kind', kind);
     form.append('filename', filename);
-    if (credits) form.append('attribution', credits);
+    if (pictureCredits) form.append('attribution', pictureCredits);
     const answer = await api.post(`/api/cases/${encodeURIComponent(caseId)}/horizon/views/${encodeURIComponent(views.current.name)}/images`, form);
-    reloadCase();
-    return answer.path;
+    if (reload) reloadCase();
+    return answer;
   }
 
   let captureBusy = $state(false);
@@ -624,7 +723,7 @@
         scale: drawn.scale,
         title,
         standing: standingText({ observer: view.observer, camera: faced, sky: { on: view.skyOn, date: view.skyDate, time: view.skyTime } }),
-        credits,
+        credits: pictureCredits,
         daylight: view.ground !== 'plain' || Boolean(photoOn && overlay.source),
         tag: reshapedShown() ? photoTag(true) : '',
       });
@@ -639,7 +738,7 @@
       if (views.current) form.append('view', views.current.name);
       const photo = photoOn ? overlay.source : null;
       if (photo?.path && photo.caseId === owner.id) form.append('photo', photo.path);
-      if (credits) form.append('attribution', credits);
+      if (pictureCredits) form.append('attribution', pictureCredits);
       await api.post(`/api/cases/${encodeURIComponent(owner.id)}/horizon/captures`, form);
       reloadCase();
       toast(box ? 'Area of the view captured & filed' : 'View captured & filed', 'ok');
@@ -652,8 +751,12 @@
 
   /**
    * The photo and the terrain through the same frame, the ridge lines on both,
-   * kept under the view and laid as two panels of a new Geo Proof. A view never
-   * saved is saved first: the panels say which view they came from.
+   * kept under the view and laid as two panels of a new Geo Proof, which holds the
+   * video the photo was cut from. A proof open and never saved takes them instead;
+   * a saved one never does. A view never saved is saved first: the panels say which
+   * view they came from. While the case geolocates a scene, which gathers both, the
+   * proof is that scene's (`lib/toGeoProof.js`). Both pictures are encoded at once
+   * and kept in turn, and the case is read again once, after both.
    */
   async function sendToProof() {
     if (exportBusy || !viewPane || !photoOn || !overlay.source) return;
@@ -667,18 +770,19 @@
         const saved = await views.save(viewTitle);
         if (!saved) return;
       }
-      const drawn = await viewPane.exportPicture({ kind: 'view', variants: [{ photo: 1 }, { photo: 0 }] });
+      const drawn = await viewPane.exportPicture({ kind: 'view', variants: [{ photo: 1 }, { photo: 0 }], note: 'Making the proof…' });
       if (!drawn) throw new Error('the view has not finished landing');
       const caseId = caseState.current.id;
       const name = views.current.title;
-      const paths = [];
       const photoPart = overlay.warped ? 'photo reshaped, with the ridge lines' : 'photo with the ridge lines';
-      for (const [index, part] of [['photo', photoPart], ['terrain', 'terrain, simulated']].entries()) {
-        const blob = await canvasBlob(drawn.frames[index]);
-        paths.push(await keepPicture(caseId, blob, part[0], `${name} ${part[1]}`));
-      }
-      for (const path of paths) if (!uiState.composeQueue.includes(path)) uiState.composeQueue.push(path);
-      uiState.tool = 'proof';
+      const kept = await keepInOrder(drawn.frames, [['photo', photoPart], ['terrain', 'terrain, simulated']], {
+        encode: canvasBlob,
+        keep: (blob, [kind, words]) => keepPicture(caseId, blob, kind, `${name} ${words}`, { reload: false }),
+      });
+      reloadCase();
+      // the photo is named only as a file of this case: one from disk or another case has no video here
+      const photo = overlay.source.caseId === caseId ? overlay.source.path ?? null : null;
+      sendToGeoProof(caseId, kept, { view: true, photo });
     } catch (failure) {
       toast(`Could not send the view to Geo Proof: ${failure.message}`, 'danger');
     } finally {
@@ -831,6 +935,9 @@
     } else if (swapped) {
       event.preventDefault();
       mapLarge = false;
+    } else if (split && !side && uiState.tool === 'horizon') {
+      event.preventDefault();
+      split = null;
     }
   }
 
@@ -855,7 +962,7 @@
    * case's saved work on in a case that never said otherwise: they say where one
    * is. Each case opens on the layers it was left on.
    */
-  const HORIZON_LAYERS = ['boundaries', 'saved'];
+  const HORIZON_LAYERS = ['boundaries', 'places', 'media'];
   const mapLayers = createLayerSet({
     fireKey,
     initial: HORIZON_LAYERS,
@@ -881,21 +988,15 @@
   const myLayers = addedLayers.scope('horizon');
   $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
 
-  // the case's saved work: places, captures and located photos and videos, read as Satellite reads them
+  // the case's places and placed photos and videos, its two layers, read as Satellite reads them
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
   $effect(() => savedWork.load(caseState.current?.id ?? null));
-  $effect(() => savedWork.loadMode(caseState.current?.id, caseState.rev));
-  // the position picked under the layer's row, Media first as on the Map. The
-  // view open here is the eye the map already draws: its saved row would sit on it twice
-  const savedItems = $derived(
-    savedWork.shown.filter((row) => row.kind !== 'view' || row.view !== views.current?.name)
-  );
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+  });
+  const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
 
-  const layerRows = $derived(
-    mapLayers.rows({
-      saved: savedRow(savedWork, mapLayers.has('saved'), savedItems),
-    })
-  );
+  const layerRows = $derived(mapLayers.rows(casePointRows(savedWork, { places: mapLayers.has('places') })));
 
   /** A saved item picked on the map: the map goes to it. */
   function flyToSaved(row) {
@@ -1099,21 +1200,60 @@
 
   // -- reading out -------------------------------------------------------------------
 
-  const credits = $derived.by(() => {
-    const names = (view.panorama?.credits ?? []).map((credit) => credit.attribution);
+  /**
+   * What the view owes its sources: the short credits a screen shows, or, when
+   * `published`, what a picture exported or filed from it carries, the relief's
+   * licences in full.
+   */
+  function creditsOf(published) {
+    const names = (view.panorama?.credits ?? []).map((credit) => (published && credit.published) || credit.attribution);
     if (view.imagery) {
       // a dated release is credited as its archive is
       const provider = imagery.find(view.imagery.provider) ?? imagery.find(view.imagery.provider.split('~')[0]);
-      if (view.imagery.near) names.push(imagery.find('sentinel2')?.attribution);
+      // Sentinel-2 near the eye is credited with its pass's year
+      if (view.imagery.near) names.push(normaliseAttribution(imagery.find('sentinel2')?.attribution, view.imagery.near.provider));
       names.push(provider?.attribution);
     }
     if (view.peaksOn && view.peaks.length) names.push(...view.peaksCredits.map((credit) => credit.attribution));
+    // the buildings drawn are credited as their sources ask, on the view and on every picture of it
+    if (buildings.on) names.push(...buildings.creditLines.map((line) => (published ? line.published : line.credit)));
     const resolution = view.panorama?.resolution ? `${view.panorama.resolution} m relief` : '';
-    return [...names, resolution].filter(Boolean).join(' · ');
-  });
+    const line = [...names, resolution].filter(Boolean).join(' · ');
+    return published ? normaliseAttribution(line) : line;
+  }
+  const credits = $derived(creditsOf(false));
+  const pictureCredits = $derived(creditsOf(true));
   const aspect = $derived((photoOn && overlay.aspect) || (frame.width && frame.height ? frame.width / frame.height : 4 / 3));
+  /**
+   * Reference windows: the same scratch panes as Satellite's, in the one session
+   * list (state/refs.svelte.js), so the shot being matched comes along. They are
+   * drawn while the view is on screen, never captured: the view's pictures come
+   * from its engine, not from the page.
+   */
+  const refs = createRefsState({
+    api,
+    notify: toast,
+    caseId: () => caseState.current?.id,
+    viewers: () => uiState.refViewers,
+    setViewers: (windows) => (uiState.refViewers = windows),
+  });
+  const refsHere = $derived(uiState.tool === 'horizon' && layout === 'looking' && mode !== 'find' && !swapped);
+  /** The seat that opens them, in the view's top-right corner as on the Map's rail. */
+  const REF_RAIL = railSections([
+    { ...MAP_ACTIONS.find((action) => action.id === 'reference'), hint: 'Add a reference image or video over the view', kind: 'action' },
+  ]);
+
+  /**
+   * Side by side, live: the photo over the view above, the terrain alone under it
+   * (HorizonView `split`), locked to the photo's camera until unlocked (`linked`). Null while off.
+   */
+  let split = $state(null);
+  /** The photo's frame and the seam under it while the two show, the terrain's frame the same size a seam lower. */
+  const splitBox = $derived(split && photoOn && overlay.source && overlay.aspect ? splitFrames(overlay.aspect, slot) : null);
   /** The frame in the photo's shape while one is laid, letterboxed in the room there is. */
-  const boxed = $derived(photoOn && overlay.source && overlay.aspect ? fitFrame(overlay.aspect, slot) : null);
+  const boxed = $derived(
+    splitBox ? splitBox.frame : photoOn && overlay.source && overlay.aspect ? fitFrame(overlay.aspect, slot) : null
+  );
 
   // -- the photo laid over the view ------------------------------------------------
 
@@ -1172,8 +1312,31 @@
     photoOn && overlay.traceShown && overlay.strokes.length && frame.width && view.panorama ? terrainLine(traceCamera, band, pieced) : []
   );
 
+  /** The trace laid on the terrain as the directions it stands at, which the terrain's half draws through its own camera. */
+  const splitTrace = $derived.by(() => {
+    if (!split || !overlay.traceShown || overlay.traceHidden || !overlay.strokesShown.length || !frame.width) return [];
+    return traceRays(traceOnTerrain(overlay.strokesShown, traceCamera, pieced), traceCamera);
+  });
+  // held to the photo in the same breath as the view's `overlay`: the effect that clears `split`
+  // runs only after the page has drawn once without the photo
+  const splitView = $derived(
+    split && photoOn && overlay.source
+      ? {
+          linked: split.linked,
+          trace: splitTrace,
+          ridges: overlay.strokesShown.map((_, index) => overlay.marks.inner.includes(overlay.marks.lines[index])),
+        }
+      : null
+  );
+  /** A cut collage whose pieces the search eased, which only a still picture shows piece by piece. */
+  const pieceByPiece = $derived(Boolean(pieces?.length && overlay.marks.cuts.length));
+
+  function toggleSplit() {
+    split = split ? null : { linked: true };
+  }
+
   /**
-   * The photo above the terrain, the same frame on both, drawn when asked and
+   * A cut collage as the search read it, piece by piece, drawn when asked and
    * shown over the view (SideBySide) until closed: what the view drew, with the
    * trace as traced and as laid on the terrain.
    */
@@ -1185,13 +1348,15 @@
    * `exportPicture`). With `cut`, a collage whose pieces the search eased is
    * also drawn as the search read it (lib/horizon/cutView.js): each piece of
    * the terrain through its own camera, laid between the seams, with the names
-   * and ticks each piece's camera placed, answered as `searched`.
+   * and ticks each piece's camera placed, answered as `searched`. With `area`,
+   * a box of the screen as it shows (CSS pixels) is cut from both.
    */
-  async function drawPair({ cut = false, note = '' } = {}) {
+  async function drawPair({ cut = false, note = '', area = null } = {}) {
     const count = overlay.marks.cuts.length + 1;
     const eased = cut && pieces?.length && count > 1 ? pieces : null;
     const variants = [{ photo: 1 }, { photo: 0 }, ...(eased ? pieceVariants(count, eased) : [])];
-    const drawn = await viewPane.exportPicture({ kind: 'view', variants, note });
+    // an area was dragged over the screen as it shows, the loupe kept
+    const drawn = await viewPane.exportPicture({ kind: area ? 'screen' : 'view', variants, note, area });
     if (!drawn || !eased) return drawn;
     return searchedPair(drawn, { count, pieces: eased, pieceAt: overlay.pieceAt });
   }
@@ -1219,7 +1384,9 @@
   }
   // a photo taken away or another mode takes its pictures with it
   $effect(() => {
-    if (!photoOn || mode !== 'overlay') side = null;
+    if (photoOn && mode === 'overlay' && overlay.source) return;
+    side = null;
+    split = null;
   });
 
   /** The places the last whole-turn search found, while the eye and the trace are the ones it read. */
@@ -1532,6 +1699,23 @@
     photoDialog = true;
   }
 
+  // One press sends a search to the Trash, unless something else in the case leans
+  // on it: then the dialog says what first.
+  let removingSearch = $state(null); // { name, target } while that dialog is up
+  let askingSearch = null; // the search whose preview is on its way: a second press waits for it
+  async function askRemoveSearch(name) {
+    const caseId = caseState.current?.id;
+    if (!caseId || askingSearch) return;
+    askingSearch = name;
+    try {
+      const target = { caseId, named: [{ tool: 'find', name }] };
+      if (await touchesNothing(target)) await removeSearch(name);
+      else removingSearch = { name, target };
+    } finally {
+      askingSearch = null;
+    }
+  }
+
   async function removeSearch(name) {
     const caseId = caseState.current?.id;
     if (!caseId) return;
@@ -1696,6 +1880,42 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet refWindow(pane)}
+  <RefViewer
+    viewer={pane}
+    caseId={caseState.current?.id}
+    onfocus={(id) => refs.focus(id)}
+    onclose={(id) => refs.close(id)}
+    onplace={(id, where) => refs.place(id, where)}
+    onkeep={(id, still, at) => refs.keepFrame(id, still, at)}
+  />
+{/snippet}
+
+{#snippet refSeat()}
+  <MapRail
+    sections={REF_RAIL}
+    state={{
+      reference: {
+        on: refs.open.length > 0,
+        title: refs.open.length
+          ? `${refs.open.length} reference window${refs.open.length === 1 ? '' : 's'} open · add another`
+          : undefined,
+      },
+    }}
+    onpick={() => refs.openPicker()}
+  />
+{/snippet}
+
+{#snippet refColumn(side)}
+  {#if refsHere && refs.dockedOn(side).length}
+    <RefDock {side} width={refs.dockWidth(side)} onwidth={(w, total) => refs.setDockWidth(side, w, total)}>
+      {#each refs.dockedOn(side) as pane (pane.id)}
+        {@render refWindow(pane)}
+      {/each}
+    </RefDock>
+  {/if}
+{/snippet}
+
 <div
   class="horizon-tool {layout}"
   class:folded
@@ -1793,6 +2013,7 @@
           busy={exportBusy}
           earth={earthLink}
           onexport={exportView}
+          notes={view.observer ? [noteArea] : []}
           onproof={sendToProof}
         />
         <button
@@ -1828,12 +2049,20 @@
     </header>
 
     <div class="hz-stage dark-surface">
+      <div class="hz-row">
+      {@render refColumn('left')}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="view-area" ondragover={onDragOver} ondragleave={() => (dropping = false)} ondrop={onDrop}>
         {#if photoOn && overlay.source && layout === 'looking' && !swapped}
-          <OverlayBar {overlay} {gap} onfit={fit} {fitting} ondetect={detect} onside={showSide} {siding} />
+          <OverlayBar {overlay} {gap} onfit={fit} {fitting} ondetect={detect} onside={toggleSplit} sideOn={Boolean(split)} />
         {/if}
-        <div class="frame-slot" bind:clientWidth={slot.width} bind:clientHeight={slot.height}>
+        <div
+          class="frame-slot"
+          data-chrome="surface"
+          bind:clientWidth={slot.width}
+          bind:clientHeight={slot.height}
+          style:--hz-seam="{SEAM}px"
+        >
           <div
             class="frame"
             class:boxed
@@ -1860,6 +2089,8 @@
               {copernicus}
               onsetup={() => (copernicusHelp = true)}
               {buildings}
+              split={splitView}
+              corner={refsHere ? refSeat : null}
             />
             {#if buildings.on && buildings.panelOpen}
               <div class="hz-buildings">
@@ -1867,6 +2098,52 @@
               </div>
             {/if}
           </div>
+          {#if splitBox}
+            <div
+              class="hz-seam"
+              data-chrome="control"
+              role="toolbar"
+              aria-label="Photo above the terrain"
+              style:top="{splitBox.seam.top}px"
+              style:height="{splitBox.seam.height}px"
+              style:left="{splitBox.frame.left + splitBox.frame.width / 2}px"
+            >
+              <button
+                type="button"
+                class="btn btn-sm hz-lock"
+                class:on={split.linked}
+                aria-pressed={split.linked}
+                aria-label="Lock the two halves together"
+                title={split.linked ? 'Both halves move together; press to move each alone' : 'Each half moves alone; press to lock them, the terrain back under the photo'}
+                onclick={() => (split.linked = !split.linked)}
+              >
+                <Icon name={split.linked ? 'lock' : 'unlock'} size={13} /><span>{split.linked ? 'Locked' : 'Unlocked'}</span>
+              </button>
+              {#if pieceByPiece}
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  disabled={siding}
+                  aria-busy={siding}
+                  onclick={showSide}
+                  title="The terrain as the search read the cut collage, each piece through its own camera">Piece by piece</button
+                >
+              {/if}
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                disabled={Boolean(exportBusy)}
+                aria-busy={exportBusy === 'column'}
+                onclick={() => exportView('column', { trace: true })}
+                title="Write the photo above the terrain as one picture, through the photo's frame"
+              >
+                <Icon name="download" size={13} /><span>{exportBusy === 'column' ? 'Saving…' : 'Save as picture'}</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-ghost hz-seam-close" onclick={() => (split = null)} title="Back to one view (Esc)" aria-label="Close side by side">
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+          {/if}
           {#if side}
             <SideBySide
               frames={side.frames}
@@ -1897,6 +2174,7 @@
                   class="btn btn-sm btn-primary"
                   disabled={confirming || Boolean(saveBlocked)}
                   title={saveBlocked || 'Keep this view in the case and the place on the search, which stops it'}
+                  data-guide="find.confirm"
                   onclick={confirmPlace}><Icon name="check" size={13} />This is the place</button
                 >
               {/if}
@@ -1908,6 +2186,17 @@
               <p>Drop to lay it over the view{caseState.current ? ': it is added to the case' : ''}</p>
             </div>
           {/if}
+          {#if layout === 'looking' && view.error}
+            <!-- in the middle of the view, of the photo's half while the terrain shows under it -->
+            <div
+              class="trouble"
+              role="alert"
+              style:top={splitBox ? `${splitBox.frame.top + splitBox.frame.height / 2}px` : null}
+            >
+              <p>{view.error}</p>
+              <button type="button" class="btn btn-sm" onclick={() => view.retry()}>Try again</button>
+            </div>
+          {/if}
         </div>
         {#if photoOn && overlay.source?.kind === 'video' && layout === 'looking' && !swapped}
           <OverlayTransport {overlay} />
@@ -1917,12 +2206,12 @@
             <CopernicusNeeded need="account" tool="Sentinel-2 near the eye" onclose={() => (copernicusHelp = false)} />
           </div>
         {/if}
-        {#if layout === 'looking' && view.error}
-          <div class="trouble" role="alert">
-            <p>{view.error}</p>
-            <button type="button" class="btn btn-sm" onclick={() => view.retry()}>Try again</button>
-          </div>
-        {/if}
+        <!-- the reference windows over the view, scratch aids like the Map's -->
+        {#each refsHere ? refs.floating : [] as pane (pane.id)}
+          {@render refWindow(pane)}
+        {/each}
+      </div>
+      {@render refColumn('right')}
       </div>
       <!-- under the view, by its heading: the strip's lit field is the span the ruler above it reads -->
       {#if !swapped}
@@ -2028,12 +2317,13 @@
           onremovefeature={(row, key) => personalLayers.remove(key, row)} ondeleteplace={personalPlaceDeletion.open}
           oncopyfeature={(row, feature, anchor) => personalLayers.copy(row, feature, anchor)}
         />
-        {#if mapLayers.has('saved') && caseState.current && !personalLayers.armed}
+        {#if savedItems.length && caseState.current && !personalLayers.armed}
           <SavedOverlay
             engine={ready ? engine : null}
             items={savedItems}
             caseId={caseState.current.id}
             coords={(item) => fmtCoords(item.lat, item.lon)}
+            names={mapLayers.has('places-names')}
             onopen={flyToSaved}
             onrefresh={reloadCase}
           />
@@ -2133,7 +2423,7 @@
         toggle: (layer) => myLayers.toggle(caseState.current?.id, layer),
         caseId: caseState.current?.id ?? '',
         drawing: addedLayers.drawing,
-        saved: mapLayers.has('saved') && caseState.current ? savedItems : null,
+        saved: savedItems.length && caseState.current ? savedItems : null,
         onmanage: () => (uiState.tool = 'satellite'),
         onrefresh: reloadCase,
       }}
@@ -2151,11 +2441,23 @@
       caseOpen={Boolean(caseState.current)}
       caseId={caseState.current?.id ?? null}
       onopensearch={openSearch}
-      onremovesearch={removeSearch}
+      onremovesearch={askRemoveSearch}
       onnew={newSearch}
     />
   {/if}
 </div>
+
+{#if refs.picking}
+  <RefPicker
+    media={refs.media}
+    loading={refs.loading}
+    caseId={caseState.current?.id}
+    bind:category={refs.category}
+    bind:showWorking={refs.showWorking}
+    onpick={(item) => refs.add(item)}
+    onclose={() => (refs.picking = false)}
+  />
+{/if}
 
 {#if photoDialog}
   <PhotoDialog
@@ -2169,6 +2471,19 @@
       photoDialog = false;
       openSearch(name);
     }}
+  />
+{/if}
+
+{#if removingSearch}
+  <ConfirmDialog
+    title="Delete this search?"
+    message={`“${removingSearch.name}” goes to the Trash.`}
+    impact={removingSearch.target}
+    restorable={RESTORABLE}
+    confirmLabel="Delete"
+    icon="trash"
+    onconfirm={() => { const { name } = removingSearch; removingSearch = null; void removeSearch(name); }}
+    oncancel={() => (removingSearch = null)}
   />
 {/if}
 
@@ -2338,11 +2653,18 @@
     min-height: 0;
     background: var(--bg-0);
   }
+  /* the view between the reference columns, when one is docked */
+  .hz-row {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
   .view-area {
     position: relative;
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-width: 0;
     min-height: 0;
   }
   /* the place of the search looked from, to confirm: low over the view, out of the photo's way */
@@ -2385,6 +2707,26 @@
   }
   .frame.boxed {
     inset: auto;
+  }
+  /* Side by side: the bar between the photo and the terrain, its buttons together under the photo's middle */
+  .hz-seam {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .hz-lock {
+    gap: 6px;
+  }
+  .hz-lock.on {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .hz-seam-close {
+    padding: 0 6px;
   }
   /* the buildings' settings over the view, where their effect is watched while they change */
   .hz-buildings {

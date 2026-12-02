@@ -238,26 +238,27 @@
    *
    * **Nothing is labelled until it is pointed at.** A case with fifty saved
    * points drew fifty names across the map, which is a screenshot of nothing.
-   * Points at the same spot merge into one counted mark, exactly as the app's
-   * Saved layer merges them, and the name belongs to the mark under the pointer
-   * or the one held open by a click.
+   * Points at the same spot merge into one counted mark, and the name belongs
+   * to the mark under the pointer or the one held open by a click.
    *
-   * **One position at a time**, the same three the app's panel offers: the
-   * located footage first, then the points dropped by hand, then the captured
-   * imagery. Each is its own read — the panel calls back for the rows rather
-   * than filtering a set it holds, because media never was in the saved index.
+   * **Two layers, each on or off**, as the app's map offers them: the places
+   * dropped by hand and the located media, both drawn from the start. Each is
+   * its own read, because media never was in the saved index, and a layer put
+   * away drops its rows rather than keeping a copy nobody looks at. Captures are
+   * not drawn: they are pictures of a map, and this is a map.
    */
-  /** What the points tool can draw, in the order a case is read. Mirrors the
-   *  app's own switch (`lib/geoTree.KINDS`) and the `kind` the saved route takes. */
+  /** What the points tool can draw. Mirrors the app's two catalog layers and the
+   *  `kind` the saved route takes. */
   const PIN_KINDS = [
-    { id: "media", label: "Media" },
     { id: "places", label: "Places" },
-    { id: "captures", label: "Captures" },
+    { id: "media", label: "Media" },
   ];
+  const PIN_KIND_IDS = PIN_KINDS.map((entry) => entry.id);
 
   function createPins() {
-    let rows = [];
-    let kind = PIN_KINDS[0].id;
+    // each layer's rows, as its own read gave them, and whether it is drawn
+    const rowsOf = Object.fromEntries(PIN_KIND_IDS.map((id) => [id, []]));
+    const shown = Object.fromEntries(PIN_KIND_IDS.map((id) => [id, true]));
     let zoom = null;
     let marks = [];
     let dropping = false;
@@ -265,8 +266,9 @@
     let hovered = null; // mark key under the pointer
     let held = null; // mark key clicked open
 
+    const drawn = () => PIN_KIND_IDS.flatMap((id) => (shown[id] ? rowsOf[id] : []));
     const regroup = () => {
-      marks = groupSavedMarkers(rows, markerPrecision(zoom));
+      marks = groupSavedMarkers(drawn(), markerPrecision(zoom));
     };
 
     const nameOf = (mark) =>
@@ -280,23 +282,24 @@
       get armed() {
         return dropping;
       },
+      /** The rows drawn, every layer that is on. */
       get rows() {
-        return rows;
+        return drawn();
       },
       get marks() {
         return marks;
       },
       kinds: PIN_KINDS,
-      get kind() {
-        return kind;
+      /** Whether a layer is drawn. */
+      isShown(kind) {
+        return shown[kind] === true;
       },
-      /** Switch position. The rows belong to the position that asked for them,
-       *  so they go with it rather than being drawn under the new label until
-       *  the panel's own read lands. */
-      setKind(next) {
-        if (!PIN_KINDS.some((entry) => entry.id === next) || next === kind) return false;
-        kind = next;
-        rows = [];
+      /** Put a layer on or away. Put away, its rows go with it, and the panel reads
+       *  them again when it comes back. False when nothing changed. */
+      setShown(kind, on) {
+        if (!PIN_KIND_IDS.includes(kind) || shown[kind] === !!on) return false;
+        shown[kind] = !!on;
+        rowsOf[kind] = [];
         regroup();
         return true;
       },
@@ -312,12 +315,15 @@
       get held() {
         return held;
       },
-      /** The rows of the open position, filtered to what can actually be drawn. */
-      load(index) {
-        rows = (index ?? []).filter(
+      /** One layer's rows, filtered to what can actually be drawn. A layer put
+       *  away while they were on their way keeps nothing. */
+      load(kind, index) {
+        if (!shown[kind]) return false;
+        rowsOf[kind] = (index ?? []).filter(
           (row) => Number.isFinite(row.lat) && Number.isFinite(row.lon)
         );
         regroup();
+        return true;
       },
       /** Marks merge by a precision that follows the zoom, so this is re-run
        *  whenever the view changes scale. */
@@ -387,14 +393,8 @@
       },
       shapes() {
         const out = marks.map((mark) => {
-          // one kind draws as itself, a stack of imagery as a capture, and any
-          // mix holding a place as the place (`markKind` in the app)
-          const only =
-            mark.kinds.length === 1
-              ? mark.kinds[0]
-              : mark.kinds.every((kind) => THEME.SAVED_CAPTURE_KINDS.includes(kind))
-                ? "capture"
-                : "place";
+          // one kind draws as itself, and a place and a file at one spot as the place
+          const only = mark.kinds.length === 1 ? mark.kinds[0] : "place";
           const shown = mark.key === hovered || mark.key === held;
           // a stack of files draws as footage only when all of it is footage,
           // the way the app's own layer glyphs one (`SavedOverlay.svelte`)
@@ -408,9 +408,10 @@
             kind: "mark",
             at: { lat: mark.lat, lon: mark.lon },
             glyph,
-            // a bare place carries no imagery: the app outlines it rather than
-            // filling it, so a stack of captures never hides behind one
+            // a place is the drop the app draws, in the colour of its first place,
+            // the newest saved, as the app's own layer paints a stack
             place: only === "place",
+            ...(only === "place" ? { colour: mark.items.find((row) => row.kind === "place")?.color ?? "" } : {}),
             count: mark.items.length,
             lit: shown,
             label: shown ? nameOf(mark) : "",
@@ -436,10 +437,10 @@
             : "Filing the point you clicked";
         }
         if (dropping) return "Click the map to place a point";
-        if (!rows.length) {
-          const label = PIN_KINDS.find((entry) => entry.id === kind)?.label.toLowerCase();
-          return `No ${label} in this case yet`;
-        }
+        const on = PIN_KINDS.filter((entry) => shown[entry.id]).map((entry) => entry.label.toLowerCase());
+        if (!on.length) return "Places and media are put away";
+        const rows = drawn();
+        if (!rows.length) return `No ${on.join(" or ")} in this case yet`;
         const merged = rows.length - marks.length;
         return merged > 0 ? `${rows.length} here, in ${marks.length} marks` : `${rows.length} on this map`;
       },
@@ -1553,6 +1554,27 @@
         open = open.filter((viewer) => viewer.id !== id);
       },
 
+      /** The window a scene being geolocated is held in: its video, the scene marked
+       *  on its bar. The one already open on that scene comes up instead. */
+      holdScene(scene, title) {
+        const held = open.find((viewer) => viewer.path === scene.video && viewer.scene?.id === scene.id);
+        if (held) {
+          held.collapsed = false;
+          const z = restack(open, held.id);
+          for (const viewer of open) viewer.z = z.get(viewer.id);
+          return held;
+        }
+        // a picture marked to geolocate is held as a picture, its scene named and unmarked
+        const picture = scene.file_kind === "image";
+        const viewer = spawn({
+          path: scene.video,
+          kind: picture ? "image" : "video",
+          title: `${sceneName(scene)} · ${title || (picture ? "Picture" : "Video")}`,
+        });
+        viewer.scene = sceneMark(scene);
+        return viewer;
+      },
+
       /** Every window down — what changing case does, since the files were the
        *  other case's. */
       clear() {
@@ -1578,6 +1600,190 @@
       },
     };
   }
+
+  // --- the scenes to geolocate ------------------------------------------------
+  //
+  // `lib/scenes.js` a second time, only as much as the panel's list needs: a scene's
+  // time in the app's own words, and its two counts. A scene is one the analyst kept
+  // in Inspect and no proof takes up yet (`engine/geolocate.py`); the app's To-do
+  // lists the same ones. `extensionMapTools.test.js` runs both over the same rows.
+
+  /** What a scene with no time of its own says instead of a timecode. */
+  const WHOLE_VIDEO = "Whole video";
+  /** What a picture's scene says: a picture is only ever marked whole. */
+  const WHOLE_PICTURE = "Whole picture";
+  /** The colour a scene is marked in, as Inspect marks it: by its place among its
+   *  video's scenes, proofs included (`order`, `engine/geolocate.py`). */
+  const sceneColor = (scene) => {
+    const at = Number.isInteger(scene?.order) && scene.order >= 0 ? scene.order : 0;
+    return THEME.SCENE_COLORS[at % THEME.SCENE_COLORS.length];
+  };
+
+  /** A time in the clip as a scene shows it: whole seconds, with the hours of a long video. */
+  function sceneClock(time) {
+    const total = Math.max(0, Math.floor(Number(time) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = String(total % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  }
+
+  /** Every moment of a scene: its own start and end, then the ones after it (`more`). */
+  function sceneMoments(scene) {
+    if (!Number.isFinite(scene?.start)) return [];
+    const more = Array.isArray(scene.more) ? scene.more.filter((m) => Number.isFinite(m?.start)) : [];
+    return [{ start: scene.start, end: scene.end ?? null }, ...more.map((m) => ({ start: m.start, end: m.end ?? null }))];
+  }
+
+  /** `3:58–4:12` for a passage, `0:03` for an instant. */
+  const momentTime = ({ start, end }) =>
+    Number.isFinite(end) && end > start ? `${sceneClock(start)}–${sceneClock(end)}` : sceneClock(start);
+
+  /** A scene's time: each moment, `0:00–0:07 · 1:05–1:12`, the rest counted past two
+   *  (`0:30–0:45 +2`), and Whole video for none. */
+  function sceneTime(scene) {
+    const moments = sceneMoments(scene);
+    if (!moments.length) return WHOLE_VIDEO;
+    if (moments.length > 2) return `${momentTime(moments[0])} +${moments.length - 1}`;
+    return moments.map(momentTime).join(" · ");
+  }
+
+  /** A scene's time as a row says it, a picture's included. */
+  const queueTime = (scene) => (scene?.file_kind === "image" ? WHOLE_PICTURE : sceneTime(scene));
+
+  /** What a row calls a scene: the analyst's label, else its time. */
+  const sceneName = (scene) => scene?.label || queueTime(scene);
+
+  /** How many captures a scene holds: the number the app's last nudge gave, until the
+   *  queue is read again (`captureCount`), else its list's. */
+  const captureCount = (scene) =>
+    Number.isInteger(scene?.captureCount) ? scene.captureCount : (scene?.captures?.length ?? 0);
+
+  /** A scene as the app's `geolocating` nudge leaves it, before the queue is read
+   *  again: the capture it names attached, the number it gives kept as `captureCount`
+   *  when the list says otherwise, in progress from its first capture. */
+  function gatheredScene(scene, event) {
+    const next = { ...scene, captures: [...(scene?.captures ?? [])] };
+    delete next.captureCount;
+    const path = event?.capture;
+    if (typeof path === "string" && path && !next.captures.includes(path)) next.captures.push(path);
+    const told = Number.isInteger(event?.captures) && event.captures >= 0 ? event.captures : null;
+    if (told != null && told !== next.captures.length) next.captureCount = told;
+    if ((told ?? next.captures.length) > 0 && next.state === "todo") next.state = "progress";
+    return next;
+  }
+
+  // A scene's two counts, `lib/sceneCounts.js` a second time: what the map gave it,
+  // the captures gathered for it, and what its file gives it, the frames and collages
+  // of its video in it (`footage`) or 1 for a picture, which is the picture itself.
+
+  const isPictureScene = (scene) => scene?.file_kind === "image";
+
+  /** What the map gave a scene: the captures gathered for it. */
+  const mapCount = (scene) => captureCount(scene);
+
+  /** What its file gives it: its video's frames and collages in it, or 1 for a picture. */
+  function videoCount(scene) {
+    if (isPictureScene(scene)) return 1;
+    return Number.isInteger(scene?.footage) && scene.footage > 0 ? scene.footage : 0;
+  }
+
+  /** Where a scene stands, as its small mark shows it: `live`, `abandoned`, `progress`
+   *  once a capture is gathered for it, else `todo`. */
+  function sceneStage(scene, live = false) {
+    if (live) return "live";
+    if (scene?.state === "abandoned") return "abandoned";
+    return scene?.state === "progress" && mapCount(scene) > 0 ? "progress" : "todo";
+  }
+
+  const STAGE_WORDS = { live: "Geolocating", progress: "In progress", todo: "To geolocate", abandoned: "Abandoned" };
+
+  /** `To geolocate`, `In progress`, `Geolocating`, `Abandoned`. */
+  const stageWords = (stage) => STAGE_WORDS[stage] ?? STAGE_WORDS.todo;
+
+  /** `no map capture yet`, `1 map capture`, `3 map captures`. */
+  function mapWords(n) {
+    if (!n) return "no map capture yet";
+    return n === 1 ? "1 map capture" : `${n} map captures`;
+  }
+
+  /** `nothing from the video yet`, `1 picture from the video`, …, or `the picture itself`. */
+  function videoWords(n, picture = false) {
+    if (picture) return "the picture itself";
+    if (!n) return "nothing from the video yet";
+    return n === 1 ? "1 picture from the video" : `${n} pictures from the video`;
+  }
+
+  /** The counts in words, for a hover: `In progress: 2 map captures, 5 pictures from the video`. */
+  function countWords(scene, live = false) {
+    const said = `${mapWords(mapCount(scene))}, ${videoWords(videoCount(scene), isPictureScene(scene))}`;
+    return `${stageWords(sceneStage(scene, live))}: ${said}`;
+  }
+
+  /** The queue as the panel lists it: each file with the scenes still open in it. */
+  function openScenes(files) {
+    return (files ?? [])
+      .map((file) => ({ ...file, scenes: (file.scenes ?? []).filter((scene) => scene.state !== "abandoned") }))
+      .filter((file) => file.scenes.length);
+  }
+
+  /** Where a scene is drawn on its video's bar: a band for a passage, a pin for an
+   *  instant, nothing for the whole video or a picture, which has no bar. Its first
+   *  moment as its own `start` and `end`, every one under `moments`. */
+  function sceneMark(scene) {
+    const start = scene?.file_kind !== "image" && Number.isFinite(scene?.start) ? scene.start : null;
+    const end = start != null && Number.isFinite(scene.end) && scene.end > start ? scene.end : null;
+    const moments = start == null ? [] : sceneMoments(scene).map((m) => ({ start: m.start, end: Number.isFinite(m.end) && m.end > m.start ? m.end : null }));
+    return { id: scene.id, name: sceneName(scene), time: queueTime(scene), start, end, moments, color: sceneColor(scene) };
+  }
+
+  // --- what a delete touches ---------------------------------------------------
+  //
+  // `lib/deleteImpact.js` a second time, as much as the pill's delete of a capture
+  // needs: the app's dialogs and this panel say what else the press reaches in the
+  // same words. `extensionMapTools.test.js` runs both over the same answer.
+
+  /** How many other records the delete reaches, across every group. */
+  function impactTotal(impact) {
+    const counts = impact?.counts ?? {};
+    return (counts.blocking ?? 0) + (counts.cascade ?? 0) + (counts.tombstone ?? 0) + (counts.touched ?? 0);
+  }
+
+  /** Whether the app will refuse the delete: something holds the target first. */
+  function impactBlocked(impact) {
+    return (impact?.counts?.blocking ?? impact?.blocking?.length ?? 0) > 0;
+  }
+
+  /** The groups to list, in the order they matter, each with how many are left unlisted. */
+  function impactGroups(impact, it = "it") {
+    // the app's own groups, less the icon it draws beside each heading
+    const groups = [
+      { key: "blocking", tone: "danger", heading: `Take ${it} out of these first` },
+      { key: "cascade", tone: "danger", heading: `Deleted with ${it} because they cannot stand alone` },
+      { key: "tombstone", tone: "", heading: `Kept with a record of ${it === "it" ? "its" : "their"} missing source` },
+      { key: "touched", tone: "", heading: `Kept, losing their link to ${it}` },
+    ];
+    return groups
+      .map((group) => {
+        const items = impact?.[group.key] ?? [];
+        const count = impact?.counts?.[group.key] ?? items.length;
+        return { ...group, items, more: Math.max(0, count - items.length) };
+      })
+      .filter((group) => group.items.length > 0);
+  }
+
+  /** The one line above the groups. */
+  function impactLead(impact, it = "it") {
+    const total = impactTotal(impact);
+    if (!total) return `Nothing else in the case uses ${it}.`;
+    return `Linked to ${total} other ${total === 1 ? "item" : "items"} in the case.`;
+  }
+
+  /** What a touched record does with the target. */
+  const impactHow = (item) => (item?.how ?? []).join(", ");
+
+  /** What is said when the check failed or never came back. */
+  const impactUnknown = (it = "it") => `Could not check what else ${it} touches.`;
 
   // --- the calendar ----------------------------------------------------------
   //
@@ -1833,5 +2039,29 @@
     shownFrameTime,
     stepTarget,
     preciseClock,
+    WHOLE_VIDEO,
+    WHOLE_PICTURE,
+    sceneClock,
+    sceneTime,
+    queueTime,
+    sceneName,
+    captureCount,
+    gatheredScene,
+    mapCount,
+    videoCount,
+    sceneStage,
+    stageWords,
+    mapWords,
+    videoWords,
+    countWords,
+    openScenes,
+    sceneMark,
+    sceneColor,
+    impactTotal,
+    impactBlocked,
+    impactGroups,
+    impactLead,
+    impactHow,
+    impactUnknown,
   };
 })();

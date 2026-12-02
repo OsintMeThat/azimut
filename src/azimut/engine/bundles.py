@@ -12,17 +12,32 @@ keeps the bundle's own two metadata members outside the case, so files called
 `bundle.json` and `bundle-header.json` remain valid analyst files. Format 1
 named members relative to the tool root and carried only the tool's half; those
 bundles still import, and the folder migration reshapes them on first open.
+
+**A bundle from someone else is read with distrust.** Beside the checks every import makes
+(portable names, no link, a bounded count, the room on the disk, a manifest whose digests
+hold, the database's version, integrity and references), two are aimed at a stranger's case:
+
+- its database holds no table, index, view or trigger that Azimut's own schema does not,
+  SQLite's statistics aside (`_foreign_objects`): a trigger would fire on Azimut's own writes. What is expected is read
+  from a fresh database, which holds every older release's objects too, since a migration only
+  ever adds them; a bundle holding anything else is refused;
+- what could run when opened, and a file whose name claims a picture, a video or a sound its
+  first bytes are not (`engine/filescreen.py`), are listed by the inspect before anything is
+  imported, and the import leaves them out unless the analyst keeps them (`keep`). They are
+  read for their digest all the same, so a bundle that lies about them is still refused.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import struct
 import tempfile
 import threading
@@ -33,15 +48,20 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Callable, Iterable, Iterator
+from typing import Any, BinaryIO, Callable, Iterable, Iterator, TypeVar
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .. import __version__, config, errors, layout
-from ..sqlite_backend import SQLITE_SCHEMA, SqliteCase
+from ..sqlite_backend import _SCHEMA, SQLITE_SCHEMA, SqliteCase
 from ..workspace import Case, CaseError, _now, _replace_with_retry, ensure_dir
-from . import updates, workqueue
+from . import filescreen, updates, workqueue
+
+_T = TypeVar("_T")
+
+#: How many times a read of a case file is tried, 10 ms apart, to wait out a rename.
+_LIVE_READ_TRIES = 20
 
 BUNDLE_FORMAT = 2
 #: The format from which members are named relative to the case root rather than
@@ -119,14 +139,20 @@ _PRECOMPRESSED = frozenset(
     }
 )
 
+#: How many of the files an import would leave out its inspect names; the count is always whole.
+MAX_FLAGGED_LISTED = 200
+#: The longest a flagged file's name is said, in characters.
+MAX_FLAGGED_NAME = 300
+
 EXPORT_JOB = "bundle-export"
 IMPORT_JOB = "bundle-import"
 _secret_lock = threading.Lock()
 _job_secrets: dict[str, str] = {}
 _removed_jobs: dict[str, dict[str, Any]] = {}
 _MAX_MEMORY_JOBS = 100
-#: The cases an import of this process is still building, which a sweep leaves alone.
-_building: set[str] = set()
+#: The cases an import of this process is still building, which a sweep leaves alone, each
+#: with its import job as last known, which `job_status` answers while the folder is swapped.
+_building: dict[str, dict[str, Any]] = {}
 
 logger = logging.getLogger(__name__)
 UPLOAD_MAX_AGE = 24 * 60 * 60
@@ -408,6 +434,39 @@ def classify_case_entry(rel: str) -> str | None:
     return None
 
 
+def _live_read(read: Callable[[], _T]) -> _T | None:
+    """`read` on a file a live case may be renaming, or None once it has really gone.
+
+    An export holds no lock over its minutes of reading, so a write can land on the
+    file in hand. For the instant of a rename Windows answers PermissionError, or says
+    the file is not there, where POSIX has no such instant. A rename brings the file
+    back within the wait its own retry allows (`workspace._replace_with_retry`), so
+    only a file still absent after it is left out of the bundle.
+    """
+    for left in reversed(range(_LIVE_READ_TRIES)):
+        try:
+            return read()
+        except FileNotFoundError:
+            if not left:
+                return None
+        except PermissionError:
+            if not left:
+                raise
+        time.sleep(0.01)
+    return None
+
+
+def _listing(folder: Path) -> set[Path]:
+    """What a folder holds, read twice.
+
+    Windows can leave a name out of a listing while a write replaces that file: once in
+    about two thousand passes over a case being written, on a CI runner. A file left out
+    of a bundle is lost without a word, and two reads missing the same name is what it
+    now takes.
+    """
+    return {*folder.iterdir(), *folder.iterdir()}
+
+
 def _walk(
     entries: Iterable[Path], base: Path, keep: Callable[[str], bool]
 ) -> Iterator[tuple[str, Path]]:
@@ -424,9 +483,8 @@ def _walk(
 
     A write in flight is not content: the app writes a file beside it under a
     dotted `.tmp` name and renames it into place (`media.SIDECAR_TMP_*`), so such
-    a name is left out, and so is a name listed a moment ago that has gone since,
-    renamed by that write. Windows showed both while a thumbnail job wrote its
-    sidecar during an export.
+    a name is left out, and so is a name that has really gone since it was listed.
+    Windows showed both while a thumbnail job wrote its sidecar during an export.
     """
     for entry in sorted(entries):
         rel = entry.relative_to(base).as_posix()
@@ -434,14 +492,15 @@ def _walk(
             continue
         if entry.name.startswith(".") and entry.name.endswith(".tmp"):
             continue
-        if entry.is_symlink():
-            raise BundleError(f"'{rel}' is a symbolic link; a bundle carries files, not links")
-        if entry.is_dir():
-            yield from _walk(entry.iterdir(), base, keep)
-        elif entry.is_file():
-            yield rel, entry
-        elif not os.path.lexists(entry):
+        status = _live_read(entry.lstat)
+        if status is None:
             continue
+        if stat.S_ISLNK(status.st_mode):
+            raise BundleError(f"'{rel}' is a symbolic link; a bundle carries files, not links")
+        if stat.S_ISDIR(status.st_mode):
+            yield from _walk(_live_read(lambda: _listing(entry)) or [], base, keep)
+        elif stat.S_ISREG(status.st_mode):
+            yield rel, entry
         else:
             raise BundleError(f"'{rel}' is not a regular file")
 
@@ -479,14 +538,34 @@ def _case_files(case: Case) -> Iterator[tuple[str, Path]]:
     written_apart = {
         path.relative_to(tool).as_posix() for path in (case.json_path, case.db_path)
     }
-    for rel, path in _walk(tool.iterdir(), tool, _included):
+    for rel, path in _walk(_listing(tool), tool, _included):
         if rel not in written_apart:
             yield f"{BUNDLE_ROOT}/{layout.TOOL_DIR}/{rel}", path
-    free = case.free_entries()
+    free = {*case.free_entries(), *case.free_entries()}
     for entry in free:
         _check_free_name(entry.name)
     for rel, path in _walk(free, case.path, lambda _rel: True):
         yield f"{BUNDLE_ROOT}/{rel}", path
+
+
+def _drop_local_state(conn: sqlite3.Connection) -> None:
+    """Remove what a case database holds about one machine rather than about the case.
+
+    An export drops it, and an import drops it again: a received database is whatever
+    its sender wrote, and this machine's recovery would otherwise act on it (a queued
+    job run at the next start, a Trash restore moving the files its journal names)."""
+    conn.execute("DELETE FROM trash")
+    # Every job, finished ones too: the queue is this machine's work, and an
+    # export's or an import's payload names folders on it (the workspace, the
+    # Downloads folder a bundle came from), which is the account's own name.
+    # An import rebuilds what it needs, thumbnails first.
+    conn.execute("DELETE FROM jobs")
+    # A merge's undo record is local state like the Trash, and names what the
+    # Trash would restore: after an import a merge is final. The redirects travel,
+    # so the ids it absorbed keep answering in the imported case.
+    conn.execute("DELETE FROM entity_merges")
+    conn.execute("DELETE FROM entity_redirects WHERE new_id NOT IN (SELECT id FROM entities)")
+    conn.execute("UPDATE entity_redirects SET merge_id = NULL")
 
 
 def _clean_database(source: Path, target: Path) -> None:
@@ -502,18 +581,7 @@ def _clean_database(source: Path, target: Path) -> None:
     conn = sqlite3.connect(target)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("DELETE FROM trash")
-        # Every job, finished ones too: the queue is this machine's work, and an
-        # export's or an import's payload names folders on it (the workspace, the
-        # Downloads folder a bundle came from), which is the account's own name.
-        # An import rebuilds what it needs, thumbnails first.
-        conn.execute("DELETE FROM jobs")
-        # A merge's undo record is local state like the Trash, and names what the
-        # Trash would restore: after an import a merge is final. The redirects travel,
-        # so the ids it absorbed keep answering in the imported case.
-        conn.execute("DELETE FROM entity_merges")
-        conn.execute("DELETE FROM entity_redirects WHERE new_id NOT IN (SELECT id FROM entities)")
-        conn.execute("UPDATE entity_redirects SET merge_id = NULL")
+        _drop_local_state(conn)
         conn.commit()
         conn.execute("VACUUM")
     finally:
@@ -553,7 +621,10 @@ def _write_file(
 ) -> None:
     digest = hashlib.sha256()
     size = 0
-    with source.open("rb") as src, archive.open(
+    opened = _live_read(lambda: source.open("rb"))
+    if opened is None:
+        return
+    with opened as src, archive.open(
         _zip_info(name, compressed=_compress_member(name)), "w"
     ) as dst:
         while chunk := src.read(1024 * 1024):
@@ -685,7 +756,8 @@ def export_case(
 
     try:
         _clean_database(case.db_path, clean_db)
-        case_json = case.json_path.read_bytes()
+        with case.lock:
+            case_json = case.json_path.read_bytes()
         files = list(_case_files(case))
         # The two members the export writes itself, named the way every other
         # member is: where they sit in the case folder.
@@ -697,7 +769,7 @@ def export_case(
             [HEADER_NAME, manifest_member, db_member, *(rel for rel, _ in files), MANIFEST_NAME]
         )
         total_size = len(case_json) + clean_db.stat().st_size
-        total_size += sum(path.stat().st_size for _, path in files)
+        total_size += sum(status.st_size for _, path in files if (status := _live_read(path.stat)))
         _require_export_space(temp_output, total_size)
         header = {
             "format_version": BUNDLE_FORMAT,
@@ -871,7 +943,114 @@ def inspect_bundle(source: Path, *, password: str | None = None) -> dict[str, An
         except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise BundleError("invalid case bundle") from exc
     preview = {**_validate_header(header), "sealed": sealed, "path": str(source)}
-    return {**preview, **_space_preview(source, preview)}
+    flagged = _screen_bundle(source, int(preview["format_version"]), (password or "") if sealed else None)
+    return {**preview, **_space_preview(source, preview), "flagged": flagged[:MAX_FLAGGED_LISTED],
+            "flagged_count": len(flagged)}
+
+
+def _shown(name: str, version: int) -> str:
+    """A member as the analyst knows it: its path in the case folder."""
+    return name.removeprefix(f"{BUNDLE_ROOT}/") if version >= WRAPPED_MEMBERS else name
+
+
+def _flag(left: dict[str, str], name: str, why: str) -> None:
+    """Note a file left out, a macOS app once for the whole folder."""
+    where = filescreen.app_folder(name) if why == filescreen.MAC_APP else ""
+    left.setdefault((where or name)[:MAX_FLAGGED_NAME], why)
+
+
+def _screen_bundle(source: Path, version: int, password: str | None) -> list[dict[str, str]]:
+    """What an import of this bundle would leave out, read from each member's first bytes: a
+    sealed bundle is decrypted only where those bytes and its directory lie (`_SealedReader`)."""
+    left: dict[str, str] = {}
+    try:
+        stream: BinaryIO = (io.BufferedReader(_SealedReader(source, password), 64 * 1024) if password is not None
+                            else source.open("rb"))
+        with stream, zipfile.ZipFile(stream) as archive:
+            for info in archive.infolist():
+                if info.filename in (HEADER_NAME, MANIFEST_NAME) or info.is_dir():
+                    continue
+                with archive.open(info) as member:
+                    head = member.read(filescreen.HEAD_BYTES)
+                name = _shown(info.filename, version)
+                why = filescreen.reason(name, head)
+                if why:
+                    _flag(left, name, why)
+    except (OSError, zipfile.BadZipFile, ValueError, RuntimeError, NotImplementedError) as exc:
+        raise BundleError("invalid case bundle") from exc
+    return [{"name": name, "reason": why} for name, why in left.items()]
+
+
+class _SealedReader(io.RawIOBase):
+    """A sealed bundle read as the ZIP inside it, decrypting only the chunks a read reaches.
+
+    Each chunk is sealed on its own, under its index (`_EnvelopeWriter`), so the directory at
+    the end and the first bytes of each member are reached without decrypting the rest. Only
+    the inspect reads this way; the import decrypts and checks the whole stream."""
+
+    def __init__(self, source: Path, password: str) -> None:
+        super().__init__()
+        header, params = _read_envelope(source)
+        self._header = header
+        self._nonce = params["nonce_prefix"]
+        self._cipher = AESGCM(_derive_key(password, params["salt"], log_n=params["log_n"], r=params["r"],
+                                          p=params["p"]))
+        sealed = source.stat().st_size - _ENVELOPE.size
+        full = CHUNK_SIZE + 16
+        self._chunks = -(-sealed // full)
+        last = sealed - (self._chunks - 1) * full
+        if sealed <= 16 or last <= 16:
+            raise BundleError("the encrypted bundle is incomplete")
+        self._size = (self._chunks - 1) * CHUNK_SIZE + last - 16
+        self._raw = source.open("rb")
+        self._at = 0
+        self._kept: dict[int, bytes] = {}
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._at
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._at, io.SEEK_END: self._size}[whence]
+        self._at = max(0, base + offset)
+        return self._at
+
+    def _chunk(self, index: int) -> bytes:
+        kept = self._kept.get(index)
+        if kept is None:
+            self._raw.seek(_ENVELOPE.size + index * (CHUNK_SIZE + 16))
+            sealed = self._raw.read(CHUNK_SIZE + 16)
+            nonce = self._nonce + index.to_bytes(8, "big")
+            try:
+                kept = self._cipher.decrypt(nonce, sealed, _aad(self._header, index, index == self._chunks - 1))
+            except InvalidTag as exc:
+                raise BundleError("wrong password or damaged bundle") from exc
+            # members are read in order: a few chunks kept cover the next ones and the directory
+            if len(self._kept) >= 4:
+                self._kept.pop(next(iter(self._kept)))
+            self._kept[index] = kept
+        return kept
+
+    def readinto(self, buffer: Any) -> int:
+        if self._at >= self._size:
+            return 0
+        index, offset = divmod(self._at, CHUNK_SIZE)
+        data = self._chunk(index)[offset:offset + len(buffer)]
+        buffer[:len(data)] = data
+        self._at += len(data)
+        return len(data)
+
+    def close(self) -> None:
+        # a reader refused before its file was opened has none to close
+        raw = getattr(self, "_raw", None)
+        if raw is not None:
+            raw.close()
+        super().close()
 
 
 def _decrypt_to(source: Path, target: Path, password: str) -> None:
@@ -924,14 +1103,16 @@ def _manifest(
 
 
 def _verify_and_extract(
-    archive_path: Path, case_root: Path, *, declared: int
-) -> dict[str, Any]:
-    """Check every member against the manifest, then write them out.
+    archive_path: Path, case_root: Path, *, declared: int, keep: bool = False
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Check every member against the manifest, then write them out, with what was left out.
 
     `declared` is the format the pre-flight header announced, and it decides
     both which member names are legal and where they land. It is not trusted on
     that word alone: the header is verified against the manifest below, and the
     version it really carries has to be the one the names were checked against.
+    A member that could run or that is not what its name says (`engine/filescreen.py`)
+    is read for its digest and never written, unless ``keep``.
     """
     with zipfile.ZipFile(archive_path) as archive:
         infos, records = _manifest(archive, declared)
@@ -978,6 +1159,7 @@ def _verify_and_extract(
         _require_extract_space(target, declared_total)
 
         total_written = 0
+        left: dict[str, str] = {}
         for info in infos[1:]:
             record = records[info.filename]
             expected_size = record["size"]
@@ -988,11 +1170,17 @@ def _verify_and_extract(
                 # `_importable` proved the first component is exactly `case`.
                 relative = PurePosixPath(*relative.parts[1:])
             destination = target / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(info) as src:
-                sink: BinaryIO = destination.open("wb")
-                with sink:
-                    while chunk := src.read(CHUNK_SIZE):
+                chunk = src.read(CHUNK_SIZE)
+                shown = _shown(info.filename, declared)
+                why = "" if keep else filescreen.reason(shown, chunk[:filescreen.HEAD_BYTES])
+                if why:
+                    _flag(left, shown, why)
+                else:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                sink: BinaryIO | None = None if why else destination.open("wb")
+                try:
+                    while chunk:
                         if size + len(chunk) > expected_size:
                             raise BundleError(
                                 f"bundle member '{info.filename}' exceeds its declared size"
@@ -1002,12 +1190,47 @@ def _verify_and_extract(
                         total_written += len(chunk)
                         if total_written > declared_total:
                             raise BundleError("the bundle exceeds its declared total size")
-                        sink.write(chunk)
+                        if sink is not None:
+                            sink.write(chunk)
+                        chunk = src.read(CHUNK_SIZE)
+                finally:
+                    if sink is not None:
+                        sink.close()
             if size != expected_size or digest.hexdigest() != record["sha256"]:
                 raise BundleError(f"bundle member '{info.filename}' failed verification")
-            if _db_companion(info.filename, declared):
+            if _db_companion(info.filename, declared) and not why:
                 destination.unlink()
-        return header
+        return header, [{"name": name, "reason": why} for name, why in left.items()]
+
+
+def expected_objects() -> frozenset[tuple[str, str]]:
+    """The tables and indexes a case database may hold, by kind and name: those of a fresh one.
+
+    They are every older release's too, since a migration only ever adds a table or an index
+    (`store/migrations.py`, checked on the releases' own shapes by `tests/test_bundles.py`), so one
+    set answers for every schema an import takes. SQLite's own (`sqlite_autoindex_…`) come with it."""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript(_SCHEMA)
+        return frozenset((kind, name) for kind, name in conn.execute("SELECT type, name FROM sqlite_master"))
+
+
+#: SQLite's statistics, which `ANALYZE` and `PRAGMA optimize` write (and so any tool an analyst
+#: opens a case database with): they steer the query planner and run nothing.
+_STATISTICS = re.compile(r"^sqlite_stat[1-4]$")
+
+
+def _foreign_objects(conn: sqlite3.Connection) -> list[str]:
+    """What a received database holds that Azimut never makes: any trigger or view, a table or an
+    index of another name but SQLite's statistics, a virtual table. Read from the schema alone,
+    nothing in it is run."""
+    expected = expected_objects()
+    found = []
+    for kind, name, sql in conn.execute("SELECT type, name, sql FROM sqlite_master"):
+        virtual = isinstance(sql, str) and sql.lstrip()[:20].upper().startswith("CREATE VIRTUAL")
+        statistics = kind == "table" and isinstance(name, str) and _STATISTICS.match(name) is not None
+        if virtual or ((kind, name) not in expected and not statistics):
+            found.append(f"{kind} {str(name)[:60]}")
+    return sorted(found)
 
 
 def _prepare_import_database(
@@ -1019,6 +1242,13 @@ def _prepare_import_database(
     name: str,
 ) -> None:
     with closing(sqlite3.connect(db_path)) as conn:
+        try:
+            foreign = _foreign_objects(conn)
+        except sqlite3.DatabaseError as exc:
+            raise BundleError("the case database could not be read") from exc
+        if foreign:
+            shown = ", ".join(foreign[:3]) + (f" and {len(foreign) - 3} more" if len(foreign) > 3 else "")
+            raise BundleError(f"the case database holds what Azimut never makes ({shown}), so it was not imported")
         row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
         if row is None or int(row[0]) != declared_schema:
             raise BundleError("the case database does not match the bundle header")
@@ -1028,6 +1258,11 @@ def _prepare_import_database(
             raise BundleError("the case database has broken references")
     SqliteCase.open(db_path, media_dir=media_dir)
     with closing(sqlite3.connect(db_path)) as conn:
+        # After the open, which brings an older bundle's tables up to this schema, and
+        # before anything on this machine reads them: the case's first open recovers
+        # its Trash, and the next start runs its queue.
+        conn.execute("PRAGMA foreign_keys = ON")
+        _drop_local_state(conn)
         for key, value in (
             ("name", name),
             ("origin_case_id", origin_case_id),
@@ -1045,14 +1280,15 @@ def imported_name(name: str) -> str:
     return f"{name} (imported)"
 
 
-def create_import_case(name: str) -> Case:
+def create_import_case(name: str, *, as_is: bool = False) -> Case:
     """Create a destination no other case answers to, numbering only when needed.
 
     The question is asked of the *name*, not of the folder: `Case.create` now
     numbers a taken folder itself, so importing the same bundle twice would
-    otherwise leave two cases the switcher shows under one name.
+    otherwise leave two cases the switcher shows under one name. ``as_is`` keeps
+    the name without its *(imported)*, for a bundle the app ships.
     """
-    base = imported_name(name)
+    base = name if as_is else imported_name(name)
     candidate = base
     index = 2
     while Case.name_taken(candidate):
@@ -1122,8 +1358,11 @@ def import_into(
     *,
     password: str | None = None,
     job: dict[str, Any] | None = None,
+    keep: bool = False,
 ) -> dict[str, Any]:
-    """Verify a bundle in staging, then swap it over a fresh destination shell."""
+    """Verify a bundle in staging, then swap it over a fresh destination shell. What could run
+    or is not what its name says is left out unless ``keep``, and named in the answer
+    (``left_out``) and in the job's payload, for whoever waits on it."""
     source = Path(source).expanduser()
     header = inspect_bundle(source, password=password)
     _require_import_space(source, header)
@@ -1147,8 +1386,8 @@ def import_into(
             _decrypt_to(source, decrypted, password or "")
             archive_path = decrypted
         try:
-            verified = _verify_and_extract(
-                archive_path, staging, declared=int(header["format_version"])
+            verified, left_out = _verify_and_extract(
+                archive_path, staging, declared=int(header["format_version"]), keep=keep
             )
         except UndeclaredState as exc:
             raise _refusal(header, str(exc)) from exc
@@ -1179,7 +1418,8 @@ def import_into(
             layout.tool_root(staging) / layout.HORIZON_DIR / layout.HORIZON_FINDS_DIR
         )
         if job is not None:
-            _install_running_job(staged_db, job)
+            said = {"left_out": left_out[:MAX_FLAGGED_LISTED], "left_out_count": len(left_out)}
+            _install_running_job(staged_db, {**job, "payload": {**(job.get("payload") or {}), **said}})
         layout.mark_import_scaffold(case.path)
         case.path.rename(old)
         # Unmarked before it takes the case's place, never after: a crash between the
@@ -1211,7 +1451,8 @@ def import_into(
                         payload={"path": item["path"]},
                     )
         shutil.rmtree(old)
-        return {"case_id": imported.id, "name": name, "origin_case_id": verified["origin_case_id"]}
+        return {"case_id": imported.id, "name": name, "origin_case_id": verified["origin_case_id"],
+                "left_out": left_out}
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         if old.exists() and not case.path.exists():
@@ -1253,33 +1494,45 @@ def queue_import(
     *,
     password: str | None = None,
     cleanup_source: bool = False,
+    name: str | None = None,
+    keep: bool = False,
 ) -> tuple[Case, dict[str, Any]]:
-    """Pre-flight, create the new case shell, then queue its import."""
+    """Pre-flight, create the new case shell, then queue its import. ``name`` names the
+    case as it is, in place of the bundle's own name and its *(imported)*; ``keep`` keeps
+    what the import would leave out (`import_into`)."""
     header = inspect_bundle(source, password=password)
     _require_import_space(Path(source), header)
-    case = create_import_case(header["case_name"])
+    case = create_import_case(name, as_is=True) if name else create_import_case(header["case_name"])
     with _secret_lock:
-        _building.add(case.id)
+        _building[case.id] = {}
     job = case.enqueue_job(
         IMPORT_JOB,
         payload={
             "source": str(Path(source).expanduser()),
             "sealed": header["sealed"],
             "cleanup_source": cleanup_source,
+            "keep": keep,
         },
         max_attempts=1,
     )
+    with _secret_lock:
+        _building[case.id] = dict(job)
     _remember_secret(job["id"], password)
     workqueue.wake(case)
     return case, job
 
 
 def job_status(case_id: str, job_id: str) -> dict[str, Any] | None:
-    """Read a live durable job, or the terminal error of a removed import shell."""
+    """Read a live durable job, or the terminal error of a removed import shell. An import
+    under way answers from memory: its folder is swapped for the imported one, so an open
+    then could find no folder, or a database moved under it."""
     with _secret_lock:
         removed = _removed_jobs.get(job_id)
+        building = _building.get(case_id)
     if removed is not None and removed.get("case_id") == case_id:
         return dict(removed)
+    if building and building.get("id") == job_id:
+        return dict(building)
     try:
         case = Case.open(case_id)
     except CaseError:
@@ -1301,6 +1554,9 @@ def _handle_export(case: Case, job: dict[str, Any]) -> None:
 
 
 def _handle_import(case: Case, job: dict[str, Any]) -> None:
+    with _secret_lock:
+        if case.id in _building:
+            _building[case.id] = {**job, "state": "running"}
     sealed = bool(job["payload"].get("sealed"))
     source = Path(job["payload"]["source"])
     password = _take_secret(job["id"])
@@ -1313,6 +1569,7 @@ def _handle_import(case: Case, job: dict[str, Any]) -> None:
                 source,
                 password=password,
                 job=job,
+                keep=bool(job["payload"].get("keep")),
             )
             return
     except Exception as exc:
@@ -1321,7 +1578,7 @@ def _handle_import(case: Case, job: dict[str, Any]) -> None:
         if job["payload"].get("cleanup_source"):
             source.unlink(missing_ok=True)
         with _secret_lock:
-            _building.discard(case.id)
+            _building.pop(case.id, None)
     with _secret_lock:
         _removed_jobs[job["id"]] = {
             **job,

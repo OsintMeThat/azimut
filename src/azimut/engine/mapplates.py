@@ -25,6 +25,11 @@ of it the clip runs, and the step lasts as long as its longest clip.
 **Every day and step holds its own seconds in the video**: a day its own (`holds`)
 or the plate's (`time.hold`), a step its own, never shorter than its longest clip.
 
+**A plate plays day by day unless it is told to play hour by hour** (`time.hours`),
+when its layers are dated to the minute. Day by day, a day shows its layers as the
+day ends, and the steps of its hours are played after its own, each keeping its
+hour (`Step.hour`) to go back to it.
+
 **A day or a step can frame a map its own way** (`framing`, by the day or the
 step's id, then the map's id). One that does not keeps the framing of the one
 played before it, and the first keeps the map's own view.
@@ -60,6 +65,9 @@ TYPE = "map-plate"
 #: A picture's `src` naming the app's own signature badge (Settings), which a template may keep.
 SIGNATURE = "@signature"
 PRODUCER = "map-plate"
+#: What a figure filed from a plate (a page, an evolution sheet) says it came from, in its sidecar and on its entity.
+SOURCE_TYPE = "map-plate"
+FIGURE_ATTR = "plate_spec"
 VERSION = 1
 #: What a plate is called when its title gives a file nothing to be named by.
 FALLBACK = "Map plate"
@@ -92,6 +100,8 @@ Mm = Annotated[FiniteFloat, Field(ge=-MAX_EDGE_MM, le=MAX_EDGE_MM)]
 Size = Annotated[FiniteFloat, Field(gt=0, le=MAX_EDGE_MM)]
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Ident = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
+#: A time of day, hours and minutes.
+Clock = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 #: A moment on a tracked layer's clock (`engine/layerediting.instant`).
 Moment = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$")]
 #: The day an annotation is shown on: a moment, or "now", the page of a plate with no day,
@@ -160,6 +170,12 @@ class FrameLayer(Strict):
     name: Annotated[str, Field(min_length=1, max_length=120)]
     #: Its groups this plate leaves out, by name.
     hidden: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=200)
+    #: Its features this map leaves out one by one: a feature's key, or a source's name and point (`lib/plate/kept.js`).
+    hidden_features: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=500)
+    #: The first day this map draws the layer from: what began before it is left out.
+    start: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
+    #: The last day this map draws the layer up to: what began after it is left out.
+    end: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
     #: Lines drawn this many times their layer's weight.
     stroke: FiniteFloat = Field(default=1.0, ge=0.25, le=4)
     #: Marks drawn this many times their layer's size.
@@ -171,6 +187,12 @@ class FrameLayer(Strict):
     fill: Literal["", "solid", "hatch", "none"] = ""
     #: What the layer stands for on this map (`roles.js`), which the legend says of its areas and lines.
     role: Literal["", "held", "claimed", "contested", "line", "events", "context"] = ""
+
+    @model_validator(mode="after")
+    def _days(self) -> FrameLayer:
+        if self.start and self.end and self.end < self.start:
+            raise ValueError("a layer's last day comes after its first")
+        return self
 
 
 class Tone(Strict):
@@ -264,9 +286,14 @@ class Time(Strict):
     window: int | None = Field(default=None, ge=0, le=365)
     #: How long a day holds in the video, in seconds, unless it holds its own (`PlateSpec.holds`).
     hold: FiniteFloat = Field(default=1.0, ge=0.2, le=120)
+    #: Whether the plate plays hour by hour; none, as it keeps its work (by hour when it keeps some under an hour).
+    hours: bool | None = None
 
 
 LegendKey = Annotated[str, Field(max_length=330)]
+
+#: The longest a transition into a beat runs, in seconds.
+MAX_TRANSITION_SECONDS = 3
 
 
 class Step(Strict):
@@ -278,14 +305,16 @@ class Step(Strict):
     #: How the video comes to it: as the plate's transitions say, or cut straight in.
     transition: Literal["", "none"] = ""
     #: How long the transition into it lasts; none, as long as the plate's transitions say.
-    transition_seconds: FiniteFloat | None = Field(default=None, ge=0.2, le=3)
+    transition_seconds: FiniteFloat | None = Field(default=None, ge=0.2, le=MAX_TRANSITION_SECONDS)
+    #: The hour it was made on, while a plate played day by day keeps it under its day.
+    hour: Clock | None = None
 
 
 class Transitions(Strict):
     """How a played plate's video goes from one beat to the next, when they are on."""
 
     on: bool = False
-    seconds: FiniteFloat = Field(default=0.8, ge=0.2, le=3)
+    seconds: FiniteFloat = Field(default=0.8, ge=0.2, le=MAX_TRANSITION_SECONDS)
     #: The page fades into the next one.
     fade: bool = True
     #: A map framed otherwise on the next beat moves there, blurred as it goes when `blur` says so.
@@ -343,6 +372,9 @@ class Element(Strict):
     terrain: FiniteFloat = Field(default=0, ge=0, le=3)
     #: A 3D map traces the ridges' crests over its ground.
     ridges: bool = False
+    #: The day the map draws its dated layers on: the plate's own, or the day its imagery was
+    #: taken (a Wayback release, a Sentinel-2 pass), so a map of the past shows them as they stood then.
+    layers_on: Literal["plate", "imagery"] = "plate"
     # writing
     text: str = Field(default="", max_length=MAX_TEXT)
     #: The text style it was last set in (`frontend/src/lib/plate/design.js`); none, set by hand.
@@ -609,10 +641,12 @@ MAX_FRAMES = 120
 MAX_FRAME_BYTES = 8_000_000
 MAX_FRAME_PIXELS = 4096 * 4096
 MAX_VIDEO_EDGE = 3840
-#: A transition's frames, drawn by the browser, play at this rate: at most this many of them, each this large.
+#: A transition's frames, drawn by the browser, play at this rate: enough of them for the longest transition
+#: into every beat but the first, so a plate never loses one, each this large and all of them this large at most.
 TWEEN_FPS = 30
-MAX_TWEENS = 480
+MAX_TWEENS = (MAX_FRAMES - 1) * MAX_TRANSITION_SECONDS * TWEEN_FPS
 MAX_TWEEN_BYTES = 2_000_000
+MAX_TWEENS_TOTAL_BYTES = 2_000_000_000
 #: The body of the largest export, enforced before it is read (`server.BulkBodyLimit`): a page,
 #: or a played plate's sequence, its pictures sent before it.
 MAX_EXPORT_BODY_BYTES = MAX_PAGE_BYTES + 2_000_000

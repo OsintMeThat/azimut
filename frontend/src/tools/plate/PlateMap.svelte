@@ -10,7 +10,9 @@
    *
    * A tracked layer is drawn as it stood on the plate's day, with its trail and its
    * gains and losses when the plate asks (`layerHistory.asOf`). A plate draws a
-   * layer's groups less the ones it hides, at its own weight, size, colour and dash.
+   * layer's groups less the ones it hides, less the features hidden on the map one by
+   * one and those begun before the day it starts the layer on (`kept.js`), at its own
+   * weight, size, colour and dash.
    * The ground is the quiet plain one (its colours, roads, names and their language
    * the plate's own), or imagery shown faded, greyed or tinted as the plate says,
    * a Wayback release among them. A topographic ground traces its contour lines for
@@ -33,7 +35,7 @@
   import { IMAGERY_SOURCE, createBasemaps, isGround, sourceMaxZoom } from '../../lib/map/basemap.js';
   import { createGlobe } from '../../lib/globe/globe.js';
   import { createMirror } from '../../lib/globe/mirror.js';
-  import { between, eased, globeCamera, globeGround, plateView } from '../../lib/plate/globeView.js';
+  import { between, eased, flightElevation, globeCamera, globeGround, plateView } from '../../lib/plate/globeView.js';
   import { createAddedLayer } from '../../lib/map/addedLayer.js';
   import { iconVersion, layerIconUrl } from '../../lib/map/ownIcons.js';
   import { addedLayers } from '../../lib/map/addedLayersState.svelte.js';
@@ -50,6 +52,9 @@
   import { SENTINEL_ID, passId } from '../../lib/plate/sentinelPass.js';
   import { turnFromPress } from '../../lib/map/gestures.js';
   import { fillProperties } from '../../lib/plate/roles.js';
+  import { featureId, keptOf } from '../../lib/plate/kept.js';
+  import { byDay } from '../../lib/plate/hours.js';
+  import { linkedMedia } from '../../lib/plate/clip.js';
   import TurnGuide from '../../components/TurnGuide.svelte';
   import { layerCell } from '../../lib/usage.js';
   import { uiState } from '../../lib/state.svelte.js';
@@ -58,7 +63,7 @@
     element,
     /** The view the map is drawn at: its own, or an inset's, worked out from the main map. */
     view,
-    /** The plate's time: `{ at, trail, since }`. */
+    /** The plate's time: `{ at, trail, since, window, hours }`; a plate played day by day reads each day as it ended. */
     time,
     caseId = '',
     /** The case's layer rows, by name. */
@@ -75,10 +80,20 @@
     glide = 0,
     /** `(view, frame)` as the map moves, and once it is up. */
     onview = null,
-    /** `(handle)` once the map is drawn: `{ snapshot(ratio), sitting(ratio) }`; a snapshot is `{ canvas, complete }`. */
+    /**
+     * `(handle)` once the map is drawn: `{ snapshot(ratio), sitting(ratio), featureAt(client) }`; a snapshot is
+     * `{ canvas, complete }`.
+     */
     onready = null,
     /** `({ text, at, point, client })`: a name of the ground clicked while the map is framed, `point` in the map's pixels. */
     onname = null,
+    /** `({ layer, id, name, client })`: a feature of a layer clicked while the map is framed. */
+    onfeature = null,
+    /**
+     * The features whose names the plate writes itself on this map, as labels tied to them
+     * (`layer/key` each): the layer's own name for them is left out here, never twice.
+     */
+    takenNames = [],
   } = $props();
 
   const width = $derived(element.box[2] * PX_PER_MM);
@@ -263,7 +278,7 @@
     applyGestures(untrack(() => interactive));
     report();
     ready = true;
-    onready?.({ snapshot, sitting });
+    onready?.({ snapshot, sitting, featureAt });
     return () => {
       ready = false;
       stopGlobe?.();
@@ -344,10 +359,47 @@
 
   /** The grabbed point a turn goes round, in the map's own pixels, while the hand turns it. */
   let turning = $state(null);
-  /** A click on one of the ground's names while the map is framed: the page offers to take it off or make it a label. */
+  /**
+   * The feature of one of the plate's layers drawn at a point of the map (its own pixels),
+   * the top layer's first, as `{ layer, id, name, geometry, media }`, `media` the file it
+   * shows (`clip.linkedMedia`), or null. In 3D the globe answers the
+   * flat map's hit test from what it drew (`mirror.js`), so the same question holds there.
+   */
+  function featureUnder(point) {
+    if (!engine) return null;
+    for (const entry of untrack(() => element.layers) ?? []) {
+      const feature = drawn.get(entry.name)?.layer.featureUnder(point);
+      const id = feature ? featureId(feature) : '';
+      if (id) {
+        // where it was pressed, on the ground and on the map, for a name made a label there
+        const ground = engine.impl?.unproject?.([point.x, point.y]);
+        const key = typeof feature.properties?.key === 'string' ? feature.properties.key : '';
+        return { layer: entry.name, id, key, name: String(feature.properties?.name ?? '').trim(), geometry: feature.geometry, media: linkedMedia(feature.properties),
+          named: !!key && !!feature.properties?.show_label && !String(feature.geometry?.type ?? '').endsWith('Point'),
+          at: ground ? [ground.lng, ground.lat].map((value) => Math.round(value * 1e6) / 1e6) : null, point: [point.x, point.y] };
+      }
+    }
+    return null;
+  }
+  /** The feature under a point of the screen, for the page's right-click. */
+  function featureAt(client) {
+    if (!container) return null;
+    const box = container.getBoundingClientRect();
+    const scale = handScale();
+    return featureUnder({ x: (client.x - box.left) / scale, y: (client.y - box.top) / scale });
+  }
+
+  /**
+   * A click while the map is framed: on a feature of a layer, the page offers to hide it
+   * on this map; on one of the ground's names, to take it off or make it a label.
+   */
   function nameClicked(event) {
     const map = engine?.impl;
-    if (!map || !untrack(() => interactive) || globe || !onname) return;
+    if (!map || !untrack(() => interactive)) return;
+    const client = { x: event.originalEvent.clientX, y: event.originalEvent.clientY };
+    const feature = onfeature ? featureUnder(event.point) : null;
+    if (feature) { onfeature({ ...feature, client }); return; }
+    if (globe || !onname) return;
     const layers = NAME_LAYER_IDS.filter((id) => map.getLayer(id));
     const [hit] = layers.length ? map.queryRenderedFeatures(event.point, { layers }) : [];
     const text = hit ? nameOf(hit.properties, untrack(() => element.plain?.lang) ?? 'latin') : '';
@@ -355,7 +407,7 @@
     // a town's own point, a river's where it was clicked
     const [lon, lat] = hit.geometry?.type === 'Point' ? hit.geometry.coordinates : [event.lngLat.lng, event.lngLat.lat];
     const point = map.project([lon, lat]);
-    onname({ text, at: [lon, lat], point: [point.x, point.y], client: { x: event.originalEvent.clientX, y: event.originalEvent.clientY } });
+    onname({ text, at: [lon, lat], point: [point.x, point.y], client });
   }
 
   /** How many screen pixels one of the map's pixels takes: the page is drawn scaled, the map's own pixels are not. */
@@ -396,14 +448,16 @@
     // the move reports where the map went, which reads and writes the page's views: none of it is this effect's to follow
     untrack(() => {
       settingView = element.kind === 'inset';
-      // played, it flies there as the video's transition does (`tween.flight`)
+      // played, it flies there as the video's transition does (`tween.flight`); an inset jumps along with its
+      // map's flight, frame by frame, since a flight of its own would start over on every one and never end
+      const flies = glide > 0 && element.kind !== 'inset';
       if (globe) {
-        if (glide > 0) flyGlobe(next, glide);
+        if (flies) flyGlobe(next, glide);
         else {
           stopFlight();
           globe.setCamera(globeCamera(next));
         }
-      } else if (glide > 0) map.flyTo({ ...camera, duration: glide });
+      } else if (flies) map.flyTo({ ...camera, duration: glide });
       else map.jumpTo(camera);
       settingView = false;
       if (element.kind === 'inset') report();
@@ -512,16 +566,27 @@
   }
   function flyGlobe(target, ms) {
     stopFlight();
+    const drawn = globe;
     const from = cameraOf();
-    // the ground's height under the way is the start's until the landing reads its own,
-    // so a flight asks the app for no height at every frame
-    const elevation = globe?.centreElevation();
+    // the ground's height under the way goes from the start's to the landing's, read once, so
+    // a flight asks the app for no height at every frame and lands without a jump once still
+    let held = { t: 0, elevation: drawn?.centreElevation() };
+    let landing = null;
+    let t = 0;
+    if (Number.isFinite(held.elevation)) {
+      drawn.heightAt(target.lat, target.lon).then((height) => {
+        if (t >= 1 || !Number.isFinite(height)) return;
+        held = { t, elevation: flightElevation(held, landing, t) };
+        landing = height;
+      }).catch(() => { /* the start's height holds, and the landing reads its own */ });
+    }
     const started = performance.now();
     const step = (now) => {
-      if (!globe) return;
-      const t = Math.min(1, (now - started) / ms);
+      if (globe !== drawn) return;
+      t = Math.min(1, (now - started) / ms);
       const at = globeCamera(between(from, target, eased(t)));
-      globe.setCamera(t < 1 && Number.isFinite(elevation) ? { ...at, elevation } : at);
+      const elevation = flightElevation(held, landing, t);
+      drawn.setCamera(Number.isFinite(elevation) && (t < 1 || landing != null) ? { ...at, elevation } : at);
       flight = t < 1 ? requestAnimationFrame(step) : 0;
     };
     flight = requestAnimationFrame(step);
@@ -604,10 +669,17 @@
   $effect(() => { void width; void height; queueMicrotask(() => { engine?.resize(); report(); }); });
 
   /** What one of the plate's layers draws: its features as read on the plate's day, at the plate's weight, size, colour and dash. */
-  function features(entry, data) {
+  function features(entry, data, taken = new Set()) {
     const stroke = entry.stroke ?? 1;
     const icons = entry.icons ?? stroke;
     const fill = fillProperties(entry.fill);
+    // a name the plate writes itself, as a label tied to its feature, is not written twice
+    if (taken.size) data = { ...data, features: data.features.map((feature) => {
+      if (!feature.properties?.show_label || !taken.has(feature.properties.key)) return feature;
+      const properties = { ...feature.properties };
+      delete properties.show_label;
+      return { ...feature, properties };
+    }) };
     if (stroke === 1 && icons === 1 && !entry.colour && !entry.dash && !fill) return data;
     return { ...data, features: data.features.map((feature) => ({ ...feature, properties: { ...feature.properties,
       stroke_width: (feature.properties.stroke_width ?? 2) * stroke, icon_scale: (feature.properties.icon_scale ?? 1) * icons,
@@ -615,7 +687,7 @@
   }
 
   /** How the layers are read: the day and how much of its past, never the step, which changes none of it. */
-  const reading = $derived(JSON.stringify([time?.at ?? null, time?.trail !== false, time?.since ?? null, time?.window ?? null]));
+  const reading = $derived(JSON.stringify([time?.at ?? null, time?.trail !== false, time?.since ?? null, time?.window ?? null, time?.hours === true]));
   /** The layers being handed to the engine, which a snapshot waits for. */
   let layersDrawn = Promise.resolve();
   let catchUp = null;
@@ -625,17 +697,18 @@
   $effect(() => {
     const wanted = element.kind === 'map' ? element.layers ?? [] : [];
     void JSON.stringify(wanted);
-    const [at, trail, since, days] = JSON.parse(reading);
+    void takenNames.join('|');
+    const [at, trail, since, days, hours] = JSON.parse(reading);
     const available = rows;
     const resting = away;
     if (!ready || !engine) return;
     clearTimeout(catchUp);
-    const draw = () => untrack(() => drawLayers(wanted, available, { at, trail, since, window: days }));
+    const draw = () => untrack(() => drawLayers(wanted, available, { at, trail, since, window: days }, hours));
     if (resting) catchUp = setTimeout(draw, 400);
     else draw();
   });
 
-  function drawLayers(wanted, available, read) {
+  function drawLayers(wanted, available, read, hours) {
     if (!engine) return;
     const names = new Set(wanted.map((entry) => entry.name));
     for (const [name, held] of drawn) if (!names.has(name)) { held.layer.destroy(); drawn.delete(name); }
@@ -657,15 +730,17 @@
         drawn.set(entry.name, held);
       }
       const record = held;
-      const look = JSON.stringify([row.sha256, entry.stroke ?? 1, entry.icons ?? 1, entry.colour ?? '', entry.dash ?? '', entry.fill ?? '', entry.hidden]);
+      const taken = new Set(untrack(() => takenNames).filter((name) => name.startsWith(`${entry.name}/`)).map((name) => name.slice(entry.name.length + 1)));
+      const look = JSON.stringify([row.sha256, entry.stroke ?? 1, entry.icons ?? 1, entry.colour ?? '', entry.dash ?? '', entry.fill ?? '', entry.hidden, [...taken]]);
       work.push(addedLayers.drawing(caseId, row.name).then((collection) => {
         if (drawn.get(entry.name) !== record) return;
         // a day where nothing of the layer moved reads the same, and the engine is spared cutting it again
-        const data = tracked ? asOf(collection, read.at, read) : collection;
+        const kept = keptOf(hours ? collection : byDay(collection), entry);
+        const data = tracked ? asOf(kept, read.at, read) : kept;
         if (record.data === data && record.look === look) return;
         record.data = data;
         record.look = look;
-        const set = record.layer.set(features(entry, data), { categories: row.categories, hidden: entry.hidden ?? [], period: null });
+        const set = record.layer.set(features(entry, data, taken), { categories: row.categories, hidden: entry.hidden ?? [], period: null });
         restack(wanted);
         return set;
       }).catch(() => {}));
@@ -781,7 +856,8 @@
   }
 </script>
 
-<div class="plate-map" class:live={interactive} class:dim={element.hidden} bind:this={container}
+<!-- the map being framed, which the pictured guide frames as it moves (lib/guide.js) -->
+<div class="plate-map" class:live={interactive} class:dim={element.hidden} bind:this={container} data-guide={interactive ? 'plate.framing' : undefined}
   style:left="{element.box[0] * PX_PER_MM}px" style:top="{element.box[1] * PX_PER_MM}px"
   style:width="{width}px" style:height="{height}px" style:opacity={element.hidden ? 0.15 : element.opacity ?? 1}
   style:visibility={away ? 'hidden' : null}>

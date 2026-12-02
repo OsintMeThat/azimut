@@ -21,7 +21,10 @@ jobs:
   backend:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 50: by 0.3.4 a Linux or macOS box ran the whole suite in 24 to 35 minutes,
+    # a slow runner stopped one at 99% with nothing failed, and the ffmpeg step
+    # below then added about 200 video tests that had always been skipped.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -32,8 +35,8 @@ jobs:
         # swaps directories, and Windows won't delete an open file.
         #
         # `tests` is what each box runs. Everywhere but Windows that is the whole
-        # suite in one job, because -n auto finishes it in about three minutes.
-        # Windows pays roughly eight times as much per test — every one of these
+        # suite in one job (24 to 30 minutes by 0.3.4, hence the 40-minute bound).
+        # Windows pays several times as much per test — every one of these
         # builds a case, and a case is a database, folders and files — so it is the
         # one box that runs the suite in pieces, and the pieces are cut on measured
         # cost rather than on the alphabet. Neither signal predicts Windows alone:
@@ -61,6 +64,14 @@ jobs:
         # no longer decides a job's length. Anyone re-cutting these should start
         # from the `--durations` lines the Windows jobs print and prove it there.
         #
+        # The first piece (test_[a-b]*, test_[j-l]*, test_m[a-d]*) then ran 29 minutes
+        # one run and past 30 the next, so test_[a-b]* became a piece of its own.
+        #
+        # By 0.3.4 the Notebook's tests had grown test_n* to 1,850 tests, and the
+        # piece holding them with test_m[f-z]* and test_[o-p]* passed 30 minutes on
+        # two runs in a row, so test_n* became a piece of its own. Its files import
+        # each other's helpers, so they stay in one piece.
+        #
         # The ranges have to leave no gap: one stopping at test_sc* beside one
         # starting at test_se* runs everything except the test_sd* somebody adds
         # next year, and says nothing. A piece also stands on its own: a test file
@@ -77,31 +88,39 @@ jobs:
             os: macos-latest
             python: "3.12"
             tests: tests
-          - name: Backend (windows-latest, py3.12, 1/7)
+          - name: Backend (windows-latest, py3.12, 1/9)
             os: windows-latest
             python: "3.12"
-            tests: tests/test_[a-b]*.py tests/test_[j-l]*.py tests/test_m[a-d]*.py
-          - name: Backend (windows-latest, py3.12, 2/7)
+            tests: tests/test_[a-b]*.py
+          - name: Backend (windows-latest, py3.12, 2/9)
+            os: windows-latest
+            python: "3.12"
+            tests: tests/test_[j-l]*.py tests/test_m[a-d]*.py
+          - name: Backend (windows-latest, py3.12, 3/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[c-f]*.py
-          - name: Backend (windows-latest, py3.12, 3/7)
+          - name: Backend (windows-latest, py3.12, 4/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[g-h]*.py tests/test_me*.py
-          - name: Backend (windows-latest, py3.12, 4/7)
+          - name: Backend (windows-latest, py3.12, 5/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_i*.py tests/test_t[i-z]*.py tests/test_[u-z]*.py
-          - name: Backend (windows-latest, py3.12, 5/7)
+          - name: Backend (windows-latest, py3.12, 6/9)
             os: windows-latest
             python: "3.12"
-            tests: tests/test_m[f-z]*.py tests/test_[n-p]*.py
-          - name: Backend (windows-latest, py3.12, 6/7)
+            tests: tests/test_m[f-z]*.py tests/test_[o-p]*.py
+          - name: Backend (windows-latest, py3.12, 7/9)
+            os: windows-latest
+            python: "3.12"
+            tests: tests/test_n*.py
+          - name: Backend (windows-latest, py3.12, 8/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_[q-r]*.py tests/test_s[a-g]*.py tests/test_t[a-h]*.py
-          - name: Backend (windows-latest, py3.12, 7/7)
+          - name: Backend (windows-latest, py3.12, 9/9)
             os: windows-latest
             python: "3.12"
             tests: tests/test_s[h-z]*.py
@@ -134,6 +153,22 @@ jobs:
       # --check fails if uv.lock drifted from pyproject.toml (forgot `uv lock`).
       - run: uv lock --check
       - run: uv sync --frozen --extra dev
+      # The video tests (scenes, post clips, Panorama, a note's clips) skip without
+      # ffmpeg, and no runner image ships it: without this step about 200 of them
+      # never ran on any system. It puts the pinned build the binaries bundle on PATH.
+      - name: Put the release binaries' ffmpeg on PATH
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) target=linux-x86_64 ;;
+            macOS) target=macos-arm64 ;;
+            Windows) target=windows-x86_64 ;;
+          esac
+          uv run --no-sync python scripts/vendor_ffmpeg.py "$target" --output "$RUNNER_TEMP/ffmpeg"
+          uv run --no-sync python -c "import os, pathlib; print(pathlib.Path(os.environ['RUNNER_TEMP'], 'ffmpeg').resolve(), file=open(os.environ['GITHUB_PATH'], 'a'))"
+      - name: Check the video tests will run
+        shell: bash
+        run: uv run --no-sync python -c "from azimut.engine import ffmpeg; assert ffmpeg.ffmpeg_available() and ffmpeg.ffprobe_available(), 'ffmpeg is not on PATH'"
       # -n auto spreads the work over the runner's cores. Every test builds its
       # case under `tmp_path` (see tests/conftest.py) and nothing is scoped wider
       # than a test, so there is nothing for two workers to collide over. bash on
@@ -204,23 +239,35 @@ jobs:
   browser:
     name: Browser canvas interactions (${{ matrix.browser }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # a shard took 19 minutes on a green run and past 20 on the next with nothing failed:
+    # the runner's speed varies, so the ceiling leaves it room
+    timeout-minutes: 30
     # One job per browser and per shard rather than one job running both. The
     # specs stay at a single Playwright worker on purpose — canvas startup times
     # out when MapLibre and Konva compete for a runner's cores — so the only way
     # to shorten a job is to give it fewer specs. At 599 tests each browser ran
     # past the 20 minutes in one job (v0.3.3), hence the shards; Firefox skips
-    # the map specs here (`needsWebGL`), so it needs fewer. Each job installs
-    # only the browser it runs.
+    # the map specs here (`needsWebGL`), so it needs fewer. By 0.3.4 the suite
+    # had grown to about 1,040 tests a browser, which one worker runs in about
+    # 65 minutes locally, so chromium went from three shards to six and Firefox
+    # from two to six: on a runner Firefox is the slower of the two, and two of four
+    # shards ran out of time with nothing failed. Each job installs only the browser it runs.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { browser: chromium, shard: 1/3 }
-          - { browser: chromium, shard: 2/3 }
-          - { browser: chromium, shard: 3/3 }
-          - { browser: firefox, shard: 1/2 }
-          - { browser: firefox, shard: 2/2 }
+          - { browser: chromium, shard: 1/6 }
+          - { browser: chromium, shard: 2/6 }
+          - { browser: chromium, shard: 3/6 }
+          - { browser: chromium, shard: 4/6 }
+          - { browser: chromium, shard: 5/6 }
+          - { browser: chromium, shard: 6/6 }
+          - { browser: firefox, shard: 1/6 }
+          - { browser: firefox, shard: 2/6 }
+          - { browser: firefox, shard: 3/6 }
+          - { browser: firefox, shard: 4/6 }
+          - { browser: firefox, shard: 5/6 }
+          - { browser: firefox, shard: 6/6 }
     defaults:
       run:
         working-directory: frontend

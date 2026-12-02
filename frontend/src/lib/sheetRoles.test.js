@@ -33,6 +33,10 @@ import {
   parseOffset,
   picturePath,
   pictureRef,
+  cellPicture,
+  cellWords,
+  chipOf,
+  pictureLinks,
   pictureUrl,
   parseWhen,
   precisionMetres,
@@ -128,6 +132,43 @@ describe('the role record', () => {
       value: 'https://a.org/1.jpg',
     });
     expect(pictureRef('to be found')).toBeNull();
+  });
+
+  it('draws a cell linked to a picture of the case from its thumbnail, under its words', () => {
+    const pictures = {
+      e_frame1: { label: 'frame-1', type: 'media', kind: 'image', thumb: 'media/.thumbs/f1.jpg' },
+      e_clip1: { label: 'clip-1', type: 'media', kind: 'video', thumb: 'media/.thumbs/c1.jpg' },
+      e_clip2: { label: 'clip-2', type: 'media', kind: 'video', thumb: '' },
+    };
+    expect(cellPicture('#1', 'e_frame1', pictures)).toEqual({
+      kind: 'case', value: 'media/.thumbs/f1.jpg', label: '#1', id: 'e_frame1', video: false,
+    });
+    // A video draws its still, marked as one; with no still it is its chip.
+    expect(cellPicture('#2', 'e_clip1', pictures)).toMatchObject({ kind: 'case', video: true });
+    expect(cellPicture('', 'e_clip2', pictures)).toEqual({ kind: 'chip', value: '', label: 'clip-2', id: 'e_clip2', video: true });
+    // A cell still holding the Notebook's code is read as its link: the picture and the label.
+    expect(cellPicture('[[media:e_frame1|#1]]', null, pictures)).toMatchObject({ kind: 'case', label: '#1' });
+    expect(cellPicture('[[media:e_gone|#9]]', null, pictures)).toMatchObject({ kind: 'chip', label: '#9' });
+    // With no link, the address or the case path it holds, as before.
+    expect(cellPicture('media/quai.jpg', null, pictures)).toMatchObject({ kind: 'case', value: 'media/quai.jpg' });
+    expect(cellPicture('to be found', null, pictures)).toBeNull();
+  });
+
+  it('lists the pictures a sheet links from its picture columns only', () => {
+    const meta = {
+      roles: { Picture: { kind: 'picture' }, Where: { kind: 'choice', values: [] } },
+      links: { r1: { Picture: 'e_a', Where: 'e_place' }, r2: { Picture: 'e_b' }, r3: { Picture: 'e_a' } },
+    };
+    expect(pictureLinks(meta)).toEqual(['e_a', 'e_b']);
+    expect(pictureLinks({ links: meta.links })).toEqual([]);
+  });
+
+  it('shows a chip still held as text by its label, never the code', () => {
+    expect(chipOf('[[media:e_85695cfa32|#1]]')).toEqual({ id: 'e_85695cfa32', label: '#1' });
+    expect(chipOf('[[entity:e_1|Rooftop]]{width=40%}')).toEqual({ id: 'e_1', label: 'Rooftop' });
+    expect(chipOf('see [[entity:e_1|Rooftop]]')).toBeNull();
+    expect(cellWords('[[media:e_85695cfa32|#1]]')).toBe('#1');
+    expect(cellWords('plain words')).toBe('plain words');
   });
 
   it('refuses a path that names a disk this case does not travel with', () => {
@@ -340,6 +381,19 @@ describe('a column of numbers', () => {
   it('reads an estimate, because an estimate is still a number', () => {
     expect(parseNumber('~9')).toBe(9);
     expect(parseNumber('>100')).toBe(100);
+  });
+
+  it('reads past its own grammar what the charts read in a cell', () => {
+    expect(parseNumber('1 200 €')).toBe(1200);
+    expect(parseNumber('at least 60')).toBe(60);
+    expect(parseNumber('60+')).toBe(60);
+    expect(parseNumber('$8.3M')).toBe(8300000);
+    expect(parseNumber('٦٠')).toBe(60);
+    // its own grammar first: a comma is the decimal mark there
+    expect(parseNumber('1,500')).toBe(1.5);
+    // a range, a day and words are no single number
+    expect(parseNumber('8–10')).toBeNull();
+    expect(parseNumber('5 mars 2026')).toBeNull();
   });
 
   it('refuses a digit buried in prose', () => {
@@ -560,6 +614,24 @@ describe('reading a moment', () => {
     expect(parseWhen('25:00')).toBeNull();
   });
 
+  it('reads a day the charts read, in any language, at its precision and only with its year', () => {
+    expect(parseWhen('5 mars 2026')).toMatchObject({ shape: 'moment', text: '2026-03-05' });
+    expect(parseWhen('5 марта 2026 г.')).toMatchObject({ shape: 'moment', text: '2026-03-05' });
+    expect(parseWhen('2026年3月5日').text).toBe('2026-03-05');
+    expect(parseWhen('mars 2026')).toMatchObject({ shape: 'moment', text: '2026-03', key: Date.UTC(2026, 2, 1) });
+    expect(parseWhen('2026')).toMatchObject({ shape: 'moment', text: '2026' });
+    // a day without its year would be a year invented
+    expect(parseWhen('5 mars')).toBeNull();
+    expect(parseWhen('Mars rover')).toBeNull();
+    // a slash form the column's convention refuses stays refused
+    expect(parseWhen('25/03/2026', { dayFirst: false })).toBeNull();
+  });
+
+  it('never offers a column of bare years as dates, an amount reads the same', () => {
+    expect(detectRole(['1200', '1500', '2500'])).not.toBe('when');
+    expect(detectRole(['mars 2026', 'avril 2026', 'mai 2026'])).toBe('when');
+  });
+
   it('refuses an hour that would roll over into the next day', () => {
     // `Date.UTC` takes 12:30:75 and keeps the day, and it takes 99:00 and moves it — so
     // both used to pass here while the server refused them, and the analyst read a message
@@ -598,6 +670,8 @@ describe('the same cell, read by both readers', () => {
       expect(point.lat).toBeCloseTo(entry.reads.lat, 6);
       expect(point.lon).toBeCloseTo(entry.reads.lon, 6);
       expect(point.decimals, entry.cell).toBe(entry.reads.decimals);
+      if ('approx' in entry.reads) expect(point.approx, entry.cell).toBe(entry.reads.approx);
+      if ('radius' in entry.reads) expect(point.radius, entry.cell).toBe(entry.reads.radius);
     }
   });
 });
@@ -959,7 +1033,8 @@ describe('the cells a lens cannot read', () => {
 
   it('answers per kind, and calls a point off the globe unreadable', () => {
     expect(readsCell({ kind: 'number' }, '1 200')).toBe(true);
-    expect(readsCell({ kind: 'number' }, 'about 12')).toBe(false);
+    expect(readsCell({ kind: 'number' }, 'about 12')).toBe(true);
+    expect(readsCell({ kind: 'number' }, 'a dozen')).toBe(false);
     expect(readsCell({ kind: 'latlon' }, '48.85, 2.35')).toBe(true);
     expect(readsCell({ kind: 'latlon' }, '148.85, 2.35')).toBe(false);
     expect(readsCell({ kind: 'when', dayFirst: true }, '31/01/2026')).toBe(true);
@@ -975,7 +1050,7 @@ describe('the cells a lens cannot read', () => {
   it('counts what a column reads against what it holds', () => {
     const table = {
       columns: ['id', 'Count'],
-      rows: [['r1', '3'], ['r2', 'about 12'], ['r3', '']],
+      rows: [['r1', '3'], ['r2', 'a dozen'], ['r3', '']],
     };
     expect(readable(table, 1, { kind: 'number' })).toEqual({ total: 2, read: 1, unreadable: 1 });
   });

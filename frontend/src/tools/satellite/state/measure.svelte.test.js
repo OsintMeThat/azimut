@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMeasureState, EYE_HEIGHT, PROFILE_SAMPLES, usableDate, VIEWSHED_REACH } from './measure.svelte.js';
+import { createMeasureState, createUnitsChoice, EYE_HEIGHT, PROFILE_SAMPLES, VIEWSHED_REACH } from './measure.svelte.js';
+import { destination, haversine } from '../../../lib/measure.js';
 
 /**
  * The Measure tool's own rules, apart from the map it draws on.
@@ -21,7 +22,6 @@ let layers;
 let engine;
 let api;
 let relief;
-let picture;
 let targets;
 const copy = vi.fn();
 
@@ -30,8 +30,15 @@ function fakeLayer() {
     sets: [],
     patches: [],
     shown: true,
-    set: vi.fn((shapes) => layer.sets.push(shapes.filter(Boolean))),
+    ids: new Set(),
+    set: vi.fn((shapes) => {
+      layer.sets.push(shapes.filter(Boolean));
+      layer.ids = new Set(layer.last.map((shape) => shape.id));
+    }),
     patch: vi.fn((id, patch) => layer.patches.push([id, patch])),
+    add: vi.fn((shapes) => shapes.forEach((shape) => layer.ids.add(shape.id))),
+    drop: vi.fn((ids) => ids.forEach((id) => layer.ids.delete(id))),
+    has: (id) => layer.ids.has(id),
     visible: vi.fn((on) => (layer.shown = on)),
     clear: vi.fn(),
     destroy: vi.fn(),
@@ -42,7 +49,7 @@ function fakeLayer() {
   return layer;
 }
 
-function store() {
+function store(more = {}) {
   return createMeasureState({
     engine: () => engine,
     api,
@@ -50,8 +57,8 @@ function store() {
     coords: (lat, lon) => `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
     relief: () => relief,
     snapTargets: () => targets,
-    pictureDate: () => picture,
     copy,
+    ...more,
     surface: () => {
       const layer = fakeLayer();
       layers.push(layer);
@@ -79,7 +86,6 @@ beforeEach(() => {
   px = 1000;
   layers = [];
   relief = false;
-  picture = null;
   targets = [];
   engine = {
     latLngToContainerPoint: ({ lat, lon }) => ({ x: lon * px, y: -lat * px }),
@@ -87,7 +93,7 @@ beforeEach(() => {
   };
   api = {
     post: vi.fn(async (url) => (url.endsWith('/profile') ? PROFILE : { lat: 46, lon: 7, step_deg: 90, runs: [[0, 500], [], [], []], share: 0.31, radius_m: 1550 })),
-    get: vi.fn(async () => ({ date: '2024-06-21', moments: [{ local: '2024-06-21T14:12:00+02:00', abbreviation: 'CEST', height_m: 23.4, sun_azimuth: 270, sun_altitude: 41.2 }] })),
+    get: vi.fn(),
   };
 });
 
@@ -414,9 +420,40 @@ describe('the ground under a line', () => {
     await vi.waitFor(() => expect(tool.ground?.answer).toBeTruthy());
     tool.follow({ lat: 46.0005, lon: 7.0099 });
     expect(tool.readIndex).toBe(1);
-    expect(shapes().last.some((shape) => shape.kind === 'dot' && shape.style.stroke === '#4cc3ff')).toBe(true);
+    expect(shapes().add).toHaveBeenCalledWith([expect.objectContaining({ id: 'read-at', kind: 'dot', at: { lat: 46, lon: 7.01 } })]);
+    tool.follow({ lat: 46.0005, lon: 7.0199 });
+    expect(shapes().patches).toContainEqual(['read-at', { at: { lat: 46, lon: 7.02 } }]);
     tool.follow({ lat: 46.5, lon: 7.5 });
     expect(tool.readIndex).toBe(null);
+    expect(shapes().drop).toHaveBeenCalledWith(['read-at']);
+    expect(shapes().has('read-at')).toBe(false);
+  });
+
+  it('keeps the handles under the pointer while it reads the chart along the line', async () => {
+    relief = true;
+    const tool = store();
+    tool.open();
+    drawn(tool, A, B);
+    await vi.waitFor(() => expect(tool.ground?.answer).toBeTruthy());
+    const laid = shapes().sets.length;
+    // over B's handle, then pressed and moved off it: each move reads another sample
+    tool.follow({ lat: 46, lon: 7.0199 });
+    tool.follow({ lat: 46.0002, lon: 7.0099 });
+    tool.follow({ lat: 46, lon: 7.0001 });
+    expect(tool.readIndex).toBe(0);
+    // laid again, the handle pressed would be torn down before the drag begins
+    expect(shapes().sets).toHaveLength(laid);
+  });
+
+  it('keeps the sample read when the line is laid again', async () => {
+    relief = true;
+    const tool = store();
+    tool.open();
+    drawn(tool, A, B);
+    await vi.waitFor(() => expect(tool.ground?.answer).toBeTruthy());
+    tool.follow({ lat: 46.0005, lon: 7.0099 });
+    tool.setUnits('imperial');
+    expect(shapes().last).toContainEqual(expect.objectContaining({ id: 'read-at', at: { lat: 46, lon: 7.01 } }));
   });
 });
 
@@ -463,22 +500,15 @@ describe('what a line of two points is used as', () => {
     expect(tool.readout).toMatch(/31% in sight$/);
   });
 
-  it('reads a shadow on the picture’s own day, and asks for a day when the picture has none', async () => {
-    picture = '2021';
+  it('offers no alignment: Align is a seat of its own', () => {
     const tool = store();
     tool.open();
     const line = drawn(tool, A, B);
-    tool.setUse(line.id, 'shadow');
-    expect(api.get).not.toHaveBeenCalled();
-    expect(tool.shadowDate(line.id)).toBe(null);
-    tool.setShadowDate(line.id, '2024-06-21');
-    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
-    const asked = new URLSearchParams(api.get.mock.calls[0][0].split('?')[1]);
-    expect(asked.get('date')).toBe('2024-06-21');
-    expect(Number(asked.get('bearing'))).toBeCloseTo(90, 1);
-    expect(Number(asked.get('length'))).toBeCloseTo(1545, -1);
-    await vi.waitFor(() => expect(tool.readout).toBe('About 23 m tall (sun at 270°, 41.2° up at 14:12 CEST)'));
-    expect(words().last.some((word) => word.html.includes('≈ 23 m tall'))).toBe(true);
+    tool.setUse(line.id, 'align');
+    expect(tool.measures[0].use).toBe(null);
+    tool.addPoint(C);
+    tool.addPoint(D);
+    expect(tool.drawing).toBe(true);
   });
 
   it('gives a line an exact length or bearing by moving B', () => {
@@ -501,6 +531,191 @@ describe('what a line of two points is used as', () => {
   });
 });
 
+describe('the Align seat', () => {
+  const camera = { lat: 46.05, lon: 7.05 };
+  /** Two things lined up on a bearing from the camera: the far one, then the near one. */
+  const things = (bearing) => [destination(camera, bearing, 5000), destination(camera, bearing, 2000)];
+  const seat = () => store({ align: true });
+
+  /** An alignment through two things lined up on a bearing: two clicks. */
+  function aligned(tool, bearing = 10) {
+    for (const point of things(bearing)) tool.addPoint(point);
+    return tool.measures.at(-1);
+  }
+
+  it('runs an alignment on past both ends, in the colour of what a line is used as', () => {
+    const tool = seat();
+    tool.open();
+    aligned(tool);
+    expect(tool.align).toBe(true);
+    const runs = shapes().last.filter((shape) => /^m1-use-\d$/.test(shape.id));
+    expect(runs.map((shape) => shape.kind)).toEqual(['line', 'line']);
+    expect(runs[0].style.stroke).toBe('#2de0ff');
+    expect(tool.readout).toBe('Alignment · 190°');
+  });
+
+  it('makes every line an alignment after two clicks, run on as the last one was set', () => {
+    const tool = seat();
+    tool.open();
+    const [far, near] = things(120);
+    tool.addPoint(far);
+    expect(tool.drawing).toBe(true);
+    tool.addPoint(near);
+    expect(tool.drawing).toBe(false);
+    const first = tool.measures.at(-1);
+    expect(first).toMatchObject({ use: 'align', past: 'both' });
+    expect(tool.selectedId).toBe(first.id);
+    // the next one runs on as the last one was set
+    tool.setPast(first.id, 'b');
+    tool.setReach(first.id, 8000);
+    aligned(tool, 250);
+    expect(tool.measures.at(-1)).toMatchObject({ use: 'align', past: 'b', reach: 8000 });
+    // an alignment stays one
+    tool.setUse(first.id, 'ring');
+    expect(tool.measures[0].use).toBe('align');
+  });
+
+  it('says what to click', () => {
+    const tool = seat();
+    tool.open();
+    expect(tool.hint).toBe('Click two things lined up in the picture');
+    tool.addPoint(things(120)[0]);
+    expect(tool.hint).toBe('Click the second thing lined up');
+  });
+
+  it('lets go of the selection on Escape, then has nothing left to let go of', () => {
+    const tool = seat();
+    tool.open();
+    aligned(tool);
+    expect(tool.escape()).toBe(true);
+    expect(tool.selectedId).toBe(null);
+    expect(tool.escape()).toBe(false);
+  });
+
+  it('reads no ground for an alignment, whatever the switch or the 3D view says', async () => {
+    localStorage.setItem('azimut:measureGround', 'on');
+    relief = true;
+    const tool = seat();
+    tool.open();
+    aligned(tool);
+    tool.readAgain();
+    await Promise.resolve();
+    expect(tool.groundOn).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('shows how the alignment to come runs on while it is aimed, and a measure does not', () => {
+    const plain = store();
+    plain.open();
+    plain.addPoint(A);
+    plain.follow(B);
+    expect(plain.live.runs).toEqual([]);
+    plain.close();
+    const tool = seat();
+    tool.open();
+    const [far, near] = things(120);
+    tool.addPoint(far);
+    tool.follow(near);
+    expect(tool.live.runs).toHaveLength(2);
+    expect(haversine(tool.live.runs[1][0], near)).toBeLessThan(0.01);
+  });
+
+  it('rings where three alignments meet, and copies its middle', () => {
+    const tool = seat();
+    tool.open();
+    aligned(tool);
+    aligned(tool, 120);
+    aligned(tool, 250);
+    const meet = tool.meeting;
+    expect(meet.lead).toMatch(/^3 alignments meet within [\d.]+ m$/);
+    expect(haversine(meet.at, camera)).toBeLessThan(1);
+    expect(meet.where).toBe('46.0500, 7.0500');
+    const ring = shapes().last.find((shape) => shape.id === 'meeting');
+    expect(ring.kind).toBe('circle');
+    expect(ring.tip).toMatch(/of 46\.0500, 7\.0500\. Click to copy$/);
+    expect(shapes().last.find((shape) => shape.id === 'meeting-fill').style.interactive).toBe(false);
+    copy.mockClear();
+    ring.onClick();
+    expect(copy).toHaveBeenCalledWith('46.0500, 7.0500');
+    tool.copyMeeting();
+    expect(copy).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws no ring for two alignments, whose crossing is already marked', () => {
+    const tool = seat();
+    tool.open();
+    aligned(tool);
+    aligned(tool, 120);
+    expect(tool.meeting.lead).toBe('The two alignments cross');
+    expect(shapes().last.some((shape) => shape.id === 'meeting')).toBe(false);
+    expect(shapes().last.filter((shape) => shape.className === 'measure-crossing')).toHaveLength(1);
+  });
+
+  it('turns an alignment round without moving where it runs on', () => {
+    const tool = seat();
+    tool.open();
+    const line = aligned(tool);
+    tool.setPast(line.id, 'b');
+    const before = shapes().last.find((shape) => shape.id === 'm1-use-0').points.at(-1);
+    tool.swap(line.id);
+    expect(tool.measures[0].past).toBe('a');
+    const after = shapes().last.find((shape) => shape.id === 'm1-use-0').points.at(-1);
+    expect(haversine(before, after)).toBeLessThan(1);
+  });
+
+  it('lays the band a tolerance leaves either side, and the next lines take it too', () => {
+    const tool = seat();
+    tool.open();
+    const line = aligned(tool);
+    tool.setTolerance(line.id, 1.5);
+    expect(tool.readout).toBe('Alignment · 190° ±1.5°');
+    const drawnNow = shapes().last;
+    const band = drawnNow.find((shape) => shape.id === 'm1-use-0');
+    expect(band).toMatchObject({ kind: 'polygon', role: 'band', style: { fill: '#2de0ff', interactive: false } });
+    expect(drawnNow.some((shape) => shape.id === 'm1-use-0-casing')).toBe(false);
+    expect(drawnNow.find((shape) => shape.id === 'm1-use-1').style.dash).toBe('4 3');
+    const [far, near] = things(120);
+    tool.addPoint(far);
+    tool.follow(near);
+    expect(tool.live.edges).toHaveLength(4);
+    tool.addPoint(near);
+    expect(tool.measures.at(-1).tolerance).toBe(1.5);
+    tool.setTolerance(line.id, 0);
+    expect(shapes().last.some((shape) => shape.role === 'band' && shape.id.startsWith('m1-'))).toBe(false);
+  });
+
+  it('says where a loose band stops ruling anything out', () => {
+    const tool = seat();
+    tool.open();
+    const line = aligned(tool);
+    expect(tool.bandOpensAt(line.id)).toBe(null);
+    tool.setTolerance(line.id, 5);
+    expect(tool.bandOpensAt(line.id)).toBeGreaterThan(10_000);
+    expect(tool.bandOpensAt(line.id)).toBeLessThan(20_000);
+    tool.setTolerance(line.id, 1);
+    expect(tool.bandOpensAt(line.id)).toBe(null);
+  });
+
+  it('keeps an alignment in a layer with the whole of its run', () => {
+    const tool = seat();
+    tool.open();
+    const line = aligned(tool);
+    const kept = tool.feature(line.id);
+    expect(kept.geometry.type).toBe('LineString');
+    expect(kept.geometry.coordinates).toHaveLength(98);
+    expect(kept.description).toContain('Alignment run on 20.0 km past both ends');
+  });
+
+  it('puts a click on another alignment’s end, named as one', () => {
+    const tool = seat();
+    tool.open();
+    const [far] = things(10);
+    aligned(tool);
+    const { target } = tool.snap({ lat: far.lat + 0.000003, lon: far.lon });
+    expect(target.label).toBe('Alignment 1');
+  });
+});
+
 describe('keeping and saying a measure', () => {
   it('reads in the units the tool was set to, and remembers them', () => {
     const tool = store();
@@ -511,6 +726,17 @@ describe('keeping and saying a measure', () => {
     expect(store().unitsChoice).toBe('nautical');
     tool.setUnits(null);
     expect(tool.readout).toMatch(/km/);
+  });
+
+  it('shares the units between Measure and Align, set in either', () => {
+    const choice = createUnitsChoice();
+    const tool = store({ choice });
+    const seat = store({ align: true, choice });
+    seat.setUnits('imperial');
+    expect(tool.unitsChoice).toBe('imperial');
+    tool.open();
+    drawn(tool, A, B);
+    expect(tool.readout).toMatch(/^5074 ft · 090°$/);
   });
 
   it('makes a layer feature named by what it reads: a line, an area, a ring', () => {
@@ -529,13 +755,5 @@ describe('keeping and saying a measure', () => {
     const area = tool.feature(tool.measures.at(-1).id);
     expect(area.geometry.type).toBe('Polygon');
     expect(area.geometry.coordinates[0][0]).toEqual(area.geometry.coordinates[0].at(-1));
-  });
-});
-
-describe('the picture’s date', () => {
-  it('is a day, or nothing a shadow can be read on', () => {
-    expect(usableDate('2024-06-21')).toBe('2024-06-21');
-    expect(usableDate('2021')).toBe(null);
-    expect(usableDate(null)).toBe(null);
   });
 });

@@ -16,7 +16,7 @@
  * there is no extension API to stub: the thread goes in on a global and the
  * report is the script's own return value.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -92,7 +92,7 @@ const PNG = { name: 'proof.png', type: 'image/png', data: btoa('\x89PNG') };
  * do — `takesPaste: false` and `canType: false` are how a test closes a road.
  */
 function run({
-  hostname = 'x.com', posts, html,
+  hostname = 'x.com', pathname = '/', posts, html, reply = false, thread = {},
   canType = true, takesPaste = true, gecko = false,
   onPaste, onAttach, onType, onReady,
 }) {
@@ -148,7 +148,7 @@ function run({
   }
   document.body.addEventListener('drop', (e) => dropped.push(e.dataTransfer.files));
   onReady?.(document);
-  window.__AZIMUT_HANDOFF__ = { posts };
+  window.__AZIMUT_HANDOFF__ = { ...(reply ? { posts, reply } : { posts }), ...thread };
   // No `fetch` in scope on purpose — see the CSP test at the bottom.
   return new Function(
     'location',
@@ -160,7 +160,7 @@ function run({
     // `return` with a line break after it returns nothing at all
     `const report = ${source}\n; return report;`
   )(
-    { hostname },
+    { hostname, pathname },
     FakeDataTransfer,
     gecko ? GeckoClipboardEvent : FakeClipboardEvent,
     FakeDragEvent,
@@ -688,5 +688,324 @@ describe('filling a thread', () => {
 
     expect(report.filled).toBe(2);
     expect(clicked).toEqual(['addButton']); // and never tweetButton
+  });
+});
+
+describe('a reply under the source', () => {
+  // X's status page: the post it answers above, the source post, and the box drawn
+  // under it. Its reply opens the full composer as a dialog, which is what threads.
+  const POST = (id, own) => `<article data-testid="tweet" tabindex="${own ? '-1' : '0'}">
+    <a href="/someone/status/${id}"><time datetime="2026-11-01">Nov 1</time></a>
+    <button data-testid="reply" data-post="${id}"></button></article>`;
+  const PAGE = `${POST('100', false)}${POST('200', true)}${BOX('inline')}`;
+  const opensDialog = (doc, pressed) => {
+    for (const button of doc.querySelectorAll('[data-testid="reply"]')) {
+      button.addEventListener('click', () => {
+        pressed.push(button.dataset.post);
+        const dialog = doc.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.innerHTML = `${BOX(0)}${FILE_INPUT(0)}`;
+        doc.body.append(dialog);
+        const box = dialog.querySelector('[contenteditable]');
+        box.addEventListener('paste', (e) => { box.textContent += e.clipboardData.text; });
+      });
+    }
+  };
+
+  it('presses the source post\'s reply, never the one above it, and fills the box it opens', async () => {
+    const pressed = [];
+    const report = await run({
+      pathname: '/someone/status/200', reply: true, html: PAGE,
+      posts: [{ text: 'Geolocated.', files: [PNG] }],
+      onReady: (doc) => opensDialog(doc, pressed),
+    });
+    expect(pressed).toEqual(['200']);
+    expect(report.filled).toBe(1);
+    expect(report.error).toBeUndefined();
+    expect(document.querySelector('[role="dialog"] [contenteditable]').textContent).toBe('Geolocated.');
+    // the box drawn under the post is left alone
+    expect(document.querySelector('[data-testid="tweetTextarea_inline"]').textContent).toBe('');
+  });
+
+  it('says so, and fills nothing, when the reply box does not open', async () => {
+    const report = await run({
+      pathname: '/someone/status/200', reply: true, html: PAGE,
+      posts: [{ text: 'Geolocated.', files: [] }],
+    });
+    expect(report.filled).toBe(0);
+    expect(report.error).toBe('Could not open the reply box under the source post.');
+    expect(document.querySelector('[data-testid="tweetTextarea_inline"]').textContent).toBe('');
+  }, 20000);
+
+  it('fills a thread without a reply where it always did, the reply buttons untouched', async () => {
+    const pressed = [];
+    const report = await run({
+      html: `${BOX(0)}${POST('200', true)}`,
+      posts: [{ text: 'Geolocated.', files: [] }],
+      onReady: (doc) => opensDialog(doc, pressed),
+    });
+    expect(pressed).toEqual([]);
+    expect(report.filled).toBe(1);
+  });
+});
+
+describe('a reply the site lets out one post at a time', () => {
+  // X's reply dialog as a logged-in French account draws it: the source quoted on
+  // top, the box, a toolbar of icons, the counter and Répondre. No "+".
+  const TOOLBAR = `<div data-testid="toolBar">${FILE_INPUT(0)}
+    <button data-testid="gifSearchButton"></button><button data-testid="createPollButton"></button>
+    <button aria-label="Emoji"></button><button data-testid="scheduleOption"></button>
+    <button data-testid="geoButton"></button></div>
+    <div role="progressbar" aria-valuenow="20"></div>
+    <button data-testid="tweetButton"><span>Répondre</span></button>`;
+  const SOURCE = `<article data-testid="tweet" tabindex="-1">
+    <a href="/someone/status/200"><time datetime="2026-11-11">9:00</time></a>
+    <button data-testid="reply"></button></article>`;
+  const opens = (doc, { add = false } = {}) => {
+    doc.querySelector('[data-testid="reply"]').addEventListener('click', () => {
+      const dialog = doc.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.innerHTML = `<div data-testid="tweetText">The source post, quoted.</div>${BOX(0)}${TOOLBAR}`
+        + (add ? '<button data-testid="addButton"></button>' : '');
+      doc.body.append(dialog);
+      const box = dialog.querySelector('[contenteditable]');
+      box.addEventListener('paste', (e) => { box.textContent += e.clipboardData.text; });
+    });
+  };
+  const sendsPressed = () => {
+    const pressed = [];
+    document.body.addEventListener('click', (e) => {
+      const button = e.target.closest?.('button');
+      if (button) pressed.push(button.dataset.testid ?? button.getAttribute('aria-label'));
+    });
+    return pressed;
+  };
+
+  it('fills the first post and says the dialog offers no next one, pressing nothing else', async () => {
+    const pressed = sendsPressed();
+    const report = await run({
+      pathname: '/someone/status/200', reply: true, thread: { ask: true }, html: SOURCE,
+      posts: [{ text: 'Geolocated.', files: [PNG] }],
+      onReady: (doc) => opens(doc),
+    });
+    expect(report).toMatchObject({ filled: 1, add: false });
+    expect(report.error).toBeUndefined();
+    expect(document.querySelector('[role="dialog"] [contenteditable]').textContent).toBe('Geolocated.');
+    expect(pressed).toEqual(['reply']); // and never Répondre
+  }, 20000);
+
+  it('says the dialog offers a next post when it draws a "+"', async () => {
+    const pressed = sendsPressed();
+    const report = await run({
+      pathname: '/someone/status/200', reply: true, thread: { ask: true }, html: SOURCE,
+      posts: [{ text: 'Geolocated.', files: [] }],
+      onReady: (doc) => opens(doc, { add: true }),
+    });
+    expect(report).toMatchObject({ filled: 1, add: true });
+    expect(pressed).toEqual(['reply']); // asked about, not pressed
+  });
+
+  it('adds the rest under the post already in the composer', async () => {
+    const page = document.createElement('div');
+    page.innerHTML = `<div role="dialog">${BOX(0)}${FILE_INPUT(0)}${FILE_INPUT(1)}`
+      + '<button data-testid="addButton"></button></div>';
+    page.querySelector('[contenteditable]').textContent = 'One.';
+    const inputs = [];
+    const report = await run({
+      html: page.innerHTML,
+      thread: { more: true, number: 2 },
+      onAttach: (input) => inputs.push(input.dataset.post),
+      posts: [{ text: 'Two.', files: [PNG] }, { text: 'Three.', files: [] }],
+      onReady: (doc) => {
+        const add = doc.querySelector('[data-testid="addButton"]');
+        add.addEventListener('click', () => {
+          const n = doc.querySelectorAll('[contenteditable]').length;
+          const box = doc.createElement('div');
+          box.dataset.testid = `tweetTextarea_${n}`;
+          box.setAttribute('contenteditable', 'true');
+          box.addEventListener('paste', (e) => { box.textContent += e.clipboardData.text; });
+          add.before(box);
+        });
+      },
+    });
+    expect(report).toEqual(expect.objectContaining({ filled: 2 }));
+    expect([...document.querySelectorAll('[contenteditable]')].map((box) => box.textContent))
+      .toEqual(['One.', 'Two.', 'Three.']);
+    // post 2's picture goes to post 2's own input, the second in the composer
+    expect(report.attached.map((one) => one.files[0].name)).toEqual(['proof.png']);
+    expect(inputs).toEqual(['1']);
+  }, 20000);
+
+  it('names a post by its place in the whole thread', async () => {
+    const report = await run({
+      html: BOX(0), canType: false, takesPaste: false, thread: { number: 3 },
+      posts: [{ text: 'Three.', files: [] }],
+    });
+    expect(report).toMatchObject({ filled: 0, error: 'Post 3 stayed empty.', step: 'fill-3' });
+  });
+
+  it('carries the step it stopped on and what the page held there', async () => {
+    const report = await run({
+      posts: [{ text: 'One.', files: [] }, { text: 'Two.', files: [] }],
+      html: `<div role="dialog">${BOX(0)}${TOOLBAR}</div>`,
+    });
+    expect(report).toMatchObject({ filled: 1, step: 'add-2', error: expect.stringMatching(/add the next post/) });
+    expect(report.probe).toEqual({
+      selectors: { editors: [1, 1], add: [0, 0], files: [1, 1, 1], reply: [0] },
+      scope: 'dialog',
+      buttons: ['fileInput', 'gifSearchButton', 'createPollButton', 'scheduleOption', 'geoButton', 'tweetButton'],
+      unnamed: 0,
+    });
+  }, 20000);
+
+  it('reads the page for a report and fills nothing, in counts and test ids only', async () => {
+    const report = await run({
+      html: `<main>${SOURCE}<div data-testid="UserAvatar-Container-desk" role="button"></div>`
+        + '<div data-testid="tweetText">Words on the page.</div></main>',
+      thread: { probe: true },
+      posts: [{ text: 'Never typed.', files: [] }],
+    });
+    expect(report.filled).toBe(0);
+    expect(report.landed).toEqual([]);
+    expect(report.probe).toMatchObject({ scope: 'page', buttons: ['reply'], unnamed: 1 });
+    expect(JSON.stringify(report.probe)).not.toMatch(/desk|someone|Words|status/);
+  });
+
+  it('asks Bluesky\'s reply composer for its "+" by the glyph', async () => {
+    const report = await run({
+      hostname: 'bsky.app', reply: true, thread: { ask: true },
+      html: '<button data-testid="replyPromptBtn"></button>',
+      posts: [{ text: 'Geolocated.', files: [] }],
+      onReady: (doc) => {
+        doc.querySelector('[data-testid="replyPromptBtn"]').addEventListener('click', () => {
+          const dialog = doc.createElement('div');
+          dialog.setAttribute('role', 'dialog');
+          dialog.innerHTML = '<div class="ProseMirror" contenteditable="true"></div>'
+            + '<div role="button" aria-label="Ajouter un autre post au fil de discussion">'
+            + '<svg><path d="M12 3a1 1 0 0 1 1 1v7h7a1 1 0 1 1 0 2h-7v7a1 1 0 1 1-2 0v-7H4"></path></svg></div>';
+          doc.body.append(dialog);
+          const box = dialog.querySelector('[contenteditable]');
+          box.addEventListener('paste', (e) => { box.textContent += e.clipboardData.text; });
+        });
+      },
+    });
+    expect(report).toMatchObject({ filled: 1, add: true });
+  }, 20000);
+});
+
+/**
+ * Azimut's banner on the page (extension/banner.js), which the worker puts up before
+ * the filler runs. The filler says each step on it as it takes it: the post it is on
+ * in a thread and the pictures as they go in. A banner that keeps
+ * what it is told stands in for it here; its own suite is extensionBanner.test.js.
+ */
+describe('the steps said on the banner', () => {
+  /** A banner the worker put up, keeping the steps it is told. */
+  const banner = (said, then = () => {}) => (doc) => {
+    for (const old of doc.querySelectorAll('azimut-banner')) old.remove();
+    const host = doc.createElement('azimut-banner');
+    host.azimutSay = (state) => said.push(state.kind === 'busy' ? state.text : state);
+    doc.documentElement.append(host);
+    then(doc);
+  };
+  /** A composer whose "+" opens one more box under the last. */
+  const grows = (doc) => {
+    const add = doc.querySelector('[data-testid="addButton"]');
+    add.addEventListener('click', () => {
+      const n = doc.querySelectorAll('[contenteditable="true"]').length;
+      const box = doc.createElement('div');
+      box.dataset.testid = `tweetTextarea_${n}`;
+      box.setAttribute('contenteditable', 'true');
+      const input = doc.createElement('input');
+      input.type = 'file';
+      input.dataset.testid = 'fileInput';
+      add.before(box, input);
+    });
+  };
+  afterEach(() => {
+    for (const host of document.querySelectorAll('azimut-banner')) host.remove();
+  });
+
+  it('says the post it is on, then the pictures as they go in', async () => {
+    const said = [];
+    const report = await run({
+      posts: [
+        { text: 'Geolocated.', files: [PNG, { ...PNG, name: 'map.png' }] },
+        { text: 'Context.', files: [] },
+        { text: 'Source.', files: [{ ...PNG, name: 'frame.png' }, { ...PNG, name: 'sat.png' }] },
+      ],
+      html: `<div role="dialog">${BOX(0)}${FILE_INPUT(0)}<button data-testid="addButton"></button></div>`,
+      onReady: banner(said, grows),
+    });
+
+    expect(report).toMatchObject({ filled: 3, through: 3 });
+    expect(said).toEqual(['Post 1 of 3…', 'Adding pictures 2 of 4…', 'Post 2 of 3…', 'Post 3 of 3…', 'Adding pictures 4 of 4…']);
+  }, 20000);
+
+  it('says a single post, a single picture and a video in the words for each', async () => {
+    const said = [];
+    await run({ posts: [{ text: 'Geolocated.', files: [PNG] }], html: `${BOX(0)}${FILE_INPUT(0)}`, onReady: banner(said) });
+    expect(said).toEqual(['Filling your post…', 'Adding the picture…']);
+
+    said.length = 0;
+    const clip = { name: 'clip.mp4', type: 'video/mp4', data: btoa('\x00\x00') };
+    await run({ posts: [{ text: 'Geolocated.', files: [clip] }], html: `${BOX(0)}${FILE_INPUT(0)}`, onReady: banner(said) });
+    expect(said).toEqual(['Filling your post…', 'Adding the video…']);
+
+    said.length = 0;
+    await run({ posts: [{ text: 'Geolocated.', files: [clip, PNG] }], html: `${BOX(0)}${FILE_INPUT(0)}`, onReady: banner(said) });
+    expect(said).toEqual(['Filling your post…', 'Adding files 2 of 2…']);
+  });
+
+  it('counts a reply in several posts against the whole thread', async () => {
+    const said = [];
+    await run({
+      pathname: '/someone/status/1',
+      posts: [{ text: 'Post two.', files: [] }],
+      thread: { reply: true, number: 2, total: 3 },
+      html: '<article data-testid="tweet" tabindex="-1"><button data-testid="reply"></button></article>',
+      onReady: banner(said, (doc) => {
+        doc.querySelector('[data-testid="reply"]').addEventListener('click', () => {
+          const dialog = doc.createElement('div');
+          dialog.setAttribute('role', 'dialog');
+          dialog.innerHTML = BOX(0);
+          doc.body.append(dialog);
+          dialog.querySelector('[contenteditable]').addEventListener('paste', (e) => {
+            e.target.textContent += e.clipboardData.text;
+          });
+        });
+      }),
+    });
+    expect(said).toEqual(['Post 2 of 3…']);
+  });
+
+  it('leaves the pictures\' alt texts in Azimut: no description opened, none said, none reported', async () => {
+    const said = [];
+    const opened = [];
+    const report = await run({
+      posts: [{ text: 'Geolocated.', files: [{ ...PNG, alt: 'A road bridge' }, { ...PNG, name: 'map.png', alt: 'The map' }] }],
+      html: `<div class="cell">${BOX(0)}<div data-testid="attachments">`
+        + `<span data-testid="altTextLabel"></span><span data-testid="altTextLabel"></span></div></div>${FILE_INPUT(0)}`,
+      onReady: banner(said, (doc) => {
+        for (const label of doc.querySelectorAll('[data-testid="altTextLabel"]')) {
+          label.addEventListener('click', () => opened.push('description'));
+        }
+      }),
+    });
+    expect(report.filled).toBe(1);
+    expect(opened).toEqual([]);
+    expect(said).toEqual(['Filling your post…', 'Adding pictures 2 of 2…']);
+    expect(Object.keys(report).filter((key) => !['landed', 'typed', 'pastes', 'attached', 'dropped'].includes(key)))
+      .toEqual(['filled', 'through']);
+  }, 20000);
+
+  it('says nothing when it only reads the page for a report, and fills without a banner', async () => {
+    const said = [];
+    await run({ posts: [], thread: { probe: true }, html: BOX(0), onReady: banner(said) });
+    expect(said).toEqual([]);
+
+    // no banner on the page: the thread goes in as it always did
+    const report = await run({ posts: [{ text: 'Geolocated.', files: [PNG] }], html: `${BOX(0)}${FILE_INPUT(0)}` });
+    expect(report).toMatchObject({ filled: 1, through: 1 });
   });
 });

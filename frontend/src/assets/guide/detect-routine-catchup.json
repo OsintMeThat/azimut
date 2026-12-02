@@ -1,0 +1,12 @@
+{
+  "width": 1536,
+  "height": 822,
+  "anchors": {
+    "detect.catch-read": {
+      "x": 1169,
+      "y": 776.6,
+      "w": 355,
+      "h": 31.2
+    }
+  }
+}

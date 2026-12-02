@@ -1606,6 +1606,96 @@
    {
     "category": "media",
     "confidence": null,
+    "earliest": "2026-11-16T00:00:00.000000Z",
+    "id": "temporal:media:media:@redseadesk.bsky.social 3m7kfakepost 1:published",
+    "kind": "published",
+    "label": "@redseadesk.bsky.social 3m7kfakepost 1",
+    "latest": "2026-11-17T00:00:00.000000Z",
+    "owner_id": "media:@redseadesk.bsky.social 3m7kfakepost 1",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-11-16",
+    "sources": [],
+    "status": null,
+    "subjects": [],
+    "time_role": null
+   },
+   {
+    "category": "media",
+    "confidence": null,
+    "earliest": "2024-05-03T00:00:00.000000Z",
+    "id": "temporal:media:media:Harbour change for a note - A:imagery-a",
+    "kind": "imagery-a",
+    "label": "Harbour change for a note - A",
+    "latest": "2024-05-04T00:00:00.000000Z",
+    "owner_id": "media:Harbour change for a note - A",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2024-05-03",
+    "sources": [],
+    "status": null,
+    "subjects": [],
+    "time_role": null
+   },
+   {
+    "category": "media",
+    "confidence": null,
+    "earliest": "2026-09-02T00:00:00.000000Z",
+    "id": "temporal:media:media:Harbour change for a note - B:imagery-b",
+    "kind": "imagery-b",
+    "label": "Harbour change for a note - B",
+    "latest": "2026-09-03T00:00:00.000000Z",
+    "owner_id": "media:Harbour change for a note - B",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-09-02",
+    "sources": [],
+    "status": null,
+    "subjects": [],
+    "time_role": null
+   },
+   {
+    "category": "media",
+    "confidence": null,
+    "earliest": "2024-05-03T00:00:00.000000Z",
+    "id": "temporal:media:media:Harbour change for a note:imagery-a",
+    "kind": "imagery-a",
+    "label": "Harbour change for a note",
+    "latest": "2024-05-04T00:00:00.000000Z",
+    "owner_id": "media:Harbour change for a note",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2024-05-03",
+    "sources": [],
+    "status": null,
+    "subjects": [],
+    "time_role": null
+   },
+   {
+    "category": "media",
+    "confidence": null,
+    "earliest": "2026-09-02T00:00:00.000000Z",
+    "id": "temporal:media:media:Harbour change for a note:imagery-b",
+    "kind": "imagery-b",
+    "label": "Harbour change for a note",
+    "latest": "2026-09-03T00:00:00.000000Z",
+    "owner_id": "media:Harbour change for a note",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-09-02",
+    "sources": [],
+    "status": null,
+    "subjects": [],
+    "time_role": null
+   },
+   {
+    "category": "media",
+    "confidence": null,
     "earliest": "2026-05-04T00:00:00.000000Z",
     "id": "temporal:media:media:Levelled yard:imagery-a",
     "kind": "imagery-a",
@@ -1691,24 +1781,28 @@
    "Sources/Telegram": 1
   },
   "by_source": {
-   "compare": 10,
+   "analysis-view": 1,
+   "compare": 13,
    "horizon": 1,
+   "import": 1,
    "inspect": 3,
+   "link-finder": 1,
    "map-layers": 1,
-   "map-plate": 1,
-   "media-library": 3,
-   "post-composer": 1,
+   "map-plate": 2,
+   "media-library": 6,
+   "post-card": 1,
+   "post-composer": 2,
    "proof-composer": 3,
    "satellite": 2,
    "sheet": 3,
-   "user": 20
+   "user": 23
   },
   "by_status": {
-   "confirmed": 47,
-   "suggested": 1
+   "confirmed": 61,
+   "suggested": 2
   },
   "by_type": {
-   "account": 1,
+   "account": 2,
    "analysis-area": 2,
    "analysis-follow-up": 1,
    "analysis-run": 1,
@@ -1723,15 +1817,17 @@
    "inspect-session": 1,
    "map-layer": 1,
    "map-plate": 1,
-   "media": 6,
+   "media": 15,
    "network": 1,
-   "note": 1,
+   "note": 3,
    "organization": 2,
    "person": 1,
    "place": 2,
-   "post": 1,
+   "post": 2,
    "proof": 2,
+   "publication": 1,
    "sheet": 2,
+   "social-post": 1,
    "structure": 1,
    "vessel": 1
   },
@@ -1755,19 +1851,21 @@
     "inspect-session": 1,
     "map-layer": 1,
     "map-plate": 1,
-    "media": 6,
+    "media": 15,
     "network": 1,
-    "note": 1,
+    "note": 3,
     "organization": 2,
     "person": 1,
     "place": 2,
-    "post": 1,
+    "post": 2,
     "proof": 2,
+    "publication": 1,
     "sheet": 2,
+    "social-post": 1,
     "structure": 1,
     "vessel": 1
    },
-   "unfiled": 46
+   "unfiled": 60
   },
   "countable": 1,
   "lacks": {
@@ -1775,26 +1873,26 @@
    "source": 6
   },
   "linked_to": {
-   "account": 3,
+   "account": 4,
    "bookmark": 3,
-   "capture": 4,
+   "capture": 13,
    "claim": 14,
    "equipment-type": 2,
    "inspect-session": 1,
-   "media": 20,
+   "media": 32,
    "network": 1,
-   "note": 2,
+   "note": 4,
    "organization": 3,
    "person": 4,
    "place": 10,
-   "post": 2,
-   "proof": 4,
+   "post": 6,
+   "proof": 5,
    "sheet": 3,
    "structure": 4,
-   "vessel": 6
+   "vessel": 7
   },
-  "total": 48,
-  "unlinked": 11
+  "total": 63,
+  "unlinked": 15
  },
  "views": {
   "Actors frozen": {
@@ -2810,6 +2908,109 @@
       "case_activity"
      ],
      "zone_choice": "zone:Europe/Kyiv"
+    },
+    "version": 1
+   },
+   "surface": "timeline"
+  },
+  "Chronology, 1 to 2 Aug 2026": {
+   "mode": "snapshot",
+   "spec": {
+    "query": {
+     "terms": {}
+    },
+    "snapshot": {
+     "entities": [],
+     "links": [],
+     "timeline_items": [
+      {
+       "category": "statement",
+       "confidence": "possible",
+       "earliest": null,
+       "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
+       "kind": "claim",
+       "label": "Two Handysize bulkers berthed at Quay 4",
+       "latest": null,
+       "owner_id": "claim:Two Handysize bulkers berthed at Quay 4",
+       "parse_error": null,
+       "places": [
+        "place:Tower"
+       ],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "confirmed",
+       "subjects": [
+        "equipment-type:Handysize bulker"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
+       "confidence": "probable",
+       "earliest": "2026-08-01T09:12:00.000000Z",
+       "id": "temporal:claim:claim:Where was the photo taken?",
+       "kind": "claim",
+       "label": "Where was the photo taken?",
+       "latest": "2026-08-01T09:12:01.000000Z",
+       "owner_id": "claim:Where was the photo taken?",
+       "parse_error": null,
+       "places": [
+        "place:Tower"
+       ],
+       "precision": "second",
+       "raw": "2026-08-01T09:12:00Z",
+       "sources": [
+        "bookmark:Harbour watch thread",
+        "note:Witness"
+       ],
+       "status": "confirmed",
+       "subjects": [
+        "media:photo"
+       ],
+       "time_role": "observed"
+      }
+     ],
+     "timeline_tracks": {
+      "events": [
+       "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
+       "temporal:claim:claim:Where was the photo taken?"
+      ]
+     }
+    },
+    "surface": "timeline",
+    "timeline": {
+     "entity": null,
+     "field": null,
+     "from": "2026-08-01",
+     "group_by": "none",
+     "timezone": "UTC",
+     "to": "2026-08-02",
+     "tracks": [
+      {
+       "categories": [
+        "statement"
+       ],
+       "collapsed": false,
+       "color": "",
+       "hidden": [],
+       "id": "events",
+       "label": "Events",
+       "pinned": [],
+       "query": {
+        "filter": {},
+        "label": "",
+        "relation": "any",
+        "roles": [],
+        "terms": {}
+       }
+      }
+     ],
+     "view_mode": "plot",
+     "visible_categories": [
+      "statement"
+     ],
+     "zone_choice": "utc"
     },
     "version": 1
    },

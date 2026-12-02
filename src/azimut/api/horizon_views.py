@@ -42,17 +42,20 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
 from .. import __version__, errors, layout
 from ..engine import artifacts as artifact_engine
-from ..engine import comparisons, horizon_views, inspectwork, tiles
+from ..engine import comparisons, horizon_views, inspectwork, snapshots, tiles
 from ..engine import media as media_engine
+from ..engine import renames as rename_engine
 from ..engine.sheets import replace_atomic
 from ..workspace import Case, CaseError
 from .cases import delete_by_path, get_case
 from ..engine import horizon
 from .horizon import HEIGHT_LIMITS, SKYLINE_CUTS
-from .naming import case_only, holders, read_created_at, slugify
+from .inspect import attach_capture
+from .naming import case_only, existing_stem, holders, read_created_at, slugify
 from .satellite import locate_on_save, saved_changed
 
 router = APIRouter(prefix="/api", tags=["horizon"])
@@ -77,6 +80,9 @@ MAX_BENT_POINTS = 2_000
 MAX_LINE_ID = 100_000
 #: The ground a view took in: a ring of points round the eye, a few per degree of lens.
 MAX_FOOTPRINT = 2_000
+#: What tells one area of a view put in a note from another: a box and where it faced, a
+#: short line of JSON the server only weighs as part of the picture's key, never reads.
+AREA_KEY_MAX = 200
 #: A kept picture: the photo and the terrain side by side at twice a wide screen,
 #: or the whole turn, is a few megabytes and well under this many pixels.
 MAX_KEPT_BYTES = 30_000_000
@@ -356,6 +362,11 @@ class ViewSpec(BaseModel):
     buildings: Buildings | None = None
 
 
+#: The longest credit line a picture of a view carries: the relief's licences run long,
+#: the terrain fallback's list of national surveys longest of all (engine/terrain.py).
+PICTURE_CREDIT_MAX = 2000
+
+
 class Credit(BaseModel):
     label: str = Field(default="", max_length=200)
     attribution: str = Field(default="", max_length=300)
@@ -519,7 +530,14 @@ def _save_view(case: Case, body: ViewIn) -> tuple[dict[str, Any], tuple[str, flo
     """Names answer to Windows and macOS, and to the Trash, as a comparison's do."""
     folder = case.subdir(layout.HORIZON_DIR)
     name = slugify(body.title, FALLBACK)
-    old = slugify(body.rename_from, FALLBACK) if body.rename_from else None
+    old = existing_stem(body.rename_from, FALLBACK) if body.rename_from else None
+    if body.rename_from is None and body.overwrite:
+        # Saved over by its title, as the view open is: one saved under an invisible
+        # character, before names were cleaned, moves to the clean name rather than
+        # stay beside a copy of itself.
+        held = existing_stem(body.title, FALLBACK)
+        if held != name and case.resolve_inside(layout.horizon_view_rel(held)).is_file():
+            old = held
     old_rel = layout.horizon_view_rel(old) if old and old != name else None
     trashed = case.trashed_stems(layout.HORIZON_DIR)
     if old_rel:
@@ -545,20 +563,16 @@ def _save_view(case: Case, body: ViewIn) -> tuple[dict[str, Any], tuple[str, flo
             raise HTTPException(status_code=422, detail="the photo laid over the view is not in the case")
 
     rel = layout.horizon_view_rel(name)
+    # A rename lands first, on its own, a change of case included: the view and its
+    # preview move, and the images kept from it and whatever else names them follow
+    # (`engine/renames.py`). The save then writes onto the new name like any other.
+    if old_rel and case.resolve_inside(old_rel).is_file():
+        rename_engine.rename_record(case, horizon_views.TYPE, old_rel, rel)
     path = case.resolve_inside(rel)
-    if old_rel and case_only(old, name):
-        source = case.resolve_inside(old_rel)
-        # The name asked for, not `path`'s: Windows resolves a path to the case already on disk.
-        if source.is_file():
-            path = source.with_name(PurePosixPath(rel).name)
-            media_engine.rename_path(source, path)
-    previous = path if old_rel and case_only(old, name) else case.resolve_inside(
-        layout.horizon_view_rel(old or name)
-    )
     saved = {
         "azimut_horizon": 1,
         "title": name,
-        "created_at": read_created_at(previous) or _now(),
+        "created_at": read_created_at(path) or _now(),
         "updated_at": _now(),
         "app_version": __version__,
         "spec": spec,
@@ -566,21 +580,13 @@ def _save_view(case: Case, body: ViewIn) -> tuple[dict[str, Any], tuple[str, flo
     }
     media_engine.write_json_atomic(path, saved)
 
-    # the preview follows its view, and the images kept from it point at the new name
-    thumb: str | None = None
-    if old_rel:
-        moved = case.resolve_inside(layout.horizon_thumb_rel(old or name))
-        if moved.is_file():
-            target = layout.horizon_thumb_rel(name)
-            media_engine.rename_path(moved, moved.with_name(PurePosixPath(target).name))
-            thumb = target
-    thumb = thumb or _thumb_of(case, name)
+    thumb = _thumb_of(case, name)
 
     placed = horizon_views.placement(spec, [list(point) for point in body.footprint] if body.footprint else None)
     attrs: dict[str, Any] = {"spec": rel, **placed}
     if thumb:
         attrs["thumb"] = thumb
-    existing = case.find_entity(attr="spec", value=old_rel or rel)
+    existing = case.find_entity(attr="spec", value=rel)
     if existing:
         stale = comparisons.moved(existing.get("attrs") or {}, placed)
         case.update_entity(existing["id"], {"label": name, "attrs": attrs})
@@ -588,10 +594,6 @@ def _save_view(case: Case, body: ViewIn) -> tuple[dict[str, Any], tuple[str, flo
     else:
         stale = True
         entity_id = case.add_entity(horizon_views.TYPE, name, attrs=attrs, by="horizon")["id"]
-    if old_rel:
-        horizon_views.follow_rename(case, old_rel, rel)
-        if not case_only(old, name):
-            case.resolve_inside(old_rel).unlink(missing_ok=True)
     located = (entity_id, placed["lat"], placed["lon"]) if stale else None
     return {"name": name, "title": name, "spec_path": rel, "thumb": thumb}, located
 
@@ -605,7 +607,7 @@ async def save_view_thumb(case_id: str, name: str, file: UploadFile = File()) ->
         data = inspectwork.preview_webp(raw)
     except CaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stem = slugify(name, FALLBACK)
+    stem = existing_stem(name, FALLBACK)
     rel = layout.horizon_view_rel(stem)
     thumb = layout.horizon_thumb_rel(stem)
     with case.lock:
@@ -626,7 +628,9 @@ async def keep_image(
     image: UploadFile = File(),
     kind: Literal["view", "turn", "row", "column", "photo", "terrain"] = Form(),
     filename: str = Form(min_length=1, max_length=120),
-    attribution: str = Form(default="", max_length=500),
+    attribution: str = Form(default="", max_length=PICTURE_CREDIT_MAX),
+    reuse: bool = Form(default=False),
+    area: str = Form(default="", max_length=AREA_KEY_MAX),
 ) -> dict[str, Any]:
     """Keep one picture of a saved view in the case, as an image nothing replaces.
 
@@ -638,15 +642,26 @@ async def keep_image(
     it stands at the eye, which is where the photo was taken from.
     """
     case = get_case(case_id)
-    stem = slugify(name, FALLBACK)
+    stem = existing_stem(name, FALLBACK)
     spec_rel = layout.horizon_view_rel(stem)
     saved = _read_view(case, stem)
     if saved is None or case.find_entity(attr="spec", value=spec_rel) is None:
         raise HTTPException(status_code=404, detail="save the view before keeping its pictures")
-    data = _png_bytes(await image.read(MAX_KEPT_BYTES + 1))
+    data = await _png_bytes(await image.read(MAX_KEPT_BYTES + 1))
     spec = saved.get("spec") or {}
     eye = spec.get("eye") or {}
     look = spec.get("look") or {}
+    state_key = ""
+    if reuse:
+        # a picture put in a note twice, from the same view as saved, of the same kind, area and
+        # size, is one picture; `area` is what the client says tells one area from another
+        with Image.open(io.BytesIO(data)) as drawn:
+            state_key = snapshots.view_key(
+                "horizon", view=spec_rel, spec=spec, shows=kind, size=list(drawn.size),
+                **({"area": area} if area else {}),
+            )
+        if (filed := snapshots.filed_view(case, state_key)) is not None:
+            return {"path": (filed.get("attrs") or {}).get("path"), "entity": filed["id"], "reused": True}
     source: dict[str, Any] = {
         "type": horizon_views.SOURCE_TYPE,
         horizon_views.VIEW_KEY: spec_rel,
@@ -667,6 +682,8 @@ async def keep_image(
         source["photo"] = photo["path"]
         source["from"] = photo["path"]
     attrs = {"lat": eye.get("lat"), "lon": eye.get("lon"), horizon_views.VIEW_ATTR: spec_rel}
+    if state_key:
+        source[snapshots.VIEW_KEY] = attrs[snapshots.VIEW_KEY] = state_key
     try:
         filed = media_engine.import_rendered_bytes(
             case, data, filename, ".png", source, by="horizon", extra_attrs=attrs
@@ -674,7 +691,9 @@ async def keep_image(
     except (OSError, ValueError, CaseError) as exc:
         raise HTTPException(status_code=409, detail=f"could not keep the picture: {errors.explain(exc)}") from exc
     saved_changed(case)
-    return {"path": filed["item"]["path"], "entity": filed["entity"]["id"]}
+    answer = {"path": filed["item"]["path"], "entity": filed["entity"]["id"]}
+    scene = attach_capture(case, answer["path"])
+    return {**answer, "scene": scene} if scene else answer
 
 
 @router.post("/cases/{case_id}/horizon/captures")
@@ -689,7 +708,7 @@ async def capture_view(
     area: bool = Form(default=False),
     view: str = Form(default="", max_length=200),
     photo: str = Form(default="", max_length=1024),
-    attribution: str = Form(default="", max_length=500),
+    attribution: str = Form(default="", max_length=PICTURE_CREDIT_MAX),
 ) -> dict[str, Any]:
     """File the view as it shows, or an area of it, as a capture nothing replaces.
 
@@ -714,8 +733,8 @@ async def capture_view(
     }
     attrs: dict[str, Any] = {"lat": lat, "lon": lon}
     if view.strip():
-        spec_rel = layout.horizon_view_rel(slugify(view, FALLBACK))
-        if _read_view(case, slugify(view, FALLBACK)) is None or case.find_entity(attr="spec", value=spec_rel) is None:
+        spec_rel = layout.horizon_view_rel(existing_stem(view, FALLBACK))
+        if _read_view(case, existing_stem(view, FALLBACK)) is None or case.find_entity(attr="spec", value=spec_rel) is None:
             raise HTTPException(status_code=404, detail="that view is not saved in the case")
         # listed under its view with the pictures kept from it, and following its renames
         source["kept"] = True
@@ -732,17 +751,25 @@ async def capture_view(
         source["from"] = photo.strip()
     if attribution.strip():
         source["attribution"] = attribution.strip()
-    data = _png_bytes(await image.read(MAX_KEPT_BYTES + 1))
+    data = await _png_bytes(await image.read(MAX_KEPT_BYTES + 1))
     try:
         filed = media_engine.import_rendered_bytes(case, data, filename, ".png", source, by="horizon", extra_attrs=attrs)
     except (OSError, ValueError, CaseError) as exc:
         raise HTTPException(status_code=409, detail=f"could not file the capture: {errors.explain(exc)}") from exc
     saved_changed(case)
-    return {"path": filed["item"]["path"], "entity": filed["entity"]["id"]}
+    answer = {"path": filed["item"]["path"], "entity": filed["entity"]["id"]}
+    scene = attach_capture(case, answer["path"])
+    return {**answer, "scene": scene} if scene else answer
 
 
-def _png_bytes(raw: bytes) -> bytes:
-    """A PNG the browser drew, checked by its header before a pixel is decoded, written again."""
+async def _png_bytes(raw: bytes) -> bytes:
+    """A PNG the browser drew, checked by its header before a pixel is decoded, then
+    written again in a worker thread, so the server answers everything else meanwhile."""
+    return await run_in_threadpool(_written_again, _checked_png(raw))
+
+
+def _checked_png(raw: bytes) -> Image.Image:
+    """The picture opened by its header alone: a PNG, of a size the case keeps."""
     if len(raw) > MAX_KEPT_BYTES:
         raise HTTPException(status_code=413, detail="that picture is too large")
     try:
@@ -751,15 +778,22 @@ def _png_bytes(raw: bytes) -> bytes:
             opened = Image.open(io.BytesIO(raw))
             if opened.format != "PNG":
                 raise ValueError("not a PNG")
-            if opened.width * opened.height > MAX_KEPT_PIXELS:
-                raise HTTPException(status_code=413, detail="that picture has too many pixels")
-            picture = opened.convert("RGB")
-    except HTTPException:
-        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="that is not a picture of the view") from exc
+    if opened.width * opened.height > MAX_KEPT_PIXELS:
+        raise HTTPException(status_code=413, detail="that picture has too many pixels")
+    return opened
+
+
+def _written_again(opened: Image.Image) -> bytes:
+    """Its pixels alone, written again at zlib's usual level. The smallest file took
+    seconds a picture (ten for a 2192 × 1232 terrain) for a few percent fewer bytes."""
+    try:
+        picture = opened.convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=422, detail="that is not a picture of the view") from exc
     out = io.BytesIO()
-    picture.save(out, "PNG", optimize=True)
+    picture.save(out, "PNG")
     return out.getvalue()
 
 
@@ -767,7 +801,7 @@ def _png_bytes(raw: bytes) -> bytes:
 def delete_view(case_id: str, name: str) -> dict[str, Any]:
     """Delete the view and its preview. Images kept from it stay in Media."""
     case = get_case(case_id)
-    rel = layout.horizon_view_rel(slugify(name, FALLBACK))
+    rel = layout.horizon_view_rel(existing_stem(name, FALLBACK))
     try:
         case.resolve_inside(rel)
     except CaseError as exc:

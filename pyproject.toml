@@ -45,6 +45,10 @@ dependencies = [
     # correctly in one document (see docs, and the shaping note below).
     "fpdf2>=2.8,<3",
     "markdown-it-py>=4.0,<5",
+    # The HTML report (engine/notes_html.py) cuts the look's typeface down to the
+    # characters a page draws and packs it as WOFF, so the file carries a few dozen
+    # kilobytes of font rather than megabytes. Pure Python; fpdf2 already brings it.
+    "fonttools>=4.50,<5",
     # Reading a multi-tab workbook into one sheet per tab (engine/sheetxlsx.py). The
     # binders this tool replaces arrive as .xlsx with five or six tabs, and asking the
     # analyst to export each one to CSV by hand is asking them not to bother. Pure
@@ -52,6 +56,10 @@ dependencies = [
     # get the same reader and no build step. Reading only: the case's own table is a
     # CSV, and writing xlsx would be a second artifact format to keep honest.
     "openpyxl>=3.1,<4",
+    # The QR code a post's card can carry in a PDF, so a reader of the paper reaches
+    # the post (engine/notes_posts.py). Pure Python, one wheel for every platform,
+    # no dependency of its own; drawn as the page's own squares, never a picture.
+    "segno>=1.6,<2",
     # Text shaping, and not optional: without it Arabic comes out unjoined and
     # Burmese mis-stacked — text that looks like text and is wrong, which is
     # worse than text that is missing. fpdf2 uses it when it is importable,
@@ -154,6 +162,7 @@ packages = ["src/azimut"]
 [tool.hatch.build.targets.wheel.force-include]
 "extension/manifest.json" = "azimut/extension/manifest.json"
 "extension/background.js" = "azimut/extension/background.js"
+"extension/banner.js" = "azimut/extension/banner.js"
 "extension/bridge.js" = "azimut/extension/bridge.js"
 "extension/handoff.js" = "azimut/extension/handoff.js"
 "extension/mapmath.js" = "azimut/extension/mapmath.js"
@@ -162,13 +171,19 @@ packages = ["src/azimut"]
 "extension/mapdraw.js" = "azimut/extension/mapdraw.js"
 "extension/mapref.js" = "azimut/extension/mapref.js"
 "extension/maplink.js" = "azimut/extension/maplink.js"
+"extension/mapsites.js" = "azimut/extension/mapsites.js"
 "extension/mapoverlay.js" = "azimut/extension/mapoverlay.js"
+"extension/postlink.js" = "azimut/extension/postlink.js"
 "extension/overlay.js" = "azimut/extension/overlay.js"
 "extension/reverse.js" = "azimut/extension/reverse.js"
 "extension/popup.html" = "azimut/extension/popup.html"
 "extension/popup.js" = "azimut/extension/popup.js"
+"extension/pairing.js" = "azimut/extension/pairing.js"
 "extension/options.html" = "azimut/extension/options.html"
 "extension/options.js" = "azimut/extension/options.js"
+"extension/notes.html" = "azimut/extension/notes.html"
+"extension/notes.js" = "azimut/extension/notes.js"
+"extension/notesmsg.js" = "azimut/extension/notesmsg.js"
 "extension/ui.css" = "azimut/extension/ui.css"
 "extension/icons" = "azimut/extension/icons"
 "extension/README.md" = "azimut/extension/README.md"

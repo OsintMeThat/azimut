@@ -313,6 +313,83 @@ def test_a_kept_picture_stands_under_its_view_and_follows_a_rename(client):
     assert _row(client, cid, "Eiger from the west")["kept"][0]["path"] == path
 
 
+def test_a_kept_picture_carries_its_relief_s_licences_in_full(client):
+    """A picture drawn partly from the fallback relief owes its whole list of
+    sources, which runs past the length a credit used to be held to."""
+    from azimut.engine import terrain
+
+    cid = _case(client, "Long credits")
+    _save(client, cid, "North ridge")
+    credit = f"{terrain.MAPTERHORN.published} · {terrain.AWS_TERRAIN.published}"
+    assert len(credit) > 500
+    kept = client.post(
+        f"/api/cases/{cid}/horizon/views/North ridge/images",
+        files={"image": ("view.png", io.BytesIO(_png(size=(320, 200))), "image/png")},
+        data={"kind": "terrain", "filename": "North ridge terrain", "attribution": credit},
+    )
+    assert kept.status_code == 200, kept.text
+    item = client.get(f"/api/cases/{cid}/media/item", params={"path": kept.json()["path"]}).json()
+    source = item.get("source") or item.get("item", {}).get("source")
+    assert source["attribution"] == credit
+
+
+def test_the_same_pair_put_in_a_note_twice_is_one_picture_and_another_view_state_is_another(client):
+    cid = _case(client, "Pair in a note")
+    photo = _photo(client, cid)
+    _save(client, cid, "North ridge", _spec(photo))
+
+    def put(size=(320, 200), name="North ridge"):
+        return client.post(
+            f"/api/cases/{cid}/horizon/views/{name}/images",
+            files={"image": ("view.png", io.BytesIO(_png(size=size)), "image/png")},
+            data={"kind": "column", "filename": "North ridge photo above terrain", "reuse": "true"},
+        )
+
+    first = put()
+    again = put()
+    assert first.status_code == 200 and again.json()["reused"] is True
+    assert again.json()["entity"] == first.json()["entity"]
+    # another size is another picture; so is the view saved again with another look
+    assert put(size=(640, 400)).json().get("reused") is None
+    moved = _spec(photo)
+    moved["look"] = {**moved["look"], "heading": 12}
+    assert _save(client, cid, "North ridge", moved, overwrite=True).status_code == 200
+    assert put().json().get("reused") is None
+    # a copy kept with the export's own checkbox never takes the note's picture for its own
+    plain = _keep(client, cid, "North ridge", "column")
+    assert plain.json().get("reused") is None
+
+
+def test_two_areas_of_one_view_put_in_a_note_are_two_pictures_and_the_same_area_is_one(client):
+    cid = _case(client, "Areas in a note")
+    photo = _photo(client, cid)
+    _save(client, cid, "North ridge", _spec(photo))
+
+    def put(area, kind="column"):
+        return client.post(
+            f"/api/cases/{cid}/horizon/views/North ridge/images",
+            files={"image": ("view.png", io.BytesIO(_png(size=(320, 200))), "image/png")},
+            data={"kind": kind, "filename": "North ridge photo above terrain", "reuse": "true", "area": area},
+        )
+
+    left = '{"x":0,"y":0,"width":160,"height":100,"heading":80,"tilt":0,"fov":20}'
+    right = '{"x":160,"y":0,"width":160,"height":100,"heading":100,"tilt":0,"fov":20}'
+    first = put(left)
+    assert first.status_code == 200, first.text
+    # the same size of picture from another area of the view is another picture
+    other = put(right)
+    assert other.json().get("reused") is None and other.json()["entity"] != first.json()["entity"]
+    # the same area put again is cited
+    again = put(left)
+    assert again.json()["reused"] is True and again.json()["entity"] == first.json()["entity"]
+    # the same area of the view alone, no photo laid, is another picture
+    alone = put(left, kind="view")
+    assert alone.status_code == 200 and alone.json().get("reused") is None
+    assert alone.json()["entity"] != first.json()["entity"]
+    # an area key is short: a long one is refused at the edge
+    assert put("x" * 201).status_code == 422
+
+
 def test_a_kept_picture_carries_the_credits_and_is_held_back_as_a_working_file(client):
     cid = _case(client, "Kept credits")
     _save(client, cid, "North ridge")
@@ -333,6 +410,46 @@ def test_a_kept_picture_carries_the_credits_and_is_held_back_as_a_working_file(c
     collected = client.get(f"/api/cases/{cid}/media/page", params={"collected_only": "true"}).json()
     assert all(row["path"] != path for row in collected["items"])
     assert collected["facets"]["made_here_count"] >= 1
+
+
+def test_a_kept_picture_keeps_every_pixel_written_again_off_the_server_s_loop(client, monkeypatch):
+    """Send to Geo Proof keeps two pictures of the view. Each was written again at the
+    slowest compression, seconds a picture, on the loop every other request waits on."""
+    import asyncio
+    import random
+
+    cid = _case(client, "Kept quickly")
+    _save(client, cid, "North ridge")
+    noise = random.Random(7)
+    drawn = Image.new("RGBA", (120, 80))
+    drawn.putdata([(noise.randrange(256), noise.randrange(256), noise.randrange(256), 255) for _ in range(120 * 80)])
+    sent = io.BytesIO()
+    drawn.save(sent, "PNG")
+
+    writes = []
+    save = Image.Image.save
+
+    def spy(self, fp, format=None, **params):
+        try:
+            asyncio.get_running_loop()
+            on_loop = True
+        except RuntimeError:
+            on_loop = False
+        writes.append({"format": format, "params": params, "on_loop": on_loop})
+        return save(self, fp, format, **params)
+
+    monkeypatch.setattr(Image.Image, "save", spy)
+    kept = _keep(client, cid, "North ridge", "photo", data=sent.getvalue())
+    assert kept.status_code == 200, kept.text
+    [written] = [w for w in writes if w["format"] == "PNG"]
+    assert written["on_loop"] is False
+    assert not written["params"].get("optimize") and written["params"].get("compress_level", 6) < 9
+    monkeypatch.setattr(Image.Image, "save", save)
+
+    stored = Case.open(cid).resolve_inside(kept.json()["path"])
+    with Image.open(stored) as again:
+        assert again.mode == "RGB" and again.size == (120, 80)
+        assert again.tobytes() == drawn.convert("RGB").tobytes()
 
 
 def test_a_picture_is_kept_only_from_a_saved_view_and_only_as_a_picture(client):

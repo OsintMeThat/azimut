@@ -5,13 +5,14 @@ test('keeps app settings in focused sections', async ({ page }) => {
   const fixture = await installAppFixture(page);
 
   await page.goto('/#settings');
-  // the top bar's button, not the guide's beside the page title
-  await expect(page.locator('[data-guide="start.settings"]')).toHaveClass(/topbar-active/);
+  // the top bar's gear, not the guide's beside the page title
+  await expect(page.locator('header.topbar [data-guide="start.settings"]')).toHaveClass(/topbar-active/);
 
   const rail = page.getByRole('navigation', { name: 'Settings sections' });
   await expect(rail.getByRole('button')).toHaveText([
     'General',
     'Publishing',
+    'Website',
     'Imagery',
     'Templates',
     'Icons',
@@ -22,8 +23,9 @@ test('keeps app settings in focused sections', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Coordinates' })).toBeVisible();
   await rail.getByRole('button', { name: 'Publishing' }).click();
-  await expect(page.getByRole('heading', { name: 'Geo Report' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Signature' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Post', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'In reports' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'On proofs' })).toBeVisible();
 
   await rail.getByRole('button', { name: 'Storage' }).click();
   await expect(page.getByRole('heading', { name: 'Export folders' })).toBeVisible();
@@ -115,11 +117,12 @@ test('a signature resize whose release the window never sees still lands, and st
   const rail = page.getByRole('navigation', { name: 'Settings sections' });
   await rail.getByRole('button', { name: 'Templates' }).click();
   await page.getByRole('button', { name: 'New proof template' }).click();
+  await page.locator('.pts-card[data-starter="blank"]').click();
 
-  await page.getByLabel('Stamp the logo').check();
-  const size = page.getByRole('slider', { name: 'Size' });
+  await page.getByRole('checkbox', { name: 'Logo', exact: true }).check();
+  const size = page.getByRole('slider', { name: 'Size', exact: true });
   const before = await size.inputValue();
-  const canvas = page.locator('.preview-frame canvas').first();
+  const canvas = page.locator('.pte-canvas canvas').first();
   await expect(canvas).toBeVisible();
 
   // Select the logo, then take its frame's corner. Both live on the canvas,
@@ -161,12 +164,48 @@ test('a signature resize whose release the window never sees still lands, and st
   fixture.expectNoUnexpectedRequests();
 });
 
+test('a video thread template lays its posts out in any order, with the arrows or by dragging', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await page.goto('/#settings');
+  await page.getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: 'Templates' }).click();
+  await page.getByRole('button', { name: 'New post template' }).click();
+  await page.locator('.float-menu[aria-label="New post template"]').getByRole('button', { name: 'Recap first' }).click();
+
+  const editor = page.locator('.tpl-modal');
+  const rows = editor.locator('.blocks .block-name');
+  const labels = editor.locator('.pv-post .pv-num');
+  await expect(rows).toHaveText(['Recap', 'Video', 'Each place']);
+
+  // the video at the very end, and the source in the first post
+  await editor.getByRole('button', { name: 'Move Video down' }).click();
+  await expect(rows).toHaveText(['Recap', 'Each place', 'Video']);
+  await expect(labels).toHaveText(['1 · Recap', '2 · Road bridge', '3 · Port gate', '4 · Hilltop village', '5 · Video']);
+  await editor.locator('.block[data-block="recap"] textarea').fill('#video\n\n#scenes\n\n#mention\n\nSource: #source');
+  await expect(editor.locator('.pv-post pre').first()).toContainText('Source: ');
+
+  // the places carried to the top by their head
+  const from = await editor.locator('.block[data-block="places"] .block-head').boundingBox();
+  const to = await editor.locator('.block[data-block="recap"]').boundingBox();
+  await page.mouse.move(from.x + 60, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y - 6, { steps: 4 });
+  await page.mouse.move(to.x + 60, to.y + 12, { steps: 8 });
+  await page.mouse.up();
+  await expect(rows).toHaveText(['Each place', 'Recap', 'Video']);
+  await expect(labels.first()).toHaveText('1 · Road bridge');
+
+  fixture.expectNoUnexpectedRequests();
+});
+
 test('a new post template starts from a layout, counts each platform and mends a misspelled token', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await page.goto('/#settings');
   await page.getByRole('navigation', { name: 'Settings sections' })
     .getByRole('button', { name: 'Templates' }).click();
   await page.getByRole('button', { name: 'New post template' }).click();
+  // a kind first, then one of its layouts: Geolocation's Classic is where it always started
+  await page.locator('.float-menu[aria-label="New post template"]').getByRole('button', { name: 'Classic' }).click();
 
   const editor = page.locator('.tpl-modal');
   const body = editor.locator('textarea.body');

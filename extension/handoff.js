@@ -1,10 +1,14 @@
 /**
  * Fill a social composer with the thread Azimut prepared, and stop there.
  *
- * Injected into the composer tab by the background worker, once, after the app's
- * Publish button asked for it. It writes and attaches; it never submits. The
- * button that publishes is the analyst's, exactly as it is when they paste the
- * thread by hand — which is still what happens whenever this script gives up.
+ * Injected into the composer tab by the background worker after the app's
+ * Publish button asked for it: once for a thread, and once per post for a reply
+ * the site lets out one post at a time (`background.js`, "a reply in several
+ * posts"). It writes and attaches; it never submits. The button that publishes
+ * is the analyst's, exactly as it is when they paste the thread by hand — which
+ * is still what happens whenever this script gives up. Each step it takes is said
+ * on Azimut's banner on the page
+ * (`banner.js`), which the worker puts up first.
  *
  * **Runs in the page's own world**, which is the only place this works. An
  * extension's scripts live in a separate world by default: the events they make
@@ -15,10 +19,12 @@
  * `window.__AZIMUT_HANDOFF__`, set by the injection before this one, and the
  * report is this script's own return value.
  *
- * **This is the one file in the repo that knows another site's DOM**, and it will
- * age: X and Bluesky move their markup without notice. So it is written to fail
- * shallow — every step reports how far it got, nothing throws into the page, and
- * the thread the app copied to the clipboard is the answer to all of it.
+ * **This is one of the two files in the repo that know another site's DOM** (the
+ * other, `postlink.js`, reads the link of what was sent), and it will age: X and
+ * Bluesky move their markup without notice. So it is written to fail shallow —
+ * every step reports how far it got and what the page held there (`probe`),
+ * nothing throws into the page, and the thread the app copied to the clipboard
+ * is the answer to all of it.
  */
 
 (() => {
@@ -67,6 +73,16 @@
         'input[data-testid="fileInput"]',
         'input[type="file"]',
       ],
+      // The source post's own reply button, for a reply under it. The page holds the
+      // posts it answers above it and may quote another inside it, so the post is the
+      // one whose time links to the address the tab was opened on.
+      reply: () => {
+        const id = /\/status\/(\d+)/.exec(location.pathname ?? "")?.[1];
+        const posts = [...document.querySelectorAll('article[data-testid="tweet"]')];
+        const source = (id && posts.find((post) => post.querySelector(`a[href$="/status/${id}"] time`)))
+          || posts.find((post) => post.getAttribute("tabindex") === "-1");
+        return source?.querySelector('[data-testid="reply"]') ?? null;
+      },
     },
     {
       match: /(^|\.)bsky\.app$/,
@@ -87,6 +103,14 @@
       // clicks and throws away. See `drop` below for the door it does leave open.
       files: [],
       dropOnBody: true,
+      // The post the page is about is scrolled to the top, the ones it answers above
+      // it: its reply prompt when the page draws one, else the first reply in sight.
+      reply: () =>
+        document.querySelector('[data-testid="replyPromptBtn"]') ??
+        [...document.querySelectorAll('[data-testid="replyBtn"]')].find(
+          (button) => button.getBoundingClientRect().bottom > 0
+        ) ??
+        null,
     },
   ];
 
@@ -445,6 +469,36 @@
     return new File([bytes], file.name, { type: file.type });
   }
 
+  // The step the banner says now, so a step said twice is said once.
+  let saying = null;
+
+  /**
+   * Tell Azimut's banner on this page the step under way (`banner.js`). The worker
+   * puts the banner up; on a page without one, nothing is said and nothing changes.
+   */
+  function say(text) {
+    if (text === saying) return;
+    saying = text;
+    try {
+      document.querySelector("azimut-banner")?.azimutSay?.({ kind: "busy", text });
+    } catch {
+      // the banner is a courtesy: the thread goes in without it
+    }
+  }
+
+  /** What these files are called on the banner: pictures, a video, or files when mixed. */
+  function mediaNoun(files) {
+    const kinds = new Set(files.map((file) => String(file?.type ?? "").split("/")[0]));
+    if (kinds.size !== 1) return "file";
+    return kinds.has("image") ? "picture" : kinds.has("video") ? "video" : "file";
+  }
+
+  /** The banner's words while a post's files go in: `at` of the thread's `files` handed so far. */
+  function addingWords(at, files) {
+    const noun = mediaNoun(files);
+    return files.length === 1 ? `Adding the ${noun}…` : `Adding ${noun}s ${at} of ${files.length}…`;
+  }
+
   /**
    * Fill one post. Returns null, or what to tell the analyst about this one.
    *
@@ -455,7 +509,7 @@
    * halfway through the text already there. What the analyst got was a thread
    * saying everything twice. Emptiness is the question that can be answered.
    */
-  async function fill(site, box, post, index) {
+  async function fill(site, box, post, index, adding = () => {}) {
     // Focused even when there is nothing to type into it: a composer hands a
     // picture to the post it calls active, and a post carrying an image and no
     // text is never typed into.
@@ -464,12 +518,13 @@
     // own state and a box that stayed empty means it ignored us.
     if (post.text && !holdsText(box)) {
       const trouble = await type(site, box, post.text);
-      if (trouble) return `Post ${index + 1} ${trouble}.`;
+      if (trouble) return `Post ${post.number ?? index + 1} ${trouble}.`;
     }
     if (!post.files?.length) return null;
     // One input per post where a site has them, so the pictures land under the
     // post they belong to rather than all under the first.
     const inputs = found(site.files);
+    adding(post.files.length);
     const transfer = new DataTransfer();
     for (const file of post.files) transfer.items.add(toFile(file));
     attach(site, box, transfer, inputs[index] ?? inputs[0]);
@@ -504,31 +559,173 @@
     return after.find((one) => !holdsText(one)) ?? null;
   }
 
+  /**
+   * Whether the composer on screen offers a next post, asked once the first is in.
+   *
+   * X's reply dialog has no "+" at all: the box, the toolbar, the counter and the
+   * button that sends. Waiting the full patience owed to a "+" held back over a
+   * video would only make the analyst wait for a button that is never drawn, so
+   * this asks for the button being there, refused or not.
+   */
+  async function offersNext(site) {
+    return Boolean(await waitFor(() => found(site.add)[0] ?? null, 3000));
+  }
+
+  // A test id names a control in the site's code, not in its words. Anything else
+  // about the page stays out of a report, and a test id that is not one plain
+  // word (an avatar's carries its owner's handle) is only counted.
+  const TEST_ID = /^[A-Za-z][A-Za-z0-9_]{0,48}$/;
+
+  /**
+   * What the page held where this script looked: how many nodes each selector of
+   * this site matched, and the test ids of the controls in the dialog (or the page,
+   * when no dialog is open). Counts and test ids only, never a word of the page,
+   * since it goes into the report the analyst may copy back.
+   */
+  function probe(site) {
+    const count = (selector) => {
+      try {
+        return document.querySelectorAll(selector).length;
+      } catch {
+        return -1;
+      }
+    };
+    const selectors = {};
+    for (const role of ["editors", "add", "files"]) selectors[role] = (site[role] ?? []).map(count);
+    let reply = 0;
+    try {
+      reply = site.reply?.() ? 1 : 0;
+    } catch {
+      reply = -1;
+    }
+    selectors.reply = [reply];
+    const dialog = document.querySelector('[role="dialog"]');
+    const scope = dialog ?? document.querySelector("main") ?? document.body;
+    const buttons = [];
+    let unnamed = 0;
+    const controls = scope?.querySelectorAll(
+      'button[data-testid], [role="button"][data-testid], input[data-testid], [data-testid="toolBar"] [data-testid]'
+    );
+    for (const node of controls ?? []) {
+      const id = node.getAttribute("data-testid");
+      if (!TEST_ID.test(id)) unnamed += 1;
+      else if (!buttons.includes(id) && buttons.length < 40) buttons.push(id);
+    }
+    return { selectors, scope: dialog ? "dialog" : "page", buttons, unnamed };
+  }
+
+  /**
+   * Open the reply box under the post this tab shows, and say whether it opened.
+   *
+   * A reply is handed over on the source post's own page. Its reply button opens the
+   * site's full composer as a reply, over the page, and that dialog is the one that
+   * threads: the box drawn under the post takes a single post. Nothing is pressed but
+   * that button, and the dialog it opens is filled like any other.
+   */
+  async function openReply(site) {
+    if (!site.reply) return false;
+    const button = await waitFor(() => {
+      try {
+        return site.reply();
+      } catch {
+        return null;
+      }
+    });
+    if (!button) return false;
+    press(button);
+    const inDialog = site.editors.filter((selector) => selector.startsWith('[role="dialog"]'));
+    return Boolean(await waitFor(() => found(inDialog, editable)[0] ?? null, 8000));
+  }
+
+  // The step this run is on, named the way the report names it: `open-reply`,
+  // `open-composer`, `fill-2`, `add-3`. Kept out here so that a throw still says
+  // where it happened.
+  let step = "start";
+
+  /**
+   * Fill the posts handed over, and say how far it got.
+   *
+   * What arrives on the global, beyond the posts:
+   *  - `reply`: open the reply box under the post this page shows, first;
+   *  - `ask`: one post, the first of several: fill it, then say whether the
+   *    composer offers a next post (`add`) instead of looking for one to press.
+   *    Without one, the worker chains the rest one reply at a time;
+   *  - `more`: these posts follow one already in the composer on screen, so the
+   *    first of them is added like any other (`carried`: that post handed over a
+   *    file, which is what a "+" is held back for);
+   *  - `number`: the first of these posts' place in the whole thread, for what
+   *    is said about them;
+   *  - `total`: how many posts the whole thread holds, when it is more than these
+   *    and the ones before them (a reply in several posts), for the banner;
+   *  - `probe`: fill nothing, and say only what the page holds (see `probe`).
+   *
+   * What comes back says `filled`, the posts filled, and `through`, how many of
+   * these posts went in one after the other from the first before anything went
+   * wrong: the worker tells the app the post the rest starts from.
+   */
   async function run() {
     const site = SITES.find((one) => one.match.test(location.hostname));
-    if (!site) return { filled: 0, error: "Azimut does not know this composer." };
+    if (!site) return { filled: 0, through: 0, error: "Azimut does not know this composer." };
 
-    const posts = window.__AZIMUT_HANDOFF__?.posts;
+    const thread = window.__AZIMUT_HANDOFF__;
+    const posts = thread?.posts;
     delete window.__AZIMUT_HANDOFF__; // the page keeps nothing of the case
+    if (thread?.probe === true) return { filled: 0, probe: probe(site) };
     if (!posts?.length) return { filled: 0 };
+    const number = Number.isInteger(thread.number) && thread.number > 0 ? thread.number : 1;
+    const more = thread.more === true;
+    // The banner's words: "Post 2 of 3…" in a thread, and the pictures as they go in.
+    const total = Math.max(number - 1 + posts.length, Number.isInteger(thread.total) ? thread.total : 0);
+    const postWords = (n) => (total > 1 ? `Post ${n} of ${total}…` : "Filling your post…");
+    const media = posts.flatMap((post) => post.files ?? []);
+    let added = 0;
+    const adding = (count) => {
+      added += count;
+      say(addingWords(added, media));
+    };
+    // Boxes already in the composer ahead of these posts, for the file input of each.
+    const offset = more ? number - 1 : 0;
 
+    let filled = 0;
+    let through = 0;
+    // What went wrong on one post does not stop the next: a thread missing its
+    // third line still beats a composer holding nothing.
+    const notes = [];
+    let troubleStep = null;
+    // Stopping is not a reason to drop what went wrong on the way here: a post
+    // left empty is why a composer refuses to open the next one, and the stop
+    // on its own reads like the markup moved.
+    const stop = (reason) => ({
+      filled,
+      through,
+      error: [...notes, reason].join(" "),
+      step,
+      probe: probe(site),
+    });
+
+    step = thread.reply === true ? "open-reply" : "open-composer";
+    say(postWords(number));
+    if (thread.reply === true && !(await openReply(site))) {
+      return stop(
+        number > 1
+          ? "Could not open the reply box under your last reply."
+          : "Could not open the reply box under the source post."
+      );
+    }
+
+    step = "open-composer";
     const opened = await waitFor(() => {
       const nodes = boxes(site);
       return nodes.length ? nodes : null;
     });
-    if (!opened) return { filled: 0, error: "The composer did not open in time." };
+    if (!opened) return stop("The composer did not open in time.");
 
-    let filled = 0;
-    // What went wrong on one post does not stop the next: a thread missing its
-    // third line still beats a composer holding nothing.
-    const notes = [];
-    // Stopping is not a reason to drop what went wrong on the way here: a post
-    // left empty is why a composer refuses to open the next one, and the stop
-    // on its own reads like the markup moved.
-    const stop = (reason) => ({ filled, error: [...notes, reason].join(" ") });
-    let box = boxes(site)[0];
+    // After one already filled, the box to add under is the last that holds a post.
+    let box = more ? (boxes(site).filter(holdsText).at(-1) ?? boxes(site).at(-1)) : boxes(site)[0];
     for (let i = 0; i < posts.length; i += 1) {
-      if (i > 0) {
+      if (i > 0 || more) {
+        step = `add-${number + i}`;
+        say(postWords(number + i));
         // The **last** one. A composer that draws a footer under every post
         // draws an add button under every post too, and only the one at the end
         // appends — the others insert a post in the middle of the thread.
@@ -541,7 +738,8 @@
         //
         // No button, no thread: stop where we are and say so. Half a thread
         // filled beats none, and the rest is one paste away.
-        const patience = posts[i - 1].files?.length ? 20000 : 3000;
+        const carried = i > 0 ? posts[i - 1].files?.length : thread.carried === true;
+        const patience = carried ? 20000 : 3000;
         const add = await waitFor(() => found(site.add, pressable).at(-1), patience);
         if (!add) return stop("Could not add the next post to the thread.");
         press(add);
@@ -550,12 +748,21 @@
         await sleep(250); // it is drawn; let it become the one the composer listens to
         box = nextBox(site, box) ?? grown;
       }
+      step = `fill-${number + i}`;
       if (!box) return stop("Lost the composer while filling it.");
-      const trouble = await fill(site, box, posts[i], i);
-      if (trouble) notes.push(trouble);
-      else filled += 1;
+      const trouble = await fill(site, box, { ...posts[i], number: number + i }, offset + i, adding);
+      if (trouble) {
+        notes.push(trouble);
+        troubleStep ??= step;
+      } else {
+        if (through === i) through += 1; // no post before this one went wrong
+        filled += 1;
+      }
     }
-    return notes.length ? { filled, error: notes.join(" ") } : { filled };
+    if (notes.length) return { filled, through, error: notes.join(" "), step: troubleStep, probe: probe(site) };
+    // Nothing is pressed to find out more: the worker decides what follows.
+    if (thread.ask === true) return { filled, through, add: await offersNext(site) };
+    return { filled, through };
   }
 
   // The value the injection hands back to the worker, which is what says whether
@@ -563,5 +770,6 @@
   return run().catch((e) => ({
     filled: 0,
     error: e?.message || "The composer refused the thread.",
+    step,
   }));
 })();

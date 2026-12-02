@@ -10,18 +10,70 @@
  */
 
 import { entityReference, mediaReference } from './markdown.js';
+import { ORDER_NAMES, ORDER_PRESETS, orderBlocks } from './threadOrder.js';
+
+/** The most posts a thread holds, as X's composer takes them: the first, post 2 and the
+ * rest (`api/drafts.py`, `MAX_THREAD_POSTS`). */
+export const MAX_THREAD_POSTS = 25;
+
+/**
+ * What a post is made from, as New post offers it. A draft or a template that says
+ * nothing is a Geolocation one, which is what every post was before kinds existed,
+ * so the kind is written only when it is another (`statedPostKind`).
+ */
+export const POST_KINDS = Object.freeze([
+  { id: 'geolocation', label: 'Geolocation', many: 'geolocations', icon: 'crosshair', text: 'A proof, its point and its source, as Post has always written it.' },
+  { id: 'video', label: 'Video thread', many: 'video threads', icon: 'video', text: 'The proofs of one video, in the order you pick.' },
+  { id: 'plate', label: 'Map plate', many: 'plate posts', icon: 'plate', text: 'A plate’s picture or video, its legend and its credits.' },
+  { id: 'compare', label: 'Compare', many: 'compare posts', icon: 'compare', text: 'A before and after from Compare, with its dates and its credits.' },
+  { id: 'free', label: 'Free post', many: 'free posts', icon: 'edit', text: 'Your own words and up to four pictures or a video per post.' },
+].map((kind) => Object.freeze(kind)));
+
+/** The kinds New post can start: a kind left out keeps its card, greyed, until it is built. */
+export const STARTABLE_POST_KINDS = Object.freeze(['geolocation', 'video', 'plate', 'compare', 'free']);
+
+/** A known kind, or Geolocation for anything else: an old draft, a hand-edited one. */
+export function normalizePostKind(kind) {
+  return POST_KINDS.some((one) => one.id === kind) ? kind : 'geolocation';
+}
+
+/** The kind as a draft or a template writes it: absent for Geolocation, so neither changes shape. */
+export function statedPostKind(kind) {
+  const known = normalizePostKind(kind);
+  return known === 'geolocation' ? undefined : known;
+}
+
+/** A kind's row in POST_KINDS. */
+export function postKind(kind) {
+  return POST_KINDS.find((one) => one.id === normalizePostKind(kind));
+}
 
 // The tokens an analyst can drop into a thread body. `sample` feeds the editor
-// preview so the layout reads before any real draft exists.
+// preview so the layout reads before any real draft exists; `kinds` are the
+// templates whose editor offers it. Every token is known to every body, so a line
+// holding one with nothing to say drops wherever it is written.
+// `#timecode` is the time the proof states in its video, `[0:00–0:07]` (lib/videoThread.js),
+// for a geolocation and for each place of a video thread; `#scenes` the places of a video
+// thread; `#credits` the imagery credits of the post's media. Empty, each drops its line.
 export const TWEET_TOKENS = [
-  { tag: '#place', label: 'Place', sample: 'Bakhmut, Donetsk, Ukraine' },
-  { tag: '#pluscode', label: 'Plus code', sample: '8FPGXXXX+XX' },
-  { tag: '#coordinates', label: 'Coordinates', sample: '48.850000, 2.350000' },
-  { tag: '#description', label: 'Description', sample: 'Rooftop match against the reference imagery' },
-  { tag: '#mention', label: 'Mention', sample: '@GeoConfirmed' },
-  { tag: '#source', label: 'Source', sample: 'https://x.com/example/status/1' },
-  { tag: '#date', label: 'Date', sample: '2025-10-24 14:30 UTC+3' },
+  { tag: '#place', label: 'Place', sample: 'Bakhmut, Donetsk, Ukraine', kinds: ['geolocation', 'video'] },
+  { tag: '#pluscode', label: 'Plus code', sample: '8FPGXXXX+XX', kinds: ['geolocation', 'video'] },
+  { tag: '#coordinates', label: 'Coordinates', sample: '48.850000, 2.350000', kinds: ['geolocation', 'video'] },
+  { tag: '#description', label: 'Description', sample: 'Rooftop match against the reference imagery', kinds: ['geolocation', 'video', 'plate', 'compare', 'free'] },
+  { tag: '#mention', label: 'Mention', sample: '@GeoConfirmed', kinds: ['geolocation', 'video', 'plate', 'compare', 'free'] },
+  { tag: '#source', label: 'Source', sample: 'https://x.com/example/status/1', kinds: ['geolocation', 'video', 'compare', 'free'] },
+  { tag: '#date', label: 'Date', sample: '2025-10-24 14:30 UTC+3', kinds: ['geolocation', 'video', 'plate', 'compare', 'free'] },
+  { tag: '#video', label: 'Video title', sample: 'Convoy on the coast road', kinds: ['geolocation', 'video'] },
+  { tag: '#timecode', label: 'Timecode', sample: '[0:00–0:07]', kinds: ['geolocation', 'video'] },
+  { tag: '#scenes', label: 'Scenes', sample: '1. [0:00–0:07] - 48.850000, 2.350000\n2. [0:15] - 48.860000, 2.360000\n3. 48.870000, 2.370000', kinds: ['video'] },
+  { tag: '#credits', label: 'Credits', sample: 'Imagery: Copernicus Sentinel-2', kinds: ['geolocation', 'video', 'plate', 'compare', 'free'] },
 ];
+
+/** The tokens a kind's template editor offers. */
+export function tokensForKind(kind) {
+  const known = normalizePostKind(kind);
+  return TWEET_TOKENS.filter((token) => token.kinds.includes(known));
+}
 
 export const MAX_POST_MEDIA = 4;
 
@@ -52,12 +104,49 @@ export function postTarget(target) {
   return POST_TARGETS[normalizePostTarget(target)];
 }
 
+/** The mention Azimut ships (`config.DEFAULT_SETTINGS`), and that account's handle on Bluesky. */
+export const SHIPPED_MENTION = '@GeoConfirmed';
+export const SHIPPED_BLUESKY_MENTION = '@geoconfirmed.org';
+
+/**
+ * The mention a new post on `target` starts with, from Settings › Publishing: `x`, the
+ * mention as set, and `bluesky`, Bluesky's own once chosen (`''` for none), `null` while
+ * it is not. A handle there is a domain, so `@GeoConfirmed` would stay words: not
+ * chosen, Bluesky takes GeoConfirmed's own handle while the X mention is still the one
+ * Azimut ships, else the X mention, since nobody's Bluesky handle can be guessed.
+ */
+export function defaultMention(target, { x = SHIPPED_MENTION, bluesky = null } = {}) {
+  const own = typeof x === 'string' ? x : '';
+  if (normalizePostTarget(target) !== 'bluesky') return own;
+  if (typeof bluesky === 'string') return bluesky;
+  return own.trim().toLowerCase() === SHIPPED_MENTION.toLowerCase() ? SHIPPED_BLUESKY_MENTION : own;
+}
+
+/**
+ * The mention a post holds once its platform changes from `from` to `to`: the new
+ * platform's default when it still holds the old one's, else what it holds, since a
+ * mention typed is the analyst's. `mentions` is what `defaultMention` reads.
+ */
+export function retargetMention(mention, from, to, mentions) {
+  return mention === defaultMention(from, mentions) ? defaultMention(to, mentions) : mention;
+}
+
+/** What X counts a link as, whatever its length: every http(s) address goes out through t.co. */
+export const X_LINK_WEIGHT = 23;
+
 /** X reserves a fixed length for every HTTP(S) URL, whatever the URL is. */
 export function weightedUrlLength(text) {
   const value = String(text ?? '');
   const stripped = value.replace(URL_RE, '');
   const urls = value.match(URL_RE)?.length ?? 0;
-  return [...stripped].length + urls * 23;
+  return [...stripped].length + urls * X_LINK_WEIGHT;
+}
+
+/** The addresses X counts at `X_LINK_WEIGHT` in a text, in order: `{ start, end, url }`. */
+export function xLinks(text) {
+  return [...String(text ?? '').matchAll(URL_RE)].map((match) => ({
+    start: match.index, end: match.index + match[0].length, url: match[0],
+  }));
 }
 
 /** Bluesky limits posts by visible Unicode grapheme clusters, not code units. */
@@ -69,10 +158,62 @@ export function graphemeLength(text) {
   return [...value].length;
 }
 
+// A link as Bluesky finds it, read off its own code on 2026-11-12 (`URL_REGEX` and
+// `detectFacets` in bluesky-social/atproto, packages/api/src/rich-text): an http(s)
+// address at the start of the text, after a space or after `(`, less one closing
+// `.,;:!?` and then one `)` it does not open. A bare domain is a link there too, but
+// telling one needs the list of top-level domains, so it counts whole here, which can
+// only count more than Bluesky does.
+const BLUESKY_URL = /(^|\s|\()(https?:\/\/\S+)/gi;
+
+/** The addresses Bluesky makes links of in a text, in order: `{ start, end, url }`. */
+export function blueskyLinks(text) {
+  return [...String(text ?? '').matchAll(BLUESKY_URL)].map((match) => {
+    let url = match[2];
+    if (/[.,;:!?]$/.test(url)) url = url.slice(0, -1);
+    if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
+    const start = match.index + match[1].length;
+    return { start, end: start + url.length, url };
+  });
+}
+
+/**
+ * A link as Bluesky writes it into the post: its host and its path, cut to the first
+ * 13 characters and `...` past 15, `example.com/articles/2024...` (`toShortUrl` in
+ * bluesky-social/social-app, src/lib/strings/url-helpers.ts, read 2026-11-12).
+ */
+export function blueskyShortUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return url;
+    const path = (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search + parsed.hash;
+    return path.length > 15 ? `${parsed.host}${path.slice(0, 13)}...` : `${parsed.host}${path}`;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * The text Bluesky counts against its limit: each link in its short form. Its composer
+ * counts the post this way before it lets it go (`shortenLinks(rt).graphemeLength` in
+ * social-app's composer state, read 2026-11-12), so a long source link costs its short
+ * form, not its whole length.
+ */
+export function blueskyCountedText(text) {
+  const value = String(text ?? '');
+  let out = '';
+  let at = 0;
+  for (const link of blueskyLinks(value)) {
+    out += value.slice(at, link.start) + blueskyShortUrl(link.url);
+    at = link.end;
+  }
+  return out + value.slice(at);
+}
+
 /** Count text according to the selected target's documented rule. */
 export function postCharacterCount(target, text) {
   return normalizePostTarget(target) === 'bluesky'
-    ? graphemeLength(text)
+    ? graphemeLength(blueskyCountedText(text))
     : weightedUrlLength(text);
 }
 
@@ -99,6 +240,217 @@ export function postHandoffUrl(target, text) {
   return normalizePostTarget(target) === 'bluesky'
     ? `https://bsky.app/intent/compose?text=${encoded}`
     : `https://x.com/compose/post?text=${encoded}`;
+}
+
+// A post's own address on each site. X answers to its old name and its mobile host too;
+// a Bluesky post is a profile (handle or did) and a record key.
+const X_POST = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})(?:[/?#].*)?$/i;
+const BLUESKY_POST = /^https:\/\/bsky\.app\/profile\/([^/?#\s]+)\/post\/([A-Za-z0-9]{1,64})(?:[/?#].*)?$/i;
+
+/**
+ * The post the source line points at, when it is one Post can reply under: the first
+ * address of the line that is an X or a Bluesky post. `url` is its canonical address,
+ * the page the extension opens; `id` is X's status id, what its reply intent takes.
+ * Null for any other source, so the action is never offered for a page it cannot answer.
+ */
+export function replyTarget(sourceLine) {
+  for (const raw of sourceUrls(sourceLine)) {
+    const found = postAddress(raw.replace(/[),.;]+$/, ''));
+    if (found) return found;
+  }
+  return null;
+}
+
+/** One address as an X or Bluesky post, canonical, or null. */
+function postAddress(address) {
+  const x = X_POST.exec(address);
+  if (x) return { site: 'x', id: x[2], url: `https://x.com/${x[1]}/status/${x[2]}` };
+  const bluesky = BLUESKY_POST.exec(address);
+  if (bluesky) {
+    return { site: 'bluesky', id: bluesky[2], url: `https://bsky.app/profile/${bluesky[1]}/post/${bluesky[2]}` };
+  }
+  return null;
+}
+
+/**
+ * The address the analyst pasted for a post that went out: an X status or a Bluesky
+ * post, written the one way the server keeps it (`api/drafts.py` POSTED_URL), or null.
+ * Pasted as the browser shows it, so a missing `https://` and a share's `?s=20` pass.
+ */
+export function postedAddress(text) {
+  let address = String(text ?? '').trim().replace(/[),.;]+$/, '');
+  if (/^http:\/\//i.test(address)) address = `https://${address.slice(7)}`;
+  else if (!/^https:\/\//i.test(address)) address = `https://${address}`;
+  const found = postAddress(address);
+  return found ? { site: found.site, url: found.url } : null;
+}
+
+// The hosts that show an X post under another name: the embed fixers.
+const X_MIRRORS = /^(?:fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i;
+// What a share adds to a link to say how it was shared, never what it points at.
+const SHARE_PARAMS = /^(?:s|t|si|ref|ref_src|ref_url|feature|single|fbclid|gclid|igsh|igshid|utm_.+)$/i;
+
+/**
+ * A link as Post's search compares it, or null for words: an X post by its status id,
+ * a Bluesky post by its author and key, any other address by its host and path, with no
+ * scheme, no `www.` or mobile host, no closing slash and none of a share's tracking. So
+ * a link pasted however the browser or a share writes it reads as the one kept.
+ */
+export function linkKey(text) {
+  let address = String(text ?? '').trim().replace(/[),.;]+$/, '');
+  if (!address || /\s/.test(address)) return null;
+  // typed without its scheme, an address is a host with a dot, then a path
+  if (!/^https?:\/\//i.test(address)) {
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S/i.test(address)) return null;
+    address = `https://${address}`;
+  }
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  let host = url.hostname.toLowerCase().replace(/^(?:www|m|mobile)\./, '');
+  if (X_MIRRORS.test(host)) host = 'x.com';
+  const post = postAddress(`https://${host}${url.pathname}`);
+  if (post) return post.site === 'x' ? `x:${post.id}` : `bluesky:${post.url.split('/')[4].toLowerCase()}/${post.id}`;
+  let path = url.pathname.replace(/\/+$/, '');
+  const params = [...url.searchParams].filter(([key]) => !SHARE_PARAMS.test(key));
+  if (host === 'youtu.be' && path) {
+    params.unshift(['v', path.slice(1)]);
+    [host, path] = ['youtube.com', '/watch'];
+  }
+  // a Telegram post as its web preview shows it is the post
+  if (host === 't.me') path = path.replace(/^\/s\//, '/');
+  const query = params.map(([key, value]) => `${key}=${value}`).sort().join('&');
+  return `${host}${path}${query ? `?${query}` : ''}`;
+}
+
+/**
+ * Where a post stands, from its draft's `publish` record: a **draft**, one **posted**
+ * once the analyst marked it so (with its link or without, `posted_at`), or **changed**
+ * since. A draft from before says nothing and is a draft, and so is one an earlier build
+ * only opened the site with (`opened_at`). `api/drafts.py` reads the same record.
+ */
+export function postState(publish) {
+  if (!publish || typeof publish !== 'object') return 'draft';
+  const linked = postedAddress(publish.url);
+  if (publish.url != null && !linked) return 'draft';
+  const marked = typeof publish.posted_at === 'string' && publish.posted_at;
+  if (!linked && !marked) return 'draft';
+  return publish.changed === true ? 'changed' : 'posted';
+}
+
+/** The words a state goes by, on a card's pill and in the Open list's filter. */
+export const POST_STATES = Object.freeze([
+  { id: 'draft', label: 'Draft' },
+  { id: 'posted', label: 'Posted' },
+  { id: 'changed', label: 'Changed since posted' },
+].map((state) => Object.freeze(state)));
+
+/** A state as a pill says it. */
+export function postStateLabel(state) {
+  return (POST_STATES.find((one) => one.id === state) ?? POST_STATES[0]).label;
+}
+
+// X's ids count milliseconds from its own epoch in their top bits (a snowflake), and a
+// Bluesky record key is a TID: base32-sortable, microseconds since 1970 in its top bits.
+const X_EPOCH = 1288834974657n;
+const TID_ALPHABET = '234567abcdefghijklmnopqrstuvwxyz';
+// Before the first snowflake an id says nothing of its day; after tomorrow it is no post's.
+const FIRST_DAY = Date.UTC(2010, 10, 5);
+
+/**
+ * The moment a post went out, read off its own link with no network: an X status id or a
+ * Bluesky TID holds it. An ISO string, or null for a link that holds none (a Bluesky
+ * record key that is no TID, an id from before X's snowflakes, anything else).
+ */
+export function postLinkDate(url, now = Date.now()) {
+  const found = postAddress(String(url ?? ''));
+  if (!found) return null;
+  let ms = null;
+  if (found.site === 'x') {
+    ms = Number((BigInt(found.id) >> 22n) + X_EPOCH);
+  } else if (/^[2-7a-z]{13}$/.test(found.id) && TID_ALPHABET.indexOf(found.id[0]) < 16) {
+    let value = 0n;
+    for (const char of found.id) value = (value << 5n) | BigInt(TID_ALPHABET.indexOf(char));
+    ms = Number((value >> 10n) / 1000n);
+  }
+  if (ms === null || ms < FIRST_DAY || ms > now + 86_400_000) return null;
+  return new Date(ms).toISOString();
+}
+
+/** When a post went out: its link's own date, else the moment it was marked posted. */
+export function postedWhen(posted) {
+  return postLinkDate(posted?.url) ?? (typeof posted?.at === 'string' && posted.at ? posted.at : null);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A post's day as its pill and its card say it, on this machine's clock: *9 Nov*, the year added outside this one. '' when it says none. */
+export function postedDay(iso, now = new Date()) {
+  const at = new Date(String(iso ?? ''));
+  if (!iso || Number.isNaN(at.getTime())) return '';
+  const day = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  return at.getFullYear() === now.getFullYear() ? day : `${day} ${at.getFullYear()}`;
+}
+
+/**
+ * A proof's `posted` record (`api/drafts.py`) as its Details list it: each post's site, its
+ * day and its link when it has one. An entry whose link is no post is left out.
+ */
+export function proofPostLines(entries, now = new Date()) {
+  return (Array.isArray(entries) ? entries : []).flatMap((one) => {
+    if (!one || typeof one !== 'object') return [];
+    const out = postedAddress(one.url);
+    if (one.url != null && !out) return [];
+    const site = out?.site ?? (Object.hasOwn(POST_TARGETS, one.site) ? one.site : null);
+    if (!site) return [];
+    return [{ site, url: out?.url ?? null, day: postedDay(postedWhen({ url: out?.url, at: one.at }), now) }];
+  });
+}
+
+/**
+ * A short fingerprint of what a post says and carries, kept when it is marked posted, so
+ * an edit after that reads as *Changed since posted* (and going back reads as posted).
+ */
+export function postFingerprint(text) {
+  let hash = 0x811c9dc5;
+  for (const char of String(text ?? '')) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * X's own reply page: the reply box under the post `id`, with the text filled in. The
+ * one road to a reply that needs no extension; Bluesky has no such page.
+ */
+export function replyIntentUrl(id, text) {
+  return `https://x.com/intent/post?in_reply_to=${encodeURIComponent(String(id))}&text=${encodeURIComponent(String(text ?? ''))}`;
+}
+
+/**
+ * The first post as it goes out under the source: the line naming the source leaves,
+ * since the post sits right under it. An untouched post is rebuilt without its source,
+ * so a line holding the source and something else keeps the rest; one the analyst
+ * rewrote loses only the lines that hold one of the source's addresses. The composer
+ * shows what this gives, so a link typed back in afterwards goes out as typed.
+ */
+export function replyPostText({ text, edited = false, body, fields = {} } = {}) {
+  if (!edited) return buildTweet1(body, { ...fields, source: '' });
+  const urls = sourceUrls(fields.source);
+  if (!urls.length) return String(text ?? '');
+  const kept = String(text ?? '').split('\n').filter((line) => !urls.some((url) => line.includes(url)));
+  const collapsed = [];
+  for (const line of kept) {
+    if (line.trim() === '' && collapsed[collapsed.length - 1]?.trim() === '') continue;
+    collapsed.push(line);
+  }
+  while (collapsed.length && collapsed[0].trim() === '') collapsed.shift();
+  while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
+  return collapsed.join('\n');
 }
 
 /** What one post may carry: four images, or one video, is every site's rule. */
@@ -146,6 +498,7 @@ export function postReportMarkdown({
   attachments = [],
   proofEntity = null,
   mediaEntities = [],
+  posted = null,
 } = {}) {
   const clean = (value) => String(value ?? '').trim();
   const cell = (value) => clean(value).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
@@ -193,6 +546,13 @@ export function postReportMarkdown({
   }
   if (clean(description)) sections.push(`## Assessment\n\n${clean(description)}`);
   if (clean(source)) sections.push(`## Source\n\n${sourceSection(source)}`);
+  // where the post went out, once the analyst said it did, its link when they gave one
+  const out = postedAddress(posted?.url);
+  if (out || (posted && posted.url == null && Object.hasOwn(POST_TARGETS, posted.site))) {
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(clean(postedWhen(posted)))?.[0];
+    const said = `On ${postTarget(out?.site ?? posted.site).label}${day ? `, ${day}` : ''}`;
+    sections.push(`## Posted\n\n${out ? `[${said}](${out.url})` : said}`);
+  }
   const mediaByPath = new Map(
     mediaEntities
       .filter((entity) => entity?.id && entity?.attrs?.path)
@@ -352,6 +712,26 @@ export function groupPostMedia(mediaPaths, kindForPath) {
   return groups;
 }
 
+/** A video by its extension, for a path the case's media list does not hold (a plate's export). */
+const VIDEO_FILE = /\.(mp4|webm|mov|m4v|mkv)$/i;
+
+/**
+ * Where the media a post starts with go (`startPost`). A Geolocation post keeps its
+ * first post for the proof, so they fill the media post and the ones after it, as a
+ * proof's source media always did. Every other kind puts the first group on its first
+ * post, a picture post being what a plate or a free post is. Groups follow
+ * `groupPostMedia`: four pictures or one kind per post.
+ */
+export function startMediaPlan(kind, paths, kindOf = () => 'image') {
+  const known = (paths ?? []).filter((path) => typeof path === 'string' && path);
+  const groups = groupPostMedia([...new Set(known)], (path) => {
+    const said = kindOf(path);
+    return said === 'video' || (!said && VIDEO_FILE.test(path)) ? 'video' : 'image';
+  });
+  const first = normalizePostKind(kind) === 'geolocation' ? null : groups.shift() ?? null;
+  return { first, media: groups.shift() ?? null, more: groups };
+}
+
 // token → the field key it pulls its value from (see tweetFields)
 const TOKEN_FIELD = {
   '#place': 'place',
@@ -361,6 +741,10 @@ const TOKEN_FIELD = {
   '#mention': 'mention',
   '#source': 'source',
   '#date': 'date',
+  '#video': 'video',
+  '#timecode': 'timecode',
+  '#scenes': 'scenes',
+  '#credits': 'credits',
 };
 
 // A template can omit a draft field by leaving its token out of the body.
@@ -373,6 +757,8 @@ const FIELD_TOKENS = {
   mention: ['#mention'],
   source: ['#source'],
   date: ['#date'],
+  credits: ['#credits'],
+  timecode: ['#timecode'],
 };
 
 // A token ends where the word does: `#placement` is text, not `#place` and "ment",
@@ -382,6 +768,10 @@ const TOKEN_RE = new RegExp(
   `#(?:${Object.keys(TOKEN_FIELD).map((tag) => tag.slice(1)).join('|')})${TOKEN_TAIL}`,
   'giu',
 );
+
+// Where a token's value stands in a line while `buildTweet1` trims the line's separators.
+const VALUE_MARK = '\u0000';
+const VALUE_AT = /\u0000(\d+)\u0000/g;
 
 /** The tokens a body holds, lower-cased, in the order it holds them. */
 export function bodyTokens(body) {
@@ -431,11 +821,13 @@ function editDistance(a, b) {
 
 // The classic GeoConfirmed thread, as a token body. Place + plus code on the
 // first line, then description, decimal coordinates, mention, and a labelled
-// source — each separated by a blank line.
+// source — each separated by a blank line. The time a proof of a video states sits
+// right under its description; a photo's proof has none and the line drops.
 export const DEFAULT_TWEET_BODY = [
   '#place - #pluscode',
   '',
   '#description',
+  '#timecode',
   '',
   '#coordinates',
   '',
@@ -452,7 +844,7 @@ export const DEFAULT_TWEET_BODY = [
 export const POST_TEMPLATE_STARTERS = Object.freeze([
   { id: 'classic', label: 'Classic', body: DEFAULT_TWEET_BODY },
   { id: 'coordinates', label: 'Coordinates only', body: '#coordinates\n\n#mention' },
-  { id: 'short', label: 'Short', body: '#place\n#coordinates\n\nSource: #source' },
+  { id: 'short', label: 'Short', body: '#place\n#coordinates\n#timecode\n\nSource: #source' },
   {
     id: 'dated',
     label: 'With date',
@@ -460,6 +852,7 @@ export const POST_TEMPLATE_STARTERS = Object.freeze([
       '#place - #pluscode',
       '',
       '#description',
+      '#timecode',
       '',
       'Filmed: #date',
       '',
@@ -471,6 +864,66 @@ export const POST_TEMPLATE_STARTERS = Object.freeze([
     ].join('\n'),
   },
 ].map((starter) => Object.freeze(starter)));
+
+/** The posts of a video thread that have a text of their own beside its recap. */
+export const THREAD_ROLES = Object.freeze(['video', 'place']);
+
+// What each place of a video thread says by default: its sentence, the time it shows,
+// and where it is. The recap names the places as the contact sheet numbers them.
+const PLACE_TEXT = '#description\n#timecode\n\n#coordinates';
+const RECAP_TEXT = '#video\n\n#scenes\n\n#mention';
+const threadTexts = (video, place = PLACE_TEXT) => Object.freeze([
+  Object.freeze({ role: 'video', body: video }),
+  Object.freeze({ role: 'place', body: place }),
+]);
+
+/**
+ * A video thread's starts, one per ready order (lib/threadOrder.js), named after it.
+ * Each is its order, its posts top to bottom, a recap text (`body`: the recap's post,
+ * All in one's one post), the video's post and each place's (`posts`). The mention goes
+ * where the thread opens.
+ */
+export const VIDEO_THREAD_STARTERS = Object.freeze([
+  { id: 'recap', body: RECAP_TEXT, posts: threadTexts('Source: #source') },
+  { id: 'video', body: RECAP_TEXT, posts: threadTexts('#video\n\n#mention\n\nSource: #source') },
+  { id: 'proof', body: RECAP_TEXT, posts: threadTexts('#video\n\n#scenes\n\n#mention\n\nSource: #source') },
+  { id: 'all', body: '#video\n\n#scenes\n\n#mention\n\nSource: #source', posts: threadTexts('Source: #source') },
+].map((starter) => Object.freeze({
+  ...starter, label: ORDER_NAMES[starter.id], order: ORDER_PRESETS[starter.id], mediaEnabled: false,
+})));
+
+/**
+ * The starts New template offers, per kind. Geolocation keeps the four above, and a
+ * video thread one per order. A plate post and a free post get one each and a compare
+ * post two, with no media post scaffolded under them: their pictures ride on the first post.
+ */
+export const POST_KIND_STARTERS = Object.freeze({
+  geolocation: POST_TEMPLATE_STARTERS,
+  video: VIDEO_THREAD_STARTERS,
+  plate: Object.freeze([
+    Object.freeze({ id: 'plate', label: 'Plate', body: '#description\n\n#credits\n\n#mention', mediaEnabled: false }),
+  ]),
+  compare: Object.freeze([
+    Object.freeze({ id: 'compare', label: 'Before and after', body: '#description\n\n#date\n\n#credits\n\n#mention', mediaEnabled: false }),
+    Object.freeze({ id: 'compare-dates', label: 'Dates first', body: '#date\n\n#description\n\n#credits\n\n#mention', mediaEnabled: false }),
+  ]),
+  free: Object.freeze([
+    Object.freeze({ id: 'free', label: 'Text and source', body: '#description\n\n#date\n\n#mention\n\nSource: #source', mediaEnabled: false }),
+  ]),
+});
+
+/** A kind's starts. */
+export function postStarters(kind) {
+  return POST_KIND_STARTERS[normalizePostKind(kind)];
+}
+
+/**
+ * Whether a post of this template goes out as a reply under its source by default,
+ * when that source is an X or a Bluesky post. A template that says nothing does not.
+ */
+export function replyByDefault(templateData) {
+  return templateData?.reply === true;
+}
 
 /** What separates a point's name from its coordinates, on the one line it gets. */
 export const POINT_SEPARATOR = ' — ';
@@ -518,7 +971,9 @@ export function postCoordinates(text, { lat, lon } = {}) {
 /** Resolve the live draft into the string each token stands for ('' when absent). */
 export function tweetFields({
   place, plusCode, description, lat, lon, coordsText, mention, source, date,
+  video, timecode, scenes, credits,
 } = {}) {
+  const text = (value) => (typeof value === 'string' ? value.trim() : '');
   return {
     place: place?.trim() ?? '',
     // Place and plus code are one point's address, and that point is the
@@ -529,7 +984,21 @@ export function tweetFields({
     mention: mention?.trim() ?? '',
     source: source?.trim() ?? '',
     date: date?.trim() ?? '',
+    // the media's title as the case names it, never its file name (`videoTitle`)
+    video: text(video),
+    timecode: text(timecode),
+    scenes: text(scenes),
+    credits: text(credits),
   };
+}
+
+/**
+ * What `#video` says: the title Media gives the video, or nothing. A file name is
+ * what the analyst's disk calls it, not what a reader should, so a video without a
+ * title leaves the token empty and its line drops.
+ */
+export function videoTitle(item) {
+  return typeof item?.title === 'string' ? item.title.trim() : '';
 }
 
 const STAMP = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
@@ -637,11 +1106,18 @@ export function buildTweet1(body, rawFields = {}) {
     if (tokens && tokens.every((t) => !fields[TOKEN_FIELD[t.toLowerCase()]])) {
       continue; // token-driven line with nothing to show
     }
-    let text = line.replace(TOKEN_RE, (m) => fields[TOKEN_FIELD[m.toLowerCase()]] ?? '');
+    // A value stands in as a marker while the line's own separators are trimmed, so a
+    // description opening on a list's `- ` keeps it: only the template's dash goes.
+    const values = [];
+    let text = line.replace(TOKEN_RE, (m) => {
+      const value = fields[TOKEN_FIELD[m.toLowerCase()]] ?? '';
+      return value ? `${VALUE_MARK}${values.push(value) - 1}${VALUE_MARK}` : '';
+    });
     text = text
       .replace(/^\s*[-·,]\s*/, '') // leading separator from an empty first token
       .replace(/\s*[-·,]\s*$/, '') // trailing separator from an empty last token
-      .replace(/[ \t]+$/, '');
+      .replace(/[ \t]+$/, '')
+      .replace(VALUE_AT, (_, index) => values[Number(index)]);
     out.push(text);
   }
   const collapsed = [];
@@ -734,6 +1210,19 @@ export function proofSourceMediaPaths(caseData, proofPng, proofSource, mediaItem
   });
 }
 
+/**
+ * The source media a proof's post carries, with the clip cut for its post in place of
+ * the whole video it was cut from (`engine/postclips.py`, `{ video, path }`). The clip
+ * leads when that video was not among them. Without a clip, the paths as they were.
+ */
+export function withPostClip(paths, clip) {
+  const listed = (paths ?? []).filter((path) => typeof path === 'string' && path);
+  const cut = typeof clip?.path === 'string' && clip.path ? clip.path : null;
+  if (!cut) return listed;
+  const swapped = listed.map((path) => (path === clip.video ? cut : path));
+  return [...new Set(swapped.includes(cut) ? swapped : [cut, ...swapped])];
+}
+
 /** A legacy toggle template (pre-token) rebuilt as a body, for one-time migration. */
 function bodyFromLegacy(data) {
   const t = data?.toggles;
@@ -752,13 +1241,51 @@ function bodyFromLegacy(data) {
  * the mention, the token body, whether a media tweet is scaffolded, and any
  * boilerplate extra tweets (their text, no ids).
  */
-export function templateFromPost({ mention = '@GeoConfirmed', body = DEFAULT_TWEET_BODY, mediaEnabled = true, extraTweets = [] } = {}) {
+export function templateFromPost({
+  mention = '@GeoConfirmed', body = DEFAULT_TWEET_BODY, mediaEnabled = true, extraTweets = [], kind, reply, order, posts,
+} = {}) {
   return {
     mention: mention ?? '',
     body: typeof body === 'string' && body.trim() ? body : DEFAULT_TWEET_BODY,
     mediaEnabled: mediaEnabled !== false,
     extraTweets: (extraTweets ?? []).map((e) => ({ text: e.text ?? '' })),
+    ...stated(kind, reply),
+    ...threadParts(kind, order, posts),
   };
+}
+
+/**
+ * A video thread's order, its posts top to bottom, and the texts of its other posts,
+ * each only when it says something, and for a video thread only (`api/templates.py`):
+ * a ready order's name reads as its list, and the first text of a role is the one a
+ * thread reads.
+ */
+function threadParts(kind, order, posts) {
+  if (normalizePostKind(kind) !== 'video') return {};
+  const texts = [];
+  for (const one of Array.isArray(posts) ? posts : []) {
+    if (!THREAD_ROLES.includes(one?.role) || texts.some((t) => t.role === one.role)) continue;
+    texts.push({ role: one.role, body: typeof one.body === 'string' ? one.body.slice(0, 4_000) : '' });
+  }
+  const blocks = orderBlocks(order);
+  return {
+    ...(blocks ? { order: blocks } : {}),
+    ...(texts.length ? { posts: texts } : {}),
+  };
+}
+
+/** The kind and the reply default, each only when it says something (`api/templates.py`). */
+function stated(kind, reply) {
+  const known = statedPostKind(kind);
+  return {
+    ...(known ? { kind: known } : {}),
+    ...(reply === true ? { reply: true } : {}),
+  };
+}
+
+/** The kind a template is for: Geolocation when it says nothing. */
+export function postTemplateKind(data) {
+  return normalizePostKind(data?.kind);
 }
 
 /**
@@ -774,11 +1301,31 @@ export function normPostTemplate(data = {}) {
       : bodyFromLegacy(source),
     mediaEnabled: typeof source.mediaEnabled === 'boolean' ? source.mediaEnabled : true,
     extraTweets: Array.isArray(source.extraTweets)
-      ? source.extraTweets.slice(0, 20).map((e) => ({
+      ? source.extraTweets.slice(0, MAX_THREAD_POSTS - 1).map((e) => ({
         text: typeof e?.text === 'string' ? e.text.slice(0, 4_000) : '',
       }))
       : [],
+    ...stated(source.kind, source.reply),
+    ...threadParts(source.kind, source.order, source.posts),
   };
+}
+
+/**
+ * The template a new post of this kind starts with: the one Settings marks as that
+ * kind's default, while it still exists and is still of that kind. Geolocation's is
+ * `post_template`, the setting it always was; the others are `post_kind_templates`.
+ */
+export function defaultPostTemplate(templates, kind, { geolocation = '', byKind = {} } = {}) {
+  const known = normalizePostKind(kind);
+  const id = known === 'geolocation' ? geolocation : byKind?.[known];
+  if (!id) return null;
+  return (templates ?? []).find((t) => t.id === id && postTemplateKind(t.data) === known) ?? null;
+}
+
+/** The templates a post of this kind can apply, in their stored order. */
+export function templatesOfKind(templates, kind) {
+  const known = normalizePostKind(kind);
+  return (templates ?? []).filter((t) => postTemplateKind(t.data) === known);
 }
 
 /** Apply a post-template skeleton while dropping all current attachments. */

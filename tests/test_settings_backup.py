@@ -1,12 +1,13 @@
 """Settings backup (export/import) and the lazy pairing-token mint.
 
 The backup is one JSON file carrying everything portable that isn't a case:
-settings, templates and the signature logo. Two invariants are worth more than
+settings, templates and the logos. Two invariants are worth more than
 the individual cases below — every exported setting can be imported back (the
 drift gate), and machine-bound paths never travel.
 """
 
 import base64
+import json
 
 import pytest
 
@@ -83,6 +84,32 @@ def test_export_then_import_restores_keys_and_prefs(client):
     assert restored["units"] == "imperial"
 
 
+def test_the_bluesky_mention_travels_chosen_or_not(client):
+    client.put("/api/settings/prefs", json={"post_mention_bluesky": "@desk.bsky.social"})
+    chosen = bundle_of(client)
+    assert chosen["settings"]["post_mention_bluesky"] == "@desk.bsky.social"
+    client.put("/api/settings/prefs", json={"post_mention_bluesky": ""})
+    client.post("/api/settings/import", json=chosen)
+    assert client.get("/api/settings").json()["post_mention_bluesky"] == "@desk.bsky.social"
+
+    # a machine that never chose one hands over that it never did
+    config.update_settings(lambda settings: settings.update(post_mention_bluesky=None))
+    unchosen = bundle_of(client)
+    assert unchosen["settings"]["post_mention_bluesky"] is None
+    client.put("/api/settings/prefs", json={"post_mention_bluesky": "@other.bsky.social"})
+    assert "post_mention_bluesky" in client.post("/api/settings/import", json=unchosen).json()["imported"]
+    assert client.get("/api/settings").json()["post_mention_bluesky"] is None
+
+
+def test_a_backup_from_before_the_bluesky_mention_leaves_it_not_chosen(client):
+    response = client.post("/api/settings/import", json={"settings": {"post_mention": "  @GeoConfirmed "}})
+    assert response.status_code == 200, response.text
+    assert response.json()["imported"] == ["post_mention"]
+    body = client.get("/api/settings").json()
+    assert body["post_mention"] == "@GeoConfirmed"
+    assert body["post_mention_bluesky"] is None
+
+
 def test_the_map_tabs_switch_travels_with_the_backup(client):
     client.put("/api/settings/prefs", json={"map_sync": False})
     blob = bundle_of(client)
@@ -91,6 +118,16 @@ def test_the_map_tabs_switch_travels_with_the_backup(client):
     client.put("/api/settings/prefs", json={"map_sync": True})
     client.post("/api/settings/import", json=blob)
     assert client.get("/api/settings").json()["map_sync"] is False
+
+
+def test_the_capture_layers_tick_travels_with_the_backup(client):
+    client.put("/api/settings/prefs", json={"capture_layers": True})
+    blob = bundle_of(client)
+    assert blob["settings"]["capture_layers"] is True
+
+    client.put("/api/settings/prefs", json={"capture_layers": False})
+    client.post("/api/settings/import", json=blob)
+    assert client.get("/api/settings").json()["capture_layers"] is True
 
 
 # -- what the bundle carries ------------------------------------------------
@@ -126,6 +163,100 @@ def test_import_restores_templates_and_the_signature(client):
     assert config.signature_path().read_bytes() == PNG
 
 
+ORIGINAL = config.PNG_MAGIC + b"the logo as picked"
+LOOK = {"shape": "rounded", "radius": 0.25, "border": 0.04, "colour": "#112233", "fill": "",
+        "padding": 0.05, "zoom": 1.0, "x": 0.0, "y": 0.0}
+
+
+def frame_logo(client, look=LOOK):
+    client.post(
+        "/api/settings/signature",
+        files={"file": ("logo.png", PNG, "image/png"), "original": ("original.png", ORIGINAL, "image/png")},
+        data={"look": json.dumps(look)},
+    )
+
+
+def test_a_framed_logo_travels_with_its_original_and_frame(client):
+    frame_logo(client)
+    blob = bundle_of(client)
+    assert base64.b64decode(blob["logo_original_png"]) == ORIGINAL
+    assert blob["settings"]["logo_look"] == LOOK
+
+    client.delete("/api/settings/signature")
+    res = client.post("/api/settings/import", json=blob).json()
+    assert res["signature"] is True
+    assert config.signature_path().read_bytes() == PNG
+    assert config.logo_original_path().read_bytes() == ORIGINAL
+    assert client.get("/api/settings").json()["logo_look"] == LOOK
+
+
+def test_a_backup_of_a_plain_logo_drops_the_frame_made_here(client):
+    """An older backup, or one of a logo as picked: this machine's frame was for another logo."""
+    frame_logo(client)
+    res = client.post("/api/settings/import", json={"signature_png": base64.b64encode(PNG).decode()}).json()
+    assert res["signature"] is True
+    assert not config.logo_original_path().exists()
+    assert client.get("/api/settings").json()["logo_look"] is None
+
+
+def test_a_backup_without_a_logo_leaves_the_frame_here_alone(client):
+    frame_logo(client)
+    client.post("/api/settings/import", json={"settings": {"units": "imperial", "logo_look": None}})
+    assert config.logo_original_path().read_bytes() == ORIGINAL
+    assert client.get("/api/settings").json()["logo_look"] == LOOK
+
+
+def test_a_frame_that_does_not_read_restores_the_logo_plain(client):
+    blob = {
+        "settings": {"units": "imperial", "logo_look": {"shape": "star"}},
+        "signature_png": base64.b64encode(PNG).decode(),
+        "logo_original_png": base64.b64encode(ORIGINAL).decode(),
+    }
+    res = client.post("/api/settings/import", json=blob)
+    assert res.status_code == 200
+    assert res.json()["imported"] == ["units"]
+    assert config.signature_path().read_bytes() == PNG
+    assert config.load_settings()["logo_look"] is None
+
+
+SITE_PNG = config.PNG_MAGIC + b"the website's own logo"
+
+
+def test_the_site_logo_travels_in_the_backup_beside_the_publishing_logo(client):
+    client.post("/api/settings/signature", files={"file": ("logo.png", PNG, "image/png")})
+    client.post("/api/settings/site-logo", files={"file": ("site.png", SITE_PNG, "image/png")})
+    blob = bundle_of(client)
+    assert base64.b64decode(blob["site_logo_png"]) == SITE_PNG and base64.b64decode(blob["signature_png"]) == PNG
+    # a fresh machine: neither logo
+    client.delete("/api/settings/site-logo")
+    client.delete("/api/settings/signature")
+    res = client.post("/api/settings/import", json=blob).json()
+    assert res["site_logo"] is True and res["signature"] is True
+    assert config.site_logo_path().read_bytes() == SITE_PNG and config.signature_path().read_bytes() == PNG
+    assert client.get("/api/settings").json()["site_logo"] is True
+
+
+def test_a_backup_without_a_site_logo_leaves_the_one_here_alone(client):
+    assert bundle_of(client)["site_logo_png"] == ""
+    client.post("/api/settings/site-logo", files={"file": ("site.png", SITE_PNG, "image/png")})
+    res = client.post("/api/settings/import", json={"settings": {"units": "imperial"}}).json()
+    assert res["site_logo"] is False and config.site_logo_path().read_bytes() == SITE_PNG
+
+
+def test_a_site_logo_no_gate_passes_is_dropped_coming_in_and_left_out_going_out(client):
+    for encoded in (base64.b64encode(b"GIF89a not really an image").decode(), "not base64 at all!!",
+                    base64.b64encode(PNG + b"\x00" * config.SIGNATURE_MAX_BYTES).decode()):
+        res = client.post("/api/settings/import", json={"settings": {"units": "imperial"}, "site_logo_png": encoded})
+        assert res.status_code == 200 and res.json()["site_logo"] is False
+        assert not config.site_logo_path().exists()
+    assert client.post("/api/settings/import", json={"site_logo_png": "A" * 10_000_000}).status_code == 422
+    # a file dropped in by hand that no gate saw is not exported
+    config.write_private(config.site_logo_path(), b"GIF89a not really an image")
+    assert bundle_of(client)["site_logo_png"] == ""
+    config.write_private(config.site_logo_path(), PNG + b"\x00" * (config.SIGNATURE_MAX_BYTES + 1))
+    assert bundle_of(client)["site_logo_png"] == ""
+
+
 def test_export_leaves_the_login_session_behind(client):
     """cookies.txt is a live session: it stays on the machine that made it.
 
@@ -139,10 +270,44 @@ def test_export_leaves_the_login_session_behind(client):
         files={"file": ("cookies.txt", session, "text/plain")},
     )
     assert config.cookies_file_path().is_file()
+    assert config.cookies_file_path().name in NOT_CARRIED_FILES
 
     raw = client.get("/api/settings/export").text
     assert "auth_token" not in raw
     assert "Netscape" not in raw
+
+
+#: Files beside settings.json that a backup deliberately leaves on this machine, each
+#: with its reason, the way NOT_EXPORTED records the keys.
+NOT_CARRIED_FILES: dict[str, str] = {
+    "cookies.txt": "a live login session, which would expire in transit and trip device checks",
+    "publishing.json": "live credentials stay on the machine that made them: the WordPress password and the "
+    "GitHub token, which write, and the Cloudflare API token, which reads",
+}
+
+
+def test_export_leaves_the_publishing_credentials_behind(client):
+    """The WordPress application password writes to the analyst's site: it stays here,
+    while the site's address and the username travel as ordinary settings."""
+    from azimut.engine import publishsecrets
+
+    saved = client.put("/api/publishing/wordpress", json={
+        "site": "https://desk.example.org", "user": "desk", "password": "abcd EFGH 1234 ijkl MNOP 6789"})
+    assert saved.status_code == 200, saved.text
+    assert publishsecrets.path().name in NOT_CARRIED_FILES
+    raw = client.get("/api/settings/export").text
+    assert "abcd EFGH 1234" not in raw and "abcdEFGH1234" not in raw
+    blob = json.loads(raw)
+    assert blob["settings"]["wordpress_site"] == "https://desk.example.org"
+    assert blob["settings"]["wordpress_user"] == "desk"
+
+
+def test_a_wordpress_address_settings_would_refuse_reads_as_none(client):
+    res = client.post("/api/settings/import", json={"settings": {
+        "wordpress_site": "http://desk.example.org", "wordpress_user": "desk", "units": "imperial"}})
+    assert res.status_code == 200, res.text
+    stored = config.load_settings()
+    assert stored["wordpress_site"] == "" and stored["wordpress_user"] == "desk"
 
 
 def test_export_leaves_the_workspace_location_behind(client, tmp_path):
@@ -210,7 +375,8 @@ def test_an_unknown_browser_lands_on_none(client):
 def test_an_older_backup_without_the_new_sections_still_imports(client):
     """A file written before templates, the logo and the icons travelled: settings only."""
     res = client.post("/api/settings/import", json={"settings": {"units": "imperial"}}).json()
-    assert res == {"imported": ["units"], "templates": 0, "signature": False, "icons": 0}
+    assert res == {"imported": ["units"], "templates": 0, "signature": False, "site_logo": False,
+                   "report_signature": False, "icons": 0}
     assert client.get("/api/settings").json()["units"] == "imperial"
 
 
@@ -405,29 +571,64 @@ def test_a_backup_naming_a_dropped_target_still_restores(client):
     assert client.put("/api/settings/prefs", json={"post_target": "mastodon"}).status_code == 422
 
 
-def test_default_post_template_travels_with_the_backup(client):
-    client.put("/api/settings/prefs", json={"post_template": "tpl_house"})
+@pytest.mark.parametrize("key", ["post_template", "proof_template"])
+def test_default_template_travels_with_the_backup(client, key):
+    client.put("/api/settings/prefs", json={key: "tpl_house"})
     blob = client.get("/api/settings/export").json()
-    assert blob["settings"]["post_template"] == "tpl_house"
+    assert blob["settings"][key] == "tpl_house"
 
-    client.put("/api/settings/prefs", json={"post_template": ""})
+    client.put("/api/settings/prefs", json={key: ""})
     res = client.post("/api/settings/import", json=blob)
     assert res.status_code == 200, res.text
-    assert "post_template" in res.json()["imported"]
-    assert client.get("/api/settings").json()["post_template"] == "tpl_house"
+    assert key in res.json()["imported"]
+    assert client.get("/api/settings").json()[key] == "tpl_house"
 
 
-def test_a_backup_with_an_unreadable_template_id_still_restores(client):
+@pytest.mark.parametrize("key", ["post_template", "proof_template"])
+def test_a_backup_with_an_unreadable_template_id_still_restores(client, key):
     """The default template is one preference among a machine's keys and presets,
     so an id no template can carry reads as none instead of refusing the rest."""
     res = client.post(
         "/api/settings/import",
-        json={"settings": {"post_template": "../not an id", "post_mention": "@kept"}},
+        json={"settings": {key: "../not an id", "post_mention": "@kept"}},
     )
     assert res.status_code == 200, res.text
     body = client.get("/api/settings").json()
-    assert body["post_template"] == ""
+    assert body[key] == ""
     assert body["post_mention"] == "@kept"
+
+
+def test_every_kind_of_posts_default_travels_with_the_backup(client):
+    client.put("/api/settings/prefs", json={"post_template": "tpl_geo"})
+    kinds = {"video": "tpl_thread", "free": "tpl_free", "plate": "tpl_plate", "compare": "tpl_cmp"}
+    client.put("/api/settings/prefs", json={"post_kind_templates": kinds})
+    blob = client.get("/api/settings/export").json()
+    assert blob["settings"]["post_kind_templates"] == kinds
+
+    client.put("/api/settings/prefs", json={"post_template": "", "post_kind_templates": {}})
+    res = client.post("/api/settings/import", json=blob)
+    assert res.status_code == 200, res.text
+    assert {"post_template", "post_kind_templates"} <= set(res.json()["imported"])
+    body = client.get("/api/settings").json()
+    assert body["post_template"] == "tpl_geo"
+    assert body["post_kind_templates"] == kinds
+
+
+def test_a_backup_with_unreadable_kind_defaults_keeps_the_readable_ones(client):
+    res = client.post(
+        "/api/settings/import",
+        json={"settings": {
+            "post_kind_templates": {"free": "tpl_ok", "plate": "../bad", "telegram": "x"},
+            "post_mention": "@kept",
+        }},
+    )
+    assert res.status_code == 200, res.text
+    body = client.get("/api/settings").json()
+    assert body["post_kind_templates"] == {"free": "tpl_ok"}
+    assert body["post_mention"] == "@kept"
+    odd = client.post("/api/settings/import", json={"settings": {"post_kind_templates": "free"}})
+    assert odd.status_code == 200, odd.text
+    assert client.get("/api/settings").json()["post_kind_templates"] == {}
 
 
 def test_a_backup_naming_detect_layers_still_imports(client):

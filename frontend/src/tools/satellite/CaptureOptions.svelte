@@ -2,6 +2,7 @@
   import Icon from '../../components/Icon.svelte';
   import { SIZE_MIN, SIZE_MAX, clampSize } from '../../lib/captureSize.js';
   import { extensionVersion } from '../../lib/extBridge.js';
+  import PutInNote from '../../components/PutInNote.svelte';
 
   let {
     menuEl = $bindable(),
@@ -21,6 +22,8 @@
     customHeight = $bindable(),
     resolution = $bindable(),
     scaleNorth = $bindable(),
+    /** The capture is the map as drawn, its layers and marks credited on it. */
+    layers = $bindable(false),
     openScreenshot,
     openExtensionGate,
     /** Build a figure instead of one picture. Absent where there is none to
@@ -32,7 +35,13 @@
     /** The map leans over relief: the capture is the picture it draws, at
      *  screen size, with no deeper zoom to take and no one scale to mark. */
     tilted = false,
+    /** The view as an offer to the note pinned beside (`mapNote.viewOffer`); its row shows only while one is. */
+    noteOffer = null,
   } = $props();
+
+  /** Why 2× and Max rest while the layers are captured: the map is drawn at screen resolution. */
+  const SCREEN_ONLY = 'Layers are captured at screen resolution';
+  const screenOnly = $derived(layers && !widgetBase);
 </script>
 
 <div class="capture-split" role="group" data-guide="sat.capture">
@@ -54,7 +63,7 @@
     {#if capturing}
       <span class="spinner"></span> Capturing…
     {:else if mode === 'select'}
-      <Icon name="crop" size={14} /> {selectArmed ? 'Draw box…' : 'Select area'}
+      <Icon name="crop" size={14} /> {selectArmed ? 'Draw box…' : 'Capture an area'}
     {:else}
       <Icon name="satellite" size={15} /> Capture
     {/if}
@@ -76,7 +85,7 @@
           <span class="menu-label">Mode</span>
           <div class="chips">
             <button class="chip" class:on={mode === 'center'} onclick={() => (mode = 'center')}>Capture</button>
-            <button class="chip" class:on={mode === 'select'} onclick={() => (mode = 'select')}>Select area</button>
+            <button class="chip" class:on={mode === 'select'} onclick={() => (mode = 'select')}>Capture an area</button>
             {#if openFigure}
               <button
                 class="chip"
@@ -177,12 +186,14 @@
           <div class="menu-row">
             <span class="menu-label">Resolution</span>
             <div class="chips">
-              <button class="chip" class:on={resolution === 1} onclick={() => (resolution = 1)}>1×</button>
-              <button class="chip" class:on={resolution === 2} onclick={() => (resolution = 2)}>2×</button>
-              <button class="chip" class:on={resolution === 'max'} onclick={() => (resolution = 'max')}>Max</button>
+              <button class="chip" class:on={screenOnly || resolution === 1} onclick={() => (resolution = 1)}>1×</button>
+              <button class="chip" class:on={!screenOnly && resolution === 2} disabled={screenOnly}
+                title={screenOnly ? SCREEN_ONLY : undefined} onclick={() => (resolution = 2)}>2×</button>
+              <button class="chip" class:on={!screenOnly && resolution === 'max'} disabled={screenOnly}
+                title={screenOnly ? SCREEN_ONLY : undefined} onclick={() => (resolution = 'max')}>Max</button>
             </div>
           </div>
-          <div class="menu-hint">Captures a deeper zoom for a sharper file.</div>
+          <div class="menu-hint">{screenOnly ? `${SCREEN_ONLY}.` : 'Captures a deeper zoom for a sharper file.'}</div>
         {/if}
 
         {#if !tilted}
@@ -191,6 +202,16 @@
             <span>Scale bar & north arrow</span>
           </label>
           <div class="menu-hint last">Drawn into the capture, in your units.</div>
+        {/if}
+        {#if !widgetBase}
+          <label class="menu-check" class:next={!tilted}>
+            <input type="checkbox" bind:checked={layers} />
+            <span>Layers on the map</span>
+          </label>
+          <div class="menu-hint last">The map as drawn, each source credited.</div>
+        {/if}
+        {#if noteOffer && !blocked}
+          <PutInNote offer={noteOffer} class="btn btn-sm put-row" role="button" onput={() => (menuOpen = false)} />
         {/if}
       </div>
     {/if}
@@ -248,6 +269,7 @@
     z-index: 700;
   }
   .menu-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+  .size-menu :global(.put-row) { margin-top: 6px; justify-content: center; }
   .menu-label { font-size: var(--fs-xs); color: var(--text-3); font-weight: 600; }
   .chips { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   .chip {
@@ -278,5 +300,9 @@
     cursor: pointer;
   }
   .menu-check input { accent-color: var(--accent); cursor: pointer; }
+  /* the second tick sits under the first, one rule above the pair */
+  .menu-check.next { margin-top: 6px; padding-top: 0; border-top: 0; }
+  .chip:disabled { opacity: 0.45; cursor: not-allowed; }
+  .chip:disabled:hover { border-color: var(--border); color: var(--text-2); }
   .menu-row + .custom-size { justify-content: flex-end; padding: 2px 0; }
 </style>

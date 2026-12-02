@@ -27,13 +27,15 @@ async function start(page, options = {}, tool = 'media') {
   });
   await page.goto(`/#${tool}`);
   if (tool === 'media') {
-    await expect(page.getByPlaceholder('Paste a link (X, Telegram, YouTube…)')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByPlaceholder('Paste a link (X, Telegram, TikTok…)')).toBeVisible({ timeout: 15_000 });
   }
   return fixture;
 }
 
 const dialog = (page) => page.getByRole('dialog', { name: 'Go to', exact: true });
 const search = (page) => dialog(page).getByRole('combobox');
+// The tool's own row: from three letters on, the guide's pages naming it follow in a group of their own.
+const toolOption = (page, name) => dialog(page).getByRole('group', { name: 'Tools', exact: true }).getByRole('option', { name });
 
 async function find(page, term) {
   await page.keyboard.press('Control+k');
@@ -60,7 +62,8 @@ test('Ctrl+K reads only on opening and reaches a tool with the keyboard', async 
   const fixture = await start(page);
   expect(calls).toHaveLength(0);
   await find(page, 'Reverse Search');
-  await expect(dialog(page).getByRole('option', { name: /Reverse Search/ })).toBeVisible();
+  await expect(toolOption(page, /Reverse Search/)).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog(page).getByRole('group', { name: 'In the guide', exact: true }).getByRole('option').first()).toBeVisible();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
@@ -72,7 +75,7 @@ test('Ctrl+K reads only on opening and reaches a tool with the keyboard', async 
 
 test('Command+K works in a field, and Escape preserves it and returns focus', async ({ page }) => {
   const fixture = await start(page);
-  const field = page.getByPlaceholder('Paste a link (X, Telegram, YouTube…)');
+  const field = page.getByPlaceholder('Paste a link (X, Telegram, TikTok…)');
   await field.fill('https://example.test/unfinished');
   await page.keyboard.press('Meta+k');
   await expect(search(page)).toBeFocused();
@@ -192,15 +195,18 @@ test('the palette fits a narrow window and keeps Tab inside', async ({ page }) =
   await page.setViewportSize({ width: 360, height: 640 });
   const fixture = await start(page);
   await find(page, 'reverse');
-  await expect(dialog(page).getByRole('option', { name: /Reverse Search/ })).toBeVisible();
-  await expect(dialog(page).getByRole('option')).toHaveCount(1);
+  await expect(toolOption(page, /Reverse Search/)).toBeVisible();
+  await expect(dialog(page).getByRole('group', { name: 'Tools', exact: true }).getByRole('option')).toHaveCount(1);
   const bounds = await dialog(page).boundingBox();
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(640);
+  // back from the field wraps to the last result, forward from it wraps to the field
   await search(page).press('Shift+Tab');
-  await expect(dialog(page).getByRole('option', { name: /Reverse Search/ })).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
+  await expect(dialog(page).getByRole('option').last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(dialog(page).getByRole('button', { name: 'Close', exact: true })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(search(page)).toBeFocused();

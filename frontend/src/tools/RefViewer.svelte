@@ -15,6 +15,8 @@
   import Icon from '../components/Icon.svelte';
   import RefVideoBar from './satellite/RefVideoBar.svelte';
   import { fileUrl } from '../lib/fileUrl.js';
+  import { sceneTime } from '../lib/scenes.js';
+  import { WHOLE_PICTURE } from '../lib/sceneQueue.js';
   import { chromeBoxes } from '../lib/mapChrome.js';
   import {
     snapWindow,
@@ -24,6 +26,7 @@
     PLACES,
     clampSize,
     clampPan,
+    clampWindow,
     clampOpacity,
     flipFade,
     hasFacts,
@@ -41,6 +44,7 @@
   let video = $state();
   let bar = $state();
   let progress = $state('0%'); // a clip's hairline, at rest
+  let sceneMarks = $state([]); // the scene being geolocated in the clip, each moment marked at rest too
   let placing = $state(false); // the header showing the six places
   // The map's size and its controls, read while the window is pinned: where the
   // corner is, and what the window keeps clear of in it.
@@ -202,6 +206,18 @@
     Object.assign(viewer, flipFade(viewer));
   }
 
+  // A free window drawn in a smaller box than the one it was left in (the Map's,
+  // then Horizon's view beside its map) comes back inside it.
+  $effect(() => {
+    if (!el || viewer.docked || viewer.corner) return;
+    untrack(() => {
+      const box = bounds();
+      if (!(box.w > 0 && box.h > 0)) return;
+      const at = clampWindow(viewer.x, viewer.y, viewer.w, viewer.collapsed ? headH : viewer.h, box);
+      if (at.x !== viewer.x || at.y !== viewer.y) Object.assign(viewer, at);
+    });
+  });
+
   // Pinned, the window's place is worked out from its corner, the map's size and
   // the map's controls, read again whenever the map changes size.
   $effect(() => {
@@ -281,6 +297,14 @@
   const src = $derived(viewer.still ?? (caseId ? fileUrl(caseId, viewer.path) : null));
   const transform = $derived(`translate(${viewer.ox}px, ${viewer.oy}px) scale(${viewer.scale})`);
   const place = $derived(placeOf(viewer));
+  // A scene geolocated in the clip or the picture, named in its header beside the
+  // file's title. A picture has no bar, so the dot is all that marks it.
+  const sceneTitle = $derived.by(() => {
+    const held = viewer.scene;
+    if (!held) return '';
+    const time = !isVideo ? WHOLE_PICTURE : sceneTime({ kind: 'draft', ...held });
+    return ['Scene', held.label, time].filter(Boolean).join(' · ');
+  });
 </script>
 
 {#snippet fade()}
@@ -363,6 +387,15 @@
         {/each}
       </div>
     {:else}
+      {#if viewer.scene}
+        <span
+          class="rv-scene-dot"
+          style:--scene={viewer.scene.color ?? 'var(--accent)'}
+          title={sceneTitle}
+          aria-label={sceneTitle}
+          role="img"
+        ></span>
+      {/if}
       <span class="rv-title" title={viewer.title}>{viewer.title || 'Reference'}</span>
     {/if}
     {#if facts && !placing}
@@ -455,16 +488,30 @@
       </div>
 
       {#if isVideo}
+        {#if sceneMarks.length}
+          <div class="rv-scene-line" aria-hidden="true">
+            {#each sceneMarks as one, i (i)}
+              <span
+                class:pin={one.width == null}
+                style:left={one.left}
+                style:width={one.width}
+                style:--scene={one.color}
+              ></span>
+            {/each}
+          </div>
+        {/if}
         <div class="rv-line" style:width={progress}></div>
         <div class="rv-bar clip">
           <RefVideoBar
             bind:this={bar}
             bind:progress
+            bind:sceneMarks
             {video}
             {viewer}
             {fade}
             zoom={viewer.scale > MIN_SCALE ? zoomReset : null}
             onkeep={(still, at) => onkeep?.(viewer.id, still, at)}
+            onchange={(patch) => Object.assign(viewer, patch)}
           />
         </div>
       {:else}
@@ -708,6 +755,42 @@
   .ref-viewer:hover .rv-line,
   .ref-viewer.see-through .rv-line {
     opacity: 0;
+  }
+  /* At rest the scene keeps its mark along the bottom edge, under the hairline. */
+  .rv-scene-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    pointer-events: none;
+    transition: opacity 0.14s;
+  }
+  .rv-scene-line span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 3px;
+    background: var(--scene);
+    opacity: 0.85;
+  }
+  .rv-scene-line span.pin {
+    width: 2px;
+    min-width: 0;
+    margin-left: -1px;
+    opacity: 1;
+  }
+  .ref-viewer:hover .rv-scene-line,
+  .ref-viewer.see-through .rv-scene-line {
+    opacity: 0;
+  }
+  .rv-scene-dot {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--scene);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--scene) 30%, transparent);
   }
   .rv-gap {
     flex: 1;

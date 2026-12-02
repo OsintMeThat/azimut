@@ -11,18 +11,21 @@
    * Items take the `fm-*` classes styled here, so every floating menu reads the
    * same: `fm-item` (a row, `danger` for one that removes), `fm-head`, `fm-sep`
    * and `fm-note`. A `column` menu lays its parts out top to bottom and lets the
-   * part that scrolls of its own give way, the rest staying in view.
+   * part that scrolls of its own give way, the rest staying in view. A `below` panel
+   * stays under its opener and scrolls in the room there (`placeFloating`), left of
+   * `clear`, an element it leaves in view when the window has room for both.
    */
   import { portal } from '../lib/fullscreen.js';
   import { placeFloating } from '../lib/floatingPlace.js';
 
-  let { anchor = null, at = null, width = 220, align = 'start', label, role = 'menu', column = false, onclose, children } = $props();
+  let { anchor = null, at = null, width = 220, align = 'start', below = false, clear = null, label, role = 'menu', column = false, onclose, children } = $props();
   let node = $state(null);
   let place = $state({ left: -9999, top: -9999, maxHeight: 480 });
 
   function reposition() {
     if (!node) return;
-    place = placeFloating({ anchor: anchor?.getBoundingClientRect?.() ?? null, at, align,
+    const kept = clear?.isConnected ? clear.getBoundingClientRect() : null;
+    place = placeFloating({ anchor: anchor?.getBoundingClientRect?.() ?? null, at, align, below, clear: kept?.width ? kept.left : null,
       size: { width: node.offsetWidth || width, height: node.offsetHeight },
       viewport: { width: window.innerWidth, height: window.innerHeight } });
   }
@@ -43,8 +46,10 @@
     const key = (event) => {
       if (event.key !== 'Escape') return;
       event.preventDefault(); event.stopImmediatePropagation();
+      // held before closing: the opener forgets its anchor as it closes the menu
+      const opener = anchor;
       onclose?.();
-      anchor?.focus?.();
+      opener?.focus?.();
     };
     // The panel under an opener scrolls: the menu goes with the opener.
     const scroll = (event) => { if (!node.contains(event.target)) reposition(); };
@@ -70,14 +75,26 @@
 <style>
   /* Above the app's top bar (1200), so a tall menu reaching the window's top is whole, the map's controls and a modal (900). */
   .float-menu { position: fixed; z-index: 1250; overflow-y: auto; padding: 5px; background: var(--bg-1); border: 1px solid var(--border);
-    border-radius: var(--r-sm); box-shadow: var(--shadow-2); color: var(--text-1); font-size: var(--fs-xs); outline: none; }
+    border-radius: var(--r-sm); box-shadow: var(--shadow-2); color: var(--text-1); font-size: var(--fs-xs); outline: none;
+    animation: motion-pop-in var(--motion-pop) var(--ease-out) backwards; }
+  /* its rows follow in a short cascade, the first eight of them; it closes at once */
+  .float-menu > :global(*) { animation: motion-item-in var(--motion-pop) var(--ease-out) backwards; }
+  .float-menu > :global(:nth-child(2)) { animation-delay: var(--motion-stagger); }
+  .float-menu > :global(:nth-child(3)) { animation-delay: calc(var(--motion-stagger) * 2); }
+  .float-menu > :global(:nth-child(4)) { animation-delay: calc(var(--motion-stagger) * 3); }
+  .float-menu > :global(:nth-child(5)) { animation-delay: calc(var(--motion-stagger) * 4); }
+  .float-menu > :global(:nth-child(6)) { animation-delay: calc(var(--motion-stagger) * 5); }
+  .float-menu > :global(:nth-child(7)) { animation-delay: calc(var(--motion-stagger) * 6); }
+  .float-menu > :global(:nth-child(n + 8)) { animation-delay: calc(var(--motion-stagger) * 7); }
   /* a flex item keeps its content's height unless it scrolls: the scrolling part is the one that gives */
   .float-menu.column { display: flex; flex-direction: column; }
   .float-menu :global(.fm-item) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 5px 8px;
-    border-radius: var(--r-sm); color: var(--text-1); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+    border-radius: var(--r-sm); color: var(--text-1); font-size: var(--fs-sm); text-align: left; cursor: pointer;
+    transition: background var(--motion-hover) var(--ease); }
   .float-menu :global(.fm-item:hover:not(:disabled)), .float-menu :global(.fm-item:focus-visible) { background: var(--bg-3); }
   .float-menu :global(.fm-item:disabled) { color: var(--text-3); cursor: default; }
-  .float-menu :global(.fm-item > svg) { flex: none; color: var(--text-3); }
+  .float-menu :global(.fm-item > svg) { flex: none; color: var(--text-2); }
+  .float-menu :global(.fm-item:disabled > svg) { color: inherit; }
   .float-menu :global(.fm-item.danger) { color: var(--danger, #e5484d); }
   .float-menu :global(.fm-item.danger > svg) { color: inherit; }
   .float-menu :global(.fm-item .fm-grow) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

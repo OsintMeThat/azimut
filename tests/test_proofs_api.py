@@ -4,10 +4,13 @@ import base64
 
 import graph_read
 import io
+import json
+from pathlib import Path
 
 import pytest
 from PIL import Image
 from azimut import layout
+from azimut.engine import media as media_engine
 from azimut.workspace import Case
 
 
@@ -75,6 +78,49 @@ def test_save_load_roundtrip(client):
     entities = [e for e in graph_read.entities(cid) if e["type"] == "proof"]
     assert len(entities) == 1
     assert entities[0]["label"] == "Kharkiv strike proof"
+
+
+# How a build before upright cuts saved a turned and cropped panel and a turned
+# overlay: no `cut` key anywhere, the crop in source pixels along the picture.
+TURNED_SPEC = {
+    "panels": [
+        {"id": "p1", "src": "media/frame.png", "caption": "", "row": 0, "natural": [1280, 720], "meta": {},
+         "crop": {"x": 100, "y": 60, "w": 800, "h": 400}, "rotation": 7.5},
+    ],
+    "pastes": [],
+    "shapes": [
+        {"id": "s1", "panel": "p1", "kind": "rect", "x": 40, "y": 30, "w": 80, "h": 50, "color": "#ff5252"},
+    ],
+}
+
+
+def _saved_panels(client, cid, title, spec):
+    client.post(f"/api/cases/{cid}/proofs", json={"title": title, "spec": spec, "png_base64": _png_b64()})
+    return client.get(f"/api/cases/{cid}/proofs/{title}").json()
+
+
+def test_a_turned_and_cropped_proof_from_before_cuts_comes_back_unchanged(client):
+    cid = client.post("/api/cases", json={"name": "Old proofs"}).json()["id"]
+    spec = _saved_panels(client, cid, "Levelled", TURNED_SPEC)
+    assert spec["panels"] == TURNED_SPEC["panels"]
+    assert spec["shapes"] == TURNED_SPEC["shapes"]
+    assert "cut" not in spec["panels"][0]
+
+
+def test_an_upright_cut_is_kept_as_the_composer_wrote_it(client):
+    # a panel turned 7.5 degrees and cut square on the page: the source crop is
+    # gone and the cut, measured from the picture's middle, stands beside the turn
+    cid = client.post("/api/cases", json={"name": "Cut proofs"}).json()["id"]
+    cut = {"x": -520, "y": -300, "w": 1000, "h": 560}
+    panel = {**TURNED_SPEC["panels"][0], "cut": cut}
+    del panel["crop"]
+    spec = _saved_panels(client, cid, "Levelled", {**TURNED_SPEC, "panels": [panel]})
+    assert spec["panels"][0]["cut"] == cut
+    assert spec["panels"][0]["rotation"] == 7.5
+    assert "crop" not in spec["panels"][0]
+    # and a resave leaves it as it was
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Levelled", "title": "Levelled", "spec": spec})
+    assert client.get(f"/api/cases/{cid}/proofs/Levelled").json()["panels"][0]["cut"] == cut
 
 
 def test_resave_with_png_adds_the_path_to_the_entity(client):
@@ -208,6 +254,64 @@ def test_rename_keeps_the_creation_date(client):
         json={"rename_from": saved["name"], "title": "Renamed", "spec": SPEC},
     )
     assert client.get(f"/api/cases/{cid}/proofs/Renamed").json()["created_at"] == born
+
+
+SCENE = {
+    "video": "media/clip.mp4",
+    "moments": [{"start": 12.0, "end": 20.5}, {"start": 31.0, "end": None}],
+    "draft": "sc_1",
+}
+
+
+def _scene_on_disk(cid, name):
+    return Case.open(cid).resolve_inside(layout.proof_spec_rel(name)).read_text(encoding="utf-8")
+
+
+def test_a_save_that_does_not_name_the_scene_keeps_the_one_stated(client):
+    """Where in its video a proof happens is stated through its own route. The composer,
+    the sheet and an import write the rest of the proof, so a save of theirs keeps it."""
+    cid = client.post("/api/cases", json={"name": "SceneKept"}).json()["id"]
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Depot", "spec": {**SPEC, "scene": SCENE}})
+    assert json.loads(_scene_on_disk(cid, "Depot"))["scene"] == SCENE
+
+    # the composer's save: everything but the scene
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Depot", "title": "Depot", "spec": SPEC})
+    assert json.loads(_scene_on_disk(cid, "Depot"))["scene"] == SCENE
+    assert client.get(f"/api/cases/{cid}/proofs/Depot").json()["scene"] == SCENE
+
+    # a rename carries it to the new name
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Depot", "title": "Fuel depot", "spec": SPEC})
+    assert json.loads(_scene_on_disk(cid, "Fuel depot"))["scene"] == SCENE
+
+
+def test_a_save_that_names_the_scene_states_it_in_its_one_shape(client):
+    cid = client.post("/api/cases", json={"name": "SceneNamed"}).json()["id"]
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Depot", "spec": {**SPEC, "scene": SCENE}})
+
+    # the shape before moments is written as its one moment, in the shape of today
+    single = {"video": "media/clip.mp4", "start": 9, "end": 13, "extra": "dropped"}
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Depot", "title": "Depot", "spec": {**SPEC, "scene": single}})
+    assert json.loads(_scene_on_disk(cid, "Depot"))["scene"] == {
+        "video": "media/clip.mp4", "moments": [{"start": 9.0, "end": 13.0}], "draft": None,
+    }
+
+    # an end before the start is no time at all, read rather than guessed at
+    broken = {"video": "media/clip.mp4", "moments": [{"start": 9, "end": 3}, {"start": 4}]}
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Depot", "title": "Depot", "spec": {**SPEC, "scene": broken}})
+    assert json.loads(_scene_on_disk(cid, "Depot"))["scene"] == {
+        "video": "media/clip.mp4", "moments": [{"start": 4.0, "end": None}], "draft": None,
+    }
+
+    # null takes it back
+    client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Depot", "title": "Depot", "spec": {**SPEC, "scene": None}})
+    assert "scene" not in json.loads(_scene_on_disk(cid, "Depot"))
+
+
+def test_a_new_proof_does_not_inherit_a_scene(client):
+    cid = client.post("/api/cases", json={"name": "SceneFresh"}).json()["id"]
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Depot", "spec": {**SPEC, "scene": SCENE}})
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Bridge", "spec": SPEC})
+    assert "scene" not in json.loads(_scene_on_disk(cid, "Bridge"))
 
 
 def test_delete_proof(client):
@@ -427,10 +531,7 @@ def test_saving_a_proof_files_the_point_it_carries(client):
     assert (places[0]["attrs"]["lat"], places[0]["attrs"]["lon"]) == (50.4501, 30.5234)
     # the analyst's own answer, so there is nothing left to review
     assert places[0]["provenance"]["status"] == "confirmed"
-    assert saved["place"] == {
-        "filed": [{"id": places[0]["id"], "label": places[0]["label"]}],
-        "asking": [],
-    }
+    assert saved["place"] == {"filed": [{"id": places[0]["id"], "label": places[0]["label"]}]}
 
     # and the proof says it shows that place
     edges = _depicts(cid)
@@ -475,34 +576,19 @@ def test_resaving_a_proof_stays_silent(client):
     assert len(_places(cid)) == 1
 
 
-def test_the_composer_is_asked_when_the_setting_is_off(client):
-    client.put("/api/settings/prefs", json={"proof_place_auto": False})
+def test_an_old_setting_to_ask_first_is_read_no_more(client):
+    """The place is how the footage behind a proof stands on the map, so it is filed
+    without a question. A settings file from before still holding the old switch off
+    changes nothing, and the route that answered the question is gone."""
+    from azimut import config
+
+    config.save_settings({**config.load_settings(), "proof_place_auto": False})
     cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
     saved = _save(client, cid, "Roof match", _with_coords("50.4501, 30.5234"))
 
-    assert saved["place"] == {
-        "filed": [],
-        "asking": [{"lat": 50.4501, "lon": 30.5234, "label": "", "pov": False}],
-    }
-    assert _places(cid) == []  # nothing is written until the analyst says yes
-
-    filed = client.post(f"/api/cases/{cid}/proofs/Roof match/place").json()
-    assert len(filed) == 1
+    assert saved["place"] == {"filed": [{"id": _places(cid)[0]["id"], "label": _places(cid)[0]["label"]}]}
     assert _depicts(cid)[0]["from"] == graph_read.entity(cid, spec=layout.proof_spec_rel("Roof match"))["id"]
-
-
-def test_answering_twice_files_one_place(client):
-    """Two tabs answering the same question must not pin the point twice."""
-    client.put("/api/settings/prefs", json={"proof_place_auto": False})
-    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
-    _save(client, cid, "Roof match", _with_coords("50.4501, 30.5234"))
-
-    first = client.post(f"/api/cases/{cid}/proofs/Roof match/place").json()
-    second = client.post(f"/api/cases/{cid}/proofs/Roof match/place").json()
-    # the second answer finds the point standing and joins it: nothing new to file
-    assert first[0]["id"] == _places(cid)[0]["id"]
-    assert second == []
-    assert len(_places(cid)) == 1
+    assert client.post(f"/api/cases/{cid}/proofs/Roof match/place").status_code in (404, 405)
 
 
 def test_the_material_the_proof_composes_states_the_same_point(client, sat_tiles):
@@ -651,21 +737,16 @@ def test_pov_reaches_a_recording_the_other_verb_refuses(client):
     assert [lk["from"] for lk in _located_at(cid)] == [audio["id"]]
 
 
-def test_the_answer_to_the_question_reads_pov_off_the_saved_proof(client):
-    client.put("/api/settings/prefs", json={"proof_place_auto": False})
+def test_pov_is_read_off_the_saved_proof(client):
     cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
     case = Case.open(cid)
     video = case.add_entity(
         "media", "clip.mp4", {"path": "media/clip.mp4", "kind": "video"}, by="user"
     )
-    saved = _save(client, cid, "From the roof", _with_coords(
+    _save(client, cid, "From the roof", _with_coords(
         "50.4501, 30.5234", None, "media/clip.mp4", pov=True
     ))
-    # so the question can say what the point will mean
-    assert saved["place"]["asking"][0]["pov"] is True
-
-    client.post(f"/api/cases/{cid}/proofs/From the roof/place")
-    # POV is a property of the point, not of the answer: the request carries nothing
+    # POV is a property of the point: the footage says it was recorded there
     assert [lk["from"] for lk in _located_at(cid)] == [video["id"]]
 
 
@@ -1024,23 +1105,15 @@ def test_a_spec_cannot_file_a_hundred_places_on_one_save(client):
     assert len(_places(cid)) == MAX_PROOF_POINTS
 
 
-def test_the_composer_is_asked_about_every_point_it_cannot_file(client):
-    client.put("/api/settings/prefs", json={"proof_place_auto": False})
+def test_every_point_a_proof_states_is_filed_under_its_label(client):
     cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
     saved = _save(client, cid, "Harbour strike", _points(
         ("64.1466, -21.9426", "impact 1", False),
         ("64.1502, -21.9350", "caméra", True),
     ))
 
-    assert saved["place"]["asking"] == [
-        {"lat": 64.1466, "lon": -21.9426, "label": "impact 1", "pov": False},
-        {"lat": 64.1502, "lon": -21.9350, "label": "caméra", "pov": True},
-    ]
-    assert _places(cid) == []
-
-    filed = client.post(f"/api/cases/{cid}/proofs/Harbour strike/place").json()
-    assert sorted(one["label"] for one in filed) == ["caméra", "impact 1"]
-    # the yes reads the spec, so POV lands on the line that carries it
+    assert sorted(one["label"] for one in saved["place"]["filed"]) == ["caméra", "impact 1"]
+    assert len(_places(cid)) == 2
     assert [lk["to"] for lk in _located_at(cid)] == []  # no material to place
 
 
@@ -1241,22 +1314,6 @@ def test_an_unchecked_point_is_not_filed(client):
 
     assert [p["attrs"]["lat"] for p in _places(cid)] == [64.1466]
     assert [one["label"] for one in saved["place"]["filed"]] == ["hangar"]
-    # never asked about either: the composer just offered to check it
-    assert saved["place"]["asking"] == []
-
-
-def test_an_unchecked_point_is_not_asked_about_when_filing_asks(client):
-    client.put("/api/settings/prefs", json={"proof_place_auto": False})
-    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
-    spec = _points(("64.1466, -21.9426", "", False))
-    spec["points"][0]["proposed"] = True
-    saved = _save(client, cid, "Airbase", spec)
-
-    assert saved.get("place") is None
-    # and the yes to an earlier question files nothing unchecked either
-    name = saved["name"]
-    assert client.post(f"/api/cases/{cid}/proofs/{name}/place").json() == []
-    assert _places(cid) == []
 
 
 def test_the_panels_unchecked_answer_is_not_filed(client, sat_tiles):
@@ -1954,3 +2011,238 @@ def test_two_proofs_differing_only_by_case_cannot_both_be_saved(client):
     client.post(f"/api/cases/{cid}/proofs", json={"title": "Roof", "spec": SPEC})
 
     assert client.post(f"/api/cases/{cid}/proofs", json={"title": "roof", "spec": SPEC}).status_code == 409
+
+
+# -- the slides of a video, exported as one set ------------------------------------------
+
+
+def _clip(client, cid, tmp_path, name="clip.mp4"):
+    """A real four-second clip, so the case reads it as a video."""
+    import subprocess
+
+    path = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=4",
+         "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    with path.open("rb") as fh:
+        res = client.post(f"/api/cases/{cid}/media/upload", files={"file": (name, fh, "video/mp4")})
+    assert res.status_code == 200, res.text
+    return res.json()["item"]["path"]
+
+
+def _photo(client, cid, color=(10, 200, 30), name="photo.png"):
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), color).save(buf, "PNG")
+    res = client.post(f"/api/cases/{cid}/media/upload", files={"file": (name, io.BytesIO(buf.getvalue()), "image/png")})
+    assert res.status_code == 200, res.text
+    return res.json()["item"]["path"]
+
+
+def _slide(client, cid, title, panels, *, scene=None, png=True, color=(40, 40, 60)):
+    spec = {"panels": [{"id": f"p{i}", "src": src} for i, src in enumerate(panels)]}
+    if scene is not None:
+        spec["scene"] = scene
+    body = {"title": title, "spec": spec}
+    if png:
+        buf = io.BytesIO()
+        Image.new("RGB", (80, 50), color).save(buf, "PNG")
+        body["png_base64"] = base64.b64encode(buf.getvalue()).decode()
+    res = client.post(f"/api/cases/{cid}/proofs", json=body)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _series(client, cid, video, **extra):
+    return client.post(f"/api/cases/{cid}/proofs/series-export", json={"video": video, **extra})
+
+
+def _tree(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+needs_ffmpeg = pytest.mark.skipif(not media_engine.ffmpeg_available(), reason="ffmpeg not installed")
+
+
+@needs_ffmpeg
+def test_series_export_numbers_in_clip_order(client, tmp_path):
+    cid = client.post("/api/cases", json={"name": "Series"}).json()["id"]
+    video = _clip(client, cid, tmp_path)
+    photo = _photo(client, cid)
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": video, "time": 0.5}]})
+    frame = cut.json()["saved"][0]["item"]["path"]
+    # an old proof, traced off the frame it was built on, comes first by that frame
+    depot = _slide(client, cid, "Depot", [frame], color=(200, 10, 10))
+    bridge = _slide(client, cid, "Road bridge", [photo], scene={"video": video, "moments": [{"start": 2.0}]}, color=(10, 10, 200))
+    # a slide never exported has no picture to copy
+    _slide(client, cid, "Market", [photo], scene={"video": video, "moments": [{"start": 3.0, "end": 3.5}]}, png=False)
+    # a proof on another file is not a slide of this video
+    _slide(client, cid, "Elsewhere", [photo])
+    # the scenes still to prove, abandoned or not, are not slides
+    client.put(f"/api/cases/{cid}/inspect/work", json={"path": video, "spec": {"frames": [], "scenes": [
+        {"id": "s_todo", "start": 1.0, "end": None, "label": "Roundabout?"},
+        {"id": "s_gone", "start": 2.5, "end": None, "label": "Too blurry"},
+    ]}})
+    client.put(f"/api/cases/{cid}/scenes/s_gone/abandon", json={"video": video, "reason": "blurry"})
+    case = Case.open(cid)
+    proofs_before = _tree(case.subdir("proofs"))
+
+    res = _series(client, cid, video)
+
+    assert res.status_code == 200, res.text
+    answer = res.json()
+    exports = layout.subdir(case.path, "exports")
+    assert answer["folder"] == str(exports / "clip")
+    assert answer["name"] == "clip"
+    assert answer["files"] == [
+        {"proof": "Depot", "title": "Depot", "file": "01 Depot.png"},
+        {"proof": "Road bridge", "title": "Road bridge", "file": "02 Road bridge.png"},
+    ]
+    assert answer["skipped"] == [{"proof": "Market", "title": "Market"}]
+    written = _tree(exports / "clip")
+    assert written == {
+        "01 Depot.png": case.resolve_inside(depot["png"]).read_bytes(),
+        "02 Road bridge.png": case.resolve_inside(bridge["png"]).read_bytes(),
+    }
+    # the proofs are read, never written
+    assert _tree(case.subdir("proofs")) == proofs_before
+
+    # a second set lands beside the first, never over it
+    again = _series(client, cid, video).json()
+    assert again["name"] == "clip (2)"
+    assert _tree(exports / "clip") == written
+    assert _tree(exports / "clip (2)") == written
+
+
+@needs_ffmpeg
+def test_series_export_names_a_folder_and_never_a_path(client, tmp_path):
+    cid = client.post("/api/cases", json={"name": "Series"}).json()["id"]
+    video = _clip(client, cid, tmp_path)
+    _slide(client, cid, "Bridge", [_photo(client, cid)], scene={"video": video, "moments": [{"start": 1.0}]})
+    chosen = tmp_path / "published"
+    chosen.mkdir()
+    client.put("/api/settings/prefs", json={"export_dirs": {"proofs": str(chosen)}})
+
+    named = _series(client, cid, video, folder="  Kharkiv route  ").json()
+    assert named["folder"] == str(chosen / "Kharkiv route")
+    assert (chosen / "Kharkiv route" / "01 Bridge.png").is_file()
+
+    # a name reaching out of the folder stays one name inside it
+    for folder in ("../escape", "..\\escape", "/etc", "a/../../b"):
+        answer = _series(client, cid, video, folder=folder)
+        assert answer.status_code == 200, answer.text
+        landed = Path(answer.json()["folder"])
+        assert landed.parent == chosen
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["published", "clip.mp4"])
+    # a blank name is the video's own
+    assert _series(client, cid, video, folder="   ").json()["name"] == "clip"
+
+
+@needs_ffmpeg
+def test_series_export_refuses_what_has_no_slides(client, tmp_path):
+    cid = client.post("/api/cases", json={"name": "Series"}).json()["id"]
+    video = _clip(client, cid, tmp_path)
+    photo = _photo(client, cid)
+    exports = layout.subdir(Case.open(cid).path, "exports")
+
+    # no proof about it, then only one never exported: nothing is made
+    assert _series(client, cid, video).status_code == 422
+    _slide(client, cid, "Market", [photo], scene={"video": video, "moments": [{"start": 3.0}]}, png=False)
+    refused = _series(client, cid, video)
+    assert refused.status_code == 422
+    assert "picture" in refused.json()["detail"]
+    assert not (exports / "clip").exists()
+    # a picture has no clip order, and a file the case does not hold no slides
+    _slide(client, cid, "On the photo", [photo])
+    assert _series(client, cid, photo).status_code == 422
+    assert _series(client, cid, "media/never.mp4").status_code == 400
+    assert client.post(f"/api/cases/{cid}/proofs/series-export", json={"video": ""}).status_code == 422
+
+
+# -- a proof with no name of its own (`naming.technical_name`) --------------------
+
+
+def test_a_proof_saved_with_no_name_files_under_a_technical_one_and_clears_back_to_one(client):
+    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
+    first = client.post(f"/api/cases/{cid}/proofs", json={"title": "", "spec": SPEC, "png_base64": _png_b64()}).json()
+    assert first["name"] == "Proof 1"
+    named = client.post(
+        f"/api/cases/{cid}/proofs", json={"title": "Rooftop angle", "spec": SPEC, "png_base64": _png_b64()}
+    ).json()
+    entity = [e for e in graph_read.entities(cid) if e["label"] == "Rooftop angle"][0]
+
+    # cleared: a fresh technical name, its spec, its picture and its entity along
+    cleared = client.post(
+        f"/api/cases/{cid}/proofs", json={"rename_from": named["name"], "title": "  ", "spec": SPEC}
+    ).json()
+    assert cleared["name"] == "Proof 2"
+    assert client.get(f"/files/{cid}/proofs/Rooftop angle.png").status_code == 404
+    assert client.get(f"/files/{cid}/proofs/Proof 2.png").status_code == 200
+    after = [e for e in graph_read.entities(cid) if e["id"] == entity["id"]][0]
+    assert (after["label"], after["attrs"]["spec"]) == ("Proof 2", "proofs/.meta/Proof 2.json")
+    # a proof with no name keeps the one it has
+    again = client.post(f"/api/cases/{cid}/proofs", json={"rename_from": "Proof 1", "title": "", "spec": SPEC}).json()
+    assert again["name"] == "Proof 1"
+
+
+def test_a_technical_name_a_post_still_cites_is_never_taken_again(client):
+    """A proof deleted leaves its posts naming its picture, so a Trash restore finds
+    them again. A new proof filed under its number was read as theirs, and renamed, it
+    dragged them along: a published post came to show another place."""
+    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
+    gone = client.post(f"/api/cases/{cid}/proofs", json={"title": "", "spec": SPEC, "png_base64": _png_b64()}).json()
+    assert gone["name"] == "Proof 1"
+    client.post(f"/api/cases/{cid}/drafts", json={"title": "", "state": {"proofPng": "proofs/Proof 1.png"}})
+    assert client.delete(f"/api/cases/{cid}/proofs/Proof 1").status_code == 200
+
+    # the composer's own number, or none given: either moves past the name the post holds
+    assert _save(client, cid, "Proof 1", SPEC)["name"] == "Proof 2"
+    assert _save(client, cid, "", SPEC)["name"] == "Proof 3"
+    # nor does clearing a name land on it
+    named = _save(client, cid, "Rooftop angle", SPEC)
+    cleared = client.post(f"/api/cases/{cid}/proofs", json={"rename_from": named["name"], "title": "", "spec": SPEC}).json()
+    assert cleared["name"] == "Proof 4"
+    # a name the analyst typed is theirs, and the post still names a picture no proof has
+    assert _save(client, cid, "Al Jawf berm", SPEC)["name"] == "Al Jawf berm"
+    post = json.loads(Case.open(cid).resolve_inside(".drafts/Post 1.json").read_text(encoding="utf-8"))
+    assert post["state"]["proofPng"] == "proofs/Proof 1.png"
+    # and the Trash still puts the proof back under its name
+    group = client.get(f"/api/cases/{cid}/trash").json()
+    groups = group if isinstance(group, list) else group.get("groups", group.get("items", []))
+    restored = [g for g in groups if g.get("label") == "Proof 1"][0]
+    assert client.post(f"/api/cases/{cid}/trash/{restored['id']}/restore").status_code == 200
+    assert client.get(f"/files/{cid}/proofs/Proof 1.png").status_code == 200
+
+
+def test_a_note_citing_a_deleted_proof_keeps_its_name_too(client):
+    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
+    _save(client, cid, "", SPEC)
+    case = Case.open(cid)
+    case.notes_path.write_text(f"Seen in ![proof](/files/{cid}/proofs/Proof%201.png)\n", encoding="utf-8")
+    assert client.delete(f"/api/cases/{cid}/proofs/Proof 1").status_code == 200
+    assert _save(client, cid, "Proof 1", SPEC)["name"] == "Proof 2"
+
+
+def test_the_list_gives_what_a_proof_with_no_name_is_labelled_by(client):
+    from azimut.engine import satellite as satellite_engine
+
+    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
+    _save(client, cid, "", {**_with_coords("15.4712, 45.3221"), "when": "2025-11-09T06:40:00Z"})
+    _save(client, cid, "", _panels("media/frame.png"))
+    rows = {row["name"]: row for row in client.get(f"/api/cases/{cid}/proofs").json()}
+    # the place known only once the Locate pass filed its geography
+    assert rows["Proof 1"]["place"] == ""
+    assert rows["Proof 1"]["when"] == "2025-11-09T06:40:00Z"
+    assert rows["Proof 1"]["created_at"]
+    place = _places(cid)[0]
+    satellite_engine.set_geo(Case.open(cid), place["id"], {
+        "state": "ok", "country_code": "ye", "country": "اليمن", "region": "محافظة الجوف", "region_en": "Al Jawf",
+    })
+    rows = {row["name"]: row for row in client.get(f"/api/cases/{cid}/proofs").json()}
+    assert rows["Proof 1"]["place"] == "Al Jawf, Yemen"
+    assert (rows["Proof 2"]["place"], rows["Proof 2"]["when"]) == ("", None)
+    # the date Details holds wins over the spec's, blank included
+    proof = [e for e in graph_read.entities(cid) if e["label"] == "Proof 1"][0]
+    client.patch(f"/api/cases/{cid}/entities/{proof['id']}", json={"attrs": {"when": ""}})
+    assert {row["name"]: row for row in client.get(f"/api/cases/{cid}/proofs").json()}["Proof 1"]["when"] is None

@@ -375,6 +375,24 @@ def test_the_api_names_the_tiles_and_who_to_credit(client):
     assert body["sources"][0]["attribution"] == "© Mapterhorn"
 
 
+def test_a_picture_of_the_relief_carries_what_its_licences_ask(client):
+    """A map's corner keeps the short credit; a picture filed or exported carries
+    the Copernicus DEM's notice word for word, and the fallback's required list."""
+    mapterhorn, aws = client.get("/api/terrain/sources").json()["sources"]
+    assert mapterhorn["published"] == (
+        "© Mapterhorn (mapterhorn.com/attribution), produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 "
+        "and © Airbus Defence and "
+        "Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+    )
+    assert aws["attribution"] == "Terrain Tiles, Mapzen and AWS Open Data"
+    assert aws["published"].startswith("Terrain Tiles, Mapzen and AWS Open Data: ArcticDEM terrain data")
+    # the EU-DEM line, Copernicus Land data, as the licence page words it
+    assert ("Europe terrain data produced using Copernicus data and information funded by the European Union - "
+            "EU-DEM layers") in aws["published"]
+    assert aws["published"].endswith("courtesy of the U.S. Geological Survey.")
+    assert len(terrain.MAPZEN_REQUIRED) == 11
+
+
 def test_the_tile_route_serves_the_sea_as_a_flat_tile(client, monkeypatch):
     _network(monkeypatch, lambda request: httpx.Response(404, text="Not found"))
     response = client.get("/api/terrain/tiles/12/100/2000")
@@ -417,6 +435,7 @@ def test_the_elevation_route_reads_one_point(client, monkeypatch):
     assert answer["resolution_m"] == pytest.approx(
         terrain.metres_per_pixel(46.5776, terrain.MAX_ZOOM), abs=0.1)
     assert answer["credits"][0]["label"] == "Mapterhorn"
+    assert answer["credits"][0]["published"] == terrain.MAPTERHORN.published
 
 
 def test_the_elevation_route_refuses_off_the_map(client):
@@ -550,3 +569,26 @@ def test_threads_asking_one_tile_at_once_download_it_once(tmp_workspace, monkeyp
         thread.join()
     assert len(asked) == 1
     assert not list(terrain._path(terrain.MAPTERHORN.id, 9, 10, 11, "webp").parent.glob("*.part"))
+
+
+def test_the_fallback_credits_only_the_sources_under_the_ground_it_read():
+    """The AWS Terrain Tiles' licence lists eleven sources; a picture of Yemen names
+    the global ones, not ArcticDEM or New Zealand's survey. Ground nobody located
+    keeps the whole list."""
+    yemen = terrain.mapzen_published((15.0, 44.0, 15.6, 44.5))
+    assert "Global ETOPO1" in yemen and "SRTM terrain data courtesy of the U.S. Geological Survey" in yemen
+    for elsewhere in ("ArcticDEM", "Australia", "New Zealand", "Norway", "Europe terrain data", "Mexico"):
+        assert elsewhere not in yemen, elsewhere
+    alps = terrain.mapzen_published((47.0, 10.0, 47.5, 11.0))
+    assert "Austria terrain data" in alps and "Europe terrain data" in alps and "Canada" not in alps
+    assert terrain.mapzen_published(None) == terrain.AWS_TERRAIN.published
+    assert len(terrain.MAPZEN_COVERS) == len(terrain.MAPZEN_REQUIRED)
+
+
+def test_a_sampler_that_read_the_fallback_names_the_sources_of_its_ground():
+    sampler = terrain.Sampler()
+    sampler._answered((10, 637, 467), terrain.AWS_TERRAIN.id)  # a tile over Sanaa
+    [aws] = [c for c in sampler.credits() if c["id"] == terrain.AWS_TERRAIN.id]
+    assert "ArcticDEM" not in aws["published"] and "Global ETOPO1" in aws["published"]
+    south, west, north, east = sampler.fallback_box
+    assert 14 < south < north < 17 and 43 < west < east < 46

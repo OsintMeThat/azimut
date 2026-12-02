@@ -28,7 +28,7 @@ def _entry() -> dict:
 
 def test_the_version_being_made_has_a_whats_new():
     entry = _entry()
-    assert 1 <= len(entry["pages"]) <= 5
+    assert 1 <= len(entry["pages"]) <= 6
 
 
 @pytest.mark.skipif(not os.environ.get("AZIMUT_RELEASE"), reason="only a release refuses a draft")
@@ -36,6 +36,16 @@ def test_a_release_ships_no_draft_whats_new():
     assert not _entry().get("draft"), (
         f"What's new for {__version__} is still a draft: rewrite its pages and pictures on the "
         "finished app, then drop \"draft\" from frontend/src/lib/whatsNew.json"
+    )
+
+
+@pytest.mark.skipif(not os.environ.get("AZIMUT_RELEASE"), reason="only a release refuses a stand-in link")
+def test_a_release_ships_no_stand_in_support_link():
+    """A stand-in leads nowhere: fine while the button is being made, not in anyone's hands."""
+    support = WHATS_NEW.with_name("support.js").read_text(encoding="utf-8")
+    links = [line for line in support.splitlines() if line.startswith("export const")]
+    assert links and not [line for line in links if ".invalid" in line], (
+        "frontend/src/lib/support.js still holds a stand-in link: set the real one, or leave it empty"
     )
 
 

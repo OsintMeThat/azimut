@@ -34,6 +34,11 @@
  * that origin is google.com. Every call goes through the worker's `map-api`
  * relay, which speaks as the extension over the routes it is allowed.
  *
+ * It is also where a map is captured from (Capture, which draws the area
+ * selection and files it), and where the case's note is opened beside the page:
+ * the toolbar button opens this panel and nothing else on a map (`background.js`,
+ * "the toolbar button"), so whatever the extension does to a map starts here.
+ *
  * Injected after mapmath.js, maptheme.js, maptools.js, mapdraw.js, mapref.js and
  * maplink.js. Injecting it a second time closes the panel, which is what the
  * toolbar button does.
@@ -104,8 +109,20 @@
 
   async function call(method, path, { query, body, form } = {}) {
     const answer = await api.runtime.sendMessage({ type: "map-api", method, path, query, body, form });
-    if (!answer?.ok) throw new Error(answer?.error || "the app did not answer");
+    if (!answer?.ok) {
+      // `code` is the worker's word on why: no token, a token turned down, no app
+      throw Object.assign(new Error(answer?.error || "the app did not answer"), { code: answer?.code });
+    }
     return answer.data;
+  }
+
+  /** The troubles that stop the whole panel rather than one errand. */
+  const TROUBLES = new Set(["unpaired", "rejected", "down"]);
+
+  /** Say what went wrong: the whole panel's trouble, or one errand's note. */
+  function failed(e) {
+    if (TROUBLES.has(e?.code)) state.trouble = e.code;
+    else state.note = e?.message || String(e);
   }
 
   /**
@@ -170,10 +187,40 @@
     gridTitle: "",
     grids: null,
     collapsed: false,
+    // Why nothing here can reach the app, which replaces the panel's body:
+    // "unpaired", "rejected" or "down", or null while it answers
+    trouble: null,
+    // Capture: the selection being armed, and a position typed where the
+    // address gives none
+    capturing: false,
+    capLat: "",
+    capLon: "",
+    // A word on how this browser opens the note, after the button could not
+    tip: "",
     // Following the other maps' camera (`linking` below). `asked` is the view
     // this map was last sent to, kept to say how close it came.
     link: { on: false, peers: 0, asked: null },
+    // The case's scenes to geolocate (`scenes` below): the queue as the app last
+    // said it, the one being geolocated, and whether the list is unfolded.
+    scenes: freshScenes(),
   };
+
+  function freshScenes() {
+    // `open` is null while the panel decides (`listOpen`), else the analyst's own fold;
+    // `handing` while Make the proof or a quick link is on its way to the app tab;
+    // `gathered` while the pill's list is open (`{ found, error }`), and `asking` while
+    // one of its deletes waits for a yes (`gatheredBlock`)
+    return { files: null, geo: null, open: null, busy: false, handing: false, gathered: null, asking: null };
+  }
+
+  /**
+   * Whether the list is unfolded. Left to the panel, it is open while no scene is
+   * being geolocated and no tool is picked up, which is when a scene is chosen from
+   * it; it folds to one row behind the pill while a scene is in hand, and under a
+   * tool while the map is being worked on, so the panel stays the height of a
+   * panel. A fold pressed by hand holds until a scene starts or stops here.
+   */
+  const listOpen = () => state.scenes.open ?? (!state.scenes.geo && !state.tool);
 
   const tools = {
     measure: T.createMeasure(),
@@ -349,6 +396,9 @@
     // else. Re-asking on every frame of a pan would be a request per frame.
     ground.style.transform = moved;
     ground.style.transformOrigin = "0 0";
+    // and so do the leads, which are drawn as elements rather than on the canvas
+    leadLayer.style.transform = moved;
+    leadLayer.style.transformOrigin = "0 0";
   }
 
   function clearGesture() {
@@ -375,6 +425,7 @@
     settling = true;
     settleMoved = 0;
     layer.canvas.style.opacity = "0.25";
+    dimLeads();
     clearTimeout(settle);
     clearTimeout(giveUp);
     settle = setTimeout(function poll() {
@@ -394,6 +445,7 @@
     clearTimeout(settle);
     clearTimeout(giveUp);
     layer.canvas.style.opacity = confidence();
+    dimLeads();
     leadOn();
   }
 
@@ -424,6 +476,8 @@
     // is being measured over it, which is the whole reason to have it here.
     placeFires();
     refreshFires();
+    // the scene's leads are not a tool's, so they stay whatever is picked up
+    placeLeads();
     if (!tool || !state.view || !say.ok) {
       layer.clear();
       return;
@@ -719,7 +773,7 @@
         query: { url: lastUrl, height },
       });
     } catch (e) {
-      state.note = e.message;
+      failed(e);
       render();
       return;
     }
@@ -1181,9 +1235,19 @@
   }
 
   function canvasMove(event) {
+    if (tools.pins.dropping) {
+      ghostAt = { x: event.clientX, y: event.clientY };
+      placeGhost();
+    }
     if (!box) return;
     box.to = { x: event.clientX, y: event.clientY };
     redraw();
+  }
+
+  /** Off the map, onto the panel, a window or a lead: no mark says where a click lands. */
+  function canvasLeave() {
+    ghostAt = null;
+    placeGhost();
   }
 
   function canvasUp() {
@@ -1223,6 +1287,13 @@
       if (!point && !anchor) {
         state.note = "Nothing to file: this page has no position in it";
         render();
+        return;
+      }
+      // While a scene is geolocated a click is a lead for it, filed at once and
+      // unnamed, and the drop stays armed for the next one. A draft already in
+      // hand is still a point to name.
+      if (state.scenes.geo && !tools.pins.draft) {
+        dropLead(point ?? anchor);
         return;
       }
       tools.pins.click(point, anchor);
@@ -1308,36 +1379,148 @@
       if (wanted) state.caseId = wanted.id;
       render();
       loadPins();
+      loadScenes();
     } catch (e) {
-      state.note = e.message;
+      failed(e);
       render();
     }
   }
 
-  async function loadPins() {
-    if (!state.caseId) return;
-    const wanted = tools.pins.kind;
+  // --- capture -----------------------------------------------------------------
+
+  /** A number typed in a field, or null for an empty or unreadable one. */
+  function typed(raw) {
+    const text = String(raw ?? "").trim().replace(",", ".");
+    if (!text) return null;
+    const value = Number(text);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  /**
+   * Capture: the area selection drawn on this tab, and the rectangle filed into the
+   * case with the address it was drawn on (`background.js`, `start-area-select`).
+   *
+   * The position is the address bar's. Where it states none, the two fields under
+   * the button take one, both or neither, checked here where they can still be
+   * fixed. The scale bar, north arrow and bearing are asked on the selection's own
+   * bar, while the rectangle is drawn.
+   */
+  async function capture() {
+    const parsed = state.parsed;
+    if (!parsed?.site || state.capturing) return;
+    let lat = parsed.lat ?? null;
+    let lon = parsed.lon ?? null;
+    if (lat == null || lon == null) {
+      lat = typed(state.capLat);
+      lon = typed(state.capLon);
+      if ((lat === null) !== (lon === null)) {
+        state.note = "Latitude and longitude go together. Fill both or neither.";
+        return render();
+      }
+      if (lat !== null && (lat < -90 || lat > 90)) {
+        state.note = "Latitude runs from -90 to 90.";
+        return render();
+      }
+      if (lon !== null && (lon < -180 || lon > 180)) {
+        state.note = "Longitude runs from -180 to 180.";
+        return render();
+      }
+    }
+    state.capturing = true;
+    render();
     try {
-      const rows = await call("GET", "/api/ingest/saved", {
-        query: { case_id: state.caseId, kind: wanted },
+      const answer = await api.runtime.sendMessage({
+        type: "start-area-select",
+        meta: {
+          url: location.href,
+          caseId: state.caseId,
+          lat,
+          lon,
+          zoom: parsed.zoom ?? null,
+          bearing: Number.isFinite(parsed.bearing) ? parsed.bearing : null,
+        },
       });
-      // the switch moved again while this was in flight: those rows belong to a
-      // position nobody is looking at
-      if (tools.pins.kind !== wanted) return;
-      tools.pins.load(rows);
-      tools.pins.atZoom(state.view?.zoom);
-      render();
+      if (!answer?.ok) state.note = answer?.error || "The selection could not start";
     } catch (e) {
       state.note = e.message;
+    } finally {
+      state.capturing = false;
       render();
     }
+  }
+
+  /**
+   * The case's note, beside the page. Asked inside the click: Chrome opens its side
+   * panel on a press it can still see, and Firefox only on a press in the browser's
+   * own chrome, so there the worker answers with how its sidebar opens instead.
+   */
+  function openNote() {
+    state.tip = "";
+    Promise.resolve(api.runtime.sendMessage({ type: "open-note" })).then(
+      (answer) => {
+        if (answer?.ok) return;
+        state.tip = answer?.error || "The note could not open here";
+        render();
+      },
+      (e) => {
+        state.tip = e.message;
+        render();
+      }
+    );
+  }
+
+  /** The app again, from the top: what a panel opened while it was away does first. */
+  async function reach() {
+    state.trouble = null;
+    state.note = "";
+    render();
+    try {
+      state.units = (await call("GET", "/api/ingest/ping")).units || "metric";
+    } catch (e) {
+      failed(e);
+      render();
+      if (state.trouble) return; // nothing else would answer either
+    }
+    await loadCases();
+    if (state.trouble) return;
+    await reofferFires();
+    await readUrl(true);
+  }
+
+  /** Each read of a layer takes a number, so an older answer landing late is dropped. */
+  const pinReads = {};
+
+  /** Read the layers that are on, each its own request, `kinds` alone when named. */
+  async function loadPins(kinds = tools.pins.kinds.map((entry) => entry.id)) {
+    const caseId = state.caseId;
+    if (!caseId) return;
+    await Promise.all(
+      kinds.filter((kind) => tools.pins.isShown(kind)).map(async (kind) => {
+        const mine = (pinReads[kind] = (pinReads[kind] ?? 0) + 1);
+        try {
+          const rows = await call("GET", "/api/ingest/saved", { query: { case_id: caseId, kind } });
+          // a newer read, another case, or the layer put away while this was in flight
+          if (mine !== pinReads[kind] || caseId !== state.caseId) return;
+          tools.pins.load(kind, rows);
+        } catch (e) {
+          state.note = e.message;
+        }
+      })
+    );
+    tools.pins.atZoom(state.view?.zoom);
+    render();
   }
 
   /** File the draft point as a place, the same route the popup files one with —
-   *  so a point dropped here lands in the Saved panel like any other. */
+   *  so a point dropped here lands in the Saved panel like any other. A place is
+   *  named: it is found again by its name everywhere the case lists it. */
   async function placePin() {
     const draft = tools.pins.draft;
     if (!draft || !state.caseId) return;
+    if (!state.pinTitle.trim()) {
+      state.note = UNNAMED;
+      return render();
+    }
     try {
       await call("POST", "/api/ingest/place", {
         form: true,
@@ -1351,13 +1534,13 @@
           title: state.pinTitle.trim(),
         },
       });
+      // filed, the drop is over: a place is one click, a lead one per click
       tools.pins.clearDraft();
       state.pinTitle = "";
       state.note = "";
-      // a point filed while the footage is drawn would land on a position that
-      // cannot show it: go to the one it belongs to rather than swallowing it
-      tools.pins.setKind("places");
-      await loadPins();
+      // a point filed with Places put away would be swallowed: they come back to show it
+      tools.pins.setShown("places", true);
+      await loadPins(["places"]);
     } catch (e) {
       state.note = e.message;
     }
@@ -1538,6 +1721,597 @@
   // uses. A port that dies takes nothing with it: the grid poll above is what
   // covers the gap, and the port is opened again a moment later.
 
+  // --- the scenes to geolocate ---------------------------------------------
+  //
+  // The case's queue, as the app's To-do lists it (`GET /api/ingest/scenes`,
+  // `engine/geolocate.py`): the scenes kept in Inspect that no proof takes up yet.
+  // Geolocate tells the app which one this map is for. While it lasts the app
+  // attaches every capture filed in the case to it, the popup's included, so this
+  // panel never has to say where a capture goes. Its video is held over the map,
+  // the scene marked on its bar.
+  //
+  // Read when the case is picked, when the list is unfolded, when the tab comes
+  // back, when the app says the scene being geolocated changed, and when it says a
+  // file's scenes may have moved (`scenes`) or something was deleted or restored
+  // (`saved`), which can give a scene back or take one up. An app from before scenes
+  // answers nothing here, and the panel stays as it was.
+  //
+  // What the `geolocating` nudge says is shown before that read (`heardScene`): the
+  // capture just attached and how many the scene holds, or that it ended. A read
+  // asked before the nudge landed says less than the pill does, so its word on the
+  // scene being geolocated is dropped, the same rule as the app's
+  // (`lib/geolocating.svelte.js`).
+
+  /** A burst of nudges is read once. */
+  const REQUEUE_MS = 300;
+  let requeuing = null;
+  function requeueScenes() {
+    clearTimeout(requeuing);
+    requeuing = setTimeout(() => {
+      requeuing = null;
+      loadScenes();
+    }, REQUEUE_MS);
+  }
+
+  // A read takes a ticket as it sets out, a word said here (a nudge applied, a start
+  // or a stop answered) the next one; the newest held wins.
+  let tickets = 0;
+  let heldTicket = 0;
+  function holdScene(geo) {
+    heldTicket = ++tickets;
+    setGeo(geo);
+  }
+
+  /** The scene held, and what belongs to the one before it put away: its pill's
+   *  list, a delete it was asking about, the lead clicked open. */
+  function setGeo(geo) {
+    const was = state.scenes.geo;
+    state.scenes.geo = geo;
+    if (geo && was && geo.video === was.video && geo.id === was.id) return;
+    state.scenes.gathered = null;
+    state.scenes.asking = null;
+    heldLead = null;
+  }
+
+  async function loadScenes() {
+    const caseId = state.caseId;
+    if (!caseId) return;
+    const asked = ++tickets;
+    let answer;
+    try {
+      answer = await call("GET", "/api/ingest/scenes", { query: { case_id: caseId } });
+    } catch {
+      return; // not answering, or an app with no scenes: nothing is offered
+    }
+    if (caseId !== state.caseId) return;
+    state.scenes.files = answer?.files ?? [];
+    if (asked >= heldTicket) {
+      heldTicket = asked;
+      setGeo(answer?.geolocating ?? null);
+    } else mirrorScene(state.scenes.geo);
+    render();
+  }
+
+  /** The queue's row for a scene, if the queue read lists it. */
+  function queuedScene(video, id) {
+    const file = (state.scenes.files ?? []).find((one) => one.video === video);
+    return file?.scenes?.find((scene) => scene.id === id) ?? null;
+  }
+
+  /** The row of the scene held, told what the pill was told. */
+  function mirrorScene(geo) {
+    const row = geo ? queuedScene(geo.video, geo.id) : null;
+    if (!row) return;
+    row.captures = [...(geo.captures ?? [])];
+    row.state = geo.state;
+    if (Number.isInteger(geo.captureCount)) row.captureCount = geo.captureCount;
+    else delete row.captureCount;
+  }
+
+  /**
+   * The `geolocating` nudge, shown before the queue is read again: an end drops the
+   * pill, a capture attached to the scene held is counted, and a scene the queue
+   * lists is held from its row. False when it says too little, and the read must.
+   */
+  function heardScene(event) {
+    if (event.draft == null) {
+      holdScene(null);
+      return true;
+    }
+    const geo = state.scenes.geo;
+    const same = geo && geo.video === event.video && geo.id === event.draft;
+    const from = same ? geo : queuedScene(event.video, event.draft);
+    if (!from) return false;
+    const next = T.gatheredScene(from, event);
+    holdScene(next);
+    mirrorScene(next);
+    return true;
+  }
+
+  // The read a nudge asks for, one at a time: nudges landing while it is out ask for
+  // one more, which sets out once it is back, after all of them.
+  let rereading = false;
+  let rereadAgain = false;
+  async function rereadScenes() {
+    if (rereading) {
+      rereadAgain = true;
+      return;
+    }
+    rereading = true;
+    try {
+      await loadScenes();
+    } finally {
+      rereading = false;
+      if (rereadAgain) {
+        rereadAgain = false;
+        rereadScenes();
+      }
+    }
+  }
+
+  /** The file a scene is in, as the queue names it. */
+  function sceneFile(video) {
+    const file = (state.scenes.files ?? []).find((one) => one.video === video);
+    return file?.title || String(video ?? "").split("/").pop();
+  }
+
+  async function geolocate(video, draft) {
+    const caseId = state.caseId;
+    if (!caseId || state.scenes.busy) return;
+    state.scenes.busy = true;
+    render();
+    try {
+      const answer = await call("POST", "/api/ingest/geolocating", { body: { case_id: caseId, video, draft } });
+      if (caseId !== state.caseId) return;
+      holdScene(answer?.geolocating ?? null);
+      state.scenes.open = null; // the choice is made: the list folds behind the pill
+      if (state.scenes.geo) showScene(state.scenes.geo);
+    } catch (e) {
+      state.note = e.message;
+      loadScenes(); // what refused it may have moved the queue too
+    } finally {
+      state.scenes.busy = false;
+      render();
+    }
+  }
+
+  async function stopGeolocating() {
+    const caseId = state.caseId;
+    try {
+      await call("POST", "/api/ingest/geolocating", { body: { case_id: caseId } });
+      if (caseId === state.caseId) {
+        holdScene(null);
+        state.scenes.open = null; // nothing in hand: the list is back, to pick the next
+      }
+    } catch (e) {
+      state.note = e.message;
+    }
+    render();
+  }
+
+  /** The pill's quick links: where each takes the scene, and what its tooltip says. */
+  const SCENE_LINKS = [
+    { to: "inspect", icon: "inspect", title: "Open the scene in Inspect" },
+    { to: "satellite", icon: "satellite", title: "Open Satellite on the spot this map shows" },
+    { to: "horizon", icon: "horizon", title: "Open Horizon on the spot this map shows" },
+  ];
+  /** The two that open where this map is, and so need it to say where. */
+  const AT_THE_SPOT = new Set(["satellite", "horizon"]);
+  /** The deepest level the app takes a spot at (`background.js`, `sceneView`). */
+  const SPOT_MAX_ZOOM = 23;
+
+  /** The spot this map shows, as a quick link hands it, or null when the address
+   *  states no centre or no scale. */
+  function shownSpot() {
+    const view = state.view;
+    if (!view || ![view.lat, view.lon, view.zoom].every(Number.isFinite)) return null;
+    return { lat: view.lat, lon: view.lon, zoom: Math.max(0, Math.min(SPOT_MAX_ZOOM, view.zoom)) };
+  }
+
+  /**
+   * The scene held, handed to the app: its tab comes to the front on Inspect's
+   * chooser for it to make the proof, where the frames, the collages and the
+   * captures are offered, or on Inspect, Satellite or Horizon for a quick link, the
+   * last two at the spot this map shows (`background.js`, `scene-proof`). Nothing is
+   * written from this map.
+   */
+  async function handScene(to = "proof") {
+    const geo = state.scenes.geo;
+    if (!state.caseId || !geo || state.scenes.handing) return;
+    const scene = { caseId: state.caseId, video: geo.video, draft: geo.id };
+    if (to !== "proof") scene.to = to;
+    if (AT_THE_SPOT.has(to)) {
+      scene.view = shownSpot();
+      if (!scene.view) return;
+    }
+    state.scenes.handing = true;
+    render();
+    try {
+      const answer = await api.runtime.sendMessage({ type: "scene-proof", scene });
+      if (!answer?.ok) state.note = answer?.error || "Azimut did not answer";
+    } catch (e) {
+      state.note = e.message;
+    } finally {
+      state.scenes.handing = false;
+      render();
+    }
+  }
+
+  // --- what the scene being geolocated gathered ------------------------------
+  //
+  // The pill's counts open a list of it, as the app's pill does
+  // (`components/GatheredPanel.svelte`): the leads dropped for the scene, the map
+  // captures attached to it, and what its file gives it, the frames of the video's
+  // Inspect strip and its collages inside the scene, or the picture itself
+  // (`GET /api/ingest/geolocating/gathered`). Every route behind it reaches the
+  // scene being geolocated and nothing else of the case.
+  //
+  // A lead is deleted in one press: nothing else reads it. A capture goes to the
+  // case Trash once the analyst has read what else it touches, and a frame leaves
+  // Inspect's strip, its picture staying in Media. A collage is deleted in Collage
+  // and the picture is the question itself, so neither is deleted from here.
+
+  let gatherSeq = 0;
+  let regathering = 0;
+
+  /** Read the list again, while it is open. */
+  async function readGathered() {
+    const caseId = state.caseId;
+    if (!caseId || !state.scenes.gathered) return;
+    const mine = ++gatherSeq;
+    try {
+      const found = await call("GET", "/api/ingest/geolocating/gathered", { query: { case_id: caseId } });
+      if (mine !== gatherSeq || caseId !== state.caseId || !state.scenes.gathered) return;
+      // nothing is geolocated any more: the queue read the nudge asks for drops the pill
+      state.scenes.gathered = found?.geolocating ? { found, error: "" } : null;
+    } catch (e) {
+      if (mine !== gatherSeq || !state.scenes.gathered) return;
+      if (TROUBLES.has(e?.code)) failed(e);
+      else state.scenes.gathered = { ...state.scenes.gathered, error: e?.message || String(e) };
+    }
+    render();
+  }
+
+  /** A burst of nudges reads the open list once. */
+  function regather() {
+    if (!state.scenes.gathered) return;
+    clearTimeout(regathering);
+    regathering = setTimeout(readGathered, REQUEUE_MS);
+  }
+
+  function toggleGathered() {
+    if (state.scenes.gathered) {
+      state.scenes.gathered = null;
+      state.scenes.asking = null;
+    } else if (state.scenes.geo) {
+      state.scenes.gathered = { found: null, error: "" };
+      readGathered();
+    }
+    render();
+  }
+
+  /** The row a press in the list names, as the last read gave it. */
+  function gatheredRow(kind, key) {
+    const found = state.scenes.gathered?.found;
+    if (kind === "capture") return (found?.captures ?? []).find((row) => row.path === key) ?? null;
+    if (kind === "frame") return (found?.frames ?? []).find((row) => row.id === key) ?? null;
+    return null;
+  }
+
+  /**
+   * A delete of the list, asked about in place: a capture says what else it touches
+   * (`POST /api/ingest/geolocating/impact`), a frame that its picture stays in Media.
+   * The question never blocks, apart from what the app itself would refuse.
+   */
+  async function askDelete(kind, key) {
+    const row = gatheredRow(kind, key);
+    if (!row) return;
+    state.scenes.asking = { kind, key, impact: null, checking: kind === "capture", unknown: false };
+    render();
+    if (kind !== "capture") return;
+    const caseId = state.caseId;
+    let impact = null;
+    try {
+      impact = await call("POST", "/api/ingest/geolocating/impact", { body: { case_id: caseId, path: key } });
+    } catch {
+      // said in the question, and the delete stays open: a check that failed is not a no
+    }
+    const asking = state.scenes.asking;
+    if (!asking || asking.kind !== kind || asking.key !== key) return;
+    state.scenes.asking = { ...asking, impact, checking: false, unknown: !impact };
+    render();
+  }
+
+  async function confirmDelete() {
+    const asking = state.scenes.asking;
+    const caseId = state.caseId;
+    if (!asking || asking.busy || !caseId) return;
+    state.scenes.asking = { ...asking, busy: true };
+    render();
+    try {
+      const answer = await call("POST", "/api/ingest/geolocating/remove", {
+        body: { case_id: caseId, kind: asking.kind, target: asking.key },
+      });
+      if (caseId !== state.caseId) return;
+      state.scenes.asking = null;
+      if (answer && "geolocating" in answer) holdScene(answer.geolocating ?? null);
+      readGathered();
+    } catch (e) {
+      if (state.scenes.asking) state.scenes.asking = { ...state.scenes.asking, busy: false };
+      failed(e);
+    }
+    render();
+  }
+
+  // --- the leads of the scene being geolocated -------------------------------
+  //
+  // Spots the scene may be, dropped on this map while it is geolocated: numbered,
+  // drawn in the scene's colour, kept with the scene and never as one of the case's
+  // places (`POST /api/ingest/leads`). They go when the scene is given up or a proof
+  // takes it up. Drawn whatever tool is open, since they are the scene's and not a
+  // tool's, and dragged to move.
+  //
+  // Each one is an element over the drawing rather than a shape in it: the pointer
+  // has to be able to take one without arming the canvas, which would take every
+  // other click from the map underneath.
+
+  const leadLayer = document.createElement("div");
+  Object.assign(leadLayer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "1" });
+  root.appendChild(leadLayer);
+  /** The element drawn for each lead, by its id. */
+  const leadEls = new Map();
+  let heldLead = null; // the lead clicked open, its number named beside it
+  let leadDrag = null; // { id, el, from, tip, moved } while one is in the hand
+
+  /** The leads of the scene held, none when no scene is. */
+  const heldLeads = () => state.scenes.geo?.leads ?? [];
+
+  /** How sure the leads may look: as sure as the drawing beside them. */
+  function dimLeads() {
+    leadLayer.style.opacity = settling ? "0.25" : verdict().far ? "0.55" : "";
+  }
+
+  /** Put each lead on its spot, the one in the hand left where the pointer has it. */
+  function placeLeads() {
+    const geo = state.scenes.geo;
+    const leads = heldLeads();
+    if (!leads.length || !state.view || !verdict().ok) {
+      leadLayer.replaceChildren();
+      leadEls.clear();
+      return;
+    }
+    const color = T.sceneColor(geo);
+    const kept = new Set();
+    for (const lead of leads) {
+      kept.add(lead.id);
+      let el = leadEls.get(lead.id);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "lead";
+        el.dataset.lead = lead.id;
+        el.innerHTML = `<div class="lead-pin"><b></b></div><span class="lead-name"></span>`;
+        leadLayer.appendChild(el);
+        leadEls.set(lead.id, el);
+      }
+      el.style.setProperty("--scene", color);
+      el.querySelector("b").textContent = String(lead.n);
+      el.querySelector(".lead-name").textContent = `Lead ${lead.n}`;
+      el.querySelector(".lead-pin").title = `Lead ${lead.n}`;
+      el.classList.toggle("lit", heldLead === lead.id);
+      if (leadDrag?.id === lead.id) continue;
+      const at = toScreen(lead);
+      const near = at && Number.isFinite(at.x) && Number.isFinite(at.y) && Math.abs(at.x) < D.FAR && Math.abs(at.y) < D.FAR;
+      el.style.display = near ? "" : "none";
+      if (near) {
+        el.style.left = `${at.x}px`;
+        el.style.top = `${at.y}px`;
+      }
+    }
+    for (const [id, el] of leadEls) {
+      if (kept.has(id)) continue;
+      el.remove();
+      leadEls.delete(id);
+    }
+    dimLeads();
+  }
+
+  /** Drop a lead for the scene held, where the map was clicked. The drop stays armed. */
+  async function dropLead(at) {
+    const caseId = state.caseId;
+    if (!caseId || !state.scenes.geo) return;
+    try {
+      const answer = await call("POST", "/api/ingest/leads", { body: { case_id: caseId, lat: at.lat, lon: at.lon } });
+      if (caseId !== state.caseId) return;
+      if (answer && "geolocating" in answer) holdScene(answer.geolocating ?? null);
+      state.note = "";
+    } catch (e) {
+      failed(e);
+      loadScenes(); // what refused it may be that the scene ended
+    }
+    regather();
+    render();
+  }
+
+  async function moveLead(id, at) {
+    const caseId = state.caseId;
+    const geo = state.scenes.geo;
+    if (!caseId || !geo) return;
+    // where it was let go, at once, and the app's word on it after
+    holdScene({ ...geo, leads: heldLeads().map((lead) => (lead.id === id ? { ...lead, lat: at.lat, lon: at.lon } : lead)) });
+    render();
+    try {
+      const answer = await call("POST", "/api/ingest/leads/move", {
+        body: { case_id: caseId, lead: id, lat: at.lat, lon: at.lon },
+      });
+      if (caseId !== state.caseId) return;
+      if (answer && "geolocating" in answer) holdScene(answer.geolocating ?? null);
+    } catch (e) {
+      failed(e);
+      loadScenes(); // the queue puts it back where the app has it
+    }
+    regather();
+    render();
+  }
+
+  async function removeLead(id) {
+    const caseId = state.caseId;
+    if (!caseId) return;
+    try {
+      const answer = await call("POST", "/api/ingest/leads/remove", { body: { case_id: caseId, lead: id } });
+      if (caseId !== state.caseId) return;
+      if (answer && "geolocating" in answer) holdScene(answer.geolocating ?? null);
+      if (heldLead === id) heldLead = null;
+    } catch (e) {
+      failed(e);
+    }
+    readGathered();
+    render();
+  }
+
+  /**
+   * This map, moved onto a lead from the list, at the level it is at.
+   *
+   * The way a linked view is followed (`followView`): the address is rewritten and
+   * the site does the moving. Most of these sites reload for it, and the worker is
+   * told first, so it puts the tools back once the page has loaded, as it does for
+   * a follow. A reference window open over the map does not come back with them.
+   */
+  function goToLead(id) {
+    const lead = heldLeads().find((one) => one.id === id);
+    if (!lead || !canGo()) return;
+    heldLead = id;
+    const view = { lat: lead.lat, lon: lead.lon, zoom: state.view.zoom, bearing: state.view.bearing || 0 };
+    const href = K.writeView(state.parsed, location.href, view, mapHeight());
+    if (!href) return render(); // it is there already
+    leading = null;
+    clearTimeout(leadQuiet);
+    following = view;
+    followedFrom = location.href;
+    linkSend({ type: "follow", view });
+    location.assign(href);
+  }
+
+  /** Whether this map can be moved onto a lead: a flat map whose address the panel writes. */
+  const canGo = () => K.followable(state.parsed) && !drag && !settling;
+
+  function onLeadDown(event) {
+    const el = event.target.closest?.(".lead");
+    if (!el || event.button !== 0) return;
+    // the map underneath never hears of it, so it does not pan under the lead
+    event.preventDefault();
+    event.stopPropagation();
+    const lead = heldLeads().find((one) => one.id === el.dataset.lead);
+    const tip = lead && toScreen(lead);
+    if (!tip) return;
+    if (settling) {
+      state.note = "The map is still moving";
+      render();
+      return;
+    }
+    // `k`: a zoom the canvas is still carrying scales what the pointer travels
+    leadDrag = { id: lead.id, el, from: { x: event.clientX, y: event.clientY }, tip, k: gesture?.k || 1, moved: false };
+    el.classList.add("dragging");
+    window.addEventListener("pointermove", leadMoving, true);
+    window.addEventListener("pointerup", leadLetGo, true);
+  }
+
+  function onLeadMove(event) {
+    if (!leadDrag) return;
+    const dx = event.clientX - leadDrag.from.x;
+    const dy = event.clientY - leadDrag.from.y;
+    if (!leadDrag.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+    leadDrag.moved = true;
+    leadDrag.el.style.left = `${leadDrag.tip.x + dx / leadDrag.k}px`;
+    leadDrag.el.style.top = `${leadDrag.tip.y + dy / leadDrag.k}px`;
+    event.stopPropagation();
+  }
+
+  /** Let go: moved, it is filed where its tip is now; not moved, it was a click,
+   *  which names it beside itself or puts the name away. */
+  function onLeadUp(event) {
+    dropLeadListeners();
+    const held = leadDrag;
+    leadDrag = null;
+    if (!held) return;
+    held.el.classList.remove("dragging");
+    if (!held.moved) {
+      heldLead = heldLead === held.id ? null : held.id;
+      return placeLeads();
+    }
+    event.stopPropagation();
+    if (!state.view || !verdict().ok) return placeLeads(); // the map left geometry under the hand
+    // in the frame the view describes, which is the one the lead was drawn in
+    const at = M.toLatLon(
+      { x: held.tip.x + (event.clientX - held.from.x) / held.k, y: held.tip.y + (event.clientY - held.from.y) / held.k },
+      state.view,
+      area()
+    );
+    if (!at || !Number.isFinite(at.lat) || !Number.isFinite(at.lon) || Math.abs(at.lat) > 90) return placeLeads();
+    moveLead(held.id, { lat: at.lat, lon: ((((at.lon + 180) % 360) + 360) % 360) - 180 });
+  }
+
+  const leadMoving = trusted(onLeadMove);
+  const leadLetGo = trusted(onLeadUp);
+  function dropLeadListeners() {
+    window.removeEventListener("pointermove", leadMoving, true);
+    window.removeEventListener("pointerup", leadLetGo, true);
+  }
+  leadLayer.addEventListener("pointerdown", trusted(onLeadDown));
+
+  // --- where the next click lands --------------------------------------------
+  //
+  // While the drop is armed a faint mark rides under the pointer, its tip where
+  // the click will file: the next lead, numbered in the scene's colour, while a
+  // scene is geolocated, else a place. Only over the map: off it, over a window
+  // or the panel, and while a point waits for its name, it says nothing. It takes
+  // no pointer, so the click goes through to the map. A view whose clicks file
+  // the address's own point rather than the pixel shows none, since it would lie.
+
+  const ghostLayer = document.createElement("div");
+  Object.assign(ghostLayer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "1" });
+  const ghost = document.createElement("div");
+  ghost.className = "ghost";
+  ghost.innerHTML = `<div class="lead-pin"><b></b></div>`;
+  ghost.style.display = "none";
+  ghostLayer.appendChild(ghost);
+  root.appendChild(ghostLayer);
+  let ghostAt = null; // the pointer over the map while the drop is armed
+  let ghostFace = ""; // what the mark shows, so a move only moves it
+
+  /** The number the next lead of the scene held will get, as the app numbers it. */
+  const nextLead = () => heldLeads().reduce((top, lead) => Math.max(top, lead.n), 0) + 1;
+
+  function placeGhost() {
+    if (!tools.pins.dropping) ghostAt = null;
+    const shown = ghostAt && !tools.pins.draft && state.view && verdict().ok;
+    if (!shown) {
+      ghost.style.display = "none";
+      return;
+    }
+    const geo = state.scenes.geo;
+    const face = geo ? `${T.sceneColor(geo)} ${nextLead()}` : "place";
+    if (face !== ghostFace) {
+      ghostFace = face;
+      ghost.classList.toggle("place", !geo);
+      if (geo) {
+        ghost.style.setProperty("--scene", T.sceneColor(geo));
+        ghost.querySelector("b").textContent = String(nextLead());
+      } else {
+        ghost.style.removeProperty("--scene");
+        ghost.querySelector("b").innerHTML = icon("pin", 11);
+      }
+    }
+    ghost.style.left = `${ghostAt.x}px`;
+    ghost.style.top = `${ghostAt.y}px`;
+    ghost.style.display = "";
+  }
+
+  /** The scene's video or picture over the map: the window already holding it, else a new one. */
+  function showScene(scene) {
+    tools.refs.holdScene(scene, sceneFile(scene.video));
+    refLayer.sync();
+  }
+
   let sync = null; // the port to the worker, while it is up
   let syncRetry = 0;
   let watch = 0;
@@ -1552,8 +2326,22 @@
    */
   function applyEvent(event) {
     if (!event || event.case_id !== state.caseId) return;
+    // started, ended or a capture attached, from here, the app or another map:
+    // shown at once, then read
+    // what the scene gathered may have moved with any of these: its open list follows
+    if (event.type === "geolocating" || event.type === "scenes" || event.type === "saved") regather();
+    if (event.type === "geolocating") {
+      if (heardScene(event)) render();
+      rereadScenes();
+      return;
+    }
+    if (event.type === "scenes") {
+      requeueScenes();
+      return;
+    }
     if (SAVED_EVENTS.has(event.type)) {
       loadPins();
+      if (event.type === "saved") requeueScenes();
       return;
     }
     if (event.type === "grid-removed") {
@@ -1801,7 +2589,10 @@
    * as doing.
    */
   function onShown() {
-    if (!document.hidden) takeWaitingView();
+    if (document.hidden) return;
+    takeWaitingView();
+    // a scene kept in Inspect meanwhile says nothing on its own
+    if (state.scenes.files) loadScenes();
   }
 
   /** A follow the site took without reloading has landed: nothing is on its way
@@ -1870,6 +2661,23 @@
       flex: 1; font-size: 11px; font-weight: 600;
       letter-spacing: .08em; text-transform: uppercase; color: ${t.text2};
     }
+    /* the case everything here files into, as the header's title: one picker for
+       the panel, the captures and the note */
+    header select.case {
+      flex: 1 1 0; min-width: 0; width: auto; padding: 2px 4px; margin-left: -4px;
+      font-size: 12px; font-weight: 600; color: ${t.text1};
+      background: none; border-color: transparent; text-overflow: ellipsis;
+    }
+    header select.case:hover { border-color: ${t.border}; background: ${t.bg1}; }
+    header select.case option { background: ${t.bg1}; color: ${t.text1}; }
+    /* whether what is drawn here sits on the ground: the line under it said this
+       in words every time; now only when something is to be done about it */
+    .sound {
+      flex: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 2px;
+      background: ${t.text3}; cursor: help;
+    }
+    .sound.ok { background: ${t.ok}; }
+    .sound.warn { background: ${t.warn}; }
     /* Everything the panel holds has to fit the panel, and one thing in it is
        a name the case chose: a forty-word video title used to size this grid,
        push the tab strip and the buttons out past the panel's own width, and
@@ -1878,11 +2686,17 @@
        auto minimums a grid track and a flex item take by default, which are the
        content's own width and no smaller. */
     .beta {
-      margin-left: 6px; padding: 1px 6px; border-radius: 999px;
-      font-size: 9.5px; letter-spacing: .06em; vertical-align: 1px;
+      flex: none; padding: 1px 6px; border-radius: 999px;
+      font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase;
       color: ${t.warn}; border: 1px solid ${t.warn};
     }
-    .body { padding: 9px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+    .beta-line { display: flex; align-items: center; gap: 7px; font-size: 11px; color: ${t.text3}; }
+    /* the window's height at most, the rest scrolled: a tall tool under a long list
+       must not run the panel off the bottom of a laptop's screen */
+    .body {
+      padding: 9px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px;
+      max-height: calc(100vh - 130px); overflow-y: auto; overscroll-behavior: contain;
+    }
     .status { display: flex; gap: 6px; align-items: flex-start; font-size: 11.5px; color: ${t.text2}; }
     .status svg { flex: none; margin-top: 1px; }
     .status.off { color: ${t.warn}; }
@@ -1900,6 +2714,14 @@
       background: ${t.accent}; border-color: ${t.accent}; color: ${t.accentText};
     }
     button[disabled] { opacity: .4; cursor: default; }
+    button.primary {
+      width: 100%; padding: 7px 10px; font-weight: 600;
+      background: ${t.accent}; border-color: ${t.accent}; color: ${t.accentText};
+    }
+    button.primary:hover:not([disabled]) { background: ${t.accentHover}; border-color: ${t.accentHover}; }
+    .capture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .trouble { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .trouble p { margin: 0; color: ${t.text2}; }
     .tabs { display: grid; grid-template-columns: repeat(${ORDER.length}, minmax(0, 1fr)); gap: 4px; }
     .tabs button { flex-direction: column; gap: 3px; padding: 6px 2px; font-size: 10px; }
     .icon { flex: none; width: 26px; padding: 4px 0; background: none; border-color: transparent; color: ${t.text2}; }
@@ -1958,6 +2780,194 @@
     }
     .ref-row .ref-name:hover:not([disabled]) { color: ${t.text1}; background: ${t.bg2}; }
     .hint { font-size: 11px; color: ${t.text3}; }
+    /* The scenes to geolocate: the To-do's group, at the panel's size. The pill is
+       the scene being geolocated, the one amber thing here while it lasts. */
+    .geo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+    .geo-pill {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; padding: 2px 3px 4px 9px;
+      border: 1px solid ${t.accent}; border-radius: 12px; background: ${t.accentSoft};
+    }
+    .geo-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .geo-line + .geo-line { padding-left: 13px; justify-content: space-between; }
+    /* in the scene's colour, as the app's pill, the list's mark and the window's dot */
+    .geo-dot {
+      flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+      background: var(--scene, ${t.accent});
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--scene, ${t.accent}) 28%, transparent);
+    }
+    header .geo-dot { margin-left: 6px; vertical-align: 1px; }
+    .geo-what {
+      flex: 1 1 0; min-width: 0; justify-content: flex-start; padding: 3px 0;
+      background: none; border: 0; color: ${t.text1}; font-size: 11.5px;
+    }
+    .geo-what > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .geo-what:hover:not([disabled]) { background: none; color: ${t.accent}; }
+    .geo-count {
+      flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+      border-radius: 10px; background: ${t.bg3}; color: ${t.text1};
+      font-size: 11px; font-variant-numeric: tabular-nums;
+    }
+    /* the two counts, the map's then the file's, a count at 0 greyed */
+    .geo-counts { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .geo-n { display: inline-flex; align-items: center; gap: 3px; }
+    .geo-n svg { flex: none; color: ${t.text3}; }
+    .geo-n.none { color: ${t.text3}; opacity: .6; }
+    .geo-count.bump { animation: geo-bump .9s cubic-bezier(.25, .7, .3, 1); }
+    @keyframes geo-bump {
+      0% { transform: scale(1); background: ${t.bg3}; }
+      25% { transform: scale(1.18); background: ${t.accent}; color: ${t.accentText}; }
+      100% { transform: scale(1); background: ${t.bg3}; }
+    }
+    @media (prefers-reduced-motion: reduce) { .geo-count.bump { animation: none; } }
+    .geo-pill .icon { width: 24px; padding: 3px 0; border-radius: 999px; }
+    /* the counts open what the scene gathered, so they are a button that reads as the chip */
+    button.geo-count { border: 0; gap: 7px; line-height: normal; }
+    button.geo-count:hover:not([disabled]) { background: ${t.bg3}; box-shadow: inset 0 0 0 1px ${t.borderStrong}; }
+    button.geo-count[aria-expanded="true"] { box-shadow: inset 0 0 0 1px ${t.accent}; }
+    /* the quick links, small enough to sit beside the scene's name */
+    .geo-links { flex: none; display: inline-flex; }
+    .geo-pill .geo-link {
+      width: 20px; padding: 3px 0; border-radius: 999px;
+      background: none; border-color: transparent; color: ${t.text2};
+    }
+    .geo-pill .geo-link:hover:not([disabled]) { background: none; border-color: transparent; color: ${t.accent}; }
+    /* what the scene gathered, under its pill: a row each, its thumbnail first */
+    .gth {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px;
+      max-height: 260px; overflow: auto; padding: 0 0 6px; border-bottom: 1px solid ${t.border};
+    }
+    .gth-head { padding: 5px 4px 2px; font-size: 10.5px; font-weight: 600; color: ${t.text3}; }
+    .gth-row { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 2px 2px 4px; border-radius: 7px; }
+    .gth-row:hover { background: ${t.bg2}; }
+    .gth-main {
+      flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 7px;
+      padding: 2px 0; background: none; border: 0; color: ${t.text1};
+    }
+    button.gth-main:hover:not([disabled]) { background: none; color: ${t.accent}; }
+    .gth-n {
+      flex: none; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;
+      display: inline-grid; place-items: center; background: var(--scene, ${t.accent}); color: #141414;
+      font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .gth-words {
+      flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11.5px; color: inherit; text-align: start;
+    }
+    .gth-words.mono { font-variant-numeric: tabular-nums; }
+    .gth-pic {
+      flex: none; width: 40px; height: 28px; box-sizing: border-box; overflow: hidden; border-radius: 4px;
+      display: grid; place-items: center; background: ${t.bg0}; border: 1px solid ${t.border}; color: ${t.text3};
+    }
+    .gth-pic canvas { display: block; width: 100%; height: 100%; }
+    .gth-clock { border-style: dashed; font-size: 10px; color: ${t.text2}; font-variant-numeric: tabular-nums; }
+    .gth-row .gth-act { width: 22px; padding: 3px 0; color: ${t.text3}; }
+    .gth-row .gth-act:hover:not([disabled]) { color: ${t.danger}; }
+    .gth-ask {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 2px 0 4px 4px; padding: 7px 8px;
+      background: ${t.bg0}; border: 1px solid ${t.border}; border-left: 2px solid ${t.danger}; border-radius: 0 7px 7px 0;
+    }
+    .gth-ask-q { font-size: 12px; font-weight: 600; }
+    .gth-impact { display: grid; gap: 1px; font-size: 11px; }
+    .gth-impact-head { color: ${t.text2}; }
+    .gth-impact.danger .gth-impact-head { color: ${t.danger}; }
+    .gth-impact-item { padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .gth-impact-item span { color: ${t.text3}; }
+    .gth-ask .row button { padding: 4px 8px; font-size: 11.5px; }
+    .gth-ask button.danger { background: ${t.danger}; border-color: ${t.danger}; color: ${t.accentText}; font-weight: 600; }
+    .gth-ask button.danger:hover:not([disabled]) { background: ${t.danger}; border-color: ${t.danger}; filter: brightness(1.08); }
+    /* The scene's leads over the map: the app's teardrop in the scene's colour, its
+       number in it, the sharp corner on the spot. Only the mark takes the pointer. */
+    .lead, .ghost { position: absolute; width: 0; height: 0; }
+    .lead-pin {
+      position: absolute; left: -10px; top: -24px; width: 20px; height: 20px;
+      display: grid; place-items: center; pointer-events: auto; cursor: grab; touch-action: none; user-select: none;
+      font: 700 10.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: ${t.accentText};
+    }
+    .lead-pin::before {
+      content: ""; position: absolute; inset: 0; box-sizing: border-box;
+      border-radius: 50% 50% 50% 2px; transform: rotate(-45deg);
+      background: var(--scene, ${t.accent}); border: 1.5px solid rgba(0, 0, 0, .55);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+    }
+    .lead-pin b { position: relative; font: inherit; }
+    .lead-pin:hover::before, .lead.lit .lead-pin::before, .lead.dragging .lead-pin::before { border: 2px solid #fff; }
+    .lead.dragging .lead-pin { cursor: grabbing; }
+    .lead-name {
+      display: none; position: absolute; left: 14px; top: -25px; padding: 2px 7px; white-space: nowrap;
+      font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: ${t.text1};
+      background: rgba(20, 20, 20, .92); border: 1px solid ${t.borderStrong}; border-radius: 5px; pointer-events: none;
+    }
+    .lead.lit .lead-name { display: block; }
+    /* where the next click lands: faint, and never in the way of the click */
+    .ghost { opacity: .55; }
+    .ghost .lead-pin { pointer-events: none; cursor: default; }
+    .ghost .lead-pin b { display: grid; place-items: center; }
+    .ghost.place .lead-pin { color: ${t.accent}; }
+    .ghost.place .lead-pin::before { background: rgba(20, 20, 20, .82); border: 1.5px solid ${t.accent}; }
+    .geo-proof {
+      flex: none; gap: 5px; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 500; color: ${t.text1};
+      background: ${t.bg1}; border-color: ${t.border};
+    }
+    .geo-proof svg { color: ${t.accent}; }
+    .geo-proof:hover:not([disabled]) { background: ${t.bg2}; border-color: ${t.accent}; }
+    /* a row that reads as one: what it holds, how many, and the way it opens */
+    .geo-fold {
+      justify-content: flex-start; gap: 7px; padding: 6px 8px;
+      font-size: 12px; font-weight: 500; color: ${t.text1};
+      background: ${t.bg2}; border-color: ${t.border};
+    }
+    .geo-fold .n {
+      flex: none; min-width: 18px; padding: 0 6px; border-radius: 9px; line-height: 18px;
+      background: ${t.accentSoft}; color: ${t.accent}; font-size: 11px; font-weight: 600;
+      font-variant-numeric: tabular-nums; text-align: center;
+    }
+    .geo-fold svg { margin-left: auto; color: ${t.text2}; }
+    .geo-fold:hover:not([disabled]) svg { color: ${t.text1}; }
+    /* unfolded, it is the list's own header and gives the frame to the rows */
+    .geo-fold[aria-expanded="true"] { background: none; border-color: transparent; padding: 3px 6px; }
+    .geo-list {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px;
+      max-height: 216px; overflow: auto; margin-top: -2px; padding-bottom: 6px;
+      border-bottom: 1px solid ${t.border};
+    }
+    .geo-file {
+      display: flex; align-items: center; gap: 5px; min-width: 0; padding: 5px 6px 2px;
+      font-size: 10.5px; color: ${t.text3};
+    }
+    .geo-file svg { flex: none; }
+    .geo-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .geo-row {
+      display: flex; align-items: center; gap: 7px; min-width: 0; padding: 3px 3px 3px 6px;
+      border-left: 2px solid transparent; border-radius: 0 7px 7px 0;
+    }
+    .geo-row:hover { background: ${t.bg2}; }
+    .geo-row.live { border-left-color: ${t.accent}; background: ${t.accentSoft}; }
+    .geo-pip {
+      flex: none; width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%;
+      border: 1.5px solid ${t.text3};
+    }
+    .geo-row.progress .geo-pip {
+      border-color: ${t.accent}; background: radial-gradient(circle, ${t.accent} 0 1.5px, transparent 2px);
+    }
+    .geo-row.live .geo-pip { border-color: ${t.accent}; background: ${t.accent}; }
+    .geo-text { flex: 1 1 0; min-width: 0; display: grid; }
+    .geo-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: ${t.text1}; }
+    /* its time, then its two counts, in whole pieces so a narrow panel wraps between them */
+    .geo-meta {
+      display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px;
+      font-size: 10.5px; line-height: 1.35; color: ${t.text3}; font-variant-numeric: tabular-nums;
+    }
+    .geo-meta > span { white-space: nowrap; }
+    /* a band for a passage, a pin for an instant, as the window's bar draws them */
+    .geo-mark {
+      display: inline-block; width: 11px; height: 5px; margin: -2px 5px 0 0;
+      border-radius: 2px; vertical-align: middle;
+    }
+    .geo-mark.at { width: 3px; height: 10px; }
+    .geo-row.live .geo-meta { color: ${t.accent}; }
+    .geo-row button { flex: none; padding: 3px 8px; font-size: 11px; }
+    .geo-row:hover button:not([disabled]), .geo-row.live button { border-color: ${t.accent}; }
   `;
   root.appendChild(style);
 
@@ -2054,7 +3064,7 @@
 
   function toolBody() {
     const tool = current();
-    if (!tool) return `<div class="hint">Pick a tool. The map stays yours until you do.</div>`;
+    if (!tool) return "";
     const readout = tool.readout(state.units) ?? "";
     // A tool that computes cannot be armed on a view that refuses geometry.
     // Disabled rather than restated: the status line above has already given
@@ -2076,21 +3086,29 @@
 
     if (state.tool === "pins") {
       const draft = tool.draft;
+      // while a scene is geolocated, a click on the map is a lead for it
+      const leads = !!state.scenes.geo && !draft;
+      const drop = tool.dropping ? "Click the map" : leads ? "Drop a lead" : "Place a point";
+      const dropTitle = leads ? ` title="${tool.dropping ? "Press again or Esc to stop" : "Mark spots the scene may be, kept with it"}"` : "";
       return `
-        ${button("pin-drop", "pin", tool.dropping ? "Click the map" : "Place a point", tool.dropping)}
+        ${button("pin-drop", "pin", drop, tool.dropping, dropTitle)}
         <div class="row wrap">
           ${tool.kinds
-            .map((entry) =>
-              button("pin-kind", "", entry.label, tool.kind === entry.id, ` data-kind="${esc(entry.id)}"`)
-            )
+            .map((entry) => {
+              // two layers, each on or off on its own, as the app's map draws them
+              const on = tool.isShown(entry.id);
+              const what = entry.id === "places" ? "the case's places" : "the case's located media";
+              return button("pin-show", entry.id === "places" ? "pin" : "image", entry.label, on,
+                ` data-kind="${esc(entry.id)}" aria-pressed="${on}" title="${on ? `Hide ${what}` : `Draw ${what}`}"`);
+            })
             .join("")}
         </div>
-        <div class="readout small">${esc(readout)}</div>
+        <div class="readout small">${esc(leads && tool.dropping ? "Each click drops a lead, Esc stops" : readout)}</div>
         ${draft ? `
           <input data-act="pin-title" placeholder="Name this point" value="${esc(state.pinTitle)}">
           <div class="hint">${draft.lat.toFixed(5)}, ${draft.lon.toFixed(5)}</div>
           <div class="row">
-            ${button("pin-save", "check", "File it")}
+            ${button("pin-save", "check", "File it", false, saveState())}
             ${button("pin-cancel", "trash", "Discard")}
           </div>` : `<div class="hint">Point at a mark to name it, click to keep it open.</div>`}`;
     }
@@ -2197,6 +3215,10 @@
         </select>`}`;
   }
 
+  /** Why File it is greyed: a place is filed under its name. */
+  const UNNAMED = "Name the point to file it";
+  const saveState = () => (state.pinTitle.trim() ? "" : ` disabled title="${UNNAMED}"`);
+
   /** The one line under the sky slider: what is up, and how high. */
   function skyLine(tool) {
     const curve = tool.day?.curve;
@@ -2215,30 +3237,411 @@
     return parts.join(" · ");
   }
 
+  /**
+   * The scene being geolocated, as a pill, and the case's scenes still to geolocate:
+   * listed while none is, folded to one row behind the pill while one is
+   * (`listOpen`). Nothing at all for a case with none, so the panel is the one it
+   * was before scenes.
+   */
+  function scenesBlock() {
+    if (!state.caseId) return "";
+    const { geo, busy } = state.scenes;
+    const open = listOpen();
+    const files = T.openScenes(state.scenes.files);
+    const total = files.reduce((n, file) => n + file.scenes.length, 0);
+    if (!geo && !total) return "";
+    const isGeo = (scene) => !!geo && geo.video === scene.video && geo.id === scene.id;
+    const picture = geo?.file_kind === "image";
+    const count = T.mapCount(geo);
+    // A scene's two counts, as the app shows them: the map's captures by the map's
+    // icon, the video's frames and collages by the video's, a picture's by the
+    // picture's, a count at 0 greyed; the hover says them in words.
+    const counts = (scene, live) => {
+      const words = esc(T.countWords(scene, live));
+      const map = T.mapCount(scene);
+      const given = T.videoCount(scene);
+      const own = scene?.file_kind === "image" ? "image" : "video";
+      return `<span class="geo-counts" title="${words}" role="img" aria-label="${words}">`
+        + `<span class="geo-n${map ? "" : " none"}">${icon("satellite", 11)}${map}</span>`
+        + `<span class="geo-n${given ? "" : " none"}">${icon(own, 11)}${given}</span></span>`;
+    };
+    // the count steps up with a pulse, as the app's pill does, carried on across a redraw
+    const pulse = bump(geo, count);
+    const handing = state.scenes.handing ? " disabled" : "";
+    const spot = shownSpot();
+    // Inspect on the scene, Satellite and Horizon where this map is, as the app's pill links them
+    const links = SCENE_LINKS.map(({ to, icon: glyph, title }) => {
+      const nowhere = AT_THE_SPOT.has(to) && !spot;
+      const said = nowhere ? "This page gives no spot to open there" : title;
+      return `<button data-act="geo-to" data-to="${to}" class="geo-link" title="${esc(said)}" aria-label="${esc(title)}"${nowhere ? " disabled" : handing}>${icon(glyph, 13)}</button>`;
+    }).join("");
+    const leadCount = geo?.leads?.length ?? 0;
+    const gathered = !!state.scenes.gathered;
+    const pill = geo
+      ? `<div class="geo-pill">
+          <div class="geo-line">
+            <span class="geo-dot" style="--scene: ${esc(T.sceneColor(geo))}"></span>
+            ${button("geo-show", "", `Geolocating · ${T.queueTime(geo)}${geo.label ? ` · ${geo.label}` : ""}`, false, ` class="geo-what" title="Show its ${picture ? "picture" : "video"} over the map"`)}
+            <span class="geo-links">${links}</span>
+            <button data-act="geo-stop" class="icon" title="Stop geolocating it, its captures stay with it" aria-label="Stop geolocating">${icon("x", 13)}</button>
+          </div>
+          <div class="geo-line">
+            <button data-act="geo-gathered" class="geo-count${pulse == null ? "" : " bump"}"${pulse ? ` style="animation-delay: -${pulse}ms"` : ""} aria-expanded="${gathered}" aria-label="What this scene gathered">${counts(geo, true)}${leadCount ? `<span class="geo-n geo-leads" title="${leadCount === 1 ? "1 lead" : `${leadCount} leads`}">${icon("pin", 11)}${leadCount}</span>` : ""}</button>
+            ${geo.proof
+              // a proof took the scene up with no place yet: the press opens it in Azimut, never a second one
+              ? `<button data-act="geo-proof" class="geo-proof" title="Open its proof in Azimut, with the map captures it does not hold yet"${handing}>${icon("proof", 12)}<span>Open the proof</span></button>`
+              : `<button data-act="geo-proof" class="geo-proof" title="Make the proof in Azimut, from ${picture ? "the picture and its captures" : "its frames and captures"}"${handing}>${icon("proof", 12)}<span>Make the proof</span></button>`}
+          </div>
+        </div>
+        ${gathered ? gatheredBlock(geo) : ""}`
+      : "";
+    // the scene as its video's bar draws it, in the colour Inspect gives it, beside its time
+    const mark = (scene) => {
+      const { start, end, color } = T.sceneMark(scene);
+      if (start == null) return "";
+      return `<span class="geo-mark${end == null ? " at" : ""}" style="background: ${esc(color)}"></span>`;
+    };
+    // the pip is the scene's small mark of where it stands, as the app's counts carry it
+    const row = (scene) => `
+      <div class="geo-row ${T.sceneStage(scene, isGeo(scene))}">
+        <span class="geo-pip"></span>
+        <span class="geo-text">
+          <span class="geo-name" dir="auto" title="${esc(T.sceneName(scene))}">${scene.label ? "" : mark(scene)}${esc(T.sceneName(scene))}</span>
+          <span class="geo-meta">${scene.label ? `<span>${mark(scene)}${esc(T.queueTime(scene))}</span>` : ""}${counts(scene, isGeo(scene))}</span>
+        </span>
+        ${isGeo(scene)
+          // a switch: pressed again on the scene in hand, it stops, as in the app
+          ? button("geo-stop", "", "Stop", true, ` aria-pressed="true" title="Stop geolocating it; its captures stay"${busy ? " disabled" : ""}`)
+          : button("geo-go", "", "Geolocate", false, ` aria-pressed="false" data-video="${esc(scene.video)}" data-draft="${esc(scene.id)}" title="Find it on this map, its ${scene.file_kind === "image" ? "picture" : "video"} beside it"${busy ? " disabled" : ""}`)}
+      </div>`;
+    const list = open
+      ? `<div class="geo-list">
+          ${files
+            .map((file) => `
+              <div class="geo-file" title="${esc(file.title)}">${icon(file.kind === "image" ? "image" : "video", 11)}<span dir="auto">${esc(file.title)}</span></div>
+              ${file.scenes.map(row).join("")}`)
+            .join("")}
+        </div>`
+      : "";
+    // behind a pill, the row counts what is left besides the scene in hand
+    const listed = geo && files.some((file) => file.scenes.some(isGeo)) ? 1 : 0;
+    const more = total - listed;
+    const label = geo && !open ? "More to geolocate" : "To geolocate";
+    const fold = (geo && !open ? more : total)
+      ? `<button data-act="geo-fold" class="geo-fold" aria-expanded="${open}" title="${open ? "Fold the list" : "Show the scenes still to geolocate"}"><span>${label}</span><span class="n">${geo && !open ? more : total}</span>${icon(open ? "chevronUp" : "chevronDown", 13)}</button>`
+      : "";
+    return `<div class="geo" data-guide="ext.scenes">${pill}${fold}${list}</div>`;
+  }
+
+  /** How many of each group a delete's question names before counting the rest. */
+  const IMPACT_SHOWN = 4;
+
+  /**
+   * The pill's list of what the scene gathered, under the pill, in the app's
+   * order: leads, the picture, map captures, frames, collages (`readGathered`).
+   */
+  function gatheredBlock(geo) {
+    const { found, error } = state.scenes.gathered;
+    if (error) return `<div class="gth"><div class="note">${esc(error)}</div></div>`;
+    if (!found) return `<div class="gth"><div class="hint">Reading…</div></div>`;
+    const leads = found.leads ?? [];
+    const captures = found.captures ?? [];
+    const frames = found.frames ?? [];
+    const collages = found.collages ?? [];
+    const picture = found.picture ?? null;
+    if (!leads.length && !captures.length && !frames.length && !collages.length && !picture) {
+      return `<div class="gth"><div class="hint">Nothing gathered yet. Drop a lead or capture the map.</div></div>`;
+    }
+    const color = esc(T.sceneColor(geo));
+    const go = canGo();
+    const asking = state.scenes.asking;
+    const waiting = asking ? " disabled" : "";
+    const section = (name, rows, title = "") =>
+      rows.length ? `<div class="gth-head"${title ? ` title="${esc(title)}"` : ""}>${esc(name)}</div>${rows.join("")}` : "";
+    // the thumbnail is painted in once the app sends it (`fillThumbs`); until then, and
+    // for a file the app keeps none of, the slot shows what kind of file it is
+    const pic = (row, glyph, title = "") =>
+      `<span class="gth-pic" data-thumb="${esc(row?.thumb ? row.path : "")}"${title ? ` title="${esc(title)}"` : ""}>${icon(glyph, 13)}</span>`;
+    const ask = (kind, key) => (asking?.kind === kind && asking.key === key ? askBlock(asking) : "");
+    const named = (row) => `<span class="gth-words" dir="auto" title="${esc(row.title)}">${esc(row.title)}</span>`;
+
+    const leadRows = leads.map((lead) => {
+      const words = `<span class="gth-n" style="--scene: ${color}">${esc(lead.n)}</span>`
+        + `<span class="gth-words mono">${Number(lead.lat).toFixed(5)}, ${Number(lead.lon).toFixed(5)}</span>`;
+      return `
+        <div class="gth-row">
+          ${go
+            ? `<button data-act="lead-go" data-lead="${esc(lead.id)}" class="gth-main" title="Move this map to it">${words}</button>`
+            : `<span class="gth-main">${words}</span>`}
+          <button data-act="lead-remove" data-lead="${esc(lead.id)}" class="icon gth-act" title="Delete this lead" aria-label="Delete lead ${esc(lead.n)}">${icon("x", 12)}</button>
+        </div>`;
+    });
+    const pictureRows = picture ? [`<div class="gth-row">${pic(picture, "image")}${named(picture)}</div>`] : [];
+    const captureRows = captures.map((row) => `
+      <div class="gth-row">
+        ${pic(row, "satellite")}${named(row)}
+        <button data-act="gth-delete" data-kind="capture" data-key="${esc(row.path)}" class="icon gth-act" title="Move this capture to the Trash" aria-label="Delete ${esc(row.title)}"${waiting}>${icon("trash", 12)}</button>
+      </div>${ask("capture", row.path)}`);
+    const frameRows = frames.map((row) => {
+      const at = T.preciseClock(row.time);
+      // a frame never saved to the case is a time on the strip and nothing more
+      const slot = row.path
+        ? pic(row, "image")
+        : `<span class="gth-pic gth-clock" title="Not saved to the case yet">${esc(T.sceneClock(row.time))}</span>`;
+      const leaves = row.path ? "Take it off Inspect's strip, its picture stays in Media" : "Take it off Inspect's strip";
+      return `
+        <div class="gth-row">
+          ${slot}<span class="gth-words mono">${esc(at)}</span>
+          <button data-act="gth-delete" data-kind="frame" data-key="${esc(row.id)}" class="icon gth-act" title="${leaves}" aria-label="Take the frame at ${esc(at)} off the strip"${waiting}>${icon("x", 12)}</button>
+        </div>${ask("frame", row.id)}`;
+    });
+    const collageRows = collages.map((row) => `
+      <div class="gth-row">${pic(row, "image", row.path ? "" : "Not exported yet")}${named(row)}</div>`);
+    return `<div class="gth" role="group" aria-label="What this scene gathered">
+      ${section("Leads", leadRows)}${section("Picture", pictureRows)}${section("Map captures", captureRows)}${section("Frames", frameRows)}${section("Collages", collageRows, "Deleted in Collage")}
+    </div>`;
+  }
+
+  /** A delete of the list, asked in place under its row (`askDelete`). */
+  function askBlock(asking) {
+    const capture = asking.kind === "capture";
+    const row = gatheredRow(asking.kind, asking.key);
+    const lines = [];
+    if (capture) {
+      lines.push(`<div class="hint">It goes to the case Trash with its image.</div>`);
+      if (asking.checking) lines.push(`<div class="hint">Checking what else it touches…</div>`);
+      else if (asking.unknown) lines.push(`<div class="hint">${esc(T.impactUnknown())}</div>`);
+      else {
+        lines.push(`<div class="hint">${esc(T.impactLead(asking.impact))}</div>`);
+        for (const group of T.impactGroups(asking.impact)) {
+          const shown = group.items.slice(0, IMPACT_SHOWN);
+          const more = group.more + group.items.length - shown.length;
+          lines.push(`<div class="gth-impact${group.tone ? ` ${group.tone}` : ""}">
+            <div class="gth-impact-head">${esc(group.heading)}</div>
+            ${shown.map((item) => {
+              const how = T.impactHow(item);
+              return `<div class="gth-impact-item" dir="auto">${esc(item.label || item.path || "")}${how ? ` <span>${esc(how)}</span>` : ""}</div>`;
+            }).join("")}
+            ${more ? `<div class="gth-impact-item"><span>+${more} more</span></div>` : ""}
+          </div>`);
+        }
+      }
+    } else if (row?.path) {
+      lines.push(`<div class="hint">Its picture saved to the case stays in Media.</div>`);
+    }
+    const blocked = capture && T.impactBlocked(asking.impact);
+    const off = blocked
+      ? ` disabled title="${esc(T.impactGroups(asking.impact)[0]?.heading ?? "")}"`
+      : asking.busy || asking.checking ? " disabled" : "";
+    return `<div class="gth-ask">
+      <div class="gth-ask-q">${capture ? "Delete this capture?" : "Take this frame off the strip?"}</div>
+      ${lines.join("")}
+      <div class="row">
+        <button data-act="gth-confirm" class="danger"${off}>${capture ? "Delete" : "Remove"}</button>
+        <button data-act="gth-cancel">Keep</button>
+      </div>
+    </div>`;
+  }
+
+  // --- thumbnails of what the scene gathered ---------------------------------
+  //
+  // Asked of the app one file at a time, for the files the scene gathered and no
+  // other (`background.js`, `map-image`), and painted on a canvas rather than
+  // linked: a map site's content policy may refuse a `data:` image, and a canvas
+  // asks no policy anything (`mapref.js` says the same of its windows). Each one is
+  // cut down to its slot as it lands, and only so many are kept.
+
+  /** The slot's size, twice over for a sharp screen. */
+  const THUMB_W = 80;
+  const THUMB_H = 56;
+  const THUMBS_KEPT = 60;
+  /** `case, path, thumbnail` → the picture cut down to its slot, or null where the app
+   *  sent none; the newest last, the oldest dropped past `THUMBS_KEPT`. */
+  const thumbs = new Map();
+  const thumbing = new Set();
+  const thumbKey = (row) => `${state.caseId}\n${row.path}\n${row.thumb}`;
+
+  /** Paint what is already here into the list just drawn, and ask for the rest. */
+  function fillThumbs() {
+    const found = state.scenes.gathered?.found;
+    if (!found) return;
+    const rows = [found.picture, ...(found.captures ?? []), ...(found.frames ?? []), ...(found.collages ?? [])];
+    const byPath = new Map(rows.filter((row) => row?.path && row.thumb).map((row) => [row.path, row]));
+    for (const slot of panel.querySelectorAll(".gth-pic[data-thumb]")) {
+      const row = byPath.get(slot.dataset.thumb);
+      if (!row) continue;
+      const key = thumbKey(row);
+      if (!thumbs.has(key)) askThumb(row, key);
+      else if (thumbs.get(key)) paintThumb(slot, thumbs.get(key));
+    }
+  }
+
+  async function askThumb(row, key) {
+    if (thumbing.has(key)) return;
+    thumbing.add(key);
+    let small = null;
+    try {
+      const answer = await api.runtime.sendMessage({
+        type: "map-image",
+        path: "/api/ingest/geolocating/thumb",
+        query: { case_id: state.caseId, path: row.path },
+      });
+      if (answer?.ok) small = await shrink(answer.src);
+    } catch {
+      // the slot keeps its placeholder
+    }
+    thumbing.delete(key);
+    thumbs.delete(key);
+    thumbs.set(key, small);
+    while (thumbs.size > THUMBS_KEPT) thumbs.delete(thumbs.keys().next().value);
+    if (!small) return;
+    for (const slot of panel.querySelectorAll(".gth-pic[data-thumb]")) {
+      if (slot.dataset.thumb === row.path && key === thumbKey(row)) paintThumb(slot, small);
+    }
+  }
+
+  /** The app's thumbnail, decoded and cropped to fill its slot as the app's grid does. */
+  async function shrink(src) {
+    const binary = atob(String(src || "").split(",")[1] ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const bitmap = await createImageBitmap(new Blob([bytes]));
+    const canvas = document.createElement("canvas");
+    canvas.width = THUMB_W;
+    canvas.height = THUMB_H;
+    const cover = Math.max(THUMB_W / bitmap.width, THUMB_H / bitmap.height);
+    const w = bitmap.width * cover;
+    const h = bitmap.height * cover;
+    canvas.getContext("2d").drawImage(bitmap, (THUMB_W - w) / 2, (THUMB_H - h) / 2, w, h);
+    bitmap.close?.();
+    return canvas;
+  }
+
+  function paintThumb(slot, small) {
+    if (slot.querySelector("canvas")) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = small.width;
+    canvas.height = small.height;
+    canvas.getContext("2d").drawImage(small, 0, 0);
+    slot.replaceChildren(canvas);
+  }
+
+  // The count's pulse: when it began, for the scene and the count it was for.
+  const PULSE_MS = 900;
+  let counted = { id: null, count: 0, at: 0 };
+
+  /** How far into its pulse the count is, in ms, or null when it is not pulsing. */
+  function bump(geo, count) {
+    const id = geo ? `${geo.video}#${geo.id}` : null;
+    const now = Date.now();
+    if (id && id === counted.id && count > counted.count) counted = { id, count, at: now };
+    else if (id !== counted.id || count !== counted.count) counted = { id, count, at: 0 };
+    const into = counted.at ? now - counted.at : PULSE_MS;
+    return into < PULSE_MS ? into : null;
+  }
+
+  /** A folded panel still says a scene is being geolocated. */
+  function foldedGeo() {
+    const geo = state.scenes.geo;
+    if (!state.collapsed || !geo) return "";
+    return ` <span class="geo-dot" style="--scene: ${esc(T.sceneColor(geo))}" title="Geolocating ${esc(T.sceneName(geo))}"></span>`;
+  }
+
   function render() {
     const seen = verdict();
+    // the case is the header's title once the app has named the cases
+    const named = !state.trouble && state.cases.length;
+    const title = named
+      ? `<select data-act="case" class="case" data-guide="ext.case" title="The case the captures, the points and the note go into">
+          ${state.cases.map((c) => `<option value="${esc(c.id)}"${c.id === state.caseId ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
+        </select>`
+      : `<span class="name">Azimut</span>`;
     panel.innerHTML = `
       <header>
-        <span class="name">Azimut${betaBadge()}</span>
+        ${soundDot(seen)}${title}${foldedGeo()}
+        ${button("open-note", "note", "", false, ' class="icon" title="Open the case note beside the page" aria-label="Open the case note"')}
         ${button("link", "link", "", state.link.on, ` class="icon" title="${linkTitle()}"${state.link.on || state.link.peers ? "" : " disabled"}`)}
         ${button("collapse", state.collapsed ? "chevronDown" : "chevronUp", "", false, ' class="icon" title="Fold"')}
         ${button("close", "x", "", false, ' class="icon" title="Close"')}
       </header>
       <div class="body">
-        <div class="status ${seen.ok ? "" : "off"}">
-          ${icon(seen.ok ? "satellite" : "alert", 14)}<span${frameTitle()}>${esc(seen.ok ? sound() : K.hiddenBy(location.href) ?? seen.why)}</span>
-        </div>
-        <select data-act="case">
-          ${state.cases.map((c) => `<option value="${esc(c.id)}"${c.id === state.caseId ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
-        </select>
-        <div class="tabs">
-          ${ORDER.map((id) => tab(id)).join("")}
-        </div>
-        ${toolBody()}
+        ${state.trouble ? troubleBlock() : `
+          ${soundLine(seen)}
+          ${captureBlock()}
+          ${scenesBlock()}
+          <div class="tabs">
+            ${ORDER.map((id) => tab(id)).join("")}
+          </div>
+          ${betaLine()}${toolBody()}`}
+        ${state.tip ? `<div class="hint">${esc(state.tip)}</div>` : ""}
         ${state.note ? `<div class="note">${esc(state.note)}</div>` : ""}
       </div>`;
     panel.classList.toggle("collapsed", state.collapsed);
     paint();
+    fillThumbs();
+    placeGhost();
+  }
+
+  /** What the status says, in words: the view's facts, or why nothing is drawn. */
+  function soundText(seen) {
+    if (state.trouble) return troubleText();
+    return seen.ok ? sound() : K.hiddenBy(location.href) ?? seen.why;
+  }
+
+  /**
+   * The status as a dot by the case: green when what is drawn sits on the ground,
+   * amber while it is still placing itself, grey when nothing can be drawn here.
+   * The words are its tooltip, with the offset the drawing is placed by under them.
+   */
+  function soundDot(seen) {
+    const said = soundText(seen);
+    const level = state.trouble || !seen.ok ? "off" : !state.framed || seen.far ? "warn" : "ok";
+    const at = frameDetail();
+    return `<span class="sound ${level}" role="img" data-guide="ext.site" aria-label="${esc(said)}" title="${esc(at ? `${said}\n${at}` : said)}"></span>`;
+  }
+
+  /**
+   * The status in words under the header, only while it asks for something: a view
+   * nothing can be drawn on, a tool that draws on a view still placing itself, or
+   * a linked view this map cannot quite reach. Any other time it is the dot's.
+   */
+  function soundLine(seen) {
+    const drawing = state.tool && state.tool !== "refs";
+    const unsettled = !state.framed || seen.far;
+    if (seen.ok && !(drawing && unsettled) && !linkShort()) return "";
+    return `<div class="status ${seen.ok ? "" : "off"}">${icon(seen.ok ? "satellite" : "alert", 14)}<span>${esc(soundText(seen))}</span></div>`;
+  }
+
+  /** Capture, first in the panel, with the position fields an address left out. */
+  function captureBlock() {
+    const parsed = state.parsed;
+    const lost = parsed?.site && (parsed.lat == null || parsed.lon == null);
+    const fields = lost
+      ? `<div class="row" data-guide="ext.position" title="Not in this address: type it, or add it later in Azimut">
+          <input data-act="cap-lat" inputmode="decimal" placeholder="Latitude" value="${esc(state.capLat)}" />
+          <input data-act="cap-lon" inputmode="decimal" placeholder="Longitude" value="${esc(state.capLon)}" />
+        </div>`
+      : "";
+    const off = !parsed?.site || state.capturing ? " disabled" : "";
+    return `<div class="capture">
+      ${fields}
+      ${button("capture", "camera", "Capture an area", false, ` class="primary" data-guide="ext.capture" title="Files a rectangle of this map into Media, with its address and coordinates"${off}`)}
+    </div>`;
+  }
+
+  function troubleText() {
+    if (state.trouble === "unpaired") return "Not paired with Azimut yet.";
+    if (state.trouble === "rejected") return "Azimut turned this pairing down. Paste the token again.";
+    return "Azimut is not answering. Start it, then try again.";
+  }
+
+  /** Why nothing here answers, and the one press that fixes it. */
+  function troubleBlock() {
+    const fix =
+      state.trouble === "down"
+        ? button("retry", "", "Try again", false, ' class="primary"')
+        : button("pair", "", "Pair with Azimut", false, ' class="primary" title="Opens the extension\'s options, where the token goes"');
+    return `<div class="trouble"><p>${esc(troubleText())}</p>${fix}</div>`;
   }
 
   /** The tools that put a shape on the ground, which is the half of the panel
@@ -2249,10 +3652,11 @@
 
   /** Owning up, on whichever map. It used to name Google Earth, where the drift
    *  is worst, but the caveat was never really about that site: it is about what
-   *  these four draw, so it now follows the tool rather than the map. */
-  function betaBadge() {
+   *  these four draw, so it follows the tool rather than the map. Under the tool
+   *  row rather than in the header, where it pushed the case's name out. */
+  function betaLine() {
     if (!BETA_TOOLS.has(state.tool)) return "";
-    return ` <span class="beta" title="Still settling: check what this tool draws against the map">Beta</span>`;
+    return `<div class="beta-line"><span class="beta">Beta</span><span>Still settling: check what it draws against the map.</span></div>`;
   }
 
   /** The status line when geometry is on: where, what it is drawing in, and
@@ -2267,13 +3671,11 @@
   /** The offset itself, on the line that talks about it. It is the number to
    *  read out when a drawing lands somewhere the ground is not, and there is
    *  nowhere else in the panel it appears. */
-  function frameTitle() {
+  function frameDetail() {
     const { x, y } = state.frame;
     const at = `centre at ${x.toFixed(0)}, ${y.toFixed(0)}`;
-    if (state.framed) {
-      return ` title="${at} from the middle of a ${windowSize.w}×${windowSize.h} window"`;
-    }
-    return seeded ? ` title="${at}, from the site table until a zoom measures it"` : "";
+    if (state.framed) return `${at} from the middle of a ${windowSize.w}×${windowSize.h} window`;
+    return seeded ? `${at}, from the site table until a zoom measures it` : "";
   }
 
   // --- what the panel's controls do ------------------------------------------
@@ -2284,7 +3686,15 @@
     const act = target.dataset.act;
     state.note = "";
 
+    // first, and with nothing awaited before it: the note opens only inside the click
+    if (act === "open-note") return openNote();
     if (act === "close") return close();
+    if (act === "capture") return capture();
+    if (act === "retry") return reach();
+    if (act === "pair") {
+      Promise.resolve(api.runtime.sendMessage({ type: "open-options" })).catch(() => {});
+      return;
+    }
     if (act === "link") return toggleLink();
     if (act === "collapse") {
       state.collapsed = !state.collapsed;
@@ -2334,11 +3744,11 @@
       syncArmed();
       return render();
     }
-    if (act === "pin-kind") {
-      if (!tools.pins.setKind(target.dataset.kind)) return;
-      redraw();
+    if (act === "pin-show") {
+      const kind = target.dataset.kind;
+      if (!tools.pins.setShown(kind, !tools.pins.isShown(kind))) return;
       render();
-      return loadPins();
+      return tools.pins.isShown(kind) ? loadPins([kind]) : undefined;
     }
     if (act === "pin-save") return placePin();
     if (act === "pin-cancel") {
@@ -2397,6 +3807,29 @@
         tools.fires.set("first", new Date().toISOString().slice(0, 10));
       }
       redraw();
+      return render();
+    }
+
+    if (act === "geo-fold") {
+      state.scenes.open = !listOpen();
+      if (state.scenes.open) loadScenes();
+      return render();
+    }
+    if (act === "geo-go") return geolocate(target.dataset.video, target.dataset.draft);
+    if (act === "geo-show") {
+      if (state.scenes.geo) showScene(state.scenes.geo);
+      return render();
+    }
+    if (act === "geo-stop") return stopGeolocating();
+    if (act === "geo-proof") return handScene("proof");
+    if (act === "geo-to") return handScene(target.dataset.to);
+    if (act === "geo-gathered") return toggleGathered();
+    if (act === "lead-go") return goToLead(target.dataset.lead);
+    if (act === "lead-remove") return removeLead(target.dataset.lead);
+    if (act === "gth-delete") return askDelete(target.dataset.kind, target.dataset.key);
+    if (act === "gth-confirm") return confirmDelete();
+    if (act === "gth-cancel") {
+      state.scenes.asking = null;
       return render();
     }
 
@@ -2468,6 +3901,9 @@
       refLayer.closePicker();
       tools.refs.clear();
       refLayer.sync();
+      // the scene being geolocated is the other case's, and so is its queue
+      state.scenes = freshScenes();
+      loadScenes();
       state.grids = await loadGrids();
       await loadPins();
       syncArmed();
@@ -2486,7 +3922,18 @@
 
   panel.addEventListener("input", trusted((event) => {
     const act = event.target.dataset.act;
-    if (act === "pin-title") state.pinTitle = event.target.value;
+    if (act === "cap-lat") state.capLat = event.target.value;
+    if (act === "cap-lon") state.capLon = event.target.value;
+    if (act === "pin-title") {
+      state.pinTitle = event.target.value;
+      // File it follows the name as it is typed, without redrawing the field under the cursor
+      const save = panel.querySelector('[data-act="pin-save"]');
+      if (save) {
+        save.disabled = !state.pinTitle.trim();
+        if (save.disabled) save.title = UNNAMED;
+        else save.removeAttribute("title");
+      }
+    }
     if (act === "grid-title") state.gridTitle = event.target.value;
     if (act === "sky-scrub") {
       tools.sky.index = Number(event.target.value);
@@ -2643,6 +4090,16 @@
     redraw();
   }
 
+  /** Esc puts down the drop, which stays armed lead after lead, as its button pressed
+   *  again does; a point half placed goes with it. Any other key is the site's. */
+  function onKey(event) {
+    if (event.key !== "Escape" || !tools.pins.dropping) return;
+    tools.pins.clearDraft();
+    state.pinTitle = "";
+    syncArmed();
+    render();
+  }
+
   // --- lifecycle -------------------------------------------------------------
 
   const listeners = [
@@ -2653,10 +4110,12 @@
     [window, "dblclick", trusted(onDoubleClick), true],
     [window, "wheel", trusted(onWheel), { capture: true, passive: true }],
     [window, "resize", onResize, false],
+    [window, "keydown", trusted(onKey), true],
     [document, "visibilitychange", onShown, false],
     [layer.canvas, "pointerdown", trusted(canvasDown), false],
     [layer.canvas, "pointermove", trusted(canvasMove), false],
     [layer.canvas, "pointerup", trusted(canvasUp), false],
+    [layer.canvas, "pointerleave", trusted(canvasLeave), false],
   ];
   for (const [node, type, fn, opts] of listeners) node.addEventListener(type, fn, opts);
   const poll = setInterval(() => readUrl(), URL_POLL_MS);
@@ -2690,6 +4149,8 @@
     clearTimeout(giveUp);
     clearTimeout(settle);
     clearTimeout(frameQuiet);
+    clearTimeout(regathering);
+    dropLeadListeners();
     if (frame) cancelAnimationFrame(frame);
     for (const [node, type, fn, opts] of listeners) node.removeEventListener(type, fn, opts);
     api.runtime.onMessage.removeListener(onCaptureFrame);
@@ -2705,13 +4166,6 @@
   (async () => {
     await restore();
     render();
-    try {
-      state.units = (await call("GET", "/api/ingest/ping")).units || "metric";
-    } catch (e) {
-      state.note = e.message;
-    }
-    await loadCases();
-    await reofferFires();
-    await readUrl(true);
+    await reach();
   })();
 })();

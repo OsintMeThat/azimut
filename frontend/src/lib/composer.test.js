@@ -3,7 +3,7 @@ import {
   PAD, PANEL_H, GAP, ROW_GAP,
   layoutPanels, layoutPanelsFree, freeNormalizeDelta, panelsBottom,
   panelsBlockHeight, panelHeight, panelScale, captionBand, legendLineHeight, footerBand,
-  docSize, legendColumns, legendRowCount, toSpec, offsetShape, copyShapeSpec, autoLayoutRows, TWEET_GUIDES,
+  docSize, legendColumns, legendRowCount, toSpec, autoLayoutRows, TWEET_GUIDES,
   autoAimed, autoCoords, formatCoords, resolveSourceUrls, autoSource, autoSourceUrls,
   normalizeSources, statedSources,
   proofCoordsText, proofSource, orderedFeatureColors, legendLines,
@@ -22,11 +22,12 @@ import {
   newPaste, pasteBoxes, pasteInsertScale, clampPasteScale, clampPaste,
   surfaces, surfaceHitTest, PASTE_SCALE_MAX, PASTE_SHARE,
   surfaceFrame, pageToSurface, surfaceToPage, pageStepOnSurface, moveShapeToSurface,
+  surfaceShows, holdOnSurface, surfaceCorners,
   withInkOnPage, INK_UNITS,
   specPoints, statePoints, statePanelPoint, MAX_POINTS,
   captureAimed, pointProposed, uncheckedPoints,
   proofCoordsLines, coordsPlateLines, coordsPostLines,
-  footerLines, footerBand,
+  footerLines, footerBand, attributionLine, creditLine, footerLine, imageryCredits, toSpec, FOOTER_LINE,
 } from './composer.js';
 
 // natural is [width, height]; PANEL_H drives the per-row scale.
@@ -421,6 +422,31 @@ describe('toSpec — persistence of layout', () => {
     expect(spec.panels.map((p) => p.row)).toEqual([0, 1]);
   });
 
+  it('never writes the scene, which Inspect states and the save keeps', () => {
+    // A copy held since the proof was opened would write an older time back over
+    // one changed in Inspect meanwhile: the save keeps the one on disk instead.
+    const scene = { video: 'media/clip.mp4', start: 2, end: 9, draft: null };
+    expect(toSpec({ title: 'T', panels: [], shapes: [], scene })).not.toHaveProperty('scene');
+  });
+
+  it('writes the scene badge only when asked, so a proof that never asked saves as it did', () => {
+    const plain = toSpec({ title: 'T', panels: [], shapes: [] });
+    expect(plain).not.toHaveProperty('sceneBadge');
+    expect(toSpec({ title: 'T', panels: [], shapes: [], sceneBadge: false })).toEqual(plain);
+    expect(toSpec({ title: 'T', panels: [], shapes: [], sceneBadge: true }).sceneBadge).toBe(true);
+    // a style taken from a proof states the proof's answer, which a template then carries
+    expect(templateFromProof({ panels: [], sceneBadge: true }).sceneBadge).toBe(true);
+    expect(templateFromProof({ panels: [] }).sceneBadge).toBe(false);
+  });
+
+  it('writes the Azimut mark only when it is on, so a proof from before saves as it did', () => {
+    const plain = toSpec({ title: 'T', panels: [], shapes: [] });
+    expect(plain).not.toHaveProperty('azimutMark');
+    expect(toSpec({ title: 'T', panels: [], shapes: [], azimutMark: null })).toEqual(plain);
+    expect(toSpec({ title: 'T', panels: [], shapes: [], azimutMark: { anchor: 'tl', show: 'logo' } }).azimutMark)
+      .toEqual({ anchor: 'tl', show: 'logo', size: 28 });
+  });
+
   it('stores a blank footer as null so the automatic attribution shows', () => {
     const proof = { title: 'T', footer: '   ', panels: [], shapes: [] };
     expect(toSpec(proof).footer).toBeNull();
@@ -610,61 +636,6 @@ describe('autoLayoutRows — magic tweet fit', () => {
     });
     expect(tight).toEqual([0, 1, 1]);
     expect(wide).toEqual([0, 0, 1]);
-  });
-});
-
-describe('copyShapeSpec — clipboard copy of any shape kind', () => {
-  it('strips the id from the copy', () => {
-    const out = copyShapeSpec({ id: 's1', kind: 'rect', panel: 'p1', color: '#fff', x: 1, y: 2, w: 3, h: 4 });
-    expect(out).not.toHaveProperty('id');
-    expect(out).toEqual({ kind: 'rect', panel: 'p1', color: '#fff', x: 1, y: 2, w: 3, h: 4 });
-  });
-
-  // The regression: line/arrow/curve/freehand keep their geometry in a `points` array, so
-  // the copy must carry the full array (a shallow spread once left it proxied and
-  // the browser refused to clone it, silently breaking copy for those kinds).
-  it('copies the whole points array of line / arrow / curve / freehand kinds', () => {
-    for (const kind of ['line', 'arrow', 'curve', 'freehand']) {
-      const out = copyShapeSpec({ id: 's', kind, panel: 'p1', color: '#fff', points: [0, 0, 10, 20, 30, 40] });
-      expect(out).toEqual({ kind, panel: 'p1', color: '#fff', points: [0, 0, 10, 20, 30, 40] });
-    }
-  });
-
-  it('detaches deeply — mutating the source leaves the copy untouched', () => {
-    const src = { id: 's', kind: 'arrow', panel: 'p1', color: '#fff', points: [0, 0, 5, 5] };
-    const out = copyShapeSpec(src);
-    src.points[0] = 999;
-    src.color = '#000';
-    expect(out.points[0]).toBe(0);
-    expect(out.color).toBe('#fff');
-  });
-});
-
-describe('offsetShape — copy / paste / duplicate', () => {
-  it('nudges x/y kinds (box, ellipse, text) down-right and drops the id', () => {
-    const rect = { id: 's1', kind: 'rect', panel: 'p1', color: '#fff', x: 10, y: 20, w: 5, h: 5 };
-    const out = offsetShape(rect, 26);
-    expect(out).not.toHaveProperty('id');
-    expect(out).toMatchObject({ x: 36, y: 46, w: 5, h: 5, panel: 'p1' });
-  });
-
-  it('shifts every vertex of points-based kinds', () => {
-    const line = { id: 's2', kind: 'line', panel: 'p1', color: '#fff', points: [0, 0, 100, 40] };
-    const out = offsetShape(line, 10);
-    expect(out.points).toEqual([10, 10, 110, 50]);
-  });
-
-  it('takes a step per axis, for a page step read on a turned panel', () => {
-    const line = { kind: 'line', panel: 'p1', points: [0, 0, 100, 40] };
-    expect(offsetShape(line, 3, -2).points).toEqual([3, -2, 103, 38]);
-    expect(offsetShape({ kind: 'rect', x: 1, y: 1 }, 3, -2)).toMatchObject({ x: 4, y: -1 });
-  });
-
-  it('deep-clones so the source is untouched', () => {
-    const src = { id: 's3', kind: 'curve', panel: 'p1', points: [1, 2, 3, 4] };
-    const out = offsetShape(src, 5);
-    out.points[0] = 999;
-    expect(src.points[0]).toBe(1);
   });
 });
 
@@ -1588,6 +1559,10 @@ describe('templateFromProof — a content-free house style', () => {
       fontBold: true,
       signature: { anchor: 'br', dx: 5, dy: 0, scale: 0.12, opacity: 0.9 },
       signatureText: { anchor: 'tr', dx: 0, dy: 0, size: 44, color: '#ffffff', opacity: 1 },
+      // what the proof answers for its scene time, its credits and the Azimut mark
+      sceneBadge: false,
+      footerCredits: false,
+      azimutMark: null,
       palette: ['#123456', '#ff5252', '#40c4ff'],
     });
     expect(t).not.toHaveProperty('panels');
@@ -2243,6 +2218,76 @@ describe('the coordinates a plate prints', () => {
 });
 
 
+describe('the credits a proof keeps, and prints when asked', () => {
+  const DEM = 'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 '
+    + 'provided under COPERNICUS by the European Union and ESA; all rights reserved';
+  const panels = [
+    { meta: { kind: 'satellite', attribution: '© Copernicus Sentinel data / Sentinel Hub', imagery_date: '2024-07-01' } },
+    { meta: { kind: 'satellite', attribution: 'Esri, Vantor, Earthstar Geographics, and the GIS User Community' } },
+    { meta: { kind: 'satellite', attribution: 'Esri, Vantor, Earthstar Geographics, and the GIS User Community' } },
+    { meta: { kind: 'horizon', attribution: '© Mapterhorn · OpenFreeMap © OpenMapTiles' } },
+    { meta: { kind: 'satellite', attribution: 'Map data ©2026 Google' } },
+    { meta: { kind: 'media', source_url: 'https://x.com/a/1' } },
+  ];
+  const CREDITS = [
+    'Contains modified Copernicus Sentinel data 2024',
+    'Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+    `© Mapterhorn (mapterhorn.com/attribution), ${DEM}`,
+    'OpenFreeMap © OpenMapTiles',
+    'Map data ©2026 Google',
+  ].join(' · ');
+
+  it('names every panel\'s imagery once, in today\'s words, without the app', () => {
+    expect(imageryCredits(panels)).toBe(CREDITS);
+    expect(imageryCredits([])).toBe('');
+  });
+
+  it('credits a post with the panels\' imagery, then the app', () => {
+    expect(attributionLine(panels)).toBe(`${CREDITS} · Composed with Azimut`);
+    expect(attributionLine([])).toBe('Composed with Azimut');
+  });
+
+  it('prints the clean default line when the switch is off, as a proof saved before it reads', () => {
+    expect(FOOTER_LINE).toBe('Composed with Azimut');
+    expect(creditLine({ panels })).toBe('Composed with Azimut');
+    expect(creditLine({ panels, footerCredits: false })).toBe('Composed with Azimut');
+    expect(footerLine({ panels })).toBe('Composed with Azimut');
+  });
+
+  it('appends the panels\' credits after the line when the switch is on', () => {
+    expect(creditLine({ panels, footerCredits: true })).toBe(`Composed with Azimut · ${CREDITS}`);
+    // nothing to add, nothing added
+    expect(creditLine({ panels: [], footerCredits: true })).toBe('Composed with Azimut');
+  });
+
+  it('keeps the analyst\'s own line first, the credits after it when asked', () => {
+    expect(creditLine({ panels, footer: '  Imagery © Esri  ' })).toBe('Imagery © Esri');
+    expect(creditLine({ panels, footer: 'Analysis: A. Team', footerCredits: true }))
+      .toBe(`Analysis: A. Team · ${CREDITS}`);
+    // the line is what the analyst edits, never the credits after it
+    expect(footerLine({ panels, footer: 'Analysis: A. Team', footerCredits: true })).toBe('Analysis: A. Team');
+  });
+
+  it('saves the switch with the proof, off unless ticked', () => {
+    const base = { title: 'P', panels: [], points: [], shapes: [] };
+    expect(toSpec(base).footerCredits).toBe(false);
+    expect(toSpec({ ...base, footerCredits: true }).footerCredits).toBe(true);
+  });
+
+  it('prints the credit line over as many lines as the page cuts it into, after the coordinates', () => {
+    const cut = (text) => text.split(' · ');
+    const proof = { panels: panels.slice(0, 2), points: [{ coords: '1, 2' }], footerCoords: true, footerCredits: true };
+    expect(footerLines(proof, 'dd', cut)).toEqual([
+      '1, 2',
+      'Composed with Azimut',
+      'Contains modified Copernicus Sentinel data 2024',
+      'Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+    ]);
+    expect(footerLines({ ...proof, footerCredits: false }, 'dd', cut)).toEqual(['1, 2', 'Composed with Azimut']);
+  });
+});
+
+
 describe('a house style and the footer switches', () => {
   it('carries both, so a saved style keeps what the plate prints', () => {
     const t = templateFromProof({ panels: [], footerCoords: true, footerText: false });
@@ -2319,4 +2364,140 @@ describe('a proof\'s typeface', () => {
     expect(toSpec({ title: 't', panels: [], shapes: [], font: 'oxanium', fontBold: false }))
       .toMatchObject({ font: 'oxanium', fontBold: false });
   });
+});
+
+describe('a template and the scene keys', () => {
+  it('leaves the scene time and the credits alone when a style says nothing of them', () => {
+    const proof = { panels: [], shapes: [], sceneBadge: true, footerCredits: true };
+    applyProofStyle(proof, { bg: '#101418' });
+    expect(proof).toMatchObject({ sceneBadge: true, footerCredits: true });
+    applyProofStyle(proof, { bg: '#101418', sceneBadge: null, footerCredits: null });
+    expect(proof).toMatchObject({ sceneBadge: true, footerCredits: true });
+  });
+
+  it('sets them when the style states them, off as well as on', () => {
+    const proof = { panels: [], shapes: [], sceneBadge: true, footerCredits: false };
+    applyProofStyle(proof, { sceneBadge: false, footerCredits: true });
+    expect(proof).toMatchObject({ sceneBadge: false, footerCredits: true });
+  });
+
+  it('keeps null for a style from before them, and reads nothing else as a choice', () => {
+    expect(normalizeProofStyle({})).toMatchObject({ sceneBadge: null, footerCredits: null, azimutMark: null });
+    expect(normalizeProofStyle({ sceneBadge: 'yes', footerCredits: 1 })).toMatchObject({ sceneBadge: null, footerCredits: null });
+  });
+
+  it('carries the Azimut mark whole, like the rest of the signature', () => {
+    const marked = { panels: [], shapes: [] };
+    applyProofStyle(marked, { azimutMark: { anchor: 'tl', show: 'name', size: 40 } });
+    expect(marked.azimutMark).toEqual({ anchor: 'tl', show: 'name', size: 40 });
+    // a style that signs without it takes it off, as one without a logo takes the logo off
+    applyProofStyle(marked, { bg: '#000000' });
+    expect(marked.azimutMark).toBeNull();
+  });
+
+  it('goes through a template and back unchanged, the mark and both switches included', () => {
+    const original = {
+      panels: [], shapes: [], sceneBadge: true, footerCredits: true, azimutMark: { anchor: 'br', show: 'logo', size: 34 },
+    };
+    const target = { panels: [], shapes: [] };
+    applyProofStyle(target, templateFromProof(original));
+    expect(templateFromProof(target)).toEqual(templateFromProof(original));
+  });
+});
+
+describe('a surface cut square to the page', () => {
+  // 640×360 turned 30°, cut to a 200×100 window whose middle is 40 right of the picture's
+  const cut = { x: -60, y: -50, w: 200, h: 100 };
+  const item = { id: 'p1', natural: [200, 100], sourceNatural: [640, 360], rotation: 30, cut };
+  const entry = { id: 'p1', item, box: { x: 10, y: 20, w: 400, h: 200, scale: 2 } };
+  const close = (p, q) => {
+    expect(p.x).toBeCloseTo(q.x, 6);
+    expect(p.y).toBeCloseTo(q.y, 6);
+  };
+
+  it('lays the picture out so the cut fills its box', () => {
+    const frame = surfaceFrame(entry);
+    // the picture's middle is 40 units left of the box's, at scale 2
+    close(frame.middle, { x: 10 + 200 - 80, y: 20 + 100 });
+    close(surfaceToPage({ x: 320, y: 180 }, frame), frame.middle);
+    // the cut's corners are the box's corners
+    const corners = surfaceCorners(frame);
+    close(corners[0], { x: 10, y: 20 });
+    close(corners[2], { x: 410, y: 220 });
+    close(pageToSurface(surfaceToPage({ x: 37, y: 81 }, frame), frame), { x: 37, y: 81 });
+  });
+
+  it('answers over what the cut keeps and nowhere else', () => {
+    const frame = surfaceFrame(entry);
+    // inside the box, on the picture
+    expect(surfaceHitTest([entry], { x: 200, y: 120 })?.id).toBe('p1');
+    // on the picture but cut away, left of the box
+    const away = pageToSurface({ x: 5, y: 120 }, frame);
+    expect(away.x > 0 && away.x < 640 && away.y > 0 && away.y < 360).toBe(true);
+    expect(surfaceShows(away, frame)).toBe(false);
+    expect(surfaceHitTest([entry], { x: 5, y: 120 })).toBeNull();
+  });
+
+  it('holds a mark inside the cut, then on the picture', () => {
+    const frame = surfaceFrame(entry);
+    const held = holdOnSurface(pageToSurface({ x: 0, y: 120 }, frame), frame);
+    close(surfaceToPage(held, frame), { x: 10, y: 120 });
+    expect(holdOnSurface({ x: 900, y: 900 }, surfaceFrame({ ...entry, item: { ...item, cut: null } })))
+      .toEqual({ x: 640, y: 360 });
+  });
+
+  it('fills the row with the cut, the way a crop does', () => {
+    const [box] = layoutPanels([{ ...item, scale: 1 }]);
+    expect(box.h).toBeCloseTo(PANEL_H, 6);
+    expect(box.w).toBeCloseTo(PANEL_H * 2, 6);
+    expect(panelScale({ ...item, scale: 1 })).toBeCloseTo(PANEL_H / 100, 6);
+  });
+
+  it('saves a cut beside the turn and leaves it out where there is none', () => {
+    const spec = toSpec({ title: 'T', panels: [{ ...item, src: 'a.png' }], shapes: [] });
+    expect(spec.panels[0]).toMatchObject({ natural: [640, 360], rotation: 30, cut });
+    expect(spec.panels[0]).not.toHaveProperty('crop');
+    const plain = toSpec({ title: 'T', panels: [{ id: 'p1', src: 'a.png', natural: [640, 360], rotation: 30 }], shapes: [] });
+    expect(plain.panels[0]).not.toHaveProperty('cut');
+  });
+});
+
+describe('a proof saved before cuts existed', () => {
+  // today's shape, as a build without cuts wrote it: a panel turned and cropped
+  // along its own edges, an overlay turned, and marks measured from the crop
+  const saved = {
+    azimut_proof: 1,
+    ink: 'page',
+    title: 'Old proof',
+    panels: [{
+      id: 'p1', src: 'media/a.png', caption: '', row: 0, scale: 1, x: null, y: null,
+      natural: [1200, 800], meta: {}, frame: null,
+      crop: { x: 100, y: 200, w: 500, h: 300 }, rotation: 37.5,
+    }],
+    pastes: [{
+      id: 'x1', asset: 'a1.png', natural: [800, 400], x: 12, y: 34, scale: 0.25, frame: null, rotation: -12,
+    }],
+    shapes: [{ id: 's1', kind: 'rect', panel: 'p1', x: 40, y: 30, w: 80, h: 50, color: '#ff5252' }],
+  };
+
+  it('reads, lays out and saves back the same document', () => {
+    const hydrated = {
+      ...saved,
+      panels: saved.panels.map((p) => ({ ...p, sourceNatural: p.natural, natural: [500, 300] })),
+      pastes: saved.pastes.map((p) => ({ ...p, sourceNatural: p.natural })),
+    };
+    const spec = toSpec(hydrated);
+    expect(spec.panels[0]).toEqual(saved.panels[0]);
+    expect(spec.pastes[0]).toEqual(saved.pastes[0]);
+    expect(spec.shapes).toEqual(saved.shapes);
+    // drawn where it always was: the box's middle is the crop's middle
+    const frame = surfaceFrame(surfaces(hydrated).find((one) => one.id === 'p1'));
+    expect(frame.outline).toBeNull();
+    close(frame.middle, { x: frame.box.x + frame.box.w / 2, y: frame.box.y + frame.box.h / 2 });
+  });
+
+  function close(p, q) {
+    expect(p.x).toBeCloseTo(q.x, 6);
+    expect(p.y).toBeCloseTo(q.y, 6);
+  }
 });

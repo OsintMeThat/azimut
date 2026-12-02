@@ -14,8 +14,21 @@ describe('one map’s layers', () => {
   it('lists every catalogue layer as a chip, whatever is on', () => {
     const layers = createLayerSet({ fireKey: keyed() });
     expect(layers.rows().map((row) => row.id)).toEqual([
-      'boundaries', 'placenames', 'roads', 'railway', 'power', 'seamarks', 'gpstraces', 'firms', 'nightlights', 'saved',
+      'boundaries', 'placenames', 'roads', 'railway', 'power', 'seamarks', 'gpstraces', 'firms', 'nightlights', 'places',
+      'places-names', 'media',
     ]);
+  });
+
+  it('rests the Names switch under Places while Places is off, and draws it nowhere', () => {
+    const layers = createLayerSet({ fireKey: keyed(), initial: ['places-names'] });
+    expect(layers.rows().find((row) => row.id === 'places-names')).toMatchObject({
+      of: 'places', on: true, disabled: true, title: 'Shown with Places',
+    });
+    layers.toggle('places');
+    expect(layers.rows().find((row) => row.id === 'places-names')).toMatchObject({ of: 'places', on: true });
+    expect(layers.rows().find((row) => row.id === 'places-names').disabled).toBeUndefined();
+    // the tool writes the names on its own marks: no tile layer is asked for
+    expect(layers.overlays).toEqual([]);
   });
 
   it('switches a layer from its chip', () => {
@@ -32,9 +45,9 @@ describe('one map’s layers', () => {
   });
 
   it('leaves the case’s saved work to the tool, which draws it itself', () => {
-    const layers = createLayerSet({ fireKey: keyed(), initial: ['saved'] });
+    const layers = createLayerSet({ fireKey: keyed(), initial: ['places'] });
     expect(layers.overlays).toEqual([]);
-    expect(layers.rows({ saved: { detail: '4' } }).find((row) => row.id === 'saved')).toMatchObject({ on: true, detail: '4' });
+    expect(layers.rows({ places: { detail: '4' } }).find((row) => row.id === 'places')).toMatchObject({ on: true, detail: '4' });
   });
 
   it('asks a layer’s questions under its row only once it is on, as the Map does', () => {
@@ -92,6 +105,7 @@ describe('one map’s layers', () => {
   it('puts back what was kept but the fire and night layers, so nothing reaches NASA on the next visit', () => {
     const layers = createLayerSet({ fireKey: keyed(), initial: ['boundaries'] });
     layers.restore(['firms', 'roads', 'nightlights', 'saved', 'labels']);
-    expect(layers.ids).toEqual(['roads', 'saved']);
+    // the old Saved work layer comes back as the case's two
+    expect(layers.ids).toEqual(['roads', 'places', 'media']);
   });
 });

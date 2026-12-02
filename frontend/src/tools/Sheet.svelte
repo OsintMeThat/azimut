@@ -117,7 +117,11 @@
   import { appendRows } from '../lib/sheetAppend.js';
   import { linkRows, looksLikeLinks, parseBlock, pasteBlock, toBlock } from '../lib/sheetClipboard.js';
   import { describeDiff, diffTables, sameTable } from '../lib/sheetDiff.js';
-  import { exportCsv, provenance, revealSheetExports, toMarkdown, viewTable } from '../lib/sheetExport.js';
+  import {
+    exportCsv, provenance, revealSheetExports, toMarkdown, viewNoteTable, viewTable,
+  } from '../lib/sheetExport.js';
+  import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import PutInNote from '../components/PutInNote.svelte';
   import { cellsEntry, createSheetHistory, snapshotEntry } from '../lib/sheetHistory.js';
   import { checkLinks, chunk, readVerdicts, urlsInColumn } from '../lib/sheetLinks.js';
   import {
@@ -132,12 +136,15 @@
     nearbyPairs,
     parseLatLon,
     parseWhen,
-    pictureRef,
+    cellPicture,
+    cellWords,
+    pictureLinks,
     precisionMetres,
     readsCell,
     suggestProgressColumn,
     tickState,
   } from '../lib/sheetRoles.js';
+  import { EXPECTS, EXPECTS_TITLE, sheetExpects, sheetSays } from '../lib/cellHints.js';
   import { backLinks, rowLabel, rowTargets } from '../lib/sheetRows.js';
   import { SHEET_TEMPLATES, sheetTemplate, templateMeta } from '../lib/sheetTemplates.js';
   import { canBuild, columnKinds } from '../lib/sheetBuild.js';
@@ -161,13 +168,15 @@
   import SheetLegend from '../components/SheetLegend.svelte';
   import SheetAnchors from '../components/SheetAnchors.svelte';
   import SheetToCase from '../components/SheetToCase.svelte';
+  import SheetMapDialog from '../components/SheetMapDialog.svelte';
+  import { undoSheetUpdate, updatedWords } from '../lib/sheetMap.js';
   import SheetBuildProofs from '../components/SheetBuildProofs.svelte';
   import SheetMove from '../components/SheetMove.svelte';
   import SheetRowMenu from '../components/SheetRowMenu.svelte';
   import SheetRowPanel from '../components/SheetRowPanel.svelte';
   import { shortcut } from '../lib/keys.js';
   import { middleClickPaste } from '../lib/clipboardPaste.js';
-  import { carriesOutsideFiles, leftZone } from '../lib/drag.js';
+  import { carriesEntities, carriesOutsideFiles, droppedEntities, leftZone } from '../lib/drag.js';
 
   const HEAD_H = 32;
   /** How long the two lines above the grid may be. Mirrors `engine/sheets.MAX_DESCRIPTION`,
@@ -307,6 +316,10 @@
   /** Entity id → what it is called, for the pieces a row carries. Presentation only: the
    *  sidecar holds ids, and this is what the read answers so the panel can name them. */
   let pieces = $state({});
+  /** Entity id → what a `picture` cell linking it draws: its label, image or video, and the
+   *  case file of its thumbnail (`engine/sheets.picture_info`). Answered by the read and by
+   *  every save, and asked for a link the grid has just made. */
+  let pictures = $state({});
   /** The two lines above the grid, while they are being written. */
   let describing = $state(false);
   let describeText = $state('');
@@ -331,6 +344,8 @@
   let appending = $state(false);
   /** A geocoding pass being set up: `{ index, mode }`, forward or reverse. */
   let geocoding = $state(null);
+  /** Show on a map: the dialog that makes a layer of this sheet's rows (`components/SheetMapDialog.svelte`). */
+  let mapping = $state(false);
   /** Which way to hand the sheet over, when that menu is open. */
   let exportOpen = $state(false);
   let exportAnchor = $state(null);
@@ -499,8 +514,33 @@
         uiState.openSheet = null;
         open(asked);
       }
+      if (!openId) void followBuilt(id);
     } catch {
       sheets = [];
+    }
+  }
+
+  /**
+   * On the home, each worklist the case built is brought level with it from its file, so
+   * the list counts what the case holds. Cheap: a worklist the case has nothing new for
+   * answers `unchanged` and nothing is written. An open sheet follows the case itself.
+   */
+  let following = false;
+  async function followBuilt(id) {
+    const built = sheets.filter((sheet) => sheet.shape);
+    if (following || !built.length) return;
+    following = true;
+    try {
+      const answers = await Promise.all(
+        built.map((sheet) => api.post(`/api/cases/${id}/sheets/${sheet.id}/refresh`, {}).catch(() => null)),
+      );
+      if (id !== caseId || openId || !answers.some((answer) => answer?.status === 'saved')) return;
+      const again = await api.get(`/api/cases/${id}/sheets`);
+      if (id === caseId && !openId) sheets = again.sheets ?? sheets;
+    } catch {
+      // The list stands as it was read.
+    } finally {
+      following = false;
     }
   }
 
@@ -611,6 +651,7 @@
       openId = id;
       settlePlace('sheet', place(), { navigate: true });
       rememberOpened(caseId, id);
+      void syncWithCase();
     } catch (error) {
       toast(error.message || 'This sheet could not be opened.', 'danger');
     } finally {
@@ -636,6 +677,7 @@
     // the entity is renamed — and merged rather than replaced, since a save answers no
     // pieces and one attached a second ago would lose its name.
     if (sheet.pieces) pieces = { ...pieces, ...sheet.pieces };
+    if (sheet.pictures) pictures = { ...pictures, ...sheet.pictures };
     if (reset) {
       resetView();
       history.reset();
@@ -906,6 +948,7 @@
         table = { columns: saved.columns, rows: saved.rows };
         assigned = false;
       }
+      if (saved.pictures) pictures = { ...pictures, ...saved.pictures };
       saveState = 'saved';
     } catch (error) {
       saveState = 'failed';
@@ -1261,7 +1304,15 @@
    * the media entity so the graph knows the row rests on it.
    */
   function onDrop(event) {
-    if (!carriesOutsideFiles(event)) return;
+    if (!carriesOutsideFiles(event)) {
+      const dropped = droppedEntities(event);
+      const cell = event.target?.closest?.('[data-row]');
+      const row = Number(cell?.dataset?.row ?? -1);
+      if ((!dropped.ids.length && !dropped.paths.length) || row < 0) return;
+      event.preventDefault();
+      void linkDropped(row, Number(cell.dataset.column), dropped);
+      return;
+    }
     event.preventDefault();
     dropping = false;
     const file = event.dataTransfer?.files?.[0];
@@ -1820,6 +1871,14 @@
     return !readsCell(role, table.rows[rowIndex][column.index]);
   }
 
+  /** What a cell of a date or number column says of itself (`lib/cellHints.js`): an example
+   *  when empty, why it does not read, or how the chart reads it when written otherwise.
+   *  null where the column expects neither, or the app writes it. */
+  function cellSaysAt(rowIndex, column) {
+    if (appFilled(column.name)) return null;
+    return sheetSays(roles[column.name], table.rows[rowIndex][column.index]);
+  }
+
   /** The unit to write after this cell, or nothing. Only where the column asked for it
    *  in the cells, and never after an empty one: a blank means unknown, and `%` on its
    *  own would be a reading of a cell nobody has filled. */
@@ -2341,44 +2400,88 @@
   const refreshable = $derived(Object.keys(meta.built ?? {}).length > 0);
   /** Which of the two built shapes: one row per imported file, or one per proof. */
   const builtFiles = $derived(meta.roles?.File?.kind === 'locked');
-  let refreshing = $state(false);
+  /** What the last refresh did, said for a few seconds beside the search. */
+  let synced = $state('');
+  let syncedTimer = null;
+  let syncing = false;
+  let syncAgain = null;
 
   /**
-   * Bring a proofs sheet level with the case, on a press.
+   * Bring a sheet built out of the case level with it, by itself.
    *
-   * Never on open. A sheet that rewrites itself when it is looked at is a sheet whose file
-   * moves under an analyst who only wanted to read it, and it would fight the stamp — which
-   * exists precisely so two readers of one file cannot silently overwrite each other.
+   * Run when the sheet opens and whenever the case changes under it: a proof filed or a
+   * file imported elsewhere lands in `My geolocations` or `Files to geolocate` without a
+   * press. It is safe to run unasked because the server writes only on a real change and
+   * answers `unchanged` otherwise, adds and restates only what the case owns, and keeps
+   * the stamp (`api/sheets.refresh_sheet`).
    *
-   * Nothing is ever removed here. A proof deleted since the build keeps its row and says NO
-   * in its `In case` column: the notes on that row are the analyst's, and throwing them away
-   * to tidy the table is not a decision this button gets to make.
+   * What the grid holds is written first, so the refresh reads the table the analyst sees.
+   * It waits while a cell is being typed in or a conflict stands: both are the analyst's.
+   * A file that moved on disk is read again by the server, which answers the table it
+   * refreshed, and the grid takes it as it takes a reload.
    */
-  async function refreshFromCase() {
-    if (refreshing || !openId) return;
-    refreshing = true;
+  async function syncWithCase() {
+    if (!refreshable || !openId || !caseId || syncing) return;
+    syncing = true;
+    const id = openId;
     try {
-      const answer = await api.post(`/api/cases/${caseId}/sheets/${openId}/refresh`, {
+      await flush();
+      if (openId !== id || conflict) return;
+      if (editing || saveState === 'dirty' || saveState === 'failed') {
+        // Somebody is typing: come back once they have stopped.
+        clearTimeout(syncAgain);
+        syncAgain = setTimeout(() => void syncWithCase(), 3000);
+        return;
+      }
+      const sent = revision;
+      const answer = await api.post(`/api/cases/${caseId}/sheets/${id}/refresh`, {
         columns: table.columns,
         rows: table.rows,
         meta,
         stamp,
       });
-      adopt({ ...answer, title });
-      await reloadCase();
-      const said = [
-        answer.added ? `${answer.added} row${answer.added === 1 ? '' : 's'} added` : '',
-        answer.gone
-          ? `${answer.gone} ${builtFiles ? 'file' : 'proof'}${answer.gone === 1 ? '' : 's'} no longer in the case`
-          : '',
-      ].filter(Boolean);
-      toast(said.length ? `${said.join(', ')}.` : 'Already level with the case.');
-    } catch (error) {
-      toast(error.message || 'This sheet could not be refreshed.', 'danger');
+      if (openId !== id || answer.status !== 'saved') return;
+      if (revision !== sent) {
+        // A cell typed while the refresh was out: the file holds the refresh, the grid the
+        // keystroke. The grid's next save writes what it holds, and the refresh after it
+        // adds the rows again.
+        stamp = answer.stamp ?? stamp;
+        clearTimeout(syncAgain);
+        syncAgain = setTimeout(() => void syncWithCase(), 1500);
+        return;
+      }
+      adopt({ ...answer, title }, { reset: Boolean(answer.reread) });
+      tellSynced(answer.added ?? 0);
+    } catch {
+      // A refresh that could not run leaves the sheet as it was; the next change tries again.
     } finally {
-      refreshing = false;
+      syncing = false;
     }
   }
+
+  /** Say what the refresh did, beside the search for a few seconds, and in a toast when it
+   *  added rows: those are worth hearing about from another tool. */
+  function tellSynced(added) {
+    const rows = `${added} row${added === 1 ? '' : 's'}`;
+    synced = added ? `${rows} added` : 'Up to date with the case';
+    if (added) toast(`${title}: ${rows} added from the case.`);
+    clearTimeout(syncedTimer);
+    syncedTimer = setTimeout(() => (synced = ''), 4000);
+  }
+
+  // The case changed under the open sheet: a proof filed, a file imported, anywhere.
+  let syncedRev = untrack(() => caseState.rev);
+  $effect(() => {
+    const rev = caseState.rev;
+    if (rev === syncedRev) return;
+    syncedRev = rev;
+    untrack(() => void syncWithCase());
+  });
+
+  $effect(() => () => {
+    clearTimeout(syncedTimer);
+    clearTimeout(syncAgain);
+  });
 
   function previewBuild(declaration) {
     return api.post(`/api/cases/${caseId}/sheets/${openId}/proofs/preview`, {
@@ -2993,20 +3096,41 @@
    * timestamp are twelve rows nobody can check a week later, and `12 of 468` read without
    * seeing that a filter was on is a sample presented as a set.
    */
+  /** The lines quoted above a copied table: the sheet, how many rows of how many, the filter, the sort and when. */
+  function viewSaid() {
+    return provenance({
+      caseName: caseState.current?.name ?? '',
+      sheet: title,
+      filter: chips.map((chip) => chip.label).join(' · '),
+      sort: meta.sort ? `${meta.sort.column}${meta.sort.desc ? ', descending' : ''}` : '',
+      shown: shown.length,
+      total: table.rows.length,
+      at: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * The rows on screen as a table in the pinned note: the table Copy writes, with a cell
+   * linked to a case record cited, so it is numbered in the PDF, and cut at a size a
+   * report reads, with a line saying so.
+   */
+  const viewOffer = {
+    id: 'table',
+    label: 'This view',
+    hint: 'The rows on screen as a table, linked cells cited',
+    icon: 'table',
+    put: async () => {
+      if (!openId || !shown.length) throw new Error('No row on screen');
+      const linkOf = (index, column) => linkAt(meta, rowKey(table.columns, table.rows[index]), column.name);
+      return { text: viewNoteTable(table, drawn, shown, { linkOf, said: viewSaid() }) };
+    },
+  };
+  offerPuts('sheet', () => (openId && shown.length ? [viewOffer] : []));
+  $effect(() => () => withdrawNote('sheet'));
+
   async function copyMarkdown() {
     exportOpen = false;
-    const text = toMarkdown(
-      viewTable(table, drawn, shown),
-      provenance({
-        caseName: caseState.current?.name ?? '',
-        sheet: title,
-        filter: chips.map((chip) => chip.label).join(' · '),
-        sort: meta.sort ? `${meta.sort.column}${meta.sort.desc ? ', descending' : ''}` : '',
-        shown: shown.length,
-        total: table.rows.length,
-        at: new Date().toISOString(),
-      }),
-    );
+    const text = toMarkdown(viewTable(table, drawn, shown), viewSaid());
     try {
       await navigator.clipboard.writeText(text);
       toast(`${shown.length} ${shown.length === 1 ? 'row' : 'rows'} copied as a table`);
@@ -3175,6 +3299,26 @@
       return;
     }
     toMap(name, batchIndices);
+  }
+
+  /** A layer made from this sheet: the Map takes it, switched on and framed on its points. */
+  function madeLayer(row) {
+    mapping = false;
+    const off = row.made?.unplaced ?? 0;
+    toast(`Layer “${row.title}” made: ${row.made?.points ?? row.features} points${off ? `, ${off} ${off === 1 ? 'row' : 'rows'} with no place left off` : ''}.`, 'ok');
+    uiState.mapLayerFit = { name: row.name, bbox: row.bbox, row };
+    uiState.tool = 'satellite';
+  }
+
+  /** An existing layer brought level with this sheet from the dialog; the Map reads it again when shown. */
+  function updatedLayer(answer) {
+    mapping = false;
+    const asked = caseId;
+    toast(updatedWords(answer.updated, answer.unplaced_count), 'ok', 8000, {
+      label: 'Undo',
+      onClick: () => undoSheetUpdate(asked, answer.name, answer.undo).then(
+        () => toast('Update undone', 'ok'), (error) => toast(error?.message || 'The update could not be undone', 'danger')),
+    });
   }
 
   function batchToTimeline() {
@@ -3608,6 +3752,64 @@
     });
   }
 
+  /** The ids already asked about, pictures or not, so a link to a place is asked once. */
+  const askedPictures = new Set();
+
+  // A picture column's links the grid cannot draw yet: one just made with the `@` picker,
+  // or a column just given the picture role. Asked once each, so the thumbnail shows
+  // before the next read.
+  $effect(() => {
+    const missing = pictureLinks(meta).filter((id) => !pictures[id] && !askedPictures.has(id));
+    if (missing.length) untrack(() => void learnPictures(missing));
+  });
+
+  /** What these linked pictures draw. */
+  async function learnPictures(ids) {
+    const wanted = ids.filter((id) => id && !pictures[id] && !askedPictures.has(id));
+    if (!wanted.length || !openId || !caseId) return;
+    for (const id of wanted) askedPictures.add(id);
+    try {
+      const answer = await api.post(`/api/cases/${caseId}/sheets/${openId}/pictures`, { ids: wanted });
+      pictures = { ...pictures, ...(answer.pictures ?? {}) };
+    } catch {
+      // The cell keeps its words and its link; the next read draws the picture.
+    }
+  }
+
+  /**
+   * A picture of the case dropped on a cell: one from the Media library, or a file or a
+   * proof pulled out of the case sidebar or Files. The cell links it, as the `@` picker
+   * would, and an empty cell takes its name.
+   */
+  async function linkDropped(rowIndex, columnIndex, dropped) {
+    const at = pictureColumn(columnIndex);
+    if (at === -1) {
+      toast('Declare a column a picture first, then drop the image on it.', 'danger');
+      return;
+    }
+    let answer;
+    try {
+      answer = await api.post(`/api/cases/${caseId}/sheets/${openId}/pictures`, dropped);
+    } catch (error) {
+      toast(error.message || 'That picture could not be linked.', 'danger');
+      return;
+    }
+    const found = answer.pictures ?? {};
+    const id = [...dropped.ids, ...Object.values(answer.paths ?? {})].find((one) => found[one]);
+    if (!id) {
+      toast('Only a picture of the case can be dropped on a cell.', 'danger');
+      return;
+    }
+    pictures = { ...pictures, ...found };
+    const key = rowKey(table.columns, table.rows[rowIndex]);
+    structural(() => {
+      meta = setLink(meta, key, table.columns[at], id);
+      if (!String(table.rows[rowIndex][at] ?? '').trim()) {
+        table = setCells(table, [{ row: rowIndex, column: at, value: found[id].label ?? '' }]);
+      }
+    });
+  }
+
   function detach(row, column) {
     const key = rowKey(table.columns, table.rows[row]);
     linking = null;
@@ -3888,6 +4090,7 @@
             <button class="menu-row" onclick={copyMarkdown}>
               <Icon name="copy" size={12} /><span>Copy as a Markdown table</span>
             </button>
+            <PutInNote offer={viewOffer} class="menu-row" onput={() => (exportOpen = false)} />
             <div class="menu-rule"></div>
             <!-- Where it lands, named and changeable **here** — the same offer the plates
                  and the note PDFs make. Sending the analyst to Settings to file a table
@@ -3907,6 +4110,12 @@
           </div>
         {/if}
       </div>
+      <!-- The rows with a place, as a layer of the case every map can show, kept in step
+           with this sheet. Next to Export because it is the other way out of the table. -->
+      <button class="btn btn-sm" data-guide="sheet.map" title="Make a layer of the rows with a place, kept in step with this sheet"
+              onclick={() => (mapping = true)}>
+        <Icon name="mapArea" size={13} /> Show on a map
+      </button>
       <button class="btn btn-sm btn-danger" title="Delete this sheet"
               onclick={() => (confirming = { kind: 'sheet' })}>
         <Icon name="trash" size={13} />
@@ -3942,15 +4151,14 @@
   {:else}
     <div class="question">
       {#if refreshable}
-        <!-- Beside the search rather than up in the header: it acts on the rows, and this
-             bar is the one that does. Pressed, never automatic — refreshing on open would
-             rewrite a file somebody opened to read. It adds and never removes. -->
-        <button class="btn btn-ghost btn-sm" disabled={refreshing} onclick={refreshFromCase}
-                title={builtFiles
-                  ? 'Add the files imported since, and mark done the ones a proof now answers'
-                  : 'Add the proofs filed since, and restate the columns the case owns'}>
-          <Icon name="reset" size={13} /> {refreshing ? 'Refreshing' : 'Refresh'}
-        </button>
+        <!-- Where Refresh was: the sheet follows the case by itself now, and this says so,
+             and for a moment what the last change brought. -->
+        <span class="follows" class:fresh={Boolean(synced)} role="status"
+              title={builtFiles
+                ? 'Adds the files imported since and marks done the ones a proof answers, by itself'
+                : 'Adds the proofs filed since and restates the columns the case owns, by itself'}>
+          <Icon name={synced ? 'check' : 'reset'} size={12} /> {synced || 'Follows the case'}
+        </span>
       {/if}
       <div class="search" data-guide="sheet.search">
         <Icon name="search" size={13} />
@@ -4267,7 +4475,15 @@
 
     <div class="grid-panel">
     <div class="grid-wrap" class:dropping
-         ondragover={(event) => { if (!carriesOutsideFiles(event)) return; event.preventDefault(); dropping = true; }}
+         ondragover={(event) => {
+           if (carriesOutsideFiles(event)) {
+             event.preventDefault();
+             dropping = true;
+           } else if (carriesEntities(event) && event.target?.closest?.('[data-row]')) {
+             // A picture of the case over a cell: the cell is where it lands.
+             event.preventDefault();
+           }
+         }}
          ondragleave={(event) => { if (leftZone(event)) dropping = false; }}
          ondrop={onDrop}
          role="presentation">
@@ -4351,6 +4567,12 @@
                   </span>
                 {/if}
               </button>
+              {#if sheetExpects(roles[column.name]) && !appFilled(column.name)}
+                <!-- What the column takes, said where the analyst writes in it -->
+                <span class="col-expects" title={EXPECTS_TITLE[sheetExpects(roles[column.name])]}>
+                  {EXPECTS[sheetExpects(roles[column.name])]}
+                </span>
+              {/if}
             {/if}
             <!-- The heading's two visible doors. The funnel stays lit whether or not the
                  heading is hovered: hiding the one gesture made a hundred times a day
@@ -4417,6 +4639,7 @@
                  role per frame of scrolling. -->
             {@const chips = chipsFor(rowIndex, column)}
             {@const unit = unitOf(rowIndex, column)}
+            {@const says = cellSaysAt(rowIndex, column)}
             <!-- The grid owns the keyboard: arrows move the cursor, Enter opens
                  the editor, and typing a character starts one (`onKey`). A
                  handler per cell would be a second, divergent model. -->
@@ -4508,19 +4731,25 @@
                     </button>
                   {/if}
                 {:else if roles[column.name]?.kind === 'picture'}
-                  {@const shot = pictureRef(table.rows[rowIndex][column.index])}
-                  {@const url = shot?.kind === 'case' ? fileUrl(caseId, shot.value) : shot?.value}
-                  <!-- A picture the case holds, or an address. The case's own files are why
-                       a frame can be dropped on a row: a geolocation index is worked on the
-                       images in the case folder, and only a `case` cell stays on the
-                       machine. -->
+                  {@const shot = cellPicture(table.rows[rowIndex][column.index], linkOf(rowIndex, column.name), pictures)}
+                  {@const url = shot?.kind === 'case' ? fileUrl(caseId, shot.value) : shot?.kind === 'url' ? shot.value : null}
+                  <!-- A picture the case holds, linked or named by its path, or an address.
+                       The case's own files are why a frame can be dropped on a row: a
+                       geolocation index is worked on the images in the case folder, and
+                       only a `case` cell stays on the machine. -->
                   {#if url}
-                    <a class="cell-shot" href={url} target="_blank" rel="noreferrer noopener"
-                       title={shot.value} onclick={(event) => event.stopPropagation()}>
+                    <a class="cell-shot" class:video={shot.video} href={url} target="_blank" rel="noreferrer noopener"
+                       title={shot.label} onclick={(event) => event.stopPropagation()}>
                       <img src={url} alt="" loading="lazy" />
                     </a>
                     <span class="value">
-                      {shot.kind === 'case' ? shot.value : linkLabel(shot.value)}
+                      {shot.kind === 'url' ? linkLabel(shot.value) : shot.label}
+                    </span>
+                  {:else if shot?.kind === 'chip'}
+                    <!-- A video the case holds no still of: its chip, since there is no file
+                         to draw. -->
+                    <span class="cell-chip" title={shot.video ? 'A video of the case' : 'An item of the case'}>
+                      <Icon name={shot.video ? 'video' : 'image'} size={11} />{shot.label}
                     </span>
                   {:else}
                     <span class="value">{table.rows[rowIndex][column.index]}</span>
@@ -4528,13 +4757,17 @@
                       <span class="badge bad" title="Not a case file or an address">?</span>
                     {/if}
                   {/if}
-                {:else if unreadable(rowIndex, column)}
+                {:else if says ? says.unread : unreadable(rowIndex, column)}
                   <!-- Shown as it is, and marked. The value stays — the file keeps the
                        words — but a number column that quietly skipped this cell would
                        be a total the analyst cannot check. -->
-                  <span class="value">{table.rows[rowIndex][column.index]}</span>
-                  <span class="badge bad"
-                        title="Not read as {ROLE_MARKS[roles[column.name].kind].label.toLowerCase()}">?</span>
+                  {@const why = says?.unread ?? `Not read as ${ROLE_MARKS[roles[column.name].kind].label.toLowerCase()}`}
+                  <span class="value" class:unread={says?.unread} title={says?.unread}>{table.rows[rowIndex][column.index]}</span>
+                  <span class="badge bad" title={why}>?</span>
+                {:else if says?.example}
+                  <!-- An empty cell of a date or number column shows what to write, grey -->
+                  <span class="cell-example" aria-hidden="true">{says.example}</span>
+                  <span class="value"></span>
                 {:else if links.length}
                   <!-- A URL is worth opening, and worth reading as its host: a
                        hundred and twenty characters of query string in a cell
@@ -4563,7 +4796,11 @@
                     {/each}
                   </span>
                 {:else}
-                  <span class="value" class:linked>{table.rows[rowIndex][column.index]}</span>
+                  <span class="value" class:linked>{cellWords(table.rows[rowIndex][column.index])}</span>
+                {/if}
+                {#if says?.reading}
+                  <!-- How the chart reads a cell written otherwise; the cell keeps its words -->
+                  <span class="cell-reading" title="How a chart reads this cell">{says.reading}</span>
                 {/if}
                 {#if String(column.name).toLowerCase() === ID_COLUMN}
                   <button class="cell-open" title="Open this row"
@@ -5013,6 +5250,11 @@
   </Modal>
 {/if}
 
+{#if mapping && openId}
+  <SheetMapDialog {caseId} sheetId={openId} {table} {meta} sheetTitle={title}
+    onmade={madeLayer} onupdated={updatedLayer} onclose={() => (mapping = false)} />
+{/if}
+
 {#if appending}
   <Modal title="Add rows to this sheet" onclose={() => (appending = false)} width="720px">
     <SheetAppend {caseId} {table} onappend={appendBatch} onclose={() => (appending = false)} />
@@ -5110,10 +5352,12 @@
 {/if}
 
 {#if linking}
-  <Modal title="Point this cell at an entity" onclose={() => (linking = null)} width="580px">
+  <Modal title={roles[table.columns[linking.column]]?.kind === 'picture' ? 'Point this cell at a picture' : 'Point this cell at an entity'}
+         onclose={() => (linking = null)} width="580px">
     <SheetEntityPicker
       {caseId}
-      cellText={table.rows[linking.row]?.[linking.column] ?? ''}
+      pictures={roles[table.columns[linking.column]]?.kind === 'picture'}
+      cellText={cellWords(table.rows[linking.row]?.[linking.column] ?? '')}
       current={linkOf(linking.row, table.columns[linking.column])}
       onpick={attach}
       onclear={() => detach(linking.row, linking.column)}
@@ -5125,6 +5369,7 @@
   <ConfirmDialog
     title="Delete this sheet"
     message="The CSV and everything the grid remembers about it go to the trash."
+    impact={{ caseId, ids: [openId] }}
     confirmLabel="Delete"
     onconfirm={remove}
     oncancel={() => (confirming = null)} />
@@ -5254,6 +5499,13 @@
   }
   .search { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
   .search .input { width: 220px; }
+  /* A sheet built out of the case says it follows it, and what the last change brought. */
+  .follows {
+    display: inline-flex; align-items: center; gap: 5px; padding: 0 4px;
+    font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap;
+    transition: color 0.2s;
+  }
+  .follows.fresh { color: var(--ok); }
   .count { font-size: var(--fs-sm); color: var(--text-3); }
   .count strong { color: var(--text-1); font-weight: 600; }
   /* The cell under the cursor. Flat against the grid it belongs to — a bar of its own
@@ -5318,13 +5570,13 @@
     padding: 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
     background: var(--bg-1); box-shadow: 0 12px 30px #0005;
   }
-  .export-menu .menu-row {
+  .export-menu :global(.menu-row) {
     display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 7px;
     border-radius: var(--r-sm); color: var(--text-2); text-align: left; font-size: var(--fs-sm);
   }
-  .export-menu .menu-row:hover:not(:disabled) { background: var(--bg-2); color: var(--text-1); }
-  .export-menu .menu-row:disabled { color: var(--text-3); }
-  .export-menu .menu-row span {
+  .export-menu :global(.menu-row:hover:not(:disabled)) { background: var(--bg-2); color: var(--text-1); }
+  .export-menu :global(.menu-row:disabled) { color: var(--text-3); }
+  .export-menu :global(.menu-row span) {
     flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .export-menu .menu-note {
@@ -5715,6 +5967,17 @@
      same word on every row, and reading it at full weight four hundred times is reading
      the column rather than the values. */
   .cell-unit { flex: none; color: var(--text-3); font-size: var(--fs-xs); }
+  /* what a date or number column takes, and what its cells read as (`lib/cellHints.js`) */
+  .col-expects {
+    flex: none; padding: 0 5px; border-radius: 3px; background: var(--bg-3); color: var(--text-3);
+    font-size: 10.5px; font-weight: 500; line-height: 16px; white-space: nowrap;
+  }
+  .cell-reading { flex: none; margin-left: 6px; color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; }
+  .cell-example { flex: none; color: var(--text-3); opacity: 0.75; white-space: nowrap; }
+  .cell .value.unread {
+    text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: var(--warn);
+    text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none;
+  }
   .cell-url { color: var(--accent); text-decoration: none; margin-right: 8px; }
   .cell-url:hover { text-decoration: underline; }
   .cell.cursor { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -5738,6 +6001,21 @@
     border-radius: 2px; background: var(--bg-3);
   }
   .cell-shot img { width: 100%; height: 100%; object-fit: cover; }
+  /* A tall row has room to tell twenty frames of one wall apart. */
+  .grid.tall .cell-shot { width: 96px; height: 64px; }
+  /* A video's still, marked as one. */
+  .cell-shot.video { position: relative; }
+  .cell-shot.video::after {
+    content: ''; position: absolute; right: 3px; bottom: 3px;
+    border-style: solid; border-width: 4px 0 4px 7px; border-color: transparent transparent transparent #fff;
+    filter: drop-shadow(0 0 1px #000);
+  }
+  /* A picture of the case with no file to draw: named, as the Notebook names it. */
+  .cell-chip {
+    display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2);
+    color: var(--text-1); font-size: var(--fs-xs); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
   .cell .value mark {
     background: var(--accent-soft); color: var(--accent); border-radius: 2px;
   }

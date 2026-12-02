@@ -17,6 +17,7 @@
  * throwaway intermediate zoom levels mid-gesture, which a billed provider paid
  * for. MapLibre overzooms what it already holds instead.
  */
+import { normaliseAttribution } from '../copernicusCredit.js';
 import { BORDER_LINES } from './borders.js';
 import { FIRE_MARKS } from './firePoints.js';
 import { createGoogleGlass, loadGoogleMaps } from './gmaps.js';
@@ -72,7 +73,8 @@ const OVERLAYS = [
     id: 'nightlights',
     layer: 'basemap-nightlights',
     url: nightTemplate,
-    attribution: 'Night lights: NASA EOSDIS GIBS, VIIRS',
+    // GIBS's own acknowledgement: part of NASA's ESDIS
+    attribution: 'Night lights: NASA GIBS (ESDIS), VIIRS',
     maxZoom: 8,
     // The native product is coarse, but it remains useful as a translucent
     // context layer while reading a street or site at a deeper map zoom.
@@ -118,7 +120,8 @@ const OVERLAYS = [
     id: 'seamarks',
     layer: 'basemap-seamarks',
     url: 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png',
-    attribution: '© OpenSeaMap contributors',
+    // OpenSeaMap draws over OpenStreetMap data, which its licence asks to be named
+    attribution: '© OpenSeaMap contributors · © OpenStreetMap contributors',
     maxZoom: 18,
   },
   {
@@ -317,7 +320,8 @@ export function rasterSource(provider, providerId, cell, guardId = '') {
     tileSize: cell,
     minzoom: 0,
     maxzoom: sourceMaxZoom(provider, cell),
-    attribution: provider.attribution,
+    // a Sentinel pass is credited with its year, which only the id names
+    attribution: normaliseAttribution(provider.attribution, providerId),
   };
 }
 

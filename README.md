@@ -30,7 +30,7 @@
     >
     <img
       src="https://raw.githubusercontent.com/OsintMeThat/azimut/main/docs/media/demo.gif"
-      alt="A tour of Azimut: from the globe down to the ground in 3D, Find ranking the places that fit a photo's skyline, the photo laid over the terrain, Horizon's view from Glacier Point, a map layer drawn on the imagery, a map plate in 3D and a picture faded over the map"
+      alt="Azimut 0.3.4: a dive from the globe to the ground in 3D, then a published article and its scrollytelling map, the same article written in the Notebook with its pages laid out beside, the ready-made site and osintmethat.com made with it, the passages of one video geolocated and made into a proof, the case's layers on a web map and a thread previewed as X shows it"
       width="900"
     >
   </picture>
@@ -72,20 +72,20 @@ to fix a point on the map.*
 | **Board** | The case as an index of people, accounts, places and things, each with how many events name it and when, filtered by values taken from the case. |
 | **Graph** | The same case drawn as clustered nodes and verb-labelled edges, exported with its question, period and legend as an SVG or PNG plate. |
 | **Sheet** | The case's CSVs in a plain grid, where typed columns, worklists and declared sheets promote into entities, places and dated statements. |
-| **Media** | Import local files or download by URL (X, Telegram, TikTok, YouTube, Instagram and more via yt-dlp and gallery-dl), each kept as a clean local file with metadata and a SHA-256. |
+| **Media** | Import local files or download by URL (X, Telegram, TikTok, Instagram and more via yt-dlp and gallery-dl), each kept as a clean local file with metadata and a SHA-256. |
 | **Files** | Every saved artifact in one Finder-style view of your folders, not just media: select several, drag them into a folder, search across the lot. |
 | **Reverse Search** | Prepare an image or a video frame for keyless reverse-image services, which the capture extension opens with the picture already in them. |
 | **Inspect** | Reads any photo or video closely with sharpest-frame capture, frame adjustments, editable crop and ELA hints, all kept with the file as you work. |
 | **Collage** | Lays out frames and images from any number of files on one canvas, with per-piece warp and crop and auto-stitch for panoramas. |
-| **Satellite** | Coordinates or a place name become an imagery crop over Esri, OSM, the Wayback archive, Sentinel-2 or Sentinel-1 radar, with measures that read bearings, range rings, view cones, heights from shadows, lines of sight and viewsheds, a 3D relief view, stacked overlays, your own KML, GeoJSON or GPX layers (followed over time if you want, so a moved front line keeps where it was), and AOI grids for area review. |
+| **Satellite** | Coordinates or a place name become an imagery crop over Esri, OSM, the Wayback archive, Sentinel-2 or Sentinel-1 radar, with measures that read bearings, range rings, view cones, alignments, heights from shadows, lines of sight and viewsheds, a 3D relief view, stacked overlays, your own KML, GeoJSON or GPX layers (followed over time if you want, so a moved front line keeps where it was), and AOI grids for area review. |
 | **Horizon** | Stand anywhere and see what the eye sees: ridges, relief or imagery out to 150 km with the curve of the Earth, summit names, the sun and moon against the ridges, and whether a point is in sight. |
 | **Compare** | Links two dated map views for side-by-side, swipe, fade or blink, with Difference highlights and ground-anchored notes that follow both maps. |
 | **Detect** | Sweeps drawn areas of Sentinel-2 and Sentinel-1 radar for vessels, fires, construction, burn scars, floods and other changes, and only a candidate you keep becomes a case pin. |
 | **Coords & Sky** | Converts coordinate formats, opens map links, and reads the sun and moon at that point on a date, computed offline. |
 | **Geo Proof** | Composes annotated case panels into a proof, from a house style or a published post, and exports `proof.png` plus a re-editable spec. |
-| **Geo Report** | Turns a proof into a prepared thread for X or Bluesky, with coordinates, attribution, character counts, media and a Markdown case note. |
+| **Post** (formerly Geo Report) | Turns a proof into a prepared thread for X or Bluesky, with coordinates, attribution, character counts, media and a Markdown case note, or a reply under the source post; also a map plate or a free post with its own pictures. |
 | **Map plate** | Lays a page out round the case's maps, with a legend, scale, north, inset, labels and credits, and exports it as a PNG, a print PDF, or a layer followed over time played through its days as a video. |
-| **Notebook** | Tabbed Markdown notes with local media, Mermaid diagrams, linked case evidence, broken-reference markers, and PDF export of one note or a whole selection. |
+| **Notebook** | Notes written in place, citing the case with @ and adding blocks with /, callouts and tasks, pinned to the side of any tool or in a tab of their own, found by their words, started from templates, and exported to PDF. |
 
 Under the hood: reusable proof and thread templates, per-case SQLite with a
 bounded catalog, a durable one-worker thumbnail queue, the map-capture browser
@@ -94,33 +94,33 @@ extension, and cross-platform binaries with a bundled ffmpeg.
 Every tool works one-shot (a scratch session, no setup) or inside a case, a
 plain directory holding the whole investigation.
 
-## New in v0.3.3
+## New in v0.3.4
 
-- **Horizon** draws the terrain seen from a viewpoint in 3D, with named summits
-  and buildings from open sources, lays a photo over it to match by hand, and
-  keeps the views you save. **Find**, in beta, ranks the places of an area whose
-  relief fits the skyline traced on a photo, for you to check. Its
-  [guide](https://github.com/OsintMeThat/azimut/blob/main/docs/FIND.md) says where
-  it is strong, where it fails and how to use it well.
-- **Map plates** lay a page out round the case's maps, from ten ready plates or
-  your own template, on vector, topographic, 3D or Sentinel-2 grounds. They export
-  as a PNG or a print PDF, or play their days and steps as an MP4 or a GIF.
-- **Your own map layers**: draw markers, lines and areas on any map, from a blank
-  layer, a file or a My Maps link, fed by the case's places, proofs and files.
-  Every edit is dated, so a layer reads on any day, and it downloads as KMZ, KML
-  or GeoJSON.
-- Your own icons, imported in Settings, for every layer's palette.
-- Satellite's 3D stands the imagery on relief on a globe of the app's own, with
-  your layers, places and measures, and files a tilted view as a capture.
-- **Measure** is one tool for lines and areas, range rings, view cones, a
-  shadow's height, a viewshed and the ground and line of sight under a line.
-- A reference window fades a case picture or clip over any map, in the app and
-  the extension.
-- Pictures, videos and sounds open in one full-screen viewer.
-- A newcomer is shown around, each new version opens on its What's new, and the
-  `?` guide pictures every tool.
-- When a release is out, the update notice downloads the binary for your system
-  and lists the steps to put it in place.
+- **Your notes, as finished reports.** The Notebook is written as it will read,
+  with no Markdown, and cites the case with `@`. A note prints as a PDF in four
+  styles, writes one HTML page that reads offline or a folder ready to host, or
+  goes to WordPress as a draft. Ready to publish? lists what it still needs first.
+- **Interactive maps and charts.** Your layers become a web map whose readers play
+  the days, step from place to place and hide a layer. Fifteen kinds of chart,
+  diagrams and infographics are drawn from a form as you fill it.
+- **Your own website.** A note publishes to your own free site on GitHub Pages in
+  one press, and its home, lists, feed and map of places keep themselves up to
+  date.
+- **Send your article for review.** Export › For review writes your article as a
+  file you send to osintmethat.com, where people read it and give you feedback. If
+  it passes, it goes online under your name.
+- **Geolocate a video, then post it.** Mark each place a video shows as a scene,
+  find it on the map and make the proof. Post, formerly Geo Report, threads the
+  proofs as X or Bluesky shows them.
+- **Updates in one press.** In the downloaded app, tick Download new versions
+  automatically and each new release is fetched, checked against the project's
+  signature and tried; Install and restart puts it in place and keeps the
+  previous version beside it. On Windows the program is now `Azimut.exe`.
+- Also new: Detect's routine dashboard, panoramas from a video pan in Collage,
+  zone search in Inspect, Horizon side by side with its photo, Align on the map, a
+  Layers tab in Map plates, Media's unused files, 3D vehicle models in Geo Proof,
+  a one-press capture extension and eleven accent colours.
+- The `?` guide walks seven journeys on the real screens.
 - Existing cases open as they are, and older bundles still import.
 
 ## Cases on disk
@@ -156,7 +156,7 @@ opens Azimut in your browser.
 
 | OS | Asset |
 |----|-------|
-| Windows | `azimut-windows-x86_64.exe` |
+| Windows | `Azimut.exe` |
 | macOS (Apple Silicon) | `azimut-macos-arm64` |
 | macOS (Intel, 14+) | No standalone binary; install with `pipx` or `pip` |
 | Linux (glibc 2.38+) | `azimut-linux-x86_64` |
@@ -188,6 +188,15 @@ program, make it runnable as above, and open it. Settings can disable that check
 and **Settings → System → Check for updates** runs it manually. To uninstall,
 delete the binary. Either way `~/Azimut` stays put, so cases open unchanged.
 
+Ticking **Download new versions automatically** in that pop-up (or in Settings →
+System, off by default) has the binary fetch each new release beside itself, check
+the project's signature and try it once. Nothing is installed until you press
+**Install and restart**: Azimut then swaps the program in place, opens again on the
+new version and keeps the previous one beside it, named after its version (for
+example `Azimut-0.3.4.old.exe`): the file to rename back if a new version will not
+start. Only that one is kept. A binary in a folder it cannot write to, such as
+Program Files, keeps the manual download.
+
 The downloadable binaries bundle a static **ffmpeg** (and ffprobe), so video
 thumbnails, frame scans, video enhancement, and downloads that merge separate
 audio+video streams work out of the box. If you `pip install azimut` instead,
@@ -197,7 +206,7 @@ The binaries carry the bundled build's license notice and texts, readable from
 
 ### From source
 
-Requires Python 3.11+ and Node.js 20.19+ or 22.12+ for the frontend build.
+Requires Python 3.11+ and Node.js 22.13+ for the frontend build.
 
 macOS and Linux:
 
@@ -274,8 +283,8 @@ A browser extension (Chrome/Edge and Firefox) captures external map sites
 straight into a case: Google Maps & Earth, Bing, Yandex, OSM, Apple Maps,
 Zoom Earth, Copernicus Browser and Satellites.pro, one screenshot per click
 with coordinates parsed from the URL. It also powers the Capture button on
-the Google (Maps JS) basemap, fills a composer with a thread Geo Report
-prepared, and opens a reverse-image engine with a picture from the case.
+the Google (Maps JS) basemap, fills a composer with a thread Post
+prepared, or the reply box under its source, and opens a reverse-image engine with a picture from the case.
 
 On a 2D map it can draw Azimut's own tools over the site: measure, the case's
 saved points, sun and moon, a search grid that opens in the app afterwards, and
@@ -300,7 +309,9 @@ replaces the add-on itself. Full instructions in
 
 The Svelte frontend builds into `src/azimut/static/` (git-ignored) and is
 bundled into the Python wheel via hatchling `artifacts`. So `npm run build`
-**must** run before building the package, or the shipped UI is stale.
+**must** run before building the package, or the shipped UI is stale. The same
+build copies MapLibre's own files into `static/vendor/maplibre/`, which a note's
+web folder carries for its live maps; without them its maps stay offline.
 
 ```bash
 cd frontend && npm run build && cd ..    # refresh the bundled UI
@@ -317,6 +328,7 @@ release, remake the pictures and look at what changed:
 
 ```bash
 cd frontend && npm run guide:shots && cd ..
+cd frontend && npm run guide:news && cd ..   # What's new's own pictures and films
 ```
 
 It builds the UI into a scratch folder, runs a private Azimut on a throwaway
@@ -397,6 +409,33 @@ Nothing about this touches development. `scripts/devext.py` still loads
 `extension/` straight into a dev Firefox as a temporary add-on, which needs no
 signature.
 
+### Signing a release for the one-click update
+
+A binary installs a new release by itself only when that release carries
+`azimut-manifest.json`, the SHA-256 and size of each binary, signed with the key
+listed in `src/azimut/engine/releasesign.py`. The key is made once and kept off
+GitHub, behind a passphrase:
+
+```bash
+uv run python scripts/release_signing.py new-key      # once; writes ~/.config/azimut-release/signing-key.json
+```
+
+Copy that file to two places offline. A lost key costs every user one manual
+download of a release that trusts a new one.
+
+After each release is published, from a checkout of its tag:
+
+```bash
+uv run python scripts/release_signing.py sign v0.3.5
+```
+
+It downloads the three binaries back from the release, so it signs what users get,
+and refuses any that is not the file its build job made: each build job prints its
+binary's SHA-256 in its own log, which no later job can rewrite. It then checks the
+manifest with the app's own reader and uploads it with its `.sig`. A
+release left unsigned still offers the manual download. Nothing about this touches
+development: the tests sign with keys of their own.
+
 ### Dependencies
 
 `pyproject.toml` declares **ranges** (the contract for `pip install azimut`
@@ -419,7 +458,10 @@ as a red run of ours rather than a broken install for someone else.
 The map's offline city list is data, not a dependency:
 `src/azimut/engine/data/cities.tsv.gz`, about 770 KiB, trimmed from GeoNames
 (CC BY 4.0) by `python scripts/build_cities.py`. Rebuild it when it goes stale;
-nothing else reads it.
+nothing else reads it. The land of the map on a site's default home is data too:
+`src/azimut/engine/data/site_atlas.svg`, about 33 KiB, Natural Earth's 1:110m
+countries (public domain) from the map plate's `world.json`, made by
+`python scripts/make_site_atlas.py`, which a test holds the file to.
 
 **yt-dlp and gallery-dl are deliberately unbounded**: they track sites that
 change, so pinning them just schedules a breakage. They can also be updated
@@ -433,7 +475,7 @@ wheel + Windows/Linux/macOS binaries, attaches them to a GitHub release, and
 publishes to PyPI. **Don't publish by hand.**
 
 ```bash
-git tag v0.3.3 && git push origin v0.3.3
+git tag v0.3.4 && git push origin v0.3.4
 ```
 
 One-time setup: register the repo as a
@@ -455,6 +497,18 @@ One-time setup: register the repo as a
 
 Full spec: [docs/SPEC.md](https://github.com/OsintMeThat/azimut/blob/main/docs/SPEC.md).
 
+## Responsible use
+
+Azimut is made to verify public events and build proofs about them: conflicts,
+disasters, crimes, claims made in public.
+
+- Don't use it to track private people.
+- A match from Find or Horizon is a lead, not a proof. A wrong place, once
+  published, can harm people who were never there.
+- The people in a photo did not choose to have it read. Blur or crop anyone who
+  is not the subject before you publish.
+- Wait before publishing the position of active troops or of civilians in danger.
+
 ## License
 
 Copyright © 2026 the Azimut maintainer.
@@ -462,3 +516,8 @@ Copyright © 2026 the Azimut maintainer.
 [AGPL-3.0-only](LICENSE): free and open source; hosted or modified versions
 must share their source. Contributions are welcome under the
 [Contributor License Agreement](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Azimut is an independent project, not affiliated with or endorsed by the map,
+imagery and media services it can connect to. Their names belong to their owners
+and their terms apply to how you use them. You are responsible for what you
+collect and publish.

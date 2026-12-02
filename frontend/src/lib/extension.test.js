@@ -277,6 +277,81 @@ describe('the map tools panel’s own scripts', () => {
   });
 });
 
+describe('handle: map-api (the panel asking the app)', () => {
+  const answered = (body) => vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify(body) }));
+
+  it('reads the scenes to geolocate and says which one this map is for', async () => {
+    const fetchImpl = answered({ geolocating: null });
+    const { handle } = load({ fetchImpl });
+    expect(await handle({ type: 'map-api', path: '/api/ingest/scenes', query: { case_id: 'c1' } }, {})).toEqual({
+      ok: true,
+      data: { geolocating: null },
+    });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe('http://127.0.0.1:8477/api/ingest/scenes?case_id=c1');
+    const body = { case_id: 'c1', video: 'media/a.mp4', draft: 'sc_1' };
+    await handle({ type: 'map-api', method: 'POST', path: '/api/ingest/geolocating', body }, {});
+    const [url, init] = fetchImpl.mock.calls[1];
+    expect(String(url)).toBe('http://127.0.0.1:8477/api/ingest/geolocating');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({ 'X-Azimut-Token': 'tok-123', 'Content-Type': 'application/json' });
+    expect(JSON.parse(init.body)).toEqual(body);
+  });
+
+  it('refuses a route the map tools were never given', async () => {
+    const fetchImpl = answered({});
+    const { handle } = load({ fetchImpl });
+    const answer = await handle({ type: 'map-api', method: 'POST', path: '/api/ingest/screenshot' }, {});
+    expect(answer).toEqual({ ok: false, error: 'the map tools may not call /api/ingest/screenshot' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('relays what the pill does with what the scene gathered, as JSON with the token', async () => {
+    const fetchImpl = answered({ geolocating: null });
+    const { handle } = load({ fetchImpl });
+    const sent = [
+      ['/api/ingest/leads', { case_id: 'c1', lat: 50.45, lon: 30.52 }],
+      ['/api/ingest/leads/move', { case_id: 'c1', lead: 'ld_1', lat: 50.4, lon: 30.5 }],
+      ['/api/ingest/leads/remove', { case_id: 'c1', lead: 'ld_1' }],
+      ['/api/ingest/geolocating/impact', { case_id: 'c1', path: 'media/c1.png' }],
+      ['/api/ingest/geolocating/remove', { case_id: 'c1', kind: 'capture', target: 'media/c1.png' }],
+    ];
+    for (const [path, body] of sent) {
+      expect(await handle({ type: 'map-api', method: 'POST', path, body }, {})).toEqual({ ok: true, data: { geolocating: null } });
+    }
+    expect(await handle({ type: 'map-api', path: '/api/ingest/geolocating/gathered', query: { case_id: 'c1' } }, {})).toMatchObject({ ok: true });
+    const calls = fetchImpl.mock.calls;
+    expect(calls.map(([url]) => String(url))).toEqual([
+      ...sent.map(([path]) => `http://127.0.0.1:8477${path}`),
+      'http://127.0.0.1:8477/api/ingest/geolocating/gathered?case_id=c1',
+    ]);
+    sent.forEach(([, body], i) => {
+      const init = calls[i][1];
+      expect(init.method).toBe('POST');
+      expect(init.headers).toMatchObject({ 'X-Azimut-Token': 'tok-123', 'Content-Type': 'application/json' });
+      expect(JSON.parse(init.body)).toEqual(body);
+    });
+  });
+
+  it('brings a thumbnail of what the scene gathered as a picture, and no other file through that door', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      blob: async () => ({ type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }),
+    }));
+    const { handle } = load({ fetchImpl });
+    const answer = await handle(
+      { type: 'map-image', path: '/api/ingest/geolocating/thumb', query: { case_id: 'c1', path: 'media/c1.png' } },
+      {},
+    );
+    expect(answer).toEqual({ ok: true, src: `data:image/jpeg;base64,${btoa('\x01\x02\x03')}` });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe('http://127.0.0.1:8477/api/ingest/geolocating/thumb?case_id=c1&path=media%2Fc1.png');
+    expect(fetchImpl.mock.calls[0][1].headers['X-Azimut-Token']).toBe('tok-123');
+    expect(await handle({ type: 'map-image', path: '/api/ingest/file', query: { case_id: 'c1', path: 'x' } }, {})).toEqual({
+      ok: false, error: 'the map tools may not call /api/ingest/file',
+    });
+  });
+});
+
 describe('handle: map-file (a picture or a video for a reference window)', () => {
   const png = () => ({
     type: 'image/png',
@@ -546,6 +621,63 @@ describe('handOff: filling a composer the app prepared', () => {
     );
   });
 
+  it('hands the page no alt text, even one an older Azimut sends', async () => {
+    const chrome = fillingChrome();
+    const { handOff } = load({ chrome, fetchImpl: vi.fn(async () => attachment()) });
+    chrome.scripting.executeScript = vi.fn(async () => [{ result: { filled: 2 } }]);
+    await handOff({ ...payload, posts: [{ text: 'Geolocated', files: ['proofs/strike.png'], alt: { 'proofs/strike.png': 'A depot' } }] });
+    await settle(() =>
+      expect(chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ files: ['handoff.js'] }))
+    );
+    const setter = chrome.scripting.executeScript.mock.calls.map(([one]) => one).find((call) => call.args?.[0]?.posts);
+    expect(Object.keys(setter.args[0].posts[0].files[0])).toEqual(['id', 'name', 'type', 'parts']);
+  });
+
+  it('opens the source post\'s own page for a reply under it, and says so to the filler', async () => {
+    const chrome = fillingChrome();
+    const { handOff } = load({ chrome, fetchImpl: vi.fn(async () => attachment()) });
+    chrome.scripting.executeScript = vi.fn(async () => [{ result: { filled: 1 } }]);
+    const source = 'https://x.com/someone/status/1850000000000000000';
+
+    await expect(handOff({ ...payload, url: source, reply_to: source })).resolves.toEqual({ ok: true, accepted: true });
+    await settle(() =>
+      expect(chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ files: ['handoff.js'] }))
+    );
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: source, active: true });
+    const setter = chrome.scripting.executeScript.mock.calls.map(([one]) => one).find((call) => call.args?.[0]?.posts);
+    expect(setter.args[0].reply).toBe(true);
+  });
+
+  it('leaves a thread without a reply exactly as it always handed it over', async () => {
+    const chrome = fillingChrome();
+    const { handOff } = load({ chrome, fetchImpl: vi.fn(async () => attachment()) });
+    chrome.scripting.executeScript = vi.fn(async () => [{ result: { filled: 2 } }]);
+    await handOff(payload);
+    await settle(() =>
+      expect(chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ files: ['handoff.js'] }))
+    );
+    const setter = chrome.scripting.executeScript.mock.calls.map(([one]) => one).find((call) => call.args?.[0]?.posts);
+    expect(Object.keys(setter.args[0])).toEqual(['posts']);
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: payload.url, active: true });
+  });
+
+  it('replies only under a post of a site it posts to', async () => {
+    for (const reply_to of [
+      'https://x.com/someone', 'https://evil.example/someone/status/1', 'http://x.com/a/status/1',
+      'https://bsky.app/profile/a', 'https://x.com/a/status/1/photo/1', 7,
+    ]) {
+      const chrome = fillingChrome();
+      const { handOff } = load({ chrome });
+      await expect(handOff({ ...payload, reply_to })).rejects.toThrow(/replies under/);
+      expect(chrome.tabs.create).not.toHaveBeenCalled();
+    }
+    const chrome = fillingChrome();
+    const { handOff } = load({ chrome, fetchImpl: vi.fn(async () => attachment()) });
+    chrome.scripting.executeScript = vi.fn(async () => [{ result: { filled: 1 } }]);
+    const bluesky = 'https://bsky.app/profile/someone.bsky.social/post/3kabc';
+    await expect(handOff({ ...payload, url: bluesky, reply_to: bluesky })).resolves.toEqual({ ok: true, accepted: true });
+  });
+
   it('refuses a hand-off asked for by anything but the local app', async () => {
     const { handle } = load({ chrome: fillingChrome() });
     const res = await handle(
@@ -809,6 +941,217 @@ describe('handle: ext-reload', () => {
     const res = await handle({ type: 'ext-reload' }, { tab: { url: 'https://evil.example/' } });
     expect(res.ok).toBe(false);
     expect(chrome.runtime.reload).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Make the proof, pressed on a map panel's pill: the app's own tab comes to the front
+ * and is handed the scene (`bridge.js` takes it to the page), or one is opened at the
+ * paired address and handed it once it answers. Nothing is written on the way.
+ */
+describe('handle: scene-proof (a map panel making the proof)', () => {
+  const SCENE = { caseId: 'case-1', video: 'media/walk.mp4', draft: 'sc_2' };
+  const MAP = { tab: { id: 40, url: 'https://www.google.com/maps/@50,30,15z', windowId: 1 } };
+  const APP = (id, url, extra = {}) => ({ id, url, windowId: 2, lastAccessed: 100, ...extra });
+
+  function proofChrome(tabs = [], answers = () => ({ ok: true })) {
+    const chrome = makeChrome();
+    chrome.tabs.query = vi.fn(async () => tabs);
+    chrome.tabs.update = vi.fn(async () => ({}));
+    chrome.windows = { update: vi.fn(async () => ({})) };
+    chrome.tabs.sendMessage = vi.fn(async (tabId, msg) => answers(tabId, msg));
+    chrome.scripting.executeScript = vi.fn(async () => []);
+    return chrome;
+  }
+
+  /** The worker loaded, its start-up errands out of the way. */
+  async function worker(chrome) {
+    const loaded = load({ chrome });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    chrome.scripting.executeScript.mockClear();
+    return loaded;
+  }
+
+  it('brings the app’s tab to the front and hands it the scene, once', async () => {
+    const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/#satellite')]);
+    const { handle } = await worker(chrome);
+    const answer = await handle({ type: 'scene-proof', scene: SCENE }, MAP);
+    expect(answer).toEqual({ ok: true });
+    expect(chrome.tabs.update).toHaveBeenCalledWith(5, { active: true });
+    expect(chrome.windows.update).toHaveBeenCalledWith(2, { focused: true });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+    const [tabId, msg] = chrome.tabs.sendMessage.mock.calls[0];
+    expect(tabId).toBe(5);
+    expect(msg).toMatchObject({ type: 'scene-proof', scene: SCENE });
+    // named, so a second ask of the same hand-off opens nothing twice
+    expect(msg.scene.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    // nothing of the case is fetched or written for it
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('picks the paired app’s main tab used last, never a map window or another program', async () => {
+    const chrome = proofChrome([
+      APP(1, 'http://127.0.0.1:3000/', { lastAccessed: 900 }),
+      APP(2, 'http://127.0.0.1:8477/#satellite?solo=1&case=case-1&w=2', { lastAccessed: 800 }),
+      APP(3, 'http://localhost:8477/#inspect', { lastAccessed: 300 }),
+      APP(4, 'http://127.0.0.1:8477/#files', { lastAccessed: 200 }),
+    ]);
+    const { handle } = await worker(chrome);
+    await handle({ type: 'scene-proof', scene: SCENE }, MAP);
+    expect(chrome.tabs.update).toHaveBeenCalledWith(3, { active: true });
+    expect(chrome.tabs.sendMessage.mock.calls.map(([id]) => id)).toEqual([3]);
+  });
+
+  it('asks again while the tab says nothing, then puts a fresh bridge on it', async () => {
+    let asked = 0;
+    const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')], () => {
+      asked += 1;
+      if (asked < 3) throw new Error('Could not establish connection. Receiving end does not exist.');
+      return { ok: true };
+    });
+    const { handle } = await worker(chrome);
+    const answer = await handle({ type: 'scene-proof', scene: SCENE }, MAP);
+    expect(answer).toEqual({ ok: true });
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith({ target: { tabId: 5 }, files: ['bridge.js'] });
+    // the same hand-off each time
+    expect(new Set(chrome.tabs.sendMessage.mock.calls.map(([, msg]) => msg.scene.id)).size).toBe(1);
+  });
+
+  it('says so, here and in a notification, when the tab never answers', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => vi.useRealTimers());
+    const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')], () => ({ ok: false, error: 'Azimut did not answer' }));
+    const { handle } = load({ chrome });
+    const asked = handle({ type: 'scene-proof', scene: SCENE }, MAP);
+    await vi.runAllTimersAsync();
+    expect(await asked).toEqual({ ok: false, error: 'Azimut did not answer' });
+    expect(chrome.notifications.create).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Azimut did not answer. Reload its tab, then press Make the proof again.',
+    }));
+  });
+
+  it('stops at a tab that refuses, rather than asking again', async () => {
+    const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')], () => ({ ok: false, refused: true, error: 'not a scene to prove' }));
+    const { handle } = await worker(chrome);
+    expect(await handle({ type: 'scene-proof', scene: SCENE }, MAP)).toEqual({ ok: false, error: 'not a scene to prove' });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the app at its paired address when no tab holds it, and hands the scene over once it answers', async () => {
+    let asked = 0;
+    const chrome = proofChrome([], () => {
+      asked += 1;
+      return asked === 1 ? { ok: false, error: 'Azimut did not answer' } : { ok: true };
+    });
+    chrome.tabs.create = vi.fn(async () => ({ id: 7, windowId: 3 }));
+    const { handle } = await worker(chrome);
+    const answer = await handle({ type: 'scene-proof', scene: SCENE }, MAP);
+    // taken at once: the tab is the analyst's to watch load
+    expect(answer).toEqual({ ok: true, opened: true });
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'http://127.0.0.1:8477/#inspect', active: true });
+    await vi.waitFor(() => expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    expect(chrome.tabs.sendMessage.mock.calls.every(([id]) => id === 7)).toBe(true);
+    expect(chrome.tabs.sendMessage.mock.calls[0][1].scene).toMatchObject(SCENE);
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses what is not a scene, a page of the app, and an address off this machine', async () => {
+    const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')]);
+    const { handle } = await worker(chrome);
+    for (const scene of [null, { ...SCENE, draft: '' }, { ...SCENE, caseId: 4 }, { ...SCENE, video: 'x'.repeat(2000) }]) {
+      expect(await handle({ type: 'scene-proof', scene }, MAP)).toEqual({ ok: false, error: 'not a scene to prove' });
+    }
+    expect(await handle({ type: 'scene-proof', scene: SCENE }, { tab: APP(5, 'http://127.0.0.1:8477/') })).toEqual({
+      ok: false, error: 'only a map panel may ask',
+    });
+    expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
+
+    const away = proofChrome([]);
+    away.storage.local.get = vi.fn(async (defaults) => ({ ...defaults, backendUrl: 'https://azimut.example.com', token: 't' }));
+    const remote = await worker(away);
+    expect(await remote.handle({ type: 'scene-proof', scene: SCENE }, MAP)).toEqual({
+      ok: false, error: 'the Azimut address in the options is not on this machine',
+    });
+    expect(away.tabs.create).not.toHaveBeenCalled();
+  });
+
+  describe('the pill’s quick links', () => {
+    const SPOT = { lat: 50.45, lon: 30.52, zoom: 17.5 };
+
+    it('hand over where the scene goes, and the spot for Satellite and Horizon', async () => {
+      const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')]);
+      const { handle } = await worker(chrome);
+      const handed = [
+        { ...SCENE, to: 'inspect', view: SPOT },
+        { ...SCENE, to: 'satellite', view: SPOT },
+        { ...SCENE, to: 'horizon', view: { ...SPOT, extra: 'dropped' } },
+        { ...SCENE, to: 'proof', view: SPOT },
+      ];
+      for (const scene of handed) expect(await handle({ type: 'scene-proof', scene }, MAP)).toEqual({ ok: true });
+      const scenes = chrome.tabs.sendMessage.mock.calls.map(([, msg]) => {
+        const { id, ...rest } = msg.scene;
+        return rest;
+      });
+      expect(scenes).toEqual([
+        // Inspect opens on the scene and needs no spot
+        { ...SCENE, to: 'inspect' },
+        { ...SCENE, to: 'satellite', view: SPOT },
+        { ...SCENE, to: 'horizon', view: SPOT },
+        // Make the proof by its name is Make the proof as it always was
+        SCENE,
+      ]);
+    });
+
+    it('refuse a place to go they do not know, and a spot that is not one', async () => {
+      const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')]);
+      const { handle } = await worker(chrome);
+      const refused = [
+        { ...SCENE, to: 'graph' },
+        { ...SCENE, to: '' },
+        { ...SCENE, to: 'satellite' },
+        { ...SCENE, to: 'horizon', view: { lat: 50.45, lon: 30.52 } },
+        { ...SCENE, to: 'satellite', view: { ...SPOT, lat: 91 } },
+        { ...SCENE, to: 'satellite', view: { ...SPOT, lon: -180.5 } },
+        { ...SCENE, to: 'satellite', view: { ...SPOT, zoom: 24 } },
+        { ...SCENE, to: 'satellite', view: { ...SPOT, zoom: -1 } },
+        { ...SCENE, to: 'horizon', view: { ...SPOT, lat: Number.NaN } },
+        { ...SCENE, to: 'horizon', view: { ...SPOT, lon: '30.52' } },
+        { ...SCENE, to: 'horizon', view: { ...SPOT, zoom: Infinity } },
+      ];
+      for (const scene of refused) {
+        expect(await handle({ type: 'scene-proof', scene }, MAP), JSON.stringify(scene)).toEqual({ ok: false, error: 'not a scene to prove' });
+      }
+      expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+      // the edges of the globe and of the zoom are spots all the same
+      for (const view of [{ lat: -90, lon: 180, zoom: 0 }, { lat: 90, lon: -180, zoom: 23 }]) {
+        expect(await handle({ type: 'scene-proof', scene: { ...SCENE, to: 'satellite', view } }, MAP)).toEqual({ ok: true });
+      }
+    });
+
+    it('open the app on the tool they go to when no tab holds it', async () => {
+      const chrome = proofChrome([], () => ({ ok: true }));
+      chrome.tabs.create = vi.fn(async () => ({ id: 7, windowId: 3 }));
+      const { handle } = await worker(chrome);
+      await handle({ type: 'scene-proof', scene: { ...SCENE, to: 'horizon', view: SPOT } }, MAP);
+      expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'http://127.0.0.1:8477/#horizon', active: true });
+      await vi.waitFor(() => expect(chrome.tabs.sendMessage).toHaveBeenCalled(), { timeout: 2000 });
+      expect(chrome.tabs.sendMessage.mock.calls[0][1].scene).toMatchObject({ to: 'horizon', view: SPOT });
+    });
+
+    it('name the press to try again when the tab never answers', async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => vi.useRealTimers());
+      const chrome = proofChrome([APP(5, 'http://127.0.0.1:8477/')], () => ({ ok: false, error: 'Azimut did not answer' }));
+      const { handle } = load({ chrome });
+      const asked = handle({ type: 'scene-proof', scene: { ...SCENE, to: 'satellite', view: SPOT } }, MAP);
+      await vi.runAllTimersAsync();
+      await asked;
+      expect(chrome.notifications.create).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'Azimut did not answer. Reload its tab, then press Satellite again.',
+      }));
+    });
   });
 });
 

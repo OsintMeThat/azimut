@@ -14,6 +14,8 @@ ffmpeg on ``PATH`` by itself, is pointed at the bundled directory via
 
 from __future__ import annotations
 
+import functools
+import re
 import shutil
 import subprocess
 import sys
@@ -65,6 +67,24 @@ def ffmpeg_available() -> bool:
 
 def ffprobe_available() -> bool:
     return ffprobe_path() is not None
+
+
+@functools.lru_cache(maxsize=8)
+def passthrough_frames(exe: str) -> tuple[str, str]:
+    """The output option that lets each frame through at its own time, in the spelling
+    ``exe`` takes: ``-fps_mode`` from ffmpeg 5.1 on, ``-vsync`` before it.
+
+    Builds after 8.1 no longer know ``-vsync`` (the Windows build the binaries bundle
+    refuses it), and ffmpeg 4, still the system copy of some Linux releases, has no
+    ``-fps_mode``. Read once per program from its own option list; one that cannot be
+    asked gets the current spelling."""
+    try:
+        proc = subprocess.run([exe, "-hide_banner", "-h", "full"], capture_output=True, timeout=20)
+        listed = (proc.stdout or b"").decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        listed = ""
+    old_only = re.search(r"(?m)^-vsync\s", listed) and not re.search(r"(?m)^-fps_mode\s", listed)
+    return ("-vsync" if old_only else "-fps_mode", "passthrough")
 
 
 def _version(exe: str) -> str | None:

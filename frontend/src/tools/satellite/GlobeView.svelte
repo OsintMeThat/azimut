@@ -18,8 +18,10 @@
   import { onMount } from 'svelte';
   import { createGlobe } from '../../lib/globe/globe.js';
   import { sourceMaxZoom, sourceMinZoom } from '../../lib/map/basemap.js';
+  import { normaliseAttribution } from '../../lib/copernicusCredit.js';
   import { api } from '../../lib/api.js';
   import { prefs } from '../../lib/state.svelte.js';
+  import NorthPole from './NorthPole.svelte';
 
   let {
     /** What the surface shows: `{ provider, id, cell }` (`imagery.displayed`). */
@@ -104,7 +106,7 @@
   });
 
   const credits = $derived(
-    [shown?.provider?.attribution, terrainCredit ? `relief: ${terrainCredit}` : '']
+    [normaliseAttribution(shown?.provider?.attribution, shown?.id), terrainCredit ? `relief: ${terrainCredit}` : '']
       .filter(Boolean)
       .join(' · ')
   );
@@ -113,6 +115,7 @@
 <div class="globe" class:waiting={!visible}>
   <canvas bind:this={canvas} aria-label="3D view of the imagery on its relief"></canvas>
   <canvas class="marks" bind:this={marks} aria-hidden="true"></canvas>
+  {#if globe}<NorthPole engine={globe} {exaggeration} />{/if}
   {#if credits}
     <div class="credits">{credits}</div>
   {/if}

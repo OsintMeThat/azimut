@@ -13,6 +13,8 @@
  * one tab reload — Settings says so next to the install button.
  */
 
+import { postedAddress } from './post.js';
+
 const CHANNEL = 'azimut-capture-ext';
 
 /** The installed extension's version, or null. */
@@ -47,7 +49,7 @@ export function captureTab({ timeoutMs = 4000, win = window } = {}) {
   return new Promise((resolve, reject) => {
     const id = `cap-${++seq}`;
     const timer = setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       reject(new Error('the capture extension did not answer'));
     }, timeoutMs);
     function onMessage(event) {
@@ -59,7 +61,7 @@ export function captureTab({ timeoutMs = 4000, win = window } = {}) {
       const msg = event.data;
       if (!msg || msg.channel !== CHANNEL || msg.type !== 'capture-result' || msg.id !== id) return;
       clearTimeout(timer);
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       if (msg.ok && msg.dataUrl) {
         resolve(msg.dataUrl);
       } else {
@@ -102,7 +104,7 @@ export function handOffPost(payload, { timeoutMs = 2000, win = window } = {}) {
   return new Promise((resolve, reject) => {
     const id = `post-${++seq}`;
     const timer = setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       reject(new Error('the capture extension did not answer'));
     }, timeoutMs);
     function onMessage(event) {
@@ -110,7 +112,7 @@ export function handOffPost(payload, { timeoutMs = 2000, win = window } = {}) {
       const msg = event.data;
       if (!msg || msg.channel !== CHANNEL || msg.type !== 'post-handoff-result' || msg.id !== id) return;
       clearTimeout(timer);
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       if (msg.ok) resolve(true);
       else reject(new Error(msg.error || 'the capture extension refused'));
     }
@@ -138,7 +140,7 @@ export function handOffReverse(payload, { timeoutMs = 2000, win = window } = {})
   return new Promise((resolve, reject) => {
     const id = `rev-${++seq}`;
     const timer = setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       reject(new Error('the capture extension did not answer'));
     }, timeoutMs);
     function onMessage(event) {
@@ -146,13 +148,140 @@ export function handOffReverse(payload, { timeoutMs = 2000, win = window } = {})
       const msg = event.data;
       if (!msg || msg.channel !== CHANNEL || msg.type !== 'reverse-handoff-result' || msg.id !== id) return;
       clearTimeout(timer);
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       if (msg.ok) resolve(true);
       else reject(new Error(msg.error || 'the capture extension refused'));
     }
     win.addEventListener('message', onMessage);
     win.postMessage({ channel: CHANNEL, type: 'reverse-handoff', id, payload }, win.location.origin);
   });
+}
+
+/** Where a scene handed over takes the tab: Make the proof (Inspect's chooser) unless
+ *  the panel's pill asked for one of its links. */
+export const SCENE_GOES = ['proof', 'inspect', 'satellite', 'horizon'];
+
+/** The spot another site's map showed, `{ lat, lon, zoom? }`, or null. */
+function handedView(view) {
+  const number = (value, bound) => (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= bound ? value : null);
+  const lat = number(view?.lat, 90);
+  const lon = number(view?.lon, 180);
+  if (lat == null || lon == null) return null;
+  const zoom = typeof view.zoom === 'number' && view.zoom >= 0 && view.zoom <= 23 ? view.zoom : null;
+  return { lat, lon, ...(zoom != null ? { zoom } : {}) };
+}
+
+/** The scene a map panel hands over (`extension/background.js`, `scene-proof`), or
+ *  null when it is not one: the case, the file and the scene, by id, where a link of
+ *  the pill goes (`to`, one of `SCENE_GOES`, absent for Make the proof) and, for a map
+ *  tool, the spot shown (`view`). */
+export function sceneHandoff(scene) {
+  const text = (value, max) => (typeof value === 'string' && value && value.length <= max ? value : null);
+  const caseId = text(scene?.caseId, 200);
+  const video = text(scene?.video, 1024);
+  const draft = text(scene?.draft, 200);
+  if (!caseId || !video || !draft) return null;
+  const id = text(scene.id, 200);
+  const to = SCENE_GOES.includes(scene.to) ? scene.to : 'proof';
+  const view = to === 'satellite' || to === 'horizon' ? handedView(scene.view) : null;
+  // Make the proof, the pill's first act, says nothing of where it goes
+  return { caseId, video, draft, ...(id ? { id } : {}), ...(to !== 'proof' ? { to } : {}), ...(view ? { view } : {}) };
+}
+
+/**
+ * Subscribe to Make the proof asked from the extension's map panel, for the scene
+ * its pill holds. The bridge posts it here (`extension/bridge.js`) and waits for the
+ * answer: `take` gets the scene and says whether this tab takes it, `{ ok: true }`,
+ * or `{ ok: false, refused: true, error }` for a tab that never will. It answers at
+ * once; what the tab then does is its own to say. Returns an unsubscribe function.
+ */
+export function onSceneProof(take, win = window) {
+  const onMessage = async (event) => {
+    if (event.origin !== win.location.origin) return;
+    const msg = event.data;
+    if (!msg || msg.channel !== CHANNEL || msg.type !== 'scene-proof') return;
+    const scene = sceneHandoff(msg.scene);
+    let answer = { ok: false, refused: true, error: 'not a scene to prove' };
+    if (scene) {
+      try {
+        answer = (await take(scene)) ?? { ok: true };
+      } catch (e) {
+        answer = { ok: false, refused: true, error: e.message };
+      }
+    }
+    win.postMessage({ channel: CHANNEL, ...answer, type: 'scene-proof-result', id: msg.id }, win.location.origin);
+  };
+  win.addEventListener('message', onMessage);
+  return () => win.removeEventListener('message', onMessage);
+}
+
+/** At most this many characters of a hand-off's sentence, and of its report. */
+export const MAX_REPORT_ERROR = 300;
+export const MAX_REPORT_TEXT = 8000;
+/** The furthest post a report may say the rest starts from: past any thread Post writes. */
+export const MAX_REPORT_FROM = 100;
+
+const bounded = (value, max) => (typeof value === 'string' && value && value.length <= max ? value : null);
+
+/**
+ * A link the extension caught for a post (`post-link-caught`), or null when it is not
+ * one: the case and the draft it names, the post's link written the one way
+ * (`lib/post.js` `postedAddress`, on the site it names), and when it was caught.
+ */
+export function caughtPostLink(msg) {
+  const caseId = bounded(msg?.caseId, 200);
+  const draft = bounded(msg?.draft, 200);
+  const found = typeof msg?.url === 'string' && msg.url.length <= 300 ? postedAddress(msg.url) : null;
+  if (!caseId || !draft || !found || found.site !== msg.site) return null;
+  const at = bounded(msg.at, 64) ?? (Number.isFinite(msg.at) ? msg.at : null);
+  return { caseId, draft, url: found.url, site: found.site, at };
+}
+
+/**
+ * Subscribe to the links the extension's bridge says it caught once a post went out on
+ * X or Bluesky. Only a link that parses as a post's is passed on, as `{ caseId, draft,
+ * url, site, at }`: what to do with it is the composer's, which proposes it and keeps
+ * nothing by itself. Returns an unsubscribe function.
+ */
+export function onPostLinkCaught(cb, win = window) {
+  const onMessage = (event) => {
+    if (event.origin !== win.location.origin) return;
+    const msg = event.data;
+    if (!msg || msg.channel !== CHANNEL || msg.type !== 'post-link-caught') return;
+    const link = caughtPostLink(msg);
+    if (link) cb(link);
+  };
+  win.addEventListener('message', onMessage);
+  return () => win.removeEventListener('message', onMessage);
+}
+
+/**
+ * Subscribe to what the extension reports of a hand-off that went wrong while it filled
+ * the composer: `{ caseId, draft, error, report, from }`, the sentence to show and a
+ * short plain text to copy, each cut to its bound, and the post the rest starts from
+ * (1 for the first) when the extension knows it, else null. Returns an unsubscribe
+ * function.
+ */
+export function onPostHandoffReport(cb, win = window) {
+  const onMessage = (event) => {
+    if (event.origin !== win.location.origin) return;
+    const msg = event.data;
+    if (!msg || msg.channel !== CHANNEL || msg.type !== 'post-handoff-report') return;
+    const caseId = bounded(msg.caseId, 200);
+    if (!caseId || typeof msg.error !== 'string' || !msg.error.trim()) return;
+    if (msg.report != null && typeof msg.report !== 'string') return;
+    const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+    const from = Number.isInteger(msg.from) && msg.from >= 1 && msg.from <= MAX_REPORT_FROM ? msg.from : null;
+    cb({
+      caseId,
+      draft: bounded(msg.draft, 200),
+      error: cut(msg.error.trim(), MAX_REPORT_ERROR),
+      report: cut(msg.report ?? '', MAX_REPORT_TEXT),
+      from,
+    });
+  };
+  win.addEventListener('message', onMessage);
+  return () => win.removeEventListener('message', onMessage);
 }
 
 /**
@@ -165,6 +294,21 @@ export function onActivated(cb, win = window) {
     if (event.origin !== win.location.origin) return;
     const msg = event.data;
     if (msg && msg.channel === CHANNEL && msg.type === 'activated') cb();
+  };
+  win.addEventListener('message', onMessage);
+  return () => win.removeEventListener('message', onMessage);
+}
+
+/**
+ * Subscribe to the extension's pairing popup asking for the token: its "Open it",
+ * pressed on this tab, wants Settings on the Capture extension tab, where the token
+ * is. Returns an unsubscribe function.
+ */
+export function onPairingAsked(cb, win = window) {
+  const onMessage = (event) => {
+    if (event.origin !== win.location.origin) return;
+    const msg = event.data;
+    if (msg && msg.channel === CHANNEL && msg.type === 'open-pairing') cb();
   };
   win.addEventListener('message', onMessage);
   return () => win.removeEventListener('message', onMessage);
@@ -226,7 +370,7 @@ export function mapLinkRelay({ win = window, doc = document } = {}) {
     },
     close() {
       post('close');
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       heard = null;
     },
   };
@@ -261,7 +405,7 @@ export function pingExtensions({ timeoutMs = 700, win = window } = {}) {
     }
     win.addEventListener('message', onMessage);
     setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       resolve(found);
     }, timeoutMs);
     win.postMessage({ channel: CHANNEL, type: 'ping', id }, win.location.origin);
@@ -311,7 +455,7 @@ export function extensionState({ timeoutMs = 700, win = window } = {}) {
     }
     win.addEventListener('message', onMessage);
     setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       resolve(found);
     }, timeoutMs);
     win.postMessage({ channel: CHANNEL, type: 'ext-state', id }, win.location.origin);
@@ -335,7 +479,7 @@ export function reloadExtension(installId, { timeoutMs = 2000, win = window } = 
   return new Promise((resolve, reject) => {
     const id = `reload-${++seq}`;
     const timer = setTimeout(() => {
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       reject(new Error('the capture extension did not answer'));
     }, timeoutMs);
     function onMessage(event) {
@@ -343,7 +487,7 @@ export function reloadExtension(installId, { timeoutMs = 2000, win = window } = 
       const msg = event.data;
       if (!msg || msg.channel !== CHANNEL || msg.type !== 'ext-reload-result' || msg.id !== id) return;
       clearTimeout(timer);
-      win.removeEventListener('message', onMessage);
+      win.removeEventListener?.('message', onMessage);
       if (msg.ok) resolve(true);
       else reject(new Error(msg.error || 'the capture extension refused'));
     }

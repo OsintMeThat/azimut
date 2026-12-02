@@ -15,6 +15,7 @@ the browser anyway.
 from __future__ import annotations
 
 import atexit
+import faulthandler
 import json
 import os
 import socket
@@ -56,6 +57,43 @@ def _open_when_ready(server: uvicorn.Server, url: str) -> None:
         webbrowser.open(url)
 
     threading.Thread(target=wait_and_open, daemon=True).start()
+
+
+#: How long a stop for a restart waits on connections before it lets them go.
+RESTART_GRACE = 10.0
+#: How much longer the server may take to return before the install goes ahead without it.
+WATCHDOG_EXTRA = 10.0
+
+
+def _stop_for_restart(server: uvicorn.Server) -> None:
+    """Stop serving so the new version can take the port. uvicorn waits for open
+    responses before it lets go, and the event streams never end on their own, so
+    they are ended first; anything still open after the grace is let go.
+
+    A server that still has not returned after that is not waited for: a watchdog
+    prints where every thread stands, for the bug report, and installs anyway. The
+    one thing the swap needs is a port nobody listens on, and that is already so."""
+    from .api import events
+    from .engine import selfupdate
+
+    events.end_streams()
+    server.should_exit = True
+    giving_up = threading.Timer(RESTART_GRACE, lambda: setattr(server, "force_exit", True))
+    giving_up.daemon = True
+    giving_up.start()
+
+    def watchdog() -> None:
+        if selfupdate.finishing.wait(RESTART_GRACE + WATCHDOG_EXTRA):
+            return
+        selfupdate.say("Azimut is taking too long to stop. Where it is waiting:")
+        try:
+            faulthandler.dump_traceback(all_threads=True)
+        except (OSError, RuntimeError, ValueError):
+            pass  # no console to write it to; the install goes ahead all the same
+        selfupdate.say("Installing anyway.")
+        selfupdate.finish()
+
+    threading.Thread(target=watchdog, name="azimut-restart-watchdog", daemon=True).start()
 
 
 def _port_is_free(port: int) -> bool:
@@ -129,7 +167,7 @@ def choose_port(port: int) -> tuple[int, bool]:
 def serve(port: int, *, open_browser: bool = True) -> None:
     """Run the server (blocking) and, unless told not to, open the browser tab."""
     from . import server as server_module
-    from .engine import workspacelock
+    from .engine import selfupdate, workspacelock
 
     # The app is built by uvicorn's factory, which takes no arguments, so the
     # port is left here for it: a second instance names the holder by host and
@@ -140,4 +178,8 @@ def serve(port: int, *, open_browser: bool = True) -> None:
     server = _build_server(port)
     if open_browser:
         _open_when_ready(server, f"http://127.0.0.1:{port}")
+    # Install and restart stops the server and leaves the swap to this thread, once
+    # nothing is left serving (engine/selfupdate.py)
+    selfupdate.on_restart(lambda: _stop_for_restart(server))
     server.run()
+    selfupdate.finish()

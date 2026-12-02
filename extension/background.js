@@ -7,12 +7,22 @@
  * restart lives in storage.session.
  *
  * Every capture is one captureVisibleTab behind one explicit user action
- * (repo legal rails): the popup's buttons, or the Azimut app's own Capture
- * button relayed by bridge.js. Nothing here is schedulable or repeatable
- * without a fresh user gesture.
+ * (repo legal rails): the map panel's Capture, the notes panel's Capture (which
+ * first tries one it throws away, to learn whether the browser allows it), or
+ * the Azimut app's own Capture button relayed by bridge.js. Nothing here is
+ * schedulable or repeatable without a fresh user gesture.
  */
 
 const api = typeof browser !== "undefined" ? browser : chrome;
+
+// The notes panel's helpers (`notesmsg.js`), the map hosts (`mapsites.js`) and the
+// checks on a sent post's link (`postlink.js`). Firefox's event page has them already,
+// listed before this file in the manifest; Chrome's worker loads them here.
+if (typeof importScripts === "function") {
+  if (typeof AzimutNotes === "undefined") importScripts("notesmsg.js");
+  if (typeof AzimutMapSites === "undefined") importScripts("mapsites.js");
+  if (typeof AzimutPostLink === "undefined") importScripts("postlink.js");
+}
 
 const APP_ORIGINS = ["http://127.0.0.1", "http://localhost"];
 const isAppUrl = (url) => APP_ORIGINS.some((o) => url === o || url?.startsWith(o + ":") || url?.startsWith(o + "/"));
@@ -53,6 +63,10 @@ async function notTheApp(tab) {
 // Where the app's hand-offs may take a tab: the posting sites and the reverse image
 // engines it offers. Anything else in a hand-off is refused, whoever asked.
 const HANDOFF_HOSTS = new Set(["x.com", "bsky.app", "lens.google.com", "yandex.com", "www.bing.com", "tineye.com"]);
+// A post's own page on a posting site, the one a reply under it opens: an X status
+// or a Bluesky post, as the app writes their address (lib/post.js `replyTarget`).
+const REPLY_PAGE =
+  /^https:\/\/(?:x\.com\/[A-Za-z0-9_]{1,15}\/status\/\d{1,25}|bsky\.app\/profile\/[^/?#\s]{1,253}\/post\/[A-Za-z0-9]{1,64})$/;
 const handOffAllowed = (url) => {
   try {
     const parsed = new URL(url);
@@ -95,6 +109,29 @@ async function cropDataUrl(dataUrl, rect, viewportW) {
   return { blob: await canvas.convertToBlob({ type: "image/png" }), scale };
 }
 
+/**
+ * What a filed capture says about the scene the case is geolocating, if any.
+ *
+ * While a scene is being geolocated the app attaches every capture filed in the
+ * case to it, and its answer names the scene (`api/ingest.py`). Said where the
+ * capture is reported, so a capture never lands somewhere the analyst was not told.
+ */
+function attachedTo(body) {
+  const scene = body?.scene;
+  if (!scene || typeof scene !== "object") return "";
+  const label = typeof scene.label === "string" ? scene.label.trim().slice(0, 120) : "";
+  return label ? `Attached to “${label}”.` : "Attached to the scene being geolocated.";
+}
+
+/** One capture's report: its title, then whatever the app had to say about it. */
+function filedLine(body) {
+  const notice = typeof body?.notice === "string" && body.notice ? body.notice : "";
+  const head = notice ? `${body.title}. ${notice}` : body?.title ?? "";
+  const attached = attachedTo(body);
+  if (!attached) return head;
+  return head ? `${head}${/[.!?…]$/.test(head) ? "" : "."} ${attached}` : attached;
+}
+
 /** File one screenshot with the backend (POST /api/ingest/screenshot). */
 async function ingest(blob, meta) {
   const { backendUrl, token } = await settings();
@@ -116,6 +153,12 @@ async function ingest(blob, meta) {
   }
   form.append("captured_at", new Date().toISOString());
   form.append("extension", api.runtime.getManifest().version);
+  // taken for the notes panel, which puts it in its note: the app's toast offers it no further
+  if (meta.forNote) form.append("for_note", "true");
+  // the map's own credit line, read off the page: the selection rarely holds it
+  if (typeof meta.screenCredit === "string" && meta.screenCredit.trim()) {
+    form.append("screen_credit", meta.screenCredit.trim().slice(0, 400));
+  }
   let r;
   try {
     r = await fetch(`${backendUrl}/api/ingest/screenshot`, {
@@ -135,6 +178,65 @@ async function ingest(blob, meta) {
     api.storage.local.set({ lastCaseId: body.case_id || meta.caseId });
   }
   return body;
+}
+
+/**
+ * Draw the area selection (`overlay.js`) on a tab. What to file the rectangle as
+ * waits in storage.session, since whoever asked may be gone by the time the drag
+ * ends in "area-selected".
+ *
+ * The selection's own bar offers the scale bar and north arrow, and the bearing
+ * the arrow needs: they belong to the capture being drawn, so they are asked
+ * there rather than before it. The bar starts from the tick as it was last left
+ * and from the bearing the address gave, handed over before the overlay runs.
+ */
+async function armAreaSelect(tabId, meta) {
+  const { captureMarks } = await api.storage.local.get({ captureMarks: false });
+  const asked = { ...meta, marks: typeof meta.marks === "boolean" ? meta.marks : Boolean(captureMarks) };
+  await api.storage.session.set({ [`pending:${tabId}`]: asked });
+  await api.scripting.executeScript({
+    target: { tabId },
+    func: (options) => {
+      window.__azimutAreaOptions = options;
+    },
+    args: [{ marks: asked.marks, bearing: Number.isFinite(asked.bearing) ? asked.bearing : null }],
+  });
+  await api.scripting.executeScript({ target: { tabId }, files: ["overlay.js"] });
+}
+
+/**
+ * What the selection's bar said, over what the capture was armed with: the tick,
+ * and the bearing typed or cleared. A bar that was not drawn says nothing, and a
+ * bearing outside a turn is no bearing.
+ */
+function toldByBar(meta, msg) {
+  const told = { ...meta };
+  if (typeof msg.marks === "boolean") told.marks = msg.marks;
+  if (msg.bearing === null) told.bearing = null;
+  else if (Number.isFinite(msg.bearing) && msg.bearing >= 0 && msg.bearing < 360) told.bearing = msg.bearing;
+  return told;
+}
+
+/** File the page in front as a bookmark: a saved link, nothing downloaded. */
+async function fileBookmark(url, title, caseId) {
+  const { backendUrl, token } = await settings();
+  if (!token) throw new Error("Not paired yet. Press the Azimut button to pair it");
+  const form = new FormData();
+  form.append("url", url);
+  form.append("case_id", caseId || "");
+  if (title) form.append("title", title.slice(0, 200));
+  let r;
+  try {
+    r = await fetch(`${backendUrl}/api/ingest/bookmark`, {
+      method: "POST",
+      headers: { "X-Azimut-Token": token },
+      body: form,
+    });
+  } catch {
+    throw new Error(`Azimut is not reachable at ${backendUrl}. Is the app running?`);
+  }
+  if (!r.ok) throw new Error(await refusal(r, "the bookmark"));
+  return r.json();
 }
 
 // --- post hand-off: fill a composer the app prepared ----------------------------
@@ -257,23 +359,191 @@ function tabLoaded(tabId, timeoutMs = 20000) {
 async function handOff(payload) {
   const { backendUrl, token } = await settings();
   if (!token) throw new Error("not paired");
-  if (!handOffAllowed(payload.url)) throw new Error("not a site Azimut posts to");
-  fillComposer(payload, backendUrl, token).catch((e) =>
-    notify("Azimut hand-off", `${e.message} The thread is on your clipboard.`)
+  // A reply under the source opens that post's own page rather than a new post, and
+  // presses its reply there (handoff.js). A message without one is the thread it
+  // always was, opened where it always opened.
+  let target = payload;
+  if (payload.reply_to !== undefined) {
+    if (typeof payload.reply_to !== "string" || !REPLY_PAGE.test(payload.reply_to)) {
+      throw new Error("not a post Azimut replies under");
+    }
+    target = { ...payload, url: payload.reply_to, reply: true };
+  }
+  // The draft the thread came from, handed back with whatever this hand-off tells
+  // the app (a link caught, a report), so the app knows which post it is about.
+  const draft = payload.draft ?? null;
+  if (draft !== null && !(typeof draft === "string" && draft.length > 0 && draft.length <= 200)) {
+    throw new Error("not a draft Azimut knows");
+  }
+  if (!handOffAllowed(target.url)) throw new Error("not a site Azimut posts to");
+  fillComposer({ ...target, draft }, backendUrl, token).catch((e) =>
+    notify("Azimut hand-off", `${e?.message} The thread is on your clipboard.`)
   );
   return { ok: true, accepted: true };
 }
 
+// --- the banner on the composer tab ---------------------------------------------
+//
+// While the hand-off works, the tab it opened shows Azimut's own banner (banner.js):
+// the step under way, Ready, or where it stopped, in the words the notifications
+// use. It takes no press but its own close and presses nothing. Best-effort, like a
+// notification: a page that refuses it is filled all the same.
+
+/** The banner's first words, which the filler takes over once it runs. */
+const FILLING = "Filling your post…";
+/** What a reply in several posts waits on: the analyst's press, then the next post. */
+const NEXT_UNDER = "Press Reply, then Azimut opens the next under it.";
+const PICTURE_FILE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
+const VIDEO_FILE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
+
+let bannerLine = Promise.resolve();
+
+/**
+ * Say this on the composer tab's banner: `{ kind, text, note }`, or `{ end: true }`
+ * once the hand-off is over. One at a time, in the order asked, since what to say
+ * goes over on the page's window for the banner to take.
+ */
+function banner(hand, state) {
+  const tabId = hand.tabId;
+  if (tabId === null) return Promise.resolve();
+  const run = bannerLine.then(async () => {
+    try {
+      const target = { tabId };
+      await api.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: (given) => {
+          window.__AZIMUT_BANNER__ = given;
+        },
+        args: [state],
+      });
+      await api.scripting.executeScript({ target, world: "MAIN", files: ["banner.js"] });
+    } catch {
+      // no banner: the notification says it all the same
+    }
+  });
+  bannerLine = run;
+  return run;
+}
+
+/** What the banner calls these case files: the picture, the pictures, a video, or files. */
+function mediaWords(paths) {
+  const kinds = new Set(paths.map((path) => (PICTURE_FILE.test(path) ? "picture" : VIDEO_FILE.test(path) ? "video" : "file")));
+  const noun = kinds.size === 1 ? [...kinds][0] : "file";
+  return `the ${noun}${paths.length > 1 ? "s" : ""}`;
+}
+
+/** Ready, with what the notifications said on the way when they said something. */
+function readyBanner(hand, said = []) {
+  return { kind: "ready", text: `Ready. Check it, then press ${hand.reply ? "Reply" : "Post"}.`, note: said.join(" ") };
+}
+
+/**
+ * Open the composer and fill it. Never throws: every way this ends is told to the
+ * analyst in a notification and, when it stops short, to the app in a report.
+ *
+ * A thread goes into the composer in one go. A reply in several posts asks first
+ * whether the reply box offers a next post: with one, the rest follows in the same
+ * box; without one (X's reply box has none), the rest goes out one reply at a time
+ * (`nextReply`). Either way the tab is then followed for the link of what was sent
+ * (`postlink.js`), which the app is offered once.
+ */
 async function fillComposer(payload, backendUrl, token) {
-  const tab = await api.tabs.create({ url: payload.url, active: true });
-  await tabLoaded(tab.id);
-  // Both injections run in the page's own world, which is the only place a
-  // composer accepts what we make (see handoff.js). Nothing over there can call
-  // an extension API, so the thread goes in on a global, its file parts follow,
-  // and the report comes back as the script's return value.
-  const target = { tabId: tab.id };
+  const site = globalThis.AzimutPostLink?.siteOf(payload.url) ?? null;
+  const hand = {
+    id: crypto.randomUUID(),
+    tabId: null,
+    site,
+    host: hostOf(payload.url),
+    caseId: typeof payload.caseId === "string" ? payload.caseId : null,
+    draft: payload.draft ?? null,
+    posts: (payload.posts ?? []).map((post) => ({
+      text: String(post?.text ?? ""),
+      files: Array.isArray(post?.files) ? post.files.filter((path) => typeof path === "string") : [],
+    })),
+    reply: payload.reply === true,
+    chain: false, // the posts go out one reply at a time
+    done: 0, // posts filled so far
+    phase: "filling", // "filling", "waiting" for the analyst's press, or "opening" the next
+    seen: [], // record keys already used: the source, then each reply
+    sent: false, // the link went to the app
+    reading: false, // postlink.js runs on the page
+  };
+  let step = "open-tab";
+  try {
+    const tab = await api.tabs.create({ url: payload.url, active: true });
+    hand.tabId = tab.id;
+    await tabLoaded(tab.id);
+    await banner(hand, { kind: "busy", text: FILLING });
+    if (site) {
+      const source = hand.reply ? AzimutPostLink.keyOf(site, payload.url) : null;
+      if (source) hand.seen.push(source);
+      (await watchBook()).set(tab.id, hand);
+      armWatch(hand);
+      await follow(hand);
+    }
+    // A reply of several posts fills its first, then says whether the box offers
+    // a next post; the files of the rest are not carried until it is known where.
+    const ask = hand.reply && hand.posts.length > 1;
+    step = "inject";
+    const thread = hand.reply ? (ask ? { reply: true, ask: true, total: hand.posts.length } : { reply: true }) : {};
+    const first = await fillPosts(hand, ask ? hand.posts.slice(0, 1) : hand.posts, thread, backendUrl, token);
+    if (first.error) {
+      return failHandOff(hand, { step, ...first, keep: !ask && first.filled > 0, handed: leading(first) });
+    }
+    if (ask && !(first.filled >= 1)) {
+      return failHandOff(hand, { step: "fill-1", error: "The reply box did not answer.", handed: 0 });
+    }
+    if (!ask) {
+      hand.done = hand.posts.length;
+      await banner(hand, readyBanner(hand, first.said));
+      return await inLine(() => waitForLink(hand));
+    }
+    if (first.add) {
+      const rest = await fillPosts(
+        hand,
+        hand.posts.slice(1),
+        { more: true, number: 2, carried: hand.posts[0].files.length > 0 },
+        backendUrl,
+        token
+      );
+      if (rest.error) return failHandOff(hand, { step, ...rest, keep: true, handed: leading(rest, 1) });
+      hand.done = hand.posts.length;
+      await banner(hand, readyBanner(hand, [...first.said, ...rest.said]));
+      return await inLine(() => waitForLink(hand));
+    }
+    return await inLine(() => startChain(hand, first.said));
+  } catch (e) {
+    const gone = hand.tabId !== null && (await tabGone(hand.tabId));
+    return failHandOff(hand, {
+      step,
+      error: gone ? "The tab was closed before the thread was in." : e?.message || "The composer refused the thread.",
+      gone,
+    });
+  }
+}
+
+/**
+ * How many posts of the thread went in one after the other from its first, by a fill
+ * of the posts after `before` of them: null when the filler did not say.
+ */
+function leading(result, before = 0) {
+  return Number.isInteger(result?.through) && result.through >= 0 ? before + result.through : null;
+}
+
+/**
+ * Hand these posts to the page and run the filler on them; its report comes back.
+ *
+ * Both injections run in the page's own world, which is the only place a composer
+ * accepts what we make (see handoff.js). Nothing over there can call an extension
+ * API, so the posts go in on a global, their file parts follow, and the report
+ * comes back as the script's return value, with `said`, what the notifications said
+ * on the way, for the banner's last word.
+ */
+async function fillPosts(hand, posts, thread, backendUrl, token) {
+  const target = { tabId: hand.tabId };
   const plans = [];
-  const posts = (payload.posts ?? []).map((post, postIndex) => ({
+  const handed = posts.map((post, postIndex) => ({
     text: post.text ?? "",
     files: (post.files ?? []).map((path, fileIndex) => {
       const id = `${postIndex}:${fileIndex}`;
@@ -289,26 +559,27 @@ async function fillComposer(payload, backendUrl, token) {
   await api.scripting.executeScript({
     target,
     world: "MAIN",
-    func: (thread) => {
-      window.__AZIMUT_HANDOFF__ = thread;
+    func: (given) => {
+      window.__AZIMUT_HANDOFF__ = given;
     },
-    args: [{ posts }],
+    args: [{ posts: handed, ...thread }],
   });
 
+  if (plans.length) await banner(hand, { kind: "busy", text: `Bringing ${mediaWords(plans.map((plan) => plan.path))} from Azimut…` });
+  const said = [];
   let skipped = 0;
   for (const plan of plans) {
     try {
-      await streamAttachment(target, backendUrl, token, payload.caseId, plan.path, plan.id);
+      await streamAttachment(target, backendUrl, token, hand.caseId, plan.path, plan.id);
     } catch {
       skipped += 1;
       await discardAttachment(target, plan.id).catch(() => {});
     }
   }
   if (skipped) {
-    notify(
-      "Azimut hand-off",
-      `${skipped} file${skipped > 1 ? "s" : ""} could not be handed over. Attach ${skipped > 1 ? "them" : "it"} from the case.`
-    );
+    const sentence = `${skipped} file${skipped > 1 ? "s" : ""} could not be handed over. Attach ${skipped > 1 ? "them" : "it"} from the case.`;
+    notify("Azimut hand-off", sentence);
+    said.push(sentence);
   }
 
   const [done] = await api.scripting.executeScript({
@@ -316,8 +587,477 @@ async function fillComposer(payload, backendUrl, token) {
     world: "MAIN",
     files: ["handoff.js"],
   });
-  if (done?.result?.error) {
-    notify("Azimut hand-off", `${done.result.error} The thread is on your clipboard.`);
+  return { ...(done?.result ?? {}), said };
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
+
+/** Whether the browser no longer has this tab. */
+async function tabGone(tabId) {
+  try {
+    await api.tabs.get(tabId);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+// --- what was sent: the post's link, and a reply in several posts --------------
+//
+// Once the composer is filled the analyst presses Post (or Reply), and the site
+// says so in a toast that links to the post. `postlink.js` reads that link on the
+// tab this hand-off opened, and nowhere else; the app is offered it once, for the
+// post's Link field, and decides nothing until the analyst does.
+//
+// A reply in several posts needs that link to go on. X's reply box has no "+", so
+// the rest of the thread cannot wait in it: each post goes out under the one before,
+// one press each. The analyst presses Reply; the link of what they sent opens that
+// reply's page; its reply button opens the next box, and the next post goes in. The
+// extension presses nothing that sends, and nothing at all to find a link.
+//
+// A hand-off being followed is kept in storage.session, since the worker may be
+// put to sleep while the analyst reads what they are about to send. It ends with
+// the thread, after ten minutes without a post, or with the tab.
+
+const WATCH_KEY = "postWatches";
+const WATCH_MS = 10 * 60 * 1000;
+/** The steps a report may name. */
+const REPORT_STEP = /^(?:open-tab|inject|open-reply|open-composer|catch-link|(?:fill|add)-\d{1,3})$/;
+/** A test id the report may carry: one plain word, never an avatar's with a handle in it. */
+const REPORT_TEST_ID = /^[A-Za-z][A-Za-z0-9_]{0,48}$/;
+
+let watchMemo = null; // tabId → hand-off, mirrored in storage.session
+const watchTimers = new Map();
+let watchLine = Promise.resolve();
+
+/** One thing at a time: a press, a closed tab and a timeout can arrive together. */
+function inLine(work) {
+  const run = watchLine.then(work, work);
+  watchLine = run.catch(() => {});
+  return run;
+}
+
+async function watchBook() {
+  if (!watchMemo) {
+    let stored = null;
+    try {
+      stored = (await api.storage.session.get({ [WATCH_KEY]: null }))?.[WATCH_KEY];
+    } catch {
+      // nothing kept: nothing to follow
+    }
+    watchMemo ??= new Map(Object.entries(stored ?? {}).map(([tabId, hand]) => [Number(tabId), hand]));
+  }
+  return watchMemo;
+}
+
+function keepWatches() {
+  try {
+    Promise.resolve(api.storage.session.set({ [WATCH_KEY]: Object.fromEntries(watchMemo ?? []) })).catch(() => {});
+  } catch {
+    // the hand-off goes on in memory; a restart in the middle loses it
+  }
+}
+
+/** Start the ten minutes of a step over: a fresh post is looked for from now. */
+function armWatch(hand) {
+  hand.since = Date.now();
+  hand.deadline = hand.since + WATCH_MS;
+  clearTimeout(watchTimers.get(hand.tabId));
+  const timer = setTimeout(() => inLine(() => expireWatch(hand.tabId, hand.id)), WATCH_MS);
+  timer?.unref?.();
+  watchTimers.set(hand.tabId, timer);
+  keepWatches();
+}
+
+/** Put the link reader on the page the hand-off is on. */
+async function follow(hand) {
+  const target = { tabId: hand.tabId };
+  try {
+    await api.scripting.executeScript({ target, files: ["postlink.js"] });
+    await api.scripting.executeScript({
+      target,
+      func: (config) => globalThis.AzimutPostLink?.watch(config) ?? false,
+      args: [{ watch: hand.id, site: hand.site, since: hand.since, seen: hand.seen, deadline: hand.deadline }],
+    });
+    hand.reading = true;
+  } catch {
+    // no reader: the composer is filled all the same, and the link is the analyst's to paste
+    hand.reading = false;
+  }
+  keepWatches();
+}
+
+/** Ask the reader on the page something: `ping`, `probe` or `stop`. Null when it is gone. */
+async function askReader(hand, ask) {
+  try {
+    const answer = await api.tabs.sendMessage(hand.tabId, { type: "post-watch", watch: hand.id, ask });
+    return answer?.alive === true ? answer : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hand-off is over: stop following it, and take its banner away. */
+function endWatch(hand, { gone = false } = {}) {
+  if (watchMemo?.get(hand.tabId)?.id === hand.id) watchMemo.delete(hand.tabId);
+  clearTimeout(watchTimers.get(hand.tabId));
+  watchTimers.delete(hand.tabId);
+  keepWatches();
+  if (gone) return;
+  if (hand.reading) askReader(hand, "stop");
+  banner(hand, { end: true });
+}
+
+/** Everything is in the composer: wait for the analyst's press and its link. */
+async function waitForLink(hand) {
+  // a tab closed while it was being filled was let go then; this is the step that hears of it
+  if (!hand.reading || (await tabGone(hand.tabId))) return endWatch(hand, { gone: true });
+  hand.phase = "waiting";
+  keepWatches();
+}
+
+/** The reply box offers no next post: fill the rest one reply at a time. */
+async function startChain(hand, said = []) {
+  const total = hand.posts.length;
+  if (await tabGone(hand.tabId)) {
+    return failHandOff(hand, {
+      step: "catch-link",
+      stopped: "closed",
+      error: `The tab was closed, so Azimut stopped after post 1 of ${total}.`,
+      gone: true,
+      handed: 1,
+    });
+  }
+  if (!hand.reading) {
+    return failHandOff(hand, {
+      step: "catch-link",
+      error: `Azimut could not follow this page, so it stopped after post 1 of ${total}.`,
+      handed: 1,
+    });
+  }
+  hand.chain = true;
+  hand.done = 1;
+  hand.phase = "waiting";
+  keepWatches();
+  const sentence = `Post 1 of ${total} is ready. ${NEXT_UNDER}`;
+  notify("Azimut hand-off", sentence);
+  await banner(hand, { kind: "wait", text: sentence, note: said.join(" ") });
+  // The analyst was quicker than the question about a next post.
+  if (hand.pending) {
+    const url = hand.pending;
+    delete hand.pending;
+    await nextReply(hand, url);
+  }
+}
+
+/**
+ * The reader saw a post of the analyst's. The app hears of the first one; a reply
+ * in several posts goes on under each.
+ */
+async function linkSeen(tabId, id, url) {
+  const hand = (await watchBook()).get(tabId);
+  if (!hand || hand.id !== id || !handOffAllowed(url)) return;
+  const at = AzimutPostLink.sentAt(hand.site, url);
+  const key = AzimutPostLink.keyOf(hand.site, url);
+  const now = Date.now();
+  const fresh =
+    at !== null && Math.abs(at - now) <= AzimutPostLink.FRESH_MS && at >= hand.since - AzimutPostLink.SKEW_MS;
+  if (!fresh || hand.seen.includes(key)) return;
+  if (!hand.sent) {
+    hand.sent = true;
+    keepWatches();
+    tellApp({
+      type: "post-link-caught",
+      caseId: hand.caseId,
+      draft: hand.draft,
+      url,
+      site: hand.site,
+      at: new Date(at).toISOString(),
+    });
+  }
+  if (hand.phase === "filling") {
+    hand.pending ??= url;
+    keepWatches();
+    return;
+  }
+  if (!hand.chain || hand.done >= hand.posts.length) return endWatch(hand);
+  if (hand.phase === "waiting") await nextReply(hand, url);
+}
+
+/** Resolve once the tab has loaded the page it was sent to (or after a while). */
+function pageLoaded(tabId, url, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    let left = false;
+    const done = () => {
+      api.tabs.onUpdated.removeListener(onUpdated);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    // A page that pushes its own address says "complete" too: only the load of
+    // the page asked for counts.
+    function onUpdated(id, info, tab) {
+      if (id !== tabId) return;
+      if (info?.status === "loading") left = true;
+      if (info?.status === "complete" && (left || !tab || tab.url === url)) done();
+    }
+    api.tabs.onUpdated.addListener(onUpdated);
+  });
+}
+
+/** Open the reply the analyst just sent, and fill the next post under it. */
+async function nextReply(hand, url) {
+  const number = hand.done + 1;
+  const total = hand.posts.length;
+  hand.phase = "opening";
+  hand.seen.push(AzimutPostLink.keyOf(hand.site, url));
+  keepWatches();
+  const { backendUrl, token } = await settings();
+  let step = "open-reply";
+  let said = [];
+  try {
+    const loaded = pageLoaded(hand.tabId, url);
+    await api.tabs.update(hand.tabId, { url });
+    await loaded;
+    armWatch(hand);
+    await follow(hand);
+    await banner(hand, { kind: "busy", text: `Post ${number} of ${total}…` });
+    step = `fill-${number}`;
+    const done = await fillPosts(hand, [hand.posts[number - 1]], { reply: true, number, total }, backendUrl, token);
+    if (done.error) return failHandOff(hand, done);
+    said = done.said;
+  } catch (e) {
+    const gone = await tabGone(hand.tabId);
+    return failHandOff(hand, {
+      step,
+      error: gone ? `The tab was closed, so Azimut stopped after post ${hand.done} of ${total}.` : e?.message,
+      gone,
+    });
+  }
+  hand.done = number;
+  const sentence = `Post ${number} of ${total} is ready under your reply.`;
+  notify("Azimut hand-off", sentence);
+  if (number >= total) {
+    await banner(hand, readyBanner(hand, said));
+    return endWatch(hand);
+  }
+  hand.phase = "waiting";
+  keepWatches();
+  await banner(hand, { kind: "wait", text: sentence, note: [NEXT_UNDER, ...said].join(" ") });
+}
+
+/** Ten minutes without a post: a thread stops following, a reply in several posts stops. */
+async function expireWatch(tabId, id) {
+  const hand = (await watchBook()).get(tabId);
+  if (!hand || hand.id !== id || hand.phase !== "waiting") return;
+  if (Date.now() < hand.deadline - 1000) return; // a reader from an earlier step
+  if (!hand.chain) return endWatch(hand);
+  const link = (await askReader(hand, "probe"))?.counts ?? null;
+  const probe = await probePage(hand.tabId);
+  return failHandOff(hand, {
+    step: "catch-link",
+    stopped: "timeout",
+    error: `No reply was seen within 10 minutes, so Azimut stopped after post ${hand.done} of ${hand.posts.length}.`,
+    probe,
+    link,
+  });
+}
+
+/** The tab closed, reloaded or left the site while a hand-off followed it. */
+async function watchMoved(tabId, info, tab) {
+  const hand = (await watchBook()).get(tabId);
+  if (!hand) return;
+  // A step still running hears of a closed tab on its own and says so; one cut off
+  // by a restart of the worker has nobody left to say it.
+  if (info?.removed && hand.phase !== "waiting") return endWatch(hand, { gone: true });
+  if (hand.phase !== "waiting") return;
+  const url = info?.url ?? (info?.status === "complete" ? tab?.url : undefined);
+  const where = hand.site === "bluesky" ? "Bluesky" : "X";
+  const after = `so Azimut stopped after post ${hand.done} of ${hand.posts.length}`;
+  let stopped = null;
+  let error = null;
+  if (info?.removed) {
+    stopped = "closed";
+    error = `The tab was closed, ${after}.`;
+  } else if (url && AzimutPostLink.siteOf(url) !== hand.site) {
+    stopped = "left";
+    error = `The tab left ${where}, ${after}.`;
+  } else if (info?.status === "complete" && !(await askReader(hand, "ping"))) {
+    // A page that swapped its address keeps the reader; a page that loaded anew
+    // has lost it, and the filled box with it.
+    stopped = "reloaded";
+    error = `The page loaded again, ${after}.`;
+  }
+  if (!stopped) return;
+  if (!hand.chain) return endWatch(hand, { gone: true });
+  return failHandOff(hand, { step: "catch-link", stopped, error, gone: true });
+}
+
+api.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (!info?.url && info?.status !== "complete") return;
+  if (!(await watchBook()).has(tabId)) return;
+  inLine(() => watchMoved(tabId, info, tab));
+});
+
+api.tabs.onRemoved?.addListener(async (tabId) => {
+  if (!(await watchBook()).has(tabId)) return;
+  inLine(() => watchMoved(tabId, { removed: true }));
+});
+
+/** What the page held, for a report, read by the filler that knows the site. */
+async function probePage(tabId) {
+  try {
+    const target = { tabId };
+    await api.scripting.executeScript({
+      target,
+      world: "MAIN",
+      func: () => {
+        window.__AZIMUT_HANDOFF__ = { probe: true };
+      },
+    });
+    const [done] = await api.scripting.executeScript({ target, world: "MAIN", files: ["handoff.js"] });
+    return done?.result?.probe ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Put the posts not yet sent on the clipboard, from the tab. False when refused. */
+async function copyRest(tabId, text) {
+  try {
+    const [done] = await api.scripting.executeScript({
+      target: { tabId },
+      func: async (value) => {
+        try {
+          await navigator.clipboard.writeText(value);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      args: [text],
+    });
+    return done?.result === true;
+  } catch {
+    return false;
+  }
+}
+
+/** One sentence for the app: no address beyond its host, no line breaks. */
+function plainError(error) {
+  return String(error || "The hand-off stopped.")
+    .replace(/\bhttps?:\/\/[^\s]+/g, (url) => hostOf(url) || "a page")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * What to copy back when a hand-off stopped: where, and what the page held there.
+ *
+ * Counts and test ids only, each checked here, since the page's world wrote them.
+ * Never a word of the page, a handle, a post or an address beyond the host.
+ */
+function handOffReport(hand, { step, stopped, probe, link }) {
+  const count = (value) => (Number.isInteger(value) && value >= -1 && value < 100000 ? value : 0);
+  const lines = [`Azimut Capture ${api.runtime.getManifest().version} on ${hand.host || "an unknown host"}`];
+  lines.push(`Step: ${REPORT_STEP.test(String(step)) ? step : "unknown"}`);
+  if (stopped) lines.push(`Stopped: ${stopped}`);
+  const selectors = probe?.selectors;
+  if (selectors && typeof selectors === "object") {
+    const roles = ["editors", "add", "files", "reply"].map((role) => {
+      const counts = Array.isArray(selectors[role]) ? selectors[role].slice(0, 8).map(count) : [];
+      return `${role} ${counts.length ? counts.join("+") : "none"}`;
+    });
+    lines.push(`Selectors: ${roles.join(", ")}`);
+    const ids = (Array.isArray(probe.buttons) ? probe.buttons : [])
+      .filter((id) => typeof id === "string" && REPORT_TEST_ID.test(id))
+      .slice(0, 40);
+    const unnamed = count(probe.unnamed);
+    const scope = probe.scope === "dialog" ? "dialog" : "page";
+    lines.push(`Buttons in the ${scope}: ${ids.join(", ") || "none"}${unnamed ? ` (+${unnamed} unnamed)` : ""}`);
+  } else {
+    lines.push("Selectors: the page could not be read");
+  }
+  if (link && typeof link === "object") {
+    lines.push(
+      `Link: toasts ${count(link.toasts)}, post links ${count(link.links)}, refused ${count(link.refused)}, ` +
+        `account ${link.account ? "found" : "not found"}`
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Say where the hand-off stopped: a notification for the analyst and a report for
+ * the app. A reply in several posts puts the posts not yet sent on the clipboard
+ * when the browser lets it; the whole thread is there anyway, since the app copied
+ * it before opening anything. The report says `from`, the first post not handed
+ * over, when that is known, so the app can copy the rest on a press of its own:
+ * Firefox lets a page write to the clipboard only right after one.
+ *
+ * `keep` goes on following the tab: a thread filled in part may still be sent.
+ * `handed`, the posts that went in one after the other from the first, is a reply
+ * chain's count of them unless the step that stopped says otherwise.
+ */
+async function failHandOff(hand, stop) {
+  const { step, error, probe = null, link = null, stopped = null, gone = false, keep = false } = stop;
+  const handed = stop.handed ?? (hand.chain ? hand.done : null);
+  const sentence = plainError(error);
+  if (!keep) endWatch(hand, { gone });
+  else await waitForLink(hand);
+  let clip = "The thread is on your clipboard.";
+  let copied = false;
+  const first = hand.done + 1;
+  const last = hand.posts.length;
+  const rest = hand.posts.slice(hand.done).map((post) => post.text).filter(Boolean);
+  if (hand.chain && rest.length && !gone && hand.tabId !== null && (await copyRest(hand.tabId, rest.join("\n\n")))) {
+    clip = first === last ? `Post ${last} is on your clipboard.` : `Posts ${first} to ${last} are on your clipboard.`;
+    copied = true;
+  }
+  notify("Azimut hand-off", `${sentence} ${clip}`);
+  // The stop stays on the page until it is closed. The clipboard is named only where
+  // the extension wrote the rest there itself.
+  if (!gone) await banner(hand, { kind: "stopped", text: `Stopped: ${sentence}`, note: copied ? "The rest is on your clipboard." : "" });
+  const report = handOffReport(hand, { step, stopped, probe, link });
+  // Also where about:debugging's Inspect shows it, for an app that does not show reports.
+  console.info(`Azimut hand-off stopped: ${sentence}\n${report}`);
+  const from = Number.isInteger(handed) && handed >= 0 && handed < hand.posts.length ? handed + 1 : null;
+  await tellApp({ type: "post-handoff-report", caseId: hand.caseId, draft: hand.draft, error: sentence, report, from });
+}
+
+/**
+ * Tell the app's own tabs something about a hand-off, by the bridge, as a map
+ * panel's Make the proof is told (`sceneProof`). The paired address only, never a
+ * map window. A bridge left behind by an update is replaced and asked again.
+ */
+async function tellApp(message) {
+  let tabs = [];
+  try {
+    tabs = await appTabs();
+  } catch {
+    return; // the notification has said it already
+  }
+  for (const tab of tabs) {
+    let told = false;
+    try {
+      told = (await api.tabs.sendMessage(tab.id, message))?.ok === true;
+    } catch {
+      // no bridge yet, or one from before an update
+    }
+    if (told) continue;
+    await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["bridge.js"] }).catch(() => {});
+    try {
+      await api.tabs.sendMessage(tab.id, message);
+    } catch {
+      // a tab still loading: the analyst still has the notification
+    }
   }
 }
 
@@ -402,6 +1142,155 @@ async function fillEngine(url, image) {
     files: ["reverse.js"],
   });
   if (done?.result?.error) trouble(done.result.error);
+}
+
+// --- Make the proof, from a map panel ------------------------------------------
+//
+// The panel over another site's map holds the scene being geolocated, and its pill
+// offers Make the proof. That is the app's to make: its tab comes to the front on
+// Inspect's chooser for the scene, which opens the case first if it must, through the
+// app's own guards (`lib/extSceneProof.js`). Nothing is written on the way, and the
+// scene goes to no tab but the paired app's.
+//
+// The pill's quick links ride the same way, the scene naming where it goes (`to`):
+// Inspect on the scene, or Satellite and Horizon on the spot the panel's map shows
+// (`view`). Without `to` it is Make the proof, as it always was.
+//
+// The bridge takes it to the page and brings the page's answer back (`bridge.js`).
+// A tab still loading has no one to answer yet, so it is asked again a moment later.
+// With no app tab open, one is opened at the paired address and handed the scene once
+// it answers; the panel hears at once that it was taken, and a notification says if
+// the tab never answered.
+
+/** How long to wait before each ask: a tab that just opened answers within seconds. */
+const SCENE_WAITS = [0, 400, 800, 1600, 3200];
+/** A detached map window of the app, which is not where a proof is made. */
+const MAP_WINDOW = /[#?&]solo=1(?:&|$)/;
+/** Where a scene may be handed: the tool of the app a fresh tab opens on, and what
+ *  the press that sent it is called in a notification. */
+const SCENE_TO = {
+  proof: { tool: "inspect", press: "Make the proof" },
+  inspect: { tool: "inspect", press: "Inspect" },
+  satellite: { tool: "satellite", press: "Satellite" },
+  horizon: { tool: "horizon", press: "Horizon" },
+};
+/** The two that open at a spot, and so carry one. */
+const SCENE_AT_A_SPOT = new Set(["satellite", "horizon"]);
+/** The deepest level a handed spot may ask for. */
+const SCENE_MAX_ZOOM = 23;
+
+/** A spot on a map, as the panel hands it: real numbers, on the globe, at a level
+ *  a map opens at. Null for anything else. */
+function sceneView(view) {
+  const real = (value) => typeof value === "number" && Number.isFinite(value);
+  if (!real(view?.lat) || !real(view?.lon) || !real(view?.zoom)) return null;
+  if (Math.abs(view.lat) > 90 || Math.abs(view.lon) > 180) return null;
+  if (view.zoom < 0 || view.zoom > SCENE_MAX_ZOOM) return null;
+  return { lat: view.lat, lon: view.lon, zoom: view.zoom };
+}
+
+/** The scene a panel hands over, or null when it is not one. `to` is kept only
+ *  where it says something Make the proof does not, and `view` only where it goes. */
+function sceneHandoff(scene) {
+  const text = (value, max) => (typeof value === "string" && value && value.length <= max ? value : null);
+  const caseId = text(scene?.caseId, 200);
+  const video = text(scene?.video, 1024);
+  const draft = text(scene?.draft, 200);
+  if (!caseId || !video || !draft) return null;
+  const to = scene.to ?? "proof";
+  if (!Object.hasOwn(SCENE_TO, to)) return null;
+  const handed = { caseId, video, draft };
+  if (to !== "proof") handed.to = to;
+  if (SCENE_AT_A_SPOT.has(to)) {
+    const view = sceneView(scene.view);
+    if (!view) return null;
+    handed.view = view;
+  }
+  return handed;
+}
+
+/** The paired app's own tabs, the one used last first, its map windows left out. */
+async function appTabs() {
+  let tabs;
+  try {
+    tabs = await api.tabs.query({ url: APP_ORIGINS.map((o) => `${o}/*`) });
+  } catch {
+    return [];
+  }
+  const main = [];
+  for (const tab of tabs ?? []) {
+    if (!(await isPairedApp(tab.url))) continue;
+    let hash = "";
+    try {
+      hash = new URL(tab.url).hash;
+    } catch {
+      continue;
+    }
+    if (!MAP_WINDOW.test(hash)) main.push(tab);
+  }
+  return main.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+}
+
+/** A tab and its window in front. */
+async function bringForward(tab) {
+  await api.tabs.update(tab.id, { active: true });
+  try {
+    await api.windows?.update(tab.windowId, { focused: true });
+  } catch {
+    // a window the system keeps behind still shows the tab once it is looked at
+  }
+}
+
+/** The scene handed to an app tab's bridge, asked again while nobody answers. */
+async function deliverScene(tabId, scene, waits = SCENE_WAITS) {
+  let error = "Azimut did not answer";
+  for (const wait of waits) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    let answer = null;
+    try {
+      answer = await api.tabs.sendMessage(tabId, { type: "scene-proof", scene });
+    } catch {
+      // no bridge on it yet: the page is still loading
+    }
+    if (answer?.ok) return { ok: true };
+    if (answer?.refused) return { ok: false, refused: true, error: answer.error || "Azimut refused" };
+    if (answer?.error) error = answer.error;
+  }
+  return { ok: false, error };
+}
+
+async function sceneProof(msg) {
+  const scene = sceneHandoff(msg.scene);
+  if (!scene) return { ok: false, error: "not a scene to prove" };
+  const { backendUrl } = await settings();
+  if (!isAppUrl(backendUrl)) return { ok: false, error: "the Azimut address in the options is not on this machine" };
+  // one hand-off, however many times it is asked for: the app opens it once
+  const handed = { ...scene, id: crypto.randomUUID() };
+  const { tool, press } = SCENE_TO[scene.to ?? "proof"];
+  const [tab] = await appTabs();
+  if (tab) {
+    await bringForward(tab);
+    let answer = await deliverScene(tab.id, handed, [0, 300]);
+    if (!answer.ok && !answer.refused) {
+      // a bridge left behind by an update of this extension: a fresh one, then again
+      await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["bridge.js"] }).catch(() => {});
+      answer = await deliverScene(tab.id, handed, [0, 400, 800]);
+    }
+    if (!answer.ok) notify("Azimut", `${answer.error}. Reload its tab, then press ${press} again.`);
+    return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+  }
+  const opened = await api.tabs.create({ url: `${backendUrl}/#${tool}`, active: true });
+  try {
+    await api.windows?.update(opened.windowId, { focused: true });
+  } catch {
+    // the tab is in front of its window all the same
+  }
+  tabLoaded(opened.id)
+    .then(() => deliverScene(opened.id, handed))
+    .then((answer) => {
+      if (!answer.ok) notify("Azimut", `${answer.error}. Press ${press} again once it has loaded.`);
+    });
+  return { ok: true, opened: true };
 }
 
 // --- the folder this copy was loaded from ---------------------------------------
@@ -512,9 +1401,9 @@ function notify(title, message) {
 //
 // The allowlist is the point. This worker holds the pairing token, and a relay
 // that forwarded any path would hand the whole ingest surface to whatever ends
-// up running in a map tab. These are the routes the four tools need and nothing
-// else. The nudge stream is not among them and never should be: it is one answer
-// that never ends, and it is read below rather than relayed.
+// up running in a map tab. These are the routes the panel's tools and its scene
+// pill need and nothing else. The nudge stream is not among them and never should
+// be: it is one answer that never ends, and it is read below rather than relayed.
 const MAP_ROUTES = new Set([
   "/api/ingest/ping",
   "/api/ingest/cases",
@@ -528,12 +1417,28 @@ const MAP_ROUTES = new Set([
   "/api/ingest/media",
   "/api/ingest/probe",
   "/api/ingest/firms/sensors",
+  // the scenes to geolocate, and saying which one this map is for (POST for both
+  // starting and stopping: the extension's origins are allowed GET and POST only)
+  "/api/ingest/scenes",
+  "/api/ingest/geolocating",
+  // what the scene being geolocated gathered: the leads dropped for it, and the
+  // captures and frames its pill lets go, each checked by the app to be that scene's
+  "/api/ingest/leads",
+  "/api/ingest/leads/move",
+  "/api/ingest/leads/remove",
+  "/api/ingest/geolocating/gathered",
+  "/api/ingest/geolocating/impact",
+  "/api/ingest/geolocating/remove",
 ]);
 
 // …and the ones that answer with bytes. Separate because the relay above parses
 // what comes back as JSON, and because a route that hands over a picture is
 // worth listing where it can be seen rather than inferred from a content type.
-const MAP_IMAGE_ROUTES = new Set(["/api/ingest/firms"]);
+const MAP_IMAGE_ROUTES = new Set([
+  "/api/ingest/firms",
+  // the thumbnail of a file the scene being geolocated gathered, and of no other
+  "/api/ingest/geolocating/thumb",
+]);
 
 //. Injected in this order: each one reads the globals the ones before it left.
 const MAP_FILES = [
@@ -546,10 +1451,14 @@ const MAP_FILES = [
   "mapoverlay.js",
 ];
 
+/** An error the map panel answers with its whole body rather than one line: no
+ *  token (`unpaired`), a token the app turned down (`rejected`), no app (`down`). */
+const mapTrouble = (message, code) => Object.assign(new Error(message), { code });
+
 async function mapApi(msg) {
   if (!MAP_ROUTES.has(msg.path)) throw new Error(`the map tools may not call ${msg.path}`);
   const { backendUrl, token } = await settings();
-  if (!token) throw new Error("not paired. Open the extension options and paste the token from Azimut Settings");
+  if (!token) throw mapTrouble("not paired. Open the extension options and paste the token from Azimut Settings", "unpaired");
 
   const url = new URL(backendUrl + msg.path);
   for (const [key, value] of Object.entries(msg.query || {})) {
@@ -571,9 +1480,9 @@ async function mapApi(msg) {
   try {
     r = await fetch(url, init);
   } catch {
-    throw new Error("Azimut is not answering. Is the app running?");
+    throw mapTrouble("Azimut is not answering. Is the app running?", "down");
   }
-  if (r.status === 401) throw new Error("pairing token rejected. Pair again in the extension options");
+  if (r.status === 401) throw mapTrouble("pairing token rejected. Pair again in the extension options", "rejected");
   const text = await r.text();
   if (!r.ok) {
     let detail = text;
@@ -588,7 +1497,8 @@ async function mapApi(msg) {
 }
 
 /**
- * A picture the app draws for the panel — today, NASA FIRMS over the view.
+ * A picture the app draws for the panel: NASA FIRMS over the view, or the
+ * thumbnail of something the scene being geolocated gathered.
  *
  * Two reasons it is not `mapApi`: what comes back is bytes rather than JSON,
  * and it is handed over as a data URL because a content script cannot hold the
@@ -682,7 +1592,7 @@ async function mapFile(caseId, path, offset = 0) {
 /** Why the app would not hand a file over, in its own words where it gave any —
  *  the size ceiling is stated there, and a second copy of the number here is a
  *  number that goes stale. */
-async function refusal(r) {
+async function refusal(r, what = "that file") {
   if (r.status === 401) return "pairing token rejected. Pair again in the extension options";
   let detail = "";
   try {
@@ -690,7 +1600,7 @@ async function refusal(r) {
   } catch {
     // a proxy or a crash can answer with something that is not JSON
   }
-  return typeof detail === "string" && detail ? detail : `the app refused that file (${r.status})`;
+  return typeof detail === "string" && detail ? detail : `the app refused ${what} (${r.status})`;
 }
 
 /** How long the panel is given to say it has left the frame. */
@@ -1142,9 +2052,509 @@ api.tabs.onRemoved?.addListener(async (tabId) => {
   rememberLinks();
 });
 
+// --- the notes panel -----------------------------------------------------------
+//
+// The panel (`notes.html`) holds the app's own note in a frame. Three things can be
+// put in it from any page: a citation of the page, the words selected on it, and a
+// capture of an area of a map. This side reads the page, draws the selection and
+// files the capture; the panel hands the facts to the note, and the app writes
+// them in.
+//
+// The right-click items are the road that always works: a click on one is what
+// opens the tab to the extension, in both browsers. They exist only while a panel
+// holds a note, which the panel says over its port; a panel that closes takes its
+// port, and the items, with it. Whatever the browser refuses reaches the panel as
+// what to do instead (`AzimutNotes.plain`), never in the browser's own words.
+//
+// The worker speaks to a panel over its port: "put" (facts for the note),
+// "selecting" (an area selection is drawn on a tab), "working" (a line to show),
+// "idle" (the selection was cancelled) and "trouble" (why something did not work).
+
+const NOTES_PORT = "notes-panel";
+const NOTE_MENU = { cite: "azimut-note-cite", quote: "azimut-note-quote", capture: "azimut-note-capture" };
+const NOTE_ACTIONS = Object.fromEntries(Object.entries(NOTE_MENU).map(([action, id]) => [id, action]));
+const NOTE_CONTEXTS = ["page", "frame", "selection", "link", "image", "video", "audio"];
+const WEB_PAGES = ["http://*/*", "https://*/*"];
+
+/** Every open panel, by its port: `{ windowId, ready, caseId, at }`. */
+const notePanels = new Map();
+const noteMenus = () => api.contextMenus ?? api.menus;
+/** Whether the items are up: null until this worker has set them either way. */
+let notesShown = null;
+let notesCiteTitle = "";
+let notesQueue = Promise.resolve();
+
+/** Whether a page is the extension's own panel, the only one these routes answer. */
+const fromNotesPanel = (sender) =>
+  !sender?.tab && String(sender?.url || "").startsWith(api.runtime.getURL("notes.html"));
+
+/**
+ * One call on the menus API, as a promise, whatever the browser.
+ *
+ * Firefox's `browser.*` answers with promises and refuses a callback it was not
+ * asked for; Chrome's `chrome.*` takes a callback everywhere, and reports through
+ * `lastError` what would otherwise be logged as unchecked.
+ */
+function menuCall(method, ...args) {
+  const menus = noteMenus();
+  if (!menus?.[method]) return Promise.resolve();
+  if (typeof browser !== "undefined") return Promise.resolve(menus[method](...args)).catch(() => {});
+  return new Promise((resolve) => {
+    menus[method](...args, () => {
+      void api.runtime.lastError;
+      resolve();
+    });
+  });
+}
+
+/** The address of the tab in front, when the browser lets the extension see it. */
+async function frontUrl() {
+  try {
+    const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    return tab?.url || "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Put the items up or take them down, and name the citation for the page in front.
+ *
+ * Calls are queued: two panels speaking at once would otherwise create the same
+ * item twice. The label reads "Cite this post" wherever the front tab's address
+ * can be read and is a post; elsewhere it reads "Cite this page".
+ */
+function syncNoteMenus() {
+  notesQueue = notesQueue.then(drawNoteMenus, drawNoteMenus);
+  return notesQueue;
+}
+
+async function drawNoteMenus() {
+  if (!noteMenus()) return;
+  const show = [...notePanels.values()].some((panel) => panel.ready);
+  if (!show) {
+    if (notesShown !== false) await menuCall("removeAll");
+    notesShown = false;
+    return;
+  }
+  const title = AzimutNotes.citeLabel(await frontUrl());
+  if (notesShown) {
+    if (title !== notesCiteTitle) await menuCall("update", NOTE_MENU.cite, { title });
+    notesCiteTitle = title;
+    return;
+  }
+  await menuCall("removeAll");
+  const items = [
+    { id: NOTE_MENU.cite, title, contexts: NOTE_CONTEXTS },
+    { id: NOTE_MENU.quote, title: "Quote the selection", contexts: ["selection"] },
+    { id: NOTE_MENU.capture, title: "Capture into the note", contexts: NOTE_CONTEXTS },
+  ];
+  for (const item of items) await menuCall("create", { ...item, documentUrlPatterns: WEB_PAGES });
+  notesShown = true;
+  notesCiteTitle = title;
+}
+
+/**
+ * The panel a right-click puts into: the one in that window, else the one that
+ * spoke last. A note on a second screen, beside the window being read, is the
+ * usual way to work.
+ */
+function notePanelFor(windowId) {
+  const ready = [...notePanels.entries()].filter(([, panel]) => panel.ready);
+  return ready.find(([, panel]) => panel.windowId === windowId) ?? ready.sort((a, b) => b[1].at - a[1].at)[0] ?? null;
+}
+
+function tellPanel(port, message) {
+  try {
+    port.postMessage(message);
+  } catch {
+    // the panel closed while this was in hand
+  }
+}
+
+/**
+ * The words selected in the frame that was right-clicked, line breaks kept.
+ *
+ * Throws where the browser keeps the frame from the extension: a frame from
+ * another site, which the click opened nothing to, or a page no click opened.
+ */
+async function selectionIn(tabId, frameId) {
+  const [hit] = await api.scripting.executeScript({
+    target: { tabId, frameIds: [Number.isInteger(frameId) ? frameId : 0] },
+    func: () => String(globalThis.getSelection?.() ?? ""),
+  });
+  return typeof hit?.result === "string" ? hit.result.slice(0, AzimutNotes.LIMITS.text + 1000) : "";
+}
+
+/** The tab's viewport in CSS pixels, or null where the page refuses the question. */
+async function viewportOf(tabId) {
+  try {
+    const [hit] = await api.scripting.executeScript({
+      target: { tabId },
+      func: () => ({ w: window.innerWidth, h: window.innerHeight }),
+    });
+    const { w, h } = hit?.result ?? {};
+    return w > 0 && h > 0 ? { w, h } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How long Chrome's limit of two captures a second is waited out, once. */
+const CAPTURE_QUOTA_MS = 1000;
+
+/**
+ * A capture, tried once more a second later when Chrome's limit of two a second
+ * refused it. A press on Capture tries one before the drag, so a quick second
+ * press would otherwise meet the limit.
+ */
+async function inQuota(grab) {
+  try {
+    return await grab();
+  } catch (e) {
+    if (!/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(String(e?.message))) throw e;
+    await new Promise((resolve) => setTimeout(resolve, CAPTURE_QUOTA_MS));
+    return grab();
+  }
+}
+
+/**
+ * Draw the popup's own area selection for a capture into the note.
+ *
+ * Captures are for maps only, as everywhere in Azimut, so the app is asked first
+ * and anything else is refused before a pixel is taken. Then the user drags a
+ * rectangle over the map, and only that rectangle is filed into the panel's case,
+ * the way the popup files one ("area-selected", `finishNoteCapture`), with the
+ * scale bar and north arrow the popup's tick last asked for. Escape files nothing.
+ *
+ * A right-click is what opens the page to the extension. A press in the panel is
+ * not, and on the sites the extension holds anyway (Google, Bing and Yandex maps
+ * among them) the page reads as open while the browser still refuses the capture.
+ * So a press tries one first, a frame thrown away at once, and a refusal says to
+ * right-click instead of drawing a selection that would come to nothing.
+ */
+async function armNoteCapture(tab, caseId, { menu = false } = {}) {
+  if (!caseId) throw new Error("Open a note in the notes panel first.");
+  const view = await viewportOf(tab.id);
+  const parsed = await mapApi({ path: "/api/ingest/parse", query: { url: tab.url, height: view?.h } });
+  if (!parsed?.site) throw new Error("Captures are for map sites. Cite this page instead.");
+  if (!menu) {
+    try {
+      await inQuota(() => api.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 1 }));
+    } catch (e) {
+      throw new Error(AzimutNotes.plain(e, "capture"));
+    }
+  }
+  const { captureMarks } = await api.storage.local.get({ captureMarks: false });
+  const meta = {
+    url: tab.url,
+    caseId,
+    lat: parsed.lat,
+    lon: parsed.lon,
+    zoom: parsed.zoom,
+    bearing: parsed.bearing,
+    marks: Boolean(captureMarks),
+    note: { title: tab.title || "" },
+  };
+  try {
+    await armAreaSelect(tab.id, meta);
+  } catch (e) {
+    await api.storage.session.remove(`pending:${tab.id}`);
+    throw new Error(AzimutNotes.plain(e, "capture"));
+  }
+}
+
+/**
+ * The end of a selection drawn for the note: file the rectangle, put it in.
+ *
+ * The picture goes to the panel a right-click on that tab would put into, and is
+ * filed into the case that panel shows now, so its note can hold it. A cancelled
+ * drag files nothing and only clears the panel's line.
+ */
+async function finishNoteCapture(msg, tab, meta) {
+  const found = notePanelFor(tab.windowId);
+  if (msg.type === "area-cancelled") {
+    if (found) tellPanel(found[0], { type: "idle" });
+    return { ok: true };
+  }
+  if (!found) {
+    notify("Azimut notes", "Open a note in the notes panel first.");
+    return { ok: false, error: "no note open" };
+  }
+  const [port, panel] = found;
+  tellPanel(port, { type: "working", text: "Capturing…" });
+  try {
+    const dataUrl = await withoutPanel(tab.id, () => inQuota(() => captureActiveTab(tab.windowId)));
+    const { blob, scale } = await cropDataUrl(dataUrl, msg.rect, msg.viewportW);
+    const { note, ...filed } = meta;
+    const body = await ingest(blob, {
+      ...filed, caseId: panel.caseId || meta.caseId, deviceScale: scale, screenCredit: msg.credit, forNote: true,
+    });
+    tellPanel(port, {
+      type: "put",
+      put: { action: "picture", url: meta.url, title: note.title, entityId: body.entity_id },
+      ...(typeof body.notice === "string" && body.notice ? { notice: body.notice } : {}),
+      ...(attachedTo(body) ? { attached: attachedTo(body) } : {}),
+    });
+    return { ok: true };
+  } catch (e) {
+    const error = AzimutNotes.plain(e, "capture");
+    tellPanel(port, { type: "trouble", error });
+    return { ok: false, error };
+  }
+}
+
+/**
+ * The facts one action puts in the note, read off the page; an Error says why not.
+ * A capture has none yet: it draws the selection and answers null, and the
+ * picture follows the drag.
+ *
+ * `hints` is what a right-click hands over: the page's address and the selection
+ * as the browser saw them, and which frame was clicked. A panel button has none,
+ * and an address the browser leaves out means the tab was never opened to us.
+ */
+async function noteFacts(action, tab, hints, caseId) {
+  const url = tab?.url || hints.pageUrl || "";
+  if (!url) throw new Error(AzimutNotes.INSTEAD.any);
+  if (!AzimutNotes.isWeb(url)) throw new Error("Open a web page to cite it.");
+  if (await isPairedApp(url)) throw new Error("This is Azimut itself, not a source.");
+  const title = tab?.title || "";
+  if (action === "cite") return { action, url, title };
+  if (action === "quote") {
+    let text = "";
+    try {
+      text = await selectionIn(tab.id, hints.frameId);
+    } catch (e) {
+      // the browser's own copy of a right-clicked selection loses its line breaks, but it is the words
+      if (!hints.selection) throw new Error(AzimutNotes.plain(e, "quote"));
+    }
+    text = text || hints.selection || "";
+    if (!text.trim()) throw new Error("Select the words to quote first.");
+    return { action, url, title, text };
+  }
+  if (action === "capture") {
+    await armNoteCapture(tab, caseId, hints);
+    return null;
+  }
+  throw new Error(`no such note action: ${action}`);
+}
+
+async function onNoteMenu(info, tab) {
+  const action = NOTE_ACTIONS[info?.menuItemId];
+  if (!action) return;
+  const found = notePanelFor(tab?.windowId);
+  // No tab is a click inside the panel itself: the items show over the note too,
+  // since a browser matches them by the frame's address and has no "except".
+  if (found && !tab) {
+    tellPanel(found[0], { type: "trouble", error: "This is Azimut itself, not a source." });
+    return;
+  }
+  if (!found) {
+    notify("Azimut notes", "Open a note in the notes panel first.");
+    return;
+  }
+  const [port, panel] = found;
+  try {
+    const put = await noteFacts(
+      action,
+      tab,
+      { menu: true, pageUrl: info.pageUrl, frameId: info.frameId, selection: info.selectionText },
+      panel.caseId
+    );
+    tellPanel(port, put ? { type: "put", put } : { type: "selecting", tabId: tab.id });
+  } catch (e) {
+    tellPanel(port, { type: "trouble", error: AzimutNotes.plain(e, action) });
+  }
+}
+
+function openNotesPanel(port) {
+  if (!fromNotesPanel(port.sender)) {
+    port.disconnect();
+    return;
+  }
+  const panel = { windowId: null, ready: false, caseId: "", at: 0 };
+  notePanels.set(port, panel);
+  port.onMessage.addListener((msg) => {
+    // "watch" carries nothing: speaking at all is what keeps this worker up
+    if (msg?.type !== "state") return;
+    panel.windowId = Number.isInteger(msg.windowId) ? msg.windowId : null;
+    panel.ready = msg.ready === true;
+    panel.caseId = typeof msg.caseId === "string" ? msg.caseId : "";
+    panel.at = Date.now();
+    syncNoteMenus();
+  });
+  port.onDisconnect.addListener(() => {
+    notePanels.delete(port);
+    syncNoteMenus();
+  });
+}
+
+api.runtime.onConnect.addListener((port) => {
+  if (port.name === NOTES_PORT) openNotesPanel(port);
+});
+noteMenus()?.onClicked?.addListener((info, tab) => {
+  onNoteMenu(info, tab);
+});
+
+/**
+ * Alt+Shift+S: the map in front captured into the panel's note. A shortcut opens
+ * the tab to the extension as a right-click does, so it works on any map without
+ * the permission the panel's Add asks for.
+ */
+async function onNoteCommand(command, tab) {
+  if (command !== "capture-note") return;
+  let front = tab;
+  if (!front?.id) {
+    try {
+      [front] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    } catch {
+      front = null;
+    }
+  }
+  const found = notePanelFor(front?.windowId);
+  if (!found) {
+    notify("Azimut notes", "Open a note in the notes panel first.");
+    return;
+  }
+  const [port, panel] = found;
+  try {
+    await armNoteCapture(front, panel.caseId, { menu: true });
+    tellPanel(port, { type: "selecting", tabId: front.id });
+  } catch (e) {
+    tellPanel(port, { type: "trouble", error: AzimutNotes.plain(e, "capture") });
+  }
+}
+api.commands?.onCommand?.addListener((command, tab) => {
+  // inside the press, before anything is awaited: a side panel opens only there
+  if (command === "open-note") {
+    openNote(tab?.windowId).catch((e) => notify("Azimut notes", `The note could not open: ${e?.message || e}`));
+    return;
+  }
+  onNoteCommand(command, tab);
+});
+// The citation's label follows the tab in front, but only while a panel is open.
+api.tabs.onActivated?.addListener(() => {
+  if (notePanels.size) syncNoteMenus();
+});
+api.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (notePanels.size && tab?.active && (info?.url || info?.status === "complete")) syncNoteMenus();
+});
+api.windows?.onFocusChanged?.addListener(() => {
+  if (notePanels.size) syncNoteMenus();
+});
+
+// --- the toolbar button ----------------------------------------------------------
+//
+// One press, and the page gets what it is for: the tools over a map, the case's
+// note beside any other page, and on Azimut's own tab the one thing the press is
+// there for, the browser's leave to capture that tab (`activeTab`), which the app's
+// Capture is told about at once and says so in its own words.
+//
+// Which of the three is decided before anything is awaited. A side panel opens
+// only inside the press, and Firefox stops counting it as one at the first thing
+// awaited (MDN, "User actions"), so the hosts are the extension's own copy of the
+// app's table (`mapsites.js`) rather than a question to the app.
+//
+// Until the extension is paired the button opens the pairing popup instead
+// (`popup.html`): the token is typed into a page of the extension's own, never
+// into a panel drawn over somebody else's site, whose scripts hear every key.
+
+const toolbar = api.action ?? api.browserAction;
+
+/** The pairing popup while there is no token, nothing once there is one. */
+async function syncToolbar() {
+  if (!toolbar?.setPopup) return;
+  const { token } = await settings();
+  try {
+    await toolbar.setPopup({ popup: token ? "" : "popup.html" });
+  } catch {
+    // a browser that refuses keeps the last popup it was given
+  }
+}
+
+/** Firefox's sidebar, or Chrome's side panel for this window. Called inside a press. */
+function openNote(windowId) {
+  try {
+    if (api.sidebarAction?.open) return Promise.resolve(api.sidebarAction.open());
+    if (api.sidePanel?.open) return Promise.resolve(api.sidePanel.open({ windowId }));
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  return Promise.reject(new Error("this browser has no side panel for extensions"));
+}
+
+/** A tick on the button for a moment, on that tab only. */
+const DONE_MS = 2500;
+function flashDone(tabId) {
+  const quiet = (call) => Promise.resolve(call).catch(() => {});
+  try {
+    if (!toolbar?.setBadgeText) return;
+    if (toolbar.setBadgeBackgroundColor) quiet(toolbar.setBadgeBackgroundColor({ tabId, color: "#66b578" }));
+    quiet(toolbar.setBadgeText({ tabId, text: "✓" }));
+    setTimeout(() => quiet(toolbar.setBadgeText({ tabId, text: "" })), DONE_MS);
+  } catch {
+    // a badge is a courtesy
+  }
+}
+
+function onToolbar(tab) {
+  const url = tab?.url || "";
+  if (isAppUrl(url)) {
+    // the press is the leave: the app's Capture is told it may go on (bridge.js)
+    Promise.resolve(api.tabs.sendMessage(tab.id, { type: "app-activated" })).catch(() => {});
+    flashDone(tab.id);
+  } else if (Number.isInteger(tab?.id) && globalThis.AzimutMapSites?.siteOf(url)) {
+    // injecting the tools again is what closes them, so the same press does both
+    Promise.resolve(api.scripting.executeScript({ target: { tabId: tab.id }, files: MAP_FILES })).catch((e) =>
+      notify("Azimut", `The tools could not open on this page: ${e?.message || e}`)
+    );
+  } else {
+    openNote(tab?.windowId).catch((e) => notify("Azimut notes", `The note could not open: ${e?.message || e}`));
+  }
+  // a browser that forgot the pairing popup gets it back for the next press
+  syncToolbar();
+}
+
+toolbar?.onClicked?.addListener(onToolbar);
+api.runtime.onInstalled?.addListener(() => syncToolbar());
+api.runtime.onStartup?.addListener(() => syncToolbar());
+api.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && (changes.token || changes.backendUrl)) syncToolbar();
+});
+
+/** The keys that open the note, as the browser has them now, or "". */
+async function noteShortcut() {
+  try {
+    const all = await api.commands.getAll();
+    return all.find((one) => one.name === "open-note")?.shortcut || "";
+  } catch {
+    return "";
+  }
+}
+
 // --- message routes ------------------------------------------------------------
 
 async function handle(msg, sender) {
+  // A map panel's note button. First, and opened before anything is awaited: Chrome
+  // counts a click in a page as the press that may open a side panel, as long as
+  // nothing came between. Firefox never does (MDN, "User actions"), and the panel
+  // then says how its sidebar opens instead.
+  if (msg.type === "open-note") {
+    if (!sender.tab) return { ok: false, error: "only a map panel may ask" };
+    try {
+      await openNote(sender.tab.windowId);
+      return { ok: true };
+    } catch {
+      const keys = await noteShortcut();
+      return {
+        ok: false,
+        error: keys
+          ? `This browser opens the note from its own sidebar, or with ${keys}.`
+          : "This browser opens the note from its own sidebar.",
+      };
+    }
+  }
+
   // The Azimut app's own Capture button (bridge.js relay): return the raw
   // frame — the app does its own registration, cropping and filing. Only the
   // app's localhost origin may ask for it.
@@ -1164,12 +2574,44 @@ async function handle(msg, sender) {
     }
   }
 
-  // Popup: arm an area selection on the page. The popup closes right after,
-  // so the meta waits in storage.session for the overlay's rect.
-  if (msg.type === "start-area-select") {
+  // The notes panel: whether the page in front is a map the app can capture, for its
+  // Add to offer "This map". Asked of the app's own list, with the pairing.
+  if (msg.type === "notes-map") {
+    if (!fromNotesPanel(sender)) return { map: false };
     try {
-      await api.storage.session.set({ [`pending:${msg.tabId}`]: msg.meta });
-      await api.scripting.executeScript({ target: { tabId: msg.tabId }, files: ["overlay.js"] });
+      const parsed = await mapApi({ path: "/api/ingest/parse", query: { url: String(msg.url || "") } });
+      return { map: Boolean(parsed?.site) };
+    } catch {
+      return { map: false };
+    }
+  }
+
+  // A map panel's Capture: arm an area selection on its own tab. The meta waits in
+  // storage.session for the overlay's rect.
+  if (msg.type === "start-area-select") {
+    const tab = sender.tab;
+    if (!Number.isInteger(tab?.id) || isAppUrl(tab.url)) return { ok: false, error: "only a map panel may ask" };
+    try {
+      await armAreaSelect(tab.id, { ...(msg.meta || {}), url: tab.url || msg.meta?.url });
+      return { ok: true };
+    } catch (e) {
+      await api.storage.session.remove(`pending:${tab.id}`);
+      // the browser took the tab back from the extension: a press on the button gives it again
+      const refused = /activeTab|<all_urls>|Cannot access|must request permission|Missing host permission/i;
+      return {
+        ok: false,
+        error: refused.test(e?.message || "")
+          ? "The browser took this tab back. Open the tools again from the Azimut button."
+          : e.message,
+      };
+    }
+  }
+
+  // A map panel that cannot reach the app as paired: the options, where the pairing is.
+  if (msg.type === "open-options") {
+    if (!sender.tab) return { ok: false, error: "only a map panel may ask" };
+    try {
+      await api.runtime.openOptionsPage();
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -1179,14 +2621,16 @@ async function handle(msg, sender) {
   // Overlay: the user finished (or cancelled) the drag.
   if (msg.type === "area-selected" || msg.type === "area-cancelled") {
     const key = `pending:${sender.tab.id}`;
-    const meta = (await api.storage.session.get(key))[key];
+    const armed = (await api.storage.session.get(key))[key];
     await api.storage.session.remove(key);
+    const meta = armed ? toldByBar(armed, msg) : armed;
+    if (meta?.note) return finishNoteCapture(msg, sender.tab, meta);
     if (msg.type === "area-cancelled" || !meta) return { ok: true };
     try {
       const dataUrl = await withoutPanel(sender.tab.id, () => captureActiveTab(sender.tab.windowId));
       const { blob, scale } = await cropDataUrl(dataUrl, msg.rect, msg.viewportW);
-      const body = await ingest(blob, { ...meta, deviceScale: scale });
-      notify("Capture filed into Azimut", body.title);
+      const body = await ingest(blob, { ...meta, deviceScale: scale, screenCredit: msg.credit });
+      notify("Capture filed into Azimut", filedLine(body));
       return { ok: true };
     } catch (e) {
       notify("Azimut capture failed", e.message);
@@ -1206,6 +2650,19 @@ async function handle(msg, sender) {
     }
   }
 
+  // The link reader on a composer tab this extension opened (`postlink.js`): a post
+  // of the analyst's was sent, or ten minutes went by without one. Taken only from
+  // that tab, for the hand-off it was started for; anything else is nobody's.
+  if (msg.type === "post-link-seen" || msg.type === "post-link-timeout") {
+    const tabId = sender.tab?.id;
+    if (!Number.isInteger(tabId) || typeof msg.watch !== "string" || isAppUrl(sender.tab.url)) {
+      return { ok: false, error: "not a hand-off this extension follows" };
+    }
+    if (msg.type === "post-link-timeout") inLine(() => expireWatch(tabId, msg.watch));
+    else inLine(() => linkSeen(tabId, msg.watch, String(msg.url ?? "")));
+    return { ok: true };
+  }
+
   // The app's Reverse Search buttons, relayed by bridge.js: open the engine and
   // give it the image. Same origin check as every other app route.
   if (msg.type === "reverse-handoff") {
@@ -1218,8 +2675,20 @@ async function handle(msg, sender) {
     }
   }
 
-  // Popup: draw the map tools over this tab. Injecting the panel a second time
-  // closes it, which is what makes one button both open and close.
+  // A map panel's Make the proof: the app's tab, in front, on Inspect's chooser for
+  // the scene. Asked by the panel, never by a page: the bridge relays nothing of it.
+  if (msg.type === "scene-proof") {
+    if (!sender.tab || isAppUrl(sender.tab.url)) return { ok: false, error: "only a map panel may ask" };
+    try {
+      return await sceneProof(msg);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  // The pairing popup, once paired on a map: draw the map tools over this tab.
+  // Injecting the panel a second time closes it, which is what makes the toolbar
+  // button both open and close it.
   if (msg.type === "map-tools") {
     try {
       await api.scripting.executeScript({ target: { tabId: msg.tabId }, files: MAP_FILES });
@@ -1235,7 +2704,7 @@ async function handle(msg, sender) {
     try {
       return { ok: true, data: await mapApi(msg) };
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, error: e.message, ...(e.code ? { code: e.code } : {}) };
     }
   }
 
@@ -1255,6 +2724,39 @@ async function handle(msg, sender) {
       return { ok: true, file: await mapFile(msg.caseId, msg.path, msg.offset) };
     } catch (e) {
       return { ok: false, error: e.message };
+    }
+  }
+
+  // The notes panel's Save this page: the window's front tab, filed into the note's
+  // case as a bookmark. `closed` is a tab the browser keeps from the extension,
+  // which the panel answers by asking for the permission its Add asks for.
+  if (msg.type === "notes-bookmark") {
+    if (!fromNotesPanel(sender)) return { ok: false, error: "only the notes panel may ask" };
+    if (!Number.isInteger(msg.windowId)) return { ok: false, error: "no window to read" };
+    try {
+      const [tab] = await api.tabs.query({ active: true, windowId: msg.windowId });
+      const url = tab?.url || "";
+      if (!url) return { ok: false, closed: true, error: "This page is kept from the extension until you allow it." };
+      if (!AzimutNotes.isWeb(url)) return { ok: false, error: "Open a web page to save it." };
+      if (await isPairedApp(url)) return { ok: false, error: "This is Azimut itself, not a source." };
+      const body = await fileBookmark(url, tab.title || "", String(msg.caseId || ""));
+      return { ok: true, title: body?.title || tab.title || url };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  // A button in the notes panel: read the window's front tab for one action. Only
+  // the panel may ask, since a capture is filed from here.
+  if (msg.type === "notes-facts") {
+    if (!fromNotesPanel(sender)) return { ok: false, error: "only the notes panel may ask" };
+    if (!Number.isInteger(msg.windowId)) return { ok: false, error: "no window to read" };
+    try {
+      const [tab] = await api.tabs.query({ active: true, windowId: msg.windowId });
+      const put = await noteFacts(msg.action, tab, {}, String(msg.caseId || ""));
+      return put ? { ok: true, put } : { ok: true, selecting: tab.id };
+    } catch (e) {
+      return { ok: false, error: AzimutNotes.plain(e, msg.action) };
     }
   }
 
@@ -1310,3 +2812,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // Worker start — including the one right after ext-reload, which is the point.
 reattachBridge();
+// The button as the pairing says it should be, whatever a browser restart kept of it.
+syncToolbar();
+// Items a previous worker left up belong to panels that will say so again.
+syncNoteMenus();

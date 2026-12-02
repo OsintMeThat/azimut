@@ -268,3 +268,147 @@ describe('a map tab on the linked views', () => {
     }
   });
 });
+
+describe('a map panel’s Make the proof, handed to the page', () => {
+  const SCENE = { caseId: 'case-1', video: 'media/walk.mp4', draft: 'sc_2', id: 'h-1' };
+
+  /** The bridge injected, and a way to hand it what the worker hands it. */
+  function handing() {
+    const chrome = makeChrome();
+    inject(chrome);
+    const listeners = chrome.runtime.onMessage.addListener.mock.calls.map(([cb]) => cb);
+    return (msg) => {
+      const posted = [];
+      const spy = vi.spyOn(window, 'postMessage').mockImplementation((d) => posted.push(d));
+      let answer;
+      const answered = new Promise((resolve) => (answer = resolve));
+      const kept = listeners.map((cb) => cb(msg, {}, answer));
+      spy.mockRestore();
+      return { posted, answered, kept };
+    };
+  }
+
+  it('posts the scene to the page and gives the worker the page’s answer', async () => {
+    const hand = handing();
+    const { posted, answered, kept } = hand({ type: 'scene-proof', scene: SCENE });
+    // the channel stays open for an answer that comes later
+    expect(kept).toContain(true);
+    const sent = posted.find((m) => m.type === 'scene-proof');
+    expect(sent).toMatchObject({ channel: CHANNEL, scene: SCENE });
+    await fromPage({ type: 'scene-proof-result', id: sent.id, ok: true });
+    expect(await answered).toEqual({ ok: true });
+  });
+
+  it('carries a refusal back as one, so the worker does not ask again', async () => {
+    const hand = handing();
+    const { posted, answered } = hand({ type: 'scene-proof', scene: SCENE });
+    const sent = posted.find((m) => m.type === 'scene-proof');
+    await fromPage({ type: 'scene-proof-result', id: 'someone-else', ok: true });
+    await fromPage({ type: 'scene-proof-result', id: sent.id, ok: false, refused: true, error: 'a map window of Azimut makes no proof' });
+    expect(await answered).toEqual({ ok: false, refused: true, error: 'a map window of Azimut makes no proof' });
+  });
+
+  it('says the page did not answer when it stays silent, as one still loading does', async () => {
+    vi.useFakeTimers();
+    try {
+      const hand = handing();
+      const { answered } = hand({ type: 'scene-proof', scene: SCENE });
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(await answered).toEqual({ ok: false, error: 'Azimut did not answer' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes it from the worker only: a page asking for it reaches nothing', async () => {
+    const sendMessage = vi.fn(async () => ({ ok: true }));
+    inject(makeChrome(sendMessage));
+    const posted = await fromPage({ type: 'scene-proof', id: 'x', scene: SCENE });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+  });
+
+  it('leaves other messages from the worker alone', () => {
+    const hand = handing();
+    const { posted, kept } = hand({ type: 'something-else' });
+    expect(posted).toEqual([]);
+    expect(kept).not.toContain(true);
+  });
+});
+
+describe('a press on the toolbar button, told to the app', () => {
+  /** The bridge injected, and what it posts when the worker or the popup says `msg`. */
+  function told(msg) {
+    const chrome = makeChrome();
+    inject(chrome);
+    const listeners = chrome.runtime.onMessage.addListener.mock.calls.map(([cb]) => cb);
+    const posted = [];
+    const spy = vi.spyOn(window, 'postMessage').mockImplementation((d) => posted.push(d));
+    for (const cb of listeners) cb(msg, {}, () => {});
+    spy.mockRestore();
+    return posted;
+  }
+
+  it('says the tab may now be captured', () => {
+    expect(told({ type: 'app-activated' })).toEqual([{ channel: CHANNEL, type: 'activated' }]);
+  });
+
+  it('asks the app for the Settings tab that holds the pairing token', () => {
+    expect(told({ type: 'app-pairing' })).toEqual([{ channel: CHANNEL, type: 'open-pairing' }]);
+  });
+});
+
+describe('what a hand-off to X or Bluesky tells the app', () => {
+  const CAUGHT = {
+    type: 'post-link-caught',
+    caseId: 'case-1',
+    draft: 'depot-strike',
+    url: 'https://x.com/desk/status/2120000000000000000',
+    site: 'x',
+    at: '2026-11-11T09:30:00.000Z',
+  };
+  const REPORT = {
+    type: 'post-handoff-report',
+    caseId: 'case-1',
+    draft: null,
+    error: 'Could not add the next post to the thread.',
+    report: 'Azimut Capture 0.3.4 on x.com\nStep: add-2',
+    from: 2,
+  };
+
+  /** What the bridge posts when the worker tells it `msg`, and what it answers. */
+  function told(msg) {
+    const chrome = makeChrome();
+    inject(chrome);
+    const listeners = chrome.runtime.onMessage.addListener.mock.calls.map(([cb]) => cb);
+    const posted = [];
+    const answers = [];
+    const spy = vi.spyOn(window, 'postMessage').mockImplementation((d) => posted.push(d));
+    for (const cb of listeners) cb(msg, {}, (answer) => answers.push(answer));
+    spy.mockRestore();
+    return { posted, answers };
+  }
+
+  it('posts the link caught and the report to the page, named fields only', () => {
+    for (const msg of [CAUGHT, REPORT]) {
+      const { posted, answers } = told({ ...msg, token: 'tok-123', extra: 'dropped' });
+      expect(posted).toEqual([{ channel: CHANNEL, ...msg }]);
+      expect(answers).toEqual([{ ok: true }]);
+    }
+  });
+
+  it('relays a report that knows no post to start from with that field empty', () => {
+    const { from: _from, ...unknown } = REPORT;
+    expect(told(unknown).posted).toEqual([{ channel: CHANNEL, ...unknown, from: null }]);
+  });
+
+  it('takes them from the worker only: a page posting them reaches nothing', async () => {
+    const sendMessage = vi.fn(async () => ({ ok: true }));
+    inject(makeChrome(sendMessage));
+    for (const msg of [CAUGHT, REPORT]) {
+      const posted = await fromPage(msg);
+      expect(posted).toEqual([]);
+    }
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});

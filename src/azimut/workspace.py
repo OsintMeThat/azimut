@@ -397,8 +397,10 @@ class Case(CaseStore):
         case = cls.locate(case_id)
         case.migrate()
         _follow_hidden_dirs(case.path)
+        from .engine import renames
         from .engine import trash as trash_engine
 
+        renames.recover(case)
         trash_engine.recover(case)
         from .engine import merge as merge_engine
 
@@ -842,7 +844,9 @@ class Case(CaseStore):
             return
         _prune_empty_note_dirs(self.note_dir, self.resolve_inside(rel).parent)
 
-    def note_target(self, folder: str, label: str, *, taken_by: str | None = None) -> str:
+    def note_target(
+        self, folder: str, label: str, *, taken_by: str | None = None, existing: bool = False
+    ) -> str:
         """A free case-relative path for a note called `label` in `folder`.
 
         The name is the filename, as it already is for proofs, sessions and
@@ -853,8 +857,9 @@ class Case(CaseStore):
         refusal: a note is the most frequent thing an analyst creates, and the
         front already proposes free names (`lib/naming.js`, `uniqueName`).
         `taken_by` is the note being renamed, which does not collide with itself.
+        ``existing`` is a label the note already goes by, read by `layout.existing_stem`.
         """
-        stem = layout.slugify(label, "note")
+        stem = (layout.existing_stem if existing else layout.slugify)(label, "note")
         candidate = layout.note_rel(folder, stem)
         directory = self.resolve_inside(candidate).parent
         occupied = (
@@ -884,13 +889,14 @@ class Case(CaseStore):
         source: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
-            canonical = layout.slugify(label, "Note")
+            # the title as typed, its file named after it with what a file name cannot hold replaced
+            title = layout.clean_title(label, "Note")
             # The graph row goes to case.db; the body stays a file on the shell.
             graph = self._graph()
             entity = graph.add_entity(
-                "note", canonical, {"folder": folder}, by=by, status=status, source=source
+                "note", title, {"folder": folder}, by=by, status=status, source=source
             )
-            rel = self.note_target(folder, canonical)
+            rel = self.note_target(folder, title)
             note_path = self.resolve_inside(rel)
             write_text_atomic(note_path, content)
             return graph.update_entity(entity["id"], {"attrs": {"path": rel}})
@@ -1000,6 +1006,9 @@ class Case(CaseStore):
         same move. This hook closes the other route: the shared Details editor
         patches an entity directly. Explicitly supplying the path attribute
         means the caller already owns the move, so this does nothing.
+
+        The move is `engine/renames.py`'s: the files named after the record go
+        with it, and everything naming any of them follows, journalled.
         """
         entity = self.get_entity(entity_id)
         if entity is None or "label" not in patch:
@@ -1025,117 +1034,61 @@ class Case(CaseStore):
         if not isinstance(current, str):
             return
 
-        from .engine import media as media_engine
+        from .engine import renames
 
-        canonical = layout.slugify(str(patch["label"]), fallback)
+        # A name given is cleaned of invisible characters; the one the record already goes
+        # by, restated, is kept, so restating it moves nothing.
+        label = str(patch["label"])
+        canonical = (layout.existing_stem if label == entity.get("label") else layout.slugify)(label, fallback)
         target = build(canonical)
+        patch["label"] = canonical
+        if target == current:
+            renames.title_record(self, current)
+            return
         source_path = self.resolve_inside(current)
         target_path = self.resolve_inside(target)
         occupied = {
             path.name.casefold() for path in target_path.parent.iterdir() if path != source_path
-        }
+        } if target_path.parent.is_dir() else set()
         if target_path.name.casefold() in occupied:
             raise CaseError(f"another {entity['type']} already uses that name")
-
-        moves: list[tuple[Path, Path]] = [(source_path, target_path)]
-        replacements: list[tuple[str, str]] = [(current, target)]
-        attrs = {attribute: target}
-        if entity["type"] == "proof":
-            old_name = Path(current).stem
-            old_export = layout.proof_export_rel(old_name)
-            new_export = layout.proof_export_rel(canonical)
-            moves.extend(
-                [
-                    (
-                        self.resolve_inside(old_export),
-                        self.resolve_inside(new_export),
-                    ),
-                    (
-                        self.resolve_inside(layout.proof_assets_rel(old_name)),
-                        self.resolve_inside(layout.proof_assets_rel(canonical)),
-                    ),
-                ]
-            )
-            replacements.append((old_export, new_export))
-            if (entity.get("attrs") or {}).get("path") == old_export:
-                attrs["path"] = new_export
-        if entity["type"] == "sheet":
-            # The sidecar is named after the table, so it follows it or the grid
-            # reopens with its colours and links hung on nothing.
-            old_meta = layout.sheet_meta_rel(Path(current).stem)
-            new_meta = layout.sheet_meta_rel(canonical)
-            moves.append((self.resolve_inside(old_meta), self.resolve_inside(new_meta)))
-            replacements.append((old_meta, new_meta))
-        if entity["type"] in ("horizon-view", "map-plate"):
-            # The preview the lists show is named after the work, so it follows it.
-            thumb_rel = layout.horizon_thumb_rel if entity["type"] == "horizon-view" else layout.map_plate_thumb_rel
-            old_thumb = thumb_rel(Path(current).stem)
-            new_thumb = thumb_rel(canonical)
-            moves.append((self.resolve_inside(old_thumb), self.resolve_inside(new_thumb)))
-            replacements.append((old_thumb, new_thumb))
-
-        moved: list[tuple[Path, Path]] = []
-        applied: list[tuple[str, str]] = []
-        try:
-            for source, destination in moves:
-                if source.exists() and str(source) != str(destination):
-                    media_engine.rename_path(source, destination)
-                    moved.append((source, destination))
-            for old, new in replacements:
-                if old == new:
-                    continue
-                self.replace_path_references(old, new)
-                media_engine.rewrite_file_references(self, old, new)
-                applied.append((old, new))
-            if target_path.exists():
-                try:
-                    data = json.loads(target_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    data = None
-                if isinstance(data, dict):
-                    data["title"] = canonical
-                    media_engine.write_json_atomic(target_path, data)
-        except Exception:
-            for old, new in reversed(applied):
-                self.replace_path_references(new, old)
-                media_engine.rewrite_file_references(self, new, old)
-            for source, destination in reversed(moved):
-                if destination.exists() and not source.exists():
-                    media_engine.rename_path(destination, source)
-            raise
-
-        patch["label"] = canonical
-        if attrs:
-            patch.setdefault("attrs", {}).update(attrs)
+        renames.rename_record(self, str(entity["type"]), current, target)
+        patch.setdefault("attrs", {})[attribute] = target
 
     def _follow_note_rename(self, entity_id: str, patch: dict[str, Any]) -> None:
         """Move a note's file when its title or its folder changes.
 
-        The name is the filename, so renaming a note in the notebook moves the
-        markdown on disk — the same rule proofs, sessions and drafts follow, and
+        The file is named after the title, so renaming a note in the notebook moves
+        the markdown on disk — the same rule proofs, sessions and drafts follow, and
         the reason `notes/` is worth keeping visible at all. The patch is
         completed with the new path, so the graph row and the file never
         disagree.
+
+        The title is the analyst's own and is kept as typed (`layout.clean_title`):
+        `Map: the front by day` files as `Map_ the front by day.md` and keeps its
+        colon. A save that does not rename the note never touches its title, so a
+        later look or folder change cannot turn it back into its file's name.
         """
         entity = self.get_entity(entity_id)
         if entity is None or entity.get("type") != "note":
             return
         attrs = entity.get("attrs") or {}
         incoming = patch.get("attrs") or {}
+        kept = entity.get("label")
+        if "label" in patch:
+            # a name restated as the note already goes by stays as it is
+            given = str(patch["label"])
+            patch["label"] = given if given == kept else layout.clean_title(given, "Note")
         if incoming.get("path"):
-            if "label" in patch:
-                patch["label"] = layout.slugify(str(patch["label"]), "Note")
             return  # the caller is stating where the file is, not renaming it
-        label = patch.get("label", entity.get("label"))
+        label = patch.get("label", kept)
         folder = incoming.get("folder", attrs.get("folder") or "")
         current = attrs.get("path")
         if not isinstance(current, str):
             return
-        target = self.note_target(str(folder), str(label), taken_by=current)
-        canonical = Path(target).stem
+        # refiled or restated, the note's file keeps its name; renamed, the new one is cleaned
+        target = self.note_target(str(folder), str(label), taken_by=current, existing=label == kept)
         if target == current:
-            if patch.get("label") != canonical and entity.get("label") != canonical:
-                patch["label"] = canonical
             return
         source = self.resolve_inside(current)
         destination = self.resolve_inside(target)
@@ -1144,7 +1097,6 @@ class Case(CaseStore):
             shutil.move(str(source), str(destination))
             _prune_empty_note_dirs(self.note_dir, source.parent)
         patch.setdefault("attrs", {})["path"] = target
-        patch["label"] = canonical
 
 
     # -- folders (nested organisational buckets for entities) ----------------
@@ -1517,14 +1469,15 @@ def open_workspace() -> None:
     Imports are local because the modules below sit above this one; calling them
     at import time would close the circle.
     """
-    from .engine import bundles, scrapers, terrain, tilecache, turncache, workqueue
+    from .engine import bundles, reviewexport, scrapers, terrain, tilecache, turncache, workqueue
     from .engine.buildings import service as buildings_service
 
     config.ensure_workspace()
     scrapers.activate()
     Case.migrate_all()
     for housekeeping in (
-        bundles.sweep_scaffolds, Case.cleanup_scratch, bundles.cleanup_uploads, workqueue.recover_all
+        bundles.sweep_scaffolds, Case.cleanup_scratch, bundles.cleanup_uploads, reviewexport.sweep_staging,
+        workqueue.recover_all,
     ):
         try:
             housekeeping()

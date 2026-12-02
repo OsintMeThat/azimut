@@ -37,12 +37,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
-from PIL import Image, ImageChops, ImageEnhance, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageOps
 
 from ..workspace import Case, CaseError, ensure_dir
 from . import ffmpeg as ffmpeg_engine
 from . import media as media_engine
-from . import stitch, thumbnails
+from . import seams, stitch, thumbnails
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +122,11 @@ class Param:
     default: float = 1.0
     unit: str = ""
     options: tuple[dict[str, Any], ...] = ()  # a 'choice' param's {value, label} list
+    # How the slider's travel maps to the value. "linear" spreads min..max evenly.
+    # "centred" puts the default mid-travel, keeps the lower half's pace just past
+    # it and lets the steps grow towards max, so a wide upper range keeps fine
+    # control where the picture is barely touched. The value is always the real one.
+    travel: str = "linear"
 
 
 @dataclass(frozen=True)
@@ -165,7 +170,7 @@ def _enhance(cls):
 
 _register_filter(Filter(
     "brightness", "Brightness", _enhance(ImageEnhance.Brightness),
-    [Param("amount", "Amount", min=0, max=2, default=1)], css="brightness({v})",
+    [Param("amount", "Amount", min=0, max=4, default=1, travel="centred")], css="brightness({v})",
 ))
 _register_filter(Filter(
     "contrast", "Contrast", _enhance(ImageEnhance.Contrast),
@@ -316,6 +321,23 @@ def _apply_keeping_alpha(flt: Filter, img: Image.Image, params: dict[str, Any]) 
     return out
 
 
+def _check_range(flt: Filter, params: dict[str, Any]) -> None:
+    """Refuse a slider value outside its slider, so a request asks no more than the UI offers.
+
+    A value that does not read as a number is left alone: the filter falls back to
+    its default for it, as it always has.
+    """
+    for p in flt.params:
+        if p.type != "range" or p.name not in params:
+            continue
+        try:
+            value = float(params[p.name])
+        except (TypeError, ValueError):
+            continue
+        if not p.min <= value <= p.max:  # NaN fails both sides
+            raise ValueError(f"{flt.label.lower()} must be between {p.min:g} and {p.max:g}")
+
+
 def apply_ops(image: Image.Image, ops: list[dict[str, Any]]) -> Image.Image:
     """Run an ordered list of ``{"op": id, "params": {...}}`` through the pipeline."""
     out = image if image.mode == "RGBA" else image.convert("RGB")
@@ -323,7 +345,9 @@ def apply_ops(image: Image.Image, ops: list[dict[str, Any]]) -> Image.Image:
         flt = FILTERS.get(op.get("op", ""))
         if flt is None:
             raise ValueError(f"unknown filter {op.get('op')!r}")
-        out = _apply_keeping_alpha(flt, out, op.get("params") or {})
+        params = op.get("params") or {}
+        _check_range(flt, params)
+        out = _apply_keeping_alpha(flt, out, params)
     return out
 
 
@@ -546,11 +570,7 @@ def frame_time_at(video_path: Path, time_s: float) -> float | None:
         return None
     exe = ffmpeg_engine.ffprobe_exe()
     try:
-        head = subprocess.run(
-            [exe, "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(video_path)],
-            capture_output=True, timeout=30,
-        )
-        start = float(head.stdout.decode().strip() or 0) if head.returncode == 0 else 0.0
+        start = _start_offset(video_path)
         window = f"{max(time_s - 3, 0) + start:.6f}%{time_s + 1 + start:.6f}"
         proc = subprocess.run(
             [exe, "-v", "error", "-select_streams", "v:0", "-read_intervals", window,
@@ -609,16 +629,19 @@ def _focus_score(gray) -> float:
     subject (headlights at night, a bright sky) outscores a sharp frame of a flat
     one, and the "sharpest frames" come back soft. Contrast enters both variances
     quadratically, so dividing it out leaves a measure of focus alone.
+
+    Both variances come from OpenCV's one-pass ``meanStdDev`` on the frame as it
+    is: the same numbers as numpy's ``var`` on a float copy, to the last digits,
+    at a fifth of the time, which every frame of a scan pays.
     """
     import cv2
-    import numpy as np
 
-    arr = gray.astype(np.float64)
-    spread = float(arr.var())
+    _, deviation = cv2.meanStdDev(gray)
+    spread = float(deviation[0, 0]) ** 2
     if spread < 1e-6:  # a blank frame has no focus to speak of
         return 0.0
-    lap = cv2.Laplacian(arr, cv2.CV_64F)
-    return float(lap.var() / spread)
+    _, edges = cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_64F))
+    return float(edges[0, 0]) ** 2 / spread
 
 
 def _scan_size(width: int, height: int) -> tuple[int, int]:
@@ -697,80 +720,95 @@ def _apply_meta(
         result["item"] = media_engine.update_media(case, result["item"]["path"], patch)
 
 
-def scan_video(
-    case: Case, video_rel: str, set_progress: Callable[[dict], None] | None = None
-) -> dict[str, Any]:
-    """Score *every* frame for focus and find the shot cuts — one ffmpeg pass, streamed.
+# A frame's own timestamp, out of ffmpeg's `showinfo` report on it: its `pts`, counted
+# in the time base the filter's config line names.
+_SHOWINFO_PTS = re.compile(rb"\bn:\s*\d+\s+pts:\s*(-?\d+)")
+_SHOWINFO_BASE = re.compile(rb"config in time_base:\s*(\d+)/(\d+)")
 
-    Returns ``{"frames": [{time, score}, ...], "cuts": [{time, score}, ...]}`` in
-    playback order. Decoding the whole clip once and piping raw greyscale is what
-    makes an exhaustive scan affordable: seeking to each frame with its own ffmpeg
-    process (the old approach) costs a process spawn and a decode-from-keyframe
-    *per frame*, which is why it could only ever afford to sample a handful. The
-    cuts come from the same grey frames at no extra decode.
 
-    A cut is measured the way ffmpeg's ``scdet`` does: the mean absolute difference
-    to the previous frame, as a percentage of full scale, then the smaller of that
-    and its change since the frame before. A hard cut spikes both; a fast pan or a
-    flash spikes only one of them.
+def _start_offset(video_path: Path) -> float:
+    """The container's start time in seconds, which `-ss` and a frame's time are counted after.
+
+    Most files start at 0; an MPEG-TS cut from a broadcast can start seconds in. 0 when
+    ffprobe says nothing usable."""
+    proc = subprocess.run(
+        [ffmpeg_engine.ffprobe_exe(), "-v", "error", "-show_entries", "format=start_time",
+         "-of", "csv=p=0", str(video_path)],
+        capture_output=True, timeout=30,
+    )
+    try:
+        start = float(proc.stdout.decode().strip() or 0) if proc.returncode == 0 else 0.0
+    except ValueError:
+        return 0.0
+    return start if math.isfinite(start) else 0.0
+
+
+def grey_stream(
+    video_path: Path,
+    size: tuple[int, int],
+    on_frame: Callable[[Any], None],
+    *,
+    timeout: float,
+    what: str = "scan",
+    start: float | None = None,
+    length: float | None = None,
+    every: int = 1,
+    stamps: bool = False,
+) -> list[float] | None:
+    """Decode a video to grey frames of ``size`` in one plain ffmpeg pass, streamed.
+
+    Each frame goes to ``on_frame`` as an ``(h, w)`` uint8 array the moment it
+    arrives, so a long clip never sits in memory. ``start`` and ``length``, seconds,
+    read that stretch alone, seeking rather than decoding from the top; ``every``
+    keeps one frame in so many. With ``stamps`` the answer is each frame's own
+    timestamp, on the timeline :func:`extract_frame` seeks on: read off ffmpeg's
+    report on the frame rather than counted from the rate, so it names that very
+    frame on a variable rate too. ``what`` is how a failure reads ("ffmpeg could not
+    scan this video"). Raises when ffmpeg fails, times out or decodes nothing.
     """
-    import cv2
     import numpy as np
 
-    if not media_engine.ffmpeg_available():
-        raise RuntimeError("ffmpeg is required to scan video frames")
-    video_path = case.resolve_inside(video_rel)
-    meta = probe(case, video_rel)
-    fps = meta.get("fps") or 0
-    duration = meta.get("duration") or 0
-    if fps <= 0 or duration <= 0:
-        raise RuntimeError("could not read video duration/fps (ffprobe needed)")
-
-    w, h = _scan_size(int(meta.get("width") or 0), int(meta.get("height") or 0))
-    expected = max(1, int(duration * fps))
+    w, h = size
+    chain = [f"select=not(mod(n\\,{every}))"] if every > 1 else []
+    chain.append(f"scale={w}:{h}")
+    head = [ffmpeg_engine.ffmpeg_exe(), "-v", "error"]
+    tail: list[str] = []
+    if stamps:
+        # showinfo speaks at info level, and copyts keeps each frame's own pts through
+        # it. Raw video out is held to a constant rate unless told otherwise, which
+        # repeats or drops frames, so the frames pass through as they are, in the
+        # spelling this ffmpeg takes (`-fps_mode`, or `-vsync` before 5.1).
+        chain += ["format=gray", "showinfo"]
+        exe = ffmpeg_engine.ffmpeg_exe()
+        head = [exe, "-hide_banner", "-nostats", "-v", "info", "-copyts"]
+        tail = list(ffmpeg_engine.passthrough_frames(exe))
+    seek = ["-ss", f"{start:.6f}"] if start is not None else []
+    span = ["-t", f"{length:.6f}"] if length is not None else []
     frame_bytes = w * h
-
-    out: list[dict[str, Any]] = []
-    cuts: list[dict[str, Any]] = []
+    count = 0
     timed_out = threading.Event()
     with tempfile.TemporaryFile() as stderr_file:
         proc = subprocess.Popen(
-            [ffmpeg_engine.ffmpeg_exe(), "-v", "error", "-i", str(video_path),
-             "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
-            stdout=subprocess.PIPE, stderr=stderr_file,
+            [*head, *seek, *span, "-i", str(video_path), "-an",
+             "-vf", ",".join(chain), *tail, "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr_file,
         )
 
         def expire() -> None:
             timed_out.set()
             _stop_process(proc)
 
-        timer = threading.Timer(_scan_timeout(duration), expire)
+        timer = threading.Timer(timeout, expire)
         timer.daemon = True
         timer.start()
         try:
             assert proc.stdout is not None
-            index = 0
-            prev: Any = None
-            prev_mafd = 0.0
-            last_cut = 0.0
             while True:
                 buf = proc.stdout.read(frame_bytes)
                 if not buf or len(buf) < frame_bytes:
                     break
-                gray = np.frombuffer(buf, dtype=np.uint8).reshape(h, w)
-                time_s = round(index / fps, 3)
-                out.append({"time": time_s, "score": round(_focus_score(gray), 4)})
-                if prev is not None:
-                    mafd = float(cv2.absdiff(gray, prev).mean(dtype=np.float64)) * 100 / 255
-                    score = min(max(min(mafd, abs(mafd - prev_mafd)), 0.0), 100.0)
-                    if score > SHOT_THRESHOLD and time_s - last_cut >= MIN_SHOT_GAP:
-                        cuts.append({"time": time_s, "score": round(score, 2)})
-                        last_cut = time_s
-                    prev_mafd = mafd
-                prev = gray
-                index += 1
-                if set_progress and index % 25 == 0:
-                    set_progress({"percent": round(min(99.0, index * 100 / expected), 1)})
+                on_frame(np.frombuffer(buf, dtype=np.uint8).reshape(h, w))
+                count += 1
         except BaseException:
             _stop_process(proc)
             raise
@@ -783,14 +821,88 @@ def scan_video(
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     _stop_process(proc)
+        stderr_file.seek(0)
+        pts: list[int] = []
+        base: tuple[int, int] | None = None
+        if stamps and proc.returncode in (0, None) and not timed_out.is_set():
+            for line in stderr_file:
+                if (found := _SHOWINFO_PTS.search(line)) is not None:
+                    pts.append(int(found.group(1)))
+                elif base is None and (config := _SHOWINFO_BASE.search(line)) is not None:
+                    base = (int(config.group(1)), int(config.group(2)))
             stderr_file.seek(0)
-            err = stderr_file.read()
+        err = stderr_file.read() if proc.returncode not in (0, None) or not count else b""
     if timed_out.is_set():
         raise RuntimeError("frame scan timed out")
     if proc.returncode not in (0, None):
-        raise ffmpeg_failed("scan", err)
-    if not out:
+        raise ffmpeg_failed(what, err)
+    if not count:
         raise ffmpeg_failed("decode any frame of", err)
+    if not stamps:
+        return None
+    if base is None or not base[1] or len(pts) != count:
+        raise RuntimeError("ffmpeg could not tell the frame times of this video")
+    origin = _start_offset(video_path)
+    return [round(p * base[0] / base[1] - origin, 6) for p in pts]
+
+
+def _cut_score(gray, prev, prev_mafd: float) -> tuple[float, float]:
+    """ffmpeg ``scdet``'s measure of a cut between two grey frames: ``(score, mafd)``.
+
+    The mean absolute difference to the previous frame, as a percentage of full scale,
+    then the smaller of that and its change since the frame before. A hard cut spikes
+    both; a fast pan or a flash spikes only one of them.
+    """
+    import cv2
+    import numpy as np
+
+    mafd = float(cv2.absdiff(gray, prev).mean(dtype=np.float64)) * 100 / 255
+    return min(max(min(mafd, abs(mafd - prev_mafd)), 0.0), 100.0), mafd
+
+
+def scan_video(
+    case: Case, video_rel: str, set_progress: Callable[[dict], None] | None = None
+) -> dict[str, Any]:
+    """Score *every* frame for focus and find the shot cuts — one ffmpeg pass, streamed.
+
+    Returns ``{"frames": [{time, score}, ...], "cuts": [{time, score}, ...]}`` in
+    playback order. Decoding the whole clip once and piping raw greyscale
+    (:func:`grey_stream`) is what makes an exhaustive scan affordable: seeking to
+    each frame with its own ffmpeg process (the old approach) costs a process
+    spawn and a decode-from-keyframe *per frame*, which is why it could only ever
+    afford to sample a handful. The cuts come from the same grey frames at no
+    extra decode (:func:`_cut_score`).
+    """
+    if not media_engine.ffmpeg_available():
+        raise RuntimeError("ffmpeg is required to scan video frames")
+    video_path = case.resolve_inside(video_rel)
+    meta = probe(case, video_rel)
+    fps = meta.get("fps") or 0
+    duration = meta.get("duration") or 0
+    if fps <= 0 or duration <= 0:
+        raise RuntimeError("could not read video duration/fps (ffprobe needed)")
+
+    w, h = _scan_size(int(meta.get("width") or 0), int(meta.get("height") or 0))
+    expected = max(1, int(duration * fps))
+
+    out: list[dict[str, Any]] = []
+    cuts: list[dict[str, Any]] = []
+    state: dict[str, Any] = {"prev": None, "mafd": 0.0, "last_cut": 0.0}
+
+    def take(gray: Any) -> None:
+        index = len(out)
+        time_s = round(index / fps, 3)
+        out.append({"time": time_s, "score": round(_focus_score(gray), 4)})
+        if state["prev"] is not None:
+            score, state["mafd"] = _cut_score(gray, state["prev"], state["mafd"])
+            if score > SHOT_THRESHOLD and time_s - state["last_cut"] >= MIN_SHOT_GAP:
+                cuts.append({"time": time_s, "score": round(score, 2)})
+                state["last_cut"] = time_s
+        state["prev"] = gray
+        if set_progress and (index + 1) % 25 == 0:
+            set_progress({"percent": round(min(99.0, (index + 1) * 100 / expected), 1)})
+
+    grey_stream(video_path, (w, h), take, timeout=_scan_timeout(duration))
     if set_progress:
         set_progress({"percent": 100.0})
     return {"frames": out, "cuts": cuts}
@@ -1199,7 +1311,10 @@ def save_frame(
         **({"time": round(time_s, 3)} if time_s is not None else {}),
         **({"ops": ops} if ops else {}),
     )
-    result = media_engine.import_image(case, image, name, source, by="inspect")
+    # A video's frame names the file and the instant it was cut at on its record,
+    # where a note's picture bar reads them to open Inspect there again.
+    cut = {"frame_of": rel_path, "frame_time": round(time_s, 3)} if time_s is not None else None
+    result = media_engine.import_image(case, image, name, source, by="inspect", extra_attrs=cut)
     _apply_meta(case, result, label=label, folder=folder, notes=notes)
     return result
 
@@ -1237,6 +1352,101 @@ def _perspective_coeffs(dst_quad: list[list[float]], src_quad: list[list[float]]
     return _solve_linear(matrix, rhs)
 
 
+# Pixels of room kept round a piece's quad when it is warped alone: the resampling of
+# its edge reaches a pixel or so past it.
+_PIECE_MARGIN = 2
+
+
+def _warp_piece(
+    case: Case, node: dict[str, Any], width: int, height: int
+) -> tuple[Image.Image | None, tuple[int, int], str, float | None]:
+    """One node's source warped into its quad, on the part of a ``width`` × ``height``
+    canvas the quad covers: the pixels with their footprint as alpha (RGBA), where they
+    sit on the canvas (left, top), the file and the instant it was cut at (None for a
+    picture). No pixels when the quad lies off the canvas.
+
+    Only the quad's bounds are drawn, offset by whole pixels, so every pixel is the one
+    the whole canvas would have drawn there, at a fraction of the cost."""
+    spec = node.get("src") or {}
+    rel = spec.get("path")
+    if not rel:
+        raise ValueError("collage node is missing a source path")
+    moment = spec.get("time")
+    time = float(moment) if isinstance(moment, (int, float)) and not isinstance(moment, bool) else None
+    img = _source_image(case, rel, spec.get("time"), spec.get("ops"))
+    quad = [[float(x), float(y)] for x, y in node["quad"]]
+    xs, ys = [x for x, _ in quad], [y for _, y in quad]
+    if not all(math.isfinite(v) for v in (*xs, *ys)):
+        raise ValueError("a collage piece's corners must be numbers")
+    left, top = max(0, math.floor(min(xs)) - _PIECE_MARGIN), max(0, math.floor(min(ys)) - _PIECE_MARGIN)
+    right, bottom = min(width, math.ceil(max(xs)) + _PIECE_MARGIN), min(height, math.ceil(max(ys)) + _PIECE_MARGIN)
+    if right <= left or bottom <= top:
+        return None, (0, 0), rel, time
+    # A piece remapped onto a panorama's cylinder arrives with its footprint in
+    # the alpha channel — paint through that rather than over it, or its
+    # transparent corners land as black wedges on the neighbour underneath.
+    footprint = img.getchannel("A") if img.mode == "RGBA" else Image.new("L", img.size, 255)
+    img = img.convert("RGB")
+    w, h = img.size
+    src_corners = [[0.0, 0.0], [float(w), 0.0], [float(w), float(h)], [0.0, float(h)]]
+    coeffs = _perspective_coeffs([[x - left, y - top] for x, y in quad], src_corners)
+    size = (right - left, bottom - top)
+    warped = img.transform(size, Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
+    warped.putalpha(footprint.transform(size, Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BILINEAR))
+    return warped, (left, top), rel, time
+
+
+_OPAQUE = [0] * 255 + [255]
+
+
+class _Seams:
+    """Where the stitched pieces of one ``width`` × ``height`` canvas meet (engine/seams.py).
+
+    Fed the pieces in stack order, it cuts each stitched one where the owner of a
+    cell drawn below it is fully opaque, then marks where that piece is opaque in its
+    own cell. Only an opaque pixel already painted hides anything, so the canvas
+    keeps the cover plain stacking gives it, pixel for pixel."""
+
+    def __init__(self, nodes: list[dict[str, Any]], width: int, height: int):
+        index: list[int] = []
+        middles: list[seams.Point] = []
+        for i, node in enumerate(nodes):
+            try:
+                if not seams.stitched((node.get("src") or {}).get("ops"), node["quad"]):
+                    continue
+                at = seams.middle(node["quad"])
+            except (KeyError, TypeError, ValueError, IndexError):
+                continue
+            if all(math.isfinite(v) for v in at):
+                index.append(i)
+                middles.append(at)
+        self.cells: dict[int, list[seams.Point]] = {}
+        if len(index) >= 2:
+            self.cells = dict(zip(index, seams.cells(middles, (0.0, 0.0, float(width), float(height)))))
+        # one byte a pixel: 255 where a cell's owner is painted opaque
+        self.taken = Image.new("L", (width, height), 0) if self.cells else None
+
+    def cut(self, index: int, piece: Image.Image, at: tuple[int, int]) -> Image.Image:
+        """The ``index``-th piece, warped and laid at ``at``, with what the stitch hides of it gone."""
+        cell = self.cells.get(index)
+        if cell is None or self.taken is None:
+            return piece
+        left, top = at
+        box = (left, top, left + piece.width, top + piece.height)
+        alpha = piece.getchannel("A")
+        below = self.taken.crop(box)
+        if below.getbbox() is not None:
+            alpha = ImageChops.subtract(alpha, below)
+            piece.putalpha(alpha)
+        if len(cell) >= 3:
+            own = Image.new("L", piece.size, 0)
+            ImageDraw.Draw(own).polygon([(x - left, y - top) for x, y in cell], fill=255)
+            mark = ImageChops.multiply(own, alpha.point(_OPAQUE))
+            if mark.getbbox() is not None:
+                self.taken.paste(255, box, mark)
+        return piece
+
+
 def _compose_canvas(
     case: Case,
     *,
@@ -1244,8 +1454,13 @@ def _compose_canvas(
     height: int,
     nodes: list[dict[str, Any]],
     background: str | None,
-) -> tuple[Image.Image, list[str]]:
-    """Warp each node's source into its quad and paint onto one canvas."""
+) -> tuple[Image.Image, list[str], list[float | None]]:
+    """Warp each node's source into its quad and paint onto one canvas: the canvas, each
+    piece's file and the instant it was cut at (None for a picture).
+
+    A transparent canvas lays each piece over the ones before it as alpha does, so a
+    soft edge over nothing keeps its colour rather than darkening with its cover. The
+    pieces Azimut stitched meet halfway between their middles (:class:`_Seams`)."""
     if not nodes:
         raise ValueError("collage needs at least one image")
     width = max(16, min(int(width), 8192))
@@ -1257,30 +1472,19 @@ def _compose_canvas(
     )
 
     sources: list[str] = []
-    for node in nodes:
-        spec = node.get("src") or {}
-        rel = spec.get("path")
-        if not rel:
-            raise ValueError("collage node is missing a source path")
-        img = _source_image(case, rel, spec.get("time"), spec.get("ops"))
-        # A piece remapped onto a panorama's cylinder arrives with its footprint in
-        # the alpha channel — paint through that rather than over it, or its
-        # transparent corners land as black wedges on the neighbour underneath.
-        footprint = img.getchannel("A") if img.mode == "RGBA" else Image.new("L", img.size, 255)
-        img = img.convert("RGB")
-        w, h = img.size
-        src_corners = [[0.0, 0.0], [float(w), 0.0], [float(w), float(h)], [0.0, float(h)]]
-        quad = [[float(x), float(y)] for x, y in node["quad"]]
-        coeffs = _perspective_coeffs(quad, src_corners)
-        warped = img.transform(
-            (width, height), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC
-        )
-        mask = footprint.transform(
-            (width, height), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BILINEAR
-        )
-        canvas.paste(warped, (0, 0), mask)
+    times: list[float | None] = []
+    meet = _Seams(nodes, width, height)
+    for index, node in enumerate(nodes):
+        piece, at, rel, time = _warp_piece(case, node, width, height)
+        if piece is not None:
+            piece = meet.cut(index, piece, at)
+            if background:
+                canvas.paste(piece.convert("RGB"), at, piece.getchannel("A"))
+            else:
+                canvas.alpha_composite(piece, at)
         sources.append(rel)
-    return canvas, sources
+        times.append(time)
+    return canvas, sources, times
 
 
 # Columns a bend reads at once: bounds its memory on the largest canvas.
@@ -1315,6 +1519,17 @@ def _bent(canvas: Image.Image, shifts: Sequence[float]) -> Image.Image:
     return Image.fromarray(out, "RGBA")
 
 
+def _cut_box(clip: Sequence[float], width: int, height: int) -> tuple[int, int, int, int]:
+    """The canvas's pixels a cut ``(x, y, w, h)`` keeps, as ``(left, top, right, bottom)``."""
+    x, y, w, h = (float(v) for v in clip)
+    if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
+        raise ValueError("a cut is a frame with a size")
+    box = (max(0, round(x)), max(0, round(y)), min(width, round(x + w)), min(height, round(y + h)))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise ValueError("the cut leaves nothing of the collage")
+    return box
+
+
 def compose_perspective(
     case: Case,
     *,
@@ -1325,49 +1540,121 @@ def compose_perspective(
     label: str | None = None,
     folder: str | None = None,
     notes: str | None = None,
-    bend: Sequence[float] | None = None,
+    clip: Sequence[float] | None = None,
+    collage: str | None = None,
 ) -> dict[str, Any]:
     """Composite frames and case images, each warped into a 4-point quad, onto a canvas.
 
-    ``nodes`` are painted in order (later = on top); each is
+    ``nodes`` are painted in order (later = on top), save that pieces Azimut stitched
+    meet halfway between their middles (engine/seams.py); each is
     ``{"src": {path, time?, ops[]}, "quad": [[x,y]×4]}`` with the quad in canvas
     pixels (top-left, top-right, bottom-right, bottom-left). A falsy ``background``
     yields a transparent (RGBA) canvas so the saved PNG carries only the pieces.
 
-    ``bend``, one shift a column in pixels, bends the whole composite as one
-    picture (Collage → Straighten): each column moved down by its own, the
-    transparent canvas then trimmed to what it holds, the box kept (``box``:
-    left, top, right, bottom on the bent canvas).
+    ``clip``, ``(x, y, w, h)`` in canvas pixels, is the collage's cut (Collage →
+    Cut): the picture is cropped to it, the pieces left whole in the collage.
     """
-    canvas, sources = _compose_canvas(
+    canvas, sources, times = _compose_canvas(
         case, width=width, height=height, nodes=nodes, background=background
     )
-    box = None
-    if bend is not None:
-        if background:
-            raise ValueError("a collage is bent on a transparent canvas")
-        if len(bend) != canvas.width or not all(math.isfinite(s) for s in bend):
-            raise ValueError("a bend needs one shift for every column")
-        canvas = _bent(canvas, bend)
-        box = canvas.getchannel("A").getbbox()
-        if box is None:
-            raise ValueError("the bend left nothing on the canvas")
-        canvas = canvas.crop(box)
-    extra = {"straightened": True} if bend is not None else {}
-    source = _derivation("", None, op="collage", sources=sources, perspective=True, **extra)
+    if clip is not None:
+        canvas = canvas.crop(_cut_box(clip, canvas.width, canvas.height))
+    # each piece's instant beside its file: a collage cut from one video is read back to
+    # its scene by them (`engine/scenes.py`)
+    source = _derivation("", None, op="collage", sources=sources, times=times, perspective=True)
     name = f"{_name_stem(label, 'collage')}.png"
-    result = media_engine.import_image(case, canvas, name, source, by="inspect")
+    # The saved collage it was exported from, so its picture can open it again.
+    made_by = {"collage": collage} if collage else None
+    result = media_engine.import_image(case, canvas, name, source, by="inspect", extra_attrs=made_by)
     _apply_meta(case, result, label=label, folder=folder, notes=notes)
-    if box is not None:
-        result["box"] = list(box)
     return result
+
+
+def bend_piece(
+    piece: Image.Image, at: tuple[int, int], height: int, shifts: Sequence[float]
+) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """One piece of a collage bent as the whole collage would bend (Collage → Straighten).
+
+    ``piece`` is what it shows, warped and laid at ``at`` on the canvas the whole
+    collage is bent on, ``height`` pixels high. It is drawn on the columns it covers,
+    the canvas's whole height, and each column moved by its own of ``shifts``.
+    Returns the bent picture trimmed to what it holds and its box on that canvas
+    (left, top, right, bottom).
+    """
+    left, top = at
+    strip = Image.new("RGBA", (piece.width, height), (0, 0, 0, 0))
+    strip.paste(piece, (0, top))
+    bent = _bent(strip, shifts[left : left + piece.width])
+    box = bent.getchannel("A").getbbox()
+    if box is None:
+        raise ValueError("the bend left nothing of a piece")
+    return bent.crop(box), (box[0] + left, box[1], box[2] + left, box[3])
+
+
+def straighten_pieces(
+    case: Case,
+    *,
+    width: int,
+    height: int,
+    nodes: list[dict[str, Any]],
+    bend: Sequence[float],
+    folder: str | None = None,
+    discard: Callable[[str], Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Collage → Straighten: every piece bent by the same column shifts, one picture each.
+
+    ``nodes`` are the collage's pieces, ``{"src", "quad", "label"?}``, quads in the
+    pixels of the canvas the bend needs (``width`` × ``height``, room for the bend
+    included) and ``bend`` one downward shift for each of its columns. Each piece is
+    bent as :func:`bend_piece` says and filed under its ``label``, its record naming
+    the file and instant it was bent from, so a collage of one video's frames still
+    reads back to the video. A stitched piece keeps only what the collage shows of
+    it (:class:`_Seams`), so laid at their boxes in the same order, the pictures
+    compose the collage as bending it whole would have, seams included.
+
+    Returns each piece as filed, in order, with its ``box`` on that canvas. All or
+    none: a piece failing to bend or to file hands each picture filed before it to
+    ``discard``, by its path, then raises.
+    """
+    if len(bend) != width or not all(math.isfinite(s) for s in bend):
+        raise ValueError("a bend needs one shift for every column")
+    filed: list[dict[str, Any]] = []
+    meet = _Seams(nodes, width, height)
+    try:
+        for index, node in enumerate(nodes):
+            piece, at, rel, time = _warp_piece(case, node, width, height)
+            if piece is None:
+                raise ValueError("a piece lies off the canvas it is bent on")
+            picture, box = bend_piece(meet.cut(index, piece, at), at, height, bend)
+            label = node.get("label")
+            source = _derivation(
+                "", None, op="collage", sources=[rel], times=[time], perspective=True, straightened=True
+            )
+            result = media_engine.import_image(
+                case, picture, f"{_name_stem(label, 'straightened')}.png", source, by="inspect"
+            )
+            _apply_meta(case, result, label=label, folder=folder)
+            result["box"] = list(box)
+            filed.append(result)
+    except Exception:
+        for result in filed:
+            if not result.get("duplicate") and discard is not None:
+                discard(result["item"]["path"])
+        raise
+    return filed
 
 
 STITCH_MODES = ("planar", *stitch.WARPS)
 
 
 def solve_collage_layout(
-    case: Case, *, srcs: list[dict[str, Any]], width: int, height: int, mode: str = "planar"
+    case: Case,
+    *,
+    srcs: list[dict[str, Any]],
+    width: int,
+    height: int,
+    mode: str = "planar",
+    exclude: list[list[dict[str, Any]] | None] | None = None,
 ) -> dict[str, Any]:
     """Auto-stitch: solve each piece's placement from the imagery itself (no filing).
 
@@ -1388,17 +1675,32 @@ def solve_collage_layout(
     answer is the one the quads are expressed in: the solver grows it to whatever
     the stitch is worth in source pixels rather than shrinking the stitch to fit.
     The caller resizes its canvas to match, or the detail is lost on the way back.
+
+    ``exclude`` holds each piece's painted strokes or None, in the picture its
+    recipe renders (:func:`azimut.engine.stitch.exclusion_mask`); each placed node
+    answers with that picture's ``size``, ``[w, h]``. ``why`` says, for each piece in
+    ``dropped``, why it was left out: ``no-overlap``, ``no-detail`` or ``off-canvas``
+    (:data:`azimut.engine.stitch.LEFT_NO_OVERLAP` and the two beside it).
+    ``span_deg`` is the angle across the placed pieces in the panorama modes, None
+    in planar.
     """
     if mode not in STITCH_MODES:
         raise ValueError(f"unknown panorama mode {mode!r}")
     images = [
         _source_image(case, s["path"], s.get("time"), s.get("ops")) for s in srcs
     ]
+    sizes = [img.size for img in images]
+    # frames of one video are matched along their time (`stitch.near_pairs`)
+    sources = [(s["path"], s.get("time")) for s in srcs]
     try:
         if mode == "planar":
-            solved = stitch.solve_layout(images, width=width, height=height)
+            solved = stitch.solve_layout(
+                images, width=width, height=height, sources=sources, exclude=exclude
+            )
         else:
-            solved = stitch.solve_rotation_layout(images, width=width, height=height, warp=mode)
+            solved = stitch.solve_rotation_layout(
+                images, width=width, height=height, warp=mode, sources=sources, exclude=exclude
+            )
     finally:
         for img in images:
             img.close()
@@ -1410,32 +1712,53 @@ def solve_collage_layout(
                 "index": i,
                 "quad": q,
                 "op": ({"op": "remap", "params": remaps[i]} if i in remaps else None),
+                "size": list(sizes[i]),
             }
             for i, q in sorted(solved["quads"].items())
         ],
         "dropped": solved["dropped"],
+        "why": solved["why"],
         "canvas": solved["canvas"],
+        # how far across the stitch reaches, degrees of the camera's turn; a plane has none
+        "span_deg": solved.get("span_deg"),
     }
 
 
-# Map the frontend's css-filter values (multiplicative, 1.0 = neutral) to ffmpeg's
-# `eq` filter, whose brightness is additive. Only the css-previewable filters carry
-# over to video; grayscale/invert are handled as saturation/negate.
-def _eq_filterchain(params: dict[str, Any]) -> str | None:
+# Map the frontend's tone values (1.0 = neutral) to ffmpeg filters, in the order the
+# preview's CSS filter string applies them: brightness, then contrast and saturation,
+# then grayscale and invert. Gamma has no CSS twin and keeps its place in `eq`.
+#
+# CSS brightness multiplies each RGB channel and clips it, so it gets an RGB lookup
+# table of its own: `eq` adds its brightness to the luma instead, which matched the
+# preview only near neutral and stops at +1. The table leaves the pixels in RGB,
+# and RGB handed to the encoder makes a 4:4:4 file no browser plays, hence the
+# return to yuv420p before anything else runs. Grayscale and invert are handled as
+# saturation and negate.
+def _tone_filterchain(params: dict[str, Any]) -> str | None:
+    for key, value in params.items():
+        flt = FILTERS.get(key)
+        if flt is not None and flt.params:
+            _check_range(flt, {flt.params[0].name: value})
+
     def val(key, default):
         try:
             return float(params.get(key, default))
         except (TypeError, ValueError):
             return default
 
+    parts = []
+    brightness = round(val("brightness", 1.0), 4)
+    if brightness != 1.0:
+        gain = f"round(val*{brightness:g})"
+        parts += [f"lutrgb=r={gain}:g={gain}:b={gain}", "format=yuv420p"]
     eq = {
-        "brightness": round(val("brightness", 1.0) - 1.0, 4),
         "contrast": round(val("contrast", 1.0), 4),
         "saturation": 0.0 if val("grayscale", 0) >= 1 else round(val("saturation", 1.0), 4),
         "gamma": round(val("gamma", 1.0), 4),
     }
-    neutral = {"brightness": 0.0, "contrast": 1.0, "saturation": 1.0, "gamma": 1.0}
-    parts = [f"eq={':'.join(f'{k}={v}' for k, v in eq.items())}"] if eq != neutral else []
+    neutral = {"contrast": 1.0, "saturation": 1.0, "gamma": 1.0}
+    if eq != neutral:
+        parts.append(f"eq={':'.join(f'{k}={v}' for k, v in eq.items())}")
     if val("invert", 0) >= 1:
         parts.append("negate")
     return ",".join(parts) or None
@@ -1456,7 +1779,7 @@ def _rotation_filterchain(rotation: int) -> str | None:
 
 
 def _video_filterchain(params: dict[str, Any], rotation: int) -> str | None:
-    parts = (_rotation_filterchain(rotation), _eq_filterchain(params))
+    parts = (_rotation_filterchain(rotation), _tone_filterchain(params))
     return ",".join(part for part in parts if part) or None
 
 

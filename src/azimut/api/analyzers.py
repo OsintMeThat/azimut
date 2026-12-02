@@ -18,8 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .. import config
 from ..engine import analyzers as engine
 from ..engine import (
-    analysis_dating, analysis_examples, analysis_export, analysis_geometry, analyzershare, areashare, detect_rules,
-    links, media, sentinel, workqueue,
+    analysis_dating, analysis_examples, analysis_export, analysis_geometry, analyzershare, areashare,
+    copernicus_credit, detect_rules, links, media, sentinel, tiles, workqueue,
 )
 from ..engine.analysis_models import (
     BUILTINS, GROUPS, MAX_AROUND, MAX_BANDS, MAX_CHECKS, MAX_MARKS, MAX_RULES, METHODS, RELIABILITY, Area, AreaDates,
@@ -510,11 +510,12 @@ def followup_last_passes(case_id: str, ident: str) -> dict[str, dict[str, Any]]:
     return found
 
 
-def start(case: Any, body: RunInput) -> dict[str, Any]:
+def start(case: Any, body: RunInput, *, behind: bool = False) -> dict[str, Any]:
     """Queue one run. Runs of a case wait their turn behind each other, so a
     whole list of saved detections can be started at once; only the same
     detection twice is refused, since the second would sweep what the first
-    is already sweeping."""
+    is already sweeping. `behind` is a catch-up queueing the days it settled
+    one after the other: each reads its own pass, so none repeats another."""
     with engine.LOCK, case._lock:
         try:
             body = engine.hydrate(case, body)
@@ -522,8 +523,7 @@ def start(case: Any, body: RunInput) -> dict[str, Any]:
             raise HTTPException(404, "an area of this detection was deleted; choose its areas again") from exc
         if body.followup_id:
             read(case, "followups", body.followup_id)
-            if any(row.get("status") in engine.ACTIVE and row.get("followup_id") == body.followup_id
-                   for row in engine.listing(case, "runs")):
+            if not behind and routine_busy(case, body.followup_id):
                 raise HTTPException(409, "this detection is already queued or running")
         prepared, area_runs = engine.prepare_areas(case, body)
         bad_order = next((row for row in area_runs if row["status"] == "failed"
@@ -553,6 +553,12 @@ def start(case: Any, body: RunInput) -> dict[str, Any]:
                             "results": [], "frames": {}, "count": 0, "message": ""})
         workqueue.enqueue(case, engine.JOB, key=saved["id"], payload={"run_id": saved["id"]})
         return saved
+
+
+def routine_busy(case: Any, followup_id: str) -> bool:
+    """Whether a run of this routine is queued or sweeping now."""
+    return any(row.get("status") in engine.ACTIVE and row.get("followup_id") == followup_id
+               for row in engine.listing(case, "runs"))
 
 
 @router.post("/cases/{case_id}/analysis/runs")
@@ -599,12 +605,146 @@ def run_followup(case_id: str, ident: str, body: RunAgain | None = None) -> dict
     return start(case, run.model_copy(update={"run_anyway": chosen.run_anyway}))
 
 
-@router.get("/cases/{case_id}/analysis/followups/{ident}/findings")
-def followup_findings(case_id: str, ident: str) -> list[dict[str, Any]]:
-    """Everything this routine has found and nobody has dismissed."""
+#: The most passes one catch-up queues: two months of Sentinel-2 over one place.
+MAX_CATCH_UP = 30
+
+
+class MissedPass(Model):
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    #: A radar pass's time of day, which keeps its track; empty for Sentinel-2.
+    time: str = Field(default="", max_length=8)
+
+
+class CatchUp(Model):
+    """The passes a routine missed, each to be read as one run of its own."""
+    passes: list[MissedPass] = Field(min_length=1, max_length=MAX_CATCH_UP)
+
+
+def _read_passes(case: Any, followup_id: str) -> dict[str, list[dict[str, Any]]]:
+    """The passes each area of a routine was read on, from its finished runs."""
+    read_on: dict[str, list[dict[str, Any]]] = {}
+    for row in engine.series(case, followup_id):
+        for area in row["areas"]:
+            if area["status"] == "ready" and area["b"]:
+                read_on.setdefault(area["area_id"], []).append({"date": area["b"], "time": area["time"]})
+    return read_on
+
+
+@router.post("/cases/{case_id}/analysis/followups/{ident}/catch-up")
+def catch_up(case_id: str, ident: str, body: CatchUp) -> dict[str, Any]:
+    """Queue one run per missed pass, oldest first, behind each other.
+
+    Each run names its pass and its reference, settled now: a routine that
+    compares with the pass before takes the newest pass read or queued before
+    that day for each area, so a gap filled late still compares like with like;
+    one with a fixed reference keeps it. A day every area was already read on is
+    left out and said so.
+    """
+    case = get_case(case_id)
+    saved = read(case, "followups", ident)
+    if routine_busy(case, ident):
+        raise HTTPException(409, "this detection is already queued or running")
+    fields = {key: saved[key] for key in RunInput.model_fields if key in saved}
+    try:
+        routine = engine.hydrate(case, stored(RunInput, {**fields, "followup_id": ident}))
+    except (FileNotFoundError, ValidationError, ValueError) as exc:
+        raise HTTPException(422, "this detection needs editing before it can run") from exc
+    single = is_single(routine.recipe)
+    read_on = _read_passes(case, ident)
+    days = sorted({(entry.date, entry.time) for entry in body.passes})
+    queued: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for day, time in days:
+        pairs = routine.area_dates or [AreaDates(area_id=zone.id, a=routine.a, b=routine.b,
+                                                 date_rule=routine.date_rule) for zone in routine.zones]
+        if all(any(seen["date"] == day for seen in read_on.get(pair.area_id, [])) for pair in pairs):
+            skipped.append({"date": day, "message": f"{day}: already read"})
+            continue
+        settled = []
+        for pair in pairs:
+            reference = pair.a
+            if not single and pair.date_rule == "latest_previous":
+                before = [seen for seen in read_on.get(pair.area_id, []) if seen["date"] < day]
+                if before:
+                    newest = max(before, key=lambda seen: (seen["date"], seen["time"]))
+                    reference = pair.a.model_copy(update=newest)
+            settled.append(AreaDates(area_id=pair.area_id, a=reference,
+                                     b=pair.b.model_copy(update={"date": day, "time": time}),
+                                     date_rule="manual"))
+        try:
+            run = RunInput.model_validate({**routine.model_dump(), "area_dates": [p.model_dump() for p in settled],
+                                           "b": {**routine.b.model_dump(), "date": day, "time": time},
+                                           "run_anyway": True})
+            started = start(case, run, behind=True)
+        except (HTTPException, ValidationError) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else (unreadable(exc) or "unreadable dates")
+            skipped.append({"date": day, "message": f"{day}: {detail}"})
+            continue
+        if "id" not in started:
+            skipped.append({"date": day, "message": started.get("message") or f"{day}: nothing to read"})
+            continue
+        queued.append(started)
+        for pair in settled:
+            read_on.setdefault(pair.area_id, []).append({"date": day, "time": time})
+    return {"queued": queued, "skipped": skipped}
+
+
+@router.get("/cases/{case_id}/analysis/followups/{ident}/series")
+def followup_series(case_id: str, ident: str) -> list[dict[str, Any]]:
+    """Every finished run of this routine and what it found, oldest pass first."""
     case = get_case(case_id)
     read(case, "followups", ident)
-    return engine.findings(case, ident)
+    return engine.series(case, ident)
+
+
+class Picked(Model):
+    run_id: ShortId
+    result_id: str = Field(min_length=1, max_length=64)
+
+
+class ReviewMany(Model):
+    """One verdict for candidates of several runs: a spot seen pass after pass."""
+    review: Literal["dismissed", "new", "noted"]
+    results: list[Picked] = Field(min_length=1, max_length=2000)
+
+
+@router.post("/cases/{case_id}/analysis/followups/{ident}/review")
+def review_many(case_id: str, ident: str, body: ReviewMany) -> dict[str, Any]:
+    """Give one verdict to candidates across this routine's runs, in one write per run.
+
+    A candidate pinned in the case keeps its pin: it is left as it is and counted
+    in `pinned`, since taking a pin back is done from the pin.
+    """
+    case = get_case(case_id)
+    wanted: dict[str, set[str]] = {}
+    for pick in body.results:
+        wanted.setdefault(pick.run_id, set()).add(pick.result_id)
+    changed = pinned = 0
+    with engine.LOCK, case._lock:
+        read(case, "followups", ident)
+        for run_id, ids in wanted.items():
+            saved = read(case, "runs", run_id)
+            if saved.get("status") != "ready" or saved["input"].get("followup_id") != ident:
+                raise HTTPException(409, "these candidates are not all in finished runs of this routine")
+            stamp = engine.now()
+            touched = False
+            for result in saved["results"]:
+                if result["id"] not in ids or result.get("review") == body.review:
+                    continue
+                if kept_entity(case, result):
+                    pinned += 1
+                    continue
+                result.update(review=body.review, reviewed_at=stamp, entity_id=None)
+                changed += 1
+                touched = True
+            if body.review == "dismissed":
+                kept = [row for row in saved["results"] if row.get("review") != "dismissed"]
+                touched = touched or len(kept) != len(saved["results"])
+                saved["results"] = kept
+                saved["count"] = len(kept)
+            if touched:
+                engine.persist_run(case, saved)
+    return {"changed": changed, "pinned": pinned}
 
 
 @router.post("/cases/{case_id}/analysis/{kind}/{ident}/export")
@@ -764,6 +904,8 @@ PREVIEW_EDGE = 320
 PREVIEW_MARGIN = 20
 #: The two lines under the pictures: the point, then whose imagery it is.
 PREVIEW_FOOT = 40
+#: What each further line takes, when the credit is wider than the pictures.
+PREVIEW_FOOT_LINE = 16
 # The most of the sweep one preview shows, in source pixels. A burn scar can be
 # kilometres across; past this the crop is centred on the candidate.
 PREVIEW_SPAN = 1024
@@ -805,13 +947,13 @@ def preview_captions(saved: dict[str, Any], result: dict[str, Any],
     A pinned crop is evidence and outlives the run that made it, so it carries
     when each image was taken and where. A pair is lettered the way the maps
     are; a single image names its own pass. The foot is the point, then whose
-    imagery it is.
+    imagery it is: Copernicus asks for its credit with the year of the passes shown.
     """
     labels = ([f"{letter} · {source_label(source)}" for letter, source in zip("AB", sources)]
               if len(sources) > 1 else [source_label(sources[-1])])
     lon, lat = result["coordinates"]
-    attribution = ("Esri World Imagery Wayback" if saved["input"]["b"].get("provider") == "esri-wayback"
-                   else "Copernicus Sentinel data / Sentinel Hub")
+    attribution = (tiles.WAYBACK_ATTRIBUTION if saved["input"]["b"].get("provider") == "esri-wayback"
+                   else copernicus_credit.sentinel(*(str(source.get("date") or "") for source in sources)))
     return labels, [f"{lat:.5f}, {lon:.5f}", attribution]
 
 
@@ -878,8 +1020,12 @@ def preview_bytes(case: Any, saved: dict[str, Any], result: dict[str, Any], *, a
     labels, foot = preview_captions(saved, result, sources)
     panels = [max(crop.width, math.ceil(font.getlength(label)) + 8) for label, crop in zip(labels, crops)]
     body = max(crop.height for crop in crops)
-    width = max(sum(panels) + gap * (len(crops) - 1), max(math.ceil(small.getlength(line)) for line in foot) + 8)
-    preview = Image.new("RGB", (width, band + body + PREVIEW_FOOT), (20, 24, 32))
+    # the point sets the narrowest the picture may be; a credit wider than it goes
+    # on over more lines, the foot growing to hold them
+    width = max(sum(panels) + gap * (len(crops) - 1), math.ceil(small.getlength(foot[0])) + 8)
+    foot = [foot[0], *(line for credit in foot[1:] for line in tiles.attribution_lines(credit, small, width))]
+    preview = Image.new("RGB", (width, band + body + PREVIEW_FOOT + (len(foot) - 2) * PREVIEW_FOOT_LINE),
+                        (20, 24, 32))
     drawing = ImageDraw.Draw(preview)
     offset = 0
     for label, crop, panel in zip(labels, crops, panels):
@@ -887,7 +1033,8 @@ def preview_bytes(case: Any, saved: dict[str, Any], result: dict[str, Any], *, a
         drawing.text((offset + 4, 4), label, fill="white", font=font)
         offset += panel + gap
     for row, line in enumerate(foot):
-        drawing.text((4, band + body + 5 + row * 16), line, fill="white" if row == 0 else "#c8ced6", font=small)
+        drawing.text((4, band + body + 5 + row * PREVIEW_FOOT_LINE), line, fill="white" if row == 0 else "#c8ced6",
+                     font=small)
     output = io.BytesIO()
     preview.save(output, "PNG")
     return output.getvalue()
@@ -937,7 +1084,10 @@ def promote(case_id: str, ident: str, result_id: str, body: Promotion) -> dict[s
         filed = media.import_rendered_bytes(case, preview_bytes(case, saved, result, after_only=after_only),
                                             body.title, ".png",
                                             {**source, **analysis_dating.pictured(passes, one_pass=after_only)},
-                                            by="compare")
+                                            by="compare",
+                                            # the run and the candidate on the picture's record, where
+                                            # a note's picture bar reads them to open Detect on them
+                                            extra_attrs={"analysis_run": ident, "candidate_id": result_id})
         lon, lat = result["coordinates"]
         if as_area:
             lon, lat = analysis_geometry.interior(geometry, (lon, lat))

@@ -47,6 +47,16 @@ export function markRecord(mark) {
   return { id: mark.id, time: mark.time, label: String(mark.label ?? '').trim() };
 }
 
+/**
+ * One scene still to prove, as it is stored: an instant or a stretch, and a word about
+ * it, then the moments after the first (`more`) when the place shows again.
+ */
+export function sceneRecord(scene) {
+  const record = { id: scene.id, start: scene.start, end: scene.end ?? null, label: String(scene.label ?? '').trim() };
+  if (!scene.more?.length) return record;
+  return { ...record, more: scene.more.map((m) => ({ start: m.start, end: m.end ?? null })) };
+}
+
 /** The body of a work save. */
 export function workSpec(work) {
   return {
@@ -56,6 +66,7 @@ export function workSpec(work) {
     activeFrameId: work.activeFrameId ?? null,
     frames: (work.frames ?? []).map(frameRecord),
     marks: (work.marks ?? []).map(markRecord),
+    scenes: (work.scenes ?? []).map(sceneRecord),
   };
 }
 
@@ -75,14 +86,19 @@ export function isUntouched(frame, filters) {
  * Opening a file to look at it must not file a work for it. A video has done
  * nothing until a frame is cut, a moment is marked or the clip is adjusted; an
  * image starts as one frame, the image itself, and has done nothing until that
- * frame changes or a second one appears.
+ * frame changes, a second one appears or it is marked to geolocate.
  */
 export function isPristine(work, filters, videoFilters) {
   const frames = work.frames ?? [];
   if (work.source?.kind === 'video') {
-    return frames.length === 0 && !(work.marks?.length) && !hasVideoEdits(videoFilters, work.videoAdjust, work.videoRotation);
+    return (
+      frames.length === 0 &&
+      !(work.marks?.length) &&
+      !(work.scenes?.length) &&
+      !hasVideoEdits(videoFilters, work.videoAdjust, work.videoRotation)
+    );
   }
-  return frames.length <= 1 && frames.every((f) => isUntouched(f, filters) && !f.filed);
+  return frames.length <= 1 && frames.every((f) => isUntouched(f, filters) && !f.filed) && !(work.scenes?.length);
 }
 
 /** What a frame would be saved as: its whole op pipeline. */
@@ -116,6 +132,8 @@ export function pieceRecord(node) {
     quad: node.quad.map(([x, y]) => [x, y]),
     frameOps: node.frameOps ?? node.save?.ops ?? [],
     crop: node.crop ?? null,
+    // the areas auto-stitch must not match on (lib/excludeBrush.js): kept, never exported
+    ...(node.exclude?.length ? { exclude: node.exclude } : {}),
   };
 }
 
@@ -128,12 +146,20 @@ export function collageSpec(collage) {
     transparent: collage.transparent,
     nodes: collage.nodes.map(pieceRecord),
     exported: collage.exported ?? null,
+    // cut to a frame (lib/collageCut.js): the picture keeps what lies inside
+    ...(collage.clip ? { clip: collage.clip } : {}),
     ...(collage.straightened ? { straightened: true } : {}),
   };
 }
 
-/** What a collage would export as: its pieces' recipes and corners. */
-export const collageSignature = (collage) => JSON.stringify(collage.nodes.map((n) => [n.save, n.quad]));
+/**
+ * What a collage would export as: its pieces' recipes and corners, and its frame
+ * once it is cut (engine/inspectwork.py `_export_current` reads it back).
+ */
+export function collageSignature(collage) {
+  const pieces = collage.nodes.map((n) => [n.save, n.quad]);
+  return JSON.stringify(collage.clip ? { nodes: pieces, clip: collage.clip } : pieces);
+}
 
 /** Pieces whose file is gone. They keep their place but cannot be exported. */
 export const missingPieces = (collage) => collage.nodes.filter((n) => n.missing);

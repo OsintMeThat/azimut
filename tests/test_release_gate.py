@@ -195,6 +195,14 @@ def test_pdf_font_licenses_are_complete_and_packaged():
     assert len(apache.splitlines()) >= 190
     for name in ("OFL.txt", "BITSTREAM-VERA.txt", "README.md"):
         assert (fonts / name).is_file()
+    # The faces a look can pick each ship with their own OFL text: its copyright
+    # line, and the reserved name a modified copy could not use (the files are
+    # upstream's, unmodified).
+    for name, owner in (("Literata-OFL.txt", "The Literata Project Authors"),
+                        ("IBMPlexSans-OFL.txt", 'Reserved Font Name "Plex"')):
+        text = (fonts / name).read_text(encoding="utf-8")
+        assert owner in text and "SIL Open Font License, Version 1.1" in text
+        assert "TERMINATION" in text
 
     spec = (root / "packaging" / "azimut.spec").read_text(encoding="utf-8")
     assert 'collect_data_files("azimut")' in spec
@@ -285,6 +293,20 @@ def test_release_tooling_is_bounded_and_built_from_the_lock():
         "azimut/assets/fonts/APACHE-2.0.txt",
         "azimut/assets/fonts/OFL.txt",
         "azimut/assets/fonts/BITSTREAM-VERA.txt",
+        "azimut/assets/fonts/Literata-OFL.txt",
+        "azimut/assets/fonts/IBMPlexSans-OFL.txt",
+        # the HTML report inlines these two into every file it writes, and these into one with a map
+        "azimut/engine/notes_html_assets/reader.css",
+        "azimut/engine/notes_html_assets/reader.js",
+        "azimut/engine/notes_html_assets/reader.map.css",
+        "azimut/engine/notes_html_assets/reader.map.js",
+        "azimut/engine/notes_html_assets/reader.mapset.css",
+        "azimut/engine/notes_html_assets/reader.chart.css",
+        "azimut/engine/notes_html_assets/reader.infographic.css",
+        "azimut/engine/notes_html_assets/reader.table.css",
+        "azimut/engine/notes_html_assets/reader.post.css",
+        "azimut/engine/notes_html_assets/reader.columns.css",
+        "azimut/engine/notes_html_assets/markers.json",
     ):
         assert font_asset in workflow
     # A guard job runs before anything builds: it checks the pushed tag equals
@@ -339,9 +361,10 @@ def test_release_binary_runs_the_application_smoke_test():
         assert f"ffmpeg_target: {target}" in workflow
 
 
-def test_the_node_floor_for_the_frontend_build_is_the_one_vite_declares():
-    """vite and rolldown refuse to start below their range, so the README and the
-    frontend's own `engines` state that range rather than a rounder number."""
+def test_the_node_floor_for_the_frontend_build_is_the_one_its_tools_declare():
+    """pdf.js sets the floor, above Mermaid's and the one vite and rolldown refuse to start
+    below, so the README and the frontend's own `engines` state that range rather than a
+    rounder number."""
     import json
 
     root = Path(__file__).resolve().parent.parent
@@ -349,10 +372,12 @@ def test_the_node_floor_for_the_frontend_build_is_the_one_vite_declares():
     package = json.loads((root / "frontend" / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((root / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
 
-    vite = lock["packages"]["node_modules/vite"]["engines"]["node"]
-    assert vite == "^20.19.0 || >=22.12.0"
-    assert package["engines"]["node"] == vite
-    assert "Node.js 20.19+ or 22.12+" in readme
+    assert lock["packages"]["node_modules/pdfjs-dist"]["engines"]["node"] == ">=22.13.0 || >=24"
+    assert lock["packages"]["node_modules/mermaid"]["engines"]["node"] == ">=22.12.0"
+    assert lock["packages"]["node_modules/vite"]["engines"]["node"] == "^20.19.0 || >=22.12.0"
+    assert package["engines"]["node"] == ">=22.13.0"
+    assert lock["packages"][""]["engines"]["node"] == ">=22.13.0"
+    assert "Node.js 22.13+" in readme
 
 
 def test_intel_macos_package_support_floor_matches_the_lock():

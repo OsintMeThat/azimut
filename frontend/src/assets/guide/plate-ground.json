@@ -1,0 +1,12 @@
+{
+  "width": 1036,
+  "height": 642,
+  "anchors": {
+    "plate.ground-grey": {
+      "x": 842.7,
+      "y": 77,
+      "w": 87.7,
+      "h": 75.2
+    }
+  }
+}

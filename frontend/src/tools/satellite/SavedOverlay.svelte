@@ -6,8 +6,11 @@
   import { mount, unmount } from 'svelte';
   import { createSurface } from '../../lib/map/surface.js';
   import { paths } from '../../components/Icon.svelte';
-  import { groupSavedMarkers, markKind, markerPrecision } from '../../lib/savedMarkers.js';
-  import { TEARDROP, TEARDROP_CARD_OFFSET } from '../../lib/mapMarkers.js';
+  import { groupSavedMarkers, isZone, markLook, markName, markerPrecision, zonePixels } from '../../lib/savedMarkers.js';
+  import {
+    DROP_CARD_OFFSET, TEARDROP, TEARDROP_CARD_OFFSET, ZONE_SEEN, placeColour, placeMark, zoneCardOffset, zoneMark,
+  } from '../../lib/mapMarkers.js';
+  import { escapeXml } from '../../lib/plate.js';
   import { openEntity } from '../../lib/navigate.js';
   import { coneMark } from '../../lib/horizon/marks.js';
   import SavedPopup from './SavedPopup.svelte';
@@ -21,20 +24,28 @@
     hoveredId = $bindable(null),
     // the stack the media viewer is reading, lit until it closes
     activeKey = null,
+    // the place picked up to be moved, left faint at its old spot until it is put down
+    movingKey = null,
+    // each place's name written under its mark (the Places layer's Names switch)
+    names = false,
+    // a place's traced area answers a click with its card: off while a tool owns the
+    // map's clicks, so a measure or a pin dropped inside a zone still lands
+    areas = false,
     onopen,
     onedit,
     ondelete,
     onrefresh,
     ontrace,
-    onmedia,
+    // the files on a mark taken to the panel beside the map: `(files, index, start)`
+    onexpand = null,
+    // a place picked up from its card: `(row, pointer)`
+    onmove = null,
   } = $props();
 
-  const GLYPH = { place: 'pin', capture: 'satellite', screenshot: 'screen', comparison: 'compare', view: 'horizon' };
-
-  /** True when every item under a mark is a located file: it opens the viewer. */
-  const isMedia = (mark) => mark.kinds.every((kind) => kind === 'media');
-
   let zoom = $state(null);
+
+  /** The room a card keeps from the map's edges, the bottom one clear of the status bar. */
+  const CARD_ROOM = { top: 12, right: 12, bottom: 76, left: 12 };
 
   // Keep marker elements by item id for hover sync without a rebuild.
   let elements = $state(new Map());
@@ -47,24 +58,35 @@
     );
   }
 
-  function icon(mark) {
-    // A stack of imagery draws as a capture; one holding a place, as the place.
-    const kind = markKind(mark.kinds);
-    // a stack of files draws as footage only when all of it is footage
-    const name = isMedia(mark)
-      ? mark.items.every((row) => row.media_kind === 'video')
-        ? 'video'
-        : 'image'
-      : (GLYPH[kind] ?? 'pin');
-    const count =
-      mark.items.length > 1 ? `<i class="saved-mark-count">${mark.items.length}</i>` : '';
-    // A proof stands on the point it argues, and appears as a dot on it.
-    const worked = mark.items.some((row) => row.proofs > 0)
-      ? '<i class="saved-mark-worked"></i>'
-      : '';
+  /** The zone a mark is, when it holds one zone alone: a stack keeps its drop. */
+  const zoneOf = (mark) => (mark.items.length === 1 && isZone(mark.items[0]) ? mark.items[0] : null);
+  /** Whether a zone's area is too small at this zoom to be seen, so its square shows. */
+  const tinyAt = (row) => zonePixels(row, zoom) < ZONE_SEEN;
+
+  /**
+   * A mark's look (`lib/savedMarkers.markLook`). A place, alone or with what was
+   * filed on it, is the drop every place mark is (`lib/mapMarkers.placeMark`); a
+   * file is the turned teardrop with its glyph. A zone is its area, so its mark is
+   * nothing until the area shrinks out of sight (`lib/mapMarkers.zoneMark`).
+   */
+  function icon(mark, named) {
+    const look = markLook(mark);
+    const name = named ? markName(mark) : '';
+    const label = name ? `<span class="saved-mark-name">${escapeXml(name)}</span>` : '';
+    const zone = zoneOf(mark);
+    if (zone) {
+      const own = zoneMark({ colour: zone.color, tiny: tinyAt(zone), worked: zone.proofs > 0 });
+      return { ...own, html: own.html + label };
+    }
+    if (look.kind === 'place') {
+      const drop = placeMark({ colour: look.colour, count: look.count, worked: look.worked });
+      return { ...drop, html: drop.html + label };
+    }
+    const count = look.count > 1 ? `<i class="saved-mark-count">${look.count}</i>` : '';
+    const worked = look.worked ? '<i class="saved-mark-worked"></i>' : '';
     return {
       className: 'saved-mark-wrap',
-      html: `<span class="saved-mark saved-mark-${kind}">${glyph(name, 13)}${count}${worked}</span>`,
+      html: `<span class="saved-mark saved-mark-${look.kind}">${glyph(look.glyph, 13)}${count}${worked}</span>${label}`,
       ...TEARDROP,
     };
   }
@@ -72,7 +94,14 @@
   // Mount the card's content as a component, inside the popup's own element.
   let mounted = null;
 
-  function popupContent(mark) {
+  /** A place given a colour from its card is painted again at once, without the
+   *  rebuild that would close the card. */
+  function recolour(mark, id, row, colour) {
+    const items = mark.items.map((item) => (item === row ? { ...item, color: colour } : item));
+    surface?.patch(id, { icon: icon({ ...mark, items }, builtNames) });
+  }
+
+  function popupContent(mark, id) {
     const host = document.createElement('div');
     if (mounted) unmount(mounted);
     const close = (then) => (arg) => {
@@ -98,6 +127,19 @@
         // vanishes without saying it would
         onentity: close(openEntity),
         onrefresh: () => onrefresh?.(),
+        // a place's colour is an edit, offered where the map edits
+        oncolour: onedit ? (row, colour) => recolour(mark, id, row, colour) : null,
+        // the panel and the hand both want the map, so the card goes first
+        onexpand: onexpand && ((files, index, start) => {
+          surface.closePopup();
+          onexpand(files, index, start);
+        }),
+        onmove: onmove && ((row, pointer) => {
+          surface.closePopup();
+          onmove(row, pointer);
+        }),
+        // a tall video known only once loaded makes the card taller than it opened
+        onresize: () => surface?.fitCard(),
       },
     });
     return host;
@@ -139,13 +181,15 @@
     const rows = items;
     const cid = caseId;
     const precision = markerPrecision(zoom);
+    const named = names;
+    const clickable = areas;
     const held = popupOpen; // tracked, so closing the card applies what waited
     if (!engine) return;
     // A different case is never deferred: leaving another case's marks on the map
     // would be worse than closing a card.
     if (held && builtFor === cid) return;
     builtFor = cid;
-    rebuild(rows, precision);
+    rebuild(rows, precision, named, clickable);
   });
 
   /**
@@ -165,9 +209,15 @@
    * a guess about where something is. A view's is the ground its lens took in,
    * out to the skyline, drawn the same way and fainter: it can reach far.
    */
-  function shapesFor(mark, id) {
+  function shapesFor(mark, id, clickable) {
     const row = mark.items.find((r) => r.footprint || r.radius_m > 0);
     if (!row) return [];
+    // a zone is the place: a click inside it opens the card its pin opens
+    const opens = clickable && row.kind === 'place' && row.footprint;
+    const zone = isZone(row);
+    // a zone wears its place's colour, the pin red when it has none; a pin's traced
+    // precision stays the amber every precision is drawn in unless its place has one
+    const tint = zone || (row.kind === 'place' && row.color) ? placeColour(row.color) : '#f5a623';
     const style = row.kind === 'comparison' || row.kind === 'view'
       ? {
           stroke: '#f5a623',
@@ -177,16 +227,23 @@
           interactive: false,
         }
       : {
-          stroke: '#f5a623',
-          strokeWidth: 1.5,
+          stroke: tint,
+          // a zone has no pin over it, so its outline is what is seen
+          strokeWidth: zone ? 2 : 1.5,
           strokeOpacity: 0.9,
-          fill: '#f5a623',
-          fillOpacity: 0.12,
-          // never steals the click from the pin it sits under
-          interactive: false,
+          fill: tint,
+          fillOpacity: zone ? 0.18 : 0.12,
+          // never steals the click from the pin it sits under, nor from a tool
+          interactive: Boolean(opens),
         };
     return row.footprint
-      ? [{ id: `${id}:shape`, kind: 'geojson', geometry: row.footprint, style }]
+      ? [{
+          id: `${id}:shape`,
+          kind: 'geojson',
+          geometry: row.footprint,
+          style,
+          ...(opens ? { onClick: () => surface?.element(id)?.click() } : {}),
+        }]
       : [{ id: `${id}:shape`, kind: 'circle', at: mark, radiusM: row.radius_m, style }];
   }
 
@@ -208,7 +265,11 @@
       }));
   }
 
-  function rebuild(rows, precision) {
+  // whether the marks on the map carry their names, as they were last built
+  let builtNames = false;
+
+  function rebuild(rows, precision, named, clickable = false) {
+    builtNames = named;
     const marks = groupSavedMarkers(rows, precision);
     surface ??= createSurface(engine, {
       onPopupOpen: () => (popupOpen = true),
@@ -217,32 +278,32 @@
     surface.set(
       marks.flatMap((mark, at) => [
         // the shape first, so the pin stays on top of its own uncertainty
-        ...shapesFor(mark, at),
+        ...shapesFor(mark, at, clickable),
         ...conesFor(mark, at),
         {
           id: at,
           kind: 'marker',
           at: mark,
-          ...icon(mark),
+          ...icon(mark, named),
           title: mark.items.length > 1 ? `${mark.items.length} saved here` : mark.items[0].title,
           keyboard: false,
           onOver: () => (hoveredId = mark.items[0].key ?? mark.items[0].id),
           onOut: () => (hoveredId = null),
-          // A file's mark plays it in the panel beside the map, stack and all:
-          // the card is for work filed on a point, and a photo is read by looking.
-          // Every other mark opens its card, one item or five: clicking a pin should
-          // tell you what is there before it moves the map out from under you.
-          ...(isMedia(mark)
-            ? { onClick: () => onmedia?.(mark.items) }
-            : {
-                popup: {
-                  content: () => popupContent(mark),
-                  className: 'saved-popup',
-                  minWidth: 296,
-                  maxWidth: 330,
-                  offset: TEARDROP_CARD_OFFSET,
-                },
-              }),
+          // Every mark opens its card, one item or five, files included: clicking a
+          // pin should tell you what is there before it moves the map out from under
+          // you, and a photo plays in the card it opens.
+          popup: {
+            content: () => popupContent(mark, at),
+            className: 'saved-popup',
+            minWidth: 296,
+            maxWidth: 330,
+            offset: zoneOf(mark)
+              ? zoneCardOffset(tinyAt(zoneOf(mark)))
+              : markLook(mark).kind === 'place' ? DROP_CARD_OFFSET : TEARDROP_CARD_OFFSET,
+            // a card holding a player is tall: the map slides to show it whole, clear
+            // of the bar the maps keep along their bottom edge
+            inView: CARD_ROOM,
+          },
         },
       ])
     );
@@ -273,6 +334,15 @@
     if (reading && reading !== next) reading.classList.remove('is-active');
     reading = next;
     reading?.classList.add('is-active');
+  });
+
+  // the place in the hand: its mark stays where it stood, faint, until it is put down
+  let lifted = null;
+  $effect(() => {
+    const next = movingKey ? (elements.get(movingKey) ?? null) : null;
+    if (lifted && lifted !== next) lifted.classList.remove('is-moving');
+    lifted = next;
+    lifted?.classList.add('is-moving');
   });
 </script>
 
@@ -338,6 +408,47 @@
   :global(.saved-mark-media) {
     box-shadow: 0 0 0 1.5px #fff, 0 2px 5px rgba(0, 0, 0, 0.45);
   }
+  /* A zone's mark: nothing on its point while its area shows, so the click goes to
+     the area under it; a small square of its colour once the area is too small. */
+  :global(.saved-zone-wrap:not(.tiny)) {
+    pointer-events: none;
+  }
+  :global(.saved-zone-host) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  :global(.saved-zone-mark) {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: var(--zone);
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.45);
+    transition: transform 0.12s var(--ease);
+  }
+  :global(.saved-zone-wrap.tiny:hover .saved-zone-mark),
+  :global(.saved-zone-wrap.is-hovered .saved-zone-mark),
+  :global(.saved-zone-wrap.is-active .saved-zone-mark) {
+    transform: scale(1.2);
+  }
+  :global(.saved-zone-worked) {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+  }
+  /* a place being moved, where it stood until it is put down. Faint on its
+     content: the engine writes the mark's own opacity inline */
+  :global(.saved-mark-wrap.is-moving > *) {
+    opacity: 0.35;
+  }
   /* a view's cone lies on the ground under its pin and never takes a click */
   :global(.saved-cone) {
     pointer-events: none;
@@ -347,5 +458,52 @@
   :global(.saved-mark-wrap:hover .saved-mark) {
     transform: rotate(-45deg) scale(1.25);
     z-index: 500;
+  }
+  /* A place's drop (lib/mapMarkers.placeMark): it grows from its tip, which stays
+     on the point. */
+  :global(.saved-place-drop) {
+    position: relative;
+    display: block;
+    width: 26px;
+    height: 36px;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+    transform-origin: 13px 35px;
+    transition: transform 0.12s var(--ease);
+  }
+  :global(.saved-place-drop > svg) {
+    display: block;
+    overflow: visible;
+  }
+  :global(.saved-mark-wrap.is-active .saved-place-drop),
+  :global(.saved-mark-wrap.is-hovered .saved-place-drop),
+  :global(.saved-mark-wrap:hover .saved-place-drop) {
+    transform: scale(1.2);
+  }
+  /* the proof's dot, on the drop's shoulder */
+  :global(.saved-place-drop-worked) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+  }
+  /* a place's name under its point (the Names switch), white on a dark halo so it
+     reads on sand and on water alike */
+  :global(.saved-mark-name) {
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 4px);
+    transform: translateX(-50%);
+    max-width: none;
+    white-space: nowrap;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 3px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.8);
+    pointer-events: none;
   }
 </style>

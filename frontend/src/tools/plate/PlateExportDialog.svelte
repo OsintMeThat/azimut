@@ -11,12 +11,16 @@
    * seconds here are the plate's, for every day that says nothing of its own. The
    * format and the sizes picked last are kept on this computer for the next export.
    * Export closes the dialog: the export goes on behind, the top bar says how far, and
-   * the plate holds still until it is done or stopped.
+   * the plate holds still until it is done or stopped. To Post goes the same way, files
+   * what it made in the case instead, and opens Post on a Map plate post carrying it; a
+   * PDF stays an export.
    */
   import { timecode } from '../../lib/plate/clip.js';
   import Modal from '../../components/Modal.svelte';
   import { momentLabel } from '../../lib/map/layerHistory.js';
   import { QUALITIES, VIDEO_SIDES, videoSize } from '../../lib/plate/exportPlate.js';
+  import PutInNote from '../../components/PutInNote.svelte';
+  import { POST_FORMATS } from './platePost.js';
 
   let {
     /** The moments the plate's tracked layers change at, sorted; empty when it has none. */
@@ -27,6 +31,8 @@
     runtime = null,
     /** `({ format, quality, side, days, filename, pixels, transparent })`, which goes on once the dialog is closed. */
     onexport,
+    /** The same, filed in the case and opened in Post (`platePost.js`); absent where a plate cannot go To Post. */
+    onpost = null,
     /** The picture of the page copied to the clipboard. */
     oncopy = null,
     /** The file's name, before it is changed here. */
@@ -42,6 +48,9 @@
     /** How long a day holds that says nothing of its own, in seconds, and the change of it. */
     hold = 1,
     onhold = null,
+    /** What the pinned note is offered of the page, and of the days picked side by side (`(days) => offer`), from `plateNote.js`. */
+    notePage = null,
+    noteSheet = null,
     onclose,
   } = $props();
 
@@ -60,7 +69,7 @@
 
   /** A played plate goes through two days at least, or through its steps. */
   const playsOn = (id) => (id === 'sheet' ? moments.length >= 2 : moments.length >= 2 || stepped);
-  const offered = (id) => id === 'png' || id === 'pdf' || playsOn(id);
+  const offered = (id) => id === 'png' || id === 'pdf' || (FORMATS.some(([format]) => format === id) && playsOn(id));
   let format = $state(offered(kept.format) ? kept.format : 'png');
   let quality = $state(QUALITIES[kept.quality] ? kept.quality : 'print');
   let pixels = $state(PIXELS.some(([value]) => value === kept.pixels) ? kept.pixels : 0);
@@ -84,9 +93,10 @@
   const seconds = $derived(played && format !== 'sheet' && runtime ? runtime(days, format) : 0);
   const sizeOf = (value) => (page ? videoSize({ page }, value) : { width: value, height: Math.round((value * 9) / 16) });
 
-  function run() {
+  const postable = $derived(!!onpost && POST_FORMATS.includes(format));
+  function run(to = onexport) {
     // the tool says when it is written, what went wrong, or that it was stopped
-    onexport({ format, quality, side, days: played ? days : null, filename: filename.trim(),
+    to({ format, quality, side, days: played ? days : null, filename: filename.trim(),
       pixels: format === 'png' ? pixels : 0, transparent: format === 'png' && see })?.catch?.(() => {});
     onclose();
   }
@@ -99,15 +109,16 @@
 <Modal title="Export the plate" {onclose} width="460px">
   <div class="head">
     {#if preview}<img class="preview" src={preview} alt="The page as it will be exported" />{:else}<span class="preview blank">Drawing…</span>{/if}
-    <label class="name" title="The file's name in the folder saved for views">File name<input class="input" aria-label="File name" maxlength="120" bind:value={filename} /></label>
+    <label class="name" title="The file's name in the folder saved for views">File name<input class="input" aria-label="File name" maxlength="120" bind:value={filename} data-guide="plate.export-name" /></label>
   </div>
   {#if past.length}<p class="warn">Runs past its box: {past.join(', ')}. Pick it on the page to fit the box.</p>{/if}
-  <div class="formats" role="radiogroup" aria-label="Format">
+  <div class="formats" role="radiogroup" aria-label="Format" data-guide="plate.export-formats">
     {#each FORMATS as [id, label, detail] (id)}
       {@const off = !offered(id)}
-      <label class:off class:on={format === id} title={off ? 'Needs a layer followed over time on the plate' : detail}>
+      <label class:off class:on={format === id} title={off ? (id === 'sheet' ? 'Needs a dated layer on the plate' : 'Needs a dated layer, or slides') : detail}
+        data-guide={id === 'mp4' ? 'plate.export-mp4' : undefined}>
         <input type="radio" bind:group={format} value={id} disabled={off} />
-        <strong>{label}</strong><span>{off ? (id === 'sheet' ? 'Needs a layer followed over time on the plate.' : 'Needs a layer followed over time, or steps.') : detail}</span>
+        <strong>{label}</strong><span>{off ? (id === 'sheet' ? 'Needs a dated layer on the plate.' : 'Needs a dated layer, or slides. + Slide under the page adds one.') : detail}</span>
       </label>
     {/each}
   </div>
@@ -123,7 +134,7 @@
     {#if format === 'pdf' || !pixels}
       <div class="row">
         <span title="Dots per inch on the paper">Resolution</span>
-        <div class="segments" role="group" aria-label="Resolution">
+        <div class="segments" role="group" aria-label="Resolution" data-guide="plate.export-quality">
           {#each Object.entries(QUALITIES) as [id, entry] (id)}
             <button type="button" aria-pressed={quality === id} title={id === 'print' ? 'Sharp on paper, a larger file' : 'Enough for a screen, a smaller file'}
               onclick={() => (quality = id)}>{entry.label} · {entry.dpi} dpi</button>
@@ -137,7 +148,7 @@
   {:else}
     {#if moments.length >= 2}
       <div class="row">
-        <span title="Each day the plate's layers change or a step stands on">Days</span>
+        <span title="Each day the plate's layers change or a slide stands on">Days</span>
         <span class="days">
           <select aria-label="First day" title="The first day played" value={first} onchange={(event) => (first = event.currentTarget.value)}>
             {#each moments as moment (moment)}<option value={moment}>{momentLabel(moment)}</option>{/each}</select>
@@ -146,9 +157,9 @@
             {#each moments as moment (moment)}<option value={moment}>{momentLabel(moment)}</option>{/each}</select>
         </span>
       </div>
-      <p class="note">{days.length} {days.length === 1 ? 'day' : 'days'}, one picture each{days.length > 120 ? '; at most 120 go in' : ''}{stepped && format !== 'sheet' ? ', each followed by its steps' : ''}. The legend lists what any of them draws, so it stays still.</p>
+      <p class="note">{days.length} {days.length === 1 ? 'day' : 'days'}, one picture each{days.length > 120 ? '; at most 120 go in' : ''}{stepped && format !== 'sheet' ? ', each followed by its slides' : ''}. The legend lists what any of them draws, so it stays still.</p>
     {:else}
-      <p class="note">The page, then each of its steps.</p>
+      <p class="note">The page, then each of its slides.</p>
     {/if}
     {#if format !== 'sheet'}
       <div class="row">
@@ -164,7 +175,7 @@
       <div class="row">
         <span title="How long a day holds when it has no time of its own">Each day</span>
         <label class="hold" title="Seconds a day holds, unless its tile under the page gives it its own">
-          <input class="input" type="number" min="0.2" max="120" step="0.1" aria-label="Seconds each day holds" value={hold}
+          <input class="input" type="number" min="0.2" max="120" step="0.1" aria-label="Seconds each day holds" value={hold} data-guide="plate.export-hold"
             onchange={(event) => onhold?.(event.currentTarget.value)} /> s, unless a day has its own</label>
       </div>
       {#if seconds}
@@ -173,12 +184,16 @@
     {/if}
   {/if}
 
-  <p class="note">Written to the folder saved for views, like the analysis plates.</p>
+  <p class="note">Written to the folder saved for views, like the analysis plates.{postable ? ' To Post files it in the case instead.' : ''}</p>
   <div class="acts">
     {#if oncopy && format === 'png'}<button class="btn" disabled={busy} title="The page as a picture, to paste elsewhere" onclick={copy}>{copied || 'Copy image'}</button>{/if}
+    {#if notePage && format === 'png'}<PutInNote offer={notePage} class="btn" role="button" icon={false} onput={onclose} />{/if}
+    {#if noteSheet && format === 'sheet' && ready}<PutInNote offer={noteSheet(days)} class="btn" role="button" icon={false} onput={onclose} />{/if}
     <span class="grow"></span>
     <button class="btn" title="Close without exporting" onclick={onclose}>Cancel</button>
-    <button class="btn btn-primary" disabled={busy || !ready} title="Goes on behind: the top bar says how far" onclick={run}>Export</button>
+    {#if postable}<button class="btn" disabled={busy || !ready} title="Files it in the case and opens a Map plate post"
+      onclick={() => run(onpost)}>To Post</button>{/if}
+    <button class="btn btn-primary" disabled={busy || !ready} title="Goes on behind: the top bar says how far" data-guide="plate.export-go" onclick={() => run()}>Export</button>
   </div>
 </Modal>
 

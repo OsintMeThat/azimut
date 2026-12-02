@@ -1,15 +1,23 @@
 <script>
+  import { onDestroy, untrack } from 'svelte';
   import { api, detailLine } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, uiState, reloadCase, toast } from '../lib/state.svelte.js';
   import {
-    uid, initialQuad, quadFromCropRect, exportFrame, COLLAGE_DEFAULT_SIZE, COLLAGE_MAX_DIM,
+    uid, initialQuad, quadFromCropRect, exportFrame, collageVideo, mediaOrigin, sourceStem, timecode,
+    COLLAGE_DEFAULT_SIZE, COLLAGE_MAX_DIM,
   } from '../lib/inspect.js';
-  import {
-    workState, collageSpec, collageSignature, missingPieces, isFiled,
-  } from '../lib/inspectWork.svelte.js';
+  import { BRUSH_DEFAULT, recrop } from '../lib/excludeBrush.js';
+  import { shortClock, spanLabel } from '../lib/scenes.js';
+  import { collageSpec, collageSignature, missingPieces, isFiled } from '../lib/inspectWork.svelte.js';
   import { exportBend } from '../lib/straighten.js';
+  import { frameDuration } from '../lib/inspectPlayer.js';
   import { nextName } from '../lib/naming.js';
+  import { lookupEntity } from '../lib/catalog.js';
+  import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import PutInNote from '../components/PutInNote.svelte';
+  import { collageOffer } from './inspect/frameNote.js';
+  import { workFolder } from '../lib/folders.js';
   import { createAutosave } from '../lib/autosave.svelte.js';
   import { createHistory } from '../lib/history.js';
   import { deletedToast } from '../lib/trash.js';
@@ -23,19 +31,21 @@
   import SearchInput from '../components/SearchInput.svelte';
   import CollageCanvas from './inspect/CollageCanvas.svelte';
   import CollageMenu from './inspect/CollageMenu.svelte';
+  import CollageToolbar from './inspect/CollageToolbar.svelte';
+  import CollageScene from './inspect/CollageScene.svelte';
   import CollagePreview from './inspect/CollagePreview.svelte';
   import PiecePicker from './inspect/PiecePicker.svelte';
+  import CollageVideoRail from './inspect/CollageVideoRail.svelte';
   import PieceCropModal from './inspect/PieceCropModal.svelte';
   import SaveToCase from './inspect/SaveToCase.svelte';
   import NoCase from '../components/NoCase.svelte';
   import { shortcut } from '../lib/keys.js';
 
-  // A collage lays out pieces from any number of files on one canvas: frames cut
-  // in Inspect, or images already in the case. It is a document of its own, saved
-  // as it is made (engine/inspectwork.py), and the picture it exports is media.
+  // A collage lays out pieces from any number of files on one canvas: frames of a video
+  // played in the rail under the canvas, or images already in the case. It is a document
+  // of its own, saved as it is made (engine/inspectwork.py), and the picture it exports is media.
 
   let mediaList = $state([]);
-  let works = $state([]);
   let collages = $state([]);
   let filters = $state([]);
   let loadedFor = $state(null);
@@ -60,13 +70,17 @@
 
   const mediaPaths = $derived(new Set(mediaList.map((m) => m.path)));
   const images = $derived(mediaList.filter((m) => m.kind === 'image'));
+  const videos = $derived(mediaList.filter((m) => m.kind === 'video'));
   // A work is listed under its file's name as the file has it now, whatever the
   // work itself is called.
   const fileTitles = $derived(new Map(mediaList.map((m) => [m.path, m.title || m.filename])));
-  const fileThumbs = $derived(new Map(mediaList.map((m) => [m.path, m.thumbnail])));
-  const pickerWorks = $derived(
-    works.map((w) => ({ ...w, title: fileTitles.get(w.source) ?? w.title, thumb: fileThumbs.get(w.source) ?? null }))
-  );
+  // What a picture of the case was made from: a frame saved from a video, read back to
+  // the video and its instant, or a picture composed from pieces, such as a collage
+  // straightened, read back to those pieces.
+  const origins = $derived(new Map(mediaList.flatMap((m) => {
+    const origin = mediaOrigin(m);
+    return origin ? [[m.path, origin]] : [];
+  })));
 
   // The open collage. `name` is the file it is saved under, absent until the
   // first piece makes it worth filing.
@@ -81,28 +95,132 @@
     transparent: true,
     nodes: [],
     exported: null,
+    // the frame its picture is cut to, canvas pixels (lib/collageCut.js), or none
+    clip: null,
     // bent by hand along a level line (lib/straighten.js): Find then reads its picture as one
     straightened: false,
   });
   // The level line being drawn on the canvas to straighten the collage by, canvas pixels.
-  const level = $state({ drawing: false, points: [] });
+  let level = $state({ drawing: false, points: [] });
+  // The frame being drawn over the collage to cut its picture to (lib/collageCut.js).
+  let cut = $state({ editing: false, frame: null });
+  // How close the canvas is looked at, which the toolbar's Fit puts back.
+  let view = $state({ zoom: 1, x: 0, y: 0 });
+  // Counts the collages opened, so each one gets its canvas, bar and panel afresh.
+  let opened = $state(0);
+  // The list of pieces the panel shows, Videos or Images, and a flash when the empty canvas points to it.
+  let pickerTab = $state('videos');
+  let pointed = $state(0);
+  // The brush that paints, on a piece, what auto-stitch must not match on (lib/excludeBrush.js).
+  let brush = $state({ on: false, size: BRUSH_DEFAULT, erase: false });
+  // The pieces the last auto-stitch found no overlap for, outlined on the canvas until moved.
+  let unstitched = $state([]);
+  // Whether the view shows the pieces whole, as Fit would; the canvas knows, and fits them.
+  let fitted = $state(true);
+  let canvas = $state(null);
+  let toolbar = $state(null);
   let docRun = 0;
   const blobs = new Set();
 
-  const used = $derived.by(() => {
-    const counts = new Map();
-    for (const n of doc.nodes) if (n.frameId) counts.set(n.frameId, (counts.get(n.frameId) ?? 0) + 1);
-    return counts;
+  // How many pieces of the collage each file gives it, which the lists say.
+  const counts = $derived.by(() => {
+    const out = new Map();
+    for (const n of doc.nodes) out.set(n.save.path, (out.get(n.save.path) ?? 0) + 1);
+    return out;
   });
   const lost = $derived(missingPieces(doc).length);
   const exportedPath = $derived(
     isFiled(doc.exported, collageSignature(doc), mediaPaths) ? doc.exported.path : null
   );
   // What the export will be, said beside the button that makes it.
-  const output = $derived(doc.nodes.length ? exportFrame(doc.nodes) : null);
+  const output = $derived(doc.nodes.length ? exportFrame(doc.nodes, doc.clip) : null);
   const outputHint = $derived(
     output ? `Exports at ${output.width} × ${output.height} px${output.capped ? ', the size limit' : ''}.` : ''
   );
+  // The video every piece comes from, said under the save: one instant, the stretch they
+  // span, or the video alone when no piece kept its instant.
+  const fromVideo = $derived.by(() => {
+    const found = collageVideo(doc.nodes, (path) => origins.get(path) ?? null);
+    if (!found) return null;
+    const when = !found.times.length ? '' : found.from === found.to ? shortClock(found.from) : spanLabel(found.from, found.to);
+    return { ...found, title: fileTitles.get(found.path) ?? found.path.split('/').pop(), when };
+  });
+  // Why the picture cannot be saved as the layout stands, if it cannot.
+  const saveBlocked = $derived(
+    !doc.nodes.length
+      ? 'Add a piece first.'
+      : lost
+        ? `${lost} piece${lost === 1 ? '' : 's'} lost ${lost === 1 ? 'its' : 'their'} file. Remove ${lost === 1 ? 'it' : 'them'} to save.`
+        : !output
+          ? 'No piece lies in the cut. Move it or clear it.'
+          : '',
+  );
+
+  // -- the video rail ------------------------------------------------------------------
+  // The video the rail plays under the canvas, or beside it for a clip filmed upright: the
+  // one the pieces come from as the collage opens, one picked in Videos, or the video of a
+  // piece taken in hand. Its height, or its width beside the canvas, stays in this browser.
+  let railPath = $state(null);
+  let railUpright = $state(false);
+  let railFolded = $state(false);
+  const RAIL_KEY = 'azimut:collageRail';
+  function storedRail() {
+    try {
+      const kept = JSON.parse(localStorage.getItem(RAIL_KEY) ?? 'null');
+      return { bottom: Number(kept?.bottom) || 260, left: Number(kept?.left) || 240 };
+    } catch {
+      return { bottom: 260, left: 240 };
+    }
+  }
+  const railSizes = $state(storedRail());
+  $effect(() => {
+    const kept = JSON.stringify({ bottom: railSizes.bottom, left: railSizes.left });
+    try {
+      localStorage.setItem(RAIL_KEY, kept);
+    } catch {
+      /* a private window keeps it for this visit only */
+    }
+  });
+  const railSide = $derived(railUpright && !railFolded ? 'left' : 'bottom');
+  const railVideo = $derived.by(() => {
+    const item = railPath ? videos.find((m) => m.path === railPath) : null;
+    return item ? { path: item.path, title: item.title || item.filename } : null;
+  });
+  // the collage's pieces cut from the rail's video, dots on its bar
+  const railPieces = $derived(
+    railPath ? doc.nodes.filter((n) => n.save.path === railPath && n.save.time != null).map((n) => ({ id: n.id, time: n.save.time })) : [],
+  );
+  const railSelected = $derived(selectedIds.length === 1 && railPieces.some((p) => p.id === selectedIds[0]) ? selectedIds[0] : null);
+  // what Panorama is doing, said on its button
+  let panoramaStep = $state('');
+
+  /** The video the collage's pieces were last cut from, which the rail opens on. */
+  function videoOfPieces(nodes) {
+    const cut = nodes.filter((n) => n.save?.time != null && videos.some((v) => v.path === n.save.path));
+    return cut.at(-1)?.save.path ?? null;
+  }
+
+  // A piece of another video taken in hand puts that video in the rail.
+  $effect(() => {
+    const ids = selectedIds;
+    untrack(() => {
+      if (ids.length !== 1) return;
+      const node = doc.nodes.find((n) => n.id === ids[0]);
+      if (node?.save.time == null || node.save.path === railPath) return;
+      if (videos.some((v) => v.path === node.save.path)) railPath = node.save.path;
+    });
+  });
+
+  function showVideo(item) {
+    railPath = item.path;
+    railFolded = false;
+  }
+
+  /** The empty canvas's ways in: the list of videos or of images, shown in the panel. */
+  function showPieces(tab) {
+    pickerTab = tab;
+    pointed += 1;
+  }
 
   // -- saving as it is made -----------------------------------------------------
   let savedSignature = $state(null);
@@ -158,7 +276,7 @@
   // it was last drawn from is kept, so reopening an unchanged collage sends nothing.
   let thumbDrawnFrom = null;
   let thumbTimer = null;
-  const thumbKey = () => JSON.stringify(doc.nodes.map((n) => [n.save, n.quad, !!n.missing]));
+  const thumbKey = () => JSON.stringify([doc.nodes.map((n) => [n.save, n.quad, !!n.missing]), doc.clip]);
   const piecesIn = () => doc.nodes.length > 0 && doc.nodes.every((n) => n.url || n.missing);
 
   /** Draw and file the preview now. Takes its own copy, so the collage can close meanwhile. */
@@ -170,10 +288,11 @@
     if (key === thumbDrawnFrom) return null;
     const { caseId, name } = doc;
     const nodes = doc.nodes.map((n) => ({
-      id: n.id, quad: n.quad.map(([x, y]) => [x, y]), url: n.url, w: n.w, h: n.h, missing: !!n.missing,
+      id: n.id, quad: n.quad.map(([x, y]) => [x, y]), url: n.url, w: n.w, h: n.h, missing: !!n.missing, save: n.save,
     }));
+    const clip = doc.clip ? { ...doc.clip } : null;
     thumbDrawnFrom = key;
-    return renderCollageThumb(nodes)
+    return renderCollageThumb(nodes, { clip })
       .then((blob) => {
         if (!blob) return;
         const form = new FormData();
@@ -209,9 +328,10 @@
   let canUndo = $state(false);
   let canRedo = $state(false);
   let restoring = false; // plain: suppresses capture while a snapshot is put back
+  let held = 0; // plain: how many changes made in steps are under way (holdHistory)
   let historyTimer = null;
   const layoutSnapshot = () =>
-    JSON.stringify({ width: doc.width, height: doc.height, nodes: doc.nodes, straightened: doc.straightened });
+    JSON.stringify({ width: doc.width, height: doc.height, nodes: doc.nodes, clip: doc.clip, straightened: doc.straightened });
 
   function syncHistory() {
     canUndo = history.canUndo;
@@ -226,7 +346,7 @@
 
   $effect(() => {
     const json = layoutSnapshot();
-    if (restoring || !doc.open) return;
+    if (restoring || held || !doc.open) return;
     clearTimeout(historyTimer);
     historyTimer = setTimeout(() => {
       history.push(json);
@@ -234,14 +354,48 @@
     }, 350);
   });
 
+  // A change made in many steps, such as an auto-stitch whose pieces come back one by
+  // one, is one undo: the layout before it is kept, nothing is recorded meanwhile, and
+  // the release records what it made. A hold inside another, the stitch a Panorama ends
+  // on, records nothing of its own: the outer one's undo takes the whole of it back.
+  function holdHistory() {
+    if (!doc.open) return () => {};
+    clearTimeout(historyTimer);
+    if (!held) {
+      history.push(layoutSnapshot());
+      syncHistory();
+    }
+    held += 1;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      held -= 1;
+      if (held || !doc.open) return;
+      clearTimeout(historyTimer);
+      history.push(layoutSnapshot());
+      syncHistory();
+    };
+  }
+
   function applySnapshot(json) {
     restoring = true;
     const snap = JSON.parse(json);
     doc.width = snap.width;
     doc.height = snap.height;
-    doc.nodes = snap.nodes;
+    // The first step is kept as the collage opens, before its pieces have pixels: a
+    // piece put back without them takes the ones on screen, drawn from the same recipe.
+    const shown = new Map(doc.nodes.map((n) => [n.id, n]));
+    doc.nodes = snap.nodes.map((n) => {
+      const now = shown.get(n.id);
+      const same = now?.url && !n.url && !n.missing && JSON.stringify(now.save) === JSON.stringify(n.save);
+      return same ? { ...n, url: now.url, baseUrl: now.baseUrl, frameOps: now.frameOps ?? n.frameOps } : n;
+    });
+    doc.clip = snap.clip ?? null;
     doc.straightened = snap.straightened ?? false;
     selectedIds = [];
+    unstitched = [];
+    cut.editing = false;
     // outlast the capture debounce so the restore itself is not recorded
     setTimeout(() => (restoring = false), 400);
   }
@@ -287,19 +441,10 @@
     }
   }
 
-  async function refreshWorks(id = caseState.current?.id) {
-    if (!id) return;
-    try {
-      works = await api.get(`/api/cases/${id}/inspect/works`);
-    } catch {
-      works = [];
-    }
-  }
-
   async function refresh(id = caseState.current?.id) {
     if (!id) return;
     mediaList = await api.get(`/api/cases/${id}/media`);
-    await Promise.all([refreshList(id), refreshWorks(id)]);
+    await refreshList(id);
   }
 
   $effect(() => {
@@ -309,7 +454,6 @@
       loadedFor = id;
       mediaList = [];
       collages = [];
-      works = [];
       autosave.flush().finally(() => {
         if (doc.caseId && doc.caseId !== caseState.current?.id) closeDoc();
       });
@@ -320,12 +464,6 @@
     } else if (id) {
       refresh(id).then(recheckOpenDoc);
     }
-  });
-
-  // A capture in Inspect adds frames the piece picker should offer.
-  $effect(() => {
-    workState.rev;
-    if (caseState.current?.id) refreshWorks();
   });
 
   /** A delete or a rename elsewhere may concern the open collage, or a file one of its pieces uses. */
@@ -371,9 +509,18 @@
     docRun += 1;
     Object.assign(doc, {
       open: false, caseId: null, name: null, title: '', ...COLLAGE_DEFAULT_SIZE,
-      background: '#12141c', transparent: true, nodes: [], exported: null, straightened: false,
+      background: '#12141c', transparent: true, nodes: [], exported: null, clip: null, straightened: false,
     });
     Object.assign(level, { drawing: false, points: [] });
+    Object.assign(cut, { editing: false, frame: null });
+    Object.assign(view, { zoom: 1, x: 0, y: 0 });
+    Object.assign(brush, { on: false, erase: false });
+    unstitched = [];
+    railPath = null;
+    railFolded = false;
+    railUpright = false;
+    panoramaStep = '';
+    opened += 1;
     savedSignature = null;
     selectedIds = [];
     cropPieceNode = null;
@@ -425,6 +572,7 @@
         background: spec.background ?? '#12141c',
         transparent: spec.transparent ?? true,
         exported: spec.exported ?? null,
+        clip: spec.clip ?? null,
         straightened: spec.straightened ?? false,
         // Marked lost up front, so the preview key reads as it did when last drawn.
         nodes: (spec.nodes ?? []).map((n) => ({
@@ -432,6 +580,7 @@
         })),
       });
       savedSignature = signature();
+      railPath = videoOfPieces(doc.nodes);
       if (collages.find((c) => c.name === saved.name)?.thumb) thumbDrawnFrom = thumbKey();
       anchorHistory();
       renderPieces(run);
@@ -502,22 +651,131 @@
     });
   }
 
-  async function addPiece({ frameId, save }) {
+  // A piece lands beside the last one, in a row at its height, and starts a row below it
+  // once the canvas runs out; past the canvas's foot it falls back to a cascade at the top.
+  function nextQuad(w, h) {
+    const last = doc.nodes.at(-1);
+    const cascade = () => {
+      const off = 30 + (doc.nodes.length % 4) * 40;
+      return initialQuad(w, h, doc.width * 0.5, off, off);
+    };
+    if (!last?.quad?.length) return cascade();
+    const xs = last.quad.map(([x]) => x);
+    const ys = last.quad.map(([, y]) => y);
+    const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    const tall = Math.max(1, Math.round(box.y1 - box.y0));
+    const wide = Math.max(1, Math.round((w / Math.max(1, h)) * tall));
+    const GAP = 12;
+    let x = box.x1 + GAP;
+    let y = box.y0;
+    if (x + wide > doc.width) {
+      x = 30;
+      y = box.y1 + GAP;
+    }
+    if (y < 0 || x < 0 || y + tall > doc.height || x + wide > doc.width) return cascade();
+    return [[x, y], [x + wide, y], [x + wide, y + tall], [x, y + tall]];
+  }
+
+  // a frame of a video already on the collage, at the same instant
+  const twinOf = (save) =>
+    save.time == null
+      ? null
+      : doc.nodes.find((n) => n.save.path === save.path && n.save.time != null && Math.abs(n.save.time - save.time) < 1e-4) ?? null;
+
+  /** Lay a piece on the collage. `blob` is its picture when the caller already drew it. */
+  async function addPiece({ frameId, save, blob = null }) {
     const run = docRun;
+    const twin = twinOf(save);
+    if (twin) {
+      // taken in hand rather than laid twice
+      selectedIds = [twin.id];
+      toast('This frame is already on the collage', 'info', 2500);
+      return;
+    }
     try {
-      const url = await pieceUrl(save.path, save.time, save.ops);
+      let url;
+      if (blob) {
+        url = URL.createObjectURL(blob);
+        blobs.add(url);
+      } else {
+        url = await pieceUrl(save.path, save.time, save.ops);
+      }
       const dim = await imageSize(url);
       if (run !== docRun) return;
-      const off = 30 + (doc.nodes.length % 4) * 40;
       const node = {
         id: uid('nd'), frameId, url, baseUrl: url, w: dim.w, h: dim.h,
-        frameOps: save.ops, crop: null, save,
-        quad: initialQuad(dim.w, dim.h, doc.width * 0.5, off, off),
+        frameOps: save.ops, crop: null, save, quad: nextQuad(dim.w, dim.h),
       };
       doc.nodes.push(node);
       selectedIds = [node.id];
     } catch (e) {
       toast(e.message, 'danger');
+    }
+  }
+
+  // Panorama: the server picks the frames of the rail's A–B stretch, they go on the
+  // collage in a row, in the order of the clip, and the collage is stitched in the pan's
+  // projection. All of it is one Ctrl+Z.
+  // A Panorama that ends without one puts the collage back as it was, and says why.
+  async function makePanorama({ path, start, end, ops }) {
+    if (panoramaStep || !doc.open) return;
+    const run = docRun;
+    const release = holdHistory();
+    const before = layoutSnapshot();
+    const fail = (why) => {
+      applySnapshot(before);
+      toast(`${why.charAt(0).toUpperCase()}${why.slice(1).replace(/\.$/, '')}. Nothing was added`, 'warn');
+    };
+    panoramaStep = 'Reading the pan…';
+    try {
+      const res = await api.post(`/api/cases/${doc.caseId}/inspect/panorama-frames`, { path, start, end });
+      if (run !== docRun) return;
+      const times = (res?.times ?? []).filter((time) => !twinOf({ path, time }));
+      if ((res?.times ?? []).length < 2) {
+        toast(res?.note || 'No panorama in this stretch', 'warn');
+        return;
+      }
+      panoramaStep = times.length ? `Adding ${times.length} frame${times.length === 1 ? '' : 's'}…` : 'Stitching…';
+      // drawn three at a time, laid in the clip's order
+      const drawn = new Array(times.length).fill(null);
+      let next = 0;
+      const draw = async () => {
+        while (next < times.length) {
+          const i = next++;
+          try {
+            const url = await pieceUrl(path, times[i], ops);
+            drawn[i] = { url, dim: await imageSize(url) };
+          } catch {
+            drawn[i] = null;
+          }
+        }
+      };
+      await Promise.all([draw(), draw(), draw()]);
+      if (run !== docRun) return;
+      const missed = drawn.filter((d) => !d).length;
+      // the frames already on the collage count, as the stitch takes them too
+      if (res.times.length - missed < 2) return fail('Too few frames of this stretch could be read');
+      times.forEach((time, i) => {
+        const got = drawn[i];
+        if (!got) return;
+        doc.nodes.push({
+          id: uid('nd'), frameId: null, url: got.url, baseUrl: got.url, w: got.dim.w, h: got.dim.h,
+          frameOps: ops, crop: null, save: { path, time, ops }, quad: nextQuad(got.dim.w, got.dim.h),
+        });
+      });
+      selectedIds = [];
+      panoramaStep = 'Stitching…';
+      const note = [res.note, missed ? `${missed} frame${missed === 1 ? '' : 's'} could not be read` : '']
+        .filter(Boolean)
+        .join('. ');
+      // the message's Undo takes the frames back with their stitch, as Ctrl+Z does
+      const made = await toolbar?.stitchPan(note || null, undo);
+      if (run === docRun && !(made?.placed >= 2)) fail(made?.why ?? 'The stitch did not answer');
+    } catch (e) {
+      if (run === docRun) fail(e.message);
+    } finally {
+      release();
+      if (run === docRun) panoramaStep = '';
     }
   }
 
@@ -536,6 +794,8 @@
         ? quadFromCropRect(node.quad, { x: -prev.x / prev.w, y: -prev.y / prev.h, w: 1 / prev.w, h: 1 / prev.h })
         : node.quad;
       node.quad = crop ? quadFromCropRect(baseQuad, crop) : baseQuad.map(([x, y]) => [x, y]);
+      // the areas painted out of its stitch stay where they were on the picture
+      if (node.exclude?.length) node.exclude = recrop(node.exclude, prev, crop);
       Object.assign(node, { url, w: dim.w, h: dim.h, crop, save: { ...node.save, ops } });
     } catch (e) {
       toast(e.message, 'danger');
@@ -620,23 +880,34 @@
   }
 
   // -- export and delete ------------------------------------------------------------
-  async function exportCollage({ name, folder, note }) {
-    exporting = true;
+  /** The picture filed in the case: `{ duplicate, entity, item }` as the server answers. */
+  async function composeCollage({ name, folder, note }) {
     exportFolder = folder ?? '';
     const signatureNow = collageSignature(doc);
+    // Always a transparent PNG of just the pieces, trimmed to their bounds within the
+    // cut and at the sharpest piece's own resolution, however small it sits on the canvas.
+    const f = exportFrame(doc.nodes, doc.clip);
+    if (!f) throw new Error('No piece lies in the cut. Move it or clear it');
+    const at = ([x, y]) => [(x - f.minX) * f.scale, (y - f.minY) * f.scale];
+    const nodes = doc.nodes.map((n) => ({ src: n.save, quad: n.quad.map(at) }));
+    const { clip } = doc;
+    const res = await api.post(`/api/cases/${doc.caseId}/inspect/compose`, {
+      width: f.width, height: f.height, background: null, nodes, folder, label: name, notes: note,
+      // the frame the picture is cut to, in its own pixels
+      ...(clip ? { clip: { x: at([clip.x, clip.y])[0], y: at([clip.x, clip.y])[1], w: clip.w * f.scale, h: clip.h * f.scale } } : {}),
+      // the saved collage this is the export of, so its picture opens it again
+      ...(doc.name ? { collage: doc.name } : {}),
+    });
+    if (res?.item?.path) doc.exported = { path: res.item.path, signature: signatureNow };
+    await reloadCase();
+    await refresh();
+    return res;
+  }
+
+  async function exportCollage({ name, folder, note }) {
+    exporting = true;
     try {
-      // Always a transparent PNG of just the pieces, trimmed to their bounds and at
-      // the sharpest piece's own resolution, however small it sits on the canvas.
-      const f = exportFrame(doc.nodes);
-      const nodes = doc.nodes.map((n) => ({
-        src: n.save, quad: n.quad.map(([x, y]) => [(x - f.minX) * f.scale, (y - f.minY) * f.scale]),
-      }));
-      const res = await api.post(`/api/cases/${doc.caseId}/inspect/compose`, {
-        width: f.width, height: f.height, background: null, nodes, folder, label: name, notes: note,
-      });
-      if (res?.item?.path) doc.exported = { path: res.item.path, signature: signatureNow };
-      await reloadCase();
-      await refresh();
+      const res = await composeCollage({ name, folder, note });
       const dupe = res?.duplicate ? '. It matched media already in the case, which was renamed' : '';
       toast(`Saved “${name}” to the case${dupe}`, 'ok');
     } catch (e) {
@@ -646,9 +917,53 @@
     }
   }
 
-  // Straighten: the whole collage drawn as one picture and bent along the level line, every column of its
-  // pixels moved by what the line is off there (lib/straighten.js). The bent picture is a new file in the case;
-  // it takes the pieces' place as one piece, where they lay, and Ctrl+Z puts the pieces back.
+  // -- into the note pinned beside ----------------------------------------------------
+  // "This collage" cites the saved picture while the collage still reads as it did;
+  // otherwise it is saved first under its own name and the last folder.
+  async function fileForNote() {
+    if (exportedPath) {
+      const entity = await lookupEntity(doc.caseId, 'path', exportedPath);
+      if (entity) return { entity, fresh: false };
+    }
+    if (!doc.nodes.length) throw new Error('Add a piece first');
+    if (lost) throw new Error('A piece lost its file. Remove it first');
+    const res = await composeAsNamed();
+    return { entity: res?.entity ?? null, fresh: !res?.duplicate };
+  }
+
+  /** The picture saved as the layout stands, under the collage's name and the last folder. */
+  async function composeAsNamed() {
+    if (exporting) throw new Error('The collage is being saved. Try again in a moment');
+    exporting = true;
+    try {
+      return await composeCollage({ name: doc.title, folder: exportFolder || (workFolder() ? '' : null), note: null });
+    } finally {
+      exporting = false;
+    }
+  }
+
+  /** Mark to geolocate's save: the picture's path once it is in the case. */
+  async function savePicture() {
+    const path = (await composeAsNamed())?.item?.path;
+    if (!path) throw new Error('The collage could not be saved');
+    return path;
+  }
+
+  const noteCollage = collageOffer({ title: () => doc.title, file: fileForNote });
+  offerPuts('collage', () => (doc.open && doc.nodes.length && !lost ? [noteCollage] : []));
+  onDestroy(() => withdrawNote('collage'));
+
+  // Straighten: every piece bent along the level line by the same column shifts, as the whole collage
+  // would bend (lib/straighten.js), so the seams a stitch matched stay matched. Each bent piece is a new
+  // file in the case, named after the collage and the piece, and takes that piece's place, in the same
+  // order; Ctrl+Z puts the pieces back.
+  const pieceName = (node, title) => {
+    const own = sourceStem(mediaList.find((m) => m.path === node.save.path) ?? { path: node.save.path });
+    // a piece straightened before keeps its own name, not the collage's twice
+    const stem = own.startsWith(`${title} `) ? own.slice(title.length + 1) : own;
+    return `${title} ${node.save.time == null ? stem : `${timecode(node.save.time)} ${stem}`}`;
+  };
+
   async function straightenCollage() {
     const f = exportFrame(doc.nodes);
     const bend = exportBend(level.points, f);
@@ -658,31 +973,37 @@
       return;
     }
     const title = `${doc.title} straightened`;
+    const run = docRun;
+    const { caseId } = doc;
     try {
-      const nodes = doc.nodes.map((n) => ({
-        src: n.save, quad: n.quad.map(([x, y]) => [(x - f.minX) * f.scale, (y - f.minY) * f.scale + bend.pad]),
-      }));
-      const res = await api.post(`/api/cases/${doc.caseId}/inspect/compose`, {
-        width: f.width, height: bend.height, background: null, nodes, bend: bend.shifts, label: title,
-        folder: exportFolder || null,
+      const res = await api.post(`/api/cases/${caseId}/inspect/straighten`, {
+        width: f.width, height: bend.height, bend: bend.shifts, folder: null,
+        nodes: doc.nodes.map((n) => ({
+          src: n.save,
+          quad: n.quad.map(([x, y]) => [(x - f.minX) * f.scale, (y - f.minY) * f.scale + bend.pad]),
+          label: pieceName(n, title),
+        })),
       });
-      const [left, top, right, bottom] = res.box;
-      const path = res.item.path;
-      const x0 = f.minX + left / f.scale;
-      const x1 = f.minX + right / f.scale;
-      const y0 = f.minY + (top - bend.pad) / f.scale;
-      const y1 = f.minY + (bottom - bend.pad) / f.scale;
-      const url = fileUrl(doc.caseId, path);
-      doc.nodes = [{
-        id: uid('nd'), frameId: null, url, baseUrl: url, w: right - left, h: bottom - top, frameOps: [], crop: null,
-        save: { path, time: null, ops: [] }, quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-      }];
+      if (run !== docRun) return;
+      // where each bent piece lies on the canvas: its box on the bent picture, back in canvas pixels
+      const canvasAt = (x, y) => [f.minX + x / f.scale, f.minY + (y - bend.pad) / f.scale];
+      doc.nodes = res.pieces.map(({ item, box: [left, top, right, bottom] }) => {
+        const url = fileUrl(caseId, item.path);
+        const [x0, y0] = canvasAt(left, top);
+        const [x1, y1] = canvasAt(right, bottom);
+        return {
+          id: uid('nd'), frameId: null, url, baseUrl: url, w: right - left, h: bottom - top, frameOps: [], crop: null,
+          save: { path: item.path, time: null, ops: [] }, quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        };
+      });
       doc.straightened = true;
       selectedIds = [];
+      unstitched = [];
       Object.assign(level, { drawing: false, points: [] });
       await reloadCase();
       await refresh();
-      toast(`Straightened into “${title}”. Ctrl+Z puts the pieces back`, 'ok');
+      const n = res.pieces.length;
+      toast(`Straightened ${n === 1 ? 'the piece' : `the ${n} pieces`}. Ctrl+Z puts ${n === 1 ? 'it' : 'them'} back`, 'ok');
     } catch (e) {
       toast(e.message, 'danger');
     }
@@ -817,43 +1138,138 @@
       </div>
     </div>
   {:else}
-    <div class="workspace">
-      <div class="viewer" data-guide="collage.canvas">
-        <CollageCanvas collage={doc} bind:selectedIds {requestCrop} {level} />
-      </div>
-      <aside class="panel">
-        <div class="section first" data-guide="collage.add">
-          <div class="section-head"><span><Icon name="plus" size={14} /> Add pieces</span></div>
-          <PiecePicker
+    {#key opened}
+      <div class="workspace" class:upright={railVideo && railSide === 'left'}>
+        <div class="stage">
+          <CollageToolbar
+            bind:this={toolbar}
+            collage={doc}
+            bind:selectedIds
+            {renderPiece}
+            bind:level
+            straighten={straightenCollage}
+            bind:view
+            bind:brush
+            bind:unstitched
+            bind:cut
+            hold={holdHistory}
+            fit={() => canvas?.fitPieces()}
+            {fitted}
+          />
+          <div class="viewer" data-guide="collage.canvas">
+            <CollageCanvas
+              bind:this={canvas}
+              collage={doc}
+              bind:selectedIds
+              {requestCrop}
+              bind:level
+              bind:view
+              bind:brush
+              bind:unstitched
+              bind:fitted
+              bind:cut
+            />
+            {#if panoramaStep}
+              <!-- a Panorama under way holds the canvas, as a failed one puts it back -->
+              <div class="pan-working" role="status" data-testid="panorama-working">
+                <div class="pan-working-card">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>{panoramaStep}</span>
+                </div>
+              </div>
+            {/if}
+            {#if !doc.nodes.length && !opening && !panoramaStep}
+              <div class="empty-canvas">
+                <div class="ways-in">
+                  <Icon name="layers" size={26} />
+                  {#if railVideo && !railFolded}
+                    <p>Add frames from the video {railSide === 'left' ? 'beside' : 'below'}, or make a panorama of a pan between A and B</p>
+                  {:else}
+                    <p>Add frames from a video, or pictures</p>
+                  {/if}
+                  <div class="ways">
+                    {#if videos.length}
+                      <button class="btn btn-sm" onclick={() => showPieces('videos')}><Icon name="video" size={14} /> Videos</button>
+                    {/if}
+                    <button class="btn btn-sm" onclick={() => showPieces('images')}><Icon name="image" size={14} /> Images</button>
+                  </div>
+                </div>
+              </div>
+            {/if}
+          </div>
+        </div>
+        {#if railVideo}
+          <CollageVideoRail
             caseId={doc.caseId}
+            video={railVideo}
             {filters}
-            works={pickerWorks}
-            {images}
-            {used}
-            rev={workState.rev}
+            pieces={railPieces}
+            selected={railSelected}
+            busy={panoramaStep}
+            side={railSide}
+            bind:upright={railUpright}
+            bind:size={railSizes[railSide]}
+            bind:folded={railFolded}
             onadd={addPiece}
+            onpanorama={makePanorama}
+            onpick={(id) => (selectedIds = [id])}
           />
-        </div>
-        <div class="section" data-guide="collage.arrange">
-          <CollageMenu collage={doc} bind:selectedIds {requestCrop} {renderPiece} {fileTitles} {level} straighten={straightenCollage} />
-        </div>
-        <div class="section" data-guide="collage.save">
-          <SaveToCase
-            defaultName={doc.title}
-            filedPath={exportedPath}
-            busy={exporting}
-            blocked={!doc.nodes.length
-              ? 'Add a piece first.'
-              : lost
-                ? `${lost} piece${lost === 1 ? '' : 's'} lost ${lost === 1 ? 'its' : 'their'} file. Remove ${lost === 1 ? 'it' : 'them'} to save.`
-                : ''}
-            hint={outputHint}
-            bind:folder={exportFolder}
-            onsave={exportCollage}
-          />
-        </div>
-      </aside>
-    </div>
+        {/if}
+        <aside class="panel">
+          <div class="top">
+            <div data-guide="collage.save">
+              <SaveToCase
+                fold
+                defaultName={doc.title}
+                filedPath={exportedPath}
+                busy={exporting}
+                blocked={saveBlocked}
+                hint={outputHint}
+                bind:folder={exportFolder}
+                onsave={exportCollage}
+              >
+                <PutInNote offer={noteCollage} class="btn btn-sm" role="button" />
+              </SaveToCase>
+            </div>
+            {#if doc.nodes.length}
+              <CollageScene
+                caseId={doc.caseId}
+                name={doc.name}
+                video={fromVideo ? { path: fromVideo.path, times: fromVideo.times } : null}
+                picture={doc.exported?.path ?? null}
+                current={exportedPath}
+                blocked={saveBlocked}
+                save={savePicture}
+              />
+            {/if}
+            {#if fromVideo}
+              <p class="from" title={`Every piece is cut from ${fromVideo.title}`}>
+                <Icon name="video" size={13} />
+                <span class="from-words">From <span class="from-file">{fromVideo.title}</span></span>
+                {#if fromVideo.when}<span class="from-when">{fromVideo.when}</span>{/if}
+              </p>
+            {/if}
+          </div>
+          <section class="block pieces" class:pointed={pointed > 0} data-guide="collage.add">
+            {#key pointed}<span class="flash" aria-hidden="true"></span>{/key}
+            <div class="section-head"><span><Icon name="plus" size={14} /> Add pieces</span></div>
+            <PiecePicker
+              caseId={doc.caseId}
+              {videos}
+              {images}
+              inRail={railPath}
+              {counts}
+              onvideo={showVideo}
+              onadd={addPiece}
+              bind:tab={pickerTab}
+            />
+          </section>
+          <section class="block selection" aria-label="Selected">
+            <CollageMenu collage={doc} bind:selectedIds {requestCrop} {fileTitles} />
+          </section>
+        </aside>
+      </div>
+    {/key}
   {/if}
 
   {#if cropPieceNode}
@@ -882,6 +1298,7 @@
       title="Delete this collage?"
       message={`“${deleting.title}” goes to the Trash.`}
       detail="A picture already saved from it stays in Media."
+      impact={{ caseId: caseState.current?.id, named: [{ tool: 'collage', name: deleting.name }] }}
       confirmLabel="Delete"
       tone="danger"
       icon="trash"
@@ -1087,40 +1504,188 @@
       transform: rotate(360deg);
     }
   }
+  /* The canvas with the video's rail under it, or beside it for a clip filmed upright,
+     and the panel on the right the whole height. */
   .workspace {
     flex: 1;
-    display: flex;
     min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: 'stage panel' 'rail panel';
+  }
+  .workspace.upright {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: 'rail stage panel';
+  }
+  .workspace > :global([data-testid='collage-rail']) {
+    grid-area: rail;
+  }
+  /* The canvas and the bar over it, for what acts on the whole collage. */
+  .stage {
+    grid-area: stage;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
   .viewer {
+    position: relative;
     flex: 1;
-    min-width: 0;
+    min-height: 0;
     display: flex;
     background: var(--bg-0);
     overflow: hidden;
   }
+  .pan-working {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--bg-0) 30%, transparent);
+  }
+  .pan-working-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 20px;
+    border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--bg-1) 92%, transparent);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-1);
+    color: var(--text-2);
+  }
+  /* An empty canvas says how pieces come in, and leads there. */
+  .empty-canvas {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    pointer-events: none;
+  }
+  .ways-in {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 22px 28px 20px;
+    border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--bg-1) 88%, transparent);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-1);
+    color: var(--text-3);
+    text-align: center;
+    pointer-events: auto;
+  }
+  .ways-in p {
+    margin: 0 0 2px;
+    color: var(--text-1);
+    font-size: var(--fs-md);
+    font-weight: 600;
+  }
+  .ways {
+    display: flex;
+    gap: 8px;
+  }
+  /* The panel: the save always on top, the pieces taking what room there is, and the
+     piece in hand at the foot, where nothing pushes it. */
   .panel {
+    grid-area: panel;
     width: 320px;
     flex-shrink: 0;
     border-left: 1px solid var(--border);
     background: var(--bg-1);
     display: flex;
     flex-direction: column;
-    gap: 12px;
     min-height: 0;
     overflow: auto;
-    padding: 14px;
   }
-  .section {
+  .top {
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    border-top: 1px solid var(--border);
-    padding-top: 12px;
+    padding: 14px 14px 12px;
+    border-bottom: 1px solid var(--border);
   }
-  .section.first {
-    border-top: 0;
-    padding-top: 0;
+  .from {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+  }
+  .from :global(svg) {
+    flex: none;
+    color: var(--text-3);
+  }
+  .from-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .from-file {
+    color: var(--text-1);
+    font-weight: 600;
+  }
+  .from-when {
+    flex: none;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .from-when::before {
+    content: '·';
+    margin-right: 6px;
+    color: var(--text-3);
+  }
+  .block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .pieces {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 190px;
+  }
+  .selection {
+    flex: none;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-0) 35%, var(--bg-1));
+  }
+  /* Pointed to from the empty canvas: the block lights up once. */
+  .flash {
+    position: absolute;
+    inset: 4px;
+    border-radius: var(--r-md);
+    pointer-events: none;
+    opacity: 0;
+  }
+  .pointed .flash {
+    animation: point 0.9s var(--ease);
+  }
+  @keyframes point {
+    0%,
+    40% {
+      opacity: 1;
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+    100% {
+      opacity: 0;
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pointed .flash {
+      animation: none;
+    }
   }
   .section-head {
     display: flex;

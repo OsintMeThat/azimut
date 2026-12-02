@@ -6,10 +6,10 @@ phasing lives in [SPEC.md](SPEC.md).
 ## Layout anatomy
 
 ```
-┌ topbar: rose+wordmark (home) · case switcher · (spacer) · Add event · guide mark · settings gear · sidebar toggle ┐
+┌ topbar: rose+wordmark (home) · case switcher · geolocating pill · (spacer) · Tip · Go to · Add event · guide mark · settings gear · sidebar toggle ┐
 ├ rail: Sources · Examine · Map · Compose · ── · Case · … · theme ┬ tab strip (several tools only) ┬ case sidebar ┤
-│                                                                 │ tool canvas                    │              │
-└─────────────────────────────────────────────────────────────────┴────────────────────────────────┴──────────────┘
+│                                                                │ tool canvas                    │              │
+└────────────────────────────────────────────────────────────────┴────────────────────────────────┴──────────────┘
 ```
 
 ## Workspace model (UX)
@@ -23,8 +23,77 @@ in `frontend/src/lib/workspaces.js` and appear as tabs, never as new rail entrie
 | **Case** (rail, under the stages) | Timeline, Board, Graph, Sheet | v5: Orchestrator |
 | **Sources** | Media Library, Files, Reverse Search | Channel Monitor, Evidence Locker |
 | **Examine** | Inspect, Collage | Edit Provenance, OCR, Image Compare, Hints, Sky Clock, audio |
-| **Map** | Satellite, Compare, Detect, Coords & Sky | Event layers, Ground Imagery, OSM Query, Map Board |
-| **Compose** | Geo Proof, Geo Report, Notebook | Report Builder, GIF maker |
+| **Map** | Satellite, Compare, Detect, Horizon, Coords & Sky | Event layers, Ground Imagery, OSM Query, Map Board |
+| **Compose** | Geo Proof, Post, Map plate, Notebook | Report Builder, GIF maker |
+
+**Support is the ♥ Tip button in the top bar, before Go to, and is not a workspace.**
+It is named for the tip it leads with, and opens one small dialog: a tip on Ko-fi, a form to vote or suggest an idea, an invite
+to the OSINT Me That Discord, and a problem report that leads to Settings → System.
+A block stays hidden until its link exists in `lib/support.js`, and a release refuses a stand-in link. A line from
+`TIP_LINES` sits above the tip: drawn when the dialog opens, turned by a press or every
+ten seconds, held while a pointer or the keyboard rests on it and still under reduced
+motion, in a box sized to the longest so the button never moves. Each choice says in one
+grey line what it is for, and the foot names who makes Azimut with a link to the site.
+Tip's heart is grey like the marks beside it and warm only under the pointer or while it
+beats, in the accent colour, once every ten minutes the app is in sight (`lib/supportBeat.js`) until Support is opened that session: never under
+reduced motion, and Settings › General has the switch (`support_heartbeat`). The tip
+also has a quiet link in Home's footer and one line on the last page of What's new.
+Nothing reaches the network before a press, and there is no counter or donor feature.
+
+**While a scene is geolocated, a pill sits beside the case**: *Geolocating*, the scene's
+colour, its time and label, and its two counts (below): the captures gathered for it, which
+pulses as one lands from the app or the extension, and what its video gives it, then its
+leads when it has some. Its label opens the scene in Inspect, **Make the
+proof** opens Inspect's chooser on it, and ✕ stops; the captures stay with the scene.
+**A proof saved with no place yet keeps the scene geolocated**: the pill stays, what the
+map captures meanwhile is still gathered, and **Make the proof** reads **Open the proof**,
+which opens that proof and lays out the map captures it does not hold yet, never a second
+proof (`scene.proof`, `engine/geolocate.py`). Geo Proof says so once, at that first save.
+**A proof open in Geo Proof that holds the scene counts too, saved or not**: one made by
+Make the proof or a map tab's Send to Geo Proof reads **Open the proof** before its first
+save, the press going back to it. While it is open, each map capture the scene gathers
+joins it once Geo Proof is in front, and so does each frame saved in Inspect and each
+collage exported inside a passage of the scene, or anywhere for the whole video; an
+instant gives none, its frame being the proof's already (`joins`, `GET
+/geolocating/gathered`). One taken off stays off (`tools/proof/gatheredJoin.js`). The
+extension reads the server, so it learns of that proof at its first save; its Make the
+proof still opens it.
+The geolocating ends when the proof states a place somebody checked.
+Three small links beside the counts go to Inspect on the scene, to Satellite with its
+reference window open again, and to Horizon. **Pressing the counts lists what the scene
+gathered** (`components/GatheredPanel.svelte`, `GET /geolocating/gathered`): its leads,
+its map captures, the frames of its video's strip and its collages inside it, or the
+picture. A frame never saved to the case is drawn from the video while the list is open,
+twelve at most and one after the other, through the edits Inspect keeps for it, as Make
+the proof draws it (`lib/unfiledFrames.js`); its edge stays dashed, the video icon stands
+in when it cannot be drawn, and a press opens the scene in Inspect. A lead shows on the map or goes in one press; a capture goes to the case Trash
+behind the dialog that says what it touches; a frame leaves Inspect's strip as its ×
+does, its saved picture staying in Media, and an Inspect open on that video drops it too;
+a collage and the picture only open. **A lead is a spot dropped on the map while the
+scene is geolocated** (below, the status line's drop): numbered, in the scene's colour,
+kept on the scene like its captures and never as a place of the case, and erased when the
+scene is abandoned or its proof states a checked place. The proof takes its point from its
+capture, or from a lead: Geo Proof's point map (the pin beside Coordinates) draws the
+scene's leads and lists them on its right, a press putting the point on one
+(`GET /scenes/{draft}/leads`). The extension's pill lists the same and drops leads over other sites' maps.
+Every capture filed meanwhile, from any map tool or the extension, is gathered for it on
+the server (`engine/geolocate.py`), and every tab and the extension's panel follow the
+same scene. **Send to Geo Proof** then makes the proof of that scene, from Horizon's
+export menu and from a saved row of Satellite, Compare's comparisons among them, as Make
+the proof does: a new proof holding the scene, named after its label, which its first
+save takes up with nothing offered, or the proof open when it holds that scene already.
+Only pictures the scene gathered go that way (`lib/toGeoProof.js`). Outside a scene,
+Horizon's view is a proof of its own: it joins the proof open only while that one was never
+saved, else it makes a new proof holding the video its photo was cut from. Any other
+picture joins the proof open, as before. Whatever the tab, Geo Proof stays under *Making
+the proof…* from the moment it shows until the pictures are laid. Horizon draws its two pictures under *Making the proof…*, encodes
+both at once and keeps them in turn, each written again in about a second off the
+server's loop. The server's word is shown as it lands, the capture counted and the pill gone
+when the scene ends, and the server is read again behind it; an answer asked before that
+word is dropped, so a count never steps back. Narrower than 1240 px it drops its first word, and under 1080 px Make the
+proof keeps its icon alone. A scene holding several passages reads its first and counts
+the rest, `0:00–0:07 +1`, every one on hover. A picture marked to geolocate reads *Whole
+picture* where a scene reads its time.
 
 **Case sits on the rail, under the four stages and a rule apart from them.** The
 stages read in the order an investigation runs, and the case is not one of them: it
@@ -70,6 +139,25 @@ presses *Read the guide* on it, which opens the guide on its start page.
   column, beside the start actions in an empty case, and stacks on narrow screens. Enter adds a task; click its
   text to edit it, check it off, or delete it. The list menu renames or deletes
   a list, with confirmation for a populated list. Changes save automatically.
+  Under the lists, **In the notes** gathers the open `- [ ]` of the case's notes,
+  note by note, read once the lists are there; ticking one writes the note, and its
+  text opens the note on that line.
+  Over the lists, **To geolocate** gathers the scenes kept in Inspect that no proof
+  takes up yet, by file, the file worked on last first (`GET /cases/{id}/scenes/queue`).
+  Each row gives its label or its time, every passage of a scene holding several
+  (`0:00–0:07 · 1:05–1:12`), a mark in the colour Inspect gives the scene
+  (a band for a passage, a pin for an instant), its state by the pip at its start (an
+  empty ring To geolocate, a ring holding a dot In progress, the solid accent for the one
+  in hand) and its two counts. **Geolocate** goes to the map
+  with its video, and on the scene in hand it reads **Stop** and stops it, the captures
+  kept; the name opens it in Inspect, or in Collage for a picture a collage exported; ✕ abandons it with a word, which may
+  stay empty. Three rows show and the rest are counted; the abandoned fold below, each
+  with its word and **Restore**. The group is absent while the case has no scene to
+  prove, and read again on the server's word while it is shown, never once it is not.
+  A picture marked to geolocate is a row like the others: *Whole picture*, an image on
+  its file's line and no mark, having no bar. Geolocate holds the picture beside the
+  map, and the first proof that lays it out proves it, so the row, the pill and the
+  count go together.
   Lists are case metadata in `case.json`, included in case bundles; they are not
   graph entities and own no artifact files. Task and list deletions are permanent,
   outside Trash. Concurrent edits from another browser tab require reloading the
@@ -130,7 +218,12 @@ presses *Read the guide* on it, which opens the guide on its start page.
   folds its own body open on the page (the check returns it) with the download for this
   system and the release page, then the steps to put the new program in place
   (`components/UpdateButtons.svelte`, `UpdateSteps.svelte`, the same in the startup
-  pop-up and Settings → System), and
+  pop-up and Settings → System). With Download new versions automatically ticked, a
+  version already fetched and checked turns the download into **Install and restart**
+  (`InstallButton.svelte`, words in `lib/selfUpdate.js`); the box itself sits under the
+  release notes in the pop-up and under the startup check in Settings → System, and the
+  tab shows the restart's steps and reloads onto the new version (`UpdateRestart.svelte`),
+  and
   is silent when the release was muted or the check is switched off. A capture extension
   that was never installed gets one line pointing at the tab that installs it, and the
   line disappears the moment one is. Neither is dismissible state: both are conditions
@@ -139,20 +232,34 @@ presses *Read the guide* on it, which opens the guide on its start page.
   workspace, where there is nothing to summarise and nothing on screen that says what
   the rail means: what Azimut is, the rail drawn as the sequence it is, a field that
   names the first case, and the cases already in the workspace when there are any.
+  Beside *Take the tour*, **Open the example case** makes the fictional example case and
+  opens it on its notes (see *The example case* under Notebook).
 - **The guide opens over the tools** (`components/GuideDialog.svelte`, data in
   `lib/guide.js`), from the `?` in the topbar on the tool being stood in, from Home on
   its start, from Settings on its own page. The tool underneath does not move, and
   Escape closes it. A menu on the left reads in the order somebody arriving needs it:
   **Start here** and the **Capture extension** (in tabs of its own: installing it, its
-  popup over a map, its tools drawn over a map, and a table of where it works, Street
+  capture over a map, its tools drawn over a map, and a table of where it works, Street
   View included), then **journeys** (a goal walked across
-  the tools: a photo geolocated from its import to the published thread, an analyzer
-  of your own built in Detect, from the library to its checks and its save, and a search
-  with Find on the 1901 photo of Half Dome, each mark set for a reason),
+  the tools, from first steps to the advanced: a photo or a video geolocated from its
+  import to the published thread, through the scene it is marked as, the To-do, the pill
+  and the leads on the map; a layer of your own drawn, a proof put on it and shared; a
+  Map plate from its ground to its export; an article written with its map and
+  published; that article sent to osintmethat.com for review, read there by people who
+  give feedback and put online only if it passes; a search with Find on the 1901 photo of Half Dome; and an analyzer of your
+  own built in Detect, proved on two passes, run once or as a routine),
   then the **workspaces** with their tools as tabs, then the
   **reference**: every key by where it is pressed, Settings (a tab per section of its
   screen), and what to do when something does not work, symptom by symptom, ending on
   **Report an issue**, which opens Settings on System where the report is written.
+- **A search box tops the guide's menu** (`lib/guideSearch.js`): from two letters, the
+  menu gives way to every page, number, tip, journey step, shortcut and fix holding all
+  the words typed, titles first, each with where it stands. A press, or Enter on the
+  first, opens the guide there: on its page or tab, through the screens its numbers open,
+  the number lit, or on the journey's step. Escape empties the box before it closes the
+  guide. **Go to** asks the same index from three letters and lists its best four
+  **In the guide**, after the case's own answers so Enter keeps opening those. The index
+  is read from `lib/guide.js` in the page; nothing is asked.
 - **The guide can move to a tab of its own**, to follow on a second screen: the
   button beside the cross opens it on the page being read (`#guide?page=…`,
   `lib/guideWindow.js`, `components/GuidePage.svelte`) and closes the dialog. The tab
@@ -171,9 +278,33 @@ presses *Read the guide* on it, which opens the guide on its start page.
 - **A number can lead to the next screen.** A control that opens something (a menu,
   the right-click menu of the map, Details beside a row, the Go to palette) carries a
   chevron on its number; pressing it shows the picture of what opens, with its own numbers
-  and a trail back. A journey's step shows only that step's frames, on the picture of
-  the tool it happens in, or on one of its own when the moment needs it (the photo held
-  over the map in a reference window). A journey ends on a **Result**: what it made.
+  and a trail back.
+- **A journey plays over the screens it happens on**, and fills the guide (its menu
+  folds away behind *Guide*). Each step shows the picture of its tool large, the control
+  to press lit and the rest dimmed, and a bubble saying what to press, one action after
+  another (`components/JourneyStage.svelte`). On a stage wide enough the bubble stands in
+  a column left of the picture, level with the control, and covers none of it; on a
+  narrow one it stands over the picture, off the control and, over a film, off where the
+  film moves (`guide/motion.mjs` writes that into the film's JSON). A journey with a start
+  per kind of file says on every step which way is read, *A photo* or *A video*. *Next*
+  (*Done* on a field to fill) brings the next step in under a line saying where the press landed: the To-do on the
+  right, Satellite with the photo beside the map. A question (*Where?*, *Does it match?*) is asked
+  over its screen, blurred, its answers as cards, one of which may open a journey of its
+  own rather than branch (*OSINT Me That* under the article's *Where to?*, so the trail
+  keeps its three rows); what may be skipped is marked optional, and a step's tip stands in the bubble from its first action. A screen can
+  play a short film in place of its picture (Horizon's photo fading into the terrain, leads
+  dropped on the map, a passage dragged on Inspect's bar, boxes drawn on a proof). Under the stage, a trail
+  (`components/JourneyTrail.svelte`): a waypoint per step with its tool's icon (numbered
+  when the journey stays in one tool), the detours dotted, a branch that ends before the
+  others on a flag of its own, the way the reader went in amber and the step being read
+  filled in. On the practice case it reads where the case
+  stands instead, ticks what it did and pins *You are here* (`lib/journeyHere.js`),
+  where the journey opens. *Show me* in
+  the bubble closes the guide on the step's tool and rings that control in the app
+  (`lib/showInApp.svelte.js`). *Practise on a real photo* files a public-domain photo of
+  the Port of Los Angeles in a case of its own (`lib/practiceCase.js`); the result then
+  says how far the proof's point is from where it was taken. A journey ends on a
+  **Result**: what it made.
   Search with Find's plays the photo and the terrain in turn, the slider walked by
   itself, and its *Try this search* files the same setup in a case of its own
   (`lib/findExample.js`), ready to press Search.
@@ -185,7 +316,8 @@ presses *Read the guide* on it, which opens the guide on its start page.
   `guide/photos/CREDITS.md`, the same port in public-domain USGS imagery, Horizon on a
   mountain), stages each picture with the clicks an analyst would make (`stages.mjs`)
   and writes `src/assets/guide/<shot>.webp` with the rectangle of every `data-guide`
-  anchor drawn on it, and a `<shot>.webm` for a stage that has a film; the search it runs
+  anchor drawn on it, and a `<shot>.webm` for a stage that has a film, the grid of where
+  it moves beside its rectangles; the search it runs
   also writes what *Try this search* files (`lib/findExample.json`). The case is true where it can be: where and when each photo was
   taken is its own, and only the accounts that posted them are made up. The
   extension's pictures come from a second browser with the extension loaded, over
@@ -218,9 +350,20 @@ presses *Read the guide* on it, which opens the guide on its start page.
   focuses the front door's name field. It is hard to leave by accident: the veil does
   nothing, Escape asks first, and only Skip or the last page end it; its page is kept
   as it turns, so a reload or the next start resumes there.
-- **A new version opens with What's new** in the same card: up to five pages from
+- **A new version opens with What's new** in the same card: up to six pages from
   `lib/whatsNew.json`, newest version first for someone who skipped one, with no
   button that leaves for a tool, since that would end the reading on its first page.
+  A page may play a reel (`NewsReel.svelte`, `lib/newsReel.js`): a few beats fading one
+  into the next, each a guide picture slowly brought nearer with one control lit, a film,
+  a report's pages dealt out or a site scrolled in a browser, a chip naming each and a
+  strip saying where the loop stands; a reader who asked for less motion sees the first
+  beat still. What's new's own pictures and films (`src/assets/news/`) are made by
+  `npm run guide:news` in the example case the app ships: its notes printed by the app
+  itself, its story and a web map of its layers filmed as a reader plays them, and a
+  site's home written by the code that writes an analyst's. The "And also" page reads at
+  a glance (`NewsAlso.svelte`): a line for what may need a word first, a row of vehicle
+  models drawn by the icon library, a tile per smaller change and the tip, Azimut being
+  free; every other page says so in its corner. Its help line still lights the `?`.
   Closed early it waits for the next start, not the next reload; Skip or Done puts it
   away for that version. Home's footer takes the tour again and reads What's new
   again, and the front door and the guide's *Start here* offer the tour.
@@ -236,10 +379,16 @@ presses *Read the guide* on it, which opens the guide on its start page.
 
 Rules:
 
-- **Go to** opens from the topbar or `Ctrl+K` (`⌘K` on macOS). It starts with
+- **Go to** opens from the topbar or `Ctrl+K` (`⌘K` on macOS); on words in a note
+  the key opens the note's Link field instead. It starts with
   recently added documents, then searches tools, Horizon's settings, workspace
-  cases and documents in the current case. A Horizon setting opens Horizon with
-  its inspector out, its group unfolded and its row lit a moment. Arrow keys select a result, Enter opens it and Escape
+  cases, documents in the current case, the words inside its notes, each found
+  note opening on its line, and last what the guide says (see the guide's search
+  below), and *Note on the side* opens the note on the side. A Horizon setting opens Horizon with
+  its inspector out, its group unfolded and its row lit a moment. While scenes wait,
+  *To geolocate* leads the tools with their count and opens the sidebar on its To-do;
+  typed, it is there at any count. Words also find a scene by its label or its file's
+  title, which opens it in Inspect. Arrow keys select a result, Enter opens it and Escape
   returns focus. Changing case through `openCase` asks before discarding unsaved
   work; document handoffs retain their existing save and confirmation paths.
   Reads start only when the palette opens; document search uses bounded catalog
@@ -257,7 +406,7 @@ Rules:
   last-used tab.
 - Deep links use `#<tool>`, `#<workspace>` or `#<workspace>/<tool>`.
 - Artifact actions can open a tool, locate a place or add an item to a proof.
-- Settings is app plumbing: behind the topbar gear, not on the rail.
+- Settings is app plumbing: behind the topbar gear, not on the rail, so its update dot is seen.
 
 ## Pasting into a case
 
@@ -941,15 +1090,25 @@ window. Double-click resets the persisted width.
 The sidebar defaults to collapsed in Map and open elsewhere. Open state is
 remembered per workspace for the current session. Reloading restores the defaults.
 
-- **Header** — the case name (its id is a tooltip), a **Notes** button opening
-  `notes.md` in the Notebook, and three views: **Folders**, **To-do** and
+- **Header** — the case name (its id is a tooltip), a **Notes** button listing the
+  case's notes (Case notes first, then the last written; a press pins one to the
+  side, ⤢ opens it in the Notebook, the last row opens the Notebook's home), and
+  three views: **Folders**, **To-do** and
   **Recent**. The choice is remembered across reloads. Folders adds a search field
   and one filter chip per entity type present, counted from the catalog summary.
   The chips wrap; past the fifth they fold behind `+N`, and the active one always
   shows.
 - **Views** — the sidebar sits beside whatever tool is open, so it carries what is
   worth having there rather than a second Files. **To-do** is the case's lists from
-  Home, one copy shared by both, so a task ticked on the map is ticked on Home.
+  Home, one copy shared by both, so a task ticked on the map is ticked on Home. Its
+  **To geolocate** group is the same one, so a scene can be picked up from any tool.
+  The tab counts the scenes waiting, the accent's dot and their number, the abandoned
+  left out, and says nothing at zero. Closed, the sidebar's toggle in the top bar wears
+  the Settings gear's dot while scenes wait, and its tooltip says they are in the To-do;
+  pressed, it opens the sidebar as before. The queue is read once for the case while a
+  case is open; a nudge naming a file then asks that file's scenes alone
+  (`GET /scenes?video=`), and the queue is read again only when the open scenes there
+  changed, the sidebar open or closed. In the narrowest sidebar the count takes the room of the tab icons.
   **Recent** is the last forty items filed, newest first, read only while it is
   open.
 - **Body** — one rule: no filter shows the tree, a query or a chip shows a flat
@@ -1016,6 +1175,17 @@ remembered per workspace for the current session. Reloading restores the default
   Trash and shows an **Undo** toast. The confirmation uses the neutral tone and
   states what can be restored. Red is for what nothing holds afterwards: deleting a
   case, purging a trash group, emptying Trash, and deleting an entity's private photo.
+  **Every delete says what it touches before it runs.** The dialog asks the server
+  (`POST /delete-impact`, `engine/uses.py`) and leads with *Linked to N other items in
+  the case* or *Nothing else in the case uses it*, then lists what goes with it, what
+  stays with a record of its missing source, and what stays but loses its link to it,
+  each line saying how (*shows it*, *was recorded here*, *1 marker follows it*). The
+  confirm button waits for that answer, at most ten seconds, and stays off when
+  something must let go first (*Take it out of these first*: a Detect routine watching
+  an area); a check that fails says it *could not check*. A selection is previewed as one act, so a proof
+  deleted with its source is not listed as scarred. Saved work that went to the Trash
+  in one press (a plate, a comparison, a Horizon search, a Detect routine or pass)
+  still does when nothing leans on it, and asks first when something does.
 
 ## Case switcher
 
@@ -1034,7 +1204,16 @@ that a lost password cannot be recovered.
 
 **Import case** opens the browser's file picker for `.zip` and `.enc`, uploads
 the selected bundle for a pre-flight check, and shows its case name, size,
-temporary disk requirement, available space and protection state. Confirmation
+temporary disk requirement, available space and protection state. The check also
+names, file by file with its reason, what could run when opened (*a Windows
+program*, *a script*, *an installer*, *a shortcut*, *a document with macros*, *a
+macOS app*) and what is named as a picture, a video or a sound and is none
+(*named .jpg but not a picture*), read from the first bytes of each, the scripts of
+the case's own exported web folders aside: *N files could
+run as a program or are not what their name says. The import leaves them out.* An
+**Import them too** box, off at every check, keeps them. The toast that opens the
+case says what it left out. A bundle whose database holds a table, an index, a view
+or a trigger Azimut never makes is refused; SQLite's own statistics are not a reason. Confirmation
 always creates a new case, waits for the durable
 import job, then opens it. It never replaces or merges an existing case.
 Confirmed entities and relations remain confirmed in the imported case.
@@ -1051,7 +1230,9 @@ damage is listed one item at a time with only the repairs that apply. Database
 rebuild states what cannot be recovered before the button. Removing a missing
 media record takes a second click, while relinking only accepts an unregistered
 file already placed in that case's `media/` folder. A stale Timeline index can be
-rebuilt from Claims and media metadata.
+rebuilt from Claims and media metadata. A rename cut short names what it was renaming
+(*Proof “Depot” to “Fuel depot”*), and **Finish rename** completes it or says why it
+still cannot, a file held open by another program say.
 
 ## Workspace folder
 
@@ -1079,7 +1260,7 @@ proof PNGs, views and comparisons (map plates included) and sheet CSVs. **Change
 only and can create one; the case's `exports/` stays the default. Media Details,
 saved proofs and Notebook use those same destinations. Files already outside a
 case are never overwritten, and concurrent exports reserve distinct numbered
-names.
+names. Geo Proof's Export the slides uses the proofs destination, one new folder per set.
 
 Settings → Icons is the icon library: files, a folder or a zipped pack dropped or
 picked (PNG, JPEG, WebP, GIF or SVG, 512 KB a file, a thousand icons), each pack
@@ -1088,10 +1269,18 @@ decodes every picture, keys out a flat background, trims it to what it paints,
 sizes it to the layers' icon weight and stores it under the hash of its pixels,
 so a picture imported twice is one icon. Each tile renames its icon, switches it
 between in a disc and as it is (guessed at import from how many colours it
-paints) and moves or removes it; a group renames or removes as a whole.
+paints) and moves or removes it; a group renames or removes as a whole. An SVG
+also sends its own text, from which the server keeps a copy of its shapes beside
+the PNG (`engine/iconvector.py`): rebuilt from an allowlist, no script, link,
+style or outside reference kept, cut to what it paints. The HTML report, the web
+folder and the editor's chart draw those shapes sharp at any size, a silhouette
+in its part's colour; the PDF and the pictures keep the PNG. An SVG whose copy
+would draw less than its picture (a gradient, a `<use>`, a stylesheet, a flat
+background) keeps the picture alone, as every icon imported before does. The
+backup carries the copies, cleaned again as they come in.
 
 The Settings backup carries portable settings, API keys, templates, the icon
-library and the signature. Templates and icons are added to those already here,
+library, the logo and the report signature with its name, role and organisation. Templates and icons are added to those already here,
 one of the same id replaced. It leaves absolute export paths, the workspace pointer and download
 sessions on the machine that created them, and the UI tells the analyst to keep
 the downloaded backup private.
@@ -1422,7 +1611,8 @@ other. **File dates** holds what each file the case collected says about itself:
 camera's clock, the day a picture was taken from orbit, the post's date. That is a clue
 rather than a finding, and a post's date is rarely when anything happened, so none of
 it is drawn by default. Like the Media Library, it holds back the working files the
-case made itself (frames, captures, collages, Compare renders). **Include working
+case made itself (frames, captures, collages, Compare renders, plate pages, pictures of a
+reading). **Include working
 files** in a track's editor lets them in. A saved view keeps the tracks it was saved
 with. A row handed over from a file's Time tab adds the track that holds it, and lets
 a working file onto it. When the axis is empty, it says how many file dates the tracks
@@ -1600,14 +1790,22 @@ one pin glyph — coordinates in the tooltip, not in the title — and clicking 
 flies the map there. **Show N working files** sits on the same independent axis: a
 switch rather than another chip, because the chips answer *show me only X* and are
 single-select where this one is *put X back*. The library opens on what the case
-collected, the frames, collages, captures and Compare or Detect renders it produced itself held back — a capture
+collected, the frames, collages, captures, Compare or Detect renders, Horizon pictures, Map
+plate pages and Graph or Timeline pictures it produced itself held back — a capture
 is a map the app drew out of tiles or the extension grabbed off the screen, where an
 upload, a paste and a download came from outside — and the switch says how
 many those are rather than leaving them unannounced; the counts and the paging are
 computed with it so the facets never disagree with the list, and toggling it refetches
 because the loaded page is already the collected subset. It reads how the file
 **entered the case**, which is not everything true about it: one imported and later
-found identical to an extracted frame stays on the side it came in by. A case holding
+found identical to an extracted frame stays on the side it came in by. **Unused (N)**
+is the clean-up axis: the files no proof, post, note, plate, collage, Horizon view or
+search, layer marker, sheet, entity photo or confirmed relation leans on. It reads
+the same rule as the delete dialog, so a file it shows is one whose delete warns
+about nothing. Only direct uses count, so a video stays used while its frames exist
+and comes up once they are gone; Inspect work counts, a `same-image-as` duplicate and
+a suggested link do not. It works inside the working-files switch, so the unused
+frames show once that switch puts them back, and it refetches like it. A case holding
 nothing but working files says so instead of offering to import. **Worklist**, beside
 Import, opens the pictures and videos brought in as the Sheet *Files to geolocate*, built
 on the first press and the same one after (Sheet section). Thumbnail polling follows all pending case jobs, including
@@ -1654,18 +1852,23 @@ file, Delete. The menu is placed against the window rather than inside the row,
 because a card clips what overflows it and the last row of a scrolled list would
 cut the menu off.
 
+**Mark to geolocate** sits under a rule in the same menu and in Files' right-click. It
+puts a picture or a whole video in the To-do's To geolocate (`POST /scenes/mark`), says so
+with **Show**, and reads *Marked to geolocate* once there, when a press shows the list. A
+map capture, a picture the app drew of a place and a frame Inspect cut are not offered;
+Files cannot tell a frame, so there the server refuses it and says why. Marking a file
+given up on takes it up again.
+
 **Reverse Search starts from Inspect's file list.** Every image and video in the
 case, filterable and searchable, with no worked-on row since the tab keeps nothing.
 The engines' own pages sit beside it, for a file that is not in the case. Once a
 picture is picked, **Change file** and **Files** in the header work as in Inspect,
 and a case change drops the picture with its handoff.
 
-**Reverse Search opens on the picture it was sent.** From a Media Library row it
-is the case file; from a frame in Inspect it is the frame as it reads there —
-turned, adjusted and cropped — rendered by the strip's own route and filed nowhere,
-and the tool says so under the preview. The crop is the point: an engine matches a
-subject better than the picture it sits in. The handoff is spent once, on the tab
-it was meant for, and a case change drops it with every other handoff.
+**Reverse Search opens on the picture it was sent.** From Open in… in Media or
+Files it is the case file. The handoff is spent once, on the tab it was meant for,
+and a case change drops it with every other handoff. **Search a zone in Inspect**,
+under the engines, opens the file there, where a part of it is searched.
 
 Every media row and card shows the file's human-readable stem, without its
 extension and without a second title line. Editing that name in Details renames
@@ -1705,41 +1908,285 @@ browser shows the frame a time falls inside, ffmpeg cuts the first frame at or a
 it, so sending a time from inside a frame would cut the next one. The bar under the
 video carries the frames already cut, the marks, the shot changes and the sharpest
 frames a scan found, and an A–B loop; a press near a marker lands on it, and
-hovering shows the picture at that point. The sound runs along the bar as a
-waveform. The hover pictures and the waveform come on their own when a video opens,
-from one keyframe-only decode and one audio decode kept in the case's thumbnail
-cache. The video zooms, pans and turns like a frame, a click plays it, and the speed
-goes from 0.1× to 4×. Holding **O** shows the picture without its adjustments, on a
-video and on a frame.
+hovering shows the picture at that point, no taller than a 16:9 one so a portrait
+clip's stays clear of the video. The sound runs along the bar as a
+waveform. The wheel over the bar zooms its time about the pointer, down to frames
+24 px wide with a line between each, and Shift+wheel slides it; + and - zoom about
+the playhead. Everything on the bar follows, a thin line along its top shows where
+the window sits, the controls row reads the zoom (×4) and a press on it brings the
+whole clip back. The window pages after the playhead when it runs off, and every
+file opens on the whole clip. The hover pictures and the waveform come on their
+own when a video opens, from one keyframe-only decode and one audio decode kept in
+the case's thumbnail cache. The video zooms, pans and turns like a frame, a click
+plays it, and the speed goes from 0.1× to 4×. Holding **O** shows the picture
+without its adjustments, on a video and on a frame.
+
+**A part of the picture is searched where it is read.** The zone button beside
+Capture, the one at the foot of a frame, **Reverse image search** in Analyze or
+**R** open zone search: the clip pauses, the view stands upright and keeps its zoom,
+and a drag over the picture draws the zone, its handles adjust it and a new drag
+replaces it; the middle button pans, Escape closes. A bar beside the zone gives its
+size in the file's own pixels, warning under 100 on a side, **Whole picture**, Copy
+and the four engines, each pressed the way Reverse Search presses it
+(`lib/reverseHandoff.js`). The zone is cut by the strip's own render from the file:
+on the video, the frame on screen turned and tuned as Capture would take it; on a
+frame, after its turn, crop and tones. It renders once the zone and the frame hold
+still, so the engine's tab opens on it at once. Nothing is filed and nothing leaves
+until an engine is pressed. An engine matches a subject better than the picture it
+sits in, and several zones of one frame are searched in a row.
 
 **The one press every visit needs stays on top of the panel.** Above the tabs sit
-**Capture frame** on the video, with the time it will cut and **Save N frames** once
-there are captures, and **Save to case** on a frame. C captures from the keyboard and
+**Capture frame** on the video, with the time it will cut, **Mark to geolocate** under it
+and **Save N frames** once there are captures, and **Save to case** on a frame. C captures from the keyboard and
 takes as fast as it is pressed: the frame joins the strip at once and its picture
 follows, and taking the same frame twice only points at it. The panel is resized by
-its left edge. Its tabs keep their place for the session:
+its left edge. Its tabs keep their place while the file stays open, and every video and
+picture opens on Scenes, a video on the clip rather than a frame of it:
 
+- **Scenes**, first, and where a video or a picture opens: the places to find in the
+  file, below. A frame of a video, a capture and a frame opened on its own have no such
+  tab, and keep the tab they had.
+- **Adjust**: crop, orientation and tones. A live histogram reads the picture as it
+  is shown and says how much of it is pure black or white. Presets (dark scene,
+  haze, text and plates) set the sliders and leave them to move. Brightness goes from black to ×4,
+  neutral at the middle and ×2 at three quarters; its steps stay fine near ×1 and widen
+  towards the end. A saved video is brightened the way its preview is. Denoise, auto
+  levels, local contrast and a single colour channel join the sliders; a filter CSS
+  cannot preview is rendered by the server a moment after the sliders stop, so a
+  frame always reads as it will save. On the video, the same tab turns and tunes the
+  whole clip and saves it re-encoded.
+- **Moments**, on a video: the marks and the shots. Marks are set with **M** or
+  **Mark here**, each labelled, kept with the work and listed in playback order.
+  **Find shots** reads every frame once and cuts the clip where the camera changes
+  shot: each shot is shown at its sharpest frame, labelled with the stretch it
+  covers, and one press keeps it as a scene and stays here for the next. The sharpest frames of the whole clip
+  fold away under them. The answer is kept, so the shots are on the bar the next
+  time the clip opens.
+- **Analyze**, on a frame: Error Level Analysis laid over the frame with its
+  strength, and asked again once the frame is edited; Reverse image search, which
+  opens zone search on the frame, and Match in Horizon.
 - **Info**, what the file says about itself: the stream from the probe (resolution,
   frame rate and whether it varies, codec, bit rate, sound, a turn stored in the
   file, the software it went through), the capture date and position from its
   metadata with the point opened on Satellite, and the file's size, SHA-256, source
   and when it was added. The full metadata dump folds below. On a frame, the frame
   comes first: the time and number it was cut at and its size after the crop.
-- **Adjust**: crop, orientation and tones. A live histogram reads the picture as it
-  is shown and says how much of it is pure black or white. Presets (dark scene,
-  haze, text and plates) set the sliders and leave them to move. Denoise, auto
-  levels, local contrast and a single colour channel join the sliders; a filter CSS
-  cannot preview is rendered by the server a moment after the sliders stop, so a
-  frame always reads as it will save. On the video, the same tab turns and tunes the
-  whole clip and saves it re-encoded.
-- **Moments**, on a video: marks set with **M** or **Mark here**, each labelled,
-  kept with the work and listed in playback order; and the scan, which reads every
-  frame once and finds the shot changes, with the sharpest frame of each shot, and
-  the sharpest frames overall. Its answer is kept, so the shots are on the bar the
-  next time the clip opens.
-- **Analyze**, on a frame: Error Level Analysis laid over the frame with its
-  strength, and asked again once the frame is edited; Reverse image search and
-  Match in Horizon.
+
+**A video's scenes are where its geolocations happen**, since a long clip often holds
+several: a route filmed from a car, or a day's events cut together. **Mark to geolocate**
+under Capture frame lays the three kinds side by side, in the order a scene's time names
+them, each one press: **Whole video**, **Passage** and **Instant**, which keeps a scene at
+the frame on screen as **S** does. Passage, lit while it waits, rings the bar: a drag across
+it, pressed where the place shows and let go where it ends, draws the passage on frame
+edges, catching on a marker close by, with the frame at the moving end on screen, and keeps
+it as a scene on release. A click there only moves the clip, and Escape or a second press on
+Passage calls it off. **P** does the same from the keyboard: its first press starts the
+passage at the frame on screen and the bar draws it up to the playhead, the second keeps it
+with both frames inside, and neither press cuts a frame. A scene is an instant until **End here** or
+**Shift+S** gives it an end at the frame on screen, and then a stretch, the kind its row
+calls Passage. On
+screen, a scene's parts are its **passages**, each an instant or a stretch; the Moments
+tab keeps the word moment for its marks. A scene that states no time is about the **whole video** and prints no timecode anywhere. The bar draws each one in its
+colour, a pin at an instant and a band over a passage, named on hover. A click on a pin
+opens the Scenes tab on its scene from any tab; a click on a band does so on the Scenes
+tab only, and elsewhere just moves the clip. The Scenes tab of a video with no live scene,
+none or only abandoned ones and no proof resting on it, asks *One place or several?* once
+its list is read, with **The whole video: one place**, which keeps one scene about all of
+it, and **Several places: mark them as you watch S**, which only says in a toast how S and
+P mark them. The question stays while the clip holds no live scene and goes at the
+first; nothing of it is remembered. The strip says only that the frames captured are kept
+with the video.
+**An instant always keeps its frame.** One marked in Inspect (S, Mark to geolocate's
+Instant, the instant the scene about the whole video takes, one added or moved on a scene's
+open row and applied) puts the frame at that time in the strip, as Capture frame does,
+unless one within half a frame of it is there already. It is a work frame: filed to the
+case once a proof uses it, as Make the proof files the frames it takes. A passage gets
+none, and an Undo of the scene leaves the frame in the strip. The first scene ever kept points once, in this
+browser, at where it waits: a small bubble with an arrow, *Your scenes wait here*, with
+**Show** to open the To-do and ✕. It hangs under the sidebar's toggle while the sidebar is
+closed, or under its To-do tab while another view is shown; with the To-do on screen it
+waits for a later scene. It takes no focus, goes on Show, ✕, Escape, a press elsewhere,
+another tool or after ten seconds, and follows its control on a resize. The toast keeps
+its own words and Undo.
+
+**A video is one place or several, never both, and one place is one scene.** A scene
+still to prove is offered Whole video, in its open row's kinds and in the Collage tool's,
+only as the video's one live scene still to prove with no scene holding passages beside
+it, a proof's included. Otherwise Whole video is greyed and its hover says why: *Another
+scene of this video is already about the whole video*, or *Other scenes of this video
+already hold passages, so the whole of it is not one place*. Mark to geolocate's Whole
+video greys it the same way and the capture's offer leaves it out; the whole video kept while a
+scene is about it already answers that scene. While the clip's one live scene is still
+to prove and about the whole video, a time marked with S, Instant, a passage drawn,
+Shift+S or a shot kept goes to that scene instead of a second one. It keeps its label, its captures
+and its geolocating; Shift+S gives it the passage from the clip's start, and the toast,
+*Scene now at 0:09, no longer the whole video*, has its Undo. Beside a proof stating
+passages it stays as it is and the passage is a scene of its own. A proof about the whole
+video is an answer, not a question: it stays beside new scenes, lets the one about the
+whole video take a time, and keeps Whole video in its own kinds. The menus of the Media
+Library and Files follow the same rule: marking whole a video whose scenes hold passages
+is refused, and the toast says why, and one with a live scene about the whole video
+answers that scene, never a second.
+
+**An older case opens as it is, and nothing in it is rewritten.** Two live scenes still to
+prove about the whole video, the same question asked twice, get a quiet line over the
+list, *2 scenes for the whole video · Join them*. One press joins them into the first as
+Same place as… joins two: its label first and the other's after it, the captures gathered,
+the geolocating moved. The toast's Undo parts them again, ids and captures included. Until
+they are joined, where no scene holds a time, S, Instant, a passage drawn, Shift+S and a
+shot kept take none, since either could, and their toast offers Join them. A scene about the whole
+video beside scenes at a time says so in its open row, *This video also has scenes at a
+time*, with **Give it a time**, which makes it the instant on screen as S would and keeps
+that frame in the strip, and **Abandon…**, which asks for the usual word; closed, its row
+carries a small ⚠. It takes no time S marks meanwhile, each passage a scene of its own.
+Give it a time has no Undo, which would make the video both again, and Ctrl+Z starts from
+it. A video in neither state shows none of this.
+
+**The server keeps to it wherever a scene is made or given a time.** Marking a time from
+outside Inspect (`POST /cases/{id}/scenes/mark`) goes to the clip's one scene about the
+whole video, and is refused while two stand alone; marking whole answers the live one
+first, never one given up on beside it. `PUT /cases/{id}/scenes/{draft}/time` refuses the
+whole video where Inspect greys it, and the join makes two scenes about the whole video
+one but never joins one to a scene with a time. A save stays lenient for whatever a case
+already holds. Only a scene it would turn from a time into the whole video, beside another
+about it or beside passages, keeps the time it had; the answer names it under `kept`, and
+Inspect takes that time back with a toast. A picture is marked whole as before.
+
+**The Scenes tab lists them in clip order**, a scene about the whole video first, its
+label counting them, tinted while some are still to prove. A closed row writes its name,
+its kind and time (`Passage · 0:30–0:45`, `Instant · 3:49`, `Whole video`) and where it
+stands, and a press anywhere on it opens it and goes there. One row is open at a time:
+the one under the playhead on landing in the tab, else the last touched, else the first
+still to prove. It shows Whole video, Instant or Passage, each end typed (`1:05`, `65`,
+`1:05.5`), taken from the frame on screen with **Here**, nudged a frame with ↑ and ↓, or
+dragged by its handle on the bar. Apply comes once something changed. Enter keeps it, and
+so does leaving the row or the tab when it reads as one; Escape drops it, and a second
+Escape folds the row. S keeps a new scene whichever row is open, and Shift+S ends the
+open one at once. A draft's change goes back with Ctrl+Z like the rest.
+
+**One place often shows again further on, so a scene holds several passages.** The open
+row's **Another passage** adds one of the kind its first passage in clip order is, from
+the frame on screen, on a line of its own with its ✕, and takes it in hand: its ends drag
+on the bar and Here moves it. An instant goes at that frame. A stretch is as long as the
+first, starting there, or where the stretch that frame falls in ends, and is shortened to
+the room before the scene's next stretch and to the clip's end; with no frame free, a
+short line says so and nothing is added. The last one goes only by choosing Whole video.
+Two stretches may touch and an instant may sit inside one, but two stretches that
+overlap, or one instant twice, are said and not kept. Closed, such a scene reads
+`2 passages · 0:00–0:07 · 1:05–1:12`, or `0:30–0:45 +2` past two, and the bar draws each
+passage in the one colour its first gives it. Shift+S ends the passage in hand, else the
+latest started before the frame, and says so when that end would run into another
+passage. The work keeps the first passage as the scene's own time and the others under
+`more`, so a scene of one is written as it always was.
+
+**Same place as…**, beside Another passage, joins two scenes kept apart before anyone saw
+they show one place. It lists the clip's other scenes still to prove that hold a time,
+each in its colour with its time, and a press joins this one into the scene picked
+(`POST /cases/{id}/scenes/{draft}/join`): the passages come together, stretches that
+overlap made one; the label picked stays, with the other's after it unless it says the
+same; the captures gathered for either stay with the scene; and if either was the one
+being geolocated, the joined scene is. The server writes it in one go, and the toast's
+**Undo** puts both back as they were, ids and captures included
+(`POST /cases/{id}/scenes/{draft}/unjoin`), while nothing has moved the joined scene
+since. A scene about the whole video, an abandoned one and a proof are never offered.
+
+**A narrow player keeps its buttons.** The frame on screen is never cut: the frame count
+goes first, then the clip's length and the keys hint, and past that the last buttons wrap
+whole, on the right.
+
+**The proofs resting on the clip are its proved scenes**, in the same list and on the
+same bar, with **Open the proof** in their row. A proof built on frames cut here and stating
+no time of its own is about the whole video, pinned at those frames on the bar and
+placed in the list by the first, so the ones made before scenes existed are found
+without being rewritten. **A proof holds several passages the same way**: its row and
+its bar read as a scene's, and **Another passage** adds one as a scene's does. Its
+time is written to the proof alone
+(`PUT /cases/{id}/proofs/{name}/scene`), with Undo in the toast, and Whole video
+takes every passage back. Saving the composition in Geo Proof never carries it, so a tab
+opened earlier cannot put an older time back. A scene still to prove belongs to the
+work. Once a proof takes it up it shows as the proof's and is hidden, never dropped:
+the proof sent to the Trash gives it back to geolocate at its own time, and restored
+from there it is proved again (`GET /cases/{id}/scenes`, whose `taken` names the drafts
+a proof in the case cites). A proof that took up no scene gives its passages back as one
+new scene, named after it, leaving out any passage a scene of the clip already holds.
+**A scene still to prove says where it stands**, by a small mark: an empty ring *To
+geolocate*, a ring holding a dot *In progress* once captures were filed for it on the map,
+the solid accent *Geolocating* while it is the one being looked for, its row ringed.
+**Beside the mark, two counts say at a glance whether it is ready to prove**, each by its
+icon and greyed at 0: the map's, the captures gathered for it (Satellite, Compare, Horizon,
+the extension's screenshots), and the video's, the frames of the strip inside its passages,
+filed or not, and the collages of the clip holding one of them, every one for the whole
+video. A picture marked to geolocate gives one, itself. The hover says them in words,
+*In progress: 2 map captures, 5 pictures from the video*. The server's rows carry the
+video's count (`footage`, `engine/scenes.draft_row`), read by Inspect's rule at a
+thirtieth of a second, so the To-do, the pill, Geo Proof's home, its strip and a scene's
+page say the same numbers; Inspect counts its own strip as it stands, so a frame captured
+counts at once. The queue reads every file's work and the collage documents once for it. **Geolocate** is its main act, in the accent, after End
+here and Make the proof: the work is written, the scene is held on the server as the one
+being geolocated (`PUT /cases/{id}/geolocating`), and Satellite opens with its video as a
+reference window. Pressed again on the scene in hand it reads **Stop** and stops it, its
+captures kept, as in the To-do and the extension's panel. **Abandon** asks for a word in
+the row, which may stay empty; Enter gives the scene up, Escape keeps it, and the toast
+offers Undo. An abandoned scene leaves the list for **Abandoned (n)**, folded at the foot
+of the tab, greyed with its word and **Restore**. It keeps its colour and its frames: the
+bar draws it as an outlined band or a hollow pin, its frames carry a grey ring, no scene
+is offered inside it, and the tab's count leaves it out.
+
+**A proof is Proved once it states a place someone checked.** Saved with no point yet,
+or only with one the imagery proposed and nobody looked at, its row reads *In progress ·
+no place* rather than Proved, with **Open the proof** and **Abandon**. It stays
+in the To-do beside its file's scenes (`proofs` on a file of `GET /scenes/queue`), where a
+press opens it in Geo Proof, and on Geo Proof's strip its tile carries an amber dot and
+its ⋯ offers Abandon. Abandoned, it joins the scenes given up on, greyed with its word,
+and **Restore** brings it back (`PUT` and `DELETE /cases/{id}/proofs/{name}/abandon`). The
+word lives on the proof's entity, never in its spec, and a save with a point lets it go. A
+proof that states a place is refused. An older proof traced to a video by its frames reads
+In progress in Inspect too but never joins the To-do, which only holds what was asked for
+as a scene. The extension's list stays scenes only.
+
+**A picture is marked whole.** Its Scenes tab offers **Mark to geolocate**, one press that
+keeps one scene about the whole picture in its work, never an instant or a passage. Its
+row has a name, where it stands, Abandon, Geolocate and Make the proof. **Make the proof**
+opens a new proof of the picture and the captures gathered for it, on its Proof tab,
+stating no time. Any proof laying the picture out takes the row's place, and once it
+states a place the row reads *Proved · Proof 12* and opens it. A frame cut from a video belongs to that video's scenes
+and a capture is an answer, so neither has the tab.
+
+**Collages hang under their scenes.** The Scenes tab lists each collage cut from the clip
+under every scene holding one of its pieces, on a rule in the scene's colour, and under
+the whole video's scene when none does; a press opens it in the Collage tool. Make the
+proof offers the scene's collages between its frames and its captures, ticked, by the
+picture each was last saved as (*Changed since* on one edited after), and a proof can rest
+on a collage alone.
+
+**A capture never makes a scene; a frame belongs to one by its time.** A frame captured
+in no scene offers one instead, *Frame captured at 0:00.48 · Add a scene*, with
+**Whole video** and **This instant** (at that frame), each with its Undo, and This instant
+alone once scenes hold passages of the clip. A
+burst of captures shares one offer, which goes by on its own and then keeps quiet a
+while, as it does once a scene is kept any other way; past three offers left unused on
+a file it stops until another file opens, and a clip with a whole-video scene to
+geolocate is never asked again, since that scene already holds every frame. In the strip, a
+frame inside a passage, on an instant, or on a frame a whole-video proof rests on
+carries a small dot in that scene's colour, one per scene and three at most, the
+scenes named on hover. A draft about the whole video dots nothing. A frame a proof lays
+out says so on hover, *Used in Proof 29*, with no badge of its own (`used`, by saved
+path). **Make the proof**, on a scene to geolocate, opens the scene's frames, inside its
+passages, on its instants, or every one for the whole video, all ticked, and the proof
+starts with every passage the scene holds. A scene holding
+none says which frame it captures instead: the sharpest one a scan found in it, else
+the one it starts on, else the one on screen. The ticked frames not in the case yet are
+saved on the way, under their default names in the last folder, and Geo Proof opens a
+new proof of the scene on them, named after its label, on its Proof tab, the facts
+being what is left to do; unsaved work in the open proof is asked about first.
+A scene that gathered captures on the map offers them under its frames, ticked too, and
+Geo Proof lays them out after the frames. One with none says *No map capture yet: the
+proof gets no coordinates from the map.* beside **Go to the map**, which closes the
+chooser and geolocates the scene on Satellite, its reference window open; the proof can
+still be made. A picture opens no chooser, so its Make the proof says the same in a toast
+with the same press. A proof still rests on a frame of the video,
+so unticking every frame leaves nothing to make. A frame not in the case yet says so on
+its picture, and a scene with no label is named by its time.
 
 **Save to case is the one step that files media.** Each output carries its own block
 under the controls that shape it: a name that holds real text from the start, a
@@ -1752,36 +2199,164 @@ frames** files every frame not in the case yet the same way.
 
 **A collage is a document.** New starts an empty canvas, filed once the first piece
 lands; the name in the header renames it and refuses a name another collage holds.
-Pieces come from **Frames**, the works of any file with the files last worked on
-first, or **Images**, any case image with the last added first. Each file shows its own
-thumbnail, one unfolds at a time, a search box beside the tabs narrows either list, and
-the list scrolls on its own so the controls below it stay in reach. A piece is a recipe
+Pieces come from **Videos**, any case video, which a press plays in the rail under the
+canvas, or **Images**, any case image, laid in one press, the last added first in both.
+Each file shows its own thumbnail and the pieces it has on the collage, a search box
+beside the tabs narrows either list, and the list scrolls on its own so the controls below
+it stay in reach. A piece is laid beside the last one, in a row at its height, and starts
+a row below once the canvas runs out. A piece is a recipe
 frozen when it is placed, so editing the frame later does not change the collage. A
 piece still rendering holds its place with a spinner. A renamed file is followed; a
 piece whose file was deleted keeps its place as a hatched gap, and the export waits
 until it is removed. The selected piece is named by its file and, for a video, the time
 it was cut at.
 
+**The Collage tool is laid out for a laptop.** A bar over the canvas holds what acts on
+the whole collage: **Auto-stitch**, whose arrow picks Planar, Cylindrical or Spherical
+(the last pick named on the button and kept in this browser), **Ignore areas**,
+**Straighten** with Draw the line, **Cut** with **Trim edges**, and **Fit**, which frames every piece, with the
+zoom beside it. Narrower than its tools, beside the case sidebar on a laptop, the bar keeps
+one line: the secondary tools show their icon alone, named on hover. A collage opens framed
+on its pieces, as Fit frames them, and a framed view stays framed as the pane changes size.
+Auto-stitch moves every piece at once, draws again three at a time the ones a panorama warp
+reshapes, frames the pieces, and is one Ctrl+Z. A piece it leaves where it was is outlined,
+selected for the arrows, and says why on itself: *No overlap*, *Nothing to match: blank or
+painted out*, or *Fell off the canvas*, with *try Cylindrical* after a Planar stitch. Its
+message says the same and carries Undo, which its arrow keeps after the message goes. A
+stitch lays the pieces out anew, so it takes the cut away, and its Undo brings it back. The panel keeps
+**Save to case** on top: one press files the picture under the collage's name and the
+last folder, its arrow unfolds the name, folder and note, and the export size is written
+under it. **Add pieces** takes the room left and scrolls on its own; the
+piece in hand sits at the foot (Scale, Rotate, Crop, Unwarp, Front, Back, Remove, or the
+block selected) and keeps its place and height whatever is selected. An empty collage
+says *Add frames from a video, or pictures* on its canvas, with Videos, in a case that
+holds one, and Images opening those lists.
+
+**The video plays in a rail, so a collage needs no trip to Inspect.** It is Inspect's player
+and bar, under the canvas, or beside it for a clip filmed upright, and it opens on the
+video the pieces were last cut from, or on the video of a piece taken in hand. Its edge
+drags it larger or smaller, the size kept in this browser, and its title folds it away.
+**Add frame**, or C, lays the frame on screen as Inspect shows the clip, its turn and
+light included; a frame Inspect cut there comes with its own crop and light, and a frame
+already on the collage is taken in hand instead of laid twice. Each piece of the clip is a
+dot on the bar, ringed while it is in hand: a dot reached paused, by a press or a step,
+takes its piece in hand, and a piece taken in hand on the canvas brings the clip to its
+frame. Frames cut in Inspect and not on the collage are marked on the bar. While the
+hand is in the rail it answers the player's keys, Space, the arrows, J and L, and +/-,
+so the canvas's arrows are left alone. **Panorama** takes the A–B loop as the stretch of
+a pan, and a press on a scene's band sets the loop to that scene: the server picks the
+frames, the clip's order is kept, the frames go on in a row, and the collage is stitched
+in the projection picked last, Cylindrical when that was Planar. The frames are picked
+from one quick grey pass over the stretch (`/inspect/panorama-frames`, `engine/panorama.py`):
+the camera is followed block by block, the blocks a burnt-in logo or caption holds left out,
+and a frame is kept each time the picture has travelled about a third of itself, the
+sharpest near that point, with the stretch's first and last views; a shot cut is never
+crossed, the longest part kept, and sixteen frames at most, spread wider over a long pan.
+A camera solve with no believable lens places nothing rather than a strip claiming a full
+turn. The message says how many
+pieces moved and, in a panorama projection, about how wide an angle they cover; its Undo,
+like one Ctrl+Z, takes the frames back with their stitch. While it works the canvas shows
+a spinner and the step it is on. A stretch the camera barely turns in says so and lays
+nothing, and a stitch that fails, or joins no two frames, takes its frames back off and
+says why.
+
+**The canvas answers the hand.** The mouse wheel zooms toward the pointer a notch at a
+time; on a touchpad two fingers pan and a pinch zooms. A drag pans, on the background or
+over a piece not in hand, so a panorama that fills the view still pans; the middle button
+pans even over what is in hand. Only what is in hand moves: a click takes a piece, Shift
+adds one, Ctrl+A takes them all, and a click on the background puts them down. The
+arrows nudge the selected piece or block a canvas pixel, ten with Shift, a burst of them
+one undo; Delete removes it.
+
+**Ignore areas paints what a stitch must not match on**, such as a person, a car or a
+watermark. With it on, a drag on a piece paints it red, Alt or **Erase** takes paint off,
+`[` and `]` change the brush and Esc puts it down; **Clear piece**, or *N areas kept out of
+auto-stitch · Clear* under the piece, takes it all off. The paint shows only while the
+brush is out; otherwise a small brush mark on the piece takes it up again. The areas stay
+with the collage (`exclude` on each piece, in the picture the stitch receives) and go with
+the next stitch, never into the saved picture.
+
+**Cut frames the saved picture, like a mat.** One frame over the whole collage, drawn from
+the cut kept or the pieces' bounds: drag an edge or a corner, or the inside to move it. An
+edge snaps to the pieces' sides, and Alt drags freely. What lies outside is dimmed while the
+frame is drawn; Enter or **Apply** keeps it, Esc or **Cancel** leaves the cut as it was.
+Kept, the canvas shows the pieces cut to it with a hairline round what the picture holds.
+Every piece stays whole and its own, and shows whole again while the frame is drawn.
+**Clear** takes the cut off, and a frame holding every piece cuts nothing. The cut belongs
+to the collage (`clip: {x, y, w, h}` in canvas pixels, one Ctrl+Z). The saved picture is
+the pieces within it at the same sharpness (`/inspect/compose` with `clip`), and a new cut
+makes the last saved picture out of date. Find reads a cut picture from its frame's corner.
+**Trim edges** cuts to the largest frame the pieces fill, read from them as drawn, in one
+Ctrl+Z; it rests saying why when there is no piece or no empty edge left.
+
+**Stitched pieces meet halfway.** Where two pieces a panorama stitch warped overlap, each
+point shows the one whose middle is nearest, so the seam runs down the middle of the
+overlap rather than along a frame's edge, where the lens bends most. Where that piece's
+warp left a corner empty, the pieces show as they stack. Pieces laid by hand, Planar
+stitches, and a stitched piece whose corner was pulled or that was turned keep their order.
+The canvas, the list's preview, the saved picture and Straighten's pictures all draw it
+so; a piece shows whole while it is dragged. Find still reads each point through the piece
+drawn on top.
+
+**A collage of one video is marked as that video.** When every piece is one video at an
+instant, or a frame saved from it, or a picture composed from them such as a piece straightened, the panel reads *From channel_departure · 0:01–0:03*;
+a collage whose pieces kept no instant, filed before instants were recorded, reads
+*From channel_departure* alone, as the server reads it (`engine/scenes._collage_video`),
+and **Mark to geolocate** marks the whole video; its arrow offers the stretch the pieces
+span, or the instant of a single piece. Once scenes hold passages of the video, the press
+marks that stretch and the arrow's Whole video is greyed, as in Inspect, and its time
+offers Whole video only as Inspect's kinds do. A collage of
+several sources is a picture: the
+press saves it first when it is not in the case as it stands and marks it whole, and
+saved again, its mark follows the new picture (`POST /scenes/mark`). Marked, or with its
+pieces already in a scene of the video, it says where the scene stands, with
+**Geolocate**, which opens the collage beside the video on the map, and **Make the
+proof**, which opens Inspect's chooser on that scene. A press on its scene's time unfolds its time
+under it: the video looping it in a small player, the pieces' frames as dots on its bar,
+and Inspect's time editor; Apply moves that scene's time alone
+(`PUT /cases/{id}/scenes/{draft}/time`), with Undo, and a time holding none of the pieces
+says the collage leaves the scene. A proved scene says Proved and
+opens its proof. On the server a collage of one video's frames reads back to that video
+like a frame (`engine/scenes.py`), so a proof resting on it alone states its scene. The
+rule holds at every depth, a cut of a straightened collage included. A picture filed before
+the pieces' instants were recorded takes them from the collage that exported it while it
+still lays out the same files, and with none to be found it still belongs to its video, at
+no instant: the proof sorts after the timed ones and its frame pins nothing on the bar.
+
+**Auto-stitch leaves out what is painted out.** Areas brushed out of a piece (a
+passer-by, a car, a caption) are never matched, read on the piece as it is cut, its crop
+included. Frames of one video are matched with the frames filmed just before and after them
+rather than with every frame, which is quicker and keeps a long pan straighter; a frame that
+matches none of them is tried against every piece before it is left in place. Each point of
+a picture answers one point of the other, so two unrelated pictures no longer stitch on
+chance matches. A hazy or flat picture is looked at again for detail before the stitch gives
+up on it, and the same pieces always stitch the same way (`POST /inspect/auto-stitch` with
+`exclude`; each placed piece answers with the `size` it was matched at, and each piece left out with `why`: `no-overlap`, `no-detail` or `off-canvas`).
+
 **Straighten lays a bent pan flat.** A pan stitched with its tilt a little off bends a
-level line into a slope or a smile. **Draw the line**, then click point by point along
-something level that crosses the view, such as a shore, a field's far edge or a road
+level line into a slope or a smile. **Draw the line**, in the bar over the canvas, then click point
+by point along something level that crosses the view, such as a shore, a field's far edge or a road
 along the valley. The line is a rounded curve through every point, running on to the
 pointer as the next click would make it; a point added between two others bends only
 the stretch around it, and past the line's ends the picture moves as the end does. The
 curve is drawn across the whole collage, so that shows before anything bends. A point can
 be dragged while the line shows, drawing or done.
 Ctrl+Z takes the last point back while the line shows; a double-click, Enter or Esc ends
-the drawing. **Straighten** draws the whole collage as one picture and bends it so that
-line comes out flat: every column of pixels moves up or down by what the line is off
-there, so each frame's own pixels follow the line and the seams a stitch matched stay
-matched. The bent picture is a new file in the case ("… straightened"), and it takes the
-pieces' place in the collage as one piece; Ctrl+Z puts the pieces back. A line coming
+the drawing; while it is drawn, the canvas takes the line's yellow at its edge and its
+corner says what to click. **Straighten** bends every piece by the same column shifts so that line comes out flat:
+every column of the collage moves up or down by what the line is off there, so each frame's
+own pixels follow the line and the seams a stitch matched stay matched. Each bent piece is a
+new file in the work folder, named after the collage and the piece ("Pan straightened
+00-00-02 Convoy clip"), and takes that piece's place in the same order, so a photo stays one
+piece (`POST /inspect/straighten`, every piece or none). Ctrl+Z puts the pieces back. Each
+bent picture records the file and instant it came from, so a straightened collage of one
+video still reads as that video. A line coming
 towards the eye curves in a pan for real, so it is no line to draw. Find reads a
 straightened collage's picture as one rather than frame by frame, since the stitch's own
 rotations are what bent it.
 
 **The export keeps full resolution without a setting.** It is a transparent PNG of the
-pieces trimmed to their bounds, enlarged until the sharpest piece is back at its own
+pieces trimmed to their bounds within the cut, enlarged until the sharpest piece is back at its own
 pixels, however small it sits on the canvas. It holds under 8192 px a side and 40
 megapixels in all, and the size it will have is written under Save to case.
 
@@ -1957,9 +2532,14 @@ zoom and rotation. Notes, arrows, boxes, ellipses, lines, freehand strokes, dist
 measures, polygons, **numbered markers and symbols** can belong to A, B or both.
 The last two are the Proof Maker's stamps, put down on the ground with one press
 and keeping the tool in hand: a marker counts a series per colour and starts back
-at 1 for the next one, and the symbol button opens the same grid of glyphs. Both
-are sized by their own number rather than by a line width, and a symbol drawn in
-outline takes a second control for how heavy that line is. Polygon drawing ends
+at 1 for the next one, and the symbol button opens Geo Proof's own picker, filed
+under Marks, Vehicles, Events, Places and People, every symbol drawn as a proof
+draws it, filled and haloed. The maps are seen from above, so a vehicle model is too
+and the picker's View switch stays away. A model lands nose up on the screen it was
+stamped on, and its size is its length. Both stamps are sized by their own
+number rather than by a line width, and one of the eight older symbols that takes a
+weight has a second control for it. Arrows, boxes, ellipses, lines and measures
+are dragged out or clicked at both ends. Polygon drawing ends
 with a double-click or Enter; Escape cancels. Select a mark to move it or edit its style,
 double-click a note to edit its text, and use Undo/Redo for annotation changes. A
 selected mark shows its corner handles, so its geometry is corrected where it was
@@ -1967,7 +2547,15 @@ drawn rather than deleted and redrawn; a note is dragged whole and has none.
 A box or an ellipse drawn on a turned map runs along that screen, not along north,
 and keeps the bearing it was drawn at. Any selected shape but a note or a stamp
 also shows a round grip above it: drag it to turn the shape about its centre,
-with Shift snapping to 15°.
+with Shift snapping to 15°. A vehicle model has the same grip past its nose: it
+turns on its point, the grip reads its heading and wind (`135° SE`), and Shift
+lands the heading itself on a multiple of 15°. The heading is stored in the
+`angle` a box keeps its own up in, as a compass direction, so a turned map turns
+the model with the ground and nothing new is written to disk. The models are drawn
+by a module loaded when the picker opens or a comparison names one, and an export
+waits for it. Every older comparison opens as it was: the eleven stamps draw the
+same pixels on screen and in an export, and a name this build does not know still
+draws as the pin.
 Every mark carries a wide invisible band along its outline, because a four-pixel
 arrow is a target nobody hits twice. That band is how a box, an ellipse or a
 polygon is picked and moved: its middle belongs to the map, filled or not, so a
@@ -2001,7 +2589,15 @@ Difference was a view of its own reopens side by side with Difference on. Export
 shared Views destination, named by the comparison and its two pictures' dates, and
 never over an earlier file. **Also keep it in this case** files the same image in My
 work under the comparison, stamped with the reading on screen and never replaced by a
-later save; asked on a comparison never saved, it asks for a name first. An optional
+later save; asked on a comparison never saved, it asks for a name first. **To Post**,
+beside Export copy, keeps the export picked in the case the same way, one file each
+(the PNG, the Blink or Slide GIF, the evolution's GIF or its sheet), and opens Post on
+a Compare post carrying it, told the comparison's name, its dates as before and after
+(the left picture's and the right one's, an evolution's first and last day) and the
+credits under the image. A picture with no single date, like World Imagery's mosaic,
+is a side the post leaves as `?` for the analyst to complete. A comparison never
+saved is saved first, named after its place and days as for a note, and the same image
+kept before is cited again. An optional
 ground-anchored frame cuts any export to the
 chosen area, while Full view remains the default. The frame keeps the bearing it was
 drawn at: turning the camera turns it with the ground rather than reshaping it, and
@@ -2030,8 +2626,10 @@ footer, the last one held three times as long, at the pace chosen; a sheet lays 
 pictures out in rows under one scale bar. Only the marks set on both sides are drawn,
 reference layers and the Difference stay out, and the tones are the archive's. A
 picture with no imagery, or with the same pixels as the one before, is left out and
-the toast counts it. **Stop** ends it between two tiles. An evolution is written to the
-Views destination only, never kept in the case. Tile captures wait
+the toast counts it. **Stop** ends it between two tiles. Export copy writes an
+evolution to the Views destination only; To Post keeps it in the case under the
+comparison (`POST /compare/sessions/{name}/evolution` for the GIF), with the days it
+plays. Tile captures wait
 for loaded frames and reject incomplete tiles. Google Maps JS uses the
 user-triggered Azimut Capture extension and retains its on-map credits.
 
@@ -2063,7 +2661,11 @@ and its bundled pictograms, and nothing is refreshed afterwards. A file or a cop
 fetches no external icon; a My Maps link is read once, its web pictograms with it,
 and the layer keeps no tie to the map.
 The name offered is one no layer of the case has yet ("My layer 2"), and **Track
-over time** can be switched on there, from the start.
+over time** can be switched on there, from the start. A layer made from a sheet (Sheet
+section, *Show on a map*) says so unfolded, *From the sheet “Vehicle register”*, with
+**Update from the sheet** and **Replace my edits**; folded or not, its row says *The sheet
+changed* with **Update the layer** once the sheet moved on. The Map asks when it is shown
+and when the window comes back.
 
 The section and its rows fold like **Added layers**; the pencil opens the editor,
 the trash removes a layer, and the grip changes its stacking order. Keyboard users
@@ -2096,9 +2698,17 @@ Shift-click adds to the selection, and a click on bare ground lets it go. Only w
 is picked drags, and an area only by its edge. A drag that starts anywhere else
 pans the map, so a pan never carries a feature off. Dragging moves the whole selection with it, the map does
 not pan under the drag, and the toast offers **Undo**. What is let go is drawn where
-it landed at once and saves behind; a move the layer refuses goes back. Ctrl+Z takes back any edit
+it landed at once and saves behind; a move the layer refuses goes back. A picked line's
+or area's name written on the map is dragged the same way, the grab hand showing over it,
+and written where it is let go, centred on that point: a click on a name picks its
+feature, a drag from the name of one not picked pans. The place is the feature's own
+(`label_at`), one for every day of a layer followed over time; a move with no date
+carries it along, a move dated to one day leaves it where it was put. The Map, a plate,
+the globe and a notebook's map write the name there; a name nobody moved stays where the
+map puts it. On the globe, which writes only names put by hand, such a name drags too.
+A point's name stays under its marker. Ctrl+Z takes back any edit
 of the session, one step at a time (an added marker, a restyle, a status, a reshape, a
-move, a removal, a merge, a split, a group made, its settings, an **Ungroup**), and
+move, a name placed, a removal, a merge, a split, a group made, its settings, an **Ungroup**), and
 Ctrl+Shift+Z or Ctrl+Y makes it again. Pressed while an edit still saves, it waits for
 it and takes that one back; while a shape is drawn Ctrl+Z takes its last point. **Select an area** draws a
 free loop round what to pick; Shift adds. Delete removes the selection, with
@@ -2141,10 +2751,14 @@ after it and numbered. Both offer **Undo**.
 
 **Style** opens one palette, the same in the bar, the sheet, the right-click menu
 and a group's settings: the styles the layer already uses first, then the
-colours, then four plain symbols and sixty-two round pictograms drawn locally in
+colours, then four plain symbols and seventy-one round pictograms drawn locally in
 the chosen colour (a filled white silhouette on the disc, dark on a pale one),
 laid out by theme (Markers, Sources, Events, Forces, Vehicles, Places) with a
-search by name, theme or keyword. Each pick applies at once and the palette stays
+search by name, theme or keyword. Among them are smoke, a firing position, a launch
+point, a flare, a group, a person seen from above (it turns with its direction), an
+uncrewed boat, a fortified position and anti-tank obstacles, beside the bunker and
+the trench; Geo Proof's picker offers the same pictograms, apart from the source and
+vehicle ones. Each pick applies at once and the palette stays
 open for the next. With nothing selected it sets the next markers and the group
 they go into; with a selection it restyles it and can move it to another group. A
 group with one style draws every feature in it, so a pick on its features
@@ -2200,7 +2814,14 @@ view; a feature picked on the map unfolds its group and brings its row into view
 Several features, or one whose row the search or a folded group hides, open it above
 the list. It holds its style and name, then sections that fold to one line saying
 what they hold, the ones opened staying open from one feature to the next.
-**Evidence** shows the case item a marker follows. **Status**: for a marker, **–**
+**Evidence** shows the case item a marker follows. **Picture** sets a file, a capture
+or a proof of the case its card shows, the marker keeping its own point. Folded, it names
+the one set; open, it lists first the pictures holding the feature's number on its own
+(a feature "#7" is offered "Vehicle 07" and "#7 M-ATV", never "17"), else the newest, and
+**Find a picture by name** looks through the rest. A press or Enter sets one, so a layer of
+sixty vehicles is linked one press each, the section staying open from one feature to
+the next. The one set shows small with its name; a press opens it, **Change** picks
+another and **Remove** takes it off. **Status**: for a marker, **–**
 (nothing said, the first choice, since most markers are no building), **Damaged** or
 **Destroyed**, drawn on the map as a stroke or a cross across the marker (a line or
 an area has no status); beside it how sure, **Sure**, **Likely** or **Claimed**, a
@@ -2218,7 +2839,9 @@ names what the feature sets of its own while folded and stays as it was left fro
 one feature to the next: a marker's **Size**, a line's **Width**, **Dash** (solid,
 dashed, dotted) and **Arrow** at its end or both, an area's **Fill** (filled,
 hatched, or its outline only) and the fill's strength, and its **Name** on the map,
-as its group says, shown at a size of its own, or hidden. Each slider says its
+as its group says, shown at a size of its own, or hidden. Under it, a line's or an
+area's sheet says **Name put by hand** with **Back to the middle**, which gives the
+place back to the map, or that the name can be dragged on the map. Each slider says its
 value, quieter while the group sets it, and **Reset** gives it back to the group.
 Every row says what it does when the pointer rests on its name, as a group's
 settings and the layer's menu do; the words live in one module the sheet, the
@@ -2289,8 +2912,9 @@ off behaves as above. On, the layer's row and its editor read it at one moment
 on a cursor: a tick per day that holds a change, steps to the one before and the next, **Today**,
 and a calendar, which offers no day after today: a state is what was seen. The
 cursor is always on a day of the calendar, today on the layer's clock until it is
-moved, never on a "now" that would slide to the next day. The axis
-writes its first and last change under it. Every map reads the same cursor, which
+moved, never on a "now" that would slide to the next day. Dragged, it catches the
+change nearest the pointer. The axis writes the days its ends stand on under it, the
+first change and today, with their years when it runs over more than one. Every map reads the same cursor, which
 is never stored, so a layer opens on today, and opening the editor puts it back on
 today wherever an earlier press left it and holds that moment while it is open: an
 edit made just before midnight stays on its day, and on a layer dated to the minute
@@ -2399,8 +3023,9 @@ these again, except a field rewritten by hand in the marker, which stays the
 analyst's. A file marker made before its proof becomes the proof's on that save,
 and a second marker of the same geolocation in one layer goes, kept for Undo. Its
 sheet opens on the footage, then the proof, each picture opening it; the
-marker's card on the map shows the same two. A case item can be shown in several
-layers without another case entity.
+marker's card on the map shows the same two. A picture set in the sheet's **Picture**
+shows instead, whole across the card, on every map that draws the layer and in a note's
+map. A case item can be shown in several layers without another case entity.
 Geo Proof's coordinate rows offer the same from the proof. A point's ⋯ goes a
 step at a time: the case's layers, the one used last first; then the layer's
 groups, when it has several; then, for a group whose features each have their own
@@ -2409,8 +3034,8 @@ a group in one colour, its icon alone. A group with one style takes the point at
 is, and **New layer…** makes one and opens it. A proof with unsaved changes is
 saved first, and a point the imagery only proposed is checked on the map first. Under the point, each
 layer it is in reads as one line, with **Open** for the marker on the map and ×
-to take it back out, with Undo. The same ⋯ makes a later point the conclusion or
-removes it.
+to take it back out, with Undo. The same ⋯ makes a later point the conclusion, and
+the trash beside it removes that point.
 
 **Remove from this layer** in the popup or editor removes a marker and offers
 **Undo**. Popup actions use compact icons with accessible names and hover labels.
@@ -2460,11 +3085,18 @@ the same set back behind its own switch (`links.PRODUCED_HERE`). Locate has noth
 either, and the row's own actions are gone: a file is renamed, filed and deleted
 in Media.
 
-Pressing a media row, or its mark on the map, plays the file **in the panel, in
-place of the list**: the footage is read beside the imagery it is being matched
-against, and a window over the map would hide the half being compared. The marks
-stack like any other, so one press opens every file on that metre; `←`/`→` walk
-them, the count says where you are, and `Esc` brings the list back. A focused
+Pressing a file's mark on the map opens its card, and the file plays at the top of
+it: a photo whole, a video with its controls, loaded only when it is played, each
+in its own shape once the browser knows it, so a phone video stands tall (up to
+320 px) rather than being cut to its middle. A stack of files plays one at a time, the count and two arrows beside its name, with
+why it stands there and **Open in Media** under it, and the work filed on that
+point (a place, its proof's dot) listed below. A card too tall for the room around
+its mark slides the map just far enough to show it whole, clear of the bar along
+the map's bottom. **Play beside the map** takes the file on screen to the panel,
+the video from the moment it was at: the footage is read beside the imagery it is
+being matched against. Pressing a media row plays it there directly, **in the
+panel, in place of the list**, with every file on that metre; `←`/`→` walk them,
+the count says where you are, and `Esc` brings the list back. A focused
 video keeps its own arrows for seeking. The card carries the file's name, its
 point, why it stands there, and the ways out: **Open in Media**, one button
 per proof built on it, and **Add to a layer**, the same step-by-step menu as a
@@ -2490,10 +3122,20 @@ point is where the camera stood, at most one per proof; the others are what the
 footage shows. Nothing in a composition can answer that, which is why it is asked
 rather than guessed. A capture files nothing: ten are taken while hunting one
 roof, and the point is worth minting once, where somebody commits to it.
-Settings → General → Proofs saves them outright or has the composer ask; a point
-the case already holds is neither filed twice nor asked about. Only the first
-point is looked up at save — the rest wait for Locate rather than holding the
-save for a lookup each.
+They are filed without a question, and a point the case already holds is not
+filed twice; the save's toast says **On the map**. Only the first point is looked
+up at save — the rest wait for Locate rather than holding the save for a lookup
+each.
+
+**A proof's place under its footage stays out of sight.** It is how the file
+behind the proof stands on the map, and the Media layer already draws that file on
+the point, with the proof's white dot on its mark: listed under Places or drawn as
+a drop too, it would be the same point twice. It leaves the saved index, so the
+Places list, the map, the search and the extension's Points tool all skip it, with
+the Media layer off as well. It stays in the graph, named and moved through its
+proof. A place saved by hand stays in sight whatever stands on it, and so does the
+place of a proof with no footage (captures only, a sheet row), which nothing else
+draws (`satellite.behind_its_file`).
 
 A row the enrichment proposed from a file's GPS carries a `suggested` chip and an
 **accept** action, on the row and in the search modal, so the point is settled
@@ -2517,8 +3159,9 @@ from the map.
 Map chrome sorts into four kinds, each with one place, and a tool declares
 which it is (`lib/map/tools.js`) rather than adding a button somewhere.
 
-- **Modes** — what the pointer does: measure, grid search, sun & moon, and the
-  capture marquee, which is armed from the Capture button rather than from a
+- **Modes** — what the pointer does: measure, align, grid search, sun & moon, and the
+  capture marquee, which is armed from the Capture button (it starts on Capture an area, the
+  centred frame one choice away in its arrow) rather than from a
   toolbox. Exactly one is ever armed: arming any of them closes the rest, and
   Escape disarms whatever is. They sit in the **rail**, a column floating in the
   map's top-left corner with the zoom buttons stacked under it, grouped by a
@@ -2542,6 +3185,13 @@ which it is (`lib/map/tools.js`) rather than adding a button somewhere.
   of the four corners, over the map, clear of the map's own controls and kept
   there as the map changes size. The place it is in sets it free. All of it is
   session-only, like the window.
+  **A scene being geolocated opens its video here**: in the window already open on
+  that clip, or a new one, paused where the scene starts. The scene is marked in the
+  colour Inspect's bar draws it in: a band over each passage and a pin at each instant
+  on the player's bar, a strip along the window's foot at rest, and a dot in its header. A pin in the player goes
+  back to its start. Nothing loops. A picture marked to geolocate opens the same way,
+  in the window already on it or a new one, with the scene's dot in its header and
+  nothing to mark or cue.
 - **Its settings** open in the rail's one **panel slot**, beside it. One mode is
   armed, so one panel is open; a panel cannot cross another or the map's own
   controls.
@@ -2610,6 +3260,12 @@ their switch rests while 3D is on, and comes back with it. The globe is the only
 3D view: a browser without WebGL2, or one that loses it, has none, and the 3D
 switch greys and says why.
 
+Past 85.05° the imagery stops, and through the hole at each pole the globe shows
+its own inside. The northern one holds a small surprise for whoever dives into it
+(`tools/satellite/NorthPole.svelte`, read by `lib/globe/northPole.js`): it only lays
+things over the globe, writes nothing, sends nothing, never shows in a capture, and
+hands the camera back over the Arctic.
+
 **How much the 3D draws is this computer's.** Settings → General → 3D views offers
 Full, as the 3D always drew, then Balanced and Light for a slow graphics card or
 little memory (`lib/quality3d.js`). They split the globe's tiles later, draw fewer
@@ -2636,13 +3292,26 @@ screenshot gets neither, since its coordinates describe the map view at filing
 time rather than the picture itself. What was drawn is written into the
 capture's provenance.
 
+A capture is the imagery alone until **Layers on the map** is ticked beside it, which
+is remembered the same way. Then it is the map as drawn, flat or tilted: the borders,
+roads, names and other overlays, the analyst's own layers, and the case's places, files
+and leads painted where the screen shows them, with the marker. Every source drawn
+adds its credit to the line under the picture, the overlays' as the catalogue states
+them and a followed layer's as its source asks, and the capture records the layers it
+carries (`layers`, the analyst's by name), which its details list, so it is never read
+as the imagery alone. It is taken at screen resolution, so 2× and Max rest while it is
+ticked and say why. Looking straight down it can still carry the scale bar. A map
+with nothing laid on it is captured as the imagery, and a Google basemap, grabbed
+from the screen, does not offer the tick.
+
 **Figure** sits in the same menu while Sentinel-2 is on, in its first row beside
-Capture and Select area, since it is a third thing to take off this map rather
+Capture and Capture an area, since it is a third thing to take off this map rather
 than a setting for the other two: the same ground on the day already chosen,
 through the layers you pick, each panel captioned and filed as its own capture.
-It opens in Geo Proof with its credit line written — the day, the point and
-Copernicus Sentinel-2 L2A — ready to annotate. Up to eight panels, one to four
-per row, each layer once, at the capture size the menu is set to. The chip is
+It opens in Geo Proof with its credit line written — the day, the point,
+Sentinel-2 L2A and the credit Copernicus asks for, with the year — ready to
+annotate. Up to eight panels, one to four per row, each layer once, at the capture
+size the menu is set to. The chip is
 never greyed: what a figure still needs is said in the dialog, where it can be
 read and acted on — an undated map has nothing to build from and says so instead
 of the panels, and a configuration with fewer than two layers says where another
@@ -2667,15 +3336,30 @@ nautical), and its measures wait, hidden, while it is closed.
 The panel shows the selected measure in large. A line of two points takes an
 exact length or bearing typed in place, in any unit or as a wind, and can be used
 as **Ring** (up to five circles round A, each as wide as the line), **Cone** (what
-a camera at A facing B takes in, its opening set), **Shadow** or **Viewshed**. A
-shadow is drawn from an object's foot to the tip of its shadow: its direction
-names the hour the sun stood opposite on the picture's day, and its length the
-object's height at that sun, for level ground seen from overhead. A picture with
-no day asks for one. A viewshed fills the ground in sight from A out to B, 30 km
-at most, on bare earth without buildings or trees. **Keep** puts the measure in
+a camera at A facing B takes in, its opening set) or **Viewshed**. A viewshed
+fills the ground in sight from A out to B, 30 km at most, on bare earth without
+buildings or trees. **Keep** puts the measure in
 one of the case's layers, named by what it reads, its points in the notes, and
 **Copy** puts the same text on the clipboard. The panel folds to one line, what
 the measure in hand reads, and stays folded until it is unfolded.
+
+**Align** is the Measure tool's lines in a seat of their own, since finding where
+a camera stood is not measuring. Two clicks on two things lined up in a picture
+make an alignment: the line through them, run on 20 km past both ends, or past
+one, as far as is typed. The camera stood somewhere on it, on the side of the
+nearer thing. It follows the great circle, not a straight line on the flat map.
+**Within** sets how far off true, up to 5°, the two things may line up in the
+picture, and lays the band the camera may stand in either side of the line: the
+ground from which the two things are seen that far apart, which opens at that
+angle by the nearer thing and widens faster the closer together they are. Where
+the band stops ruling anything out short of the run, the panel says how far out.
+Each new alignment takes the run and tolerance last set, drawn while its second
+point is aimed. Alignments cross along their whole run, though not at a thing two
+of them share, and from three on a dashed ring circles where they meet. The panel
+says how far apart the crossings lie and copies their middle. Escape lets go of
+the alignment in hand, then puts the seat away. Alignments keep, copy and go into
+a note as measures do, share the Measure panel's units, and wait, hidden, while
+the seat is closed; Measure does not show them.
 
 **Ground** reads the heights under a line. The flat map asks the relief server
 only once the switch is on, and remembers it; in 3D the relief is read anyway, so
@@ -2694,7 +3378,19 @@ or brings it back.
 
 Underneath, the **status line** reads where you are (coordinates, the ground's
 height in 3D, zoom) on the left, and carries the two acts that take
-something off the map — Save place and Capture — on the right. What marks the
+something off the map — Save place and Capture — on the right. **Save place drops a pin
+where you click** rather than filing the map's centre: once pressed, a pale pin follows
+the pointer to show where the click lands. The pin asks for its name in a field beside
+it, and Enter saves it as a place, which ends the mode, as Escape does; Save waits for a
+name, since a place with none only reads as its coordinates. Notes, folder and relations
+are the place card's. The pale pin, the pin waiting for its name and the place saved are
+one mark, a red drop with a white heart (`lib/mapMarkers.placeMark`). While a scene is
+geolocated the button reads **Drop a lead** with
+the scene's dot, the pale pin is the next lead with its number, and each click drops one
+with nothing asked, until Escape or the button again; the right-click's *Save place here…* reads
+*Drop a lead here* then. A lead is dragged to move it, and clicked to centre the map on
+it and pick it, ringed in white: `Delete` (or Backspace) removes the lead picked, and
+`Esc` or a click elsewhere lets it go. What marks the
 point, and whether that point is the map's centre or a pin dropped somewhere,
 is one small menu beside them: both are set once and the two acts are pressed
 all day. The engine's scale bracket reads under the coordinates, where how far
@@ -2900,6 +3596,25 @@ body is under the horizon. The anchor is a point and not the map centre, so pann
 leaves the path alone. Coords & Sky opens the same mode with its own point, date
 and time, and hands over no computed value.
 
+**Read a shadow**, under the anchor, is there for when it is wanted. Its two
+clicks are the foot of something and the tip of its shadow; on imagery with a day
+of its own the panel's date moves to that day, the one the shadow was cast. The
+foot click moves the anchor there, keeping the hour, so the sun's ray and the
+shadow make one line through the foot: the sun on one side, the shadow on the
+other. The tip is an arrow pointing away from the foot. While the tip is aimed or
+an end dragged, the hour and the height are read off the day's curve beside the
+hand and the sun's ray swings opposite; a direction no hour casts turns the line
+grey. The shadow's direction names the hour the sun stood opposite, its length the
+thing's height at that sun, for level ground seen from overhead, and the slider
+goes to that hour. A day the sun crosses that bearing twice gives both hours, each
+pressed to put the slider on it. A shadow no hour casts stays grey, and the panel
+says between which bearings that day's shadows fall; when the shadow the other way
+round has an hour, **Swap the ends** reads it so. Its ends drag, and it is read
+again where they are dropped, or on another date. Imagery with no day is read on
+the panel's date, and the panel says so.
+Escape lets go of a shadow half put down; a whole one waits, hidden, with the
+anchor. It copies and goes into a note.
+
 **Coords & Sky opens on the point the map is on.** The map publishes the point it
 records — its moved pin, else its centre — once it has been moved off the view it
 opened at, and the tab converts that point rather than opening on an empty field.
@@ -2914,19 +3629,30 @@ somewhere else, and a tab still reading the point before it answers about the wr
 ground. Between two moves the field is yours — what you typed, or the point you
 picked out of the case, stands.
 
-The saved-work layer answers two questions under its own switch: **what kind**
-(Media, Places or Captures) and **which folder**, offered only where the
-case has more than one to choose between. They are the Saved panel's own
-filter, so a map read here and the panel beside it can never disagree about
-what the case holds, and the layer's count is what is drawn rather than what is
-filed. It is on in a case that never switched it off, on the Media
-position, and its switch is kept per case with the other layers.
-Places draw as outlined pins, captures and screenshots as filled ones, located
-files as white-ringed ones, items at the same spot collapse
-into one counted mark, and clicking a mark of saved work opens a card
-with its preview, provider, dates and note. A mark of files has no card: it plays
-them in the panel. A mark whose capture carries proofs
-wears a dot up-left, and its card names the count. Hovering a card, a tree row or a search result
+**The case's points are two layers, Places and Media**, each switched on its own and
+both on in a case that never switched them off (`lib/geoTree.js`, casePoints): the
+places saved in the case, so a place dropped is seen at once and its layer comes back on
+if it was off, and the photos and videos where they were placed, whose index is read
+only once that layer is on. Captures are not drawn on a map: they are listed in the
+Saved panel, and a scene's in its pill. Places ask **which folder** under their row,
+offered only where they sit in more than one, and each row counts what it draws. A map
+kept with the old Saved work layer opens with both. The switches are kept per case with
+the other layers. A **Names** switch, a small *T* on the Places line before its count,
+off until pressed and kept per case too, writes each place's title under its mark, cut
+past 28 characters, and "3 places" under a stack of them; Compare, Detect and Horizon
+carry it on their Places line too.
+A scene's leads are counted beside its two counts wherever a scene is (the To-do, the
+pill, Inspect's Scenes tab, Geo Proof's strip), by a pin, once it has some.
+A place draws as a drop in its own colour, red until one is picked, with a white heart,
+or the count of a stack of places in it, which wears its newest place's colour. The
+place's card picks the colour from the palette a layer's style uses: the plain colours,
+those picked lately and a code typed or pasted. It is kept on the place (`attrs.color`)
+and the extension draws the same drop. Located
+files draw as white-ringed teardrops, items at the same spot collapse
+into one counted mark, and clicking a mark opens a card
+with its preview, provider, dates and note; the files on it play at its top. A mark
+whose place a proof concludes on, or whose capture a proof was built from,
+wears a dot on its shoulder, and its card names the count. Hovering a card, a tree row or a search result
 lights the others.
 
 A card also holds the point's relations. The Saved index carries their count only,
@@ -2951,6 +3677,38 @@ and it replaces whatever said how precise the point was — its earlier shape, o
 the circle a radius drew. The panel names what it is replacing before Save, and
 a radius typed back over a traced shape asks in Details before dropping it: the
 map draws one of the two, so a place states its precision once.
+
+A shape already traced opens with its corners: **Edit footprint** on the card. Each
+corner is dragged to move it, the dot halfway along a side is dragged to add a corner
+there, and a corner clicked is picked for `Delete` to remove (Backspace takes the last
+one back). A click on the map adds a corner after the last.
+
+**A zone is saved in one go.** Save place's arrow (▾) offers **Save place** and **Save
+zone**: the zone's corners are clicked on the map and its name typed in the panel, and
+Save files a place with its area and its point inside it (`POST /satellite/place` with a
+`footprint`, marked `zone`). **A zone is drawn as its area, with no pin**: the shape in
+the place's colour, red until it is given one, outlined and lightly filled, its name on
+its point under the Names switch. The point stays, read by everything that reads a
+place, and is where its card hangs. Zoomed out until the area spans less than 16 pixels,
+a small square of its colour stands in for it, so it never vanishes from the map. A pin
+whose precision was traced keeps its drop, as does a stack holding a zone. Its card says
+**Zone**. A click inside a place's area opens its card, while no tool owns the map's
+clicks, so a measure or a pin dropped inside a zone still lands. Move place carries a zone
+as its own outline, its point under the hand. A zone reshaped away from its point takes
+the point along rather than being refused.
+
+**A place's card moves it.** **Move place** picks it up: a page cannot put the
+pointer on the point, so the map slides until the point is under the press, a pale
+copy of the pin follows the pointer, and a click puts it down while the old mark
+waits faint where it stood. `Esc` leaves it there. Saved, the place takes the new
+coordinates, its traced footprint moves by the same offset, a place still named by
+its numbers takes the new ones, and its country is looked up again; the files and
+layer markers standing on it follow, since they read its point. A toast offers
+**Undo**. A point a proof states is moved in the proof, which keeps its coordinates
+in its spec and prints them on its export: there the button opens the proof
+instead, and the server refuses the move (`POST
+/cases/{id}/satellite/places/{entity}/move`, 409). So does a point another place
+already stands on.
 
 **The place dialog hands over to the full editor.** Title, folder, note and
 *Relations* are what an analyst fills at the moment of saving; how precise the
@@ -3038,7 +3796,8 @@ Settings → General → Map tabs turns it off, and each tab keeps its own camer
 
 **Every map offers the same layers.** Satellite works them in its panel. Compare,
 Detect and Horizon's small map list them in a **Layers** menu with the Map's own
-rows, an eye each, under headings that fold: Reference, Events, Case, then the
+rows, an eye each (open in the accent while the layer is drawn, crossed out while it
+is not), under headings that fold: Reference, Events, Case, then the
 Map's own two, My layers (drawn in the case, listed once there is one) and Added
 layers (imported). A folded heading stays folded the next time the menu opens. Each map keeps
 its own switches, so a layer is drawn only where it was switched on. **A case opens
@@ -3046,8 +3805,8 @@ again on the layers each map had on**, kept per case in the browser, never in th
 case or the settings backup; a case that never switched one opens on that map's
 defaults. The fires and the night lights are not kept: they show a day, so each
 session starts with them off. A deleted case takes its kept switches with it. A layer that
-asks a question shows its settings under its row once it is on: Saved work asks
-Media, Places or Captures, on Media first as on the Map. The fires
+asks a question shows its settings under its row once it is on: Places asks which
+folder, as on the Map. The fires
 and the night lights start on the day of the picture on screen where the map
 knows it, and on the last 24 hours and the last night where it does not. Added
 layers are added and worked in Satellite; the app reads each one once, and only
@@ -3078,13 +3837,21 @@ trace, Find's area and alignments, the mode) is kept in the case and offered
 at the foot of that map: **Resume** lays it back, **Discard** lets it go, and
 anything started instead replaces it. Work a saved view or a search keeps is
 not offered; Open has it. A link that names a viewpoint still stands there.
+**Add reference**, the image seat in the view's top-right corner under how the
+ground is drawn, as on the Map's rail, opens the Map's reference windows over
+the view: the same picker and windows, in the same session list, so a window opened on the
+Map is there too. Each tab draws them only while it is on screen, so a clip
+never plays twice. Docked, the view narrows beside them; pinned, they keep clear
+of its band, its corner controls and its ruler.
 
 The inspector under the small map is grouped by what is asked of the view.
 **Measures** holds the marked point and the ground clicked in the view.
 **Viewpoint** holds where the eye stands and how high, then the camera: its
 width, the frame, tilt and roll. **What the view shows** holds summit names,
 ridge lines, buildings (marked Beta), the sun and moon, the haze and the
-nearest ground drawn. In Overlay, the **Photo** group says everything about
+nearest ground drawn. The view's credit line and every picture of it name the
+building sources drawn as each asks: 3D BAG's makers, Overture and OpenStreetMap
+under ODbL with the copyright page's address in print, 3D-GloBFP's paper. In Overlay, the **Photo** group says everything about
 the photo: its file (another one, or none), what the file says, the lens's
 curve, the trace (undo, clear), what you know about it for Fit, and the places
 Fit found when none stood out. The band over the view keeps what is done on
@@ -3185,7 +3952,8 @@ distance is searched only on ground that far, which also sets how far the turn
 is read and how fine the grid is; lines given none are kept off the ground at
 the eye's feet. A collage of a pan Azimut stitched is read frame by frame, each
 frame through its own camera at the stitch's lens, held level as the collage is
-laid (the stitch's own level drifts on a few frames). The lens or span a stitch
+laid (the stitch's own level drifts on a few frames). A frame cropped before the
+stitch is read through the crop's camera, the picture the stitch solved. The lens or span a stitch
 says is what joining the frames worked out, so Find searches it 20% either way.
 Looking from a place a
 search found lays the photo as the search read it: a collage's frames, or a cut
@@ -3314,13 +4082,24 @@ lying off the terrain says by how much on a red badge ("2.4° above the land",
 view names every line it draws, the terrain's own ridge lines and the eye's
 level included. **Details** (D) adds the band the terrain's skyline may be off
 by (wide over a near ridge), the cuts and the pairs' letters, which also show
-while a tool is out. **Side by side** draws the photo above the terrain through
-the same frame, on demand, with a line down both that says the direction under
-the pointer, and saves the pair as a picture. A collage cut for a search shows
-its terrain **Piece by piece**, as the search read it: each piece through the
-camera the search found for it, the seams dashed on both, and the piece under
-the pointer says how far it was turned, tilted and rolled. **One camera** shows
-the terrain whole, and the picture saved is the one shown.
+while a tool is out. **Side by side** splits the view in two, live: the photo
+alone above, with its trace and nothing round it, and the terrain alone under
+it at the same size, with its names, its ruler, the trace laid on it and how
+its ground is drawn in its corner. The view's one engine draws the terrain, the
+page draws the photo, straightened as the view shows it. In either half a drag
+moves and the wheel zooms; the hands are greyed, since the photo is matched in
+one view. The bar between the halves, its buttons together under the photo's
+middle, starts **Locked**: the photo and the terrain are looked at through the
+same loupe, so whatever one half does, the other does, and a hill in one stands
+straight under it in the other. **Unlocked**, each moves alone, the terrain
+turning freely from the same eye, and locking again puts it back under the photo
+where the photo was left. A line down each half follows the direction under the
+pointer over the other. The bar saves the pair as a picture through the photo's
+frame, and Escape or its × goes back to one view. A collage cut for a
+search adds **Piece by piece**, a still of its terrain as the search read it:
+each piece through the camera the search found for it, the seams dashed on both,
+and the piece under the pointer says how far it was turned, tilted and rolled.
+**One camera** shows the terrain whole, and the picture saved is the one shown.
 
 Horizon offers these controls and the place search on its large map and in
 Find, including its three-column view. The small map
@@ -3393,6 +4172,25 @@ without a reload, and the same the other way round. A sweep worked from both
 keeps both hands' marks: what is written is the cells that were marked, never the
 grid around them. A grid discarded elsewhere closes here and says so.
 
+**The extension's panel lists the scenes to geolocate** under its Capture, open while
+none is being geolocated, folded to one row behind the pill while one is, and absent
+when there are none (`GET /api/ingest/scenes`). Geolocate there
+(`POST /api/ingest/geolocating`) holds the scene's video over the other site's map,
+paused on the scene and each of its passages marked on its bar in its colour, and a pill names it, counts
+what it was given and stops it. Each row, and the pill, carries the scene's two counts as
+the app's do: the map's captures by the map's icon, its video's frames and collages by the
+video's, a picture giving itself by the picture's, a count at 0 greyed, a row's pip marking
+where it stands and the hover saying it all in words (`extension/maptools.js` mirrors
+`lib/sceneCounts.js`). While it lasts, every capture filed in the case is attached
+to it, the panel's included, and the capture's report says *Attached to “bridge?”*. A
+picture reads *Whole picture*, with an image on its file's line, and Geolocate holds the
+picture over the map with the scene's dot and no bar. The pill counts with the same pulse
+as the app's, dots the scene in its colour, and offers **Make the proof**: the app's tab
+comes to the front on Inspect's chooser for the scene, opening its case first through the
+usual question about unsaved work, or a tab is opened at the paired address when none is.
+Nothing is written from the map page. The extension's reference window carries the app's
+pin back to the scene's start, beside the frame steps.
+
 ## Detect
 
 **Detect sweeps ground and comes back to it.** It is its own tab rather than a
@@ -3432,8 +4230,8 @@ Satellite's point menu, cut to what Detect can do:
 copy the point, **What is here?**, **Measure from here**, **Centre the map here**,
 **Compare here…** and **Open in…**, which lists Satellite and Compare first. While a finished run is under review, a point
 inside one of its areas also offers **Add candidate here**, for a hull the
-detector missed. The ruler under the compass, or `M`, measures a length: drag
-from one end to the other, then drag either end to adjust it. The label reads in
+detector missed. The ruler under the compass, or `M`, measures a length: click
+both ends, or drag from one to the other, then drag either end to adjust it. The label reads in
 the units set in Settings. `Delete` drops the selected measure and the bin beside
 the ruler clears them all. Measures are a scratch aid and are not saved. Taking
 the ruler up lets go of an area or a candidate being drawn, and drawing one puts
@@ -3504,36 +4302,88 @@ else, because the answer changes every question after it:
   and showing frames the ground it covers. The layers button beside them snapshots
   what was kept or pinned into a SAT layer, a routine's heading into its one layer;
   a run with nothing kept says so and stays greyed. A change spans its two passes
-  in that layer, so its date filter finds it in any period between them. A group
-  folds shut from its heading; its colour square changes the routine's colour
-  and its saved map overlays. A one pass has its own small colour square, which
-  changes that run's saved map overlay.
+  in that layer, so its date filter finds it in any period between them. A
+  routine's group opens folded to one line: a sparkline of its passes, its last
+  pass and what it found, the reference it compares against said once, and how
+  many candidates wait for review; that line opens its dashboard. Unfolded, each
+  run reads as its day and its count. **One passes** opens unfolded. A group
+  opened or shut stays so until the app is closed. Its colour square changes the
+  routine's colour and its saved map overlays. A one pass has its own small colour
+  square, which changes that run's saved map overlay.
 - a **routine** is a place you come back to. It keeps its areas, its analyzer and
   what each pass compares against; it is run again whenever there is a new pass,
   and it remembers what it found.
 
-A routine's card carries what it is for, its analyzer, its areas, its rule and
-where its last run stands: the day of the pass it swept and how many candidates
-are still to review, or how far a working one got. The play button opens dates
-in the dock, **Run all** queues idle routines with their saved rules, and the title
-opens the routine's own page. **Analyzers** is where the things a detection looks
+A routine's card carries what it is for, its analyzer, its areas, its rule, a
+sparkline of what each pass found and where its last run stands: the day of the
+pass it swept and how many candidates are still to review, or how far a working
+one got and how many more wait behind it. Past ten days without a pass read, the
+card says so. The play button opens dates in the dock, **Run all** queues idle
+routines with their saved rules, stop halts every run of the routine, and the
+title opens the routine's own page. **Analyzers** is where the things a detection looks
 for are made.
 
 An open routine or run is drawn once, in each area's own colour, by the same
 read-only overlay the list uses; the editable canvas belongs to the wizard and the
 Areas tab. Hovering a routine draws its areas heavier.
 
-A routine's page leads with **Findings**: every candidate it has kept, as a pin or
-just here, newest run first, each marked **Pinned** or **Kept here** and a press
-away from the evidence it came from. **Runs** beside it lists its passes, each
-opening its own review. Opening any run shows only that run's saved overlay;
-Back restores the saved eye states from before the review. **Run routine** opens dates in the right dock, with A and B
+A routine's page reads its finished runs together (`lib/map/detectSeries.js`,
+`GET …/followups/{id}/series`) and keeps the column light. Its head says when it
+last read a pass. Under it, four figures (passes, candidates, spots, the newest
+pass) over a small chart of each pass open the **dashboard**, a window over the map
+with room to read it (`RoutineDashboard`); then the routine's runs, each opening its
+own review. While the page is up the map rings its spots, in their kind's colour
+instead of the runs' overlays, and the spot pressed there is summed up in the
+column: its passes, a tick to keep its candidates here, a cross to dismiss them,
+its newest pass to open.
+
+The dashboard's area chips narrow it to one area. **Overview** gives the four
+figures large, **Candidates per pass** as one column a pass, in total or stacked
+**By area** in the areas' colours (areas sharing a colour are told apart by a
+palette), with an amber cap on what is still to review, **Spots that appeared and
+left** against the pass before that read the same area, and the spots by kind with
+what the newest pass changed. Pointing at a column reads it out under the chart;
+pressing it opens that pass, and Back to the routine brings the window again.
+
+**Spots** is a matrix: one row a spot, one column a pass under its date. A spot
+gathers candidates that come back to one place: within 40 m on two passes (20, 80
+or 150 m on request), matched one to one so two things parked side by side stay
+two. The rule is on screen; it groups and never hides or judges. A cell is filled
+where the spot was seen, empty where its area was read and it was not, hatched
+where its area was not read that day; a filled cell opens that pass on that
+candidate. Chips filter **New** (first seen on the newest pass), **Gone** (on the
+pass before, not the newest), **Regular** (on 4 passes in 5 or more since first
+seen), **Seen once** and **Comes and goes**, each saying its rule. A row's tick
+keeps its candidates here and its cross dismisses them from every pass after a
+yes, a pin in the case left as it is; the filter's own buttons do every spot it
+shows. Rows come sixty at a time. A row's crosshair closes the window on that spot
+on the map.
+
+The export menu, in the column and the window, puts any part in the note pinned to
+the side as a block the Notebook keeps editable: the whole dashboard under a
+heading, the key figures as tiles, either chart as a `::: chart` over its own
+table, or the spots as a table whose passes read ● ○ · (its first 200, like every
+table a tool puts in a note). With no note pinned it opens the note panel. The same
+menu downloads every candidate or the spots as CSV, and snapshots what was kept
+into a SAT layer. Opening any run shows only that run's saved overlay; Back
+restores the saved eye states from before the review.
+
+**Catch up** lists the passes a routine missed. Nothing is asked of Copernicus
+until **Look for passes**, one catalogue request over its areas from the first
+pass it read, or from its fixed reference day when that comes first. Passes newer than the last one read are ticked when the newest-pass
+rule would take them (under the cloud ceiling, the whole area covered, a radar
+pass on its track); cloudier ones, partial ones and gaps between two passes read
+stay listed to tick by hand, each saying why it was not ticked. **Read N passes**
+queues one run per pass, oldest first, up to 30: a routine comparing with the pass
+before takes, for each area, the newest pass read or queued before that day, so a
+gap filled late still compares like with like; one with a fixed reference keeps
+it. A day every area already read is left out and said so. **Run routine** opens dates in the right dock, with A and B
 for every area. B is the newest eligible pass by default. **The pass before**
 takes A from that area's last completed pass; the first run uses its chosen A.
 Only areas with a newer eligible B are queued. If every area is current, no run
 is created. The dock resizes from its left edge between 300 and 720 pixels,
 while keeping room for the map.
-The page also offers **Export as layer**, editing and deletion.
+The page also offers editing and deletion.
 
 Either kind is built one step at a time: **Where**, **What**, **When**, then
 **Start**. Only the current step shows, the next one opens once this one has what
@@ -3910,11 +4760,18 @@ after-only image and Point/Area geometry. Single-image methods default to after-
 and Point; change methods default to paired images and Area. Pinning creates a
 place and a PNG in Files, and links them: the picture shows the place. The picture says on its face when and where: each image
 carries its letter and its date (a radar pass its UTC time), and the foot holds the
-point's coordinates and the imagery's attribution, so the file still reads after
-the run is gone. The same dates reach the case's time. The PNG carries them on its
+point's coordinates and the imagery's credit with the year of its passes, so the
+file still reads after the run is gone. The same dates reach the case's time. The PNG carries them on its
 Time tab, and a claim at the place, citing the picture, says what the sweep read: a
 change `occurred` between the two passes, a thing on one pass was `observed` on it.
-The place itself carries no date, and the claim no confidence. Undo sends those
+The place itself carries no date, and the claim no confidence. **To Post** beside a
+pin opens Post on a free post carrying its picture, told the pin's name, its
+description and its two passes as before and after. The run's own **To Post**, once
+something was kept, carries its pins' pictures in the queue's order, four at most as
+one post holds, dated from the earliest before to the latest after. A method that reads
+one pass has no before, and says the day it was seen. Detect hands over no credit line.
+A candidate only kept here has no picture and none is made for it, so a run of those
+shows *Pin a candidate to post it* where its To Post would be. Undo sends those
 copies to Trash, the claim with them unless something was added to it. Evidence is enlarged
 by a whole-number factor with no interpolation, so a candidate a dozen pixels
 across can be read without pretending to detail the sensor never recorded. The
@@ -3941,25 +4798,124 @@ run has its own layer. Re-exporting a date replaces its category. Older dates ar
 lighter and newer dates darker on a blue ramp. Features carry the name, description,
 pass date, detector, area and run id. Exported layers survive deletion of their runs.
 
-
 ## Geo Proof
 
 A proof is composed of panels: case images, each carrying its source. Two things
 in the composer are not panels.
 
+**With no proof open, Geo Proof shows its home** in place of the canvas, and the side
+column and the toolbar wait for a proof. On top, **New proof** and a search that
+finds a proof by name or by place, Enter opening the first. **Continue** holds the last proofs saved
+as large thumbnails with their label and how long ago, six at most and as many as make whole
+rows, a proof of a video tagged *Harbour run · 2/4* in its scene's colour (a video's only
+slide says just its name), and *All N proofs* opens the Open proof list. A video is named by
+the title Media gives it, else by its file name without the extension, here and wherever a
+scene or a proof names its video: the Open list, the strip, the Scene tab, New proof, the
+To-do and the pill. **To
+prove** shows only when the case has scenes still to prove: a card per video with its
+thumbnail and its scenes as chips, each with its colour, name, time, its mark and its two
+counts. A chip is Make the proof: the frames of the scene chosen as from the strip, or for a picture
+the proof of it and its captures. A case holding nothing shows the button and one sentence.
+The home opens on the list it read last and reads it again behind (`GET /proofs`, one read),
+the scenes coming from the queue the app already keeps. A scene of the strip still shows its
+page in place of the canvas, as before. **‹ Proofs**, first in the header while a proof or a
+scene's page is open, goes back to the home: a proof with changes not saved asks *Leave this
+proof?* first, as opening another proof does, and one with none goes at once. It is a step
+Back retraces, so the browser's Back from the home opens the proof again. A narrow header
+folds its secondary buttons to icons, then shortens the name field, Save proof to Save and
+the unsaved badge to a dot, so Proofs, Save and To Post stay whole at 1024 px with the case
+panel open.
+
+**New proof** opens a window of the case's pictures. On the left, where they come from:
+**All**, then **Satellite**, **Videos**, **Collages**, **Screenshots** and **Photos**, each
+with its count and left out when the case holds none (`lib/newProof.js`). A frame or a
+collage Inspect cut from one video is under Videos, the collage under Collages too; a map
+grab, a Compare render or a Horizon view is a screenshot; the rest is a photo. The case's
+folders follow, then **Scenes to prove** when the queue holds some, each with its colour
+dot, its name, its time and its file, and its two counts with the mark of where it
+stands, as on the home's chips. On the right, the pictures as large thumbnails: a
+press adds one and its number says its place among the panels, and under Videos each video
+is a block of its frames in clip order and its collages. **A scene pressed shows only its
+material, all ticked**: the frames inside its passages, the collages holding one and the
+captures gathered for it, read as Make the proof reads them. The proof made of it takes the
+scene up and opens on the Proof tab, the frames not in the case filed on the way, and the
+scene stays named at the foot with a × that lets it go. The foot holds the pictures picked
+in panel order (dragged, or Alt+←/→, to reorder, Delete or × to take one out), the template
+with the default preselected, **Create proof** and a quiet **Start empty**. All is where it
+opens and the search is focused, so a proof is still New proof, a picture, Create proof;
+Enter creates and Escape closes. A case with no scene shows no scene anywhere.
+
+**A proof's name is the analyst's.** A new proof has none: the header's field is empty,
+*Name (optional)*, and the proof files under a technical name, *Proof 3*, that is never
+shown. Everywhere a proof is listed (the home, Open proof, the To-do, the search) it reads
+as its **label**; on Geo Proof's slides strip, which runs in the clip's order, a proof with
+no name of its own is titled by its **time in the clip**, *Saved* or *Not saved* under it,
+and its label on hover. The label is its name when it has one, else where it stands
+and its day, *Al Jawf, Yemen · 9 Nov* (the region and the country the case filed for its
+first point's place, `engine/satellite.place_words`, and its date, else the day it was
+made), else its point, *15.4712, 45.3221*, else *Untitled proof* (`lib/naming.js`
+`itemLabel`, `lib/proofList.js` `proofLabel`). The To-do shows an unnamed proof by its
+time, as a scene. A name typed wins and becomes the file's, as before; emptying the
+field takes the proof back to a technical name (`POST /cases/{id}/proofs` with
+`"title": ""`, or only spaces, which keeps a technical name it holds, else takes the
+lowest free one). A proof saved as *Proof 3* before reads as its label with nothing
+renamed. `GET /proofs` gives each its `place`, `when` and `created_at` for it.
+
+**Open proof** shows its list on the press, its rows following when the case answers. A
+pick closes it at once, and a small tag over the canvas names the proof while its pictures
+load. Its search finds a proof by its label: its name, or its place. A proof of a video carries a small line in its scene's colour, *Harbour run · slide 2
+of 4*: its place among that video's proofs in clip order, the abandoned last, or just its name
+when it is that video's only one. A long name gives way and the place stays. A select
+beside the search narrows the list to one video or to the proofs on no video. A proof on
+photos reads as it always did. The list says it for every proof in one pass on the server
+(`GET /cases/{id}/proofs`, `engine/scenes.proof_slides`): about 140 ms for 300 proofs on
+three videos, 50 of them for the slides.
+
+**Delete** is in the header's ⋯ once the proof open is saved, with **Show in Inspect** for
+a proof of a video, in a slide's menu, and on each row of the Open list. It asks one question everywhere,
+the delete preview listing what it touches, and the proof goes to the Trash, from where it
+comes back. A proof of a video also asks what becomes of its scene: by default it **goes
+back to To geolocate**, as a delete always gave it back, or it **is removed with it**
+(`DELETE /cases/{id}/proofs/{name}?scene=drop`): the scenes to prove it took up or gave back
+leave its video's Inspect work and none is given back, in one go under the case's lock, the
+scenes put back if the delete fails. Restored, the proof states its passages as it did, and
+deleted again it gives a scene of them back. **A deleted proof takes its geolocation with
+it**, from any door (Geo Proof, the sidebar, a multi-selection): the place only it held goes
+to the Trash with it, and its point comes off the footage it was posed on, so the map stops
+drawing the video there. A place saved by hand, or one another proof still concludes on,
+stays and loses only what this proof posed (`satellite.proof_leaving`). All of it is in the
+delete's one Trash group, so a restore puts the geolocation back. The proof open goes to the next proof of its
+video, else the one before, else the home.
+
 **Overlays.** Ctrl+V, a drop on the canvas, or `+ Add overlay` put an image
 straight into the proof. Ctrl+V answers to two clipboards, and the rule is which
-copy came last: an annotation copied here wins, until leaving the window and
-coming back hands the chord back to the system clipboard. It lands in the `Overlays` section of the side column,
+copy came last (see Copy and paste): marks copied here paste as marks, an image copied
+since pastes as an overlay. It lands in the `Overlays` section of the Layout tab,
 sits above the panels and the legend, and is moved,
 resized from its corners and framed like anything else on the canvas — you can
 annotate it too. It claims no source: no media is filed, no entity, no
 `derived-from` edge. The file lives in `proofs/.meta/<name>.assets/` under its own
 content hash, travels with a rename, and goes when the proof does. A proof needs
-a panel first, since the panels are what give the document its size — moving an
-overlay never resizes the export.
+a panel first, or a picture imported as published, since those are what give the
+document its size — moving an overlay never resizes the export.
 
-**Coordinates and sources.** Both sit above the panels and both fill themselves in:
+**The side column is four tabs**: **Proof** (coordinates, source, description and
+date, the facts filled once), **Scene** (only for a proof built on a video), **Layout**
+(panels, overlays, annotations and elements, where composing happens) and **Style**
+(the house style, then **Text**, with the font, bold, Caption new panels, the caption
+and legend sizes and Scene time on the picture, **Footer**, and **Signature**, with
+**Logo**, the account handle and the **Azimut mark**). A new proof opens on Layout, since it starts with
+panels; one made with Inspect's Make the proof opens on Proof, its facts still to fill;
+any other opens on the tab in use, Proof at first, which lasts the session and is never
+saved. A ▶ pressed on the canvas shows Scene. Each tab scrolls on its own and keeps its
+place, and the arrows, Home and End walk the tabs without reaching the canvas behind.
+**The Proof tab carries its fields' `!`** on its label, *Still needs coordinates and a
+source* on hover, a date the save would refuse included, so a blank is not forgotten
+while composing in Layout. Nothing on the canvas or in the export depends on the tab.
+**A narrow header keeps Save in sight**: under 1030 px Open proof, New proof and
+Copy show their icons alone, on the same single line, so the canvas never moves.
+
+**Coordinates and sources.** Both head the Proof tab and both fill themselves in:
 the coordinates from the first panel that carries them, the sources from the address
 each panel's media traces back to.
 
@@ -3994,7 +4950,7 @@ site as 2 other geolocations · @BashaReport posted 3 other files here*, with **
 graph**. It is read from the points and the addresses (`GET /entities/{id}/kin`), so it
 answers before the link pass has filed anything, and it goes at the next edit. A proof
 that shares nothing draws no line.
-The exported picture prints them only when asked (Advanced → Show coordinates):
+The exported picture prints them only when asked (Style → Show coordinates):
 unnamed points share one line, a named one takes its own, and the plate grows by
 what it prints. **Show text** switches the credit line off beside it, so a plate
 can carry its points and nothing else; with both off the band takes no height at
@@ -4024,7 +4980,8 @@ Wherever a source is *read* rather than edited — the post it is handed to, the
 report — it is one address per line, and a report renders one link each.
 
 **Description and date** sit under the source, both marked *optional* and neither
-printed on the plate. Everything above them carries a `!` when it is empty, so a
+printed on the plate. Everything above them carries a `!` when it is empty, repeated on the Proof tab's
+label, so a
 panel of blanks otherwise reads as a form to finish.
 
 The **description** is one sentence about what the proof shows. It is the proof's
@@ -4069,11 +5026,216 @@ unknown. Nothing marks it missing either: plenty of material carries no date any
 can defend. A dated proof is what the Timeline shows under **Taken**, beside the dates
 the files themselves carry.
 
-**A date states itself for the footage, not only for the proof.** Saving says so — *Dated
-the material: clip.mp4* — and the video's own Time tab then shows it above the dates read
+**A date states itself for the footage, not only for the proof.** Saving says so, *Dated
+the material: clip.mp4*, and the video's own Time tab then shows it above the dates read
 out of the file, which it never overwrites. The frame is not dated, the video it was cut
-from is; a satellite capture never is. Changing the date restates it, clearing it takes it
-back, and a statement someone has since added reasoning to is left alone.
+from is; a satellite capture never is. **A proof about a video dates that video alone**,
+its ★: the one its scene states, else the one its first frame was cut from. Another video
+among the panels only confirms the place and never takes the date, nor does a photo
+beside it; a proof resting on no video dates every source. When the proof states passages
+the statement holds for them (`span` on the Claim), and the Time tab reads
+`2:10–2:38 · 24 Oct 2025`, `0:30–0:45 +2 · …` past two, every passage on hover; about the
+whole video it is the date alone. Changing the passages or the ★
+(`PUT /cases/{id}/proofs/{name}/scene` with `{moments, video?, draft?}`) moves the span
+and the file the statement is about at once, and leaves its date, its words and whatever
+the analyst added. Changing the date restates it, clearing it takes it back, and a
+statement someone has since added reasoning to is left alone. Statements written before
+this are corrected on the proof's next save.
+
+**A proof built on a video gets a Scene tab**, between Proof and Layout. It is there
+only when a panel is a frame Inspect cut from a video or a picture made from its footage
+(below), or when the proof states a time of its own; any other proof shows three tabs and
+reads, saves and exports exactly as before.
+Under *Video*, one boxed line per video, like a source: `★ clip.mp4 · 2:10–2:38` for the video the proof is about, which
+its date states, and `☆ other.mp4 · confirmation` for any other video among the panels,
+made the ★ in one press, its time then starting as the whole video. A proof that states
+no time reads *Whole video*: the instants its frames were cut at pin it, they are not
+its time. Whole video chosen in the editor, here or in Inspect, is kept on the proof
+(`scene.moments` empty), so nothing is offered in its place again; only the Undo of a
+proof's first time takes it back to stating nothing (`traced`).
+
+**The time opens Inspect's own editor**: Whole video, Instant or Passage, a line per
+passage, typed or nudged a frame with ↑/↓, and **Here** takes the frame on the tab's
+player. **Another passage** adds one of the scene's kind from that frame as Inspect's
+does, held in the scene's colour on the player's bar and moved by Here. Apply writes a saved proof's time at once, through its own route, with Undo in
+the toast; a proof never saved holds it and writes it right after its first save.
+
+**The player has the Scene tab to itself**: it opens with the tab on the ★ video,
+paused where the scene starts, muted, at the clip's own shape up to under half the
+window's height, with a thin bar where the passages are bands and pins in the colour the
+scene has on Inspect's bar, and the proof's panels are dots. The play act at the end of
+a video's line runs that video in it: through the passages, each stretch played and each
+instant held a beat, or the whole video from the first panel's frame; the loop button
+starts and stops that, and it never starts on its own for a system set to reduce motion.
+Leaving the tab pauses it on its frame, and keeps a time being changed when it reads as
+one. ←/→ step a frame, Shift a second, Space plays, and none of
+them reach the canvas behind. **Add this frame** files the frame on screen as Inspect
+files a capture and adds it as a panel the way the picker does, so its source traces as
+usual. Each panel cut from a video carries a ▶ in its corner on the canvas, drawn with
+the handles and never exported, which shows the Scene tab on that panel's frame. The
+tab's **▶ on video panels** box, on by default, hides them all while composing; it is
+kept in settings.json for every proof and travels with the settings backup
+(`proof_scene_plays`).
+
+**Inspect writes the same time.** Each time Geo Proof comes back to the front, when the
+case moves and when the server says a scene moved, it reads the open proof's scene and
+the strip again, the player and the tab left where they stand and nothing written. A
+time in hand with a change stays the analyst's: the read waits until it is applied or
+dropped. A proof not saved yet, made from a scene still to prove, follows a time changed
+on that scene in Inspect until one is stated here. Inspect reads its list again when a
+write from Geo Proof lands after it was read. The open slide's tile says the time its
+Scene tab reads. A time read again that the picture prints, with **Scene time on the
+picture** on, marks the proof unsaved: its saved picture still prints the old one.
+
+**Nothing moves the time behind the analyst's back.** When a frame of the ★ video falls
+outside every passage stated, the field says *1 panel is outside these passages* and
+offers **Add its passage**, an instant at that frame. **Scene time on the picture**
+(Style, off by default, offered only for a proof built on a video) prints
+`2:10–2:38`, the timecode alone and never the video's name, in a dark tag at the bottom
+left of each ★ panel, the passage that panel's frame shows in. It is drawn on the page, so the exported picture is the canvas.
+A proof about the whole video has no time to print, and the house style leaves it to
+each proof.
+
+**Cut for the post** sits on one quiet line under the video's field of a proof that
+states a passage, one press per passage when it states several; an instant, or the whole
+video, has nothing to cut. On a proof never saved, the passage can be the time of the
+scene its frames found, and the press saves the proof first through the normal save, its
+point check and name question included, the line saying *Saving the proof first…*; the
+cut starts once the save landed. A save that stops or is cancelled cuts nothing, and the
+line says *The proof was not saved, so nothing was cut.* It cuts the passage into a
+video of its own, filed in Media as Inspect's files are
+(`clip 2m10s–2m38s`, after the video's title), and the proof's scene keeps it for its
+post: its To Post attaches the clip in place of the whole video. The line says *Cutting 2:10–2:38… 40%* while it runs, then *Clip · 28 s · 4.2 MB*,
+its passage named when the proof states several, with **Show in Media**, which lets the working file through Media's switch, and
+**Remove**, which moves it to the case trash after the usual preview names the proof.
+The cut is re-encoded rather than copied, so it starts on the frame asked for and plays
+on X and Bluesky: H.264 and AAC, 1920 on the long side at most, 60 frames a second at
+most, under 3.5 Mb/s, the source's metadata left behind. A passage runs half a second to
+ten minutes, inside the video. The same passage pressed again answers the clip already
+cut, never a second copy, and one cut runs at a time
+(`POST /cases/{id}/proofs/{name}/clip`, read back at `GET` on the same path). The clip
+stays while the ★ does, through a change of time, and is let go when the ★ moves to
+another video; its file stays in Media.
+
+**A proof made by hand finds its scene by its panels.** When it states no scene and
+every frame of the ★ video among its panels (each piece of a collage of it included) falls
+in one scene still to prove, and in no other scene of the video, by the rule Inspect's
+dots use, the proof finds that scene. A scene about the whole video is found only as the
+video's one scene. Frames in none find nothing.
+
+**A picture made from the footage counts too.** The server walks each panel that is no
+frame up its derivation, at most six steps and each file once (`POST
+/cases/{id}/scenes/ties`, `engine/scenes.panel_ties`): a Horizon or Satellite capture
+made over a frame carries the frame's instant, one made over a collage of the video every
+piece's, a capture of such a capture the same. A capture a scene gathered while it was
+geolocated points at that scene, whatever it was made from, and the line under the field
+says *its captures were taken for it*. Such a panel is no frame: it pins nothing, prints
+no time and has no ▶, and the video it comes from is the ★ when no frame names one. With
+no time at all, the video's one scene is found. A collage of several videos stays a
+picture of its own, and an older proof with no derivation opens as it did.
+
+**Panels pointing at several scenes tie nothing.** Frames or pieces in two scenes, a
+capture gathered for one and a frame in another, or panels with no time on a video with
+several scenes: the line under the field asks *Which scene is it?* and lists them in clip
+order, each with **Take it up**, and **None of these** keeps the proof apart for the
+session. One scene offered beside a proof, or with a piece outside it, asks *Is it this
+scene?* the same way. Nothing is written until one is picked; a proof never saved holds
+it for its first save.
+
+A proof never saved takes the scene it found: its field reads the scene's time, and a
+line under it names the scene in its colour, *Bridge? · found by its frames*, with **Not
+this scene**, or *Which town? · the video's only scene*. Its first save takes the scene up
+as Make the proof's does, so Inspect shows one row; a time changed meanwhile is stated
+for that scene.
+
+A saved proof is what is on disk, as Inspect shows it: its field keeps the time it
+states, *Whole video* for one that states none, and the line under it offers the scene,
+*Bridge? · 0:00–0:01*, with **Take it up** and **Not this scene**. Take it up writes the
+scene's time and takes the scene up at once, with Undo in the toast, which gives the
+proof back its frames and the scene back to Inspect. A save never takes it up. An older
+proof made by hand opens this way, and nothing changes on disk until Take it up.
+
+**Not this scene** keeps the proof apart for the session and writes nothing. Abandoned
+scenes and scenes another proof took up are never offered, nor is any to a proof that
+said the whole video, and the line follows the panels as they change. The scenes are the ones the strip reads (`GET /cases/{id}/scenes?video=`); only the panels
+that are no frame are asked about, read again when the panels change and when a scene
+moves. Take it up writes `scene.draft` through the scene's route, which accepts the video
+the panels are tied to, so the To-do drops the scene as it does for Make the proof; its
+Undo gives the proof back its panels alone. A delete asks about the scene only of a proof
+that states one or was cut from the video.
+
+**A proof on a video shows its slides under the canvas**, on a strip laid out like Map
+plate's bar under its page, between the toolbar and the side column. It holds every proof
+resting on the ★ video and every scene of it still to prove, in clip order and in the
+colour Inspect's bar gives each: a proved slide by its thumbnail, a scene still to prove
+dashed round a pin with its two counts, the one geolocated now with a beat in its corner,
+its page saying its time and its counts, the abandoned ones
+greyed after a rule at the end. A proof taking up a scene the server still lists, made
+from it or found in it by its frames, stands in that scene's place and colour, saved or
+not. The video's name heads it and shows the Scene tab. **+**
+starts a new scene, the list holds every slide with a search, ⋯ holds **Export the
+slides**, and the fold folds it to one line for the session. Past what the strip holds
+whole, the tiles shrink to their picture and number, an arrow each side says how many are
+out of sight and a count says which one is shown. A tight strip fades into its ends, and
+a very narrow one is a pager. A proof alone on its video has one thin line with **+ New
+scene**. A proof on photos has no strip. The slides are a view: nothing is added to a
+proof, and an old proof opens and saves as it did. The tiles are the rows of
+`GET /cases/{id}/scenes?video=`, and a tile's picture is the proof's cached thumbnail,
+the spec's or else its entity's, never the exported PNG.
+
+**Moving to another slide saves the one left.** A press on a tile, **Alt+←** and
+**Alt+→** (never the browser's Back), the arrows of the folded line and the list all go
+through the save Save proof runs. Points nobody checked are saved as *Later*, kept off
+the case map, and the toast says so beside *Saved Road bridge* (*Saved the slide* for one
+with no name). A refused save keeps the
+slide and says why. A slide never started, with no panel and nothing typed, goes without
+a save; one holding only typed words asks first. Presses during the save only move where
+it heads, so three fast Alt+→ go three slides on with one save. A switch rewrites the
+step it is on, so Back leaves the series at once. With the strip focused, ←/→ walk the
+tiles and Enter opens one. **A slide's menu** comes up on its ⋯, a right-click, or the
+context-menu key and Shift+F10 on a focused tile, its first item focused: for a proof
+**Rename**, **Show in Inspect** (the video on that slide's scene), **Abandon…** while it
+states no place, and **Delete…**, the question the header asks; a scene still to prove keeps
+Make this slide, Geolocate and Abandon…. Rename holds the name in the menu (empty for a
+slide with none): the slide open takes it as if typed in its name field, saved with it, and
+another slide is saved under it at once, its picture moving with it. A tile reads as the
+proof's name; one with no name of its own reads as its time in the clip (*Whole video*,
+*0:30–0:45*), its place and date kept for the hover, and a new slide with neither as
+*New slide*.
+
+**A scene still to prove shows its page** in place of the canvas, and landing on it
+starts nothing: its label or time, where it stands, the captures it gathered, and
+**Make this slide**, **Geolocate** and **Abandon…** with a word, or **Restore**. Make
+this slide chooses its frames as Inspect's Make the proof does, from
+`GET /cases/{id}/scenes/{draft}/frames?video=`: the frames Inspect cut inside any of
+that scene's passages by the rule its dots use (half a frame at each edge, at the clip's
+own rate), all of them for a scene about the whole video, and the slide states every
+passage. A frame not in the case yet is filed on the
+way with the crop, turn and sliders Inspect keeps for it, so it comes out as Inspect
+would have saved it. The slide made of it keeps the look of the slide before, and its
+first save takes the scene up, as from Inspect. Inspect handing over a scene of the same
+video, from its Scenes tab or the pill, saves the slide open rather than asking, and the
+new slide keeps its look too.
+
+**+ New scene** saves the slide on screen and starts one of the same video in its look:
+the house style, the text and footer switches, the signature and the palette, never its
+panels, marks, legend words or facts. It opens on the Scene tab, the player after the
+last passage proved, for **Add this frame**.
+
+**Export the slides** copies every proved slide's saved picture into one new folder of
+the proofs export folder, named after the video and numbered in clip order without gaps
+(`clip/01 Road bridge.png`, `02 Market.png`). Nothing is drawn again, and the slide on
+screen is saved first. Scenes still to prove are not slides, and a proof never exported
+is left out and named in the toast. A second export lands in `clip (2)`, never over the
+first, and a copy that fails takes the whole set back
+(`POST /cases/{id}/proofs/series-export`).
+
+**Post as a thread** stands beside **+** once two slides state a place on a picture,
+with the count of those places on it, and saves the slide on screen and opens Post on
+the video's thread (see Post). A strip with no room for its words beside the tiles at
+their smallest, and the pager, keep its icon and its count, its words on hover, and the
+tiles shrink for it rather than slip under it; the folded line keeps it too. A video with one such slide
+offers none: that proof is a geolocation of its own. The strip's ⋯ holds the export only.
 
 **The toolbar is two columns.** In one it stood taller than a laptop window, and the
 colour, width and layout controls sat under the fold behind a scrollbar nobody looks
@@ -4101,9 +5263,11 @@ picture: it would cover what is being annotated.
 
 **The canvas has its own right-click.** It never opens the browser's menu. On a
 mark it picks it, if it was not picked, and offers Bring to front, Bring forward,
-Send backward, Send to back, Duplicate, Copy and Delete; on an overlay, or a panel
-in free layout, the same stacking, Crop and Remove; on the page, Fit view and a
-Paste when a mark was copied; on a caption or the footer, the editor. With a drawing tool in hand the right button stays
+Send backward, Send to back, Duplicate, Copy and Delete, for every mark picked, with
+**Lock position** on a zoom inset; on an overlay, or a panel
+in free layout, the same stacking, Crop and Remove, and on any panel or overlay a
+**Paste** onto it once marks are copied; on the page, Fit view and a Paste where the
+marks were; on a caption or the footer, the editor. With a drawing tool in hand the right button stays
 silent, as it neither draws nor drops a pick. **Ctrl+↑ and Ctrl+↓** step the picked
 marks forward and back, with Shift all the way; a step passes the next mark of the
 same picture, the only one it can cover.
@@ -4113,7 +5277,12 @@ sides, ringed dark to hold up over bright imagery, with the same round turn knob
 
 **Captions and the footer are written in place.** A double-click on a panel's
 caption or on the footer's credit line opens the editor over the words, one line
-each; a footer emptied goes back to the line the panels give. A press on a caption
+each; a footer emptied goes back to *Composed with Azimut*, and a long line wraps.
+The imagery credits of the panels it shows (each panel's capture already carries its
+own on its face) are kept with the proof rather than printed under it: in its Details,
+in the exported PNG's metadata, in what it hands Post, and under it in a note.
+**Imagery credits**, off by default, adds them after the footer's line, for a crop
+that cut a capture's own credit band. A press on a caption
 picks its panel, and a press on the footer picks it, framed with nothing to pull:
 the rail then sets the size and colour of the captions, which share both so a row
 reads as one line, or of the footer. **Auto** is the colour the background gives.
@@ -4127,7 +5296,7 @@ stays out of the legend, which is still built from annotation colours alone.
 so a proof set in it changed width from one computer to the next and a re-export no
 longer matched what was published. A proof is set in Inter, Barlow Condensed,
 Oxanium or IBM Plex Mono, shipped in the build, with Latin and Cyrillic where the
-face has them; Advanced picks it per proof, and the house style carries it, with a
+face has them; the Style tab picks it per proof, and the house style carries it, with a
 switch for labels, callouts and tags in bold. A proof saved before fonts keeps the
 system's until it is changed. An export waits for the face to be loaded.
 
@@ -4146,15 +5315,16 @@ stroke, a label, a symbol or a marker belongs to where it is let go. On a pictur
 it follows that picture; **dragged out into a margin it comes free**: it stays where
 it is when a panel moves, and it is drawn over every picture, in one stack with the
 callouts and the insets. **Put back on a picture, it is anchored to it again.** A
-mark drawn in a margin is free, and so is one drawn over a zoom inset, so it lands
-on the inset it annotates rather than under it. A free mark out in a margin can
+mark drawn in a margin is free. One drawn or let go over a zoom inset's enlargement
+belongs to that inset (see Zoom insets). A free mark out in a margin can
 still follow a picture: the right-click **pins it to the nearest one**, and it stays
 pinned while it is moved about out there. While a mark is dragged, the picture or
 the page it will belong to is outlined and named. **The
 page grows** right and down to hold a free mark put past its edge, background
 and all, with the footer kept under it; it never grows up or left, so a mark taken
 past those edges comes back to them. Blur boxes, insets, callouts and cones stay
-on their pictures, since they only mean something on its pixels.
+on their pictures, since they only mean something on its pixels, and never go on
+an inset.
 
 **Lines that hold to two pictures.** A line or an arrow drawn from one picture to
 another holds by each end to the pixel it was pressed or let go on, and follows
@@ -4165,25 +5335,42 @@ it holds; an end let go over a picture holds there and one let go in a margin co
 free, for a handle and for the whole line dragged alike, and both ends on one
 picture make it that picture's mark again. The Elements row says
 what it ties, `P1→P2`. A picture that is removed lets go of the ends it held,
-where they were; a copy is a free line, stepped aside.
+where they were. A copy keeps holding to both pictures, stepped aside on each, while
+both are in the proof, and is a free line where it stood otherwise.
 
 **Panel and overlay transforms.** Selecting either image shows a round knob on a
 short stem above it — the one Collage turns its pieces by — for a free turn, with
 quarter turns as gentle snap points. The turn is carried by the image rather than
-burnt into its pixels, so the selection frame, the crop marks, the border and the
-annotations all stay on the picture's own edges however far it comes round, and
-turning one never resizes it: the page reserves the upright room the turned
-picture needs.
+burnt into its pixels, so the selection frame, the border and the annotations all
+stay on the picture's own edges however far it comes round, and turning one never
+resizes it: the page reserves the upright room the turned picture needs.
 
 A double-click enters crop mode on the canvas itself: eight black edge and corner
-marks frame the kept pixels, as in a slide editor, over the whole source shown
-shaded outside them — so an earlier crop is there to be taken back, not only
-undone. The crop button in the image row opens the same mode, and closes it. The
-marks pull both ways until you leave crop mode, so a corner taken too far comes
-back in the same pass; clicking off the image, that button again, or saving keeps
-the box, and Escape drops it. The source file stays untouched: the proof stores
-the crop rectangle and the angle, and the export draws through them. Reset crop
+marks frame what is kept, as in a slide editor, over the whole source shown
+shaded outside them, so an earlier crop is there to be taken back, not only
+undone. The marks stand square on the page however the picture is turned, and
+pull along the page's horizontal and vertical, so a picture levelled by a few
+degrees can lose its tilted corners and the empty wedges around them. The crop
+button in the image row opens the same mode, and closes it. The marks pull both
+ways until you leave crop mode, so a corner taken too far comes back in the same
+pass; clicking off the image, that button again, Enter or saving keeps the box,
+and Escape drops it. Marks left where they opened change nothing. The source file
+stays untouched, and the export draws through what the proof stores. Reset crop
 restores the full source while preserving the turn.
+
+What is stored depends on the angle. Unturned or turned by a quarter, the box runs
+along the picture's edges and is kept as a crop rectangle in source pixels, as it
+always was. At any other angle it is a `cut`: an upright window over the turned
+picture, measured from the picture's middle, which replaces the room the page
+reserves for it. A proof never turned, or saved before cuts existed, has no `cut`
+and opens and saves exactly as before; a crop saved along a turned picture's edges
+stays one until its marks are moved. A cut picture is selected by its cut, its
+frame and handles square like it. Turned a few degrees more, the picture turns
+inside the cut, which stays put; turned by a quarter, the cut goes round with it;
+brought level, the cut becomes a plain crop again. Annotations keep their pixels
+through all of it, since a cut moves no corner they are measured from. New marks
+are held inside the cut, and blur boxes, zoom insets and view cones show nothing
+past it, as at a crop.
 
 **Drawing.** A tool in hand holds the canvas alone. Nothing already drawn answers
 the pointer, so a stroke started inside a box draws a new element instead of
@@ -4207,25 +5394,63 @@ instead, so any point can be re-placed. A stroke is the exception among the
 points-based kinds: it has too many samples to show, so it takes the frame and
 the handles rather than a canvas full of dots.
 
-**Symbols.** A grid of fixed marks — a pin, an impact, vehicles, a building, a
-drone, a camera, an antenna, a north arrow — stamped with one click. The one tool
-that stays in hand afterwards, since marking six vehicles is one act rather than six.
-A symbol takes the active colour like anything else drawn, so it joins the legend
-by colour and claims no vocabulary the legend cannot say. It resizes from its
-corners with the ratio locked: the box is square and there is one side to change,
-so a squashed symbol is not expressible. The pin hangs from its tip rather than
-its middle, which is what keeps it on its pixel while it is resized. The solid
-marks carry no outline and the width control stays away for them. Fill on a
-symbol is a disc behind the glyph rather than paint inside it — a thin stroke
-over aerial imagery needs something to sit on — and how opaque that disc goes
-stays your call, because it covers the picture.
+**Symbols.** The symbol button opens a grid of everything a proof can stamp, filed
+under Marks, Vehicles, Events, Places and People. One click stamps it, and the tool
+stays in hand afterwards, since marking six vehicles is one act rather than six. A
+symbol takes the active colour like anything else drawn, so it joins the legend by
+colour and claims no vocabulary the legend cannot say. It resizes from its corners
+with the ratio locked, and the pin hangs from its tip, which keeps it on its pixel
+while it is resized.
+
+Over imagery a symbol is a filled silhouette with a dark halo, its details carved in a
+dark shade, so it holds over a busy roof. Fill on a symbol is a disc behind it: on a
+solid disc the symbol turns white, or dark on a pale colour, and the disc shows
+through its details as on a map badge. How opaque that disc goes stays your call,
+because it covers the picture. Eight of the first eleven symbols (vehicle, truck,
+tank, person, building, drone, camera, antenna) read the width control as weight;
+every other symbol carries its own weight, and the control stays away.
+
+**Vehicle models.** The Vehicles group holds small models drawn at any angle: a car,
+a pickup, a technical, a van, a truck, a tanker, a bus, a motorbike, an armoured car, an APC,
+an IFV, a tank, self-propelled artillery, a towed gun, a rocket launcher, air
+defence, an anti-aircraft gun and its pickup, an engineering vehicle, a helicopter,
+a fighter, a transport, a quadcopter, an FPV drone, a UAV, a one-way drone, a skiff,
+an uncrewed boat, a warship, a cargo ship, a locomotive and a wagon, plus Any
+vehicle and a Heading chevron. Each is generic, with proportions per class and no
+real type's shape or markings. The four flat vehicle stamps come first, named as
+flat. They are drawn by a module loaded the first time the picker opens or a proof
+names a model. On screen each painted model is kept as a picture, laid down pixel for
+pixel, until its view, size, colour or ink change (64 kept at most, 4 million pixels in
+all, the oldest going first), so a canvas with thirty of them redraws in an eighth of
+the time; an export paints every model again, as before.
+
+The picker's **View** (Top, Angled, Side) sets how the tiles are drawn and how the
+next model is stamped, for the session. A picked model wears a ring: the amber knob
+turns it on the ground, and the white knob on the arc tilts the view from above, at
+the top of the arc, to the side, at the bottom. A label reads the heading and the
+tilt. The turn moves in 5° steps and the tilt settles on the offered views; Shift
+frees both, and a drag is one undo. The frame's own turn knob still turns the stamp
+on the page, to match a picture's horizon. A model's size is its length on the
+page, so turning it never resizes it, and the stamp stores its `heading` and `tilt`,
+written from the View as it is stamped. A model saved without them draws from above,
+its nose up, whatever View the picker holds.
+
+An old proof opens with every stamp in its place, at its size, colour and turn, and
+draws the new drawing; the names on disk did not change, and a view cone keeps its
+camera.
 
 **Numbered markers.** A filled disc carrying a number, stamped like a symbol and
-keeping the tool in hand for the same reason. **Each colour counts its own series**
-and starts back at 1, because colour is what this composer says "same feature" with
-everywhere else. The number is the **first one free** in that series, so deleting #2
-and stamping again fills that hole rather than leaving a proof that counts 1, 3, 4;
-recolouring a marker moves it into the series it joins. The numeral takes a
+keeping the tool in hand for the same reason. **Each picture counts from 1**, and
+within it **each colour counts its own series**, because colour is what this composer
+says "same feature" with everywhere else. A frame and a satellite capture then carry
+1, 2, 3 each, and the same number on both pictures marks the same point, the way a
+published geolocation pairs them. An overlay counts as a picture, and a marker on the
+page, off every picture, counts in the page's own series. The number is the **first
+one free** in that series, so deleting #2 and stamping again fills that hole rather
+than leaving a picture that counts 1, 3, 4; recolouring a marker moves it into the
+series it joins on its picture. A marker dragged onto another picture, or pasted
+there, keeps its number. Markers saved before this keep theirs too: only the next
+number offered follows the rule. The numeral takes a
 contrasting ink off the disc's own colour, since it has to be read over whatever it
 is standing on. It resizes from its corners and turns like a symbol; there is no
 line in it, so the width control stays away.
@@ -4290,7 +5515,28 @@ keeps the frame's proportions and turns with a turned picture. It is drawn from 
 picture's pixels and from the blur boxes over them, so a redaction holds in the
 enlargement too.
 
-**The order they stack in.** The side column's **Elements** list runs front-first,
+**A mark drawn over an enlargement belongs to it**, as a mark belongs to its picture:
+a box, an ellipse, a line, a curve, a stroke, a label, a symbol or a marker drawn or
+let go there is the inset's, and the Elements row says `Z1`. Moved or resized, the
+enlargement carries its marks along, and its selection frame still hugs it alone.
+When its frame is moved or reshaped on its picture, the marks keep to the pixels they
+were drawn on; carried onto another picture, they keep their place in the
+enlargement. Dragged off it, a mark lands on the picture or the margin it is let go
+over. An end of a line can hold to an enlargement as it holds to a picture. Deleting
+the inset, or the picture under its frame, deletes its marks with it. A proof saved
+before this kept such marks free on the page, and they stay free where they are.
+
+**An inset can be locked in place**, from the lock on its Elements row or its
+right-click, **Lock position**. Locked, neither its frame nor its enlargement moves or
+resizes by pointer or arrow key: a press on the enlargement draws, picks the marks
+over it or opens a marquee there, and a press on the frame reaches the picture under
+it. A marquee never catches it, and a right-click on it offers **Unlock** and Delete.
+It stays editable from its row, where the lock stays lit, and picked there it shows a
+small lock in the enlargement's corner and nothing to pull. Picked with other marks, it
+stays out of their drag. A copy of it pastes unlocked, to be placed. It is stored as
+`locked: true` on the inset, absent when it is not, so an older proof reads unlocked.
+
+**The order they stack in.** The Layout tab's **Elements** list runs front-first,
 the way the Panels list above it does: the row on top is the mark on top of the
 picture. A row is **dragged by its grip to reorder it**; the right-click and Ctrl+↑/↓
 restack in place. The order is one order for the whole proof, while what an
@@ -4304,9 +5550,33 @@ page picks everything it touches, and in grid layout it can be dragged across a
 panel too, since the grid decides where a panel sits and the drag cannot be
 moving it. In free layout that same drag moves the panel, so the rectangle starts
 on the page around it. What a family answers to: colour, stroke width, fill,
-arrow keys, Delete, and a drag from any one of them, which carries the rest.
-Resizing, rotating and copying still want one element, and the handles say so —
-several picked at once show the border and no anchors.
+arrow keys, Delete, Duplicate, Copy, and a drag from any one of them, which
+carries the rest. Resizing and rotating still want one element, and the handles say
+so: several picked at once show the border and no anchors.
+
+**Copy and paste.** Ctrl+C (Cmd+C on a Mac) copies the marks picked, Ctrl+V pastes
+them as one step, picked, and Ctrl+D duplicates them without touching the clipboard.
+Every kind copies, a model keeping its view and a marker its number. Where a paste
+lands (`lib/proofClipboard.js`):
+
+- **A picture picked, or under the pointer**: the marks are set at the same places on
+  it, measured from its edges, each one's lines and boxes sized with the picture and
+  its ink kept on the page. This is the pairs workflow: 1, 2, 3 drawn on the frame,
+  copied, pasted on the satellite capture, then each moved onto its point.
+- **No picture**: back on the pictures they were copied from, stepped down and right.
+- **Another proof or slide**: the copy waits in memory through a switch, and lands on
+  the picture in the same place (panel 2 on panel 2), else on the first one.
+- A mark free on the page stays free; a line holding to two pictures keeps holding
+  while both are there; the marks over a copied zoom inset ride on its copy. A blur,
+  a callout, a cone or an inset never goes on an inset.
+
+A paste that would cover what it copies, or the paste before it, steps on by one more
+step. The copy is also written to the system clipboard as a marked text, which is how
+Ctrl+V tells it from an image copied since, from any tab: the marked text pastes the
+marks, an image pastes an overlay. Where the page may not write there, the copy stays
+in memory and a copy made without leaving the window counts as the last one. Nothing
+is pasted into a field being typed in, or behind a dialog, and words selected on the
+page copy as words.
 
 **The gestures.** Escape unwinds one level per press: the draft in hand first,
 then whatever is picked, and only with nothing left to drop does it put the pen
@@ -4324,7 +5594,7 @@ underneath it.
 ### Import
 
 **Import** is the third way into the tool, beside composing a proof and opening a
-saved one, and it lives at the foot of the **Create proof** dialog. Paste the address of a post and the picture is downloaded, its text
+saved one, and it lives at the foot of the New proof window's left column. Paste the address of a post and the picture is downloaded, its text
 read for a position and for the links it points at. Both fill the form and say
 where they came from; neither is applied on its own, and a post that spells
 nothing out leaves the fields empty for you to type into. **Use an image** skips
@@ -4333,8 +5603,8 @@ asks which one, each shown with the poster frame its extractor reported and its
 kind — nothing has been downloaded at that point, so the picture is chosen by
 looking at it. The **pictures arrive ticked and several can be**: a post publishing a
 geolocation as a set — the overhead, the ground shot, the match — published one proof,
-and keeping the first of three keeps a third of it. They become the panels of one
-composition, which is what a proof already is. The footage slot stays single: which
+and keeping the first of three keeps a third of it. They become one proof, stacked as
+published. The footage slot stays single: which
 clip is the source is not something a rule knows. A login wall gives the Media
 Library's cookie prompt — including the one X gives, which reads as a tombstone
 (*Unavailable*) rather than as a refusal, and used to be read as a plain failure, so the
@@ -4349,10 +5619,12 @@ session already stored is then *used*, on a wall, without the question coming ba
 a still-walled line means is therefore one of two things, and it says which: no session
 named, or the named one refused.
 
-The left of the dialog shows **the set the proof will compose**, in order, as a strip
-above the file being looked at. Not the render — laying panels out is the composer's
-canvas — but what is going in, which is the part worth checking before pressing Create.
-The footage sits in that list as its own entry rather than as a page of the proof.
+The left of the dialog shows **the picture whole**, labelled *Proof: as published, not
+added to Media*, and a set as a strip above it in the order it will be stacked, which is
+the part worth checking before pressing Create. The link field says the same thing before
+anything is fetched: the picture becomes the proof as it was published, and is not added
+to Media. The footage sits in that list as its own entry rather than as a page of the
+proof.
 
 The proof's picture is **asked for as a picture**. The video extractor reads a post
 for its footage, so a post that publishes a geolocation beside a quoted clip hands
@@ -4374,42 +5646,512 @@ Pressing **Preview** downloads what the boxes point at — the left of the dialo
 holds every file, the proof picture and the material, with arrows to step between
 them and a video playable before anything is filed — and lists what the import would
 write: each entity marked new or reused, the edges between them, and whatever is
-worth saying first — a point already on the map, a picture the case already holds,
-this post imported before, or a file whose own metadata sits more than 150 m from the
-coordinates entered. A source that could not be downloaded is a warning, not a
+worth saying first — a point already on the map, a picture the case already holds
+(in Media, or kept with another proof), this post imported before, or a file whose own
+metadata sits more than 150 m from the coordinates entered. The proof's own row says its
+picture is kept as published and not added to Media. A picture over 20 MB, one that
+cannot be read or is past the pixel clamp, and a set too large to stack into one page
+the composer can export are refused there. A source that could not be downloaded is a warning, not a
 blockage: the proof is created without that file and the address stays on it. An
 address taken off the list leaves its download behind rather than filing it.
 **Create** appears only once the preview comes back clean, and editing a field
 withdraws it.
 
-**The proof is what everything hangs off.** It composes the pictures and rests on the
-material, and both are its own edges, so the graph draws one node for the geolocation
-rather than a media node with the rest strung from it. Which photo of four a composite
-was laid out from is not something a post says, and a guessed pairing would state one
-edge right and the rest wrong.
+**The proof is what everything hangs off.** It rests on the material through its own
+edges, so the graph draws one node for the geolocation rather than a media node with
+the rest strung from it.
 
-**One picture exports itself; a set waits for the composer.** A published panel is
-already a rendered proof, so a single-picture import files it as `proofs/<name>.png`
-and is done. Several panels have no render — laying them out is the composer's canvas,
-in the browser — and a second renderer on the server would drift from it at the first
-change to a layout. So a set is filed **without an export**, borrowing the first
-picture's thumbnail so the proof still draws in the graph rather than being the only
-blank node of its own constellation, and the first save in the composer writes the real
-one. Until then it has nothing to export and nothing to carry into a bundle, which is
-the honest cost of a composition nobody composed.
+**The picture is the proof, as it was published.** It is somebody else's finished
+work, so it gets no background, margins, footer or panel layout of Azimut's round it,
+and it is **not filed in Media**: it lives with the proof in
+`proofs/.meta/<name>.assets/`, like a pasted overlay, under the spec's `published` list,
+which also keeps the post it came from. The footage the post points at is material to
+analyse, so that one is filed as media. A set is one proof whose pictures are stacked
+top to bottom as published, each at its own size, centred on the widest, with no margin;
+the page is transparent where a narrower picture leaves it bare. The export is the
+picture itself: a PNG byte for byte, any other format the same pixels in a PNG, and a set
+the stacked page. A save with nothing drawn on it keeps that export whatever the browser
+redrew, and a mark or an overlay makes it the picture and the marks at the picture's own
+size.
 
 Until then nothing is in the case. Both downloads wait in a staging directory
 under `media/.dl/`, which bundles skip and the Doctor ignores; closing the dialog
 deletes it, and one left behind goes when the next import opens. What Create
-writes is a normal proof: it lists, travels in a bundle, and reopens in the
-composer as a composition to annotate — one panel per picture taken.
+writes is a normal proof: it lists, travels in a bundle, goes to the Trash with its
+picture, and reopens in Geo Proof showing the picture whole, with its coordinates,
+source, description and date on the Proof tab. Marks and overlays draw over it as over
+any picture. Layout lists the picture, its size and a link to its post in place of
+panels, and has no legend; Style keeps only the font of the marks' words and says the
+rest does not apply; the toolbar keeps the tweet crops and drops the layout modes. It
+takes no panel: Add panel is not offered, and a picture sent to it from elsewhere is
+refused with a toast. A proof imported before this kept its picture as a panel and as
+media, and stays as it was.
 
-## Geo Report templates
+## Geo Proof templates
 
-Settings → Templates lists the thread layouts, made there and nowhere else: the
-composer offers no "save as template". A layout is a body of tokens (`#place`,
-`#pluscode`, `#coordinates`, `#description`, `#mention`, `#source`, `#date`) and
-plain text. A token with no value drops its line. `#date` is the date the proof
+Settings → Templates lists the house styles a proof can take, made there and nowhere
+else: the composer offers no "save as template". A template holds a look and never a
+case's material: the background, the margins, the layout, the type, the footer, the
+signature and the drawing colours. Each row shows it by a sketch of its page, its name,
+how its pictures sit and its typeface. The sketch is plain shapes measured with the
+composer's layout, so a long list costs no canvas and no picture.
+
+**New proof template opens a choice of starts**, each drawn as the sample proof set in
+it: **Blank** (the look a new proof has), **Free layout** (pictures placed freely on
+black, no captions or legend, one footer line), **Grid with a legend** (captioned
+pictures in a row, the colour legend under them, the point and the credits below),
+**Before and after** (two pictures side by side on white, each with its caption),
+**Stacked for a post** (one over the other, the words large enough for a phone) and
+**Pictures only** (no margin, caption or footer, for a report). A press opens the editor
+on a copy under that name, with **Other starts** to go back. Nothing joins the list
+until Save, and none of it is ever installed on its own. They name nobody: a logo and a
+handle are slots, filled from Settings → Publishing when there is one.
+
+**The editor puts the page first.** On the left is the sample proof in the template's
+look, redrawn as each setting moves; on the right are the settings, in the groups of the
+Style tab: **Page**, **Text**, **Footer**, **Signature** and **Drawing colours**, each
+saying what it does on hover. The sample is Half Dome photographed from Glacier Point in
+1901 and the USGS orthoimagery of the same ground, both public domain, with the marks a
+geolocation carries. The template is laid on it by `applyProofStyle`, the function New
+proof uses, and the page is measured by the composer's own layout, footer and signature
+code, so what it shows is what a proof gets. Only the Azimut mark is drawn by the very
+same code as the composer (`lib/proofMark.js`): the rest of `lib/proofPage.js` is a still
+copy of `rebuild`'s drawing, which the composer's canvas cannot lend without its editing.
+A logo or a handle is dragged into place on the page and resized from its corners.
+**Legend** above the page shows the sample with a legend or without, since a legend's
+words are each proof's own and a template holds only its size. Pictures load the first
+time a template is shown.
+
+**A template from before opens as it was.** Saved untouched, it writes back what it held,
+including what the editor does not show, such as a dragged logo's offsets or a handle's
+opacity (`tests/fixtures/proof-templates-0.3.3.json`). **Scene time on the picture** and
+**Imagery credits** are switches a template may leave unset: unset, it says nothing, the
+proof it is laid on keeps its own, and the editor says so under the switch. Pressed, on
+or off, the template states it and new templates state it from the start. A style taken
+from a proof always states it, so choosing No template puts the proof's own answer back.
+
+**Default** is the bookmark button on a proof row, as on a post row. New proof opens with
+that template chosen, and it can be changed or set to No template there. A picture sent
+over from another tool and a proof made from Inspect start from it too, unless the proof
+is the next slide of a video: **+ New scene** and a slide made from a scene still copy the
+slide before them. Pressing the bookmark again clears it, and so does deleting the
+template; an id whose template is gone reads as none, without a word. It is a setting
+(`proof_template`), so the Settings backup carries it.
+
+**The Azimut mark** is a switch in the template's and the proof's Signature, off by
+default. Under it, **Shows** offers three buttons, each drawn as what it puts on the
+page with the app's own logo and wordmark: the logo and the name (the default), the logo
+alone, or the name alone, set like type of the mark's size so its capitals match a
+handle's beside it. It takes the
+corner it is given, the signature's at first, and steps inward past a logo or a handle
+already there, so it never covers them. In a bottom corner it rides on the footer's last line, or
+just above the band when the footer's words run along that side. Its ink follows what it
+lies on: light on a dark page, dark on a pale one, and light with a dark halo over a
+picture. It takes no press, and a proof saved without it writes no key and draws as it did.
+The export draws it with the canvas's own code, so the saved picture, and the PDF a note
+prints it in, carry it as the page shows it.
+The footer's *Composed with Azimut* line is separate and stays as it is.
+
+## Post
+
+Geo Report until 0.3.4, and the same tool: its tab says *Formerly Geo Report* on hover
+for that release. It writes a post or a thread and opens the site to publish it; it
+never posts, and pressing Post on X or Bluesky stays the analyst's.
+
+- **The home** stands where an empty composer would, once the case holds a draft or a
+  proof: **New post** and a search that finds a post by its name or its place, or by a
+  link pasted (Enter opens the first): the post's own once it went out, or the link of
+  what it geolocates, as its Source field holds it or as the files it carries record it
+  (`GET /drafts` gives each its `sources`). A link reads the same however it is pasted
+  (`lib/post.js` `linkKey`): an X post by its status id whatever the host (twitter.com,
+  mobile, fxtwitter), with or without `https://`, `www.`, a closing slash or a share's
+  tracking (`?s=20`, `?t=`, `?si=`, `utm_*`),
+  then three parts. **In progress**, the last six drafts not gone out yet or changed
+  since, each with its platform, its kind when it is not a geolocation, and how many
+  posts it holds when they are several; **Ready to post**, under its line *Proofs with
+  no post yet*, the proofs no draft names yet, a proof of a video listed under its
+  video with the slides that wait, and **Video thread** beside a video while two of its
+  proofs or more that state a place have no post at all, neither their own nor a thread.
+  Once a thread of a video is in the case, its proofs leave Ready to post; New post →
+  Video thread and the strip still offer one for any video of two proofs or more. Then
+  **Posted**, the latest six to go out by the
+  post's own day (read off its link, else the moment it was marked), each with that day
+  and its link when it has one. Every post card wears its state as a pill (*Draft*,
+  *Posted*, *Changed since posted*), and its ⋯ or a right-click offers **Open**, **Mark
+  as posted…** on a draft (the same popover as the header's, on the card, without
+  opening the post: `PUT /drafts/{name}/publish`), **See the post**, **Copy link** and
+  **Not posted** once posted, and **Delete…**, whose question adds *Its proof goes back
+  to Ready to post.* when no other post names that proof. One press on a proof writes
+  its geolocation, as Attach a proof does; its ⋯ or a right-click (a slide's chip takes
+  the right-click) offers **Write its post** and **Mark as posted…**, for a post that
+  went out from elsewhere: the same post starts, and the header's popover opens once the
+  proof has filled it in. Every card about a proof the case still lists, a waiting
+  slide's chip included, also offers **Open the proof**, which opens it in Geo Proof.
+  The home reads the case's drafts and proofs once each time it
+  is shown: back from a post, after a delete or an Undo, after a mark. A card's picture
+  sits whole on a dark ground in both themes, as Geo Proof's home and the Open list show
+  theirs, since a proof is drawn on its own dark one. A proof *has a post* when a draft names its
+  picture, read off the drafts list (`GET /drafts` carries each draft's `kind`,
+  `posts`, `proof`, `video`, `state`, `posted` and the `picture` its card
+  shows, all read off the file it opens anyway), so a draft sent to the Trash gives its
+  proof back at once. A case with neither keeps the composer it always opened on.
+  **‹ Posts**, first in the header, goes back to the home.
+- **A post's name is the analyst's.** A new post has none: the header's field is empty,
+  *Name (optional)*, and the draft files under a technical name, *Post 41*, that is never
+  shown; a thread is named after neither its video nor a place. Everywhere a post is
+  listed (the home's cards, Open, the search, a toast) it reads as its **label**
+  (`postHome.postLabel`): its name when it has one, else its place and its day, *Al
+  Jawf, Yemen · 9 Nov*: the place its `#place` says, else its proof's (a thread's, its
+  video's first place), and the day of its `#date`, else of its proof, else the day it
+  went out, else the day it was made; else its point; else *Untitled post*. A waiting
+  proof on Ready to post reads as its own label. A name typed wins and becomes the
+  file's, as before; emptying the field and leaving it takes the post back to a
+  technical name. `GET /drafts` gives each its `place`, `when`, `coords` and
+  `created_at` for it. A post saved as *Post 41* before reads as its label with nothing
+  renamed. A post started from a plate, a comparison or a pin still takes that work's
+  name, which the analyst gave it.
+- **Open**, in the header, lists every post of the case as Geo Proof's Open proof does:
+  each row with its picture, label, kind, platform, state pill and its day, newest first:
+  the day a post went out (its link's own, else the day it was marked), a post not gone
+  out its last change. A search and a filter by kind and by state (each counted, shown
+  once the posts hold more than one) narrow it; the search reads the label, a name or a
+  place, and a link pasted in it finds the post as the home's search does, a posted row's buttons copy its link
+  and open it (**↗**, a row with no link keeping their room so the pills line up), and
+  the bin on a row deletes it with the delete preview and Undo; the list reads the case
+  again after a delete or an Undo. It reads `GET /drafts` and `GET /proofs` each time it
+  opens, and the home under it takes what it read.
+- **A post saves itself**, as Inspect's work does: once something is typed, picked or
+  attached, it is written when the typing stops, and the header says *Saving…*, then
+  *Saved*, or *Not saved* with **Retry**. An untouched blank post files nothing, and
+  opening a saved one writes nothing until it changes. The name field names the draft
+  and is taken when it is left (Enter does too): renaming moves the file once, a name
+  another post holds is refused, emptying it goes back to a technical name, and an
+  unsaved post whose name was taken meanwhile files under a fresh one rather than write
+  over it. `POST /cases/{id}/drafts` with `"title": ""` (or only spaces) and
+  `rename_from` clears a name the same way: a technical name it holds is kept, else the
+  lowest free one is taken. Going home, opening another
+  post, Back, New post, a proof sent with **To Post**, another case or the tab closing
+  each writes what is pending first; a post whose save failed stays open and says so.
+  A proof, a picture or a video renamed elsewhere while the post is open (Geo Proof,
+  Details, Media) is followed as soon as the case is read again: the composer reads its
+  draft as the rename rewrote it and takes the new names (`post/moved.js`), a thread's
+  place keys included, keeping what was typed, so its next save never writes the old
+  name back.
+  A name given is cleaned of the invisible characters a paste brings along, beside
+  Arabic text above all, as every saved name is (`layout.slugify`); a post or a proof
+  saved under one before moves to the clean name on its next save.
+- **A proof sent with To Post** fills a geolocation: its sentence, its date, its points
+  and its source, with the media its source names on the media post. The post on screen
+  is filed first. When the case holds a post of that proof still a Draft, To Post opens
+  it as it was left instead, the latest saved of several (*Opened its post in
+  progress*); sent again to its own draft on screen, the proof fills that one. Once every
+  post of it went out, a new one starts (*Its post went out, so this is a new one*). A
+  clip cut for its post (Geo Proof's **Cut for the post**) goes on the media post in
+  place of the whole video it came from, which **Edit media** still offers. A clip whose
+  file left the case gives the video back.
+- **The time a proof states** in its video goes in its geolocation (`#timecode`): an
+  instant `[0:15]`, a passage `[0:00–0:07]`, several side by side `[0:00–0:07]
+  [1:05–1:12]`, read off its stated scene, the composer showing a **Timecode** field
+  then. A proof of a photo or of the whole video states none, the line drops and its
+  post is the one it always was. The draft keeps it (`timecode`) only when there is one.
+  The built-in Classic, With date and Short layouts print it on its own line, right
+  under the description (Short under the coordinates); a template of the analyst's own
+  takes it once its layout says `#timecode`.
+- **Add to notes**, a note icon beside Open, writes the post into a new case note (its
+  place, points, assessment, source and pictures, linked to the proof, the media and
+  the draft). **The header's ⋯**, beside the name once the post is saved, holds
+  **Delete…**: the draft goes to the Trash with the delete preview and **Undo** in the
+  toast, and the composer goes back home.
+- **New post** offers five starts, Geolocation across the top. **Geolocation** is the
+  composer as it always was: the same fields, the same first post, the same Publish.
+  **Map plate**, **Compare** and **Free post** carry their own pictures, or a video, on
+  the first post (`firstMedia`) and show only the fields their layout uses. **Compare**
+  is a before and after: its layout says the description, the dates, the imagery
+  credits and the mention, with no media post under it. **Video thread** asks which
+  video, listing those with two proofs or more to post (one already threaded says so),
+  and opens its thread.
+  A draft or a template says its `kind` only when it is not a geolocation, so every
+  draft and template from before reads as one. Another tool starts a post through
+  `tools/post/start.js` (`startPost(kind, media, about)`): what Post holds is saved
+  first, as for a proof sent with **To Post**, and the media land on the first post, or
+  after a geolocation's proof. `about` says what the media show: the name of what they
+  came from, its own sentence when it has one, the days they show (or `span`, a before
+  and an after kept on their sides) and the credit line on their face (`startFields`
+  gives the post's name, `#description`, `#date` and `#credits` from it). The date
+  reads one day, or the first and the last joined by an arrow,
+  `2024-05-01 → 2025-06-01`. A before and after always says both sides: a side with no
+  known date is `?`, and the Date field says under it *The after picture has no known
+  date.* (or before) for as long as it holds that `?`. Map plate's export starts a Map plate post
+  this way, Compare's export a Compare post and Detect's pins a free post, whose Text
+  and source layout carries `#date` for them. A draft saved as a free post from Compare
+  before the Compare kind stays a free post.
+- **A note handed over** (`startPost('free', [], about, pieces)`, the Notebook's To Post)
+  opens a Free post laid out as a thread (`tools/post/pieces.js`). The pieces are texts
+  (a heading said as such), files by case path, proofs by name and sources by address
+  (`startPieces`). A heading opens a post, and the paragraphs after it join it while they fit.
+  A text over the platform's count is cut at a line break, then a sentence's end, then
+  between words, never inside a word, a link, a @mention or a point's coordinates. A
+  picture joins the post before it, up to four, and a video or a GIF goes alone. A proof
+  is a post of its own, its picture and its points, and a source is a line of the post
+  before it while it fits. A file, a proof or a source ends the grouping. The first post
+  goes through the kind's template, the note in its `#description`, and the template's
+  own closing posts stay last. A template without `#description` keeps its first post,
+  and the note starts on the next one. While the analyst leaves the posts as laid out,
+  another platform lays them out again for its own count. What the case does not hold
+  and the posts past the 21 a post keeps are said in one toast, never dropped in silence.
+- **The mention** a new post starts with is its platform's, from Settings › Publishing:
+  **Mention on X**, and **Mention on Bluesky**, where a handle is a domain and
+  `@GeoConfirmed` would stay words. Until Bluesky's is chosen (`post_mention_bluesky`
+  null), a Bluesky post takes `@geoconfirmed.org` while the X mention is still
+  `@GeoConfirmed`, else the X mention; Settings shows the one it will use, and emptied it
+  is no mention (`lib/post.js` `defaultMention`). Picking the other platform swaps the
+  post's Mention field only while it holds the first one's default, and rewrites the posts
+  written from the fields; a mention typed stays, a saved post opens with its own, and a
+  template's is the template's. The settings backup carries it, not chosen included.
+- **Credits** is a field of the composer shown when the layout uses `#credits`, filled
+  with the credit line a Compare or Map plate start hands over and edited like any
+  other. The draft keeps it (`credits`, written only when there is one), and an empty
+  field drops the line.
+- **Alt text** is a small box beside the post's first picture, off by default. Ticked,
+  every picture of every post gets a one-line **Alt text** field under it, never a
+  video, with a counter against the platform's limit and **Copy** for posting by hand.
+  The limits live in one table with the day each was checked and where
+  (`lib/postAlt.js` `ALT_LIMITS`: X 1000 characters, Bluesky 2000). A field starts once
+  with what the case says of its picture: a proof's picture its sentence, else nothing;
+  a Compare or Map plate picture the post's name and dates (*Kherson bridge, 2024-05-01
+  → 2025-06-01*, or *Before and after, …* for a numbered post); a video thread's contact
+  sheet *Pictures of the 3 places geolocated in the video, numbered as in the post*, its
+  map *Map of the 3 places…*. What the analyst writes over it, or clears, stays. The
+  box is a preference (`post_alt_text`, carried by the settings backup): a new post
+  starts the way the last one left it, and a saved post that keeps a text opens with it
+  ticked. The draft keeps the texts by picture (`alt`, a case path to its text) only
+  while the box is on and a text exists, so a post without one keeps its shape, and a
+  text follows its picture when a video thread changes order. A text is no change to
+  what went out, so a post marked posted stays Posted. On X, the only trace of it once
+  posted is the small *ALT* badge on the picture.
+- **Write** and **Preview** are two tabs over the thread's column. Preview shows the
+  thread as it goes out on the platform picked, post by post, in Azimut's own look
+  (`tools/post/ThreadPreview.svelte`, `threadPreview.js`): each post's final text with
+  its lines; its links as the site shows them, X without `https://` and cut after 25
+  characters, Bluesky its host and 13 characters of its path
+  (`www.instagram.com/reel/C8kXyZa...`); mentions and hashtags in the link colour where
+  the site makes links of them (on Bluesky a mention is a whole handle,
+  `@name.bsky.social`); its pictures framed as the site frames one to four (X in a 16:9
+  block, Bluesky two or three in a 2:1 one and four in a 3:2 one; one picture keeps its
+  shape, between 3:4 and 2:1 on X, never taller than wide on Bluesky); a video on its
+  poster; an **ALT** mark on a picture that has its text, which the hover shows; *Replying
+  to @name* on a reply; a line from each post to the next; and its count against the
+  limit, red past it, with what runs past softly marked. Each reads as the handle Settings
+  › Publishing signs proofs with (else *You*), beside a round avatar: the logo set there,
+  whole and never cropped, as wide as the circle lets it, on white as it prints on paper,
+  read at the address every tool reads it so the browser's copy serves every post; else
+  the handle's first letter. The line over it says how many
+  posts go out and how many are too long. It reads the posts the extension would get,
+  only while it is shown, on the thumbnails the case keeps (a picture with none shows
+  itself, a video with none shows no picture), and nothing else: a recap map still to
+  make shows its column's small preview, with *The map is made when you publish.* under
+  it, and nothing is drawn, made or fetched for it. A post opened while it stands
+  **Posted** (its card, Open, Back or Forward) opens on Preview, what went out; one
+  changed since, a draft, a new post and the home open on Write. The choice follows the
+  state at opening and nothing is remembered, so marking a post posted while it is open
+  leaves it on the tab it is on. The counts are the composer's, the same in both
+  tabs: X counts every link as 23, and Bluesky counts a link as it writes it
+  (`lib/post.js` `blueskyCountedText`, read off its app on 2026-11-12), so a long source
+  link costs a Bluesky post its short form only. In a post holding Arabic or Hebrew, its
+  points, plus codes, mentions and links go out pinned left to right (`lib/bidi.js`
+  `bidiSafe`), except on Bluesky, which makes a link or a mention only at the start or
+  after a space or `(`: there those two stay bare and only the points and plus codes are
+  pinned, so the link and the handle work, and the preview and the count say so.
+- **A video thread** posts the placed proofs of one video together: an extra choice,
+  never the only way, since each proof still goes out on its own. It is offered for a
+  video of two such proofs or more, from New post, from the home's series card and from
+  Geo Proof's strip (**Post as a thread**); a proof abandoned, still geolocated
+  or never exported is left out and named. Its column says the video, its places, the
+  **Thread title** and the **Order**. The thread title is `#video`, the analyst's own
+  words: empty by default (*Optional, e.g. Convoy on the coast road*), never the video's
+  name, and its line drops while it is empty; a thread saved before it existed keeps
+  saying the video's title in Media, as it did, the field showing it. The order has four
+  choices: **Recap first** (the default: the places numbered with their times on a map
+  or the proofs sheet, then the video, then a post per place), **Video first**, **Proof
+  first** (the first place, then the video naming every place) and **All in one** (one
+  post: up to four pictures, the contact sheet past four places). A template that lays
+  its posts out another way adds a fifth, **Your order**, spelled out under its name
+  (*The recap, then a post per place, then the video*). Each post is labelled
+  (*Recap*, *Video*, the place's name, else where it stands with its plus code, *Al Jawf,
+  Yemen (7H872G9H+FC)*, never a technical *Proof 3*) and carries its files: a place's
+  proof picture, the video, the recap's picture; the column's lists call a place the
+  same way. `#scenes` gives each place its time and its point, the first one to six
+  decimals as the place's post writes it, `1. [0:03–0:09] - 16.018740, 45.528599`, the
+  point alone for the whole video, `3. 16.018740, 45.528599`; a proof the analyst named
+  says its point there too, its name staying in its own post, and a place with no point
+  says its label. A place's post says its sentence, its time and its points, the
+  same in every order; changing the order keeps the words written on a post, while the
+  recap and the video's post take the order's own start, or for Your order the words
+  they had in it. The mention and the Source
+  field (the video's link) are the only fields; the places bring theirs. **No picture
+  prints a title**: the sheet and the map show numbers (the sheet its times too), and
+  `#scenes` is their legend. The contact sheet is drawn in the browser from the places'
+  saved pictures, 1600 × 900, numbered as `#scenes` numbers the places, and filed in
+  Media as made from the video (`POST /cases/{id}/scenes/sheet`; the same picture is
+  one file). A thread holds 21 posts and says how many places it leaves out, and the
+  kind's default template gives its order and words.
+- **The recap picture.** While the thread has a recap, **Recap picture** picks **Map** or **Proofs
+  sheet**. Map is the default when the places stand apart: two places or more, more than
+  30 m apart; else the sheet stays, and the column says *These places are too close
+  together for a map, so the recap shows the proofs sheet.* The map (`lib/recapMap.js`)
+  is 1600 × 900, framed by itself on every place, each a numbered pin in the number and
+  the colour `#scenes` and the strip give it, with a small scale bar (a thin line and its
+  length, haloed rather than boxed, in the bottom left corner) and the imagery's credit,
+  always, and no title. It has no north arrow: it is always north up. It is drawn as Map plate draws a page
+  (`lib/plate/draw.js` `drawPage`, its credits from `lib/plate/credits.js`), the ground
+  laid from the app's tiles (`/api/tiles`, five at a time). Its choices, each redrawn at
+  once on a small preview (480 × 270, a dozen tiles or so): **Background**, Satellite
+  (Esri World Imagery, the app's default basemap) or Map (OpenStreetMap); **Line in
+  video order**, a dashed line from place to place, off by default; **Signature** and
+  **Azimut mark**, on when the analyst's default proof style carries them: the signature
+  where that style puts it, a proof's margin above the credit (the scale moves to the
+  bottom right corner when it takes the bottom left), the mark small in the top right
+  corner; the signature needs a logo or a handle, and says to set them in Settings →
+  Publishing.
+  **Local first**: the preview is drawn on a plain ground, no tile asked, until the
+  analyst presses **Show the map**, picks Map or picks a ground, or a press makes the
+  map. The preview is what goes
+  out, and there is no button to make the map: it is drawn whole and filed in Media as
+  made from the video (`POST /cases/{id}/scenes/map`, *convoy recap map.jpg*) when the
+  thread needs its picture and no map made matches its choices, on **Publish** (before
+  the hand-off to the extension), the recap's **Copy**, **Copy all** and the recap's
+  **Download**. Until then the recap shows *Recap map* with Download, then *Making the
+  map…*, and the action goes on with the map on the recap. The words of a Copy are
+  copied first, while the browser still lets the page write the clipboard; Publish
+  without the extension opens the platform once the map is made, or asks for one more
+  press when the browser no longer lets the page open a tab. A map that cannot be drawn
+  whole (a tile that did not load leaves a hole) stops the action with one sentence
+  (*The recap map could not be made, so X was not opened.*) and **Copy report**:
+  nothing is opened or handed over without it. A choice changed files nothing: the
+  recap waits for a map made for it, and gets the one made before back when the choice
+  is undone; the same choices made again are one file. A draft keeps the `map` only
+  while it is the one its choices draw. A thread saved before the map opens on its
+  sheet. **When the video is over the
+  platform's limit** (`lib/videoLimits.js`: *This video runs 24:10, and X takes 20 minutes
+  from a free account.*), the column offers the clip a place cut for its post, one per
+  thread on the video's post, else its link (with **Cut for the post** named as the way
+  to make one); **Post the whole video** goes back. Nothing is cut or re-encoded there.
+  The draft keeps `kind: 'video'`, `video`, `title`, `order`, the texts beside `body`
+  (`posts`), `first`, and the `sheet`, `clip` or `link` it uses, `recap: 'map'` with its
+  `mapOptions` (`background`, `line`, `signature`, `mark`) and the `map` made for them,
+  each post its `key`
+  (`video`, `place:<proof>`) and `edited`. It saves itself, opens, is marked posted,
+  deleted with Undo and handed to the extension, its files on each post, like any
+  thread. It goes out with Publish only: Reply under the source is a geolocation's.
+- **The extension window** says once, on arriving in Post without the capture
+  extension, why it is worth having here: it fills the whole thread in X or Bluesky,
+  pictures included, and can reply under the source post or capture it into the case.
+  **How to install** opens the guide on the extension's install page; **Not now** puts
+  it away in this browser. While the extension is still missing, the header keeps
+  *Extension not connected · Install*. Copy and Publish work without it.
+- **Post as a reply under the source** is a box under the Source field, shown when a
+  geolocation's source is an X or a Bluesky post. Checked, the main action becomes
+  **Reply under the source** and the first post loses its link to the source, shown so
+  in the post, since the reply sits right under it; a link typed back in goes out as
+  typed. Unchecked, Publish works as it always did. The draft keeps the choice
+  (`reply: true`), and a template can start its posts checked. With the extension (as
+  new as the app), the source post's own page opens, its reply is pressed and the reply
+  box filled with the thread and its pictures. Without it, X opens its reply page
+  (`intent/post` with `in_reply_to`) with the first post typed, the proof on the
+  clipboard to paste (*Picture copied: paste it with Ctrl+V.*); Bluesky has no such
+  page, so it says so and copies the post and opens the source to paste it under.
+- **Mark as posted**, in the header beside *Saved*, is where a post says it went out:
+  the analyst says so, and a link the extension caught is only offered (below). A post is a **Draft**, **Posted**
+  or **Changed since posted** when it was edited after (`publish` on the draft: `site`,
+  `url` when it has a link, `posted_at`, a print of the post as it went out in `mark`,
+  and `changed`; written only once it is marked, so a draft from before reads as a
+  draft, and a record an earlier build wrote on opening the site, `opened_at` alone,
+  reads as one too). On a draft, **Mark as posted** opens a popover: *Link to the post
+  (optional)*, *Keeps it with the proof and dates it.*, then **Mark as posted** (Enter)
+  and **Cancel**. A link is taken as the browser shows it (no `https://`, a share's
+  `?s=20`) and kept written the one way; one that is no X status or Bluesky post is said
+  so and marks nothing; an empty field marks the post posted with no link, on its
+  platform (*Marked as posted*). Once marked, a green pill says **Posted · 9 Nov**, the
+  post's own day: an X status id and a Bluesky record key (a TID) hold the moment the
+  post was made (`lib/post.js` `postLinkDate`, no network), else the moment it was
+  marked. Edited after, the pill turns amber, **Changed since posted**. Its menu has
+  **Open the post** and **Copy link** when it has a link, **Add the link…** or **Change
+  link…** (the popover again, the day and the print kept), and **Not posted**, which
+  makes it a draft again. After Publish, Reply or the extension's hand-off, **Mark as
+  posted** wears a soft accent until the post is marked or closed; nothing of that is
+  saved. The post's site, link and day also go on the proof it is about, as its
+  `posted` record (one per post, the latest twenty, the link only when there is one): a
+  record of the post, not a source, since it is no evidence. A changed link replaces
+  the old one there, Not posted takes the post's entry off, and deleting the draft keeps
+  it, since the post did go out. The proof's Details show *Posted on X · 9 Nov · link*,
+  or *Posted on X · 9 Nov* with no link, and Add to notes writes a *Posted* section. A
+  report links the proof to the latest post with a link, unless its *Posted at* names
+  another.
+- **The extension's word** on a thread it handed out reaches the composer through the
+  bridge (`lib/extBridge.js`): the hand-off names the draft it came from (`draft`, the
+  draft's name, written first so it exists). A link the extension caught once the post
+  went out (`post-link-caught`, a post's link on X or Bluesky only) is proposed, never
+  kept by itself, since it can be the wrong post of a thread: on the post open, the
+  header's control becomes **Link caught**, its card open under it with *Link caught:
+  x.com/desk/status/…* (the link opens, to check it), **Keep** (marks it posted at that
+  link) and **Not this one**, and a press elsewhere folds the card while the proposal
+  waits under the chip; for another post of the case, a toast says *Link caught
+  for “Kherson, Ukraine · 9 Nov”*, the post's label, with the same two, Keep writing it through that post's route; one for
+  another case is ignored. A hand-off that went wrong (`post-handoff-report`) shows its
+  one sentence in a warning toast with **Copy report**, which copies the extension's
+  short plain-text report. When it stopped part way through the post open and says
+  where the rest starts (`from`, a whole number from 1 to 100, else ignored), the toast
+  also offers **Copy the rest**: the posts from that one to the last, as the composer
+  builds them, a blank line between each (*Posts 2 to 3 copied*). Firefox lets the
+  extension write the clipboard only right after a press, so this press does it.
+- **After the extension's hand-off.** X's reply box takes one post, so a reply of
+  several goes out one press per post: the extension fills post 1 (*Post 1 of 3 is
+  ready. Press Reply, then Azimut opens the next under it.*), and each Reply the
+  analyst presses opens that reply's page with the next post filled under it (*Post
+  2 of 3 is ready under your reply.*). A reply box that offers a next post takes the
+  whole thread. Once a post is sent, the extension reads its link off the site's toast
+  (the account signed in, made in the last five minutes) and hands it to the app as
+  `post-link-caught`, once per hand-off: a thread's first post, a reply's first reply.
+  The app only offers it. While it works, the extension shows its own banner in the top
+  right corner of the site's tab (`extension/banner.js`): the step under way (*Filling
+  your post…*, *Bringing the pictures from Azimut…*, *Post 2 of 3…*, *Adding pictures 2
+  of 4…*), then *Ready. Check it, then press Post.* (or
+  *Reply*), gone after six seconds, the reply chain's sentence while it waits on a
+  Reply, or *Stopped:* and the hand-off's sentence, kept until closed. It takes no
+  click but its own ×, presses nothing and shrinks to a dot once the analyst types in
+  the composer. A hand-off that stops (no reply in 10 minutes, the tab closed
+  or gone elsewhere, a step that failed) says why in a notification and sends the app
+  a `post-handoff-report`: the step and what the extension's selectors found there,
+  never a word of the page, and `from`, the first post not handed over, when the posts
+  before it all went in. The pictures' alt texts are not handed over: the analyst
+  pastes each into the composer with its field's **Copy**, since X and Bluesky change
+  their media editors without notice.
+- **A narrow header** gives way a step at a time, measured rather than guessed: the
+  name field narrows and the quiet line and Reply say less, then Open folds to its
+  icon, then the quiet line keeps only **Install**, the kind its icon and Publish its
+  verb, then *Saved* keeps its tick and the name field narrows again, so Mark as posted
+  keeps its words longest, and last Mark as posted (or its pill) keeps its icon, its
+  words in the hover, so a laptop with the case panel open still shows Publish whole.
+  Mark as posted's icon is a flag, here and in the home's menus, so it is never read as
+  Saved's tick beside it; the green pill keeps its tick once posted.
+  Wide enough, it is the header it always was.
+
+## Post templates
+
+Settings → Templates lists the post layouts, made there and nowhere else: the
+composer offers no "save as template". Each is for one kind of post, listed under it:
+Geolocation (every template from before kinds), Video thread, Map plate, Compare or Free
+post. A
+layout is a body of tokens (`#place`, `#pluscode`, `#coordinates`, `#description`,
+`#mention`, `#source`, `#date`, `#video`, `#timecode`, `#scenes`, `#credits`) and
+plain text, the editor offering the tokens of its kind. A token with no value drops
+its line. `#video` is the title Media gives the video the post is about, never its file
+name. `#timecode` is the time a proof states in its video, `[0:15]` or `[0:00–0:07]`,
+for a geolocation and each place of a video thread; `#scenes` a thread's places, one a
+line and numbered, each its time and its point, `1. [0:03–0:09] - 16.018740, 45.528599`,
+the point alone for the whole video, `3. 16.018740, 45.528599`. `#credits` is the composer's Credits
+field.
+`#date` is the date the proof
 states, and the composer shows its Date field only when the layout uses it. It is
 filled from the proof as the case stores it (`2024-03-12`, `2024-03~`), the same in
 any language; a time says its clock as an offset on that day
@@ -4417,20 +6159,48 @@ any language; a time says its clock as an offset on that day
 line drops. A token ends where its word does, so a `#dates` or `#placement` hashtag
 stays text.
 
-- **New** offers **Start from**: Classic, Coordinates only, Short, With date. Each
-  replaces the body and nothing else. A copy does not offer it.
+- **New post template** is a menu of kinds, each with its starts: Geolocation's
+  Classic, Coordinates only, Short and With date, a Map plate's Plate, Compare's Before
+  and after and Dates first, a Free post's Text and source, a Video thread's Recap first,
+  Video first, Proof first and All in one. The editor then offers
+  that kind's **Start from**, each replacing the body and nothing else (a video thread's,
+  its order and texts too). A copy does not
+  offer it, and keeps its kind. The same starts are in the composer's **Thread style**,
+  under **Built-in** below the analyst's own templates of the open kind (alone when there
+  are none, with the link to Settings → Templates kept): applying one changes the body
+  only, and its **Remove** goes back to the layout the post had.
+- **A video thread's template** is its posts listed top to bottom under **Posts in
+  order**, each a row with its number, its name, what it carries and its text: the
+  **Recap** (`body`, also All in one's only post), the **Video** and **Each place**
+  (`posts`, a text per role). A row moves by dragging its head or with its arrows. The
+  Recap can be left out and put back on top, and so can the **First place on its own**,
+  which turns Each place into **Other places** (the two share one text, written on the
+  higher row). **All in one post** makes it one post, and unchecked goes back to the
+  order it had. So Recap first can put the source in its first post and the video at
+  the very end. The order is stored as the list of its posts (`order: ["recap",
+  "places", "video"]`, `lib/threadOrder.js`); a ready order stored by its name in the
+  first 0.3.4 builds reads as its list. A token goes into the text last written in.
+  Its preview is the whole thread on three sample places (a passage, an instant, the
+  whole video), each post counted per platform. It has no media post: each post
+  carries its own files. A template that says no order or no texts starts on Recap
+  first's.
+- **Reply under the source by default**, on a geolocation template, starts its posts
+  with *Post as a reply under the source* checked whenever their source is an X or
+  Bluesky post (`reply: true`, written only when checked). A template from the first
+  0.3.4 builds, which said `keep-source` or `drop-source` there, reads as unchecked.
 - **Duplicate** is on every template, proof or post, and opens an unsaved copy named
   "… copy". Nothing is stored until Save; the 50-per-kind cap answers there.
-- **The preview** fills the layout with a sample or with **Open post**, the post in
-  the composer (off while it is empty). The template's own mention wins in both, and
-  no mention drops the line. Under it, one count per platform, X and Bluesky, red
-  past the limit.
+- **The preview** fills the layout with a sample of its kind or with **Open post**, the
+  post in the composer when it is of that kind (off otherwise). The template's own
+  mention wins in both, and no mention drops the line. Under it, one count per
+  platform, X and Bluesky, red past the limit.
 - **A word one edit from a token** (`#coordinate`) would go out as text, so it is
   named under the layout with **Fix**, which mends every copy of it.
-- **Default** is the bookmark button on a post row. A blank composer opens on that
-  template without a toast, and its **Remove** goes back to the classic layout for
-  that draft only. Pressing the bookmark again clears it; deleting the template does
-  too. It is a setting, so the Settings backup carries it.
+- **Default** is the bookmark button on a post row, one for each kind: Geolocation's is
+  `post_template`, the others' `post_kind_templates`. A blank post of that kind opens on
+  it without a toast, and its **Remove** goes back to the kind's own layout for that
+  draft only. Pressing the bookmark again clears it; deleting the template does too.
+  They are settings, so the Settings backup carries every one.
 
 ## Sheet
 
@@ -4735,13 +6505,13 @@ says what it is checking.
     file holds. It can be repeated after every cell on request, which a column of shares
     wants and a column of distances mostly does not. `1 200` and `12,5` are read, and
     `~9` is read because an estimate is
-    still a number; a digit buried in prose is not, because extracting it would also turn
-    `AB-123` into 123. What it could not read is counted beside the answer and is one
+    still a number; past that, a cell is read as a chart reads one (`lib/cellRead.js`):
+    `1 200 €`, `at least 60`, `$8.3M`, `٦٠`. A digit buried in prose is not, because
+    extracting it would also turn `AB-123` into 123. What it could not read is counted beside the answer and is one
     click from being the only rows on screen.
   - **A comma is a decimal mark, everywhere and without a switch.** `12,5` is twelve and a
-    half, `1 200` and `1'200` are twelve hundred, and `1,234,567` is refused rather than
-    read as a million: two commas cannot both be decimal marks, and guessing would put a
-    value a thousand times out into a typed field with nothing said. The same reading
+    half, `1 200` and `1'200` are twelve hundred, and `1,234,567` is read as a chart
+    reads it, over a million, since two commas cannot both be decimal marks. The same reading
     settles a point, so `48,8` is one number and not a pair of coordinates — a pair needs a
     separator the comma cannot be mistaken for (`48,8566; 2,3522`, `48,8566 2,3522`) or a
     full stop already doing the job. Unlike the day-or-month order of a date, which a column
@@ -4770,8 +6540,14 @@ says what it is checking.
     the cell offers the picker made for it. Declared rather than guessed, so a column that
     is still empty can be told it holds times. A bare `hh:mm` stays a time of day: the
     binder writes `01:57` for an event whose date is in the sheet's title, and inventing
-    that date would be inventing evidence. The column can **open the Timeline on the
+    that date would be inventing evidence. A cell in none of the binders' forms is read as
+    a chart reads a day, in any language and at its precision (`5 mars 2026`, `mars
+    2026`), when it says its year. The column can **open the Timeline on the
     period it covers**, which is what that does — it files nothing there.
+  - A date or number column says **Days** or **Numbers** in its heading. A cell written
+    otherwise than a chart prints it shows the reading after its words, muted (`31/01/2026`
+    shows `31 Jan 2026`); one its role does not read takes a warning's wavy line and its `?` says on hover
+    what would; an empty one shows `5 Mar 2026` or `1 200`, grey. The cell keeps its words.
   - A **picture** column draws each cell as the picture it names, in the row, with the full
     size one click away. Two things count as one: an address, and **a file this case
     already holds**, written as the case-relative path a collaborator reads the same way in
@@ -4781,7 +6557,16 @@ says what it is checking.
     the media entity so the graph knows the row rests on it. Only the address kind reaches
     the network, which the panel says before the role is chosen. A cell holding neither is
     shown as written and marked, never refused; an absolute path names a disk this case does
-    not travel with, so nothing is drawn for it.
+    not travel with, so nothing is drawn for it. A cell **linked** to a picture of the case
+    (a file, a capture, a proof) draws that picture's thumbnail beside its words, larger in
+    tall rows; a video draws its still, or its chip when the case has none. In a picture
+    column the cell's `@` leads with the case's pictures and their thumbnails, and a picture
+    dragged onto a cell from the Media library, the case sidebar or Files links it.
+  - **A note's chips become the sheet's own links.** A cell arriving as
+    `[[media:e_…|#1]]` or `[[entity:e_…|label]]`, from *New sheet from these rows*, a paste
+    or an import, is stored as its label with the link behind it (`engine/sheets.adopt_chips`),
+    and a column of pictures becomes a picture column unless it already has a role. A sheet
+    that still holds the code reads the same way and is written so on its next save.
   - A **source** column declares where the pages a row rests on are written. Links are
     already live in any cell without a role, so what declaring one buys is a promotion that
     knows which column to file as bookmarks.
@@ -4844,17 +6629,22 @@ says what it is checking.
   with its source address, the proof that answers for it however many steps down (a proof
   on a frame answers for the video), and that proof's place. A row starts *done* when a
   proof already answers and *to do* otherwise, so the count is true the day it is built.
-  The case's columns are locked, Status and Notes are the analyst's. Refresh files the
-  files imported since and moves a row to *done* once a proof answers it, from *to do* or
+  The case's columns are locked, Status and Notes are the analyst's. It adds the files
+  imported since and moves a row to *done* once a proof answers it, from *to do* or
   *in progress* only: *ruled out* or a word of the analyst's stays. The Media Library's
   **Worklist** opens it, building it on the first press, and a second press opens the same
   one rather than a twin.
-  - **Refresh is a press, never automatic.** A sheet that rewrote itself when it was opened
-    would move a file under somebody who came to read it, and it would fight the stamp that
-    keeps two readers of one file from overwriting each other. It files the proofs and the
-    points added since, restates the columns the case owns, and says what it did. A row is
-    found again by its proof and its place, so a sheet built when this shape was one row
-    per proof keeps its rows and its columns, and gains a row per point it lacked.
+  - **Both follow the case by themselves.** There is no Refresh button: the sheet is
+    brought level when it opens, when the case changes under it (a proof filed, a file
+    imported, anywhere), and when the Sheet home lists it. In its place a short line says
+    *Follows the case*, and for a few seconds after a change what it brought (*2 rows
+    added*); a toast says so only when rows were added. It is safe unasked because the
+    server writes only on a real change and answers *unchanged* otherwise, adds and
+    restates only the columns the case owns, and keeps the stamp: a file that moved on is
+    read again and tried once more, silently. It files the proofs and the points added
+    since and restates the case's columns. A row is found again by its proof and its place,
+    so a sheet built when this shape was one row per proof keeps its rows and its columns,
+    and gains a row per point it lacked.
   - **It adds and never removes.** A proof deleted since the build keeps its row, its notes
     and its colour, and answers NO under *In case*. Filtering on that column groups them so
     they can be deleted in one gesture — but that is the analyst's call, because the notes
@@ -4999,7 +6789,9 @@ says what it is checking.
   Three columns and a note say what a row is, and how much of that the row holds decides what
   it becomes: coordinates alone pin a place, coordinates and the footage pose that media on
   its ground, and all three write the whole constellation a hand-made proof import writes —
-  the two files, the proof composed of the published picture, and the point they all state.
+  the footage, the proof that is the published picture as published (kept with the proof,
+  not in Media), and the point they all state. The proof address's cell points at that
+  proof, and the note becomes its description.
   `derived-from` is honest here and only here: the app fetched the bytes and composed the
   proof, so it observed the derivation. A proof with no footage is **refused**, stricter than
   importing one post by hand, because a binder holds dozens of those and nobody re-reads them
@@ -5020,8 +6812,8 @@ says what it is checking.
     shape here — a published geolocation is a picture and the post carries the material
     beside it — so a picker would fire on nearly every row, and a hundred rows cannot each
     raise one. Each slot takes **everything it can use and the extractor vouches for**:
-    the proof takes every picture, since a post publishing a set published one proof of
-    several panels, and the material takes every picture, clip and recording, since a post
+    the proof takes every picture, since a post publishing a set published one proof,
+    stacked as published, and the material takes every picture, clip and recording, since a post
     carrying two photos of the scene carries two things that were shot there. Keeping the
     first of them keeps half. What is *not* vouched for is left: the video extractor reads
     a post's media and the media of the post it quotes into one list, and past the first it
@@ -5092,6 +6884,48 @@ says what it is checking.
   export nobody could find twice. Inside the case a re-export overwrites so the folder is
   refreshed in one click; outside it nothing is ever overwritten, because those files are
   the analyst's.
+- **A sheet is what a note's charts are drawn from.** An infographic's Data line, and a
+  chart's settings, name a sheet as their data (`data: sheet:<id>`, `from: sheet:<id>`) and
+  list the case's sheets first. *New data…* there makes a sheet from a table pasted, an
+  .xlsx or a CSV, named in the Notebook, and the Sheet tool then shows it like any other. The
+  charts keep a copy of its rows, which follows a row edited here or in Excel by itself the
+  next time the note sees the sheet, one step Undo takes back; a cell typed in a chart's
+  numbers is written here. **What is published reads the sheet as it is now**: the PDF, the
+  HTML page and its web folder, Story, the Map page, WordPress, To Post and the Ready check
+  draw every chart and panel from its sheet's current rows, whether or not the note was
+  opened since (`notecharts.with_current_rows`). The copy is drawn only once the sheet is
+  gone or holds none of the chart's columns, and the Ready check says so then. A table of
+  another note (`from: note:…`) is followed the same way. A cell the sheet links to the case
+  comes back to the note as its chip, so a picture wall reads its pictures from a sheet. A
+  sheet a note's figure reads is counted as used, and its delete names that note.
+- **A sheet whose rows have places goes on a map in one press.** **Show on a map**, in the
+  header beside Export, opens a small dialog that proposes its columns from what the sheet
+  already says of them (a role set first, else what the cells look like) and lets each be
+  corrected: the **place** (coordinates in one cell, two columns of numbers with *Longitude:*
+  picked, an MGRS reference, a cell linked to an entity the case has placed, or the name of a
+  place the case holds, one place by that name and not two), the point's **name**, **colour
+  by** a column (each value the colour a chart of the case gives it: its named colour, else
+  its grade's, else the fixed order), **dates** (*From:*, and *Until:* when a column ends it)
+  and the columns its **card** shows, up to eight. A register's hedges are read rather than
+  refused: `~12.7590, 43.4950 (±450 m)` is a point, and its card says the cell as written.
+  Each choice asks the case what it would make, before anything is made: *54 of 60 rows go
+  on the map*, how the places were read, the colours with their counts, the days, and the
+  rows with no place it can read, **counted and listed** with what they hold and why, never
+  dropped in silence. **Make the layer** files a personal layer of the case, one group per
+  value of the colour column, and the Map opens on it, framed on its points. A sheet that
+  already makes one says so and offers **Update it** instead of a second.
+- **The layer remembers its sheet.** When the sheet changes (a cell here, the CSV in Excel),
+  its row in **My layers** says *The sheet changed* with **Update the layer**, one press and
+  one change, its toast saying what moved and holding the one **Undo**. An update takes the
+  sheet's changes and **keeps the analyst's own edits**: a point moved on the map stays where
+  it was put, a renamed one keeps its name, one put in another group stays there, one taken
+  out stays out, and points drawn by hand are never touched; a new row comes in and a row
+  gone from the sheet takes its point. **Replace my edits**, beside it, puts every point back
+  as the sheet says. A filter or a colour painted in the grid moves nothing on the map, and
+  neither does a column the layer does not read. The layer is an ordinary personal layer:
+  Satellite, Compare, Detect, the map plates, a note's `::: map` and its web folder's live
+  map all draw it. Deleting the sheet names the layer, which keeps its points and says its
+  sheet is no longer in the case.
 - **A column naming other rows of the same sheet becomes real edges.** The binders wrote an
   order of battle in a column called `Links with others` — a brigade listing its companies,
   each company naming its brigade back — held together by a spreadsheet validation that
@@ -5204,10 +7038,27 @@ says what it is checking.
 **Map plate**, in Compose, lays a page out round the case's maps, for a report,
 a print or a post. **New plate** opens one screen, each choice answered until
 changed, so **Create plate** works at once: the layout on the left (the house layout,
-one of the ready plates or one of the analyst's templates, each drawn as its page),
-and on the right where the map looks (where the Map is looking, or round the layers
-picked), which of the case's layers it draws, the paper (a report, a slide or post, a
-feed post, a square, a story or a print) and the look, its own or another. **Map plate…** in the
+one of the ready plates, a **Blank page** or one of the analyst's templates, each drawn
+as its page), and on the right where the map looks (where the Map is looking, or round
+the layers picked), which of the case's layers it draws, the paper (a report, a screen
+or post, a feed post, a square, a story or a print) and the look, its own or another.
+A row of chips over the layouts asks what the plate shows: **All** (the default), **A
+situation**, **A change between two dates**, **An evolution over time**, **One event,
+several angles**, **A geolocation** and **A post**. A chip keeps in view the layouts
+that answer it and the Blank page, the analyst's templates waiting under All, and
+picks the first of them when the one picked is not among them. **An evolution over
+time** says, while no layer of the case is followed over time, that one is needed and
+where Track over time is turned on; **One event, several angles** has no ready plate
+of its own yet, so it keeps the Geolocation card and Incidents and says that each angle
+takes a slide from **+ Slide**, its footage from **Add › Video**. Picking **Before and
+after** reads the case's comparisons, never before: when it has some, **From a
+comparison** sets the two maps on one's sides, each on its side's ground and day and
+framed where the comparison looks, each badge saying its day, a side the plate cannot
+draw laid on World Imagery and said, as From the case does (below). A **Blank page**
+takes the paper and the look and nothing else; the empty page says in its middle, on
+the screen only, that A or Add puts a map on it, and the first map put on a page
+without one looks where the Map is looking and draws the layers a new plate would, on
+the ground of the page's look. **Map plate…** in the
 Map's capture menu opens the house layout at once. A new plate looks where the Map is
 looking, with the layers switched on there (the analyst's own layers when none is;
 before the Map has looked anywhere, the ground the case's layers cover, else the
@@ -5252,7 +7103,7 @@ middle-button drag anywhere) moves it, and **Fit** brings it back; an undo keeps
 where the page is. **Add** in the header (or the A key) opens a panel whose field
 finds an element by a word, Enter adding the first one found, and groups what
 goes on a page by where it goes:
-**Maps** (a map, a **Detail** of the main map with lines to the ground it shows,
+**From the case** (work already done in the case, below), **Maps** (a map, a **Detail** of the main map with lines to the ground it shows,
 an inset), **On the map** (a label, a **Map
 text**, a **Symbol**, a number, an arrow, a **Line**, a distance, range rings, a view cone, a zone, a
 spotlight, a **Country focus**, each placed by pressing the map), **Round the map**
@@ -5263,14 +7114,69 @@ key figure, each laid out together in the page's colours), **Signing** (the anal
 the picture set in Settings → Publishing beside `{handle}` and the day, rewritten at
 will; and **Made with Azimut**, the app's mark and name set tight beside the words,
 without the air of the app's corner), **Pictures and shapes** (a picture, the signature picture as a logo,
-a box, an ellipse, a rule) and **Playing** (a step, a video, and ready sequences:
+a box, an ellipse, a rule) and **Slides** (a slide, a video, and ready sequences:
 **Reveal in four beats**, **Zoom in**, a **Title card** and an **End card**). A tool placed by pressing the map is put down by a second press
-on it, or Esc.
+on it, or Esc. **Recent**, over the groups, offers back the last six tiles picked, the
+newest first, kept in this browser as the panels' widths are; it waits while a word is
+searched, and on a template it keeps only what a template offers.
+
+**From the case › Comparison** lists the pairs saved in Compare, read when it opens, each
+with its picture and its two days. A press lays one as two live maps side by side,
+grouped, each on its side's ground and day (a Wayback release, a Sentinel-2 pass) and
+framed where the comparison looks, its export frame filling the map when it drew one; a
+badge on each says its day, else Before or After, and both draw the main map's layers.
+A side on a ground a plate cannot draw (radar, fires, night lights, a source whose
+account is not set up) is laid on World Imagery, and the plate says so. **Picture** sets
+the newest image kept from it instead, Compare's marks and highlights included, and
+**Open in Compare** goes back to it. The plate keeps no link to the comparison: either
+changes on its own afterwards. A map grouped with another carries **Same view as the
+other map** on its bar, which frames it as the other is on the day or slide shown.
+**Geo Proof** lists the case's proofs with a picture, each with its day and place, and
+sets one on the page pointing at its point; **Footage on the map** lists the videos and
+photos the case placed on the map (the same files a right-click on a marker offers), a
+video played on a slide of its own and a photo set on the page, each pointing at its
+place. On a page with no map, what goes on points at nothing, and the panel says so.
+Each list is read when its tab is first shown. Ticking files filmed from different
+places lays them as **angles** of one event: on the day, a view cone named for its
+angle at each place, facing the middle of them all (a guess the plate says, and north
+when the files stand on one spot), then their files pointing at their places, either
+**One slide each**, named for its angle and played one after the other, or **All on one
+slide**, side by side along the foot of the page and played together, the slide running
+as long as the longest clip. The panel says which before the press. One file ticked
+alone gets its cone too, facing north, since a file keeps no direction. A cone is turned
+by dragging its tip, or in its inspector like any other.
+
+The list on the left has two halves, **On the page** and **Layers**, one switch split
+evenly as Satellite's Layers and Saved. **Layers** says where the maps get what they draw, since a plate
+keeps no data of its own: each map is drawn on a ground and draws some of the case's
+layers, as the Map keeps them, so an edit made in the Map shows on every plate. Map by
+map, it names the ground with the day its picture was taken (a Wayback release, a
+Sentinel-2 pass, a cloudless year; imagery stitched from several days says so), then the
+case's layers, those the map draws first, in the order it draws them, and ticked. A tick
+draws a layer or takes it off; a layer followed over time is marked with a clock, since
+the plate draws it as it stood on its day. Under a layer the map draws, a few words say
+what the map does to it (*Claimed · hatched · 1 group left out*, or *Its own look*); the
+row under the pointer shows its arrows, drawing it over or under the others, and **Open in
+the Map**. **›** or those words open the layer's page for the map (see below). A map on a picture of one day (a Wayback release, a Sentinel-2 pass) offers
+**Layers as they stood that day**, here, on its bar and in its inspector: its dated layers, its
+legend, the counts and the labels tied to its features then read that day rather than
+the plate's, so a picture of the past never shows what came after it; the other maps
+keep the plate's day, and a map whose day is not known yet keeps it too.
+**Open in the Map** edits a layer the analyst draws where the map looks,
+Back coming back; the map's gear opens its settings in the inspector; **New layer here**
+and **Make a layer of the N drawn here** sit under each map. The list stays on the tab it
+was left on.
 
 The list of elements on the left and the inspector on the right are widened by
 dragging their edge, a double click putting the width back, and put away from the
 header; both stay as they were left. The inspector's sections fold by their title,
-on every element at once, and a wide inspector sets them side by side. **Focus**
+on every element at once, and a wide inspector sets them side by side. It opens
+simple: the sections few plates need (**3D**, **Grid**, the imagery or the plain ground,
+**Video transitions**, **Size** and **More**, which holds an element's strength, its turn
+and the spacing of its words) start folded and stay open once opened. What an element or
+a section is for is said on the ⓘ beside its name, not in lines under its settings;
+the lines left say a state (off the page, not on the day shown, no picture yet) or a
+setup still to do. **Focus**
 (F) gives the page the whole screen: the app's bars and the plate's header step
 aside, and a bar over the page keeps Add, Undo, Export and the two panels, which
 come back floating over the page. F or Esc gives the screen back; a browser that
@@ -5282,7 +7188,11 @@ A press picks an element, Shift adds to the picked ones, and elements put in one
 group (Ctrl+G, Ctrl+Shift+G to undo it) are picked together. A drag moves what is
 picked once the pointer has gone four pixels, so a click never nudges; it catches on
 the page's edges and middle and on the other boxes (Alt lets go), and a corner with
-Shift keeps the box's proportions. **A drag on a map moves its frame, as any
+Shift keeps the box's proportions. **Several picked (a group, or a Shift-pick) are sized
+as one picture** by the four corners of the box round them, from the opposite corner,
+catching on the same lines: each map zooms with it on every day and slide, so it shows
+the same ground and what stands there stays on it, and the words, symbols and lines
+inside grow or shrink with it; a locked one stays as it is. **A drag on a map moves its frame, as any
 element's; its ground stays put** until a double click goes into it (drag to pan,
 scroll to zoom, and a Shift-drag, a middle-drag or a double click held and dragged to
 turn, as on the app's other maps; Esc when done). The arrow keys move, Delete
@@ -5290,9 +7200,9 @@ removes, Ctrl+C and Ctrl+V copy to this plate or another, Ctrl+D duplicates and
 Ctrl+Z undoes, after a press on the page: a key pressed on a button of the
 inspector never deletes. Escape lets the picked elements go. A right-click on an
 element, on the page or in the list, picks it and opens what can be done to it:
-duplicate, copy and paste, forward and back, hide, lock, the steps it shows on, and
+duplicate, copy and paste, forward and back, hide, lock, the slides it shows on, and
 remove; on several picked, group them too; on the paper, Add, paste, undo and redo. A
-right-click on a step or on the day in the strip opens its ⋯ menu where the pointer is.
+right-click on a slide or on the day in the strip opens its ⋯ menu where the pointer is.
 A **Detail**'s square
 on the map it is drawn from is picked by a press and dragged there to move what the
 detail shows; a locked detail only picks. Maps stay under the
@@ -5301,7 +7211,9 @@ that offers only the places a row can take, and the inspector's arrows step an
 element among the rows listed. A double click names an element, and its row hides
 or locks it.
 Several picked elements are lined up, spaced evenly, given one size, grouped,
-locked or removed together from the inspector.
+locked or removed together from the inspector. A map's inspector sets its box **To the
+edges** of the page, its frame off, as the Post plate lays its map, or **To the
+margins** the page's guides draw.
 
 What stands on the ground (a label's point, an arrow's two ends, a zone's corners, a
 line's points, the rings' centre and reach, the cone's eye and tip, a distance's two
@@ -5309,7 +7221,7 @@ ends) is dragged there by its handles, or as a whole by its own drawing. A label
 map keeps its place by the point it names when the map is moved or zoomed, and an
 arrow, a line, a distance or a zone goes with the ground. A **Map text** is words
 without a leader standing over their point: moved by the hand, it takes its point
-along, and on a day or a step framed otherwise it stays over it. A **Symbol** is one of
+along, and on a day or a slide framed otherwise it stays over it. A **Symbol** is one of
 the markers the case's layers draw (a tank, a drone, a checkpoint…), stamped by a press
 on the map, the tool staying in hand for the next; it stands over its point the same
 way, picked from the layers' palette with its colour, sized, turned, and shown damaged
@@ -5328,8 +7240,18 @@ of a situation map. A zone is filled, hatched, glowing or outlined and can dim t
 ground round it. A picture can point at the ground, and the picture picker offers
 the proofs and footage the main map's features carry, set pointing at their place.
 
-A map picked on the page carries its own bar: **Frame**, a half step of zoom
-either way, a step to either side and a compass to turn it, and **Ground**. The
+A map picked on the page carries its own bar: **Frame**, a compass dragged to turn
+it (a press puts north up), **⋯**, **Ground**, the day of a
+ground that has one (a Wayback release, a Sentinel-2 pass, a cloudless year), and how many
+of the case's layers it draws (**No layer**, in the accent, when it draws none), which
+opens the Layers tab. **⋯** keeps the steps out of the way: **Zoom in** and **Zoom out** by
+a half step, **Turn 15° left** and **right**, and on a map in 3D **Lean more** and **Lean
+less** under how far it leans. It stays open for the next step, and a day or slide that
+keeps the framing before it greys them, as it does Frame and the compass. A press on the day opens the ground's releases, its years or
+Satellite's calendar, as the inspector's **Ground** section shows them, with **Layers as
+they stood that day** under them. On Sentinel-2 it picks the map alone, whose calendar
+the bar and the inspector share. The bar's words give way on a small map,
+its buttons keeping their size. The
 grounds are drawn small as they look, in the bar's menu and in the inspector's
 **Ground** gallery. The plain ones are drawn from OpenStreetMap's vector tiles in a
 style each: **Plain**, **Light grey**, **Newsroom** (warm paper, its relief shaded by
@@ -5337,10 +7259,10 @@ four lights, the coast drawn as lines going out into the water), **Humanitarian*
 **Shaded relief** (a survey's tinted heights under bluish shadows and a warm light),
 **Topographic**, **Staff map**, **Toner** (black and white), **Plain, dark** and
 **Tactical** (dark blue, its coast glowing). Then the pictures: Esri imagery, **World
-Imagery Wayback, dated** (a release picked in the inspector, its date said in the
+Imagery Wayback, dated** (a release picked from the bar or the inspector, its date said in the
 credits and in `{imagery}`), **Sentinel-2 cloudless** (EOX's cloud-free picture of the
 world a year, made of many passes, so it holds no single date and says so: its year
-is picked in the inspector, 2016 free for any use and the later ones for
+is picked from the bar or the inspector, 2016 free for any use and the later ones for
 non-commercial use only, each credited in EOX's words), **Sentinel-2, one dated
 pass** once a Copernicus account is set up (one pass on the day it was taken, never a
 mosaic of several: its layer, cloud ceiling and day are picked on Satellite's own
@@ -5370,7 +7292,7 @@ hidden and brings them back.
 
 **Country focus**, on the map, lights the country pressed and draws the rest of the
 world back, darkened or faded toward the paper, at the strength set; another country
-is picked in its inspector. As every annotation it belongs to the day or step it is
+is picked in its inspector. As every annotation it belongs to the day or slide it is
 made on, so a video can come in wide and then light a country, the focus fading in
 with the transition. It is drawn on the page from the same Natural Earth countries as
 the globe inset, under a soft edge, as the outline is coarse at that scale; the
@@ -5378,10 +7300,10 @@ disputed areas touching the country stand half lit, dotted round, and a press in
 lights nothing. A map in 3D, tilted or seen as the whole globe, is read point by point
 through its camera, so the country is lit in perspective and the sky stays in the
 shade. A plate saved while the focus was the map's own has it moved onto the map as
-one of these, on every day and step.
+one of these, on every day and slide.
 
 There is one kind of map: its inspector's **Show the map in 3D** box stands it on its
-heights, tilted (from the bar, or to the degree in the inspector), the heights drawn as they are or up to three times as tall, said under it.
+heights, tilted (from the bar's ⋯, or to the degree in the inspector), the heights drawn as they are or up to three times as tall, said under it.
 It is drawn on Satellite's globe, its ground, tints, contour lines, names and the
 case's layers laid on the relief; a browser without WebGL2 draws it flat and says so.
 **Ridge lines** traces the crests over it. A tilted map has no scale bar and no grid;
@@ -5394,16 +7316,46 @@ sides or four, or as ticks on the frame only, its ink light over imagery and dar
 over a pale ground unless set; the plain ground's detail, presence, borders and
 colours, what it draws, the language of its names, and the relief's strength; the
 imagery's strength, colour, light, contrast and tint, with **Greyed**, **Faded**,
-**Darkened** and **Muted** as starts; and the case's layers it draws, each with its groups left
-out or in, its lines and its marks sized apart, its own colour, dash and area fill (full,
-hatched or the outline alone) on this plate alone, drawn higher or lower. **Stands
-for** gives it a role's look in one press, on the page's colours: **Held** (a full
-tint of the accent), **Claimed** (hatched, dashed), **Contested** (amber, hatched,
-dotted), **Front line**, **Events** (larger marks) or **Context** (grey and thin); the
-legend then names its areas and lines by the role, its points keeping their words.
+**Darkened** and **Muted** as starts. A map's sections run **Ground**, **3D**, **Grid**,
+then the imagery or the plain ground; its layers are set in the list's **Layers** tab,
+which its bar's layer count opens.
+
+**A layer on a page of its own.** **›** on its line in the Layers tab, the words under
+it, or **Front on this map…** in a right-click on one of its features, opens the layer's page in
+the inspector's place, for that map alone: each map keeps its own settings for a layer,
+so the page names the map it is on, moves to the same layer on another map that draws
+it, and **← Map** goes back to the map's settings. **Look**: **Stands for** gives it a
+role's look in one press, on the page's colours: **Held** (a full tint of the accent),
+**Claimed** (hatched, dashed), **Contested** (amber, hatched, dotted), **Front line**,
+**Events** (larger marks) or **Context** (grey and thin); the legend then names its areas
+and lines by the role, its points keeping their words. Then its own colour, its lines
+(dashed or dotted), its areas (full, hatched or the outline alone), its line weight and
+its mark size, and **Back to its own look** once any is set. **What shows**: its groups,
+each left out or in by a press; its days, on a dated layer; and the features hidden on
+this map. **Names**: **Label its named features**. **Same on the other maps** gives the
+other maps that draw it this look and these groups at one press, their days and hidden
+features staying their own; **Edit the layer in the Map** is for what should change
+everywhere; **Take it off this map** stops drawing it there.
+One feature can be left out of one map: a right-click on it, or a click on it in the
+framed map, offers to hide it on this map, and the layer's page lists those hidden under
+**Hidden here**, a press bringing one back. An area or a line whose name the layer writes
+also offers **Make its name a label to move**: the name becomes a label of the plate where
+it was pressed, tied to its feature so it shows when the feature does, moved and restyled
+as any label; the layer's own name for it is left out of that map while the label stands,
+and comes back when the label goes. The layer is not changed, so the other maps and plates
+keep its name where the layer puts it. A dated layer has a **From** day and a **To**
+day: what began before the first or after the last is left out of the map, whatever came
+of it since, and the days it changed on leave the plate's bar with it. What began between
+them keeps changing after To. Either end set past the other pulls it along, and a plate
+standing outside them is put on the day just set. The legend, `{count}`, the labels tied to a feature and
+the tables leave out the same; the layer itself keeps them.
+A right-click on a marker that shows a file of the case (one added from a file, or from
+a proof resting on footage) also offers that file, and only there: **Add video** plays
+it on a slide, **Add linked picture** sets a still on the page, each pointing at the
+marker and the video saying its source.
 A plate draws every point of a layer at every zoom, where the Map lets the ones that
 overlap drop out far out: a page leaving the app must not lose one. And
-**Label its named features**, and **Label its named features**, which places
+**Label its named features**, on the layer's page, places
 a label beside each feature in the frame without two covering each other, tied to
 its feature so it shows when the feature does. **New layer here** makes a layer of the
 case, draws it on the map and opens it for editing in the Map where the map looks,
@@ -5441,7 +7393,8 @@ spacing and line height, aligned across and down, turned, and faded. A box its w
 or rows run past (a text, a label, the legend, the table, the numbered list, the
 credits) carries a **!** at its corner on the page and says so in the inspector,
 whose **Fit the box** grows it to what it holds; the export names it before the file
-goes out. Every setting of the inspector says what it does when the pointer rests on it. They fill in `{date}` (the plate's day, else the day its layers
+goes out. An element gone off the page is picked from the list, and its inspector's
+**Bring it back** puts it whole on the page. Every setting of the inspector says what it does when the pointer rests on it. They fill in `{date}` (the plate's day, else the day its layers
 last changed), `{today}`, `{updated}`, `{case}`, `{title}`, `{scale}`, `{imagery}`,
 `{handle}`, `{coords}` and `{mgrs}` (the main map's middle), `{from}` and `{to}` (the
 first and last day a played plate shows), and `{count}`, `{count:destroyed}`,
@@ -5471,55 +7424,82 @@ PNG; the paper's **Grain**, fine specks over the whole page and its maps as prin
 paper shows them, the same on the screen and in every export. A colour is picked from the page's own, the case's named colours and the last
 ones used, or the browser's picker.
 
-A plate that draws a layer followed over time has a day of its own, on a bar under
+A plate that draws a dated layer has a day of its own, on a bar under
 the page that steps through its changes, and plays them at three paces, once or in a
 loop, without writing a day into the plate until it stops. Its day is always a day of
 the calendar, today on its layers' clock for a new plate, never a "now" that would
 slide to the next day, so a plate reopens on the day it was left on; one saved on
 "now" before this moves to the day it was last saved, with what stood on it. The days
-played are its layers' changes, every day that holds steps, and every day added to
+played are its layers' changes, every day that holds slides, and every day added to
 the play: a day between two changes says so on its tile, **Add to the play**, and
-its ⋯ takes it out again while it holds no steps. Any other played day is
+its ⋯ takes it out again while it holds no slides. Any other played day is
 **hidden from the video** from its ⋯: it stays on the bar to edit, dashed with its
-steps and faint on the cursor, and the play and every export skip it. Events stay on its
-maps, faded, unless the plate's cursor says how many days. What is added on the map
+slides and faint among the notches, and the play and every export skip it. Events stay on its
+maps, faded, unless the plate's past menu says how many days. What is added on the map
 (a label, an arrow, a zone, rings, a cone, a distance, a shape) **belongs to the day
-it is made on**: the next day starts without it. The inspector shows it from a first
+it is made on**: the next day starts without it, and a pill over the page says so,
+offering **Show it every day** for what is picked. The inspector shows it from a first
 day to a last, each picked on a calendar of any day, or left open to the start or
 to the end; both open is every day, and an end moved past the other pulls it along.
-**Other days**, under the element list, lists another day's annotations, stretches
+**Other days' annotations**, under the element list, lists another day's annotations, stretches
 one to reach this day or carries it from this day on, and draws them faintly when
 asked. So a video shows each day's annotations, and only those.
 
-**A day can hold steps**, played after it one by one. **Step**, in Add or at the end
+**The days sit on the bar as a row of notches**, one per day played, evenly apart
+whatever the calendar leaves between them, with dots under a notch for its slides. The
+track keeps its width whatever the day holds, and a drag lands only on a day the plate
+plays. Past what it can show apart, it holds a window of days around the day shown,
+moved a window at a time, and a thin line under it spans every day: a press or a drag
+there goes anywhere, and **Page Up** and **Page Down** jump a window. On layers dated to the minute, the plate plays **day by day**, each day shown as
+it ended, until **Hours** beside the date plays each moment on its own: a day's
+moments sit together, the hour is picked beside the date, and past what the track can
+show apart it keeps a notch a day. Back to days, each hour's slides follow their day's
+own in order, and they return to their hours with **Hours**.
+
+**A day can hold slides**, played after it one by one. **Slide**, in Add or at the end
 of the bar under the page, adds the first; from then on the bar shows the day itself
-and each step, beside the plate's days, and its **+** adds a step after the one shown.
+and each slide, beside the plate's days, and its **+** adds a slide after the one shown.
+The day's tile and **+** stay put while the slides scroll between them, under the wheel
+too; past what fits, the tiles shrink to their number and time, an arrow each side
+says how many are out of sight, and a count says which one is shown. On a narrow
+window the slides take a line of their own.
+**The end of the bar says what the video plays**, before any export: its days, its
+slides and how long it runs, counted as the export counts them (*12 days · 3 slides ·
+0:42*, *moments* on a plate played hour by hour, the first 120 days and slides since
+an export draws no more), or **A still picture** while nothing plays. A bar too
+narrow for it leaves it out.
 **Every tile says how long it holds in the video, and a press on that time sets
 it**: the day its own seconds or, left alone, every day's (one second until set in
-the export), a step its own, never shorter than its longest clip, the clip staying on
-its last frame when the step holds longer. Play holds each one as the video does. A plate with no layer followed over time takes steps too,
-on its one day, and has no bar under the page until it does.
-While a step is shown, a pill over the page says so and **what is added belongs to
-that step**, over what the day shows: the element list holds the day's elements and
-that step's, the step's marked. The inspector keeps a step's element on **This
-step** or **And after** (the steps after it, on the same day), or puts it back on
-the whole day; an element of the day goes **Only on** the step shown by a press. A
-step is dragged to another place in the strip, and its ⋯, always shown, names it, sets how long it
+the export), a slide its own, never shorter than its longest clip, the clip staying on
+its last frame when the slide holds longer. Play holds each one as the video does. A plate with no dated layer takes slides too,
+on its one day. Its bar stands under the page from the start, as tall as it will be: the
+page's tile and **+ Slide**, saying that slides make the picture a video, so the first
+slide moves nothing on the page.
+While a slide is shown, a pill over the page says so and **what is added belongs to
+that slide**, over what the day shows: the element list holds the day's elements and
+that slide's, the slide's marked. The inspector keeps a slide's element on **This
+slide only** or **And the next ones** (the slides after it, on the same day), or puts it back on
+the whole day; an element of the day goes **Only on** the slide shown by a press. A
+slide is dragged to another place in the strip, and its ⋯, always shown, names it, sets how long it
 holds, moves it, duplicates it (what stands on it and its framing copied, the copy
-played right after it), or removes it with what stands on it. A ready sequence from
-Add puts its steps after the one shown and turns the video's transitions on:
+played right after it), or removes it with what stands on it. **+** adds an empty slide; while it
+holds nothing, the pill offers **Copy the previous slide**, which fills it with a copy of the
+slide before it, marks and framing included. A ready sequence from
+Add puts its slides after the one shown and turns the video's transitions on:
 **Reveal in four beats** (the region, the place, closer, the whole picture) and
 **Zoom in** frame the main map from where it looks, and a **Title card** or an **End
 card** covers the page with its paper and its words, sized to the page.
 
-**A day or a step frames a map its own way.** Past the first, each one shows the map
-as the one before it does, the map bar's **Keep the previous framing** ticked and the
-map holding still. Unticked, the map is framed there on its own, and the steps after it
+**A day or a slide frames a map its own way.** Past the first, each one shows the map
+as the one before it does, the map bar's **Map stays where it was** ticked and the
+map holding still. Unticked, the map is framed there on its own, and the slides after it
 follow until one frames it too. A label keeps its place on the page; on a day framed
-otherwise, its leader reaches to its point.
+otherwise, its leader reaches to its point. Framing a map by the hand takes along the
+labels, pictures and videos pointing at it only when no other day or slide showing them
+frames it differently.
 
-**Video** puts a video on a step: on the one shown while it holds none, else on a new
-step after it. **Choose a video** lists the footage placed on the map first, set
+**Video** puts a video on a slide: on the one shown while it holds none, else on a new
+slide after it. **Choose a video** lists the footage placed on the map first, set
 pointing at its place, then every video and GIF of the case. A GIF plays round and
 round for the time set, on the page as in the MP4, its first picture standing for it
 in a still. The inspector plays a video, takes
@@ -5527,9 +7507,9 @@ the clip's start and end from the player (**Start here**, **End here**) or typed
 minutes and seconds, and plays the clip alone; a new clip takes the first ten seconds.
 **Sound** keeps the video's own sound, at a volume, and is off until asked. **Source**
 writes a line over the bottom of the video, read from the file's record (who posted
-it, where, when) and rewritten at will. The step holds at least as long as its longest clip.
+it, where, when) and rewritten at will. The slide holds at least as long as its longest clip.
 On the page the video holds on the clip's first frame, under the writing, and runs
-when the plate plays that step. Play goes through each day, then its steps, the
+when the plate plays that slide. Play goes through each day, then its slides, the
 clips running in their boxes. A picture's or a video's leader to its point is drawn
 while the map shows the point, and goes once the map is turned or framed away from it
 or the point falls past a 3D map's horizon.
@@ -5541,20 +7521,27 @@ copies the page to the clipboard, or writes a PDF of the paper size; for a playe
 plate, its days as an MP4, a GIF or an evolution sheet, the legend listing what any
 of them draws so it stays still. A video is 1280 or 1920 pixels along its long side,
 in the page's shape and both sides even (an upright story is 1080 × 1920). A plate
-with steps plays each day and then its steps, and the dialog says how long the video runs: in an MP4 each step's clips run in their
+with slides plays each day and then its slides, and the dialog says how long the video runs: in an MP4 each slide's clips run in their
 boxes, with their sound when it is kept, the frame and the source line over them; a
 GIF shows a clip by its first frame, and the evolution sheet keeps to the days.
 With **Video transitions** on (the page's inspector, once the plate plays), the MP4
-goes from one day or step to the next in the time set: the page fades into the next, a
+goes from one day or slide to the next in the time set: the page fades into the next, a
 map framed otherwise flies there, rising over a long way, drawn again at each frame so
 its marks keep their size, blurred as it goes fastest or sharp, its inset following
 and what is written over it placed through its camera as it leans,
 and what is new fades in or is drawn along its lines, or comes at once. The frames play
-at the video's own 30 a second. A step's ⋯ can cut straight into it, or give the
+at the video's own 30 a second. A slide's ⋯ can cut straight into it, or give the
 transition into it a time of its own (0.2 to 3 seconds). Play goes through the
 transitions as the video will, for as long: the map flies, what leaves fades, what is
-new fades in or is drawn, then the day or step holds its own seconds, and the dialog
+new fades in or is drawn, then the day or slide holds its own seconds, and the dialog
 counts each transition's own time in what the video runs. Everything goes into the folder saved for views.
+**To Post**, beside Export for a PNG, a sheet, a GIF or an MP4 (never a PDF), makes the
+same file and files it in the case instead, naming its plate, the day and slide a page
+shows, and the credits on its face (`POST /map-plates/export` with `into=case`); the same
+file filed from the plate before is cited again. Post then opens on a Map plate post
+carrying it, told the plate's title, the day shown or the first and last days played
+(`2026-10-01 → 2026-10-14`), and those credits, which fill the post's Credits field. An analyst who went to another tool meanwhile is offered **Open in
+Post** on the toast instead.
 **Export** closes the dialog and the export goes on behind: the plate holds still under
 a veil saying what is drawn and how far, the top bar says **Plate export** with its
 share from any tool (a press goes back to the plate), and the other tools can be used
@@ -5574,23 +7561,2334 @@ as a file.
 
 ## Notebook
 
-The Notebook places a GitHub-flavored Markdown editor beside its preview. The
-resizable split is stored locally, and Preview-only hides the editor. A note
-with a remote inline image warns that its host is contacted on every open;
-adding the image to the Case keeps it local. A ```mermaid fence is drawn as a
-diagram, always light so it prints, and keeps its source with a note when the
-syntax fails. Markdown help covers supported syntax, diagrams, image layout and
-aligned text. The toolbar exports the open note, or a checked selection, as one
-server-rendered PDF per note without a print dialog. Local images and
-browser-rendered Mermaid diagrams travel with it; remote images are omitted.
-Homonymous notes keep stable suffixes even when exported separately, and the
-shared destination defaults to the case's `exports/` folder.
+**The home.** The Notebook opens on the case's notes as cards, the way Map plate
+opens on its plates. **Case notes**, the case's own page (`notes.md`), comes first
+and is always there. Each filed note's card says its folder, its first words, when
+it changed, its word count, the tasks left and how many records it cites; a folder
+row filters the cards and *Recent* or *Name* orders them. **Find words in the
+notes** looks inside every note on the server and lists each note with the line it
+is first found on; a press opens the note at that line. **Reports** come first: the
+notes that print in a look other than Plain or hold chapters, each card saying its
+style and its chapter count. **Start from** shows every template by its first page,
+drawn from the real PDF when the tile comes into view and kept for the session:
+ready ones (Blank, Geolocation report, Chronolocation, Media verification, Incident
+brief (5W), Source profile, Daily SITREP, Fact-check, Investigation log), then, in a row
+of their own under **Reports with figures**, five that show what a report can hold
+(Front-line analysis, Equipment losses register, Strike and damage assessment, Claim
+against footage, Story article for the web), and **Your templates**. Their figures come
+set up and empty, never with a number of their own: a chart opens on its form, a picture
+wall on *Fill from the case*, a map on its settings, an infographic on its Data bar, each
+with a guidance line saying what goes there. The front-line analysis is a Report with
+its own cover whose web page is a Story and which carries the Geolocations, How this was
+made and Limits annexes; its timeline and the claim check's are coloured by a *Kind*
+column (Claim, Geolocated); the story's picture wall shows one group a step. The row's
+*See them filled in the example case* opens the example case. A press makes the note at once in the template's look, named after it
+and numbered when the name is taken, with its title selected to retype. **New note**
+opens one dialog (`NewNoteDialog.svelte`): what to start from as tiles drawn by their
+first page, in groups (`START_GROUPS` in `lib/notes/ready.js`): *For the web* first (Web
+article, Web map, Story article), then *Start from* (Blank, From the case),
+*Investigations*, *Briefs, logs and registers* and *Your templates*; one Tab stop, the
+arrows pick across the groups. Then an optional title whose placeholder is the name the
+note gets, and a folder. A card's ⋯ opens it, pins it to the
+side, opens it in its own tab, exports it, lists its editions, or deletes it.
 
-Case Notes stays pinned while filed notes open in session tabs. Paste, drop or
-pick case media to insert it; the reference menu links case entities. Deleted
-references remain as broken markers. External captures and bookmarks open their
-source page. Internal captures restore their Satellite view and provider. A saved
-Geo Report exposes an `OPEN` action for its new note.
+**The example case** is a fictional case anyone can open to see a report filled
+(`engine/examplecase.py`, `lib/exampleCase.js`): an invented island, Saltmere, an invented
+storm of 14 to 15 March 2026 and invented accounts, told through real public-domain
+photographs of other storms and places with no landmark in them, names and numbers on hulls
+blurred. Each photograph says where and when it was really taken where it shows: its
+caption (*Illustration: FEMA photo by …, Pensacola Beach, Florida, 15 October 2004, public
+domain; the scene and dates of this example are invented.*), a proof's band, a picture
+wall's source line, the map ground's credit line and the before and after's two labels;
+its Details and `assets/example/CREDITS.md` say it again. One press (the front door's *Open the example case*, or the
+gallery's link) imports the bundle the app ships, `assets/example/example-case.azimut.zip`,
+as Import case does (`POST /api/cases/example`): a new ordinary case named *Example case
+(fictional)*, nothing fetched, no key asked; pressed again while it is there, it opens it.
+It opens on the Notebook, where four notes made from the showcase templates are filled: a
+story for the web (held scenes, a before and after, a map with steps over a ground
+picture of its own, a picture wall a story walks group by group, a timeline coloured by
+kind), a losses register (its infographic reading the case's sheet through its Data bar,
+a set table, a chart, a wall, the sheet on a map), a claim checked against proofs
+(verdict callouts, a coloured claims table, short timeline labels, a diagram, a
+correction) and a damage brief. Every note opens on a callout saying the story is
+invented, and the story's page opens on a line saying it is illustrated with real
+photographs of other places. `scripts/example_case.py` builds the bundle from `scripts/example_notes/`,
+fetching the photographs from Wikimedia Commons only then; a note changed there is
+built again with `uv run python scripts/example_case.py`.
+
+**From the case**, beside Blank, writes a note of every geolocation of a period
+(`GET /notes/from-case`, nothing fetched). Its tile opens New note on it, whose
+questions show under the tiles: only the **Period** (days on
+the case's clock, the zone shown, opening on every day the geolocations cover),
+**Dated by** (*What they show*: the day a proof states, else the camera, post or
+imagery day; or *When they were geolocated*: the day the place was stated) and the
+**Layout** (*A figure each* or *A table*), and says the count live, with how many have
+no day to read them by. **Create** makes a Report with its sources listed and opens
+it: Summary, Findings, Ruled out and Limits, with guidance lines. A figure each gives
+the picture (a proof at three quarters of the page), *Description* (the item's own,
+from its Details, the line written even when empty to fill in), *Where* (the place's
+chip and its coordinates), *When* (saying which day it is) and *Source*; a table gives
+one row each, its description in a column. What counts: every proof, and every picture or video the Media position shows at
+a confirmed point (`engine/satellite.py` `confirmed_spots`, the frontend's `placeOf`
+reading edges the same way); a suggested point does not, what the case made itself
+(captures, frames) does not, and a file a proof was made from is shown by its proof. A
+note holds at most 200, with a line naming the cut.
+
+**Web map**, beside From the case (the home's tile, and a tile of New note), makes a note
+that is one map on a page of its own, to publish as a note is: New note asks a title and
+the layers it shows, ticked in the Interactive map picker's list; **Create** puts the map
+as any map is put (framed on its layers, its ground filed once) and opens a Web article laid
+out as a **Map page** (`lib/notes/webMap.js`). My layers makes one from a layer in one
+press: the globe on its row, *Publish as a web map…*, makes the note and opens the Notebook
+on it. Its map settings card sets the rest, and Export › Web folder or Publish to GitHub
+Pages puts it online, again at the same address. The home lists web maps in a row of their
+own, **Web maps**, each card showing its map's ground small and the address GitHub Pages
+last published it at, with a press that opens it (`GET /notes/index` adds `map: {picture,
+address}` to such a row).
+
+**Several at once.** *Select* puts a box on every card; Shift-click picks a run,
+*Select all* the folder shown, Escape leaves. A bar at the foot says how many are
+picked and offers **Export** (one PDF, HTML page or web folder per note, into the notes destination)
+and **Make a report**, which writes a new note holding one chapter per picked note in
+the order they were picked, in the Report look with a cover and a contents page, and
+opens it beside its pages.
+
+**A note, written in place.** The note is drawn as it reads while it is typed
+(CodeMirror 6, `lib/notes/liveMarkdown.js`, each kind of drawn block a module of `lib/notes/editor/`). A heading is set large, emphasis and links are styled, bullets are dots, numbers are a list's own, `- [ ]` is a box to tick,
+and a callout is headed by its name. A divider is a line across the page, picked and
+deleted whole like a page break. A case reference is a chip that
+opens what it names; a picture, a table, a diagram, an aligned block, a block of
+steps or a story, an HTML block, a chapter and the page-break and cover lines are drawn
+whole and stay drawn. Steps show their pictures numbered in a row, each with its
+caption; a story shows each picture beside its words, the part it zooms in on outlined
+(both worked without braces, see *Steps and stories* below). A
+Mermaid chart (`xychart-beta`) draws its series in a blue ramp then grey and its words in
+the note's sans, in the editor, the PDF and the HTML page alike. A press
+picks one (an accent outline, a picture's bar kept up); a double press, Enter or its
+`</>` opens its source, which closes again once the cursor leaves it, and Escape closes
+it at once. A table's Enter puts the caret in its first cell instead, and only its `</>`
+opens the pipes; a diagram the form can read opens in its form (see *Diagrams* below). While one is picked, Backspace or Delete takes it out (Undo brings it back),
+a key typed starts a paragraph of its own after it, and the arrow keys step over it
+whole, picking it on the way. The toolbar's last pair switches between **Drawn** and
+**Markdown**, the raw text with no drawing (Ctrl+Shift+M), one choice for the browser,
+every open editor following it. A callout opens a
+quote as `> [!confirmed]`, `[!unverified]`, `[!lead]`, `[!note]`, `[!warning]` or
+`[!limits]` (what the evidence cannot say), in its colour, in the PDF too. Decimal coordinates get a ⌖ that shows them on the map.
+**@** and a few letters offer the case's records and write a chip.
+
+**Writing with no Markdown on the page.** No line shows its Markdown, the one being
+written in included, so nothing moves as the caret goes from line to line
+(`editor/caret.js`, `editor/lineKeys.js`). What the keys do follows the page:
+- **Marks.** The caret steps over the `**`, `` ` `` and `](address)` put away as if they
+  were not there, and never stands among a line's own marks. Typing at the end of bold,
+  italic or strikethrough carries it, at the end of a link or code it does not, and at
+  the start of a line it takes the first word's. Ctrl+B, Ctrl+I or Ctrl+E with nothing
+  selected steps out of the mark the caret is at (or back in), or holds it for the words
+  typed next. Backspace and Delete take the character that shows, never half a mark, a
+  chip whole, and the marks of words deleted entirely go with them.
+- **Links.** A link is its words; its address shows on hover. A press puts the caret in
+  the words, a press with Ctrl (⌘) opens the page in a tab, or goes to the heading a
+  `#` link names, and Ctrl+K edits it in the Link field.
+- **Lines.** Enter continues a list, a quote or a callout; on an empty item, or the empty
+  last line of a quote, it leaves them, with the blank line Markdown needs so what is
+  written next stays out; at the start of a heading or an item it opens a line above.
+  Backspace at the start of a line's words turns a heading into a paragraph, takes an
+  item out of its list (out of one level when nested), joins a quote's line to the one
+  above and turns a quote or a callout back into text, though never an internal passage
+  (its name's menu says Make public). At the end of a line Delete brings the next line's
+  words up. Tab and Shift+Tab nest an item under the one before and take it back out;
+  on any other line Tab does nothing, as four spaces would make words code. Each is one
+  Undo step.
+- **Shortcuts.** `## `, `- `, `1. `, `> `, `**words**` and `` `code` `` typed are drawn at
+  once, and stay as typed until the space or the closing mark that makes them; `[] `
+  makes a to-do, and a list started right under a line of words gets its blank line.
+- **A callout's name** opens its kinds, a plain quote, text and Mark internal; an
+  internal passage's opens Make public.
+- **Copy and paste.** A copy carries the Markdown of what is selected (a mark the
+  selection cuts closed again) and the page it makes as HTML, so Word and Google Docs
+  keep the headings, bold, links and lists. A web page or a document pasted in is written
+  as Markdown (`editor/htmlMarkdown.js`); words alone, and a note's own copy, go in as
+  their text.
+- **The Markdown itself** is one switch away: Ctrl+Shift+M shows the whole note raw,
+  where every key is the plain editor's. Code blocks keep their fences, faint.
+
+**The insert menu.** **/**, the **+** in the left margin of the empty line being
+written, or the toolbar's **+** open one menu in five parts: **Text** (headings, lists,
+a to-do, a quote, a footnote, **Callout ›** with its six kinds, Internal, code, today's date, a dated
+log entry), **Media** (a case picture, an image from a file, **Steps** and **Story**, an
+empty `::: steps` or `::: story` block, the cursor after it, drawn as its strip, your logo), **From the
+case** (a case item, a **Post from X or Bluesky**, an **Interactive map**, a note included as a chapter), **Layout**
+(a divider, **Columns**, a page break, the cover page, **Alignment ›**, **Cover corner ›**, a
+signature, **Field ›** for the words the PDF fills in) and **Figures** (a table, a
+chart, a diagram, an infographic), the table asking rows by columns on a small grid (3 by 3 unless picked) or a
+file. Each entry has an icon, its name and a line under it; beside the list, the
+entry lit is drawn as it will look, with the Markdown it writes. What is typed after
+`/` (or after the +, which writes nothing until an entry is picked) finds entries by
+name and by the words each goes by, best first, so `/tab` is Table and `/private` is
+Internal. Every entry is one Undo step. An empty note says once, *Type / or press + to
+add anything*, until the menu is first used in this browser.
+
+**The selection bubble.** Words selected on the drawn page bring up a bar above them,
+or under them near the top of the page, never over them: **B**, **I**, **Link**, **Footnote**, **H**,
+a bulleted list, a quote, **</>**, **Internal** and **Clear**, each title naming its key.
+Each press writes the Markdown an expert would type, read from the syntax tree (the
+`*` of italic is never taken for half of a bold's `**`), as one Undo step; a mark set on
+words that cut a link or a chip takes it whole. Heading, list and quote turn the lines
+touched, Internal wraps the whole paragraphs touched in `> [!internal]` or takes them
+out, Clear takes bold, italic and code off and leaves links. The bar goes when a block is
+picked, once typing replaces the words, on Escape and while the mouse is still pressed.
+Ctrl+B, Ctrl+I and Ctrl+E (code) work with or without it. Markdown mode has no bubble.
+
+**The Link field.** **Link** or Ctrl+K on words selected, or on the link or the word the
+cursor is in, opens a field under them. An address pasted or typed is looked up in the
+case first (`GET /sources/lookup`, read off the address and the case, nothing fetched):
+a page the case holds says *In the case:* with what it is, who posted it and when, the
+day it was seen, its archived copy and how often the note cites it, and offers **Cite
+it** (the item's chip in place of the words) or **Keep the link** (`[words](address)`);
+a page it does not hold offers **Link**, or **Bookmark it**, which files it as a bookmark
+named from its address and cites it. Words that are not an address find the case's
+items by name, a press citing one. A written link opens with its address, and
+**Remove** keeps its words. Ctrl+K anywhere else in the note still opens Go to. The
+bar above holds the same as buttons. With nothing typed, the field lists the case's web maps
+under **Link to a map**; a press links the words to the map, `[[entity:<map note>|the words]]`,
+and a web map found by name links the same way. The page draws such a link as its words in the
+link's colour beside a small map, *Link to the map Road map* on hover, in a table's cells too.
+
+**Footnotes.** A comment the reader opens from a small letter, written `^[words]` (Pandoc's
+inline footnote, `lib/notes/footnotes.js`). The page never shows it written: it is its
+letter, a, b… in reading order as every document letters it, its words on hover, and the
+caret steps over it whole. **Footnote** in the bubble opens a one-line field under the words
+selected; Enter writes the footnote right after them, Escape leaves the note alone. The
+`/` menu's **Footnote** opens the same field at the cursor, the letter on the word before.
+A press on a letter opens it alone, its words to change, and **Remove** (clearing the
+words does the same). Each is one Undo step, and a bracket that would end it early is
+escaped. In a table's cell or a step's words it is a small † with its words on hover.
+The HTML page, the PDF and a WordPress draft print its letter in the text and its words
+under **Notes** before the sources, a link in them cited like any other; a public
+edition letters only the footnotes it shows. A summary, a word count and the contents
+leave them out; search finds their words.
+
+Enter on an empty item leaves the list. Pasting or dropping an image adds it to the case's media;
+a library file dragged in lands as its picture. A link pasted alone is offered as a
+bookmark of the case, titled from its address, nothing fetched. A note with a remote
+image says its host is contacted on every open.
+
+**Citations.** A chip or a written link, hovered a moment or with the cursor resting
+inside a link or right next to a chip (just after it, or just before it when no link
+ends there; the drawn page steps over a chip whole), shows a card under it of what the
+case knows of what it cites
+(`lib/notes/editor/citationCard.js`): its kind, site and name, a picture's or a proof's
+thumbnail, then **Posted**, **By**, **Seen** (*Made* for a proof, *Captured* for a map
+capture), **Archived** with the copy's day and host, the SHA-256 of a file, and how
+often this note cites it, chips and links to the same page alike. **By** is the author
+on record, with the account an X or Telegram address names, as the academic list leads
+with them; with no author on record, that account, *from its address*; *Not recorded*
+only when neither says. A written link the case lacks says *Not in the case* and *Not
+archived*, both amber, and an item gone says *No longer in the case.* and nothing more.
+Its actions: **Open** the item (*Open in Geo Proof* where a tool reopens it), **Open
+page** and **Archived copy** in a new tab, **Copy reference** (its entry as this note's
+list of sources prints it, Academic, Web or Short by its style, each linked stretch
+followed by its address; read off `GET /sources/item` for a chip and `/sources/lookup`
+for a link, told the note and the words of its links), **Edit link** (the Link field,
+on the drawn page) and, for a page the case lacks, **Bookmark it**, which files it, seen
+that day, and leaves the note as written. The card fetches nothing, and a page opens only on
+a press. It reads the same in a drawn table or aligned block and in the raw Markdown,
+over `[[entity:…|…]]` and `[words](https://…)`. With the cursor at it, Tab walks into
+its actions, the arrows along them, and Escape gives the keys back; a screen reader is
+told it is there. It goes when the pointer leaves it, the cursor leaves the link or the
+chip, or typing starts.
+
+**Blocks.** Every block of the drawn page (a paragraph, a heading, a list, a quote, a
+callout, a picture, a table, a diagram, an aligned or corner block, steps, a story, a
+map, a page break, a chapter) shows a ⋮⋮ handle in the left margin while the pointer
+is over it, and a quieter one beside the cursor's block, the only one on a touch
+screen (`lib/notes/editor/handle.js`). It stands left of the words, never over them,
+and the raw Markdown has none. Dragging it moves the block, a line showing where it
+lands and its name following the pointer, Escape calling the drag off; Alt+↑ and
+Alt+↓ move the cursor's block past the next one. A press on the handle, or Ctrl+/,
+opens its menu (`editor/blockMenu.js`), walked with the arrows, a letter or Escape,
+which gives the keyboard back to the note. What it offers depends on the block:
+**Turn into** a paragraph, a heading, a subheading, a small heading, a bulleted,
+numbered or to-do list, a quote or one of the six callouts, keeping the words (a list
+put in a quote or a callout stays a list in it); **Mark internal** wraps it in
+`> [!internal]`, the passage the public edition leaves out, and **Make public** takes
+it out again; **Align** left, centre or right writes a picture's `align=` as its bar
+does and puts words in `::: center` or `::: right`; above the end of an own cover,
+**Pin to a cover corner** writes `::: top-right` and the three others; **Move up**,
+**Move down**, **Duplicate**, **Start a new page here** (a `<!-- pagebreak -->` above
+it, or *Remove the page break above*), **Copy link to this heading**
+(`[Words](#anchor)`, the anchor the HTML page gives it; the PDF prints the words) and
+**Delete**. Each choice writes the Markdown an expert would type (`editor/turnInto.js`)
+as one step, which one Undo takes back to the byte; the cursor moves with the block
+when it was in it, and the page stays still otherwise.
+
+**A table is a grid** on the drawn page (`lib/notes/editor/tableGrid.js`, reading and
+writing through `tableText.js`). A press puts the caret in a cell, which shows its
+Markdown while it is typed in and its chips, links and pictures otherwise. Tab and
+Shift+Tab move along, Enter goes down and Shift+Enter up, the arrows leave a cell at its
+edges, and Escape goes back to the text with the table picked. Tab past the last cell, or
+Enter on the last row, opens a new row, written once something is typed in it. A cell is
+written when the caret leaves it, on its row's line only, as one Undo step; Ctrl+Z in a
+cell with nothing typed takes back the grid's last gesture. The bar adds a **Row** or a
+**Column**, takes **Paste from a spreadsheet** and **From a file** (CSV, TSV or HTML: an
+empty table takes the cells whole, a filled one gets them under its last row), and its ⋯
+copies the table for a spreadsheet or deletes it; `</>` opens the pipes. A column's ▾
+sorts it (as numbers, dates or words; a bold or *Total* row stays last), inserts, moves,
+aligns, fills down (an empty cell takes the one above) or deletes it. A row's number
+inserts, duplicates, moves or deletes it, and Alt+↑ or Alt+↓ in a cell moves its row.
+Past 30 rows the grid shows the first 20 and *N more rows · show all*. A table wider than
+the text takes the room beside it, then scrolls sideways, the hidden side fading. **@** in
+a cell offers the case's records; a chip or a link in a cell opens on Ctrl+click. A
+spreadsheet's or a web page's table pasted anywhere on the page becomes a table, and a
+toast offers **Paste as text** and **Undo**; pasted in a cell, it fills the grid from
+there, adding the rows and columns it needs. The raw Markdown pastes and shows the pipes as
+before.
+
+**How a table shows in the report.** The grid's **Settings** opens a card of plain
+choices (`editor/tableSettings.js`): **Search bar** *Auto* (past 12 rows), *Always* or
+*Never*; **Sort by a press on a header**; **Rows shown**, *All* or a long table's first
+10, 20 or 50 with *Show all* under them; **Header stays on screen**; **First column stays
+on screen** when a wide table slides; **Striped rows**; **Colour rows by** one of its
+columns of words, each value in the colour a chart gives it (the case's palette first,
+then a grade's, then the charts' order); **Density** *Comfortable* or *Compact*; a
+**Caption** and a **Source**, under the table. Each choice is written at once and is one
+Undo step, so the Page pane's HTML view follows; **Reset** takes them all back in one.
+They are one line of braces under the table's last row, written as a picture's are
+(`{search=always fold=20 stripes colour="Grade"}`, `editor/tableLook.js` and
+`engine/notes_tables.py` reading it one way), each key only when it is not its default:
+a table with none has no line and shows as before. The drawn page stands the grid over
+the line; the raw Markdown shows it, and any other Markdown reader takes it for a last
+row. The search bar, sorting, folding and the first column are the web page's, as each
+one's title says; the PDF prints the stripes (or none, where a Report would stripe), the
+colours, the density, the caption and source, and the header on each page or once.
+WordPress takes the stripes as its table block's *Stripes* style, a value's colour as a
+highlight on its cell, and the caption and source as the block's caption. A table
+coloured by a column it no longer has is said by the check before export.
+
+**Pictures in a table.** A column holds pictures when its header names them (Picture,
+Photo, Frame…) or a cell holds one, drawn as a thumbnail. A case picture dropped on a cell
+lands there as its chip, and so does a tool's **Put in** while a cell is picked: from the
+moment it is typed in until the note's text is pressed. A row names a video and a time
+when a cell cites a video of the case beside a time (`4:18`), or a column's header cites
+the video and the row's cell under it holds the time (`S04 0:23-0:37` reads 0:23). An empty
+picture cell of such a row offers **Cut a frame**, which opens Inspect on the video at that
+time with the note beside it; the frame's Put in lands in the cell.
+
+The file stays the Markdown it was: what the old split-pane Notebook wrote opens as it
+was written and is never rewritten for being opened. The header names the note (its
+file is named after the title, and the title keeps what a file name cannot hold:
+`Map: the front by day` is saved as `Map_ the front by day.md`, and only a rename ever
+changes it), files it in a folder, says whether it is saved, and holds
+**Look**, **Write | Page**, **Pin to the side**, **Open in its own tab**, **Export**, and a
+⋯ with *Editions*, *Archive every link…*, *Keep as template*, *To Post* and *Delete* (*Clear the
+case notes* for the case's page).
+PDF export writes one server-rendered PDF per note without a print dialog, in the
+note's look, local images and browser-drawn diagrams with it, remote images left out,
+homonyms under stable suffixes, into the shared notes destination (the case's
+`exports/` by default). The export dialog first asks what the PDFs would warn about
+(`POST /notes/pdf/check`, rendered in memory, nothing written) and says *Checking…*;
+what it finds is listed under *Before you export*, by note when several are exported,
+each with *Go to* when it names a line, and the button reads *Export anyway*. A check
+that fails says nothing and never holds the export back. While the note lists its
+sources, the check also counts its outside links, each page once: *88 outside links
+have no archived copy.* and *3 links are not in the case, so no day says when they were
+read.*, one line each (a single link is named instead). Under each line its links are
+folded to the first three by their words and how many more; opened, each shows its site
+and *Go to*. Links to the case's own work are not counted: an archived copy itself
+(Wayback, archive.today), the Wayback and Copernicus viewers and the Esri imagery
+services, a map view the case captured, and where a proof was posted. The public
+edition counts only the links it prints. The Page pane lists the same lines, without the links under them.
+The PDF and the HTML page also say the counts a note gives as exact, *4 counts read as
+exact: "13 vehicles", …*, one line with each count under it, a quote, a heading, a table
+and a caption never read.
+
+**Ready to publish?** gathers what that check says of one note in one panel
+(`tools/notebook/ReadyPanel.svelte`, `lib/notes/readyPanel.js`). The open note's header
+shows how many lines are to look at, *3 to look at* in the header's quiet tone, or *Ready*;
+it is read once the note opens and again once typing has rested for 15 s, in the format
+and edition the export would write. The export dialog of one note links to it at its top,
+and the panel then goes back to the export. It is the same route
+(`POST /notes/pdf/check` with `ready`): the server writes each line's group and adds what
+only the panel asks (`engine/noteready.py`), so its counts are the dialog's. Five groups:
+
+- **Words**: each count read as exact, its own line with **Say “at least”**, which writes
+  *at least* before it; empty sections and open tasks; each Claim the note cites that cites
+  nothing itself, with **Open the claim**.
+- **Sources**: the links with no archived copy (**Archive every link…**), those the case
+  holds nothing of (**Bookmark them**, which files each as a bookmark in *Links of
+  “<note>”*, nothing fetched), and the pages the last archive run found gone.
+- **Figures**: a picture whose words are only a label with no caption (no alt text), or
+  that nothing names the owner of; a chart whose title should say *at least* (the chart's
+  own fix), or whose source is gone or no longer has its columns; a map with
+  no ground; the points of view shown to the metre (**Round them**, for the export only).
+- **Edition**: the internal passages and the edition checked, said once, and the TLP
+  marking, or that there is none.
+- **Weight and reach**: the HTML page's weight and the clips that play from a link; a PDF
+  says it holds every picture.
+
+Each line has *Go to* when it names a line. The panel reads only: a fix is the action that
+already exists elsewhere, pressed here, one Undo step where it writes in the note, and the
+check is asked again after it. A fix that writes in the note shows while the note is open
+in the editor. Nothing reaches the network but **Archive every link…**'s own press.
+
+**Archive every link…**, on the line of links with no archived copy and in the note's ⋯,
+opens a dialog that says once what goes out: each address to the Internet Archive
+(web.archive.org), which keeps a copy anyone can open, free and with no account, and
+that the archive learns which pages the note cites. It lists the links the check counts,
+the public edition's (*Include internal passages* adds theirs, off by default), and says
+how many are to archive, how many have a copy already and how many the case lacks and
+will file as bookmarks in a folder *Links of “<note>”*. **Archive N links** is the only
+press that reaches the network (`POST /notes/{id}/archive`, `engine/linkarchive.py`): a
+background job on the case's queue asks the archive for each page's newest copy and
+reuses one under 30 days old (*Make fresh copies* makes a new one anyway), else saves
+it, one link at a time, 10 s at least between saves and waiting as a 429 asks. A row
+per link says *new copy, 18 Nov 09:30*, *copy of 12 Nov kept*, *no longer online · copy
+of 28 Oct linked*, why it failed, *saving…* or *waiting*, under the count, a bar and
+the time left. The dialog can be closed (*Keep going in the background*); the note's
+header then says *Archiving 12 of 70…* and opens it again, and a toast says when it
+ends. **Stop** ends it after the link under way. Each copy is kept on the item the link
+finds (`archive_url`, `archived_at`); a bookmark filed for a link the case lacked is
+dated as read the day it was archived, unless only an older copy could be linked. The
+note's text is never changed: its sources list the copy and the day, and the check
+counts the link no more. Offline or past the archive's patience it stops and says so,
+keeping what it did; failed links are tried again on the next press, and a run cut
+short by Azimut closing waits for that press rather than going on at startup.
+Once a page has its copy, the same press reads that copy back from the archive for the
+title and the day the page states of itself, never from the page's own site, and keeps
+them on its bookmark; a bookmark it filed takes that title as its name. A copy the archive
+kept of another page (a redirect to another story, a home page) gives no title. Links
+archived before are read for their titles too: *N page titles to read* in the plan, and
+**Read N page titles** when nothing is left to archive. Posts on X, Telegram, Instagram,
+Facebook, TikTok and Bluesky are cited by their account and day instead, an X or a TikTok
+post's moment read off its address.
+
+**For review**, the export dialog's fifth format, offered only when one note is exported and
+never for the case notes, writes that note as an Azimut file for someone else to import and
+publish under its author's name (`engine/reviewexport.py`, `tools/notebook/ReviewExport.svelte`);
+its hover says *Only what its page needs, as an Azimut file to send for review*, and it is never
+the format the next export opens on. The file is a plain
+case bundle holding only what the note's public web page needs: its public text (every
+internal passage left out before anything is looked for), its chapters, the pictures it
+and its look show with what their sources read, its maps with their layers, plate, grounds,
+followed items and proofs, its posts, the sheets its charts read, the records it mentions or
+its links find, and each web map it links to, with all that page needs. Its editions and
+publishing records, the Trash, the jobs and the rest of the case stay. The dialog reads it
+first, in place of the destination and the check (`GET /notes/{id}/review`, nothing written): **What leaves**, by kind with counts and
+the first names, and its size; **What stays**, the internal passages left out and the rest of
+the case; that pictures and files go as they are, metadata included, which a published page
+strips. **Source videos (N MB): send them so the reviewer can check each frame against its
+footage** (on hover *Videos the page only cites, never plays*) decides whether the files of the
+videos the page only cites go too: a frame's video, a proof's footage, a kept post's video with a
+still of its own; their records, sidecars and links go either way, so the page and its sources
+read the same, and a video the page plays or shows a still of always goes. It starts unticked,
+whatever the size: the page and its maps are the same without them, and the file far smaller.
+Ticked past the 1 GB osintmethat.com/contribute takes (`reviewexport.SITE_LIMIT`), it says *With
+them it is over the 1 GB osintmethat.com/contribute takes.*; a file over it even without them says
+*This is over the 1 GB the site takes.* The size shown follows the box. **Author** starts from the note's look, else Settings › Publishing's name, and
+**Author picture** from the look's picture, else *Your logo* (Settings' logo, filed in the file
+as a picture of its own), or *None*: a note with no author would otherwise be signed by
+whoever publishes it. Each web map the file carries is signed with the same two, unless it
+already names another author, and the dialog then says *These sign the article and its maps.* The dialog's **Export** writes `<note> (for review).azimut.zip` in the bundles
+folder as a job (`POST /notes/{id}/review`), the source case only read and the copy it is
+built from removed however it ends. **Download**, the main press then, saves it through the browser, the whole
+case's download route, where an upload page will look for it; **Show in folder** opens the
+bundles folder. A link written to the published address of a map page the file carries is
+written in the copy as a mention of that map, a bare address taking the map's title, since
+the receiving case keeps no record of where the sender published it. A line invites the
+analyst to send it to osintmethat.com/contribute, which reads it first and publishes nothing
+before they agree; the page says the rest of the process.
+
+**Sources on a web page.** The HTML page and the web folder cite without numbers: the
+words that cite a source (a link, a mention, a figure's credit, a proof's name in the
+Geolocations annex) open its card on hover after a beat, on keyboard focus, and on a
+finger's first tap, which then offers *Go to the list*; a mouse's click still opens the
+original. The list at the end groups the sources into Books and reports, Articles and
+pages, Posts and footage, Imagery, Made for this article and Other files, each in the order
+the text first cites it: who and where, the work's own title linked, its day, its archived
+copy, the day it was read, and what a made item was made from, each linked to its entry.
+Footnotes (`[a]`) open their own card and are listed under Notes before the sources. The
+PDF keeps its numbered list, written as the look's *Sources written as* says. A post whose
+address names neither its account nor its day (an Instagram post, a YouTube video) takes
+them from its bookmark. The Link field asks for them under *Not in the case yet* for a post
+on Instagram, Facebook, YouTube, Telegram, Threads, VK or Bluesky (who posted it, `@name`,
+and the day), and **Bookmark it** files them with the bookmark; for a post bookmarked
+already without them, the same two fields and **Save** write them on it. Details shows them
+as *Author* and *Published*. The entry then reads *@name on Instagram, post, 4 January 2026*. Archive every link fills *Published* from a page's copy, never over a
+day typed there.
+
+**Book or report.** A record made on the Board under Work (title, author, publisher,
+year, kind, and where it can be read online when it can) for a source with no address. A
+note cites it with @; on a web page its words open its card and the list names it under
+Books and reports, its title in italics. The page cited is written in the sentence.
+
+**PDF | HTML.** The export dialog opens with a **PDF | HTML** switch, the last one picked
+kept for this browser; everything else (the edition, the destination, the check, the
+Editions record) is the same for both. For HTML the check also says what the file would
+weigh, past the 25 MB it aims under in amber, lists the clips that go out as a poster and
+a link rather than inside the file, and lists the points where a filmer stood, which a
+public file keeps to the metre unless *Round them to about 150 m in this file* is ticked
+(the note is never rewritten). A public page after an earlier public edition asks
+**What changed**, a line printed at its end under *Corrections* with the earlier editions
+that said one; an edition made again with nothing said stays in *Editions* and is never
+shown to a reader as a correction. The Page pane has
+the same switch: HTML draws the page an export would write, in a frame that runs its own
+script and reaches nothing of the app, keeping its place between drafts; a template shows
+its pages.
+
+**WordPress draft.** The switch's **WordPress draft** sends one note to the analyst's own
+WordPress site as a **draft**, which they publish with WordPress's own button: Azimut never
+publishes or schedules, and a post that has left the drafts is never touched again. The
+dialog says where it goes (*To example.org as desk, as a draft you publish in WordPress*),
+that the public edition goes, how many pictures and clips go to the media library and what
+stays out (internal passages, interactive maps, diagrams not drawn, pictures the note cannot
+show; a clip past the HTML page's budget, or one the site refuses, goes as its still and a
+link), what the note would warn about under *Before you send* (the branch checks the
+public edition itself), and the same points of view and *Round them to about 150 m* as
+HTML. One note at a time. While no site is set, it shows the setup steps of Settings › Website and a way
+there. **Send as a draft** uploads every picture without its metadata, with its alt text
+and caption, then makes the post: title, excerpt (the cover's subtitle, else the first
+paragraph), featured image (the cover picture, else the first credited one), and content
+written as a person would in the block editor: headings, paragraphs, lists, quotes,
+tables, separators, code, each picture an image block with its caption and credit linked
+to the full picture, a comparison's two sides in two columns with their labels, a graphic
+picture folded in a Details block, a callout as a paragraph led by its label, each
+footnote's `[a]` an anchor to its words under **Notes**, and the numbered **Sources** list
+every `[n]` links to. Diagrams go as the PNG the browser drew;
+the Story layout and `::: steps`/`::: story` read as a plain article. The dialog then says
+*Draft saved in WordPress* (or *updated*) with **Preview** and **Open in WordPress**.
+Sending the note again updates its draft while it is still one, reusing the pictures
+already up. `POST /notes/{id}/wordpress` does it (`engine/notes_wordpress.py`); with
+`check: true` it only says what would go, and reaches nothing.
+
+**Editions.** A passage written as `> [!internal]` (*Internal* in **/** and the callout
+menu) is for the team: drawn in its own colour, printed in a marked box in the internal
+edition, and left out whole of the public one, its words, a contents entry, a source
+cited only there, a credit, a `[n]` and a chapter written inside it, the numbering
+staying continuous. Where the editor and the PDF parser could read a quote's end
+differently, the public edition drops whatever either counts as the passage, and a
+public PDF that would still hold one is refused. Search, excerpts and the To-do read
+it as any text; other Markdown readers show a blockquote. When a picked note or one of
+its chapters holds a passage, the export dialog offers **Internal | Public**,
+remembered per note in this browser and Internal the first time; Public says how many
+passages it leaves out, and the Page pane has the same switch. Each export is a new
+file, never a replacement: a note with no internal passage has one edition, named
+`<title> - <day>.pdf` and listed as Public; a note with one is named `<title> -
+<internal|public> - <day>.pdf`; then `(2)` and so on that day. **⋯ › Editions**
+lists every PDF, HTML page and web folder a note was exported to, with its day, format,
+edition, a PDF's pages and the file (its
+SHA-256 on hover), a web folder's address under it: *Show* opens its folder (a web folder
+itself), and *Check* says *Unchanged since it was
+written*, *This file is not the one Azimut wrote* or *File missing*. The record (day,
+edition, file, folder, pages, the PDF's SHA-256 and the printed text's) is kept on the
+note, fifty at most, and travels in a bundle. A WordPress draft is listed too, one line per
+post however often it was sent (`format: wordpress`, the site, the post, its edit and
+preview links, the pictures it uploaded), *Draft on example.org* with **Open in
+WordPress** in place of *Show* and *Check*; a record whose site or links do not read as
+web addresses is dropped when read. A page published to GitHub Pages is listed once per
+publish (`format: github`: the address, the repository, the branch, the folder, the commit
+and the page's SHA-256), its address and *repository · commit* under the day, with **Open**
+(the address, in a new tab) and **Check**, which reads the page back from the repository
+on its press and says *Unchanged since it was published*, *The page on GitHub is not the
+one Azimut published* or *Page missing from the repository*.
+
+**What changed.** Each public edition (PDF, HTML page, web folder, WordPress draft,
+GitHub page) also keeps the text it printed: chapters in place, internal passages
+already out, nothing else. It sits in `notes/.editions/<note id>/` named by its SHA-256
+(the record's `text_sha256`), so one text printed as a PDF and a page is one file, and a
+file whose bytes no longer hash to its name is never read. A note keeps its newest ten
+public texts, which covers an article corrected nine times; a text over 2 MB is not kept.
+The folder belongs to the note: a rename leaves it, the Trash takes and restores it, a
+bundle carries it. Internal editions keep nothing. Above the list, **What changed**
+picks two of them, *From* one *to* another or **The note now** (the newest against the
+note now at first), each named *Edition 2 · 19 Nov, 21:33 · HTML* as the public texts
+were published, and **Compare** shows, under *Figures*, plain sentences on each figure
+that changed (*The chart “At least 41 armoured vehicles…” now counts 42, not 41.*, *In
+the chart …, the row “12 · Al-Wahsh” now reads Confirmed under “Grade”, not Almost
+sure.*, *“Figure 1” shows another picture: “…” in place of “…”.*, a table's row, a map's
+or an infographic's settings, a diagram redrawn, a link sent elsewhere), then under
+*Words* each changed paragraph under its heading, the words taken out struck in red and
+the words added in green, a few words of context either side. **‹ Editions** goes back.
+**Write the correction from this** drafts the What changed line from it (one sentence
+per figure, then *Text revised in “Summary” and “Method”.*, 300 characters at most) in a
+field the analyst edits; **Export with this line…** opens the export on a public HTML
+page with it in *What changed*, where it can still change. The line waits there per
+note until the next HTML page or web folder of that note is exported. Nothing is
+published by any of it, and the comparison reaches a page only through that line.
+`POST /notes/{id}/editions/compare` (`engine/notediff.py`) reads the case and nothing else.
+
+**The HTML file, on the server's side.** `POST /notes/html` writes one HTML file per
+note beside its PDFs, named the same with `.html`, in the edition asked for, and keeps it
+in the same record with `format: html`, the file's SHA-256 and the line saying what
+changed, if one was written (*Check* reads it as it reads a PDF). The file loads nothing:
+pictures (2400 px at most, JPEG unless they show through), fonts (the look's face, cut to
+the characters used; none for Plain) and diagrams (the SVG the browser drew, cleaned) are
+inside it, and only its links reach out. It aims to stay under 25 MB: a clip cut for a
+post or a short case video goes in whole while there is room, any other is its still and
+a *Watch* link. Its pictures go in without EXIF, GPS or text, a clip without its
+container's metadata. The check before it is `POST /notes/pdf/check` with
+`format: html`: the PDF's warnings, a bare count with no "at least" or range, the file's
+weight, the clips that become links and the points of view it shows, each pov roundable
+to about 150 m for that file only. `POST /notes/html/preview` makes the Page pane's
+lighter copy, written nowhere and sandboxed. Inside `::: steps` and `::: story` every
+picture opens a step; the PDF prints both as written, each picture then its words.
+
+**Double-click to go there.** As a TeX viewer takes its source there, a double-click on
+the Page pane's preview takes the note to the line it comes from, the cursor on the word
+double-clicked in that paragraph. The PDF preview says where each block starts on its
+page and its line (`X-Note-Spots`, `lib/notes/spots.js`, PDF.js reading the word under the
+pointer); the HTML preview writes each element's line (`data-line`) and its frame says the
+line and the word it took. A block of a chapter takes the note to its include line. A
+single press on a PDF page still goes to where that page starts. No file written out
+carries the lines.
+
+**Right-click on the preview.** A right-click on the PDF or the HTML preview opens the
+app's menu rather than the browser's (`components/ContextMenu`, the plate's menu too):
+*Go to it in the note* (what a double-click does), *Copy the words* (the words selected,
+else the paragraph under the pointer), on a link *Open the link* and *Copy the address*,
+and *See it on the whole screen* or *Back beside the note*. Write keeps the browser's own
+menu, whose spelling suggestions a page cannot give.
+
+**The HTML page, for its reader.** It reads like a long investigation online, in the
+note's look, on one axis down the middle of the window: the cover centred with its TLP
+label in FIRST's colours, a column of about 66 characters justified and hyphenated from a
+tablet up (left-aligned on a phone, as are lists, captions and table cells), and
+pictures, pairs, steps, tables and diagrams breaking out to one wide width on both sides,
+each with its caption and credit on its own edges; a tall picture is held to the window's
+height, and a table as wide as it needs is centred, sliding in its own frame past that
+width, its header kept. The contents, marking the part being read with the *Limits* box
+and the sources, stand in the left margin on a screen wide enough to keep the text
+centred beside them, stopping above the footer, and fold elsewhere into a bar with the
+title, the part being read and a *Contents* sheet; a thin line along the top says how far
+the page has been read. A link to a part of the page (a contents entry, a `[n]`, a row
+code) is followed by the page's own script, which scrolls there, moves the keyboard there
+and writes the address only in a file, so the Page pane's frame never leaves for a blank
+page. A press on a picture opens it large, to
+zoom and move, its credit kept with it; Escape closes it. A Compare pair is a slider
+between its two dated, credited sides; a timecode plays its passage of the clip; a table
+of more than twelve rows can be filtered, any table sorted by a column (each as its
+settings say, with a long one folded under *Show all*), and a code such as `[V12](#V12)`
+jumps to its row, opening the fold or the filter it hides in. A citation shows its source on hover or focus, and
+*Where it comes from* under a figure (*How this was checked* under a proof, which
+states a place someone checked) opens the chain from the original post to the picture: a
+frame still named as Inspect named it reads *Frame at 0:14 of the video*, and a file made
+in the case gives the SHA-256 of that file, the original's being on the line it came from. A `::: steps` block shows one picture at a time with arrows and a row of days,
+its clip playing muted; a `::: story` keeps the picture beside the words being read and
+moves in on the part a step names (`{zoom=x,y,w,h}`). A picture marked `{graphic}` is
+blurred until pressed: a veil for the reader, not a redaction, as the picture is in the
+file whole. Without script, on a narrow screen, printed or with motion turned down, the
+page reads whole, picture then words; printed, the TLP label tops every page.
+
+**Story.** The Look's *Web page* row lays the HTML page out as an **Article** (the
+default) or a **Story**, for the Page pane's HTML view and every HTML export; the PDF is
+the same either way. A story opens on the whole window: the cover's picture, else the
+first picture in the note that came from somewhere (it has a credit), under a dark
+gradient with the title over it and its credit kept, or a large title alone when there is
+none. Then each picture and the words after it, up to the next picture, heading, table,
+diagram or picture wall, are a scene: the picture is held still and whole on a dark stage
+the width of the window, its caption and credit under it at its own width, while its words go
+by in white cards beside it (over its lower part below a laptop's width), and the next scene's
+picture fades in over it.
+Pictures that follow one another share a stage; one with no words after it stays on until
+the next. Words with no picture before them, tables, code, diagrams, the sources and the
+corrections read as in the article, and the contents are the bar at every width. A picture
+wall is never held on a stage: it breaks out the window's width between the scenes, on a dark
+band in the stage's colours with its title over it, and joins a scene beside it. Its frames
+keep the wall's own sizes and open in the lightbox. On a phone, a press between two cards
+reaches the picture under them.
+`::: steps` and `::: story` blocks, internal boxes, the lightbox and the pair's slider work
+as in the article. Without script, printed or with motion turned down, a story reads top to
+bottom as the article does.
+
+**Map page.** The *Web page* row's third choice, **Map page**, lays the HTML page out as a web
+map (`engine/notes_html.py` `_map_page`, its sheet and script `reader.mappage.css` and
+`reader.mappage.js`, which only such a page carries). The note's first map takes the window
+under a header: the title, a subtitle (the Cover's subtitle, else the note's first paragraph)
+and the analyst's logo and name or organisation from Settings › Publishing, linked to its
+**Website** when one is set there, and standing unlinked otherwise (never the GitHub Pages
+site's root, which may hold no page), then the account handle of *On proofs*, linked to the X
+account it names (another platform's stands unlinked). The same logo and handle sit in the
+map's own lower-left corner, where a phone, whose header has no room for them, and a
+screenshot of the map keep them. The map is held as on the whole screen (whole in its
+middle, the wheel and one finger its own, no Ctrl), its timeline and credit under it, and a
+panel beside it holds **Find on the map** (every word of a feature, its name, group, layer,
+day and columns, local; a result opens on a day it is on, its row switched back on, the map
+moved to it and its card open), **Layers** (the legend, each row a switch for its group and
+each layer's name for all of its rows), its steps and the note's other words, sources and
+footer. On a phone the header keeps the title on a line, the panel is a sheet at the map's
+foot folded down to its bar (**Layers and search**, a grip and a chevron), which brings it up and
+folds it again on a press or a drag of the finger (the sheet following it and settling the way
+it was pulled), as a feature found folds it; a card is a sheet of its own. The drawing under a live
+map is clipped to what the page frames, never the live map's own marks spread and counted over
+it, which move with it. Where the map looks is
+kept in the address as `#zoom/lat/lon` (a tile's zoom, as OpenStreetMap writes it), read on
+the way in and written as the map moves, never a step of the history, and only once it has
+moved. **Full screen** asks the browser's own for the whole page; where the browser has none
+the button is gone, the page holding the window already. Until the live map is up, the bands
+round the drawing held whole show its own ground stretched over them, blurred and darkened, so
+they never read as a map still loading; the framing is the same, and a map on the whole screen
+in an article does the same. Without script or printed, the
+title, the map and the words follow one another. A map page whose note holds no map reads as
+an article and the check says so. Its one setting of its own, under the row, is the optional
+**View counter**: the code of the analyst's own free GoatCounter site (`counter`, the code or
+its address pasted), with *How to get one* folded under it (sign up, tick *Allow adding
+visitor counts on your website* in GoatCounter's Settings, paste the code;
+`lib/goatcounterSetup.js`). Only the web folder carries it (`reader.count.js`): read online,
+the page counts the visit with GoatCounter's pixel, no cookie, and asks the site its count,
+shown as *N views* under the title; when it refuses, says nothing to read or does not answer
+within four seconds, the line stays hidden. The single HTML file counts nothing, and Azimut
+itself never calls GoatCounter.
+
+**Web folder.** The export dialog's format switch reads *PDF · HTML page · Web folder ·
+WordPress draft*. A **Web folder** is the note's public edition as a folder ready to put
+online, so a post on X can link to it with a picture card (an HTML file cannot be attached
+there). It has no edition switch: the internal passages left out are said on one line.
+For one note the dialog asks the **Address it will live at**
+(`https://your-name.github.io/articles/short-name/`), kept per note in this browser and
+otherwise read back from its last web folder; a wrong one is said under the field and
+holds the export back, and while it is empty the check's line says X shows the link
+without its picture card. The folder is written to `web/` in the notes destination,
+named after the address's last part (else `<note>-<day>`), and an export of the same note
+under that name replaces it. The dialog then stays on *Folder written: web/<name>* with
+**Open the folder** and **How to publish**, the GitHub Pages steps also written into the
+folder as `HOW-TO-PUBLISH.md` (one text, `lib/githubPagesSetup.js` and
+`engine/notes_web.py`, held together by a test). The folder holds `index.html` (the HTML
+page itself, Article or Story, from the same renderer, its pictures, posters, clips,
+fonts and the reader's script and style sheet as files under `assets/`, named by their
+content), `share.jpg`, `.nojekyll` and the how-to. Its head carries the description (the
+cover's subtitle, else the first paragraph), Open Graph and Twitter card tags, and with an
+address the canonical link and absolute card addresses. **share.jpg** (1200 by 630) is the
+page's cover in small: the note's cover picture, else the picture its story opens on,
+under a dark veil with the title centred in the report's own face, the accent rule, the
+day, and an imagery or map provider's credit in its corner; with no picture, the title and
+the description on the report's paper under its accent. A map page's is the page as it shows
+once its map is up (`notes_web.map_cover`): the dark band with the title, the description on
+one line and the analyst's logo, name and handle; the map's ground cut to fill the rest with no
+band round it, slid to keep as many marks in sight as it can, its marks drawn as the page draws
+them (icons, colours, lines, areas, a crowd as its count) and its imagery credit in the corner;
+and the legend in a column at the right, each layer's rows with their symbol and count, set
+smaller when that fits them all, else ending on *and N more*. A map with no ground stands on
+its plain background, or on Natural Earth's land from the site atlas when it spans a region.
+It is drawn with Pillow from what the page holds, so it never fetches a tile. `POST /notes/web` writes it
+(`base_url` checked at the edge: https, no name or password, no `?` or `#`, 300
+characters at most; one note at a time with an address), records it with `format: web`,
+the page's SHA-256 and the address, and `POST /notes/pdf/check` with `format: web` says
+its weight and, kind `address`, when no address was given.
+A page holding a map goes **live once read online**: its reader loads MapLibre GL JS from
+the folder (`assets/maplibre-<version>/`, its licence as `LICENSE-maplibre.txt`, copied from
+the build's `static/vendor/maplibre/`) and turns each map into a live one over OpenFreeMap's
+free vector map, in the same figure: the same features as layers in their colours, dashes,
+fills and pictograms, a moved line faint where it stood, marks spread or counted as the
+drawing does them, the same cards, legend, timeline, steps and Story, the same keys
+(Tab through the features, Enter for a card, the arrows, + and −, 0 for the whole map) and the
+same Full screen button, where the live map fills the whole map's place, as much closer as what it
+showed can be while all of it stays in sight, takes every gesture as its own, and comes back to the
+view it had when given back unmoved.
+It opens on the ground the map was filed with, laid at its bounds over OpenFreeMap's map
+under its place names, its credit in the corner, so it takes over from the drawing as it
+stands; *Map · Satellite (as filed)* switches to the map alone and back. No live satellite
+tile is ever fetched. The drawing shows first and stays
+when the live map cannot load (a file opened from the disk, no WebGL, a data saver, the base
+map out of reach), and with motion turned down the live map jumps rather than flies. When a
+note holds a map, the dialog says once *Its maps load their base map from OpenFreeMap when
+read online.* beside **Keep its maps offline** (unticked; `offline_maps` on the export),
+and the check answers `live`. A copy of Azimut built without MapLibre keeps the maps
+offline and its check says so once.
+
+**Publish to GitHub Pages.** Beside *Export web folder*, for one note, **Publish to GitHub
+Pages** puts the folder online in the analyst's own repository, on their press only
+(SPEC §8's one exception to no auto-posting). With GitHub set up in Settings ›
+Website, the address field is the site's own address, read on this machine
+(`https://octo.github.io/articles/`, or the custom domain Pages last gave, even while its
+`html_url` still names github.io), followed by a
+**short name** the analyst can change (lower case, digits, hyphens and underscores; said
+under the field and holding both buttons back when wrong). It starts as the last part of
+the address the note was last given, else its title, and Export web folder writes the same
+page, so Publish is the primary button. A press builds the folder for that address (so X
+draws its picture card), leaves out `HOW-TO-PUBLISH.md`, and commits it to the repository
+as **one commit**, *Publish <note title>*, authored by the token's own account: the
+folder `<short-name>/` made whole, so a file the new build no longer has is gone, every
+other folder kept, `.nojekyll` at the root Pages serves, files the earlier copy already
+holds named rather than sent again. A folder of that name that Azimut did not make, or a
+file, is refused. The dialog then stays on *Published to octo/articles. GitHub is building
+the page…* and asks after the build every 5 seconds for at most 150, ending on **Live at
+<address>** with **Open** and **Copy link**, or *Published; GitHub is still building the
+page.*, or GitHub's own words when the build failed. Publishing the same note again
+replaces its page; git keeps every earlier version. When the repository is missing or
+Pages is off, the press writes nothing and the dialog offers **Create the repository** or
+**Turn on Pages**, each saying what it does; a token that may not do it is told the way
+on github.com. While GitHub is not set up, the press shows how to connect it and a way to
+Settings › Website. While it works the press reads *Publishing…* beside a spinner, as **Read the site**
+reads *Reading…*, and the dialog says *Making the folder and sending it to octo/articles…*. `POST /notes/{id}/github` does it (`engine/githubpages.py`), and
+`POST /api/publishing/github/build` answers the watch.
+
+**Links to a map.** A link to a web map of the case (the Link field's *Link to a map*, or an
+address the map was published at written by hand) opens the map's page on the same site once
+the site holds it: the publish gives it the site's own address, `https://octo.github.io/articles/road-map/`,
+which the site's lists read to fold the map under the article and Update the site moves with a new
+domain. A link written to the map's address on another site takes its address on this one, and
+keeps the one written while this site lacks the map. A map the article links to from the Link field
+that the site does not hold yet is named under the site's fields before any press, *The map “Road map”
+is not on this site yet.*, then *Published without it, the link to it reads as plain text.*, with
+**Publish the map first**, which puts the map on the same site and then the article: under the name
+it has elsewhere, else one made from its title, never the article's own nor another's folder, and
+unlisted with an unlisted article, listed otherwise. It never holds the publish back: the link reads
+as its words until a publish finds the map online (`GET /notes/{id}/github/maps`, read from the case
+only, each map with its folder there and the role its last publish left in its look). A map the site
+holds as Unlisted, linked from a note published as an Article, is listed with it: the dialog says
+*The map “Road map” is Unlisted on this site: it is listed with this article.* before the press, and
+the press republishes the map to its own folder as an Article before the article, so a guest's article
+read Unlisted and then listed brings its map onto the lists, folded under it. Never the other way: an
+Unlisted article or a Page leaves a listed map as it is. The PDF, the HTML report and the in-app reader
+show the link's words as before.
+
+**Your site.** The same press keeps the site beside the folder, in the same commit
+(`engine/site.py`, `engine/sitesync.py`). The folder carries a card, `article.json`
+(title, summary, first publication's day, category, author, article or page, layout, links to
+the site's other folders, and its place on the site's map only when it has one), and `cover.jpg`
+(1200 by 630): the picture of the note's line in the
+site's list, made from the look's *list picture* when it has one, else the cover picture or the
+first picture, so a designed cover for the list never replaces the article's own; a map page's
+is its link card, the map itself, unless a list picture is set. An article with an author picture carries `author.jpg` (or `author.png` when it
+holds transparency), 96 pixels square, made again from its pixels so that no place, camera or
+name the file held goes online, and its card names it as `author_image`. Each page published to the site starts with a bar back to it (its logo and
+title, *All articles* on the right), and a map page carries a small link inside its own header
+instead. The commit then rebuilds, only where Azimut made them, `articles.json`, `feed.xml` and
+`sitemap.xml`, fills the lists between `<!-- azimut:articles -->` markers in the analyst's own
+pages (`section="…"` for one category, `layout="map"` for the maps, `limit="N"`), and, when the
+root holds no home page or holds Azimut's, writes a default one with tabs by category, which come
+with its first listed article. A map page an article links to is listed under that article, not on
+its own line, and the first such map is also a **Map** badge in the corner of the article's cover, so
+a list that hides links still leads to it. Once a listed article has a place, that home shows a world
+map under its header (`engine/siteatlas.py`):
+Natural Earth's land at 1:110 million in the Equal Earth projection, one 33 KB file the home carries
+beside itself (`azimut-site/atlas.svg`, written once and only once a map shows; made by
+`scripts/make_site_atlas.py` from the outline the map plate ships), framed to the box of the pins with
+a margin, never closer than a region nor wider than the world, and a pin per article, those at one
+spot gathered (at most 100, the newest). Each pin is a link with its title, day and place, drawn the
+same size on any screen, so the map works with no script and no request elsewhere under the home's
+own policy; the home's script adds a card of what stands there (place, titles linked, days, a guest's
+name) on hover, focus or a tap, a tap on a gathered pin opening its card first, Escape or a press
+elsewhere closing it. A phone shows the map taller, with more land above and below. With no place,
+no map. A page (role *page*) stays off every list and is linked from the default home's header. The
+category and the role are kept in the note's look. The dialog asks a check as soon as it knows the
+address, again once a typed short name settles, and before a press unless already told
+(`POST /notes/{id}/github/check`, a read): a folder the note's own records name that was changed
+on GitHub since says *This folder was changed on GitHub since you published it: publishing replaces
+it.*, and an address holding anything else, another note's article, map or page, says *This address
+already holds “Harbour fire”. Replace it?* (its card's title, else its page's `<title>`, else the
+folder's name) with **Replace it** and **Pick another address**, which puts a free short name such as
+`port-strike-2` in the field and the focus on it. Neither blocks, and the next press publishes; a
+folder Azimut did not make says so and offers another address only, since a publish refuses it. `POST /api/publishing/github/site`
+(Update the site) does the same rebuild with no note, committing only when something differs.
+
+**On the site.** For a published article the dialog's GitHub branch adds, under the address:
+**Article**, **Page** or **Unlisted** (an article is in the site's list and feed, a page is off every
+list and linked from the home's header; it starts from the note's look, and a note its editions say was
+never published to this site starts on **Unlisted**, so a first publish is read before it is announced),
+with one line beside the choice, *Unlisted lets you read it online before you announce it.*, and for an
+article a **Category** and the **Picture in the list**. The category is a list drawn as the app's menus are, never the
+system's own (`components/PickList.svelte`): **No category**, then what the site already uses and
+the note's own (`github.categories`, kept from the last read of the site, with the categories added in
+Settings › Website › Categories that no article carries yet), then **New category…**,
+which turns it into a field for a new one, 60 characters at most. The focus stays on it: the arrows,
+Home and End walk the list, Enter or Space picks, Escape closes it, and letters typed filter it;
+**Read the site** reads the categories again (`POST /api/publishing/github/categories`, on its
+press, reads only). The picture is the
+cover's by default, or one of the case's pictures picked as the cover picture is, kept in the
+look as it is picked (`list_image`) with a way back to the cover. The category and the role go
+up with the press and are kept in the look; whatever the dialog changes in the look is handed to
+the Notebook, which reads it again so that its next save never drops it. After a publish, what
+the site had to say (a list left as it was) is listed under *Live at*.
+
+**Author.** Under the choice of Article, Page or Unlisted, for all three: **Author**, who wrote the
+note when it is not the analyst (a guest's investigation imported from their bundle), one line of up
+to 120 characters, its placeholder the name it falls back to (the Publishing name, else the site's);
+and **Author picture**, one of the case's pictures picked as the list picture is, *No picture* by
+default and never a logo in its place. Both are kept in the note's look as they are left
+(`author`, `author_image`), with GitHub set up or not, so a contributor sets them before exporting the
+case and they open filled in on the machine that publishes it; a Publish waits for an author just
+typed. Every export or reading of the note (the PDF, the Page preview, an HTML file, a web folder, a
+map page, a WordPress draft, and the text its editions compare; `notefill.signing`) is signed with
+that name alone (none of the analyst's role, organisation, logo, handle, handwritten signature or
+links), under the title unless the look signs at the end. The picture stands
+round where the analyst's logo would in the author card (beside the byline, the cover's signature or
+the one at the end, and in a map page's header), a file of a web folder, inlined in the preview and an
+HTML file, a picture of its own above the byline in a WordPress draft, and in the PDF where the
+analyst's logo would stand by their name (the cover's card or byline, the signature at the end, a
+header or footer's `azimut:my-logo`); with no picture the name stands
+alone; the card, `articles.json`, the read of the site and the lists name the author,
+the picture before the name, unless it is the site's own name. A picture gone from the case is said
+among the warnings and the page goes without it. A template carries neither.
+
+**Coordinates for this article (optional).** Under the picture, **More options** folds them away,
+shut each time the dialog opens unless the note already has a place, and held open while what is typed
+is no place, so a value is never hidden. Inside, one line, *They show the article as a pin on the site's
+map.*, then **Coordinates**, pasted as `lat, lon` (or `12.725N 43.5075E`, or in degrees, minutes and
+seconds, read as the Sheet reads a cell), and a **Place name** of up to 80 characters that labels the
+pin, both empty for most notes. Under them, *Reads as 12.725004° N, 43.5075° E.*, or why the coordinates are no place (unreadable, a latitude past ±85 where web maps
+stop, a longitude past ±180), which holds Publish back. When the note names one obvious point, a
+press offers it, *Use 12.7250, 43.5075 · Bab al-Mandab*, beside its rule: *The one place the note
+names.* (a place, or proofs that all depict it), *Where the note's one proof concluded.*, or, with no
+place named, *Where the note's one map looks.* (`GET /notes/{id}/place`, `engine/siteplace.py`). It
+shows only while the coordinates are empty and fills nothing until pressed; a name already typed
+stays. The place goes up with the press (`place`, `null` for none), is kept in the look like the
+category, and emptying the coordinates takes it off at the next publish. A page or an unlisted page
+shows no place and sends none. The card and the line of `articles.json` carry it only when set;
+the format stays `azimut-article/1`.
+
+**Before it replaces a folder.** The dialog reads what the address holds as soon as it knows it, and
+again half a second after a typed short name settles, so the warning shows before any press; a press
+reads it again unless the analyst was already told. The note's own folder,
+one its records name, changed on GitHub since this Azimut published it says *This folder was changed
+on GitHub since you published it: publishing replaces it.* with **Don't publish**. Another article,
+map or page there says *This address already holds “Harbour fire”. Replace it?* with **Replace it**,
+which publishes, and **Pick another address**, which fills in a free short name and focuses the field.
+Either way the button reads **Publish anyway** and one more press publishes. A folder Azimut did not
+make offers another address only. It never blocks: a check that fails says *Could not read what this
+address holds: …* with its reason, and the press after it publishes. Typing another short name starts
+over.
+
+**Maps.** `/` › *Interactive map* asks what a map shows: some of the case's layers, or one
+of its Map plates (its layers as it draws them, its days, its slides and how each frames the
+map), and the proofs of a period over either, all of them or from one day to another. My
+layers puts a layer in the note on the side from its row, and a Map plate offers *As an
+interactive map* beside its page, its sheet and its slides. Each lands as a put does, Undo
+included. The note holds the map as a `::: map` block of `key: value` lines it can read
+and edit (`title`, one `layer` a line, `plate`, `proofs`, `ground`, one `detail` a line,
+`view`, and the settings below), drawn in the note as the page draws it (`engine/notes_maps.py`). The
+put frames the map on what it shows (a plate's own view for a plate) and files the ground
+under it once, on the press, the way Add › This view files a capture: twice the frame's
+resolution, from the imagery picked, its credit kept: *Sentinel-2 · free* by default (EOX's
+cloudless mosaic of its newest year, credited as a year's mosaic, not a day), *Esri · sharper*
+(under it, one line: Esri's terms limit reuse, so publishing it is the analyst's responsibility)
+or another basemap, the block saying which of the first two (`imagery: sentinel` or `esri`). A
+plate's step that frames the map closer than that gets a sharper picture of its own frame.
+Offline, the block is written with no ground and the map draws on a plain background. In
+the HTML page the map is the ground muted under the layers' marks, lines and areas in
+their own colours and pictograms, a legend by layer and group, and the credits. It zooms
+with its + and − buttons, a double press, Ctrl and the wheel, two fingers or the keyboard,
+never deeper than its ground stays sharp, and moves by a drag; marks that would cover one
+another are spread round their place with a thin leader to each true spot, and a crowd of
+more than twelve is a count to press until the map can show them apart. A press or Enter
+on a mark opens its card: the picture or the clip's still (the one a feature names for its
+card, else what it follows), the day, its words, the source,
+the proof's figure in the page, the links that check it. With more than one day, a
+timeline under the map shows the day large, steps through the days on its slider or with
+Play, and shows each feature only on its days, a line or an area that moved leaving its
+last place faint and dashed. A map's steps (a plate's, else one a proof in date order) are
+short chips that fly the map there on their day; in a Story, the map is the stage and each
+step is a card that flies it. A feature's card says what the map's own card says: its name, its
+day, its state, who placed it (*Geolocated by someone else*) and how sure it is, its picture, its
+words with each `label: value` line a row (addresses in them links), each column a layer made
+elsewhere carries, its history when it was followed over time, its links, its coordinates, a
+line's length or an area's size and perimeter, and its credit; a long run folds under *Read all*.
+Its marks are drawn as the map draws them: a badge or an own icon (as it is, or its silhouette in a
+disc of its colour) on its middle, a plain marker standing on its tip, a wedge saying which way it
+looks, a dashed rim for a point somebody else placed, a probable point fainter and a claimed one
+fainter still, a probable line dashed and a claimed one dotted, its name under it.
+**Full screen**, the corners button under the zoom (its own
+group, so it never covers them), puts the figure on the whole screen with the browser's own full
+screen: the map as large as the screen holds it, whole in its middle and filling it as it zooms,
+and beside it one dark panel (under it on a screen taller than wide or a map at least twice as
+wide as tall) holding its timeline, steps, legend and caption in the page's order, its cards
+opening over the map. There the wheel and one finger zoom and move it with no Ctrl and no page to
+scroll, and the drawing shows only what the page frames, its tools on its corners. Esc, the same
+button (*Exit full screen*) or the browser's own exit give the page back where it was, the map
+laid again on its size each way, a Story keeping its step meanwhile. Where the browser gives a
+part of the page no full screen (Safari on an iPhone, a frame that may not), the figure covers the
+window itself, the page under it held still and found where it was after. The button never
+prints, and printing gives the screen back first. A timeline names a day or a month only where
+the name has room after the last one named, the one at an end set inside the track. Without
+script and in print, the map is as on its last day, said under it. The PDF prints it as a picture
+of that day, its credit under it. The check
+before export names a layer, a plate or a picture no longer in the case at its line, a
+map with no ground, and one past 8 MB; for a public HTML page, a web folder, GitHub Pages or a
+WordPress draft it says once of a map on Esri that Esri's terms limit reuse, so publishing it
+is the analyst's responsibility, which never stops the export. A layer, a plate or a ground a map names is a use:
+its delete names the note.
+
+**A map's settings.** In the drawn note a map is the page's own drawing over its ground, read
+from the case and never fetched (`POST /notes/maps/describe`). Its bar has **Draw** and
+**Settings**, which open on the map between its bar and its picture, in five tabs; a double press
+or Enter opens them too. Each choice is one `key: value` line of the block, written after `view`
+in the engine's order, the other lines kept as they were, and one Undo step; a block without them
+reads and draws as it always did, in every reader. **Look**: the title; the base, *Satellite* (the
+ground as filed), *Map*, *Topographic* or *Dark* (`base`), each other base filed once on the press
+that picks it as a put files its ground (OpenStreetMap, OpenTopoMap, and OpenStreetMap again drawn
+dark), a view filed before cited again with nothing fetched, and refused with the map left as it
+was when the imagery cannot be fetched; under *Satellite*, its imagery, *Sentinel-2 · free* or
+*Esri · sharper* (`imagery`), its ground and close-ups filed again from it on the press as one Undo
+(a map that names none shows the one its ground came from, says its readers see only the
+picture filed, and names it on a press of that choice), Esri saying once under the choice that
+its terms limit reuse, so publishing it is the analyst's responsibility, and Sentinel-2 on a map
+framed narrower than about 3 km that its 10 m pixels will blur; the frame, a rectangle dragged on
+the map or *Fit to what it shows* (`frame: west, south, east, north`), the ground laid where it
+stands and a part it does not cover shown plain, with *File the ground for this frame*, and *Keep
+readers inside* (`bounds: ground`), which stops a live map at the frame's edges; the size, *Half*, *Wide* or *Full height*;
+the legend, *Shown*, *Folded* or *Hidden*; a north arrow; the scale, *Off*, *Page* or *Page + PDF*;
+**Apply a template…**, a map template's look of Settings → Templates → Figure templates written
+as one Undo, its layers, frame and steps kept, another base filed on the press as picking it does.
+**Layers**: each layer on or off (`hide`) and painted in one colour of the case's palette (`colour:
+Front line = #d55e00`), another layer added, **＋ From a sheet…** (a case sheet picked, then the
+Sheet tool's *Show on a map* dialog, the layer it makes, or the one the sheet already makes brought
+level, put on this map as one `layer:` line), the proofs of a period, every point or *Only where it
+was filmed* (`proof points`), the names on the map (`labels`) and the crowd past which marks are a
+count to press (`crowds`: off, 8, 12, 20). **Draw**: *Area to highlight* (its outline dashed over a
+light fill, its words on its middle, proposed as its size, *about 15 km²*), *Point*, *Line* and
+*Area*, put corner by corner (the first corner again, the last again or Enter ends one, Backspace
+takes a corner back, Escape gives up); each lands in a personal layer of the case made for the map
+at its first drawing and named in the block (`layer:`), so it is case data used, bundled and
+trashed like any other, never a line of the block; each is listed with its name, colour, first and
+last day and *On the map*, and its toast has an Undo. In Draw the map moves, so a corner goes down
+where it is meant: the wheel, a pinch, + and − zoom it about the pointer, a drag moves it, and 0 or
+*Whole map* (its reset arrow, since the corners mean full screen) shows its frame again, whole and
+undistorted, what lies outside the frame dimmed, a scale in its corner. With a tool in hand a press still puts a corner down, and Space+drag or the middle
+button moves the map; the line under the map says so. It is drawn on the ground and its close-ups
+(`detail:`), each from its own pixels, a close-up shown where the ground would blur, and plain where
+the case holds no picture: opening Draw fetches nothing, moving never writes a line, and leaving Draw
+shows the block's own view again. Once the map has moved, **File the ground for this view** files the
+picture of what it shows on that press (the map's imagery, or the base's own map), cited again when
+that view was filed before, as one more `detail:` line and one Undo step. **Open here** beside it
+writes what the map shows as its `view:`, one Undo step and nothing fetched: the HTML page and the
+live map open there, *The whole map* a press away, while the PDF prints it whole and a ground filed
+again still covers the whole map. It is a close-up rather than a new
+ground, so the map's ground, frame and printed picture stay as they were; a map keeps 8, and offline
+the press says so and the map keeps what it has. **Full screen**, the corners button in the map's
+top right, puts the whole card on the screen, most useful for Draw on a laptop: its bar on top, its
+tabs and tools beside the map, the hint under it, the map taking the rest (its own shape in the
+middle, or all of it while Draw moves it, laid again on its size with the same middle). The note
+keeps the map's line as tall meanwhile. Esc gives the screen back first, so a line or an area being
+drawn keeps its corners, and a second Esc gives it up; the button (*Exit full screen*) and the
+browser's own exit do the same. An infographic's map panel in the builder has the same button, its
+settings beside the map there. **Time**: the timeline on or off, the day it
+opens on (a day of its own becomes a stop of the slider), Play's pace; the steps, its plate's or its
+proofs' until one is changed, then its own (`step: day | label | lat, lon, zoom | proof | words`,
+the proof one record or the pictures of the marks the step lights, `e_a, e_b`): moved, framed by a
+rectangle dragged on the map, named, given their words, taken out or added. **From a layer** makes
+them at once from a layer the map shows: one step a day of its dated marks inside what the map
+shows or a rectangle dragged on it, between two days (the layer's whole span to start with), each
+framed on that day's marks, named and worded from them (several marks, or a name too long to be
+one, take the day as name and the names as words) and lighting them when it comes. The panel counts the marks, days and steps
+before anything is written, says how many marks have no day, and its button names the steps it
+replaces when the map has its own; Undo brings them back.
+**Cards**: what a feature's card shows, its picture, its sentence, its source and its verify links.
+The offline map, the live map, the PDF's picture and an infographic's map panel each honour what
+applies to them: the live map draws *Map* and *Dark* in OpenFreeMap's own styles, sharper than the
+picture filed, a *Topographic* map as filed with a switch to OpenFreeMap's, and a satellite map
+that names its imagery by streaming it in the reader's browser from EOX or Esri under its marks,
+sharp at every zoom, credited in its corner (EOX's credit linked to its site), Azimut fetching
+none of it and the PDF and the HTML file keeping the ground filed; the PDF prints a
+half map half wide, a north arrow and the scale when it says *Page + PDF*, and the day the map
+opens on. A layer's lines and areas whose names are on the map write them on their middle.
+
+**A map from nothing.** `/` › *Interactive map* › **Start an empty map** frames a place on the
+app's own map, opened by that press (a place name or coordinates found on **Find**, the case's own
+gazetteer first and the geocoder after, never on a keystroke, or the map panned), with a title and
+a base. **Start the map** files the ground of the frame from the imagery the map shows (Sentinel-2
+or Esri written as its `imagery`) and makes the map a personal layer of its
+own (`POST /notes/maps/scratch`); it lands as a put does, Undo sending both to the Trash, and opens
+on its Draw tab.
+
+**Charts.** A `::: chart` block holds its settings as `key: value` lines above its own
+table (`kind`, `title`, `count`, `by`, `colour by`, `order`, `only`, `highlight`, `show`,
+`source`, `from` and the rest, `engine/notes_charts.py`), so the rows printed are the rows in
+the note. Its cells are read by the one reader the browser shares (`engine/cellread.py`,
+`lib/cellRead.js`, agreeing on `cellReading.fixture.json`). A day is read in any of 113 languages:
+`5 mars 2026`, `05/03/2026`, `2026-03-05`, `March 2026`, `2026年3月5日`, or a month alone. A day
+without its year takes the column's. A number may carry a currency, `k`, `M` or `bn`, a unit,
+`~`, and `at least` or `60+` as a floor. `1,5` is one and a half, and `1,500` is fifteen hundred
+unless the column's other cells write their decimals with a comma. Sheet roles fall back on the
+same days, at their precision, and only when the cell says its year. Pictograms and silhouette rows read `icon` (one glyph, or a column naming one a
+row), `icons` (`Value = icon, …`, one a value) and, for rows, `flag` and `flags`; a row's
+own cell wins, then its value's, then the `icon` line. Every document draws it from that table in the note's look and the case's named
+colours (`engine/notecharts.py`), and captions it as every figure: its title under it,
+numbered when the look numbers figures. The PDF prints it at 300 dpi across the frame,
+with alt text. The HTML report and the web folder hold it as SVG in the page: real words
+in the page's faces, a title on each bar, a description for screen readers, its edges on
+the text's own, drawn again for a phone, and in a Story again dark for its stage, where it
+holds still as a picture does; print takes the first. *The numbers* folds its table under
+the caption. With `show: chart and table` the note's own table follows it instead, in the
+PDF, the page and WordPress alike. A WordPress draft takes it as a PNG at twice the page's
+width with its alt text, its caption, its credit in the media library and its numbers in a
+Details block. To Post hands it as a picture for X, its title drawn and said as its alt
+text, filed once in the case's media since a post carries case files. The check before
+export says, each at its line, a count of floors whose title does not say *at least*, rows
+left out (a total, a row with nothing to draw it by, a cell that is no number), and rows
+that differ from where they were copied (`from: note:<id>`, `note:<id>#<heading>`,
+`sheet:<id>`) or whose source is gone. A block written inside a code fence is an example
+and stays text. `POST /notes/figure` draws one block alone, its title on it, as SVG or as
+a PNG for the PDF page, X (16:9), 4:5 or 1:1: the editor's chart card and *Export as a
+picture* read it. It writes nothing, refuses a block past 256 KB, and says the check in
+its headers, each warning with the settings that fix it, the title the data proposes and
+the kind it is drawn as.
+
+**A picture wall** (`kind: pictures`, or `picture wall`, `gallery`; `engine/notes_chart_wall.py`)
+is one real picture of the case a row, lined up by group: every vehicle seen, one frame each. Its
+table holds the picture (`[[media:e_…|label]]`, or the id alone; `picture:` names the column when
+the first column of pictures is not it), a label (`#7`; `label:`, else a column named `#`, `No.`,
+`ID`, `Label` or `Name`) and the words after it (`words:`, else the first column no other setting
+reads; `words: none` shows none). `by:` groups the rows, each group with its name, its count and its
+flag (`flags:` as silhouette rows read it, or `flag:` a column). `colour by:` draws a thin bar under
+each picture, with the legend and the grades' ramp. `order`, `only`, `sort` and `last` (after a
+rule) read as on every chart; `highlight` names a group (its count in the accent, the other groups'
+bars greyed), a value of the colour column, or one frame's label (ringed in the accent). Every
+picture is cropped about its middle to one shape, 3:2 unless `shape:` says 4:3, 1:1, 16:9, 4:5 or
+2:3. The rows are counted, so a floor's title says *at least*. Groups stand side by side while a
+line has room for their frames and their name; one longer than a line wraps. Free, a frame is
+about 78 CSS pixels wide, seven across a page; a picture for X, 4:5 or 1:1 and the PDF page take the
+largest frames that let the whole wall fit, so sixty vehicles print on one page at 300 dpi. The
+pictures are the case's own files, never the network: each painter reads the thumbnail, or the file
+when the thumbnail is smaller than its box, at the size it draws it (twice its CSS pixels in the
+editor's SVG), and the credit line names where they come from as the media say (*Pictures: x.com,
+t.me*). The HTML report and the web folder show a real grid, as many frames to a line as the page's
+width holds (ten wide, three on a phone). Each picture is sized for its slot, about 12 KB, and opens
+larger in the page's lightbox with its label, its group, its value and its own credit; that copy is
+at most 480 px on its long side in one file, 640 in a folder, where it is read only when opened. An
+infographic panel, *Export*, To Post and the PDF draw it as any chart. In a Story page it breaks
+out between the scenes, on a dark band, its bars in the dark look's paints; `story: one group
+per step` (*In a story* on its settings, offered once it has groups) makes each group a scene of
+its own instead. The stage shows that group alone, its name, count
+and flag over its frames, as large as the stage holds them all, laid by how many it has
+(`stage_grid`); a group of more than 16 takes as many steps as it needs, cut into even parts.
+The white card beside it says its name and count, and how many of its frames wear each grade,
+with *Pictures 1–13 of 25* on a part. Its title and legend lead it, and its credit and numbers
+close it. With motion turned down, without script or printed, each group's grades stand under
+its frames instead (print leaves them out), and an article, the PDF and every picture draw the
+whole wall. The check names a frame with no picture, drawn empty, a picture no longer in the
+case, a `story:` it cannot read, and a story stepping through a wall with no groups. Each
+picture, chip or id, is a use of its media (`engine/uses.py`, *shows it in a picture wall*) for
+the Media library's Unused filter and every delete's preview.
+
+**A timeline** (`kind: timeline`, or `chronology`, `sequence`; `engine/notes_chart_timeline.py`) is
+rows of *Day · What · Until*, a row with an *Until* day a period. `layout:` lays it four ways:
+- **across**: one line of days, each point's label beside its day, the labels taking turns above and
+  below the line. A label keeps a comfortable width even when the next day is close: it takes the
+  lowest lane where it meets no label and no stem, or reaches a free place in its lane by a bent
+  leader. Each lane is as tall as its own labels, and the labels take five lanes at most, both sides
+  together; a timeline too crowded for that is drawn numbered, and its card says so. Periods are
+  bands under the scale, the points then all above;
+- **numbered**: a numbered dot on the line for each event, lifted above its neighbour where days are
+  close, and the words in a list under it, two columns from a frame 520 pixels wide;
+- **list**: one row an event, its day in a gutter, a rule, a dot for a point and a bar for a period,
+  the year said on the first day and where it changes;
+- **auto**, or no line: up to 8 events across, up to 20 numbered, more as a list, and always a list
+  on a phone, since the page's drawing for a phone is its own. A picture of fixed size (X, 4:5, 1:1)
+  and the PDF page take Auto's choice when it fits their frame, else the first other that does,
+  else the shortest.
+
+`colour by:` names a column whose values colour each event (a kind: claim, geolocated, press), with
+the legend every chart draws, so the words need not say it; the hover, the alt text and the
+numbers say each event's kind. `labels: short` keeps each event's day and its first words, cut after
+its first clause or 30 letters. The page and the editor show the rest on hover; the PDF, every
+picture (Export, To Post, WordPress, an infographic's picture) prints the words whole, since a cut
+sentence on paper would drop its *(claim)*.
+
+**Making a chart in the editor** (`editor/chartBlock.js`, `chartCard.js`, `chartText.js`).
+A chart is chosen by its picture. *Chart* in a table's grid bar, or `/` › *Chart* in
+Figures, shows every kind the table fits, each already drawn from its real rows
+(`POST /notes/figure/kinds`, `engine/notes_chart_picker.py`): rows counted unless one
+column holds whole numbers (a column of percentages, confidences, ratios or row numbers never
+is), bars split by
+the first column of words, stacked and parts kinds by the column of grades first. The kind
+picked is written under the table, or where `/` was typed: its kind, the title its data
+proposes (*at least* when the count is a floor, *rows* when nothing names them), its
+columns, `from:` and the table's rows copied in, as one Undo step, and it stands picked.
+`from: note:<id>#<heading>` names the first table under that heading, `#<heading>/2` the
+second, `#/2` the second of the note; a chart's own rows never count. `/` › *Chart* asks
+which table when the note holds several, *From scratch* below them. *Copy rows from another
+note or a sheet* stands beside the note's tables and under the kind picker: it lists the
+case's other notes' tables by heading and note, then its sheets (`GET /notes/figure/sources`),
+and the one picked shows the kinds its rows fit; the chart is written with those rows and
+`from:` naming them (`sheet:<id>` for a sheet, its row keys left out). In the raw Markdown
+the block is its lines.
+
+**A chart from scratch** (`editor/chartForm.js`, `chartFormText.js`). `/` › *Chart* shows every
+kind, with a table in the note or none: the kinds its one table fits come first, drawn from its
+rows, then *From scratch*, the fifteen kinds each with a sketch and one line of what it needs
+(*Timeline: days and what happened*, *Key figures: a figure and what it says*, *Waffle: a part
+and its whole*…). The one picked is written where `/` was typed with its kind and its columns,
+no row, as one Undo step, and its form opens on the chart, between its bar and its drawing,
+the keyboard in the first field; the drawing says what to add until a row holds something,
+then follows every field. One form is open in a note at a time.
+- **Timeline**: *＋ Event* (a day at the day, the month or the year: a calendar, a month and
+  its year, or a year; written `5 Oct 2026`, `Oct 2026`, `2026`) and *＋ Period* (from and
+  until), then what happened and its kind (Claim, Geolocated and Press offered until one is
+  written). The table is `| When | What happened |`, with `| Until |` once a row is a period and
+  `| Kind |` with `colour by: Kind` once a row has a kind; a cell the chart cannot read as a day
+  stays as written and says so. **Layout** (Auto, Across, Numbered, List, Auto saying what it
+  drew) and **Short labels** write `layout:` and `labels: short`.
+- **Key figures**: *＋ Figure*, the figure as written and the line under it, with an *at least*
+  tick written `at least 60`; a floor typed in the figure (`60+`, `≥ 60`) ticks it.
+- **Bars, columns, pie, donut, segments, circles** (two or three), **stacked bars and
+  columns** (with a split column), **pictograms and silhouette rows** (an icon each, from the
+  library's picker, written as `icons:`) and **waffle** (its parts, then *The whole*, a name
+  and a count, written as a row its `of:` names, or a number): *＋ Category*, its name and
+  its count; the columns' names edited in place and written as `by:`, `count:` and `colour
+  by:`; *These counts are floors* writes `(at least)` in the counts' heading; a colour
+  picked from the case's palette or the chart's own order, written as `colours:`, kept by a
+  category renamed.
+- **Line**: days or numbers along (*Days* / *Numbers*), *＋ Row*, a value for each series,
+  *＋ Series* for another line; one series is `| Day | Value |`, several are one row a value,
+  `| Day | Series | Value |` with `colour by: Series`.
+- **Picture wall**: *＋ Picture* opens the case's pictures (the note's own picker), then the
+  row's label, its words, its group and its colour (the grades offered, and the groups typed
+  already); **Shape** 3:2, 4:3, 1:1 or 16:9. The table is `| Picture | # |`, then the words, the
+  group and the colour once a row holds one, written with `picture:`, `label:`, `words:`, `by:`
+  and `colour by:`. In the infographic builder a picture is written as its id.
+
+Every form has the title field with the title the data proposes, *at least* included, a
+*Source* field for the credit line, rows dragged by their grip or moved with Alt+↑ and Alt+↓,
+× to take one out, and Enter going to the next field, past the last one to a new row. A row
+added stays out of the note until something is typed in it: an empty row only carries the hint
+of what goes there, never a sample number. Each field committed (Enter, Tab or leaving it), a
+row moved or taken out, a precision, a colour, an icon and a fill is one Undo step; a day
+moved with the calendar's arrows is written once it rests. What the form writes is the
+ordinary block, a cell nobody changed written back as it was, so a chart reopens in its form,
+or as a grid through The numbers; `tests/fixtures/chart_forms.json` holds what each kind's
+form writes, drawn by the engine's tests too. *As a form*, on The numbers' bar, opens it again
+when the chart's rows are in its kind's shape; rows counted one a line or columns past its
+kind's are typed in The numbers. A wall keeps a column it does not read (a register's own
+*State*), cell for cell after the ones it does, so its form, and its *Fill from the case…*,
+also on The numbers' bar, stay one press away.
+
+**Fill from the case** stands beside the add buttons and lists what it would take before
+writing it (`engine/notes_chart_fill.py`, read only). A timeline gets the case's dated events
+within a period, on the case's clock (`GET /notes/figure/events`): the days its Geo Proofs say
+their material was taken, saying the proof's sentence, and the Claims of its Timeline, a
+period when they span days, a proof's own dating Claim never twice. One already in the chart,
+one refuted, or the same day and words as the one above is listed unticked and says why; a day
+the case gives as approximate says *about*; *Add 2 events* adds the ticked ones as one step.
+The kinds of categories, key figures and a line count a note's table or a sheet (`POST
+/notes/figure/counts`): pick where the rows come from, the column they are counted by (along,
+for a line, its days read as one however written), a split or a line for each value, and
+rows counted one each or a column of numbers summed. The counts are listed with what was left
+out (no value, no number, a total row); a floor among the numbers summed ticks *at least*;
+*Write these 5 rows* replaces the form's rows as one step. A picture wall gets the case's
+pictures by folder, ticked; *Add 12 pictures* adds a row each, labelled by the number in its
+file's name (`vehicle-07.jpg` is `#7`), and one the wall shows already is listed unticked.
+
+The chart is drawn as the server draws it, kept by its text. Its bar: **Kind** (the
+picker again, its title, columns and rows kept; a kind of parts writes its column as its
+`by`), **Settings** (on the chart, between its bar and its drawing: the title with the one
+the data proposes beside it, Count, By or Parts, Coloured by, Show, Style as Report, Book
+or Dark; a colour column stacks bars and columns, none makes them plain; the colours it
+chose on its own, the grades' ramp included, with *Keep these colours for the case*, the
+infographic builder's own press, its toast offering Undo since the case's palette is no
+step of the note and naming what the case could not take: a colour it names already, a
+name past 40 letters, past its 12 colours), **The numbers** and **Export** (a picture for X,
+4:5, 1:1, the PDF page, or an SVG, downloaded with its title as its name).
+
+**The numbers** is a grid to type in under the drawing, the note tables' own (`editor/rowsGrid.js`
+over `editor/tableGrid.js`): its cells drawn with their chips, links and pictures, `@`, Tab,
+Enter, the arrows and Escape, a picture of the case dropped on a cell, and *N more rows · show
+all* past 30 rows. Each heading says in one quiet word what the drawing does with its column,
+as the figure route names it (`roles` in `X-Chart-Kind`), with a hover line: a wall's *Picture*,
+*Label*, *Words*, *Groups*, *Colour* and *Flag*; a count's *Count*, *Groups* or *Parts*, *Colour*,
+*Icon* and *Flag*; a timeline's *When*, *Words* and *Until*; a line's *Along* and *Height*;
+*Filter* for the column an `only` reads. Key figures read every column and name none. A column
+a timeline or a line reads as days, or a chart reads as numbers, says *Days* or *Numbers*
+instead, by the part the engine names (`roles`, `lib/cellHints.js` `roleReads`): a timeline's
+start and *Until*, a count, a line's height. Every cell of such a column is checked, however
+few read yet, and a grade written 1, 2, 3 that colours the bars says *Colour*. Their hover says
+the part and two ways of writing it (`e.g. 5 Mar 2026 or 2026-03-05`). A column the drawing does not
+read stays, greyed and marked *not drawn*, never refused. A cell written otherwise than
+the chart prints it shows the reading after its words, muted (`5 mars 2026` shows `5 Mar
+2026`, `60+` shows `at least 60`); one that does not read takes a warning's wavy line, its hover
+saying what would (an *Until* written `ongoing`); an empty one shows `5 Mar 2026` or `1 200`, grey. What was typed stays. Its own rows
+take every gesture of a table (Row, Column, *Paste from a spreadsheet*, each column's and row's
+menu), each a change of the changed lines, one Undo; its bar ends with *As a form* where the
+kind's form fits, and a wall's *Fill from the case…*. Rows that live elsewhere are typed in where
+they live: a cell of a table of this note is written in the table and in the copy as one change,
+one Undo; a cell of a sheet is saved in the sheet (`editor/throughSheet.js`, the sheet's own
+save with its stamp, read again and tried once on a conflict), then the copy follows it. A row
+that reads otherwise there now, a column the sheet fills itself (a date stamp, a computed or a
+locked column) or a cell linked to a record of the case is drawn back as it was and offers
+*Open in Sheet*. A table of another note is shown, not typed in. The block's `</>` gives its
+source.
+
+**The Data line** (`editor/dataLine.js`), on top of The numbers and of the settings, says where
+the rows live in one line, the same on a chart, an infographic and a builder panel: *Its own
+rows · Edit* (Edit opens The numbers, the keyboard in its first cell), *Sheet “Register” · Open
+in Sheet*, *Table “Count” of this note · Go to the table*, or *of the note “Register”*, then
+*Change…* (the source picker, which also offers *Its own rows* to keep the copy and follow
+nothing). A source that no longer has the chart's columns, or is gone, is said in one short
+clause, and the chart keeps its copy.
+
+**Rows follow their source by themselves** (`editor/follow.js`). When
+the editor finds a table or a sheet changed (a chart coming into sight, the Notebook shown
+again, the window back, the note opened or typed in), it rewrites every copy of that source in
+the note, charts and infographic panels alike, as one transaction added to the history: Ctrl+Z
+brings the old copy back, and it stays, the line saying *an older copy, kept by Undo*, until
+the source changes again. A view that cannot write draws the fresh rows and writes nothing.
+
+What the check says shows under the chart, each fix one press (*Add “at least” to the title*).
+With no `count:` line a chart sums its one column of amounts and the check names it, one
+press writing it; a column read as shares (a `%`, a confidence, a ratio, a rate, by its header
+or its cells) is never summed on its own, so the rows are counted and the check says why.
+A picture of fixed size (X, 4:5, 1:1) is filled: pictograms as large as it lets them be,
+silhouette rows in two columns when a wide frame cannot hold them in one, a segmented bar
+thicker, a waffle's legend under it in a tall frame, circles and a pie in the middle.
+For pictograms and silhouette rows the settings add an **Icon** row (`chartIcons.js`):
+**One for all** is one button showing the chart's icon; **One per category** gives each
+part or row its own, written as `icons: Streit Cougar = own:…, Al-Wahsh = armoured
+vehicle`, first the icon whose name names it, else the chart's, and says which took a
+name. Silhouette rows also get a **Flag** row, None or one per category (`flags:`), the
+flag named like each row taken first; a picture wall gets the Flag row alone, a flag a group, and
+its settings say **Groups**, **Bar coloured by**, **Shape** and, once it has groups, **In a
+story** (*Whole wall* or *One group per step*) in place of Count, By and Coloured by. A
+timeline's say **Layout** (Auto saying what it drew, or that an across too crowded was
+numbered), **Coloured by** (its columns that are neither its days nor its words) and
+**Labels**, Full or Short. Each button opens the picker: the library by group, the app's
+badges by group and three shapes, a search, and **Import SVG…**, Settings › Icons' own
+import, whose icon is worn at once and joins the library. An infographic's panel card is the
+same card.
+Every choice writes its own line in the engine's order and is one Undo step. A press on a
+bar button picks the chart first, so the note stays where it is when a panel takes the
+keyboard. A double press or Enter opens its settings; a locked note shows the drawing.
+
+**Diagrams** (`editor/diagramBlock.js`, `diagramForm.js`, `diagramText.js`, `diagramCase.js`). A diagram
+is a ```` ```mermaid ```` fence, made in a form rather than typed. **/ › Diagram** opens a gallery of
+six kinds, each drawn small with the one line it needs: **Flow** (steps and decisions), **Network**
+(who is linked to whom), **Organisation** (a tree), **Timeline** (dated events), **Mind map** and
+**Sequence** (who sends what to whom). The one picked is written at the cursor as a small example
+whose words are there to be written over, and opens in its form; the raw Markdown's / still writes
+Mermaid to edit, and the gallery's *Write it yourself* does the same on the drawn page.
+
+The form stands between the diagram's bar and its drawing, or beside the drawing where the page has
+room (it then takes the room beside the note's column). **＋ Box** adds a box with its words (Shift+Enter
+starts a line), a shape (box, round, a diamond for a decision, a cylinder for records kept, a person) and
+a category; an organisation's or a mind map's box says the box it stands under, a sequence's person its
+group, a timeline's event its day and its phase. **＋ Link** joins two boxes picked from the list, with
+words on it, **Dashed** or not, an **Arrow** or not (a sequence's messages, in the order they are sent,
+*Reply* for a dashed one). **Direction** is *Left to right* or *Top down* in one press, **Style** *Report*
+(the app's own look), *Book* or *Dark*. **Colours** gives each category its colour: the case's own for a
+name its palette holds, else the charts' order; a swatch picks another from the case's colours or a
+colour code; *Legend under the drawing* draws the categories under it; *Keep these colours for the
+case* names them in the palette, and *Use the case's colours* takes the palette's where they differ. A
+row moves with its ▲ ▼ or Alt+↑ ↓ and goes with its ×. Each gesture is one Undo step: a field once
+committed (Enter, Tab or leaving it), a choice, a row added, moved or taken out, a colour; the form's
+**Undo** and Ctrl+Z on anything but words being typed take the last one back. **Kind…** draws it as
+another kind that keeps its boxes and links (a tree's lines become links, links a tree); a timeline
+stays a timeline.
+
+What the form writes is plain Mermaid: a category is a `classDef` named by a `%% legend c1: …` line, a
+group a sequence `box`, a phase or a branch its `cScale` colour, a look other than Report its theme's
+colours in the front matter with `theme: base`, a network and an organisation a `%% kind:` line. The
+characters Mermaid cannot hold are written as look-alikes (‹ › for angle brackets, ; in a sequence,
+꞉ in a timeline) and read back as themselves; straight quotes are written curly. A diagram reopens in the
+form when it can be read back whole; Mermaid it cannot read (a subgraph, a style, a note, a config of
+its own) keeps its bar saying *Written in Mermaid the form cannot read: edit its source*, and opens as
+its source. Its `</>` always opens the Mermaid.
+
+**From the case**, in the gallery and in a network's or a timeline's form: **Network from the Graph**
+lists the entities the Graph draws (or a saved Graph view draws), grouped by type, each ticked by hand
+or a whole type at once; the links the Graph draws between them come with them in their verbs, and
+*Links through what is left out* adds a dashed one for each pair joined only through two entities or
+fewer left out, saying what it passes through (*via 1 media → 1 proof*). Each box is coloured by its
+entity's type. **Timeline from the Timeline** lists the case's dated events in a period (the whole
+case at first), each on its day as the case states it (*about 18 Oct 2026* where it is approximate),
+all ticked; more than six are drawn top down. Both list what they will write, boxes and links or
+events, before *Write it* writes them; nothing is added that the case does not say. Where the Graph
+drew only the case's most linked entities, or the Timeline held more events than one read, the panel
+says so.
+
+The legend and a Dark or Book diagram's page are drawn into the picture itself (`lib/mermaid.js`), so
+the editor, the PDF (as the PNG the browser drew), the HTML page and its web folder (as SVG, the figure
+laid on the same page) and WordPress show the same diagram, in the same colours.
+
+**Infographics.** A `:::: infographic` block is a page of panels read as one figure
+(`engine/notes_infographic.py`): a title band, then ordinary `::: chart` and `::: map` blocks
+and the words between them, in reading order, then one source line. Its four colons keep each
+panel's own syntax, so a panel moved out reads the same. Its own lines are only `data`
+(what its charts are drawn from: `sheet:<id>`, or a note's table, `note:<id>#<heading>`), `kicker`,
+`title`, `standfirst`, `look` (report, book or dark, one for the page), `legend` (`each panel`
+to keep one legend a chart) and `widths` (each panel half or wide, in reading order; words, key
+figures and a timeline span the page unless it says otherwise). Half panels fill the shorter of
+two columns, so a tall panel stands beside two short ones; a wide panel starts below both.
+Charts that colour by the same column (Grade) share one legend at the top, every value kept; a
+value is one colour on the whole page, the case's first, else the first chart's; the sources of
+every panel and the map's imagery are gathered into one line. The honesty rules hold across it:
+each chart keeps its checks, a title band that says the figures are floors says it for every
+panel, and a title stating a number says *at least* when a panel counts a floor.
+
+**The data** (`editor/infographicData.js`, `components/DataPicker.svelte`). A chart panel with
+no `from:` of its own, whose columns the data holds every one of, takes the page's data: it
+picks only what to count, split by and colour by from those columns, in its own card, and keeps
+a copy of the rows, so the page reads the same tomorrow. Key figures typed in keep their own
+rows, a chart made from scratch or whose rows its form wrote says `rows: own` and keeps them
+whatever its columns, and a panel with its own `from:` keeps its own source. On top of the block drawn in the
+note and of the builder, one **Data** line says the source (*Sheet “Vehicle register”*, the
+line's *Open in Sheet* opening it in the Sheet tool), its rows (*first 500 of 620* when a chart
+holds fewer), how many panels read it, and **Change…**. The panels that take the data follow it
+by themselves, one Undo for all of them, as a chart's rows do. Change… lists the case's sheets first, marked
+*Recommended* (the Sheet tool or Excel edits them), then the tables of this note, then the new
+sheets made for the figure (`lib/notes/dataSeed.js`): **New sheet from these rows**, the rows the
+figure holds kept as a sheet named after its title, and **New sheet with its columns**, an empty
+sheet with three blank rows and the columns the figure reads (a chart's own table's, else its
+kind's: a timeline's *When*, *What happened* and *Kind*; an infographic's, those its charts
+read), each picked at once and offering *Open in Sheet*; then **New
+data…**: a name, and a table pasted (the grid's own paste reader: a spreadsheet's or a page's
+HTML table, or its tab-separated cells, with a preview and *The first row names the columns*,
+then **Match the columns** for each column the figure reads that the paste does not name, its
+nearest pasted column preselected and renamed in the new sheet so the figure reads it),
+or an .xlsx (every tab filed as a sheet named as its tab, the first the data) or a CSV, kept as
+a new sheet of the case. The one picked becomes `data:` as one Undo; the first time a page gets
+data, the charts copied from a table of its columns take it, their `from:` taken out and the
+rows read in. The line reads the data again as the note changes, when the Notebook is shown
+again after another tool, and when the window comes back. A chart panel's card in the builder
+says **Page data** or **Own rows**, one press apart (the page's rows copied in, or the panel's
+kept as `rows: own`), then the same **Data** line as a chart's, *Change…* opening the same
+picker, then **Settings** or **The numbers**: its rows in the same grid (`editor/panelRows.js`),
+each heading saying its column's part, typed in where they live, as on a chart. The check before export says, at its line, data no
+longer in the case; the builder's drawing leaves that to the Data line (`origins: false`). A sheet or a
+note named by `data:` or `from:` is used (`engine/uses.py`): its delete names the note.
+
+`/` › **Infographic** (Figures) writes a starter from what the note holds: its key figures, its
+main chart, a donut and its map, each made from the note's own tables by the chart's kind
+picker, never numbers it does not hold; a note with none gets an empty page and a line saying
+how to fill it. The page is drawn
+in the note as the server draws it; a press on **Edit** opens the builder beside the note, and a
+press on a chart or a map of the page opens it with that panel's card open: the title band, the panels (drag or Alt+↑/↓ to reorder, Half or Wide, × takes one out,
+**Add a panel** shows the page's data first, then each table of the note, drawn as every kind it
+fits by the chart's kind picker (a panel made of the data takes it, with no `from:`), the chart
+picked written as one under its table would be, its rows and `from:` with it, then every kind
+*From scratch*, the picker's own cards, the one picked written with its columns and `rows: own`
+and its form opened in its card, and the note's maps, with Words to fill in; pressing a chart's
+row opens its card under it: Page data or Own rows, its Data line, then the chart's own
+settings (title, count, by, colour) or its rows in The numbers, *As a form* there opening its
+form, each choice written inside the page as one Undo; pressing a map's row opens the map's
+own card under it (`editor/infographicMap.js`), its map drawn to frame, step and draw on, then
+Look, Layers, Draw, Time and Cards as on a map of the note, each choice one line of the panel
+inside the page and one Undo, a drawing kept in a personal layer the panel names and the page in
+the note drawn again with it; only Size gives way, since the page sets a panel's width, and says
+*Set on its row above: Half or Wide*), the look, **One legend for Grade, at
+the top**, the
+colours and where each comes from (*Keep these colours for the case* names them in the case's
+palette), what the check says, **Export as a picture** (X 16:9, 4:5, 1:1, the PDF page, SVG)
+and **To Post**. Each press writes the block's text as one change, so one Undo.
+
+**Start from a template…** stands beside *Add a panel* in the builder. It lists the analyst's
+infographic templates, then the ready ones, and says what the page will meet: its data
+(*With Sheet “Vehicle register”…*), or none, each panel then opening its own form. The one
+picked is applied by the server, which writes nothing (`POST /templates/figure/apply`): the
+template's columns are matched to the data's by name, case and spaces aside. A column the data
+does not name is asked in **Match the columns**: each with where the template reads it
+(*Donut: its parts*), one of the data's columns, a column whose name holds the template's
+picked and said as a suggestion, *Count the rows* for a column that counts, and *Fill it by
+hand* (*Leave it out* for a filter or a row's icon). A note holding maps is asked which goes in
+each map panel, in the template's look, or an empty one. A chart panel whose columns are all
+given takes the page's data, its rows copied in and the title they propose written; one with a
+column left to the hand, and every panel when the page has no data, gets the template's
+columns, no row and `rows: own`, the first one's form opened in its card. Key figures are
+always typed. A value the data does not hold drops its colour, its icon, its highlight or its
+place last; `order` stays whole while the data holds one of its values, so a grade scale keeps
+its steps. Silhouette rows that give each row its flag take the icon of the library named like
+each row, and say when none is. The page is written as one change, one Undo, its own band and
+`data:` kept where the template says none. A chart's settings card, in the note and in the
+builder, ends on **Apply a template…**: a chart template's kind and settings over the chart's
+own rows, matched the same way, its title, credit and rows left as they are; one it cannot
+draw (a column left to the hand) changes nothing and says so.
+
+The PDF prints it on a page of its own as one picture at 300 dpi, broken between rows of panels
+when it is taller than a sheet; what follows starts the next page. The HTML report lays the
+panels in the same two columns, each chart its own SVG (drawn again for a phone), the map the
+page's own (live in a web folder that makes maps live), the words as text; a phone reads one
+column in the text's order. A web folder also carries the page as one picture, a press away.
+WordPress takes one picture of the page, its alt text the band, every panel and the sources,
+then each chart's numbers under *The numbers*. To Post hands one picture at 16:9, filed once.
+A picture of a fixed shape sets the rows side by side in strips until the page is as near that
+shape as it gets, and pads the rest with paper: nothing cut. `POST /notes/infographic` draws a
+block for the builder (SVG, panel boxes, legend, check), as an SVG file or as a picture, and
+writes nothing.
+
+**Posts.** `/` › *Post from X or Bluesky* asks for a link, one per line for a thread (x.com,
+twitter.com and its mirrors, bsky.app), or offers what the case holds: posts kept already,
+files downloaded from a post, and the analyst's own posts published from Post. A post the
+case holds is drawn at once, with no network. A pasted link is read once, on **Add**: the
+block goes in the note at once and says *Reading the post from X…* until the post is kept.
+Then its `link:` line becomes `post: <id>` (`engine/socialposts.py`). X is read through
+gallery-dl, without cookies first, then once with the session the downloads keep. Words
+gallery-dl does not find (X moved them where 1.32.21 does not look) come from X's embed
+read, `cdn.syndication.twimg.com`, on the same press (`engine/xwords.py`); a download from
+X takes them the same way. A post kept without words is read again the next time its link
+is pasted. Bluesky is read through its public API with no account. Each read keeps the words, the name, the
+handle, the day and time, the profile picture and the pictures (a video and its still). The
+pictures land in Media as downloads from the post. A failed read keeps the block and says
+why, with **Try again**. X's wall offers a browser's session, as Media's downloads do.
+Nothing is read because a note opened.
+
+The block is drawn as every document draws it (`engine/notes_posts.py`), never with the
+site's widget: who posted it, the words, the analyst's translation under them, the
+pictures, the day it went out, the day it was kept and **View on X**. **Geolocated · Proof N** shows when a proof of the case
+comes from the post: one of its files came from that address, or the proof was published
+there. In the note it opens the proof; in a page it goes where the proof was published.
+No counters. The bar's **Settings** holds **Form** (*Card*, *Quote*: the words alone,
+large, the name under them; *Compact*: one line a post, for annexes and lists of sources),
+the highlights, a **Translation** per post, **Hide the profile picture** (initials on the
+account's colours in its place, as when none could be kept) and **QR code in the PDF**.
+Several posts in one block make a thread, numbered as published. Words selected in the
+drawn post offer **Highlight**, kept as the exact passage (`highlight:`), each line one
+Undo step. Arabic and other right-to-left words are set from the right in the page and
+the PDF, each paragraph by its own words, so an Arabic place name over English sets each part
+its own way. The HTML page draws the card in its own look, on a dark band in a Story, its
+pictures inside the file (`reader.post.css`, carried only by a page holding one). The PDF
+keeps a card whole on a page, its name, *View on X* and the QR code linked to the post.
+A WordPress draft gets a group of blocks with its pictures uploaded. A post a block draws
+is a source of the note, listed with the others, and To Post hands it on as its link.
+
+**To Post.** In the open note's ⋯, kept out of the header, *To Post* opens Post on a Free post thread made of the
+note's public edition, or of the stretch selected in it, which its title then says;
+nothing is posted. It waits on an empty note. The server reads the note as the editor
+holds it, unsaved words included, and writes nothing (`POST /notes/{id}/pieces`,
+`engine/notepieces.py`): every internal passage is blanked first with the PDF's rule
+over the whole note, so a selection that starts inside one carries none of it, and the
+rest is read by the PDF's parser, chapters in and placeholders filled. A heading, a
+paragraph, a list (its `- ` lines kept), a quote and a callout (its label first,
+*Unverified: …*) each become words, a case reference its label, a written link its words
+then its address, and a paragraph that is only a link a source. A picture or a video of
+the case goes as itself, a Geo Proof's picture as the proof. The cover, `::: corner`
+blocks, page breaks and comments go silently; tables, diagrams, code and pictures Post
+cannot have stay out, and one toast says what did (*2 internal passages and 1 table stay
+out*). With nothing that can go, Post stays shut and the toast says so. Post makes the
+posts and cuts a long text itself.
+
+**How it prints.** **Look** sets the note's style, kept beside the note (the note
+record's `look`, `notes.case_look` for the case notes) and never in its Markdown. Its
+panel shows one tab at a time, *Style* (what the document is **For**, then contents and
+numbered headings, **What it includes**, and the web page's layout), *Text*, *Page* (paper, accent, marking), *Cover* and *Header
+& footer*, a dot on each tab holding something set, and reopens on the last tab used.
+The panel stays under its button, left of the Page pane when the pages show beside the
+note, as tall as the room under it and scrolled inside, so the pages it changes stay in
+view. The **For** row lists the five styles, each with a line on what it gives; the style is
+the profile, so it decides what the document carries after its text as well as its look:
+
+- **Report** has a running header, *Page X / Y*, numbered sections in the accent,
+  boxed callouts, striped tables and framed figures; its sources are written
+  **Academic** and it carries every annex, and the check names each link on its own line.
+- **Web article** is a page read online: the day over a large title, its sources
+  written for the **Web**, its **Credits** and its **Editions & corrections**.
+- **Brief** sets a dark band with the title and puts the first verdict
+  (`[!confirmed]` or `[!unverified]`) in a large box under it, to fit a page or two.
+- **Journal** opens each day with its date and sets each `### YYYY-MM-DD HH:MM`
+  entry's time in a left gutter on a timeline.
+- **Plain**, with nothing else set, is the document the Notebook always printed, to the
+  byte: no sources list and no annex.
+
+**What it includes** is one line each time the panel opens, *Academic sources · 5
+annexes · links grouped* and *Change…*, which opens it (*Fold* folds it again). Open, it
+lists the **Sources** and the five annexes as switches, then **Sources written as**
+(*Academic*, *Web*, *Short*) and the **Link check** (*Each link*, *One line*). Each shows the style's own value (*Report's own*) until changed for this
+note, then *Changed here · Reset*; setting one back to the style's value is the style's
+own again.
+
+With the sources on, **Sources list** says which list the document ends on: *Generated*,
+the numbered list written from what the note cites; *My own section*, the note's own
+section as written; or *Both*. Until set it follows the note (*Follows the note*): its
+own section once the note has a heading named *Sources* or *References*, at any level,
+else the generated list. With its own section, every outside link is still checked for an
+archived copy and a seen day, and nothing is numbered, since no generated list prints for
+a citation to point into. *Both* prints the note's section, then the generated list,
+which the citations number into, headed *References* under a note's own *Sources*.
+*Generated* leaves the note's own section out of the document, up to the next heading of
+its rank, so one list prints. The PDF, the HTML page, its web folder and a WordPress draft
+print the same; Plain prints no generated list whatever is set.
+
+The same rule holds for two annexes a note often writes itself. While **How this was
+made** is on, **Method section** offers the same three choices against the note's own
+*Method*, *Methodology*, *How this was made* or *Methods and limits* heading; while
+**Geolocations** is on, **Geolocations section** against its *Geolocations*, *Our
+geolocations* or *Annex: our geolocations* heading (words after the name allowed, at any
+level, numbered or not; `OWN_SECTIONS` in `engine/notes_markdown.py`, `lib/notes/look.js`
+read `tests/fixtures/own-sections.json` alike). Until set each follows the note: a note
+with its own section prints it alone and no generated annex, so a report never says its
+method or its geolocations twice. *Generated* leaves the note's section out, *Both* prints
+the two (`method_list`, `geolocations_list`, late keys of the look). The folded line counts
+only the annexes that print. Plain prints neither annex whatever is set, byte for byte.
+
+The annexes print after the sources, each a heading of its own in the
+contents and the bookmarks, in the PDF, the HTML page, its web folder and a WordPress
+draft, and only when they have something to say (`engine/noteannexes.py`):
+
+- **Geolocations**: a table of every proof the note cites, its source number, the place
+  it depicts and how far off its point may be, its day (*about*, or a span), and its
+  coordinates linked to the map; a point filmed from says *Where it was filmed*, rounded
+  when the export rounds them. A proof's name opens the post the analyst published of
+  it, else its entry in the sources, and its number always opens that entry. A cell of
+  a PDF table holds one link, so there the number stands in a narrow column of its own.
+- **Credits**: the imagery (providers and their credit lines, a proof's panels' too),
+  the terrain, the maps drawn in the note, the accounts whose posts it shows by site,
+  and the typefaces with their licence.
+- **How this was made**: facts read from the case, never prose: the edition and the
+  Azimut that made it, how many sources of each kind, the days they were posted and came
+  in, how many outside addresses have an archived copy, the imagery and its days, the
+  fingerprinted files and the tools the items came from.
+- **Limits**: every `> [!limits]` box of the note gathered, each linked back to where
+  it stands; a note with a *Limits* or *Limitations* section of its own is left as it is.
+- **Editions & corrections**: this edition, then each public text published before,
+  one row per text with its first day, its formats, what it corrected and its
+  fingerprint. In the HTML page it takes the place and the `#corrections` address of the
+  corrections; with it off, the page lists its corrections as before.
+
+**Sources written as** *Academic* reads as a journal's reference list: Author (the
+account an X or Telegram address names when the case records none), "Title", the medium
+for a file, *Outlet* in italics (a known site by its name, *Al Jazeera*, any other by its
+host), the full day, the address, *archived (day) at* the copy, *accessed* (or
+*collected*, *made*) the day it was seen. What the case does not know is left out with
+its comma, never *n.d.* A written link takes as its title the longest words the note
+links it with that are not a citation of the site (*Al Jazeera, 10 Sep* is one), so a
+note's own sources list names the page; a link to a Wayback copy is that copy of its
+page. *Web* writes the outlet, the title linked and the short day, then *Archived copy*;
+*Short* is the form notes always printed. Files keep their SHA-256 line and captures
+their *Check on* links in every form.
+
+Every style takes A4 or Letter, an accent (the style's own, a recent colour or a
+pasted hex), a TLP marking (FIRST TLP 2.0 colours, top right and in the footer of
+every page), a cover page, a contents page and numbered headings and figures. PDF
+bookmarks follow the headings. **Cover** is *Off*, *The style's* (a subtitle, a picture
+from the case's media, a day, and **On the cover**: the *Azimut logo*, *My logo* and the
+*Signature*, the handwritten picture with the name, role and organisation, each from
+Settings › Publishing and greyed while it is not set there. *My logo* stands left of the name
+and credentials under the date, or of the byline when only that names the analyst, and alone
+under the date with no name; the Azimut logo keeps the foot) or **Your own page**: what the note holds above a line
+`<!-- cover -->` (drawn in the editor as *End of the cover page*) prints alone on page 1,
+with no running header, footer or page number, the TLP label kept, centred down the
+page unless *Centred down the page* is off, its headings set larger and kept out of the
+contents; the note then starts on page 2. **Signed**, on the same tab and with or without a cover, puts the
+analyst's name on the document: *Under the title* writes *By Name, Role · Organisation*
+under the title (on the cover when there is one), *At the end* their signature, name and
+credentials after the last section, before the sources, in the PDF, the HTML page, the
+web folder, the story and the WordPress draft. A look that never set it prints as before;
+with no name set, the tab says so and opens Settings › Publishing. A `::: top-left`, `::: top-right`,
+`::: bottom-left` or `::: bottom-right` block there is pinned to that corner of the page,
+within half its width, and the rest is centred in the room the corners leave (or starts
+under the top ones); anywhere else such a block prints aligned to its side. The editor
+tags one above the cover line *Top right corner* (and so on). **/** › *Alignment* offers
+*Align centre*, *Align right* and the four corners, each wrapping the line in its block.
+The cover skeleton puts the Azimut logo in a `::: top-right` block. Choosing it writes a skeleton at the top when
+the note has no such line, as **/** › *Cover page* does. With nothing above the line the
+check says so, and a cover longer than a page warns. **/** › *Signature* writes a block
+of the analyst's signature picture, `{name}`, `{role}, {organisation}` and `{date}`, and
+*Your logo* the analyst's logo. Five words are filled when the PDF is made, anywhere
+outside code: `{title}`, `{date}` (the cover's day, else the day the PDF is made),
+`{name}`, `{role}` and `{organisation}` (Settings › Publishing); an empty one goes with
+the punctuation joining it, and a line left with nothing is dropped. The editor draws
+them as grey words until set. Three pictures need no case file: `azimut:logo` (the
+app's mark), `azimut:my-logo` and `azimut:my-signature` (set in Settings ›
+Publishing); they print without frame or figure number, are no sources, and one not
+set prints nothing while the check says *No logo set in Settings › Publishing.* (or
+*signature*, or *No name set… for the signature.*). The picture picker offers them
+above the case's pictures. A paragraph in a `::: center`, `::: right` or `::: left`
+block keeps its bold, italics, code, links, chips and `[n]`, and a picture there with
+no `align=` takes its block's place.
+
+**Header and footer**, the Look's last tab, are the analyst's own, three slots
+each (left, centre, right) of one line, 120 characters at most; an empty slot shows what
+the style prints there, and each has a logo button (*Your logo*, *Azimut logo*). A slot is words, where `{title}`, `{date}`,
+`{name}`, `{role}`, `{organisation}`, `{page}` and `{pages}` are filled on each page
+(an empty one going with its separator), or a logo (`azimut:my-logo`, `azimut:logo`)
+about 5 mm tall. A band with anything in it replaces the style's own on every page but
+the cover and the brief's band, over or under its hairline; an empty band keeps the
+style's. The TLP label keeps its place, the right slot giving way to it. A logo or a
+name a slot shows that Settings does not hold is said once in the check. A band with
+nothing in it is not stored, so an older Azimut prints the style's own.
+Its **Text** part sets the typeface, each card drawn in its face: the style's own
+(serif for Plain, Report and Journal, sans for Brief), Noto Serif, Noto Sans,
+Literata (a book face for long write-ups) or IBM Plex Sans (a clean face for briefs),
+and the size, Smaller, Normal or Larger, which headings, tables and captions follow.
+A letter a face lacks prints in the Noto face of its script. Templates carry both.
+Its **Sources** switch is on for Report, Web article, Brief and Journal and off for
+Plain until set; templates carry it and every switch of *What it includes*, each kept
+only once set (`sources_style`, `annexes`, `link_check`, `sources_list`), so a look that never used
+them reads as an older Azimut wrote it. Its **Web page** row, *Article*, *Story* or
+*Map page*, lays out the HTML page only (see *Story* and *Map page* above); it is kept only
+once set, so a look that never used it reads as an older Azimut wrote it, and templates
+carry it, as they carry a map page's view counter (`counter`, kept only once set).
+
+The PDF keeps what a reader needs to check the work. A chip naming a record with a
+web address (a bookmark's page, an account's profile, a file's source; an archived
+copy only when there is nothing else) is a link; a chip naming a proof the analyst
+published opens that post instead, in every format, its `[n]` still reaching its
+sources (the HTML page says *Open the post on X* on hover). Links in tables stay links, and
+decimal coordinates open OpenStreetMap at that point. Photo metadata (EXIF, GPS,
+XMP, IPTC) is never put in the PDF: a JPEG goes in without those blocks and a photo
+turned by its EXIF is drawn upright.
+
+**Sources.** Where an item comes from is read in one place (`engine/notesources.py`)
+from what the case recorded, nothing fetched: the credit under a picture, a chip's
+link and the list of sources all come from it. A picture made in the case (an Inspect
+frame, a collage, a proof, a Compare or Detect picture) credits what it was made from,
+following its `derived-from` chain, with *+N* when it has several origins. With the
+list on, the PDF ends with **Sources**, in the contents and the bookmarks and on a page
+of its own in Report: every picture and video it shows (a file is evidence even with no
+address: its name, the day it was filed, its SHA-256), every cited record that has an
+address, an archive or an author, and every web link written in the text, each once in
+order of first citation. An entry says what the item is, its kind and site, who posted
+it, the day of its content and the day it was collected, its address and archived copy
+in full, its SHA-256 and *from [k]* for what it was made from. A capture or a Compare
+picture adds where a reader checks its imagery without Azimut, linked: *Esri Wayback:*
+at its point and release, *Copernicus Browser:* at its point on its Sentinel pass's
+day (`engine/verifylinks.py`). Only what it recorded: World Imagery names no release
+and an estimated day is no day, so neither gets a link. A capture's Details shows the
+same links as *Verify on* (`lib/maplinks.js`, held to the server by
+`tests/fixtures/verify-links.json`). A chip, a credit and a
+written link carry a small `[n]` that jumps to their entry. A place, a person or an
+event with no address is not a source; generated links (coordinates) are not listed;
+a note citing nothing prints no list.
+
+**A written link finds what the case holds at its address**, cited elsewhere or not:
+the file downloaded from that post, the bookmark of that page, the capture of that map
+view, read off one index of the case per document (`urltitles.AddressIndex`), nothing
+fetched. The address is read as the source lookup reads it: X and Twitter and their
+embed mirrors are one site and a post is its number, a `www.`, `m.` or `mobile.`, a
+trailing slash, a fragment, escapes and share or campaign words (`utm_`, `si`,
+`fbclid`…) make no difference. The link then lists as that item, with who posted it,
+its day, its archived copy and the day it was collected; the text keeps the link's
+words. A page held by several items is the downloaded file first, then the bookmark,
+then the capture, the first filed first. A link to the post a proof was imported from
+stays that page, collected the day of the import. A link the case holds nothing of
+prints exactly as before. PDF, HTML, web folder and WordPress draft all list it so.
+The same reading answers `GET /sources/lookup`'s `known` (the item, its author, posted
+day, archived copy and its day, the day it was seen, a file's SHA-256 and its picture)
+and its `reference`, the link's entry as the list prints it, for the citation card.
+
+**Write | Page** opens the note's pages beside it: the real PDF the server would write
+(`POST /notes/preview`, nothing written to disk), drawn with pdf.js loaded only
+there, redrawn 900 ms after typing stops with the old pages kept until the new ones
+are ready. One preview is asked at a time and only the newest typed meanwhile follows
+it; a note whose pages took long waits as long after typing, up to 4 s. Its pictures
+are the same pages with fewer pixels: at most 800 or 1600 across by the room they
+take, JPEG unless they show through, kept in memory (400 pictures, 96 MB); the check
+before an export reads them so too, the PDF written keeps every pixel. Diagrams missing from it are drawn in the browser and asked for once
+more. Pressing a page scrolls the note to where it starts. The choice is kept for the
+browser. What the PDF warns about is listed under the pane's bar, its count folding
+the list: an empty section; a picture, video, chapter or record no longer in the case
+(marked red); a picture with no source while sources are listed; tasks still open,
+outside Plain; a link a reader cannot open (`file:`, localhost, a private address);
+outside links with no archived copy, or none the case holds, while sources are listed; a
+script no face covers. One that names a line goes there when pressed, as its *Go to* in
+the export dialog does. One about a heading lands on the line under it, never in the
+heading's words: at the section's first words, or, for an empty section, on an empty
+paragraph written under the heading (and any guidance there), which one Undo takes back.
+A link's warning lands on the link's line. A template's pages give no such warnings, since a
+template is guidance by design.
+
+**Full screen.** The corners at the end of the pane's bar put the preview, PDF or HTML, on
+the whole screen: the same preview, drawn again as the note changes, never a new window
+or a new export. A bar above it keeps the note's title, **PDF | HTML**, **Exit** (Esc) and,
+for the HTML page, **Desktop**, **Tablet** (820 px) or **Phone** (390 px): the page is read
+at that width with the layout a reader gets there (the story, the contents rail, the
+phone's bar). The width picked is kept for the visit. Esc, Exit or the browser's own exit
+give the pane back where it was read to. Where the browser gives no part of a page the
+screen, the preview covers the window instead. Made wider or narrower, the pages and the
+HTML page keep the line read at the top of the view.
+
+**Pictures and pages.** Hovering a picture, in the note or on its page in the Page
+pane, offers **XXS**, **XS**, **S**, **M**, **L** and **Full**, left, centre or right, and **Caption**,
+written on its line as `{width=… align=… caption="…"}`. In the note a size shows on the
+picture while the pointer is on its button, written only when pressed, and the corner
+away from where the picture stands can be dragged: the width follows and snaps to the
+nearest size, said on the picture (*L · 75%*), written let go, Escape calling it off. A
+caption pressed is written in its place. **Graphic** marks a picture `{graphic}`: the
+HTML page and WordPress keep it veiled until pressed, and the note draws it blurred with
+*Graphic picture, blurred on the web until pressed* over it, less blurred while the pointer
+is on it; the PDF prints it as it is. **Replace** (⇆) lists the case's pictures, each
+with its thumbnail, and puts the one picked in its place, its size, place, caption, veil
+and zoom kept. Each of these is one change, which one Undo takes back. The bar also offers *Open in
+<Tool>* when a tool can reopen the state the picture was taken from, and *Source…* for
+a picture brought in by hand with no address (a link stated, never fetched). A proof
+also offers *Posted…*, in the note as on the Page pane: where it was published, on X or elsewhere,
+kept on the proof (`posted_url`, a field of its Details too, an emptied field taking it
+off). A proof Post marked posted with a link needs nothing here: with no address stated,
+its latest such post is the one (`urltitles.own_posts`), and the button reads *Posted ✓*
+either way. The PDF then links the picture to the post and adds *Posted:* and the address
+under its credit, the HTML page and WordPress add *Posted on X*, and every format lists it
+under the proof in the sources; the Page pane draws its
+pages again as soon as either address is kept. None of the bar
+prints, and the bar wraps onto two rows in a narrow note. Go to from a warning lands on
+the picture with its bar in reach. The picture picker lists proofs beside pictures.
+Each bar is one Tab stop, walked with the arrows. *Caption* opens a one-line field where the caption prints:
+Enter or leaving it writes it, Escape leaves it as it was, and the note shows it under
+the picture. A caption beats an image's title; with numbered figures it reads
+*Figure N.* and the caption. Under it a grey credit says where the picture comes
+from: *Source:* and the site, *Imagery:* with the provider and the day, or *Watch:*
+for a video, each a link. Each size keeps the picture within a tenth, a fifth, a
+third, a half or three quarters of the page across and down, so a phone screenshot is not a page tall.
+A picture with no width written stays within half the page down, so a phone
+screenshot is half a page rather than a whole one (a diagram keeps the whole page), and
+shrinks by up to a quarter more rather than leave the rest of its page blank; one that still goes to the next page leaves its room marked on the
+Page pane with *Fit the picture here*, which writes the width that keeps it there. A
+width written by hand is never changed. **/** → *Page break* writes
+`<!-- pagebreak -->`, a dashed rule in the note: the PDF starts a new page there,
+unless the page is still empty, and every other reader sees an HTML comment. No HTML
+comment prints. A video prints as its thumbnail with a play mark and its *Watch*
+credit, or as a line with that link when it has no thumbnail. A diagram prints at its
+size on screen. A caption is never parted from its picture, and a heading never stays
+alone at the foot of a page.
+
+**Columns.** A row of two or three columns sets pictures or words side by side
+(`lib/notes/columns.js`, `lib/notes/editor/columnsBlock.js`): `:::: columns` around one
+`::: column` block per column, a width written on one only when it is not shared
+(`::: column width=66%`). **/** → *Columns* writes two empty ones, the caret in the
+first; an empty column says *Type, or add a picture* and offers **Case picture** and
+**From a file**, or takes a file dropped on it. A row whose every column holding something
+holds one picture alone sets its pictures at one height, nothing cropped, each as wide
+as its shape asks; a row with words takes the widths its bar sets, **Equal**, **Wide
+left** or **Wide right** for two columns (three are always equal). The bar over the row
+sets **2** or **3** columns, a third's words going under the row when it is taken off,
+and its ⋯ opens the block menu, whose **Take apart** puts the columns one under the
+other. Hovering a picture in a column offers its caption, **Move left**, **Move right**,
+**Replace**, its tool, *Source…* and **Out of the row**, which puts it under the row on
+its own; a row left with one column is a row no more. A press on a column's words puts
+the caret there: that column's own lines stand where the column does and the others are
+drawn beside them, so the row keeps its shape while it is typed in. Tab goes to the next
+column (in a list it indents), Escape picks the row, the arrows leave it at its top and
+bottom, and what is typed never breaks the row's fences. A column's **/** offers only
+what fits in one: words, lists, quotes, callouts, case items and pictures, never a
+table, a chart, a map, a diagram or a page break. Two pictures become a row from the
+picture's own bar (**Side by side**, the second picked from the case) or by dragging one
+by its ⋮⋮ against the side of another, or of a row with room for a third, where *Beside*
+shows. The PDF prints a row at the text's width and never splits it across two pages; the
+HTML page, the web folder and WordPress set it side by side, and on a phone a row of
+pictures stays side by side while words and a picture go one under the other.
+
+**Steps and stories.** A `::: steps` or `::: story` block is drawn as a strip of its steps
+(`lib/notes/editor/playedBlock.js`), each picture numbered: a row of cards for steps, each
+picture beside its words for a story. **Add a step** lists the case's pictures, each with
+its thumbnail, found by name or folder, and adds the one picked last; a picture dragged in
+from the Media library or the case sidebar lands where the line shows. A step is moved by
+dragging its number, or with the arrows on it, and taken out with its ×. A story's words,
+or a step's caption, are written in place where they show: Enter writes them, Shift+Enter
+starts a line, Escape leaves them. On a story's picture a box dragged frames the part its
+step moves in on (`zoom=x,y,w,h`), and its × shows the whole picture again. An empty block
+says *No step yet* in place of its guidance, which a template keeps. Each gesture writes
+the block's own lines, as an expert would type them (`editor/stepEdits.js`), in one
+change one Undo takes back; a note nobody can write in draws the strip with no tools.
+
+**Chapters and guidance.** **/** → *Include a note* writes `[[include:<id>]]` on its
+own line, drawn as a chapter block with its number, title and first words, *Open* and
+*Remove*. In the PDF the included note becomes a chapter under its title, its own
+headings one level down, a new page for each in Report (a heading right above an
+included note goes with that chapter, and in Report opens its page); chapters go two levels deep,
+and a loop or a note no longer in the case prints a short aside instead. A chapter
+counts as a `mentions` edge. A line `<!--? … -->` is guidance: drawn as grey words,
+replaced by what is typed on it, never printed nor counted, and an HTML comment to
+any other Markdown reader.
+
+**One copy, one tab.** The Notebook, the note on the side and the To-do share one
+copy of each open note (`lib/notes/noteDoc.svelte.js`), written 700 ms after typing
+stops and at once before an export or a tick. A note opened in a second browser tab
+is taken there: the first tab writes what it has and turns read-only with *Edit here*
+to take it back.
+
+**On the side.** A note pinned to the side stays on the right as tools change,
+resizable at its edge (`components/NoteDock.svelte`). Its bar has the same **Write |
+Page** as the Notebook, but Page shows the PDF in place of the note, which keeps its
+place underneath; pressing a page or a warning goes back to Write at that line, and
+anything put or cited in the note goes back to Write first. Those pages offer no
+picture size marks, the surface being too narrow for their bar. The choice is kept per
+surface for the browser. In a narrow note the save state is a mark with its words on
+hover, Add is its "+" alone, and under 340 px only *Not saved* shows. Notes in the sidebar pins one,
+as do **Pin to the side** in the Notebook and *Note on the side* in Go to; the note
+button in the top bar shows and hides it. The first time it opens it says it stays
+and that Notes in the sidebar brings it back, once per browser. Its bar picks the
+note from the same list as the sidebar's (`components/NotePicker.svelte`) and opens
+the note in the Notebook or its own tab. Whether it is open is kept for the browser,
+which note per case.
+
+**Putting things in the note.** **Add** (+) in the bar puts what the tool on screen
+shows in the note, always in this order: *Cite “…”* when the tool shows a record, the
+tool's own offers (at most four), then *A source…*. While a note is on the side, the
+tools' own menus add *Put in “<note>”* beside their Copy, Export or capture; with no
+note on the side, no tool changes. A put is one press, never a dialog: it lands at the
+cursor, or at the end if the note was not written in this visit, on lines of its own;
+the note scrolls to it and lights it, a picture opens its caption, and the toast offers
+Undo, which also sends what was filed only for it to the Trash. A picture is filed in
+the case like any capture, among Media's working files, and the same state put twice
+is filed once. Tables stop at
+200 rows with a line naming the cut, and their records are chips, so their sources get
+their number (`lib/notes/putInNote.svelte.js`, offers from `lib/noteHere.svelte.js`,
+openers in `tools/**/*.opener.js`).
+
+What each tool puts, and where its *Put in “<note>”* sits:
+
+| Tool | What lands | Where |
+|---|---|---|
+| Map | *An area of the map*: the capture marquee is armed and the box dragged is filed as a capture (Esc or Cancel calls it off), once per identical view (provider, imagery day, centre, zoom, bearing, size). *This point*: decimal degrees at 5 places, or the open place's chip and its coordinates. *This measure*: its own text and assumption, and the day a shadow was read for | capture menu, right-click *Put this point in “…”*, Add |
+| Compare | *An area of the pair*: the frame tool is armed for the note alone (Esc, a click or Cancel calls it off) and both pictures of the box drawn land side by side, both days in its credit, kept once per identical pair and frame, each side also kept as a picture of its own, dated and credited, which an HTML page lays under a slider; the export's own frame is left as it was. An unsaved comparison is saved as *<place>, <day A> to <day B>* | Export panel |
+| Detect | *This pin*: a pinned candidate's evidence picture, captioned with what was measured, its area and its days; a candidate not pinned offers nothing | the pinned verdict |
+| Inspect | *This frame*, labelled *Frame at 00:12.480*, saved first when it is not | under Save to case |
+| Collage | *This collage*, saved first when it is not | under Save to case |
+| Geo Proof | *This proof*, saved first when it is not: the picture at full width, captioned with the proof's own sentence and date, then one line per point (name, point of view or shown) | export menu |
+| Timeline | *This window* as a table | Copy, Add |
+| Sheet | *This view* as a table, its provenance header kept | Export, Add |
+| Media | *Quote the post*: the words as posted, the account and day, then the media's chip | Open in…, Add |
+| My layers | *This layer as a map*: a `::: map` block of the layer, framed on its features, its ground filed once per view | the layer's row, while a note is on the side |
+| Map plate | *As an interactive map*: a `::: map` block of the saved plate, framed as the plate is, a sharper picture filed for each step that looks closer. *This page*: the page on screen drawn at 300 dpi (at most 36 Mpx, a large paper coarser rather than refused), filed once per plate, day, step and size, its credits on its face; refused while tiles are still loading. *The days side by side*: the plate's sheet, 2 to 12 days. *The slides, as steps*: every day and step the plate plays, each filed as its page and written as one `::: steps` block captioned with its day and title, 2 to 24 slides | the export dialog (PNG, Sheet), Add |
+| Compare | *This evolution sheet*: 2 to 40 pictures, the comparison saved first, each day credited (Wayback days as estimates); fetched on that press | Export panel with Sheet ticked |
+| Horizon | Offered whenever an eye stands: a box dragged over the view as it shows, loupe kept (Esc or Cancel calls it off), the view saved first, filed once per view, area, kind and size. *An area of the photo above the terrain* while a photo is laid, else *An area of the view* with its names, ruler and credits. Never a Find score or rank | Export menu, Add |
+| Detect | *The kept table*: kept and noted candidates only, under a quoted header (run and areas, analyzer, passes, threshold, cloud mask, *N kept of M candidates, P pinned*), 200 rows at most | beside Export as layer, Add |
+| Timeline, Graph | *This reading* as a picture of its plate, filed with the snapshot that freezes it (or the one open) | the *Export this reading* dialog, Add |
+| Inspect | *The scenes of this video* as a table, offered while it has some: one row per scene in clip order, with its time (`[0:15]`, `[0:00–0:07]` or *Whole video*), title, place chip or coordinates, the proof's date and the proof's chip, under the video's chip; a scene with no place says *Not geolocated yet* | Add |
+
+*Open in <Tool>* on a picture's bar reopens what it came from: the map at that view
+and basemap (not a tilted capture's pitch nor a dated pick), the comparison as it is
+now, the video at the frame's instant, the collage, the proof, the run at that
+candidate, the plate at that day and step, the Horizon view, the Timeline or Graph
+snapshot. Pictures filed before this build carry no such way back and show none.
+
+**One press, the right surface.** The extension's toolbar button has no popup once it
+is paired (`extension/background.js`, "the toolbar button"). On a map site its own copy
+of the app's hosts names (`extension/mapsites.js`, held to `engine/mapsites.py` by
+`tests/fixtures/map-site-hosts.json`), it puts the map panel over the map, and a second
+press takes it off. On any other page it opens the note below. On Azimut's own tab it
+opens nothing: the press is the browser's leave to capture that tab, the app says
+*Extension ready. Press Capture again* and the button shows a tick for a moment. The
+decision is made before anything is awaited, because a side panel opens only inside
+the press. Until a token is stored the button opens the pairing popup instead: three
+steps, the token, **Pair** (`extension/pairing.js`, the check the options page makes
+too), a token the app turns down never stored; on Azimut's own tab its **Open it** asks
+the app for Settings on the Capture extension tab (`open-pairing`). Paired, it offers
+what the press was for. The map panel's header holds the case picker, a dot for whether
+its drawing sits on the ground (green placed, amber placing itself, grey nothing to
+draw on; the words in its tooltip, and under the header only while they ask for
+something), the note, the link and the fold. **Capture an area** comes first, with
+Lat/Lon fields only where the address gives no position; the selection's bar holds the
+scale bar and north arrow tick, remembered, and the bearing the arrow needs. A panel
+that cannot reach the app says why in its body: *Not paired with Azimut yet* or a
+token turned down (**Pair with Azimut** opens the options), or *Azimut is not
+answering* (**Try again**).
+
+**Notes in the extension.** The toolbar button on any page that is not a map,
+**Alt+Shift+N** anywhere, and the note button in the map panel's header open the
+browser's side panel (Chrome) or sidebar (Firefox) on the app's own note, framed:
+`#notebook?case=…&note=…&solo=1&panel=1` (`components/NotePanel.svelte`), one copy of
+the note with the app's. Its bar picks the case (the workspace's cases and scratch
+sessions, the open one marked), then the note with its picker (Case notes and the
+case's notes), then the save state, the **Ready to publish?** badge, **Look** (the Notebook's own,
+its panel as wide as the space allows), **Write | Page**, **Add (+)** and **Open in Azimut** (↗).
+Under 560 px the bar takes two rows, the case and the note over the actions, which shed their
+words as the panel narrows. Picking a case writes the note shown, then switches in place to the note pinned
+to the side for that case, else Case notes; the address keeps the new case and note,
+and the extension follows: its map panel, Capture and right-click items go to that
+case, and a case picked in the map panel reopens the note on it. Firefox opens its
+sidebar only from a press on the browser itself, so its map panel's note button says
+*This browser opens the note from its own sidebar, or with Alt+Shift+N.* **Save this
+page**, over the note, files the page in front into the note's case as a bookmark
+(`notes-bookmark`, `POST /api/ingest/bookmark`), asking for the page first where the
+browser keeps it from the extension. The editor is the compact one,
+with no *Open in…* nor ⌖, and a chip opens the record's address in a new tab. With no
+`case` the app's last case opens, with no `note` the note pinned to the side or Case
+notes, and a pick is kept in the address. With no case it says *Open a case in Azimut,
+or pick one in the extension's map panel, then open the note again.*
+
+**What the Notebook offers, in the panel.** A press on an infographic, on one of its panels
+or on its Edit, and `/` › Infographic, slide its builder over the whole panel
+(`InfographicBuilder`), *Back to the note* first in its bar, then Undo and the save state.
+The page is drawn at its top in a third of the height, the panel worked on lit, and a press on
+a panel there opens its card; *Fold* gives the room back, and a panel wider than 700 px sets
+the page beside the builder. Each gesture is one change of the note, so one Undo, from the
+bar's Undo, Ctrl+Z over the builder outside a field, or in the note once back. The data's
+sheet is named rather than opened and To Post is left out, there being no Sheet nor Post
+beside the panel. A put from the extension, another note picked, or the note taken by another
+tab closes it. The **Ready to publish?** badge reads the check the export would make, as the
+Notebook's does, and opens the same panel over the note: its fixes write in the note, archive
+the links or file them as bookmarks, and leave out *Round them* and *Open the claim*, which only
+the Notebook can do. Its foot and the bar's **Open in Azimut** open the note in the Notebook in
+a tab of its own (`#notebook?case=…&note=…&solo=1`) for Export, Editions and What changed; the
+press in the frame opens the tab, so the extension is not asked. The panel then shows the note
+taken there, with *Edit here*. Every other block works in the panel as in the Notebook (a
+chart and its form, a picture wall, a map card and its Draw and steps, a diagram's form, a
+table's settings, a picture's bar, the Story look, a Data bar), except what needs a tool around
+the note: a coordinate has no ⌖, a picture and a citation card no *Open in…* (the card offers
+the record's page alone), and an empty picture cell no *Cut a frame*. A chip opens only a
+record with a web address. Export, Editions, To Post from a selection, Keep as template, Pin to
+the side and Delete stay in the Notebook.
+
+While the panel holds a note, a right-click on any page offers **Cite this page**
+(**Cite this post** on X, Bluesky or Telegram), **Quote the selection** and **Capture
+into the note**, and **Alt+Shift+S** captures the map in front. The note's **Add (+)**
+offers the same three first, under *From this tab*: it asks the panel (`note-tab-ask`)
+and the panel answers what the tab in front holds (`note-tab`: open, closed or none,
+its address, title, selected words, whether it is a post, and whether it is a map, which
+the extension asks of the app's map sites with its pairing); a pick goes back as
+`note-tab-run`. The menu says *Reading the tab…* until then, *Allow Azimut on this
+tab…* for a closed tab and *Nothing to add from this tab* for none, then *A source…*. A press in
+a side panel opens no tab to an extension, so the first pick asks the browser for every
+site (an optional permission, SPEC §9); where the browser will not ask from inside the
+note (Firefox), *Allow* shows on a line above it. Refused, the panel says *Right-click
+the page to cite, quote or capture it.*, and the extension's options say when it is
+given and take it back. The extension sends only facts (the address, the title, the
+words, a filed capture's id) to the frame (`postMessage`, `note-put`), which writes the
+note through the same Put as every tool, with its light, toast and Undo:
+
+- **Cite** puts the page's chip: the case's own item for that address, else a bookmark
+  filed and named from the address or the page's title, nothing fetched.
+- **Quote** puts `> [“the words”](address#:~:text=…) [[entity:…|Title]]`: the words
+  verbatim (spaces collapsed, past 1,000 characters cut with `[…]`) linking to the
+  passage itself, a text fragment that opens the page scrolled to them and lit
+  (`lib/notes/textFragment.js`), then the page's chip. A written link to a cited
+  record's page, a passage link included, is that record in the Sources list.
+- **Capture** works on map sites and always draws the map panel's area selection (*Drag over
+  the map to capture it. Esc cancels.*): only the rectangle dragged is filed into the
+  panel's case and put in with its caption field open, and Esc, on the page or in the
+  panel, puts nothing. Elsewhere it says *Captures are for map sites. Cite this page
+  instead.* A browser lets an extension capture a tab only after a gesture on it, so on
+  a map never right-clicked (nor its toolbar button pressed there) a press says *Right-click the
+  map to capture it.*, learnt from one capture taken on the press and thrown away; no
+  browser message is ever shown as it is.
+
+The items are gone when the panel closes or holds no note. On Azimut's own page they
+say *This is Azimut itself, not a source.*
+
+A map captured with the tools over the map (their **Capture**, outside the notes panel)
+is said by the app's toast, *“Quay” filed from google-maps*. While a note of that case
+is on the side, in the dock or in this panel, the toast adds **Put in “<note>”**, which
+puts the picture in by its record through the same Put; its Undo takes the picture out
+and leaves the capture in the case. A capture taken for the panel's note says so when
+it is filed (`for_note`), and its toast offers nothing more.
+
+**A source…** takes a pasted or typed link. It is looked up in the case first, nothing
+fetched (`GET /sources/lookup`): what the case holds is cited. Otherwise *Bookmark*,
+named from the address (*Post by @h on X*, *Telegram, channel #n*…,
+`engine/urltitles.py`), or *Download*, the only press that reaches the network. A link
+pasted alone in a note is looked up the same way: *Cite it* when the case has it, else
+*Bookmark it* with a name read from the address.
+
+**The note in the case.** A save restates the records a note cites as `mentions`
+edges (`engine/notelinks.py`), so the note shows in their Details and the Graph; a
+mention stated by hand in Details stays. Notes written before that get theirs once,
+the first time the case is opened, without their file being touched. Details lists
+**Cited in notes** with each sentence, which opens the note on it, and **Cite in
+note** puts the record into the note being written. A note's open tasks show under
+the To-do lists, ticked there without opening it. Go to (`Ctrl+K`) finds words inside
+notes.
+
+**Templates.** *Keep as template* saves a note's text, folder and look, without its
+cover picture or day. Settings → Templates → **Notebook templates** shows each by its
+first page with its style: *Edit* opens it in the Notebook with **Look** and **Page**
+(drawn without a case: a case picture or record prints as a placeholder) and *Done*
+back to Settings; *Duplicate*, a download as `<name>.azimut-note.json` and *Delete*
+sit beside it; below sit **New template ▾** (*Blank*, *From a ready one* ›, *From one of
+yours* ›, *From a note of this case* ›, each opening the new template in the Notebook)
+and *Import a file*. In a template, **/** offers *Guidance* rather than *Include a
+note*. `{today}` and `{now}` are written in when a note starts from one; the five print
+words are filled when it prints. The ready Geolocation report opens on its own cover
+page with the Azimut logo on a line of its own and ends with a signature block, both
+removable.
+
+**Figure templates.** Settings → Templates → **Figure templates** keeps an infographic's
+layout, a chart's settings or a map's look without their data, listed under *Infographics*,
+*Charts* and *Maps*, each with a sketch of its panels and a line of what it holds (*5 panels ·
+Report · reads Grade, Status, Type*). A template is the block's own text with no row
+(`engine/figuretemplates.py`, kind `figure` of `templates.json`): an infographic keeps its
+look, its legend, its panels in order with their widths, and the band's words typed into the
+template itself; a chart keeps its kind and settings, the columns it is drawn by named, and its
+table's header; a map keeps its base, size, legend, north arrow, scale, names, crowds, proofs,
+timeline, Play's pace and cards. Never a row, a title, a caption, a source, `data:`, `from:`,
+nor a map's layers, plate, proofs, ground, frame or steps: the server takes them out of every
+save, whatever was sent. **New figure template ▾** starts one *Blank* (a page, a bars chart, a
+map), *From a ready one* › (three neutral pages: *Losses at a glance*, key figures, pictograms
+by grade, a donut, segments and a timeline; *A front on a map*, a map, key figures and a
+timeline; *Who supplied them*, silhouette rows with their flags and a donut), or *From a figure
+of this case* ›, a note picked and then one of its infographics, charts or maps, whose band,
+words, rows, titles, sources and places stay with the case. Each opens unsaved in the
+template editor, as **Edit** and **Duplicate** do, with **Delete** beside: the sketch on the
+left, then the band's words (left empty, each page writes its own), the look, one legend or
+one per chart, and the panels, moved with ↑ ↓ or Alt+↑/↓, *Half* or *Wide*, taken out, or
+added (a chart of any kind with its columns, a map, words). A chart panel opens on its kind,
+turned only into a kind of the same table, and the names of the columns it reads, each with
+what it does (*its parts*, *its colours*): renaming one renames it in the header and every
+line naming it, so the template meets the analyst's own sheets by name. Key figures are typed
+in each page. The settings backup carries them with every other template.
+
+**A report's author.** Settings › Publishing groups *Post*, **In reports** and
+*On proofs* (the account handle). *In reports* holds the **Logo** (the picture the proof
+composer and the Map plate already use), **Name**, **Role** and **Organisation** (one
+line each, 80 characters at most), the **Website** (an `https` address, typed with or without
+it, which the name and the logo link to wherever a document shows them: the byline, the
+cover, the signature at the end, a web map's header, in the page, the PDF and the WordPress
+draft; refused with what is wrong otherwise), **Credit Azimut** (off by default: a published
+page's footer, the PDF's last line and the WordPress draft's then say *Made with Azimut* and
+its version, linked to the project's GitHub) and the **Signature**, a PNG of a handwritten
+signature up to 1 MB, a transparent one recommended; each field says what it takes and
+where it prints. The settings backup carries them all.
+
+**Styles.** Under *In reports*, Settings › Publishing holds what each style carries, set
+once for every note that keeps its style's own: a column per style (Report, Web article,
+Brief, Journal, Plain), a switch per row for the **Sources** list and the five annexes,
+then **Written as** and **Link check before export** as menus. Each change saves at once
+and reaches a note's next export, never a file already written; a note's Look still
+changes any of it. **Reset to Azimut's defaults** gives every style back what Azimut
+gives it. Only what differs from Azimut's own is kept (`note_styles`), and the settings
+backup carries it.
+
+**Settings › Website.** The tab after Publishing is the hub of the site Azimut makes of the notes
+published to GitHub Pages, and all of it is optional: a site works with it left empty. It is wider
+than the other sections, in cards, and lays itself out by its own width rather than the window's (the
+case sidebar may take part of it): two columns when there is room, one when not. A **hero** shows the
+site at a glance: its logo, name and tagline as they read now (what is being typed included), its address
+(*No address until GitHub Pages is set up* before), `GitHub Pages · account/repo · branch`, the readers'
+counter in use, and, once the site is read, how many articles, maps, pages and unlisted pages it holds
+with its size and the last change on GitHub (*Not read yet* before), with **Open the site** and **Update
+the site**. Its two lines of facts keep their places, so a read or an update changes words, not the
+layout. Under it a sticky bar of tabs (`data-guide="settings.website-hub"`): **Overview**, **Identity**,
+**Hosting**, **Articles** (with how many cards it holds once read), **Categories**, **Readers**, **Upkeep**,
+**Make it yours**, then a divider and **WordPress**. One panel shows at a time and all stay mounted, so what was
+typed or opened is still there; the arrow keys, Home and End walk the bar with the focus, only the open
+tab is in the tab order, and the publish dialog's *Name the site* opens Identity (`website:identity`). The settings are the preferences
+`site_title`, `site_tagline`, `site_credit_azimut`, `site_stats`, `site_stats_code` and
+`site_stats_token`, which save when a field is left and travel in the settings backup. The words are in
+`lib/websiteSetup.js`, what is worked out of them in `lib/websiteHub.js`, one component per panel in
+`tools/settings/website/`. Every press that waits on an answer says so on itself: disabled, its words
+turned to *Reading…*, *Updating…*, *Testing…*, *Deleting…*, *Renaming…*, *Moving…*, *Putting it online…*,
+*Starting…* (or *Creating…*, *Turning on…*
+for the setup presses) beside a small spinner, and the same press again once the answer comes, a
+failure included (`components/BusyLabel.svelte`, the one spinner of the hub and the publish window).
+
+**The read.** **Read the site** (`POST /api/publishing/github/site/read`), on Articles and in Hosting's
+Limits, reads the branch's tree and cards and writes nothing: its address, whether the home page is
+Azimut's or the analyst's, whether the articles carry the site's own bar (`bar`) and footer (`footer`), every card with its category, kind, date, picture and weight, the
+categories, the pages that carry Azimut's markers, the legal and privacy pages, the last change and the
+size of the site and its repository. It never runs on mount. The answer is kept for the session
+(`lib/siteRead.svelte.js`), so the hero, the Overview's checklist, Identity's preview, Hosting's bars,
+Upkeep's table and the Articles list show the same site; it is dropped when the repository changes. A
+missing repository or a Pages that is off shows the press that makes it, as the export dialog does.
+
+**Overview.** *How your site works*: four steps (Write, Publish, GitHub keeps it, Readers find it, the
+last two naming the repository and the site) and the three things each publish also refreshes (the home
+list, the feed, the sitemap). *Your site, step by step* is a checklist of seven: connect GitHub Pages, put
+your home page online, name the site, pick its logo, count readers (optional), a legal notice (optional) and
+publish a first article. Each says its state (done, to do, or *Read the site, in Articles, to tell.* for the
+three that need a read, or *The site holds too many files to read.* after a read GitHub cut short), is counted
+in a progress bar, and opens the panel where it is done. **Put your home page online** has its own press while
+the read finds the site with no home page: **Put it online** is Update the site, which writes Azimut's home with
+its empty list (*No articles yet.*), the feed and the sitemap before any article, says *Putting it online…*
+meanwhile and what went wrong under the step; once the home is there, Azimut's or the analyst's own (which is
+never written over), the step is done and **See it** opens the site. It takes the panel's width alone, and shares it with one card,
+*The site is getting big*, once the site passes 80 % of 1 GB, with **See the limits** opening Hosting. What a
+press does is said beside the press: Unlisted beside the role choice of the publish window, what a delete
+does under the Articles list, and when a new name or logo reaches the site under Identity's fields.
+
+**Identity.** *What readers see*: **Site name** (left empty, the name set in Settings › Publishing, else
+the GitHub account, said under the field), **Tagline**, **Site logo** and **Made with Azimut** (on by
+default, which ends Azimut's home page on the credit and its version; an article keeps *Credit Azimut* of
+Publishing), then one line: *A new name or logo reaches the lists at the next publish or Update the site,
+and an article's bar when it is published again.*, beside a preview of **Article bar**, **Home page** and **Feed** that follows what is typed,
+with the site's own articles, categories and pages once read and the page's credit as the switch says, drawn
+in the site's paper and ink whatever the app's theme. The logo is a PNG of the site's own (**Choose a
+picture…**, `POST /api/settings/site-logo`, up to 2 MB, checked in the browser and again by the server, what
+is refused said under it); without one the site uses the Publishing logo, and **Use the Publishing logo**
+(`DELETE /api/settings/site-logo`) gives it back, or **Remove the logo** when there is no Publishing logo to
+go back to. The picture shown is the one the pages carry, read from `GET /api/settings/site-logo.png`. When the read found a home page of the analyst's own, a line says Azimut
+fills its lists and leaves its header alone. When it found the site's own bar in use, **Article bar** shows its
+place, hatched, as *azimut-bar.html* and *Your own bar, on every article*, in place of Azimut's; the site's own
+footer shows the same way under the article, as *azimut-footer.html* and *Your own footer, on every article*. The settings backup carries `site-logo.png`.
+
+**Hosting.** *Where the site lives*: the **GitHub Pages** card below, **The address** (GitHub's, or the
+analyst's own domain), how to point a domain of one's own at Pages, and **Limits**. Two bars say how much of
+GitHub's gigabyte the site and its repository (history included) weigh once read (*Read the site to see its
+size.* before, with a press, in the same place so the list under them never moves), green, amber from 80 %
+and red from 95 %, each with its percentage, over the seven limits GitHub Pages holds a site to and a link
+to GitHub's own page. A site GitHub cut short says *Size unknown: the site holds too many files to read.*
+in place of its bar, and a repository GitHub gave no size for says so.
+
+**Articles.** *What's on the site*: after **Read the site**, a chip per category, then Maps, Pages and
+Unlisted when there are some, each counting its rows, and a row per card with its picture (or its kind's
+mark), title, address, a small pin with its place's name (or its coordinates) when the card has a place,
+category, kind (Article, Map, Page, Unlisted), date and weight, an **Open** link and
+a **Delete** press. An article's category is a list on its line, drawn as the app's menus are: *No category*,
+the site's categories and those added in Categories, then *New category…* typed in place; a choice goes to
+GitHub at once (`POST /api/publishing/github/site/category`, one commit of its card and the lists, its page not
+published again), the line reading *Moving…* meanwhile and the others waiting, and the line beside Read the site
+says *“Title” is in Ports now.* or GitHub's refusal, the category staying. A page or an unlisted page shows
+*no category*. The rows are a table when the hub is wide, the facts under each title when it is not, a long title
+cut with an ellipsis. Under the list, *Delete takes an article down, and off the lists, the feed and the
+sitemap, in one commit.* Only a card the read says Azimut published has **Delete** (`deletable`); the others,
+such as an old WordPress export's nested folders, say *Outside Azimut* and, on hover, *Made outside Azimut:
+delete it on GitHub*. **Delete** asks first (*Delete this article from the site?*, saying the folder, the
+repository, one commit and that the note stays in the case), and only its confirmation reaches GitHub
+(`POST /api/publishing/github/site/delete`): the folder goes and the lists, feed, sitemap and
+`articles.json` are rewritten in the same commit. The row then leaves the list and everything that counted
+it, and the line beside Read the site says *Deleted folder/: N files written.* (*Deleted folder/.* when the
+server counted none), until the next read. A refusal is said on that line in the server's words, the row
+staying: a folder Azimut did not publish, one too large to read, or a branch that moved on GitHub meanwhile
+(press Delete again); a folder already gone leaves the list. A site GitHub cut short lists nothing and says
+so, with GitHub's word. Below, the three kinds
+(Article, Page, Unlisted) with when each is for, and **Pages every site should have**: **Start a Legal notice page** and **Start a Privacy page** each make a note of
+that name in the open case, naming the host (the Privacy page also what counting the site does), and open the
+Notebook on it; pressed again, the one made. With no case open they are disabled and say to open one first,
+and a page the read found says *On the site*. No other legal advice is given. The kind of a note is picked
+in the publish dialog, which also offers **Unlisted** (online at its address, in no list, feed, sitemap or
+`articles.json`, its head carrying `<meta name="robots" content="noindex">` so a link shared to try it stays
+out of search engines, which an article or a page never carries), says where the note will appear (*Goes on Octo Desk's home page and in its feed.*) and, while
+Settings › Website holds no title, what the site then shows as, with a press to name it.
+
+**Categories.** *How articles are grouped*: after **Read the site**, each category the read found with its
+listed articles (*No article yet* for one only a marked page names) and the pages whose markers name it
+(*/investigations/ lists them*), with **Rename** and **Delete**, then those added here. **New category** keeps a
+name on this computer (`PUT /api/publishing/github/categories/added`, the setting `github_categories_added`,
+which the backup carries and a change of repository clears): the publish window and each article's line offer
+it, and it reaches the site with the first article that carries it, when it leaves that list; a name the site
+or the list has already is refused under the field, case aside. An added one is renamed or removed here with
+no confirmation. **Rename** turns the name into a field (Enter or **Save**, Escape or **Cancel**) and then asks
+(*Rename this category?*, how many articles it changes, those of every kind that carry it, and when the new
+name is one the site has, that the two are listed together); **Delete** asks (*Delete this category?*, its
+articles staying on the site with none). Only the confirmation reaches GitHub
+(`POST /api/publishing/github/categories/rename`, `…/delete`): one commit rewrites the `category` of every card
+that carries it, wherever its folder, and nothing else of them, with the lists, the feed, the sitemap and
+Azimut's home, no page published again; a rename is recorded in `articles.json` as
+`"renamed": {"Old": "New"}` (a chain kept to one step, the record kept through later publishes, an old name
+dropped once a category carries it again) for the site's own pages and scripts. The read follows and the line
+beside Read the site says *Harbour is Ports now, on 3 articles.*, or GitHub's refusal (a branch that moved: press
+again; a category no card carries any more: read again). When the read found a home page of the analyst's own,
+a standing line says *Your site has its own pages: Azimut updates the articles and the lists; your menu and
+category pages are yours to change.*, the add says *Add a page and a menu link for it if you want one; its
+articles already show in your lists.*, and each confirmation names the pages whose markers name the category
+(*Your page /investigations/ lists this category by name: change it there too, or its list will be empty.*)
+and the menu (*Rename its link in your menu.*, *Take its link out of your menu.*). Azimut's own site shows none
+of it. A note published again after such a change keeps the category the site gave it unless the publish window
+picks another, says so (*It stays in Ports, the category it was given on the site since your last publish.*),
+and does not call the change an edit; its look takes the category.
+
+**Readers.** *Who reads it*. **Count readers** is off by default, with three buttons: Off, GoatCounter and
+Cloudflare Web Analytics, each saying in a line what it does, free and with no cookie. GoatCounter takes the
+site's code (or the site's address, which is read down to the code), Cloudflare its **Site token** (or the
+snippet it shows, read down to the token), with a link to Cloudflare's dashboard; an answer that is neither is
+said under the field and never sent, one the server accepts is kept (the site token being public: every page
+prints it). The steps for each, field by field, stay open while the code or token is missing
+(`lib/websiteSetup.js`). A choice with no code says so rather than pretend to count, and counting starts with
+the next publish or Update the site. With GoatCounter, a line says *Numbers are read from Cloudflare Web
+Analytics only; open GoatCounter's own page.*, with a link to the site's `<code>.goatcounter.com` once the code
+is set. **Follow and find** gives the feed and the sitemap addresses, built from the site's address, each with a
+**Copy** press.
+
+**Numbers**, under them while Cloudflare counts (`NumbersCard.svelte`), reads how many read the site on its
+**Read the numbers** press, and only then (`POST /api/publishing/cloudflare/numbers`, one query to Cloudflare's
+GraphQL Analytics API, `engine/sitestats.py`). While it reads, the press is disabled and a spinner says
+*Reading…*; then *Read today at 13:55*, or what went wrong in one sentence (a refused token, a token without
+Account Analytics, a wrong account ID, Cloudflare asking to wait five minutes, no connection). It shows the whole
+site over 7 and 30 days in two tiles (page views, with the visits under them), a table of pages with their
+7-day and 30-day page views, each named by the article the session's read of the site holds it in (its title
+linking to it, the pages of one article summed; the home as *Home page*; a page the read does not know by its
+path), *Where visits came from* (referrer hosts by visits, the site's own host left out, *No referrer* for
+visits that came with none) and *Countries* by page views, ten each. A 30-day count Cloudflare sampled says so;
+a read with nothing in it says to check the site token, and the site tag if it was typed by hand. Below, its
+fields: **Account ID** (32 letters and digits, or a dashboard address read down to it), saved as a preference
+once it reads as one, and **API token**, a password field that goes up once and comes back only as its last
+four characters, with **Forget**. The site tag is found by the press: the server lists the account's Web
+Analytics sites and takes the one whose site token is the one above, then keeps it, so the next press asks no
+list (it looks again when the site token changes, or when nothing is counted under the tag it kept). The field
+shows the tag found, folded under **Set the site tag by hand**, which opens when the press could not find it
+(*No Web Analytics site in this account has the site token set in Readers.*, or a token without Account
+Settings, Read); a tag typed there wins and is never looked up. The steps follow Cloudflare's token page field
+by field (Ctrl+K › Copy account ID; Manage account › Account API tokens › Create a token; the name
+`azimut-reader-numbers`; Start from scratch (Custom) rather than the Read analytics or Read all resources
+templates; Account Analytics: Read and Account Settings: Read), say both permissions are free and only read and
+that the token stays on this computer, and stay open while something is missing, with Cloudflare's guide to the
+token. The numbers are kept for the session, never on disk, and dropped when the account ID, the site token or a
+tag typed by hand changes.
+
+**Upkeep.** *Keep it in shape*. **Update the site** is one press that rebuilds the home, list, feed and sitemap
+from the articles on GitHub, and gives each article the bar and footer the site asks for (below), in one commit, with no
+note published (`POST /api/publishing/github/site`), also
+in the hero: the press reads *Updating…*, then *The site is up to date.* or how many files were written and when, with
+what the server says to mind, or the last change the read found. While the read finds pages still giving an
+address the site had before it moved, a line under it says so: *3 pages still give the site's old address: Update
+the site refreshes them.* It is disabled until GitHub is set up, saying
+so on hover, and a missing repository or a Pages that is off shows the press that makes it. **Who writes what**
+says which files are Azimut's and which stay the analyst's, with the pages the read found marked and
+`azimut-bar.html`, *Copied into each article's bar.*, and `azimut-footer.html`, *Copied to the end of each article.* **Usual
+chores** gives the six (take an article down, move it to another category on its line in Articles, rename the
+site or change its logo, fix a typo on GitHub, test an article before it shows, give the site its own domain).
+
+**Make it yours.** Five cards, the ways to change what Azimut makes: write one's own `index.html` and put the
+`<!-- azimut:articles -->` markers where the list goes; **Your own bar and footer**, a header and a footer of one's own; the same markers
+with `section="…"` for a page per category; a domain of one's own, with GitHub's guide; and `articles.json` for
+one's own scripts. The words are the engine's (`engine/site.py`), which the folder's HOW-TO-PUBLISH.md carries
+too, and a test holds the two to the same text.
+
+**Your own bar.** `azimut-bar.html` at the site's root holds the site's header and its `<style>`, 64 KB at most.
+Each publish and Update the site read it (by blob id, so once; nothing when it is absent) and every article
+page, Article or Story, carries it in place of Azimut's bar, between `<!-- azimut:bar -->` and
+`<!-- /azimut:bar -->` right after `<body>`; a map page keeps its crumb in the map's header. Azimut writes it
+again token by token: `<script>`, `on*` handlers, frames, objects, forms, `<template>`, `<base>`, `<meta>`,
+`<link>`, comments, SVG animation and any address but http(s), mailto and tel are dropped. It goes in a
+declarative shadow root (`<azimut-bar><template shadowrootmode="open">`), so the reader's rules never reach it
+and its own never reach the article; its `@font-face` rules go to the page, where a font is registered. An
+address relative to the site's root (`theme/logo.png`, `./`) is made the article's (`../theme/logo.png`), one
+from the root or absolute is kept; an `<svg>` with no width or height is held to 1.5em. Past 64 KB, or when it
+does not read as HTML, the articles keep Azimut's bar and the publish or the update says why. Update the site
+changes the bar of every article Azimut published whose bar differs, between the markers only, within one
+commit (1,000 files, 200 MB; past that it says to press again), and `articles.json` keeps which bar they all
+carry (`bar`), so the next press reads no page. A bar changed this way is no edit: the warning that a folder
+was changed on GitHub, and an edition's Check, look past it.
+
+**Your own footer.** `azimut-footer.html` beside it holds the site's footer, read, cleaned and capped as the bar
+is, in its own `<azimut-footer>`. Every article page, Article or Story, carries it right after Azimut's own
+footer (the edition, its day and *Made with Azimut*), between `<!-- azimut:footer -->` and
+`<!-- /azimut:footer -->`; a map page never does. With no file a page holds neither markers nor footer, so a site
+without one sees no byte of its pages change. Update the site puts the markers in after Azimut's footer when a
+footer first comes, on pages published before it too, changes what is between them after, and takes them out
+with the footer. Past 64 KB, or when it does not read, the articles go without it and the publish or the update
+says why. `articles.json` keeps its id as `footer` beside `bar` (no key for none, as a record from before footers
+reads), so the next press reads no page, and a footer changed this way is no edit either.
+
+**The site's address.** A page gives the address the site had when it was published: its canonical, og:url,
+og:image and twitter:image, and the links its words wrote to the site's other pages. When the site moves (a
+custom domain, a repository renamed), Update the site gives every page Azimut published, articles and maps
+alike, whose canonical names its folder under another address the site's address now, in those attributes
+only: an address quoted in the words, the page's policy and the site's own bar and footer stay byte for byte.
+`articles.json` keeps the address they all give (`address`), so the first press after a move or an upgrade
+reads each page once and the next reads none, within the same commit bounds. A page refreshed this way is no
+edit, and a publish on a custom domain gives the note's links to the site's folders under its github.io
+address the domain's.
+
+**WordPress.** A panel of Settings › Website, apart from the GitHub site, connects the site a note is sent
+to: **Site address** (https, or http on this computer for a test site; a WordPress.com
+address is told it needs an OAuth app Azimut does not have), **Username**, and
+**Application password**, made in WordPress under Users › Profile › Application Passwords
+(core since WordPress 5.6, free, no plugin). The address and the username save when a
+field is left and travel in the settings backup; the password goes up once, is kept in
+`publishing.json` beside `settings.json` (owner-only, never in a backup) and never comes
+back: the field says *Kept on this computer, ending 6789*. **Test connection** signs in
+and says *Connected as … on …*, or one sentence on what went wrong (the password refused,
+no WordPress at the address, http, a timeout, an account below Author); it is the panel's
+only network call, on its press. **Forget** takes the three away. *How to connect a site*
+says each field and where WordPress shows it, open while something is missing; the export
+dialog shows the same steps (`lib/wordpressSetup.js`).
+
+**GitHub Pages.** The card of Hosting sets where a note's web folder is published, its title saying *Not set
+up*, *Set up* once an account and a token are kept, or *Connected* once Test connection passed:
+**Account** (the username or the organisation), **Repository** (`articles` by default),
+**Branch** (`main`) and **Token**, a fine-grained personal access token. The three names
+save when a field is left, are checked as GitHub names them, and travel in the settings
+backup; the token goes up once, is kept in `publishing.json` with the WordPress password
+(owner-only, never in a backup) and never comes back (*Kept on this computer, ending wxyz*).
+**Test connection** says who the token signs in as and where the site is served (*Signed in
+as octo. octo/articles is served at https://octo.github.io/articles/*), what to mind (Pages
+serving another branch, a workflow-built site, a private repository whose site is still
+public), or one sentence on what went wrong; when the repository is missing or Pages is
+off, it offers **Create the repository** (public, with a README; it needs a token on all
+repositories with Administration, else the two steps on github.com are shown) or **Turn on
+Pages** (the branch from its root; GitHub asks Administration for it, else the way through
+the repository's Settings › Pages is shown). **Forget** takes the account and the token
+away. *How to set up GitHub Pages*, open while something is missing, says it is free and
+public, how to make the repository, and how to make a token limited to that one
+repository with Contents and Pages set to Read and write, with a link to GitHub's token
+page with both picked (`lib/githubPagesSetup.js`, which the folder's own how-to shares).
+Every call goes to api.github.com, on a press only. A site whose Pages is built by a workflow
+is told its build must copy Azimut's folders through.
+
+**The logo editor.** A picked logo opens *Edit logo* before it is saved, and **Edit…**
+opens it again. It cuts the logo to a rectangle, rounded corners or a circle, draws a
+frame along that shape in a colour of its own, fills the inside with a background or
+leaves it transparent, and sets a margin and a zoom; dragging a preview, or the arrow
+keys, moves the logo inside its shape. Two previews show it on paper and over a
+picture. Save draws the result into the logo itself (`lib/logoLook.js`), so proofs,
+plates and notes print it as any picture, and keeps the picture as picked
+(`logo-original.png`) with the look, so the next edit starts from it rather than
+framing the frame. A logo left plain is saved byte for byte, with no original kept;
+one saved before the editor existed opens as it is.
 
 ## Visual language (UI)
 
@@ -5600,25 +9898,58 @@ instrument style of QGIS, Google Earth Pro, Resolve and Lightroom.
 - **Type**: system font for interface copy, monospace for coordinates, hashes and
   dates, and uppercase micro-labels only for panel sections.
 - **Palette**: neutral gray darks (`--bg-0…3`), white-alpha borders, muted
-  status colors. Azimuth amber is reserved for the primary action, selection and
-  2 px active-edge indicators. It is not a decorative background or glow.
+  status colors. The accent (amber unless the analyst picks another) is reserved
+  for the primary action, selection and 2 px active-edge indicators. It is not a
+  decorative background or glow.
+- **Accent colour**: Settings › General › Appearance offers eleven. Eight vivid ones
+  share amber's lightness (OKLCH L .765, Lemon higher so it reads yellow) and skip
+  the hues already spoken for: green says OK, blue says info, red says delete. Three
+  quiet ones (Sand, Slate, Graphite) turn to a deep ink with white text in the light
+  theme, and keep their dark value on a `.dark-surface`. `lib/accent.js` stamps
+  `data-accent` on `<html>` (amber stamps nothing), kept in `localStorage` and
+  applied in `index.html` before first paint, like the theme; `app.css` holds one
+  rule per accent, and `lib/accent.test.js` keeps the list and the rules in step.
+  Radios and sliders follow it through `accent-color`. Check boxes are drawn by the app
+  rather than the browser, alike in every browser: a quiet box filled with the accent when
+  ticked, its tick (a dash when partly ticked) drawn in from the left over `--motion-draw`,
+  white on the quiet accents' ink. They stay plain inputs, and every rule sits in `:where()`
+  so a box a tool styles itself (Website's switch) keeps its look (`lib/checks.test.js`). The logo keeps
+  its amber, and exports (plates, proofs, Compare's frame, posts) keep their own
+  colours. A canvas that reads `--accent` once repaints on `data-accent` as it does
+  on `data-theme` (the Graph).
 - **Theme**: dark by default, with a light daylight palette toggled from the
   foot of the rail. Both are the same tokens: `:root` holds dark, a
   `:root[data-theme='light']` block flips the colour tokens, and `lib/theme.js`
   stamps `data-theme` on `<html>` (remembered in `localStorage`, applied in
-  `index.html` before first paint). The amber accent and the annotation palette
-  stay fixed across themes. Surfaces over imagery remain dark through
+  `index.html` before first paint). The accent and the annotation palette stay
+  fixed across themes, apart from the quiet accents' ink. Surfaces over imagery remain dark through
   `.dark-surface`. New chrome must use tokens; hardcoded light colours are limited
   to text on dark image scrims.
+- **Quiet controls stay visible**: a ⋯, a ▾, a handle or any button drawn as an icon
+  alone rests in `--text-2`, never in the hint grey `--text-3` or at a lowered opacity,
+  so it stands out at least 3:1 from what it sits on, a row lit under the pointer
+  included (WCAG 1.4.11), in both themes. `lib/notes/quietControls.render.test.js`
+  measures the note editor's and the Notebook's.
 - **Shape**: radii 3/4/6px, flat panels with 1px borders, rectangular badges.
 - **Update dot**: `.update-dot` on a `.dotted` host says "something here is to
   install or update", and nothing else. It repeats down one path — the topbar
   gear, the Settings tab holding it, then the button that acts on it — so
   following it always ends somewhere it can be cleared. No counts, no other
   colours.
-- **Motion**: none. Color-only transitions ≤0.15s; no entrance animations,
-  no hover lifts. Transient functional feedback (locate-flash) is the one
-  exception.
+- **Motion**: short and quiet; things arrive, they never perform. The tokens are in
+  `app.css` (`--motion-hover` 120 ms, `--motion-press` 90 ms, `--motion-pop` 160 ms,
+  `--motion-move` and `--motion-slide` 220 ms, `--motion-turn` 420 ms, `--motion-draw` 450 ms, `--ease-out`), and only `transform`
+  and `opacity` move. A floating menu drops 4 px from its opener with its first
+  eight rows in a 14 ms cascade; a modal's veil fades and its card rises 8 px; a
+  toast rises with a thread running out over its timeout; a button gives to 97 %
+  under the pointer, a plus turns a quarter and an upload arrow lifts on hover, slowly
+  enough to follow; the
+  accent mark of the rail and of the tabs slides to the choice (`lib/motion/ink.js`);
+  a tool coming into view fades in without travelling; the logo's needle swings and
+  settles when the pointer comes to it. Everything closes at once. Maps, the globe,
+  Horizon, timelines and players never move with these. Reduced motion keeps the
+  fades and drops every travel, scale, slide and bounce (`--motion-shift` 0 and
+  the rest, one `@media` block), and the guide's shots are taken with it.
 - **Copy**: no slogans or self-explanation in chrome. Empty states use one short
   sentence. Visible UI strings use `·`, `:` or a period instead of em dashes.
 - **The analyst's words keep their direction**: the interface stays English, and a

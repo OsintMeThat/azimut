@@ -5,10 +5,10 @@ import {
   quadsBounds, translateQuad, moveQuads, rotateQuads, scaleQuads, pinholeOps,
   buildFrameOps, hasVideoEdits, normalizeRightAngleRotation, rotationOps,
   sourceStem, timecode, frameSaveName, frameSaveNames, saveNameOf,
-  newCollage, clampCollageDim, stitchCanvas, COLLAGE_MIN_DIM, COLLAGE_MAX_DIM,
-  exportFrame, COLLAGE_MAX_EXPORT_PIXELS, clockTime,
+  quadTransform, newCollage, clampCollageDim, stitchCanvas, COLLAGE_MIN_DIM, COLLAGE_MAX_DIM,
+  exportFrame, cutBounds, COLLAGE_MAX_EXPORT_PIXELS, clockTime, collageVideo, mediaOrigin, quadUnitAt, quadMapUnit, fitView,
   COLLAGE_DEFAULT_SIZE, ADJUST_ORDER, ADJUST_PRESETS, activePreset, buildOps, needsRender,
-  presetValues, previewOps,
+  presetValues, previewOps, previewStyle, sliderTravel, sliderFilters,
 } from './inspect.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
@@ -40,6 +40,14 @@ describe('video orientation', () => {
       { op: 'rotate', params: { angle: 180 } },
       { op: 'brightness', params: { amount: 1.2 } },
     ]);
+  });
+});
+
+describe('sliderFilters', () => {
+  it('keeps the filters a slider drives and drops the crop box, the view turn and the stitch warp', () => {
+    const all = ['crop', 'brightness', 'rotate', 'remap', 'contrast'].map((id) => ({ id }));
+    expect(sliderFilters(all).map((f) => f.id)).toEqual(['brightness', 'contrast']);
+    expect(sliderFilters(undefined)).toEqual([]);
   });
 });
 
@@ -489,6 +497,119 @@ describe('stitchCanvas', () => {
   });
 });
 
+describe('collageVideo', () => {
+  const piece = (path, time = null) => ({ save: { path, time, ops: [] } });
+
+  it('names the one video every piece is cut from, and the stretch they span', () => {
+    const nodes = [piece('media/pan.mp4', 3.6), piece('media/pan.mp4', 1.2), piece('media/pan.mp4', 2.4)];
+    expect(collageVideo(nodes)).toEqual({ path: 'media/pan.mp4', from: 1.2, to: 3.6, times: [1.2, 2.4, 3.6] });
+  });
+
+  it('reads a single piece as one instant', () => {
+    expect(collageVideo([piece('media/pan.mp4', 0)])).toMatchObject({ path: 'media/pan.mp4', from: 0, to: 0 });
+  });
+
+  it('reads a frame saved from the video back to it', () => {
+    const cutFrom = (path) => (path === 'media/00-00-05 pan.png' ? { video: 'media/pan.mp4', time: 5 } : null);
+    expect(collageVideo([piece('media/pan.mp4', 1), piece('media/00-00-05 pan.png')], cutFrom))
+      .toEqual({ path: 'media/pan.mp4', from: 1, to: 5, times: [1, 5] });
+  });
+
+  it('follows a picture composed from the video\'s frames, as a straightened collage is, back to them', () => {
+    const origins = {
+      'media/00-00-05 pan.png': { video: 'media/pan.mp4', time: 5 },
+      'media/Pan straightened.png': { pieces: [{ path: 'media/pan.mp4', time: 1 }, { path: 'media/00-00-05 pan.png', time: null }] },
+      'media/Mixed.png': { pieces: [{ path: 'media/pan.mp4', time: 1 }, { path: 'media/roof.png', time: null }] },
+      'media/Loop.png': { pieces: [{ path: 'media/Loop.png', time: null }] },
+    };
+    const origin = (path) => origins[path] ?? null;
+    expect(collageVideo([piece('media/Pan straightened.png')], origin)).toEqual({ path: 'media/pan.mp4', from: 1, to: 5, times: [1, 5] });
+    expect(collageVideo([piece('media/Pan straightened.png'), piece('media/pan.mp4', 3)], origin).times).toEqual([1, 3, 5]);
+    // a picture of its own inside, another video beside, or a picture made of itself
+    expect(collageVideo([piece('media/Mixed.png')], origin)).toBeNull();
+    expect(collageVideo([piece('media/Pan straightened.png'), piece('media/other.mp4', 2)], origin)).toBeNull();
+    expect(collageVideo([piece('media/Loop.png')], origin)).toBeNull();
+  });
+
+  it('names the video of pieces that are the video itself with no instant recorded, at no instant', () => {
+    // "Collage 15": its pieces are the video, filed before their instants were kept
+    const origins = { 'media/pan.mp4': { video: 'media/pan.mp4', time: null } };
+    const origin = (path) => origins[path] ?? null;
+    expect(collageVideo([piece('media/pan.mp4'), piece('media/pan.mp4')], origin))
+      .toEqual({ path: 'media/pan.mp4', from: null, to: null, times: [] });
+    // the instants known still say the stretch
+    expect(collageVideo([piece('media/pan.mp4'), piece('media/pan.mp4', 4)], origin))
+      .toEqual({ path: 'media/pan.mp4', from: 4, to: 4, times: [4] });
+    // and a picture composed of them, its instants never recorded, names the video too
+    const straight = { ...origins, 'media/Old straightened.png': { pieces: [{ path: 'media/pan.mp4', time: null }] } };
+    expect(collageVideo([piece('media/Old straightened.png')], (path) => straight[path] ?? null))
+      .toEqual({ path: 'media/pan.mp4', from: null, to: null, times: [] });
+    expect(collageVideo([piece('media/pan.mp4'), piece('media/other.mp4')], (path) => ({ video: path, time: null }))).toBeNull();
+  });
+
+  it('says nothing of a collage with a picture of its own, another file or no piece', () => {
+    expect(collageVideo([piece('media/pan.mp4', 1), piece('media/roof.png')])).toBeNull();
+    expect(collageVideo([piece('media/pan.mp4', 1), piece('media/other.mp4', 2)])).toBeNull();
+    expect(collageVideo([])).toBeNull();
+    expect(collageVideo(undefined)).toBeNull();
+  });
+});
+
+describe('mediaOrigin', () => {
+  it('reads a frame back to its video and a composed picture back to its pieces', () => {
+    expect(mediaOrigin({ source: { type: 'inspect', op: 'frame', from: 'media/pan.mp4', time: 5 } })).toEqual({ video: 'media/pan.mp4', time: 5 });
+    expect(mediaOrigin({ source: { type: 'inspect', op: 'collage', sources: ['media/pan.mp4', 'media/a.png'], times: [2, null], straightened: true } }))
+      .toEqual({ pieces: [{ path: 'media/pan.mp4', time: 2 }, { path: 'media/a.png', time: null }] });
+  });
+
+  it('reads a video as itself, and a collage filed before its instants as its pieces at none', () => {
+    expect(mediaOrigin({ kind: 'video', path: 'media/pan.mp4', source: { type: 'download' } })).toEqual({ video: 'media/pan.mp4', time: null });
+    expect(mediaOrigin({ source: { type: 'inspect', op: 'collage', sources: ['media/pan.mp4', 'media/a.png'] } }))
+      .toEqual({ pieces: [{ path: 'media/pan.mp4', time: null }, { path: 'media/a.png', time: null }] });
+    expect(mediaOrigin({ source: { type: 'inspect', op: 'collage', sources: ['media/a.png'], times: [] } }))
+      .toEqual({ pieces: [{ path: 'media/a.png', time: null }] });
+  });
+
+  it('reads nothing else', () => {
+    expect(mediaOrigin({ source: { type: 'inspect', op: 'collage', sources: [], times: [] } })).toBeNull();
+    expect(mediaOrigin({ source: { type: 'download', op: 'frame', from: 'x', time: 1 } })).toBeNull();
+    expect(mediaOrigin({})).toBeNull();
+  });
+});
+
+describe('quadUnitAt', () => {
+  it('finds a canvas point in a warped piece\'s own square, the inverse of quadMapUnit', () => {
+    const quad = [[10, 20], [210, 5], [230, 160], [0, 140]];
+    for (const unit of [[0, 0], [1, 1], [0.25, 0.75], [0.6, 0.1], [1.2, -0.1]]) {
+      const [[x, y]] = quadMapUnit(quad, [unit]);
+      const back = quadUnitAt(quad, [x, y]);
+      expect(near(back[0], unit[0], 1e-9) && near(back[1], unit[1], 1e-9)).toBe(true);
+    }
+  });
+});
+
+describe('fitView', () => {
+  const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const pane = { width: 1000, height: 500 };
+  const canvas = { width: 2000, height: 1000 }; // fitted at half scale
+
+  it('frames the pieces whole, centred, a margin from the edges', () => {
+    const view = fitView([rect(100, 100, 400, 100), rect(500, 150, 300, 100)], pane, canvas, 20);
+    // 700 × 150 canvas pixels into 960 × 460: the width rules, at 960 / 700
+    const scale = 0.5 * view.zoom;
+    expect(scale).toBeCloseTo(960 / 700);
+    expect(100 * scale + view.x).toBeCloseTo(20);
+    expect(100 * scale + view.y + (150 * scale) / 2).toBeCloseTo(250);
+  });
+
+  it('stays within the view\'s zoom, and fits the canvas with nothing to frame', () => {
+    expect(fitView([rect(0, 0, 2, 2)], pane, canvas).zoom).toBe(8);
+    expect(fitView([rect(-20000, 0, 40000, 10)], pane, canvas).zoom).toBe(0.2);
+    expect(fitView([], pane, canvas)).toEqual({ zoom: 1, x: 0, y: 0 });
+    expect(fitView([rect(0, 0, 5, 5)], { width: 0, height: 0 }, canvas)).toEqual({ zoom: 1, x: 0, y: 0 });
+  });
+});
+
 describe('exportFrame', () => {
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
 
@@ -529,6 +650,21 @@ describe('exportFrame', () => {
     const frame = exportFrame([{ w: 100, h: 100, quad: rect(0, 0, 10000, 500) }]);
     expect(frame.width).toBe(COLLAGE_MAX_DIM);
     expect(frame.scale).toBeLessThan(1);
+  });
+
+  it('keeps what lies in a cut, at the same sharpness, and nothing when the cut holds no piece', () => {
+    const pieces = [{ w: 1920, h: 1080, quad: rect(100, 50, 800, 450) }];
+    // the ground cut off and the frame running past the left: the picture is the pieces within it
+    const frame = exportFrame(pieces, { x: 0, y: 0, w: 600, h: 350 });
+    expect(frame).toMatchObject({ minX: 100, minY: 50, scale: 2.4, width: 1200, height: 720 });
+    expect(exportFrame(pieces, { x: 1000, y: 0, w: 50, h: 50 })).toBeNull();
+    expect(cutBounds(pieces, { x: 0, y: 0, w: 600, h: 350 })).toEqual({ minX: 100, minY: 50, width: 500, height: 300 });
+  });
+
+  it('lifts the cap a cut makes room for', () => {
+    const wide = [{ w: 20000, h: 2000, quad: rect(0, 0, 2000, 200) }];
+    expect(exportFrame(wide).capped).toBe(true);
+    expect(exportFrame(wide, { x: 0, y: 0, w: 500, h: 200 })).toMatchObject({ width: 5000, scale: 10, capped: false });
   });
 });
 
@@ -582,5 +718,92 @@ describe('adjusting a frame', () => {
     expect(activePreset(FILTERS, values)).toBe('text');
     expect(activePreset(FILTERS, { ...values, brightness: 1.1 })).toBe(null);
     expect(activePreset(FILTERS, neutral)).toBe(null);
+  });
+});
+
+describe('a slider\'s travel', () => {
+  // The brightness param as /api/inspect/ops serves it.
+  const BRIGHTNESS = { name: 'amount', type: 'range', min: 0, max: 4, step: 0.01, default: 1, unit: '', travel: 'centred' };
+  const t = sliderTravel(BRIGHTNESS);
+  const notches = Array.from({ length: 201 }, (_, i) => t.toValue(i));
+
+  it('runs brightness from black to ×4 with neutral mid-travel and ×2 at three quarters', () => {
+    expect([t.min, t.max, t.step]).toEqual([0, 200, 1]);
+    expect(t.toValue(0)).toBe(0);
+    expect(t.toValue(100)).toBe(1);
+    expect(t.toValue(150)).toBe(2);
+    expect(t.toValue(200)).toBe(4);
+  });
+
+  it('keeps the old slider\'s 0.01 a notch on both sides of neutral', () => {
+    expect(notches.slice(95, 106)).toEqual([0.95, 0.96, 0.97, 0.98, 0.99, 1, 1.01, 1.02, 1.03, 1.04, 1.06]);
+    expect(notches.slice(0, 100).every((v, i) => v === i / 100)).toBe(true);
+  });
+
+  it('never steps back or stands still, and the steps only grow past neutral', () => {
+    const steps = notches.slice(1).map((v, i) => +(v - notches[i]).toFixed(2));
+    expect(steps.every((d) => d > 0)).toBe(true);
+    expect(steps[199]).toBeGreaterThan(steps[100]);
+    expect(steps[199]).toBeLessThanOrEqual(0.05);
+  });
+
+  it('stores the real factor, rounded to the step', () => {
+    for (const v of notches) expect(v).toBe(Number(v.toFixed(2)));
+    expect(t.toValue('175')).toBe(2.88);
+  });
+
+  it('puts a saved value back under its own notch, old ones from the 0–2 slider included', () => {
+    notches.forEach((v, i) => expect(t.toPosition(v)).toBe(i));
+    expect(t.toPosition(1.5)).toBe(131);
+    expect(t.toPosition(0.25)).toBe(25);
+    expect(t.toPosition(7)).toBe(200);
+    expect(t.toPosition(undefined)).toBe(100);
+  });
+
+  it('leaves every other slider linear on its own bounds', () => {
+    const contrast = { name: 'amount', type: 'range', min: 0, max: 2, step: 0.01, default: 1 };
+    const linear = sliderTravel(contrast);
+    expect([linear.min, linear.max, linear.step]).toEqual([0, 2, 0.01]);
+    expect(linear.toPosition(1.37)).toBe(1.37);
+    expect(linear.toValue('1.37')).toBe(1.37);
+  });
+
+  it('previews ×4 as the factor itself', () => {
+    const filters = [{ id: 'brightness', params: [BRIGHTNESS], css: 'brightness({v})' }];
+    expect(previewStyle(filters, { brightness: 4 }).filter).toBe('brightness(4)');
+    expect(previewStyle(filters, { brightness: 1.5 }).filter).toBe('brightness(1.5)');
+  });
+});
+
+describe('quadTransform', () => {
+  // where a CSS transform puts a point of the box
+  const apply = (css, [x, y]) => {
+    const n = css.match(/\(([^)]*)\)/)[1].split(',').map(Number);
+    if (css.startsWith('matrix(')) return [n[0] * x + n[2] * y + n[4], n[1] * x + n[3] * y + n[5]];
+    const w = n[3] * x + n[7] * y + n[15];
+    return [(n[0] * x + n[4] * y + n[12]) / w, (n[1] * x + n[5] * y + n[13]) / w];
+  };
+  const corners = (w, h) => [[0, 0], [w, 0], [w, h], [0, h]];
+
+  it.each([
+    ['laid upright by a stitch', [[120, 40], [520, 40], [520, 340], [120, 340]]],
+    ['turned and scaled by hand', [[100, 0], [400, 100], [300, 400], [0, 300]]],
+  ])('draws a piece %s in 2D, so it takes no GPU layer of its own', (_name, quad) => {
+    const css = quadTransform(800, 600, quad);
+    expect(css.startsWith('matrix(')).toBe(true);
+    corners(800, 600).forEach((p, i) => {
+      const [x, y] = apply(css, p);
+      expect(near(x, quad[i][0], 1e-6) && near(y, quad[i][1], 1e-6)).toBe(true);
+    });
+  });
+
+  it('keeps 3D for a corner pulled by hand', () => {
+    const quad = [[0, 0], [400, 30], [380, 330], [0, 300]];
+    const css = quadTransform(800, 600, quad);
+    expect(css.startsWith('matrix3d(')).toBe(true);
+    corners(800, 600).forEach((p, i) => {
+      const [x, y] = apply(css, p);
+      expect(near(x, quad[i][0], 1e-6) && near(y, quad[i][1], 1e-6)).toBe(true);
+    });
   });
 });

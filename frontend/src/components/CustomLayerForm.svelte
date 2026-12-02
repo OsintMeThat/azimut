@@ -33,8 +33,8 @@
   } from '../lib/layerScripts.js';
 
   let {
-    /** The draft, from `startForm`. Mutated here, owned by the caller. */
-    form,
+    /** The draft, from `startForm`. Mutated here, owned by the caller, who binds it. */
+    form = $bindable(),
     /** Layer ids a script can read its data from (radar already excluded). */
     bases = [],
     /** The Sentinel-2 L2A bands, from the backend, which owns the list. */

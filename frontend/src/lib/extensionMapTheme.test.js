@@ -15,10 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import { paths } from '../components/Icon.svelte';
-import { CAPTURE_KINDS } from './geoTree.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, rel), 'utf8');
+const scenesSource = read('./scenes.js');
 
 let theme;
 
@@ -47,6 +47,7 @@ describe('the palette', () => {
       ['text2', 'text-2'],
       ['text3', 'text-3'],
       ['accent', 'accent'],
+      ['accentSoft', 'accent-soft'],
       ['accentText', 'accent-text'],
       ['danger', 'danger'],
       ['warn', 'warn'],
@@ -55,6 +56,13 @@ describe('the palette', () => {
     ]) {
       expect(theme.TOKENS[key], name).toBe(token(name));
     }
+  });
+});
+
+describe('the scene colours', () => {
+  it('are the app’s, in the order Inspect gives them along a clip', () => {
+    const order = /const COLORS = \[([^\]]+)\]/.exec(scenesSource)[1].match(/--anno-\d/g).map((v) => v.slice(2));
+    expect(theme.SCENE_COLORS).toEqual(order.map((name) => token(name)));
   });
 });
 
@@ -122,13 +130,10 @@ describe('the paint the tools use', () => {
     ]);
   });
 
-  it('draws the same stacks as captures as the Saved layer does', () => {
-    expect(theme.SAVED_CAPTURE_KINDS).toEqual([...CAPTURE_KINDS]);
-  });
-
   it('names the same glyph for a saved row as the Saved layer', () => {
-    const overlay = read('../tools/satellite/SavedOverlay.svelte');
-    const block = /const GLYPH = \{([^}]*)\}/.exec(overlay)[1];
+    // the look of a mark is read off it in one place (`lib/savedMarkers.markLook`)
+    const marks = read('./savedMarkers.js');
+    const block = /const GLYPH = \{([^}]*)\}/.exec(marks)[1];
     // eslint-disable-next-line no-new-func
     expect(theme.SAVED_GLYPH).toEqual(new Function(`return {${block}}`)());
   });

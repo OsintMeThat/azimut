@@ -1,5 +1,5 @@
 /**
- * Exporting notes as PDF.
+ * Exporting notes as PDF, or as one HTML page each.
  *
  * The document itself is built by the backend (`engine/notes_pdf.py`), which
  * reads each note's Markdown from disk rather than this preview: no print
@@ -82,19 +82,42 @@ export async function drawDiagrams(pending, { draw = renderMermaidSvg, toPng = r
   return diagrams;
 }
 
+/** An HTML page holds a diagram as the SVG Mermaid draws, sharp at any size: no pixels to make. */
+export const asSvg = (svg) => svg;
+
 /**
- * Write one PDF per note into the case's exports folder.
+ * Write one file per note into the notes export folder, each a new file: a PDF, or
+ * with `format: 'html'` one HTML page that reads offline.
  *
  * `noteIds` holds note entity ids, and `case` for the case's own scratchpad.
- * Nothing unsaved travels: the backend reads each note from disk, which is why
- * the caller flushes a pending edit before calling this.
+ * `edition` is `internal`, the note whole, or `public`, without its internal
+ * passages. Nothing unsaved travels: the backend reads each note from disk, which
+ * is why the caller flushes a pending edit before calling this.
+ *
+ * An HTML export also carries what its dialog asked: `roundPov`, the points where a
+ * filmer stood rounded to about 150 m in this file only, and `changes`, the line
+ * that says what changed since an earlier public edition.
+ *
+ * With `format: 'web'` each note becomes a folder ready to put online, always the
+ * public edition, its diagrams drawn as an HTML page's are; `address` is where it
+ * will live, which gives X its picture card, and `offlineMaps` keeps its maps from
+ * going live over OpenFreeMap once it is online.
  */
-export async function exportNotes(caseId, noteIds, options = {}) {
+export async function exportNotes(caseId, noteIds, { edition = 'internal', format = 'pdf', roundPov = false, changes = '', address = '', offlineMaps = false, ...options } = {}) {
+  const web = format === 'web';
+  const html = format === 'html' || web;
+  const asked = web ? 'public' : edition;
   const { diagrams: pending } = await api.post(`/api/cases/${caseId}/notes/pdf/diagrams`, {
-    notes: noteIds,
+    notes: noteIds, edition: asked,
   });
-  const diagrams = pending.length ? await drawDiagrams(pending, options) : {};
-  return api.post(`/api/cases/${caseId}/notes/pdf`, { notes: noteIds, diagrams });
+  const drawing = html ? { toPng: asSvg, ...options } : options;
+  const diagrams = pending.length ? await drawDiagrams(pending, drawing) : {};
+  if (!html) return api.post(`/api/cases/${caseId}/notes/pdf`, { notes: noteIds, diagrams, edition });
+  const shared = { notes: noteIds, diagrams, edition: asked, round_pov: Boolean(roundPov), changes: String(changes ?? '').trim().slice(0, 300) };
+  if (!web) return api.post(`/api/cases/${caseId}/notes/html`, shared);
+  const where = String(address ?? '').trim();
+  const folder = { ...shared, ...(where ? { base_url: where } : {}), ...(offlineMaps ? { offline_maps: true } : {}) };
+  return api.post(`/api/cases/${caseId}/notes/web`, folder);
 }
 
 export function revealExports(caseId) {

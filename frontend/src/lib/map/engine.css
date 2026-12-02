@@ -61,6 +61,16 @@
   z-index: 580;
 }
 
+/* A tool that shows only part of a map keeps the bottom corners on that part with
+   these, set on the map or above it, the way it fades the picture below. */
+.maplibregl-ctrl-bottom-left {
+  left: var(--map-scale-left, 0);
+}
+.maplibregl-ctrl-bottom-right {
+  left: var(--map-credits-left, auto);
+  right: var(--map-credits-right, 0);
+}
+
 /* A tool fades a map's picture with `--map-fade`, set on the map or above it.
    The picture fades and its control corners do not: faded whole, the map would
    be a stacking context again and shut its buttons under what a tool lays
@@ -227,9 +237,8 @@
 /* The Google widget basemap (lib/map/gmaps.js) renders in its own map, under
    the engine's canvas. A negative z-index is what puts it there: inside the
    stacking context above, it paints over the container's background and under
-   everything in flow, the canvas included. It never takes the pointer — our map
-   owns every gesture — but the credit line does, so Google's terms link stays
-   clickable. */
+   everything in flow, the canvas included. It never takes the pointer: our map
+   owns every gesture. */
 .map-glass {
   position: absolute;
   inset: 0;
@@ -245,11 +254,15 @@
   width: 100%;
   height: 100%;
 }
+/* Google's credit and logo live in the map's corners, above the canvas, where
+   they stay readable and their links can be pressed. The credit stacks on the
+   map's own attribution. */
 .map-glass-credit {
-  position: absolute;
-  right: 0;
-  bottom: 0;
+  float: right;
+  clear: both;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   padding: 1px 5px;
   background: rgba(24, 24, 24, 0.85);
@@ -259,6 +272,41 @@
 }
 .map-glass-credit a {
   color: var(--text-2);
+}
+/* Google's own line brings its own light background and dark text. Its map would
+   shorten it on a narrow view, but that map is far wider than the view, so here it
+   wraps instead. */
+.map-glass-credit:has(.gm-style-cc) {
+  gap: 0;
+  padding: 0;
+  background: none;
+}
+.map-glass-credit .gm-style-cc {
+  height: auto !important;
+}
+.map-glass-credit .gm-style-cc div {
+  white-space: normal !important;
+}
+/* Google draws the logo in a 66 × 26 box with a mark 20 px tall, and asks for a
+   mark 16 to 19 px tall with 5 px clear under it. This is the floor of that range.
+   The left offset clears the scale bar at its widest (100 px, from a 10 px margin);
+   the readouts card leaves no room above it. */
+.map-glass-logo {
+  position: absolute;
+  left: 120px;
+  bottom: 5px;
+  width: 66px;
+  height: 26px;
+  transform: scale(0.8);
+  transform-origin: left bottom;
+  pointer-events: auto;
+}
+.map-glass-logo:empty {
+  display: none;
+}
+/* The corner across from the logo wraps short of where it ends, clear space included. */
+.map-surface:has(.map-glass-logo) .maplibregl-ctrl-bottom-right {
+  left: var(--map-credits-left, min(185px, calc(100% - 120px)));
 }
 
 /* What a shape says about itself under the cursor: the reading on a sky ray,
@@ -327,6 +375,21 @@
 .maplibregl-marker-dragging.path-handle {
   cursor: grabbing;
 }
+/* the tip of a shadow read in Sun and moon: an arrow pointing away from its
+   foot, its point at the centre of the mark */
+.path-handle.shadow-tip svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+  transition: transform 120ms var(--ease);
+}
+.path-handle.shadow-tip:hover svg,
+.maplibregl-marker-dragging.path-handle.shadow-tip svg {
+  transform: scale(1.2);
+}
+/* the arrow following the hand while the tip is aimed takes no click from the map */
+.path-handle.shadow-tip.live {
+  pointer-events: none;
+}
 
 /* The words a measure writes beside itself: a leg's length and bearing, a
    line's whole length, the angle at a corner, an area's size. They read the
@@ -370,6 +433,11 @@
 /* the words of a measure not in hand step back */
 .measure-word:not(.mine) span {
   opacity: 0.8;
+}
+/* what a shadow aimed or dragged reads beside the hand, grey when no hour casts it */
+.measure-word.shadow-aim.none span {
+  color: #cfcfcf;
+  box-shadow: 0 0 0 1px rgba(200, 200, 200, 0.55);
 }
 /* where two measured lines cross: what two bearings point at */
 .measure-crossing {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import VideoPlayer from './VideoPlayer.svelte';
 
@@ -7,10 +8,27 @@ const props = (extra = {}) => ({
   duration: 125,
   fps: 25,
   shared: { currentTime: 5.01, frameTime: null, seekTo: null },
+  // Inspect captures; Collage's rail puts its own buttons in instead
+  oncapture: () => {},
   ...extra,
 });
 
 describe('Inspect video player', () => {
+  it('offers zone search only where the tool renders the zone, beside Capture', () => {
+    expect(render(VideoPlayer, { props: props() }).body).not.toContain('aria-label="Search a zone"');
+    const { body } = render(VideoPlayer, { props: props({ zonePicture: () => null }) });
+    expect(body).toContain('aria-label="Search a zone"');
+    expect(body.indexOf('aria-label="Search a zone"')).toBeLessThan(body.indexOf('aria-label="Capture this frame"'));
+    expect(body).toContain('scroll zoom · drag pan · middle-drag turns · click plays');
+  });
+
+  it('says how the view moves while a zone is drawn, and lays the zone over the clip', () => {
+    const { body } = render(VideoPlayer, { props: props({ zonePicture: () => null, zoning: true }) });
+    expect(body).toContain('aria-pressed="true"');
+    expect(body).toContain('scroll zoom · middle-drag pans · Esc closes');
+    expect(body).toContain('class="zone-overlay ');
+  });
+
   it('keeps an unrotated control bar outside the transformed video canvas', () => {
     const { body } = render(VideoPlayer, { props: props({ transform: 'rotate(90deg)', quarterTurn: true }) });
 
@@ -42,6 +60,9 @@ describe('Inspect video player', () => {
     }
     expect(body).toContain('>1×</button>');
     expect(body).toContain('aria-label="Loop"');
+    // the bar opens on the whole clip, with no zoom to read or undo
+    expect(body).not.toContain('Bar zoomed');
+    expect(body).not.toContain('bar-overview');
   });
 
   it('lays the frames, marks and shots along the bar', () => {
@@ -63,5 +84,39 @@ describe('Inspect video player', () => {
     const { body } = render(VideoPlayer, { props: props({ filter: 'brightness(1.4)', original: true }) });
     expect(body).toContain('Without adjustments');
     expect(body).not.toContain('brightness(1.4)');
+  });
+});
+
+describe('Inspect video player on a narrow window', () => {
+  const source = readFileSync(new URL('./VideoPlayer.svelte', import.meta.url), 'utf8');
+  const css = source.slice(source.indexOf('<style>'));
+
+  it('never cuts the frame on screen, and lets the length and the count go first', () => {
+    const { body } = render(VideoPlayer, { props: props() });
+    expect(body).toMatch(/class="of total[^"]*">\/ 2:05\.000/);
+    expect(body).toMatch(/class="of count[^"]*">· frame 126 of 3125/);
+    expect(css).toMatch(/\.player-time \{[^}]*flex-shrink: 0;/);
+    expect(css).not.toMatch(/\.player-time \{[^}]*overflow: hidden;/);
+    expect(css).toContain('container-type: inline-size;');
+    expect(css).toMatch(/@container \(max-width: 700px\) \{\s*\.of\.count \{\s*display: none;/);
+    expect(css).toMatch(/@container \(max-width: 600px\) \{\s*\.of\.total,\s*\.player-btn\.keys \{\s*display: none;/);
+  });
+
+  it('leaves the capture out for a tool that has none, and puts that tool’s buttons after the loop', async () => {
+    const { createRawSnippet } = await import('svelte');
+    const actions = createRawSnippet(() => ({ render: () => '<span class="tool-acts">Add frame</span>' }));
+    const { body } = render(VideoPlayer, { props: props({ oncapture: null, actions, keys: 'C add frame' }) });
+    expect(body).not.toContain('aria-label="Capture this frame"');
+    expect(body.indexOf('tool-acts')).toBeGreaterThan(body.indexOf('aria-label="Loop"'));
+    expect(body).toContain('title="C add frame"');
+  });
+
+  it('wraps its last buttons whole, still on the right, rather than clipping the capture', () => {
+    const { body } = render(VideoPlayer, { props: props() });
+    const end = body.slice(body.indexOf('class="end'));
+    expect(end).toContain('aria-label="Capture this frame"');
+    expect(end).toContain('aria-label="Full screen"');
+    expect(css).toMatch(/\.controls \{[^}]*flex-wrap: wrap;/);
+    expect(css).toMatch(/\.end \{[^}]*margin-left: auto;/);
   });
 });

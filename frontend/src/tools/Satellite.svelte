@@ -13,11 +13,15 @@
   import { createMapLayerMemory } from '../lib/map/layerMemory.js';
   import { createSavedState } from './satellite/state/saved.svelte.js';
   import { createImageryState, FALLBACK_PROVIDER } from './satellite/state/imagery.svelte.js';
-  import { createMeasureState } from './satellite/state/measure.svelte.js';
+  import { createMeasureState, createUnitsChoice } from './satellite/state/measure.svelte.js';
   import { createSkyState } from './satellite/state/sky.svelte.js';
   import { createGridState } from './satellite/state/grid.svelte.js';
   import { createRefsState } from './satellite/state/refs.svelte.js';
   import { createFootprintState } from './satellite/state/footprint.svelte.js';
+  import { createPlaceMove } from './satellite/state/placeMove.svelte.js';
+  import { createDropState, DROP_HELP } from './satellite/state/drop.svelte.js';
+  import { dropLead, geolocating, moveLead, removeLead } from '../lib/geolocating.svelte.js';
+  import { sceneColorAt } from '../lib/scenes.js';
   import {
     createCaptureState,
     PRESETS,
@@ -27,12 +31,13 @@
   import { setAnalysisPeriod } from '../lib/analysisSearch.svelte.js';
   import { temporalMapQuery } from '../lib/temporalMap.js';
   import { windowWords } from '../lib/timeline.js';
-  import { kindControl } from '../lib/geoTree.js';
+  import { casePointRows, casePoints } from '../lib/geoTree.js';
   import { stackOf } from '../lib/mediaViewer.js';
   import {
     caseState, uiState, ensureCase, reloadCase, toast, dismissToast, prefs, fmtCoords, prefsReady,
   } from '../lib/state.svelte.js';
   import { copyText } from '../lib/clipboard.js';
+  import { sendToGeoProof } from '../lib/toGeoProof.js';
   import { formatHeight } from '../lib/measure.js';
   import { FREE_FAR_PROVIDER } from '../lib/map/quotaGuard.js';
   import { bearingBetween } from '../lib/horizon/geometry.js';
@@ -46,7 +51,8 @@
   import { saveRelation } from '../lib/relations.svelte.js';
   import { lookFrom, openComparison, openEntity, openHorizonView, openMapAt } from '../lib/navigate.js';
   import { headingUp } from '../lib/map/facade.js';
-  import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { measureOffer, pointOffer, viewOffer } from './satellite/mapNote.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { extensionVersion, mapLinkRelay, onActivated } from '../lib/extBridge.js';
   import { SENTINEL_ID } from '../lib/sentinel.js';
@@ -68,6 +74,10 @@
   } from '../lib/map/nightlights.js';
   import { fireControls, nightControls as nightQuestions } from '../lib/map/eventControls.js';
   import { layerInfo } from '../lib/map/layerCatalog.js';
+  import { overlayAttribution } from '../lib/map/basemap.js';
+  import { owedCredit } from '../lib/map/addedLayers.js';
+  import { paintCaseMarks } from '../lib/map/paintMarks.js';
+  import { SHOWN_WITH } from '../lib/map/layerSet.svelte.js';
   // The map's tools declare themselves once (lib/map/tools.js); the rail, the
   // panel slot, the surface's cursor and the exclusion between modes are all
   // read from that declaration rather than written out here per tool.
@@ -112,12 +122,14 @@
   import SunPanel from './satellite/SunPanel.svelte';
   import GridSearchPanel from './satellite/GridSearchPanel.svelte';
   import FootprintPanel from './satellite/FootprintPanel.svelte';
+  import FloatingMenu from '../components/FloatingMenu.svelte';
   import ScreenshotDialog from './satellite/ScreenshotDialog.svelte';
   import ExtensionGate from './satellite/ExtensionGate.svelte';
   import RefPicker from './satellite/RefPicker.svelte';
   import RefDock from './satellite/RefDock.svelte';
   import CaptureDetails from './satellite/CaptureDetails.svelte';
   import PlaceDialog from './satellite/PlaceDialog.svelte';
+  import PlaceNamer from './satellite/PlaceNamer.svelte';
   import CaptureOptions from './satellite/CaptureOptions.svelte';
   import FigureDialog from './satellite/FigureDialog.svelte';
   import SavedTree from './satellite/SavedTree.svelte';
@@ -209,9 +221,13 @@
   // first switched on in a session, on Refresh, and never otherwise. This is
   // where they are added and worked; the other maps only switch them on.
   let savedSearchOpen = $state(false);
-  // Map layer: on from the start, on the Media position, so a case opens on its
-  // footage already placed. Kept per case with the other layers (`openLayers`).
-  let savedOverlay = $state(true);
+  // The case's own two layers, the places saved in it and its footage where it was
+  // placed: both on from the start, so a place saved is seen and a case opens on its
+  // footage. Kept per case with the other layers (`openLayers`).
+  let placesOn = $state(true);
+  let mediaOn = $state(true);
+  // each place's name under its mark (the Names switch under Places), off until asked for
+  let namesOn = $state(false);
   /**
    * The located files the panel is playing, or null for the saved-work list.
    *
@@ -271,14 +287,16 @@
    * (`lib/map/layerMemory.js`): borders and the saved work for a case that
    * never said otherwise. The fire and night layers are not among them.
    */
-  const switchMemory = createMapLayerMemory('satellite', ['boundaries', 'saved']);
+  const switchMemory = createMapLayerMemory('satellite', ['boundaries', 'places', 'media']);
   /** The case the switches were last set for, which is the case they are kept under. */
   let layersFor = null;
   const switchedOn = $derived(
     [
       ...Object.keys(refLayers).filter((id) => refLayers[id]),
       railOverlay && 'railway',
-      savedOverlay && 'saved',
+      placesOn && 'places',
+      namesOn && 'places-names',
+      mediaOn && 'media',
     ].filter(Boolean)
   );
   function openLayers(id) {
@@ -288,7 +306,9 @@
       for (const key of Object.keys(refLayers)) refLayers[key] = ids.includes(key);
     });
     railOverlay = ids.includes('railway');
-    savedOverlay = ids.includes('saved');
+    placesOn = ids.includes('places');
+    namesOn = ids.includes('places-names');
+    mediaOn = ids.includes('media');
   }
   $effect(() => switchMemory.keep(layersFor, switchedOn));
   /**
@@ -455,7 +475,10 @@
   let fullscreen = $state(false);
 
   // The Measure tool (state/measure.svelte.js): lines and areas, what a line of
-  // two points is used as, and the ground under a line.
+  // two points is used as, and the ground under a line. Align is the same store
+  // in a seat of its own: lines through two things lined up in a picture, run on
+  // to where they meet. Both read in the units set in either panel.
+  const measureUnits = createUnitsChoice();
   const measure = createMeasureState({
     engine: () => engine,
     api,
@@ -463,12 +486,24 @@
     coords: (lat, lon) => fmtCoords(lat, lon),
     relief: () => reliefOn,
     snapTargets: () => measureTargets(),
-    pictureDate: () => surface?.provenance?.()?.imageryDate ?? null,
     copy: (text) => copyText(text, { said: 'Coordinates copied' }),
+    choice: measureUnits,
   });
+  const align = createMeasureState({
+    engine: () => engine,
+    api,
+    units: () => prefs.units,
+    coords: (lat, lon) => fmtCoords(lat, lon),
+    snapTargets: () => measureTargets(),
+    copy: (text) => copyText(text, { said: 'Coordinates copied' }),
+    align: true,
+    choice: measureUnits,
+  });
+  /** The seat whose lines the map's clicks, keys and pointer go to, while Measure or Align is open. */
+  const lines = $derived(measure.on ? measure : align.on ? align : null);
   // Alt held keeps a click off what is already there
   let altHeld = $state(false);
-  // the measure kept in a layer, while its menu is open: { id, feature, anchor }
+  // the measure or alignment kept in a layer, while its menu is open: { tool, id, feature, anchor }
   let keeping = $state(null);
 
   /**
@@ -519,8 +554,9 @@
 
   // the pointer over the map: the stretch being drawn follows it, the chart reads the line under it
   $effect(() => {
-    if (!engine || !measure.on) return;
-    return engine.on('pointer-move', (at) => measure.follow(at, { free: altHeld }));
+    const tool = lines;
+    if (!engine || !tool) return;
+    return engine.on('pointer-move', (at) => tool.follow(at, { free: altHeld }));
   });
 
   // a map come to rest: the words that fit are placed again, and what a click lands on read again
@@ -529,12 +565,13 @@
     return engine.on('view-settled', () => {
       viewStamp += 1;
       measure.viewChanged();
+      align.viewChanged();
     });
   });
 
   // the flat map zooms on a double click, which ends a measure here: kept from it while the tool is open
   $effect(() => {
-    if (!measure.on || !mapEl) return;
+    if (!lines || !mapEl) return;
     const swallow = (event) => {
       if (!mapEl?.contains(event.target)) return;
       event.stopPropagation();
@@ -564,9 +601,9 @@
     });
   }
 
-  function keepMeasure(id, anchor) {
-    const feature = measure.feature(id);
-    if (feature) keeping = { id, feature, anchor };
+  function keepMeasure(tool, id, anchor) {
+    const feature = tool.feature(id);
+    if (feature) keeping = { tool, id, feature, anchor };
   }
 
   /** The selected line's sight, stood in the air over the 3D view. */
@@ -633,9 +670,25 @@
     viewers: () => uiState.refViewers,
     setViewers: (windows) => (uiState.refViewers = windows),
   });
+  // Horizon draws the same windows: each tab draws them only while it is on
+  // screen, so a clip never plays in two places (state/refs.svelte.js).
+  const refsHere = $derived(uiState.tool === 'satellite');
+  // A scene being geolocated (Inspect's Geolocate, the To-do, the pill): its video
+  // in a reference window, the scene marked on its bar (`lib/geolocating.svelte.js`).
+  $effect(() => {
+    if (uiState.tool !== 'satellite' || !uiState.geolocateRef || !caseState.current) return;
+    const ref = uiState.geolocateRef;
+    uiState.geolocateRef = null;
+    untrack(() => {
+      refs.openScene(ref);
+      // a collage cut from the video, its picture opened beside it (the Collage tool's Geolocate)
+      if (ref.picture) refs.openScene({ ...ref, video: ref.picture, kind: 'image' });
+    });
+  });
   // A docked reference narrows the map beside it, so the engine remeasures
   // whenever a column opens, closes or changes width.
   $effect(() => {
+    void refsHere;
     for (const side of ['left', 'right']) {
       void refs.dockedOn(side).length;
       void refs.dockWidth(side);
@@ -653,7 +706,76 @@
     onSaved: async (ownerCaseId) => {
       if (caseState.current?.id === ownerCaseId) await reloadCase();
     },
+    // a new zone (Save place's arrow): a place of the case with its area, its pin inside
+    createZone: async ({ title, at, footprint: shape }) => {
+      const c = await ensureCase();
+      await api.post(`/api/cases/${c.id}/satellite/place`, { lat: at.lat, lon: at.lon, zoom: center.zoom, bearing, title, footprint: shape });
+      // a zone saved is seen: its layer comes back on if it was off
+      placesOn = true;
+    },
   });
+
+  // Save place's arrow: a pin, or a zone drawn corner by corner
+  let placeMenu = $state(false);
+  let placeMenuAnchor = $state(null);
+  async function startZone() {
+    placeMenu = false;
+    await ensureCase();
+    if (!footprint.startNew()) return;
+    closeOthers(modes, 'footprint');
+    toast('Click the corners of the zone, then name it', 'info', 4000);
+  }
+
+  // --- moving a saved place: picked up from its card, put down with a click ---
+  const placeMove = createPlaceMove({
+    engine: () => engine,
+    move: async (row, at) => {
+      const cid = caseState.current?.id;
+      const from = { lat: Number(row.lat), lon: Number(row.lon) };
+      await api.post(`/api/cases/${cid}/satellite/places/${row.id}/move`, at);
+      if (caseState.current?.id === cid) await reloadCase();
+      toast('Place moved', 'ok', 8000, { label: 'Undo', onClick: () => putBack(cid, row.id, from) });
+    },
+    notify: toast,
+  });
+
+  async function putBack(cid, id, from) {
+    try {
+      await api.post(`/api/cases/${cid}/satellite/places/${id}/move`, from);
+      if (caseState.current?.id === cid) await reloadCase();
+    } catch (e) {
+      toast(`Could not put the place back: ${e.message}`, 'danger', 6000);
+    }
+  }
+
+  /**
+   * The Move press on a place's card. A place a proof states is moved in the proof,
+   * which keeps its coordinates and prints them: the card opens it instead.
+   */
+  async function pickUpPlace(row, pointer) {
+    if (row.proofs > 0) return openProofOf(row);
+    const box = mapEl?.getBoundingClientRect();
+    const at = box && pointer ? { x: pointer.x - box.left, y: pointer.y - box.top } : null;
+    if (!placeMove.start(row, at)) return;
+    closeOthers(modes, 'move');
+    toast('Click where it goes. Esc leaves it where it was', 'info', 4000);
+  }
+
+  /** Open the proof concluding on a place, saying why the map did not pick it up. */
+  async function openProofOf(row) {
+    const cid = caseState.current?.id;
+    try {
+      const chain = await api.get(`/api/cases/${cid}/entities/${row.id}/chain`);
+      const proof = (chain?.relations ?? []).find(
+        (one) => one.direction === 'in' && one.link?.type === 'depicts' && one.entity?.type === 'proof'
+      )?.entity;
+      if (!proof || caseState.current?.id !== cid) return;
+      toast('A proof states this point: move it there and save the proof', 'info', 6000);
+      openEntity(proof);
+    } catch (e) {
+      toast(`Could not open the proof: ${e.message}`, 'danger', 5000);
+    }
+  }
 
   // Svelte only honours a cleanup returned from a *synchronous* onMount, and the
   // setup below has to await the providers and the saved home view. So onMount
@@ -732,9 +854,11 @@
       viewLink = null;
       offActivated();
       measure.destroy();
+      align.destroy();
       sky.destroy();
       grid.destroy();
       footprint.destroy();
+      placeMove.destroy();
       markerSurface?.destroy();
       clearTimeout(pauseTimer);
       clearTimeout(troubleTimer);
@@ -804,14 +928,26 @@
     if (!typing && reliefReady && onMap && tiltFromKey(engine, e)) return;
     if (e.key === 'Alt') altHeld = true;
     // Enter finishes a measure: its points become handles, and a line reads its ground
-    if (!typing && e.key === 'Enter' && measure.finish()) {
+    if (!typing && e.key === 'Enter' && lines?.finish()) {
       e.preventDefault();
       return;
     }
+    // a lead picked on the map goes with Delete (or Backspace)
+    if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && drop.removeSelected()) {
+      e.preventDefault();
+      return;
+    }
+    // a zone's corner picked goes with Delete; Backspace takes the last one back
+    if (!typing && footprint.on && (e.key === 'Delete' || e.key === 'Backspace')) {
+      if (footprint.removeSelected() || (e.key === 'Backspace' && footprint.undo())) {
+        e.preventDefault();
+        return;
+      }
+    }
     // Backspace takes the last point back while a measure is drawn; Delete, or
     // Backspace once it is finished, takes the selected one off the map
-    if (!typing && measure.on && (e.key === 'Backspace' || e.key === 'Delete')) {
-      if ((e.key === 'Backspace' && measure.undo()) || measure.removeSelected()) {
+    if (!typing && lines && (e.key === 'Backspace' || e.key === 'Delete')) {
+      if ((e.key === 'Backspace' && lines.undo()) || lines.removeSelected()) {
         e.preventDefault();
         return;
       }
@@ -840,8 +976,16 @@
     if (grid.reviewKey) return grid.stopReview();
     if (capture.menuOpen && !capture.armed) return void (capture.menuOpen = false);
     if (sky.placing) return sky.togglePlacing();
+    // a shadow half put down is let go of before Sun and moon closes
+    if (sky.stopTracing()) return;
     // a measure being drawn is finished, then let go of, before the tool closes
-    if (measure.on && measure.escape()) return;
+    if (lines?.escape()) return;
+    // a pin waiting for its name is let go of before the mode ends
+    if (drop.cancel()) return;
+    // a lead picked is let go of before anything closes
+    if (drop.deselect()) return;
+    // a place in the hand stays where it was
+    if (placeMove.cancel()) return;
     if (armedMode) return disarm(modes);
     if (capture.menuOpen) return void (capture.menuOpen = false);
     // native fullscreen already exits on Esc (handled by onFullscreenChange);
@@ -1221,8 +1365,12 @@
   let pointMenu = $state(null); // { lat, lon, x, y, frame, lookup, feature?, layer? }
   let pointLookupSeq = 0;
   // while a layer is edited the rail is put away, so the acts that arm one of its tools are left out
-  const pointActions = $derived(actionsFor(myLayers.editor ? ['lookup', 'place', 'horizon', 'history', 'centre']
-    : ['lookup', 'place', 'measure', 'sky', 'horizon', 'history', 'centre']));
+  // while a scene is geolocated the point is dropped as one of its leads, else saved as a named place
+  const pointActions = $derived.by(() => {
+    const keep = heldScene ? 'lead' : 'place';
+    return actionsFor(myLayers.editor ? ['lookup', keep, 'horizon', 'history', 'centre']
+      : ['lookup', keep, 'measure', 'sky', 'horizon', 'history', 'centre']);
+  });
   const pointTools = otherMapTools('satellite');
 
   function onMapContextMenu(at) {
@@ -1247,8 +1395,8 @@
     closePointMenu();
     if (id === 'copy') {
       await copyText(value);
-    } else if (id === 'place') {
-      openNewPlaceAt(point);
+    } else if (id === 'place' || id === 'lead') {
+      drop.at(point);
     } else if (id === 'centre') {
       engine.setView(point, center.zoom);
     } else if (id === 'measure') {
@@ -1337,11 +1485,15 @@
   // then the measure tools. Each mode answers whether it took it.
   /** Where the analyst clicked, `{ lat, lon }` from the façade. */
   function onMapClick(at) {
+    // a click on the map lets go of the lead picked, whatever it does next
+    drop.deselect();
     if (myLayers.armed) return;
+    if (placeMove.place(at)) return;
+    if (drop.place(at)) return;
     if (footprint.addPoint(at)) return;
     if (grid.addVertex(at)) return;
     if (sky.place(at)) return;
-    if (measure.on) measure.addPoint(measure.snap(at, { free: altHeld }).point);
+    if (lines) lines.addPoint(lines.snap(at, { free: altHeld }).point);
   }
 
   /**
@@ -1371,6 +1523,12 @@
       // every click is a point while the tool is open; a finished one moves by its handles
       pointing: () => measure.on,
     },
+    align: {
+      isOn: () => align.on,
+      open: () => align.open(),
+      close: () => align.close(),
+      pointing: () => align.on,
+    },
     grid: {
       isOn: () => grid.on,
       open: () => grid.open(),
@@ -1382,6 +1540,8 @@
       // the planted anchor, or where the analyst is looking
       open: () => sky.open(markerLatLng ?? { lat: center.lat, lon: center.lon }),
       close: () => sky.close(),
+      // a click plants the anchor or puts a shadow down
+      pointing: () => sky.placing || Boolean(sky.tracing),
     },
     capture: {
       isOn: () => Boolean(capture.armed),
@@ -1396,6 +1556,19 @@
       open: () => {},
       close: () => footprint.cancel(),
       pointing: () => footprint.on,
+    },
+    drop: {
+      isOn: () => drop.armed,
+      open: () => drop.start(),
+      close: () => drop.stop(),
+      pointing: () => drop.armed,
+    },
+    move: {
+      isOn: () => placeMove.on,
+      // picked up from a place's own card, never from the rail
+      open: () => {},
+      close: () => placeMove.cancel(),
+      pointing: () => placeMove.on,
     },
   };
 
@@ -1426,40 +1599,9 @@
   // A layer being edited puts its own bar on the map, and the rail steps aside for it.
   const railBottom = $derived(railTop + (myLayers.editor ? 0 : railHeight + 8));
 
-  /** Whether the case has anything the saved layer could draw, on any of its
-   *  three positions — media reads its own index, so one length is not enough. */
-  const savedAnything = $derived(savedWork.rows.length > 0 || savedWork.media.length > 0);
-
-  /**
-   * The saved layer's own two questions, asked where the layer is listed.
-   *
-   * The folder row appears only where there is a choice to make: a case whose
-   * saved work all sits in one place gets a control that could only ever be
-   * set back to where it already was.
-   */
-  const savedFilters = $derived.by(() => {
-    const folders = savedWork.folders;
-    const rows = [kindControl(savedWork)];
-    if (folders.length > 1) {
-      rows.push({
-        label: 'Folder',
-        value: savedWork.folder ?? 'all',
-        // folders are named by the analyst and there can be dozens, so this one
-        // is a list rather than the row of chips the fixed questions get
-        list: true,
-        options: [
-          { id: 'all', label: 'All', title: 'Every folder' },
-          ...folders.map((entry) => ({
-            id: entry.id,
-            label: entry.id || 'Unfiled',
-            title: `${entry.count} item${entry.count === 1 ? '' : 's'}`,
-          })),
-        ],
-        pick: (id) => (savedWork.folder = id === 'all' ? null : id),
-      });
-    }
-    return rows;
-  });
+  /** What the case's two layers draw, and their rows in the menu (`lib/geoTree.js`). */
+  const mapPoints = $derived(casePoints(savedWork, { places: placesOn, media: mediaOn }));
+  const pointRows = $derived(casePointRows(savedWork, { places: placesOn }));
 
   /**
    * What is drawn over the imagery, as the panel on the right lists it.
@@ -1547,19 +1689,24 @@
           : 'Pick a night inside this sensor’s record.',
     },
     {
-      ...catalogued('saved'),
-      on: savedOverlay,
-      // Either index is enough to have something to draw: a case whose footage
-      // is placed but which nobody has dropped a pin in is exactly the case the
-      // panel opens on Media for.
-      disabled: !savedAnything,
-      detail: savedWork.shown.length ? String(savedWork.shown.length) : '',
-      ...(savedAnything ? {} : { title: 'Nothing is saved or placed in this case yet' }),
-      toggle: () => (savedOverlay = !savedOverlay),
-      // Which of them are drawn. The same two answers the Saved panel is asking
-      // — what kind, and which folder — so a map read here and a panel read
-      // beside it can never disagree about what is on the case.
-      controls: savedOverlay && savedAnything ? savedFilters : null,
+      ...catalogued('places'),
+      on: placesOn,
+      toggle: () => (placesOn = !placesOn),
+      ...pointRows.places,
+    },
+    {
+      ...catalogued('places-names'),
+      of: 'places',
+      on: namesOn,
+      toggle: () => (namesOn = !namesOn),
+      ...(placesOn ? {} : { disabled: true, title: SHOWN_WITH('places') }),
+      ...pointRows['places-names'],
+    },
+    {
+      ...catalogued('media'),
+      on: mediaOn,
+      toggle: () => (mediaOn = !mediaOn),
+      ...pointRows.media,
     },
     ...(sheetPoints
       ? [
@@ -1621,9 +1768,10 @@
   /** Open one saved item: fly the map to it, or — for a screenshot of a site we
    *  cannot embed, filed without coordinates — reopen the page it came from. */
   /** Play a stack of located files in the panel, opening the panel if it is shut. */
-  async function openMedia(items, index = 0) {
+  async function openMedia(items, index = 0, start = null) {
     if (!items?.length) return;
-    mediaView = { items, index };
+    // `start`: where a card's video was, so the panel goes on from there
+    mediaView = { items, index, start };
     // a file plays in the case's own half of the panel, whichever half was up
     panelTab = 'saved';
     if (capturesCollapsed) {
@@ -1637,7 +1785,7 @@
     // a file flies the map to where it stands and plays beside it, with every
     // other file on that metre a press of the arrows away
     if (row.kind === 'media') {
-      const { items, index } = stackOf(savedWork.shown, row);
+      const { items, index } = stackOf(savedWork.media, row);
       openMedia(items, index);
     }
     if (row.lat == null || row.lon == null) {
@@ -1663,22 +1811,6 @@
     if (row.kind === 'capture' && pitch > 0) engine.setPitch(0);
     engine.setView(row, Number(row.zoom) || engine.getZoom());
     setBearing(row.bearing);
-  }
-
-  // Google refused the map, its tiles dimmed under a watermark. Persist the
-  // verdict (which benches the basemap), say why, and let the provider refetch
-  // fall the map back to Esri.
-  async function onWidgetAuthFailure(provider, reason) {
-    try {
-      await api.post(`/api/settings/keys/${provider.meter}/status`, { ok: false, detail: reason });
-    } catch { /* the toast still tells the user */ }
-    toast(`Google basemap turned off. ${reason}`, 'danger', 12000);
-    await imagery.loadProviders();
-  }
-
-  function onWidgetFailed(provider, error) {
-    toast(`Google Maps failed to load: ${error.message}`, 'danger', 6000);
-    providerId = FALLBACK_PROVIDER;
   }
 
   // a basemap disabled in Settings can leave a stale selection — fall back
@@ -1778,8 +1910,11 @@
       { west: Infinity, east: -Infinity, south: Infinity, north: -Infinity }), { padding: 40 });
   }
 
-  // The media index, read the first time that position is opened.
+  // The media index, read the first time the Media layer or that position is opened.
   $effect(() => savedWork.loadMode(caseState.current?.id, caseState.rev));
+  $effect(() => {
+    if (mediaOn) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+  });
 
   // A reloaded media index re-reads the stack being played: a file deleted or
   // unplaced elsewhere leaves it, and the viewer closes once nothing is left.
@@ -1820,6 +1955,29 @@
     uiState.sidebarW; // …and its width, live through a resize drag
     if (!mapReady || uiState.tool !== 'satellite') return;
     tick().then(() => engine?.resize());
+  });
+
+  // A layer made from a sheet says whether its sheet moved on: asked each time the Map is shown.
+  $effect(() => {
+    const id = caseState.current?.id;
+    if (uiState.tool === 'satellite' && id) untrack(() => addedLayers.recheckSheets(id));
+  });
+
+  // A layer made from a sheet: its row in sight in Layers, the map framed on its points.
+  $effect(() => {
+    const asked = uiState.mapLayerFit;
+    if (!mapReady || !asked || !engine) return;
+    uiState.mapLayerFit = null;
+    untrack(() => {
+      // a layer just made elsewhere: listed, and switched on here
+      if (asked.row) void addedLayers.adopt(caseState.current?.id, asked.row);
+      panelTab = 'layers';
+      capturesCollapsed = false;
+      const [west, south, east, north] = asked.bbox ?? [];
+      if (![west, south, east, north].every(Number.isFinite)) return;
+      if (west === east && south === north) engine.setView({ lon: west, lat: south }, Math.max(center.zoom, 15));
+      else engine.fitBounds({ west, south, east, north }, { padding: 48 });
+    });
   });
 
   // fly to coordinates handed off from the sidebar (place entity click) —
@@ -1879,7 +2037,8 @@
     // whole index and take no notice of the window, so left on they answer a period
     // with every place the case has ever held — the layer then reads as showing
     // everything. The pin button is right there for anyone who wants that comparison.
-    savedOverlay = false;
+    placesOn = false;
+    mediaOn = false;
     api.get(temporalMapQuery(caseId, handed.from, handed.to, handed.categories ?? []))
       .then((result) => {
         if (run !== temporalMapSeq || caseState.current?.id !== caseId) return;
@@ -1943,7 +2102,14 @@
   // One anchored point, one date, and an hour you drag, in its own store
   // (state/sky.svelte.js). The tool keeps only what the mode means *here*:
   // which other modes it turns off, and where it opens when nothing is planted.
-  const sky = createSkyState({ engine: () => engine, api, notify: toast });
+  const sky = createSkyState({
+    engine: () => engine,
+    api,
+    notify: toast,
+    pictureDate: () => surface?.provenance?.()?.imageryDate ?? null,
+    units: () => prefs.units,
+    coords: (lat, lon) => fmtCoords(lat, lon),
+  });
 
   function toggleSunMode() {
     arm(modes, 'sky');
@@ -1979,6 +2145,12 @@
   $effect(() => {
     if (!mapReady || !sky.on) return;
     return engine.on('view-settled', () => sky.draw());
+  });
+
+  // while a shadow's tip is aimed, the line from its foot follows the pointer
+  $effect(() => {
+    if (!mapReady || sky.tracing !== 'tip') return;
+    return engine.on('pointer-move', (at) => sky.follow(at));
   });
 
   let searching = $state(false);
@@ -2065,7 +2237,50 @@
     tilt: () => (reliefOn ? pitch : 0),
     reliefScale: () => exaggeration,
     farProvider: () => (reliefOn && pitch > 0 && shown.provider?.meter ? FREE_FAR_PROVIDER : null),
+    layered: laidOnMap,
   });
+
+  /**
+   * What is laid over the imagery now, for a capture that carries it: the
+   * overlays drawn, the analyst's own layers, and the case's marks, each by its
+   * layer's id (`lib/map/layerCatalog.js`, `added` for the analyst's, `leads` for
+   * the scene's), the analyst's layers by name, the credits they owe, and the
+   * marks painted where the screen shows them (`lib/map/paintMarks.js`).
+   */
+  function laidOnMap() {
+    const drawnOverlays = overlays.map((entry) => (typeof entry === 'string' ? entry : entry.id));
+    const added = uiState.tool === 'satellite' ? addedLayers.drawn : [];
+    const shownPoints = placesOn || mediaOn ? mapPoints : [];
+    const places = shownPoints.some((row) => row.kind === 'place');
+    const leads = heldScene?.leads ?? [];
+    const ids = [
+      ...drawnOverlays,
+      added.length && 'added',
+      places && 'places',
+      places && namesOn && 'places-names',
+      shownPoints.some((row) => row.kind === 'media') && 'media',
+      leads.length && 'leads',
+    ].filter(Boolean);
+    const credits = [...new Set([...drawnOverlays.map(overlayAttribution), ...added.map(owedCredit)].filter(Boolean))];
+    return {
+      ids,
+      // as many as a capture names (`api/satellite.MAX_LAYER_NAMES`)
+      names: added.map((row) => row.title || row.name).filter(Boolean).slice(0, 40),
+      credits: credits.join(' · '),
+      paint: (ctx, { rect, scale }) =>
+        paintCaseMarks(ctx, {
+          saved: shownPoints,
+          zoom: engine.getZoom(),
+          names: namesOn,
+          leads,
+          leadColour: sceneColorAt(heldScene?.order),
+          // where the page lays a mark: the globe stands it on its ground, hidden behind the relief
+          project: (at) => (engine.globe ? engine.globe.standingAt(at.lat, at.lon) : engine.latLngToContainerPoint(at)),
+          rect,
+          scale,
+        }),
+    };
+  }
   let sizeMenuEl = $state(); // bound to the popover wrapper — outside-click detection
   // The live drag outline, in map-container px. Shared chrome: the capture
   // marquee and the Grid Search rectangle are the same gesture and cannot both
@@ -2185,27 +2400,68 @@
     if (mapReady) grid.forCase(id);
   });
 
-  // save just the point (pin if moved, else center) as a navigable place — no image
-  let savingPlace = $state(false);
-  async function savePlace() {
-    if (savingPlace) return;
-    savingPlace = true;
-    try {
+  // --- dropping a pin where the analyst clicks (state/drop.svelte.js) ---
+  // While the case geolocates a scene, a click drops one of its leads, in its colour
+  // and numbered; otherwise the pin asks for a name and is saved as a place of the case.
+  const heldScene = $derived(
+    geolocating.caseId && geolocating.caseId === caseState.current?.id ? geolocating.scene : null,
+  );
+  const drop = createDropState({
+    engine: () => engine,
+    held: () => heldScene,
+    dropLead: (at) => dropLead(caseState.current.id, at),
+    moveLead: (id, at) => moveLead(caseState.current.id, id, at),
+    removeLead: (id) => removeLead(caseState.current.id, id),
+    savePlace: async ({ lat, lon, title }) => {
       const c = await ensureCase();
-      const place = await api.post(`/api/cases/${c.id}/satellite/place`, {
-        lat: displayCoords.lat,
-        lon: displayCoords.lon,
-        zoom: center.zoom,
-        bearing,
-      });
+      const place = await api.post(`/api/cases/${c.id}/satellite/place`, { lat, lon, zoom: center.zoom, bearing, title });
       await reloadCase();
+      // a place saved is seen: its layer comes back on if it was off
+      placesOn = true;
       filedToast('Place saved', [place], { fallback: 'Place saved. Find it in the case sidebar' });
-    } catch (e) {
-      toast(`Could not save place: ${e.message}`, 'danger', 6000);
-    } finally {
-      savingPlace = false;
-    }
-  }
+    },
+    centre: (at) => engine?.setView(at, center.zoom),
+    notify: toast,
+  });
+  // the scene's leads and the pin waiting for its name, drawn again when they move
+  const leadsKey = $derived(JSON.stringify([heldScene?.order ?? null, heldScene?.leads ?? []]));
+  const namingAt = $derived(drop.naming ? `${drop.naming.lat},${drop.naming.lon}` : '');
+  $effect(() => {
+    void leadsKey;
+    void namingAt;
+    if (mapReady) untrack(() => drop.draw());
+  });
+  // a place in the hand follows the pointer, and is let go of with the case it was in
+  $effect(() => {
+    if (!mapReady || !placeMove.on || !engine) return;
+    const element = mapEl;
+    const leave = () => placeMove.hide();
+    const stopMoving = engine.on('pointer-move', (at) => placeMove.follow(at));
+    element?.addEventListener('pointerleave', leave);
+    return () => {
+      stopMoving();
+      element?.removeEventListener('pointerleave', leave);
+    };
+  });
+  const movingIn = $derived(caseState.current?.id ?? null);
+  $effect(() => {
+    void movingIn;
+    untrack(() => placeMove.cancel());
+  });
+
+  // while the drop is armed, a pale pin follows the pointer to show where a click lands
+  $effect(() => {
+    if (!mapReady || !drop.armed || !engine) return;
+    const element = mapEl;
+    const leave = () => drop.hideGhost();
+    const stopMoving = engine.on('pointer-move', (at) => drop.ghost(at));
+    element?.addEventListener('pointerleave', leave);
+    return () => {
+      stopMoving();
+      element?.removeEventListener('pointerleave', leave);
+      drop.hideGhost();
+    };
+  });
 
   // Deletions drop a file / an entity — always behind a confirm. The target is
   // a saved-index row; its kind says which of the two it is.
@@ -2282,10 +2538,12 @@
     return fmtCoords(item.lat, item.lon);
   }
 
-  /** A capture or a place, queued for the composer to build a proof on. */
+  /**
+   * A capture or a place, queued for the composer to build a proof on: the proof of the
+   * scene the case geolocates when that scene gathered it (`lib/toGeoProof.js`).
+   */
   function sendToComposer(item) {
-    if (!uiState.composeQueue.includes(item.path)) uiState.composeQueue.push(item.path);
-    uiState.tool = 'proof';
+    sendToGeoProof(caseState.current?.id ?? null, [{ path: item.path }]);
   }
 
   /** A proof already built on the file being played: open it where it lives. */
@@ -2381,8 +2639,8 @@
   // batch at a time (state/saved.svelte.js).
   const runLocate = () => savedWork.runLocate(caseState.current?.id);
 
-  // --- place edit modal (title + notes), used for both save & later edits ---
-  // { id: string|null, title, notes, folder, lat, lon, zoom, bearing }; id null = new
+  // --- place edit modal (title + notes) for a saved place ---
+  // { id, title, notes, folder, lat, lon, zoom, bearing }
   let placeModal = $state(null);
   let placeSaving = $state(false);
 
@@ -2414,30 +2672,66 @@
   });
   onDestroy(() => withdrawNote('satellite'));
 
+  // -- into the note pinned beside ----------------------------------------------
+  // The view (filed as a capture, once for the same view), the point, and the
+  // measure in hand. The saved place open here names the view and leads the point.
+  function seatedPlace() {
+    if (placeModal?.id) return { id: placeModal.id, label: placeModal.title, type: 'place', lat: placeModal.lat, lon: placeModal.lon };
+    if (!detailsEntityId) return null;
+    const row = savedWork.rows.find((item) => item.id === detailsEntityId);
+    return row ? { id: row.id, label: detailsTitle || row.title, type: 'place', lat: row.lat, lon: row.lon } : null;
+  }
+
+  /** The line selected in a seat, as `mapNote.measureNoteText` reads it, or null. */
+  function lineForNote(tool) {
+    const m = tool.drawing ? null : tool.selected;
+    if (!m || m.points.length < 2) return null;
+    return {
+      text: tool.text(m.id),
+      use: m.closed ? '' : m.use,
+      ground: !m.closed && tool.groundOn,
+    };
+  }
+  const measureForNote = () => lineForNote(measure);
+  const alignmentForNote = () => lineForNote(align);
+  /** The shadow read in Sun and moon, once it says something. */
+  function shadowForNote() {
+    const text = sky.shadowText();
+    return text ? { text, use: 'shadow' } : null;
+  }
+
+  const noteView = viewOffer({ take: (options) => capture.takeForNote(options), label: () => seatedPlace()?.label ?? '' });
+  const notePoint = pointOffer({
+    point: () => ({ place: seatedPlace(), lat: displayCoords.lat, lon: displayCoords.lon }),
+  });
+  const noteMeasure = measureOffer({ measure: measureForNote });
+  const noteAlignment = measureOffer({
+    measure: alignmentForNote,
+    id: 'alignment',
+    label: 'This alignment',
+    icon: 'alignment',
+    missing: 'Draw an alignment first',
+  });
+  const noteShadow = measureOffer({ measure: shadowForNote, id: 'shadow', label: 'This shadow', icon: 'sun', missing: 'Read a shadow first' });
+  offerPuts('satellite', () => [
+    ...(capture.blocked ? [] : [noteView]),
+    notePoint,
+    ...(measureForNote() ? [noteMeasure] : []),
+    ...(alignmentForNote() ? [noteAlignment] : []),
+    ...(shadowForNote() ? [noteShadow] : []),
+  ]);
+
+  // The point right-clicked, held as it was: the menu closes before the put runs.
+  const clickedPoint = $derived.by(() => {
+    const at = pointMenu;
+    return at ? pointOffer({ point: () => ({ lat: at.lat, lon: at.lon }) }) : null;
+  });
+
   function openPlaceDetails() {
     detailsDirty = false; // a fresh panel, whatever the last one was left holding
     detailsEntityId = placeModal?.id ?? null;
     detailsTitle = placeModal?.title ?? '';
     placeModal = null;
-  }
-
-  function openNewPlace() {
-    openNewPlaceAt(displayCoords);
-  }
-
-  /** The same dialog for any point, such as one right-clicked away from the centre. */
-  function openNewPlaceAt({ lat, lon }) {
-    placeModal = {
-      id: null,
-      title: '',
-      notes: '',
-      folder: '',
-      lat,
-      lon,
-      zoom: center.zoom,
-      bearing,
-      relation: null, // collected by the gate, filed once the place exists
-    };
   }
 
   function openEditPlace(row) {
@@ -2473,37 +2767,20 @@
     return fmtCoords(m.lat, m.lon);
   }
 
+  /** An edit of a saved place: a new place is dropped and named on the map (`state/drop.svelte.js`). */
   async function savePlaceModal() {
-    if (!placeModal || placeSaving) return;
+    if (!placeModal?.id || placeSaving) return;
     placeSaving = true;
     try {
       const m = placeModal;
-      let caseId = caseState.current.id;
-      let placeId = m.id;
-      if (m.id) {
-        // edit existing place: retitle + set/clear the note
-        const title = m.title.trim() || placeCoordsLabel(m);
-        await api.patch(`/api/cases/${caseId}/entities/${m.id}`, {
-          label: title,
-          attrs: { notes: m.notes.trim(), folder: m.folder ?? '' },
-        });
-      } else {
-        const c = await ensureCase();
-        caseId = c.id;
-        const entity = await api.post(`/api/cases/${c.id}/satellite/place`, {
-          lat: m.lat,
-          lon: m.lon,
-          zoom: m.zoom,
-          bearing: m.bearing,
-          title: m.title,
-          notes: m.notes,
-          folder: m.folder,
-        });
-        placeId = entity.id;
-      }
-      // The relation is filed last: it needs a place that exists, and saving the
-      // point is worth keeping even if the edge is refused.
-      if (m.relation && placeId) await saveRelation(caseId, placeId, m.relation);
+      const caseId = caseState.current.id;
+      // retitle + set/clear the note
+      const title = m.title.trim() || placeCoordsLabel(m);
+      await api.patch(`/api/cases/${caseId}/entities/${m.id}`, {
+        label: title,
+        attrs: { notes: m.notes.trim(), folder: m.folder ?? '' },
+      });
+      if (m.relation) await saveRelation(caseId, m.id, m.relation);
       placeModal = null;
       await reloadCase();
       toast('Place saved', 'ok', 1600);
@@ -2514,6 +2791,9 @@
     }
   }
 </script>
+
+<!-- the window back from a spreadsheet: a layer made from a sheet says whether the sheet moved on -->
+<svelte:window onfocus={() => { if (uiState.tool === 'satellite') addedLayers.recheckSheets(caseState.current?.id); }} />
 
 {#snippet refWindow(pane)}
   <RefViewer
@@ -2527,7 +2807,7 @@
 {/snippet}
 
 {#snippet refColumn(side)}
-  {#if refs.dockedOn(side).length}
+  {#if refsHere && refs.dockedOn(side).length}
     <RefDock {side} width={refs.dockWidth(side)} onwidth={(w, total) => refs.setDockWidth(side, w, total)}>
       {#each refs.dockedOn(side) as pane (pane.id)}
         {@render refWindow(pane)}
@@ -2568,29 +2848,29 @@
         onclick={onMapClick}
         oncontextmenu={onMapContextMenu}
         onusage={() => imagery.refreshUsage()}
-        onwidgetload={(meter) => imagery.countLoad(meter)}
-        onwidgetauthfailure={onWidgetAuthFailure}
-        onwidgetfailed={onWidgetFailed}
         onoverlaytrouble={(id) => id === 'firms' && fireTrouble()}
         onviewsettled={(camera) => share.settled(camera, engine?.maxZoom())}
       >
-      <!-- saved work on the map: navigation only, off by default, session-only.
-           It draws the panel's current selection, not the whole index. -->
-      {#if savedOverlay}
+      <!-- the case's places and placed footage, its two layers: navigation only -->
+      {#if placesOn || mediaOn}
         <SavedOverlay
           engine={mapReady ? engine : null}
-          items={savedWork.shown}
+          items={mapPoints}
           caseId={caseState.current?.id}
           coords={coordsLabel}
           {fullscreen}
           bind:hoveredId={hoveredSavedId}
           activeKey={mediaView ? mediaView.items[mediaView.index]?.key : null}
+          movingKey={placeMove.row ? (placeMove.row.key ?? placeMove.row.id) : null}
+          names={namesOn}
+          areas={!armedMode}
           onopen={openSaved}
           onedit={editSaved}
           ondelete={(row) => placeDeletion.open(row.id)}
           onrefresh={reloadCase}
           ontrace={startTrace}
-          onmedia={openMedia}
+          onexpand={openMedia}
+          onmove={pickUpPlace}
         />
       {/if}
 
@@ -2640,7 +2920,7 @@
 
       <!-- What the window does with the tool, beside the imagery it shows. -->
       {#snippet beside()}
-        <div class="window-ctl" data-guide="sat.window">
+        <div class="window-ctl">
           <button
             class="btn btn-icon"
             class:on={linked}
@@ -2696,6 +2976,7 @@
           bind:height={railHeight}
           state={{
             measure: { on: modes.measure.isOn() },
+            align: { on: modes.align.isOn() },
             grid: { on: grid.on, disabled: reliefOn, title: reliefOn ? GRID_FLAT_ONLY : undefined },
             sky: { on: sky.on },
             reference: {
@@ -2715,9 +2996,15 @@
             {#if armedMode === 'measure'}
               <MeasurePanel
                 tool={measure}
-                onkeep={keepMeasure}
+                onkeep={(id, anchor) => keepMeasure(measure, id, anchor)}
                 oncopy={(id) => copyText(measure.text(id))}
                 onlook={lookAlong}
+              />
+            {:else if armedMode === 'align'}
+              <MeasurePanel
+                tool={align}
+                onkeep={(id, anchor) => keepMeasure(align, id, anchor)}
+                oncopy={(id) => copyText(align.text(id))}
               />
             {:else if armedMode === 'sky'}
               <SunPanel
@@ -2727,10 +3014,16 @@
                 index={sky.index}
                 anchor={sky.anchor}
                 placing={sky.placing}
+                shadow={sky.shadow}
                 ondate={(value) => sky.setDay(value)}
                 onindex={(value) => sky.setIndex(value)}
                 onplace={() => sky.togglePlacing()}
                 onclose={toggleSunMode}
+                ontraceshadow={() => sky.traceShadow()}
+                onclearshadow={() => sky.clearShadow()}
+                onmoment={(i) => sky.showMoment(i)}
+                oncopyshadow={() => copyText(sky.shadowText())}
+                onswapshadow={() => sky.swapShadow()}
               />
             {:else if armedMode === 'footprint'}
               <FootprintPanel
@@ -2738,6 +3031,8 @@
                 points={footprint.points.length}
                 complete={footprint.complete}
                 covers={footprint.covers}
+                ready={footprint.ready}
+                bind:title={footprint.title}
                 saving={footprint.saving}
                 undo={() => footprint.undo()}
                 save={() => footprint.save()}
@@ -2836,10 +3131,10 @@
         <TurnGuide x={rotatePivot.x} y={rotatePivot.y} />
       {/if}
 
-      <!-- What the Measure tool draws on the screen: the stretch to come while a
-           measure is drawn, and in 3D the line of sight standing in the air. -->
-      {#if measure.on}
-        <MeasureOverlay engine={mapReady ? engine : null} live={measure.live} air={measureAir} />
+      <!-- What Measure and Align draw on the screen: the stretch to come while a
+           line is drawn, and in 3D a measure's line of sight standing in the air. -->
+      {#if lines}
+        <MeasureOverlay engine={mapReady ? engine : null} live={lines.live} air={measure.on ? measureAir : null} />
       {/if}
 
       <!-- A measured line's ground, in a window the analyst moves and sizes, read
@@ -2880,7 +3175,7 @@
           anchor={keeping.anchor}
           onclose={() => (keeping = null)}
           ondone={() => {
-            measure.remove(keeping.id);
+            keeping.tool.remove(keeping.id);
             keeping = null;
           }}
         />
@@ -2900,24 +3195,46 @@
              once, beside the two acts that are pressed all day. -->
         {#if !myLayers.editor}
         <MarkerMenu bind:style={markerStyle} free={moveMode} toggleFree={toggleMoveMode} />
-        <div class="place-save" data-guide="sat.place">
+        <!-- One button arms the drop: each click on the map drops a lead of the scene
+             being geolocated, or a pin to name and save as a place. Escape ends it. -->
+        <span class="place-split" data-guide="sat.place">
           <button
-            class="btn place-save-main"
-            onclick={savePlace}
-            disabled={savingPlace}
-            title="Save this point as a place (no image)"
+            class="btn place-drop"
+            class:on={drop.armed}
+            aria-pressed={drop.armed}
+            onclick={() => arm(modes, 'drop')}
+            title={drop.armed ? DROP_HELP.stop : heldScene ? DROP_HELP.lead : DROP_HELP.place}
           >
-            <Icon name="pin" size={15} /> {savingPlace ? 'Saving…' : 'Save place'}
+            {#if heldScene}
+              <span class="drop-dot" style:--scene={sceneColorAt(heldScene.order)} aria-hidden="true"></span>
+              <Icon name="pin" size={15} /> Drop a lead
+            {:else}
+              <Icon name="pin" size={15} /> Save place
+            {/if}
           </button>
           <button
-            class="btn place-save-edit"
-            onclick={openNewPlace}
-            title="Save place with a title and note…"
-            aria-label="Save place with a title and note"
-          >
-            <Icon name="note" size={14} />
-          </button>
-        </div>
+            class="btn place-more"
+            class:on={footprint.on && footprint.place?.fresh}
+            bind:this={placeMenuAnchor}
+            aria-haspopup="menu"
+            aria-expanded={placeMenu}
+            aria-label="Save a place or a zone"
+            title="Save a place or a zone"
+            onclick={() => (placeMenu = !placeMenu)}
+          ><Icon name="chevronDown" size={13} /></button>
+        </span>
+        {#if placeMenu}
+          <FloatingMenu anchor={placeMenuAnchor} width={200} label="Save a place or a zone" onclose={() => (placeMenu = false)}>
+            <button class="fm-item" role="menuitem" onclick={() => { placeMenu = false; arm(modes, 'drop'); }}
+              title="Drop a pin where you click, then name it">
+              <Icon name="pin" size={13} /> Save place
+            </button>
+            <button class="fm-item" role="menuitem" onclick={startZone}
+              title="Click the corners of an area, then name it">
+              <Icon name="polygon" size={13} /> Save zone
+            </button>
+          </FloatingMenu>
+        {/if}
         <!-- capture controls: one split button. The main part re-runs whichever
              mode was used last — a centred capture at the chosen size, or
              arming a marquee to drag a custom area — and the arrow opens the
@@ -2942,11 +3259,13 @@
           bind:customHeight={capture.customH}
           bind:resolution={capture.resolution}
           bind:scaleNorth={capture.scaleNorth}
+          bind:layers={capture.layers}
           tilted={reliefOn && pitch > 0}
           openScreenshot={() => (capture.shotOpen = true)}
           openExtensionGate={() => (capture.extGate = true)}
           openFigure={isSentinel ? openFigure : null}
           openPlate={caseState.current ? () => { uiState.newPlate = true; uiState.tool = 'plate'; } : null}
+          noteOffer={noteView}
         />
         {/if}
       </MapStatusBar>
@@ -2981,12 +3300,25 @@
           tools={pointTools}
           lookup={pointMenu.lookup}
           {compareSources}
+          notePoint={clickedPoint}
           onpick={onPointMenu}
           onclose={closePointMenu}
         />
       {/if}
+      <!-- a dropped pin asks for its name before it is a place of the case -->
+      {#if drop.naming && engine}
+        <PlaceNamer
+          {engine}
+          pin={drop.naming}
+          saving={drop.saving}
+          coords={fmtCoords(drop.naming.lat, drop.naming.lon)}
+          ontitle={(title) => drop.setTitle(title)}
+          onsave={() => drop.save()}
+          oncancel={() => drop.cancel()}
+        />
+      {/if}
       <!-- floating reference-image windows (scratch aids over the map) -->
-      {#each refs.floating as pane (pane.id)}
+      {#each refsHere ? refs.floating : [] as pane (pane.id)}
         {@render refWindow(pane)}
       {/each}
       </MapSurface>
@@ -3022,7 +3354,7 @@
           onclick={toggleCaptures}
           title="Show the panel"
         >
-          <Icon name="chevronLeft" size={15} />
+          <span class="cap-open" data-guide="sat.panel-open"><Icon name="chevronLeft" size={15} /></span>
           <span class="label" style="margin:0">{PANEL_TABS[panelTab]}</span>
           <span class="count">{panelCount}</span>
         </button>
@@ -3113,6 +3445,7 @@
           <MediaViewer
             items={mediaView.items}
             bind:index={mediaView.index}
+            start={mediaView.start}
             caseId={caseState.current?.id}
             coords={coordsLabel}
             {fullscreen}
@@ -3194,6 +3527,7 @@
     title="Remove this layer?"
     message={`“${removingLayer.title}” will be taken off the map and out of the case.`}
     detail="Moves the layer and the copy it was drawn from to the case trash."
+    impact={{ caseId: caseState.current?.id, paths: [removingLayer.spec] }}
     restorable={RESTORABLE}
     confirmLabel="Remove"
     tone="default"
@@ -3223,6 +3557,7 @@
     title={DELETE_WORDS[deleteTarget.kind]?.title ?? 'Delete this capture?'}
     message={`“${deleteTarget.title || coordsLabel(deleteTarget)}” will be removed from the case.`}
     detail={DELETE_WORDS[deleteTarget.kind]?.detail ?? 'Moves the capture and its image to the case trash.'}
+    impact={{ caseId: caseState.current?.id, ...savedWork.target(deleteTarget) }}
     restorable={RESTORABLE}
     confirmLabel="Delete"
     tone="default"
@@ -3382,6 +3717,30 @@
   :global(.sat-marker) {
     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
   }
+  /* a lead of the scene geolocated: grabbed to move it, pressed to centre on it */
+  :global(.sat-lead) {
+    cursor: grab;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+  }
+  /* the lead picked, which Delete removes: ringed in white, a size up, its tip kept */
+  :global(.sat-lead.is-selected > svg) {
+    transform: scale(1.2);
+    transform-origin: 13px 35px;
+    filter: drop-shadow(0 0 0 #fff) drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff);
+  }
+  /* the pin waiting for its name, the place's own drop: grabbed to move it */
+  :global(.sat-naming) {
+    cursor: grab;
+  }
+  /* the pin following the pointer while the drop is armed: the click goes through it.
+     Pale on its content: the engine writes the mark's own opacity inline */
+  :global(.sat-ghost) {
+    pointer-events: none;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+  }
+  :global(.sat-ghost > *) {
+    opacity: 0.6;
+  }
   .map-bar {
     position: absolute;
     top: 12px;
@@ -3513,20 +3872,38 @@
     align-items: center;
     gap: 3px;
   }
-  .place-save {
-    display: flex;
-    align-items: stretch;
+  .place-drop {
+    white-space: nowrap;
   }
-  .place-save-main {
+  /* Save place and its arrow, one button in two parts as Capture's is */
+  .place-split {
+    display: inline-flex;
+  }
+  .place-split > .place-drop {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
   }
-  .place-save-edit {
+  .place-more {
+    padding-inline: 6px;
+    border-left: 1px solid var(--border);
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
-    border-left: none;
-    padding-left: 8px;
-    padding-right: 8px;
+  }
+  .place-more.on {
+    border-color: var(--accent);
+    color: var(--text-1);
+  }
+  /* armed: the accent edge says each click on the map now drops one */
+  .place-drop.on {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--text-1);
+  }
+  .drop-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--scene);
   }
   .btn-toggle {
     white-space: nowrap;
@@ -3613,6 +3990,11 @@
   }
   .captures.collapsed .cap-head .label {
     writing-mode: vertical-rl;
+  }
+  /* the arrow alone, so the guide can point at it */
+  .cap-open {
+    display: grid;
+    place-items: center;
   }
   .count {
     font-size: var(--fs-xs);

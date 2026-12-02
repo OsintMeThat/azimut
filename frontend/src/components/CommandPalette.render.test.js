@@ -8,6 +8,7 @@ vi.mock('../lib/api.js', () => ({ api: { get } }));
 const { caseState, uiState, registerCaseChangeGuard } = await import('../lib/state.svelte.js');
 const { loadEntityTypes } = await import('../lib/entityTypes.svelte.js');
 const { holdsUnsaved } = await import('../lib/backButton.js');
+const { noteDock, setDockOpen } = await import('../lib/notes/noteDock.svelte.js');
 const { default: CommandPalette } = await import('./CommandPalette.svelte');
 const { default: CaseChangeGuard } = await import('./CaseChangeGuard.svelte');
 
@@ -67,6 +68,11 @@ beforeEach(async () => {
       return { items, total: items.length };
     }
     if (url.pathname === '/api/cases/case-b') return CASES[1];
+    if (url.pathname.endsWith('/notes/search')) {
+      return url.searchParams.get('q') === 'mast'
+        ? { items: [{ id: 'note-a', title: 'Harbour observations', folder: 'Harbour', line: 4, snippet: 'The mast is red.' }], total: 1 }
+        : { items: [], total: 0 };
+    }
     throw new Error(`Unexpected request: ${path}`);
   });
   await loadEntityTypes();
@@ -86,6 +92,54 @@ afterEach(() => {
   target?.remove();
   document.body.innerHTML = '';
   vi.useRealTimers();
+});
+
+describe('Go to, inside the notes', () => {
+  it('finds words a note holds and opens it on their line', async () => {
+    await show();
+    await search('mast');
+    expect(document.querySelector('[aria-label="In notes"]')).not.toBeNull();
+    const row = options().find((node) => node.textContent.includes('The mast is red.'));
+    expect(row).toBeDefined();
+    row.click();
+    await settle();
+    expect(uiState.openNotebook).toEqual({ noteId: 'note-a', line: 4 });
+    expect(uiState.tool).toBe('notebook');
+  });
+});
+
+describe('Go to, in the guide', () => {
+  it('lists what the guide says and opens the guide there', async () => {
+    uiState.guide = null;
+    await show();
+    await search('share a case');
+    expect(document.querySelector('[aria-label="In the guide"]')).not.toBeNull();
+    const row = option('Share a case');
+    expect(row.textContent).toContain('Guide · Start here · tip');
+    row.click();
+    await settle();
+    expect(uiState.guide).toEqual({ at: null, place: { step: 0, item: 'start', tool: null, path: [] } });
+    uiState.guide = null;
+  });
+
+  it('asks the guide nothing below three letters', async () => {
+    await show();
+    await search('al');
+    expect(document.querySelector('[aria-label="In the guide"]')).toBeNull();
+  });
+});
+
+describe('Go to, the note on the side', () => {
+  it('opens the note on the side, found by what it does', async () => {
+    setDockOpen(false);
+    await show();
+    await search('pin');
+    option('Note on the side').click();
+    await settle();
+    expect(noteDock.open).toBe(true);
+    expect(uiState.tool).toBe('media');
+    setDockOpen(false);
+  });
 });
 
 describe('Go to', () => {
@@ -130,6 +184,8 @@ describe('Go to', () => {
   it('walks results with the arrows and opens with Enter', async () => {
     await show();
     await search('proof');
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await settle();
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
     await settle();
     expect(options().filter((node) => node.getAttribute('aria-selected') === 'true')).toHaveLength(1);
@@ -210,7 +266,8 @@ describe('Go to', () => {
     document.body.append(trigger);
     trigger.focus();
     await show();
-    const signals = get.mock.calls.map(([, options]) => options.signal);
+    // the queue is the case's own read, shared with the sidebar: only searches are cancelled
+    const signals = get.mock.calls.filter(([path]) => !path.endsWith('/scenes/queue')).map(([, options]) => options.signal);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await settle();
     expect(document.querySelector('[role="dialog"]')).toBeNull();

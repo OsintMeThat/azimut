@@ -8,25 +8,36 @@ The extension sends the screenshot and page URL. Azimut parses supported sites,
 coordinates, place names and imagery dates, so URL-format fixes ship with the
 app.
 
-It supports six flows:
+One press on its toolbar button (or Alt+Shift+A) opens what the page is for: on a
+supported map site, a panel over the map; on any other page, the case's note
+beside it; on Azimut's own tab, nothing, since the press is what lets the app
+capture that tab. Until the extension is paired, the button opens the pairing
+instead (see Pair).
 
-- On a supported map site, the popup can capture a selected area or save its
-  coordinates as a place. A capture can carry a scale bar and a north arrow,
-  ticked in the popup and remembered from then on; the app draws them, from the
+It supports seven flows:
+
+- On a supported map site, the panel's **Capture an area** draws a selection and
+  files it. A capture can carry a scale bar and a north arrow, ticked on the
+  selection's own bar and remembered from then on; the app draws them, from the
   zoom and the pixel ratio the grab was taken at. Most of these sites write no
-  rotation into their URL, so the needle waits for a bearing in the field above
+  rotation into their URL, so the needle waits for a bearing typed on that bar
   rather than pointing at a guess.
-- On a 2D map, it can draw Azimut's own tools over the site: measure, media
-  pins, sun and moon, a search grid, the case's own images and videos held over
+- On a 2D map, the same panel draws Azimut's own tools over the site: measure,
+  points, sun and moon, a search grid, the case's own images and videos held over
   the map, and NASA FIRMS fire detections laid over whatever that map is
-  showing.
-- On another page, it can save the URL and title as a bookmark without
-  downloading the page.
+  showing. It lists the case's scenes still to geolocate, and drops numbered leads
+  for the one being geolocated.
+- Beside any page, a panel holds a note of the case. Its Add (+), a right-click
+  or Alt+Shift+S cites the page or the post, quotes the words selected on it with
+  a link back to them, or puts a capture of an area of a map into the note. Its
+  **Save this page** files the page as a bookmark, without downloading it.
+  Alt+Shift+N opens it from any page, and the map panel's note button from a map.
 - On Azimut's Google basemap, the in-app Capture button requests the current
   tab image without a screen-share prompt.
-- When Geo Report publishes, it can open X or Bluesky with the thread already
-  typed and the proof attached. It never presses Post: the composer is left
-  filled, and publishing stays a human act.
+- When Post publishes, it can open X or Bluesky with the thread already
+  typed and the proof attached, or open the reply box under the source post. It
+  never presses Post: the composer is left filled, and publishing stays a human act.
+  Once you have sent it, it offers Azimut the link of your post.
 - When Reverse Search opens an engine, it can hand the picture to the engine's
   own uploader, so the search runs on the press you already made.
 
@@ -99,13 +110,15 @@ than hidden:
 
 ## Map tools
 
-**Draw tools over this map**, in the popup, opens a panel over the site you are
-on. Press it again to close it. Six tools share it:
+The toolbar button opens a panel over the map you are on. Press it again to close
+it. Its header holds the case, a dot that turns green once what it draws sits on
+the ground (its tooltip says why when it does not), the note, the link and the
+fold. **Capture an area** comes first, then the scenes to geolocate, then six tools:
 
 | Tool | What it does |
 |---|---|
 | Measure | Distance along a clicked path, or the area it encloses. Same formulas and same wording as the app. |
-| Points | Draws one of the case's three positions (its located media, its places, its captures) on the map, and files a new point. |
+| Points | Draws the case's places and its located media on the map, each switched on or off on its own, and files a new point under the name you give it. While a scene is geolocated it drops leads instead. |
 | Sun & moon | Plants a point and draws the day's sun and moon arcs around it, with a date and an hour slider. |
 | Grid | Drags a box or clicks out a shape, cuts it into metric cells, and marks each cleared or flagged. The grid is saved into the case and opens in the app's own Grid Search. |
 | Refs | Floats an image or a video from the case over the map, to compare against the imagery while you pan. |
@@ -113,9 +126,46 @@ on. Press it again to close it. Six tools share it:
 
 Only the open tool draws, and pressing it again puts it down: the map goes back to
 being a map. What you told a tool stays in it: a measured path, a planted point,
-an open sweep all come back when you pick it up again. Reference windows and the
-fire layer are the exceptions: the windows are not on the map, and the fires are
-ground rather than drawing, so both stay while you measure over them.
+an open sweep all come back when you pick it up again. Reference windows, the
+fire layer and the leads of the scene being geolocated are the exceptions: the
+windows are not on the map, the fires are ground rather than drawing, and the leads
+are the scene's rather than a tool's, so all three stay while you measure over them.
+
+**Scenes to geolocate.** A case whose videos or pictures hold scenes kept in Inspect
+or marked in the app, and not yet taken up by a proof, lists them under Capture,
+by file as the app's To-do does: the time, the label, and whether captures were
+gathered for it. The list stays open while no scene is being geolocated, and folds
+to one row behind the scene's pill while one is. **Geolocate** tells the app
+which scene this map is for and holds the scene's video over the map, paused on
+the scene, which is marked on the bar in the colour Inspect gives it: a band for
+a passage, a pin for an instant. A pill then names the scene in its colour and
+counts its captures, the moment the app says one landed; its ✕ stops, and **Make the
+proof** brings the Azimut tab to the front on its proof chooser, or opens one when none
+is open. Three small links beside the scene's name do the same for Inspect on the
+scene, and for Satellite and Horizon on the spot this map shows.
+While it lasts, the app attaches every capture filed in the case to that scene,
+the panel's included, and the capture's report says "Attached to" it. A scene
+started from the app shows the same pill here, and pressing the pill brings its
+video up. A picture marked to geolocate reads "Whole picture" and is held over the
+map as a picture, with nothing on a bar. A case with no scene to geolocate shows
+nothing new.
+
+**Leads.** While a scene is geolocated, Points' **Drop a lead** turns each click on
+the map into a lead for it: a spot it may be, numbered, drawn in the scene's colour
+whatever tool is open, and kept with the scene rather than among the case's places.
+The drop stays armed for the next one until its button or Esc puts it down, and the
+pin under the pointer is the next lead, with its number. Drag a
+lead to move it, click it to show its name. The app erases a scene's leads
+when it is given up or a proof takes it up.
+
+**What the scene gathered.** Pressing the pill's counts opens it under the pill, as
+the app's pill does: the leads (a press moves this map onto one, × deletes it), the
+map captures, the frames of the video's Inspect strip inside the scene and its
+collages, or the picture for a picture scene, each with its thumbnail. A capture
+goes to the case Trash once the panel has said what else in the case uses it; a
+frame leaves the strip, its picture saved to the case staying in Media. Collages are
+deleted in Collage. Each of these reaches the scene being geolocated and nothing else
+of the case.
 
 **Link the view** with the chain button in the panel's header. It puts this map on
 one camera with the other linked maps: other panels on other sites, and the app's
@@ -163,6 +213,8 @@ over a map must never end up inside the evidence.
 and ordered by the app rather than by this tab: what crosses is one page of a case,
 never the case. A video plays in the window in a small player of its own: frame
 steps at the clip's own rate, slow motion, sound, and a frame kept as a picture.
+A video held for the scene being geolocated has a pin in the scene's colour, beside
+the frame steps, that goes back to where the scene starts.
 
 Two limits worth knowing. A reference has to be **under 512 MB**, and it crosses in
 pieces, so a long clip opens the way it does in the app's own Satellite tab: the
@@ -228,15 +280,20 @@ the several addresses it writes during one zoom. Dimmed means "not right now",
 which is the honest thing for a tool whose output ends up in a case file.
 
 **Saved points are drawn without their names.** Point at a mark to read it, click
-to keep it open. Points at the same spot merge into one counted mark, the way the
-app's own Saved layer merges them.
+to keep it open. Points at the same spot merge into one counted mark.
 
-**One position is drawn at a time**, the same three the app's Saved panel offers
-and in the same order: the located media the case collected, the places dropped
-by hand, the captures taken of them. The panel opens on the media, and switching
-position reads that position, because a file carries no coordinates of its own and is
-not in the index the other two come from. Filing a point goes to Places, so the
-point just filed is drawn rather than swallowed.
+**Places and Media are two layers**, as on the app's map: the places dropped by
+hand and the located media the case collected, both drawn from the start and each
+put away or back with its own button. Each is read on its own, because a file
+carries no coordinates of its own and is not in the index places come from.
+Captures are not drawn: they are pictures of a map. Filing a point puts Places
+back if it was away, so the point just filed is drawn rather than swallowed. A place
+is the app's drop, in the colour its card in the app gave it, red without one.
+
+**Placing a point** is one click. Once **Place a point** is pressed, a faint pin
+follows the pointer over the map where the click will land; the click puts the
+point there, you name it, and **File it** files it and ends the drop. Esc ends it
+too.
 
 **The case stays in step, in every window onto it.** Save a point in the app and
 it appears here; mark a cell here and it appears in the app's own Grid Search and
@@ -282,22 +339,130 @@ keep their width and some of them do not, and no address bar says which. The las
 four window shapes are kept per site, so going back to one you have already
 measured places the drawing again without asking.
 
+## Notes panel
+
+The toolbar button, pressed on any page that is not a map, opens a note of the
+case beside the page: Chrome's side panel, Firefox's sidebar. **Alt+Shift+N**
+opens it from any page, maps included, and so does the note button in the map
+panel's header in Chrome. Firefox opens its sidebar only from a press on the
+browser itself, so there the button says to use the shortcut or Firefox's own
+sidebar. The browser's own close button folds it away, and it opens on the same
+note next time. In Firefox it is also under View → Sidebar.
+
+The panel is Azimut's own note, the one the app shows, not a copy. What you type
+there is in the case at once, and the bar at its top picks the note: Case notes,
+or one of the case's own. The case is the extension's case: the one last picked in
+the map panel or filed into, else the one Azimut has open. Picking a case in the
+map panel opens its note in the panel, and a case picked in the panel is the one
+the map panel and the right-click items file into next.
+
+**Save this page**, over the note, files the page in front into that case as a
+bookmark: a saved link, with nothing downloaded. It reads the tab as Add does, so
+a tab the browser keeps from the extension asks for the same permission first.
+
+While a note is open, three items join the right-click menu on every web page:
+
+| Item | What lands in the note |
+|---|---|
+| Cite this page | A chip for the case's item at that address, or a bookmark filed for it. Nothing is downloaded. It reads **Cite this post** on a post on X, Bluesky, Telegram, Instagram, TikTok, Facebook or Reddit. |
+| Quote the selection | The words as they are, linked to the passage itself, then the page's chip. The link opens the page scrolled to the words and highlights them (Chrome, and Firefox 131 or later). |
+| Capture into the note | The area selection the map panel's Capture draws: the rectangle you drag is filed into the case the way Capture files one, then put in as a picture. Esc, on the page or in the panel, puts nothing. |
+
+The note's **Add (+)** offers the same three first, under *From this tab*: *This
+map* on a map site, *This page* (or *This post*), and *The passage selected* with
+its first words, greyed until words are selected. Under them sit the note's own
+additions, such as *A source…*. **Alt+Shift+S** captures the map in front into the
+note too. The note's toast says what went in, and its Undo takes it out again.
+
+Two limits, and both are rules rather than bugs:
+
+- **Add needs one permission, asked once.** A browser opens a tab to an extension
+  only when you point the extension at it: a right-click item, the toolbar button
+  or its shortcut. A press in a side panel is none of those. So the first time Add
+  needs the page in front, it asks the browser to let Azimut read every site, and
+  the browser shows its own prompt. Where the browser will not ask from inside the
+  note (Firefox), the panel shows *Allow* on a line above the note instead. With
+  it, Add works on every page. Without it, the right-click items and Alt+Shift+S
+  still work everywhere. The extension's options say when it is given and take it
+  back. It is optional, so installing or updating the extension never asks for it.
+- **Captures are for maps**, as everywhere in Azimut. On another page, Capture into
+  the note says "Captures are for map sites. Cite this page instead."
+
+The extension reads a page only when you add from it, right-click it or press the
+shortcut, and hands its address, title and selected words to the local app. The app names the source from the address
+alone and fetches nothing. Citing and quoting need no pairing, since the panel is
+the app's own page; a capture does, like every capture.
+
 ## Pair (external sites only)
 
-1. Azimut → **Settings → Capture extension** → copy the pairing token.
-2. Extension options (right-click the toolbar icon → Options) → paste the
-   token → **Save & test**.
+Until it is paired, the toolbar button opens the pairing:
+
+1. Azimut → **Settings → Capture extension** → copy the pairing token. Pressed on
+   Azimut's own tab, the pairing's **Open it** goes straight there.
+2. Paste the token → **Pair**. A token the app turns down is not kept, so the
+   button goes on offering the pairing until one is taken.
+
+Once paired, the pairing offers what the press was for (the tools on a map, the
+note anywhere else), and the button opens that from then on. The extension's
+options (right-click the toolbar icon → Options) change the address or the token
+later.
 
 The token allows this extension to file captures through the local Azimut
 server, to read back the media and proofs a thread attaches, and, for the map
-tools, the points, search grids, images and videos of the case you pick. Rotate it in
+tools, the points, search grids, images, videos and scenes to geolocate of the
+case you pick, with the leads, captures and frames the scene being geolocated
+gathered. Rotate it in
 Settings to revoke existing pairings.
 
 ## Fill the composer
 
-Geo Report's **Publish** opens the site's full composer, types each post of the
+Post's **Publish** opens the site's full composer, types each post of the
 thread and attaches its pictures. Nothing is posted: the composer is left filled
 and the button is yours.
+
+**The banner.** While it works, the tab shows a small Azimut card in its top right
+corner with the step under way: *Filling your post…*, *Bringing the pictures from
+Azimut…* while the files come from the case, then *Post 2 of 3…* and *Adding
+pictures 2 of 4…*. It ends on *Ready. Check it, then press
+Post.* (or *Reply*), which fades after six seconds, or on *Stopped:* and the reason,
+which stays until you close it, with *The rest is on your clipboard.* when the
+extension put it there. A reply of several posts waits on your Reply in the words of
+the notification. The card takes no click but its own ×, presses nothing on the page,
+and shrinks to a dot once you type in the composer; press the dot to read it again.
+It runs with the filling, so it asks for no permission of its own.
+
+**Pictures' descriptions** stay yours to add. With Post's **Alt text** box ticked,
+press **Copy** beside a picture's text and paste it into the picture's description
+in the composer (X's *Add description*, Bluesky's *ALT*).
+
+**Reply under the source** opens the source post's own page instead, presses its
+reply button and fills the reply box that opens, the thread under it. Only an X
+status or a Bluesky post address is taken. Without the extension, X still opens its
+own reply page with the first post typed and the proof on your clipboard; Bluesky
+has no such page, so there the post is copied for you to paste.
+
+X's reply box takes one post, so a reply of several goes out one press per post.
+The extension fills post 1 and says *Post 1 of 3 is ready*. You press Reply; it
+opens the reply you just sent, presses its reply button and fills post 2 under it,
+and so on to the last. It stops, and says so, if no reply comes within 10 minutes,
+if the tab is closed or leaves the site, or if a step fails; the posts not yet sent
+are on your clipboard. Where a reply box does offer a next post, the whole thread
+goes into that one box.
+
+**The link of what you sent.** After you press Post or Reply, X says so in a toast
+whose View links to your post. The extension reads that link on the tab it opened,
+and takes it only when its handle is the account signed in on that page and its id
+says it was made in the last five minutes. Azimut then offers it for the post's
+link, and keeps it only if you say so. For a thread it is the first post's link,
+for a reply the first reply's. On Bluesky this works only where the page shows a
+link to the post and names your account; otherwise nothing is sent.
+
+**Where it stopped.** When a hand-off stops short, the notification says why, and
+Azimut gets a short report to paste into a bug report: the extension version and the site,
+the step (`open-reply`, `fill-1`, `add-2`, `catch-link`), how many nodes each of the
+extension's selectors found there, and the test ids of the buttons in the dialog. It
+holds no word of the page, no handle, no post and no address beyond the site. The
+same lines go to the extension's console (`about:debugging` → This Firefox → Inspect).
 
 There is one switch and it is in the app: **Settings → Publishing → Let the
 extension fill the composer**, on by default. Nothing to set here.
@@ -337,11 +502,13 @@ image is on your clipboard either way.
 | Permission | Why |
 |---|---|
 | `activeTab` | Reads the current URL and captures the tab only after you click the extension. |
-| `scripting` | Shows the area-selection overlay, draws the map tools panel, fills a composer you allowed, and hands an image to an engine you opened. |
+| `scripting` | Shows the area-selection overlay, draws the map tools panel, fills a composer you allowed and shows how far it got there, and hands an image to an engine you opened. |
 | `storage` | Stores the local app URL, pairing token and last-used case. |
-| `notifications` | Reports an area capture after the popup closes. |
+| `notifications` | Reports an area capture once it is filed, says how far a hand-off to X or Bluesky got, and why the tools or the note could not open. |
+| `contextMenus` | Adds Cite, Quote and Capture to the right-click menu while a note is open in the panel. Firefox reads it as `menus`. |
+| `sidePanel` | Shows the notes panel in Chrome. Firefox has its own key for it, `sidebar_action`, and each browser ignores the other's with a warning. |
 | `http://127.0.0.1/*`, `http://localhost/*` | Connects to the local Azimut app. |
-| `https://x.com/*`, `https://twitter.com/*`, `https://bsky.app/*` | Types a prepared thread into the composer, when Azimut asks. Never reads those pages, never posts. |
+| `https://x.com/*`, `https://twitter.com/*`, `https://bsky.app/*` | Types a prepared thread into the composer, when Azimut asks, then reads the link of the post you sent on that tab. Never posts. |
 | `https://lens.google.com/*`, `https://www.google.com/*`, `https://yandex.com/*`, `https://www.bing.com/*`, `https://tineye.com/*` | Gives a prepared image to the engine's uploader, when Azimut asks. Never reads those pages. `www.google.com` is there because Lens redirects to it. |
 
 The in-app Capture button may require one initial toolbar click for a new tab.

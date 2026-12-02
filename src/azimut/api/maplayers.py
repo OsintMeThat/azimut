@@ -38,6 +38,7 @@ from ..engine import layerediting
 from ..engine import layerexports
 from ..engine import layerlinks
 from ..engine import maplayers as layer_engine
+from ..engine import sheetmap
 from ..workspace import CaseError
 from .cases import delete_by_path, get_case
 from . import events
@@ -153,6 +154,8 @@ class MarkerFields(BaseModel):
     confidence: str | None = Field(default=None, max_length=20)
     #: Whose work a copied feature is, said in the credits of a plate that draws it.
     credit: str | None = Field(default=None, max_length=layerediting.MAX_CREDIT)
+    #: The file, capture or proof of the case its card shows, by its id; "" or null takes it off.
+    picture: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
     line_width: float | None = Field(default=None, allow_inf_nan=False)
     line_dash: str | None = Field(default=None, max_length=10)
     line_arrow: str | None = Field(default=None, max_length=10)
@@ -172,7 +175,7 @@ IconKey = Annotated[str, Field(pattern=r"^([0-9a-f]{16})?$")]
 
 def _layer_name(value: str | None) -> str | None:
     """The layer a point's own icon is copied from, named the way a save names it."""
-    return layout.slugify(value, "Layer") if value else None
+    return layout.existing_stem(value, "Layer") if value else None
 
 
 class MarkerIn(MarkerFields):
@@ -223,6 +226,8 @@ class MarkerUpdateIn(MarkerFields):
     #: The pictogram it wears, "" taking it off; a symbol picked takes it off too.
     icon: IconKey | None = None
     icon_from: str | None = Field(default=None, max_length=200)
+    #: Where a line's or an area's name is written, `[lon, lat]`, checked by the engine; null puts it back.
+    label_at: list[Any] | None = Field(default=None, max_length=2)
 
     @field_validator("symbol")
     @classmethod
@@ -527,6 +532,36 @@ def add_layer_shape(case_id: str, name: str, body: ShapeIn) -> dict[str, Any]:
         return layerediting.add_shape(get_case(case_id), _stem(name), **body.model_dump())
     except layer_engine.LayerError as exc:
         raise _refused(exc) from exc
+
+
+class SheetUpdateIn(BaseModel):
+    #: Every point back as the sheet says, the analyst's own edits to them dropped.
+    replace: bool = False
+
+
+class SheetUndoIn(BaseModel):
+    token: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/{case_id}/map-layers/{name}/sheet")
+def update_from_sheet(case_id: str, name: str, body: SheetUpdateIn) -> dict[str, Any]:
+    """Bring a layer made from a sheet level with it, in one change (`engine/sheetmap.update`)."""
+    try:
+        answer = sheetmap.update(get_case(case_id), _stem(name), replace=body.replace)
+    except (sheetmap.SheetMapError, layer_engine.LayerError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    events.publish({"type": "saved", "case_id": case_id})
+    return answer
+
+
+@router.post("/{case_id}/map-layers/{name}/sheet/undo")
+def undo_sheet_update(case_id: str, name: str, body: SheetUndoIn) -> dict[str, Any]:
+    try:
+        answer = sheetmap.undo(get_case(case_id), _stem(name), body.token)
+    except (sheetmap.SheetMapError, layer_engine.LayerError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    events.publish({"type": "saved", "case_id": case_id})
+    return answer
 
 
 @router.get("/{case_id}/map-layers/places/{place_id}/usage")
@@ -877,4 +912,4 @@ def _stem(name: str) -> str:
     the file is found by running it through the same rule that wrote it, rather
     than by trusting the string as a path.
     """
-    return layout.slugify(name, "Layer")
+    return layout.existing_stem(name, "Layer")

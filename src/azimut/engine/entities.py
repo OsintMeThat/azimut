@@ -100,6 +100,7 @@ are disposable.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -293,6 +294,9 @@ class Attr:
     #: Legacy fields remain readable without staying writable. A write may retain
     #: the exact stored value, but creation and edits cannot introduce a new one.
     editable: bool = True
+    #: The word shown beside a read-only value: where it comes from. Empty reads
+    #: as a legacy field ("Older field").
+    aside: str = ""
 
 
 @dataclass(frozen=True)
@@ -537,6 +541,16 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                hint="a file the case collected: image, video, audio or document"),
     EntityType("capture", "Capture", COLLECTED, "satellite", ATTESTATION,
                hint="a map screenshot, with the provider and view it was taken from"),
+    # Someone's post on X or Bluesky, kept so a note can draw it (`engine/socialposts.py`):
+    # its words, who posted it and when in its record, its pictures and videos as media of
+    # the case. Gathered, not written, and a wrapper round those media and words, as a
+    # bookmark is round its page. The words are kept as fetched, never typed.
+    EntityType("social-post", "Social post", COLLECTED, "external", ATTESTATION,
+               hint="a post from X or Bluesky, kept with its words, author and pictures",
+               attrs=(
+                   Attr("archive_url", "Archived copy", kind="url",
+                        hint="a snapshot that survives the post being deleted"),
+               )),
     # -- documents ------------------------------------------------------------
     # `when` is the one fact a proof states that its own pixels cannot: the file
     # it rests on may carry no date at all, and the date a video was uploaded is
@@ -553,6 +567,16 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                    # it is what makes a stated day that place's day on the Timeline.
                    Attr("when_zone", "Time zone", kind="timezone",
                         hint="the zone the date was stated in"),
+                   # Every panel carries its own credit on its face, so the footer
+                   # prints them only when asked; the proof keeps them here, written
+                   # by each save (`api/proofs.save_proof`), never typed.
+                   Attr("imagery_credits", "Imagery credits", editable=False,
+                        aside="From the panels",
+                        hint="the credits the panels' imagery asks for"),
+                   # Where the analyst published it. A report links the proof there
+                   # and names it under the picture (`engine/notes_pdf.py`).
+                   Attr("posted_url", "Posted at", kind="url",
+                        hint="where you published this proof, on X or elsewhere; a report links to it"),
                )),
     EntityType("post", "Post", DOCUMENT, "post", DELIVERABLE,
                hint="a prepared thread or report, saved rather than published"),
@@ -604,11 +628,17 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
     # filed it — the extension is on the page, so the server stamps the moment it
     # was seen — and are not declared here: a declared attr is a field an analyst
     # fills, and neither of those is typed. What is typed is the archived copy,
-    # once someone has made one, and how much the source is worth.
+    # once someone has made one, how much the source is worth, and who put the page
+    # up and when, for a post whose address names neither (an Instagram post, a
+    # YouTube video): the sources list writes `@name on Instagram, post, 4 January
+    # 2026` from them. Archive every link fills the day from the page's copy when the
+    # page states one, never over a day the analyst typed.
     EntityType(
         "bookmark", "Bookmark", DOCUMENT, "bookmark", ATTESTATION,
         hint="a page the case points at, stored as a link rather than a copy",
         attrs=(
+            Attr("author", "Author", hint="who posted or wrote it: an account such as @name, or a person"),
+            Attr("published_at", "Published", kind="temporal", hint="the day the page or the post went up"),
             Attr("archive_url", "Archived copy", kind="url",
                  hint="a snapshot that survives the page being taken down"),
             Attr(
@@ -616,6 +646,27 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                 hint="how much this source is worth in general, never how sure one claim is",
                 kind="choice", options=RELIABILITY_GRADES,
             ),
+        ),
+    ),
+    # A book or a report a note cites, printed or online. Written by the analyst, so
+    # every field is declared: a web page's list names it by its author, its title in
+    # italics, its publisher and its year, and the words citing it open that entry's
+    # card (`notesources.card_entry`). The page cited is written in the sentence.
+    EntityType(
+        "publication", "Book or report", DOCUMENT, "book", ATTESTATION,
+        hint="a book or a report a note cites, with its author, publisher and year",
+        manual=True,
+        attrs=(
+            Attr("author", "Author", hint="who wrote it: a person, or the body that published it"),
+            Attr("publisher", "Publisher", hint="the press or the organization that issued it"),
+            Attr("year", "Year", hint="the year it came out"),
+            Attr("medium", "Kind", kind="choice",
+                 options=(("Book", "Book"), ("Report", "Report"), ("Journal article", "Journal article"),
+                          ("Chapter", "Chapter")),
+                 hint="what it is, as the sources list names it"),
+            Attr("url", "Online at", kind="url", hint="where it can be read online, if it can"),
+            Attr("archive_url", "Archived copy", kind="url",
+                 hint="a snapshot that survives the page being taken down"),
         ),
     ),
     # -- place ----------------------------------------------------------------
@@ -913,6 +964,21 @@ def check_attrs(
         _CHECKS[attr.kind](attr, value)
     if type_ == "place":
         _check_place_precision(attrs, current or {})
+        _check_place_colour(attrs)
+
+
+#: The colour a place's mark is drawn in (the Map tool's key, like ``lat`` and ``lon``):
+#: a code the map can paint, ``#rrggbb``. Absent or empty is the app's pin red.
+PLACE_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _check_place_colour(attrs: Mapping[str, Any]) -> None:
+    """A place's colour is a ``#rrggbb`` code: it is written into the mark's SVG."""
+    value = attrs.get("color")
+    if value is None or value == "":
+        return
+    if not isinstance(value, str) or not PLACE_COLOUR.match(value):
+        raise CaseError("'color' must be a colour code like #e5484d")
 
 
 def _check_text(attr: Attr, value: Any) -> None:

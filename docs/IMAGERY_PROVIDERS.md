@@ -27,12 +27,12 @@
 | Esri Wayback | no | — | yes | yes (a release never changes) | static string, release in provenance |
 | OpenStreetMap | no | — | yes | yes | static string |
 | OpenTopoMap | no | — | yes | yes | static string (CC-BY-SA² ) |
-| Sentinel-2 cloudless (EOX) | no | — | **no** (a year's mosaic, no single date) | yes | EOX's words for the year shown, with its licence |
-| **Mapbox Satellite** | yes | access token in URL | yes | yes¹ | `© Mapbox © OpenStreetMap` (+ Maxar) |
+| Sentinel-2 cloudless (EOX) | no | — | **no** (a year's mosaic, no single date); filed only as a note map's ground | yes | EOX's words for the year shown, with its licence |
+| **Mapbox Satellite** | yes | access token in URL | yes | yes¹ | `© Mapbox © OpenStreetMap © Maxar` (Mapbox's attribution rules for a satellite style) |
 | **Google Satellite** | yes | **session token** | yes (flattened+attributed only) | **NO** | dynamic copyright from viewport endpoint |
 | **Google Satellite (Maps JS)** | yes | key in script URL⁴ | screen crops only (user-initiated grab, attribution burned) | n/a (widget) | `Map data © Google` + the widget's own credits |
-| **Sentinel-2 (Sentinel Hub)** | yes | instance ID in URL³ | yes | yes | `© Copernicus Sentinel data {year}` |
-| **Sentinel-1 radar (Sentinel Hub)** | yes, plus a radar layer | instance ID in URL³ | yes | yes | `© Copernicus Sentinel data {year}` |
+| **Sentinel-2 (Sentinel Hub)** | yes | instance ID in URL³ | yes | yes | `Contains modified Copernicus Sentinel data {year}` (§ Copernicus credit) |
+| **Sentinel-1 radar (Sentinel Hub)** | yes, plus a radar layer | instance ID in URL³ | yes | yes | `Contains modified Copernicus Sentinel data {year}` (§ Copernicus credit) |
 
 ¹ Display + static-image capture with attribution is permitted; plan-level
 caching/redistribution limits vary, so the cache stays modest (30-day TTL) and
@@ -48,7 +48,8 @@ zooms with a constant "max zoom layer = 17" placard. It is registered in
 so it is never requested. Verified 2026-07.
 
 ³ Open data under the Copernicus free, full and open licence. It requires
-attribution, so no capture or cache restriction. The constraint is quota, not law.
+attribution (§ Copernicus credit), so no capture or cache restriction. The constraint
+is quota, not law.
 The instance ID is the **whole credential**: OGC needs no OAuth token on top of it
 (verified 2026-07: a wrong id answers `400 Invalid instance id`, never a 401). It
 is still the user's quota identity, so it lives in `api_keys` like any other key.
@@ -56,6 +57,72 @@ is still the user's quota identity, so it lives in `api_keys` like any other key
 ⁴ A Maps JS key is client-side **by design** (referrer-restricted, not secret), so
 shipping it to the browser in the loader URL is intended. Every
 other key is a tile key, and stays server-side behind the proxy.
+
+## Copernicus credit
+
+The wording lives once a side: `engine/copernicus_credit.py` and
+`frontend/src/lib/copernicusCredit.js`.
+
+| Data | Credit written | Where it is composed |
+|------|----------------|----------------------|
+| Sentinel-2 and Sentinel-1 the app renders: maps, captures, figures, Detect's evidence, Compare and evolution exports, plates, Horizon's near ground, the globe | `Contains modified Copernicus Sentinel data {year}` | a provider variant (`engine/tiles.py`), `datedCredit(attribution, id)` on the front |
+| A Copernicus Browser screenshot of a Sentinel collection (`S1_…`, `S2_…`, `S3…`, `S5_…`) or of none named | the same, its year from the address's `toTime` | `api/ingest.py screenshot_credit` |
+| A Copernicus Browser screenshot of a Land service product (`COPERNICUS_CLMS_…`) | `Contains modified Copernicus Service information {year}` | the same |
+| A Copernicus Browser screenshot of the Copernicus DEM (`DEM_COPERNICUS…`) | `Copernicus Browser · ` and the DEM licence's notice | the same |
+| A Copernicus Browser screenshot of Landsat | `Copernicus Browser · Landsat image courtesy of the U.S. Geological Survey`, as the USGS asks | the same |
+| A Copernicus Browser screenshot of anything else (contributing missions) | `Copernicus Browser`, its own credits riding in the pixels | the same |
+| Sentinel-2 cloudless (EOX) | EOX's sentence, which already holds the notice | `engine/cloudless.py` |
+| Terrain heights (Mapterhorn, built on Copernicus GLO-30 and national surveys) | on a map's corner `© Mapterhorn`, as Mapterhorn's own examples write it, its attribution page linked; on a picture drawn from the relief and exported or filed (Horizon's pictures, a tilted capture, a plate with relief) `© Mapterhorn (mapterhorn.com/attribution), produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved` | `engine/terrain.py` (`published`), `copernicus_credit.DEM` |
+| What a picture may be used for, per free source | Settings → Imagery → *Free imagery* says it once, always visible and never as a pop-up: Esri allows personal use, internal work, a report or presentation for a client, academic papers and one's own marketing, anything else (a news article) needing its permission; EOX cloudless is CC BY 2016, CC BY-NC-SA from 2018; OpenStreetMap is ODbL with its copyright page in print | `lib/imageryTerms.js` |
+| Terrain fallback (AWS Terrain Tiles, Mapzen) | on a picture, the Required attribution its licence page lists, word for word: the global sources always, a regional one (ArcticDEM, Australia, Austria, Canada, EU-DEM, Mexico, New Zealand, Norway, the United Kingdom) only when the ground the fallback read touches its region, a generous box each; the whole list when the ground is unknown | `terrain.MAPZEN_REQUIRED`, `MAPZEN_COVERS`, `mapzen_published` |
+| A capture copied out of the case (Media Library → Export) | its credit, dated by its imagery as every figure prints it, in a band under the picture and in the PNG's `Copyright` field; the case's own file untouched. A capture whose credit is burned already (Google, the extension's) and a file with none leave as they are | `api/media.py export_credit`, `credited_png` |
+
+- **Always the modified form.** Every Sentinel picture here is rendered from its
+  bands by a script, reprojected and compressed, so "Copernicus Sentinel data
+  [Year]" (unmodified) is never written. The notice carries no "©".
+- **The year is the data's.** A pass names its year, a window across New Year both
+  (`2025-2026`), an evolution sheet the span of its pictures. A map with no window
+  (the declared fallback) has no date and says no year rather than a wrong one. The
+  provider list sends the notice undated; the id a map draws names its window and
+  dates it.
+- **No "Sentinel Hub".** The tiles come from the Copernicus Data Space Ecosystem's own
+  Sentinel Hub (`sh.dataspace.copernicus.eu`), whose terms send Sentinel data to the
+  legal notice. "Processed by Sentinel Hub" is what Sentinel Hub's commercial service
+  (sentinel-hub.com) asks of its own customers.
+- **Long credits wrap.** A footer drawn on a picture (Compare, evolution, Horizon,
+  a proof) breaks its credits onto more lines and grows to hold them
+  (`lib/creditLines.js`); it never squeezes them narrower.
+- **A proof keeps its imagery's credits.** Each panel's capture carries its credit on
+  its face; the proof's footer stays *Composed with Azimut* unless the analyst writes
+  their own. The panels' credits, read as the notice where they are Copernicus, are
+  kept with the proof (its Details, the PNG's metadata, Post, a note's credit
+  line and Sources). A crop that cuts a capture's credit band leaves the proof without
+  a visible credit: the footer's **Imagery credits** box adds them after its line.
+- **Older pictures keep their words.** Captures filed with "© Copernicus Sentinel data
+  / Sentinel Hub" and its variants keep them on disk.
+  `normalise_attribution(text, imagery_day)` reads them as the notice, dated when the
+  day is known, wherever they are listed; every other credit is left as it was.
+
+Sources, read 2026-11-05:
+
+- European Commission, [Legal notice on the use of Copernicus Sentinel Data and
+  Service Information](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice):
+  "'Copernicus Sentinel data [Year]' for Sentinel data" and, "where the Copernicus
+  Sentinel Data and Service Information have been adapted or modified", "'Contains
+  modified Copernicus Sentinel data [Year]' for Sentinel data; and/or 'Contains
+  modified Copernicus Service information [Year]' for Copernicus Service Information".
+- [CDSE FAQ](https://documentation.dataspace.copernicus.eu/FAQ.html), citation format:
+  "If the image in processed in the Copernicus Browser kindly use the phrase
+  'Contains modified Copernicus Sentinel data [YEAR] for Sentinel data processed in
+  Copernicus Browser'", then the legal notice's two forms.
+- [Sentinel Hub Terms of Use](https://www.sentinel-hub.com/tou/), for its own
+  Services: "Contains modified Copernicus Sentinel data [Year] processed by Sentinel
+  Hub".
+- Licence for COP-DEM-GLO-30-F, Article 6(b): adapted data carries "produced using
+  Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+  2014-2018 provided under COPERNICUS by the European Union and ESA; all rights
+  reserved". [Mapterhorn's source list](https://mapterhorn.com/attribution) names
+  GLO-30 with that producer line.
 
 ## Google in the EEA since 2025-07-08
 
@@ -97,11 +164,15 @@ is moved to follow ours on each frame.
   which covers every bearing at once — a rotated W×H rectangle always fits
   inside the circle of its own diagonal. Extra tile renders inside one map load
   are free; the billing is per `google.maps.Map`.
-- **The credit line is moved upright.** Google renders it inside that oversized,
-  turned element, where a bearing would rotate it off screen. It is re-homed
-  into a fixed holder at the bottom right, which is the one part of the layer
-  that does take the pointer, so the terms link stays clickable. If Google's
-  markup ever stops offering that node, the same credit and a terms link are
+- **The credit line and the logo are moved upright.** Google renders them inside
+  that oversized, turned element, where the logo is off screen and a bearing would
+  rotate the credit off too. Both are re-homed into the map's control corners, above
+  the canvas, so they stay readable and their links can be pressed: the credit stacks
+  on the map's attribution at the bottom right, the logo sits on the bottom edge past
+  the scale bar. Its mark is 16 px tall, the floor of the 16 to 19 px Google asks for.
+  In a Compare swipe each map's corners stay on its own side of the line. They arrive one by one after the first tiles, past the last event Google fires, so a
+  `MutationObserver` on Google's element takes them as they appear. If Google's
+  markup ever stops offering the credit node, the same credit and a terms link are
   stated by us instead — the imagery is never shown bare.
 - **Cloned tiles remain off-limits.** Reading them through canvas, html2canvas or
   their URLs is programmatic extraction forbidden by Google's terms. The
@@ -117,7 +188,7 @@ What the screen-pixel route still forces, whatever supplies the frame:
 |---|---|
 | The tab frame covers the whole viewport, including Azimut chrome | `.map-wrap.grabbing` hides the HUD, controls and child reference windows through `:global`. The marker stays because tile captures burn one into their output too. |
 | Browser zoom or resize can make a frame belong to the wrong surface | Validate every frame with `lib/screenCrop.js isRegistered` and the viewport aspect; refuse mismatches. |
-| `captureVisibleTab` needs `activeTab` or `<all_urls>`; host permission is insufficient | One extension click grants `activeTab` for the SPA tab's life. The app explains this once. Never request `<all_urls>`. |
+| `captureVisibleTab` needs `activeTab` or `<all_urls>`; host permission is insufficient | One extension click grants `activeTab` for the SPA tab's life. The app explains this once. `<all_urls>` is only ever the optional permission the notes panel's Add asks for at run time (SPEC §9), never a required one. |
 
 **Provenance:** `framed:true` means lat/lon is the registered crop centre.
 `framed:false` means lat/lon records only the map view used while filing a pasted
@@ -133,18 +204,21 @@ One MV3 extension (Chrome/Edge + Firefox), two flows:
 
 | | Azimut's Maps JS basemap | External map sites |
 |---|---|---|
-| Trigger | the app's own Capture button (bridge content script relays) | toolbar click / `Alt+Shift+A` → popup → drag an area |
+| Trigger | the app's own Capture button (bridge content script relays) | toolbar click / `Alt+Shift+A` → the map panel's Capture → drag an area; or into the note: the panel's Add, a right-click or `Alt+Shift+S` |
 | Sites | localhost only | Google Maps/Earth, Bing, Yandex, OSM, Apple Maps, Zoom Earth, Satellites.pro and Copernicus Browser; endpoint also refuses non-map sites |
-| Metadata | app view (`framed:true`) | parsed only from the URL: coordinates, zoom, bearing, place name and any encoded imagery date; correctable in the popup; may be empty |
+| Metadata | app view (`framed:true`) | parsed only from the URL: coordinates, zoom, bearing, place name and any encoded imagery date; typed in the map panel where the address gives none; may be empty |
 | Filing | same-origin, no pairing | token-gated `POST /api/ingest/screenshot`, CORS limited to extension origins; `/api/events` refreshes open app tabs |
-| Attribution | burned by the app | burned server-side per site (`api/ingest.py ATTRIBUTIONS`), source URL + site + timestamp always in provenance |
+| Attribution | burned by the app | burned server-side per site (`api/ingest.py screenshot_credit`; Copernicus Browser by the collection its address names, § Copernicus credit), source URL + site + timestamp always in provenance. A selection rarely holds the map's own credit strip, and Google's guidelines want the imagery providers it names (Airbus, CNES, Maxar…) with the picture, never cropped out: the overlay reads the strip's `©` texts at the foot of the window and sends them (`screen_credit`), which is burned as the page words it, each part once, the operator named first when it leaves it out (`Google · Images ©2026 Airbus, CNES / Airbus, Maxar Technologies, Données cartographiques ©2026`). Without it the site's own line goes, with the year where the provider writes one (`Map data ©2026 Google`, `Google Earth · ©2026 Google`, `Bing Maps · © 2026 Microsoft Corporation`). OpenStreetMap always gets `© OpenStreetMap contributors, openstreetmap.org/copyright` (its print rule wants the address) and Apple `Apple Maps · Data from TomTom, © OpenStreetMap and other data providers` (its own wording; its web map names providers only behind a link). A lone `©` before a linked name is read with the line it stands in. A Street View panorama is credited `Street View · …` and Yandex `© Yandex`, and both are filed like any capture with a word said once where it was taken (the note's line, the capture's notification): Google's rules keep Street View screenshots out of print and published work, and Yandex allows its maps for personal use only. Nothing is refused: the capture is the analyst's to keep or publish. The extension never fetches a site's tiles; it photographs what the browser already shows. |
 
 The extension only screenshots and sends the URL. Every URL format rule lives in
-`engine/mapsites.py`; the popup prefill is
+`engine/mapsites.py`; the map panel reads the view from
 `GET /api/ingest/parse`, and the POST re-derives site/attribution/metadata
 from the URL itself, trusting the client for nothing but its own corrections.
 The unpacked extension cannot update remotely, while the app can. Keep site
 knowledge in the app so format changes do not require reinstalling the extension.
+The one exception is the list of map hosts (`extension/mapsites.js`): the toolbar
+button decides map or not inside the press, before the app can be asked, and
+`tests/fixtures/map-site-hosts.json` holds both copies to the same answers.
 
 Legal rails, encoded in both the extension and the endpoint: one screenshot per
 explicit user action (nothing schedulable), URL-only metadata, on-screen
@@ -334,8 +408,8 @@ composition that can be arrowed rather than a picture to accept or redo.
 
 One day for every panel, by design: a figure is one acquisition seen several ways.
 Panels of different dates would compare two things at once, which is Compare's job.
-Up to 8 panels, 1–4 per row, each layer once. The footer states the day, the point
-and `Copernicus Sentinel-2 L2A`.
+Up to 8 panels, 1–4 per row, each layer once. The footer states the day, the point,
+`Sentinel-2 L2A` and the Copernicus credit with the day's year.
 
 ### Dates come from WFS, and cost one request
 
@@ -673,7 +747,11 @@ world a year, assembled pixel by pixel from many passes of that year (and of the
 one before, for 2016 and 2018). It is the opposite of what the imagery dating rule
 asks of evidence, so it is a basemap to show and never to capture: `capturable` is
 off, and wherever it is printed it says a year's mosaic, never a day. Map plates
-use it for the wide map a reader needs to see a country without clouds or seams.
+use it for the wide map a reader needs to see a country without clouds or seams, and
+a note's map takes it by default (`imagery: sentinel`): its ground is the one picture
+filed from it, as the map's background and credited as a year's mosaic, not a day,
+while Satellite still refuses it as a capture; a web folder's live map streams it in
+the reader's browser.
 
 | | |
 |---|---|
@@ -703,10 +781,10 @@ Checked 2026-09-13.
 | Roads | Esri `Reference/World_Transportation` | Esri terms, as World Imagery | imagery only |
 | Railways | OpenRailwayMap `standard` | © OSM contributors, style © OpenRailwayMap | |
 | Power lines | Open Infrastructure Map vector tiles (`/map/power`, `/telecoms`, `/petroleum`) | data ODbL, analysis CC-BY 4.0, credit and link required | no published tile usage policy, so the style is ours, requests only follow the view, and nothing is prefetched |
-| Sea marks | OpenSeaMap `seamark` | © OpenSeaMap contributors (CC-BY-SA) | |
+| Sea marks | OpenSeaMap `seamark` | © OpenSeaMap contributors (CC-BY-SA), drawn over OSM data, so credited `© OpenSeaMap contributors · © OpenStreetMap contributors` | |
 | GPS traces | `gps.tile.openstreetmap.org/lines` | OSMF tile policy | |
 | Active fires | NASA FIRMS, keyed, through the app | see above | |
-| Night lights | NASA GIBS WMTS, `VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance` (from 2024-03-25), `VIIRS_SNPP_…` (from 2020-11-18, with gaps), `VIIRS_Black_Marble` 2016 | public domain | Level 8 (750 m); opaque, drawn lowest at 85% |
+| Night lights | NASA GIBS WMTS, `VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance` (from 2024-03-25), `VIIRS_SNPP_…` (from 2020-11-18, with gaps), `VIIRS_Black_Marble` 2016 | public domain, credited `Night lights: NASA GIBS (ESDIS), VIIRS` as GIBS's acknowledgement words it | Level 8 (750 m); opaque, drawn lowest at 85% |
 
 ## Relief, summit names and the turn read ahead
 

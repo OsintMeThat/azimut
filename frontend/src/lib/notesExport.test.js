@@ -17,14 +17,57 @@ describe('exporting notes as PDF', () => {
     const result = await exportNotes('case-1', ['case', 'n1'], { draw, toPng });
 
     expect(post).toHaveBeenNthCalledWith(1, '/api/cases/case-1/notes/pdf/diagrams', {
-      notes: ['case', 'n1'],
+      notes: ['case', 'n1'], edition: 'internal',
     });
     expect(draw).toHaveBeenCalledWith('graph TD; A-->B;');
     expect(post).toHaveBeenNthCalledWith(2, '/api/cases/case-1/notes/pdf', {
       notes: ['case', 'n1'],
       diagrams: { abc123: 'AAAA' },
+      edition: 'internal',
     });
     expect(result.written).toHaveLength(1);
+  });
+
+  it('writes an HTML page with its diagrams as SVG, and what its dialog asked', async () => {
+    const post = vi.spyOn(api, 'post').mockImplementation((path) => (
+      path.endsWith('/diagrams')
+        ? Promise.resolve({ diagrams: [{ key: 'abc123', source: 'graph TD; A-->B;' }] })
+        : Promise.resolve({ written: [{ note: 'n1', file: 'Rooftop.html' }], warnings: [] })
+    ));
+    const draw = vi.fn(async (source) => ({ svg: `<svg>${source}</svg>`, width: 400, height: 200 }));
+    await exportNotes('case-1', ['n1'], {
+      draw, edition: 'public', format: 'html', roundPov: true, changes: `  ${'Corrected the second date. '.repeat(20)}`,
+    });
+    expect(post).toHaveBeenNthCalledWith(1, '/api/cases/case-1/notes/pdf/diagrams', { notes: ['n1'], edition: 'public' });
+    const [path, body] = post.mock.calls[1];
+    expect(path).toBe('/api/cases/case-1/notes/html');
+    expect(body).toMatchObject({ notes: ['n1'], diagrams: { abc123: '<svg>graph TD; A-->B;</svg>' }, edition: 'public', round_pov: true });
+    expect(body.changes.startsWith('Corrected the second date.')).toBe(true);
+    expect(body.changes.length).toBe(300);
+  });
+
+  it('writes a web folder in the public edition, its diagrams as SVG, with the address it will live at', async () => {
+    const post = vi.spyOn(api, 'post').mockImplementation((path) => (
+      path.endsWith('/diagrams')
+        ? Promise.resolve({ diagrams: [{ key: 'abc123', source: 'graph TD; A-->B;' }] })
+        : Promise.resolve({ written: [{ note: 'n1', file: 'harbour' }], warnings: [] })
+    ));
+    const draw = vi.fn(async (source) => ({ svg: `<svg>${source}</svg>`, width: 400, height: 200 }));
+    await exportNotes('case-1', ['n1'], { draw, edition: 'internal', format: 'web', address: ' https://desk.github.io/articles/harbour/ ' });
+    expect(post).toHaveBeenNthCalledWith(1, '/api/cases/case-1/notes/pdf/diagrams', { notes: ['n1'], edition: 'public' });
+    const [path, body] = post.mock.calls[1];
+    expect(path).toBe('/api/cases/case-1/notes/web');
+    expect(body).toEqual({
+      notes: ['n1'], diagrams: { abc123: '<svg>graph TD; A-->B;</svg>' }, edition: 'public', round_pov: false, changes: '',
+      base_url: 'https://desk.github.io/articles/harbour/',
+    });
+    // with no address, none is sent: the folder works without one
+    await exportNotes('case-1', ['n1'], { draw, format: 'web' });
+    expect(post.mock.calls[3][1]).not.toHaveProperty('base_url');
+    expect(post.mock.calls[3][1]).not.toHaveProperty('offline_maps');
+    // its maps kept offline when asked, and only then said
+    await exportNotes('case-1', ['n1'], { draw, format: 'web', offlineMaps: true });
+    expect(post.mock.calls[5][1].offline_maps).toBe(true);
   });
 
   it('skips drawing entirely when no note holds a diagram', async () => {
@@ -35,12 +78,15 @@ describe('exporting notes as PDF', () => {
     ));
     const draw = vi.fn();
 
-    await exportNotes('case-1', ['case'], { draw });
+    await exportNotes('case-1', ['case'], { draw, edition: 'public' });
 
     expect(draw).not.toHaveBeenCalled();
+    // the edition asked for goes to both: the public one draws no diagram of a passage it leaves out
+    expect(post).toHaveBeenNthCalledWith(1, '/api/cases/case-1/notes/pdf/diagrams', { notes: ['case'], edition: 'public' });
     expect(post).toHaveBeenLastCalledWith('/api/cases/case-1/notes/pdf', {
       notes: ['case'],
       diagrams: {},
+      edition: 'public',
     });
   });
 

@@ -3,7 +3,9 @@
   import { api } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { lookupEntity } from '../lib/catalog.js';
-  import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { quoteOffer } from '../lib/notes/sources.js';
+  import PutInNote from '../components/PutInNote.svelte';
   import { buildMediaQuery } from '../lib/mediaQuery.js';
   import { createPagedList } from '../lib/pagedList.svelte.js';
   import { pollWhile } from '../lib/poll.js';
@@ -11,6 +13,7 @@
   import {
     hasMediaForFilters,
     isMadeHere,
+    isMarkable,
     mediaDisplayKind,
     mediaPoint,
     visibleMedia,
@@ -19,6 +22,7 @@
   } from '../lib/mediaFilter.js';
   import { listenForPaste, pasteImage, resolvePaste } from '../lib/clipboardPaste.js';
   import { gotoPoint } from '../lib/navigate.js';
+  import { markedWhole, markWhole } from '../lib/markToGeolocate.js';
   import { openInOptions } from '../lib/openIn.js';
   import { filedToast } from '../lib/folders.js';
   import { carriesOutsideFiles, leftZone, startMediaDrag } from '../lib/drag.js';
@@ -41,6 +45,8 @@
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
 
   const KIND_ICONS = { image: 'image', satellite: 'satellite', video: 'video', audio: 'audio', file: 'file' };
+  /** The Open in… rows the pictured guide frames on their own (lib/guide.js). */
+  const OPEN_IN_GUIDES = { inspect: 'media.open-inspect', reverse: 'media.open-reverse' };
 
   // Bounded loading: a case that fits one page (the common case, incl. a 3–4
   // file case) is filtered/sorted entirely client-side below; a large case
@@ -56,6 +62,7 @@
           folder: folderFilter,
           gps: gpsOnly,
           collectedOnly,
+          unused: unusedOnly,
           sort,
           direction: sortDirection,
           limit: PAGE,
@@ -131,6 +138,14 @@
     pl.facets?.made_here_count ?? items.filter(isMadeHere).length
   );
 
+  // --- what nothing in the case uses (independent of type and folder) ---
+  // The clean-up question: which frames, imports and captures no proof, note, plate
+  // or relation leans on. Answered by the server, which alone reads the records
+  // outside the graph (`engine/uses.py`), and by the same rule the delete dialog
+  // reads, so a file shown here is one whose delete warns about nothing.
+  let unusedOnly = $state(false);
+  const unusedCount = $derived(pl.facets?.unused_count ?? 0);
+
   // --- free-text search + sort ---
   // Newest first, which is what the library is opened for: the files that just came in are
   // the ones being worked on, and A–Z put them wherever their filename happened to fall.
@@ -147,7 +162,8 @@
     { id: 'added', label: 'Added' },
   ];
   const browseFiltersActive = $derived(
-    query.length > 0 || catFilter !== null || folderFilter !== null || gpsOnly || !collectedOnly
+    query.length > 0 || catFilter !== null || folderFilter !== null || gpsOnly || !collectedOnly ||
+      unusedOnly
   );
   const filtersActive = $derived(
     browseFiltersActive || sort !== 'newest' || sortDirection !== 'desc'
@@ -242,6 +258,13 @@
     if (caseState.current) pl.reload();
   }
 
+  function toggleUnusedOnly() {
+    unusedOnly = !unusedOnly;
+    // Always refetch, like the switch above: whether a file is used is not
+    // something the rows in memory know.
+    if (caseState.current) pl.reload();
+  }
+
   /** The stated position, spelled out. Lives in the tooltip rather than in the
    *  row: a filename is what the analyst reads a list by. */
   function pointLabel(item) {
@@ -258,15 +281,20 @@
   }
 
   function resetFilters() {
+    // The rows in memory are the unused ones while that switch is on, and no
+    // pass in the browser can bring the rest back: only a fetch can.
+    const refetch = unusedOnly;
     query = '';
     catFilter = null;
     folderFilter = null;
     gpsOnly = false;
     collectedOnly = true;
+    unusedOnly = false;
     sort = 'newest';
     sortDirection = 'desc';
     headerSort = 'added';
-    reloadIfServerBacked();
+    if (refetch && caseState.current) pl.reload();
+    else reloadIfServerBacked();
   }
 
   // The current card layout is the large view. Small is a denser grid and List
@@ -307,6 +335,13 @@
         ? { id, label: row.title ?? row.filename, type: 'media', attrs: { path: row.path, kind: row.kind } }
         : null,
     );
+  });
+  /** A downloaded file's post, quoted in the pinned note: its words as posted, who posted them and when. */
+  const quoteOf = (row, id = row?.entity_id) => (row && id ? quoteOffer(row, { id, label: row.title ?? row.filename }) : null);
+  offerPuts('media', () => {
+    const row = viewedItem?.entity_id ? viewedItem : infoEntityId && infoItem ? infoItem : null;
+    const quote = quoteOf(row, row === infoItem ? infoEntityId : row?.entity_id);
+    return quote ? [quote] : [];
   });
   onDestroy(() => withdrawNote('media'));
   // Where a media copy lands, app-wide and remembered. Empty = the case folder.
@@ -393,11 +428,30 @@
     if (!uiState.focusMedia) return;
     catFilter = null;
     folderFilter = null;
+    // The file asked for may well be used, and only a fetch brings the rest back.
+    if (unusedOnly) {
+      unusedOnly = false;
+      if (caseState.current) pl.reload();
+    }
     focusedPath = uiState.focusMedia;
     uiState.focusMedia = null;
+    // A file the case made itself (a frame, a clip cut for a post) is held back by the
+    // working-files switch, which would leave the highlight on nothing.
+    if (collectedOnly && caseState.current) revealMadeHere(caseState.current.id, focusedPath);
     clearTimeout(focusTimer);
     focusTimer = setTimeout(() => (focusedPath = null), 3000);
   });
+
+  async function revealMadeHere(caseId, path) {
+    try {
+      const item = await api.get(`/api/cases/${caseId}/media/item?path=${encodeURIComponent(path)}`);
+      if (caseState.current?.id !== caseId || !collectedOnly || !isMadeHere(item)) return;
+      collectedOnly = false;
+      pl.reload();
+    } catch {
+      // a file gone meanwhile: the highlight simply finds nothing
+    }
+  }
 
   // Scroll the focused card into view once it's actually in the rendered grid
   // (items may still be loading when the handoff arrives).
@@ -747,7 +801,7 @@
   // The tools a picture can be taken on to, behind one door per row. Three of them
   // side by side made the widest row seven buttons, and a small card more buttons
   // than card; the ones that stay out are about the file itself.
-  const OPEN_IN_HEIGHT = 130; // room the menu needs under its button before it opens upward
+  const OPEN_IN_HEIGHT = 170; // room the menu needs under its button before it opens upward
   let openIn = $state(null); // { item, left, right, top, bottom } while a row's menu is up
 
   const fileOf = (item) => ({ path: item.path, kind: item.kind, label: item.title ?? item.filename });
@@ -880,7 +934,9 @@
       const result = await api.post(`/api/cases/${caseState.current.id}/media/export`, {
         path: item.path,
       });
-      toast(`${result.file} copied to ${destinationLabel(result.folder)}`, 'ok', 5200, {
+      // a map capture leaves with its credit under it, which the case's own file keeps beside it
+      const how = result.credited ? ' with its credit' : '';
+      toast(`${result.file} copied${how} to ${destinationLabel(result.folder)}`, 'ok', 5200, {
         label: 'Show',
         onClick: () =>
           api
@@ -912,7 +968,7 @@
       class="btn btn-ghost btn-sm"
       class:active={openIn?.item.path === item.path}
       title="Open in…"
-      data-guide="media.open-in"
+      data-guide={item.kind === 'video' ? 'media.open-in-video' : 'media.open-in'}
       aria-haspopup="menu"
       aria-expanded={openIn?.item.path === item.path}
       onclick={(event) => toggleOpenIn(event, item)}
@@ -949,7 +1005,7 @@
     >
       <input
         class="input"
-        placeholder="Paste a link (X, Telegram, YouTube…)"
+        placeholder="Paste a link (X, Telegram, TikTok…)"
         bind:value={url}
       />
       <button type="submit" class="btn btn-primary" disabled={!url.trim()}>
@@ -1088,6 +1144,23 @@
           {collectedOnly
             ? `Show ${madeHereCount} working file${madeHereCount > 1 ? 's' : ''}`
             : 'Hide working files'}
+        </button>
+      {/if}
+
+      <!-- Offered once the case holds a file nothing uses, and kept while it is on, so
+           it can always be turned back off. -->
+      {#if unusedCount || unusedOnly}
+        <button
+          class="btn btn-sm gps-filter"
+          class:on={unusedOnly}
+          type="button"
+          aria-pressed={unusedOnly}
+          title={unusedOnly
+            ? 'Show every file again'
+            : `Show only the ${unusedCount} file${unusedCount === 1 ? '' : 's'} no proof, note, plate or link uses`}
+          onclick={toggleUnusedOnly}
+        >
+          <Icon name="unlink" size={13} /> Unused ({unusedCount})
         </button>
       {/if}
 
@@ -1437,11 +1510,31 @@
     style:bottom={openIn.bottom == null ? null : `${openIn.bottom}px`}
   >
     {#each openInOptions(fileOf(openIn.item)) as option (option.id)}
-      <button class="upkeep-option" role="menuitem" onclick={() => runOpenIn(option)}>
+      <button class="upkeep-option" role="menuitem" data-guide={OPEN_IN_GUIDES[option.id]} onclick={() => runOpenIn(option)}>
         <Icon name={option.icon} size={14} />
         <span>{TOOL_LABELS[option.id]}</span>
       </button>
     {/each}
+    {#if isMarkable(openIn.item)}
+      {@const marked = markedWhole(openIn.item.path)}
+      <button
+        class="upkeep-option mark-row"
+        role="menuitem"
+        data-guide="media.mark"
+        title={marked ? 'Show it in the To-do' : 'Adds it to the To-do, to find where it was taken'}
+        onclick={() => {
+          const item = openIn.item;
+          openIn = null;
+          markWhole(item);
+        }}
+      >
+        <Icon name={marked ? 'check' : 'pin'} size={14} />
+        <span>{marked ? 'Marked to geolocate' : 'Mark to geolocate'}</span>
+      </button>
+    {/if}
+    {#if quoteOf(openIn.item)}
+      <PutInNote offer={quoteOf(openIn.item)} class="upkeep-option put-row" say="Quote the post" onput={() => (openIn = null)} />
+    {/if}
   </div>
 {/if}
 
@@ -1621,6 +1714,7 @@
     title="Delete this media?"
     message={`“${deleteTarget.title ?? deleteTarget.filename}” and its entity will be removed from the case.`}
     detail="Moves the media and its file to the case trash."
+    impact={{ caseId: caseState.current?.id, paths: [deleteTarget.path] }}
     restorable={RESTORABLE}
     confirmLabel="Delete"
     tone="default"
@@ -1731,6 +1825,33 @@
   }
   .upkeep-option:disabled {
     color: var(--text-3);
+  }
+  /* Mark to geolocate is about the file, not a tool it goes to: a rule sets it apart */
+  .mark-row {
+    margin-top: 3px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 var(--r-sm) var(--r-sm);
+  }
+  .mark-row :global(svg) {
+    color: var(--accent);
+  }
+  /* the Put in row is drawn by its own component, so it is reached as a global class */
+  .open-in-menu :global(.put-row) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 3px;
+    padding: 8px 9px 7px;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 var(--r-sm) var(--r-sm);
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    text-align: left;
+  }
+  .open-in-menu :global(.put-row:hover) {
+    background: var(--bg-2);
   }
 
   /* folder filter bar */

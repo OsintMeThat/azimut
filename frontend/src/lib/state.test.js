@@ -168,6 +168,12 @@ describe('applyPrefs', () => {
     applyPrefs({ post_mention: '' }); // an empty mention is a real choice, not absence
     expect(prefs.postMention).toBe('');
 
+    expect(prefs.postMentionBluesky).toBeNull(); // not chosen until Settings says one
+    applyPrefs({ post_mention_bluesky: '' });
+    expect(prefs.postMentionBluesky).toBe('');
+    applyPrefs({ post_mention_bluesky: null }); // a backup from a machine that never chose one
+    expect(prefs.postMentionBluesky).toBeNull();
+
     applyPrefs({ post_target: 'bluesky' });
     expect(prefs.postTarget).toBe('bluesky');
 
@@ -179,6 +185,23 @@ describe('applyPrefs', () => {
 
     applyPrefs({ signature_handle: '@example' });
     expect(prefs.signatureHandle).toBe('@example');
+
+    expect(prefs.postAltText).toBe(false); // Post's Alt text box starts off
+    applyPrefs({ post_alt_text: true });
+    expect(prefs.postAltText).toBe(true);
+    applyPrefs({ units: 'metric' });
+    expect(prefs.postAltText).toBe(true);
+  });
+
+  it('knows who signs a report, and whether the logo and the signature are set', async () => {
+    const { applyPrefs, prefs } = await freshState();
+    expect([prefs.reportName, prefs.logoSet, prefs.signatureSet]).toEqual(['', false, false]);
+    applyPrefs({ report_name: 'A. Analyst', report_role: 'Analyst', report_organisation: 'Desk', signature: true, report_signature: true });
+    expect([prefs.reportName, prefs.reportRole, prefs.reportOrganisation]).toEqual(['A. Analyst', 'Analyst', 'Desk']);
+    expect([prefs.logoSet, prefs.signatureSet]).toEqual([true, true]);
+    // PUT /api/settings/prefs answers without the two pictures: they stay as they were
+    applyPrefs({ report_role: '' });
+    expect([prefs.reportRole, prefs.logoSet, prefs.signatureSet]).toEqual(['', true, true]);
   });
 
   it('shares one camera across the map tabs until Settings says otherwise', async () => {
@@ -394,6 +417,7 @@ describe('case request ownership', () => {
       composeQueue: ['media/a.jpg'],
       postProof: { title: 'x' },
       openProof: 'proof-a',
+      proofScene: { video: 'media/a.mp4', moments: [], draft: 'sc_1', panels: ['media/a.png'], label: '' },
       openDraft: 'draft-a',
       openNotebook: { noteId: 'note-a' },
       inspectPath: 'media/a.jpg',

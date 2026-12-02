@@ -17,19 +17,23 @@ const memory = () => createLayerMemory(() => storage);
 
 describe('what a map may keep', () => {
   it('keeps every catalogue layer but the fire and night ones, which show a day', () => {
-    expect(keptLayers(['firms', 'roads', 'nightlights', 'saved', 'boundaries'])).toEqual(['boundaries', 'roads', 'saved']);
+    expect(keptLayers(['firms', 'roads', 'nightlights', 'places', 'boundaries'])).toEqual(['boundaries', 'roads', 'places']);
   });
 
   it('drops a retired or unknown layer', () => {
     expect(keptLayers(['labels', 'roads', 7, null])).toEqual(['roads']);
   });
+
+  it('keeps the names under the places apart from the reference place names', () => {
+    expect(keptLayers(['places-names', 'placenames', 'places'])).toEqual(['placenames', 'places', 'places-names']);
+  });
 });
 
 describe('a map’s switches', () => {
   it('opens a case that never said anything on the map’s defaults', () => {
-    const satellite = createMapLayerMemory('satellite', ['boundaries', 'placenames', 'saved'], memory());
-    expect(satellite.recall('c1')).toEqual(['boundaries', 'placenames', 'saved']);
-    expect(satellite.recall(null)).toEqual(['boundaries', 'placenames', 'saved']);
+    const satellite = createMapLayerMemory('satellite', ['boundaries', 'placenames', 'places', 'media'], memory());
+    expect(satellite.recall('c1')).toEqual(['boundaries', 'placenames', 'places', 'media']);
+    expect(satellite.recall(null)).toEqual(['boundaries', 'placenames', 'places', 'media']);
   });
 
   it('opens the case again on what was kept, per map and per case', () => {
@@ -48,6 +52,13 @@ describe('a map’s switches', () => {
     const satellite = createMapLayerMemory('satellite', ['boundaries', 'placenames'], memory());
     satellite.keep('c1', ['placenames', 'boundaries', 'nightlights']);
     expect(data.size).toBe(0);
+  });
+
+  it('opens a case with the names under its places as it was left, and without them by default', () => {
+    const satellite = createMapLayerMemory('satellite', ['boundaries', 'places', 'media'], memory());
+    expect(satellite.recall('c1')).not.toContain('places-names');
+    satellite.keep('c1', ['boundaries', 'places', 'places-names', 'media']);
+    expect(satellite.recall('c1')).toEqual(['boundaries', 'places', 'places-names', 'media']);
   });
 
   it('keeps going back to the defaults once the case said something', () => {

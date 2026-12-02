@@ -66,6 +66,9 @@ HORIZON_FINDS_DIR = "finds"
 ANALYSIS_DIR = ".analysis"
 #: Saved Grid Search state.
 SEARCH_DIR = ".search"
+#: Posts from X or Bluesky kept for a note to draw: each one's words and who posted it,
+#: beside a folder holding its profile picture and its videos' stills.
+SOCIAL_POSTS_DIR = ".posts"
 #: Source and personal map layers, managed through the Layers panel.
 LAYERS_DIR = ".layers"
 #: The parsed GeoJSON a layer is drawn from. Derived from the snapshot or spec
@@ -74,6 +77,9 @@ LAYER_CACHE_DIR = ".cache"
 #: Machinery that belongs to a visible sibling: `media/.meta/` holds sidecars,
 #: `proofs/.meta/` holds the editable specs and pasted assets.
 META_DIR = ".meta"
+#: A note's public texts as its exports printed them, one folder per note
+#: (`engine/noteeditions.py`): `notes/.editions/<note id>/<text sha256>.md`.
+NOTE_EDITIONS_DIR = ".editions"
 #: The case database. Hidden because it is the one file whose loss costs
 #: everything, and the one someone deletes to reclaim space.
 DATA_DIR = ".data"
@@ -99,6 +105,7 @@ CASE_SUBDIRS = (
     SEARCH_DIR,
     LAYERS_DIR,
     MAPPLATE_DIR,
+    SOCIAL_POSTS_DIR,
 )
 
 #: Deleted artifacts wait here, hidden at the case root. Outside `CASE_SUBDIRS`
@@ -222,22 +229,82 @@ def is_tool_dir(name: str) -> bool:
 
 
 _INVALID_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+#: Formatting characters a name brings along unseen when it is pasted, beside Arabic
+#: or Hebrew text above all: the bidi marks, embeddings and isolates (a proof was saved
+#: as ``7H45MFQC+QR`` and a U+2069), the zero-width space, the word joiner and the
+#: invisible operators, the soft hyphen and the byte-order mark. Two names that read
+#: the same must be one name (frontend `lib/naming.js` mirrors it).
+_INVISIBLE = re.compile("[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]")
+#: A zero-width joiner or non-joiner that joins nothing, at either end of a word. One
+#: inside a word stays: it builds an emoji sequence, or shapes a Persian word.
+_LOOSE_JOINER = re.compile("(?<!\\S)[\u200c\u200d]+|[\u200c\u200d]+(?!\\S)")
 _WINDOWS_RESERVED = frozenset(
     ["con", "prn", "aux", "nul"]
     + [f"com{number}" for number in range(1, 10)]
     + [f"lpt{number}" for number in range(1, 10)]
 )
+#: Control characters, line breaks among them: never part of a one-line title.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: The longest title the analyst can type, as the routes that take one bound it.
+MAX_TITLE = 300
+
+
+#: What a proof and a post are called until the analyst names them (frontend
+#: `lib/naming.js` NAME_PREFIX): "Proof 3", "Post 41". A name of that shape is the
+#: file's, never shown as the item's name, which reads as its label instead.
+DEFAULT_PREFIX = {"proof": "Proof", "draft": "Post"}
+
+
+def is_default_name(name: str | None, kind: str) -> bool:
+    """Whether `name` is one the app gave rather than one the analyst typed."""
+    return re.fullmatch(rf"{DEFAULT_PREFIX[kind]} \d+", (name or "").strip()) is not None
 
 
 def slugify(text: str | None, fallback: str, *, limit: int = MAX_SLUG) -> str:
-    """A human-readable, cross-platform filename stem.
+    """A human-readable, cross-platform filename stem, for a name being given.
 
     The historical function name stays because every save route already shares
     it, but the result is no longer a URL slug. The filesystem stem is the name
     Azimut shows, so case, spaces and Unicode survive. Only characters Windows
-    forbids are replaced. The returned value is the canonical visible name.
+    forbids are replaced, and the invisible ones a paste brings along dropped
+    (`_INVISIBLE`). The returned value is the canonical visible name.
+
+    A name that already stands on disk is found with `existing_stem` instead: a
+    file saved before names were cleaned keeps its invisible characters, and
+    cleaning the lookup would miss it and file a second copy beside it.
+    """
+    return _stem(text, fallback, limit=limit, clean=True)
+
+
+def clean_title(text: str | None, fallback: str, *, limit: int = MAX_TITLE) -> str:
+    """A title as the analyst typed it, for a note whose file is named after it.
+
+    A note's title holds what a file name cannot (`Map: the front by day`, `Before/after`,
+    `Who pays?`): its file is `slugify` of it, and the title keeps its own characters.
+    Only what no title should hold goes: the invisible characters a paste brings along,
+    control characters and line breaks, and runs of spaces, which become one.
     """
     value = unicodedata.normalize("NFC", str(text or ""))
+    value = _LOOSE_JOINER.sub("", _INVISIBLE.sub("", value))
+    value = re.sub(r"\s+", " ", _CONTROL.sub(" ", value)).strip()[:limit].rstrip()
+    return value or fallback
+
+
+def existing_stem(name: str | None, fallback: str, *, limit: int = MAX_SLUG) -> str:
+    """The stem of something already saved, from the name the app knows it by.
+
+    `slugify` without the cleaning of invisible characters, so a record saved under
+    one is still found by its name, and its next save under that name moves it to
+    the clean one. Still replaces what Windows forbids, so a name sent by a request
+    never climbs out of its folder.
+    """
+    return _stem(name, fallback, limit=limit, clean=False)
+
+
+def _stem(text: str | None, fallback: str, *, limit: int, clean: bool) -> str:
+    value = unicodedata.normalize("NFC", str(text or ""))
+    if clean:
+        value = _LOOSE_JOINER.sub("", _INVISIBLE.sub("", value))
     value = re.sub(r"\s+", " ", value).strip()
     value = _INVALID_NAME.sub("_", value).strip(" .")
     while ".." in value:
@@ -268,11 +335,15 @@ def free_stem(taken: set[str], title: str | None, fallback: str) -> str:
         n += 1
 
 
-def visible_filename(title: str | None, suffix: str, fallback: str = "file") -> str:
-    """Canonical visible filename for ``title`` while preserving ``suffix``."""
+def visible_filename(title: str | None, suffix: str, fallback: str = "file", *, existing: bool = False) -> str:
+    """Canonical visible filename for ``title`` while preserving ``suffix``.
+
+    ``existing`` is a name the file already has, read by `existing_stem`.
+    """
     clean_suffix = suffix if suffix.startswith(".") else f".{suffix}" if suffix else ""
     stem_limit = max(1, MAX_MEDIA_NAME - len(clean_suffix))
-    return f"{slugify(title, fallback, limit=stem_limit)}{clean_suffix}"
+    stem = (existing_stem if existing else slugify)(title, fallback, limit=stem_limit)
+    return f"{stem}{clean_suffix}"
 
 
 #: Characters a case folder's name may not hold, on top of everything `slugify`
@@ -300,21 +371,22 @@ def names_one_child(name: str) -> bool:
     return name == PurePosixPath(name).name == PureWindowsPath(name).name
 
 
-def case_folder_name(name: str | None, fallback: str = "case") -> str:
+def case_folder_name(name: str | None, fallback: str = "case", *, existing: bool = False) -> str:
     """The folder name a case is given, out of the name the analyst typed.
 
     `slugify` is this repo's naming rule and answers most of it: the folder is
     the name Azimut shows, so case, spaces and Unicode survive and only what
     Windows refuses is replaced. A case folder carries one rule more, because
     its name *is* the case id and the id travels in a URL path, so
-    `URL_HOSTILE_CHARS` go as well.
+    `URL_HOSTILE_CHARS` go as well. ``existing`` reads a folder already there by
+    `existing_stem`'s rule, which keeps the invisible characters it holds.
 
     Held to `MAX_CASE_SLUG`, which the path budget above is computed from.
     """
     value = str(name or "")
     for char in URL_HOSTILE_CHARS:
         value = value.replace(char, "_")
-    return slugify(value, fallback, limit=MAX_CASE_SLUG)
+    return (existing_stem if existing else slugify)(value, fallback, limit=MAX_CASE_SLUG)
 
 
 def usable_case_name(name: str) -> bool:
@@ -333,7 +405,8 @@ def usable_case_name(name: str) -> bool:
     """
     if not name or name in {".", ".."}:
         return False
-    return case_folder_name(name) == unicodedata.normalize("NFC", name)
+    # adopting a folder renames nothing, so an invisible character it holds is no reason to refuse it
+    return case_folder_name(name, existing=True) == unicodedata.normalize("NFC", name)
 
 
 class LayoutError(ValueError):
@@ -460,10 +533,24 @@ def note_rel(folder: str, name: str) -> str:
     at the exact moment an analyst's workflow is one folder per video. So
     uniqueness is scoped to the folder, not the case.
     """
+    # The folders are the catalog's, named as they stand there: a note filed in one
+    # lands beside the notes filed in it before.
     parts = [
-        slugify(segment, "folder") for segment in folder.split("/") if segment.strip()
+        existing_stem(segment, "folder") for segment in folder.split("/") if segment.strip()
     ]
     return "/".join(["notes", *parts, f"{name}.md"])
+
+
+def note_editions_rel(owner: str) -> str:
+    """The folder a note's kept public texts live in, named after the note's id rather
+    than its file, so a rename or a refiling leaves it where it is. The case notes,
+    which have no entity, keep theirs under `case`."""
+    return f"notes/{NOTE_EDITIONS_DIR}/{owner}"
+
+
+def note_edition_text_rel(owner: str, text_sha256: str) -> str:
+    """One kept public text, named after its SHA-256 (`text_sha256` in the record)."""
+    return f"{note_editions_rel(owner)}/{text_sha256}.md"
 
 
 def sheet_rel(name: str) -> str:
@@ -490,6 +577,17 @@ def sheet_meta_rel(name: str) -> str:
 
 def draft_rel(name: str) -> str:
     return f"{DRAFTS_DIR}/{name}.json"
+
+
+def social_post_rel(name: str) -> str:
+    """A post from X or Bluesky as the case keeps it (`engine/socialposts.py`)."""
+    return f"{SOCIAL_POSTS_DIR}/{name}.json"
+
+
+def social_post_files_rel(name: str) -> str:
+    """The pictures a kept post owns: its author's profile picture and its videos' stills.
+    Its own pictures and videos are media of the case."""
+    return f"{SOCIAL_POSTS_DIR}/{name}.files"
 
 
 def session_rel(name: str) -> str:

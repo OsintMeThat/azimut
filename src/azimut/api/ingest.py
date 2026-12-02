@@ -28,13 +28,14 @@ treatment the widget screenshot endpoint applies.
 from __future__ import annotations
 
 import io
+import re
 import secrets
 import warnings
 import zipfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -49,14 +50,16 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import __version__, config, errors
 from ..engine import (
+    copernicus_credit,
     extinstall,
     firms,
     firmspoints,
     geo,
+    geolocate,
     inspect as inspect_engine,
     mapsites,
     media as media_engine,
@@ -66,10 +69,13 @@ from ..engine import (
 from ..workspace import Case, CaseError
 from . import events
 from .cases import get_case
+from .impact import ImpactIn, delete_impact
+from .inspect import attach_capture, lead_answer, remove_gathered_frame, say_geolocating
 from .limits import MAX_IMAGE_BYTES
 from .satellite import (
     GridSaveIn,
     apply_grid_marks,
+    delete_capture,
     firms_answer,
     firms_drawn,
     firms_key,
@@ -90,16 +96,100 @@ EXTENSION_ORIGIN_SCHEMES = ("chrome-extension://", "moz-extension://", "safari-w
 # source site's own on-screen credits ride along inside the pixels; this band
 # restates the operator so a cropped capture can never shed it.
 ATTRIBUTIONS = {
-    "google-maps": "Map data © Google",
-    "google-earth": "Google Earth",
-    "bing-maps": "© Microsoft — Bing Maps",
-    "yandex-maps": "© Yandex Maps",
-    "openstreetmap": "© OpenStreetMap contributors",
-    "apple-maps": "© Apple Maps",
+    "google-maps": "Map data ©{year} Google",
+    "google-earth": "Google Earth · ©{year} Google",
+    "bing-maps": "Bing Maps · © {year} Microsoft Corporation",
+    "yandex-maps": "© Yandex",
+    # OSM's print rule: the copyright page's address goes with the credit
+    "openstreetmap": "© OpenStreetMap contributors, openstreetmap.org/copyright",
+    # Apple's own wording on its legal page; its web map keeps the providers behind a link
+    "apple-maps": "Apple Maps · Data from TomTom, © OpenStreetMap and other data providers",
     "zoom-earth": "© Zoom Earth",
     "satellites-pro": "© Satellites.pro",
-    "copernicus-browser": "© Copernicus Sentinel data",
 }
+#: The sites whose own credit strip is read off the page and burned as it words it:
+#: theirs lists the imagery providers in view. OpenStreetMap's strip says no more
+#: than the line above, Apple's names its providers only behind a link.
+READS_STRIP = frozenset({"google-maps", "google-earth", "bing-maps", "yandex-maps", "zoom-earth", "satellites-pro"})
+# Copernicus Browser's collections by their datasetId: S1_…, S2_…, S3…, S5_… are
+# Sentinel data, COPERNICUS_CLMS_… the Land service's products.
+_SENTINEL_DATASET = re.compile(r"S[1-5]")
+_SERVICE_DATASET = "COPERNICUS_CLMS_"
+# The Copernicus DEM (DEM_COPERNICUS_30_CDAS…), and the Landsat collections (…_L8_L9_…, LOTL…).
+_DEM_DATASET = "DEM_COPERNICUS"
+_LANDSAT_DATASET = re.compile(r"L[89]|LOTL|LANDSAT|_LT|_LE", re.I)
+#: The courtesy the U.S. Geological Survey asks of a Landsat picture.
+LANDSAT_CREDIT = "Landsat image courtesy of the U.S. Geological Survey"
+
+
+#: Who runs each map site, named first when the page's own credit leaves it out
+#: (Google's French strip reads "Données cartographiques ©2026", no name).
+OPERATORS = {
+    "google-maps": "Google",
+    "google-earth": "Google",
+    "bing-maps": "Microsoft",
+    "yandex-maps": "Yandex",
+    "apple-maps": "Apple",
+}
+#: Said once when a Street View or Yandex capture is filed (`engine/mapsites.py`).
+STREET_VIEW_NOTICE = mapsites.STREET_VIEW_NOTICE
+SITE_NOTICES = mapsites.SITE_NOTICES
+#: The most of the page's own credit kept, in characters.
+SCREEN_CREDIT_MAX = 400
+
+
+def _screen_credit(text: str) -> str:
+    """The page's own credit line, one line of printable text, each part said once:
+    Google lists a provider again for every set of tiles in view."""
+    line = " ".join("".join(ch for ch in text if ch.isprintable()).split())[:SCREEN_CREDIT_MAX]
+    parts: list[str] = []
+    for chunk in line.split(" · "):
+        for part in (piece.strip() for piece in chunk.split(", ")):
+            if part and part not in parts:
+                parts.append(part)
+    return ", ".join(parts)
+
+
+def screenshot_credit(
+    site: str, url: str, imagery_date: str | None, screen: str = "", year: int | None = None, *, street: bool = False
+) -> str:
+    """The credit burned under a screenshot of ``url``.
+
+    Copernicus asks for its notice with the data's year, so a Copernicus Browser
+    shot is credited by the collection it shows, Sentinel when the address names
+    none. Any other collection there (Landsat, the DEM, contributing missions) is
+    credited to the site.
+
+    ``screen`` is the map's own credit line, read off the page when the capture was
+    taken: the providers of the imagery in view (Airbus, CNES, Maxar…), which the
+    licences ask to be named with the picture and which a selection rarely holds.
+    It is printed as the page words it, the site's operator named first when it
+    leaves it out. Without it the site's own line goes, Google's with the year.
+    ``street`` is a Street View panorama, said so in front of whatever names it.
+    """
+    if site == "copernicus-browser":
+        dataset = (parse_qs(urlsplit(url).query).get("datasetId") or [""])[0]
+        if not dataset or _SENTINEL_DATASET.match(dataset):
+            return copernicus_credit.sentinel(imagery_date)
+        if dataset.startswith(_SERVICE_DATASET):
+            return copernicus_credit.service(imagery_date)
+        if dataset.startswith(_DEM_DATASET):
+            # the Copernicus DEM's licence asks its notice of a picture adapted from it
+            return f"Copernicus Browser · {copernicus_credit.DEM}"
+        if _LANDSAT_DATASET.search(dataset):
+            return f"Copernicus Browser · {LANDSAT_CREDIT}"
+        return "Copernicus Browser"
+    stated = year or datetime.now(timezone.utc).year
+    if street:
+        shown = _screen_credit(screen)
+        named = shown if "google" in shown.lower() else f"©{stated} Google"
+        return named if "street view" in named.lower() else f"Street View · {named}"
+    shown = _screen_credit(screen) if site in READS_STRIP else ""
+    if shown:
+        operator = OPERATORS.get(site)
+        return f"{operator} · {shown}" if operator and operator.lower() not in shown.lower() else shown
+    said = ATTRIBUTIONS.get(site, f"© {urlsplit(url).netloc.lower()}")
+    return said.replace("{year}", str(stated))
 
 
 def require_token(x_azimut_token: str = Header(default="")) -> None:
@@ -195,7 +285,7 @@ async def ingest_events(request: Request) -> StreamingResponse:
 
 @router.get("/cases", dependencies=[Depends(require_token)])
 def cases() -> list[dict[str, Any]]:
-    """The case picker for the extension popup — ids and names, nothing more."""
+    """The case picker for the extension's map panel — ids and names, nothing more."""
     return [
         {"id": c["id"], "name": c["name"], "scratch": bool(c.get("scratch"))}
         for c in Case.list_all()
@@ -204,11 +294,14 @@ def cases() -> list[dict[str, Any]]:
 
 @router.get("/parse", dependencies=[Depends(require_token)])
 def parse(url: str, height: float | None = Query(default=None, gt=0, le=20000)) -> dict[str, Any]:
-    """Parse a map URL for the popup's prefill (engine/mapsites.py).
+    """Parse a map URL for the extension's map panel (engine/mapsites.py).
 
-    The extension deliberately contains no URL knowledge — formats race sites
-    that change without notice, and an app update is easy where an extension
-    update is manual. ``{"site": null}`` means "not a map: don't capture here".
+    The extension deliberately reads no URL — formats race sites that change
+    without notice, and an app update is easy where an extension update is
+    manual. It keeps only the hosts, for its toolbar button to tell a map from
+    another page inside the press (``extension/mapsites.js``, held to this
+    table by ``tests/fixtures/map-site-hosts.json``). ``{"site": null}`` means
+    "not a map: don't capture here".
 
     ``height`` is how tall the map is drawn, in CSS pixels, and it is the one
     thing the caller knows and this side cannot. Two of these sites state their
@@ -230,7 +323,7 @@ async def ingest_screenshot(
     bearing: float | None = Form(default=None, ge=0, lt=360),
     captured_at: str = Form(default=""),
     title: str = Form(default="", max_length=200),
-    # burn a scale bar and a north arrow into the shot (the popup's tick), and
+    # burn a scale bar and a north arrow into the shot (the selection bar's tick), and
     # how many image pixels the grab holds per CSS pixel — a zoom describes CSS
     # pixels, so without the ratio a 2× screen would be told it covers twice
     # the ground it does
@@ -238,6 +331,10 @@ async def ingest_screenshot(
     device_scale: float = Form(default=1.0, gt=0, le=8),
     # which extension build took the shot — provenance, nothing else keys on it
     extension: str = Form(default="", max_length=32),
+    # the map's own credit line, read off the page (`overlay.js`)
+    screen_credit: str = Form(default="", max_length=SCREEN_CREDIT_MAX),
+    # taken for the extension's notes panel, which puts it in its note itself
+    for_note: bool = Form(default=False),
 ) -> dict[str, Any]:
     """File one user-initiated screenshot of an external map as a capture.
 
@@ -245,7 +342,8 @@ async def ingest_screenshot(
     date are parsed HERE (engine/mapsites.py), never in the extension — URL
     formats race sites that change without notice, and a changed format must
     be an app update, not a manual extension reinstall. The optional form
-    fields are the user's popup corrections and win over the parse; anything
+    fields are what the analyst typed (a position the address lacked, a
+    bearing on the selection's bar) and win over the parse; anything
     the client doesn't send, the URL fills. Coordinates stay optional as a
     pair — a URL with no position still files, fixable later in the sidebar.
     A URL that isn't a recognized map site is refused: captures are for maps
@@ -258,7 +356,7 @@ async def ingest_screenshot(
             status_code=422, detail="not a recognized map site; captures are for maps only"
         )
 
-    # popup corrections win; the URL fills whatever the client didn't send
+    # what the analyst typed wins; the URL fills whatever the client didn't send
     lat = lat if lat is not None else parsed["lat"]
     lon = lon if lon is not None else parsed["lon"]
     zoom = zoom if zoom is not None else parsed["zoom"]
@@ -287,8 +385,8 @@ async def ingest_screenshot(
     site = parsed["site"]
     # Neither mark is invented for a map we did not draw: the bar needs the
     # view's own resolution, and the needle a heading somebody stated — most of
-    # these sites write no rotation into their URL, and the popup's field is
-    # where an analyst says which way the map was turned.
+    # these sites write no rotation into their URL, and the selection bar's field
+    # is where an analyst says which way the map was turned.
     marks = (
         tiles.burn_scale_north(
             img,
@@ -303,7 +401,9 @@ async def ingest_screenshot(
         if scale_north
         else None
     )
-    attribution = ATTRIBUTIONS.get(site, f"© {urlsplit(url).netloc.lower()}")
+    street = parsed.get("view_kind") == mapsites.VIEW_STREET
+    notice = STREET_VIEW_NOTICE if street else SITE_NOTICES.get(site, "")
+    attribution = screenshot_credit(site, url, parsed["imagery_date"], screen_credit, street=street)
     img = tiles.burn_attribution(img, attribution)
 
     case = get_case(case_id) if case_id else Case.create("Scratch session", scratch=True)
@@ -378,16 +478,24 @@ async def ingest_screenshot(
     # a screenshot whose URL carried no position is settled as `nocoords`: there
     # is nothing to look up, and the Locate pass must not keep retrying it
     locate_on_save(case, result["entity"]["id"], lat, lon)
-    # nudge any open app tab so the capture shows up without a reload
+    # nudge any open app tab so the capture shows up without a reload, and its toast
+    # offers it to the note on the side unless the notes panel already puts it in one
     events.publish(
         {"type": "capture", "case_id": case.id, "path": result["item"]["path"],
-         "title": label, "site": site}
+         "entity_id": result["entity"]["id"], "title": label, "site": site,
+         **({"for_note": True} if for_note else {})}
     )
+    # the scene being geolocated gathers it, as it gathers the app's own captures
+    scene = attach_capture(case, result["item"]["path"])
     return {
         "path": result["item"]["path"],
+        "entity_id": result["entity"]["id"],
         "case_id": case.id,
         "title": label,
         **provenance,
+        # a word for the analyst, said once where the capture was taken; filed nowhere
+        **({"notice": notice} if notice else {}),
+        **({"scene": scene} if scene else {}),
     }
 
 
@@ -406,7 +514,7 @@ def ingest_place(
 
     The third extension flow, between a capture (map pixels) and a bookmark (a
     page with no position): a saved point the Saved panel can fly back to. The
-    URL is parsed here as everywhere else, popup values win over the parse, and
+    URL is parsed here as everywhere else, values the client sends win over the parse, and
     coordinates are required — without a position there is no place to save,
     and the page belongs in a bookmark instead. An empty ``case_id`` opens a
     fresh scratch session.
@@ -453,8 +561,8 @@ def ingest_bookmark(
 ) -> dict[str, Any]:
     """File a web page as a ``bookmark`` entity — a saved link, no screenshot.
 
-    The capture flow is maps-only (legal rails); this is the other half of the
-    extension popup, offered when the open page is *not* a recognized map site.
+    The capture flow is maps-only (legal rails); this is the other half, the
+    notes panel's Save this page, for any page.
     Nothing is fetched: we store the URL the user is already on, its title and
     the source site — a pointer, not a copy. An empty ``case_id`` opens a fresh
     scratch session, the same as a screenshot ingest.
@@ -524,10 +632,11 @@ def saved_points(
 ) -> list[dict[str, Any]]:
     """The case's points, for drawing over another map.
 
-    One position at a time, the same three the app's own panel offers and in the
-    same order: the located footage, the points dropped by hand, the imagery
-    captured. Media reads its own index — a file carries no coordinates and
-    stands where the graph puts it — and the other two filter the saved one.
+    One kind a request: the located footage or the places dropped by hand, the
+    panel's two layers, each read on its own. Media reads its own index, since a
+    file carries no coordinates and stands where the graph puts it, and places
+    filter the saved one. ``captures`` is no longer drawn on a map; it is still
+    answered for a panel installed before 0.3.4 until its extension updates.
 
     Trimmed to what a pin needs. The app's own indexes carry thumbnails, folder
     counts, continents and link tallies, all of which would cross into the
@@ -546,6 +655,8 @@ def saved_points(
             # a photograph and a video are drawn with their own glyph, as the app
             # draws them; absent on everything else
             **({"media_kind": row["media_kind"]} if row.get("media_kind") else {}),
+            # a place's mark is drawn in its own colour, the pin red when it has none
+            **({"color": row["color"]} if row.get("color") else {}),
             "title": row["title"],
             "lat": row["lat"],
             "lon": row["lon"],
@@ -786,6 +897,150 @@ def mark_grid(body: GridMarksIn) -> dict[str, Any]:
     marked there in between.
     """
     return apply_grid_marks(get_case(body.case_id), body.name, body.marks)
+
+
+# ---- the scenes to geolocate (engine/geolocate.py) ----------------------------
+
+
+class GeolocatingIn(BaseModel):
+    case_id: str = Field(min_length=1, max_length=200)
+    # both to geolocate a scene, neither to stop
+    video: str | None = Field(default=None, min_length=1, max_length=1024)
+    draft: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@router.get("/scenes", dependencies=[Depends(require_token)])
+def scenes(case_id: str) -> dict[str, Any]:
+    """The case's scenes still to prove, by file, and the one being geolocated: the
+    queue the map panel offers, as the app's To-do does."""
+    return geolocate.queue(get_case(case_id))
+
+
+@router.post("/geolocating", dependencies=[Depends(require_token)])
+def geolocating(body: GeolocatingIn) -> dict[str, Any]:
+    """Geolocate a scene from over another map, or stop. POST for both, since the
+    extension's origins are allowed GET and POST only (``install_cors``)."""
+    case = get_case(body.case_id)
+    if (body.video is None) != (body.draft is None):
+        raise HTTPException(status_code=422, detail="name the video and its scene, or neither to stop")
+    if body.video is None or body.draft is None:
+        if geolocate.stop(case):
+            say_geolocating(case)
+        return {"geolocating": None}
+    try:
+        geolocate.start(case, body.video, body.draft)
+    except CaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"geolocating": say_geolocating(case)}
+
+
+# ---- what the scene being geolocated gathered, from its pill over another map ----
+#
+# The same pill as the app's: its leads, its captures, its frames and collages. Every
+# route here reaches the scene being geolocated and nothing else, so the token a map
+# tab borrows can trash a capture that scene gathered and no other file of the case.
+
+
+class LeadDropIn(BaseModel):
+    case_id: str = Field(min_length=1, max_length=200)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+class LeadMoveIn(LeadDropIn):
+    lead: str = Field(min_length=1, max_length=64)
+
+
+class LeadRemoveIn(BaseModel):
+    case_id: str = Field(min_length=1, max_length=200)
+    lead: str = Field(min_length=1, max_length=64)
+
+
+class GatheredIn(BaseModel):
+    case_id: str = Field(min_length=1, max_length=200)
+    kind: Literal["capture", "frame"]
+    # a capture by its path, a frame of the video's strip by its id
+    target: str = Field(min_length=1, max_length=1024)
+
+
+class GatheredCaptureIn(BaseModel):
+    case_id: str = Field(min_length=1, max_length=200)
+    path: str = Field(min_length=1, max_length=1024)
+
+
+@router.post("/leads", dependencies=[Depends(require_token)])
+def drop_lead(body: LeadDropIn) -> dict[str, Any]:
+    """Drop a lead for the scene being geolocated, from over another map."""
+    case = get_case(body.case_id)
+    try:
+        lead = geolocate.add_lead(case, body.lat, body.lon)
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return lead_answer(case, lead)
+
+
+@router.post("/leads/move", dependencies=[Depends(require_token)])
+def move_lead(body: LeadMoveIn) -> dict[str, Any]:
+    case = get_case(body.case_id)
+    try:
+        moved = geolocate.move_lead(case, body.lead, body.lat, body.lon)
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return lead_answer(case, moved)
+
+
+@router.post("/leads/remove", dependencies=[Depends(require_token)])
+def remove_lead(body: LeadRemoveIn) -> dict[str, Any]:
+    case = get_case(body.case_id)
+    try:
+        geolocate.remove_lead(case, body.lead)
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return lead_answer(case)
+
+
+@router.get("/geolocating/gathered", dependencies=[Depends(require_token)])
+def geolocating_gathered(case_id: str) -> dict[str, Any]:
+    """What the scene being geolocated gathered, as the app's pill lists it."""
+    return geolocate.gathered(get_case(case_id))
+
+
+@router.get("/geolocating/thumb", dependencies=[Depends(require_token)])
+def geolocating_thumb(case_id: str, path: str) -> Response:
+    """The thumbnail of a file the scene being geolocated gathered, and of no other."""
+    case = get_case(case_id)
+    if path not in geolocate.gathered_paths(case):
+        raise HTTPException(status_code=403, detail="that file is not one this scene gathered")
+    thumb = geolocate.gathered_thumb(case, path)
+    if thumb is None:
+        raise HTTPException(status_code=404, detail="no thumbnail for that file")
+    return FileResponse(thumb)
+
+
+@router.post("/geolocating/impact", dependencies=[Depends(require_token)])
+def geolocating_impact(body: GatheredCaptureIn) -> dict[str, Any]:
+    """What deleting a capture the scene gathered would touch, as the app's dialogs say."""
+    case = get_case(body.case_id)
+    try:
+        geolocate.gathered_capture(case, body.path)
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return delete_impact(case.id, ImpactIn(paths=[body.path]))
+
+
+@router.post("/geolocating/remove", dependencies=[Depends(require_token)])
+def geolocating_remove(body: GatheredIn) -> dict[str, Any]:
+    """Send a capture the scene gathered to the case Trash, or take one of its frames off
+    Inspect's strip, as the app's pill does. POST, as every extension route."""
+    case = get_case(body.case_id)
+    if body.kind == "frame":
+        return remove_gathered_frame(case, body.target)
+    try:
+        geolocate.gathered_capture(case, body.target)
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = delete_capture(case.id, body.target)
+    return {**result, "geolocating": say_geolocating(case)}
 
 
 # ---- reading back: the attachments a hand-off carries -------------------------

@@ -21,10 +21,12 @@ const bodyOfFn = (name) => {
 };
 
 describe('Proof Composer empty state', () => {
-  it('hides proof-specific chrome until a proof is started', () => {
+  it('hides proof-specific chrome until a proof is started, its home in place of the canvas', () => {
     const { body } = render(ProofComposer);
 
-    expect(body).toContain('Compose a proof');
+    expect(body).toContain('data-testid="proof-home"');
+    expect(body).toContain('Find a proof by name or place');
+    expect(body).not.toContain('No panels yet');
     expect(body).not.toContain('Freehand (d)');
     expect(body).not.toContain('title-input');
     expect(body).not.toContain('<aside');
@@ -37,24 +39,48 @@ describe('Proof Composer empty state', () => {
 describe('Proof Composer header', () => {
   it('uses the same compact controls as Inspect', () => {
     // Up to the body: the line a save writes under the header sits between the two.
-    const header = source.slice(source.indexOf('<div class="tool-header">'), source.indexOf('\n  <div class="body">'));
+    const header = source.slice(source.indexOf('<div class="tool-header"'), source.indexOf('\n  <div class="body">'));
 
     expect(header).not.toContain('class="btn"');
     expect(header).not.toContain('btn-primary');
     expect(header).toContain('btn-ok');
     expect(header).not.toContain('size={15}');
     expect(header).toContain('Open proof');
-    expect(header).toContain("saving ? 'Saving…' : 'Save proof'");
-    expect(header).toContain('<Icon name="save" size={14} /> {saving');
-    expect(header).not.toContain('<Icon name="check" size={14} /> {saving');
+    expect(header).toContain(`{#if saving}Saving…{:else}Save<span class="fold-word">{' proof'}</span>{/if}`);
+    expect(header).toContain('<Icon name="save" size={14} /> <span>{#if saving}');
+    expect(header).not.toContain('<Icon name="check" size={14} />');
     expect(header).toContain('btn-info');
     expect(source).toContain('align-items: baseline;');
     expect(source).toContain('font-weight: 700;');
   });
 
+  it('shows the secondary buttons as icons on a narrow header rather than cut off Save', () => {
+    const header = source.slice(source.indexOf('<div class="tool-header"'), source.indexOf('\n  <div class="body">'));
+    expect(header).toContain('class:compact={headerW > 0 && headerW < HEADER_COMPACT}');
+    expect(header).toContain('class:tight={headerW > 0 && headerW < HEADER_TIGHT} bind:clientWidth={headerW}');
+    expect(source).toContain('const HEADER_COMPACT = 1030;');
+    expect(source).toContain('const HEADER_TIGHT = 800;');
+    // named whether their words show or not
+    for (const name of ['Open proof', 'New proof']) {
+      expect(header).toContain(`aria-label="${name}"`);
+      expect(header).toContain(`<span class="words">${name}</span>`);
+    }
+    expect(header).toContain("aria-label={copying ? 'Copying…' : 'Copy'}");
+    // Save keeps its verb and To Post its words, still named Save proof when tighter
+    expect(header).toContain(`<Icon name="save" size={14} /> <span>{#if saving}Saving…{:else}Save<span class="fold-word">{' proof'}</span>{/if}</span>`);
+    expect(header).toContain('<Icon name="post" size={14} /> To Post');
+    expect(header).toContain('<span class="badge unsaved" title="Changes not saved"><span class="badge-word">unsaved</span></span>');
+    const css = source.slice(source.indexOf('<style>'));
+    expect(css).toContain('.tool-header.compact .words { display: inline-block; width: 0; margin-left: -7px; overflow: hidden; }');
+    expect(css).toContain('.tool-header.tight .title-input { min-width: 88px; }');
+    expect(css).toContain('.tool-header.tight .badge-word { display: inline-block; width: 0; overflow: hidden; vertical-align: bottom; }');
+    // measured, never wrapped: a second line would come and go with the unsaved badge
+    expect(css).not.toMatch(/\.tool-header \{[^}]*flex-wrap/);
+  });
+
   it('exports the current proof and exposes its remembered destination', () => {
     // Up to the body: the line a save writes under the header sits between the two.
-    const header = source.slice(source.indexOf('<div class="tool-header">'), source.indexOf('\n  <div class="body">'));
+    const header = source.slice(source.indexOf('<div class="tool-header"'), source.indexOf('\n  <div class="body">'));
 
     expect(header).toContain("exporting ? 'Exporting…' : 'Export PNG'");
     expect(header).toContain('onclick={exportProofPng}');
@@ -123,7 +149,7 @@ describe('Proof Composer pickers', () => {
     expect(source).not.toContain('>Back</button>');
   });
 
-  it('filters panels by satellite / other images, like the Create proof dialog', () => {
+  it('filters the panels Add a panel offers by satellite / other images', () => {
     expect(source).toContain("import PanelCategories from './proof/PanelCategories.svelte'");
     expect(source).toContain('<PanelCategories items={pickerItems} category={panelCategory} onpick={setPanelCategory} />');
     expect(source).toContain("filterProofPanelItems(pickerItems, '', panelCategory)");
@@ -157,8 +183,19 @@ describe('Proof Composer pickers', () => {
   it('files panels and saved proofs by their case folder', () => {
     expect(source).toContain("folder: m.folder ?? ''");
     expect(source).toContain("folder: s.folder ?? ''");
-    expect(source).toContain("fetchAllEntities(caseState.current.id, { types: ['proof'] })");
+    expect(source).toContain("fetchAllEntities(caseId, { types: ['proof'] })");
     expect(source).toContain('folders.get(entry.spec_path)');
+  });
+
+  it('opens the saved proofs\' list on the press, both reads at once, and leaves it as soon as one is picked', () => {
+    const list = bodyOfFn('openProofList');
+    expect(list).toContain('await Promise.all([');
+    // closed while it was read: it stays closed
+    expect(list).toContain('if (openList === null) return;');
+    expect(bodyOfFn('openProofDialog')).toContain('openList ??= [];');
+    const pick = bodyOfFn('requestOpenProof');
+    expect(pick.indexOf('openList = null;')).toBeLessThan(pick.indexOf('await openProof(entry);'));
+    expect(pick).toContain('openingTitle = proofLabel(entry);');
   });
 });
 
@@ -395,14 +432,29 @@ describe('Proof Composer saved-proof list', () => {
 });
 
 describe('Proof naming', () => {
-  it('names a fresh proof "Proof N", numbered past the case', () => {
-    expect(source).toContain("const freshTitle = () => nextName('proof', savedProofTitles());");
-    expect(source).toContain("savedTitles(proofEntities, 'proof')");
+  it('names a fresh proof "Proof N", numbered past the case, its names and its files', () => {
+    expect(source).toContain("const freshTitle = () => nextName('proof', takenNames(proofEntities, 'proof'));");
     expect(source).not.toContain('Untitled proof');
   });
 
-  it('names the proof in the header and nowhere else', () => {
-    expect(source).toContain('<input\n        class="input title-input"\n        aria-label="Proof name"\n        bind:value={proof.title}');
+  it('files a technical name under a number no proof holds, read from the case at the save', () => {
+    // A composer open for days held "Proof 1" while a proof saved meanwhile took it;
+    // the save asked to overwrite a name the header never showed.
+    const perform = bodyOfFn('performSave');
+    expect(perform).toContain("if (proof.title !== savedName && isDefaultName(proof.title, 'proof')) {");
+    expect(perform).toContain("const read = await fetchAllEntities(c.id, { types: ['proof'] }).catch(() => null);");
+    expect(perform).toContain("proof.title = freeDefaultName(proof.title, 'proof', proofEntities);");
+    // before the payload names the file
+    expect(perform.indexOf('freeDefaultName')).toBeLessThan(perform.indexOf('title: proof.title,'));
+  });
+
+  it('names the proof in the header and nowhere else, a technical name never shown there', () => {
+    expect(source).toContain('<input\n        class="input title-input"\n        aria-label="Proof name"\n        placeholder="Name (optional)"');
+    expect(source).toContain("value={ownName(proof.title, 'proof')}");
+    expect(source).toContain('oninput={(event) => nameProof(event.currentTarget.value)}');
+    // emptied, the proof goes back to the technical name it had, else a fresh one
+    expect(bodyOfFn('nameProof')).toContain('proof.title = text.trim() ? text : technicalTitle();');
+    expect(source).toContain("const technicalTitle = () => (savedName && isDefaultName(savedName, 'proof') ? savedName : freshTitle());");
     expect(source).not.toContain('newProofName');
   });
 
@@ -411,8 +463,8 @@ describe('Proof naming', () => {
     expect(source).toContain('title: proof.title,');
   });
 
-  it('asks before an unbound proof takes a name another proof holds', () => {
-    expect(source).toContain("if (!savedName && savedProofNames().has(slugify(proof.title, 'proof')))");
+  it('asks before an unbound proof takes a name the analyst typed and another proof holds', () => {
+    expect(source).toContain("if (!savedName && !isDefaultName(proof.title, 'proof') && savedProofNames().has(slugify(proof.title, 'proof')))");
     expect(source).toContain('title="Overwrite this proof?"');
   });
 });
@@ -429,8 +481,8 @@ describe('Proof Composer pasted images', () => {
     expect(source).not.toContain('/api/cases/${c.id}/media');
   });
 
-  it('needs a panel before an image has anywhere to land', () => {
-    expect(source).toContain('if (!proof.panels.length) {');
+  it('needs a panel, or a published picture, before an image has anywhere to land', () => {
+    expect(source).toContain('if (!hasProofCanvasContent(proof)) {');
     expect(source).toContain('Add a panel before adding an overlay');
   });
 
@@ -445,8 +497,16 @@ describe('Proof Composer pasted images', () => {
 
   it('decides that chord on which copy came last', () => {
     // Ctrl+C on a rectangle then Ctrl+V pasted whatever screenshot the system
-    // clipboard was holding, because the system one was read first.
-    expect(source).toContain('if (clipboard && (shapeCopyFresh || !item))');
+    // clipboard was holding, because the system one was read first. The marks are
+    // written there as marked text, which then says which copy came last.
+    const body = bodyOfFn('onPaste');
+    expect(body).toContain("const marked = readClip(e.clipboardData?.getData?.('text/plain') ?? '');");
+    // a copy the system clipboard could not take outranks what it holds, marks copied earlier included
+    expect(body).toContain('const unwritten = Boolean(clipboard) && shapeCopyFresh && !clipOnSystem;');
+    expect(body).toContain('if (marked && !unwritten) {');
+    expect(body).toContain('} else if (clipboard && (!item || unwritten)) {');
+    expect(body.indexOf('if (marked && !unwritten)')).toBeLessThan(body.indexOf('addPastedImage'));
+    expect(source).toContain('await navigator.clipboard.writeText(clipText(copy));');
     expect(source).toContain('shapeCopyFresh = true;');
   });
 
@@ -482,7 +542,7 @@ describe('Proof Composer pasted images', () => {
     expect(source).toContain('proofs/.meta/${entry.name}.assets/${p.asset}');
     expect(source).toContain("pasteAssets.set(p.asset, { img, data: null, pending: false })");
     // annotations bound to a paste survive the reload with it
-    expect(source).toContain('const validSurfaces = new Set([...proof.panels, ...proof.pastes]');
+    expect(source).toContain('const validSurfaces = new Set([...proof.panels, ...proof.pastes, ...proof.published]');
   });
 
   it('never lets a pasted image change the size of the document', () => {
@@ -511,7 +571,8 @@ describe('Proof Composer pasted images', () => {
   });
 
   it('drops a pasted image with its annotations, and only one thing is selected', () => {
-    expect(source).toContain('proof.shapes.filter((s) => s.panel !== paste.id)');
+    // its marks go, and those drawn over the insets on it (lib/insetMarks.goingWith)
+    expect(source).toContain('const going = goingWith(proof.shapes, [paste.id]);');
     expect(source).toContain('selectedPasteId = null');
     expect(source).toContain('removePaste(proof.pastes.findIndex((p) => p.id === selectedPasteId))');
   });
@@ -532,9 +593,11 @@ describe('Proof Composer frames', () => {
     // the legend is built from shape colours; frames are not shapes
     expect(source).toContain('orderedFeatureColors(proof.shapes');
     expect(source).not.toContain('orderedFeatureColors([...proof.shapes');
-    // …and it frames the image, not the upright box a turned image sits in
-    expect(source).toContain('if (panel.frame) group.add(frameNode(panel.frame, image, box.scale))');
-    expect(source).toContain('if (paste.frame) group.add(frameNode(paste.frame, image, box.scale))');
+    // …and it frames the image, not the upright box a turned image sits in, or
+    // the cut square on the page when the image has one
+    expect(source).toContain('if (panel.frame) shown.layer.add(frameNode(panel.frame, shown.size, box.scale))');
+    expect(source).toContain('if (paste.frame) shown.layer.add(frameNode(paste.frame, shown.size, box.scale))');
+    expect(bodyOfFn('shownLayer')).toContain('if (!item.cut) return { layer: group, size: image };');
   });
 
   it('draws the border inset so it cannot move the layout', () => {
@@ -547,12 +610,14 @@ describe('Proof Composer frames', () => {
 });
 
 describe('Proof Composer panel and overlay transforms', () => {
-  it('hydrates a spec surface into its crop, its turn and its upright box', () => {
+  it('hydrates a spec surface into its crop, its turn, its cut and its upright box', () => {
     const body = bodyOfFn('hydratedSurface');
-    expect(body).toContain('crop: normalizeSourceCrop(surface.crop, sourceNatural)');
-    expect(body).toContain('rotation: normalizeSurfaceAngle(surface.rotation)');
+    expect(body).toContain('const crop = normalizeSourceCrop(surface.crop, sourceNatural);');
+    expect(body).toContain('const rotation = normalizeSurfaceAngle(surface.rotation);');
+    // a cut is read, held to the picture, and never sits beside a crop
+    expect(body).toContain('cut: crop ? null : fitSurfaceCut(surface.cut, sourceNatural)');
     expect(bodyOfFn('refreshSurface'))
-      .toContain('surfaceBoxSize(surface.sourceNatural, surface.crop, surface.rotation)');
+      .toContain('surfaceBoxSize(surface.sourceNatural, surface.crop, surface.rotation, surface.cut)');
     expect(source).toContain("proof.panels.push(hydratedSurface({");
     expect(source).toContain("proof.pastes.push(hydratedSurface({ ...p, id: p.id ?? newId('x') }, img))");
   });
@@ -564,32 +629,69 @@ describe('Proof Composer panel and overlay transforms', () => {
     const body = bodyOfFn('applySurfaceRotation');
     expect(body).toContain('item.rotation = turned');
     expect(body).not.toContain('mapSurfaceShapes');
-    expect(source).toContain('rotation: panel.rotation ?? 0');
-    expect(source).toContain('rotation: paste.rotation ?? 0');
+    // one builder seats panels and overlays alike, turned in their own group
+    expect(bodyOfFn('surfaceNodes')).toContain('rotation: turn');
+    expect(source.match(/surfaceNodes\((panel|paste), box,/g)).toHaveLength(2);
     expect(source).not.toContain('renderSurfaceImage');
   });
 
-  it('crops in source pixels and walks annotations by the corner they moved', () => {
+  it('crops along the picture\'s edges, cuts across them, and walks annotations by the corner they moved', () => {
     const body = bodyOfFn('applySurfaceCrop');
-    expect(body).toContain('normalizeSourceCrop(selection, item.sourceNatural)');
-    expect(body).toContain('shiftProofShape(s, dx, dy)');
-    expect(body).toContain('item.crop = kept');
+    // unturned or a quarter turn round: a crop in source pixels, as always
+    expect(body).toContain('const square = isQuarterTurn(turn);');
+    expect(body).toContain('cutToSourceCrop(selection, item.sourceNatural, turn)');
+    // at any other angle: a cut, square on the page
+    expect(body).toContain('settleSurfaceCut(selection, item.sourceNatural, turn)');
+    const reshape = bodyOfFn('reshapeSurface');
+    expect(reshape).toContain('shiftSurfaceMarks(item, dx, dy)');
+    expect(reshape).toContain('item.crop = crop;');
+    expect(reshape).toContain('item.cut = cut;');
+    expect(bodyOfFn('shiftSurfaceMarks')).toContain('shiftProofShape(s, dx, dy)');
   });
 
   it('shows the whole source under the marks, so a crop can be taken back', () => {
     const body = bodyOfFn('surfaceImageNode');
     expect(body).toContain("name: 'crop-ghost'");
     expect(body).toContain('width: sw, height: sh'); // the source, not the crop
-    expect(bodyOfFn('beginSurfaceCrop')).toContain('cropDraft = item.crop');
-    // …and the marks clamp to the source, which is what lets them pull back out
-    expect(bodyOfFn('updateCropFromHandle')).toContain('frame.item.sourceNatural');
+    // the shade is square on the page, like the marks, and lies on the picture only
+    expect(body).toContain("rotation: -(item.rotation ?? 0)");
+    expect(bodyOfFn('beginSurfaceCrop'))
+      .toContain('cropDraft = item.cut ? { ...item.cut } : surfaceCutStart(item.sourceNatural, item.crop, item.rotation);');
+    // …and the marks reach as far as the turned picture, which is what lets them pull back out
+    expect(bodyOfFn('updateCropFromHandle')).toContain('const { reach } = frame;');
+    expect(bodyOfFn('cropFrameOf')).toContain('reach: surfaceCutReach(item.sourceNatural, turn)');
+  });
+
+  it('stands the crop marks square on the page however the picture is turned', () => {
+    expect(bodyOfFn('drawCropHandles')).not.toContain('rotation:');
+    expect(bodyOfFn('positionCropHandles')).not.toContain('.rotation(');
+    // marks left where they opened change nothing, so a turned crop is kept as it was
+    expect(bodyOfFn('endSurfaceCrop')).toContain('!sameBox(selection, cropStart)');
+  });
+
+  it('holds a cut surface by an upright group, so its frame and handles are square', () => {
+    const nodes = bodyOfFn('surfaceNodes');
+    expect(nodes).toContain('id: `pc-${item.id}`');
+    expect(nodes).toContain('node.getClientRect = ');
+    expect(bodyOfFn('surfaceNodeOf')).toContain('docLayer.findOne(`#pc-${id}`) ?? docLayer.findOne(`#pg-${id}`)');
+    expect(bodyOfFn('applyNodeTurn')).toContain('turnCutSurface(item, node.rotation())');
+    // the picture is clipped to the cut, and the marks stay on its pixels
+    expect(bodyOfFn('surfaceImageNode')).toContain('{ clipFunc: cutClip }');
+    // mid-turn the cut stays square and the picture turns under it, frame hidden
+    expect(bodyOfFn('surfaceImageNode')).toContain("liveCutOf(item, self.findAncestor('.surface-cut'))");
+    expect(bodyOfFn('liveCutOf')).toContain('turnSurfaceCut(item.cut, from, turn)');
+    expect(source).toContain("if (transformer.getActiveAnchor() !== 'rotater' || !transformer.nodes()[0]?.hasName('surface-cut')) return;");
+  });
+
+  it('keeps a crop or a cut with Enter, like a press off the image', () => {
+    expect(source).toMatch(/Enter' && cropSurfaceId\) \{\s*\n\s*e\.preventDefault\(\);\s*\n\s*endSurfaceCrop\(\);/);
   });
 
   it('enters crop mode on the canvas by double-click and draws eight marks', () => {
     expect(source).toContain('openCrop={beginSurfaceCrop}');
     expect(source.match(/beginSurfaceCrop\((panel|paste)\)/g)).toHaveLength(2);
     expect(source).toContain("cropHandles = new Konva.Group({ id: 'proof-crop-handles' })");
-    expect(source).toContain("group.on('dblclick dbltap'");
+    expect(source).toContain("node.on('dblclick dbltap'");
     expect(source).toContain('for (const [key, mark] of Object.entries(points))');
     expect(source).not.toContain('ProofCropDialog');
   });
@@ -645,6 +747,8 @@ describe('the points a proof states', () => {
     // its menu offers the layers only: there is nothing to remove and nothing to move
     expect(source).toContain('onraise={i > 0 ? () => raisePoint(i) : null}');
     expect(source).toContain('onremove={i > 0 ? () => removePoint(i) : null}');
+    // with several, the conclusion keeps the room of the trash the others have, so columns line up
+    expect(source).toContain('{#if i === 0 && proof.points.length > 1}<span class="point-spare" aria-hidden="true"></span>{/if}');
     expect(source).toContain('placeholder="lat, lon"');
     expect(source).toContain('placeholder="label"');
   });
@@ -679,6 +783,22 @@ describe('the points a proof states', () => {
 
   it('saves the proof before a point joins a layer, since the marker follows the proof as saved', () => {
     expect(bodyOfFn('addPointToLayer')).toContain('if (dirty || !savedName) save({ then: go }); else go();');
+  });
+
+  it('puts the point in its layer once the save landed, whatever the save moved after it', () => {
+    // a proof made from a scene writes its time and reads the case again after the save,
+    // which may mark it changed: the point still goes in its layer
+    const save = bodyOfFn('save');
+    expect(save).toContain('if ((await performSave(andPost)) && then) then();');
+    expect(save).not.toContain('!dirty) then()');
+    const perform = bodyOfFn('performSave');
+    expect(perform).toContain('return true;');
+    expect(perform).toContain('return false;');
+  });
+
+  it('keeps what asked for the save through the question about a proof of the same name', () => {
+    expect(bodyOfFn('save')).toContain("overwritePrompt = { slug: slugify(proof.title, 'proof'), andPost, then };");
+    expect(source).toContain('if ((await performSave(p.andPost)) && p.then) p.then();');
   });
 
   it('caps the list where the engine caps it', () => {
@@ -753,35 +873,49 @@ describe('the points a proof states', () => {
     // rebuild that does not read them leaves the export a line behind
     const rebuild = source.slice(source.indexOf('Rebuild only when published document'));
     expect(rebuild.slice(0, rebuild.indexOf('requestRebuild')))
-      .toContain('proof.footerCoords, proof.footerText, proof.points,');
+      .toContain('proof.footerCoords, proof.footerText, proof.footerCredits, proof.points,');
+  });
+
+  it('prints the panels\' imagery credits only when "Imagery credits" is ticked', () => {
+    // the switch sits with the footer's other options, off for a fresh proof and
+    // for a proof saved before it existed
+    expect(source).toContain('footerCredits: false, // whether the panels\' imagery credits follow that line');
+    expect(source).toContain('proof.footerCredits = spec.footerCredits === true;');
+    expect(source).toContain('<span>Imagery credits</span>');
+    expect(source).toContain('title="Adds the panels\' imagery credits after the credit line"');
+  });
+
+  it('hands Geo Report the footer as the switch prints it', () => {
+    expect(source).toContain(
+      'attribution: proof.footerCredits === true ? attributionLine(proof.panels) : footerLine(proof),'
+    );
   });
 
   it('measures the footer at the number of lines it will print', () => {
-    expect(source).toContain('footerLines: footerLines(proof, prefs.coordFormat).length');
-    expect(source).toContain(
-      "const printed = proof.footerEnabled !== false ? footerLines(proof, prefs.coordFormat) : [];"
-    );
+    // one source for the height and the drawing, the credit line cut to the page's width
+    expect(source).toContain('const textOpts = () => ({ ...textSizes(), footerLines: printedFooter().length });');
+    expect(source).toContain('footerLines(proof, prefs.coordFormat, cutCredit)');
+    expect(source).toContain('const printed = printedFooter();');
     expect(source).toContain('if (proof.panels.length && printed.length) {');
+  });
+
+  it('cuts the credit line in the footer\'s own type, never shortening it', () => {
+    expect(source).toContain('const lines = creditLines(text, room, (line) => {');
+    expect(source).toContain('new Konva.Text({ text: \' \', fontSize, fontFamily: proofFace() })');
+    // the editor opens on the footer's own line, never on the credits printed after it
+    expect(source).toContain("startLineEdit(node, { field: 'footer', id: null, value: footerLine(proof) });");
+    expect(source).toContain("value !== footerLine(proof)");
   });
 });
 
 describe("the point a proof concludes on", () => {
-  it('files what it can and asks about the rest, never for a point already saved', () => {
+  it('files the point without a question, and says it is on the map', () => {
     // the server answers with nothing when the case holds those points already
     expect(source).toContain('if (result.place?.filed?.length)');
-    expect(source).toContain('if (result.place?.asking?.length)');
-  });
-
-  it('asks with the coordinates, since the map is where the point will be read', () => {
-    expect(source).toContain('Save this point as a place?');
-    expect(source).toContain("'Save these points as places?'");
-    expect(source).toContain('this proof and the files it composes will say they show them');
-    expect(source).toContain('was recorded at the marked one');
-  });
-
-  it('answers through the proof, so the edge is filed with the point', () => {
-    expect(source).toContain('/proofs/${encodeURIComponent(offer.name)}/place');
-    expect(source).toContain('await reloadCase()');
+    expect(source).not.toContain('result.place?.asking');
+    expect(source).not.toContain('Save this point as a place?');
+    // under its footage the map draws the file, so the toast does not say "place"
+    expect(source).toContain('`On the map: ${places[0].label}`');
   });
 
   it('asks before dropping the point a correction moved it off', () => {
@@ -793,10 +927,10 @@ describe("the point a proof concludes on", () => {
     expect(source).toContain('Nothing else in the case points there.');
   });
 
-  it('queues that question behind the other one, since a save can raise both', () => {
-    const dialogs = source.slice(source.indexOf('{#if placeOffer}'));
-    expect(dialogs.indexOf('{:else if orphanOffer}')).toBeGreaterThan(-1);
-    expect(dialogs.indexOf('{:else if orphanOffer}')).toBeLessThan(dialogs.indexOf('{#if deleteEntry}'));
+  it('asks that one question on its own, before the delete dialog', () => {
+    const dialogs = source.slice(source.indexOf('{#if orphanOffer}'));
+    expect(dialogs.indexOf('{#if orphanOffer}')).toBe(0);
+    expect(dialogs.indexOf('{#if deleteTarget}')).toBeGreaterThan(0);
   });
 
   it('drops it through the entity route, so it lands in the trash like any delete', () => {
@@ -814,7 +948,18 @@ describe('Proof Composer — one document at a time', () => {
     // document now bound to B's name, and Save wrote the hybrid over B.
     expect(composer).toContain('let openRun = 0;');
     expect(composer).toContain('const run = ++openRun;');
-    expect(composer.match(/if \(run !== openRun\) return;/g)?.length).toBeGreaterThanOrEqual(4);
+    // after the spec is read, and after every picture of it has come in
+    const open = composer.slice(composer.indexOf('async function openProof('), composer.indexOf('const selectedShapes'));
+    expect(open.match(/if \(run !== openRun\) return;/g)?.length).toBe(2);
+    expect(open).toMatch(/const pictures = await Promise\.all\(\[[\s\S]*?\]\);\s*\n\s*if \(run !== openRun\) return;/);
+  });
+
+  it('asks for every picture of a proof at once, and lays them in the spec\'s order', () => {
+    const open = composer.slice(composer.indexOf('async function openProof('), composer.indexOf('const selectedShapes'));
+    expect(open).not.toMatch(/for \(const p of spec\.(panels|pastes)/);
+    expect(open).toContain('spec.panels.map((p) => loadImage(fileUrl(caseId, p.src)).catch(() => null))');
+    expect(open).toContain('const img = pictures[spec.panels.length + i];');
+    expect(open).toContain("toast(`Missing panel image: ${p.src}`, 'warn');");
   });
 
   it('cancels a pending history capture before an undo restores the document', () => {
@@ -909,20 +1054,13 @@ describe('stamping a symbol', () => {
     expect(bodyOfFn('anchorOf')).toContain('if (!Array.isArray(s.points)) return { x: s.x, y: s.y };');
   });
 
-  it('turns the fill into a badge disc behind the glyph', () => {
+  it('draws the disc and the symbol from the stamp module, inside its own box', () => {
     const node = source.slice(source.indexOf('function makeIconNode'), source.indexOf('// ---- inline text editing'));
 
-    expect(node).toContain('const disc = s.fillOpacity ?? 0');
-    expect(node).toContain('fill: fillPaint(s.color, disc)');
-    expect(node).toContain('glyphInk(s.color, disc)');
-    // a stroked glyph is mostly holes, so the press lands on the box
+    // lib/proofStamp.test.js holds what is drawn; the composer hands it the box
+    expect(node).toContain('stampNodes(Konva, s, { size, scale, origin })');
+    // a glyph has holes, so the press lands on the box
     expect(node).toContain("fill: '#000', opacity: 0");
-  });
-
-  it('divides the scale back out of the stroke, so a big symbol is not a fat one', () => {
-    const node = source.slice(source.indexOf('function makeIconNode'), source.indexOf('// ---- inline text editing'));
-
-    expect(node).toContain('strokeWidth: (s.strokeWidth ?? 4) / scale / k');
   });
 
   it('reaches the stamp with a key nothing else claims', () => {
@@ -1062,9 +1200,9 @@ describe('a dialog over the composer', () => {
     );
 
     for (const flag of [
-      'picker', 'newProofOpen', 'importOpen', 'openList', 'discardConfirm',
-      'replaceWithNewConfirm', 'exportPicker', 'overwritePrompt', 'placeOffer',
-      'orphanOffer', 'deleteEntry', 'sourcePick',
+      'picker', 'newProofOpen', 'importOpen', 'openList',
+      'replaceWithNewConfirm', 'exportPicker', 'overwritePrompt',
+      'orphanOffer', 'deleteTarget', 'sourcePick',
     ]) {
       expect(derived).toContain(flag);
     }
@@ -1228,7 +1366,7 @@ describe('the unsaved badge', () => {
       source.indexOf('async function openProof('),
       source.indexOf('const selectedShapes'),
     );
-    const reset = source.slice(source.indexOf('function resetDoc'), source.indexOf('function discardProof'));
+    const reset = source.slice(source.indexOf('function resetDoc'), source.indexOf('async function backToHome'));
 
     expect(save).toContain('savedSnapshot = docSnapshot();');
     expect(open).toContain('savedSnapshot = docSnapshot();');
@@ -1328,23 +1466,16 @@ describe('Proof Composer — numbered markers and blur boxes', () => {
   it('stamps a marker and keeps the tool, the way the symbol stamp does', () => {
     const body = bodyOfFn('onPointerDown');
     expect(body).toContain("if (tool === 'number') {");
-    expect(body).toContain('n: nextMarkerNumber(color)');
+    // counted on the picture it lands on (lib/proofEdits.nextMarkerNumber)
+    expect(body).toContain('n: nextMarkerNumber(proof.shapes, color, panel.id)');
     // no `tool = 'select'` in that branch: numbering four things is one act
     const branch = body.slice(body.indexOf("if (tool === 'number') {"));
     expect(branch.slice(0, branch.indexOf('return;'))).not.toContain("tool = 'select'");
   });
 
-  it('counts each colour as its own series, starting back at 1', () => {
-    const body = bodyOfFn('nextMarkerNumber');
-    // colour is what this composer says "same feature" with, so a second colour
-    // is a second series rather than a continuation of the first
-    expect(body).toContain("x.kind === 'number' && x.color === ink");
-    expect(body).toContain('while (taken.has(n)) n += 1;');
-  });
-
   it('renumbers a marker recoloured into another series', () => {
     const body = bodyOfFn('setColor');
-    expect(body).toContain("if (s.kind === 'number' && s.color !== c) s.n = nextMarkerNumber(c);");
+    expect(body).toContain("if (s.kind === 'number' && s.color !== c) s.n = nextMarkerNumber(proof.shapes, c, s.panel);");
   });
 
   it('gives both a marker and a blur box handles to resize and turn', () => {
@@ -1422,5 +1553,255 @@ describe('ProofComposer offers what is open to the Add event bar', () => {
   it('publishes under its own tool id and withdraws on unmount', () => {
     expect(source).toMatch(/offerNote\(\s*'proof',/);
     expect(source).toContain("onDestroy(() => withdrawNote('proof'))");
+  });
+});
+
+/** The markup of one of the side column's tabs, up to the next one. */
+const pane = (id) => {
+  const markup = source.slice(source.indexOf('<aside class="side">'), source.indexOf('</aside>'));
+  const at = markup.indexOf(`id="proof-pane-${id}"`);
+  const next = markup.indexOf('role="tabpanel"', at + 1);
+  return markup.slice(at, next < 0 ? undefined : next);
+};
+
+describe('Proof Composer side column', () => {
+  it('runs in four tabs, Proof, Scene, Layout and Style, each its own scroller', () => {
+    const markup = source.slice(source.indexOf('<aside class="side">'), source.indexOf('</aside>'));
+    expect(markup).toContain('<ProofSideTabs tabs={sideTabList} current={sideShown} needs={proofTabNeeds} onpick={pickSideTab} />');
+    const order = ['proof', 'scene', 'layout', 'style'].map((id) => markup.indexOf(`id="proof-pane-${id}"`));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const id of ['proof', 'scene', 'layout', 'style']) {
+      expect(pane(id)).toContain(`aria-labelledby="proof-tab-${id}" hidden={sideShown !== '${id}'}`);
+    }
+    expect(source).toContain('.side-scroll[hidden] { display: none; }');
+    expect(source).not.toMatch(/Advanced|advancedOpen|adv-toggle/);
+  });
+
+  it('puts the facts in Proof, the composing in Layout and the look in Style', () => {
+    const proofPane = pane('proof');
+    for (const words of ['data-guide="proof.coords"', '<span>Source</span>', '<span>Description</span>', 'id="proof-when"']) {
+      expect(proofPane).toContain(words);
+    }
+    expect(pane('layout')).toContain('<ProofLayersPanel');
+    const style = pane('style');
+    const order = ['<span>House style</span>', '<span>Text</span>', '<span>Footer</span>', '<span>Signature</span>'].map((w) => style.indexOf(w));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const words of ['Caption new panels', 'aria-label="proof font"', 'Caption size', 'Legend size', 'Show footer',
+      'Show coordinates', 'Imagery credits', 'Footer text', 'Footer alignment', '<span>Logo</span>', 'Add account handle']) {
+      expect(style).toContain(words);
+    }
+  });
+
+  it('opens a new proof on Layout and one made from a scene on Proof, and keeps the tab on any other', () => {
+    expect(bodyOfFn('createNewProof')).toContain("pickSideTab('layout');");
+    expect(bodyOfFn('addPanel')).toContain("if (!proofStarted) pickSideTab('layout');");
+    const made = bodyOfFn('makeSceneProof');
+    expect(made.indexOf("pickSideTab('proof');")).toBeGreaterThan(made.indexOf('resetDoc();'));
+    expect(made).not.toContain("pickSideTab('scene');");
+    expect(bodyOfFn('openProof')).not.toContain('pickSideTab');
+    expect(bodyOfFn('resetDoc')).not.toContain('pickSideTab');
+    // the session remembers the tab, never the disk
+    expect(source).toContain("let sideTab = $state('proof');");
+    expect(source).not.toMatch(/localStorage[^\n]*sideTab|sideTab[^\n]*localStorage/);
+  });
+
+  it('marks the Proof tab with what its fields mark with a !', () => {
+    expect(source).toContain('needsWords(proofNeeds({ coords: !!displayedCoords, source: !!displayedSource, when: proof.when }))');
+    expect(pane('proof')).toContain('{#if !displayedCoords}');
+    expect(pane('proof')).toContain('{#if !displayedSource}');
+  });
+});
+
+describe('Proof Composer scene', () => {
+  it('shows the scene only for a proof built on a video, in a tab of its own', () => {
+    const markup = source.slice(source.indexOf('<aside class="side">'));
+    expect(markup.indexOf('{#if scene.videos.length}')).toBeLessThan(markup.indexOf('id="proof-pane-scene"'));
+    expect(pane('scene')).toContain("active={sideShown === 'scene'}");
+    // the canvas's ▶ shows the tab before it points the player
+    const play = bodyOfFn('playPanelScene');
+    expect(play.indexOf("pickSideTab('scene');")).toBeLessThan(play.indexOf('scene.show('));
+    // leaving the tab keeps a time that reads as one
+    expect(bodyOfFn('pickSideTab')).toContain("if (sideShown === 'scene' && id !== 'scene') scene.leaveTime();");
+    // and the switch that prints its time, in Style, for such a proof alone
+    const style = pane('style');
+    expect(style.indexOf('Scene time on the picture')).toBeGreaterThan(style.indexOf('{#if scene.videos.length}'));
+    expect(style.indexOf('Scene time on the picture')).toBeLessThan(style.indexOf('<span>Show coordinates</span>'));
+    expect(render(ProofComposer).body).not.toContain('Scene');
+  });
+
+  it('never sends the scene with a save, and writes the held one, or the one its frames found, after it', () => {
+    const save = bodyOfFn('performSave');
+    expect(save).toContain('spec: toSpec(proof),');
+    expect(save).not.toMatch(/scene:/);
+    // every save, so an older proof made by hand takes its scene up when it is saved
+    expect(save.indexOf('await scene.flush();')).toBeGreaterThan(save.indexOf('savedName = result.name;'));
+    expect(save).not.toContain('if (scene.held)');
+  });
+
+  it('finds the scene of a proof made by hand in the scenes the strip read, and places its slide there', () => {
+    expect(source).toMatch(/new ProofScene\(\{[\s\S]*?listed: \(\) => slides\.answer,[\s\S]*?\}\);/);
+    expect(source).toMatch(/const slideOpen = \$derived\(\{[\s\S]*?draft: scene\.draft,/);
+    // the player's bands take the colour of that scene on Inspect's bar
+    expect(source).toContain('draft = scene.draft;');
+  });
+
+  it('reads the stated scene on open and forgets it with the proof', () => {
+    expect(bodyOfFn('openProof')).toContain('scene.load(spec.scene);');
+    expect(bodyOfFn('resetDoc')).toContain('scene.reset();');
+    expect(bodyOfFn('resetDoc')).toContain('proof.sceneBadge = false;');
+    expect(bodyOfFn('applySnapshot')).toContain('proof.sceneBadge = spec.sceneBadge === true;');
+  });
+
+  it('draws the badge on the picture, so the export carries what the canvas shows', () => {
+    // the panel's group is on the page layer, which is what exportPng renders
+    expect(bodyOfFn('exportPng')).toContain('return docLayer.toDataURL(');
+    expect(bodyOfFn('rebuild')).toContain('if (badges.has(panel.id)) shown.layer.add(sceneBadgeNode(badges.get(panel.id), shown.size, box.scale));');
+    expect(source).toContain('[...badges],');
+    expect(source).toContain('const badges = $derived(sceneBadges(proof.sceneBadge, sceneFrames, scene.star, scene.moments));');
+  });
+
+  it('puts a panel\'s ▶ with the handles, where no export reaches, unless the Scene tab\'s box hides them', () => {
+    expect(source).toContain('uiLayer.add(scenePlays);');
+    const plays = bodyOfFn('drawScenePlays');
+    expect(plays).toContain("if (tool !== 'select' || cropSurfaceId || !prefs.proofScenePlays) return;");
+    expect(plays).toContain('scenePlays.add(g);');
+    expect(plays).not.toContain('docLayer');
+    expect(bodyOfFn('playPanelScene')).toContain('scene.show(frame.video, { at: frame.time });');
+  });
+
+  it('saves the player\'s frame as Inspect saves one, then adds it like the picker', () => {
+    const add = bodyOfFn('addSceneFrame');
+    expect(add).toContain('/inspect/save-frames`');
+    expect(add).toContain('items: [{ path: video, time, label: frameSaveName(sourceStem({ path: video, title }), time) }]');
+    expect(add).toContain('await refreshCaseMedia(c.id);');
+    expect(add).toContain('await addPanelsFromPaths([path]);');
+  });
+
+  it('makes the proof of a scene of Inspect: asks first, a new proof of its frames, its player ready', () => {
+    expect(source).toContain('if (uiState.tool === \'proof\' && uiState.proofScene && caseState.current) {');
+    expect(source).toContain('uiState.proofScene = null;');
+    const make = bodyOfFn('makeSceneProof');
+    // a proof with changes asks first, unless it is a slide of the same video: that one is saved
+    expect(make).toContain("const onSlides = proofStarted && !!made.scene?.video && made.scene.video === scene.star;");
+    expect(make).toContain('if (!(await (onSlides ? settleSlide() : mayLeave()))) return false;');
+    expect(make.indexOf('resetDoc();')).toBeLessThan(make.lastIndexOf('await addPanelsFromPaths(made.panels, { media: caseMedia });'));
+    // pictures a map tab sends for the scene the proof open holds join it, with nothing reset
+    expect(make).toContain('const joins = handoff.view ? proofStarted && !savedName : handoff.join && proofStarted && holding;');
+    expect(make.indexOf('if (joins) {')).toBeLessThan(make.indexOf('resetDoc();'));
+    expect(make).toContain('scene.hold(made.scene);');
+    // ready where the scene starts, playing only once its tab is shown
+    expect(make).toContain('scene.show(made.scene.video);');
+    expect(make).not.toContain('play: true');
+    // the label names the proof; the description is the analyst's sentence, left to write
+    expect(make).toContain('if (made.title) proof.title = made.title;');
+    expect(make).not.toContain('description');
+  });
+});
+
+describe('Proof Composer — a Horizon view', () => {
+  it('joins a proof never saved, and makes a new one rather than go into a saved proof', () => {
+    // A view sent while a proof saved and posted two days earlier stood open went in
+    // under its name, and the save wrote over the published proof.
+    const make = bodyOfFn('makeSceneProof');
+    expect(make).toContain('handoff.view ? proofStarted && !savedName');
+  });
+
+  it('holds the video the photo was cut from, read off the case before anything is decided', () => {
+    const make = bodyOfFn('makeSceneProof');
+    expect(make).toContain('const video = footageOf(made.photo, caseMedia);');
+    expect(make).toContain('if (video) made.scene = { video, moments: [], draft: null };');
+    // known before the slide check, so a view of the video the slides are of saves the slide and goes on
+    expect(make.indexOf('footageOf(')).toBeLessThan(make.indexOf('const onSlides'));
+    expect(make.indexOf('footageOf(')).toBeLessThan(make.indexOf('if (joins) {'));
+  });
+});
+
+describe('Proof Composer — a proof made from another tab', () => {
+  it('is made under one veil over the tab, from the handoff until its pictures are laid', () => {
+    // Horizon's view landed on the proof it left, then an empty one, then the pictures
+    expect(source).toContain('untrack(() => makeHandedProof(handoff));');
+    const handed = bodyOfFn('makeHandedProof');
+    expect(handed).toContain('const box = toolEl?.getBoundingClientRect();');
+    expect(handed).toContain('await makeSceneProof(handoff);');
+    expect(handed.indexOf('makingBox = box?.width')).toBeLessThan(handed.indexOf('await makeSceneProof'));
+    expect(handed).toContain('} finally {\n      makingBox = null;');
+    expect(source).toContain('<div class="tool" bind:this={toolEl}>');
+    expect(source).toContain('Making the proof…</p>');
+  });
+
+  it('keeps the veil under the dialogs, so a question on the way still shows over it', () => {
+    const making = source.slice(source.indexOf('  .making {'), source.indexOf('  .making-card {'));
+    expect(making).toContain('position: fixed;');
+    const z = Number(/z-index: (\d+);/.exec(making)?.[1]);
+    expect(z).toBeGreaterThan(0);
+    expect(z).toBeLessThan(900); // Modal 900, ConfirmDialog 950
+  });
+
+  it('reads the case\'s media once per proof made', () => {
+    const make = bodyOfFn('makeSceneProof');
+    expect(make.match(/readCaseMedia\(/g)).toHaveLength(1);
+    expect(make.match(/await readOnce\(\);/g)).toHaveLength(3);
+  });
+});
+
+describe('Proof Composer — the default template and the Azimut mark', () => {
+  it('preselects the default template in New proof, while it exists', () => {
+    expect(bodyOfFn('openNewProofDialog'))
+      .toContain("newProofTemplateId = defaultProofTemplate(templatesState.proof, prefs.proofTemplate)?.id ?? '';");
+  });
+
+  it('starts a proof made from Inspect from the default, and the next slide from the slide before', () => {
+    const made = bodyOfFn('makeSceneProof');
+    expect(made).toContain('if (look) applyLook(look);\n    else applyDefaultTemplate();');
+    // + New scene copies the look of the slide it leaves, never the default
+    expect(bodyOfFn('newSlide')).not.toContain('applyDefaultTemplate');
+    expect(bodyOfFn('applyDefaultTemplate')).toContain('applyTemplate(template, { notify: false })');
+    // and a picture sent over from another tool, which starts a proof with no dialog
+    expect(bodyOfFn('addPanel')).toContain('if (!proofStarted) applyDefaultTemplate();');
+  });
+
+  it('reads, resets and draws the mark with the rest of the signature', () => {
+    expect(bodyOfFn('resetDoc')).toContain('proof.azimutMark = null;');
+    expect(bodyOfFn('openProof')).toContain('proof.azimutMark = style.azimutMark;');
+    expect(bodyOfFn('applySnapshot')).toContain('proof.azimutMark = style.azimutMark;');
+    expect(bodyOfFn('rebuild')).toContain('addMark(Konva, docLayer, proof,');
+    // the redraw reads it, or the switch lands on a page that does not change
+    const redraw = source.slice(source.indexOf('Rebuild only when published document'));
+    expect(redraw.slice(0, redraw.indexOf('requestRebuild'))).toContain('proof.azimutMark,');
+    expect(source).toContain('<span>Azimut mark</span>');
+  });
+});
+
+describe('Proof Composer — deleting a saved proof', () => {
+  it('asks once wherever it is pressed, a proof of a video asked what becomes of its scene', () => {
+    const dialog = source.slice(source.indexOf('{#if deleteTarget}'), source.indexOf('{#if picker}'));
+    expect(dialog).toContain("impact={{ caseId: caseState.current?.id, paths: [specPath('proof', deleteTarget.name)] }}");
+    expect(dialog).toContain('restorable={RESTORABLE}');
+    expect(dialog).toContain('{#if deleteTarget.video}');
+    expect(dialog).toContain('value="keep" bind:group={deleteScene}');
+    expect(dialog).toContain('value="drop" bind:group={deleteScene}');
+    // back to To geolocate unless asked otherwise, as a delete always gave it back
+    expect(bodyOfFn('askDelete')).toContain("deleteScene = 'keep';");
+    expect(bodyOfFn('deleteSavedProof')).toContain("target.video && deleteScene === 'drop' ? '?scene=drop' : ''");
+    // the Open list, the header's ⋯ and a slide's menu all ask through it
+    expect(source).toContain('onclick={() => askDelete({ ...entry, title: proofLabel(entry) })}');
+    expect(source.match(/askDelete\(\{/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('moves the proof open to the next slide of its video, else to the home', () => {
+    const run = bodyOfFn('deleteSavedProof');
+    expect(run.indexOf('slideAfterDelete(strip, current.key)')).toBeLessThan(run.indexOf('await api.del('));
+    expect(run).toContain('if (next) await openSlide(next);');
+    expect(run).toContain('else resetDoc();');
+    expect(run).toContain('deletedToast(caseId, result, target.title);');
+  });
+
+  it('keeps the delete of the proof open in the header\'s ⋯, once it is saved', () => {
+    const header = source.slice(source.indexOf('<div class="tool-header"'), source.indexOf('\n  <div class="body">'));
+    expect(header).toContain('{#if savedName}');
+    expect(header).toContain('aria-label="More for this proof"');
+    expect(header).toContain('<span class="fm-grow">Delete…</span>');
   });
 });

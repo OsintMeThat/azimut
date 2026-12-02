@@ -15,7 +15,7 @@ from pathlib import Path
 
 import fullcase
 from azimut import layout
-from azimut.engine import artifacts, bundles
+from azimut.engine import artifacts, bundles, notelook
 from azimut.workspace import Case
 
 # The thumbnail cache is content-addressed, budgeted and regenerated on demand,
@@ -128,6 +128,25 @@ def test_deleting_a_proof_takes_its_pasted_images(client):
     assert not case.resolve_inside(full.proof).exists()
 
 
+def test_a_published_proof_owns_its_picture_and_takes_it_to_the_trash(client):
+    """A proof imported as published keeps its picture where an overlay is kept, so the
+    registry's assets folder is what carries it: owned, sent to the Trash with the proof
+    and restored with it."""
+    full = fullcase.build_full_case(client)
+    case = Case.open(full.case_id)
+    entity = case.find_entity(attr="spec", value=full.published_proof)
+    picture = case.resolve_inside(full.published_asset)
+    kept = picture.read_bytes()
+
+    assert full.published_asset.rsplit("/", 1)[0] in artifacts.owned(case, entity)
+    group = client.delete(f"/api/cases/{full.case_id}/entities/{entity['id']}").json()["trash"]
+    assert not picture.exists()
+
+    restored = client.post(f"/api/cases/{full.case_id}/trash/{group}/restore")
+    assert restored.status_code == 200, restored.text
+    assert picture.read_bytes() == kept
+
+
 def test_a_collage_owns_its_preview_but_not_its_exported_picture(client):
     full = fullcase.build_full_case(client)
     case = Case.open(full.case_id)
@@ -176,7 +195,7 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
         for rel in artifacts.owned(case, entity)
         if bundles.classify_case_entry(rel) == "bundled"
     }
-    assert {full.map_plate, full.horizon_view, full.horizon_find, full.editable_layer} <= carried
+    assert {full.map_plate, full.horizon_view, full.horizon_find, full.editable_layer, full.note_edition} <= carried
 
     exported = bundles.export_case(case)
     destination = Case.create(bundles.imported_name(case.id))
@@ -184,6 +203,9 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
 
     assert sorted(rel for rel in carried if not landed.resolve_inside(rel).exists()) == []
     assert landed.resolve_inside(full.horizon_work).is_file()
+    # a note's author and their picture travel in its look, for the machine that publishes it
+    look = notelook.stored(landed, full.note_id)
+    assert look is not None and look.author == "Guest Writer" and landed.get_entity(look.author_image) is not None
     plate = client.get(f"/api/cases/{landed.id}/map-plates/{Path(full.map_plate).stem}")
     assert plate.status_code == 200, plate.text
 

@@ -115,6 +115,118 @@ def test_an_image_is_kept_only_under_a_saved_comparison(client):
     assert blink.status_code == 422
 
 
+def _evolution(*days, provider="esri-wayback"):
+    return json.dumps({"provider": provider, "days": [{"day": day, "exact": exact} for day, exact in days]})
+
+
+def test_an_evolution_sheet_is_kept_with_every_day_it_shows_and_cited_once(client):
+    from azimut.engine import notesources
+
+    cid = _case(client, "Kept sheet")
+    _save(client, cid, "Harbour reading")
+    shown = _evolution(("2021-05-03", False), ("2023-01-20", False), ("2024-05-03", True))
+    first = _keep(client, cid, "Harbour reading", imagery_a="2021-05-03", imagery_a_exact="false",
+                  imagery_b="2024-05-03", evolution=shown, reuse="true", filename="Harbour reading evolution")
+    assert first.status_code == 200, first.text
+    source = media.read_item(Case.open(cid), first.json()["path"])["source"]
+    assert source["evolution"]["provider"] == "esri-wayback" and len(source["evolution"]["days"]) == 3
+    # the same sheet put twice is one picture; another set of days is another
+    again = _keep(client, cid, "Harbour reading", imagery_a="2021-05-03", imagery_a_exact="false",
+                  imagery_b="2024-05-03", evolution=shown, reuse="true")
+    assert again.json()["reused"] is True and again.json()["entity"] == first.json()["entity"]
+    other = _keep(client, cid, "Harbour reading", imagery_a="2021-05-03", imagery_a_exact="false",
+                  imagery_b="2024-05-03", reuse="true", evolution=_evolution(("2021-05-03", False), ("2024-05-03", True)))
+    assert other.json().get("reused") is None
+    # the annex says whose imagery and every day, the estimated ones as estimates
+    credit = notesources.Reader(Case.open(cid)).entity(first.json()["entity"]).credit()
+    assert credit == notesources.Credit(
+        "Imagery", "Esri Wayback, about 3 May 2021, about 20 January 2023 and 3 May 2024")
+
+
+def test_a_long_evolution_is_credited_by_its_first_and_last_day(client):
+    from azimut.engine import notesources
+
+    cid = _case(client, "Long sheet")
+    _save(client, cid, "Harbour reading")
+    days = [(f"2024-{month:02d}-01", True) for month in range(1, 9)]
+    kept = _keep(client, cid, "Harbour reading", evolution=_evolution(*days, provider="sentinel2"),
+                 imagery_a="2024-01-01", imagery_b="2024-08-01")
+    credit = notesources.Reader(Case.open(cid)).entity(kept.json()["entity"]).credit()
+    assert credit.value == "Sentinel-2, 8 pictures, 1 January 2024 to 1 August 2024"
+
+
+@pytest.mark.parametrize("shown", [
+    "not json",
+    json.dumps({"provider": "esri-wayback", "days": [{"day": "2024-05-03"}]}),
+    json.dumps({"provider": "esri-wayback", "days": [{"day": "May 2024"}, {"day": "2024-06-01"}]}),
+    json.dumps({"provider": "", "days": [{"day": "2024-05-03"}, {"day": "2024-06-01"}]}),
+])
+def test_an_evolution_that_does_not_hold_is_refused(client, shown):
+    cid = _case(client, "Refused sheet")
+    _save(client, cid, "Harbour reading")
+    assert _keep(client, cid, "Harbour reading", evolution=shown).status_code == 422
+
+
+def test_an_evolution_is_a_still(client):
+    cid = _case(client, "Still sheet")
+    _save(client, cid, "Harbour reading")
+    both = _keep(client, cid, "Harbour reading", fmt="slide", evolution=_evolution(("2024-05-03", True), ("2024-06-01", True)))
+    assert both.status_code == 422
+
+
+def _keep_evolution(client, cid, name, colours, shown, **extra):
+    from test_compare_api import _png as picture
+
+    return client.post(
+        f"/api/cases/{cid}/compare/sessions/{name}/evolution",
+        files=[("frames", (f"{index}.png", picture(colour), "image/png")) for index, colour in enumerate(colours)],
+        data={"filename": extra.pop("filename", f"{name} evolution"), "spec": json.dumps(_spec()), "evolution": shown,
+              "interval": "600", **extra},
+    )
+
+
+def test_an_evolution_for_a_post_is_kept_as_its_gif_with_every_day_and_cited_once(client):
+    from PIL import Image
+
+    from azimut.engine import notesources
+
+    cid = _case(client, "Kept evolution")
+    _save(client, cid, "Harbour reading")
+    shown = _evolution(("2021-05-03", False), ("2023-01-20", True), ("2024-05-03", True))
+    colours = [(220, 30, 30), (30, 220, 30), (20, 40, 220)]
+    first = _keep_evolution(client, cid, "Harbour reading", colours, shown, reuse="true")
+    assert first.status_code == 200, first.text
+    case = Case.open(cid)
+    item = media.read_item(case, first.json()["path"])
+    assert first.json()["path"].endswith(".gif") and item["kind"] == "image"
+    source = item["source"]
+    assert (source["type"], source["kept"], source["animation"]) == ("compare", True, "evolution")
+    assert (source["imagery_a"], source["imagery_a_exact"], source["imagery_b"]) == ("2021-05-03", False, "2024-05-03")
+    assert "imagery_b_exact" not in source and len(source["evolution"]["days"]) == 3
+    with Image.open(case.resolve_inside(first.json()["path"])) as gif:
+        assert gif.n_frames == 3
+    # it is one of the comparison's kept images, and the same evolution again is that one
+    entity = case.find_entity(attr="path", value=first.json()["path"])
+    assert entity["attrs"][comparisons.SESSION_ATTR] == ".compare/Harbour reading.json"
+    again = _keep_evolution(client, cid, "Harbour reading", colours, shown, reuse="true")
+    assert again.json()["reused"] is True and again.json()["entity"] == first.json()["entity"]
+    assert _keep_evolution(client, cid, "Harbour reading", colours, shown, reuse="true", interval="900").json().get("reused") is None
+    # its annex credits the archive and every day, as the sheet's does
+    credit = notesources.Reader(Case.open(cid)).entity(first.json()["entity"]).credit()
+    assert credit == notesources.Credit("Imagery", "Esri Wayback, about 3 May 2021, 20 January 2023 and 3 May 2024")
+
+
+def test_an_evolution_for_a_post_needs_a_saved_comparison_and_a_picture_for_each_day(client):
+    cid = _case(client, "Refused evolution")
+    shown = _evolution(("2024-05-03", True), ("2024-06-01", True))
+    two = [(0, 0, 0), (9, 9, 9)]
+    assert _keep_evolution(client, cid, "Nothing here", two, shown).status_code == 404
+    _save(client, cid, "Harbour reading")
+    assert _keep_evolution(client, cid, "Harbour reading", two[:1] * 3, shown).status_code == 422
+    assert _keep_evolution(client, cid, "Harbour reading", two, "not json").status_code == 422
+    assert _keep_evolution(client, cid, "Harbour reading", two[:1], _evolution(("2024-05-03", True))).status_code == 422
+
+
 def test_kept_images_follow_a_renamed_comparison_and_outlive_a_deleted_one(client):
     cid = _case(client, "Kept follow")
     _save(client, cid, "Harbour reading")
@@ -181,3 +293,53 @@ def test_a_rename_onto_a_name_in_the_trash_is_refused(client):
     refused = _save(client, cid, "Harbour", rename_from="Quay")
 
     assert refused.status_code == 409 and "Trash" in refused.json()["detail"]
+
+
+# -- a still kept with its two sides, for a note's slider ------------------------------
+
+
+def test_a_still_kept_for_a_note_files_its_two_sides_and_rests_on_them(client):
+    cid = _case(client, "Sides")
+    _save(client, cid, "Harbour reading")
+    sides = {"side_a": ("a.png", _png((200, 40, 40)), "image/png"),
+             "side_b": ("b.png", _png((40, 40, 200)), "image/png")}
+    answer = client.post(
+        f"/api/cases/{cid}/compare/sessions/Harbour reading/images",
+        files={"image_a": ("pair.png", _png((90, 90, 90)), "image/png"), **sides},
+        data={"format": "png", "filename": "Harbour for a note", "spec": json.dumps(_spec()),
+              "imagery_a": "2024-05-03", "imagery_b": "2026-09-02", "imagery_b_exact": "false"},
+    )
+    assert answer.status_code == 200, answer.text
+    kept = answer.json()
+    case = Case.open(cid)
+    source = media.read_item(case, kept["path"])["source"]
+    assert source["sides"] == kept["sides"] and set(kept["sides"]) == {"a", "b"}
+    first = media.read_item(case, kept["sides"]["a"])["source"]
+    second = media.read_item(case, kept["sides"]["b"])["source"]
+    assert first["side"] == "a" and first["imagery_a"] == "2024-05-03" and "imagery_b" not in first
+    assert second["imagery_b"] == "2026-09-02" and second["imagery_b_exact"] is False
+    assert "kept" not in first and "kept" not in second
+    # the still is drawn from its halves, so neither half is unused or deleted without a word
+    pair = case.find_entity(attr="path", value=kept["path"])
+    targets = {case.get_entity(link["to"])["attrs"]["path"] for link in case.links_of(pair["id"])
+               if link["type"] == "derived-from" and link["from"] == pair["id"]}
+    assert targets == set(kept["sides"].values())
+    # the comparison lists the still among its kept images, never its halves
+    listed = {image["path"] for image in _row(client, cid, "Harbour reading")["kept"]}
+    assert kept["path"] in listed and not listed & set(kept["sides"].values())
+
+
+def test_a_side_comes_with_its_pair_and_only_with_a_still(client):
+    cid = _case(client, "Lone side")
+    _save(client, cid, "Harbour reading")
+    route = f"/api/cases/{cid}/compare/sessions/Harbour reading/images"
+    data = {"format": "png", "filename": "Lone", "spec": json.dumps(_spec())}
+    one = client.post(route, files={"image_a": ("a.png", _png((1, 2, 3)), "image/png"),
+                                    "side_a": ("s.png", _png((1, 2, 3)), "image/png")}, data=data)
+    assert one.status_code == 422
+    animated = client.post(route, files={"image_a": ("a.png", _png((1, 2, 3)), "image/png"),
+                                         "image_b": ("b.png", _png((3, 2, 1)), "image/png"),
+                                         "side_a": ("s.png", _png((1, 2, 3)), "image/png"),
+                                         "side_b": ("t.png", _png((3, 2, 1)), "image/png")},
+                           data={**data, "format": "slide"})
+    assert animated.status_code == 422

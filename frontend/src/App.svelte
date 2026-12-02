@@ -17,11 +17,14 @@
   import { api } from './lib/api.js';
   import { updateBadges } from './lib/staleness.js';
   import { startEvents, onEvent } from './lib/events.js';
+  import { onPairingAsked, onSceneProof } from './lib/extBridge.js';
+  import { takeSceneProof } from './lib/extSceneProof.js';
   import {
     CASE_WORKSPACE,
     HOME_WORKSPACE,
     WORKSPACES,
     TOOL_LABELS,
+    TOOL_HOVERS,
     sidebarOpenForWorkspace,
     workspaceOf,
     toolFromHash,
@@ -29,20 +32,29 @@
   import { readSolo, splitHash } from './lib/hash.js';
   import { caseShown, installBackButton, showTool } from './lib/backButton.js';
   import { landingFor } from './lib/guide.js';
-  import { openGuide, openIssueReport } from './lib/navigate.js';
+  import { openExtensionSettings, openGuide, openIssueReport, openTodo } from './lib/navigate.js';
+  import { todoHintAt, todoHintGiven } from './lib/sceneHints.js';
   import { listenToGuide } from './lib/guideWindow.js';
+  import { pointing, showInApp, stopPointing } from './lib/showInApp.svelte.js';
   import { openFindExample } from './lib/findExample.js';
   import { leaveFullscreen } from './lib/fullscreen.js';
+  import { startSupportBeat } from './lib/supportBeat.js';
   import { createToolLoader } from './lib/toolLoader.js';
+  import { ink } from './lib/motion/ink.js';
   import { loadEntityTypes } from './lib/entityTypes.svelte.js';
   import Icon from './components/Icon.svelte';
   import Logo from './components/Logo.svelte';
   import Wordmark from './components/Wordmark.svelte';
   import CaseSwitcher from './components/CaseSwitcher.svelte';
   import CaseSidebar from './components/CaseSidebar.svelte';
+  import SidebarToggle from './components/SidebarToggle.svelte';
+  import Coachmark from './components/Coachmark.svelte';
   import Toasts from './components/Toasts.svelte';
   import UpdateModal from './components/UpdateModal.svelte';
+  import UpdateRestart from './components/UpdateRestart.svelte';
+  import { announceRestart, prepareIfTicked, restart } from './lib/selfUpdateState.svelte.js';
   import DetectActivity from './components/DetectActivity.svelte';
+  import GeolocatingPill from './components/GeolocatingPill.svelte';
   import PlateActivity from './components/PlateActivity.svelte';
   import { plateExport } from './lib/plate/exportRun.svelte.js';
   import WorkspaceStopped from './components/WorkspaceStopped.svelte';
@@ -50,20 +62,27 @@
   import MoveDialog from './components/MoveDialog.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import GuideDialog from './components/GuideDialog.svelte';
+  import SupportDialog from './components/SupportDialog.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import { closedThisStart, onStart } from './lib/onboarding.js';
   import CaseChangeGuard from './components/CaseChangeGuard.svelte';
   import { isPaletteKey } from './lib/commandPalette.js';
   import { filedToast, workFolder } from './lib/folders.js';
+  import { captureToastAction } from './lib/notes/panelPuts.js';
   import { isNoteKey } from './lib/noteHere.svelte.js';
+  import { noteDock, setDockOpen } from './lib/notes/noteDock.svelte.js';
   import { readStatus, stoppedBecause } from './lib/workspace.js';
   import { analysisSearch, leaveAnalysisView } from './lib/analysisSearch.svelte.js';
 
+  /** The rail's stages and the tabs the pictured guide frames on their own (lib/guide.js). */
+  const RAIL_GUIDES = { collect: 'rail.collect', map: 'rail.map', compose: 'rail.compose' };
+  const TAB_GUIDES = { media: 'tab.media', satellite: 'tab.satellite', compare: 'tab.compare', horizon: 'tab.horizon', plate: 'tab.plate', notebook: 'tab.notebook' };
+
   // The rail holds the pipeline workspaces (docs/UI.md §3); tools are tabs
-  // inside them. Three workspaces sit in the topbar rather than the rail: home,
-  // which is where the app opens and is not a stage either; the case, which is
-  // what the stages file into; and Settings, which is app plumbing and not part
-  // of the working flow at all.
+  // inside them. Three workspaces sit apart from the stages: home, the mark in
+  // the topbar, which is where the app opens and is not a stage either; the case,
+  // under the stages, which is what they file into; and Settings, the gear in the
+  // topbar, which is app plumbing and not part of the working flow at all.
   const TOOLS = [
     { id: 'overview', label: TOOL_LABELS.overview, load: () => import('./tools/Overview.svelte') },
     { id: 'board', label: TOOL_LABELS.board, load: () => import('./tools/Board.svelte') },
@@ -128,6 +147,7 @@
         uiState.guide = null;
         openFindExample();
       },
+      show: showInApp,
     })
   );
   let firstShow = true;
@@ -190,6 +210,16 @@
     }
     previousTool = nextTool;
   });
+  // Opened from elsewhere (a toast's Show, Go to's To geolocate, `openTodo`), the
+  // sidebar stays open in this workspace, as one opened by its toggle does. After
+  // the switch above, so a workspace's own default is read first.
+  $effect(() => {
+    if (!uiState.sidebarOpen) return;
+    untrack(() => {
+      const ws = workspaceOf(uiState.tool);
+      if (ws) sidebarOpenByWorkspace[ws.id] = true;
+    });
+  });
   // A tool that holds the screen is left with it. Its host is hidden as soon as
   // another tool is picked, and a hidden fullscreen element blacks the screen
   // out with the new tool behind it. Every way across lands here: a toast's
@@ -241,6 +271,51 @@
   }
 
   let paletteOpen = $state(false);
+  let supportOpen = $state(false);
+
+  // The heart on Tip beats once every ten minutes the app is in sight
+  // (lib/supportBeat.js) until Support is opened this session. Settings › General
+  // can stop it, and reduced motion never starts it. Each beat re-mounts the heart,
+  // so its animation plays once a beat whatever happened to the last one.
+  let supportSeen = $state(false);
+  let supportBeats = $state(0);
+  const lessMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+  $effect(() => {
+    if (!prefs.supportHeartbeat || supportSeen || lessMotion) return;
+    return startSupportBeat({ beat: () => (supportBeats += 1) });
+  });
+
+  function openSupport() {
+    supportOpen = true;
+    supportSeen = true;
+  }
+
+  // The first scene ever kept points once at where it waits (lib/sceneHints.js): the
+  // sidebar's toggle while it is closed, its To-do tab while it shows another view.
+  // With the To-do on screen, the bars put away or a video full screen, there is
+  // nothing to point at, and a later scene asks again.
+  let sidebarToggle = $state(null);
+  let todoPointer = $state.raw(null); // { anchor, within }
+  $effect(() => {
+    if (!uiState.todoHint) return;
+    untrack(() => {
+      uiState.todoHint = false;
+      const at = bare || document.fullscreenElement ? null : todoHintAt(uiState.sidebarOpen, uiState.sidebarView);
+      const anchor = at === 'toggle'
+        ? sidebarToggle
+        : at === 'tab' ? document.querySelector('aside.sidebar [role="tab"][data-view="todo"]') : null;
+      if (!anchor) return;
+      todoHintGiven();
+      todoPointer = { anchor, within: at === 'tab' ? anchor.closest('aside.sidebar') : null };
+    });
+  });
+  // and goes once what it points at moves: the sidebar opened or shut, another view,
+  // tool or case. Read as one value, so a case reloaded under it is no move.
+  const pointedFrom = $derived(`${uiState.sidebarOpen} ${uiState.sidebarView} ${uiState.tool} ${caseState.current?.id}`);
+  $effect(() => {
+    void pointedFrom;
+    untrack(() => (todoPointer = null));
+  });
 
   // Tools mount lazily on first visit, then stay mounted (hidden via CSS) so
   // unsaved editor state — a half-composed proof, a collage in progress —
@@ -319,7 +394,9 @@
     })
     .finally(() => {
       onboardOnStart();
-      checkForUpdatesOnStart();
+      announceRestart();
+      // the box's download follows the check it rides on (lib/selfUpdateState.svelte.js)
+      checkForUpdatesOnStart().then(prepareIfTicked);
     });
 
   // Live nudges from our own backend (SSE, same-origin — still local-first):
@@ -328,7 +405,7 @@
   startEvents();
   // Filed from another window, so the toast is where the analyst hears which
   // folder it landed in, with Move when the work folder took it.
-  async function filedFromExtension(ev, lead, fallback) {
+  async function filedFromExtension(ev, lead, fallback, also = []) {
     if (caseState.current?.id !== ev.case_id) return toast(fallback, 'ok', 5000);
     await reloadCase();
     let entity = null;
@@ -341,11 +418,14 @@
         /* the toast still says it was filed */
       }
     }
-    filedToast(lead, [entity], { fallback, timeout: 5000 });
+    filedToast(lead, [entity], { fallback, timeout: also.length ? 8000 : 5000, also });
   }
-  onEvent('capture', (ev) =>
-    filedFromExtension(ev, `“${ev.title}” filed from ${ev.site}`, `Capture filed from ${ev.site}: ${ev.title}`)
-  );
+  // A map captured with the extension's tools, outside its notes panel, is one press from
+  // the note on the side (`captureToastAction`).
+  onEvent('capture', (ev) => {
+    const put = captureToastAction(ev);
+    filedFromExtension(ev, `“${ev.title}” filed from ${ev.site}`, `Capture filed from ${ev.site}: ${ev.title}`, put ? [put] : []);
+  });
   onEvent('bookmark', (ev) => filedFromExtension(ev, `Bookmark “${ev.title}” saved`, `Bookmark saved: ${ev.title}`));
   onEvent('place', (ev) =>
     filedFromExtension(ev, `“${ev.title}” saved from ${ev.site}`, `Place saved from ${ev.site}: ${ev.title}`)
@@ -357,6 +437,14 @@
   onEvent('saved', (ev) => {
     if (caseState.current?.id === ev.case_id) reloadCase();
   });
+  // Make the proof, pressed on the extension's map panel: this tab is brought to the
+  // front and opens Inspect's chooser on the scene; a map window leaves it to the main tab.
+  onDestroy(onSceneProof((scene) => takeSceneProof(scene, { solo })));
+  // The extension's pairing popup, asking for the token: Settings, on its tab. A map
+  // or note window opened on its own has no Settings, so the main tab answers.
+  onDestroy(onPairingAsked(() => {
+    if (!solo) openExtensionSettings();
+  }));
 </script>
 
 <div class="shell">
@@ -379,16 +467,40 @@
     <div class="case-group" data-guide="start.case">
       <CaseSwitcher />
     </div>
+    <!-- the scene the case is geolocating, beside the case it belongs to -->
+    <GeolocatingPill />
     <div class="spacer"></div>
     <DetectActivity />
     <PlateActivity />
+    <!-- Support & feedback, named for the tip it leads with: in the top bar, where its
+         heart's beat is seen, grey like the marks beside it until it beats. -->
+    <button class="btn btn-ghost btn-sm tip-btn" title="Support & feedback" onclick={openSupport}>
+      {#key supportBeats}
+        <span class="heart" class:beat={supportBeats > 0}><Icon name="heart" size={16} /></span>
+      {/key}
+      <span>Tip</span>
+    </button>
     <button class="btn btn-ghost btn-sm" title="Go to (Ctrl+K / ⌘K)" aria-label="Go to" data-guide="start.goto"
             aria-keyshortcuts="Control+k Meta+k" onclick={() => (paletteOpen = true)}>
       <Icon name="search" size={16} />
     </button>
-    <!-- The one mark that answers "what is this tab I am standing in". It sits beside
-         the gear rather than in each toolbar so there is one of it, and it opens the
+    <!-- The one mark that answers "what is this tab I am standing in". It sits in the
+         top bar rather than in each toolbar so there is one of it, and it opens the
          guide over the tool on that tool's page. -->
+    <!-- A note on the side of every tool, written while the Map or a video is looked at. -->
+    {#if caseState.current && !solo}
+      <button
+        class="btn btn-ghost btn-sm note-btn"
+        data-guide="start.note"
+        class:on={noteDock.open}
+        title={noteDock.open ? 'Hide the note on the side' : 'A note on the side, open as you switch tools'}
+        aria-label="Note on the side"
+        aria-pressed={noteDock.open}
+        onclick={() => setDockOpen(!noteDock.open)}
+      >
+        <Icon name="note" size={16} />
+      </button>
+    {/if}
     <!-- The one way into Add event from every tool: quiet like the marks beside it,
          since amber is kept for the main action and the selection. -->
     {#if caseState.current && !solo}
@@ -414,31 +526,29 @@
     >
       <Icon name="help" size={16} />
     </button>
+    <!-- In the top bar, where the eye goes, so its update dot gets seen. -->
     <button
       class="btn btn-ghost btn-sm dotted"
       data-guide="start.settings"
       class:topbar-active={uiState.tool === 'settings'}
       title={badges.any ? 'Settings · something to install or update' : 'Settings'}
+      aria-label="Settings"
       onclick={() => (uiState.tool = 'settings')}
     >
       <Icon name="settings" size={16} />
       {#if badges.any}
-        <span class="update-dot" aria-label="something to install or update"></span>
+        <!-- the title says it, so the name stays Settings -->
+        <span class="update-dot" aria-hidden="true"></span>
       {/if}
     </button>
-    <button
-      class="btn btn-ghost btn-sm"
-      title="Toggle case sidebar"
-      onclick={toggleSidebar}
-    >
-      <Icon name="panelRight" size={16} />
-    </button>
+    <!-- with the accent's dot while it is closed on scenes waiting to be geolocated -->
+    <SidebarToggle bind:button={sidebarToggle} onclick={toggleSidebar} />
   </header>
   {/if}
 
   <div class="main">
     {#if !bare}
-    <nav class="rail">
+    <nav class="rail" use:ink={'y'}>
       {#each WORKSPACES as ws (ws.id)}
         <button
           class="rail-btn"
@@ -447,8 +557,10 @@
           onclick={() => openWorkspace(ws)}
           title={ws.label}
         >
-          <Icon name={ws.icon} size={19} />
-          <span>{ws.label}</span>
+          <span class="rail-face" data-guide={RAIL_GUIDES[ws.id]}>
+            <Icon name={ws.icon} size={19} />
+            <span>{ws.label}</span>
+          </span>
         </button>
       {/each}
       <!-- The case, under the four stages and apart from them: it is what every stage
@@ -466,30 +578,33 @@
         <span>{CASE_WORKSPACE.label}</span>
       </button>
       <button
-        class="rail-btn theme-toggle"
+        class="rail-btn theme-rail"
         onclick={toggleTheme}
         title={uiState.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
       >
         <Icon name={uiState.theme === 'light' ? 'moon' : 'sun'} size={19} />
         <span>{uiState.theme === 'light' ? 'Dark' : 'Light'}</span>
       </button>
+      <span class="ink" aria-hidden="true"></span>
     </nav>
     {/if}
 
     <main class="canvas">
       {#if !bare && activeWs && activeWs.tools.length > 1}
-        <div class="tabstrip">
+        <div class="tabstrip" use:ink={'x'}>
           {#each activeWs.tools as toolId (toolId)}
             <button
               class="tab-btn"
               data-guide="start.tabs"
               class:active={uiState.tool === toolId}
               aria-current={uiState.tool === toolId ? 'page' : undefined}
+              title={TOOL_HOVERS[toolId]}
               onclick={() => (uiState.tool = toolId)}
             >
-              {toolLabel(toolId)}
+              <span data-guide={TAB_GUIDES[toolId]}>{toolLabel(toolId)}</span>
             </button>
           {/each}
+          <span class="ink" aria-hidden="true"></span>
         </div>
       {/if}
       <div class="canvas-body">
@@ -514,6 +629,13 @@
       </div>
     </main>
 
+    <!-- loaded on first open: the note editor is the heavier half of the Notebook -->
+    {#if noteDock.open && caseState.current && !bare}
+      {#await import('./components/NoteDock.svelte') then { default: NoteDock }}
+        <NoteDock />
+      {/await}
+    {/if}
+
     {#if uiState.sidebarOpen && !bare}
       <CaseSidebar />
     {/if}
@@ -526,10 +648,34 @@
 <MoveDialog />
 <CommandPalette bind:open={paletteOpen} tools={ALL_TOOLS} />
 {#if uiState.guide}
-  <GuideDialog at={uiState.guide.at} onclose={() => (uiState.guide = null)} />
+  {#key uiState.guide}
+    <GuideDialog at={uiState.guide.at} place={uiState.guide.place} onclose={() => (uiState.guide = null)} />
+  {/key}
+{/if}
+{#if supportOpen}
+  <SupportDialog onclose={() => (supportOpen = false)} />
 {/if}
 <CaseChangeGuard />
 <Toasts />
+{#if todoPointer}
+  <Coachmark
+    anchor={todoPointer.anchor}
+    within={todoPointer.within}
+    text="Your scenes wait here"
+    action="Show"
+    onaction={() => {
+      todoPointer = null;
+      openTodo();
+    }}
+    onclose={() => (todoPointer = null)}
+  />
+{/if}
+<!-- the guide's "Show me in the app": keyed so a second ask starts its own time -->
+{#key pointing.at}
+  {#if pointing.at}
+    <Coachmark anchor={pointing.at.element} text={pointing.at.label} ring timeout={8000} onclose={stopPointing} />
+  {/if}
+{/key}
 
 {#if workspaceStopped}
   <WorkspaceStopped {...workspaceStopped} />
@@ -549,6 +695,11 @@
 <!-- after the welcome or the tour, rather than over it -->
 {#if updateState.show && !uiState.onboarding}
   <UpdateModal />
+{/if}
+
+<!-- Install and restart was pressed: the tab waits for the new version, then reloads -->
+{#if restart.phase}
+  <UpdateRestart />
 {/if}
 
 <style>
@@ -578,7 +729,28 @@
     padding: 4px 8px 4px 4px;
     margin-left: -4px;
     border-radius: var(--r-sm);
-    transition: background 0.15s var(--ease);
+    transition: background var(--motion-hover) var(--ease);
+  }
+  /* the mark's needle swings and settles like a compass's when the pointer comes */
+  .brand :global(.needle) {
+    transform-box: view-box;
+    transform-origin: 12px 13px;
+  }
+  .brand:hover :global(.needle) {
+    animation: needle-settle 900ms var(--ease) both;
+  }
+  @keyframes -global-needle-settle {
+    14% { transform: rotate(-16deg); }
+    32% { transform: rotate(11deg); }
+    50% { transform: rotate(-6deg); }
+    68% { transform: rotate(3deg); }
+    84% { transform: rotate(-1deg); }
+    100% { transform: rotate(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .brand:hover :global(.needle) {
+      animation: none;
+    }
   }
   .brand:hover {
     background: var(--bg-2);
@@ -599,7 +771,7 @@
     color: var(--text-1);
     background: var(--bg-2);
   }
-  /* Add event sits with the other icon marks; amber only while its bar is open. */
+  /* Add event and the note on the side sit with the other icon marks; amber only while open. */
   .note-btn.on {
     color: var(--accent);
     background: var(--accent-soft);
@@ -610,6 +782,7 @@
     min-height: 0;
   }
   .rail {
+    position: relative;
     width: var(--rail-w);
     flex-shrink: 0;
     display: flex;
@@ -617,6 +790,9 @@
     padding: 4px 0;
     border-right: 1px solid var(--border);
     background: var(--bg-1);
+    /* a window shorter than its entries still reaches the last of them */
+    overflow-y: auto;
+    scrollbar-width: none;
   }
   /* flat, full-bleed segments — active state is the edge bar, not a card */
   .rail-btn {
@@ -631,12 +807,43 @@
     font-size: var(--fs-xs);
     font-weight: 500;
   }
+  /* the icon and the name as one, so the guide can frame them together */
+  .rail-face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
   .rail-btn:hover {
     color: var(--text-1);
   }
   .rail-btn.active {
     color: var(--text-1);
-    border-left-color: var(--accent);
+  }
+  /* The accent mark of the rail's stage and of the tab, one each, sliding to the
+     choice (lib/motion/ink.js). */
+  .ink {
+    position: absolute;
+    left: 0;
+    pointer-events: none;
+    background: var(--accent);
+    opacity: 0;
+    transition: transform var(--motion-slide) var(--ease-out), opacity var(--motion-hover) var(--ease);
+  }
+  .ink:global(.ink-instant) {
+    transition: none;
+  }
+  .rail > .ink {
+    top: 0;
+    width: 2px;
+    height: 1px;
+    transform-origin: top;
+  }
+  .tabstrip > .ink {
+    bottom: 0;
+    width: 1px;
+    height: 2px;
+    transform-origin: left;
   }
   /* The case under the four stages, a rule and some air between them. */
   .rail-rule {
@@ -646,8 +853,61 @@
     background: var(--border-strong);
   }
   /* pinned to the foot of the rail, away from the workspace switches */
-  .theme-toggle {
+  .theme-rail {
     margin-top: auto;
+  }
+  /* grey like its neighbours; warm only while it beats or under the pointer */
+  .tip-btn .heart {
+    display: flex;
+  }
+  .tip-btn:hover .heart {
+    color: var(--accent);
+  }
+  .tip-btn .heart.beat {
+    animation: heartbeat 1.2s ease-in-out;
+  }
+  /* the icons are drawn in outline, so the beat fills this one as well */
+  .tip-btn .heart.beat :global(svg) {
+    animation: heartfill 1.2s ease-in-out;
+  }
+  @keyframes heartfill {
+    0%,
+    100% {
+      fill: transparent;
+    }
+    15%,
+    60% {
+      fill: var(--accent);
+    }
+  }
+  @keyframes heartbeat {
+    0%,
+    100% {
+      transform: scale(1);
+      color: inherit;
+    }
+    15% {
+      transform: scale(1.22);
+      color: var(--accent);
+    }
+    30% {
+      transform: scale(1);
+      color: var(--accent);
+    }
+    45% {
+      transform: scale(1.14);
+      color: var(--accent);
+    }
+    60% {
+      transform: scale(1);
+      color: var(--accent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tip-btn .heart.beat,
+    .tip-btn .heart.beat :global(svg) {
+      animation: none;
+    }
   }
   .canvas {
     flex: 1;
@@ -657,6 +917,7 @@
     background: var(--bg-0);
   }
   .tabstrip {
+    position: relative;
     flex-shrink: 0;
     display: flex;
     align-items: stretch;
@@ -676,7 +937,6 @@
   }
   .tab-btn.active {
     color: var(--text-1);
-    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .canvas-body {
     flex: 1;
@@ -685,6 +945,10 @@
   .tool-host {
     width: 100%;
     height: 100%;
+  }
+  /* a tool coming into view fades in; it does not travel, a map lives in it */
+  .tool-host:not(.hidden) {
+    animation: motion-fade-in var(--motion-pop) var(--ease) backwards;
   }
   .tool-host.hidden {
     display: none;

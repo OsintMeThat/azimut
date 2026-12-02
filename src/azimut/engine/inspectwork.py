@@ -32,12 +32,13 @@ import shutil
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, TypedDict
 
 from PIL import Image
 
 from .. import layout
-from ..workspace import CaseError
+from ..workspace import CaseError, _new_id
 from . import links as link_engine
 from . import media as media_engine
 from .sheets import replace_atomic
@@ -57,6 +58,15 @@ MAX_SPEC_BYTES = 2_000_000
 MAX_FRAMES = 500
 MAX_MARKS = 500
 MAX_MARK_LABEL = 200
+#: Scenes waiting for a proof: the stretches of one video where something happens
+#: somewhere still to be found. A proved scene is the proof's, not the work's.
+MAX_SCENES = 200
+MAX_SCENE_LABEL = 200
+#: The most moments one scene still to prove holds, as many as a proof states
+#: (`engine/scenes.MAX_MOMENTS`): one place often comes back in several extracts of a clip.
+MAX_SCENE_MOMENTS = 20
+#: The leads one scene keeps: candidate spots dropped on a map while it is geolocated.
+MAX_LEADS = 50
 MAX_PIECES = 200
 #: The collage list's preview: the browser draws it no wider than this, and a
 #: larger one is shrunk rather than stored.
@@ -74,7 +84,24 @@ _FRAME_KEYS = (
     "id", "path", "time", "adjust", "crop", "sourceOps", "rotation", "w", "h", "filed",
 )
 _MARK_KEYS = ("id", "time", "label")
-_PIECE_KEYS = ("id", "frameId", "save", "w", "h", "quad", "frameOps", "crop")
+#: A scene's first moment is its own `start` and `end`, so a scene of one moment is
+#: written as it always was; `more` holds the moments after it, only when there are some.
+_SCENE_KEYS = ("id", "start", "end", "label", "more")
+#: What a scene to prove holds that only the server writes (`engine/geolocate.py`): the
+#: captures gathered while it was being geolocated, the leads dropped for it on a map,
+#: and the word it was abandoned with. Inspect saves its scenes whole and never sends
+#: these, so a save keeps them.
+SCENE_STATE = ("captures", "leads", "abandoned")
+_PIECE_KEYS = ("id", "frameId", "save", "w", "h", "quad", "frameOps", "crop", "exclude")
+#: The areas painted on a piece that auto-stitch must not match on (Collage's brush):
+#: strokes of points normalised 0–1 in the picture the stitch receives (the piece as
+#: `pinholeOps` renders it, crop included), each with a radius as a fraction of its width.
+MAX_EXCLUDE_STROKES = 200
+MAX_EXCLUDE_POINTS = 400
+#: How far a collage's cut (Collage → Cut, `clip: {x, y, w, h}` in canvas pixels) may
+#: reach: a frame round pieces a canvas of at most 8192 pixels holds, with room for
+#: pieces dragged off it, and never a runaway number.
+MAX_CLIP = 100_000
 _RIGHT_ANGLES = (-180, -90, 0, 90, 180)
 
 #: Names the app hands out before the analyst types one. They describe nothing, so a
@@ -183,6 +210,7 @@ def _work_row(rel: str, spec: dict[str, Any]) -> dict[str, Any]:
         "kind": source.get("kind"),
         "frames": len(spec.get("frames") or []),
         "marks": len(spec.get("marks") or []),
+        "scenes": len(spec.get("scenes") or []),
         "updated_at": spec.get("updated_at"),
     }
 
@@ -211,7 +239,7 @@ def find_work(case: "Case", subject: str) -> dict[str, Any] | None:
 
 def load_work(case: "Case", name: str) -> dict[str, Any] | None:
     """The work saved under one name: how the sidebar reopens it."""
-    rel = layout.session_rel(layout.slugify(name, "Inspect"))
+    rel = layout.session_rel(layout.existing_stem(name, "Inspect"))
     spec = _read(case.resolve_inside(rel))
     if spec is None or spec.get("azimut_inspect") != WORK_VERSION:
         return None
@@ -288,18 +316,194 @@ def _clean_marks(marks: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda m: m["time"])
 
 
-def save_work(case: "Case", subject: str, spec: dict[str, Any]) -> dict[str, Any]:
+def _seconds(value: Any) -> float | None:
+    """A moment in the file, or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _scene_order(scene: dict[str, Any]) -> tuple[float, float]:
+    """Clip order, a scene about the whole video first."""
+    start = scene["start"]
+    if start is None:
+        return (-math.inf, -math.inf)
+    return (start, scene["end"] if scene["end"] is not None else start)
+
+
+# -- a scene's moments ---------------------------------------------------------------
+# A scene still to prove holds one moment, an instant or a passage, or none for the
+# whole video. The same place often shows again further on, so it may hold several:
+# its own `start` and `end` are the first in clip order, and `more` the rest, written
+# only when there are some. Every reader that knows one moment still reads the first.
+
+
+class Moment(TypedDict):
+    """One moment of a scene: an instant (no end) or a passage."""
+
+    start: float
+    end: float | None
+
+
+def _moment_order(moment: Any) -> tuple[float, float]:
+    return (moment["start"], moment["end"] if moment["end"] is not None else moment["start"])
+
+
+def _moment(value: Any) -> Moment:
+    """One moment as a request states it: a start, and an end after it or none."""
+    if not isinstance(value, dict):
+        raise CaseError("a scene's moment is a start, and an end or none")
+    start = _seconds(value.get("start"))
+    if start is None:
+        raise CaseError("a scene needs a start in seconds, or no time at all")
+    if value.get("end") is None:
+        return {"start": start, "end": None}
+    end = _seconds(value.get("end"))
+    if end is None:
+        raise CaseError("a scene's end is a time in seconds")
+    if end <= start:
+        raise CaseError("a scene must end after it starts")
+    return {"start": start, "end": end}
+
+
+def moments_clash(moments: Sequence[Mapping[str, Any]]) -> str:
+    """What is wrong between moments each right on its own, or '' for nothing: two
+    passages that overlap, or one instant said twice. A proof's rule
+    (`scenes._stated_moments`): two passages that touch, or an instant inside a passage,
+    are fine."""
+    passages = sorted((m["start"], m["end"]) for m in moments if m["end"] is not None)
+    if any(after[0] < before[1] for before, after in zip(passages, passages[1:])):
+        return "two passages of one scene overlap"
+    instants = [m["start"] for m in moments if m["end"] is None]
+    if len(instants) != len(set(instants)):
+        return "one scene holds the same instant twice"
+    return ""
+
+
+def join_moments(moments: Sequence[Mapping[str, Any]]) -> list[Moment]:
+    """Moments said of one place as a scene holds them: passages that overlap become
+    one, an instant said twice is said once, all in clip order."""
+    fused: list[list[float]] = []
+    for start, end in sorted((m["start"], m["end"]) for m in moments if m["end"] is not None):
+        if fused and start < fused[-1][1]:
+            fused[-1][1] = max(fused[-1][1], end)
+        else:
+            fused.append([start, end])
+    out: list[Moment] = [{"start": t, "end": None} for t in {m["start"] for m in moments if m["end"] is None}]
+    out += [{"start": start, "end": end} for start, end in fused]
+    return sorted(out, key=_moment_order)
+
+
+def scene_moments(scene: dict[str, Any]) -> list[Moment]:
+    """Every moment a scene still to prove holds, in clip order: none for the whole
+    video. Read as stored, so a moment that does not read as one is left out rather
+    than guessed at, and moments that clash are read as one."""
+    start = _seconds(scene.get("start"))
+    if start is None:
+        return []
+    end = _seconds(scene.get("end"))
+    held: list[Moment] = [{"start": start, "end": end if end is not None and end > start else None}]
+    further = scene.get("more")
+    for value in further[: MAX_SCENE_MOMENTS - 1] if isinstance(further, list) else []:
+        try:
+            held.append(_moment(value))
+        except CaseError:
+            continue
+    return join_moments(held)[:MAX_SCENE_MOMENTS]
+
+
+def scene_time(moments: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Moments as a scene writes them: the first as its own `start` and `end`, the rest
+    under `more` only when there are some; both null for the whole video."""
+    ordered = sorted(moments, key=_moment_order)
+    if not ordered:
+        return {"start": None, "end": None}
+    first, *rest = ordered
+    time: dict[str, Any] = {"start": first["start"], "end": first["end"]}
+    if rest:
+        time["more"] = [{"start": m["start"], "end": m["end"]} for m in rest]
+    return time
+
+
+def _scene_time(scene: dict[str, Any]) -> dict[str, Any]:
+    """A scene's time as a request states it, checked: its moments in clip order, none
+    clashing and no more than a scene holds."""
+    start = _seconds(scene.get("start"))
+    whole = scene.get("start") is None and scene.get("end") is None
+    if start is None and not whole:
+        raise CaseError("a scene needs a start in seconds, or no time at all")
+    further = scene.get("more")
+    if further is not None and not isinstance(further, list):
+        raise CaseError("a scene's further moments are a list")
+    if whole:
+        if further:
+            raise CaseError("a scene about the whole video holds no moment")
+        return {"start": None, "end": None}
+    moments = [_moment({"start": scene.get("start"), "end": scene.get("end")})]
+    moments += [_moment(value) for value in further or []]
+    if len(moments) > MAX_SCENE_MOMENTS:
+        raise CaseError(f"a scene holds at most {MAX_SCENE_MOMENTS} moments")
+    clash = moments_clash(moments)
+    if clash:
+        raise CaseError(clash)
+    return scene_time(moments)
+
+
+def _clean_scenes(scenes: Any) -> list[dict[str, Any]]:
+    """Scenes still to prove: an id, a start in seconds, an end or none, a short label,
+    and the further moments of a scene that holds several.
+
+    A scene is an instant until it is given an end, and then a stretch whose end
+    comes after its start. One with neither is about the whole video. The video's
+    length is not checked here: the player is what knows it, and a scene set a frame
+    past the end of a clip whose length was misread is still the analyst's.
+    """
+    if scenes is None:
+        return []
+    if not isinstance(scenes, list):
+        raise CaseError("scenes must be a list")
+    if len(scenes) > MAX_SCENES:
+        raise CaseError(f"a file holds at most {MAX_SCENES} scenes")
+    out = []
+    seen: set[str] = set()
+    for scene in scenes:
+        if not isinstance(scene, dict) or not isinstance(scene.get("id"), str) or not scene["id"]:
+            raise CaseError("every scene needs an id")
+        if scene["id"] in seen:
+            raise CaseError("two scenes share one id")
+        seen.add(scene["id"])
+        time = _scene_time(scene)
+        label = scene.get("label", "")
+        if not isinstance(label, str):
+            raise CaseError("a scene label must be text")
+        cleaned = {"id": scene["id"], "start": time["start"], "end": time["end"], "label": label.strip()[:MAX_SCENE_LABEL]}
+        if "more" in time:
+            cleaned["more"] = time["more"]
+        out.append(cleaned)
+    return sorted(out, key=_scene_order)
+
+
+#: What a save may do to the scenes it writes, given the ones stored before it, in place:
+#: answers what it changed (`geolocate.save_work`).
+SceneGuard = Callable[[list[dict[str, Any]], list[dict[str, Any]]], list[dict[str, Any]]]
+
+
+def save_work(case: "Case", subject: str, spec: dict[str, Any], guard: SceneGuard | None = None) -> dict[str, Any]:
     """Write one file's work, filing its entity the first time.
 
     The first save is named after the file, numbered past any work already holding
     that name. Later saves keep whatever name the entity carries, including one the
-    analyst gave it from Details.
+    analyst gave it from Details. ``guard`` sees the scenes before they are written,
+    beside the ones stored, and what it answers comes back under ``kept``.
     """
     if not isinstance(spec, dict):
         raise CaseError("the work must be an object")
     _check_size(spec)
     frames = _clean_frames(spec.get("frames", []), subject)
     marks = _clean_marks(spec.get("marks"))
+    scenes = _clean_scenes(spec.get("scenes"))
     rotation = spec.get("videoRotation", 0)
     if rotation not in _RIGHT_ANGLES:
         raise CaseError("video rotation must be a right angle")
@@ -319,6 +523,18 @@ def save_work(case: "Case", subject: str, spec: dict[str, Any]) -> dict[str, Any
             title = layout.free_stem(_taken(case, layout.INSPECT_DIR), label, "Inspect")
             rel = layout.session_rel(title)
             created = _now()
+        kept = guard(scenes, [s for s in previous.get("scenes") or [] if isinstance(s, dict)]) if guard and found else []
+        if kept:
+            scenes.sort(key=_scene_order)
+        # what the scenes show moved too: a frame added to the strip or taken off counts
+        # in them (`scenes.Footage`), so the pill and the To-do read their counts again,
+        # and one saved to the case is a picture a proof of its scene can take in
+        before = previous.get("frames") if found else None
+        moved = _scene_lines(previous.get("scenes") if found else None) != _scene_lines(scenes) or bool(
+            scenes and (_instants(before) != _instants(frames) or _filed(before) != _filed(frames))
+        )
+        if found:
+            _keep_scene_state(scenes, previous.get("scenes"))
         active = spec.get("activeFrameId")
         written = {
             "azimut_inspect": WORK_VERSION,
@@ -331,6 +547,7 @@ def save_work(case: "Case", subject: str, spec: dict[str, Any]) -> dict[str, Any
             "videoFiled": spec.get("videoFiled") if isinstance(spec.get("videoFiled"), dict) else None,
             "frames": frames,
             "marks": marks,
+            "scenes": scenes,
             "activeFrameId": active if any(f["id"] == active for f in frames) else None,
         }
         if found and previous.get("merged_from"):
@@ -341,7 +558,422 @@ def save_work(case: "Case", subject: str, spec: dict[str, Any]) -> dict[str, Any
         if filed is None:
             filed = case.add_entity(WORK_TYPE, title, attrs={"spec": rel}, by=PRODUCER)
         link_engine.sync(case, filed["id"], link_engine.DEPENDS_ON, [subject], by=PRODUCER)
-    return {"name": Path(rel).stem, "title": title}
+    saved = {"name": Path(rel).stem, "title": title, "scenes_moved": moved}
+    return {**saved, "kept": kept} if kept else saved
+
+
+def _scene_lines(scenes: Any) -> list[tuple[Any, ...]]:
+    """What a save can change about a file's scenes, to tell one that did from the many
+    autosaves that did not. The server's own fields (`SCENE_STATE`) are not among it."""
+    return [tuple(s.get(key) for key in _SCENE_KEYS) for s in scenes or [] if isinstance(s, dict)]
+
+
+def _filed(frames: Any) -> list[tuple[str, str]]:
+    """The strip's frames saved to the case and the picture each was saved as, sorted."""
+    return sorted(
+        (str(frame.get("id")), str(filed.get("path")))
+        for frame in frames or []
+        if isinstance(frame, dict) and isinstance(filed := frame.get("filed"), dict) and filed.get("path")
+    )
+
+
+def _instants(frames: Any) -> list[float]:
+    """The instants of a strip's frames, sorted: what the strip gives a video's scenes."""
+    return sorted(
+        float(time) for frame in frames or []
+        if isinstance(frame, dict) and isinstance(time := frame.get("time"), (int, float)) and not isinstance(time, bool)
+    )
+
+
+def _keep_scene_state(scenes: list[dict[str, Any]], stored: Any) -> None:
+    """Carry what the server keeps on each scene over a save that never sends it."""
+    held = {s["id"]: s for s in stored or [] if isinstance(s, dict) and isinstance(s.get("id"), str)}
+    for scene in scenes:
+        for key in SCENE_STATE:
+            if key in held.get(scene["id"], {}):
+                scene[key] = held[scene["id"]][key]
+
+
+def update_scene(
+    case: "Case", subject: str, scene_id: str, change: Callable[[dict[str, Any]], None]
+) -> dict[str, Any]:
+    """Change one scene to prove in a file's work, and answer with it as written.
+
+    For what the server keeps on a scene (`SCENE_STATE`): the rest of the work is
+    written back as it was read, so nothing Inspect holds is touched.
+    """
+    with case.lock:
+        found = _settle(case, subject)
+        if not found:
+            raise CaseError("that file has no scenes")
+        rel, previous = found
+        scenes = [dict(s) for s in previous.get("scenes") or [] if isinstance(s, dict)]
+        target = next((s for s in scenes if s.get("id") == scene_id), None)
+        if target is None:
+            raise CaseError("that scene is no longer in its file's work")
+        change(target)
+        _write(case.resolve_inside(rel), {**previous, "scenes": scenes, "updated_at": _now()})
+    return target
+
+
+def remove_frame(case: "Case", subject: str, frame_id: str) -> dict[str, Any]:
+    """Take one frame off a file's Inspect strip, the rest of the work written back as it
+    was read: what Inspect's × on a frame does, asked from the pill of the scene being
+    geolocated. A frame saved to the case stays in Media. Answers with the frame."""
+    with case.lock:
+        found = _settle(case, subject)
+        if not found:
+            raise CaseError("that file has no Inspect work")
+        rel, previous = found
+        frames = [f for f in previous.get("frames") or [] if isinstance(f, dict)]
+        gone = next((f for f in frames if f.get("id") == frame_id), None)
+        if gone is None:
+            raise CaseError("that frame is no longer in the strip")
+        left = [f for f in frames if f is not gone]
+        active = previous.get("activeFrameId")
+        _write(
+            case.resolve_inside(rel),
+            {**previous, "frames": left, "activeFrameId": None if active == frame_id else active, "updated_at": _now()},
+        )
+    return gone
+
+
+def retime_scene(
+    case: "Case", subject: str, scene_id: str, start: Any, end: Any, more: Any = None
+) -> dict[str, Any]:
+    """Give one scene to prove a new time, the rest of the work untouched: Collage
+    changing the moment its collage was marked over, without saving the work whole
+    over an Inspect save that may land meanwhile. Answers with the time it had, its
+    further moments (`more`) only when it held some."""
+    checked = _scene_time({"start": start, "end": end, "more": more})
+    before: dict[str, Any] = {}
+
+    def move(scene: dict[str, Any]) -> None:
+        before.update(start=scene.get("start"), end=scene.get("end"))
+        if scene.get("more"):
+            before["more"] = scene["more"]
+        scene["start"], scene["end"] = checked["start"], checked["end"]
+        _set_more(scene, checked.get("more"))
+
+    update_scene(case, subject, scene_id, move)
+    return before
+
+
+def _set_more(scene: dict[str, Any], more: Any) -> None:
+    """Give a stored scene its further moments, kept right after its label, or none."""
+    if not more:
+        scene.pop("more", None)
+        return
+    if "more" in scene:
+        scene["more"] = more
+        return
+    after = dict(scene)
+    scene.clear()
+    for key, value in after.items():
+        scene[key] = value
+        if key == "label":
+            scene["more"] = more
+    scene.setdefault("more", more)
+
+
+def _coordinate(value: Any, bound: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and -bound <= number <= bound else None
+
+
+def clean_leads(value: Any) -> list[dict[str, Any]]:
+    """A scene's leads as stored, ``{id, n, lat, lon}`` each, anything else left out.
+
+    A lead is a spot the analyst dropped on a map while geolocating the scene: a
+    candidate, which asserts nothing. ``n`` is the number it is drawn with, kept when
+    another is deleted so a lead never changes its name."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for one in value if isinstance(value, list) else []:
+        if not isinstance(one, dict):
+            continue
+        pid, n = one.get("id"), one.get("n")
+        lat, lon = _coordinate(one.get("lat"), 90), _coordinate(one.get("lon"), 180)
+        if not isinstance(pid, str) or not pid or len(pid) > 64 or pid in seen:
+            continue
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1 or lat is None or lon is None:
+            continue
+        seen.add(pid)
+        out.append({"id": pid, "n": n, "lat": lat, "lon": lon})
+    return out[:MAX_LEADS]
+
+
+def _joined_leads(target: Any, source: Any) -> list[dict[str, Any]]:
+    """The leads of two scenes joined: the ones joined into as they are, the other's
+    numbered on after them."""
+    kept, given = clean_leads(target), clean_leads(source)
+    after = max((p["n"] for p in kept), default=0)
+    taken = {p["id"] for p in kept}
+    moved = [{**p, "n": after + at} for at, p in enumerate((p for p in given if p["id"] not in taken), start=1)]
+    return [*kept, *moved][:MAX_LEADS]
+
+
+def _undo_record(value: Any, max_captures: int) -> dict[str, Any]:
+    """A scene as a join answered it, handed back to be put back: checked as a save
+    checks one, with what only the server writes on it (`SCENE_STATE`)."""
+    if not isinstance(value, dict):
+        raise CaseError("a scene is an object")
+    [record] = _clean_scenes([value])
+    captures = value.get("captures")
+    if captures is not None:
+        if not isinstance(captures, list) or len(captures) > max_captures:
+            raise CaseError("a scene's captures are a list of files")
+        record["captures"] = list(dict.fromkeys(p for p in captures if isinstance(p, str) and p))
+    leads = value.get("leads")
+    if leads is not None:
+        if not isinstance(leads, list) or len(leads) > MAX_LEADS:
+            raise CaseError("a scene's leads are a list of points")
+        if kept_leads := clean_leads(leads):
+            record["leads"] = kept_leads
+    abandoned = value.get("abandoned")
+    if abandoned is not None:
+        if not isinstance(abandoned, dict):
+            raise CaseError("an abandoned scene says why in an object")
+        record["abandoned"] = {
+            "reason": str(abandoned.get("reason") or "")[:MAX_SCENE_LABEL], "at": str(abandoned.get("at") or ""),
+        }
+    return record
+
+
+def _joined_label(theirs: Any, mine: Any) -> str:
+    """The label of two scenes joined: the one joined into, and the other after it
+    unless it says the same."""
+    kept, other = str(theirs or "").strip(), str(mine or "").strip()
+    if not kept or not other or kept.casefold() == other.casefold():
+        return kept or other
+    return f"{kept} / {other}"[:MAX_SCENE_LABEL]
+
+
+def join_scenes(case: "Case", subject: str, scene_id: str, into: str, max_captures: int) -> dict[str, Any]:
+    """Say that two scenes still to prove of one file show the same place: ``scene_id``
+    joins ``into``, in one write. The moments come together (`join_moments`), the label
+    joined into is kept with the other's after it, and the captures gathered for either
+    stay with the scene, the first ones first. Answers with the scene as written, and
+    both as they were (``kept``, ``gone``) for an Undo (`unjoin_scenes`).
+
+    A scene about the whole video already holds every moment, so it joins no scene with a
+    time; two about the whole video, the same question an older case asked twice, join
+    into one about the whole video. An abandoned one is brought back first.
+    """
+    if scene_id == into:
+        raise CaseError("a scene is already the same place as itself")
+    with case.lock:
+        found = _settle(case, subject)
+        if not found:
+            raise CaseError("that file has no scenes")
+        rel, previous = found
+        scenes = [dict(s) for s in previous.get("scenes") or [] if isinstance(s, dict)]
+        source = next((s for s in scenes if s.get("id") == scene_id), None)
+        target = next((s for s in scenes if s.get("id") == into), None)
+        if source is None or target is None:
+            raise CaseError("that scene is no longer in its file's work")
+        if source.get("abandoned") or target.get("abandoned"):
+            raise CaseError("an abandoned scene is brought back before it is joined")
+        theirs, mine = scene_moments(target), scene_moments(source)
+        if bool(theirs) != bool(mine):
+            raise CaseError("a scene about the whole video already holds every moment")
+        moments = join_moments(theirs + mine)
+        if len(moments) > MAX_SCENE_MOMENTS:
+            raise CaseError(f"a scene holds at most {MAX_SCENE_MOMENTS} moments")
+        kept, gone = json.loads(json.dumps(target)), json.loads(json.dumps(source))
+        time = scene_time(moments)
+        label = _joined_label(target.get("label"), source.get("label"))
+        joined: dict[str, Any] = {"id": into, "start": time["start"], "end": time["end"], "label": label}
+        if "more" in time:
+            joined["more"] = time["more"]
+        held = [p for p in [*(target.get("captures") or []), *(source.get("captures") or [])] if isinstance(p, str) and p]
+        captures = list(dict.fromkeys(held))[:max_captures]
+        if captures:
+            joined["captures"] = captures
+        leads = _joined_leads(target.get("leads"), source.get("leads"))
+        if leads:
+            joined["leads"] = leads
+        scenes = [joined if s is target else s for s in scenes if s is not source]
+        _write(case.resolve_inside(rel), {**previous, "scenes": sorted(scenes, key=_stored_order), "updated_at": _now()})
+    return {"scene": joined, "kept": kept, "gone": gone}
+
+
+def unjoin_scenes(case: "Case", subject: str, kept: Any, gone: Any, max_captures: int) -> dict[str, Any]:
+    """Undo a join: the scene joined into back as it was (``kept``) and the other one
+    beside it again (``gone``), ids, time, label, captures and all, as `join_scenes`
+    answered them. A capture gathered for the joined scene since stays with it.
+    Answers with both as written."""
+    held, given = _undo_record(kept, max_captures), _undo_record(gone, max_captures)
+    if held["id"] == given["id"]:
+        raise CaseError("two scenes share one id")
+    _check_size({"kept": held, "gone": given})
+    with case.lock:
+        found = _settle(case, subject)
+        if not found:
+            raise CaseError("that file has no scenes")
+        rel, previous = found
+        scenes = [dict(s) for s in previous.get("scenes") or [] if isinstance(s, dict)]
+        joined = next((s for s in scenes if s.get("id") == held["id"]), None)
+        if joined is None:
+            raise CaseError("that scene is no longer in its file's work")
+        if any(s.get("id") == given["id"] for s in scenes):
+            raise CaseError("that scene is back already")
+        before = set(held.get("captures") or []) | set(given.get("captures") or [])
+        since = [p for p in joined.get("captures") or [] if isinstance(p, str) and p not in before]
+        if since:
+            held["captures"] = [*(held.get("captures") or []), *since][:max_captures]
+        # a lead dropped on the joined scene since stays with it, numbered on
+        known = {p["id"] for p in [*clean_leads(held.get("leads")), *clean_leads(given.get("leads"))]}
+        dropped = [p for p in clean_leads(joined.get("leads")) if p["id"] not in known]
+        if dropped:
+            held["leads"] = _joined_leads(held.get("leads"), dropped)
+        scenes = [held if s is joined else s for s in scenes] + [given]
+        _write(case.resolve_inside(rel), {**previous, "scenes": sorted(scenes, key=_stored_order), "updated_at": _now()})
+    return {"scene": held, "gone": given}
+
+
+def _stored_order(scene: dict[str, Any]) -> tuple[float, float]:
+    """Clip order for a scene as stored, which a save always sorts by."""
+    start = _seconds(scene.get("start"))
+    if start is None:
+        return (-math.inf, -math.inf)
+    end = _seconds(scene.get("end"))
+    return (start, end if end is not None else start)
+
+
+def scene_works(
+    case: "Case", specs: dict[str, dict[str, Any]] | None = None
+) -> list[tuple[str, str | None, list[dict[str, Any]]]]:
+    """Every file whose work holds scenes to prove: (file, last touched, scenes),
+    most recently touched first. ``specs`` are the works as `subject_specs` read them,
+    when the caller holds them already."""
+    if specs is None:
+        pairs = [(_subject(spec), spec) for _rel, spec in _work_specs(case) if spec.get("azimut_inspect") == WORK_VERSION]
+    else:
+        pairs = list(specs.items())
+    rows = []
+    for subject, spec in pairs:
+        scenes = [s for s in spec.get("scenes") or [] if isinstance(s, dict) and isinstance(s.get("id"), str)]
+        if subject and scenes:
+            rows.append((subject, spec.get("updated_at"), scenes))
+    rows.sort(key=lambda row: row[1] or "", reverse=True)
+    return rows
+
+
+def subject_specs(case: "Case") -> dict[str, dict[str, Any]]:
+    """Each file's work as it stands, read once for a pass over many files. It settles
+    nothing: `find_work` is the read that merges a file's stray works."""
+    return {
+        subject: spec
+        for _rel, spec in _work_specs(case)
+        if (subject := _subject(spec)) and spec.get("azimut_inspect") == WORK_VERSION
+    }
+
+
+def scene_ids(case: "Case") -> set[str]:
+    """The id of every scene still to prove, in every file's work."""
+    return {
+        scene["id"]
+        for _rel, spec in _work_specs(case)
+        for scene in spec.get("scenes") or []
+        if isinstance(scene, dict) and isinstance(scene.get("id"), str)
+    }
+
+
+def remove_scenes(case: "Case", ids: set[str]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Take these scenes to prove out of whichever file's work holds them, the rest of
+    each work written back as it was read: a proof deleted with its scene (Geo Proof's
+    delete, `api/proofs.delete_proof`). Answers with each file and the scenes taken from
+    it, as they were stored, for `put_back_scenes`."""
+    wanted = {i for i in ids if isinstance(i, str) and i}
+    if not wanted:
+        return []
+    taken: list[tuple[str, list[dict[str, Any]]]] = []
+    with case.lock:
+        subjects = [
+            subject for _rel, spec in _work_specs(case)
+            if (subject := _subject(spec))
+            and any(isinstance(s, dict) and s.get("id") in wanted for s in spec.get("scenes") or [])
+        ]
+        for subject in dict.fromkeys(subjects):
+            found = _settle(case, subject)
+            if not found:
+                continue
+            rel, previous = found
+            scenes = [dict(s) for s in previous.get("scenes") or [] if isinstance(s, dict)]
+            gone = [s for s in scenes if s.get("id") in wanted]
+            if not gone:
+                continue
+            kept = [s for s in scenes if s.get("id") not in wanted]
+            _write(case.resolve_inside(rel), {**previous, "scenes": kept, "updated_at": _now()})
+            taken.append((subject, gone))
+    return taken
+
+
+def put_back_scenes(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    """Undo `remove_scenes`: each scene back in its file's work, as it was, unless one by
+    its id is there again."""
+    with case.lock:
+        for subject, gone in taken:
+            found = _settle(case, subject)
+            if not found:
+                continue
+            rel, previous = found
+            scenes = [dict(s) for s in previous.get("scenes") or [] if isinstance(s, dict)]
+            held = {s.get("id") for s in scenes}
+            back = [s for s in gone if s.get("id") not in held]
+            if back:
+                merged = sorted(scenes + back, key=_stored_order)
+                _write(case.resolve_inside(rel), {**previous, "scenes": merged, "updated_at": _now()})
+
+
+def _same_time(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(float(a) - float(b)) < 1e-6
+
+
+def _same_moments(a: Sequence[Mapping[str, Any]], b: Sequence[Mapping[str, Any]]) -> bool:
+    return len(a) == len(b) and all(
+        _same_time(x["start"], y["start"]) and _same_time(x["end"], y["end"]) for x, y in zip(a, b)
+    )
+
+
+def add_scenes(case: "Case", subject: str, scenes: list[dict[str, Any]]) -> list[str]:
+    """Add scenes to prove to a file's work, filing the work if it has none yet, and
+    answer with the ids of those added.
+
+    A scene already there at the same time, every moment of it, is not added twice,
+    and the work keeps no more than it ever holds: past the limit the rest are left
+    out. Each scene is ``{start, end, label}``, with ``more`` for a scene holding
+    several moments, given an id here.
+    """
+    with case.lock:
+        found = _settle(case, subject)
+        spec = dict(found[1]) if found else {"frames": []}
+        held = [s for s in spec.get("scenes") or [] if isinstance(s, dict)]
+        taken = {s.get("id") for s in held}
+        added: list[str] = []
+        for scene in scenes:
+            if len(held) >= MAX_SCENES:
+                break
+            wanted = scene_moments(scene)
+            if any(_same_moments(scene_moments(s), wanted) for s in held):
+                continue
+            scene_id = _new_id("sc")
+            while scene_id in taken:
+                scene_id = _new_id("sc")
+            taken.add(scene_id)
+            entry = {"id": scene_id, "start": scene["start"], "end": scene["end"], "label": scene["label"]}
+            if scene.get("more"):
+                entry["more"] = scene["more"]
+            held.append(entry)
+            added.append(scene_id)
+        if added:
+            save_work(case, subject, {**spec, "scenes": held})
+        return added
 
 
 def follow_file_rename(case: "Case", subject: str, old_labels: list[str], label: str) -> None:
@@ -389,6 +1021,104 @@ def _collage_specs(case: "Case") -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
+def _pieces(spec: dict[str, Any]) -> list[tuple[Any, Any]]:
+    """Each piece of a collage document as (file, instant), in the order it lays them out."""
+    nodes = [n for n in spec.get("nodes") or [] if isinstance(n, dict)]
+    return [((n.get("save") or {}).get("path"), (n.get("save") or {}).get("time")) for n in nodes]
+
+
+def _exported_path(spec: dict[str, Any]) -> str | None:
+    exported = spec.get("exported")
+    path = exported.get("path") if isinstance(exported, dict) else None
+    return path if isinstance(path, str) and path else None
+
+
+def collage_pieces(case: "Case") -> list[dict[str, Any]]:
+    """Every collage with each piece's file and instant, and the picture it last
+    exported: what reads a collage back to the video its pieces were cut from."""
+    out = []
+    titles = _collage_titles(case)
+    for rel, spec in _collage_specs(case):
+        out.append({
+            "name": Path(rel).stem,
+            "title": titles.get(rel) or Path(rel).stem,
+            "pieces": _pieces(spec),
+            "export": _exported_path(spec),
+            "current": _export_current(case, spec),
+        })
+    return out
+
+
+def collage_layouts(case: "Case") -> list[dict[str, Any]]:
+    """Every collage's pieces and the picture it last exported, with no title and no
+    check of the export: one pass over the documents, for a read over many files."""
+    return [{"pieces": _pieces(spec), "export": _exported_path(spec)} for _rel, spec in _collage_specs(case)]
+
+
+def collage_exports(case: "Case") -> dict[str, list[tuple[Any, Any]]]:
+    """The pieces of every collage by the picture it last exported: how a picture filed
+    before the pieces' instants were recorded on it finds them again."""
+    return {layout["export"]: layout["pieces"] for layout in collage_layouts(case) if layout["export"]}
+
+
+def _collage_titles(case: "Case") -> dict[str, str]:
+    """Each collage's name as the case shows it, by its document, in one pass: a lookup
+    per collage scans every entity of a large case."""
+    titles: dict[str, str] = {}
+    cursor: str | None = None
+    while True:
+        page = case.page_entities(limit=500, cursor=cursor, types=[COLLAGE_TYPE])
+        for entity in page.get("items", []):
+            rel = (entity.get("attrs") or {}).get("spec")
+            if isinstance(rel, str) and rel:
+                titles[rel] = str(entity.get("label") or "")
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return titles
+
+
+def collage_export(case: "Case", name: str) -> str | None:
+    """The picture a collage last exported, as its document records it."""
+    spec = _read(case.resolve_inside(layout.collage_rel(layout.existing_stem(name, "Collage"))))
+    exported = (spec or {}).get("exported")
+    path = exported.get("path") if isinstance(exported, dict) else None
+    return path if isinstance(path, str) and path else None
+
+
+def _merge_into(fields: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    def merge(scene: dict[str, Any]) -> None:
+        scene.update(fields)
+
+    return merge
+
+
+def move_scenes(case: "Case", old: str, new: str) -> list[dict[str, Any]]:
+    """Carry the whole-picture scenes of one file to another, with what the server keeps
+    on them: a collage saved again, its mark following the new picture. Answers with
+    the scenes moved."""
+    with case.lock:
+        found = _settle(case, old)
+        if not found:
+            return []
+        rel, spec = found
+        scenes = [s for s in spec.get("scenes") or [] if isinstance(s, dict)]
+        moving = [s for s in scenes if s.get("start") is None and s.get("end") is None]
+        if not moving:
+            return []
+        _write(case.resolve_inside(rel), {**spec, "scenes": [s for s in scenes if s not in moving], "updated_at": _now()})
+        there = _settle(case, new)
+        target = dict(there[1]) if there else {"frames": []}
+        held = [s for s in target.get("scenes") or [] if isinstance(s, dict)]
+        if any(s.get("start") is None and s.get("end") is None for s in held):
+            return []  # the new picture is marked already: the old mark has nothing to add
+        save_work(case, new, {**target, "scenes": held + [{k: s.get(k) for k in _SCENE_KEYS} for s in moving]})
+        for scene in moving:
+            kept = {k: scene[k] for k in SCENE_STATE if k in scene}
+            if kept:
+                update_scene(case, new, scene["id"], _merge_into(kept))
+    return moving
+
+
 def list_collages(case: "Case") -> list[dict[str, Any]]:
     rows = []
     for rel, spec in _collage_specs(case):
@@ -431,7 +1161,10 @@ def _export_current(case: "Case", spec: dict[str, Any]) -> bool:
     except ValueError:
         return False
     nodes = [n for n in spec.get("nodes") or [] if isinstance(n, dict)]
-    if recorded != [[n.get("save"), n.get("quad")] for n in nodes]:
+    pieces = [[n.get("save"), n.get("quad")] for n in nodes]
+    # a cut collage signs its frame beside its pieces (frontend lib/inspectWork.svelte.js)
+    clip = spec.get("clip")
+    if recorded != ({"nodes": pieces, "clip": clip} if isinstance(clip, dict) else pieces):
         return False
     try:
         return media_engine.read_item(case, path) is not None
@@ -462,6 +1195,26 @@ def _outline(spec: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _cut_box(spec: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """What a cut collage's picture shows, canvas pixels (left, top, right, bottom): its
+    pieces' bounds within its frame. None for a collage with no cut, or nothing in it."""
+    clip = spec.get("clip")
+    if not isinstance(clip, dict):
+        return None
+    try:
+        points = [
+            (float(x), float(y))
+            for node in spec.get("nodes") or [] if isinstance(node, dict) and isinstance(node.get("quad"), list)
+            for x, y in node["quad"]
+        ]
+        x, y, w, h = (float(clip[key]) for key in ("x", "y", "w", "h"))
+        left, top = max(x, min(p[0] for p in points)), max(y, min(p[1] for p in points))
+        right, bottom = min(x + w, max(p[0] for p in points)), min(y + h, max(p[1] for p in points))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (left, top, right, bottom) if right > left and bottom > top else None
+
+
 def strip_of(case: "Case", path: str) -> dict[str, Any] | None:
     """How many degrees of turn a picture exported from a stitched collage spans.
 
@@ -482,8 +1235,11 @@ def strip_of(case: "Case", path: str) -> dict[str, Any] | None:
         outline = _outline(spec)
         if scale is None or outline is None or not outline["width"] > 0:
             return None
+        # a cut collage's picture is as wide as its frame keeps of the pieces
+        cut = _cut_box(spec)
+        width = cut[2] - cut[0] if cut else outline["width"]
         return {
-            "degrees": round(outline["width"] / scale["per_degree"], 2),
+            "degrees": round(width / scale["per_degree"], 2),
             "stitched": scale["stitched"],
             "by_hand": scale["by_hand"],
             "warp": scale["warp"],
@@ -544,12 +1300,14 @@ def frames_of(case: "Case", path: str) -> tuple[Any, dict[str, Any]] | None:
                 size = _frame_size(case, source)
                 if size is not None:
                     sources[source] = size
-        pieces = frames.pieces_of(spec, sources)
+        # a cut collage's picture is its frame over the pieces, read from the frame's corner
+        cut = _cut_box(spec)
+        pieces = frames.pieces_of(spec, sources, origin=cut[:2] if cut else None)
         if len(pieces) < 2:
             return None
         # the export is the pieces trimmed to their bounds: the plane's middle and width are the outline's,
         # in canvas pixels, however sharply the picture was drawn
-        export = (
+        export = (cut[2] - cut[0], cut[3] - cut[1]) if cut else (
             float(max(piece.quad[:, 0].max() for piece in pieces)),
             float(max(piece.quad[:, 1].max() for piece in pieces)),
         )
@@ -568,11 +1326,63 @@ def frames_of(case: "Case", path: str) -> tuple[Any, dict[str, Any]] | None:
 
 
 def load_collage(case: "Case", name: str) -> dict[str, Any] | None:
-    rel = layout.collage_rel(layout.slugify(name, "Collage"))
+    rel = layout.collage_rel(layout.existing_stem(name, "Collage"))
     spec = _read(case.resolve_inside(rel))
     if spec is None or spec.get("azimut_collage") != COLLAGE_VERSION:
         return None
     return {"name": Path(rel).stem, "title": Path(rel).stem, "spec": spec}
+
+
+def _unit(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def clean_exclude(strokes: Any) -> list[dict[str, Any]]:
+    """A piece's painted exclusions, checked at the edge: never exported, read by the
+    auto-stitch only. An empty list or null clears them."""
+    if strokes is None:
+        return []
+    if not isinstance(strokes, list) or len(strokes) > MAX_EXCLUDE_STROKES:
+        raise CaseError(f"a piece holds at most {MAX_EXCLUDE_STROKES} painted strokes")
+    out = []
+    for stroke in strokes:
+        if not isinstance(stroke, dict):
+            raise CaseError("a painted stroke is an object")
+        radius = _unit(stroke.get("radius"))
+        if radius is None or not 0 < radius <= 1:
+            raise CaseError("a stroke's radius is a fraction of the piece's width, above 0 and up to 1")
+        points = stroke.get("points")
+        if not isinstance(points, list) or not points or len(points) > MAX_EXCLUDE_POINTS:
+            raise CaseError(f"a stroke holds 1 to {MAX_EXCLUDE_POINTS} points")
+        kept = []
+        for point in points:
+            if not isinstance(point, list) or len(point) != 2:
+                raise CaseError("a stroke's point is [x, y]")
+            x, y = _unit(point[0]), _unit(point[1])
+            if x is None or y is None or not (0 <= x <= 1 and 0 <= y <= 1):
+                raise CaseError("a stroke's points lie within the piece, 0 to 1")
+            kept.append([round(x, 4), round(y, 4)])
+        out.append({"points": kept, "radius": round(radius, 4)})
+    return out
+
+
+def clean_clip(clip: Any) -> dict[str, float] | None:
+    """A collage's cut, checked at the edge: a frame `{x, y, w, h}` in canvas pixels,
+    at least a pixel each way and within :data:`MAX_CLIP`. Null is no cut."""
+    if clip is None:
+        return None
+    if not isinstance(clip, dict):
+        raise CaseError("a cut is a frame, {x, y, w, h}")
+    x, y, w, h = (_unit(clip.get(key)) for key in ("x", "y", "w", "h"))
+    if x is None or y is None or w is None or h is None:
+        raise CaseError("a cut's x, y, w and h are numbers")
+    if w < 1 or h < 1:
+        raise CaseError("a cut is at least a pixel wide and high")
+    if max(abs(x), abs(y), w, h) > MAX_CLIP:
+        raise CaseError(f"a cut stays within {MAX_CLIP} pixels of the canvas")
+    return {"x": x, "y": y, "w": w, "h": h}
 
 
 def _clean_collage(spec: dict[str, Any]) -> dict[str, Any]:
@@ -592,7 +1402,14 @@ def _clean_collage(spec: dict[str, Any]) -> dict[str, Any]:
         quad = node.get("quad")
         if not isinstance(quad, list) or len(quad) != 4:
             raise CaseError("every piece needs four corners")
-        pieces.append(_pick(node, _PIECE_KEYS))
+        piece = _pick(node, _PIECE_KEYS)
+        if "exclude" in piece:
+            cleaned = clean_exclude(piece["exclude"])
+            if cleaned:
+                piece["exclude"] = cleaned
+            else:
+                piece.pop("exclude")
+        pieces.append(piece)
     out = {
         "width": spec.get("width"),
         "height": spec.get("height"),
@@ -602,6 +1419,10 @@ def _clean_collage(spec: dict[str, Any]) -> dict[str, Any]:
     }
     if isinstance(spec.get("exported"), dict):
         out["exported"] = spec["exported"]
+    # cut to a frame (Collage → Cut): its picture keeps what lies inside, its pieces stay whole
+    clip = clean_clip(spec.get("clip"))
+    if clip is not None:
+        out["clip"] = clip
     # bent by hand along a level line (frontend lib/straighten.js): its stitch is what bent it
     if spec.get("straightened") is True:
         out["straightened"] = True
@@ -616,6 +1437,9 @@ def save_collage(
     `name` is the stem the tool has it open under, absent for one never saved. A new
     collage takes the next free name; a rename lands on a free name or not at all,
     since two entities pointing at one file cannot be merged sensibly.
+
+    ``pieces_moved`` holds the pieces before and after when the save changed them, for
+    the video they come from to say its scenes' counts moved, and is empty otherwise.
     """
     body = _clean_collage(spec)
     with case.lock:
@@ -624,14 +1448,23 @@ def save_collage(
             final = layout.free_stem(_taken(case, layout.COLLAGE_DIR), title, "Collage")
             old_rel = None
         else:
-            current = layout.slugify(name, "Collage")
+            current = layout.existing_stem(name, "Collage")
             final = layout.slugify(title, "Collage")
             old_rel = layout.collage_rel(current) if final != current else None
             taken = _stems(case, layout.COLLAGE_DIR)
             if old_rel and final.casefold() in taken and final.casefold() != current.casefold():
                 raise NameTaken("another collage already uses that name")
         rel = layout.collage_rel(final)
-        previous = _read(case.resolve_inside(old_rel or rel)) or {}
+        if old_rel and case.resolve_inside(old_rel).is_file():
+            # A rename lands first, on its own, a change of case included: the collage
+            # and its preview move, and its exported picture and whatever else names
+            # them follow (`engine/renames.py`). The save then writes onto the new name.
+            from . import renames
+
+            renames.rename_record(case, COLLAGE_TYPE, old_rel, rel)
+        previous = _read(case.resolve_inside(rel)) or {}
+        # the files and instants it lays out, before and after: a video's scenes count it
+        before, after = _pieces(previous), _pieces(body)
         written = {
             "azimut_collage": COLLAGE_VERSION,
             "title": final,
@@ -641,42 +1474,10 @@ def save_collage(
         }
         if previous.get("migrated_from"):
             written["migrated_from"] = previous["migrated_from"]
-        if old_rel and final.casefold() == current.casefold():
-            # A change of case only. Windows and macOS see one file under both
-            # names, so deleting "the old one" would delete the collage: rename it.
-            source = case.resolve_inside(old_rel)
-            if source.is_file():
-                media_engine.rename_path(source, source.with_name(Path(rel).name))
-            _write(case.resolve_inside(rel), written)
-            existing = case.find_entity(attr="spec", value=old_rel)
-            renamed = {"spec": rel, **_carry_thumb(case, current, final)}
-            if existing:
-                case.update_entity(existing["id"], {"label": final, "attrs": renamed})
-        elif old_rel:
-            # Written under the new name before the old file goes, so a crash in
-            # between leaves the collage twice rather than not at all.
-            _write(case.resolve_inside(rel), written)
-            existing = case.find_entity(attr="spec", value=old_rel)
-            renamed = {"spec": rel, **_carry_thumb(case, current, final)}
-            if existing:
-                case.update_entity(existing["id"], {"label": final, "attrs": renamed})
-            case.resolve_inside(old_rel).unlink(missing_ok=True)
-        else:
-            _write(case.resolve_inside(rel), written)
+        _write(case.resolve_inside(rel), written)
         if case.find_entity(attr="spec", value=rel) is None:
             case.add_entity(COLLAGE_TYPE, final, attrs={"spec": rel}, by=PRODUCER)
-    return {"name": final, "title": final}
-
-
-def _carry_thumb(case: "Case", old: str, new: str) -> dict[str, str]:
-    """Move a renamed collage's preview along, and say where it went."""
-    source = case.resolve_inside(layout.collage_thumb_rel(old))
-    if not source.is_file():
-        return {}
-    target = layout.collage_thumb_rel(new)
-    # Not resolved: on Windows a path resolves to the case on disk, which is the old one.
-    media_engine.rename_path(source, source.with_name(Path(target).name))
-    return {"thumb": target}
+    return {"name": final, "title": final, "pieces_moved": [before, after] if before != after else []}
 
 
 def _preview_image(raw: bytes) -> "Image.Image":
@@ -712,7 +1513,7 @@ def save_collage_thumb(case: "Case", name: str, raw: bytes) -> dict[str, Any] | 
     side re-encoded, and the entity points at it for the graph and the Timeline.
     """
     data = preview_webp(raw)
-    stem = layout.slugify(name, "Collage")
+    stem = layout.existing_stem(name, "Collage")
     rel = layout.collage_rel(stem)
     thumb = layout.collage_thumb_rel(stem)
     with case.lock:
@@ -958,6 +1759,27 @@ def _merge_subject(
             ):
                 marks.append(_pick(mark, _MARK_KEYS))
                 seen_marks.add(mark["id"])
+    scenes: list[dict[str, Any]] = []
+    seen_scenes: set[Any] = set()
+    for _r, spec in [(rel, base), *others]:
+        for scene in spec.get("scenes") or []:
+            if not isinstance(scene, dict) or not isinstance(scene.get("id"), str):
+                continue
+            start, end = _seconds(scene.get("start")), _seconds(scene.get("end"))
+            whole = scene.get("start") is None and scene.get("end") is None
+            if (start is None and not whole) or (start is not None and end is not None and end <= start):
+                continue
+            if scene["id"] in seen_scenes:
+                continue
+            entry = {**_pick(scene, _SCENE_KEYS), "start": start, "end": end if start is not None else None}
+            # the further moments as they read, the whole scene written the way a save writes it
+            entry.pop("more", None)
+            time = scene_time(scene_moments(scene))
+            if "more" in time:
+                entry.update(time)
+                entry = {**_pick(entry, _SCENE_KEYS)}
+            scenes.append(entry)
+            seen_scenes.add(scene["id"])
     merged_from = list(base.get("merged_from") or [])
     for r, _spec in others:
         if names[r] not in merged_from:
@@ -975,6 +1797,7 @@ def _merge_subject(
         "videoFiled": base.get("videoFiled"),
         "frames": [_pick(f, _FRAME_KEYS) for f in frames],
         "marks": sorted(marks, key=lambda m: m.get("time", 0))[:MAX_MARKS],
+        "scenes": sorted(scenes, key=_scene_order)[:MAX_SCENES],
         "activeFrameId": base.get("activeFrameId"),
     }
     if merged_from:

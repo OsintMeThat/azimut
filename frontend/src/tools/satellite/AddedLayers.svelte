@@ -43,6 +43,7 @@
   import MarkerSymbol from './MarkerSymbol.svelte';
   import { layerPalette } from '../../lib/map/layerPalette.svelte.js';
   import { caseState } from '../../lib/state.svelte.js';
+  import { pinned, shortTitle } from '../../lib/notes/putInNote.svelte.js';
   import { iconVersion, layerIconUrl } from '../../lib/map/ownIcons.js';
   import { ICON_HELP } from '../../lib/map/layerHelp.js';
   import LayerIconsToLibrary from './LayerIconsToLibrary.svelte';
@@ -58,6 +59,7 @@
     moveName,
     sourceLabel,
   } from '../../lib/map/addedLayers.js';
+  import { sheetLine } from '../../lib/sheetMap.js';
 
   let {
     /** The rows as the backend returned them. */
@@ -65,8 +67,14 @@
     heading = 'Added layers',
     headingIcon = 'compass',
     addLabel = 'Add a layer',
+    /** The `data-guide` anchor of the add button, one per list so the guide frames the right one. */
+    addGuide = undefined,
     onedit = null,
     ondownload = null,
+    /** `(row)`: put the layer in the note pinned beside as a map; offered while a note is. */
+    onmap = null,
+    /** `(row)`: make the layer a web map, a note that is its map on a page of its own, and open it. */
+    onwebmap = null,
     /** The layer an act is running on, so its buttons can say so. */
     busy = '',
     /** The head's Refresh is going through every followed layer. */
@@ -96,6 +104,8 @@
     moments = null,
     /** `(layer, patch)`: a tracked layer's cursor, trail or gains moved. */
     ontime = null,
+    /** `(layer, { replace })`: a layer made from a sheet brought level with it (`lib/sheetMap.js`). */
+    onsheet = null,
   } = $props();
   $effect(() => { if (rows.some((row) => row.editable)) layerPalette.load(caseState.current?.id); });
   const BADGES = new Set(choices.map((choice) => choice.id));
@@ -279,7 +289,7 @@
             title={row.enabled ? 'Stop drawing this layer' : 'Draw this layer'}
             onclick={() => ontoggle?.(row)}
           >
-            <Icon name="eye" size={13} />
+            <Icon name={row.enabled ? 'eye' : 'eyeOff'} size={13} />
           </button>
           <button
             type="button"
@@ -322,6 +332,19 @@
               <Icon name="edit" size={13} />
             </button>
           {/if}
+          {#if onmap && pinned.current}
+            <button type="button" class="icon-act" aria-label={`Put ${row.title} in “${shortTitle(pinned.current.title)}” as a map`}
+              title={`As a map in “${shortTitle(pinned.current.title)}”`} onclick={() => onmap(row)}>
+              <Icon name="mapArea" size={13} />
+            </button>
+          {/if}
+          {#if onwebmap}
+            <button type="button" class="icon-act" aria-label={`Publish ${row.title} as a web map`} disabled={busy === row.name}
+              title={busy === row.name ? 'Filing its ground…' : 'Publish as a web map…: a note that is this layer’s map on a page of its own'}
+              onclick={() => onwebmap(row)}>
+              <Icon name="globe" size={13} />
+            </button>
+          {/if}
           {#if ondownload}<button class="icon-act" aria-label={`Download ${row.title}`} title="Download layer" onclick={() => ondownload(row)}><Icon name="download" size={13} /></button>{/if}
           <button
             type="button"
@@ -333,7 +356,23 @@
             <Icon name="trash" size={13} />
           </button>
         </div>
+        {#if row.sheet?.changed && !row.sheet.gone && onsheet}
+          <!-- Said before a mark is read, like a stale feed: the sheet moved on, one press brings the layer level. -->
+          <p class="sheet-changed">
+            <Icon name="alert" size={11} />
+            <span title={`The sheet “${row.sheet.title}” changed since this layer was made from it`}>{sheetLine(row)}</span>
+            {#if !row.sheet.problem}
+              <button type="button" class="sheet-act" disabled={busy === row.name}
+                title="Take the sheet's changes; your own edits to its points are kept"
+                onclick={() => onsheet(row, { replace: false })}>{busy === row.name ? 'Updating…' : 'Update the layer'}</button>
+            {/if}
+          </p>
+        {/if}
         {#if unfold}
+        {#if row.sheet}
+          <!-- where its points come from, on a line of its own: a sheet's name is too long to share one -->
+          <p class="meta"><span class:stale={row.sheet.gone}>{sheetLine({ sheet: { ...row.sheet, changed: false, problem: '' } })}</span></p>
+        {/if}
         <p class="meta">
           <!-- A followed map is a page somebody publishes, so where it came
                from is a way of getting there: this is the one thing on the row
@@ -347,6 +386,8 @@
               rel="noreferrer"
               title="Open this map at its source"
             >{sourceLabel(row)} <Icon name="external" size={9} /></a>
+          {:else if row.sheet}
+            <!-- said on the line above -->
           {:else if row.editable}
             <span>{row.origin ? `Copy of ${row.origin.source.name || row.origin.source.url}` : 'Personal layer'}</span>
           {:else}
@@ -359,6 +400,20 @@
         <!-- Both numbers, always: what is loaded and what is drawn, never the
              one passing for the other. -->
         <p class="meta counts">{countLabel(row)}</p>
+        {#if row.sheet && !row.sheet.gone && !row.sheet.problem && onsheet}
+          <!-- Read the sheet again whenever, and the other press: every point as the sheet says. -->
+          <p class="meta sheet-acts">
+            {#if !row.sheet.changed}
+              <!-- when it changed, the line under its name already offers this press -->
+              <button type="button" class="sheet-act" disabled={busy === row.name}
+                title="Take the sheet's changes; your own edits to its points are kept"
+                onclick={() => onsheet(row, { replace: false })}>Update from the sheet</button>
+            {/if}
+            <button type="button" class="sheet-act" disabled={busy === row.name}
+              title="Every point back as the sheet says: your moves, renames and removals are dropped"
+              onclick={() => onsheet(row, { replace: true })}>Replace my edits</button>
+          </p>
+        {/if}
         {#if row.icons}
           <!-- the map's own icons, which the analyst may want in every palette; never filed unasked -->
           <p class="meta icons-line"><span>{row.icons} {row.icons === 1 ? 'icon' : 'icons'}</span>
@@ -496,7 +551,7 @@
       </li>
     {/each}
   </ul>
-  <button type="button" class="add" onclick={() => onadd?.()}>
+  <button type="button" class="add" data-guide={addGuide} onclick={() => onadd?.()}>
     <Icon name="plus" size={12} />
     <span>{addLabel}</span>
   </button>
@@ -601,6 +656,31 @@
   .fold:hover,
   .fold:hover .name {
     color: var(--text-1);
+  }
+  .sheet-changed {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 0 3px;
+    padding-left: var(--indent, 30px);
+    font-size: 10px;
+    color: var(--warn, #ffcc66);
+  }
+  .sheet-act {
+    padding: 0;
+    color: var(--accent);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .sheet-act:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+  .sheet-act:disabled {
+    color: var(--text-3);
+    cursor: default;
+  }
+  .sheet-changed .sheet-act {
+    margin-left: 2px;
   }
   .stale-mark {
     display: grid;

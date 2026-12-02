@@ -1,0 +1,12 @@
+{
+  "width": 1190,
+  "height": 785,
+  "anchors": {
+    "plate.export-name": {
+      "x": 536,
+      "y": 103.5,
+      "w": 270,
+      "h": 33.2
+    }
+  }
+}

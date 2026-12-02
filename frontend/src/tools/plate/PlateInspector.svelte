@@ -9,7 +9,6 @@
    * its place), the part of it the clip runs, its sound, and the line saying where
    * it comes from, read from the file's record and written over as wanted.
    */
-  import { untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import MonthGrid from '../../components/MonthGrid.svelte';
@@ -17,25 +16,21 @@
   import { today as calendarToday } from '../../lib/calendar.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { buildMediaQuery } from '../../lib/mediaQuery.js';
-  import { isTracked, momentLabel } from '../../lib/map/layerHistory.js';
+  import { momentLabel } from '../../lib/map/layerHistory.js';
   import { prefs, toast } from '../../lib/state.svelte.js';
   import { FONTS, KIND_LABELS, MAX_MAPS, PAGE, PAPERS, PLATE_OVERLAYS, SIGNATURE, THEMES, TOKENS, TOKEN_SAID, TOO_MANY_MAPS, bornOn, bringTo, dayOf, endOn, labelBox,
-    mainMap, mapCount, pageSize, shownOn, startOn, textMeasurer, transitionsOf, turnable } from '../../lib/plate/page.js';
+    backOnPaper, mainMap, mapCount, offPaper, pageMargin, pageSize, shownOn, startOn, textMeasurer, transitionsOf, turnable } from '../../lib/plate/page.js';
   import { FIRST_SECONDS, captionOf, clipRange, isGif, readTimecode, timecode } from '../../lib/plate/clip.js';
   import { GRATICULE_STEPS } from '../../lib/plate/geo.js';
-  import { align, distribute, fittedHeight, sameSize } from '../../lib/plate/arrange.js';
+  import { align, distribute, filling, fittedHeight, sameSize } from '../../lib/plate/arrange.js';
   import { moveRow } from '../../lib/plate/legend.js';
   import { GROUNDS, PALETTES, groundPalette, readsHeights, topographic } from '../../lib/plate/plainBasemap.js';
-  import { CLOUDLESS_ID, cloudlessYear } from '../../lib/plate/cloudless.js';
-  import { PLATE_MAXCC, SENTINEL_ID } from '../../lib/plate/sentinelPass.js';
-  import { DEFAULT_LAYER, cloudClass, cloudLabel, maxccLabel, monthGrid, monthLabel } from '../../lib/sentinel.js';
-  import { createSentinelState } from '../satellite/state/sentinel.svelte.js';
-  import SentinelPicker from '../satellite/SentinelPicker.svelte';
+  import { SENTINEL_ID } from '../../lib/plate/sentinelPass.js';
   import { ACCOUNT_STEPS } from '../../lib/copernicusSetup.js';
   import GroundSwatch from './GroundSwatch.svelte';
+  import PlateGroundDay from './PlateGroundDay.svelte';
   import { TEXT_STYLES, styled } from '../../lib/plate/design.js';
-  import { drawnOn } from '../../lib/plate/toLayer.js';
-  import { ROLE_LIST, withRole } from '../../lib/plate/roles.js';
+  import { mapName } from '../../lib/plate/source.js';
   import { countryNames } from '../../lib/plate/spotlight.js';
   import { WAYBACK_ID } from '../../lib/wayback.js';
   import { shrinkPicture } from '../../lib/plate/picture.js';
@@ -79,16 +74,11 @@
     /** `(element, by)`: whether a step forward (1) or back (-1) can move it, among the rows the list shows. */
     canorder = () => true,
     onframe,
-    onlabels,
     /** `(style)` once a symbol's marker, colour or size is set, which the next symbol placed takes. */
     onsymbol = null,
     onpoint,
     ongroup,
     onwayback,
-    /** `(map)`: a new layer of the case, drawn on this map and opened for editing in the Map. */
-    onnewlayer = null,
-    /** `(map)`: what was drawn by hand on this map, made into a layer of the case. */
-    onkeepdrawn = null,
     /** The pictures the main map's features carry (a proof's plate, a video's frame), each with its point. */
     featurePictures = [],
     /** How a map is framed on the day or step shown (`page.framingOf`), `(map, view)` to frame it, `(map, keep)` to hold the one before. */
@@ -97,6 +87,10 @@
     onkeep = null,
     /** The plate plays: through days followed over time, or through steps. */
     plays = false,
+    /** The plate's Sentinel-2 choices, for the map picked alone (`plateSentinel.svelte.js`), shared with the map's bar. */
+    sentinel = null,
+    /** The plate is a template, which keeps no layers. */
+    template = false,
   } = $props();
 
   const picked = $derived(spec.elements.filter((item) => selection.includes(item.id)));
@@ -136,20 +130,6 @@
     if (id === WAYBACK_ID) onwayback?.();
   }
 
-  /**
-   * Satellite's own Sentinel-2 choices (`state/sentinel.svelte.js`), for the map picked:
-   * its layer, its cloud ceiling and its pass, picked on the same calendar over the
-   * map's middle. What is picked is written into the map; another map picked reads its own.
-   */
-  const s2 = createSentinelState({
-    place: () => { const { lat, lon } = framingFor(element).view; return { lat, lon }; },
-    onBilled: () => {},
-    notify: toast,
-    api,
-  });
-  let s2MenuEl = $state();
-  /** The map the choices were last read from. */
-  let s2For = '';
   /** Natural Earth's countries, read the first time a focus's list is opened. */
   let world = $state.raw(null);
   async function readWorld() {
@@ -159,67 +139,23 @@
 
   /** Whether the steps to a Copernicus account are shown under the locked Sentinel-2 ground. */
   let copernicusShown = $state(false);
-  // a map on Sentinel-2 picked: the choices read from it, its pass pinned as the day it holds
-  $effect(() => {
-    const target = element;
-    if (target?.basemap !== SENTINEL_ID || s2For === target.id) return;
-    s2For = target.id;
-    untrack(() => {
-      s2.layer = target.product || DEFAULT_LAYER;
-      s2.setMaxcc(target.maxcc ?? PLATE_MAXCC);
-      s2.date = target.acquired ?? '';
-    });
-  });
-  // "Most recent", or a map set on Sentinel-2 just now with no pass yet, here or from its bar: the newest
-  // pass under the ceiling is looked for, a request or two the analyst's choice asks for
-  $effect(() => {
-    const [date, maxcc] = [s2.date, s2.maxcc];
-    if (element?.basemap !== SENTINEL_ID || s2For !== element.id || date) return;
-    void maxcc;
-    untrack(() => s2.resolveLatest());
-  });
-  $effect(() => { if (element?.basemap !== SENTINEL_ID) s2For = ''; });
-  // what is picked on the calendar is the map's: one day, its layer, its ceiling
-  $effect(() => {
-    const target = element;
-    const [day, layer, maxcc] = [s2.day, s2.layer, s2.maxcc];
-    if (target?.basemap !== SENTINEL_ID || s2For !== target.id) return;
-    untrack(() => {
-      if (day && target.acquired !== day) target.acquired = day;
-      const product = layer === DEFAULT_LAYER ? '' : layer;
-      if ((target.product ?? '') !== product) target.product = product;
-      if ((target.maxcc ?? null) !== maxcc) target.maxcc = maxcc;
-    });
-  });
-  // the calendar closes on a press anywhere else, as on Satellite's map
-  $effect(() => {
-    if (!s2.menuOpen) return;
-    const away = (event) => { if (s2MenuEl && !s2MenuEl.contains(event.target)) s2.menuOpen = false; };
-    window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
-  });
-  const name = (map) => map.name || (map.of ? 'Detail map' : maps.indexOf(map) ? `Map ${maps.indexOf(map) + 1}` : 'Map');
+  /** The grounds the pictured guide frames on their own (lib/guide.js). */
+  const GROUND_GUIDES = { 'plain-grey': 'plate.ground-grey' };
+  /** The words of the ready plates' source lines and figure, which the guide frames apart from a title's (lib/guide.js). */
+  const TEXT_GUIDES = { source: 'plate.source-text', cartouche: 'plate.cartouche-text', figure: 'plate.figure-text' };
+  const name = (map) => mapName(spec, map);
+  /** What More holds beyond the usual, said while it is folded: a turn, a strength, words spaced their own way. */
+  function moreSaid(item) {
+    const said = [];
+    if (item.rotate) said.push(`turned ${item.rotate}°`);
+    if ((item.opacity ?? 1) < 1) said.push(`${Math.round(item.opacity * 100)}%`);
+    if (item.tracking || (item.leading ?? 1.25) !== 1.25) said.push('spaced');
+    return said.join(' · ');
+  }
 
   function toggleOverlay(id) {
     const list = element.overlays ?? [];
     element.overlays = list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
-  }
-  function toggleLayer(row) {
-    const list = element.layers ?? [];
-    element.layers = list.some((entry) => entry.name === row.name)
-      ? list.filter((entry) => entry.name !== row.name)
-      : [...list, { name: row.name, hidden: [], stroke: 1, icons: 1 }];
-  }
-  function moveLayer(entry, by) {
-    const list = [...element.layers];
-    const from = list.indexOf(entry);
-    const to = Math.max(0, Math.min(list.length - 1, from + by));
-    list.splice(from, 1);
-    list.splice(to, 0, entry);
-    element.layers = list;
-  }
-  function toggleGroup(entry, group) {
-    entry.hidden = entry.hidden.includes(group) ? entry.hidden.filter((item) => item !== group) : [...entry.hidden, group];
   }
   async function openPictures(event) {
     pickAnchor = event.currentTarget;
@@ -341,6 +277,36 @@
   const signatureNote = $derived(prefs.signatureHandle
     ? `{handle} is ${prefs.signatureHandle}; the picture is the one in Settings → Publishing → Signature, when there is one.`
     : 'Set your handle and your picture in Settings → Publishing → Signature; {handle} and {today} are filled in.');
+  /** What the element picked is and does, on the ⓘ beside its name rather than in lines under its settings. */
+  function aboutOf(item) {
+    if (!item) return '';
+    if (item.kind === 'video' && item.src && isGif(item.src)) return 'A GIF plays round and round for as long as it runs, and holds its slide that long';
+    if (item.kind === 'table') return item.source === 'sources' ? 'Each address the features cite, once' : 'The dated features, oldest first, up to the day shown when the plate plays';
+    if (item.kind === 'inset') return item.globe ? 'The world turned to its map\'s middle, not counted among the plate\'s eight maps' : 'It follows its map and outlines the ground it shows';
+    if (item.kind === 'image') return item.data ? 'Kept inside the plate, so a template keeps it too' : item.src === SIGNATURE ? 'Your signature, as set in Settings' : item.src ? 'A picture of the case' : '';
+    if (item.kind === 'signature') return prefs.signatureHandle ? signatureNote : '';
+    return ABOUT[item.kind] ?? '';
+  }
+  const ABOUT = {
+    legend: 'It lists what the map draws in its frame',
+    qr: 'A phone reads it from the print; about two hundred characters fit',
+    key: 'It lists the numbered labels shown on the day, in their order',
+    timeline: 'The days the followed layers change on, the one shown picked out',
+    credits: 'The map\'s sources, written for you, shrunk to fit rather than one lost',
+    symbol: 'It stands over its point of the ground, however the map is framed',
+    brand: 'The mark grows with its box, its amber flank kept amber',
+    scale: 'Measured at the map\'s centre; a tilted map has none',
+    north: 'It turns with its map',
+    focus: 'On a flat map only, disputed areas touching it half lit and dotted round',
+    video: 'Its slide runs as long as the clip',
+    zone: 'Drag its points on the map, or the whole of it',
+    line: 'Drag its points on the map, or the whole of it',
+    arrow: 'Drag its ends on the map, or the whole of it',
+    ring: 'Drag its middle or its edge on the map',
+    cone: 'Drag where it stands or its tip on the map',
+    measure: 'Drag its ends on the map',
+  };
+  const about = $derived(aboutOf(element));
 </script>
 
 <!-- every setting says what it does under the pointer (`lib/plate/plateHelp.js`) -->
@@ -432,16 +398,16 @@
     </PlateSection>
     {#if plays}
       {@const moves = transitionsOf(spec)}
-      <PlateSection title="Video transitions" summary={moves.on ? `${moves.seconds.toFixed(1)} s` : 'Off'}>
+      <PlateSection title="Video transitions" help="Played in the MP4; a slide can still cut straight in from its ⋯" summary={moves.on ? `${moves.seconds.toFixed(1)} s` : 'Off'}>
       <label class="check"><input type="checkbox" checked={moves.on} onchange={(event) => (spec.transitions = { ...moves, on: event.currentTarget.checked })} />
-        Between the days and the steps</label>
+        Between the days and the slides</label>
       {#if moves.on}
         <div class="rows">
           <span class="key">Length</span>
           <span class="pair"><input type="range" aria-label="Transition length" min="0.2" max="3" step="0.1" value={moves.seconds}
             oninput={(event) => (spec.transitions = { ...moves, seconds: Number(event.currentTarget.value) })} /><span class="quiet">{moves.seconds.toFixed(1)} s</span></span>
           <span class="key">What is new</span>
-          <div class="segments" role="group" aria-label="What is new on a day or a step">
+          <div class="segments" role="group" aria-label="What is new on a day or a slide">
             {#each [['fade', 'Fades in'], ['draw', 'Is drawn'], ['none', 'At once']] as [value, label] (value)}
               <button type="button" aria-pressed={moves.appear === value} onclick={() => (spec.transitions = { ...moves, appear: value })}>{label}</button>
             {/each}
@@ -454,12 +420,10 @@
             <label class="sub"><input type="checkbox" checked={moves.blur} onchange={(event) => (spec.transitions = { ...moves, blur: event.currentTarget.checked })} /> Blurred as it moves</label>
           {/if}
         </div>
-        <p class="note">In the MP4. A step can still cut straight in, from its ⋯.</p>
       {/if}
       </PlateSection>
     {/if}
-    <p class="note">Pick an element on the page to set it, Shift to pick several. A drag inside a map moves its ground; its edge moves the frame.</p>
-    <p class="note">A text fills in words such as {'{date}'} and {'{case}'}; pick one to see them all.</p>
+    <p class="note">Pick an element on the page to set it, Shift to pick several.</p>
   {:else if picked.length > 1}
     <h3>{picked.length} picked</h3>
     <PlateSection title="Line up">
@@ -474,26 +438,26 @@
         onclick={() => setBoxes(distribute(picked, 'v'))}><Icon name="distributeV" size={15} /></button>
     </div>
     </PlateSection>
-    <PlateSection title="Size">
+    <PlateSection title="Size" help="They take the size of the one picked last">
     <div class="tools wide">
       <button type="button" class="btn btn-xs" title="Each as wide as the one picked last" onclick={() => setBoxes(sameSize(picked, 'width', picked.at(-1)))}>Same width</button>
       <button type="button" class="btn btn-xs" title="Each as tall as the one picked last" onclick={() => setBoxes(sameSize(picked, 'height', picked.at(-1)))}>Same height</button>
     </div>
-    <p class="note">They take the size of the one picked last.</p>
     </PlateSection>
-    <PlateSection title="Together">
+    <PlateSection title="Together" help="A group is picked, moved and sized as one: Ctrl+G groups, Ctrl+Shift+G ungroups">
     <div class="tools wide">
-      <button type="button" class="btn btn-xs" title="Picked and moved as one from now on (Ctrl+G)" onclick={() => ongroup?.(true)}><Icon name="layers" size={12} /> Group</button>
+      <button type="button" class="btn btn-xs" title="Picked, moved and sized as one from now on (Ctrl+G)" onclick={() => ongroup?.(true)}><Icon name="layers" size={12} /> Group</button>
       <button type="button" class="btn btn-xs" title="Each picked on its own again (Ctrl+Shift+G)" onclick={() => ongroup?.(false)}>Ungroup</button>
       <button type="button" class="btn btn-xs" title="Kept where they are, or free to move again" onclick={() => { const lock = !picked.every((item) => item.locked); for (const item of picked) item.locked = lock; }}>
         <Icon name="lock" size={12} /> {picked.every((item) => item.locked) ? 'Unlock' : 'Lock'}</button>
       <button type="button" class="btn btn-xs danger" title="Take them all off the page" onclick={() => { for (const item of [...picked]) onremove(item); }}><Icon name="trash" size={12} /> Remove</button>
     </div>
-    <p class="note">A group is picked and moved as one. Ctrl+G groups, Ctrl+Shift+G ungroups.</p>
     </PlateSection>
   {:else}
     <header>
       <h3>{element.kind === 'label' && element.leader === 'none' ? 'Text on the map' : KIND_LABELS[element.kind]}{#if element.kind === 'map' && element.of}{' (detail)'}{/if}{#if element.kind === 'map' && (element.terrain ?? 0) > 0}{' in 3D'}{/if}</h3>
+      {#if about}<span class="about" role="img" aria-label="About it" title={about}><Icon name="info" size={12} /></span>{/if}
+      <span class="grow"></span>
       <button type="button" class="icon-act" aria-label="Bring forward" title="Bring forward"
         disabled={!canorder(element, 1)} onclick={() => onorder(element, 1)}><Icon name="chevronUp" size={13} /></button>
       <button type="button" class="icon-act" aria-label="Send back" title="Send back"
@@ -507,23 +471,26 @@
         disabled={element.kind === 'credits' && credited < 2} onclick={() => onremove(element)}><Icon name="trash" size={13} /></button>
     </header>
     <input class="element-name" aria-label="Element name" placeholder="Name it in the list" maxlength="80" bind:value={element.name} />
+    {#if offPaper(element, pageSize(spec.page))}
+      <p class="warn">Off the page. <button type="button" class="text-act" onclick={() => (element.box = backOnPaper(element.box, pageSize(spec.page)))}>Bring it back</button></p>
+    {/if}
 
     {#if element.step}
       <div class="days">
         <span class="key">Shown</span>
         {#if element.kind === 'video'}
-          <span class="quiet">On {step?.id === element.step ? step.name : 'its step'}, which runs as long as the clip</span>
+          <span class="quiet">On {step?.id === element.step ? step.name : 'its slide'}, which runs as long as the clip</span>
         {:else}
-          <div class="segments" role="group" aria-label="Steps it is shown on">
-            <button type="button" aria-pressed={!element.carry} onclick={() => (element.carry = false)}>This step</button>
-            <button type="button" aria-pressed={!!element.carry} onclick={() => (element.carry = true)}>And after</button>
+          <div class="segments" role="group" aria-label="Slides it is shown on">
+            <button type="button" aria-pressed={!element.carry} onclick={() => (element.carry = false)}>This slide only</button>
+            <button type="button" aria-pressed={!!element.carry} onclick={() => (element.carry = true)}>And the next ones</button>
           </div>
-          <p class="note wide">{#if !shownToday}Not on the step shown. {/if}<button type="button" class="text-act"
+          <p class="note wide">{#if !shownToday}Not on the slide shown. {/if}<button type="button" class="text-act"
             onclick={() => Object.assign(element, { step: null, carry: false, ...bornOn(at, playable) })}>Put it on the whole day</button></p>
         {/if}
       </div>
     {:else if step && element.kind !== 'credits' && !['map', 'inset'].includes(element.kind)}
-      <p class="note">On the whole day, under its steps. <button type="button" class="text-act"
+      <p class="note">On the whole day, under its slides. <button type="button" class="text-act"
         onclick={() => Object.assign(element, { step: step.id, carry: false, onward: null, until: null })}>Only on {step.name}</button></p>
     {/if}
 
@@ -555,20 +522,26 @@
 
     {#if overflow.has(element.id)}
       <p class="warn">{['legend', 'table', 'key'].includes(element.kind) ? 'The rows run past the box.' : 'The words run past the box.'}
-        {#if fits(element)}<button type="button" class="text-act" onclick={fitBox}>Fit the box</button>{/if}</p>
+        {#if fits(element)}<button type="button" class="text-act" data-guide="plate.fit" onclick={fitBox}>Fit the box</button>{/if}</p>
     {/if}
 
     {#if element.kind === 'map'}
       {@const framed = framingFor(element)}
       {@const held = !framed.own && !framed.first}
       {#if !framed.first}
-        <label class="check keep"><input type="checkbox" checked={held} onchange={(event) => onkeep?.(element, event.currentTarget.checked)} />
-          Keep the previous framing</label>
-        <p class="note">{held ? 'This day or step shows the map as the one before it does.' : 'Framed here on its own; the steps after it follow, unless they frame it too.'}</p>
+        <label class="check keep" title={held ? 'This day or slide shows the map as the one before it does' : 'Framed here on its own, the slides after it following unless they frame it too'}>
+          <input type="checkbox" checked={held} onchange={(event) => onkeep?.(element, event.currentTarget.checked)} />
+          Map stays where it was</label>
       {/if}
       <button type="button" class="btn btn-sm frame" class:on={framing === element.id} disabled={held}
         title={framing === element.id ? 'Stop framing the map' : 'Pan, zoom and turn the map by the hand'} onclick={() => onframe(element)}>
         <Icon name="move" size={12} /> {framing === element.id ? 'Done framing' : 'Frame the map'}</button>
+      <div class="tools wide fill">
+        <button type="button" class="btn btn-xs" disabled={element.locked} title="The whole page, its frame off, as on the Post plate"
+          onclick={() => Object.assign(element, { box: filling(pageSize(spec.page)), border: false })}>To the edges</button>
+        <button type="button" class="btn btn-xs" disabled={element.locked} title="The page inside the margins its guides draw"
+          onclick={() => (element.box = filling(pageSize(spec.page), pageMargin(spec.page)))}>To the margins</button>
+      </div>
       <div class="rows">
         {#if element.of}
           <span class="key">Detail of</span>
@@ -589,7 +562,7 @@
       <div class="grounds" role="radiogroup" aria-label="Ground">
         {#each grounds as [id, label] (id)}
           <button type="button" class="ground-tile" role="radio" aria-checked={element.basemap === id} title={label}
-            onclick={() => setGround(id)}><GroundSwatch {id} width={58} height={38} /><span>{label}</span></button>
+            data-guide={GROUND_GUIDES[id]} onclick={() => setGround(id)}><GroundSwatch {id} width={58} height={38} /><span>{label}</span></button>
         {/each}
         {#if !grounds.some(([id]) => id === SENTINEL_ID)}
           <button type="button" class="ground-tile locked" aria-expanded={copernicusShown} title="Needs a free Copernicus account"
@@ -601,39 +574,10 @@
         <p class="note">Sentinel-2's dated passes need a Copernicus account, free and with no card:</p>
         <ol class="setup">{#each ACCOUNT_STEPS as line (line)}<li>{line}</li>{/each}</ol>
       {/if}
-      {#if element.basemap === WAYBACK_ID}
-        <div class="rows">
-          <span class="key">Release</span>
-          <select aria-label="Wayback release" value={String(element.release ?? '')}
-            onchange={(event) => (element.release = event.currentTarget.value ? Number(event.currentTarget.value) : null)}>
-            <option value="">Newest</option>
-            {#each releases as entry (entry.release)}<option value={String(entry.release)}>{entry.date}</option>{/each}
-          </select>
-        </div>
-      {:else if element.basemap === CLOUDLESS_ID}
-        {@const shown = cloudlessYear(element, years)}
-        <div class="rows">
-          <span class="key">Year</span>
-          <select aria-label="Cloudless year" value={String(element.year ?? '')}
-            onchange={(event) => (element.year = event.currentTarget.value ? Number(event.currentTarget.value) : null)}>
-            <option value="">Newest</option>
-            {#each years as entry (entry.year)}<option value={String(entry.year)}>{entry.year}{entry.free ? ', free for any use' : ''}</option>{/each}
-          </select>
-        </div>
-        <p class="note">One cloud-free picture of that year, made of many passes: it holds no single date.</p>
-        {#if shown}<p class="note">{shown.free ? 'Free for any use, with its credit.' : 'Free for non-commercial use only, with its credit. 2016 is free for any use.'}</p>{/if}
-      {:else if element.basemap === SENTINEL_ID}
-        <div class="rows s2">
-          <span class="key">Pass</span>
-          <span class="s2-pick"><SentinelPicker bind:menuEl={s2MenuEl} {s2} {maxccLabel} {monthLabel} {monthGrid} {cloudClass} {cloudLabel} /></span>
-        </div>
-        <p class="note">{s2.latestBusy && !element.acquired ? 'Looking for the newest pass…' : !element.acquired ? 'No pass picked yet.'
-          : `${s2.layerLabel}, the pass of ${element.acquired}${s2.date ? '' : s2.maxcc < 100 ? `, the newest under ${s2.maxcc}% cloud` : ', the newest'}.`}</p>
-        <p class="note">One pass at 10 m a pixel, empty where it did not reach, its tiles spending your Copernicus quota.</p>
-      {/if}
+      <PlateGroundDay {element} {releases} {years} {sentinel} {template} onchange={(patch) => Object.assign(element, patch)} />
       </PlateSection>
 
-      <PlateSection title="3D" summary={(element.terrain ?? 0) > 0 ? `Tilted ${Math.round(framed.view.pitch ?? 0)}°` : 'Flat'}>
+      <PlateSection title="3D" help="A tilted map has no scale bar and no grid" summary={(element.terrain ?? 0) > 0 ? `Tilted ${Math.round(framed.view.pitch ?? 0)}°` : 'Flat'}>
       <label class="check"><input type="checkbox" checked={(element.terrain ?? 0) > 0}
         onchange={(event) => { const on = event.currentTarget.checked; element.terrain = on ? 1.5 : 0;
           onmapview(element, { ...framed.view, pitch: on ? Math.max(framed.view.pitch ?? 0, 55) : 0 }); if (!on) element.ridges = false; }} />
@@ -643,13 +587,11 @@
           <span class="key">Tilt</span>
           <input type="range" aria-label="Map tilt" min="0" max="85" step="1" value={framed.view.pitch ?? 0} disabled={held}
             oninput={(event) => onmapview(element, { ...framed.view, pitch: Number(event.currentTarget.value) })} />
-          <span class="key">Heights</span>
+          <span class="key" title="Drawn taller than they are to read the slopes; 1× is as they are">Heights</span>
           <span class="pair"><input type="range" aria-label="Height exaggeration" min="1" max="3" step="0.25" bind:value={element.terrain} />
             <span class="quiet">{element.terrain}×</span></span>
         </div>
         <label class="check"><input type="checkbox" bind:checked={element.ridges} /> Ridge lines</label>
-        <p class="note">{element.terrain > 1 ? `The heights are drawn ${element.terrain} times as tall as they are, to read the slopes.` : 'The heights as they are.'}</p>
-        <p class="note">A tilted map has no scale bar and no grid.</p>
       {/if}
       </PlateSection>
 
@@ -692,7 +634,8 @@
       {/if}
       </PlateSection>
 
-      <PlateSection title={element.basemap?.startsWith('plain') ? 'The plain ground' : 'The imagery'}>
+      <PlateSection title={element.basemap?.startsWith('plain') ? 'The plain ground' : 'The imagery'}
+        help={element.basemap?.startsWith('plain') ? 'Framed, a click on a name hides it or makes it a label to move' : ''}>
       {#if element.basemap?.startsWith('plain')}
         {@const plain = element.plain ?? {}}
         <div class="rows">
@@ -717,8 +660,6 @@
         {#if plain.hidden_names?.length}
           <p class="note hidden-names">Hidden: {plain.hidden_names.join(', ')}. <button type="button" class="text-act"
             onclick={() => (element.plain = { ...plain, hidden_names: [] })}>Show them again</button></p>
-        {:else}
-          <p class="note">Framed, a click on a name hides it or makes it a label to move.</p>
         {/if}
         <button type="button" class="text-act" aria-expanded={colouring} onclick={() => (colouring = !colouring)}>
           {colouring ? 'Hide the colours' : 'Change the colours'}{Object.keys(plain.colours ?? {}).length ? ' · changed' : ''}</button>
@@ -783,62 +724,6 @@
         {/each}
       </div>
       </PlateSection>
-
-      <PlateSection title="Layers" summary={`${(element.layers ?? []).length} drawn`}>
-      {@const drawn = drawnOn(spec, element.id).length}
-      {#if !rows.length}<p class="note">The case has no map layers yet. Draw on the plate from Add, or make one here.</p>{/if}
-      <div class="tools wide">
-        {#if onnewlayer}<button type="button" class="btn btn-xs" title="A new case layer, opened for editing in the Map where this map looks"
-          onclick={() => onnewlayer(element)}><Icon name="plus" size={11} /> New layer here</button>{/if}
-        {#if onkeepdrawn && drawn}<button type="button" class="btn btn-xs" title="Makes what was drawn by hand here a layer of the case"
-          onclick={() => onkeepdrawn(element)}>Make a layer of the {drawn} drawn here</button>{/if}
-      </div>
-      <ul class="layers">
-        {#each [...(element.layers ?? []).map((entry) => rows.find((row) => row.name === entry.name)).filter(Boolean), ...rows.filter((row) => !(element.layers ?? []).some((entry) => entry.name === row.name))] as row (row.name)}
-          {@const entry = (element.layers ?? []).find((item) => item.name === row.name)}
-          <li>
-            <div class="layer"><label title={PLATE_HELP['Draw the layer']}><input type="checkbox" checked={!!entry} onchange={() => toggleLayer(row)} />
-              <span class="name">{row.title}</span>{#if isTracked(row)}<Icon name="clock" size={11} />{/if}</label>
-              {#if entry}
-                <button type="button" class="icon-act small" aria-label={`Draw ${row.title} higher`} title="Draw it over the others" onclick={() => moveLayer(entry, -1)}><Icon name="chevronUp" size={11} /></button>
-                <button type="button" class="icon-act small" aria-label={`Draw ${row.title} lower`} title="Draw it under the others" onclick={() => moveLayer(entry, 1)}><Icon name="chevronDown" size={11} /></button>
-              {/if}
-            </div>
-            {#if entry}
-              <div class="layer-set">
-                <label class="weight role" title="One press gives the layer its role's colour, fill and lines, named in the legend">Stands for
-                  <select aria-label={`${row.title} stands for`} value={entry.role ?? ''}
-                    onchange={(event) => { const index = element.layers.indexOf(entry); element.layers[index] = withRole(entry, event.currentTarget.value, spec.theme); }}>
-                    <option value="">Its own look</option>
-                    {#each ROLE_LIST as [value, label] (value)}<option {value}>{label}</option>{/each}
-                  </select></label>
-                <div class="groups">
-                  {#each row.categories as group (group.name)}
-                    <button type="button" class="chip" class:off={entry.hidden.includes(group.name)} title={entry.hidden.includes(group.name) ? 'Show on this plate' : 'Leave out of this plate'}
-                      onclick={() => toggleGroup(entry, group.name)}>{group.name}</button>
-                  {/each}
-                </div>
-                <label class="weight" title={PLATE_HELP['Lines on this plate']}>Lines <input type="range" min="0.5" max="3" step="0.25" bind:value={entry.stroke} /> <span>{entry.stroke}×</span></label>
-                <label class="weight" title={PLATE_HELP['Marks on this plate']}>Marks <input type="range" min="0.5" max="3" step="0.25" value={entry.icons ?? 1} oninput={(event) => (entry.icons = Number(event.currentTarget.value))} /> <span>{entry.icons ?? 1}×</span></label>
-                <div class="weight">Here in {#if !entry.colour}<span class="quiet">its own colours</span>{/if}</div>
-                <PlateColour label={`${row.title} colour on this plate`} value={entry.colour ?? '#c8102e'} theme={spec.theme} none onpick={(hex) => (entry.colour = hex)} />
-                <div class="segments thin" role="group" aria-label={`${row.title} lines on this plate`}>
-                  {#each [['', 'Its lines'], ['dashed', 'Dashed'], ['dotted', 'Dotted']] as [value, label] (value)}
-                    <button type="button" aria-pressed={(entry.dash ?? '') === value} onclick={() => (entry.dash = value)}>{label}</button>
-                  {/each}
-                </div>
-                <div class="segments thin" role="group" aria-label={`${row.title} areas on this plate`}>
-                  {#each [['', 'Its fill'], ['solid', 'Full'], ['hatch', 'Hatched'], ['none', 'Outline']] as [value, label] (value)}
-                    <button type="button" aria-pressed={(entry.fill ?? '') === value} onclick={() => (entry.fill = value)}>{label}</button>
-                  {/each}
-                </div>
-                <button type="button" class="text-act" title="A label beside each named feature in the frame, none covering another" onclick={() => onlabels(element, row)}>Label its named features</button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      </PlateSection>
     {:else if element.kind === 'inset'}
       <div class="rows">
         <span class="key">Ground</span>
@@ -862,31 +747,27 @@
         if (!event.currentTarget.checked && mapCount(spec.elements) >= MAX_MAPS) { event.currentTarget.checked = true; toast(TOO_MANY_MAPS, 'warn', 6000); return; }
         element.globe = event.currentTarget.checked;
       }} /> Drawn as a globe</label>
-      {#if element.globe}<p class="note">The world turned to the map's middle, its country in the accent, not counted among the plate's eight maps.</p>
-      {:else}<p class="note">The inset follows its map and outlines the ground it shows.</p>{/if}
     {:else if element.kind === 'legend'}
       <div class="rows">
         <span class="key">Title</span><input aria-label="Legend title" bind:value={element.text} placeholder="Legend" maxlength="120" />
         <span class="key">Of</span>
         <select aria-label="Legend of" bind:value={element.of}>{#each maps as map (map.id)}<option value={map.id}>{name(map)}</option>{/each}</select>
-        <span class="key">Columns</span><input type="number" aria-label="Columns" min="1" max="4" step="1" bind:value={element.columns} />
+        <span class="key">Columns</span><input type="number" aria-label="Columns" data-guide="plate.legend-columns" min="1" max="4" step="1" bind:value={element.columns} />
         <span class="key">Frame</span><input type="checkbox" aria-label="Legend frame" bind:checked={element.border} />
       </div>
       <PlateWords {element} theme={spec.theme} />
       <label class="check"><input type="checkbox" bind:checked={element.offmap} /> List what the layers hold off the map too</label>
       <PlateSection title="Rows" summary={`${rowsOf.filter((entry) => !entry.off).length}`}>
-      {#each rowsOf.filter((entry) => !entry.off) as entry (entry.key)}
+      {#each rowsOf.filter((entry) => !entry.off) as entry, index (entry.key)}
         <div class="legend-row">
           <span class="dot" style:background={entry.colour}></span>
-          <input class="rename" aria-label={`Name of ${entry.said}`} placeholder={entry.said} maxlength="200" value={element.names?.[entry.key] ?? ''}
+          <input class="rename" aria-label={`Name of ${entry.said}`} data-guide={index ? undefined : 'plate.legend-name'} placeholder={entry.said} maxlength="200" value={element.names?.[entry.key] ?? ''}
             onchange={(event) => renameRow(entry.key, event.currentTarget.value)} />
           <button type="button" class="icon-act small" aria-label={`Move ${entry.said} up`} title="Up" onclick={() => moveLegendRow(entry.key, -1)}><Icon name="chevronUp" size={11} /></button>
           <button type="button" class="icon-act small" aria-label={`Move ${entry.said} down`} title="Down" onclick={() => moveLegendRow(entry.key, 1)}><Icon name="chevronDown" size={11} /></button>
           <button type="button" class="icon-act small" aria-label={`Remove ${entry.said}`} title="Remove the row"
             onclick={() => (entry.extra ? (element.extra = element.extra.filter((_, index) => `extra/${index}` !== entry.key)) : toggleRow(entry.key))}><Icon name="x" size={11} /></button>
         </div>
-      {:else}
-        <p class="note">What the map draws in its frame is listed here.</p>
       {/each}
       {#if rowsOf.some((entry) => entry.off)}
         <details class="removed">
@@ -913,7 +794,6 @@
     {:else if ['text', 'label', 'credits', 'key', 'table', 'qr', 'timeline'].includes(element.kind)}
       {#if element.kind === 'qr'}
         <div class="rows"><span class="key">Address</span><input aria-label="QR address" placeholder="https://…" maxlength="400" bind:value={element.text} /></div>
-        <p class="note">A phone reads it straight from the print. About two hundred characters fit.</p>
       {:else if element.kind === 'table'}
         <div class="rows">
           <span class="key">Lists</span>
@@ -930,13 +810,9 @@
           <span class="key">Rows</span><input type="number" aria-label="Table rows" min="1" max="60" step="1" bind:value={element.rows} />
           <span class="key">Title</span><input aria-label="Table title" placeholder={element.source === 'sources' ? 'Sources' : 'Chronology'} maxlength="120" bind:value={element.text} />
         </div>
-        <p class="note">{element.source === 'sources' ? 'Each address the features cite, once.' : 'The dated features, oldest first; on a played plate, up to the day shown.'}</p>
       {:else if element.kind === 'key'}
         <div class="rows"><span class="key">Title</span><input aria-label="List title" placeholder="No title" maxlength="120" bind:value={element.text} /></div>
-        <p class="note">Lists the numbered labels shown on the day, in their order.</p>
-      {:else if element.kind === 'timeline'}
-        <p class="note">The days the plate's followed layers change on, the one shown picked out. Made for the video.</p>
-      {:else if element.kind !== 'credits'}
+      {:else if element.kind === 'text' || element.kind === 'label'}
         {#if element.kind === 'text'}
           <div class="rows">
             <span class="key">Style</span>
@@ -947,7 +823,7 @@
             </select>
           </div>
         {/if}
-        <textarea aria-label="Text" rows={element.kind === 'label' ? 2 : 4} bind:value={element.text} maxlength="4000" bind:this={words}
+        <textarea aria-label="Text" rows={element.kind === 'label' ? 2 : 4} bind:value={element.text} maxlength="4000" bind:this={words} data-guide={TEXT_GUIDES[element.id] ?? 'plate.text'}
           oninput={() => { if (element.kind === 'label') element.box = labelBox(element, measure); }}></textarea>
         {#if element.kind === 'text'}
           <div class="tokens" role="group" aria-label="Words filled in">
@@ -956,8 +832,7 @@
             {/each}
           </div>
         {/if}
-      {:else}
-        <p class="note">The map's sources, written for you. They shrink to fit rather than lose one.</p>
+      {:else if element.kind === 'credits'}
         {#if creditList.length}
           <ul class="credit-list" aria-label="Credits printed">
             {#each creditList as part (part.text)}
@@ -981,12 +856,6 @@
         <PlateWords {element} theme={spec.theme} onchange={() => { if (element.kind === 'label') element.box = labelBox(element, measure); }} />
       {/if}
       <div class="rows">
-        {#if ['text', 'label'].includes(element.kind)}
-          <span class="key">Spacing</span>
-          <input type="range" aria-label="Letter spacing" min="-5" max="40" step="1" value={element.tracking ?? 0} oninput={(event) => (element.tracking = Number(event.currentTarget.value))} />
-          <span class="key">Lines</span>
-          <input type="range" aria-label="Line spacing" min="0.9" max="2.2" step="0.05" value={element.leading ?? 1.25} oninput={(event) => (element.leading = Number(event.currentTarget.value))} />
-        {/if}
         {#if element.kind === 'text' || element.kind === 'credits'}
           <span class="key">Align</span>
           <div class="segments" role="group" aria-label="Align">
@@ -1050,10 +919,9 @@
           {/each}
         </div>
       </div>
-      <p class="note">It stands over its point of the ground, the map framed however it is.</p>
     {:else if element.kind === 'signature'}
       <textarea aria-label="Signature words" rows="2" bind:value={element.text} maxlength="400"></textarea>
-      <p class="note">{signatureNote}</p>
+      {#if !prefs.signatureHandle}<p class="note">{signatureNote}</p>{/if}
       <div class="rows">
         <span class="key">Picture</span>
         <div class="segments" role="group" aria-label="Signature side">
@@ -1074,7 +942,6 @@
         </div>
       </div>
       <PlateWords {element} theme={spec.theme} />
-      <p class="note">The mark grows with its box; its amber flank stays amber.</p>
     {:else if element.kind === 'scale'}
       <div class="rows">
         <span class="key">Units</span>
@@ -1090,7 +957,6 @@
         </div>
       </div>
       <PlateWords {element} theme={spec.theme} />
-      <p class="note">Measured at the map's centre. A tilted map has none.</p>
     {:else if element.kind === 'north'}
       <div class="rows">
         <span class="key">Look</span>
@@ -1100,16 +966,15 @@
         <span class="key">Backing</span><input type="checkbox" aria-label="North backing" checked={!!element.fill}
           onchange={(event) => (element.fill = event.currentTarget.checked ? spec.theme.paper : null)} />
       </div>
-      <p class="note">Turns with its map.</p>
     {:else if element.kind === 'image'}
       <div class="tools wide">
-        <button type="button" class="btn btn-xs" title="A picture of the case, or a proof on the map pointing at its place" onclick={openPictures}><Icon name="image" size={12} /> From the case</button>
+        <button type="button" class="btn btn-xs" title="A picture of the case, or a proof on the map pointing at its place" data-guide="plate.from-case" onclick={openPictures}><Icon name="image" size={12} /> From the case</button>
         <button type="button" class="btn btn-xs" title="A picture kept inside the plate, so a template keeps it too" onclick={() => fileInput?.click()}><Icon name="upload" size={12} /> From this computer</button>
         <button type="button" class="btn btn-xs" title="The badge set in Settings → Signature" onclick={() => { element.src = SIGNATURE; element.data = null; }}>Signature</button>
       </div>
       <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden bind:this={fileInput}
         onchange={(event) => readPicture(event.currentTarget.files?.[0], (data) => { element.data = data; element.src = ''; })} />
-      <p class="note">{element.data ? 'Kept inside the plate, so a template keeps it too.' : element.src === SIGNATURE ? 'Your signature, as set in Settings.' : element.src ? 'A picture of the case.' : 'No picture yet.'}</p>
+      {#if !element.data && !element.src}<p class="note">No picture yet.</p>{/if}
       <div class="rows">
         <span class="key">Fit</span>
         <div class="segments" role="group" aria-label="Picture fit">
@@ -1146,7 +1011,6 @@
         <input type="range" aria-label="Focus strength" min="0.1" max="0.9" step="0.05" value={element.spotlight?.dim ?? 0.55}
           oninput={(event) => (element.spotlight = { ...element.spotlight, dim: Number(event.currentTarget.value) })} />
       </div>
-      <p class="note">On a flat map only, disputed areas touching it half lit and dotted round, faded in by the video's transitions.</p>
     {:else if element.kind === 'video'}
       <div class="tools wide">
         <button type="button" class="btn btn-xs" title="The footage placed on the map first, then every video and GIF of the case" onclick={openVideos}><Icon name="video" size={12} /> {element.src ? 'Another video' : 'Choose a video'}</button>
@@ -1159,7 +1023,6 @@
           <input aria-label="GIF runs" value={timecode(range[1] - range[0])}
             onchange={(event) => { const value = readTimecode(event.currentTarget.value); if (value !== null && value > 0) element.clip = clipRange({ clip: [0, value] }); else event.currentTarget.value = timecode(range[1] - range[0]); }} />
         </div>
-        <p class="note">A GIF plays round and round for as long as it runs, and holds its step that long.</p>
       {:else if element.src}
         <p class="note file" title={element.src}>{fileName(element.src)}</p>
         <!-- svelte-ignore a11y_media_has_caption -->
@@ -1211,7 +1074,6 @@
           {/if}
         </span>
       </div>
-      <p class="note">The step runs as long as the clip.</p>
     {:else if element.kind === 'shape'}
       <div class="rows">
         <span class="key">Shape</span>
@@ -1297,16 +1159,24 @@
             oninput={(event) => (element.mask = { ...element.mask, darkness: Number(event.currentTarget.value) })} /></label>
         {/if}
       {/if}
-      <p class="note">Drag its points on the map, or the whole of it.</p>
     {/if}
 
     {#if !['map', 'inset', 'arrow', 'zone', 'ring', 'cone', 'measure', 'line', 'video'].includes(element.kind)}
+      <!-- what few elements need, folded until asked: the spacing of the words, the strength and the turn -->
+      <PlateSection title="More" summary={moreSaid(element)}>
       <div class="rows">
+        {#if ['text', 'label'].includes(element.kind)}
+          <span class="key">Spacing</span>
+          <input type="range" aria-label="Letter spacing" min="-5" max="40" step="1" value={element.tracking ?? 0} oninput={(event) => (element.tracking = Number(event.currentTarget.value))} />
+          <span class="key">Lines</span>
+          <input type="range" aria-label="Line spacing" min="0.9" max="2.2" step="0.05" value={element.leading ?? 1.25} oninput={(event) => (element.leading = Number(event.currentTarget.value))} />
+        {/if}
         <span class="key">Strength</span><input type="range" aria-label="Opacity" min="0.05" max="1" step="0.05" value={element.opacity ?? 1}
           oninput={(event) => (element.opacity = Number(event.currentTarget.value))} />
         <span class="key">Turned</span><input type="number" aria-label="Rotation" min="-180" max="180" step="1" value={element.rotate ?? 0}
           onchange={(event) => (element.rotate = Math.max(-180, Math.min(180, number(event.currentTarget.value, 0))))} />
       </div>
+      </PlateSection>
     {/if}
   {/if}
   </div>
@@ -1326,7 +1196,7 @@
       </div>
       <p class="fm-label">Pictures of the case</p>
     {/if}
-    <div class="pictures">
+    <div class="pictures" data-guide="plate.case-pictures">
       {#each pictures as item (item.path)}
         <button type="button" class="picture" title={item.title || item.path}
           onclick={() => { element.src = item.path; element.data = null; picking = false; }}>
@@ -1365,16 +1235,19 @@
 {/if}
 
 <style>
+  .about { display: grid; flex: none; place-items: center; color: var(--text-3); cursor: help; }
+  .about:hover { color: var(--text-1); }
   .inspector { width: 100%; height: 100%; overflow-y: auto; padding: 10px 12px 16px; background: var(--bg-1); font-size: var(--fs-xs);
     container-type: inline-size; scrollbar-width: thin; }
   header { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; }
   h3 { flex: 1; margin: 0 0 8px; font-size: var(--fs-sm); }
-  header h3 { margin: 0; }
+  header h3 { flex: 0 1 auto; min-width: 0; margin: 0 4px 0 0; }
+  header .grow { flex: 1; }
   /* a wide inspector sets its sections side by side, the element's name and its first fields across the top */
   @container (min-width: 540px) {
     .flow { columns: 2; column-gap: 22px; }
     .flow > h3, .flow > header, .flow > .element-name, .flow > .warn { column-span: all; }
-    .rows, .checks, .days, .themes, .layers li, .legend-row { break-inside: avoid; }
+    .rows, .checks, .days, .themes, .legend-row { break-inside: avoid; }
   }
   .rows { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 7px 8px; margin: 8px 0; }
   .key { color: var(--text-3); font-size: 11px; }
@@ -1390,25 +1263,16 @@
   .rename { flex: 1; }
   .segments { display: flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--bg-1); }
   .segments button { flex: 1; min-width: 0; padding: 4px 3px; color: var(--text-2); font-size: 11px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .segments.thin button { padding: 2px; font-size: 10px; }
   .segments button.short { flex: 0 0 26px; }
   .segments button + button { border-left: 1px solid var(--border); }
   .segments button[aria-pressed='true'] { background: var(--accent-soft); color: var(--text-1); font-weight: 600; }
   .checks { display: grid; gap: 4px; margin: 6px 0; }
   .checks label, .check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-  .layers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  .layer { display: flex; align-items: center; gap: 2px; }
-  .layer label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; }
-  .layer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); }
-  .layer-set { margin: 4px 0 4px 22px; display: grid; gap: 6px; }
-  .groups { display: flex; flex-wrap: wrap; gap: 3px; }
-  .chip { padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--accent-soft); color: var(--text-1); font-size: 10.5px; cursor: pointer; }
-  .chip.off { background: none; color: var(--text-3); text-decoration: line-through; }
   .weight { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 10.5px; }
-  .weight.role select { flex: 1; min-width: 0; }
   .weight input[type='range'] { flex: 1; }
   .quiet { color: var(--text-3); }
   .frame { width: 100%; justify-content: center; margin-bottom: 4px; }
+  .fill { margin: 0 0 6px; }
   .frame.on { border-color: var(--accent); color: var(--accent); }
   .keep { margin: 2px 0 0; font-weight: 600; color: var(--text-1); }
   .checks .sub { padding-left: 20px; }
@@ -1442,7 +1306,6 @@
   .ground-tile :global(svg.ground-swatch) { width: 100%; height: auto; aspect-ratio: 58 / 38; }
   .ground-tile span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .ground-tile:hover { border-color: var(--border-strong, var(--text-3)); color: var(--text-1); }
-  .s2-pick { display: flex; justify-content: flex-end; }
   .credit-list { margin: 0 0 6px; padding: 0; list-style: none; }
   .credit-list label { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; color: var(--text-1); font-size: 11px; line-height: 1.35; cursor: pointer; }
   .credit-list input { margin-top: 1px; }

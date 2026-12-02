@@ -362,7 +362,7 @@
   {#if error}<p class="warn" role="alert">{error}</p>{/if}
 
   {#if step === 1}
-    <section class="step" aria-label="Where to look">
+    <section class="step" aria-label="Where to look" data-guide="detect.where">
       <h3>Where to look</h3>
       {#if areas.length || areaGroups.length}
         <input class="area-search" aria-label="Search areas or groups" placeholder="Search areas or groups…"
@@ -443,7 +443,7 @@
       </div>
       {#if zones.length >= MAX_AREAS}<p class="hint">{FULL}.</p>{/if}
       {#if drawing !== 'select'}
-        <p class="hint">{drawing === 'polygon' ? 'Click corners on the map; Enter finishes, Escape cancels.' : 'Drag on the map. Escape cancels.'}</p>
+        <p class="hint">{drawing === 'polygon' ? 'Click corners on the map; Enter finishes, Escape cancels.' : 'Click two corners on the map, or drag. Escape cancels.'}</p>
       {:else if !zones.length}
         <p class="hint">{areas.length ? 'Tick saved areas above, draw on the map, or take the current view.' : 'Draw on the map, or take the current view.'}</p>
       {/if}
@@ -487,7 +487,7 @@
       {/if}
     </section>
   {:else if step === 2}
-    <section class="step" aria-label="What to look for">
+    <section class="step" aria-label="What to look for" data-guide="detect.what">
       <h3>What to look for</h3>
       <div class="choices" role="radiogroup" aria-label="Analyzer">
         {#each groups as group (group.label)}
@@ -599,7 +599,7 @@
     {#if step < 4}
       <button class="btn btn-primary grow" disabled={!!needsOf(step)} onclick={() => step++}>Next: {STEPS[step][1]}</button>
     {:else}
-      <button class="btn btn-primary grow" disabled={busy || !!blocked} onclick={() => submit(true)}>
+      <button class="btn btn-primary grow" disabled={busy || !!blocked} data-guide="detect.run-pass" onclick={() => submit(true)}>
         {busy ? 'Starting…' : !routine ? 'Run this pass' : followupId ? 'Save and run' : 'Save and run the first pass'}
       </button>
     {/if}

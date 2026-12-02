@@ -49,8 +49,9 @@ describe('Satellite saved work', () => {
     expect(source).toContain('<SavedSearch');
     expect(source).toContain('<SavedOverlay');
     expect(source).toContain('rows={savedWork.shownRows}');
-    // the overlay draws the panel's filtered selection, never the whole index
-    expect(source).toContain('items={savedWork.shown}');
+    // the overlay draws the case's two layers, the places and the placed media, never
+    // the whole index with its captures
+    expect(source).toContain('items={mapPoints}');
     expect(source).not.toContain('items={savedWork.rows}');
   });
 
@@ -100,16 +101,18 @@ describe('Satellite saved work', () => {
   });
 
   it('opens with the map overlay on, and keeps it out of the case file', () => {
-    // a case is opened to be read, and its located work is what a map is read for
-    expect(source).toContain('let savedOverlay = $state(true)');
-    expect(source).toContain('{#if savedOverlay}');
-    // it is a layer, listed with the other layers rather than sitting in the
-    // toolbox: nothing about it changes what the pointer does
-    expect(source).toContain('toggle: () => (savedOverlay = !savedOverlay)');
+    // a case is opened to be read: its places and its located work are what a map is read for
+    expect(source).toContain('let placesOn = $state(true);');
+    expect(source).toContain('let mediaOn = $state(true);');
+    expect(source).toContain('{#if placesOn || mediaOn}');
+    // they are layers, listed with the other layers rather than sitting in the
+    // toolbox: nothing about them changes what the pointer does
+    expect(source).toContain('toggle: () => (placesOn = !placesOn)');
+    expect(source).toContain('toggle: () => (mediaOn = !mediaOn)');
     expect(layers).toContain('<LayerRows {rows} />');
     expect(layerRows).toContain('aria-pressed={Boolean(row.on)}');
-    // one eye for both states: only its colour says whether the layer is on
-    expect(layerRows).toContain('<Icon name="eye" size={13} />');
+    // an open eye in the accent while the layer is drawn, crossed out while it is not
+    expect(layerRows).toContain("<Icon name={row.on && !row.disabled ? 'eye' : 'eyeOff'} size={13} />");
     expect(layerRows).not.toContain("'ghost'");
     expect(layerRows).toMatch(/\.eye\.on \{\s*color: var\(--accent\);/);
     expect(rail).not.toContain('savedOverlay');
@@ -122,9 +125,10 @@ describe('Satellite saved work', () => {
     expect((source.match(/bind:hoveredId=\{hoveredSavedId\}/g) ?? []).length).toBe(3);
   });
 
-  it('queues a saved row as a panel of a new proof', () => {
+  it('queues a saved row as a panel of a new proof, the scene geolocated\'s when it gathered it', () => {
     expect(source).toContain('function sendToComposer(item)');
-    expect(source).toContain('uiState.composeQueue.push(item.path)');
+    // lib/toGeoProof.js queues it, or hands the scene over (toGeoProof.test.js)
+    expect(source).toContain('sendToGeoProof(caseState.current?.id ?? null, [{ path: item.path }]);');
   });
 
   it('opens a proof already built on the file being played', () => {
@@ -179,9 +183,10 @@ describe('filing saved work from its details dialog', () => {
     expect(source).toContain('{ path: notesItem.path, notes, title, folder }');
   });
 
-  it('files a place, whether it is being saved or edited', () => {
+  it('edits a saved place there, a new one being dropped and named on the map', () => {
     expect(source).toContain("attrs: { notes: m.notes.trim(), folder: m.folder ?? '' }");
-    expect(source).toContain('folder: m.folder,');
+    expect(source).toContain('if (!placeModal?.id || placeSaving) return;');
+    expect(source).not.toContain('openNewPlaceAt');
   });
 });
 
@@ -195,8 +200,11 @@ describe('reference windows', () => {
     // a rail seat that runs rather than arms: it opens a picker and a window
     expect(source).toContain("if (id === 'reference') return refs.openPicker();");
     expect(source).toContain('on: refs.open.length > 0,');
-    // over the map, and in a column on either side of it
-    expect(source).toContain('{#each refs.floating as pane (pane.id)}');
+    // over the map, and in a column on either side of it, while the Map is on screen:
+    // Horizon draws the same windows, and a clip must never play in two places
+    expect(source).toContain("const refsHere = $derived(uiState.tool === 'satellite');");
+    expect(source).toContain('{#each refsHere ? refs.floating : [] as pane (pane.id)}');
+    expect(source).toContain('{#if refsHere && refs.dockedOn(side).length}');
     expect(source).toContain('{#each refs.dockedOn(side) as pane (pane.id)}');
     expect(source).toContain("{@render refColumn('left')}");
     expect(source).toContain("{@render refColumn('right')}");
@@ -409,7 +417,9 @@ describe('what is laid over the imagery', () => {
       'gpstraces',
       'firms',
       'nightlights',
-      'saved',
+      'places',
+      'places-names',
+      'media',
     ]);
     expect(rows).not.toMatch(/^ {6}label: '/m);
   });
@@ -489,22 +499,53 @@ describe('what is laid over the imagery', () => {
   });
 });
 
-describe('choosing which saved work is drawn', () => {
-  it('asks the layer\'s own two questions where the layer is listed', () => {
-    // the same state the Saved panel binds, so a map read here and a panel read
-    // beside it cannot disagree about what the case holds
-    expect(source).toContain('controls: savedOverlay && savedAnything ? savedFilters : null');
-    // the kind question is the one every map's Layers menu asks (lib/geoTree.js)
-    expect(source).toContain('const rows = [kindControl(savedWork)];');
-    expect(source).toContain("pick: (id) => (savedWork.folder = id === 'all' ? null : id)");
+describe('the case’s two layers on the map, Places and Media', () => {
+  it('draws the places and the placed footage as layers of their own, and never a capture', () => {
+    // what each draws and its row are every map's (lib/geoTree.js, casePoints and casePointRows)
+    expect(source).toContain("import { casePointRows, casePoints } from '../lib/geoTree.js';");
+    expect(source).toContain('const mapPoints = $derived(casePoints(savedWork, { places: placesOn, media: mediaOn }));');
+    expect(source).toContain('items={mapPoints}');
+    expect(source).toContain("...catalogued('places'),");
+    expect(source).toContain("...catalogued('media'),");
+    expect(source).toContain('...pointRows.places,');
+    // both on in a case that never said otherwise
+    expect(source).toContain("createMapLayerMemory('satellite', ['boundaries', 'places', 'media'])");
   });
 
-  it('offers the folder control only where there is a choice to make', () => {
-    expect(source).toContain('if (folders.length > 1)');
+  it('writes the places’ names under their marks from a switch under Places, kept per case and off by default', () => {
+    const rows = source.slice(source.indexOf('const layerRows = $derived(['));
+    expect(rows).toContain("...catalogued('places-names'),\n      of: 'places',");
+    expect(rows).toContain("...(placesOn ? {} : { disabled: true, title: SHOWN_WITH('places') }),");
+    expect(source).toContain('let namesOn = $state(false);');
+    expect(source).toContain("namesOn && 'places-names',");
+    expect(source).toContain("namesOn = ids.includes('places-names');");
+    expect(source).toContain('names={namesOn}');
+  });
+
+  it('lists no row for the leads: the scene’s counts say how many, wherever they are shown', () => {
+    const rows = source.slice(source.indexOf('const layerRows = $derived(['), source.indexOf('...(sheetPoints'));
+    expect(rows).not.toContain("id: 'leads'");
+    expect(source).not.toContain('leadsOn');
+  });
+
+  it('hands a capture taken with its layers what is laid on the map, credited, and its marks to paint', () => {
+    expect(source).toContain('layered: laidOnMap,');
+    const laid = source.slice(source.indexOf('function laidOnMap() {'));
+    expect(laid).toContain('...drawnOverlays.map(overlayAttribution), ...added.map(owedCredit)');
+    expect(laid).toContain('paintCaseMarks(ctx, {');
+    expect(source).toContain('bind:layers={capture.layers}');
+  });
+
+  it('reads the media index once the Media layer is on, not before', () => {
+    expect(source).toContain('if (mediaOn) savedWork.loadMedia(caseState.current?.id, caseState.rev);');
+  });
+
+  it('brings the places back on when one is saved, so it is seen', () => {
+    const save = source.slice(source.indexOf('savePlace: async ({ lat, lon, title }) => {'));
+    expect(save.slice(0, 600)).toContain('placesOn = true;');
   });
 
   it('picks folders from a list, since the analyst names them and there can be many', () => {
-    expect(source).toContain('list: true');
     expect(layerRows).toContain('<LayerControls controls={row.controls} />');
     expect(controls).toContain('{#if control.list}');
     expect(controls).toContain('onchange={(event) => control.pick(event.currentTarget.value)}');
@@ -517,19 +558,6 @@ describe('choosing which saved work is drawn', () => {
       expect(sheet).not.toContain('justify-content: flex-end');
       expect(sheet).not.toContain('justify-content: space-between');
     }
-  });
-
-  it('counts what is drawn rather than what the case holds', () => {
-    expect(source).toContain('detail: savedWork.shown.length ? String(savedWork.shown.length)');
-  });
-
-  it('offers the layer on either index, since media is not in the saved one', () => {
-    // a case whose footage is placed and whose pins nobody dropped is exactly
-    // the case the panel opens on Media for
-    expect(source).toContain(
-      'const savedAnything = $derived(savedWork.rows.length > 0 || savedWork.media.length > 0)'
-    );
-    expect(source).toContain('disabled: !savedAnything');
   });
 });
 
@@ -594,6 +622,26 @@ describe('the two acts at the foot of the map', () => {
     const acts = source.slice(source.indexOf('<MapStatusBar'), source.indexOf('</MapStatusBar>'));
     expect(acts).toContain('Save place');
     expect(acts).toContain('<CaptureOptions');
+  });
+
+  it('drops the point where the analyst clicks, a lead while a scene is geolocated', () => {
+    const acts = source.slice(source.indexOf('<MapStatusBar'), source.indexOf('</MapStatusBar>'));
+    // one button arms the drop rather than filing the middle of the map
+    expect(acts).toContain("onclick={() => arm(modes, 'drop')}");
+    expect(acts).toContain('Drop a lead');
+    expect(acts).not.toContain('displayCoords');
+    // a click on the map goes to the drop first while it is armed, and Escape lets the
+    // pin waiting for its name go before the mode ends
+    const click = source.slice(source.indexOf('function onMapClick(at)'));
+    expect(click.slice(0, 400)).toContain('if (drop.place(at)) return;');
+    // and lets go of a lead picked, which Delete would otherwise remove
+    expect(click.slice(0, 400)).toContain('drop.deselect();');
+    expect(source).toContain("if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && drop.removeSelected()) {");
+    const escape = source.slice(source.indexOf("if (e.key !== 'Escape') return;"));
+    expect(escape.indexOf('if (drop.cancel()) return;')).toBeLessThan(escape.indexOf('if (armedMode) return disarm(modes);'));
+    // the right-click offers a lead while a scene is geolocated, a named place otherwise
+    expect(source).toContain("const keep = heldScene ? 'lead' : 'place';");
+    expect(source).toContain('<PlaceNamer');
   });
 });
 
@@ -940,7 +988,7 @@ describe('the right-click menu', () => {
   it('hands each act the clicked point rather than the map centre', () => {
     const acts = source.slice(source.indexOf('async function onPointMenu(id, value)'));
     const body = acts.slice(0, acts.indexOf('async function lookUpPoint'));
-    expect(body).toContain('openNewPlaceAt(point)');
+    expect(body).toContain('drop.at(point)');
     expect(body).toContain('measure.addPoint(point)');
     expect(body).toContain('sky.handOff({ ...point');
     expect(body).toContain('engine.setView(point');
@@ -949,7 +997,7 @@ describe('the right-click menu', () => {
 
   it('offers its own subset of acts, and opens the point in Compare or Detect', () => {
     // while a layer is edited the rail is put away, and with it the acts that arm one of its tools
-    expect(source).toContain("actionsFor(myLayers.editor ? ['lookup', 'place', 'horizon', 'history', 'centre']\n    : ['lookup', 'place', 'measure', 'sky', 'horizon', 'history', 'centre'])");
+    expect(source).toContain("actionsFor(myLayers.editor ? ['lookup', keep, 'horizon', 'history', 'centre']\n      : ['lookup', keep, 'measure', 'sky', 'horizon', 'history', 'centre'])");
     expect(source).toContain("otherMapTools('satellite')");
     expect(source).toContain('tools={pointTools}');
     const acts = source.slice(source.indexOf('async function onPointMenu(id, value)'));
@@ -973,26 +1021,36 @@ describe('Satellite offers what is open to the Add event bar', () => {
 });
 
 describe('the Measure tool on the map', () => {
+  it('sends the map to whichever of Measure and Align is open', () => {
+    expect(source).toContain('const lines = $derived(measure.on ? measure : align.on ? align : null);');
+    expect(source).toContain('align: true,');
+    // one units choice for both seats
+    expect(source.match(/choice: measureUnits,/g)).toHaveLength(2);
+  });
+
   it('puts a click on what is there, unless Alt is held', () => {
-    expect(source).toContain('if (measure.on) measure.addPoint(measure.snap(at, { free: altHeld }).point);');
+    expect(source).toContain('if (lines) lines.addPoint(lines.snap(at, { free: altHeld }).point);');
     expect(source).toContain("if (e.key === 'Alt') altHeld = true;");
     expect(source).toContain("if (e.type === 'blur' || e.key === 'Alt') altHeld = false;");
   });
 
   it('takes a point back on Backspace and the measure off on Delete, never while typing', () => {
-    expect(source).toContain("if (!typing && measure.on && (e.key === 'Backspace' || e.key === 'Delete')) {");
-    expect(source).toContain("(e.key === 'Backspace' && measure.undo()) || measure.removeSelected()");
+    expect(source).toContain("if (!typing && lines && (e.key === 'Backspace' || e.key === 'Delete')) {");
+    expect(source).toContain("(e.key === 'Backspace' && lines.undo()) || lines.removeSelected()");
   });
 
   it('finishes and lets go of a measure on Escape before the tool itself closes', () => {
     const escape = source.slice(source.indexOf("if (e.key !== 'Escape') return;"));
-    expect(escape.indexOf('measure.escape()')).toBeGreaterThan(0);
-    expect(escape.indexOf('measure.escape()')).toBeLessThan(escape.indexOf('return disarm(modes)'));
+    expect(escape.indexOf('lines?.escape()')).toBeGreaterThan(0);
+    expect(escape.indexOf('lines?.escape()')).toBeLessThan(escape.indexOf('return disarm(modes)'));
+    // a shadow half put down in Sun and moon goes first too
+    expect(escape.indexOf('sky.stopTracing()')).toBeGreaterThan(0);
+    expect(escape.indexOf('sky.stopTracing()')).toBeLessThan(escape.indexOf('return disarm(modes)'));
   });
 
   it('keeps the flat map from zooming on the double click that ends a measure', () => {
     expect(source).toContain("window.addEventListener('dblclick', swallow, true);");
-    expect(source).toContain('if (!measure.on || !mapEl) return;');
+    expect(source).toContain('if (!lines || !mapEl) return;');
   });
 
   it('reads its ground in 3D, where the relief is read anyway, and on its own switch on the flat map', () => {

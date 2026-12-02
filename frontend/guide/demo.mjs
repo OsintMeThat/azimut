@@ -31,13 +31,23 @@ export const IMAGERY = {
 
 /**
  * Where the story happens. The maps open on the channel between the bridge and the
- * terminal; the camera stood on the west bank, south of them, and looked north through
- * a long lens: the cruise gangway below it, the YM Success mid-channel, the Evergreen
- * cranes in front of the bridge's east tower, the west tower out of frame.
+ * terminal; the camera stood high on the west bank, south-west of them, at the edge of
+ * town, and looked north-east through a long lens: the cruise terminal's car park below
+ * it, the YM Success mid-channel, the Evergreen cranes in front of the bridge's east
+ * tower, the west tower out of frame. `TERMINAL` is the crane on that line.
  */
 export const CHANNEL = { lat: 33.7455, lon: -118.274 };
-export const CAMERA = { lat: 33.7398, lon: -118.2782 };
-export const TERMINAL = { lat: 33.7474, lon: -118.2706 };
+/**
+ * Two cloudless Sentinel-2 passes over the channel, read from the Copernicus catalogue: the
+ * oldest clear one the free archive offers here, and one of this autumn. Compare and the Map
+ * plate's before and after are photographed on them, credited to Copernicus, since Esri's
+ * dated archive may not be shown in a picture (photos/CREDITS.md).
+ */
+export const PORT_PASSES = ['2017-05-19', '2026-10-24'];
+/** The comparison of those two passes, framed on the whole port at Sentinel-2's own scale. */
+export const PORT_PAIR = 'Main Channel, May 2017 and October 2026';
+export const CAMERA = { lat: 33.74168, lon: -118.27946 };
+export const TERMINAL = { lat: 33.7477, lon: -118.27093 };
 export const BRIDGE = { lat: 33.7497, lon: -118.2716 };
 export const GLACIER_POINT = { lat: 37.7307, lon: -119.5737 };
 const ZONE = 'America/Los_Angeles';
@@ -78,14 +88,17 @@ const KML = `<?xml version="1.0" encoding="UTF-8"?>
 <Placemark><name>Vincent Thomas Bridge</name><Point><coordinates>${BRIDGE.lon},${BRIDGE.lat},0</coordinates></Point></Placemark>
 </Folder></Document></kml>`;
 
-const NOTES = `# Ship under a green bridge
+/** The running notes, citing what the demo case holds by id. */
+const notes = ({ account, vessel, bridge }) => `# Ship under a green bridge
 
-A photo posted without a caption: a container ship passing under a green suspension
-bridge, a terminal with green cranes beyond it. Where was it taken, and when?
+A photo posted by [[entity:${account}|@harbor_watch]] without a caption: a container ship passing under
+a green suspension bridge, a terminal with green cranes beyond it. Where was it taken, and when?
 
 - A suspension bridge over a working channel, mountains behind it.
-- The ship is the YM Success, and the terminal's ship and cranes read EVERGREEN.
+- The ship is the [[entity:${vessel}|YM Success]], and the terminal's ship and cranes read EVERGREEN.
 - A cruise gangway stands on the near bank, below the camera.
+
+> [!confirmed] The bridge is the [[entity:${bridge}|Vincent Thomas Bridge]], at ${BRIDGE.lat.toFixed(4)}, ${BRIDGE.lon.toFixed(4)}.
 
 \`\`\`mermaid
 flowchart LR
@@ -96,7 +109,8 @@ flowchart LR
   E --> F[Geolocated]
 \`\`\`
 
-Next: date the departure clip, and archive the post.
+- [ ] Date the departure clip
+- [ ] Archive the post
 `;
 
 /**
@@ -210,7 +224,7 @@ export async function buildDemo({ call, scratch }) {
     folder: 'Sources',
     content: '# What the post says\n\nNo caption and no place. The account posts port photos from several countries.\n',
   });
-  await call('PUT', at('/notes'), { text: NOTES });
+  await call('PUT', at('/notes'), { text: notes({ account, vessel, bridge }) });
   const sheet = await call('POST', at('/sheets'), { title: 'Files to geolocate' });
   await call('PUT', at(`/sheets/${sheet.id}`), {
     columns: ['id', 'File', 'Status', 'Coordinates', 'Notes'],
@@ -289,16 +303,18 @@ export async function buildDemo({ call, scratch }) {
     colour: '#38bdf8',
     geometry: { type: 'Polygon', coordinates: [WATCHED] },
   });
+  const pass = (date) => ({ present: true, provider: 'sentinel2', overlays: [], sentinel: { layer: 'TRUE_COLOR', date, maxcc: 100 } });
   await call('POST', at('/compare/sessions'), {
-    title: 'Main Channel, imagery against the map',
+    title: PORT_PAIR,
     spec: {
       version: 2,
-      camera: { ...CHANNEL, zoom: 16, bearing: 0 },
-      mode: 'swipe',
+      camera: { ...CHANNEL, zoom: 14, bearing: 0 },
+      // side by side, so each pass shows the whole port
+      mode: 'side',
       divider: 50,
       opacity: 50,
-      a: { present: true, provider: IMAGERY.id, overlays: [] },
-      b: { present: true, provider: 'opentopomap', overlays: [] },
+      a: pass(PORT_PASSES[0]),
+      b: pass(PORT_PASSES[1]),
     },
   });
   await call('POST', at('/map-plates'), {

@@ -2,7 +2,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
   extensionVersion, extensionOutdated, captureTab, handOffPost, handOffReverse, onActivated,
-  extensionState, pingExtensions, reloadExtension, onBridgeHello, mapLinkRelay,
+  extensionState, pingExtensions, reloadExtension, onBridgeHello, mapLinkRelay, onSceneProof, sceneHandoff,
+  onPairingAsked, onPostLinkCaught, onPostHandoffReport, MAX_REPORT_ERROR, MAX_REPORT_TEXT, MAX_REPORT_FROM,
 } from './extBridge.js';
 
 // The bridge protocol is the app's only path to widget pixels, so what these
@@ -84,6 +85,25 @@ describe('captureTab', () => {
     const err = await captureTab().catch((e) => e);
     expect(err.needsActivation).toBe(true);
     off();
+  });
+});
+
+describe('onPairingAsked', () => {
+  it('fires when the pairing popup asks for the token, until unsubscribed', async () => {
+    let calls = 0;
+    const off = onPairingAsked(() => calls++);
+    const ask = (type = 'open-pairing') =>
+      new Promise((r) => {
+        window.postMessage({ channel: 'azimut-capture-ext', type }, window.location.origin);
+        setTimeout(r, 30);
+      });
+    await ask('activated'); // another word from the extension is not this one
+    expect(calls).toBe(0);
+    await ask();
+    expect(calls).toBe(1);
+    off();
+    await ask();
+    expect(calls).toBe(1);
   });
 });
 
@@ -425,5 +445,182 @@ describe('mapLinkRelay', () => {
     expect(views).toEqual([]);
     expect(page.posted.at(-1).kind).toBe('close');
     page.stop();
+  });
+});
+
+describe('onSceneProof', () => {
+  const SCENE = { caseId: 'case-1', video: 'media/walk.mp4', draft: 'sc_2', id: 'h-1' };
+
+  /** What the bridge would post, and the answer the page posts back to it. */
+  function handed(message, { origin = window.location.origin } = {}) {
+    return new Promise((resolve) => {
+      const answers = [];
+      const onMessage = (event) => {
+        if (event.data?.type === 'scene-proof-result') answers.push(event.data);
+      };
+      window.addEventListener('message', onMessage);
+      window.dispatchEvent(new MessageEvent('message', { data: { channel: 'azimut-capture-ext', ...message }, origin }));
+      setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        resolve(answers);
+      }, 30);
+    });
+  }
+
+  it('gives the scene to the tab and the tab’s answer back, under the bridge’s id', async () => {
+    const taken = [];
+    const off = onSceneProof((scene) => {
+      taken.push(scene);
+      return { ok: true };
+    });
+    const answers = await handed({ type: 'scene-proof', id: 'scene-1-1', scene: SCENE });
+    off();
+    expect(taken).toEqual([SCENE]);
+    expect(answers).toEqual([{ channel: 'azimut-capture-ext', type: 'scene-proof-result', id: 'scene-1-1', ok: true }]);
+  });
+
+  it('refuses what is not a scene, and keeps the bridge’s id over anything the answer carries', async () => {
+    const taken = [];
+    const off = onSceneProof((scene) => {
+      taken.push(scene);
+      return { ok: false, refused: true, error: 'a map window of Azimut makes no proof', id: 'not-this' };
+    });
+    const bad = await handed({ type: 'scene-proof', id: 'a', scene: { ...SCENE, draft: '' } });
+    const refused = await handed({ type: 'scene-proof', id: 'b', scene: SCENE });
+    off();
+    expect(taken).toEqual([SCENE]);
+    expect(bad[0]).toMatchObject({ id: 'a', ok: false, refused: true, error: 'not a scene to prove' });
+    expect(refused[0]).toMatchObject({ id: 'b', ok: false, refused: true, error: 'a map window of Azimut makes no proof' });
+  });
+
+  it('hears nothing from another origin, nor once unsubscribed', async () => {
+    let taken = 0;
+    const off = onSceneProof(() => {
+      taken += 1;
+    });
+    expect(await handed({ type: 'scene-proof', id: 'x', scene: SCENE }, { origin: 'https://evil.example' })).toEqual([]);
+    off();
+    expect(await handed({ type: 'scene-proof', id: 'y', scene: SCENE })).toEqual([]);
+    expect(taken).toBe(0);
+  });
+
+  it('reads a hand-off strictly: strings of a sane length, the hand-off’s own id kept', () => {
+    expect(sceneHandoff(SCENE)).toEqual(SCENE);
+    expect(sceneHandoff({ ...SCENE, id: 4 })).toEqual({ caseId: 'case-1', video: 'media/walk.mp4', draft: 'sc_2' });
+    for (const scene of [null, 'x', { ...SCENE, caseId: null }, { ...SCENE, video: 'v'.repeat(1025) }, { ...SCENE, draft: {} }]) {
+      expect(sceneHandoff(scene)).toBe(null);
+    }
+  });
+
+  it('reads where a link of the pill goes, and the spot a map tool opens at, strictly', () => {
+    const view = { lat: 48.1, lon: 2.3, zoom: 16 };
+    expect(sceneHandoff({ ...SCENE, to: 'inspect', view })).toEqual({ ...SCENE, to: 'inspect' });
+    expect(sceneHandoff({ ...SCENE, to: 'satellite', view })).toEqual({ ...SCENE, to: 'satellite', view });
+    expect(sceneHandoff({ ...SCENE, to: 'horizon', view: { lat: 1, lon: 2, zoom: 40 } })).toEqual({ ...SCENE, to: 'horizon', view: { lat: 1, lon: 2 } });
+    // an unknown place to go is Make the proof; a spot off the globe is no spot
+    expect(sceneHandoff({ ...SCENE, to: 'settings' })).toEqual(SCENE);
+    expect(sceneHandoff({ ...SCENE, to: 'proof' })).toEqual(SCENE);
+    expect(sceneHandoff({ ...SCENE, to: 'satellite', view: { lat: 91, lon: 2 } })).toEqual({ ...SCENE, to: 'satellite' });
+    expect(sceneHandoff({ ...SCENE, to: 'satellite', view: { lat: '1', lon: 2 } })).toEqual({ ...SCENE, to: 'satellite' });
+  });
+});
+
+// What the extension's bridge posts about a thread it handed out: forged here, each the
+// way a page or another extension could post it, so only the bridge's own shape passes.
+function forged(message, { origin = window.location.origin, channel = 'azimut-capture-ext' } = {}) {
+  window.dispatchEvent(new MessageEvent('message', { data: { channel, ...message }, origin }));
+}
+
+describe('onPostLinkCaught', () => {
+  const CAUGHT = {
+    type: 'post-link-caught', caseId: 'case-1', draft: 'Post 38',
+    url: 'https://x.com/desk/status/1850000000000000009', site: 'x', at: '2026-11-11T09:00:00Z',
+  };
+  let heard;
+  let off;
+  afterEach(() => off?.());
+  const listen = () => {
+    heard = [];
+    off = onPostLinkCaught((link) => heard.push(link));
+  };
+
+  it('passes on a post\'s link, written the one way, with the case and the draft it names', () => {
+    listen();
+    forged(CAUGHT);
+    forged({ ...CAUGHT, url: 'https://twitter.com/desk/status/1850000000000000009?s=20' });
+    forged({ ...CAUGHT, url: 'https://bsky.app/profile/desk.bsky.social/post/3kabc', site: 'bluesky', at: 1762851600000 });
+    expect(heard).toEqual([
+      { caseId: 'case-1', draft: 'Post 38', url: CAUGHT.url, site: 'x', at: CAUGHT.at },
+      { caseId: 'case-1', draft: 'Post 38', url: CAUGHT.url, site: 'x', at: CAUGHT.at },
+      { caseId: 'case-1', draft: 'Post 38', url: 'https://bsky.app/profile/desk.bsky.social/post/3kabc', site: 'bluesky', at: 1762851600000 },
+    ]);
+  });
+
+  it('hears nothing from another origin, another channel, or once unsubscribed', () => {
+    listen();
+    forged(CAUGHT, { origin: 'https://evil.example' });
+    forged(CAUGHT, { channel: 'someone-else' });
+    off();
+    forged(CAUGHT);
+    expect(heard).toEqual([]);
+  });
+
+  it('drops a message of the wrong shape, and a link that is no post', () => {
+    listen();
+    for (const bad of [
+      { url: 'https://example.com/desk/status/1' },
+      { url: 'https://x.com/desk' },
+      { url: 'javascript:alert(1)' },
+      { url: 42 },
+      { url: `https://x.com/desk/status/1?${'a'.repeat(400)}` },
+      { site: 'bluesky' },
+      { site: 'mastodon' },
+      { caseId: '' },
+      { caseId: 7 },
+      { draft: null },
+      { draft: 'd'.repeat(201) },
+      { type: 'post-link' },
+    ]) forged({ ...CAUGHT, ...bad });
+    expect(heard).toEqual([]);
+  });
+});
+
+describe('onPostHandoffReport', () => {
+  const REPORT = { type: 'post-handoff-report', caseId: 'case-1', draft: 'Post 38', error: 'The composer did not open.', report: 'tab 3: no composer after 20 s' };
+  let heard;
+  let off;
+  afterEach(() => off?.());
+  const listen = () => {
+    heard = [];
+    off = onPostHandoffReport((report) => heard.push(report));
+  };
+
+  it('passes on the sentence and the report, each cut to its bound', () => {
+    listen();
+    forged(REPORT);
+    forged({ ...REPORT, error: 'e'.repeat(MAX_REPORT_ERROR + 50), report: 'r'.repeat(MAX_REPORT_TEXT + 50), draft: undefined });
+    expect(heard[0]).toEqual({ caseId: 'case-1', draft: 'Post 38', error: REPORT.error, report: REPORT.report, from: null });
+    expect(heard[1].error).toHaveLength(MAX_REPORT_ERROR);
+    expect(heard[1].error.endsWith('…')).toBe(true);
+    expect(heard[1].report).toHaveLength(MAX_REPORT_TEXT);
+    expect(heard[1].draft).toBeNull();
+  });
+
+  it('passes on the post the rest starts from, a whole number in bounds, and nothing else', () => {
+    listen();
+    forged({ ...REPORT, from: 2 });
+    forged({ ...REPORT, from: MAX_REPORT_FROM });
+    for (const bad of [0, -1, 1.5, '2', MAX_REPORT_FROM + 1, null, true, Number.NaN, { n: 2 }]) forged({ ...REPORT, from: bad });
+    expect(heard.map((report) => report.from)).toEqual([2, MAX_REPORT_FROM, ...Array(9).fill(null)]);
+    // a report with a bad number still says what went wrong
+    expect(heard.at(-1).error).toBe(REPORT.error);
+  });
+
+  it('hears nothing from another origin or channel, nor a report of the wrong shape', () => {
+    listen();
+    forged(REPORT, { origin: 'https://evil.example' });
+    forged(REPORT, { channel: 'someone-else' });
+    for (const bad of [{ error: '' }, { error: '  ' }, { error: 3 }, { report: { text: 'x' } }, { caseId: null }]) forged({ ...REPORT, ...bad });
+    expect(heard).toEqual([]);
   });
 });

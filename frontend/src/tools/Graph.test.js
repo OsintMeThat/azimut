@@ -728,9 +728,9 @@ describe('drawing on canvas', () => {
     expect(source).not.toMatch(/fill\(['"]var\(--/);
   });
 
-  it('re-reads the palette when the theme changes under an open tab', () => {
+  it('re-reads the palette when the theme or the accent changes under an open tab', () => {
     expect(source).toContain('MutationObserver');
-    expect(source).toContain("attributeFilter: ['data-theme', 'class']");
+    expect(source).toContain("attributeFilter: ['data-theme', 'data-accent', 'class']");
   });
 
   it('takes its family hues from the shared palette in both themes', () => {
@@ -2151,6 +2151,17 @@ describe('Graph offers what is open to the Add event bar', () => {
   it('publishes under its own tool id and withdraws on unmount', () => {
     expect(source).toMatch(/offerNote\(\s*'graph',/);
     expect(source).toContain("onDestroy(() => withdrawNote('graph'))");
+  });
+});
+
+describe('Graph puts the drawing in the pinned note as a picture', () => {
+  it('files its plate with the snapshot that freezes the reading, from the export dialog and the note’s Add', () => {
+    expect(source).toContain("offerPuts('graph', () => (placed.length ? [noteFigure] : []));");
+    expect(source).toContain("readingName('Graph', lensLabel)");
+    // a snapshot of the graph already open is pictured as it is; a Board's is not the graph's
+    expect(source).toContain("open?.mode === 'snapshot' && open.surface === 'graph' ? open : null");
+    expect(source).toContain("captureAnalysisView('snapshot')");
+    expect(source).toContain('<PlateExport surface="graph" plate={capturePlate} figure={noteFigure}');
   });
 });
 

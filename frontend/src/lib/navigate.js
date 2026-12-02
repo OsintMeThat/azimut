@@ -9,6 +9,7 @@ import { api } from './api.js';
 import { mediaKindOf } from './entityIcon.js';
 import { revealMediaFolder } from './reveal.js';
 import { normalizeReverseTarget } from './reverseSearch.js';
+import { saveSidebarView } from './sidebar.js';
 
 /**
  * A number an entity actually recorded, or NaN when it recorded nothing.
@@ -283,9 +284,26 @@ export function openEntity(entity, resolved = false) {
   }
 }
 
-/** Open the case-wide note (null) or one filed note in the shared Notebook. */
-export function openNotebook(noteId = null) {
-  uiState.openNotebook = { noteId };
+/**
+ * Open the case sidebar on its To-do view, whose first group is To geolocate, from
+ * wherever the analyst is: the tool underneath stays where it is. The view is kept
+ * across reloads, as one picked by hand is.
+ */
+export function openTodo() {
+  uiState.sidebarView = 'todo';
+  saveSidebarView('todo');
+  uiState.sidebarOpen = true;
+}
+
+/** Open the Notebook on its home of cards, whatever note it had open. */
+export function openNotebookHome() {
+  uiState.openNotebook = { home: true };
+  uiState.tool = 'notebook';
+}
+
+/** Open the case-wide note (null) or one filed note in the shared Notebook, at a line if given. */
+export function openNotebook(noteId = null, { line } = {}) {
+  uiState.openNotebook = Number.isInteger(line) ? { noteId, line } : { noteId };
   uiState.tool = 'notebook';
 }
 
@@ -359,9 +377,11 @@ export function openInHorizon({ path, kind, title, time }) {
  * From the `?` that is the tool being stood in, since the press means "what is this
  * tab". A tool with no page of its own opens it at the start, which is where somebody
  * with a general question belongs anyway. The tool underneath stays where it is.
+ * `place` opens it on a spot a search found (`lib/guideSearch.js`): a page's tab, the
+ * screens to walk to, the number to light, a journey's step.
  */
-export function openGuide(at) {
-  uiState.guide = { at };
+export function openGuide(at, place = null) {
+  uiState.guide = place ? { at, place: { step: 0, ...place } } : { at };
 }
 
 /** Take the tour again from its first page (components/Onboarding.svelte). */
@@ -379,8 +399,7 @@ export function openWhatsNew() {
  *
  * The press is made where the picture is being looked at, so the tab opens on it
  * rather than on an empty picker. `target` is a case file (`{ path, kind, label,
- * time? }`) or a picture held only in memory (`{ blob, label }`); see
- * `normalizeReverseTarget`. Returns whether the tab was changed.
+ * time? }`); see `normalizeReverseTarget`. Returns whether the tab was changed.
  */
 export function openInReverseSearch(target) {
   const picture = normalizeReverseTarget(target);
@@ -421,6 +440,18 @@ export function openCopernicusSettings() {
 /** Open Settings on the icon library, where the analyst's own icons are imported. */
 export function openIconSettings() {
   uiState.settingsTab = 'icons';
+  uiState.tool = 'settings';
+}
+
+/** Open Settings on Publishing, where the name, logo and signature a document is signed with are set. */
+export function openPublishingSettings() {
+  uiState.settingsTab = 'publishing';
+  uiState.tool = 'settings';
+}
+
+/** Open Settings on the Capture extension tab, where the pairing token is. */
+export function openExtensionSettings() {
+  uiState.settingsTab = 'extension';
   uiState.tool = 'settings';
 }
 

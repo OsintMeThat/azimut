@@ -27,6 +27,7 @@
     text3: "#6c6c6c",
     accent: "#e8a33d",
     accentHover: "#f4b558",
+    accentSoft: "rgba(232, 163, 61, 0.14)",
     accentText: "#141414",
     ok: "#66b578",
     warn: "#d9a53f",
@@ -35,6 +36,10 @@
     skySun: "#bd8721",
     skyMoon: "#4a93cc",
   };
+
+  /** The scene colours, in the order `lib/scenes.js` gives them along a clip: a
+   *  scene wears the one at its place among its video's scenes (`order`). */
+  const SCENE_COLORS = ["#40c4ff", "#ff5252", "#69f0ae", "#ff9e40", "#e040fb", "#ffd740"];
 
   /**
    * Status → cell paint, from `state/grid.svelte.js`.
@@ -94,7 +99,7 @@
     video: "M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm12 4 5-3v10l-5-3",
     grip: "M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01",
     minimize: "M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3m8 0v-3a2 2 0 0 1 2-2h3",
-    horizon: "M5 17.5 20.5 7M5 17.5h15.5M12.5 13.5l2.5-2.5 2 1.5 3.5-3.5M5 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z",
+    horizon: "M4 4.5h16M2 20l5-7 2.5 2.5L14 8l3 4 1.5-1.5L22 20Z",
     fade: "M9 6.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Zm6 0a5.5 5.5 0 1 1 0 11",
     info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-11v6m0-10h.01",
     panelRight: "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm11 0v16",
@@ -110,6 +115,8 @@
     cornerBL: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM6.5 12h5v4h-5Z",
     cornerBR: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM12.5 12h5v4h-5Z",
     pushpin: "M8.4 4h7.2v4.8l3.2 4.3H5.2l3.2-4.3V4ZM12 13.1V20",
+    note: "M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm8 0v6h6M9 13h6m-6 4h4",
+    inspect: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4.35-4.35M8 11h6m-3-3v6",
   };
 
   /** One icon as an inline SVG string, for the panel's own markup. */
@@ -124,12 +131,9 @@
   /** Which glyph a saved row is drawn with — `SavedOverlay.svelte`'s own map. */
   const SAVED_GLYPH = { place: "pin", capture: "satellite", screenshot: "screen", comparison: "compare", view: "horizon" };
 
-  /** The kinds a stack may mix and still draw as a capture — `geoTree.js`'s
-   *  `CAPTURE_KINDS`. Any other mix draws as a place (`markKind` in the app). */
-  const SAVED_CAPTURE_KINDS = ["capture", "screenshot", "comparison", "view"];
-
   window.AzimutMapTheme = {
     TOKENS,
+    SCENE_COLORS,
     CELL_STYLE,
     AOI_STYLE,
     DRAFT_STYLE,
@@ -138,7 +142,6 @@
     MEASURE_DOT,
     ICONS,
     SAVED_GLYPH,
-    SAVED_CAPTURE_KINDS,
     icon,
   };
 })();

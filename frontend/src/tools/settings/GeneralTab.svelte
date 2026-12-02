@@ -1,25 +1,31 @@
 <script>
   /**
-   * How every tool prints a coordinate, a distance and an area, plus where the
+   * The accent colour, how every tool prints a coordinate, a distance and an area, plus where the
    * maps open, how much the 3D views draw on this computer, what saving a proof
-   * does with its point, and how Reverse Search reaches an engine.
+   * does with its point, how Reverse Search reaches an engine, and whether the
+   * heart on Tip beats.
    *
    * Preferences save on change and the server answers with the canonical value,
    * so nothing here keeps a draft the rest of the app cannot see.
    */
   import { formatDistance, formatArea } from '../../lib/measure.js';
   import { QUALITIES_3D, qualityOf } from '../../lib/quality3d.js';
+  import { ACCENTS } from '../../lib/accent.js';
+  import { uiState, setAccent } from '../../lib/state.svelte.js';
 
   let {
     prefs,
-    home,
+    home = $bindable(),
     coordSample,
     savePrefs,
     saveHome,
-    proofPlaceAuto = $bindable(),
     reversePrefill = $bindable(),
+    supportHeartbeat = $bindable(),
     mapSync = $bindable(),
   } = $props();
+
+  const ACCENT_TITLE = 'The colour of selection, the main buttons and the tabs on this computer';
+  const HEARTBEAT_TITLE = 'The heart on Tip, in the top bar, beats once every ten minutes until you open it';
 
   const COORD_CHOICES = [
     { id: 'dd', label: 'Decimal' },
@@ -31,6 +37,30 @@
     { id: 'imperial', label: 'Imperial' },
   ];
 </script>
+
+<section class="group" data-guide="settings.appearance">
+  <h3>Appearance</h3>
+  <div class="row">
+    <div class="row-label">
+      <span title={ACCENT_TITLE}>Accent colour</span>
+      <span class="row-hint">The logo keeps its amber, and exports keep their own colours.</span>
+    </div>
+    <div class="swatches" role="group" aria-label="Accent colour" title={ACCENT_TITLE}>
+      {#each ACCENTS as a, i (a.id)}
+        <!-- the three quiet ones stand apart from the vivid ones -->
+        {#if a.quiet && !ACCENTS[i - 1]?.quiet}<span class="swatch-gap" role="presentation"></span>{/if}
+        <button
+          class="swatch"
+          aria-pressed={uiState.accent === a.id}
+          aria-label={a.label}
+          title={a.label}
+          style:--swatch={uiState.theme === 'light' && a.swatchLight ? a.swatchLight : a.swatch}
+          onclick={() => setAccent(a.id)}
+        ></button>
+      {/each}
+    </div>
+  </div>
+</section>
 
 <section class="group" data-guide="settings.coordinates">
   <h3>Coordinates</h3>
@@ -137,28 +167,6 @@
   </div>
 </section>
 
-<section class="group" data-guide="settings.proofs">
-  <h3>Proofs</h3>
-  <p class="intro">
-    Saving a proof turns the coordinates it carries into a place on the map, and
-    says the proof shows it.
-  </p>
-  <div class="row">
-    <div class="row-label">
-      <span>Save the point without asking</span>
-      <span class="row-hint">
-        Off, the composer asks each time. A point already saved is never asked about.
-      </span>
-    </div>
-    <input
-      type="checkbox"
-      bind:checked={proofPlaceAuto}
-      onchange={() => savePrefs({ proof_place_auto: proofPlaceAuto })}
-      aria-label="Save a proof's point without asking"
-    />
-  </div>
-</section>
-
 <section class="group" data-guide="settings.reverse">
   <h3>Reverse search</h3>
   <div class="row">
@@ -179,6 +187,26 @@
   </div>
 </section>
 
+<section class="group">
+  <h3>Support</h3>
+  <div class="row">
+    <div class="row-label">
+      <span title={HEARTBEAT_TITLE}>Let the heart beat</span>
+      <span class="row-hint">
+        Once every ten minutes the app is in sight, until you open Tip. Never with
+        reduced motion.
+      </span>
+    </div>
+    <input
+      type="checkbox"
+      bind:checked={supportHeartbeat}
+      onchange={() => savePrefs({ support_heartbeat: supportHeartbeat })}
+      title={HEARTBEAT_TITLE}
+      aria-label="Let the heart on Tip beat"
+    />
+  </div>
+</section>
+
 <style>
   .sample {
     color: var(--text-2);
@@ -191,6 +219,51 @@
     margin-top: 4px;
   }
 
+
+  .swatches {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px;
+  }
+  .swatch {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--swatch);
+    box-shadow: inset 0 0 0 1px var(--border);
+    cursor: pointer;
+    transition: box-shadow var(--motion-pop) var(--ease-out), transform var(--motion-press) var(--ease);
+  }
+  .swatch:hover {
+    transform: scale(1.12);
+  }
+  .swatch:active {
+    transform: scale(0.94);
+  }
+  .swatch[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 1px var(--border), 0 0 0 2px var(--bg-1), 0 0 0 3.5px var(--swatch);
+  }
+  .swatch:focus-visible {
+    outline: 2px solid var(--text-2);
+    outline-offset: 4px;
+  }
+  .swatch-gap {
+    width: 1px;
+    height: 14px;
+    margin: 0 3px;
+    background: var(--border-strong);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .swatch:hover,
+    .swatch:active {
+      transform: none;
+    }
+  }
 
   .grid-3 {
     display: grid;

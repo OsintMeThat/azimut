@@ -7,7 +7,13 @@
    * answer to "what do I already have here?" reads the same whether it is one
    * item or five. Ordered by imagery date, so a stack reads as a timeline of
    * the ground rather than of your clicks.
+   *
+   * A located photo or video is read by looking at it, so the files on a point play
+   * at the top of the card, one at a time with arrows for a stack, and the work
+   * filed there is listed under them. Where the map has a panel for it, the file
+   * is taken there to be read beside the imagery, at the moment it was playing.
    */
+  import { tick } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { fileUrl } from '../../lib/fileUrl.js';
   import RelationList from '../../components/RelationList.svelte';
@@ -15,6 +21,9 @@
   import { toast } from '../../lib/state.svelte.js';
   import { loadRelationTypes, relationAction } from '../../lib/relations.svelte.js';
   import { keptLabel, lookLabel, pairLabel, stackOrder } from '../../lib/savedMarkers.js';
+  import { roadWords, step } from '../../lib/mediaViewer.js';
+  import { placeColour } from '../../lib/mapMarkers.js';
+  import LayerStylePalette from './LayerStylePalette.svelte';
 
   let {
     items = [],
@@ -27,6 +36,17 @@
     ontrace,
     onentity, // a related entity was picked: leave for its own tool
     onrefresh, // a relation was settled: sync the other surfaces
+    // a place was given a colour: its mark is painted again at once. Absent on a
+    // map that edits nothing, which offers no colour either.
+    oncolour = null,
+    // the files on this point, read in the panel beside the map: `(files, index,
+    // start)`, `start` the moment a video was at. Absent where the map has no panel.
+    onexpand = null,
+    // a place picked up to be put down elsewhere: `(row, pointer)`, the pointer where
+    // the press was. Absent on a map that moves nothing.
+    onmove = null,
+    // the card changed height once a file's shape was known: the map shows it whole again
+    onresize = null,
   } = $props();
 
   const GLYPH = { place: 'pin', capture: 'satellite', screenshot: 'screen', comparison: 'compare', view: 'horizon' };
@@ -53,6 +73,44 @@
 
   const ordered = $derived(stackOrder(items));
   const here = $derived(ordered[0]);
+  // the files standing here play at the top; the work filed here is listed under them
+  const files = $derived(ordered.filter((row) => row.kind === 'media'));
+  const work = $derived(ordered.filter((row) => row.kind !== 'media'));
+  let fileIndex = $state(0);
+  const file = $derived(files[Math.min(fileIndex, files.length - 1)] ?? null);
+  const why = $derived(roadWords(file));
+  let video = $state(null);
+
+  /**
+   * The stage takes the file's own shape once its size is known: a phone video
+   * stands tall, up to `max`, rather than being cut to a strip of sky. Until then,
+   * and for a file that never says, it is a landscape frame the card's width.
+   */
+  const STAGE = { width: 296, base: 166, min: 120, max: 320 };
+  let shapes = $state({}); // file key → its height over its width
+  const stageHeight = $derived.by(() => {
+    const ratio = file ? shapes[rowKey(file)] : null;
+    if (!ratio) return STAGE.base;
+    return Math.round(Math.min(STAGE.max, Math.max(STAGE.min, STAGE.width * ratio)));
+  });
+
+  function measured(row, width, height) {
+    if (!(width > 0 && height > 0) || shapes[rowKey(row)] === height / width) return;
+    shapes = { ...shapes, [rowKey(row)]: height / width };
+    tick().then(() => onresize?.());
+  }
+
+  /** The file on screen, taken to the panel at the moment it was playing. */
+  function expand() {
+    const start = video && file?.media_kind === 'video'
+      ? { key: rowKey(file), time: video.currentTime, playing: !video.paused }
+      : null;
+    video?.pause();
+    onexpand?.(files, Math.min(fileIndex, files.length - 1), start);
+  }
+
+  /** A place a proof states is moved in the proof, which keeps and prints its point. */
+  const movedInProof = (row) => row.proofs > 0;
 
   const day = (stamp) => (stamp ? String(stamp).slice(0, 10) : null);
   loadRelationTypes();
@@ -116,6 +174,27 @@
     await onrefresh?.();
   }
 
+  // A place's colour, picked from the palette a layer's style is (recent colours and
+  // a code typed or pasted). The colour a place shows waits for no reload.
+  let colouring = $state(null);
+  let picked = $state({});
+  const colourOf = (row) => placeColour(picked[rowKey(row)] ?? row.color);
+
+  async function recolour(row, hex) {
+    const colour = placeColour(hex);
+    if (colour === colourOf(row) || !caseId || !row.id) return;
+    const before = picked[rowKey(row)];
+    picked = { ...picked, [rowKey(row)]: colour };
+    try {
+      await api.patch(`/api/cases/${caseId}/entities/${row.id}`, { attrs: { color: colour } });
+      oncolour?.(row, colour);
+      await onrefresh?.();
+    } catch (e) {
+      picked = { ...picked, [rowKey(row)]: before };
+      toast(`Could not change the colour: ${e.message}`, 'danger', 5000);
+    }
+  }
+
 </script>
 
 <div class="pop">
@@ -124,8 +203,73 @@
     {#if ordered.length > 1}<span class="tally">{ordered.length} saved here</span>{/if}
   </header>
 
-  <div class="stack" class:scrolls={ordered.length > 2}>
-    {#each ordered as row (row.key ?? row.id)}
+  {#if file}
+    <section class="file" aria-label="Located file">
+      <!-- keyed on the file, so stepping away stops the video that was playing -->
+      {#key rowKey(file)}
+        {@const shown = file}
+        <div class="stage" style:height="{stageHeight}px">
+          {#if shown.media_kind === 'video'}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video
+              bind:this={video}
+              src={fileUrl(caseId, shown.path)}
+              controls
+              preload="metadata"
+              onloadedmetadata={(event) => measured(shown, event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+            ></video>
+          {:else}
+            <img
+              src={fileUrl(caseId, shown.path)}
+              alt={shown.title}
+              decoding="async"
+              onload={(event) => measured(shown, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+            />
+          {/if}
+        </div>
+      {/key}
+      <div class="file-head">
+        <span class="title file-title" title={file.title}>{file.title || 'Untitled'}</span>
+        {#if files.length > 1}
+          <span class="walk">
+            <button type="button" class="icon-act" aria-label="Previous file" title="Previous file"
+              onclick={() => (fileIndex = step(fileIndex, -1, files.length))}><Icon name="chevronLeft" size={13} /></button>
+            <span class="count">{Math.min(fileIndex, files.length - 1) + 1} / {files.length}</span>
+            <button type="button" class="icon-act" aria-label="Next file" title="Next file"
+              onclick={() => (fileIndex = step(fileIndex, 1, files.length))}><Icon name="chevronRight" size={13} /></button>
+          </span>
+        {/if}
+      </div>
+      <p class="meta">
+        <span class="kind">
+          <Icon name={file.media_kind === 'video' ? 'video' : 'image'} size={10} />
+          {file.media_kind === 'video' ? 'Video' : 'Image'}
+        </span>
+        {#if why}<span>{why}</span>{/if}
+        {#if file.status === 'suggested'}
+          <span class="proposed" title="Proposed by a tool, waiting for you">suggested</span>
+        {/if}
+      </p>
+      <p class="acts">
+        {#if onexpand}
+          <button type="button" class="icon-act" aria-label="Play beside the map" title="Play beside the map" onclick={expand}>
+            <Icon name="panelRight" size={13} />
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="link"
+          class:off={fullscreen}
+          disabled={fullscreen}
+          title={fullscreen ? 'Exit fullscreen first. This leaves the map' : 'Open this file in Media'}
+          onclick={() => onentity?.({ id: file.id, type: 'media', attrs: { path: file.path } })}
+        >Open in Media</button>
+      </p>
+    </section>
+  {/if}
+
+  <div class="stack" class:scrolls={work.length > 2} class:under={file && work.length}>
+    {#each work as row (row.key ?? row.id)}
       {@const flyable = row.lat != null && row.lon != null}
       <div class="entry">
         <button
@@ -146,7 +290,9 @@
             {row.title || 'Untitled'}
           </button>
           <p class="meta">
-            <span class="kind"><Icon name={GLYPH[row.kind] ?? 'pin'} size={10} /> {KIND[row.kind]}</span>
+            <span class="kind">
+              <Icon name={row.zone ? 'polygon' : (GLYPH[row.kind] ?? 'pin')} size={10} /> {row.zone ? 'Zone' : KIND[row.kind]}
+            </span>
             {#if row.provider ?? row.site}<span>{row.provider ?? row.site}</span>{/if}
             {#if row.zoom != null}<span>z{Math.round(row.zoom)}</span>{/if}
             {#if spread(row)}
@@ -209,6 +355,15 @@
             </section>
           {/if}
           <p class="acts">
+            {#if row.kind === 'place' && onmove}
+              <button
+                type="button"
+                class="icon-act"
+                aria-label="Move place"
+                title={movedInProof(row) ? 'A proof states this point: open it to move the point' : 'Pick this place up and put it down elsewhere'}
+                onclick={(event) => onmove(row, { x: event.clientX, y: event.clientY })}
+              ><Icon name="move" size={13} /></button>
+            {/if}
             {#if row.kind === 'place' && ondelete}
               <button type="button" class="icon-act danger" title="Delete case place" aria-label="Delete case place" onclick={() => ondelete(row)}>
                 <Icon name="trash" size={13} />
@@ -220,14 +375,28 @@
                 <Icon name={row.kind === 'comparison' ? 'compare' : row.kind === 'view' ? 'horizon' : 'edit'} size={13} />
               </button>
             {/if}
+            {#if row.kind === 'place' && oncolour}
+              <button
+                type="button"
+                class="icon-act"
+                class:on={colouring === rowKey(row)}
+                aria-label="Place colour"
+                aria-expanded={colouring === rowKey(row)}
+                title="The colour of this place on the map"
+                onclick={(event) => {
+                  event.stopPropagation();
+                  colouring = colouring === rowKey(row) ? null : rowKey(row);
+                }}
+              ><span class="colour-dot" style:background={colourOf(row)}></span></button>
+            {/if}
             {#if row.kind === 'place' && ontrace}
               <button
                 type="button"
                 class="icon-act"
-                aria-label={`${row.footprint ? 'Retrace' : 'Trace'} footprint`}
+                aria-label={`${row.footprint ? 'Edit' : 'Trace'} footprint`}
                 onclick={() => ontrace(row)}
                 title={row.footprint
-                  ? 'Draw this shape again on the map'
+                  ? 'Move, add or remove its corners on the map'
                   : 'Draw the area this place really covers'}
               ><Icon name="polygon" size={13} /></button>
             {/if}
@@ -254,6 +423,12 @@
               >Full image <Icon name="external" size={10} /></a>
             {/if}
           </p>
+          {#if row.kind === 'place' && oncolour && colouring === rowKey(row)}
+            <div class="colours">
+              <LayerStylePalette label="Place" colour={colourOf(row)} point={false}
+                onpick={({ colour }) => recolour(row, colour)} />
+            </div>
+          {/if}
         </div>
       </div>
     {/each}
@@ -285,6 +460,61 @@
   .stack {
     display: flex;
     flex-direction: column;
+  }
+  .stack:empty {
+    display: none;
+  }
+  /* the work filed on a point, under the file that plays there */
+  .stack.under {
+    border-top: 1px solid var(--border);
+  }
+  .file {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 0;
+  }
+  /* the picture whole, letterboxed, at the width of the card. Laid over the stage
+     rather than sized by percentages, which a grid row of no set height never
+     resolves: a tall video then took its own height and was cut to its middle */
+  .stage {
+    position: relative;
+    border-radius: var(--r-sm);
+    background: #000;
+    overflow: hidden;
+  }
+  .stage video,
+  .stage img {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .file-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+  }
+  .file-title {
+    flex: 1;
+    min-width: 0;
+    cursor: default;
+  }
+  .file-title:hover {
+    color: var(--text-1);
+  }
+  .walk {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+  }
+  .count {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
   }
   /* two entries fit; past that the popup scrolls rather than growing off-map */
   .stack.scrolls {
@@ -437,6 +667,9 @@
   .icon-act { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); cursor: pointer; }
   .icon-act:hover { color: var(--accent); background: var(--bg-3); }
   .icon-act.danger:hover { color: var(--danger); }
+  .icon-act.on { background: var(--bg-3); }
+  .colour-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1.5px #141414, 0 0 0 2.5px rgba(255, 255, 255, 0.35); }
+  .colours { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
   .acts > .link { margin-left: 4px; }
   .link {
     display: inline-flex;

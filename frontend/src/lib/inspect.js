@@ -175,6 +175,46 @@ export function videoSeed(filters, videoAdjust) {
 const paramName = (f) => f.params[0]?.name ?? 'amount';
 const defaultOf = (f) => f.params[0]?.default ?? 0;
 
+/**
+ * Where a range slider's thumb sits for a value, and the value for a thumb.
+ *
+ * Most sliders spread min..max evenly. A `centred` one (brightness, 0 to ×4) puts
+ * its default mid-travel: the lower half runs evenly to it one step a notch, and
+ * the upper half starts at that same pace and quickens towards max. So ×1.05 is
+ * as easy to set as on the old 0–2 slider, ×2 sits at three quarters and ×4 at
+ * the end. The value stays the real factor, rounded to the param's step; only the
+ * thumb's position is curved.
+ */
+export function sliderTravel(p) {
+  if (p?.travel !== 'centred') {
+    return { min: p?.min, max: p?.max, step: p?.step, toValue: Number, toPosition: (v) => v };
+  }
+  const step = p.step || 0.01;
+  const mid = p.default;
+  const low = mid - p.min; // value run of the lower half
+  const curve = p.max - mid - low; // what the upper half adds over an even run
+  const half = Math.round(low / step); // notches per half
+  const decimals = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
+  const snap = (v) => Number((Math.round(v / step) * step).toFixed(decimals));
+  return {
+    min: 0,
+    max: 2 * half,
+    step: 1,
+    toValue(position) {
+      const at = Math.min(2 * half, Math.max(0, Number(position) || 0));
+      if (at <= half) return snap(p.min + (at / half) * low);
+      const s = at / half - 1;
+      return Math.min(p.max, snap(mid + low * s + curve * s * s));
+    },
+    toPosition(value) {
+      const v = Math.min(p.max, Math.max(p.min, Number(value ?? mid)));
+      if (v <= mid) return Math.round(((v - p.min) / low) * half);
+      const s = curve ? (Math.sqrt(low * low + 4 * curve * (v - mid)) - low) / (2 * curve) : (v - mid) / low;
+      return Math.round(half * (1 + s));
+    },
+  };
+}
+
 /** Build the live-preview CSS `filter` + `transform` strings from slider values. */
 export function previewStyle(filters, values) {
   values = values ?? {};
@@ -209,6 +249,14 @@ export function buildOps(filters, values, crop = null) {
     ops.push({ op: id, params: { [paramName(f)]: values[id] } });
   }
   return ops;
+}
+
+/**
+ * The filters Inspect's sliders drive, out of `/api/inspect/ops`: `crop` is the
+ * interactive box, `rotate` a view-only turn and `remap` what auto-stitch solves.
+ */
+export function sliderFilters(filters) {
+  return (filters ?? []).filter((f) => !['crop', 'rotate', 'remap'].includes(f.id));
 }
 
 /** Build the full recipe for a captured frame, including its video orientation. */
@@ -270,13 +318,22 @@ function basisToPoints(p) {
 }
 
 /**
- * CSS `matrix3d(...)` mapping the box (0,0)-(w,h) onto `quad`
+ * CSS transform mapping the box (0,0)-(w,h) onto `quad`
  * (4 points: TL, TR, BR, BL, in the same pixel space as the element's parent).
+ *
+ * A quad a hand never bent (moved, scaled, turned, or laid by a stitch) is a 2D
+ * `matrix(...)`; only a pulled corner needs `matrix3d(...)`. A 3D transform gives
+ * the piece a GPU layer of its own, and a seam's clip one more, so sixteen
+ * panorama frames drawn in 3D filled the GPU and the browser painted black.
  */
-export function quadMatrix3d(w, h, quad) {
+export function quadTransform(w, h, quad) {
   const src = [[0, 0], [w, 0], [w, h], [0, h]];
   let H = mul(basisToPoints(quad), adj(basisToPoints(src)));
   H = H.map((x) => x / H[8]);
+  // how far the perspective bends the box: under 1e-4, a piece 10 000 px across moves under a pixel
+  if (Math.abs(H[6]) * w + Math.abs(H[7]) * h < 1e-4) {
+    return `matrix(${[H[0], H[3], H[1], H[4], H[2], H[5]].join(',')})`;
+  }
   const t = [
     H[0], H[3], 0, H[6],
     H[1], H[4], 0, H[7],
@@ -300,6 +357,38 @@ export function quadMapUnit(quad, pts) {
     const p = mulV(H, [u, v, 1]);
     return [p[0] / p[2], p[1] / p[2]];
   });
+}
+
+/**
+ * Where a canvas point falls in a piece's own unit square (u,v, TL origin): the
+ * inverse of `quadMapUnit`. A point off the piece lands outside 0..1, and a point
+ * past its horizon, where the warp folds over, answers null.
+ */
+export function quadUnitAt(quad, [x, y]) {
+  const H = mul(basisToPoints(quad), adj(basisToPoints(_UNIT)));
+  const p = mulV(adj(H), [x, y, 1]);
+  if (!p[2] || !Number.isFinite(p[2])) return null;
+  return [p[0] / p[2], p[1] / p[2]];
+}
+
+/**
+ * The view that shows the pieces whole, `pad` screen pixels from the pane's edges:
+ * `{ zoom, x, y }` as the canvas reads it, `zoom` 1 being the canvas fitted in the
+ * pane. No piece, or no pane yet, is the canvas fitted.
+ */
+export function fitView(quads, pane, canvas, pad = 28) {
+  const box = quadsBounds(quads ?? []);
+  const fit = Math.min(pane.width / canvas.width, pane.height / canvas.height, 1) || 1;
+  if (!box || !(pane.width > 0) || !(pane.height > 0)) return { zoom: 1, x: 0, y: 0 };
+  const room = (side, size) => Math.max(1, side - 2 * pad) / Math.max(size, 1);
+  const wanted = Math.min(room(pane.width, box.width), room(pane.height, box.height));
+  const zoom = Math.min(8, Math.max(0.2, wanted / fit));
+  const scale = fit * zoom;
+  return {
+    zoom,
+    x: (pane.width - box.width * scale) / 2 - box.minX * scale,
+    y: (pane.height - box.height * scale) / 2 - box.minY * scale,
+  };
 }
 
 /**
@@ -560,13 +649,30 @@ export const COLLAGE_MAX_EXPORT_PIXELS = 40_000_000;
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
 /**
- * The size a collage exports at: its pieces' bounds, enlarged until the sharpest
- * piece is back at its own pixels, so what was placed small on the canvas does not
- * come out small. Held under `COLLAGE_MAX_DIM` a side and `COLLAGE_MAX_EXPORT_PIXELS`
- * in all; `capped` says the limit, not the pieces, set the size.
+ * The pieces' bounds within a collage's cut (lib/collageCut.js), as `collageBounds`
+ * gives them: what its picture shows. Null when the frame holds none of the pieces.
  */
-export function exportFrame(nodes) {
-  const b = collageBounds(nodes);
+export function cutBounds(nodes, clip) {
+  const b = quadsBounds(nodes.map((n) => n.quad));
+  if (!b) return null;
+  const minX = Math.max(b.minX, clip.x);
+  const minY = Math.max(b.minY, clip.y);
+  const width = Math.min(b.maxX, clip.x + clip.w) - minX;
+  const height = Math.min(b.maxY, clip.y + clip.h) - minY;
+  if (!(width > 0 && height > 0)) return null;
+  return { minX, minY, width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
+}
+
+/**
+ * The size a collage exports at: its pieces' bounds, cut to its frame when it has
+ * one (`clip`), enlarged until the sharpest piece is back at its own pixels, so what
+ * was placed small on the canvas does not come out small. Held under
+ * `COLLAGE_MAX_DIM` a side and `COLLAGE_MAX_EXPORT_PIXELS` in all; `capped` says the
+ * limit, not the pieces, set the size. Null when the frame holds none of the pieces.
+ */
+export function exportFrame(nodes, clip = null) {
+  const b = clip ? cutBounds(nodes, clip) : collageBounds(nodes);
+  if (!b) return null;
   let wanted = 1;
   for (const n of nodes) {
     const [p0, p1, p2, p3] = n.quad;
@@ -631,6 +737,75 @@ export function stitchCanvas(canvas, current) {
   const width = clampCollageDim(canvas?.width, current.width);
   const height = clampCollageDim(canvas?.height, current.height);
   return { width, height, scale: Math.min(width / current.width, height / current.height) };
+}
+
+/** How deep a piece is followed through pictures composed from other pieces, as the server does. */
+const COMPOSED_DEPTH = 3;
+
+/**
+ * The one video a collage is cut from, and the stretch of it its pieces span:
+ * `{ path, from, to, times }` in seconds, the times sorted, or null when a piece is
+ * a picture of its own or comes from another file. A piece is the video at an
+ * instant, or a picture `origin(path)` reads back: a frame saved from the video,
+ * `{ video, time }`, the video itself, `{ video, time: null }`, or a picture composed
+ * from pieces of its own, `{ pieces: [{ path, time }] }`, such as a straightened
+ * collage, which stands for those pieces (`engine/scenes._collage_video`). A single
+ * instant reads `from === to`. Pieces that all come from one video with no instant
+ * recorded still belong to it, at no instant: `times` is empty, `from` and `to` null.
+ */
+export function collageVideo(nodes, origin = () => null) {
+  if (!nodes?.length) return null;
+  const found = piecesVideo(nodes.map((n) => n.save), origin, 0);
+  if (!found) return null;
+  const times = found.times.sort((a, b) => a - b);
+  return { path: found.path, from: times[0] ?? null, to: times.at(-1) ?? null, times };
+}
+
+function piecesVideo(pieces, origin, depth) {
+  let path = null;
+  const times = [];
+  // a piece names its video, at an instant when one is known
+  const take = (video, time) => {
+    if (!video || (path && video !== path)) return false;
+    path = video;
+    if (Number.isFinite(time)) times.push(time);
+    return true;
+  };
+  for (const piece of pieces) {
+    if (piece?.time != null) {
+      if (!take(piece.path, Number(piece.time))) return null;
+      continue;
+    }
+    const at = origin(piece?.path);
+    if (at?.pieces) {
+      const inner = depth < COMPOSED_DEPTH && at.pieces.length ? piecesVideo(at.pieces, origin, depth + 1) : null;
+      if (!inner || !take(inner.path, null) || !inner.times.every((time) => take(inner.path, time))) return null;
+    } else if (!take(at?.video, at?.time == null ? null : Number(at.time))) {
+      return null;
+    }
+  }
+  return path ? { path, times } : null;
+}
+
+/**
+ * What a case file says it was made from, for `collageVideo`: a video is itself,
+ * `{ video, time: null }`; a frame Inspect saved from a video, `{ video, time }`; a
+ * picture composed from pieces (a collage's export, a straightened collage),
+ * `{ pieces }`, each at the instant it recorded, or at none when it was filed before
+ * the instants were (`engine/scenes._composed_pieces`). Anything else answers null.
+ */
+export function mediaOrigin(item) {
+  if (item?.kind === 'video' && typeof item.path === 'string' && item.path) return { video: item.path, time: null };
+  const src = item?.source;
+  if (src?.type !== 'inspect') return null;
+  if (src.op === 'frame' && typeof src.from === 'string' && Number.isFinite(src.time)) {
+    return { video: src.from, time: src.time };
+  }
+  if (src.op === 'collage' && Array.isArray(src.sources) && src.sources.length) {
+    const times = Array.isArray(src.times) && src.times.length === src.sources.length ? src.times : [];
+    return { pieces: src.sources.map((path, i) => ({ path, time: times[i] ?? null })) };
+  }
+  return null;
 }
 
 /** A sensible starting quad: the image scaled to fit `maxW`, placed at (ox, oy). */

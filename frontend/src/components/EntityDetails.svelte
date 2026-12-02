@@ -43,6 +43,8 @@
   import { pollWhile } from '../lib/poll.js';
   import { canStateSource, sourceProblem } from '../lib/statedSource.js';
   import { deletedToast, FILE_BACKED, RESTORABLE } from '../lib/trash.js';
+  import { postTarget, proofPostLines } from '../lib/post.js';
+  import { verifyLinks } from '../lib/maplinks.js';
   import Icon from './Icon.svelte';
   import SubjectActions from './SubjectActions.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -55,6 +57,8 @@
   import EntityImages from './EntityImages.svelte';
   import EntityTime from './EntityTime.svelte';
   import EntitySummary from './EntitySummary.svelte';
+  import NoteCitations from './NoteCitations.svelte';
+  import { citeInNote } from '../lib/notes/noteDock.svelte.js';
 
   let {
     entityId,
@@ -113,6 +117,19 @@
 
   // ── resolved listing item (media/satellite) + editable fields ──────────────
   let infoData = $state(null);
+  // Where the capture's imagery can be checked outside the app: its point at its Wayback
+  // release, or on its Sentinel pass's day, as a printed note's sources list it.
+  const verify = $derived(
+    entity?.type === 'capture' && infoData
+      ? verifyLinks({
+          provider: infoData.provider,
+          lat: infoData.lat,
+          lon: infoData.lon,
+          zoom: infoData.zoom,
+          day: infoData.imagery_date ? `${infoData.imagery_date}${infoData.imagery_exact === false ? '~' : ''}` : '',
+        })
+      : [],
+  );
   let infoLoading = $state(false);
   let infoTitle = $state('');
   let infoNotes = $state('');
@@ -579,26 +596,18 @@
   let confirmState = $state(null);
   let confirmBusy = $state(false);
 
-  async function askDeleteEverywhere() {
+  function askDeleteEverywhere() {
     const e = entity;
     if (!e) return;
-    // The authoritative plan is the backend's; the preview reads its dependents
-    // endpoint rather than mirroring the whole graph client-side.
-    let consequences = { cascade: [], tombstone: [] };
-    try {
-      consequences = await api.get(
-        `/api/cases/${caseState.current.id}/entities/${e.id}/dependents`
-      );
-    } catch {
-      /* no preview — the delete still enforces the plan server-side */
-    }
+    // The authoritative plan is the backend's; the dialog asks it what the delete
+    // touches rather than mirroring the whole graph client-side.
     confirmState = {
       title: 'Delete everywhere?',
       message: `“${e.label}” will be removed from the case and its tool.`,
       detail: FILE_BACKED.has(e.type)
         ? 'Moves the item and its files to the case trash.'
         : 'Moves the item to the case trash.',
-      consequences,
+      impact: { caseId: caseState.current.id, ids: [e.id] },
       restorable: RESTORABLE,
       action: async () => {
         const caseId = caseState.current.id;
@@ -737,6 +746,17 @@
       {#if entity.provenance?.at}
         <div class="info-row"><span class="info-k">Created</span><span class="mono">{entity.provenance.at.slice(0, 10)}</span></div>
       {/if}
+      <!-- Where a post about this proof went out, as Post was told (`api/drafts.py`). A
+           record of the post, not a source: it says nothing of where the proof came from. -->
+      {#if entity.type === 'proof' && Array.isArray(entity.attrs?.posted)}
+        {#each proofPostLines(entity.attrs.posted) as one, i (i)}
+          <div class="info-row posted">
+            <span class="info-k">Posted</span>
+            <span>{`on ${postTarget(one.site).label}`}{#if one.day}{` · ${one.day}`}{/if}{#if one.url}{' · '}<a
+              class="mono src" href={one.url} target="_blank" rel="noreferrer" title="Open the post">{one.url.replace(/^https:\/\//, '')}</a>{/if}</span>
+          </div>
+        {/each}
+      {/if}
       {#if entity.type === 'media' && infoData}
         <div class="info-row"><span class="info-k">Kind</span><span>{infoData.kind}</span></div>
         <div class="info-row"><span class="info-k">Size</span><span>{fmtSize(infoData.size)}</span></div>
@@ -780,6 +800,12 @@
         {/if}
         {#if infoData?.imagery_date}
           <div class="info-row"><span class="info-k">Imagery</span><span class="mono">{infoData.imagery_date}</span></div>
+        {/if}
+        {#if verify.length}
+          <div class="info-row">
+            <span class="info-k">Verify on</span>
+            <span>{#each verify as link, at (link.url)}{#if at}, {/if}<a class="src" href={link.url} target="_blank" rel="noreferrer">{link.label}</a>{/each}</span>
+          </div>
         {/if}
         {#if infoData?.source_url}
           <div class="info-row">
@@ -871,6 +897,7 @@
 
     {#if tab === 'connections'}
       <div class="case-layout">
+        <NoteCitations caseId={caseState.current.id} entityId={entity.id} onopened={() => onclose?.()} />
         {#if canRelate || canMention || claimRelations.length || hasRelations || lineageCount || placedPoints.length}
           <section class="connections">
             <div class="card-head connections-head"><h3>Connections</h3></div>
@@ -1142,6 +1169,15 @@
           <Icon name="crosshair" size={13} /> Go to coords
         </button>
       {/if}
+      {#if entity.type !== 'note'}
+        <button
+          class="btn btn-ghost btn-sm"
+          title="Put it in the note being written, at its cursor"
+          onclick={() => { citeInNote(entity, { tool: uiState.tool }); toast('Cited in the note', 'ok', 1600); }}
+        >
+          <Icon name="at" size={13} /> Cite in note
+        </button>
+      {/if}
       <!-- Offered wherever an entity is read, which is the point: the panel opens off
            a row, a map mark and a media tile alike, and every one of them is a place
            somebody wants to ask *what is this connected to*. The drawing answers that
@@ -1212,7 +1248,7 @@
     title={confirmState.title}
     message={confirmState.message}
     detail={confirmState.detail}
-    consequences={confirmState.consequences}
+    impact={confirmState.impact}
     restorable={confirmState.restorable}
     confirmLabel="Delete everywhere"
     tone="default"

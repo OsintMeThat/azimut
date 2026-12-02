@@ -11,10 +11,10 @@
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { api } from '../lib/api.js';
-import { prefs, templatesState } from '../lib/state.svelte.js';
+import { prefs, templatesState, uiState } from '../lib/state.svelte.js';
 
-// The template editors reach Konva through the composer; nothing here draws.
-vi.mock('konva', () => ({ default: {} }));
+// The proof-template editor draws its sample page; here onto a stand-in that keeps the nodes.
+vi.mock('konva', async () => ({ default: (await import('../lib/konva.fixture.js')).FakeKonva }));
 
 vi.mock('../lib/api.js', () => ({
   api: {
@@ -59,13 +59,12 @@ function settingsBlob() {
     post_target: 'x',
     post_template: '',
     update_check_on_start: true,
-    proof_place_auto: true,
   };
 }
 
 const { default: Settings } = await import('./Settings.svelte');
 
-const TABS = ['general', 'publishing', 'imagery', 'templates', 'icons', 'extension', 'storage', 'system'];
+const TABS = ['general', 'publishing', 'website', 'imagery', 'templates', 'icons', 'extension', 'storage', 'system'];
 
 let live = null;
 
@@ -101,8 +100,49 @@ describe('the settings pane', () => {
     for (const [index] of TABS.entries()) {
       rail()[index].click();
       flushSync();
-      expect(pane().querySelectorAll('section.group, .workspace-folder').length).toBeGreaterThan(0);
+      // a section of groups, or the Website hub of cards
+      expect(pane().querySelectorAll('section.group, .workspace-folder, .hub .hub-card').length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('a settings backup restored', () => {
+  it('says what it brought back, the site logo among the pictures', async () => {
+    rail()[TABS.indexOf('storage')].click();
+    flushSync();
+    api.post.mockImplementationOnce(async () => ({ imported: ['site_title', 'site_stats'], templates: 1, signature: true, site_logo: true,
+      report_signature: false, icons: 0 }));
+    const input = pane().querySelector('input[type="file"][accept*="json"]');
+    const file = new File([JSON.stringify({ settings: { site_title: 'Octo Desk' } })], 'azimut-settings.json', { type: 'application/json' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(uiState.toasts.map((entry) => entry.message)).toContain(
+      'Backup restored: 2 settings, 1 template, logo, site logo'));
+    expect(api.post).toHaveBeenCalledWith('/api/settings/import', { settings: { site_title: 'Octo Desk' } });
+    uiState.toasts.splice(0);
+  });
+});
+
+describe('a tab asked for from elsewhere', () => {
+  it('opens on Website, where the export dialogs send the analyst to set GitHub Pages or WordPress up', () => {
+    uiState.tool = 'settings';
+    uiState.settingsTab = 'website';
+    flushSync();
+    expect(rail().find((node) => node.classList.contains('active')).textContent.trim()).toBe('Website');
+    expect(pane().textContent).toContain('Publish your notes as a simple website');
+    expect(uiState.settingsTab).toBeNull();
+    uiState.tool = 'satellite';
+  });
+
+  it('opens on the panel of Website that is named after it, as the publish dialog names Identity', () => {
+    uiState.tool = 'settings';
+    uiState.settingsTab = 'website:identity';
+    flushSync();
+    expect(rail().find((node) => node.classList.contains('active')).textContent.trim()).toBe('Website');
+    expect(pane().querySelector('[role="tab"][aria-selected="true"]').textContent.trim()).toBe('Identity');
+    expect(pane().querySelector('#hub-panel-identity').hidden).toBe(false);
+    expect(uiState.settingsTab).toBeNull();
+    uiState.tool = 'satellite';
   });
 });
 
@@ -135,10 +175,93 @@ describe('each section', () => {
     prefs.quality3d = 'full';
   });
 
-  it('Publishing states the mention and signature controls', () => {
+  it('Publishing states the mention, who a report is from, and the proofs\' handle', () => {
     const text = show('publishing');
-    expect(text).toContain('Geo Report');
-    expect(text).toContain('Signature');
+    expect([...pane().querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Post', 'In reports', 'Styles', 'On proofs']);
+    for (const words of ['Logo', 'Name', 'Role', 'Organisation', 'Signature', 'Your account handle']) expect(text).toContain(words);
+    // each field says what it takes, in the tool
+    expect(text).toContain('at most 80 characters');
+    expect(text).toContain('up to 1 MB');
+  });
+
+  it('Website is the hub of the site: a bar of panels, wider than the other sections, and in them the site, where a note goes, the readers, the update and the legal notice', () => {
+    const text = show('website');
+    expect([...pane().querySelectorAll('[role="tab"]')].map((node) => node.textContent.trim())).toEqual(
+      ['Overview', 'Identity', 'Hosting', 'Articles', 'Categories', 'Readers', 'Upkeep', 'Make it yours', 'WordPress']);
+    for (const words of ['Site name', 'Tagline', 'Made with Azimut', 'GitHub Pages', 'Count readers', 'Update the site', 'Limits', 'Start a Legal notice page',
+      'Start a Privacy page', 'Who writes what', 'Your own home page']) {
+      expect(text).toContain(words);
+    }
+    expect(pane().classList.contains('wide')).toBe(true);
+    rail()[TABS.indexOf('general')].click();
+    flushSync();
+    expect(pane().classList.contains('wide')).toBe(false);
+  });
+
+  it('Website saves the site under its own keys, as preferences', async () => {
+    show('website');
+    api.put.mockImplementation(async (path, patch) => ({ ...settingsBlob(), ...patch }));
+    api.put.mockClear();
+    const title = pane().querySelector('input[maxlength="120"]');
+    title.value = ' Open  Desk ';
+    title.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(prefs.siteTitle).toBe('Open Desk'));
+    expect(api.put).toHaveBeenCalledWith('/api/settings/prefs', { site_title: 'Open Desk' });
+    api.put.mockImplementation(async () => settingsBlob());
+    prefs.siteTitle = '';
+  });
+
+  it('Publishing shows the mention a Bluesky post will take, and saves it only once edited', async () => {
+    show('publishing');
+    const field = () => pane().querySelector('input[aria-label="Mention on Bluesky"]');
+    prefs.postMention = '@GeoConfirmed';
+    prefs.postMentionBluesky = null;
+    flushSync();
+    // not chosen: GeoConfirmed's own handle there, shown as what will be used
+    expect(field().value).toBe('@geoconfirmed.org');
+    prefs.postMention = '@desk';
+    flushSync();
+    expect(field().value).toBe('@desk');
+
+    api.put.mockImplementation(async (path, patch) => ({ ...settingsBlob(), post_mention: '@desk', ...patch }));
+    api.put.mockClear();
+    field().value = '';
+    field().dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(prefs.postMentionBluesky).toBe(''));
+    expect(api.put).toHaveBeenCalledWith('/api/settings/prefs', { post_mention_bluesky: '' });
+    flushSync();
+    // emptied is no mention, which the field keeps saying rather than going back to the X one
+    expect(field().value).toBe('');
+    expect(field().getAttribute('title')).toBeTruthy();
+    api.put.mockImplementation(async () => settingsBlob());
+    prefs.postMention = '@GeoConfirmed';
+    prefs.postMentionBluesky = null;
+  });
+
+  it('Publishing keeps who signs a report, one line each, and the signature picture beside the logo', async () => {
+    show('publishing');
+    api.put.mockImplementation(async (path, patch) => ({ ...settingsBlob(), ...patch }));
+    api.put.mockClear();
+    const field = (label) => [...pane().querySelectorAll('label.row')].find((row) => row.textContent.includes(label)).querySelector('input');
+    expect(field('Name').maxLength).toBe(80);
+    field('Name').value = '  A.   Analyst ';
+    field('Name').dispatchEvent(new Event('change', { bubbles: true }));
+    await Promise.resolve();
+    expect(api.put).toHaveBeenCalledWith('/api/settings/prefs', { report_name: 'A. Analyst' });
+    await vi.waitFor(() => expect(prefs.reportName).toBe('A. Analyst'));
+
+    api.post.mockClear();
+    const signature = [...pane().querySelectorAll('.row')].find((row) => row.querySelector('.row-label')?.textContent.trim().startsWith('Signature'));
+    const input = signature.querySelector('input[type="file"]');
+    Object.defineProperty(input, 'files', { value: [new File(['png'], 'hand.png', { type: 'image/png' })], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(prefs.signatureSet).toBe(true));
+    expect(api.post.mock.calls[0][0]).toBe('/api/settings/report-signature');
+    flushSync();
+    expect(signature.querySelector('img').getAttribute('src')).toMatch(/^\/api\/notes\/pictures\/my-signature\?v=\d+$/);
+    api.put.mockImplementation(async () => settingsBlob());
+    prefs.reportName = '';
+    prefs.signatureSet = false;
   });
 
   it('Imagery draws one card per key, basemap or layer', () => {
@@ -250,14 +373,34 @@ describe('post templates', () => {
     prefs.postTemplate = '';
   });
 
+  const startMenu = () => document.querySelector('.float-menu[aria-label="New post template"]');
+  const pickStart = (label) => click([...startMenu().querySelectorAll('.fm-item')].find((b) => b.textContent.trim() === label));
+
   it('offers starting layouts for a new template, and not for one that exists', () => {
-    click(pane().querySelectorAll('.group')[1].querySelector(':scope > button'));
+    click(pane().querySelector('[data-new-post-template]'));
+    pickStart('Classic');
     expect(startFrom()).not.toBeNull();
     click(editor().querySelector('.btn-ghost:not(.btn-sm)')); // Cancel
 
     click(inRow('Classic', 'Edit'));
     expect(editor()).not.toBeNull();
     expect(startFrom()).toBeNull();
+  });
+
+  it('starts a template of the kind picked, on that kind\'s layout, and saves it with its kind', async () => {
+    click(pane().querySelector('[data-new-post-template]'));
+    pickStart('Text and source');
+    expect(editor().querySelector('.pe-kind').textContent.trim()).toBe('Free post');
+    expect(editor().querySelector('textarea.body').value).toBe('#description\n\n#date\n\n#mention\n\nSource: #source');
+    editor().querySelector('.tpl-title').value = 'Free one';
+    editor().querySelector('.tpl-title').dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    click([...editor().querySelectorAll('button')].find((b) => b.textContent.includes('Save template')));
+    await settle();
+    expect(api.post).toHaveBeenCalledWith('/api/templates/post', expect.objectContaining({
+      name: 'Free one',
+      data: expect.objectContaining({ kind: 'free', mediaEnabled: false }),
+    }));
   });
 
   it('opens a copy of a template under its own name, to be saved as a new one', async () => {
@@ -334,6 +477,92 @@ describe('post templates', () => {
     expect(api.del).toHaveBeenCalledWith('/api/templates/post/po_1');
     expect(api.put).not.toHaveBeenCalled();
     expect(prefs.postTemplate).toBe('po_2');
+  });
+});
+
+describe('proof templates', () => {
+  const HOUSE = { id: 'pf_1', name: 'House', data: { bg: '#000000', layout: 'free' } };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const click = (el) => {
+    el.click();
+    flushSync();
+  };
+  const section = () => pane().querySelector('[data-guide="settings.proof-templates"]');
+  const editor = () => document.querySelector('.tpl-modal');
+  const cards = () => [...document.querySelectorAll('.pts-card')];
+  const footButton = (text) => [...editor().querySelectorAll('.tpl-modal-foot button')].find((b) => b.textContent.trim() === text);
+
+  beforeEach(async () => {
+    await settle();
+    templatesState.proof = [HOUSE];
+    api.put.mockImplementation(async (path, patch) => ({ ...settingsBlob(), ...patch }));
+    api.put.mockClear();
+    api.post.mockClear();
+    api.del.mockClear();
+    rail()[TABS.indexOf('templates')].click();
+    flushSync();
+  });
+
+  afterEach(() => {
+    if (editor()) click(footButton('Cancel'));
+    api.put.mockImplementation(async () => settingsBlob());
+    templatesState.proof = [];
+    prefs.proofTemplate = '';
+  });
+
+  it('starts a new one from a choice of starts, each named and said in a line', () => {
+    click(section().querySelector(':scope > button'));
+    expect(editor().querySelector('h3').textContent).toBe('New proof template');
+    expect(cards().map((card) => card.querySelector('.pts-name').textContent))
+      .toEqual(['Blank', 'Free layout', 'Grid with a legend', 'Before and after', 'Stacked for a post', 'Pictures only']);
+    expect(footButton('Save template')).toBeUndefined();
+    expect(api.post).not.toHaveBeenCalled(); // nothing is stored by looking
+  });
+
+  it('opens the editor on the start picked, under its name, and can go back to the others', async () => {
+    click(section().querySelector(':scope > button'));
+    click(cards().find((card) => card.dataset.starter === 'free'));
+    expect(editor().querySelector('.tpl-title').value).toBe('Free layout');
+    expect(editor().querySelector('.pte')).not.toBeNull();
+
+    click(footButton('Other starts'));
+    expect(cards()).toHaveLength(6);
+    click(cards().find((card) => card.dataset.starter === 'blank'));
+    expect(editor().querySelector('.tpl-title').value).toBe('');
+  });
+
+  it('saves the start as a new template, which is put in the list then and only then', async () => {
+    click(section().querySelector(':scope > button'));
+    click(cards().find((card) => card.dataset.starter === 'pair'));
+    api.post.mockResolvedValueOnce({ id: 'pf_new', name: 'Before and after', data: {} });
+    click(footButton('Save template'));
+    await settle();
+    const [url, body] = api.post.mock.calls[0];
+    expect(url).toBe('/api/templates/proof');
+    expect(body).toMatchObject({ id: null, name: 'Before and after' });
+    expect(body.data).toMatchObject({ bg: '#ffffff', footerCoords: true, footerCredits: true, sceneBadge: false });
+  });
+
+  it('opens an existing one straight in the editor, with no starts', () => {
+    click([...section().querySelectorAll('button')].find((b) => b.textContent.trim() === 'Edit'));
+    expect(cards()).toHaveLength(0);
+    expect(editor().querySelector('.tpl-title').value).toBe('House');
+    expect(footButton('Other starts')).toBeUndefined();
+  });
+
+  it('saves the template New proof starts with, and forgets it when that template is deleted', async () => {
+    click(section().querySelector('button[aria-pressed]'));
+    await settle();
+    expect(api.put).toHaveBeenCalledWith('/api/settings/prefs', { proof_template: 'pf_1' });
+    expect(prefs.proofTemplate).toBe('pf_1');
+
+    flushSync();
+    click(section().querySelector('button[title="Delete"]'));
+    click([...document.querySelectorAll('[role="alertdialog"] button')].find((b) => b.textContent.trim() === 'Delete'));
+    await settle();
+    expect(api.del).toHaveBeenCalledWith('/api/templates/proof/pf_1');
+    expect(api.put).toHaveBeenLastCalledWith('/api/settings/prefs', { proof_template: '' });
+    expect(prefs.proofTemplate).toBe('');
   });
 });
 

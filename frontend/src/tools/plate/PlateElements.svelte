@@ -13,10 +13,12 @@
    *   there by default.
    * - While a step is shown, the list holds the day's elements and that step's, the
    *   step's marked; another step's elements wait on their own step.
+   * - **Layers**, its second tab, says where the maps get what they draw (`PlateLayers.svelte`).
    */
   import Icon from '../../components/Icon.svelte';
   import { KIND_LABELS, MAP_KINDS, bringTo, carryOn, dated, fillTokens, landingIn, listedOf, periodSaid, shownOn } from '../../lib/plate/page.js';
   import { momentLabel } from '../../lib/map/layerHistory.js';
+  import { mapName } from '../../lib/plate/source.js';
   import symbols from '../../lib/map/layerSymbols.json';
 
   let {
@@ -36,6 +38,10 @@
     onhide = null,
     /** `(id, { x, y })`: a right-click on a row, which opens the element's menu. */
     oncontext = null,
+    /** The tab shown: 'page' for what the page holds, 'layers' for where its maps get what they draw. */
+    tab = $bindable('page'),
+    /** The Layers tab's content; without it the list has no tabs. */
+    layers = null,
   } = $props();
 
   const ICONS = { map: 'satellite', inset: 'mapArea', legend: 'list', text: 'text', label: 'pin', arrow: 'arrowRight', scale: 'ruler',
@@ -61,11 +67,7 @@
 
   function describe(element) {
     if (element.name) return element.name;
-    if (element.kind === 'map' && element.of) return 'Detail map';
-    if (element.kind === 'map') {
-      const index = spec.elements.filter((item) => item.kind === 'map').indexOf(element);
-      return index ? `Map ${index + 1}` : 'Map';
-    }
+    if (element.kind === 'map') return mapName(spec, element);
     if (element.kind === 'video' && element.src) return element.src.split('/').pop();
     if (element.kind === 'symbol') return symbols.find((choice) => choice.id === element.symbol)?.label ?? KIND_LABELS.symbol;
     if (['text', 'label', 'arrow', 'zone'].includes(element.kind) && element.text) {
@@ -142,11 +144,24 @@
 
 <aside class="elements" aria-label="Elements" bind:this={asideEl}>
   <div class="head">
-    <h4>On the page <span class="count">{list.length}</span></h4>
+    {#if layers}
+      <div class="tabs" role="tablist" aria-label="The list">
+        <!-- the two halves carry no count, as Satellite's: the list under them is the count -->
+        <button type="button" role="tab" aria-selected={tab !== 'layers'} class:on={tab !== 'layers'} title={`What the page holds, top first: ${list.length}`} data-guide="plate.on-page"
+          onclick={() => (tab = 'page')}>On the page</button>
+        <button type="button" role="tab" aria-selected={tab === 'layers'} class:on={tab === 'layers'} data-guide="plate.layers"
+          title="Where the maps get what they draw: their ground and the case's layers" onclick={() => (tab = 'layers')}>Layers</button>
+      </div>
+    {:else}
+      <h4>On the page <span class="count">{list.length}</span></h4>
+    {/if}
     {#if onhide}
       <button type="button" class="mini shown" aria-label="Hide the list" title="Hide the list" onclick={onhide}><Icon name="chevronLeft" size={13} /></button>
     {/if}
   </div>
+  {#if layers && tab === 'layers'}
+    {@render layers()}
+  {:else}
   <ul class="list" class:sorting={!!dragged} bind:this={listEl}>
     {#each list as element, index (element.id)}
       <li class:drop-before={target === index} class:drop-after={target === list.length && index === list.length - 1}
@@ -161,7 +176,7 @@
             onclick={(event) => pick(event, element)} ondblclick={() => { naming = element.id; nameField = element.name || describe(element); }}
             title={MAP_KINDS.includes(element.kind) ? 'Maps stay under the page\'s writing. Double-click to name it.' : 'Double-click to name it'}>
             <Icon name={ICONS[element.kind] ?? 'square'} size={12} /><span class="row-name">{describe(element)}</span>
-            {#if element.step}<span class="tag step" title={element.carry ? 'On this step and the steps after it' : 'On this step only'}>Step</span>{/if}
+            {#if element.step}<span class="tag step" title={element.carry ? 'On this slide and the next ones' : 'On this slide only'}>Slide</span>{/if}
             {#if element.group}<span class="tag" title="Picked and moved with its group">G</span>{/if}
           </button>
           <button type="button" class="mini" class:on={element.hidden} aria-label={element.hidden ? `Show ${describe(element)}` : `Hide ${describe(element)}`}
@@ -176,7 +191,7 @@
   </ul>
 
   {#if playable}
-    <h4>Other days</h4>
+    <h4>Other days' annotations</h4>
     <label class="ghosts"><input type="checkbox" bind:checked={ghosts} /> Show them faintly</label>
     {#each otherDays as element (element.id)}
       <div class="other">
@@ -188,12 +203,20 @@
       <p class="note">What you add belongs to the day shown, and other days' annotations wait here to come back.</p>
     {/each}
   {/if}
+  {/if}
 </aside>
 
 <style>
   .elements { width: 100%; height: 100%; overflow-y: auto; padding: 6px 10px 14px; background: var(--bg-1); }
   .head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
   .head h4 { flex: 1; margin: 6px 0; }
+  /* the list's two halves as one control, as Satellite's Layers and Saved: one track split evenly */
+  .tabs { display: flex; flex: 1; gap: 3px; margin: 2px 0; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-0); }
+  .tabs button { display: flex; flex: 1; align-items: center; justify-content: center; min-width: 0; padding: 5px 6px; border-radius: var(--r-md);
+    color: var(--text-3); font-size: 12px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer;
+    transition: background .12s var(--ease), color .12s var(--ease); }
+  .tabs button:hover:not(.on) { background: var(--bg-3); color: var(--text-1); }
+  .tabs button.on { background: var(--bg-3); color: var(--text-1); box-shadow: var(--shadow-1); }
   h4 { margin: 12px 0 6px; color: var(--text-3); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
   .count { margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--bg-3); color: var(--text-2); font-weight: 600; letter-spacing: normal; }
   .list { list-style: none; margin: 0; padding: 0; }

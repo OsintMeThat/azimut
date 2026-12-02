@@ -1,18 +1,16 @@
 // @vitest-environment happy-dom
 /**
- * What the saved layer asks the map to draw, for the one kind of mark that has
- * no card: a located file.
- *
- * A photo is read by looking at it, so its mark plays the stack in the panel
- * instead of opening a card over the map. Everything filed on a point keeps its
- * card, which is what the rest of SavedPopup.test.js covers.
+ * What the saved layer asks the map to draw: every mark opens its card, a located
+ * file's included, where the file plays (SavedPopup.test.js covers the card).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 const drawn = [];
+const patched = [];
 const surface = {
   set: (shapes) => drawn.push(shapes),
+  patch: (id, change) => patched.push([id, change]),
   element: () => document.createElement('div'),
   closePopup: vi.fn(),
   clear: vi.fn(),
@@ -21,8 +19,10 @@ const surface = {
 vi.mock('../../lib/map/surface.js', () => ({ createSurface: () => surface }));
 
 const { default: SavedOverlay } = await import('./SavedOverlay.svelte');
+const { DROP, DROP_CARD_OFFSET, PLACE_RED, TEARDROP_CARD_OFFSET, placeMark } = await import('../../lib/mapMarkers.js');
 
-const engine = { getZoom: () => 16, on: () => () => {} };
+let zoomNow = 16;
+const engine = { getZoom: () => zoomNow, on: () => () => {} };
 let held = null;
 
 const media = (key, kind = 'image') => ({
@@ -56,13 +56,11 @@ afterEach(() => {
 });
 
 describe('a mark of located files', () => {
-  it('answers its own click with the stack, and opens no card', () => {
-    const onmedia = vi.fn();
-    const [mark] = draw([media('quay'), media('roof')], { onmedia });
-    expect(mark.popup).toBeUndefined();
-    mark.onClick();
-    expect(onmedia).toHaveBeenCalledTimes(1);
-    expect(onmedia.mock.calls[0][0].map((row) => row.id)).toEqual(['quay', 'roof']);
+  it('opens a card like every mark, where the stack plays', () => {
+    const [mark] = draw([media('quay'), media('roof')]);
+    expect(mark.onClick).toBeUndefined();
+    expect(mark.popup.className).toBe('saved-popup');
+    expect(mark.popup.offset).toBe(TEARDROP_CARD_OFFSET);
   });
 
   it('draws footage as footage and photographs as photographs', () => {
@@ -84,5 +82,95 @@ describe('a mark of located files', () => {
     const [mark] = draw([place, media('quay')]);
     expect(mark.onClick).toBeUndefined();
     expect(mark.popup).toBeTruthy();
+  });
+});
+
+describe('a place’s mark', () => {
+  it('is the drop every place mark is, in the place’s colour, the pin red without one', () => {
+    const [mark] = draw([{ ...place, color: '#1f77b4' }]);
+    expect(mark.html).toBe(placeMark({ colour: '#1f77b4' }).html);
+    expect(mark).toMatchObject({ className: 'saved-mark-wrap', size: DROP.size, anchor: DROP.anchor });
+    expect(mark.popup.offset).toBe(DROP_CARD_OFFSET);
+    const [red] = draw([place]);
+    expect(red.html).toContain(`fill="${PLACE_RED}"`);
+  });
+
+  it('counts a stack of places in its heart, and keeps the proof’s dot', () => {
+    const [mark] = draw([{ ...place, proofs: 1 }, { ...place, id: 'p2', key: 'p2' }]);
+    expect(mark.html).toBe(placeMark({ count: 2, worked: true }).html);
+  });
+
+  it('writes the place’s name under it only when Names is on, escaped', () => {
+    expect(draw([place])[0].html).not.toContain('saved-mark-name');
+    const [named] = draw([{ ...place, title: '<b>Quay</b>' }], { names: true });
+    expect(named.html).toContain('<span class="saved-mark-name">&lt;b&gt;Quay&lt;/b&gt;</span>');
+    const [stack] = draw([place, { ...place, id: 'p2', key: 'p2' }, { ...place, id: 'p3', key: 'p3' }], { names: true });
+    expect(stack.html).toContain('>3 places</span>');
+  });
+
+  it('names no file, whose mark says nothing under it', () => {
+    const [mark] = draw([media('quay')], { names: true });
+    expect(mark.html).not.toContain('saved-mark-name');
+  });
+});
+
+describe('a place’s traced area', () => {
+  const square = { type: 'Polygon', coordinates: [[[2, 48], [2.2, 48], [2.2, 48.2], [2, 48.2], [2, 48]]] };
+  const drawnShapes = (items, props = {}) => {
+    draw(items, props);
+    return drawn.at(-1).filter((shape) => shape.kind === 'geojson');
+  };
+
+  it('opens its place’s card when clicked, where no tool owns the map’s clicks', () => {
+    const [area] = drawnShapes([{ ...place, footprint: square }], { areas: true });
+    expect(area.style.interactive).toBe(true);
+    expect(typeof area.onClick).toBe('function');
+  });
+
+  it('leaves every click to the map while a tool is armed', () => {
+    const [area] = drawnShapes([{ ...place, footprint: square }], { areas: false });
+    expect(area.style.interactive).toBe(false);
+    expect(area.onClick).toBeUndefined();
+  });
+
+  it('wears the colour its place was given, and amber without one', () => {
+    expect(drawnShapes([{ ...place, footprint: square, color: '#1f77b4' }])[0].style.stroke).toBe('#1f77b4');
+    expect(drawnShapes([{ ...place, footprint: square }])[0].style.stroke).toBe('#f5a623');
+  });
+});
+
+describe('a zone', () => {
+  // about 220 m a side near Paris
+  const AREA = { type: 'Polygon', coordinates: [[[2.1, 48.1], [2.103, 48.1], [2.103, 48.102], [2.1, 48.102], [2.1, 48.1]]] };
+  const zone = { ...place, title: 'North quay', zone: true, footprint: AREA, lat: 48.101, lon: 2.1015 };
+  afterEach(() => (zoomNow = 16));
+
+  it('draws no pin on its point while its area shows, and its card opens on the point', () => {
+    const [mark] = draw([zone], { areas: true });
+    expect(mark.html).toContain('saved-zone-host');
+    expect(mark.html).not.toContain('saved-place-drop');
+    expect(mark.popup.offset).toBe(0);
+    const [area] = drawn.at(-1).filter((shape) => shape.kind === 'geojson');
+    expect(area.style).toMatchObject({ stroke: PLACE_RED, strokeWidth: 2, interactive: true });
+  });
+
+  it('puts its small square in once a zoom out leaves the area too small to see', () => {
+    zoomNow = 9;
+    const [mark] = draw([zone]);
+    expect(mark.className).toContain('tiny');
+    expect(mark.html).toContain('saved-zone-mark');
+    expect(mark.popup.offset).toBeGreaterThan(0);
+  });
+
+  it('writes its name on its point when Names is on', () => {
+    const [mark] = draw([zone], { names: true });
+    expect(mark.html).toContain('<span class="saved-mark-name">North quay</span>');
+  });
+
+  it('keeps the pin of a place whose precision was traced, and of a stack', () => {
+    const [traced] = draw([{ ...zone, zone: false }]);
+    expect(traced.html).toContain('saved-place-drop');
+    const [stack] = draw([zone, { ...place, id: 'p2', key: 'p2', lat: 48.101, lon: 2.1015 }]);
+    expect(stack.html).toContain('saved-place-drop');
   });
 });

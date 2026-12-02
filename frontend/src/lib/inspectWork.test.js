@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   categoryOf, collageSignature, collageSpec, frameRecord, frameSignature, isFiled, isPristine,
-  isUntouched, markRecord, missingPieces, videoSignature, workSpec,
+  isUntouched, markRecord, missingPieces, sceneRecord, videoSignature, workSpec,
 } from './inspectWork.svelte.js';
 
 const FILTERS = [
@@ -30,6 +30,24 @@ describe('what a work save writes', () => {
     expect(markRecord({ id: 'mk_2', time: 1 })).toEqual({ id: 'mk_2', time: 1, label: '' });
   });
 
+  it('keeps a video\'s scenes as a stretch and a trimmed label', () => {
+    expect(workSpec({ frames: [], scenes: [{ id: 'sc_1', start: 4, end: 9.5, label: '  bridge?  ', color: 'x' }] }).scenes)
+      .toEqual([{ id: 'sc_1', start: 4, end: 9.5, label: 'bridge?' }]);
+    expect(workSpec({ frames: [] }).scenes).toEqual([]);
+    expect(sceneRecord({ id: 'sc_2', start: 1, end: 2 })).toEqual({ id: 'sc_2', start: 1, end: 2, label: '' });
+    // an instant says it has no end rather than leaving the key out
+    expect(sceneRecord({ id: 'sc_3', start: 4 })).toEqual({ id: 'sc_3', start: 4, end: null, label: '' });
+  });
+
+  it('writes the moments after a scene\'s first only when it holds several, in the order the server writes them', () => {
+    const several = sceneRecord({ id: 'sc_1', start: 0, end: 7, label: 'Bridge', more: [{ start: 65, end: 72 }, { start: 80 }] });
+    expect(several).toEqual({ id: 'sc_1', start: 0, end: 7, label: 'Bridge', more: [{ start: 65, end: 72 }, { start: 80, end: null }] });
+    expect(Object.keys(several)).toEqual(['id', 'start', 'end', 'label', 'more']);
+    // one moment is written as it always was
+    expect(JSON.stringify(sceneRecord({ id: 'sc_2', start: 1, end: 2, label: '', more: [] })))
+      .toBe('{"id":"sc_2","start":1,"end":2,"label":""}');
+  });
+
   it('holds a turn to the right angles the pipeline accepts', () => {
     expect(workSpec({ videoRotation: 45, frames: [frame({ rotation: 33 })] })).toMatchObject({
       videoRotation: 0,
@@ -51,6 +69,18 @@ describe('isPristine: looking at a file files nothing', () => {
     const video = { source: { kind: 'video' }, frames: [], marks: [], videoAdjust: { brightness: 1 }, videoRotation: 0 };
     expect(isPristine(video, FILTERS, VIDEO_FILTERS)).toBe(true);
     expect(isPristine({ ...video, marks: [{ id: 'mk_1', time: 3, label: '' }] }, FILTERS, VIDEO_FILTERS)).toBe(false);
+  });
+
+  it('counts a picture marked to geolocate as work', () => {
+    const image = { source: { kind: 'image' }, frames: [frame()], scenes: [] };
+    expect(isPristine(image, FILTERS, VIDEO_FILTERS)).toBe(true);
+    expect(isPristine({ ...image, scenes: [{ id: 'sc_1', start: null, end: null, label: '' }] }, FILTERS, VIDEO_FILTERS)).toBe(false);
+  });
+
+  it('counts a scene kept on a video as work', () => {
+    const video = { source: { kind: 'video' }, frames: [], scenes: [], videoAdjust: { brightness: 1 }, videoRotation: 0 };
+    expect(isPristine(video, FILTERS, VIDEO_FILTERS)).toBe(true);
+    expect(isPristine({ ...video, scenes: [{ id: 'sc_1', start: 3, end: 6, label: '' }] }, FILTERS, VIDEO_FILTERS)).toBe(false);
   });
 
   it('holds for an image until its one frame changes or a second appears', () => {
@@ -111,10 +141,31 @@ describe('collages', () => {
     expect(spec.exported).toBeNull();
   });
 
+  it('keeps the areas painted out of a piece\'s stitch, which never change what it exports', () => {
+    const strokes = [{ points: [[0.5, 0.5]], radius: 0.1 }];
+    const spec = collageSpec({ width: 800, height: 400, nodes: [piece({ exclude: strokes }), piece({ id: 'nd_2', exclude: [] })] });
+    expect(spec.nodes[0].exclude).toEqual(strokes);
+    // none painted, or all cleared: no field, as the server stores it
+    expect(spec.nodes[1]).not.toHaveProperty('exclude');
+    expect(collageSignature({ nodes: [piece({ exclude: strokes })] })).toBe(collageSignature({ nodes: [piece()] }));
+  });
+
   it('moves its signature when a piece moves', () => {
     const before = collageSignature({ nodes: [piece()] });
     const moved = collageSignature({ nodes: [piece({ quad: [[5, 0], [85, 0], [85, 60], [5, 60]] })] });
     expect(moved).not.toBe(before);
+  });
+
+  it('keeps a cut, and signs it beside the pieces so a new cut is a new picture', () => {
+    const clip = { x: 0, y: 0, w: 60, h: 40 };
+    expect(collageSpec({ width: 800, height: 400, nodes: [piece()], clip }).clip).toEqual(clip);
+    expect(collageSpec({ width: 800, height: 400, nodes: [piece()], clip: null })).not.toHaveProperty('clip');
+    const plain = collageSignature({ nodes: [piece()] });
+    const cut = collageSignature({ nodes: [piece()], clip });
+    // as the server reads it back: the pieces alone, or the pieces and the frame
+    expect(JSON.parse(plain)).toEqual([[piece().save, piece().quad]]);
+    expect(JSON.parse(cut)).toEqual({ nodes: [[piece().save, piece().quad]], clip });
+    expect(collageSignature({ nodes: [piece()], clip: { ...clip, h: 30 } })).not.toBe(cut);
   });
 
   it('finds the pieces whose file is gone', () => {

@@ -101,6 +101,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
     case.json     # small manifest: name, dates, storage format, schema, to-do lists, work folder, link-pass mark
     notes.md      # case-wide Markdown note
     notes/        # note bodies, named after their title, filed as in the notebook
+      .editions/  #   each note's public texts as its exports printed them, by SHA-256
     media/        # imported, downloaded and derived media
       .meta/      #   one sidecar per media
       .dl/        #   in-progress downloads (transient)
@@ -125,6 +126,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
     .layers/      # added map layers: spec, snapshot, icons
       .cache/     #   parsed GeoJSON, rebuilt from the snapshot
     .mapplates/   # map plates: the layout round the case's maps, and its preview
+    .posts/       # posts from X or Bluesky a note draws: words, author, when; profile picture and video stills
     .trash/       # deleted artifacts grouped by delete action, in numbered slots
 ```
 
@@ -155,19 +157,29 @@ structured state (entities, links, folders, jobs). The files under `media/`,
 `.layers/`, `.mapplates/` and `notes/` are the source of truth for their own content.
 
 App-wide preferences stay outside cases under `<workspace>/.azimut/settings/`:
-`settings.json`, `templates.json`, `signature.png`, the icon library in `icons/` and
+`settings.json`, `templates.json`, `signature.png` (the logo), `logo-original.png` (the logo as picked, while it is framed), `site-logo.png` (the website's own logo), `report-signature.png`, the icon library in `icons/` and
 the optional `cookies.txt`. Startup moves the former workspace-root or `.settings/` files
 there with independent atomic renames, so a partial move resumes. If both
 locations differ, the current hidden file wins and the legacy copy is retained
 beside it under a `.legacy` name.
 
-For media, proof PNGs, notes, drafts, Inspect works, collages and Compare sessions, the
-human-readable filename stem is the name Azimut shows. Spaces, case and Unicode survive;
-characters forbidden by Windows are replaced and the returned canonical stem
-is written back to the UI. Renaming moves the file and its companions, rewrites
-exact stored paths in the graph, jobs, sidecars and tool specs, and rebinds the
-same entity. A rename onto a name another item holds is refused before anything
-moves.
+For media, proof PNGs, notes, drafts, Inspect works, collages, Compare sessions, Horizon
+views, map plates and sheets, the human-readable filename stem is the name Azimut shows.
+Spaces, case and Unicode survive; characters forbidden by Windows are replaced, the
+invisible ones a paste brings along (bidi marks and isolates, zero-width space, word
+joiner, byte-order mark, soft hyphen, a joiner at either end of a word) are dropped, and
+the returned canonical stem is written back to the UI. That cleaning applies to a name
+being given (`layout.slugify`); a name read back to find what is already saved goes
+through `layout.existing_stem`, which keeps them, so an item saved under one before is
+still found and moves to its clean name on its next save. Renaming, from its tool or from
+Details, moves the file and the companions `engine/artifacts.py` names after it, and
+rebinds the same entity. `engine/renames.py` then rewrites every exact stored path, as
+a value or a key, in the graph, jobs, sidecars, tool specs and the `/files/` addresses
+in notes, plus the few fields that hold a name: a video thread's post of one place, a
+proof's dating statement, a collage's exported picture. A rename onto a name another
+item holds is refused before anything moves. The move is journalled in
+`.data/rename-record.json` (a media's in `.data/rename.json`) and finished on the next
+open (`Case.open`) when it was cut short.
 
 Every mutation used to re-read and rewrite the whole `case.json` under a per-case
 lock. At 10k entities that rewrote megabytes per edit and shipped the entire
@@ -191,7 +203,10 @@ not orphan it. Diagnosis is read-only and reports:
 - a missing or unreadable `case.db`;
 - media and capture entities whose file no longer exists;
 - visible files placed directly in `media/` without a graph entity;
-- a temporal projection that no longer matches Claims or media metadata.
+- a temporal projection that no longer matches Claims or media metadata;
+- a saved post naming a proof picture the case no longer holds;
+- a rename journal still on disk: one cut short that the last open could not finish
+  either, a file held open on Windows say.
 
 Repairs are separate API actions. A deleted database is rebuilt in a temporary
 SQLite file from media sidecars, note files and proof specs, then renamed into
@@ -200,7 +215,10 @@ database-only provenance cannot be recovered and the dialog says so first.
 Missing media can be removed through the normal Trash path or rebound to an
 unregistered file already inside `media/`. An unknown file goes through the
 normal media registration pipeline, gaining a hash, sidecar, index row and
-provenance. A stale temporal projection can be rebuilt from its authorities.
+provenance. A stale temporal projection can be rebuilt from its authorities. A rename
+cut short, which every open already tries to finish on its own, is finished on request
+by `renames.recover` in strict mode, which says why when it still cannot be; a journal
+that cannot be read is named and offers no repair.
 None of these actions runs at startup, on case open or during a diagnostic request.
 
 ## Ownership rules
@@ -313,8 +331,9 @@ stamp and resumes the same normalizer on the next open. Schema 9 is what 0.3.0
 wrote; one step takes it to 11, giving each file one Inspect work, then dating
 every kept Detect pin (`analysis_dating.backfill`) and standing every saved
 comparison on the map (`comparisons.backfill`). Schema 10 was a development
-checkpoint and runs only those last two. Media moves additionally
-use `.data/rename.json`, so a restart can finish references after the bytes moved.
+checkpoint and runs only those last two. Every rename writes itself down under
+`.data/` before anything moves, so the next open of the case finishes
+the references after the bytes moved.
 
 ### Tables
 
@@ -507,6 +526,16 @@ that this version has no bundle decision for is work a newer Azimut wrote there,
 the export refuses rather than leave it out. There is no fixed size
 ceiling: exports and imports use current free space plus a safety reserve, and
 the import dialog warns when the temporary requirement reaches 10 GiB.
+
+A note exported for review (`engine/reviewexport.py`) is a plain bundle of a cut-down
+copy of the case, never sealed. The copy is built in a hidden `.review-<random>/` folder
+under `bundles/`: the files the note's public page reads, copied as they are; its notes
+written as their public text; the database cleaned as above, then cut to the records the
+page reads, with no folder, setting or meta key it does not need, the graph's pins, saved
+readings, photos, merges and redirects dropped, and vacuumed with `secure_delete` on. That
+copy is exported by the same `export_case` as `<note> (for review).azimut.zip`, as a
+`review-export` job, and removed whether it succeeds or fails; one a crash left is removed
+at the next start. The source case is only read.
 
 Password protection encrypts the complete ZIP in 1 MiB AES-256-GCM chunks. The
 key comes from scrypt (`n=2^15`, `r=8`, `p=1`), and only the envelope parameters

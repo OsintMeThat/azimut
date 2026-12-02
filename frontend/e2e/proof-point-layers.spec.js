@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CASE_ID, installAppFixture, openProofWithPanel } from './app.fixture.js';
+import { CASE_ID, installAppFixture, openProofWithPanel, showProofTab } from './app.fixture.js';
 
 /**
  * A proof's point joining one of the analyst's layers, from the point's menu.
@@ -28,6 +28,7 @@ test('a point’s menu goes from the layer to its group to the marker’s icon, 
   await installAppFixture(page);
   await page.route(`**/api/cases/${CASE_ID}/layer-targets**`, (route) => route.fulfill({ json: LAYERS }));
   await openProofWithPanel(page);
+  await showProofTab(page, 'Proof');
   const row = page.locator('.point-row').first();
   await row.locator('.meta-input').fill('48.858400, 2.294500');
   await page.getByTitle('Add a point').click();
@@ -61,7 +62,20 @@ test('a point’s menu goes from the layer to its group to the marker’s icon, 
   await expect(menu.locator('.fm-item')).toHaveText(['Positions', 'Checkpoints']);
   await page.keyboard.press('Escape');
 
-  // the coordinate keeps its width: no button squeezed into its field any more
-  const field = await row.locator('.coords-field').boundingBox();
-  expect(field.width).toBeGreaterThan(120);
+  // the coordinate keeps the room its row leaves: one button in its field (the map), the ⋯
+  // and a later point's trash beside it, and the conclusion's spare room keeping the two
+  // rows' coordinates in one column
+  await expect(row.locator('.coords-field button')).toHaveCount(1);
+  const rows = await page.locator('.point-row').evaluateAll((all) => all.map((one) => {
+    const box = (el) => el.getBoundingClientRect();
+    const field = one.querySelector('.coords-field');
+    const others = [...one.children].filter((child) => child !== field);
+    const gap = parseFloat(getComputedStyle(one).columnGap) || 0;
+    const left = box(one).width - others.reduce((sum, child) => sum + box(child).width, 0) - gap * others.length;
+    return { x: box(field).x, width: box(field).width, left };
+  }));
+  expect(rows).toHaveLength(2);
+  for (const one of rows) expect(Math.abs(one.width - one.left)).toBeLessThan(1);
+  expect(rows[1].x).toBeCloseTo(rows[0].x, 0);
+  expect(rows[1].width).toBeCloseTo(rows[0].width, 0);
 });

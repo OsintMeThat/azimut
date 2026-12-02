@@ -91,7 +91,7 @@ test('the entire symbol palette rasterizes inside its badge and pin height match
     const pin = bounds(personalMarkerImage('pin', '#0072b2'));
     return { badges, pinHeight: (pin.bottom - pin.top + 1) * .4, roundHeight: (badges[0].bounds.bottom - badges[0].bounds.top + 1) * .4 };
   });
-  expect(result.badges).toHaveLength(62);
+  expect(result.badges).toHaveLength(71);
   for (const badge of result.badges) { expect(badge.bounds.left).toBeGreaterThan(0); expect(badge.bounds.right).toBeLessThan(63); }
   expect(Math.abs(result.pinHeight - result.roundHeight)).toBeLessThan(1);
 });
@@ -231,6 +231,89 @@ test('a pin let go is drawn where it lands at once, before the layer has saved i
   // and the layer read back keeps it there
   await expect.poll(() => blue(pin.x + 120)).toBeGreaterThan(20);
   expect(await blue(pin.x)).toBe(0);
+});
+
+/** Where the map writes white in a box of the page, as the middle of its white pixels in page pixels, and how many: a name's letters. */
+async function whiteIn(page, clip) {
+  const picture = await page.screenshot({ clip });
+  const found = await page.evaluate(async (bytes) => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    let count = 0, x = 0, y = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] < 180 || data[i + 1] < 180 || data[i + 2] < 180) continue;
+      count += 1; x += (i / 4) % image.width; y += Math.floor(i / 4 / image.width);
+    }
+    return { count, x: count ? x / count : 0, y: count ? y / count : 0, scale: image.width };
+  }, [...picture]);
+  const scale = found.scale / clip.width;
+  return { count: found.count, x: clip.x + found.x / scale, y: clip.y + found.y / scale };
+}
+
+test('an area\'s name is carried where it reads best, drawn there at once, taken back by Ctrl+Z and by Back to the middle', async ({ page }) => {
+  const fixture = await personalFixture(page);
+  await page.goto('/#satellite?ll=48.85,2.35&z=16'); await awaitMapReady(page);
+  const panel = await createPersonalLayer(page, 'Names');
+  const map = await page.locator('.map').boundingBox();
+  const at = (x, y) => ({ x: map.x + map.width * x, y: map.y + map.height * y });
+  await tools(page).getByRole('button', { name: 'Draw area', exact: true }).click();
+  for (const corner of [at(.3, .3), at(.5, .3), at(.5, .55), at(.3, .55)]) await page.mouse.click(corner.x, corner.y);
+  await page.keyboard.press('Enter');
+  await expect(panel.getByText('1 feature', { exact: true })).toBeVisible();
+  const feature = () => fixture.collections.get(fixture.rows[0].name)[0];
+  // picked by its edge, its name written on the map from its sheet
+  const edge = at(.4, .3); await page.mouse.click(edge.x, edge.y);
+  await expect(panel.getByLabel('Feature name', { exact: true })).toHaveValue('Area 1');
+  const look = panel.locator('.fold[data-section="look"]');
+  if (await look.getAttribute('aria-expanded') === 'false') await look.click();
+  await panel.getByRole('group', { name: 'Name on the map', exact: true }).getByRole('button', { name: 'Shown', exact: true }).click();
+  await expect.poll(() => feature().properties.label).toBe('on');
+  await expect(panel.getByText('Drag the name on the map to move it', { exact: true })).toBeVisible();
+  // where the map writes it on its own: inside the area
+  const middle = { x: at(.3, .3).x, y: at(.3, .3).y, width: at(.5, .3).x - at(.3, .3).x, height: at(.3, .55).y - at(.3, .3).y };
+  await expect.poll(async () => (await whiteIn(page, middle)).count).toBeGreaterThan(8);
+  const name = await whiteIn(page, middle);
+  const target = at(.7, .72);
+  const there = { x: target.x - 60, y: target.y - 20, width: 120, height: 40 };
+  expect((await whiteIn(page, there)).count).toBe(0);
+
+  await page.mouse.move(name.x, name.y); await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 10 });
+  await expect(page.locator('.ghost-name')).toHaveText('Area 1');
+  await page.mouse.up();
+  // written where it was let go, its middle on the pointer, and nowhere else
+  await expect(page.locator('.ghost-name')).toHaveCount(0);
+  await expect.poll(() => feature().properties.label_at?.length ?? 0).toBe(2);
+  const [lon, lat] = feature().properties.label_at;
+  const ring = feature().geometry.coordinates[0];
+  expect(lon).toBeGreaterThan(Math.max(...ring.map(([x]) => x)));
+  expect(lat).toBeLessThan(Math.min(...ring.map(([, y]) => y)));
+  await expect.poll(async () => (await whiteIn(page, there)).count).toBeGreaterThan(8);
+  const moved = await whiteIn(page, there);
+  expect(Math.abs(moved.x - target.x)).toBeLessThan(8);
+  expect(Math.abs(moved.y - target.y)).toBeLessThan(8);
+  expect((await whiteIn(page, middle)).count).toBe(0);
+  // the area itself never moved
+  expect(feature().geometry.coordinates[0]).toEqual(ring);
+  await expect(panel.getByText('Name put by hand')).toBeVisible();
+
+  // one edit Ctrl+Z takes back, and Ctrl+Shift+Z makes again
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => 'label_at' in feature().properties).toBe(false);
+  await expect.poll(async () => (await whiteIn(page, middle)).count).toBeGreaterThan(8);
+  expect((await whiteIn(page, there)).count).toBe(0);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(() => feature().properties.label_at?.length ?? 0).toBe(2);
+  await expect.poll(async () => (await whiteIn(page, there)).count).toBeGreaterThan(8);
+
+  // the sheet puts it back where the map finds it
+  await panel.getByRole('button', { name: 'Back to the middle', exact: true }).click();
+  await expect.poll(() => 'label_at' in feature().properties).toBe(false);
+  await expect.poll(async () => (await whiteIn(page, middle)).count).toBeGreaterThan(8);
+  expect((await whiteIn(page, there)).count).toBe(0);
+  await page.screenshot({ path: test.info().outputPath('name-back-in-the-middle.png') });
 });
 
 test('a source feature is copied into one of the analyst\'s layers as somebody else\'s point', async ({ page }) => {
@@ -408,6 +491,27 @@ test('marker dragging and editable line and area vertices save geometry without 
   expect(fixture.promotions).toBe(0);
 });
 
+test('Enter saves a drawn line while a reference window floats over the map', async ({ page }) => {
+  const fixture = await personalFixture(page);
+  await page.goto('/#satellite?ll=48.85,2.35&z=16'); await awaitMapReady(page);
+  // a shot to trace from, open beside the drawing: a window, not a modal, so Enter is still the map's
+  await page.getByRole('button', { name: 'Add reference' }).click();
+  await page.getByRole('dialog', { name: 'Add reference' }).locator('.ref-pick').first().click();
+  const pane = page.locator('.ref-viewer');
+  await pane.getByRole('button', { name: 'Place' }).click();
+  await pane.getByRole('button', { name: 'Column on the left' }).click();
+  await expect(page.locator('.ref-viewer.docked')).toHaveCount(1);
+  const panel = await createPersonalLayer(page, 'Traced');
+  const map = await page.locator('.map-wrap .map').boundingBox();
+  const click = (x, y) => page.mouse.click(map.x + map.width * x, map.y + map.height * y);
+  await tools(page).getByRole('button', { name: 'Draw line', exact: true }).click();
+  // a look at the shot between two corners, as one traces from it
+  await click(.30, .40); await page.locator('.ref-viewer.docked .rv-body').click(); await click(.42, .55);
+  await page.keyboard.press('Enter');
+  await expect(panel.getByText('1 feature', { exact: true })).toBeVisible();
+  expect(fixture.collections.get(fixture.rows.find((row) => row.editable).name)[0].geometry.type).toBe('LineString');
+});
+
 for (const tool of ['detect', 'compare', 'horizon']) {
   test(`personal markers and shapes can be created and reopened from ${tool}`, async ({ page }) => {
     const fixture = await personalFixture(page);
@@ -429,7 +533,7 @@ for (const tool of ['detect', 'compare', 'horizon']) {
     await tools(page).getByRole('button', { name: 'Draw line', exact: true }).click();
     await page.mouse.click(map.x + map.width * .35, map.y + map.height * .4);
     await page.mouse.click(map.x + map.width * .50, map.y + map.height * .6);
-    await tools(page).getByRole('button', { name: 'Save geometry', exact: true }).click();
+    await page.keyboard.press('Enter');
     await expect(panel.getByText('2 features', { exact: true })).toBeVisible();
     await panel.getByRole('button', { name: 'Done', exact: true }).click();
     await layers.click(); await page.getByRole('button', { name: `Edit ${tool} map`, exact: true }).click();
@@ -470,6 +574,8 @@ async function personalFixture(page, { imported = false, shared = false, count =
   const exports = [];
   const shapeSerial = new Map();
   const rows = [];
+  /** The case's pictures a card can show, by id: their names. */
+  const pictures = new Map();
   await page.route(`**/api/cases/${CASE_ID}/horizon/views`, (route) => route.fulfill({ json: [] }));
   const casePlace = { id: 'shared-place', label: 'Case gate', type: 'place', attrs: { lat: 48.85, lon: 2.35 } };
   let placeAlive = shared;
@@ -480,8 +586,11 @@ async function personalFixture(page, { imported = false, shared = false, count =
   await page.route(`**/api/cases/${CASE_ID}/layer-links`, (route) => route.fulfill({ json: savedIndex()
     .map(({ id, kind, title, lat, lon }) => ({ id, kind, title, lat, lon })) }));
   await page.route(`**/api/cases/${CASE_ID}/layer-palette`, (route) => route.fulfill({ json: { colours: [] } }));
-  await page.route(`**/api/cases/${CASE_ID}/entities/${casePlace.id}/dependents`,
-    (route) => route.fulfill({ json: { cascade: [], tombstone: [] } }));
+  await page.route(`**/api/cases/${CASE_ID}/delete-impact`, (route) => route.fulfill({ json: {
+    cascade: [], tombstone: [], touched: [
+      { id: 'proof-1', type: 'proof', label: 'Gate proof', how: ['mentions'] },
+      { id: 'clip-1', type: 'media', label: 'Gate footage', how: ['was recorded at'] }],
+    counts: { cascade: 0, tombstone: 0, touched: 2 } } }));
   await page.route(`**/api/cases/${CASE_ID}/entities/${casePlace.id}`, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     placeAlive = false; deleted += 1;
@@ -554,6 +663,9 @@ async function personalFixture(page, { imported = false, shared = false, count =
       // what the server adds to a marker that follows a case item
       if (properties.entity_id) Object.assign(properties, { entity_type: 'place',
         entity_label: properties.entity_id === casePlace.id ? casePlace.label : properties.name });
+      // and what it names of the picture its card shows
+      if (pictures.has(properties.picture)) Object.assign(properties, { picture_path: `media/.thumbs/${properties.picture}.png`,
+        picture_label: pictures.get(properties.picture), picture_type: 'media' });
       return { ...feature, properties };
     });
     const answer = () => ({ layer: row, groups: ownGroups, checkpoint: checkpoints.has(name) ? 'c'.repeat(32) : null, document: { type: 'FeatureCollection', features: visibleFeatures() } });
@@ -578,7 +690,10 @@ async function personalFixture(page, { imported = false, shared = false, count =
     }
     if (action === 'data') return route.fulfill({ json: { type: 'FeatureCollection', features: visibleFeatures().map((feature) => {
       const group = ownGroups?.find((group) => group.id === feature.properties.group);
+      // as the server: a name is written when its group or the feature asks
+      const named = feature.properties.label === 'on' || (group?.labels && feature.properties.label !== 'off');
       return { ...feature, properties: { ...feature.properties, icon_scale: group?.size ?? 1, stroke_width: group?.stroke ?? 2,
+        ...(named ? { show_label: true } : {}),
         ...(group?.mode === 'uniform' ? { category: group.name, colour: group.colour, symbol: group.symbol, icon: '' }
           : group?.mode === 'colour' ? { colour: group.colour } : {}) } };
     }).sort((a, b) => (ownGroups?.findIndex((group) => group.id === b.properties.group) ?? 0) - (ownGroups?.findIndex((group) => group.id === a.properties.group) ?? 0))
@@ -676,7 +791,10 @@ async function personalFixture(page, { imported = false, shared = false, count =
       const marker = features.find((entry) => entry.properties.key === key);
       const { geometry, ...properties } = route.request().postDataJSON();
       if (geometry) marker.geometry = geometry;
-      Object.assign(marker.properties, properties); changed();
+      Object.assign(marker.properties, properties);
+      // as the server: a name's place sent as nothing puts it back where the map finds it
+      if (properties.label_at === null) delete marker.properties.label_at;
+      changed();
       return route.fulfill({ json: { layer: row, marker } });
     }
     if (action === 'shapes' && method === 'POST') {
@@ -707,7 +825,7 @@ async function personalFixture(page, { imported = false, shared = false, count =
     }
     return route.fallback();
   });
-  return { rows, collections, groups, uploads, exports, get promotions() { return promotions; },
+  return { rows, collections, groups, uploads, exports, pictures, get promotions() { return promotions; },
     get deleted() { return deleted; }, get placeAlive() { return placeAlive; } };
 }
 
@@ -829,7 +947,7 @@ test('groups share round icons, case places span layers, and popup removals can 
   await expect(settings.getByRole('button', { name: 'One style', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await settings.getByRole('button', { name: 'Group style', exact: true }).click();
   const palette = page.getByRole('group', { name: 'Group style icon palette', exact: true });
-  await expect(palette.getByRole('button')).toHaveCount(66);
+  await expect(palette.getByRole('button')).toHaveCount(75);
   await page.screenshot({ path: test.info().outputPath('round-icon-palette.png') });
   await page.getByLabel('Group style find icon').click();
   await expect(palette).toBeVisible();
@@ -872,7 +990,9 @@ test('groups share round icons, case places span layers, and popup removals can 
   await expect.poll(() => fixture.rows[0].title).toBe('Checked map');
   await page.screenshot({ path: test.info().outputPath('personal-layer-list.png') });
 
-  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // the layers' marks stand on the case place, under the drop the Places layer stands on its
+  // point: pressed where they show, below the drop's tip
+  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 + 6 };
   await clickCard(page, centre.x, centre.y);
   const card = page.locator('.layer-card');
   await expect(card).toContainText('Checked map');
@@ -916,7 +1036,7 @@ test('a saved place exposes compact icon actions and previews deletion before ch
   await page.goto('/#satellite?ll=48.85,2.35&z=16');
   await awaitMapReady(page);
   await showSaved(page, 'Places');
-  await page.locator('.saved-mark-place').click();
+  await page.locator('.saved-place-drop').click(); // a place is drawn as its drop
   const popup = page.locator('.saved-popup');
   for (const label of ['Delete case place', 'Edit', 'Trace footprint']) {
     const button = popup.getByRole('button', { name: label, exact: true });
@@ -1112,7 +1232,10 @@ test('Done leaves a layer followed over time on its day, its track still marked'
   await expect(panel.getByText('1 feature', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(panel).toHaveCount(0);
-  await page.getByRole('button', { name: 'Front, details', exact: true }).click();
+  // a layer just made opens unfolded: its details are pressed open only when folded
+  const details = page.getByRole('button', { name: 'Front, details', exact: true });
+  const unfold = async () => { if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click(); };
+  await unfold();
   const row = page.getByRole('slider', { name: 'Front: moment', exact: true });
   const ticks = row.locator('xpath=..').locator('.tick');
   await expect(row).toHaveAttribute('aria-valuetext', day);
@@ -1122,6 +1245,55 @@ test('Done leaves a layer followed over time on its day, its track still marked'
   await expect(panel).toBeVisible();
   await panel.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(panel).toHaveCount(0);
-  await page.getByRole('button', { name: 'Front, details', exact: true }).click();
+  await unfold();
   await expect(ticks).toHaveCount(1);
+});
+
+test('a feature’s Picture is found by its number, one press each, and shows whole in its card while the marker stays', async ({ page }) => {
+  const fixture = await personalFixture(page);
+  const crop = (id, label) => ({ id, type: 'media', label, attrs: { kind: 'image' }, thumb: `media/.thumbs/${id}.png` });
+  const asked = [];
+  await page.route(`**/api/cases/${CASE_ID}/catalog/entities**`, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('q'));
+    return route.fulfill({ json: { items: [crop('e_crop07', 'Vehicle 07'), crop('e_crop17', 'Vehicle 17')], next_cursor: null } });
+  });
+  // a small picture, wider than tall, as a vehicle's crop is
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAXElEQVR42u3XMQ3AMAwEwCQqGIMokoDIXIABYTilkKVVo97PHk4vD3a9Ri+7pZUNAw0NDQ0NDQ39Zo710Zn5tOaMsB7Q0NDQ0NDQ0NDQn3kCFi90TUNDQ0P/Hn0D5Q8FIGuOZv4AAAAASUVORK5CYII=', 'base64');
+  await page.route(`**/files/${CASE_ID}/media/.thumbs/**`, (route) => route.fulfill({ body: png, contentType: 'image/png' }));
+  fixture.pictures.set('e_crop07', 'Vehicle 07');
+  await page.goto('/#satellite?ll=48.85,2.35&z=16'); await awaitMapReady(page);
+  const panel = await createPersonalLayer(page, 'Vehicles by kind');
+  await tools(page).getByRole('button', { name: 'Add markers', exact: true }).click();
+  await chooseIcon(page, tools(page), 'Style', 'Star');
+  const map = await page.locator('.map').boundingBox();
+  await page.mouse.click(map.x + map.width * 0.4, map.y + map.height * 0.5); await page.keyboard.press('Escape');
+  await expect(panel.getByText('1 feature', { exact: true })).toBeVisible();
+  const marker = () => fixture.collections.get(fixture.rows[0].name)[0];
+  if (!(await panel.getByLabel('Feature name', { exact: true }).isVisible())) await panel.getByRole('button', { name: 'Marker 1', exact: true }).click();
+  const name = panel.getByLabel('Feature name', { exact: true });
+  await name.fill('#7'); await name.press('Enter');
+  await expect.poll(() => marker().properties.name).toBe('#7');
+  const where = structuredClone(marker().geometry);
+
+  await panel.locator('.fold[data-section="picture"]').click();
+  await expect(panel.getByText('With 7 in the name', { exact: true })).toBeVisible();
+  const list = panel.getByRole('list', { name: 'Pictures of the case', exact: true });
+  // 17 holds a 7, not the number 7
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  expect(asked).toContain('7');
+  await page.screenshot({ path: test.info().outputPath('picture-field-offered.png') });
+  await list.getByRole('button', { name: /Vehicle 07/ }).click();
+  await expect.poll(() => marker().properties.picture).toBe('e_crop07');
+  await expect(panel.locator('.current-name')).toHaveText('Vehicle 07');
+  await expect(panel.locator('.fold[data-section="picture"]')).toBeVisible();
+  expect(marker().geometry).toEqual(where);
+  await page.screenshot({ path: test.info().outputPath('picture-field-set.png') });
+
+  await tools(page).getByRole('button', { name: 'Done', exact: true }).click();
+  await clickCard(page, map.x + map.width * 0.4, map.y + map.height * 0.5 - 9);
+  const shown = page.locator('.layer-card .layer-card-picture.whole');
+  await expect(shown).toHaveAttribute('title', 'Open “Vehicle 07”');
+  await expect(shown.locator('img')).toHaveAttribute('src', /e_crop07\.png$/);
+  await expect(page.locator('.layer-card')).toContainText('#7');
+  await page.screenshot({ path: test.info().outputPath('picture-in-card.png') });
 });

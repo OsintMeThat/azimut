@@ -5,7 +5,7 @@
  * A figure is the one thing in here that is not a size or a ratio, and it was
  * buried under them: a row of its own at the bottom of the menu, below the
  * custom size inputs, which nobody scrolls to. It now sits where the menu is
- * read, beside Capture and Select area. So what is asserted is that it is
+ * read, beside Capture and Capture an area. So what is asserted is that it is
  * there, that it is pressable whatever the map is set to, since what a figure
  * still needs is the dialog's to say, and that pressing it opens that dialog
  * without arming a capture mode.
@@ -71,7 +71,7 @@ describe('on Sentinel-2', () => {
   it('is a chip beside the two capture modes, pressable', () => {
     show({ openFigure: vi.fn() });
 
-    expect(labels()).toEqual(['Capture', 'Select area', 'Figure…']);
+    expect(labels()).toEqual(['Capture', 'Capture an area', 'Figure…']);
     expect(chip('Figure…').disabled).toBe(false);
   });
 
@@ -92,11 +92,12 @@ describe('on a basemap with no figure to build', () => {
   it('leaves the row at the two capture modes, and the menu unchanged', () => {
     show({ openFigure: null });
 
-    expect(labels()).toEqual(['Capture', 'Select area']);
+    expect(labels()).toEqual(['Capture', 'Capture an area']);
     expect(hints()).toEqual([
       'Captures the centred size below.',
       'Captures a deeper zoom for a sharper file.',
       'Drawn into the capture, in your units.',
+      'The map as drawn, each source credited.',
     ]);
   });
 });
@@ -114,5 +115,39 @@ describe('over a tilted map', () => {
     show({ tilted: false });
     expect(document.body.textContent).toContain('Resolution');
     expect(document.body.textContent).toContain('Scale bar & north arrow');
+  });
+});
+
+describe('the layers on the map', () => {
+  const chip = (text) => [...document.body.querySelectorAll('.chip')].find((node) => node.textContent.trim() === text);
+  const tick = () => [...document.body.querySelectorAll('.menu-check')].find((node) => node.textContent.includes('Layers on the map'));
+
+  it('is a tick beside the scale bar’s, flat or tilted, and never on a screen-grabbed basemap', () => {
+    show();
+    expect(tick()).toBeTruthy();
+    expect(tick().querySelector('input').checked).toBe(false);
+    unmount(held);
+    show({ tilted: true });
+    expect(tick()).toBeTruthy();
+    unmount(held);
+    show({ widgetBase: true });
+    expect(tick()).toBeUndefined();
+  });
+
+  it('rests 2× and Max while ticked, and says why once', () => {
+    show({ layers: true, resolution: 2 });
+    expect(chip('2×').disabled).toBe(true);
+    expect(chip('Max').disabled).toBe(true);
+    expect(chip('2×').title).toBe('Layers are captured at screen resolution');
+    // 1× is what is taken, whatever was picked before
+    expect(chip('1×').classList.contains('on')).toBe(true);
+    expect(hints()).toContain('Layers are captured at screen resolution.');
+    expect(hints()).not.toContain('Captures a deeper zoom for a sharper file.');
+  });
+
+  it('leaves every resolution free while unticked', () => {
+    show({ layers: false });
+    expect(chip('2×').disabled).toBe(false);
+    expect(chip('Max').disabled).toBe(false);
   });
 });

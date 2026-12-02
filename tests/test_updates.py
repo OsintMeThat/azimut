@@ -113,7 +113,7 @@ def test_check_never_raises_on_network_error(monkeypatch):
 
 RELEASE_ASSETS = [
     {"name": "azimut-linux-x86_64"},
-    {"name": "azimut-windows-x86_64.exe"},
+    {"name": "Azimut.exe"},
     {"name": "azimut-macos-arm64"},
     {"name": "azimut-0.3.4-py3-none-any.whl"},
 ]
@@ -123,7 +123,7 @@ RELEASE_ASSETS = [
     "system,machine,expected",
     [
         ("linux", "x86_64", "azimut-linux-x86_64"),
-        ("windows", "AMD64", "azimut-windows-x86_64.exe"),
+        ("windows", "AMD64", "Azimut.exe"),
         ("macos", "arm64", "azimut-macos-arm64"),
         ("linux", "aarch64", None),  # no ARM Linux build
         ("macos", "x86_64", None),  # no Intel Mac build
@@ -146,10 +146,10 @@ def test_check_links_straight_to_this_machines_binary(monkeypatch):
         "get",
         lambda *a, **k: FakeResponse({"tag_name": "v0.3.4", "assets": RELEASE_ASSETS}),
     )
-    result = updates.check("0.3.3", asset="azimut-windows-x86_64.exe")
-    assert result["asset"] == "azimut-windows-x86_64.exe"
+    result = updates.check("0.3.3", asset="Azimut.exe")
+    assert result["asset"] == "Azimut.exe"
     assert result["download_url"] == (
-        "https://github.com/OsintMeThat/azimut/releases/download/v0.3.4/azimut-windows-x86_64.exe"
+        "https://github.com/OsintMeThat/azimut/releases/download/v0.3.4/Azimut.exe"
     )
 
 
@@ -201,7 +201,9 @@ def test_update_endpoint_without_check_touches_no_network(client, monkeypatch):
     monkeypatch.setattr(updates.httpx, "get", boom)
     body = client.get("/api/settings/update").json()
     install = body.pop("install")
+    self_update = body.pop("self_update")
     assert body == {"current": __version__, "latest": None, "update_available": False}
+    assert self_update["supported"] is False  # a pip install has no binary to swap
     assert install["kind"] == "package"  # the test run is not a frozen binary
     assert install["workspace"] == str(config.workspace_root())
 
@@ -229,7 +231,7 @@ def test_update_endpoint_links_a_binary_to_its_download(client, monkeypatch, tmp
         lambda *a, **k: FakeResponse({"tag_name": "v0.3.4", "assets": RELEASE_ASSETS}),
     )
     body = client.get("/api/settings/update?check=true").json()
-    assert body["download_url"].endswith("/v0.3.4/azimut-windows-x86_64.exe")
+    assert body["download_url"].endswith("/v0.3.4/Azimut.exe")
     assert body["install"]["kind"] == "binary"
     assert body["install"]["system"] == "windows"
     assert body["install"]["program"] == str((tmp_path / "azimut.exe").resolve())
@@ -245,8 +247,8 @@ def test_update_endpoint_links_a_binary_to_its_download(client, monkeypatch, tmp
 # The pair below is the contract, and it moves in one direction only: when a
 # shipped file really changes, set the manifest to the current __version__ and
 # record the new digest here (the failing test prints it).
-EXTENSION_VERSION = "0.3.3"
-EXTENSION_PAYLOAD = "0c9a5041432d7045d8e41b6a0881dde2a404bb65869efc43fd4298a4769b92c0"
+EXTENSION_VERSION = "0.3.4"
+EXTENSION_PAYLOAD = "75f85cc81b4e35c9bc7d1c6bbffa18acca43c83a72e19de4596b74679d164b2a"
 
 # The digest itself lives in engine/extinstall.py, because the update button
 # compares the same number: what the app ships against what the installed folder
@@ -303,3 +305,61 @@ def test_the_bundled_extension_is_never_ahead_of_the_app():
 def test_settings_reports_extension_version(client):
     body = client.get("/api/settings").json()
     assert body["extension_version"] == EXTENSION_VERSION
+
+
+# -- the rehearsal's stand-in for GitHub ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address", ["http://127.0.0.1:8999", "http://localhost:8999/", "http://[::1]:8999"]
+)
+def test_a_stand_in_on_this_machine_replaces_github(monkeypatch, address):
+    monkeypatch.setenv(updates.SOURCE_ENV, address)
+    base = address.rstrip("/")
+    assert updates.latest_release_url() == f"{base}/repos/OsintMeThat/azimut/releases/latest"
+    assert updates.download_url("v0.3.5", "a b") == f"{base}/releases/download/v0.3.5/a%20b"
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["https://evil.example", "http://10.0.0.5:8999", "http://127.0.0.1.evil.example", "file:///etc"],
+)
+def test_a_stand_in_elsewhere_is_ignored(monkeypatch, address):
+    monkeypatch.setenv(updates.SOURCE_ENV, address)
+    assert updates.latest_release_url() == updates.LATEST_RELEASE_URL
+    assert updates.download_url("v0.3.5", "x").startswith("https://github.com/OsintMeThat/azimut/")
+
+
+def test_without_a_stand_in_the_check_asks_github(monkeypatch):
+    monkeypatch.delenv(updates.SOURCE_ENV, raising=False)
+    asked = []
+    monkeypatch.setattr(
+        updates.httpx, "get", lambda url, **k: asked.append(url) or FakeResponse({"tag_name": "v0.0.1"})
+    )
+    updates.check("0.3.4")
+    assert asked == [updates.LATEST_RELEASE_URL]
+
+
+def test_the_release_builds_the_binaries_the_update_looks_for():
+    """Every installed copy finds its own file in a release by these names, so the
+    workflow and the code cannot drift apart without every update falling back
+    to the manual download."""
+    import re as _re
+
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8"
+    )
+    built = set(_re.findall(r"^\s+asset: (\S+)$", workflow, _re.M))
+    assert built == set(updates.ASSETS.values())
+    for name in updates.ASSETS.values():
+        assert f"artifacts/{name}/{name}" in workflow  # the release set checks each one
+
+
+def test_the_names_installed_copies_look_for_stay_put():
+    """Changing one turns that system's one-click update into a manual download for
+    every copy already out there. Change it only knowing that."""
+    assert updates.ASSETS == {
+        ("linux", "x86_64"): "azimut-linux-x86_64",
+        ("windows", "x86_64"): "Azimut.exe",
+        ("macos", "arm64"): "azimut-macos-arm64",
+    }

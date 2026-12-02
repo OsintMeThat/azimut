@@ -64,11 +64,11 @@ describe('Backup', () => {
 
   it('reloads what a restore can change, logo included', () => {
     expect(shell).toContain('await loadTemplates()');
-    expect(shell).toContain('sigBust += 1');
+    expect(shell).toContain('prefs.picturesRev += 1; // the logo and the signature changed on disk');
   });
 
   it('says what the file holds, and what it leaves behind', () => {
-    expect(storage).toContain('settings, keys, templates, your icons and your signature');
+    expect(storage).toContain('settings, keys, templates, your icons, your logo and your signature');
     expect(storage).toContain('export folders and');
     expect(storage).toContain('download logins stay here');
     expect(storage).toContain('keep this backup private');
@@ -94,7 +94,7 @@ describe('Workspace folder', () => {
 
 describe('Settings sections', () => {
   it('separates workflow preferences from app maintenance', () => {
-    for (const id of ['general', 'publishing', 'imagery', 'templates', 'extension', 'storage', 'system']) {
+    for (const id of ['general', 'publishing', 'website', 'imagery', 'templates', 'extension', 'storage', 'system']) {
       expect(shell).toContain(`id: '${id}'`);
     }
     expect(shell).toContain("let tab = $state('general')");
@@ -104,6 +104,7 @@ describe('Settings sections', () => {
     for (const [id, component] of [
       ['general', 'GeneralTab'],
       ['publishing', 'PublishingTab'],
+      ['website', 'WebsiteTab'],
       ['imagery', 'ImageryTab'],
       ['templates', 'TemplatesTab'],
       ['extension', 'ExtensionTab'],
@@ -120,11 +121,10 @@ describe('Settings sections', () => {
     expect(shell).toContain("const aliases = { preferences: 'general', about: 'system' }");
   });
 
-  it('offers the proof point as save-or-ask, never as a status', () => {
-    expect(general).toContain('proof_place_auto: proofPlaceAuto');
-    expect(shell).toContain('proofPlaceAuto = s.proof_place_auto ?? true');
-    expect(general).toContain('Save the point without asking');
-    expect(general).toContain('Off, the composer asks each time.');
+  it('asks nothing about a proof\'s point, which is always filed', () => {
+    // the place is how the footage behind a proof stands on the map
+    expect(general).not.toContain('proof_place_auto');
+    expect(shell).not.toContain('proofPlaceAuto');
   });
 
   it('switches the reverse-search hand-off from General, checked by default', () => {
@@ -132,6 +132,15 @@ describe('Settings sections', () => {
     expect(shell).toContain('reversePrefill = s.reverse_prefill ?? true');
     expect(general).toContain('Let the extension open the engine with the image');
     expect(general).toContain('so it\n        searches straight away');
+  });
+
+  it('switches the Support heartbeat from General, checked by default, with a hover', () => {
+    expect(general).toContain('support_heartbeat: supportHeartbeat');
+    expect(shell).toContain('supportHeartbeat = s.support_heartbeat ?? true');
+    expect(shell).toContain('bind:supportHeartbeat');
+    expect(general).toContain('Let the heart beat');
+    expect(general).toMatch(/<span title=\{HEARTBEAT_TITLE\}>Let the heart beat/);
+    expect(general).toMatch(/title=\{HEARTBEAT_TITLE\}\s+aria-label="Let the heart on Tip beat"/);
   });
 
   it('switches the shared map view from General, checked by default', () => {

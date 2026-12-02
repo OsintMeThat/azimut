@@ -1,6 +1,7 @@
 <script>
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { api } from '../lib/api.js';
+  import { ensureSceneQueue, holdSceneCount, scenesWaiting } from '../lib/geolocating.svelte.js';
   import {
     caseState,
     uiState,
@@ -16,7 +17,8 @@
   import { filterEntities, isFiltering, typeChips } from '../lib/sidebarSearch.js';
   import { assignFolder as fileEntity, assignFolderBatch, renameEntity } from '../lib/filing.js';
   import { createNote } from '../lib/notes.js';
-  import { openEntity, openInTimeline, openNotebook } from '../lib/navigate.js';
+  import { openEntity, openInTimeline, openNotebook, openNotebookHome } from '../lib/navigate.js';
+  import { dockNote, noteDock, openInDock } from '../lib/notes/noteDock.svelte.js';
   import {
     ancestorsOf,
     leafOf,
@@ -31,6 +33,7 @@
   import Modal from './Modal.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import FolderSelect from './FolderSelect.svelte';
+  import NotePicker from './NotePicker.svelte';
   import SidebarHeader from './sidebar/SidebarHeader.svelte';
   import SidebarTree from './sidebar/SidebarTree.svelte';
   import SidebarResults from './sidebar/SidebarResults.svelte';
@@ -376,6 +379,7 @@
 
   // ── confirmation dialog (replaces browser confirm()) ──────────────────────
   let confirmState = $state(null); // { title, message, detail, confirmLabel, tone, icon, action }
+  let notesMenu = $state(null); // the Notes button, while its list of notes is open
   let confirmBusy = $state(false);
 
   async function runConfirm() {
@@ -440,6 +444,15 @@
     uiState.sidebarView = next;
     saveSidebarView(next);
   }
+  // The scenes waiting to be geolocated, counted on the To-do tab so they are found
+  // from any view: the queue read once for the case while the sidebar is open, and
+  // again only when its number may have moved (`holdSceneCount`).
+  onDestroy(holdSceneCount());
+  $effect(() => {
+    const id = caseState.current?.id;
+    if (id) untrack(() => ensureSceneQueue(id));
+  });
+  const toGeolocate = $derived(scenesWaiting(caseState.current?.id) ?? 0);
   // What was filed last, read only while the view is open, and again after any
   // write so a save in another tool shows up here.
   const RECENT = 40;
@@ -638,7 +651,9 @@
       total={summary?.total ?? 0}
       resultCount={filtering ? resultRows.length : null}
       {view}
-      onnotes={() => openNotebook()}
+      todoCount={toGeolocate}
+      notesOpen={Boolean(notesMenu)}
+      onnotes={(anchor) => (notesMenu = notesMenu ? null : anchor)}
       onselecttype={(t) => (typeFilter = t)}
       onview={setView}
     />
@@ -863,13 +878,23 @@
   </Modal>
 {/if}
 
+<!-- Notes: a press pins a note to the side, ⤢ opens it in the Notebook -->
+{#if notesMenu && caseState.current}
+  {@const caseId = caseState.current.id}
+  <NotePicker {caseId} anchor={notesMenu} intro="Pick a note to keep on the side as you work."
+    current={noteDock.open ? dockNote(caseId) : undefined}
+    onpick={(id) => { notesMenu = null; openInDock(caseId, id); }}
+    onnotebook={(id) => { notesMenu = null; openNotebook(id); }}
+    onhome={() => { notesMenu = null; openNotebookHome(); }}
+    onclose={() => (notesMenu = null)} />
+{/if}
+
 <!-- Confirmation dialog (move to Unfiled / remove folder) -->
 {#if confirmState}
   <ConfirmDialog
     title={confirmState.title}
     message={confirmState.message}
     detail={confirmState.detail}
-    consequences={confirmState.consequences}
     restorable={confirmState.restorable ?? ''}
     confirmLabel={confirmState.confirmLabel}
     tone={confirmState.tone}

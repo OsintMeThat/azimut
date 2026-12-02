@@ -26,15 +26,18 @@ afterEach(() => {
   uiState.postProof = null;
 });
 
-describe('Geo Report actions', () => {
-  it('offers Save report and removes the old Copy report action', () => {
+describe('Post actions', () => {
+  it('keeps Add to notes in the header, and no Save button: a post saves itself', () => {
     caseState.current = { id: 'case-1', folders: [], entities: [] };
 
     const { body } = render(PostComposer);
 
-    expect(body).toContain('Save report');
+    expect(body).toContain('aria-label="Add to notes"');
     expect(body).toContain('Publish on');
+    expect(body).not.toContain('Save report');
+    expect(body).not.toContain('Save as draft');
     expect(body).not.toContain('Copy report');
+    expect(source).toContain("createAutosave({ write: () => writeDraft() })");
   });
 
   it('files the report note against what it was written from', () => {
@@ -45,11 +48,8 @@ describe('Geo Report actions', () => {
     expect(source).toContain("...(draftName ? [specPath('draft', draftName)] : []),");
   });
 
-  it('says what each save produces', () => {
-    caseState.current = { id: 'case-1', folders: [], entities: [] };
-    const { body } = render(PostComposer);
-    expect(body).toContain('title="Keep this thread to reopen and edit here"');
-    expect(body).toContain('title="Write the finding up as a Notebook note"');
+  it('says what Add to notes produces', () => {
+    expect(source).toContain('Writes this post into a new case note: its place, its source and its pictures. The post stays as it is.');
   });
 
   it('labels the map links from the verified table rather than printing site ids', () => {
@@ -68,24 +68,24 @@ describe('Geo Report actions', () => {
 
 describe('Proof handoff', () => {
   it('files the current thread and starts a fresh one when a new proof arrives', () => {
-    expect(source).toContain("import { filingName, planProofHandoff } from './post/handoff.js';");
+    expect(source).toContain("import { filingName, planProofHandoff, proofPosts } from './post/handoff.js';");
     expect(source).toContain(
-      'const plan = planProofHandoff({ incomingPng: p.png, currentPng: proofPng, hasContent });'
+      'const plan = planProofHandoff({ incomingPng: p.png, currentPng: proofPng, hasContent, standing });'
     );
     expect(source).toContain("if (plan === 'file-then-apply') {");
-    expect(source).toContain('if (!(await fileCurrentDraft())) return;');
+    expect(source).toContain('if (!(await fileCurrentDraft())) return false;');
     expect(source).toContain('resetDraft();\n    }\n    applyProof(p);');
   });
 
   it('keeps the outgoing thread when its save fails, rather than losing it', () => {
-    expect(source).toContain('const saved = await performDraftSave(`Post saved: ${postName.trim()}`);');
-    expect(source).toContain('if (!saved) return false;');
+    expect(source).toContain('async function fileCurrentDraft() {\n    return letGo();');
+    expect(source).toContain("toast('The post could not be saved, so it stays open', 'warn');");
   });
 });
 
 describe('Post naming', () => {
   it('names the draft in the header, like Inspect and the Proof Composer', () => {
-    expect(source).toContain('<input class="input title-input" bind:value={postName}');
+    expect(source).toContain('<input class="input title-input" bind:value={postName} onblur={commitName}');
     expect(source).toContain('aria-label="Post name"');
   });
 
@@ -95,14 +95,13 @@ describe('Post naming', () => {
   });
 
   it('renames in place: saving sends the bound slug so the backend moves the file', () => {
-    expect(source).toContain('rename_from: draftName,');
-    expect(source).toContain('title: postName.trim(),');
-    expect(source).toContain('postName = r.title;');
+    expect(source).toContain('payload: { rename_from: draftName, title, state }');
+    expect(source).toContain('postTitle = r.title;');
   });
 
-  it('asks before an unbound draft takes a name another draft holds', () => {
-    expect(source).toContain("if (!draftName && savedSlugs(draftEntities, 'draft').has(slugify(title, 'draft')))");
-    expect(source).toContain('title="Overwrite this draft?"');
+  it('never writes an unbound post over a draft that holds its name', () => {
+    expect(source).toContain('takenSlugs: savedSlugs(draftEntities, \'draft\'),');
+    expect(source).toContain("toast(`Another post is already named “${typed}”`, 'warn');");
   });
 
   it('does not carry an auto-assigned proof name into the post text', () => {
@@ -150,7 +149,10 @@ describe('handing the thread to the extension', () => {
   const publish = source.slice(source.indexOf('function handoffPayload'), source.indexOf('<div class="tool">'));
 
   it('sends paths, never files: the extension reads the bytes from the app itself', () => {
-    expect(publish).toContain('files: proofPng ? [proofPng] : []');
+    // the proof on a geolocation's first post, a post of another kind's own media
+    expect(publish).toContain('files: firstFiles()');
+    expect(publish).toContain('return proofPng ? [proofPng] : [];');
+    expect(publish).toContain("if (kind !== 'geolocation') return firstMedia;");
     expect(publish).toContain('files: mediaPaths');
     expect(publish).toContain('files: tweet.mediaPaths');
     expect(publish).toContain('caseId: caseState.current.id');
@@ -221,8 +223,8 @@ describe('Post Composer — the sentence the proof carries', () => {
 });
 
 describe('the date a proof states', () => {
-  it('shows a Date field only when the template holds #date', () => {
-    const field = source.slice(source.indexOf("{#if templateUsesPostField(body, 'date')}"));
+  it('shows a Date field only when the template holds #date, and none in a video thread, whose places bring theirs', () => {
+    const field = source.slice(source.indexOf("{#if !thread && templateUsesPostField(body, 'date')}"));
     expect(field).toContain('id="pc-date"');
     expect(field).toContain('This proof has no date. Leave it empty and the line drops.');
   });
@@ -236,7 +238,7 @@ describe('the date a proof states', () => {
     const snap = source.slice(source.indexOf('function snapshot()'), source.indexOf('function snapshot()') + 400);
     expect(snap).toContain('date,');
     expect(source).toContain("date = typeof s.date === 'string' ? s.date : '';");
-    const reset = source.slice(source.indexOf('function resetDraft()'));
+    const reset = source.slice(source.indexOf('function resetDraft('));
     expect(reset.slice(0, reset.indexOf('}\n'))).toContain("date = '';");
   });
 });

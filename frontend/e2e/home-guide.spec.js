@@ -114,10 +114,22 @@ test('a journey walks across the tools and opens the one it stops on', async ({ 
   const guide = page.getByRole('dialog', { name: 'Guide' });
   await expect(guide.locator('.menu .entry[aria-current="page"]')).toHaveText('Start here');
 
+  // a journey opens on its welcome, then reads on the way its start names
   await guide.locator('.menu .entry', { hasText: 'Geolocate a photo' }).click();
-  for (let step = 0; step < 3; step += 1) await guide.getByRole('button', { name: 'Next' }).click();
-  await expect(guide.locator('.steps .step[aria-current="step"]')).toContainText('Satellite');
-  await guide.getByRole('button', { name: 'Open Satellite' }).click();
+  await guide.locator('.welcome').getByRole('button', { name: /Start with a photo/ }).click();
+  const here = guide.locator('.trail .point[aria-current="step"]');
+  await expect(here).toContainText('A photo');
+  // each of the step's actions pressed in turn, then on to the question it leads to
+  const bubble = guide.getByRole('group', { name: 'What to press' });
+  await bubble.getByRole('button', { name: 'Next' }).click();
+  await bubble.getByRole('button', { name: 'Done' }).click();
+  await bubble.getByRole('button', { name: 'Next' }).click();
+  await expect(here).toContainText('Where?');
+  // the trail reaches a step on another tool, and Show me opens that tool
+  await guide.locator('.trail .point', { hasText: 'Search the map' }).click();
+  await expect(here).toContainText('Search the map');
+  await expect(bubble).toContainText('Satellite');
+  await bubble.getByRole('button', { name: /Show me/ }).click();
   await expect(guide).toHaveCount(0);
-  expect(page.url()).toContain('#satellite');
+  await expect.poll(() => page.url()).toContain('#satellite');
 });

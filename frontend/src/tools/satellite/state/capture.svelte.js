@@ -51,6 +51,11 @@
  * @param {() => number} [deps.reliefScale] how much taller the relief is drawn
  * @param {() => string|null} [deps.farProvider] who drew the far ground of a tilted
  *   view, when it is not the provider chosen (`lib/map/quotaGuard.js`)
+ * @param {() => {ids: string[], names?: string[], credits?: string,
+ *   paint?: (ctx: CanvasRenderingContext2D, frame: {rect: object, scale: number}) => void}|null} [deps.layered]
+ *   what is laid over the imagery now, for a capture taken with its layers: the
+ *   layers' ids, the analyst's own layers by name, the credits they owe, and the
+ *   case's marks painted onto the picture
  */
 import { clampSize, scaledCapture } from '../../../lib/captureSize.js';
 import { captureTab, extensionVersion } from '../../../lib/extBridge.js';
@@ -59,6 +64,7 @@ import { startRectDrag } from '../../../lib/map/gestures.js';
 import { isGround } from '../../../lib/map/basemap.js';
 import { writtenZoom } from '../../../lib/map/view.js';
 import { applyPrefs, prefs } from '../../../lib/state.svelte.js';
+import { paintMarker } from '../../../lib/mapMarkers.js';
 
 /** Standard output sizes for the centred button, named by what they are for. */
 export const PRESETS = [
@@ -98,6 +104,9 @@ export function createCaptureState({
   tilt = () => 0,
   reliefScale = () => 1,
   farProvider = () => null,
+  layered = () => null,
+  // the mode the main button starts on: an area drawn on the map, the owner's usual capture
+  startMode = 'select',
 }) {
   let preset = $state('1200x675');
   let customW = $state(1200);
@@ -105,8 +114,9 @@ export function createCaptureState({
   let ratio = $state('free');
   // 1 = the view's own zoom, 2 = one zoom deeper, 'max' = the provider's deepest.
   let resolution = $state(1);
-  // The button runs whichever mode was used last, so this *is* that memory.
-  let mode = $state('center'); // 'center' | 'select'
+  // The button runs whichever mode was used last, so this *is* that memory. It starts on
+  // Capture an area; the centred frame is one choice away in the arrow's menu.
+  let mode = $state(startMode === 'center' ? 'center' : 'select'); // 'center' | 'select'
   let menuOpen = $state(false); // the mode/size/ratio/resolution popover
   let armed = $state(false); // marquee: drag a box on the map to capture it
   let busy = $state(false);
@@ -115,26 +125,39 @@ export function createCaptureState({
   let shotOpen = $state(false); // the paste/drop fallback dialog
 
   /**
-   * The scale bar and north arrow tick, kept in settings.json rather than here.
+   * The two ticks, the scale bar and north arrow and the layers on the map, kept
+   * in settings.json rather than here.
    *
    * Every other option in this menu is answered per session — a size, a ratio,
-   * a resolution are decided for the shot being taken. This one is a house
+   * a resolution are decided for the shot being taken. These two are a house
    * style: an analyst who wants a scale bar wants it on every capture, and
    * ticking it again each morning would be the feature failing. So the store
-   * holds no copy of it. `prefs` is the one, filled from settings.json before
+   * holds no copy of them. `prefs` is the one, filled from settings.json before
    * any tool reads it, and a click writes both at once.
    */
-  async function setScaleNorth(on) {
+  async function setTick(pref, key, on) {
     const want = !!on;
-    if (want === prefs.captureScaleNorth) return;
-    prefs.captureScaleNorth = want; // the tick answers the click, not the round trip
+    if (want === prefs[pref]) return;
+    prefs[pref] = want; // the tick answers the click, not the round trip
     try {
-      applyPrefs(await api.put('/api/settings/prefs', { capture_scale_north: want }));
+      applyPrefs(await api.put('/api/settings/prefs', { [key]: want }));
     } catch {
       // The capture still carries what is ticked; only the remembering failed,
       // and saying so is worth one line rather than undoing their click.
       notify('That tick could not be saved, so it lasts this session only', 'warn');
     }
+  }
+
+  /**
+   * What is laid over the imagery, when the capture is asked to carry it (the
+   * Layers on the map tick, kept in settings like the scale bar's): null when it
+   * is not, or when nothing is laid there and the imagery is all there is to take.
+   * A widget basemap is grabbed from the screen, which these do not reach.
+   */
+  function laidNow() {
+    if (!prefs.captureLayers || widget) return null;
+    const laid = layered();
+    return laid?.ids?.length ? laid : null;
   }
 
   /** The chosen output size in px. Custom is clamped to what the backend takes. */
@@ -195,10 +218,21 @@ export function createCaptureState({
     return canvas;
   }
 
+  /** A frame larger than the map on screen has no pixels to come from. */
+  function tooBig(rect) {
+    const error = new Error(
+      `The ${Math.round(rect.w)}×${Math.round(rect.h)} frame is bigger than the map view. ` +
+        'Pick a smaller size or enlarge the window'
+    );
+    error.warn = true;
+    return error;
+  }
+
   /** File a screenshot blob as a capture. `framed` records whether the
    *  coordinates are the centre of a registered crop or just the map view at
-   *  filing time — the backend keeps that distinction in provenance. */
-  async function fileScreenshot(blob, framedOn, framed) {
+   *  filing time — the backend keeps that distinction in provenance. `quiet`
+   *  leaves the saying to whoever asked (a view put in a note). */
+  async function fileScreenshot(blob, framedOn, framed, { quiet = false } = {}) {
     const here = view();
     const owner = await ensureCase();
     const form = new FormData();
@@ -212,31 +246,21 @@ export function createCaptureState({
     form.append('scale_north', String(prefs.captureScaleNorth));
     const result = await api.post(`/api/cases/${owner.id}/satellite/screenshot`, form);
     await reloadCase();
-    notify(
-      framed
-        ? 'Screen crop captured & filed (attribution burned in)'
-        : 'Screenshot filed as a capture (attribution burned in)',
-      'ok'
-    );
+    if (!quiet) {
+      notify(
+        framed
+          ? 'Screen crop captured & filed (attribution burned in)'
+          : 'Screenshot filed as a capture (attribution burned in)',
+        'ok'
+      );
+    }
     return result;
   }
 
-  /** The widget arm: grab the tab, crop it to the frame, file it. */
-  async function widgetCapture(framedOn, rect) {
-    if (!extensionVersion()) {
-      extGate = true;
-      return;
-    }
-    if (!frameFitsView(rect, element().getBoundingClientRect())) {
-      notify(
-        `The ${Math.round(rect.w)}×${Math.round(rect.h)} frame is bigger than the map view. ` +
-          'Pick a smaller size or enlarge the window',
-        'warn',
-        7000
-      );
-      return;
-    }
-    busy = true;
+  /** The widget road's work: the tab grabbed with our chrome out of it, cropped
+   *  to the frame and filed. Throws what stopped it. */
+  async function grabAndFile(framedOn, rect, { quiet = false } = {}) {
+    if (!frameFitsView(rect, element().getBoundingClientRect())) throw tooBig(rect);
     hiding = true;
     try {
       // let the hidden chrome actually leave the composited frame
@@ -245,9 +269,25 @@ export function createCaptureState({
       const img = await tabFrame();
       const canvas = await cropFrame(img, rect, Math.round(rect.w), Math.round(rect.h));
       const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-      await fileScreenshot(blob, framedOn, true);
+      return await fileScreenshot(blob, framedOn, true, { quiet });
+    } finally {
+      hiding = false;
+    }
+  }
+
+  /** The widget arm: grab the tab, crop it to the frame, file it. */
+  async function widgetCapture(framedOn, rect) {
+    if (!extensionVersion()) {
+      extGate = true;
+      return;
+    }
+    busy = true;
+    try {
+      await grabAndFile(framedOn, rect);
     } catch (e) {
-      if (e.needsActivation) {
+      if (e.warn) {
+        notify(e.message, 'warn', 7000);
+      } else if (e.needsActivation) {
         // one-time per tab: the browser only lets the extension screenshot a tab
         // it has been invoked on (activeTab) — not an error, a step
         notify(
@@ -260,7 +300,6 @@ export function createCaptureState({
         notify(`Capture failed: ${e.message}`, 'danger', 7000);
       }
     } finally {
-      hiding = false;
       busy = false;
     }
   }
@@ -272,67 +311,121 @@ export function createCaptureState({
    * so nothing of our chrome can be in it and no extension is needed.
    *
    * Only the imagery on its relief is drawn into it, as the stitched road files
-   * only the imagery: names, borders and the analyst's layers would each need
-   * a credit of their own on the image, and the line would outgrow the frame.
-   * The zoom goes with its fraction, which over relief is part of the camera.
+   * only the imagery, unless the capture is asked to carry the layers on the map
+   * (`layeredCapture`): then names, borders and the analyst's layers are each
+   * credited on the image. The zoom goes with its fraction, which over relief is
+   * part of the camera.
    */
   async function obliqueCapture(framedOn, rect) {
-    const box = element().getBoundingClientRect();
-    if (!frameFitsView(rect, box)) {
-      notify(
-        `The ${Math.round(rect.w)}×${Math.round(rect.h)} frame is bigger than the map view. ` +
-          'Pick a smaller size or enlarge the window',
-        'warn',
-        7000
-      );
-      return;
-    }
     busy = true;
-    const pixels = provenance();
     try {
-      const { canvas: drawn, complete } = await engine().snapshot({ keep: (id) => isGround(id) });
-      if (!complete) {
-        notify('The map is still loading. Capture again once it has settled', 'warn', 6000);
-        return;
-      }
-      const scale = drawn.width / box.width;
-      const crop = document.createElement('canvas');
-      crop.width = Math.round(rect.w * scale);
-      crop.height = Math.round(rect.h * scale);
-      crop
-        .getContext('2d')
-        .drawImage(drawn, rect.x * scale, rect.y * scale, crop.width, crop.height, 0, 0, crop.width, crop.height);
-      const blob = await new Promise((resolve) => crop.toBlob(resolve, 'image/png'));
-      const owner = await ensureCase();
-      const form = new FormData();
-      form.append('image', blob, 'tilted.png');
-      form.append('lat', String(framedOn.lat));
-      form.append('lon', String(framedOn.lon));
-      form.append('zoom', String(writtenZoom(engine().exactZoom?.() ?? view().zoom, true)));
-      form.append('bearing', String(bearing()));
-      form.append('pitch', String(tilt()));
-      form.append('exaggeration', String(reliefScale()));
-      form.append('provider', pixels.provider);
-      const far = farProvider();
-      if (far) form.append('far_provider', far);
-      if (engine().drewReliefFallback?.()) form.append('relief_fallback', 'true');
-      // A frame centred on the view is the camera's own: its centre's height
-      // goes with it, so the view opens again with the eye where it stood.
-      const height = engine().centreElevation?.();
-      const centred = Math.abs(rect.x + rect.w / 2 - box.width / 2) < 1 && Math.abs(rect.y + rect.h / 2 - box.height / 2) < 1;
-      if (centred && Number.isFinite(height)) form.append('elevation', String(Math.round(height)));
-      if (pixels.imageryDate) {
-        form.append('imagery_date', pixels.imageryDate);
-        form.append('imagery_exact', String(pixels.imageryExact ?? true));
-      }
-      await api.post(`/api/cases/${owner.id}/satellite/oblique`, form);
-      await reloadCase();
+      await renderAndFile(framedOn, rect);
       notify('Tilted view captured & filed', 'ok');
     } catch (e) {
-      notify(`Capture failed: ${e.message}`, 'danger', 6000);
+      if (e.warn) notify(e.message, 'warn', e.loading ? 6000 : 7000);
+      else notify(`Capture failed: ${e.message}`, 'danger', 6000);
     } finally {
       busy = false;
     }
+  }
+
+  /**
+   * The capture taken with its layers: the map as drawn, imagery and all that is
+   * laid on it, flat or tilted, each source credited on the picture and the layers
+   * recorded with it, so it is never taken for the imagery alone. Drawn at the
+   * screen's own resolution.
+   */
+  async function layeredCapture(framedOn, rect, laid) {
+    busy = true;
+    try {
+      await renderAndFile(framedOn, rect, { laid });
+      notify('Captured with its layers & filed', 'ok');
+    } catch (e) {
+      if (e.warn) notify(e.message, 'warn', e.loading ? 6000 : 7000);
+      else notify(`Capture failed: ${e.message}`, 'danger', 6000);
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** The analyst's own marker on a picture of the map, where a stitched capture burns it:
+   *  on the pin moved, or on the frame's middle. */
+  function paintPin(ctx, framedOn, rect, scale) {
+    const pin = marker();
+    if (pin.style !== 'pin' && pin.style !== 'crosshair') return;
+    const at = pin.at ? engine().latLngToContainerPoint(pin.at) : { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+    if (!Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return;
+    paintMarker(ctx, (at.x - rect.x) * scale, (at.y - rect.y) * scale, pin.style, { scale });
+  }
+
+  /** The tilted road's work: the map's own drawing cropped to the frame and
+   *  filed. `reuse` cites a view already filed in this very state. `laid`, what is
+   *  laid over the imagery (`laidNow`), takes the map as drawn, flat or tilted,
+   *  rather than the imagery alone. Throws what stopped it. */
+  async function renderAndFile(framedOn, rect, { reuse = false, laid = null } = {}) {
+    const box = element().getBoundingClientRect();
+    if (!frameFitsView(rect, box)) throw tooBig(rect);
+    const pixels = provenance();
+    // with its layers, the map as drawn: on the globe what it lays on the ground
+    // and stands on it too, as a plate's capture takes it
+    const { canvas: drawn, complete } = await engine().snapshot(laid ? { laid: true } : { keep: (id) => isGround(id) });
+    if (!complete) {
+      const error = new Error('The map is still loading. Capture again once it has settled');
+      error.warn = true;
+      error.loading = true;
+      throw error;
+    }
+    const scale = drawn.width / box.width;
+    const crop = document.createElement('canvas');
+    crop.width = Math.round(rect.w * scale);
+    crop.height = Math.round(rect.h * scale);
+    const ctx = crop.getContext('2d');
+    ctx.drawImage(drawn, rect.x * scale, rect.y * scale, crop.width, crop.height, 0, 0, crop.width, crop.height);
+    if (laid) {
+      // the case's marks are the page's own elements, not the map's: painted on
+      laid.paint?.(ctx, { rect, scale });
+      paintPin(ctx, framedOn, rect, scale);
+    }
+    const blob = await new Promise((resolve) => crop.toBlob(resolve, 'image/png'));
+    const owner = await ensureCase();
+    const form = new FormData();
+    const pitch = tilt();
+    form.append('image', blob, laid ? 'layers.png' : 'tilted.png');
+    form.append('lat', String(framedOn.lat));
+    form.append('lon', String(framedOn.lon));
+    form.append('zoom', String(writtenZoom(engine().exactZoom?.() ?? view().zoom, true)));
+    form.append('bearing', String(bearing()));
+    form.append('pitch', String(pitch));
+    form.append('exaggeration', String(reliefScale()));
+    if (laid) {
+      form.append('layers', JSON.stringify(laid.ids));
+      if (laid.names?.length) form.append('layer_names', JSON.stringify(laid.names));
+      if (laid.credits) form.append('credits', laid.credits);
+      // the heights were drawn whenever the 3D view drew, tilted or not
+      if (engine().globe) form.append('relief', 'true');
+      // looking straight down, a bar can state the ground the picture covers
+      if (!pitch && prefs.captureScaleNorth) {
+        form.append('scale_north', 'true');
+        form.append('device_scale', String(scale));
+      }
+    }
+    form.append('provider', pixels.provider);
+    const far = farProvider();
+    if (far) form.append('far_provider', far);
+    if (engine().drewReliefFallback?.()) form.append('relief_fallback', 'true');
+    // A frame centred on the view is the camera's own: its centre's height
+    // goes with it, so the view opens again with the eye where it stood.
+    const height = engine().centreElevation?.();
+    const centred = Math.abs(rect.x + rect.w / 2 - box.width / 2) < 1 && Math.abs(rect.y + rect.h / 2 - box.height / 2) < 1;
+    if (centred && Number.isFinite(height)) form.append('elevation', String(Math.round(height)));
+    if (pixels.imageryDate) {
+      form.append('imagery_date', pixels.imageryDate);
+      form.append('imagery_exact', String(pixels.imageryExact ?? true));
+    }
+    if (reuse) form.append('reuse', 'true');
+    const result = await api.post(`/api/cases/${owner.id}/satellite/oblique`, form);
+    if (!result?.reused) await reloadCase();
+    return result;
   }
 
   /**
@@ -345,8 +438,37 @@ export function createCaptureState({
   async function take(framedOn, baseW, baseH, rectCss) {
     if (busy) return;
     if (widget) return widgetCapture(framedOn, rectCss);
+    const laid = laidNow();
+    if (laid) return layeredCapture(framedOn, rectCss, laid);
     if (tilt() > 0) return obliqueCapture(framedOn, rectCss);
     busy = true;
+    try {
+      const result = await stitchAndFile(framedOn, baseW, baseH);
+      notify(...stitchedWords(result));
+    } catch (e) {
+      notify(`Capture failed: ${e.message}`, 'danger', 6000);
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** What a stitched capture says once filed: a hole or an upscaled tile is
+   *  provenance, so it is said rather than smoothed over. */
+  function stitchedWords(result) {
+    return [
+      result.tiles_missing
+        ? `Captured with ${result.tiles_missing} missing tile(s). No imagery was available there`
+        : result.tiles_upscaled
+          ? `Captured. ${result.tiles_upscaled} tile(s) were upscaled from a lower zoom and recorded in provenance`
+          : 'Satellite crop captured & filed',
+      result.tiles_missing || result.tiles_upscaled ? 'warn' : 'ok',
+    ];
+  }
+
+  /** The tile road's work: the frame stitched at the chosen resolution and
+   *  filed. `reuse` cites a capture already filed in this very state. Throws
+   *  what stopped it. */
+  async function stitchAndFile(framedOn, baseW, baseH, { reuse = false } = {}) {
     const facade = engine();
     const here = view();
     const { zoom, width, height, mult } = scaledCapture(
@@ -373,39 +495,100 @@ export function createCaptureState({
     }
     // The pixels' own provenance, asked of the surface that drew them.
     const pixels = provenance();
+    const owner = await ensureCase();
+    const result = await api.post(`/api/cases/${owner.id}/satellite/capture`, {
+      lat: framedOn.lat,
+      lon: framedOn.lon,
+      zoom,
+      width,
+      height,
+      provider: pixels.provider,
+      bearing: bearing(),
+      marker_style: pin.style,
+      marker_x: markerX,
+      marker_y: markerY,
+      marker_lat: markerLat,
+      marker_lon: markerLon,
+      // the second date on a capture: when the imagery itself was acquired. A
+      // pinned Sentinel-2 window is that date outright; every other provider's
+      // is Esri's best-effort estimate, or nothing.
+      imagery_date: pixels.imageryDate,
+      imagery_exact: pixels.imageryExact ?? true,
+      scale_north: prefs.captureScaleNorth,
+      ...(reuse ? { reuse: true } : {}),
+    });
+    if (!result?.reused) await reloadCase();
+    return result;
+  }
+
+  /** A note waiting for the area the analyst drags: `{ resolve, reject }`, or null. */
+  let forNote = null;
+
+  /** The note's wait ends without an area: Escape, another map mode, or Cancel. */
+  function dropNote(reason) {
+    const pending = forNote;
+    forNote = null;
+    pending?.reject(reason);
+  }
+
+  /**
+   * An area of the map for a note: the marquee is armed, and the box the analyst
+   * drags is filed through whichever road this basemap takes, as the Capture
+   * button's box is. A view already filed in this very state is cited again
+   * rather than filed twice. Resolves `{ entity, fresh, width, height }` once the
+   * box is drawn; rejects with a sentence when no picture can be had, and with an
+   * AbortError when the wait is called off (Escape, Cancel, another mode).
+   */
+  function takeForNote({ signal } = {}) {
+    if (busy) return Promise.reject(new Error('A capture is already running. Try again in a moment'));
+    if (blocked) return Promise.reject(new Error('This basemap is for viewing only. Switch to imagery to put it in a note'));
+    if (widget && !extensionVersion()) {
+      extGate = true;
+      return Promise.reject(new Error('Google views are captured through the Azimut Capture extension'));
+    }
+    dropNote(called('Another area was asked for'));
+    return new Promise((resolve, reject) => {
+      const mine = { resolve, reject };
+      forNote = mine;
+      menuOpen = false;
+      if (!armed) {
+        armed = true;
+        onArm();
+      }
+      signal?.addEventListener('abort', () => {
+        if (forNote !== mine) return;
+        forNote = null;
+        armed = false;
+        onRect(null);
+        reject(called('No area was drawn'));
+      }, { once: true });
+    });
+  }
+
+  function called(words) {
+    return Object.assign(new Error(words), { name: 'AbortError' });
+  }
+
+  /** The box drawn for a note, filed: `{ entity, fresh, width, height }`. */
+  async function fileForNote(framedOn, rect) {
+    busy = true;
     try {
-      const owner = await ensureCase();
-      const result = await api.post(`/api/cases/${owner.id}/satellite/capture`, {
-        lat: framedOn.lat,
-        lon: framedOn.lon,
-        zoom,
-        width,
-        height,
-        provider: pixels.provider,
-        bearing: bearing(),
-        marker_style: pin.style,
-        marker_x: markerX,
-        marker_y: markerY,
-        marker_lat: markerLat,
-        marker_lon: markerLon,
-        // the second date on a capture: when the imagery itself was acquired. A
-        // pinned Sentinel-2 window is that date outright; every other provider's
-        // is Esri's best-effort estimate, or nothing.
-        imagery_date: pixels.imageryDate,
-        imagery_exact: pixels.imageryExact ?? true,
-        scale_north: prefs.captureScaleNorth,
-      });
-      await reloadCase();
-      notify(
-        result.tiles_missing
-          ? `Captured with ${result.tiles_missing} missing tile(s). No imagery was available there`
-          : result.tiles_upscaled
-            ? `Captured. ${result.tiles_upscaled} tile(s) were upscaled from a lower zoom and recorded in provenance`
-            : 'Satellite crop captured & filed',
-        result.tiles_missing || result.tiles_upscaled ? 'warn' : 'ok'
-      );
+      let result;
+      const laid = laidNow();
+      if (widget) result = await grabAndFile(framedOn, rect, { quiet: true });
+      else if (laid || tilt() > 0) result = await renderAndFile(framedOn, rect, { reuse: true, laid });
+      else {
+        result = await stitchAndFile(framedOn, Math.round(rect.w), Math.round(rect.h), { reuse: true });
+        const [words, kind] = stitchedWords(result);
+        if (kind === 'warn') notify(words, 'warn', 6000);
+      }
+      if (!result?.entity?.id) throw new Error('The capture was filed, but could not be found');
+      return { entity: result.entity, fresh: !result.reused, width: Math.round(rect.w), height: Math.round(rect.h) };
     } catch (e) {
-      notify(`Capture failed: ${e.message}`, 'danger', 6000);
+      if (e.needsActivation) {
+        throw new Error('One-time step: click the Azimut Capture icon in the toolbar (or press Alt+Shift+A), then try again');
+      }
+      throw e;
     } finally {
       busy = false;
     }
@@ -430,6 +613,7 @@ export function createCaptureState({
       onArm();
     } else {
       onRect(null);
+      dropNote(called('No area was drawn'));
     }
     return armed;
   }
@@ -451,12 +635,15 @@ export function createCaptureState({
       return;
     }
     armed = false; // one box per arm — re-arm to draw another
-    take(framedOn, Math.round(w), Math.round(h), {
-      x: Math.min(dragged.x0, dragged.x1),
-      y: Math.min(dragged.y0, dragged.y1),
-      w,
-      h,
-    });
+    const rect = { x: Math.min(dragged.x0, dragged.x1), y: Math.min(dragged.y0, dragged.y1), w, h };
+    if (forNote) {
+      // the box a note asked for goes to the note, not to a capture of its own
+      const pending = forNote;
+      forNote = null;
+      fileForNote(framedOn, rect).then(pending.resolve, pending.reject);
+      return;
+    }
+    take(framedOn, Math.round(w), Math.round(h), rect);
   }
 
   return {
@@ -496,7 +683,14 @@ export function createCaptureState({
       return prefs.captureScaleNorth;
     },
     set scaleNorth(value) {
-      setScaleNorth(value);
+      setTick('captureScaleNorth', 'capture_scale_north', value);
+    },
+    /** Whether a capture carries the layers on the map, kept in settings like the scale bar's tick. */
+    get layers() {
+      return prefs.captureLayers;
+    },
+    set layers(value) {
+      setTick('captureLayers', 'capture_layers', value);
     },
     get mode() {
       return mode;
@@ -562,10 +756,13 @@ export function createCaptureState({
 
     toggleSelect,
 
+    takeForNote,
+
     /** Put the marquee away because another map mode took the left button.
      *  Unlike `toggleSelect`, this claims nothing back: the mode arming is the
      *  one saying what else it turns off. */
     disarm() {
+      dropNote(called('No area was drawn'));
       if (!armed) return;
       armed = false;
       onRect(null);

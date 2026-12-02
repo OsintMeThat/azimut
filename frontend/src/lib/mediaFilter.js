@@ -59,12 +59,13 @@ export function isBroughtIn(item) {
  *  where the two and the reason they differ by a capture are written down. The server
  *  filters on the same set, and this is the in-memory pass a case small enough for one
  *  page takes instead. */
-const MADE_HERE = new Set(['inspect', 'satellite', 'screenshot', 'compare', 'horizon']);
+const MADE_HERE = new Set(['inspect', 'satellite', 'screenshot', 'compare', 'horizon', 'map-plate', 'analysis-view']);
 
 /** Whether the app produced this file rather than the analyst gathering it: an
  *  extracted frame, an adjustment, a collage, a capture drawn out of tiles, a map
  *  the extension grabbed off the screen, a Compare render or a kept Detect finding,
- *  a picture of a saved Horizon view.
+ *  a picture of a saved Horizon view, a Map plate's page or export, a Graph or
+ *  Timeline reading drawn as a picture.
  *
  *  Reads **how the file entered the case**, not everything true about it. Bytes
  *  imported first and later found identical to a frame keep `upload`, because that
@@ -72,6 +73,19 @@ const MADE_HERE = new Set(['inspect', 'satellite', 'screenshot', 'compare', 'hor
  *  the index rather than off the derivation links, where both are true at once. */
 export function isMadeHere(item) {
   return MADE_HERE.has(item?.source?.type);
+}
+
+/** What the app drew of a place: a map capture, a Compare render, a Horizon picture.
+ *  An answer to where something is, never a question. */
+const DRAWN_HERE = new Set(['satellite', 'screenshot', 'compare', 'horizon']);
+
+/** Whether a file can be marked to geolocate from the Media Library: a picture or a
+ *  video the analyst holds, not a capture, and not a frame Inspect cut, which belongs
+ *  to its video's scenes (`engine/geolocate.mark` refuses both). */
+export function isMarkable(item) {
+  if (item?.kind !== 'image' && item?.kind !== 'video') return false;
+  const source = item.source ?? {};
+  return !DRAWN_HERE.has(source.type) && !(source.type === 'inspect' && source.op === 'frame');
 }
 
 /** The type and source facets, shared by the Media Library's filter and the

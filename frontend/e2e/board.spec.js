@@ -110,7 +110,8 @@ test('opens from the rail, under the four stages', async ({ page }) => {
   await installAppFixture(page, { catalog });
   await page.goto('/#media');
 
-  // the four stages, then the case a rule apart, then the theme
+  // the four stages, then the case a rule apart, then the theme at the foot (Support
+  // lives in the top bar as Tip, support.spec.js)
   const rail = page.getByRole('navigation').first();
   await expect(rail.getByRole('button')).toHaveText(['Sources', 'Examine', 'Map', 'Compose', 'Case', /Dark|Light/]);
 

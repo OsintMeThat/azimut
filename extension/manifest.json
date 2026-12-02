@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Azimut Capture",
-  "version": "0.3.3",
-  "description": "File into Azimut: screenshot the map you are looking at (coordinates from the URL), save any other page as a bookmark, fill a social composer with a thread the app prepared, or open a reverse-image engine with a picture from the case.",
-  "permissions": ["activeTab", "scripting", "storage", "notifications"],
+  "version": "0.3.4",
+  "description": "File into Azimut: screenshot the map you are looking at (coordinates from the URL), save any other page as a bookmark, cite or quote a page into a case note from a side panel, fill a social composer with a thread the app prepared, or open a reverse-image engine with a picture from the case.",
+  "permissions": ["activeTab", "scripting", "storage", "notifications", "contextMenus", "sidePanel"],
+  "optional_host_permissions": ["<all_urls>"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*",
@@ -18,11 +19,10 @@
   ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "scripts": ["notesmsg.js", "mapsites.js", "postlink.js", "background.js"]
   },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "Capture this map into Azimut",
+    "default_title": "Azimut: the tools on a map, the case note anywhere else",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -36,6 +36,18 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "side_panel": {
+    "default_path": "notes.html"
+  },
+  "sidebar_action": {
+    "default_panel": "notes.html",
+    "default_title": "Azimut notes",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    },
+    "open_at_install": false
+  },
   "options_ui": {
     "page": "options.html",
     "open_in_tab": false
@@ -43,7 +55,15 @@
   "commands": {
     "_execute_action": {
       "suggested_key": { "default": "Alt+Shift+A" },
-      "description": "Open the Azimut capture popup"
+      "description": "Open Azimut on this page: the tools on a map, the case note anywhere else"
+    },
+    "open-note": {
+      "suggested_key": { "default": "Alt+Shift+N" },
+      "description": "Open the case note beside the page"
+    },
+    "capture-note": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Capture this map into the note in the side panel"
     }
   },
   "content_scripts": [

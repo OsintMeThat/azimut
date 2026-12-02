@@ -9,6 +9,7 @@ import { api } from './api.js';
 import { formatCoords as renderCoords } from './coords.js';
 import { loadWidth, saveWidth, clampWidth, loadSidebarView } from './sidebar.js';
 import { loadTheme, saveTheme, applyTheme } from './theme.js';
+import { loadAccent, saveAccent, applyAccent, normalizeAccent } from './accent.js';
 import { shouldShowUpdate } from './appUpdate.js';
 import { extensionVersion, pingExtensions, extensionState } from './extBridge.js';
 import { classify } from './extInstall.js';
@@ -27,14 +28,44 @@ export const prefs = $state({
   mapSync: true, // Satellite, Compare, Detect and Horizon share one camera
   detectView: { collapsed: false, width: 380, basemap: 'esri-world-imagery' },
   captureScaleNorth: false, // burn a scale bar and a north arrow into captures
+  captureLayers: false, // capture the map as drawn, its layers and marks credited
   postMention: '@GeoConfirmed', // handle a fresh post draft is addressed to
+  postMentionBluesky: null, // the one a fresh Bluesky post is addressed to; null = not chosen (lib/post.js defaultMention)
   postTarget: 'x', // social composer a fresh post draft starts with
   postTemplate: '', // id of the post template a fresh draft starts with; '' = classic
+  postKindTemplates: {}, // { video?, plate?, compare?, free? }: each other kind's default template id
+  proofTemplate: '', // id of the proof template New proof starts with; '' = none
+  proofScenePlays: true, // Geo Proof's canvas shows a ▶ on each panel cut from a video
   postPrefill: true, // let the capture extension fill that composer on Publish
+  postAltText: false, // Post shows an Alt text field under each picture (lib/postAlt.js)
   reversePrefill: true, // let it hand the image to the engine on Reverse Search
+  supportHeartbeat: true, // the heart on Tip, in the top bar, beats now and then (lib/supportBeat.js)
   signatureHandle: '', // account handle stamped onto proofs that opt into it
+  // who signs a report: what a note's {name}, {role} and {organisation} print
+  reportName: '',
+  reportRole: '',
+  reportOrganisation: '',
+  reportSite: '',
+  reportCreditAzimut: false, // a published document ends on "Made with Azimut"
+  // the analyst's website (Settings › Website): its title and line, the credit on its home, and how readers are counted
+  siteTitle: '',
+  siteTagline: '',
+  siteCreditAzimut: true,
+  siteStats: '', // '' nobody, 'goatcounter' or 'cloudflare'
+  siteStatsCode: '', // the GoatCounter site's code
+  siteStatsToken: '', // the Cloudflare Web Analytics token
+  siteStatsAccount: '', // the Cloudflare account ID its numbers are read from
+  siteStatsTag: '', // the Web Analytics site tag its numbers are read from
+  siteStatsTagFound: false, // whether that tag was found from the site token rather than typed by hand
+  noteStyles: null, // what each note style carries, Settings › Publishing › Styles over Azimut's own (lib/notes/look.js)
+  logoSet: false, // the logo of Settings › Publishing is on disk (azimut:my-logo)
+  siteLogoSet: false, // the site has a logo of its own, beside settings.json (Settings › Website)
+  logoRev: '', // changes with the logo on disk, so its address does too (lib/myLogo.js)
+  signatureSet: false, // the handwritten signature picture is on disk (azimut:my-signature)
+  picturesRev: 0, // bumped when either picture changes, so what shows them asks again
   updateCheckOnStart: true, // ask GitHub for a newer release when the page loads
   updateDismissedVersion: '', // the release tag muted with "don't show again"
+  updateAutoDownload: false, // the binary fetches each newer release; installing waits for a press
   tour: '', // the first-run tour: '' never started, the page it resumes on, or 'done'
   whatsNewSeen: '', // the version whose What's new was put away for good
   findBetaSeen: false, // Horizon Find's beta notice was read
@@ -106,15 +137,42 @@ export function applyPrefs(s) {
   if (s.map_sync !== undefined) prefs.mapSync = s.map_sync;
   if (s.detect_view) prefs.detectView = s.detect_view;
   if (s.capture_scale_north !== undefined) prefs.captureScaleNorth = s.capture_scale_north;
+  if (s.capture_layers !== undefined) prefs.captureLayers = s.capture_layers;
   if (s.post_mention !== undefined) prefs.postMention = s.post_mention; // '' = none
+  if (s.post_mention_bluesky !== undefined) prefs.postMentionBluesky = s.post_mention_bluesky; // null = not chosen
   if (s.post_target !== undefined) prefs.postTarget = s.post_target;
   if (s.post_template !== undefined) prefs.postTemplate = s.post_template; // '' = none
+  if (s.post_kind_templates !== undefined) prefs.postKindTemplates = s.post_kind_templates ?? {};
+  if (s.proof_template !== undefined) prefs.proofTemplate = s.proof_template; // '' = none
+  if (s.proof_scene_plays !== undefined) prefs.proofScenePlays = s.proof_scene_plays;
   if (s.post_prefill !== undefined) prefs.postPrefill = s.post_prefill;
+  if (s.post_alt_text !== undefined) prefs.postAltText = s.post_alt_text;
   if (s.reverse_prefill !== undefined) prefs.reversePrefill = s.reverse_prefill;
+  if (s.support_heartbeat !== undefined) prefs.supportHeartbeat = s.support_heartbeat;
   if (s.signature_handle !== undefined) prefs.signatureHandle = s.signature_handle; // '' = none
+  if (s.report_name !== undefined) prefs.reportName = s.report_name;
+  if (s.report_role !== undefined) prefs.reportRole = s.report_role;
+  if (s.report_organisation !== undefined) prefs.reportOrganisation = s.report_organisation;
+  if (s.report_site !== undefined) prefs.reportSite = s.report_site;
+  if (s.report_credit_azimut !== undefined) prefs.reportCreditAzimut = s.report_credit_azimut;
+  if (s.site_title !== undefined) prefs.siteTitle = s.site_title;
+  if (s.site_tagline !== undefined) prefs.siteTagline = s.site_tagline;
+  if (s.site_credit_azimut !== undefined) prefs.siteCreditAzimut = s.site_credit_azimut;
+  if (s.site_stats !== undefined) prefs.siteStats = s.site_stats;
+  if (s.site_stats_code !== undefined) prefs.siteStatsCode = s.site_stats_code;
+  if (s.site_stats_token !== undefined) prefs.siteStatsToken = s.site_stats_token;
+  if (s.site_stats_account !== undefined) prefs.siteStatsAccount = s.site_stats_account;
+  if (s.site_stats_tag !== undefined) prefs.siteStatsTag = s.site_stats_tag;
+  if (s.site_stats_tag_found !== undefined) prefs.siteStatsTagFound = Boolean(s.site_stats_tag_found);
+  if (s.note_styles !== undefined) prefs.noteStyles = s.note_styles;
+  if (s.signature !== undefined) prefs.logoSet = Boolean(s.signature);
+  if (s.site_logo !== undefined) prefs.siteLogoSet = Boolean(s.site_logo);
+  if (s.logo_rev !== undefined) prefs.logoRev = s.logo_rev;
+  if (s.report_signature !== undefined) prefs.signatureSet = Boolean(s.report_signature);
   if (s.update_check_on_start !== undefined) prefs.updateCheckOnStart = s.update_check_on_start;
   if (s.update_dismissed_version !== undefined)
     prefs.updateDismissedVersion = s.update_dismissed_version;
+  if (s.update_auto_download !== undefined) prefs.updateAutoDownload = Boolean(s.update_auto_download);
   if (s.tour !== undefined) prefs.tour = s.tour;
   if (s.whats_new_seen !== undefined) prefs.whatsNewSeen = s.whats_new_seen;
   if (s.find_beta_seen !== undefined) prefs.findBetaSeen = s.find_beta_seen;
@@ -226,7 +284,7 @@ export const caseState = $state({
  * Settings edits one, so the composers' "start from a template" menus stay
  * current without re-fetching. Each entry: { id, name, updated_at, data }.
  */
-export const templatesState = $state({ proof: [], post: [], map: [] });
+export const templatesState = $state({ proof: [], post: [], map: [], note: [], figure: [] });
 
 /**
  * The Post composer's live draft, mirrored for the template editor's preview so
@@ -241,6 +299,8 @@ export async function loadTemplates() {
     templatesState.proof = Array.isArray(t.proof) ? t.proof : [];
     templatesState.post = Array.isArray(t.post) ? t.post : [];
     templatesState.map = Array.isArray(t.map) ? t.map : [];
+    templatesState.note = Array.isArray(t.note) ? t.note : [];
+    templatesState.figure = Array.isArray(t.figure) ? t.figure : [];
   } catch {
     /* templates are a convenience; an empty store is a fine fallback */
   }
@@ -264,9 +324,13 @@ export const uiState = $state({
   // state cannot say what any of the rail means. A deep link still wins.
   tool: 'overview',
   theme: loadTheme(), // 'dark' | 'light'; index.html stamps it before first paint
+  accent: loadAccent(), // lib/accent.js ACCENTS id; index.html stamps it too
   sidebarOpen: true,
   sidebarW: loadWidth(), // px, drag-resizable and remembered across reloads
   sidebarView: loadSidebarView(), // 'folders' | 'todo' | 'recent', remembered across reloads
+  // Raised by Inspect on the first scene ever kept: App points at where it waits, once
+  // in this browser (lib/sceneHints.js `todoHintAt`).
+  todoHint: false,
   toasts: [],
   settingsTab: null, // settings section id to open when switching to Settings
   // The guide open over the tools, and what it opened on: a tool, a page or a
@@ -278,10 +342,26 @@ export const uiState = $state({
   // cross-tool handoffs (the workbench glue):
   composeQueue: [], // media paths queued for the Proof Composer
   postProof: null, // proof spec handed to the Post Composer
+  // A post to start in Post, `{ kind, media, about }`: a kind of lib/post.js POST_KINDS,
+  // the case files it carries and what they show (tools/post/start.js `startPost`).
+  postStart: null,
   openProof: null, // proof name to load in the Proof Composer
+  // A scene of Inspect to make a proof of: { video, moments, draft, panels, label },
+  // the panels its saved frames' paths, or { picture, panels, label } for a picture
+  // marked to geolocate. Geo Proof opens a new proof on it.
+  proofScene: null,
+  // A scene being geolocated, for Satellite to open its video, or its picture, as a
+  // reference window: { video, draft, start, end, label, order, kind }
+  // (`lib/geolocating.svelte.js`, geolocateScene).
+  geolocateRef: null,
   openDraft: null, // draft name to load in the Post Composer
-  openNotebook: null, // { noteId: string|null }; null noteId opens case notes.md
+  openNotebook: null, // { noteId: string|null, line? }; null noteId opens case notes.md, `home` the Notebook's home
+  openNoteTemplate: null, // note template id to edit in the Notebook, from Settings
   inspectPath: null, // media path to open in the Inspect tool
+  // A scene to open in Inspect: { video, draft, proof? }, its file opened on it (a
+  // video, or a picture marked to geolocate), the Scenes tab on its row; `proof: true`
+  // opens its Make the proof as well (the pill's).
+  inspectScene: null,
   /**
    * A picture handed to Reverse Search from wherever it is being looked at, in the
    * shape `normalizeReverseTarget` (lib/reverseSearch.js) returns: a case file by
@@ -296,6 +376,7 @@ export const uiState = $state({
   openHorizonView: null, // saved Horizon view name to reopen in the Horizon tab
   openHorizonFind: null, // a search the case keeps, to open in Horizon's Find
   openPlate: null, // map plate name to reopen in the Map plate tool
+  openPlateAt: null, // { day, step } the plate opened by openPlate lands on, from a page in a note
   openPlateTemplate: null, // map template id to edit in the Map plate tool, from Settings
   newPlate: false, // the Map asked for a plate of what it shows: the Map plate tool opens one
   editLayer: null, // { name, title, view }: a plate made a layer to draw in; the Map opens it for editing there
@@ -348,6 +429,8 @@ export const uiState = $state({
    */
   mapSheetPoints: null, // { points: [{ lat, lon, label, decimals }], sheet, column }
   gotoCoords: null, // { lat, lon } to fly to in the Satellite tool
+  /** A layer just made elsewhere (a sheet's rows): the Map opens its Layers and frames it. Session only. */
+  mapLayerFit: null, // { name, bbox: [west, south, east, north], row? }: row, a layer made elsewhere, switched on
   // A point, a date and a time handed over by Coords & Sky: the Satellite tab
   // opens its Sun & moon mode there. Session-only, and never part of a capture
   // or a proof.
@@ -424,6 +507,13 @@ export function toggleTheme() {
   setTheme(uiState.theme === 'light' ? 'dark' : 'light');
 }
 
+/** Pick the accent colour (Settings › General), mirror it to <html>, and remember it. */
+export function setAccent(accent) {
+  uiState.accent = normalizeAccent(accent);
+  applyAccent(uiState.accent);
+  saveAccent(uiState.accent);
+}
+
 /**
  * Resize the case sidebar (px). Clamped against the live window, so a width
  * dragged out on a big screen can't wedge the canvas shut on a small one.
@@ -455,7 +545,7 @@ export function toast(message, kind = 'info', timeout = null, action = null) {
   const id = ++toastSeq;
   if (kind === 'error') kind = 'danger';
   if (timeout == null) timeout = kind === 'danger' || action ? 8000 : 3800;
-  uiState.toasts.push({ id, message, kind, action });
+  uiState.toasts.push({ id, message, kind, action, timeout });
   if (timeout > 0) setTimeout(() => dismissToast(id), timeout);
   return id;
 }
@@ -695,10 +785,14 @@ export async function promoteCase(name) {
 function clearCaseHandoffs() {
   uiState.composeQueue = [];
   uiState.postProof = null;
+  uiState.postStart = null;
   uiState.openProof = null;
+  uiState.proofScene = null;
+  uiState.geolocateRef = null;
   uiState.openDraft = null;
   uiState.openNotebook = null;
   uiState.inspectPath = null;
+  uiState.inspectScene = null;
   uiState.reverseTarget = null;
   uiState.focusMedia = null;
   uiState.focusCapture = null;
@@ -708,6 +802,7 @@ function clearCaseHandoffs() {
   uiState.openHorizonView = null;
   uiState.openHorizonFind = null;
   uiState.openPlate = null;
+  uiState.openPlateAt = null;
   uiState.newPlate = false;
   uiState.openAnalyzer = null;
   uiState.drawInGraph = null;

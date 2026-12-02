@@ -43,6 +43,7 @@
     canvasBlob,
     comparisonFilename,
     composeComparison,
+    composePairSides,
     gifColours,
     pictureDateFields,
   } from '../lib/map/compareExport.js';
@@ -51,6 +52,7 @@
     GIF_EDGE,
     MAX_EVOLUTION_FRAMES,
     evolutionArchive,
+    evolutionDays,
     evolutionFrame,
     pictureLabel,
     pictureScale,
@@ -73,6 +75,7 @@
     canFill,
     nextMarkNumber,
     comparisonAnnotations,
+    marksReady,
   } from '../lib/map/compareAnnotations.js';
   import { PROOF_ICONS } from '../lib/proofIcons.js';
   import { cropSources, exportFrameSpec, frameSpan } from '../lib/map/exportFrame.js';
@@ -87,7 +90,8 @@
   import { askable as firmsAskable, keyState, tileParams as firmsTileParams } from '../lib/map/firms.js';
   import { askable as nightAskable, tileParams as nightTileParams } from '../lib/map/nightlights.js';
   import { createFireKey } from '../lib/map/fireKey.svelte.js';
-  import { LAYERS } from '../lib/map/layerCatalog.js';
+  import { CASE_POINT_LAYERS, LAYERS } from '../lib/map/layerCatalog.js';
+  import { SHOWN_WITH } from '../lib/map/layerSet.svelte.js';
   import {
     compareFireControls,
     compareFireNote,
@@ -111,15 +115,22 @@
   } from '../lib/map/compareLayers.js';
   import { addedLayers } from '../lib/map/addedLayersState.svelte.js';
   import { createMapLayerMemory } from '../lib/map/layerMemory.js';
-  import { savedRow } from '../lib/geoTree.js';
+  import { casePointRows, casePoints } from '../lib/geoTree.js';
   import { isGround } from '../lib/map/basemap.js';
   import { isRegistered, sourceRect } from '../lib/screenCrop.js';
-  import { deletedToast } from '../lib/trash.js';
+  import { deletedToast, RESTORABLE } from '../lib/trash.js';
+  import { touchesNothing } from '../lib/deleteImpact.js';
   import { assignFolder } from '../lib/filing.js';
   import { SENTINEL_ID, variantId } from '../lib/sentinel.js';
+  import { normaliseAttribution } from '../lib/copernicusCredit.js';
   import { WAYBACK_ID, releaseYearBefore, waybackId } from '../lib/wayback.js';
   import { RADAR_ID, radarId } from '../lib/radar.js';
-  import { offerNote, pairOffers, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { offerNote, offerPuts, pairOffers, withdrawNote } from '../lib/noteHere.svelte.js';
+  import PutInNote from '../components/PutInNote.svelte';
+  import { NOTE_FRAME_HINT, nearestPlace, pairName, pairOffer, sheetOffer } from './compare/pairNote.js';
+  import { comparePostAbout, postCredits } from './compare/comparePost.js';
+  import { startPost } from './post/start.js';
+  import { createNoteFrame } from './compare/noteFrame.svelte.js';
   import { holdsUnsaved } from '../lib/backButton.js';
   import { changeInterval, formatTemporalValue } from '../lib/timeline.js';
   import Icon from '../components/Icon.svelte';
@@ -379,8 +390,6 @@
     caseState.rev;
     return savedWork.load(caseId);
   });
-  // the located files, for the Media position the saved layer opens on
-  $effect(() => savedWork.loadMode(caseState.current?.id, caseState.rev));
 
   const both = $derived(a.present && b.present);
   const activeView = $derived(view);
@@ -501,7 +510,7 @@
           if (!nightAskable(asked)) return null;
           return { id, params: nightTileParams(asked) };
         }
-        if (id === 'saved') return null;
+        if (CASE_POINT_LAYERS.includes(id)) return null;
         return id;
       })
       .filter(Boolean);
@@ -914,21 +923,6 @@
     engine.setView(item, item.zoom ?? Math.max(engine.getZoom(), 13));
   }
 
-  async function onWidgetAuthFailure(provider, reason) {
-    try {
-      await api.post(`/api/settings/keys/${provider.meter}/status`, { ok: false, detail: reason });
-    } catch {
-      /* the toast still gives the result */
-    }
-    toast(`Google basemap turned off. ${reason}`, 'danger', 12000);
-    await loadProviders();
-  }
-
-  function onWidgetFailed(which, provider, error) {
-    toast(`Google Maps failed to load: ${error.message}`, 'danger', 6000);
-    side(which).providerId = FALLBACK_PROVIDER;
-  }
-
   function setMode(next) {
     mode = next;
     blinkPaused = false;
@@ -1035,30 +1029,42 @@
     else saveDialog = true;
   }
 
+  /**
+   * Write the comparison and its preview under `title`. Answers `{ gone }` when the
+   * case changed meanwhile, else the preview's failure, which leaves the save made.
+   * `unique` takes the next free name rather than refusing a taken one.
+   */
+  async function storeSession(owner, title, { unique = false } = {}) {
+    const savedSpec = sessionSpec();
+    const result = await api.post(`/api/cases/${owner.id}/compare/sessions`, {
+      rename_from: openedSession?.name ?? null,
+      title,
+      spec: savedSpec,
+      ...(unique ? { unique: true } : {}),
+    });
+    if (caseState.current?.id !== owner.id) return { gone: true, previewError: null };
+    sessionName = result.title;
+    openedSession = { name: result.name, title: result.title };
+    pristineSignature = pairSignature(savedSpec, result.title);
+    savedSignature = JSON.stringify([result.title, savedSpec]);
+    saveDialog = false;
+    let previewError = null;
+    try {
+      await saveWorkingPreview(owner.id, result.name);
+    } catch (error) {
+      previewError = error;
+    }
+    return { gone: false, previewError };
+  }
+
   async function performSessionSave() {
     const title = sessionName.trim();
     if (!title || sessionBusy || !both) return;
     sessionBusy = true;
     try {
       const owner = await ensureCase();
-      const savedSpec = sessionSpec();
-      const result = await api.post(`/api/cases/${owner.id}/compare/sessions`, {
-        rename_from: openedSession?.name ?? null,
-        title,
-        spec: savedSpec,
-      });
-      if (caseState.current?.id !== owner.id) return;
-      sessionName = result.title;
-      openedSession = { name: result.name, title: result.title };
-      pristineSignature = pairSignature(savedSpec, result.title);
-      savedSignature = JSON.stringify([result.title, savedSpec]);
-      saveDialog = false;
-      let previewError = null;
-      try {
-        await saveWorkingPreview(owner.id, result.name);
-      } catch (error) {
-        previewError = error;
-      }
+      const { gone, previewError } = await storeSession(owner, title);
+      if (gone) return;
       await reloadCase();
       if (previewError) {
         toast(`Comparison saved, but its preview could not update: ${previewError.message}`, 'warn', 7000);
@@ -1261,6 +1267,22 @@
     void openSession(name);
   }
 
+  // One press sends a comparison to the Trash, unless something else in the case
+  // leans on it: then the dialog says what first.
+  let deletingSession = $state(null); // { name, title, target } while that dialog is up
+  let askingSession = null; // the comparison whose preview is on its way: a second press waits for it
+  async function askDeleteSession(saved) {
+    if (!caseState.current || sessionBusy || askingSession) return;
+    askingSession = saved.name;
+    try {
+      const target = { caseId: caseState.current.id, named: [{ tool: 'comparison', name: saved.name }] };
+      if (await touchesNothing(target)) await deleteSession(saved.name);
+      else deletingSession = { name: saved.name, title: saved.title, target };
+    } finally {
+      askingSession = null;
+    }
+  }
+
   async function deleteSession(name) {
     if (!caseState.current || sessionBusy) return;
     sessionBusy = true;
@@ -1302,6 +1324,7 @@
     annotationTool = 'select';
     resetAnnotationHistory();
     exportFrame = null;
+    noteFrame.drop();
     framing = false;
     blinkPausedBeforeFraming = null;
     sessionName = 'Comparison';
@@ -1352,7 +1375,7 @@
   function toggleLayer(id) {
     if (!a.present && !b.present) return;
     if (id === 'firms' && !fireKey.keyed) return;
-    if (id === 'saved' && !savedWork.rows.length && !savedWork.media.length) return;
+    if ((id === 'places' || id === 'places-names') && !savedWork.rows.some((row) => row.kind === 'place')) return;
     layerIds = toggledLayer(layerIds, id);
     switchMemory.keep(caseState.current?.id ?? null, layerIds);
   }
@@ -1373,10 +1396,19 @@
     night = { ...night, ...patch };
   }
 
+  /** What each side draws of the case: its places and its placed footage, as its list asks. */
+  const pointsOn = (ids) => casePoints(savedWork, { places: ids.includes('places'), media: ids.includes('media') });
+  const pointsA = $derived(pointsOn(layers.a));
+  const pointsB = $derived(pointsOn(layers.b));
+  $effect(() => {
+    if (layerIds.includes('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+  });
+
   /** The menu's rows: every catalogue layer, as the Map lists them. */
   const layerRows = $derived.by(() => {
     const present = a.present || b.present;
     const key = keyState(fireKey);
+    const points = casePointRows(savedWork, { places: layerIds.includes('places') });
     return LAYERS.map((layer) => {
       const row = {
         id: layer.id,
@@ -1414,9 +1446,21 @@
           note: compareNightNote(night, pictureDays),
         };
       }
-      if (layer.id === 'saved') {
-        const saved = savedRow(savedWork, shown);
-        return { ...row, ...saved, disabled: !present || Boolean(saved.disabled) };
+      if (layer.id === 'places' || layer.id === 'media') {
+        const told = points[layer.id];
+        return { ...row, ...told, ...(shown ? {} : { controls: null }), disabled: !present || Boolean(told.disabled) };
+      }
+      // the names switch under Places, which works while Places is on
+      if (layer.of) {
+        const told = points[layer.id] ?? {};
+        const parent = layerIds.includes(layer.of);
+        return {
+          ...row,
+          of: layer.of,
+          ...(parent ? {} : { title: SHOWN_WITH(layer.of) }),
+          ...told,
+          disabled: !present || !parent || Boolean(told.disabled),
+        };
       }
       return row;
     });
@@ -2001,7 +2045,17 @@
 
   /** The captured surfaces as the export shows them: whole, or cut to the frame. */
   async function exportSources() {
-    return cropSources(await sourceCanvases(), exportFrame);
+    return markedSources(exportFrame);
+  }
+
+  /**
+   * The captured surfaces cut to `frame`, once the marks can be drawn on them: a
+   * vehicle model is drawn by a module loaded on demand, and a picture is drawn
+   * in one go.
+   */
+  async function markedSources(frame) {
+    await marksReady(annotations);
+    return cropSources(await sourceCanvases(), frame);
   }
 
   /** The frame stated as the ground it covers, which no camera can change. */
@@ -2019,19 +2073,31 @@
     }
   }
 
-  function finishFraming() {
+  function endFraming() {
     framing = false;
     if (blinkPausedBeforeFraming !== null) {
       blinkPaused = blinkPausedBeforeFraming;
       blinkPausedBeforeFraming = null;
     }
-    rightPanel = 'export';
+  }
+
+  /** The frame tool put away: back to the export panel, or a note's area called off. */
+  function finishFraming() {
+    endFraming();
+    if (noteFrame.waiting) noteFrame.drop();
+    else rightPanel = 'export';
   }
 
   function setExportFrame(next) {
+    if (noteFrame.take(next)) return;
     exportFrame = next;
     finishFraming();
   }
+
+  // An area of the pair for a note: the frame tool armed for that put alone. The frame
+  // drawn is cut from both pictures and never left behind as the export's own.
+  const noteFrame = createNoteFrame({ arm: startFraming, disarm: endFraming });
+  onDestroy(() => noteFrame.drop());
 
   function compose(
     sources,
@@ -2053,13 +2119,31 @@
       annotations,
       labelA: dated(labelA, provenanceA.imageryDate),
       labelB: dated(labelB, provenanceB.imageryDate),
-      attributionA: shownA.provider?.attribution,
-      attributionB: shownB.provider?.attribution,
+      attributionA: normaliseAttribution(shownA.provider?.attribution, shownA.id),
+      attributionB: normaliseAttribution(shownB.provider?.attribution, shownB.id),
       view,
       signed: renderSigned,
       // A framed export comes out upright at the bearing its frame was drawn at.
       // A frame counts the compass direction that is up; the app counts the
       // map's clockwise turn, the same angle the other way.
+      bearing: compassAngle(-sources.a.frame.bearing),
+    });
+  }
+
+  /** The two sides of `sources` as pictures of their own, each dated and credited (`composePairSides`). */
+  function pairSides(sources) {
+    const provenanceA = a.surface?.provenance?.() ?? {};
+    const provenanceB = b.surface?.provenance?.() ?? {};
+    const dated = (label, date) => (date ? `${label} · ${date}` : label);
+    return composePairSides({
+      a: sources.a,
+      b: sources.b,
+      labelA: dated(labelA, provenanceA.imageryDate),
+      labelB: dated(labelB, provenanceB.imageryDate),
+      attributionA: normaliseAttribution(shownA.provider?.attribution, shownA.id),
+      attributionB: normaliseAttribution(shownB.provider?.attribution, shownB.id),
+      annotations,
+      units: prefs.units,
       bearing: compassAngle(-sources.a.frame.bearing),
     });
   }
@@ -2162,15 +2246,7 @@
    */
   async function keepExport(caseId, format, imageA, imageB = null) {
     if (!keepInCase || !openedSession) return '';
-    const form = new FormData();
-    form.append('image_a', imageA, 'comparison-a.png');
-    if (imageB) form.append('image_b', imageB, 'comparison-b.png');
-    form.append('format', format);
-    form.append('interval', String(blinkInterval));
-    if (format !== 'png') form.append('keep', gifKeepColours({ signed: signExport }));
-    form.append('filename', exportName());
-    form.append('spec', JSON.stringify(sessionSpec()));
-    for (const [field, value] of pictureDateFields(pictureDates())) form.append(field, value);
+    const form = keptForm(format, imageA, imageB);
     try {
       await api.post(
         `/api/cases/${caseId}/compare/sessions/${encodeURIComponent(openedSession.name)}/images`,
@@ -2183,6 +2259,175 @@
       return '';
     }
   }
+
+  /** What `/images` keeps of the export on screen: its pictures, the reading on screen and its dates. */
+  function keptForm(format, imageA, imageB = null) {
+    const form = new FormData();
+    form.append('image_a', imageA, 'comparison-a.png');
+    if (imageB) form.append('image_b', imageB, 'comparison-b.png');
+    form.append('format', format);
+    form.append('interval', String(blinkInterval));
+    if (format !== 'png') form.append('keep', gifKeepColours({ signed: signExport }));
+    form.append('filename', exportName());
+    form.append('spec', JSON.stringify(sessionSpec()));
+    for (const [field, value] of pictureDateFields(pictureDates())) form.append(field, value);
+    return form;
+  }
+
+  // -- into the note pinned beside -----------------------------------------------
+  // "An area of the pair" arms the frame tool, then keeps the two pictures of the area
+  // drawn side by side in the case, under the comparison, whatever reading is on screen.
+  // Each side goes with it as a picture of its own, with its date and credit, which an
+  // HTML page lays one over the other under a slider; a PDF prints the pair.
+  // A comparison not saved yet is saved first, named after the case's place there (else
+  // its point) and its two dates. The same pair kept before is cited again rather than
+  // kept twice.
+  /** A comparison not saved yet is saved, named after the case's place there (else its point) and its two days. */
+  async function saveForNote(owner, dates) {
+    if (openedSession) return;
+    sessionBusy = true;
+    try {
+      let place = '';
+      try {
+        place = nearestPlace(await api.get(`/api/cases/${owner.id}/satellite/index`), view.lat, view.lon);
+      } catch {
+        // named by its point instead
+      }
+      const typed = sessionName.trim();
+      const title = typed && typed !== 'Comparison'
+        ? typed
+        : pairName({ place, lat: view.lat, lon: view.lon, a: dates.a, b: dates.b });
+      const { gone } = await storeSession(owner, title, { unique: true });
+      if (gone) throw new Error('The case changed before the pair was kept');
+    } finally {
+      sessionBusy = false;
+    }
+  }
+
+  /** Whether a pair can be drawn now, else why not. */
+  function pairBlocked() {
+    if (!both || !a.ready || !b.ready) return 'Both pictures have to be on screen';
+    if (outputBusy || sessionBusy) return 'Compare is busy. Try again in a moment';
+    return '';
+  }
+
+  async function keepForNote({ signal } = {}) {
+    const before = pairBlocked();
+    if (before) throw new Error(before);
+    const frame = await noteFrame.ask({ signal });
+    // the pictures may have moved on while the area was drawn
+    const after = pairBlocked();
+    if (after) throw new Error(after);
+    outputBusy = 'note';
+    try {
+      const owner = await ensureCase();
+      const dates = pictureDates();
+      await saveForNote(owner, dates);
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      const sources = await markedSources(frame);
+      const blob = await canvasBlob(compose(sources, { renderMode: 'side', renderChangeMap: null }));
+      const halves = pairSides(sources);
+      const [sideA, sideB] = await Promise.all([canvasBlob(halves.a), canvasBlob(halves.b)]);
+      const form = new FormData();
+      form.append('image_a', blob, 'comparison.png');
+      form.append('side_a', sideA, 'comparison-a.png');
+      form.append('side_b', sideB, 'comparison-b.png');
+      form.append('format', 'png');
+      form.append('filename', exportName());
+      // what the image shows: the area drawn, the pair side by side, without the difference
+      form.append('spec', JSON.stringify({ ...sessionSpec(), frame, mode: 'side', difference: false }));
+      for (const [field, value] of pictureDateFields(dates)) form.append(field, value);
+      form.append('reuse', 'true');
+      const kept = await api.post(
+        `/api/cases/${owner.id}/compare/sessions/${encodeURIComponent(openedSession.name)}/images`,
+        form,
+      );
+      await reloadCase();
+      return { entity: { id: kept.entity }, label: openedSession.title, fresh: !kept.reused };
+    } finally {
+      outputBusy = '';
+    }
+  }
+
+  /**
+   * The evolution sheet ticked in the export panel, filed in the case under the comparison:
+   * the still that replaces the animation in a PDF, which prints only its first frame. The
+   * pictures are fetched for it as for the export, so this is a press that reaches the
+   * tiles. The same days, view and size filed before are cited again.
+   */
+  async function keepSheetForNote({ signal } = {}) {
+    const pictures = [...evolutionChosen];
+    if (!evolution || pictures.length < 2 || pictures.length > MAX_EVOLUTION_FRAMES) {
+      throw new Error(`Tick 2 to ${MAX_EVOLUTION_FRAMES} pictures for the sheet first`);
+    }
+    if (outputBusy || sessionBusy) throw new Error('Compare is busy. Try again in a moment');
+    const controller = new AbortController();
+    signal?.addEventListener('abort', () => controller.abort());
+    evolutionAbort = controller;
+    outputBusy = 'evolution';
+    evolutionProgress = { done: 0, total: pictures.length };
+    try {
+      const owner = await ensureCase();
+      const dates = pictureDates();
+      await saveForNote(owner, dates);
+      if (controller.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      const { kept, label } = await keepEvolution(owner, 'sheet', pictures, controller.signal);
+      await reloadCase();
+      return { entity: { id: kept.entity }, label, fresh: !kept.reused };
+    } finally {
+      if (evolution !== WAYBACK_ID) imagery.refreshUsage();
+      if (evolutionAbort === controller) evolutionAbort = null;
+      outputBusy = '';
+      evolutionProgress = null;
+    }
+  }
+
+  /**
+   * An evolution of the ticked pictures drawn and kept in the case under the saved
+   * comparison: the sheet as one of its images (`/images`), the GIF as its own
+   * (`/evolution`). Answers what was kept, its label and its days (`evolutionDays`).
+   */
+  async function keepEvolution(owner, kind, pictures, signal) {
+    const { frames, sheet, shown, played } = await drawEvolution(kind, pictures, signal);
+    const name = comparisonFilename(openedSession.title, { a: pictures[0].date, b: pictures.at(-1).date });
+    const label = `${openedSession.title}, evolution ${pictures[0].date} to ${pictures.at(-1).date}`;
+    const form = new FormData();
+    form.append('filename', `${name} evolution`);
+    form.append('spec', JSON.stringify({ ...sessionSpec(), mode: 'side', difference: false }));
+    form.append('reuse', 'true');
+    const session = `/api/cases/${owner.id}/compare/sessions/${encodeURIComponent(openedSession.name)}`;
+    if (kind === 'sheet') {
+      form.append('image_a', sheet, 'evolution.png');
+      form.append('format', 'png');
+      // the sheet's own days, not the two sides on screen
+      if (shown.days.length >= 2) {
+        form.append('evolution', JSON.stringify(shown));
+        const [first, last] = [shown.days[0], shown.days.at(-1)];
+        form.append('imagery_a', first.day);
+        if (!first.exact) form.append('imagery_a_exact', 'false');
+        form.append('imagery_b', last.day);
+        if (!last.exact) form.append('imagery_b_exact', 'false');
+      }
+      return { kept: await api.post(`${session}/images`, form, { signal }), label, shown };
+    }
+    // a picture for each day that came back, which the GIF plays in order
+    if (frames.length !== played.days.length) throw new Error('a picture came back without its day');
+    frames.forEach((blob, index) => form.append('frames', blob, `evolution-${index + 1}.png`));
+    form.append('interval', String(evolutionInterval));
+    form.append('keep', gifColours(annotations.filter((mark) => mark.side === 'both'), { signed: signExport }));
+    form.append('evolution', JSON.stringify(played));
+    return { kept: await api.post(`${session}/evolution`, form, { signal }), label, shown: played };
+  }
+
+  /** The sheet is offered while the export panel holds one ticked: it needs the pictures chosen there. */
+  const sheetReady = $derived(rightPanel === 'export' && exportKind === 'sheet' && Boolean(evolution)
+    && evolutionChosen.length >= 2 && evolutionChosen.length <= MAX_EVOLUTION_FRAMES);
+  const notePair = pairOffer({ keep: keepForNote, unsaved: () => !openedSession });
+  const noteSheet = sheetOffer({ keep: keepSheetForNote, unsaved: () => !openedSession });
+  offerPuts('compare', () => [
+    ...(both && a.ready && b.ready ? [notePair] : []),
+    ...(sheetReady ? [noteSheet] : []),
+  ]);
 
   async function exportPng() {
     if (outputBusy) return;
@@ -2210,16 +2455,23 @@
     }
   }
 
+  /** The two pictures a Blink or a Slide GIF is made of, as the export reads them. */
+  async function gifFrames() {
+    const renderChangeMap = await exportedChange();
+    const sources = await exportSources();
+    const blink = { renderMode: 'blink', renderChangeMap, renderSigned: signExport };
+    return [
+      await canvasBlob(compose(sources, { ...blink, renderBlinkB: false })),
+      await canvasBlob(compose(sources, { ...blink, renderBlinkB: true })),
+    ];
+  }
+
   async function exportGif(animation) {
     if (outputBusy) return;
     outputBusy = 'gif';
     try {
       const owner = await ensureCase();
-      const renderChangeMap = await exportedChange();
-      const sources = await exportSources();
-      const blink = { renderMode: 'blink', renderChangeMap, renderSigned: signExport };
-      const frameA = await canvasBlob(compose(sources, { ...blink, renderBlinkB: false }));
-      const frameB = await canvasBlob(compose(sources, { ...blink, renderBlinkB: true }));
+      const [frameA, frameB] = await gifFrames();
       const form = new FormData();
       form.append('image_a', frameA, 'comparison-a.png');
       form.append('image_b', frameB, 'comparison-b.png');
@@ -2299,6 +2551,53 @@
     return parts.length ? ` (left out: ${parts.join(', ')})` : '';
   }
 
+  /**
+   * Draw what an evolution is made of, from the pictures ticked: a GIF's frames, or a
+   * sheet's one picture. `signal` stops it. A sheet answers its pictures' days too,
+   * `{ provider, days: [{ day, exact }] }`, which a note's annex credits it by, and
+   * `played` the days of the frames drawn, a repeated or an empty picture left out.
+   */
+  async function drawEvolution(kind, pictures, signal) {
+    const plan = evolutionPlan(kind, pictures.length);
+    if (!plan) throw new Error('Open a map before exporting');
+    await marksReady(annotations);
+    const archiveId = evolution;
+    const provider = imagery.find(archiveId);
+    const label = provider?.label ?? (archiveId === WAYBACK_ID ? 'Esri Wayback' : 'Sentinel-2');
+    const common = {
+      title: sessionName,
+      label,
+      // the years of every picture, so each frame of an animation is the same height
+      attribution: normaliseAttribution(provider?.attribution, pictures.map((entry) => entry.date)),
+      annotations,
+      units: prefs.units,
+      signed: signExport,
+    };
+    const positions = timelinePositions(pictures.map((entry) => entry.date));
+    const frames = [];
+    const cells = [];
+    const drawn = [];
+    const tally = await drawPictures({
+      entries: pictures,
+      frame: plan.frame,
+      pixelScale: plan.pixelScale,
+      provider,
+      variantFor: evolutionVariant,
+      signal,
+      onprogress: (done, total) => (evolutionProgress = { done, total }),
+      onpicture: async ({ entry, picture, index }) => {
+        const date = pictureLabel(archiveId, entry);
+        drawn.push(entry);
+        if (kind === 'sheet') cells.push({ picture, date });
+        else frames.push(await canvasBlob(composeEvolutionFrame({ ...common, picture, date, current: index, positions })));
+      },
+    });
+    if (tally.drawn < 2) throw new Error(`fewer than two distinct pictures of this ground came back${leftOut(tally)}`);
+    const span = `${pictures[0].date} to ${pictures.at(-1).date}`;
+    const sheet = kind === 'sheet' ? await canvasBlob(composeEvolutionSheet({ ...common, cells, span })) : null;
+    return { frames, sheet, tally, archiveId, shown: evolutionDays(archiveId, pictures), played: evolutionDays(archiveId, drawn) };
+  }
+
   async function exportEvolution(kind) {
     if (outputBusy || !evolution) return;
     const pictures = [...evolutionChosen];
@@ -2306,8 +2605,7 @@
       toast(`An evolution plays 2 to ${MAX_EVOLUTION_FRAMES} pictures`, 'warn');
       return;
     }
-    const plan = evolutionPlan(kind, pictures.length);
-    if (!plan) {
+    if (!evolutionPlan(kind, pictures.length)) {
       toast('Open a map before exporting', 'warn');
       return;
     }
@@ -2316,45 +2614,16 @@
     outputBusy = 'evolution';
     evolutionProgress = { done: 0, total: pictures.length };
     const archiveId = evolution;
-    const provider = imagery.find(archiveId);
-    const label = provider?.label ?? (archiveId === WAYBACK_ID ? 'Esri Wayback' : 'Sentinel-2');
-    const common = {
-      title: sessionName,
-      label,
-      attribution: provider?.attribution,
-      annotations,
-      units: prefs.units,
-      signed: signExport,
-    };
-    const positions = timelinePositions(pictures.map((entry) => entry.date));
-    const frames = [];
-    const cells = [];
     try {
       const owner = await ensureCase();
-      const tally = await drawPictures({
-        entries: pictures,
-        frame: plan.frame,
-        pixelScale: plan.pixelScale,
-        provider,
-        variantFor: evolutionVariant,
-        signal: controller.signal,
-        onprogress: (done, total) => (evolutionProgress = { done, total }),
-        onpicture: async ({ entry, picture, index }) => {
-          const date = pictureLabel(archiveId, entry);
-          if (kind === 'sheet') cells.push({ picture, date });
-          else frames.push(await canvasBlob(composeEvolutionFrame({ ...common, picture, date, current: index, positions })));
-        },
-      });
-      if (tally.drawn < 2) throw new Error(`fewer than two distinct pictures of this ground came back${leftOut(tally)}`);
+      const { frames, sheet, tally } = await drawEvolution(kind, pictures, controller.signal);
       const name = comparisonFilename(sessionName, { a: pictures[0].date, b: pictures.at(-1).date });
       let result;
       if (kind === 'sheet') {
-        const span = `${pictures[0].date} to ${pictures.at(-1).date}`;
-        const blob = await canvasBlob(composeEvolutionSheet({ ...common, cells, span }));
         result = await api.post(`/api/cases/${owner.id}/plates`, {
           filename: `${name} evolution`,
           format: 'png',
-          png: await blobBase64(blob),
+          png: await blobBase64(sheet),
           overwrite: false,
         }, { signal: controller.signal });
       } else {
@@ -2375,6 +2644,66 @@
       else outputError('Evolution export failed', error);
     } finally {
       if (archiveId !== WAYBACK_ID) imagery.refreshUsage();
+      if (evolutionAbort === controller) evolutionAbort = null;
+      outputBusy = '';
+      evolutionProgress = null;
+    }
+  }
+
+  /**
+   * To Post: the export picked, kept in the case under the comparison (saved first when
+   * it is not, named after its place and days, as for a note) and handed to Post as a
+   * Compare post carrying it. One file each, a GIF counting as X's one video.
+   */
+  async function exportToPost() {
+    if (outputBusy || sessionBusy) return;
+    const kind = exportKind;
+    const pictures = [...evolutionChosen];
+    if (evolutionKind && (!evolution || pictures.length < 2 || pictures.length > MAX_EVOLUTION_FRAMES)) {
+      toast(`Tick 2 to ${MAX_EVOLUTION_FRAMES} pictures first`, 'warn');
+      return;
+    }
+    if (evolutionKind && !evolutionPlan(kind, pictures.length)) {
+      toast('Open a map before exporting', 'warn');
+      return;
+    }
+    const controller = new AbortController();
+    if (evolutionKind) {
+      evolutionAbort = controller;
+      evolutionProgress = { done: 0, total: pictures.length };
+    }
+    outputBusy = 'post';
+    const archiveId = evolution;
+    try {
+      const owner = await ensureCase();
+      const dates = pictureDates();
+      await saveForNote(owner, dates);
+      if (controller.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      let kept;
+      let about;
+      if (evolutionKind) {
+        const done = await keepEvolution(owner, kind, pictures, controller.signal);
+        kept = done.kept;
+        const provider = imagery.find(archiveId);
+        const days = done.shown.days.map((entry) => entry.day);
+        about = comparePostAbout({ title: openedSession.title, days, credits: normaliseAttribution(provider?.attribution, days) });
+      } else {
+        const [imageA, imageB] = kind === 'png' ? [await comparisonBlob({ signed: signExport }), null] : await gifFrames();
+        const form = keptForm(kind, imageA, imageB);
+        form.append('reuse', 'true');
+        kept = await api.post(`/api/cases/${owner.id}/compare/sessions/${encodeURIComponent(openedSession.name)}/images`, form);
+        about = comparePostAbout({ title: openedSession.title, pair: dates, credits: postCredits(
+          normaliseAttribution(shownA.provider?.attribution, shownA.id), normaliseAttribution(shownB.provider?.attribution, shownB.id)) });
+      }
+      await reloadCase();
+      rightPanel = null;
+      toast(`${kept.path.split('/').pop()} ${kept.reused ? 'was already in the case' : 'kept in the case'}`, 'ok', 2400);
+      startPost('compare', [kept.path], about);
+    } catch (error) {
+      if (error?.name === 'AbortError') toast('Stopped; nothing went to Post', 'info');
+      else outputError('Could not send it to Post', error);
+    } finally {
+      if (evolutionKind && archiveId !== WAYBACK_ID) imagery.refreshUsage();
       if (evolutionAbort === controller) evolutionAbort = null;
       outputBusy = '';
       evolutionProgress = null;
@@ -2660,9 +2989,6 @@
           {grabbing}
           overlays={surfaceOverlays(a)}
           onusage={() => imagery.refreshUsage()}
-          onwidgetload={(meter) => imagery.countLoad(meter)}
-          onwidgetauthfailure={onWidgetAuthFailure}
-          onwidgetfailed={(provider, error) => onWidgetFailed('a', provider, error)}
           onoverlaytrouble={(id) => id === 'firms' && fireKey.trouble()}
           onviewsettled={(next) => onSurfaceSettled('a', next)}
           onbearingchange={(next) => onSurfaceBearing('a', next)}
@@ -2682,12 +3008,13 @@
             onremovefeature={(row, key) => personalLayers.remove(key, row)} ondeleteplace={personalPlaceDeletion.open}
             oncopyfeature={(row, feature, anchor) => personalLayers.copy(row, feature, anchor)}
           />
-          {#if layers.a.includes('saved') && !personalLayers.armed}
+          {#if pointsA.length && !personalLayers.armed}
             <SavedOverlay
               engine={a.engine}
-              items={savedWork.shown}
+              items={pointsA}
               caseId={caseState.current?.id}
               coords={savedCoords}
+              names={layers.a.includes('places-names')}
               {fullscreen}
               onopen={openSaved}
               onedit={editSaved}
@@ -2706,8 +3033,8 @@
         <!-- Side by side has two coordinate spaces, so A owns the editable
              frame and B shows the matching ground read-only. -->
         {#if both && !grabbing && mode === 'side' && (framing || exportFrame)}
-          <ExportFrame engine={a.engine} frame={exportFrame} drawing={framing} units={prefs.units} {bearing}
-            onframe={setExportFrame} oncancel={finishFraming} />
+          <ExportFrame engine={a.engine} frame={noteFrame.waiting ? null : exportFrame} drawing={framing} units={prefs.units} {bearing}
+            hint={noteFrame.waiting ? NOTE_FRAME_HINT : undefined} onframe={setExportFrame} oncancel={finishFraming} />
         {/if}
         {#if both && !grabbing}
           <AnnotationCanvas bind:this={canvasA} {annotations} engine={a.engine} letter="a" units={prefs.units}
@@ -2764,9 +3091,6 @@
           {grabbing}
           overlays={surfaceOverlays(b)}
           onusage={() => imagery.refreshUsage()}
-          onwidgetload={(meter) => imagery.countLoad(meter)}
-          onwidgetauthfailure={onWidgetAuthFailure}
-          onwidgetfailed={(provider, error) => onWidgetFailed('b', provider, error)}
           onoverlaytrouble={(id) => id === 'firms' && fireKey.trouble()}
           onviewsettled={(next) => onSurfaceSettled('b', next)}
           onbearingchange={(next) => onSurfaceBearing('b', next)}
@@ -2786,12 +3110,13 @@
             onremovefeature={(row, key) => personalLayers.remove(key, row)} ondeleteplace={personalPlaceDeletion.open}
             oncopyfeature={(row, feature, anchor) => personalLayers.copy(row, feature, anchor)}
           />
-          {#if layers.b.includes('saved') && !personalLayers.armed}
+          {#if pointsB.length && !personalLayers.armed}
             <SavedOverlay
               engine={b.engine}
-              items={savedWork.shown}
+              items={pointsB}
               caseId={caseState.current?.id}
               coords={savedCoords}
+              names={layers.b.includes('places-names')}
               {fullscreen}
               onopen={openSaved}
               onedit={editSaved}
@@ -2881,8 +3206,8 @@
     <!-- Fade, Swipe and Blink stack both maps in one coordinate space. Their frame therefore sits above the
          complete stage, where neither B nor the swipe clip can block it. -->
     {#if both && !grabbing && mode !== 'side' && (framing || exportFrame)}
-      <ExportFrame engine={a.engine} frame={exportFrame} drawing={framing} units={prefs.units} {bearing}
-        onframe={setExportFrame} oncancel={finishFraming} />
+      <ExportFrame engine={a.engine} frame={noteFrame.waiting ? null : exportFrame} drawing={framing} units={prefs.units} {bearing}
+        hint={noteFrame.waiting ? NOTE_FRAME_HINT : undefined} onframe={setExportFrame} oncancel={finishFraming} />
     {/if}
 
     {#if copernicus}
@@ -2928,7 +3253,7 @@
   {#if both && (mode !== 'side' || difference)}
     <div class="mode-footer">
       <!-- hugs its controls, so the guide frames them rather than the whole row -->
-      <div class="mix" data-guide="compare.mix">
+      <div class="mix">
         <ModeControl {mode} bind:divider bind:opacity bind:blinkB bind:blinkPaused bind:blinkInterval />
         {#if difference}
           <DifferenceBar bind:settings={changeOptions} bind:open={differenceOpen} status={changeStatus}
@@ -3010,7 +3335,7 @@
         </div>
 
         {#if evolutionKind}
-          <p class="panel-note"><Icon name="info" size={13} /> An evolution is written out only, not kept in the case.</p>
+          <p class="panel-note"><Icon name="info" size={13} /> Export writes an evolution out only; To Post keeps it in the case.</p>
         {:else}
           <label class="keep-choice">
             <input type="checkbox" bind:checked={keepInCase} />
@@ -3035,15 +3360,32 @@
           <p class="panel-note"><Icon name="info" size={13} /> Google pixels are captured through the Azimut Capture extension.</p>
         {/if}
 
+        {#if !evolutionKind}
+          <PutInNote offer={notePair} class="btn put-row" role="button" onput={() => (rightPanel = null)} />
+        {:else if sheetReady}
+          <PutInNote offer={noteSheet} class="btn put-row" role="button" onput={() => (rightPanel = null)} />
+        {/if}
+
         <div class="panel-actions">
           <button class="btn" disabled={!!outputBusy} onclick={copyComparison}>
             <Icon name="copy" size={13} /> {outputBusy === 'copy' ? 'Copying…' : 'Copy current PNG'}
           </button>
-          {#if outputBusy === 'evolution'}
+          {#if outputBusy === 'evolution' || (outputBusy === 'post' && evolutionProgress)}
             <button class="btn" onclick={() => evolutionAbort?.abort()}>
               <Icon name="x" size={13} /> Stop
             </button>
           {/if}
+          <button class="btn" onclick={exportToPost} title="Keeps it in the case and opens a Compare post carrying it"
+            disabled={!!outputBusy || (evolutionKind && (evolutionChosen.length < 2 || evolutionChosen.length > MAX_EVOLUTION_FRAMES))}>
+            <Icon name="post" size={13} />
+            {#if outputBusy === 'post'}
+              {evolutionProgress && evolutionProgress.done < evolutionProgress.total
+                ? `Drawing ${evolutionProgress.done + 1} of ${evolutionProgress.total}…`
+                : 'Keeping…'}
+            {:else}
+              To Post
+            {/if}
+          </button>
           <button class="btn btn-primary" onclick={runExport}
             disabled={!!outputBusy || (evolutionKind && (evolutionChosen.length < 2 || evolutionChosen.length > MAX_EVOLUTION_FRAMES))}>
             <Icon name="download" size={13} />
@@ -3149,12 +3491,26 @@
               <span>{imagery.find(saved.provider_a)?.label ?? saved.provider_a} / {imagery.find(saved.provider_b)?.label ?? saved.provider_b}</span>
               <small>{COMPARE_MODES.find((entry) => entry.id === saved.mode)?.label ?? saved.mode}{saved.updated_at ? ` · ${saved.updated_at.replace('T', ' ').replace('Z', '')}` : ''}</small>
             </button>
-            <button class="btn btn-ghost btn-xs" onclick={() => deleteSession(saved.name)} aria-label={`Delete ${saved.title}`} title={`Delete ${saved.title}`}><Icon name="trash" size={14} /></button>
+            <button class="btn btn-ghost btn-xs" onclick={() => askDeleteSession(saved)} aria-label={`Delete ${saved.title}`} title={`Delete ${saved.title}`}><Icon name="trash" size={14} /></button>
           </div>
         {/each}
       </div>
     {/if}
   </Modal>
+{/if}
+
+{#if deletingSession}
+  <ConfirmDialog
+    title="Delete this comparison?"
+    message={`“${deletingSession.title}” goes to the Trash.`}
+    detail="Its images stay in Media."
+    impact={deletingSession.target}
+    restorable={RESTORABLE}
+    confirmLabel="Delete"
+    icon="trash"
+    onconfirm={() => { const { name } = deletingSession; deletingSession = null; void deleteSession(name); }}
+    oncancel={() => (deletingSession = null)}
+  />
 {/if}
 
 {#if discardTarget}
@@ -3359,6 +3715,17 @@
   .compare-stage.overlay .primary { z-index: 1; }
   .compare-stage.overlay .secondary { z-index: 2; }
   .compare-stage.swipe .secondary { clip-path: inset(0 0 0 var(--divider)); }
+  /* A swipe shows each map on its own side of the line, so what credits a map stays
+     on that side: A's right corner ends at the line and B's left corner starts at it.
+     Near an edge each still has room to wrap, and runs off the map rather than taller. */
+  .compare-stage.swipe:not(.capturing) .primary {
+    --map-credits-left: min(185px, calc(var(--divider) - 120px));
+    --map-credits-right: calc(100% - var(--divider));
+  }
+  .compare-stage.swipe:not(.capturing) .secondary {
+    --map-scale-left: var(--divider);
+    --map-credits-left: min(calc(var(--divider) + 185px), calc(100% - 120px));
+  }
   /* Blend the pixels, not the provider/date controls that explain them, nor
      the zoom buttons: faded, the map would become a stacking context again and
      shut its buttons under the highlights (see MapSurface's `.map-wrap`). */
@@ -3559,6 +3926,8 @@
   .panel-note { display: flex; gap: 7px; align-items: flex-start; }
   .panel-actions { display: flex; gap: 8px; }
   .panel-actions .btn { flex: 1; justify-content: center; }
+  /* The note's row, drawn by PutInNote outside this component's scope. */
+  .export-dialog :global(.put-row) { justify-content: center; }
   .folder-open { display: flex; align-items: center; gap: 7px; color: var(--text-3); font-size: var(--fs-xs); }
   .folder-open:hover:not(:disabled) { color: var(--text-1); }
   .save-form { display: grid; gap: 13px; }

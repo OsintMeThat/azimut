@@ -13,6 +13,8 @@
    *   in one group are picked together. A drag moves what is picked once the
    *   pointer has really moved, and catches on the page's lines and the other
    *   boxes (Alt lets go of them). A locked element stays where it is.
+   * - Several picked have four corners round them: one pulled sizes them as one
+   *   picture from the opposite corner (`arrange.sizedAsOne`), a map keeping its ground.
    * - A drag on a map moves its frame, as any element's; its ground stays put until a
    *   double click (or the bar's button) goes into it: pan, zoom, and turn by a
    *   middle-drag, a Shift-drag or a double click held, as the app's other maps.
@@ -26,14 +28,17 @@
    * - A step's videos stand under the writing, on their first frame, and run while
    *   the plate plays that step.
    */
+  import { untrack } from 'svelte';
   import PlateMap from './PlateMap.svelte';
   import PlateMapBar from './PlateMapBar.svelte';
   import PlateVideo from './PlateVideo.svelte';
   import { drawPage } from '../../lib/plate/draw.js';
   import { GRAIN_MM, grainStrength, grainUrl } from '../../lib/plate/grain.js';
+  import { withHidden } from '../../lib/plate/kept.js';
   import Icon from '../../components/Icon.svelte';
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import { BOXED_ON_THE_GROUND, ON_THE_GROUND, decorDensity, facesOf, fitPage, insetView, PX_PER_MM, pageSize, shownOn, standsOver, zoomPageAt } from '../../lib/plate/page.js';
+  import { SIZED_FIELDS, bounds, leastScale, pictureOf, sizedAsOne } from '../../lib/plate/arrange.js';
   import { bearingTo, circle, corners, distance, project as flatProject, sameView, sector, travel, unproject as flatUnproject } from '../../lib/plate/geo.js';
 
   let {
@@ -67,6 +72,12 @@
     onnamelabel = null,
     /** `(id, { x, y })`: a right-click on an element, or on the paper with `id` null. */
     oncontext = null,
+    /** `(map)`: the case's layers a map draws, shown in the list's Layers tab. */
+    onlayers = null,
+    /** `(map, hit)`: a feature's name made a label of the plate where it was pressed, to move by hand. */
+    onfeaturelabel = null,
+    /** `(map)`: the map framed as the other map of its group; offered only where there is one. */
+    onsameview = null,
     /** `[id, label]` of the grounds a plate's maps can be drawn on. */
     grounds = [],
     /** Draw the annotations of the plate's other days, faintly. */
@@ -79,12 +90,23 @@
     onkeep = null,
     /** The day or step shown, as its framing is kept (`page.beatKey`). */
     beat = '',
+    /** `(map)`: what stands beside a point of the map and moves with it when it is framed again here (`page.followsFraming`). */
+    follows = () => () => true,
     /** Milliseconds a map takes to reach the next framing while the plate plays. */
     glide = 0,
     /** Pixels kept clear over the page when it fits, for a bar floating there. */
     top = 0,
     /** The plate as written (`JSON.stringify(spec)`), when the editor has it already: the drawing follows it. */
     written = '',
+    /** `(map)`: the day a map draws its dated layers on when it is not the plate's, else null. */
+    layersDay = () => null,
+    /** The Wayback releases and the cloudless years a map's bar offers as its ground's day. */
+    releases = [],
+    years = [],
+    /** The plate's Sentinel-2 choices, read from the map picked alone (`plateSentinel.svelte.js`). */
+    sentinel = null,
+    /** The plate is a template, which keeps no layers. */
+    template = false,
   } = $props();
 
   const size = $derived(pageSize(spec.page));
@@ -133,7 +155,8 @@
   /**
    * A map moved: the plate keeps its view, and what stands beside it by hand (a
    * label's words, a picture pointing at the ground) moves with the point it names,
-   * so a reframed map never leaves its labels behind.
+   * so a reframed map never leaves its labels behind. What another day or step shows,
+   * framed otherwise, stays where it is (`follows`).
    */
   /**
    * The plate and the day or step the last report came from: an undo, a new paper, or
@@ -154,8 +177,9 @@
       ...((view.pitch ?? 0) > 0.05 ? { pitch: round(view.pitch, 1) } : {}) };
     if (!sameView(kept, framed.view)) onmapview(element, kept);
     if (!same || !before || sameView(before.view, view)) return;
+    const moves = follows(element);
     for (const item of spec.elements) {
-      if (item.of !== element.id || !item.at || !['label', 'image', 'video'].includes(item.kind)) continue;
+      if (item.of !== element.id || !item.at || !['label', 'image', 'video'].includes(item.kind) || !moves(item)) continue;
       const [ox, oy] = flatProject(before.view, before.frame, item.at);
       const [nx, ny] = flatProject(view, frame, item.at);
       if (!Number.isFinite(nx) || !Number.isFinite(ny)) continue;
@@ -163,6 +187,15 @@
     }
   }
   const round = (value, digits) => Math.round(value * 10 ** digits) / 10 ** digits;
+  // a day or step framed as the one before moves no map, so no report says it came: the next move there is the hand's
+  $effect(() => {
+    const shownBeat = beat;
+    untrack(() => {
+      for (const map of maps) {
+        if (map.kind === 'map' && views[map.id] && sameView(views[map.id].view, framingFor(map).view)) reportedFor.set(map.id, { spec, beat: shownBeat });
+      }
+    });
+  });
 
   // The faces the page writes in, asked for by name, since a canvas never asks: the page
   // is drawn again once they are in, and again when any face arrives later (an Arabic name).
@@ -375,22 +408,117 @@
     item.box = [item.box[0], item.box[1], side, side];
   }
 
+  /** Several picked, the ones a corner sizes as one picture: shown here, not locked, holding a box of their own. */
+  const pictured = $derived(selection.length > 1
+    ? spec.elements.filter((item) => selection.includes(item.id) && !item.locked && visible(item) && framing !== item.id
+      && (!ON_THE_GROUND.includes(item.kind) || BOXED_ON_THE_GROUND.includes(item.kind)))
+    : []);
+  /** The box round them as the page shows them, where their corners stand. */
+  const pictureBox = $derived(pictured.length ? bounds(pictured.map(shownBox)) : null);
+  const CORNERS = ['nw', 'ne', 'se', 'sw'];
+
+  /**
+   * A corner of several picked pulled: they are sized as one picture from the opposite
+   * corner, their proportions kept, the pulled corner catching on the page's lines and
+   * the other boxes (Alt lets go). Each step is worked out from the plate as it stood when
+   * the pull began, so nothing drifts; a map's labels are already where they belong, so
+   * its report does not move them again.
+   */
+  function grabPicture(event, corner) {
+    if (event.button !== 0 || !pictureBox) return;
+    event.preventDefault();
+    event.stopPropagation();
+    framing = '';
+    const ids = [...selection];
+    const before = JSON.parse(JSON.stringify(spec.elements));
+    const framingBefore = spec.framing ? JSON.parse(JSON.stringify(spec.framing)) : null;
+    const { picked, maps, tied } = pictureOf(before, ids);
+    const members = new Set([...picked, ...tied].map((item) => item.id));
+    const startBoxes = new Map(spec.elements.filter((item) => members.has(item.id)).map((item) => [item.id, [...shownBox(item)]]));
+    const insetZoom = (inset) => {
+      const of = spec.elements.find((item) => item.id === inset.of);
+      const live = of ? views[of.id]?.view ?? (of.kind === 'map' ? framingFor(of).view : of.view) : null;
+      return live ? insetView(inset, live).zoom : null;
+    };
+    const [bx, by, bw, bh] = pictureBox;
+    const anchor = [corner.includes('w') ? bx + bw : bx, corner.includes('n') ? by + bh : by];
+    const reach = [(corner.includes('w') ? bx : bx + bw) - anchor[0], (corner.includes('n') ? by : by + bh) - anchor[1]];
+    const length = reach[0] ** 2 + reach[1] ** 2;
+    if (!length) return;
+    const least = leastScale(before, ids);
+    const { xs, ys } = lines(members);
+    const screen = [event.clientX, event.clientY];
+    let started = false;
+    const move = (next) => {
+      if (!started && Math.hypot(next.clientX - screen[0], next.clientY - screen[1]) < DRAG_PIXELS) return;
+      started = true;
+      const [mx, my] = toMm(next);
+      // the pointer read along the box's diagonal, so the picture keeps its proportions
+      let factor = Math.max(least, ((mx - anchor[0]) * reach[0] + (my - anchor[1]) * reach[1]) / length);
+      const found = [];
+      if (!next.altKey) {
+        // the nearer line the pulled corner comes to sets the size
+        const near = [['x', caught([anchor[0] + reach[0] * factor], xs), reach[0], anchor[0]], ['y', caught([anchor[1] + reach[1] * factor], ys), reach[1], anchor[1]]]
+          .filter(([, hit, side]) => hit && side)
+          .map(([axis, hit, side, from]) => ({ axis, at: hit.at, gap: Math.abs(hit.gap), by: (hit.at - from) / side }))
+          .filter((hit) => hit.by >= least)
+          .sort((a, b) => a.gap - b.gap)[0];
+        if (near) { factor = near.by; found.push({ axis: near.axis, at: near.at }); }
+      }
+      guides = found;
+      const sized = sizedAsOne(before, ids, { from: anchor, by: factor, shown: (item) => startBoxes.get(item.id), framing: framingBefore, insetZoom });
+      // the maps' zoom moves without the hand framing them: their labels move here, not on their report
+      for (const id of maps) reportedFor.delete(id);
+      for (const item of spec.elements) {
+        if (!members.has(item.id)) continue;
+        const was = before.find((entry) => entry.id === item.id);
+        const patch = sized.patches[item.id] ?? {};
+        for (const field of SIZED_FIELDS) {
+          // a copy: the plate as it stood stays as it was for the next step
+          const value = field in patch ? patch[field] : was[field] && typeof was[field] === 'object' ? structuredClone(was[field]) : was[field];
+          if (value === undefined) { if (field in item) delete item[field]; } else item[field] = value;
+        }
+      }
+      if (sized.framing) spec.framing = structuredClone(sized.framing);
+    };
+    const up = () => {
+      guides = [];
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      // a text or a symbol on a map left as it was stands where the picture took it: its point goes along
+      if (started) for (const item of spec.elements) if (members.has(item.id) && standsOver(item) && !maps.has(item.of)) carryPoint(item);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
   /** A name of the ground clicked in a framed map, while its menu is open: `{ element, text, at, point, client }`. */
   let nameMenu = $state(null);
   function hideName({ element, text }) {
     const hidden = element.plain?.hidden_names ?? [];
     element.plain = { ...(element.plain ?? {}), hidden_names: hidden.includes(text) ? hidden : [...hidden, text] };
   }
+  /** A feature of a layer clicked in a framed map, while its menu is open: `{ element, layer, id, name, client }`. */
+  let featureMenu = $state(null);
 
   /** Says, a moment, why the map did not move: the day or step shown holds the framing before it. */
   let held = $state('');
   let heldTimer = null;
   function sayHeld() {
-    held = 'This map keeps the framing before it here. Untick “Keep the previous framing” to move it.';
+    held = 'This map keeps the framing before it here. Untick “Map stays where it was” to move it.';
     clearTimeout(heldTimer);
     heldTimer = setTimeout(() => { held = ''; }, 3200);
   }
+  /** The plate's time as a map reads its layers: on its own day when it draws them on its imagery's. */
+  const timeOf = (element) => { const day = layersDay(element); return day ? { ...time, at: day } : time; };
+  /** The features whose names the plate writes itself on `map`, as labels tied to them, shown now: `layer/key` each. */
+  const takenOf = (map) => spec.elements.filter((item) => item.kind === 'label' && item.ref && item.of === map.id && !item.hidden && shownOn(item, at, stepPlace))
+    .map((item) => `${item.ref.layer}/${item.ref.key}`);
   const lockedMap = (element) => element.kind === 'map' && !framingFor(element).own && !framingFor(element).first;
+  /** The other map of a map's group, as a comparison's pair is grouped; none outside a group. */
+  const pairedMap = (element) => (element.group ? spec.elements.find((item) => item.kind === 'map' && item.group === element.group && item.id !== element.id) ?? null : null);
 
   /**
    * Drag one of an element's ground points over its map: `at`, `to`, a zone's corner
@@ -640,6 +768,9 @@
   }
 
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  /** The ready plates' main map and title, which the pictured guide frames on the page (lib/guide.js). */
+  const HIT_GUIDES = { map: 'plate.map', title: 'plate.title', legend: 'plate.legend', cartouche: 'plate.cartouche', footage: 'plate.picture',
+    source: 'plate.source-line', before: 'plate.map-before', after: 'plate.map-after', figure: 'plate.figure' };
   const px = (mm) => `${mm * PX_PER_MM}px`;
   const visible = (element) => !element.hidden && (ghosts || shownOn(element, at, stepPlace));
   const polygon = (points) => points.filter(Boolean).map(([x, y]) => `${x},${y}`).join(' ');
@@ -678,10 +809,11 @@
     style:background={paperStyle} role="presentation">
     <!-- a map is built once: another ground, a date or an overlay is laid on it -->
     {#each maps as element (element.id)}
-      <PlateMap {element} view={viewOf(element)} {time} {caseId} {rows} {providers} {relief} font={spec.theme.font}
+      <PlateMap {element} view={viewOf(element)} time={timeOf(element)} {caseId} {rows} {providers} {relief} font={spec.theme.font}
         interactive={framing === element.id} away={!shownOn(element, at, stepPlace)} glide={playing ? glide : 0}
         onview={(view, frame, placer) => reported(element, view, frame, placer)}
         onname={(hit) => (nameMenu = { element, ...hit })}
+        onfeature={(hit) => (featureMenu = { element, ...hit })} takenNames={takenOf(element)}
         onready={(handle) => onmap?.(element.id, handle)} />
     {/each}
     {#each spec.elements.filter((item) => item.kind === 'video' && !item.hidden && shownOn(item, at, stepPlace)) as element (element.id)}
@@ -701,7 +833,7 @@
           <div class="hit" class:selected={selection.includes(element.id)} class:map={element.kind === 'map'} class:locked={element.locked}
             class:placing={!!placing && element.kind === 'map'} class:ghost={!shownOn(element, at, stepPlace)}
             style:left={px(element.box[0])} style:top={px(element.box[1])} style:width={px(element.box[2])} style:height={px(element.box[3])}
-            data-element={element.id}
+            data-element={element.id} data-guide={HIT_GUIDES[element.id]}
             onpointerdown={(event) => placing && element.kind === 'map' ? place(event, element)
               : grab(event, element)}
             ondblclick={() => { if (element.kind !== 'map') return; if (lockedMap(element)) sayHeld(); else framing = element.id; }}></div>
@@ -764,13 +896,25 @@
               {@const box = shownBox(element)}
               {#each HANDLES as handle (handle)}
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div class="handle {handle}" style:left={px(box[0] + (handle.includes('w') ? 0 : handle.includes('e') ? box[2] : box[2] / 2))}
+                <div class="handle {handle}" data-guide={handle === 's' ? 'plate.handle' : handle === 'w' ? 'plate.handle-w' : undefined} style:left={px(box[0] + (handle.includes('w') ? 0 : handle.includes('e') ? box[2] : box[2] / 2))}
                   style:top={px(box[1] + (handle.includes('n') ? 0 : handle.includes('s') ? box[3] : box[3] / 2))}
                   style:transform="translate(-50%, -50%) scale({1 / scale})"
                   onpointerdown={(event) => grab(event, element, handle)}></div>
               {/each}
             {/if}
           {/if}
+        {/each}
+      {/if}
+      {#if pictureBox}
+        <!-- several picked are sized as one picture by the corners of the box round them -->
+        {@const [x, y, w, h] = pictureBox}
+        <div class="picture-box" style:left={px(x)} style:top={px(y)} style:width={px(w)} style:height={px(h)}></div>
+        {#each CORNERS as corner (corner)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="handle {corner}" data-corner={corner} title="Drag to size them as one picture"
+            style:left={px(x + (corner.includes('w') ? 0 : w))} style:top={px(y + (corner.includes('n') ? 0 : h))}
+            style:transform="translate(-50%, -50%) scale({1 / scale})"
+            onpointerdown={(event) => grabPicture(event, corner)}></div>
         {/each}
       {/if}
       {#each spec.elements.filter((item) => selection.includes(item.id) && !item.locked) as element (element.id)}
@@ -791,8 +935,11 @@
         <div class="bar" style:left={px(element.box[0])} style:top={px(element.box[1])} style:transform="scale({1 / scale}) translate(6px, 6px)">
           <PlateMapBar {element} {grounds} framing={framing === element.id} view={framed?.view ?? element.view}
             keep={framed && !framed.first ? !framed.own : null} onview={(next) => onmapview(element, next)}
-            onkeep={(keep) => onkeep?.(element, keep)}
-            onframe={() => { if (lockedMap(element)) { sayHeld(); return; } framing = framing === element.id ? '' : element.id; selection = [element.id]; }} />
+            onkeep={(keep) => onkeep?.(element, keep)} onlayers={onlayers ? () => onlayers(element) : null}
+            onsameview={onsameview && pairedMap(element) ? () => onsameview(element) : null}
+            onframe={() => { if (lockedMap(element)) { sayHeld(); return; } framing = framing === element.id ? '' : element.id; selection = [element.id]; }}
+            {releases} {years} {sentinel} {template} onpick={() => (selection = [element.id])}
+            room={Math.max(160, element.box[2] * PX_PER_MM * scale - 12)} />
         </div>
       {/each}
 
@@ -818,6 +965,10 @@
   {#if held}<p class="tip" role="status">{held}</p>
   {:else if framing}<p class="tip">Drag and scroll to frame the map, Shift-drag or double-click and hold to turn it. Esc when done.</p>
   {:else if placing}<p class="tip">{HINTS[placing.kind] ?? ''} Esc to stop.</p>{/if}
+  {#if !spec.elements.length}
+    <!-- an empty page says how to start in its middle, on the screen only: an export draws the plate, never this -->
+    <p class="blank-hint" style:left="{shown.x + (width * scale) / 2}px" style:top="{shown.y + (height * scale) / 2}px">An empty page. Press A, or Add, to put a map on it.</p>
+  {/if}
 </div>
 
 {#if nameMenu}
@@ -830,6 +981,18 @@
         onclick={() => { const hit = nameMenu; nameMenu = null; hideName(hit);
           onnamelabel(hit.element, hit.text, hit.at, [hit.element.box[0] + hit.point[0] / PX_PER_MM, hit.element.box[1] + hit.point[1] / PX_PER_MM]); }}>
         <Icon name="text" size={14} /><span class="fm-grow">Make it a label to move</span></button>
+    {/if}
+  </FloatingMenu>
+{:else if featureMenu}
+  <FloatingMenu at={featureMenu.client} width={240} label="Feature of a layer" onclose={() => (featureMenu = null)}>
+    <div class="fm-head">{featureMenu.name || 'A feature without a name'}</div>
+    <button type="button" class="fm-item" title="Only this map leaves it out, the layer keeps it"
+      onclick={() => { const { element, layer, id } = featureMenu; featureMenu = null; element.layers = withHidden(element.layers, layer, id, true); }}>
+      <Icon name="eyeOff" size={14} /><span class="fm-grow">Hide it on this map</span></button>
+    {#if onfeaturelabel && featureMenu.named && featureMenu.at}
+      <button type="button" class="fm-item" title="Its name becomes a label of this plate alone, tied to it, to move by hand"
+        onclick={() => { const { element, ...hit } = featureMenu; featureMenu = null; onfeaturelabel(element, hit); }}>
+        <Icon name="text" size={14} /><span class="fm-grow">Make its name a label to move</span></button>
     {/if}
   </FloatingMenu>
 {/if}
@@ -867,6 +1030,8 @@
   .handle { position: absolute; width: 9px; height: 9px; border: 1.5px solid #3b82f6; background: #fff; border-radius: 2px;
     pointer-events: auto; z-index: 2; }
   .handle.nw, .handle.se { cursor: nwse-resize; }
+  /* the box round several picked, sized as one by its corners */
+  .picture-box { position: absolute; outline: 1px dashed rgba(59, 130, 246, .8); pointer-events: none; z-index: 1; }
   .handle.ne, .handle.sw { cursor: nesw-resize; }
   .handle.n, .handle.s { cursor: ns-resize; }
   .handle.e, .handle.w { cursor: ew-resize; }
@@ -886,6 +1051,8 @@
   .zoom button:hover:not(:disabled) { background: var(--bg-2); color: var(--text-1); }
   .zoom button:disabled { opacity: .45; cursor: default; }
   .zoom-value { min-width: 40px; text-align: center; color: var(--text-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+  .blank-hint { position: absolute; z-index: 5; transform: translate(-50%, -50%); margin: 0; padding: 6px 14px; border-radius: 999px;
+    background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; pointer-events: none; max-width: 80%; text-align: center; }
   /* the pill saying what a press does now; not `.framing`, which the hand layer takes while a map is framed */
   .tip { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; padding: 4px 12px; border-radius: 999px;
     background: rgba(0, 0, 0, .72); color: #fff; font-size: 12px; pointer-events: none; max-width: 80%; text-align: center; }

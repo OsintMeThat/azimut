@@ -5,9 +5,12 @@
 
   const icons = { info: 'compass', ok: 'check', danger: 'alert', warn: 'alert' };
 
-  function activate(t) {
+  // A toast carries one action or a short list of them, each a button.
+  const actionsOf = (t) => (Array.isArray(t.action) ? t.action : t.action ? [t.action] : []);
+
+  function activate(t, action) {
     try {
-      t.action?.onClick?.();
+      action?.onClick?.();
     } finally {
       const index = uiState.toasts.findIndex((item) => item.id === t.id);
       if (index !== -1) uiState.toasts.splice(index, 1);
@@ -22,11 +25,13 @@
     <div class="toast {t.kind}" role={t.kind === 'danger' ? 'alert' : undefined}>
       <Icon name={icons[t.kind] ?? 'compass'} size={15} />
       <span>{t.message}</span>
-      {#if t.action}
-        <button class="toast-action" type="button" onclick={() => activate(t)}>
-          {t.action.label}
+      {#each actionsOf(t) as action, i (i)}
+        <button class="toast-action" type="button" data-guide="toast.action" onclick={() => activate(t, action)}>
+          {action.label}
         </button>
-      {/if}
+      {/each}
+      <!-- how long it stays, as a thread running out -->
+      {#if t.timeout > 0}<span class="toast-time" style:animation-duration={`${t.timeout}ms`}></span>{/if}
     </div>
   {/each}
 </div>
@@ -45,6 +50,8 @@
     pointer-events: none;
   }
   .toast {
+    position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -56,6 +63,21 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     max-width: 480px;
+    animation: motion-rise-in var(--motion-move) var(--ease-out) backwards;
+  }
+  .toast-time {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: currentColor;
+    opacity: 0.4;
+    transform-origin: left;
+    animation: toast-time linear forwards;
+  }
+  @keyframes toast-time {
+    to { transform: scaleX(0); }
   }
   .toast.ok {
     border-color: var(--ok);
@@ -70,6 +92,9 @@
     color: var(--warn);
   }
   .toast-action {
+    /* a label on one line: the message wraps rather than the press */
+    flex: none;
+    white-space: nowrap;
     pointer-events: auto;
     margin-left: 4px;
     padding: 2px 0;

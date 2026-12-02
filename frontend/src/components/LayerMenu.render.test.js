@@ -28,7 +28,7 @@ const heading = (target, label) =>
 describe('the layer list', () => {
   it('lists the layers under the catalogue’s headings, with the case’s own last, each with its eye', () => {
     const target = show(LayerList, {
-      rows: [row('Saved work', 'case'), row('Borders', 'reference', { on: true }), row('Active fires', 'events')],
+      rows: [row('Places', 'case'), row('Borders', 'reference', { on: true }), row('Active fires', 'events')],
       added: [{ name: 'ua', title: 'GeoConfirmed UA', enabled: true }],
     });
     expect([...target.querySelectorAll('.sub-head')].map((entry) => entry.textContent.replace(/\s+/g, ' ').trim())).toEqual([
@@ -64,6 +64,17 @@ describe('the layer list', () => {
     eye(target, 'GeoConfirmed UA').click();
     expect(roads.toggle).toHaveBeenCalled();
     expect(ontoggleadded).toHaveBeenCalledWith(layer);
+  });
+
+  it('puts a switch of a layer on that layer’s line, discreetly, not on a line of its own', () => {
+    const names = { ...row('Names', 'case'), id: 'places-names', of: 'places', title: 'Each place’s name under its mark' };
+    const target = show(LayerList, { rows: [{ ...row('Places', 'case'), id: 'places', on: true, detail: '15' }, names], added: [] });
+    const places = eye(target, 'Places').closest('li');
+    expect(places.contains(eye(target, 'Names'))).toBe(true);
+    expect(eye(target, 'Names').classList.contains('switch')).toBe(true);
+    // one line, the switch before the count
+    expect([...target.querySelectorAll('li')].filter((li) => li.textContent.includes('Names'))).toHaveLength(0);
+    expect(places.querySelector('.detail').textContent).toBe('15');
   });
 
   it('folds a heading away and keeps the rest', () => {

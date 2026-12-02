@@ -9,6 +9,10 @@
  *   were open is worth restoring, and a capture must never show them — the
  *   crop hides them by class (`MapSurface.svelte`), which only works because
  *   they are chrome painted over the map rather than anything on it.
+ * - **They follow the analyst from Satellite to Horizon.** Both tabs open
+ *   them into the one session list (`uiState.refViewers`), each through a store
+ *   of its own, and each draws them only while it is on screen: a clip never
+ *   plays twice, and one drawn again picks up where it was.
  * - **The picker reads the case's media when it opens**, never on mount. A tab
  *   that indexed the case just by being selected would be a request nobody
  *   asked for.
@@ -24,6 +28,15 @@
  *   size. The columns' widths are the session's, like everything else here.
  * - **A clip's frame rate is read when it opens**, so a frame step is one frame.
  *   Without it the window steps at the Inspect player's default rate.
+ * - **A scene being geolocated opens its video here** (`openScene`, from
+ *   `uiState.geolocateRef`): a window of that video already open is the one used,
+ *   else a new one, paused where the scene starts, its stretch marked on the bar in
+ *   the colour it has on Inspect's (by its `order`, `lib/scenes.sceneColorAt`).
+ *   Nothing loops: the analyst plays and steps as they like. The window carries it
+ *   as `scene` (`{ draft, start, end, label, color }`) and the time to show as `cue`,
+ *   both the app's own: the extension's windows are made the same way and hold
+ *   neither. A picture marked to geolocate opens the same way, in a window of the
+ *   picture, its scene named in the header and nothing to mark or cue.
  *
  * The window's own geometry — placement, clamping, cursor-anchored zoom — is
  * `lib/refViewers.js`, and the pointer handling is `RefViewer.svelte`. This
@@ -38,17 +51,20 @@
  */
 import { clampDock, createViewer, DOCK_W, nextZ, PLACES, restack } from '../../../lib/refViewers.js';
 import { preciseClock } from '../../../lib/inspectPlayer.js';
+import { sceneColorAt } from '../../../lib/scenes.js';
 
 /** New windows step down-right so the one underneath stays grabbable, and wrap
  *  before they walk off the map. */
 const STAGGER = 26;
 const STAGGER_WRAP = 6;
 
+/** The id source, one for every store: the windows are the session's, and Satellite and Horizon both open them. */
+let spawned = 0;
+
 export function createRefsState({ api, notify, caseId, viewers, setViewers }) {
   let picking = $state(false); // the "pick an image" modal
   let media = $state([]); // what the case has to offer
   let loading = $state(false);
-  let spawned = 0; // id source, so two windows on the same media stay distinct
   // The picker's chip and working-files switch, kept for the session so the
   // next reference opens on the same narrowing as the last one.
   let category = $state(null);
@@ -68,6 +84,18 @@ export function createRefsState({ api, notify, caseId, viewers, setViewers }) {
       })
     );
     return open[open.length - 1];
+  }
+
+  /** The window a scene's file is shown in: one already open on that clip or that
+   *  picture, never a frame kept from a clip. */
+  const clipWindow = (video, kind = 'video') =>
+    viewers().find((window) => window.kind === kind && !window.still && window.path === video) ?? null;
+
+  /** Bring one to the front, renumbering the rest so the values stay small. */
+  function focus(id) {
+    const open = viewers();
+    const z = restack(open, id);
+    for (const window of open) window.z = z.get(window.id);
   }
 
   /** The clip's own frame rate, from the same probe Inspect reads. A probe that
@@ -181,10 +209,55 @@ export function createRefsState({ api, notify, caseId, viewers, setViewers }) {
     },
 
     /** Bring one to the front, renumbering the rest so the values stay small. */
-    focus(id) {
-      const open = viewers();
-      const z = restack(open, id);
-      for (const window of open) window.z = z.get(window.id);
+    focus,
+
+    /**
+     * The video of a scene being geolocated (`uiState.geolocateRef`), each of its
+     * moments marked on the window's bar and the clip paused where the scene starts. A window
+     * already open on the clip takes it, unfolded and brought to the front; else one
+     * opens with the file's own title and facts. A scene about the whole video marks
+     * nothing and leaves the clip where it is, and a picture (`kind: 'image'`) opens
+     * in a window of its own the same way, with no time to cue.
+     */
+    async openScene({ video, draft, start = null, end = null, more = null, label = '', order = 0, kind = 'video' }) {
+      const id = caseId();
+      if (!id || !video) return;
+      const picture = kind === 'image';
+      const at = !picture && Number.isFinite(start) ? start : null;
+      const scene = {
+        draft, start: at, end: at != null && Number.isFinite(end) && end > at ? end : null,
+        ...(at != null && more?.length ? { more } : {}), label: label ?? '',
+        color: sceneColorAt(order),
+      };
+      const reuse = (pane) => {
+        pane.scene = scene;
+        pane.collapsed = false;
+        if (at != null) pane.cue = at;
+        focus(pane.id);
+      };
+      const as = picture ? 'image' : 'video';
+      const open = clipWindow(video, as);
+      if (open) reuse(open);
+      else {
+        let item = { path: video, kind: as, title: video.split('/').pop() };
+        try {
+          item = { ...(await api.get(`/api/cases/${id}/media/item?path=${encodeURIComponent(video)}`)), path: video, kind: as };
+        } catch {
+          // named after its file
+        }
+        if (caseId() !== id) return;
+        // a second press while the file was read finds the window the first opened
+        const opened = clipWindow(video, as);
+        if (opened) reuse(opened);
+        else {
+          const pane = spawn(item);
+          pane.scene = scene;
+          if (!picture) {
+            pane.cue = at;
+            readRate(pane);
+          }
+        }
+      }
     },
 
     close(id) {

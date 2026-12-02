@@ -344,16 +344,16 @@ _environment: dict[str, str] | None = None
 def bundled_parts() -> dict[str, bool]:
     """Whether the parts a frozen build drops without a word when its spec forgets
     them are here: the zone database (Windows has none of its own, and local times
-    would quietly read as UTC), the PDF faces and the font subsetter, the capture
-    extension that Settings installs, the scrapers' metadata, without which a
-    stale copy updated into the workspace shadows the newer one the build ships, and
-    the decoders Horizon's buildings are read with. The release smoke test asks for
-    all of them."""
+    would quietly read as UTC), the PDF faces and the font subsetter, the HTML
+    report's stylesheet and script, the capture extension that Settings installs, the
+    scrapers' metadata, without which a stale copy updated into the workspace shadows
+    the newer one the build ships, and the decoders Horizon's buildings are read with.
+    The release smoke test asks for all of them."""
     import importlib.metadata
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-    from . import extinstall, pdffonts, scrapers
+    from . import extinstall, notes_html, pdffonts, scrapers
     from .buildings import service as buildings
 
     try:
@@ -366,7 +366,7 @@ def bundled_parts() -> dict[str, bool]:
         subsetter = True
     except ImportError:
         subsetter = False
-    faces = all((pdffonts.FONT_DIR / name).is_file() for name in pdffonts.CORE_FACES.values())
+    faces = all((pdffonts.FONT_DIR / name).is_file() for name in pdffonts.named_files())
     try:
         versions = all(importlib.metadata.version(dist) for dist in scrapers.SCRAPERS)
     except importlib.metadata.PackageNotFoundError:
@@ -374,6 +374,11 @@ def bundled_parts() -> dict[str, bool]:
     return {
         "zones": zones,
         "pdf_fonts": faces and subsetter,
+        "report_reader": all((notes_html.ASSETS / name).is_file()
+                             for name in (*notes_html.ASSET_NAMES, *notes_html.MAP_ASSET_NAMES,
+                                          *notes_html.FIGURE_ASSET_NAMES, *notes_html.TABLE_ASSET_NAMES,
+                                          *notes_html.POST_ASSET_NAMES, *notes_html.COLUMNS_ASSET_NAMES,
+                                          *notes_html.MAPPAGE_ASSET_NAMES)),
         "extension": bool(extinstall.bundled_version()) and bool(extinstall.payload_digest()),
         "scrapers": versions,
         "buildings": buildings.self_check(),

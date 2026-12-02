@@ -45,6 +45,11 @@ FOREIGN_SITES = frozenset({"cross-site", "same-site"})
 #: the ingest island answers only to its pairing token.
 FENCED_PREFIXES = ("/api/", "/files/")
 UNFENCED_PREFIXES = ("/api/ingest/",)
+#: Who may frame the app's page: itself, and a browser extension's own page, which
+#: is how the extension's notes panel shows a note beside any site. A web page may
+#: not, since inside its frame the app's own calls are same-origin and a hidden one
+#: could turn the analyst's clicks into deletes.
+FRAME_ANCESTORS = "frame-ancestors 'self' chrome-extension: moz-extension: safari-web-extension:"
 
 
 class BulkBodyLimit:
@@ -68,19 +73,31 @@ class BulkBodyLimit:
     ANY = "..."
     ROUTES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
         ("POST", ("notes", "pdf"), "notes", "MAX_PDF_BODY_BYTES"),
+        ("POST", ("notes", "preview"), "notes", "MAX_PREVIEW_BODY_BYTES"),
+        ("POST", ("notes", "html"), "notes", "MAX_PDF_BODY_BYTES"),
+        ("POST", ("notes", "html", "preview"), "notes", "MAX_PREVIEW_BODY_BYTES"),
         # The note itself, on the three roads that write one. Declared after `notes/pdf`
         # so the export keeps its own, larger number.
         ("POST", ("notes",), "notes", "MAX_NOTE_BODY_BYTES"),
         ("PUT", ("notes",), "notes", "MAX_NOTE_BODY_BYTES"),
         ("PUT", ("notes", "*"), "notes", "MAX_NOTE_BODY_BYTES"),
+        # and the one that reads a note unsaved, for Post
+        ("POST", ("notes", "*", "pieces"), "notes", "MAX_NOTE_BODY_BYTES"),
+        # and the one that sends it to WordPress, with the diagrams the browser drew
+        ("POST", ("notes", "*", "wordpress"), "notes", "MAX_PDF_BODY_BYTES"),
+        # and the one that publishes its web folder to GitHub Pages
+        ("POST", ("notes", "*", "github"), "notes", "MAX_PDF_BODY_BYTES"),
         ("POST", ("plates",), "plates", "MAX_PLATE_BODY_BYTES"),
+        ("POST", ("analysis-views", "figure"), "analysis_views", "MAX_FIGURE_BODY_BYTES"),
         ("POST", ("map-plates", "export"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates", "export", "pictures"), "mapplates", "MAX_PICTURES_BODY_BYTES"),
+        ("POST", ("map-plates", "*", "figure"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
         ("POST", ("compare", "sequence"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("compare", "sessions", "*", "preview"), "compare", "MAX_GIF_BODY_BYTES"),
-        ("POST", ("compare", "sessions", "*", "images"), "compare", "MAX_GIF_BODY_BYTES"),
+        ("POST", ("compare", "sessions", "*", "images"), "compare", "MAX_KEEP_BODY_BYTES"),
+        ("POST", ("compare", "sessions", "*", "evolution"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("proofs",), "proofs", "MAX_PROOF_BODY_BYTES"),
         ("POST", ("sheets",), "sheets", "MAX_SHEET_BODY_BYTES"),
         ("POST", ("sheets", "import"), "sheets", "MAX_SHEET_BODY_BYTES"),
@@ -92,6 +109,12 @@ class BulkBodyLimit:
         ("POST", ("sheets", "*", "refresh"), "sheets", "MAX_SHEET_BODY_BYTES"),
         ("POST", ("sheets", "*", "csv"), "sheets", "MAX_SHEET_BODY_BYTES"),
         ("PUT", ("sheets", "*", ANY), "sheets", "MAX_SHEET_BODY_BYTES"),
+    )
+
+    #: The same, for the few app-wide routes outside a case: the tail is what follows
+    #: `/api/`. A template's preview carries a whole note and its diagrams.
+    APP_ROUTES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
+        ("POST", ("templates", "note", "preview"), "templates", "MAX_PREVIEW_BODY_BYTES"),
     )
 
     def __init__(self, app: ASGIApp) -> None:
@@ -109,10 +132,15 @@ class BulkBodyLimit:
     def _limit(cls, scope: Scope) -> int | None:
         method = str(scope.get("method", ""))
         parts = str(scope.get("path", "")).strip("/").split("/")
-        if len(parts) < 4 or parts[0] != "api" or parts[1] != "cases":
+        if len(parts) < 2 or parts[0] != "api":
             return None
-        tail = tuple(parts[3:])
-        for want_method, route, module_name, attribute in cls.ROUTES:
+        if parts[1] == "cases":
+            if len(parts) < 4:
+                return None
+            tail, routes = tuple(parts[3:]), cls.ROUTES
+        else:
+            tail, routes = tuple(parts[1:]), cls.APP_ROUTES
+        for want_method, route, module_name, attribute in routes:
             if method != want_method or not cls._matches(tail, route):
                 continue
             # Imported lazily so each route owns its limit and a test can lower it
@@ -212,10 +240,16 @@ def install_local_guard(app: FastAPI) -> None:
             if not ingest_extension:
                 return PlainTextResponse("cross-origin request refused", status_code=403)
         response = await call_next(request)
-        # A page elsewhere may still link to the app, but never frame it: inside its
-        # frame the app's own calls are same-origin, so a hidden one could turn the
-        # analyst's clicks into deletes.
-        response.headers.setdefault("x-frame-options", "SAMEORIGIN")
+        # A page elsewhere may still link to the app, but never frame it. The app's
+        # page says who may (`FRAME_ANCESTORS`), which supersedes X-Frame-Options, so
+        # it carries that alone: two rules would leave each browser to pick one.
+        # Everything else, a case file that brings its own policy included, keeps
+        # SAMEORIGIN.
+        html = response.headers.get("content-type", "").startswith("text/html")
+        if html and "content-security-policy" not in response.headers:
+            response.headers["content-security-policy"] = FRAME_ANCESTORS
+        else:
+            response.headers.setdefault("x-frame-options", "SAMEORIGIN")
         return response
 
 
@@ -320,16 +354,24 @@ def create_app() -> FastAPI:
 
     from .api import (
         analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, horizon,
-        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, ingest, inspect, mapplates, maplayers, media, notes, plates,
-        proofimports, proofs,
-        proposals, satellite, settings, sheetproofs, sheets, templates, terrain,
+        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
+        notecharts, noteinfographics, notemaps, notes, notes_archive, plates, postclips,
+        proofimports, proofs, publishing,
+        proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
     )
     from .engine import sheets as sheet_engine
 
     app.include_router(cases.router)
     app.include_router(cases.workspace_router)
+    app.include_router(impact.router)
     app.include_router(analysis_views.router)
+    app.include_router(notemaps.router)
+    app.include_router(notecharts.router)
+    app.include_router(noteinfographics.router)
     app.include_router(notes.router)
+    # Archive every link: the one note road that reaches the Internet Archive.
+    app.include_router(notes_archive.router)
+    app.include_router(notes.fonts_router)
     app.include_router(plates.router)
     app.include_router(mapplates.router)
     app.include_router(figures.router)
@@ -350,12 +392,16 @@ def create_app() -> FastAPI:
     app.include_router(horizon_finds.router)
     app.include_router(horizon_work.router)
     app.include_router(proofs.router)
+    app.include_router(postclips.router)
     app.include_router(proofimports.router)
     app.include_router(proposals.router)
     app.include_router(drafts.router)
+    # `/post` in a note: the one road that reads a post from X or Bluesky, on a press.
+    app.include_router(socialposts.router)
     app.include_router(files.router)
     app.include_router(folders.router)
     app.include_router(settings.router)
+    app.include_router(publishing.router)
     app.include_router(ingest.router)
     app.include_router(events.router)
     app.include_router(templates.router)

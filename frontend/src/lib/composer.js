@@ -7,11 +7,13 @@
 
 import { formatCoords as renderCoords } from './coords.js';
 import {
-  normalizeSourceCrop, normalizeSurfaceAngle, surfaceImageSize,
+  normalizeSourceCrop, normalizeSurfaceAngle, normalizeSurfaceCut, surfaceCutMiddle, surfaceCutOutline,
+  surfaceImageSize, turned,
 } from './proofSurface.js';
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 import { isPageMark } from './pageMarks.js';
 import { proofFontId } from './proofFonts.js';
+import { normaliseAttribution } from './copernicusCredit.js';
 
 export const PANEL_H = 720;
 export const PAD = 20;
@@ -158,9 +160,47 @@ export function panelPreview(item) {
   };
 }
 
-/** A proof has nothing to render until it contains at least one panel. */
+/** A proof has nothing to render until it holds a panel or a published picture. */
 export function hasProofCanvasContent(proof) {
-  return Array.isArray(proof?.panels) && proof.panels.length > 0;
+  return (Array.isArray(proof?.panels) && proof.panels.length > 0) || isPublishedProof(proof);
+}
+
+// ---- a proof that is a published picture ------------------------------------
+
+/**
+ * Whether a proof is somebody's published picture, imported as it was published: its
+ * spec lists the pictures under `published` and holds no panel. Such a proof has no
+ * background, margins, footer, legend or layout: the page is the pictures.
+ */
+export function isPublishedProof(proof) {
+  return Array.isArray(proof?.published) && proof.published.length > 0;
+}
+
+/**
+ * Where each published picture sits on the page: stacked top to bottom in the order
+ * they were published, each at its own size, centred on the widest, with no margin.
+ * Boxes in the shape `layoutPanels` gives, so a mark binds to one as to a panel.
+ * Mirrors `published_page` in `engine/proofimport.py`, which writes the same page.
+ */
+export function publishedBoxes(published) {
+  const list = published ?? [];
+  const width = Math.max(0, ...list.map((p) => p.natural[0]));
+  let top = 0;
+  return list.map((p) => {
+    const [w, h] = p.natural;
+    const box = { x: Math.floor((width - w) / 2), y: top, w, h, scale: 1, baseScale: 1, row: 0 };
+    top += h;
+    return box;
+  });
+}
+
+/** The page of a published proof: as wide as its widest picture, as tall as all of them. */
+export function publishedPage(published) {
+  const list = published ?? [];
+  return {
+    width: Math.max(0, ...list.map((p) => p.natural[0])),
+    height: list.reduce((sum, p) => sum + p.natural[1], 0),
+  };
 }
 
 export const CAPTION_SIZE = 20; // default caption font size (px, editable per proof)
@@ -215,13 +255,17 @@ export function panelHeight(p) {
 /** The pixels a panel draws — its crop when it has one, else its whole source. */
 const panelImage = (p) => surfaceImageSize(p.sourceNatural ?? p.natural, p.crop);
 
+/** What a panel's height measures: its cut when it has one, else the pixels it draws. */
+export const panelSizedHeight = (p) => (p.cut ? p.cut.h : panelImage(p)[1]);
+
 /**
  * How a panel's own pixels map to doc pixels. Its height is applied to the
  * image and never to the upright box a turned image sits in, or turning a photo
- * would shrink it to keep that growing box the same height.
+ * would shrink it to keep that growing box the same height. A cut is the panel's
+ * height the way a crop is: what is kept fills the row.
  */
 export function panelScale(p) {
-  return panelHeight(p) / panelImage(p)[1];
+  return panelHeight(p) / panelSizedHeight(p);
 }
 
 /** The upright room a panel occupies, scaled: its own box, turn included. */
@@ -288,7 +332,7 @@ function layoutPanelsGrid(panels, captionSize = CAPTION_SIZE, space) {
   return panels.map((p) => {
     const r = p.row ?? 0;
     const { scale, w, h } = panelBox(p);
-    const baseScale = PANEL_H / panelImage(p)[1];
+    const baseScale = PANEL_H / panelSizedHeight(p);
     const y = rowTop.get(r) + (rowHeight.get(r) - h); // bottom-align within row
     const box = { x: cursor.get(r), y, w, h, scale, baseScale, row: r };
     cursor.set(r, cursor.get(r) + w + gap);
@@ -322,7 +366,7 @@ export function layoutPanelsFree(panels, captionSize = CAPTION_SIZE, space) {
       w,
       h,
       scale,
-      baseScale: PANEL_H / panelImage(p)[1],
+      baseScale: PANEL_H / panelSizedHeight(p),
       row: p.row ?? 0,
     };
   });
@@ -432,9 +476,49 @@ export function notesFromShapes(shapes) {
   return notes;
 }
 
-/** Unique attribution strings from panel metadata. */
+/** What a proof's footer says when the analyst wrote nothing. */
+export const FOOTER_LINE = 'Composed with Azimut';
+
+/**
+ * The credits a proof's pictures ask for, each said once, joined with ` · `, or ''.
+ *
+ * Each panel's credit as its capture or picture kept it, read in today's words for
+ * the day it shows (`normaliseAttribution`: the Copernicus notice dated, the
+ * relief's licence in full), so an older proof reads the right credits again. Every
+ * panel already carries its own on its face; these are kept with the saved proof
+ * (`api/proofs.save_proof` mirrors this rule) and printed only when asked.
+ */
+export function imageryCredits(panels) {
+  const parts = [];
+  for (const panel of panels ?? []) {
+    const credit = normaliseAttribution(panel?.meta?.attribution, panel?.meta?.imagery_date);
+    for (const part of credit.split(/\s+·\s+/)) {
+      const text = part.trim();
+      if (text && !parts.includes(text)) parts.push(text);
+    }
+  }
+  return parts.join(' · ');
+}
+
+/** The panels' credits, then the app: what a post made from the proof credits. */
 export function attributionLine(panels) {
-  return 'Composed with Azimut';
+  return [imageryCredits(panels), FOOTER_LINE].filter(Boolean).join(' · ');
+}
+
+/** The footer's own line, as the analyst edits it: their words, else the default. */
+export function footerLine(proof) {
+  return proof?.footer?.trim() || FOOTER_LINE;
+}
+
+/**
+ * The proof's credit line as printed: the footer's line, and the panels' imagery
+ * credits after it when "Imagery credits" is ticked (`footerCredits`; a proof
+ * saved before the switch reads as off).
+ */
+export function creditLine(proof) {
+  const line = footerLine(proof);
+  const credits = proof?.footerCredits === true ? imageryCredits(proof?.panels ?? []) : '';
+  return credits ? `${line} · ${credits}` : line;
 }
 
 // ---- coordinates + source (auto-derived from panels, user-overridable) ------
@@ -790,16 +874,16 @@ export function coordsPostLines(lines) {
 /** Every line the plate's footer prints: the coordinates when asked, then the
  *  credit line unless it was turned off. One source for the height and for the
  *  drawing, so a proof that grew a line cannot be measured as if it had not.
+ *  `cut` splits the credit line into the lines the page's width holds
+ *  (`lib/creditLines.js`), so a long one goes on below rather than being cut short.
  *
  *  Empty is a valid answer — a footer switched on with nothing to print takes no
  *  band at all, rather than an empty strip under the panels. */
-export function footerLines(proof, format = 'dd') {
+export function footerLines(proof, format = 'dd', cut = (text) => [text]) {
   const printed = proof?.footerCoords === true
     ? coordsPlateLines(proofCoordsLines(proof, format))
     : [];
-  const credit = proof?.footerText === false
-    ? []
-    : [proof?.footer?.trim() || attributionLine(proof?.panels ?? [])];
+  const credit = proof?.footerText === false ? [] : cut(creditLine(proof));
   return [...printed, ...credit];
 }
 
@@ -1055,6 +1139,36 @@ export function signatureOffset(sig, docW, docH, natural, x, y) {
   };
 }
 
+// ---- the Azimut mark: the app's own mark beside the signature, when asked ------
+
+/** The height the mark stands at by default, in page pixels: the handle's. */
+export const MARK_SIZE = SIG_TEXT_SIZE;
+
+/**
+ * What the mark shows: the logo (the north arrow of `components/Logo.svelte`) and the
+ * name after it (`components/Wordmark.svelte`), the logo alone, or the name alone.
+ */
+export const MARK_SHOWS = [
+  { id: 'both', label: 'Logo and name' },
+  { id: 'logo', label: 'Logo' },
+  { id: 'name', label: 'Name' },
+];
+
+/** A fresh mark: in the corner given, the logo and the name, at the handle's size. */
+export function newAzimutMark(anchor = 'br') {
+  return { anchor: ['tl', 'tr', 'bl', 'br'].includes(anchor) ? anchor : 'br', show: 'both', size: MARK_SIZE };
+}
+
+/** The mark as stored, or null for none: anything unreadable reads as none (lib/proofMark.js draws it). */
+export function normalizeAzimutMark(mark) {
+  if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return null;
+  return {
+    anchor: ['tl', 'tr', 'bl', 'br'].includes(mark.anchor) ? mark.anchor : 'br',
+    show: MARK_SHOWS.some((one) => one.id === mark.show) ? mark.show : 'both',
+    size: boundedNumber(mark.size, MARK_SIZE, 12, 300),
+  };
+}
+
 // ---- frames & pasted images --------------------------------------------------
 
 export const FRAME_WIDTH = 6; // default border thickness, in page pixels like any ink
@@ -1140,11 +1254,15 @@ export function pasteBoxes(pastes) {
 export function surfaces(proof) {
   const panels = proof?.panels ?? [];
   const pastes = proof?.pastes ?? [];
+  const published = proof?.published ?? [];
   const panelBox = layoutPanels(panels, proof?.captionSize, proof?.layout, proof?.space);
   const pasteBox = pasteBoxes(pastes);
+  const publishedBox = publishedBoxes(published);
   return [
     ...pastes.map((item, index) => ({ id: item.id, kind: 'paste', item, box: pasteBox[index], index })),
     ...panels.map((item, index) => ({ id: item.id, kind: 'panel', item, box: panelBox[index], index })),
+    // A published picture is the page itself, so it lies behind everything.
+    ...published.map((item, index) => ({ id: item.id, kind: 'published', item, box: publishedBox[index], index })),
   ];
 }
 
@@ -1154,40 +1272,88 @@ export function surfaces(proof) {
  * its annotations live in those pixels. `pageToSurface` and `surfaceToPage` are
  * that transform and its inverse, so a turned panel is read where it is drawn
  * rather than as the upright box the layout reserved for it.
+ *
+ * A cut surface's box is its cut, and the picture's middle may lie far off that
+ * box's: `middle` says where it is. `outline` is the cut in the surface's own
+ * pixels, null for a surface without one.
  */
 export function surfaceFrame(entry) {
   const { item, box } = entry;
+  const image = surfaceImageSize(item.sourceNatural ?? item.natural, item.crop);
+  const rotation = normalizeSurfaceAngle(item.rotation);
   return {
     box,
-    image: surfaceImageSize(item.sourceNatural ?? item.natural, item.crop),
-    rotation: normalizeSurfaceAngle(item.rotation),
+    image,
+    rotation,
+    middle: surfaceMiddle(box, item.cut),
+    outline: item.cut ? surfaceCutOutline(item.cut, image, rotation) : null,
   };
 }
 
-function turned(x, y, degrees) {
-  if (!degrees) return { x, y };
-  const radians = (degrees * Math.PI) / 180;
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
-  return { x: x * cos - y * sin, y: x * sin + y * cos };
+/** Where the middle of a surface's picture lies on the page, given its box and its cut. */
+export function surfaceMiddle(box, cut) {
+  const off = surfaceCutMiddle(cut);
+  return { x: box.x + box.w / 2 - off.x * box.scale, y: box.y + box.h / 2 - off.y * box.scale };
 }
+
+/** Where a frame's picture is centred on the page: its box's middle unless a cut moved it. */
+const middleOf = (frame) => frame.middle ?? surfaceMiddle(frame.box, null);
 
 /** A page point in a surface's own pixels. */
 export function pageToSurface(point, frame) {
   const { box, image, rotation } = frame;
-  const v = turned(
-    (point.x - (box.x + box.w / 2)) / box.scale,
-    (point.y - (box.y + box.h / 2)) / box.scale,
-    -rotation,
-  );
+  const middle = middleOf(frame);
+  const v = turned((point.x - middle.x) / box.scale, (point.y - middle.y) / box.scale, -rotation);
   return { x: v.x + image[0] / 2, y: v.y + image[1] / 2 };
 }
 
 /** A point in a surface's own pixels, on the page. */
 export function surfaceToPage(point, frame) {
   const { box, image, rotation } = frame;
+  const middle = middleOf(frame);
   const v = turned((point.x - image[0] / 2) * box.scale, (point.y - image[1] / 2) * box.scale, rotation);
-  return { x: v.x + box.x + box.w / 2, y: v.y + box.y + box.h / 2 };
+  return { x: v.x + middle.x, y: v.y + middle.y };
+}
+
+const within = (value, low, high) => value >= low && value <= high;
+
+/** Whether a page point lies in a box. */
+const inBox = (point, box) => within(point.x, box.x, box.x + box.w) && within(point.y, box.y, box.y + box.h);
+
+/**
+ * Whether a point in a surface's own pixels is on what the surface shows: on its
+ * picture, and inside its cut when it has one.
+ */
+export function surfaceShows(point, frame) {
+  if (!within(point.x, 0, frame.image[0]) || !within(point.y, 0, frame.image[1])) return false;
+  return !frame.outline || inBox(surfaceToPage(point, frame), frame.box);
+}
+
+/**
+ * A point in a surface's own pixels held to what the surface shows: into its cut,
+ * then onto its picture. Marks drawn or pulled on a surface stop at this edge.
+ */
+export function holdOnSurface(point, frame) {
+  let held = point;
+  if (frame.outline) {
+    const { box } = frame;
+    const page = surfaceToPage(point, frame);
+    held = pageToSurface({
+      x: Math.min(Math.max(page.x, box.x), box.x + box.w),
+      y: Math.min(Math.max(page.y, box.y), box.y + box.h),
+    }, frame);
+  }
+  return {
+    x: Math.min(Math.max(held.x, 0), frame.image[0]),
+    y: Math.min(Math.max(held.y, 0), frame.image[1]),
+  };
+}
+
+/** The four page corners of what a surface shows, clockwise from its top left. */
+export function surfaceCorners(frame) {
+  const [w, h] = frame.image;
+  const own = frame.outline ?? [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+  return own.map((corner) => surfaceToPage(corner, frame));
 }
 
 /** A step on the page as the same step in a surface's own pixels. */
@@ -1199,15 +1365,14 @@ export function pageStepOnSurface(dx, dy, frame) {
 /**
  * Topmost surface under a page point, with the point in its own pixels. A turned
  * surface answers over its picture only, not in the corners of the upright box
- * the page keeps around it. The list is front→back, so the first hit wins.
+ * the page keeps around it, and a cut one over what is left inside its cut. The
+ * list is front→back, so the first hit wins.
  */
 export function surfaceHitTest(list, point) {
   for (const entry of list) {
     const frame = surfaceFrame(entry);
     const p = pageToSurface(point, frame);
-    if (p.x >= 0 && p.x <= frame.image[0] && p.y >= 0 && p.y <= frame.image[1]) {
-      return { ...entry, frame, nx: p.x, ny: p.y };
-    }
+    if (surfaceShows(p, frame)) return { ...entry, frame, nx: p.x, ny: p.y };
   }
   return null;
 }
@@ -1272,14 +1437,16 @@ export function clampPaste(paste, docW, docH) {
 }
 
 /**
- * An image's crop and turn, left out of the spec when it has neither. Both are
+ * An image's crop, turn and cut, left out of the spec when it has none of them, so
+ * a proof with no cut saves the same document it always did. A crop and a turn are
  * read against the source size, which is what the spec's `natural` holds.
  */
 function surfaceGeometry(surface) {
   const source = surface.sourceNatural ?? surface.natural;
   const crop = normalizeSourceCrop(surface.crop, source);
   const rotation = normalizeSurfaceAngle(surface.rotation);
-  return { ...(crop ? { crop } : {}), ...(rotation ? { rotation } : {}) };
+  const cut = normalizeSurfaceCut(surface.cut, crop);
+  return { ...(crop ? { crop } : {}), ...(rotation ? { rotation } : {}), ...(cut ? { cut } : {}) };
 }
 
 /** What the panels answer with, frozen for the spec, marked when nobody aimed it. */
@@ -1324,6 +1491,14 @@ export function toSpec(proof) {
     // the footer lines that change the picture's height.
     footerCoords: proof.footerCoords === true,
     footerText: proof.footerText !== false,
+    // Whether the panels' imagery credits follow the credit line. Off unless asked:
+    // every panel already carries its own, and the saved proof keeps them.
+    footerCredits: proof.footerCredits === true,
+    // Whether the panels cut from the proof's video print its name and the scene's time.
+    // Written only when asked, so a proof that never asked saves exactly as it did.
+    ...(proof.sceneBadge === true ? { sceneBadge: true } : {}),
+    // The Azimut mark beside the signature, written only when on for the same reason.
+    ...(normalizeAzimutMark(proof.azimutMark) ? { azimutMark: normalizeAzimutMark(proof.azimutMark) } : {}),
     // The addresses the proof states, empty → traced from the panels instead. Named
     // for the plural like the multi-parent key of a media's own origin (`sources`,
     // beside `from`), because it draws the same distinction: one of them, or several.
@@ -1341,6 +1516,10 @@ export function toSpec(proof) {
       proof.material,
       statedSources(proof.sources ?? proof.source ?? null) ?? autoSourceUrls(proof.panels ?? []),
     ),
+    // No `scene`. When in its video the proof happens is stated from Inspect through
+    // its own route, and a save that leaves it out keeps the one on disk
+    // (`api/proofs.save_proof`). A copy held since the proof was opened would write
+    // an older time back over one changed meanwhile.
     captionSize: proof.captionSize ?? CAPTION_SIZE,
     legendSize: proof.legendSize ?? LEGEND_SIZE,
     footerSize: proof.footerSize ?? FOOTER_SIZE,
@@ -1394,6 +1573,17 @@ export function toSpec(proof) {
       frame: normalizeFrame(p.frame),
       ...surfaceGeometry(p),
     })),
+    // The pictures a published proof is, as they were published, each in the proof's
+    // assets folder like an overlay. Written only for such a proof, so every other spec
+    // saves exactly as it did.
+    ...(isPublishedProof(proof) ? {
+      published: proof.published.map((p) => ({
+        id: p.id,
+        asset: p.asset,
+        natural: p.sourceNatural ?? p.natural,
+        ...(p.url ? { url: p.url } : {}),
+      })),
+    } : {}),
     shapes: proof.shapes.map((s) => ({ ...s })),
   };
 }
@@ -1429,6 +1619,10 @@ export function templateFromProof(proof) {
     fontBold: proof.fontBold !== false,
     signature: proof.signature ? { ...proof.signature } : null,
     signatureText: textSignatureStyle(proof.signatureText),
+    // A proof always has an answer for these, so a style taken from one states it.
+    sceneBadge: proof.sceneBadge === true,
+    footerCredits: proof.footerCredits === true,
+    azimutMark: normalizeAzimutMark(proof.azimutMark),
     palette: normalizePreferredColors(proof.palette),
   });
 }
@@ -1474,6 +1668,11 @@ export function normalizeProofStyle(style = {}) {
     fontBold: typeof source.fontBold === 'boolean' ? source.fontBold : true,
     signature: normalizedSignature(source.signature),
     signatureText: textSignatureStyle(source.signatureText),
+    // A style from before these says nothing about them, and null keeps it so: the
+    // proof it is laid on keeps its own (see applyProofStyle).
+    sceneBadge: typeof source.sceneBadge === 'boolean' ? source.sceneBadge : null,
+    footerCredits: typeof source.footerCredits === 'boolean' ? source.footerCredits : null,
+    azimutMark: normalizeAzimutMark(source.azimutMark),
     palette: normalizePreferredColors(source.palette),
   };
 }
@@ -1510,42 +1709,18 @@ export function applyProofStyle(proof, style, available = {}) {
     proof.panelDirection = normalized.panelDirection;
     orientFirstPanels(proof.panels ?? [], proof.panelDirection);
   }
+  // Only a style that states them changes them: a template saved before they
+  // existed, or one that leaves them to each proof, holds null.
+  if (normalized.sceneBadge !== null) proof.sceneBadge = normalized.sceneBadge;
+  if (normalized.footerCredits !== null) proof.footerCredits = normalized.footerCredits;
   proof.signature = normalized.signature && available.logo !== false ? normalized.signature : null;
   proof.signatureText = normalized.signatureText && available.handle !== false
     ? normalized.signatureText
     : null;
+  // The rest of the signature: what a style says about signing, it says whole.
+  proof.azimutMark = normalized.azimutMark;
   if ('palette' in source) proof.palette = normalized.palette;
   return proof;
-}
-
-/**
- * Detached, plain deep copy of a shape spec (id stripped) for the clipboard.
- * A shape is pure JSON data, so a JSON round-trip both unwraps any reactive
- * proxy — `structuredClone` of a live proxy throws in the browser, and a shallow
- * spread leaves points-based shapes with a proxied `points` array,
- * which silently broke copy for those kinds — and fully detaches the copy.
- */
-export function copyShapeSpec(shape) {
-  const clone = JSON.parse(JSON.stringify(shape));
-  delete clone.id;
-  return clone;
-}
-
-/**
- * Copy of a shape spec moved by (`dx`, `dy`) of its surface's pixels, for
- * paste/duplicate. Points-based kinds shift every vertex; box/ellipse/text
- * shift their x/y. The returned spec carries no id — the caller assigns one.
- */
-export function offsetShape(shape, dx, dy = dx) {
-  const s = structuredClone(shape);
-  delete s.id;
-  if (Array.isArray(s.points)) {
-    s.points = s.points.map((v, i) => v + (i % 2 === 0 ? dx : dy));
-  } else {
-    s.x = (s.x ?? 0) + dx;
-    s.y = (s.y ?? 0) + dy;
-  }
-  return s;
 }
 
 /**
@@ -1686,12 +1861,15 @@ export function autoLayoutRows(
   return best.rows;
 }
 
-/** Safe canvas export settings for a measured proof document. */
-export function proofExportOptions(width, height) {
+/**
+ * Safe canvas export settings for a measured proof document. `native` keeps the page at
+ * its own pixels: a published picture is exported at the size it was published.
+ */
+export function proofExportOptions(width, height, { native = false } = {}) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new RangeError('Proof dimensions are invalid.');
   }
-  const pixelRatio = Math.min(Math.max(1800 / width, 0.75), 2);
+  const pixelRatio = native ? 1 : Math.min(Math.max(1800 / width, 0.75), 2);
   const outputWidth = Math.ceil(width * pixelRatio);
   const outputHeight = Math.ceil(height * pixelRatio);
   if (

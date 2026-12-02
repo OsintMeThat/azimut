@@ -1,6 +1,9 @@
 """Settings API: API keys management, key tests, usage counters (all offline)."""
 
 import json
+import os
+import stat
+import sys
 
 import httpx
 import pytest
@@ -324,6 +327,16 @@ def test_get_settings_exposes_prefs_and_free_tier(client):
     assert body["update_dismissed_version"] == ""
 
 
+def test_the_capture_ticks_are_kept_in_settings(client):
+    fresh = client.get("/api/settings").json()
+    assert (fresh["capture_scale_north"], fresh["capture_layers"]) == (False, False)
+    saved = client.put("/api/settings/prefs", json={"capture_layers": True}).json()
+    assert saved["capture_layers"] is True
+    # one tick saved leaves the other as it was
+    assert saved["capture_scale_north"] is False
+    assert client.get("/api/settings").json()["capture_layers"] is True
+
+
 def test_put_prefs_roundtrips_update_popup_prefs(client):
     saved = client.put(
         "/api/settings/prefs",
@@ -361,6 +374,34 @@ def test_the_find_beta_notice_is_kept_once_read(client):
     client.put("/api/settings/prefs", json={"find_beta_seen": False})
     client.post("/api/settings/import", json=blob)
     assert client.get("/api/settings").json()["find_beta_seen"] is True
+
+
+def test_the_play_buttons_on_video_panels_are_kept_and_travel_with_the_backup(client):
+    assert client.get("/api/settings").json()["proof_scene_plays"] is True
+    assert client.put("/api/settings/prefs", json={"proof_scene_plays": False}).json()["proof_scene_plays"] is False
+    # another preference saved leaves them hidden
+    client.put("/api/settings/prefs", json={"units": "imperial"})
+    assert client.get("/api/settings").json()["proof_scene_plays"] is False
+    assert client.put("/api/settings/prefs", json={"proof_scene_plays": "maybe"}).status_code == 422
+    # the analyst's own way of working: the backup carries it to another machine
+    blob = client.get("/api/settings/export").json()
+    assert blob["settings"]["proof_scene_plays"] is False
+    client.put("/api/settings/prefs", json={"proof_scene_plays": True})
+    client.post("/api/settings/import", json=blob)
+    assert client.get("/api/settings").json()["proof_scene_plays"] is False
+
+
+def test_posts_alt_text_box_is_off_kept_once_ticked_and_travels_with_the_backup(client):
+    assert client.get("/api/settings").json()["post_alt_text"] is False
+    assert client.put("/api/settings/prefs", json={"post_alt_text": True}).json()["post_alt_text"] is True
+    client.put("/api/settings/prefs", json={"units": "imperial"})
+    assert client.get("/api/settings").json()["post_alt_text"] is True
+    assert client.put("/api/settings/prefs", json={"post_alt_text": "maybe"}).status_code == 422
+    blob = client.get("/api/settings/export").json()
+    assert blob["settings"]["post_alt_text"] is True
+    client.put("/api/settings/prefs", json={"post_alt_text": False})
+    client.post("/api/settings/import", json=blob)
+    assert client.get("/api/settings").json()["post_alt_text"] is True
 
 
 def test_the_3d_quality_is_this_computers_and_stays_behind_in_the_backup(client):
@@ -1038,6 +1079,28 @@ def test_default_mention_holds_several_full_handles(client):
     assert saved.json()["post_mention"] == mention
 
 
+def test_the_bluesky_mention_is_not_chosen_until_the_analyst_says_one(client):
+    """Not chosen is null, and the app decides it from the X mention; nothing is
+    written for it until the field is edited, and an empty one is a choice of none."""
+    assert client.get("/api/settings").json()["post_mention_bluesky"] is None
+    client.put("/api/settings/prefs", json={"post_mention": "@desk"})
+    assert config.load_settings()["post_mention_bluesky"] is None
+
+    saved = client.put("/api/settings/prefs", json={"post_mention_bluesky": "  @desk.bsky.social  "})
+    assert saved.json()["post_mention_bluesky"] == "@desk.bsky.social"
+    # a PUT about something else, or saying null, leaves it as it was
+    client.put("/api/settings/prefs", json={"units": "imperial", "post_mention_bluesky": None})
+    assert client.get("/api/settings").json()["post_mention_bluesky"] == "@desk.bsky.social"
+    # emptied, it is no mention, which is not the same as not chosen
+    assert client.put("/api/settings/prefs", json={"post_mention_bluesky": ""}).json()["post_mention_bluesky"] == ""
+    assert config.load_settings()["post_mention_bluesky"] == ""
+
+
+def test_a_bluesky_mention_that_is_no_text_reads_as_not_chosen(client):
+    config.update_settings(lambda settings: settings.update(post_mention_bluesky=["@hand.edited"]))
+    assert client.get("/api/settings").json()["post_mention_bluesky"] is None
+
+
 def test_post_template_default_is_none_and_round_trips(client):
     assert client.get("/api/settings").json()["post_template"] == ""
 
@@ -1059,6 +1122,41 @@ def test_post_template_rejects_anything_that_is_not_an_id(client):
     assert client.get("/api/settings").json()["post_template"] == "keep"
 
 
+@pytest.mark.parametrize("key", ["post_template", "proof_template"])
+def test_each_default_template_is_its_own_setting(client, key):
+    other = "proof_template" if key == "post_template" else "post_template"
+    assert client.get("/api/settings").json()[key] == ""
+    saved = client.put("/api/settings/prefs", json={key: "tpl_house"})
+    assert saved.json()[key] == "tpl_house"
+    assert saved.json()[other] == ""
+    for bad in ("../x", "has space", "a" * 65):
+        assert client.put("/api/settings/prefs", json={key: bad}).status_code == 422
+    assert client.get("/api/settings").json()[key] == "tpl_house"
+    assert client.put("/api/settings/prefs", json={key: ""}).json()[key] == ""
+
+
+def test_each_kind_of_post_keeps_a_default_template_of_its_own(client):
+    """Geolocation's stays `post_template`; the other kinds share one map of their own,
+    sent whole by Settings, so a kind left out is a kind with no default."""
+    body = client.get("/api/settings").json()
+    assert body["post_kind_templates"] == {}
+
+    saved = client.put("/api/settings/prefs", json={"post_kind_templates": {"free": "tpl_free", "plate": ""}})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["post_kind_templates"] == {"free": "tpl_free"}
+    assert saved.json()["post_template"] == ""
+    client.put("/api/settings/prefs", json={"post_template": "tpl_geo"})
+    assert client.get("/api/settings").json()["post_kind_templates"] == {"free": "tpl_free"}
+
+    # Compare posts keep theirs beside the others
+    both = client.put("/api/settings/prefs", json={"post_kind_templates": {"free": "tpl_free", "compare": "tpl_cmp"}})
+    assert both.json()["post_kind_templates"] == {"free": "tpl_free", "compare": "tpl_cmp"}
+
+    for bad in ({"geolocation": "tpl"}, {"telegram": "tpl"}, {"free": "../x"}, ["free"]):
+        assert client.put("/api/settings/prefs", json={"post_kind_templates": bad}).status_code == 422, bad
+    assert client.put("/api/settings/prefs", json={"post_kind_templates": {}}).json()["post_kind_templates"] == {}
+
+
 def test_extension_hand_off_switches_default_on_and_round_trip(client):
     """Both are on out of the box, because with no extension installed neither
     changes anything: Publish opens the intent page and a Reverse Search button
@@ -1071,6 +1169,18 @@ def test_extension_hand_off_switches_default_on_and_round_trip(client):
     assert saved["reverse_prefill"] is False
     assert saved["post_prefill"] is True  # one switch per question, never one for both
     assert client.get("/api/settings").json()["reverse_prefill"] is False
+
+
+def test_support_heart_beats_by_default_and_the_switch_round_trips(client):
+    """On out of the box so the tip stays findable; off for anyone the motion distracts."""
+    assert client.get("/api/settings").json()["support_heartbeat"] is True
+
+    saved = client.put("/api/settings/prefs", json={"support_heartbeat": False}).json()
+    assert saved["support_heartbeat"] is False
+    assert client.get("/api/settings").json()["support_heartbeat"] is False
+
+    back = client.put("/api/settings/prefs", json={"support_heartbeat": True}).json()
+    assert back["support_heartbeat"] is True
 
 
 def test_map_tabs_share_one_camera_by_default_and_the_switch_round_trips(client):
@@ -1179,6 +1289,187 @@ def test_signature_rejects_oversized(client):
     body = client.post("/api/settings/signature", files={"file": ("logo.png", huge, "image/png")})
     assert body.status_code == 413
     assert client.get("/api/settings").json()["signature"] is False
+
+
+# ---- the logo editor: a framed logo keeps the picture it was drawn from -------
+
+ORIGINAL = config.PNG_MAGIC + b"\x00 the logo as picked"
+LOOK = {"shape": "circle", "radius": 0.2, "border": 0.05, "colour": "#e8a33d", "fill": "#ffffff",
+        "padding": 0.1, "zoom": 1.5, "x": 0.25, "y": -0.1}
+
+
+def frame(client, look=LOOK, original=ORIGINAL):
+    files = {"file": ("logo.png", PNG, "image/png")}
+    if original is not None:
+        files["original"] = ("original.png", original, "image/png")
+    return client.post("/api/settings/signature", files=files, data={"look": json.dumps(look)})
+
+
+def test_a_logo_saved_before_the_editor_reads_as_it_always_did(client):
+    """A settings.json without logo_look and a bare signature.png: the logo as picked."""
+    config.write_private(config.signature_path(), ORIGINAL)
+
+    def forget(settings):
+        settings.pop("logo_look", None)
+
+    config.update_settings(forget)
+    body = client.get("/api/settings").json()
+    assert body["signature"] is True
+    assert body["logo_look"] is None
+    assert client.get("/api/settings/signature.png").content == ORIGINAL
+    assert client.get("/api/settings/logo-original.png").status_code == 404
+
+
+def test_a_plain_logo_keeps_no_original_and_no_frame(client):
+    client.post("/api/settings/signature", files={"file": ("logo.png", PNG, "image/png")})
+    assert client.get("/api/settings").json()["logo_look"] is None
+    assert client.get("/api/settings/logo-original.png").status_code == 404
+    assert not config.logo_original_path().exists()
+
+
+def test_a_framed_logo_keeps_its_original_and_its_frame(client):
+    assert frame(client).json() == {"signature": True}
+    assert client.get("/api/settings/signature.png").content == PNG
+    assert client.get("/api/settings/logo-original.png").content == ORIGINAL
+    assert client.get("/api/settings").json()["logo_look"] == LOOK
+
+
+def test_picking_a_new_plain_logo_forgets_the_frame(client):
+    frame(client)
+    other = config.PNG_MAGIC + b"\x00 another logo"
+    client.post("/api/settings/signature", files={"file": ("b.png", other, "image/png")})
+    assert client.get("/api/settings").json()["logo_look"] is None
+    assert not config.logo_original_path().exists()
+    assert client.get("/api/settings/signature.png").content == other
+
+
+def test_removing_the_logo_removes_its_original_and_frame(client):
+    frame(client)
+    client.delete("/api/settings/signature")
+    assert not config.logo_original_path().exists()
+    assert config.load_settings()["logo_look"] is None
+
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        {**LOOK, "shape": "star"},
+        {**LOOK, "border": 0.5},
+        {**LOOK, "colour": "red"},
+        {**LOOK, "fill": "#fff"},
+        {**LOOK, "zoom": 10},
+        {**LOOK, "x": 3},
+    ],
+)
+def test_a_frame_out_of_bounds_is_refused_and_nothing_changes(client, look):
+    client.post("/api/settings/signature", files={"file": ("logo.png", ORIGINAL, "image/png")})
+    assert frame(client, look).status_code == 422
+    assert client.get("/api/settings/signature.png").content == ORIGINAL
+    assert client.get("/api/settings").json()["logo_look"] is None
+
+
+def test_a_frame_without_its_original_is_refused(client):
+    assert frame(client, original=None).status_code == 422
+    assert client.get("/api/settings").json()["signature"] is False
+
+
+def test_an_original_that_is_no_png_is_refused(client):
+    assert frame(client, original=b"GIF89a...").status_code == 422
+    assert client.get("/api/settings").json()["signature"] is False
+    assert not config.logo_original_path().exists()
+
+
+def test_the_logo_is_never_kept_stale_by_the_browser(client):
+    """A proof drew the logo a browser read first, long after it was framed."""
+    assert client.get("/api/settings").json()["logo_rev"] == ""
+    frame(client)
+    first = client.get("/api/settings").json()["logo_rev"]
+    assert first
+    for path in ("/api/settings/signature.png", "/api/settings/logo-original.png"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+    old = config.signature_path().stat()
+    os.utime(config.signature_path(), ns=(old.st_atime_ns, old.st_mtime_ns - 10_000_000_000))
+    assert client.get("/api/settings").json()["logo_rev"] != first
+
+
+def test_a_frame_whose_original_went_missing_is_not_handed_back(client):
+    """The editor would draw a second frame over the first."""
+    frame(client)
+    config.logo_original_path().unlink()
+    assert client.get("/api/settings").json()["logo_look"] is None
+
+
+# ---- the website's own logo: its pages carry it, else the Publishing logo -----
+
+SITE_PNG = config.PNG_MAGIC + b"\x00 the site's own logo"
+
+
+def test_the_site_logo_is_absent_by_default_and_the_site_has_no_logo(client):
+    assert client.get("/api/settings").json()["site_logo"] is False
+    assert client.get("/api/settings/site-logo.png").status_code == 404
+    assert config.site_logo() is None
+
+
+def test_the_site_logo_upload_serve_and_delete(client):
+    saved = client.post("/api/settings/site-logo", files={"file": ("logo.png", SITE_PNG, "image/png")})
+    assert saved.status_code == 200 and saved.json() == {"site_logo": True}
+    body = client.get("/api/settings").json()
+    assert body["site_logo"] is True and body["signature"] is False
+    served = client.get("/api/settings/site-logo.png")
+    assert served.status_code == 200 and served.content == SITE_PNG
+    assert served.headers["content-type"] == "image/png" and served.headers["cache-control"] == "no-cache"
+    assert config.site_logo() == (SITE_PNG, "site")
+    # replacing it overwrites in place; deleting is idempotent
+    other = config.PNG_MAGIC + b"\x00 second"
+    client.post("/api/settings/site-logo", files={"file": ("b.png", other, "image/png")})
+    assert client.get("/api/settings/site-logo.png").content == other
+    assert client.delete("/api/settings/site-logo").json() == {"site_logo": False}
+    assert client.delete("/api/settings/site-logo").json() == {"site_logo": False}
+    assert client.get("/api/settings").json()["site_logo"] is False
+    assert client.get("/api/settings/site-logo.png").status_code == 404
+
+
+def test_the_site_uses_its_own_logo_else_the_publishing_one_else_none(client):
+    client.post("/api/settings/signature", files={"file": ("logo.png", PNG, "image/png")})
+    # no logo of its own: the Publishing logo is what the site uses, and the Publishing logo stays its own
+    assert client.get("/api/settings/site-logo.png").content == PNG
+    assert client.get("/api/settings").json()["site_logo"] is False
+    assert config.site_logo() == (PNG, "publishing")
+    client.post("/api/settings/site-logo", files={"file": ("s.png", SITE_PNG, "image/png")})
+    assert client.get("/api/settings/site-logo.png").content == SITE_PNG
+    assert client.get("/api/settings/signature.png").content == PNG
+    # back to the Publishing logo, which the delete never touched
+    client.delete("/api/settings/site-logo")
+    assert client.get("/api/settings/site-logo.png").content == PNG
+    assert client.get("/api/settings").json()["signature"] is True
+    # and deleting the Publishing logo leaves a site with none
+    client.delete("/api/settings/signature")
+    assert client.get("/api/settings/site-logo.png").status_code == 404
+
+
+def test_a_site_logo_that_is_no_png_is_refused_like_the_publishing_logo(client):
+    bad = client.post("/api/settings/site-logo", files={"file": ("logo.png", b"GIF89a...", "image/png")})
+    assert bad.status_code == 422 and "PNG" in bad.json()["detail"]
+    huge = config.PNG_MAGIC + b"\x00" * config.SIGNATURE_MAX_BYTES
+    assert client.post("/api/settings/site-logo", files={"file": ("logo.png", huge, "image/png")}).status_code == 413
+    assert client.get("/api/settings").json()["site_logo"] is False and not config.site_logo_path().exists()
+
+
+def test_a_site_logo_file_that_is_no_png_is_no_logo_and_the_publishing_one_stands_in(client):
+    """A file dropped into the settings folder by hand has been through no gate."""
+    config.write_private(config.signature_path(), PNG)
+    config.write_private(config.site_logo_path(), b"GIF89a not really an image")
+    assert config.site_logo() == (PNG, "publishing")
+    config.write_private(config.site_logo_path(), config.PNG_MAGIC + b"\x00" * (config.SIGNATURE_MAX_BYTES + 1))
+    assert config.site_logo() == (PNG, "publishing")
+    assert client.get("/api/settings/site-logo.png").content == PNG
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_the_site_logo_is_owner_only_beside_the_settings(client):
+    client.post("/api/settings/site-logo", files={"file": ("logo.png", SITE_PNG, "image/png")})
+    assert config.site_logo_path().parent == config.settings_dir()
+    assert stat.S_IMODE(os.stat(config.site_logo_path()).st_mode) == 0o600
 
 
 # ---- download cookies: the login session gated media needs -------------------
@@ -1354,10 +1645,11 @@ def test_detect_layers_are_no_longer_a_setting(client):
 
 
 def test_a_source_run_has_every_part_a_binary_can_lose(client):
-    """What the release smoke test asks a binary: zones, PDF faces, the extension,
-    the scrapers' metadata, the buildings' decoders."""
+    """What the release smoke test asks a binary: zones, PDF faces, the HTML report's
+    stylesheet and script, the extension, the scrapers' metadata, the buildings' decoders."""
     assert client.get("/api/settings/bundled").json() == {
-        "zones": True, "pdf_fonts": True, "extension": True, "scrapers": True, "buildings": True,
+        "zones": True, "pdf_fonts": True, "report_reader": True, "extension": True, "scrapers": True,
+        "buildings": True,
     }
 
 

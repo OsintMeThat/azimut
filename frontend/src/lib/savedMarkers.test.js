@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { groupSavedMarkers, keptLabel, markKind, markerPrecision, pairLabel, stackOrder } from './savedMarkers.js';
+import { groupSavedMarkers, isZone, keptLabel, markKind, markLook, markName, markerPrecision, NAME_ROOM, pairLabel, stackOrder, zonePixels } from './savedMarkers.js';
+import { PLACE_RED } from './mapMarkers.js';
 
 const at = (id, lat, lon, extra = {}) => ({ id, kind: 'capture', lat, lon, ...extra });
 
@@ -134,5 +135,79 @@ describe('markKind', () => {
 
   it('draws a stack holding a place as the place', () => {
     expect(markKind(['capture', 'place'])).toBe('place');
+  });
+});
+
+describe('how a mark is drawn', () => {
+  const mark = (items) => groupSavedMarkers(items)[0];
+  const place = (id, extra = {}) => ({ id, kind: 'place', title: id, lat: 1, lon: 2, ...extra });
+
+  it('draws a place in its own colour, the pin red without one', () => {
+    expect(markLook(mark([place('a', { color: '#1f77b4' })]))).toMatchObject({ kind: 'place', glyph: 'pin', colour: '#1f77b4', count: 1 });
+    expect(markLook(mark([place('a')])).colour).toBe(PLACE_RED);
+  });
+
+  it('draws a stack of places in its first place’s colour, the newest saved', () => {
+    const look = markLook(mark([place('new', { color: '#00aa00' }), place('old', { color: '#0000aa' })]));
+    expect(look).toMatchObject({ kind: 'place', colour: '#00aa00', count: 2 });
+  });
+
+  it('draws files as footage only when all of it is footage, and gives them no colour', () => {
+    const video = { id: 'v', kind: 'media', media_kind: 'video', lat: 1, lon: 2 };
+    const photo = { id: 'p', kind: 'media', media_kind: 'image', lat: 1, lon: 2 };
+    expect(markLook(mark([video]))).toMatchObject({ kind: 'media', glyph: 'video', colour: null });
+    expect(markLook(mark([video, photo])).glyph).toBe('image');
+  });
+
+  it('marks a file a proof placed, whose mark stands in for the proof\'s place', () => {
+    const video = { id: 'v', kind: 'media', media_kind: 'video', lat: 1, lon: 2 };
+    expect(markLook(mark([{ ...video, linked_proofs: [{ id: 'p1', name: 'Roofline' }] }])).worked).toBe(true);
+    expect(markLook(mark([{ ...video, linked_proofs: [] }])).worked).toBe(false);
+    expect(markLook(mark([video])).worked).toBe(false);
+  });
+
+  it('draws a stack of imagery as a capture, and marks a point a proof stands on', () => {
+    const look = markLook(mark([at('c', 1, 2), at('d', 1, 2, { kind: 'comparison', proofs: 1 })]));
+    expect(look).toMatchObject({ kind: 'capture', glyph: 'satellite', worked: true });
+  });
+});
+
+describe('the name written under a mark', () => {
+  const mark = (items) => groupSavedMarkers(items)[0];
+  const place = (title) => ({ id: title, kind: 'place', title, lat: 1, lon: 2 });
+
+  it('is its place’s title, cut with an ellipsis past the room it has', () => {
+    expect(markName(mark([place('North depot')]))).toBe('North depot');
+    const long = markName(mark([place('The old grain silo by the northern railway yard')])).normalize();
+    expect([...long]).toHaveLength(NAME_ROOM);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('counts a stack of places, and names nothing that is not a place', () => {
+    expect(markName(mark([place('A'), place('B'), place('C')]))).toBe('3 places');
+    expect(markName(mark([{ id: 'm', kind: 'media', lat: 1, lon: 2 }]))).toBe('');
+    expect(markName(mark([place('Gate'), { id: 'm', kind: 'media', lat: 1, lon: 2 }]))).toBe('Gate');
+  });
+});
+
+describe('a zone, drawn as its area', () => {
+  // about a kilometre a side on the equator
+  const KM = { type: 'Polygon', coordinates: [[[0, 0], [0.009, 0], [0.009, 0.009], [0, 0.009], [0, 0]]] };
+  const zone = { id: 'z', kind: 'place', zone: true, footprint: KM, lat: 0.0045, lon: 0.0045 };
+
+  it('is a place saved as a zone that has its area, and nothing else', () => {
+    expect(isZone(zone)).toBe(true);
+    expect(isZone({ ...zone, zone: false })).toBe(false); // a pin with a traced precision
+    expect(isZone({ ...zone, footprint: null })).toBe(false);
+    expect(isZone({ ...zone, kind: 'capture' })).toBe(false);
+  });
+
+  it('measures how many pixels its area spans at a zoom', () => {
+    // 1 km over the 152.9 m a pixel covers at zoom 10, then over 2.4 m at zoom 16
+    expect(zonePixels(zone, 10)).toBeCloseTo(6.5, 0);
+    expect(zonePixels(zone, 16)).toBeCloseTo(419, -1);
+    // a shape nobody can measure is never swapped for its square
+    expect(zonePixels({ ...zone, footprint: null }, 10)).toBe(Infinity);
+    expect(zonePixels(zone, undefined)).toBe(Infinity);
   });
 });

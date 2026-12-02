@@ -2,6 +2,7 @@
 
 import base64
 import io
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -211,6 +212,52 @@ def test_a_failed_external_copy_removes_its_reserved_file(tmp_path, monkeypatch)
     assert list(destination.iterdir()) == []
 
 
+def test_a_set_lands_in_a_folder_of_its_own_numbered_past_one_there(tmp_path):
+    sources = []
+    for index in range(2):
+        source = tmp_path / f"source-{index}.png"
+        source.write_bytes(f"picture {index}".encode())
+        sources.append(source)
+    destination = tmp_path / "exports"
+    destination.mkdir()
+    files = [(sources[0], "01 Bridge.png"), (sources[1], "02 Depot.png")]
+
+    first = exportdir.copy_set(files, destination, "clip")
+    second = exportdir.copy_set(files, destination, "clip")
+
+    assert (first.name, second.name) == ("clip", "clip (2)")
+    assert sorted(p.name for p in first.iterdir()) == ["01 Bridge.png", "02 Depot.png"]
+    assert (second / "02 Depot.png").read_bytes() == b"picture 1"
+
+
+def test_a_set_that_fails_halfway_takes_itself_back(tmp_path, monkeypatch):
+    source = tmp_path / "source.png"
+    source.write_bytes(b"picture")
+    destination = tmp_path / "exports"
+    destination.mkdir()
+    real = exportdir.copy_out
+    calls = []
+
+    def second_fails(src, folder, filename):
+        calls.append(filename)
+        if len(calls) == 2:
+            raise exportdir.ExportDirError("could not write to that folder: disk full")
+        return real(src, folder, filename)
+
+    monkeypatch.setattr(exportdir, "copy_out", second_fails)
+
+    with pytest.raises(exportdir.ExportDirError, match="disk full"):
+        exportdir.copy_set([(source, "01 a.png"), (source, "02 b.png")], destination, "clip")
+    assert list(destination.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["", "..", ".hidden", "a/b", "a\\b"])
+def test_a_set_folder_is_one_plain_name(tmp_path, name):
+    with pytest.raises(exportdir.ExportDirError):
+        exportdir.copy_set([], tmp_path, name)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_media_export_refuses_a_case_file_that_is_not_registered_media(client):
     case_id = _case(client, "Media boundary")
     case = Case.open(case_id)
@@ -257,3 +304,66 @@ def test_reveal_routes_resolve_saved_folders_without_accepting_a_path(client, tm
     assert client.post(f"/api/cases/{case_id}/media/export/reveal").status_code == 200
     assert client.post(f"/api/cases/{case_id}/proofs/export/reveal").status_code == 200
     assert opened == [chosen.resolve(), chosen.resolve()]
+
+
+def _credit_sidecar(case_id: str, path: str, **source) -> None:
+    """Give an uploaded picture a map capture's sidecar source, as a capture writes it.
+
+    Only once the upload's enrichment is done: its worker rewrites the same sidecar, and
+    a write landing between its read and its write would be lost.
+    """
+    import json
+
+    from jobwait import WAIT
+
+    from azimut.engine import media as media_engine
+    from azimut.engine import workqueue
+
+    assert workqueue.wait_until_idle(timeout=WAIT)
+    sidecar = media_engine._sidecar_path(Case.open(case_id).resolve_inside(path))
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    data["source"] = {**(data.get("source") or {}), **source}
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_a_capture_leaves_the_case_with_its_credit_under_it_and_in_its_copyright(client):
+    """A map capture's credit lives beside the file in the case; a copy taken out of
+    the case carries it in a band under the picture and in the PNG's Copyright, so
+    it never circulates without it. The case's own file is not touched."""
+    from azimut.engine import tiles
+
+    case_id = _case(client, "Credited export")
+    item = _upload(client, case_id)
+    credit = "Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+    _credit_sidecar(case_id, item["path"], type="satellite", attribution=credit, attribution_burned=False)
+
+    answer = client.post(f"/api/cases/{case_id}/media/export", json={"path": item["path"]}).json()
+    assert answer["credited"] is True
+    with Image.open(answer["path"]) as exported:
+        assert exported.size == (24, 16 + tiles.ATTRIBUTION_BAND + tiles.ATTRIBUTION_LINE * (
+            len(tiles.attribution_lines(credit, tiles.ImageFont.load_default(), 24)) - 1))
+        assert exported.text["Copyright"] == credit
+    assert Case.open(case_id).resolve_inside(item["path"]).read_bytes() == _png_bytes()
+
+
+def test_a_copernicus_capture_is_credited_with_its_year_on_the_way_out(client):
+    case_id = _case(client, "Sentinel export")
+    item = _upload(client, case_id)
+    _credit_sidecar(case_id, item["path"], type="satellite", attribution="© Copernicus Sentinel data / Sentinel Hub",
+                    imagery_date="2025-08-14")
+    answer = client.post(f"/api/cases/{case_id}/media/export", json={"path": item["path"]}).json()
+    with Image.open(answer["path"]) as exported:
+        assert exported.text["Copyright"] == "Contains modified Copernicus Sentinel data 2025"
+
+
+def test_a_picture_with_no_credit_or_one_burned_in_leaves_as_it_is(client):
+    case_id = _case(client, "Plain export")
+    photo = _upload(client, case_id, "photo.png")
+    plain = client.post(f"/api/cases/{case_id}/media/export", json={"path": photo["path"]}).json()
+    assert plain["credited"] is False
+    assert Path(plain["path"]).read_bytes() == _png_bytes()
+    google = _upload(client, case_id, "google.png")
+    _credit_sidecar(case_id, google["path"], type="satellite", attribution="Map data ©2026 Google", attribution_burned=True)
+    burned = client.post(f"/api/cases/{case_id}/media/export", json={"path": google["path"]}).json()
+    assert burned["credited"] is False
+    assert Path(burned["path"]).read_bytes() == _png_bytes()

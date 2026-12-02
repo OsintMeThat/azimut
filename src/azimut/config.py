@@ -19,7 +19,11 @@ asks the question — every path is built from :func:`workspace_root`.
         └── settings/
             ├── cookies.txt
             ├── icons/        # the icon library: icons.json + one PNG per icon
-            ├── signature.png
+            ├── logo-original.png     # the logo as picked, kept while it is framed
+            ├── publishing.json       # publishing credentials (engine/publishsecrets.py)
+            ├── report-signature.png  # the handwritten signature reports print
+            ├── signature.png # the analyst's logo
+            ├── site-logo.png # the website's own logo, when it has one
             ├── settings.json
             └── templates.json
 
@@ -117,26 +121,27 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "coord_format": "dd",
     "units": "metric",
     # Whether a capture is filed with a scale bar and a north arrow burned into
-    # it (the capture menu's tick, and the extension popup's own). Off by
+    # it (the capture menu's tick; the extension keeps its own, on its selection bar). Off by
     # default: what is drawn onto somebody's evidence is asked for, never
     # assumed — and the tick is remembered here so it is asked for once.
     "capture_scale_north": False,
+    # Whether a capture is the map as drawn, with its overlays, the analyst's layers
+    # and the case's marks, each source credited on it (the capture menu's tick).
+    # Off by default: a capture is the imagery alone unless asked otherwise.
+    "capture_layers": False,
     # Where the Satellite tab opens before anything points it somewhere else
     # (a case artifact, a "go to coords" handoff). {"lat", "lon", "zoom"}.
     "home_view": {"lat": 43.0, "lon": 25.0, "zoom": 3},
     # Whether Satellite, Compare and Detect share one camera, so a map tab that
     # shows opens where the last one was left. On by default.
     "map_sync": True,
-    # Saving a proof files the point it carries as a `place`, joined by `depicts`
-    # (engine/satellite.place_for_proof). A geolocation is concluded in the
-    # composer, not while framing the map, so the point becomes a node once —
-    # where somebody committed to it — rather than on every capture taken while
-    # looking. On, the save files it; off, the composer asks first. Either way it
-    # is the analyst's own answer, so nothing here is ever `suggested`, and a
-    # point the case already holds is neither filed twice nor asked about.
-    "proof_place_auto": True,
     # The handle a new post draft is addressed to. Empty means no mention.
     "post_mention": "@GeoConfirmed",
+    # The one a new Bluesky post is addressed to, where a handle is a domain. None
+    # means not chosen yet: Bluesky then takes GeoConfirmed's own handle while the
+    # mention above is still the shipped one, else that mention (frontend
+    # lib/post.js `defaultMention`). Empty means no mention.
+    "post_mention_bluesky": None,
     # The social composer a new post draft starts with. A saved draft keeps its
     # own target so a later preference change never rewrites it.
     "post_target": "x",
@@ -144,12 +149,28 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # classic layout. An id whose template has since been deleted is ignored
     # where it is read, so nothing here needs cleaning up after a delete.
     "post_template": "",
+    # The template each other kind of post starts with, by kind and id: {"video": id,
+    # "plate": id, "compare": id, "free": id}. `post_template` above stays Geolocation's,
+    # the setting it always was. A kind left out, or an id whose template is gone or is
+    # another kind's, starts that kind on its own layout, so nothing here needs cleaning
+    # after a delete.
+    "post_kind_templates": {},
+    # The proof template New proof starts with, by id, read the same way: empty
+    # means none, and an id whose template is gone reads as none.
+    "proof_template": "",
+    # Whether Geo Proof's canvas shows a play button on each panel cut from a video,
+    # which opens the scene's player on its frame (its Scene tab's box). Never exported.
+    "proof_scene_plays": True,
     # Whether Publish lets the capture extension fill that composer — the thread
     # typed in, the proof and the media attached, nothing posted. The only switch
     # for it: the extension keeps none of its own, so this is where the answer
     # lives. On, because with no extension installed it changes nothing — the app
     # opens the intent page as it always did.
     "post_prefill": True,
+    # Whether Post shows an Alt text field under each picture of a post, for its
+    # description. Off by default; the box in the composer sets it, and a new post
+    # starts the way the last one left it.
+    "post_alt_text": False,
     # Whether a Reverse Search engine button hands the picture to the extension,
     # which opens the engine with it already in the uploader. Unlike the
     # composer above, an engine searches the moment it holds a picture — which is
@@ -157,9 +178,75 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # with no extension installed it changes nothing: the button copies or saves
     # the image and opens the page, as it always did.
     "reverse_prefill": True,
+    # Whether the Support heart at the foot of the rail beats once every ten minutes
+    # the app is in sight, until Support is opened that session. On, so the tip stays
+    # findable; the switch is there for anyone the motion distracts.
+    "support_heartbeat": True,
     # The handle stamped onto proofs when a proof/template enables it. Empty
     # means no account-handle slot can render.
     "signature_handle": "",
+    # How Settings › Publishing framed the logo: {"shape", "radius", "border",
+    # "colour", "fill", "padding", "zoom", "x", "y"}, drawn from
+    # logo-original.png into signature.png (frontend/src/lib/logoLook.js). None
+    # means the logo is the picture as picked, and no original is kept.
+    "logo_look": None,
+    # Who signs a report: filled into a note's {name}, {role} and {organisation}
+    # when it prints (engine/notefill.py). One line each; empty prints nothing.
+    "report_name": "",
+    "report_role": "",
+    "report_organisation": "",
+    # The analyst's own site, linked from a web map's header (`notefill.Identity.site`);
+    # an https address, or "" for none, when the name stands unlinked.
+    "report_site": "",
+    # Whether a published document ends on "Made with Azimut", linked to the project: off
+    # until the analyst turns it on in Settings › Publishing.
+    "report_credit_azimut": False,
+    # What each note style carries by default, as Settings › Publishing › Styles changed
+    # it: by style, only what differs from Azimut's own (`engine/notelook.py`, PROFILES),
+    # each of the sources list, how it is written, the five annexes and how strict the
+    # link check is. Empty is Azimut's defaults throughout. A note's Look overrides each.
+    "note_styles": {},
+    # The WordPress site a note is sent to as a draft, and the user it writes as
+    # (engine/notes_wordpress.py). The application password is no setting: it is
+    # kept in publishing.json (engine/publishsecrets.py), which no backup carries.
+    "wordpress_site": "",
+    "wordpress_user": "",
+    # The GitHub repository a note's web folder is published to, and the branch its
+    # Pages site serves (engine/githubpages.py); the token is kept in publishing.json
+    # with the WordPress password. github_site is the address Pages last said the site
+    # has (a custom domain included), read on a press and cleared when the repository
+    # changes, so the export dialog can say a page's address without asking GitHub.
+    "github_account": "",
+    "github_repo": "articles",
+    "github_branch": "main",
+    "github_site": "",
+    # The categories the site's cards and marked pages named when a press last read the
+    # site, so the publish dialog can suggest them without asking GitHub; cleared with
+    # github_site when the repository changes (engine/site.py).
+    "github_categories": [],
+    # The categories added in Settings › Website that no article of the site carries yet: offered
+    # by the publish dialog until a read finds one carried, then dropped; cleared with
+    # github_categories when the repository changes (api/publishing.py).
+    "github_categories_added": [],
+    # The analyst's website on GitHub Pages (engine/site.py): its title (empty reads the
+    # report name, else the GitHub account), the line under it, whether its home page ends
+    # on "Made with Azimut" (articles keep report_credit_azimut), and how readers are
+    # counted on every page of it: "" nobody, "goatcounter" (site_stats_code is the
+    # site's code) or "cloudflare" (site_stats_token is its public beacon token, which
+    # every page prints, so it is no secret and the backup carries it). With Cloudflare,
+    # site_stats_account and site_stats_tag are the account ID and the Web Analytics site
+    # tag its numbers are read from on a press (engine/sitestats.py); site_stats_tag_from is
+    # the site token a tag was found from, "" for one typed by hand. The API token that
+    # reads them is kept in publishing.json, which no backup carries.
+    "site_title": "",
+    "site_tagline": "",
+    "site_credit_azimut": True,
+    "site_stats": "",
+    "site_stats_code": "",
+    "site_stats_token": "",
+    "site_stats_account": "",
+    "site_stats_tag": "",
+    "site_stats_tag_from": "",
     # Pairing token for the capture browser extension (api/ingest.py). Minted
     # lazily on first use, shown once in Settings, pasted into the extension.
     # Empty means "not minted yet" — never a valid credential.
@@ -172,8 +259,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     #   in Settings turns both halves off.
     # - update_dismissed_version: the release the user chose "don't show again"
     #   for. The pop-up stays quiet for that exact tag; a newer one shows again.
+    # - update_auto_download: the binary fetches, checks and tries a newer release
+    #   on its own (engine/selfupdate.py); installing still waits for a press. Off
+    #   until the analyst ticks the box, and moot while the startup check is off.
     "update_check_on_start": True,
     "update_dismissed_version": "",
+    "update_auto_download": False,
     # The first-run tour and the What's new a version opens with (frontend
     # lib/onboarding.js), kept with the workspace so another browser on it
     # doesn't start a newcomer's tour over:
@@ -209,6 +300,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 COORD_FORMATS = ("dd", "dms", "mgrs")
 UNIT_SYSTEMS = ("metric", "imperial")
 POST_TARGETS = ("x", "bluesky")
+# The kinds of post that keep a default template of their own (`post_kind_templates`);
+# Geolocation's is `post_template`.
+POST_TEMPLATE_KINDS = ("video", "plate", "compare", "free")
 
 # Documented monthly free allowances per meter, in billed requests (verified
 # 2026-07: Google 2D Map Tiles 100k then $0.60/1k, and ≤15k/day; Mapbox Static
@@ -449,6 +543,36 @@ def signature_path() -> Path:
     return settings_dir() / "signature.png"
 
 
+def logo_original_path() -> Path:
+    """The logo as the analyst picked it, kept while Settings frames it.
+
+    ``signature.png`` is what everything prints; this is what the logo editor
+    starts from again, so a second frame never lands on the first. Absent when
+    the logo is the picture as picked. Under the logo's rule otherwise.
+    """
+    return settings_dir() / "logo-original.png"
+
+
+def site_logo_path() -> Path:
+    """The picture of the analyst's website, when it has one of its own.
+
+    The site's pages carry it in place of the Publishing logo (``signature.png``),
+    which they fall back to (`site_logo`). Under the logo's rule: app-wide, beside
+    settings.json, never copied into a case, and carried by a settings backup.
+    """
+    return settings_dir() / "site-logo.png"
+
+
+def report_signature_path() -> Path:
+    """A picture of the analyst's handwritten signature, which a report prints
+    where its text writes ``![Signature](azimut:my-signature)``.
+
+    Under the logo's rule: app-wide, beside settings.json, never copied into a case,
+    and carried by a settings backup to the analyst's own second machine.
+    """
+    return settings_dir() / "report-signature.png"
+
+
 def templates_path() -> Path:
     """Reusable proof-style and post-thread presets, app-wide.
 
@@ -477,17 +601,50 @@ def cookies_file_path() -> Path:
 # Refuse anything larger as a signature: a logo is a small badge on a composite,
 # and the file is read into memory to be validated and served.
 SIGNATURE_MAX_BYTES = 2 * 1024 * 1024
+# A handwritten signature is a line of ink: a megabyte is far past a scan of one.
+REPORT_SIGNATURE_MAX_BYTES = 1024 * 1024
 # PNG only — the format's alpha channel is what lets a logo sit over imagery.
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def valid_signature(data: bytes) -> bool:
+def valid_signature(data: bytes, limit: int = SIGNATURE_MAX_BYTES) -> bool:
     """Small enough, and actually a PNG — sniffed from the bytes, never a name.
 
-    One gate for both ways a logo arrives: the Settings upload and a restored
-    settings backup.
+    One gate for both ways a logo or a handwritten signature arrives: the
+    Settings upload and a restored settings backup, each under its own cap.
     """
-    return 0 < len(data) <= SIGNATURE_MAX_BYTES and data.startswith(PNG_MAGIC)
+    return 0 < len(data) <= limit and data.startswith(PNG_MAGIC)
+
+
+def site_logo() -> tuple[bytes, str] | None:
+    """The logo the analyst's website carries and where it comes from: its own
+    (``"site"``), else the Publishing logo (``"publishing"``), else None. Each counts
+    only while it passes `valid_signature`, so a file dropped in by hand is no logo."""
+    for path, source in ((site_logo_path(), "site"), (signature_path(), "publishing")):
+        try:
+            data = path.read_bytes() if path.stat().st_size <= SIGNATURE_MAX_BYTES else b""
+        except OSError:
+            continue
+        if valid_signature(data):
+            return data, source
+    return None
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write one of the analyst's own files beside settings.json, owner-only, whole
+    or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _restrict(path.parent, 0o700)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        _restrict(tmp_path, 0o600)
+        _replace(tmp_path, path)
+        _restrict(path, 0o600)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def ensure_workspace() -> None:
@@ -794,10 +951,11 @@ def update_settings(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
 
 
 # Reusable presets file (templates.json). The families a template can be:
-# "proof" (a proof's house style), "post" (a thread skeleton) and "map" (a map
-# plate's layout with its data taken out).
-TEMPLATE_KINDS = ("proof", "post", "map")
-DEFAULT_TEMPLATES: dict[str, Any] = {"schema": 1, "proof": [], "post": [], "map": []}
+# "proof" (a proof's house style), "post" (a thread skeleton), "map" (a map
+# plate's layout with its data taken out), "note" (a note to start others from)
+# and "figure" (a note's infographic, chart or map without its data).
+TEMPLATE_KINDS = ("proof", "post", "map", "note", "figure")
+DEFAULT_TEMPLATES: dict[str, Any] = {"schema": 1, "proof": [], "post": [], "map": [], "note": [], "figure": []}
 _templates_lock = threading.Lock()
 
 

@@ -101,6 +101,20 @@ def test_saved_points_are_trimmed_to_what_a_pin_draws(client):
     assert rows[0]["lat"] == pytest.approx(48.8584)
 
 
+def test_a_place_carries_its_colour_to_the_extension_and_none_when_it_has_none(client):
+    headers = _headers(client)
+    cid = _case(client, "Colours")
+    _drop_pin(client, headers, cid)
+    [row] = _saved(client, headers, cid, "places")
+    # a place with no colour of its own says nothing: the pin red is drawn
+    assert "color" not in row
+    patched = client.patch(f"/api/cases/{cid}/entities/{row['id']}", json={"attrs": {"color": "#1f77b4"}})
+    assert patched.status_code == 200, patched.text
+    [row] = _saved(client, headers, cid, "places")
+    assert row["color"] == "#1f77b4"
+    assert set(row) == {"id", "kind", "title", "lat", "lon", "color"}
+
+
 def test_saved_points_answer_one_position_at_a_time(client):
     # the panel draws the position it is on, as the app's own switch does: a
     # capture listed under Places would be a filter that filters nothing
@@ -149,6 +163,26 @@ def test_saved_points_offer_the_footage_by_default(client):
     assert (row["lat"], row["lon"]) == pytest.approx((48.0159, 37.8029))
     # and the point the file borrows is still its own row under Places
     assert [r["kind"] for r in _saved(client, headers, cid, "places")] == ["place"]
+
+
+def test_saved_points_leave_out_a_proof_place_its_file_stands_on(client):
+    """The Points tool lists what the app's Places list lists: a place a proof filed
+    under its footage is drawn by the footage, never as a place of its own."""
+    from azimut.engine import satellite as satellite_engine
+    from azimut.workspace import Case
+
+    headers = _headers(client)
+    cid = _case(client, "Behind")
+    photo = _upload(client, cid, "quay.png")["path"]
+    case = Case.open(cid)
+    place = satellite_engine.save_place(case, 48.0159, 37.8029, by="proof-composer")
+    case.add_link(graph_read.entity(cid, path=photo)["id"], place["id"], "located-at", by="proof-composer")
+    client.post(f"/api/cases/{cid}/satellite/place", json={"lat": 48.5, "lon": 37.5, "title": "Depot"})
+
+    assert [r["title"] for r in _saved(client, headers, cid, "places")] == ["Depot"]
+    [row] = _saved(client, headers, cid)
+    assert row["kind"] == "media"
+    assert (row["lat"], row["lon"]) == pytest.approx((48.0159, 37.8029))
 
 
 def test_saved_points_refuse_a_position_that_does_not_exist(client):

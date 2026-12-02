@@ -49,8 +49,19 @@ export const LAYERS = Object.freeze([
     title: 'Thermal detections from NASA FIRMS, live or from the archive',
   },
   { id: 'nightlights', label: 'Night lights', group: 'events', title: 'The ground at night, from NASA’s VIIRS passes' },
-  { id: 'saved', label: 'Saved work', group: 'case', title: "This case's saved work, or its located photos and videos" },
+  // The case's own points, each a layer of its own: the places saved in it, and its
+  // photos and videos where they were placed. Captures are not drawn on a map: they
+  // are listed in the Saved panel, and a scene's in its pill.
+  { id: 'places', label: 'Places', group: 'case', title: 'The places saved in this case' },
+  // A switch under Places rather than a layer of its own (`of`): each place's name
+  // written under its mark. Off until asked for, since a name covers the ground under it.
+  { id: 'places-names', label: 'Names', group: 'case', of: 'places', title: "Each place's name under its mark" },
+  { id: 'media', label: 'Media', group: 'case', title: "This case's photos and videos where they were placed" },
 ]);
+
+/** Layers that became others: the one Saved work layer, whose switch drew either the
+ *  case's media or its places (or its captures, no longer on a map), is both now. */
+const BECAME = { saved: ['places', 'media'] };
 
 const BY_ID = new Map(LAYERS.map((layer) => [layer.id, layer]));
 
@@ -63,9 +74,31 @@ export function layerInfo(id) {
  * A stored list of layer ids, kept ordered, unique and known.
  *
  * A session or a preference saved with a layer that has since been retired
- * opens without it rather than asking the map for a layer it cannot draw.
+ * opens without it rather than asking the map for a layer it cannot draw, and
+ * one saved with a layer that became others opens with those (`BECAME`).
  */
 export function knownLayers(value) {
-  const asked = new Set(Array.isArray(value) ? value : []);
+  const asked = new Set((Array.isArray(value) ? value : []).flatMap((id) => BECAME[id] ?? [id]));
   return LAYERS.map((layer) => layer.id).filter((id) => asked.has(id));
+}
+
+/** The case's own point layers, which a map draws itself rather than lay over its picture. */
+export const CASE_POINT_LAYERS = Object.freeze(['places', 'places-names', 'media']);
+
+/**
+ * The layers a capture says it carries, in words for its details: the catalogue's
+ * names, the places with their names when those were written, the scene's leads,
+ * and the analyst's own layers by name (`api/satellite.capture_oblique`).
+ */
+export function capturedLayerWords(ids = [], names = []) {
+  const list = Array.isArray(ids) ? ids : [];
+  const words = [];
+  for (const id of list) {
+    if (id === 'places-names') continue;
+    if (id === 'places') words.push(list.includes('places-names') ? 'Places with names' : 'Places');
+    else if (id === 'leads') words.push('Leads');
+    else if (id === 'added') words.push(...(names?.length ? names : ['Your layers']));
+    else words.push(layerInfo(id)?.label ?? id);
+  }
+  return words.join(', ');
 }

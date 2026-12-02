@@ -10,6 +10,13 @@ const PANEL_SVG = `
     <circle cx="520" cy="76" r="34" fill="#f4c95d"/>
   </svg>`;
 
+// A round mark standing for a site's logo, drawn in the page's amber.
+const SITE_LOGO_SVG = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96">
+    <circle cx="48" cy="48" r="46" fill="#e8a33d"/>
+    <path d="M48 14 62 52 48 44 34 52Z" fill="#141414"/>
+  </svg>`;
+
 // A real raster tile, not an SVG: the map engine decodes tiles into bitmaps,
 // and `createImageBitmap` refuses SVG. 16px of dark ground and a green ridge,
 // scaled up over the tile — enough to tell imagery from an empty map in a
@@ -120,10 +127,12 @@ const settings = {
   units: 'metric',
   home_view: { lat: 48.8584, lon: 2.2945, zoom: 16 },
   post_mention: '@GeoConfirmed',
+  post_mention_bluesky: null,
   post_target: 'x',
   post_template: '',
   signature_handle: '',
   signature: false,
+  site_logo: false,
   export_dirs: { notes: '', media: '', proofs: '' },
   api_keys: {},
   providers_enabled: {},
@@ -649,7 +658,6 @@ export async function fakeGoogleMaps(page) {
     window.google = {
       maps: {
         event: {
-          addListenerOnce: (map, name, handler) => map.__once.push([name, handler]),
           trigger: (map, name) => map.__triggered.push(name),
         },
         Map: class {
@@ -657,7 +665,6 @@ export async function fakeGoogleMaps(page) {
             this.node = node;
             this.options = options;
             this.cameras = [];
-            this.__once = [];
             this.__triggered = [];
             node.style.background = 'rgb(255, 0, 255)';
             window.__googleMaps.push(this);
@@ -669,6 +676,63 @@ export async function fakeGoogleMaps(page) {
         },
       },
     };
+  });
+}
+
+/**
+ * Every row of choices in `scope` (a chart's or a map's settings) shows each choice whole:
+ * none runs past its frame, none has its words cut. A row too wide for its column wraps.
+ */
+export async function expectChoicesWhole(scope) {
+  const cut = await scope.locator('.cm-chart-seg').evaluateAll((groups) => groups.flatMap((group) => {
+    const frame = group.getBoundingClientRect();
+    return [...group.children]
+      .filter((choice) => {
+        const box = choice.getBoundingClientRect();
+        return box.right > frame.right + 1 || box.bottom > frame.bottom + 1 || choice.scrollWidth > choice.clientWidth + 1;
+      })
+      .map((choice) => `${group.getAttribute('aria-label')}: ${choice.textContent}`);
+  }));
+  expect(cut).toEqual([]);
+}
+
+/**
+ * A PDF of `count` A4 pages, each saying its number or its label, written by hand: what the
+ * Notebook's Page pane and its template pictures are answered with, so PDF.js
+ * draws real pages in the browser without a server behind it.
+ */
+export function pdfOf(count = 1, labels = []) {
+  const objects = ['', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  const add = (body) => objects.push(body);
+  const kids = [];
+  for (let index = 0; index < count; index += 1) {
+    const words = String(labels[index] ?? `Page ${index + 1}`).replace(/[()\\]/g, '');
+    const text = `BT /F1 36 Tf 72 720 Td (${words}) Tj ET`;
+    const content = add(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${content} 0 R >>`));
+  }
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1] = `<< /Type /Pages /Kids [${kids.map((kid) => `${kid} 0 R`).join(' ')}] /Count ${count} >>`;
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+/** A note's PDF as the preview routes answer it: the bytes, where each page starts, and what each page says. */
+export function pdfAnswer(route, pages = [0], headers = {}, labels = []) {
+  return route.fulfill({
+    status: 200,
+    contentType: 'application/pdf',
+    headers: { 'X-Note-Pages': JSON.stringify(pages), 'X-Note-Diagrams': '[]', 'X-Note-Warnings': '[]', ...headers },
+    body: pdfOf(pages.length, labels),
   });
 }
 
@@ -786,7 +850,13 @@ export async function installAppFixture(page, options = {}) {
   const savedIndexDelays = options.savedIndexDelays ?? {};
   const caseDelays = options.caseDelays ?? {};
   const graphDelays = options.graphDelays ?? {};
-  const fixtureDrafts = options.drafts ?? {};
+  // its own copy: Post saves itself, and a spec's drafts must not carry one test's saves into the next
+  const fixtureDrafts = structuredClone(options.drafts ?? {});
+  // What Post wrote (it saves itself) and what a restore puts back, by trash group.
+  const draftWrites = [];
+  // what Post's home marked through `PUT /drafts/{name}/publish`
+  const publishWrites = [];
+  const restorable = new Map();
   const fixtureSettings = {
     ...settings,
     ...(options.settings ?? {}),
@@ -804,6 +874,9 @@ export async function installAppFixture(page, options = {}) {
   const trashGroups = [...(options.trashGroups ?? [])];
   const trashWrites = [];
   const bundleCalls = [];
+  // the presses on Open the example case, and the case they make: the fixture's own, under its name
+  const exampleCalls = [];
+  const exampleCase = { ...caseOverview, name: 'Example case (fictional)' };
   // The case's saved search grids, held across requests: a sweep auto-saves, so
   // what was marked is readable from what was written.
   const fixtureGrids = new Map();
@@ -873,9 +946,15 @@ export async function installAppFixture(page, options = {}) {
   const sheetWrites = [];
   let sheetTick = 1000;
   const nextStamp = () => `${(sheetTick += 1)}-70`;
-  const makeSheet = (title, columns, rows = [], meta = null) => {
+  const makeSheet = (title, columns, rows = [], meta = null, extra = {}) => {
     const id = `sheet-${fixtureSheets.size + 1}`;
     const held = {
+      // What the read answers beside the table: each linked picture's thumbnail, and the
+      // shape a sheet built out of the case was built as.
+      pictures: extra.pictures ?? {},
+      shape: extra.shape ?? null,
+      // Rows the case holds and the sheet does not yet: what its next refresh adds.
+      fromCase: [],
       id,
       title,
       path: `sheets/${title}.csv`,
@@ -900,9 +979,10 @@ export async function installAppFixture(page, options = {}) {
     assigned: false,
     dropped_roles: [],
     pieces: {},
+    pictures: structuredClone(held.pictures),
   });
-  for (const [title, columns, rows, meta] of options.sheets ?? []) {
-    makeSheet(title, columns, rows, meta);
+  for (const [title, columns, rows, meta, extra] of options.sheets ?? []) {
+    makeSheet(title, columns, rows, meta, extra);
   }
 
   const timelineEntity = (id) => fixtureCatalog.find((entity) => entity.id === id)
@@ -1032,11 +1112,17 @@ export async function installAppFixture(page, options = {}) {
     };
   };
 
-  await page.addInitScript(({ caseId }) => {
+  await page.addInitScript(({ caseId, postWindow }) => {
     if (caseId) localStorage.setItem('azimut:lastCase', caseId);
     localStorage.setItem('azimut:theme', 'dark');
+    // Post's extension window is put away, as one Not now does, unless a spec is about it
+    // (`postExtensionWindow: true`): it would stand over every spec that opens Post.
+    if (!postWindow && localStorage.getItem('azimut:post-extension') === null) {
+      localStorage.setItem('azimut:post-extension', 'not-now');
+    }
   }, {
     caseId: options.lastCase === undefined ? CASE_ID : options.lastCase,
+    postWindow: options.postExtensionWindow === true,
   });
 
   await page.route('**/*', async (route) => {
@@ -1079,7 +1165,10 @@ export async function installAppFixture(page, options = {}) {
       return route.abort('blockedbyclient');
     }
 
+    // The app's own files, the public-domain photos it ships among them (the
+    // Find example, the sample proof templates are shown on).
     if (path.startsWith('/@') || path.startsWith('/src/') || path.startsWith('/node_modules/') ||
+        path.startsWith('/guide/photos/') ||
         path === '/' || path === '/index.html' || path === '/favicon.svg') {
       return route.continue();
     }
@@ -1103,7 +1192,22 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/settings/signature.png') {
       return route.fulfill({ status: 404, body: '' });
     }
+    // the logo Settings › Website's pages carry: none, unless a spec gives the site one (`siteLogo`) or routes its own
+    if (path === '/api/settings/site-logo.png') {
+      return options.siteLogo
+        ? route.fulfill({ contentType: 'image/svg+xml', body: SITE_LOGO_SVG })
+        : route.fulfill({ status: 404, body: '' });
+    }
     if (path === '/api/settings') return json(route, fixtureSettings);
+    // Settings › Website reads its WordPress site, its GitHub Pages site and whether a Cloudflare API token is kept
+    // from this machine: none set here
+    if (path === '/api/publishing') {
+      return json(route, {
+        wordpress: options.wordpress ?? { site: '', user: '', password: { set: false, hint: '' } },
+        github: options.github ?? { account: '', repo: 'articles', branch: 'main', site: '', base: '', token: { set: false, hint: '' } },
+        cloudflare: options.cloudflare ?? { token: { set: false, hint: '' } },
+      });
+    }
     if (path === '/api/settings/prefs' && request.method() === 'PUT') {
       const payload = request.postDataJSON();
       const previousExportDirs = fixtureSettings.export_dirs;
@@ -1148,6 +1252,18 @@ export async function installAppFixture(page, options = {}) {
         staged: false,
       });
     }
+    // Where the one-click update stands, read by Settings › System on mount: this
+    // machine's server only, never the network. A pip install unless a spec routes
+    // a binary of its own over this one (self-update.spec.js).
+    if (path === '/api/settings/update' && !url.searchParams.has('check')) {
+      return json(route, {
+        current: fixtureSettings.version ?? '0.0.0',
+        latest: null,
+        update_available: false,
+        install: { kind: 'package', system: 'linux', program: null, workspace: '/tmp/fixture' },
+        self_update: { state: 'idle', supported: false, reason: 'A pip install updates with its own command.', busy: null },
+      });
+    }
     if (path === '/api/settings/ffmpeg') {
       return json(route, { available: true, version: 'fixture', source: 'bundled', path: '/tmp/ffmpeg' });
     }
@@ -1159,6 +1275,8 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/settings/workspace') return json(route, workspaceStatus);
     if (path === '/api/workspace/folders') return json(route, workspaceFolders);
     if (path === '/api/templates') return json(route, { proof: [], post: [] });
+    // the Notebook's gallery draws each template's first page, from no case
+    if (path === '/api/templates/note/preview' && request.method() === 'POST') return pdfAnswer(route);
     if (path === '/api/cases/relation-types') return json(route, relationTypes);
     if (path === '/api/cases/confidence-levels') return json(route, confidenceLevels);
     if (path === '/api/cases/entity-types') return json(route, entityTypes.map((entry) => ({
@@ -1170,6 +1288,15 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/cases/bundles/inspect' && request.method() === 'POST') {
       bundleCalls.push({ kind: 'inspect' });
       return json(route, bundlePreview ?? { detail: 'No bundle fixture' }, bundlePreview ? 200 : 400);
+    }
+    // the example case, imported from the bundle the app ships: its job lands at once
+    if (path === '/api/cases/example' && request.method() === 'POST') {
+      exampleCalls.push('make');
+      if (!fixtureCases.some((item) => item.id === exampleCase.id)) fixtureCases.push(exampleCase);
+      return json(route, { case_id: exampleCase.id, name: exampleCase.name, job_id: 'example-job', state: 'queued' });
+    }
+    if (path === `/api/cases/${exampleCase.id}/bundle/jobs/example-job`) {
+      return json(route, { id: 'example-job', kind: 'bundle_import', state: 'ready', error: null });
     }
     if (path === '/api/cases') {
       return json(route, fixtureCases.map((item) => ({ entity_count: 1, ...item })));
@@ -1804,6 +1931,12 @@ export async function installAppFixture(page, options = {}) {
         size_bytes: trashGroups.reduce((total, group) => total + group.size_bytes, 0),
       });
     }
+    // What a delete touches: nothing, in a fixture case, unless a spec says otherwise.
+    if (caseId && path === `/api/cases/${caseId}/delete-impact` && request.method() === 'POST') {
+      return json(route, {
+        cascade: [], tombstone: [], touched: [], counts: { cascade: 0, tombstone: 0, touched: 0 },
+      });
+    }
     const trashMatch = caseId && path.match(new RegExp(`^/api/cases/${caseId}/trash/([^/]+)(/restore)?$`));
     if (trashMatch) {
       const groupId = trashMatch[1];
@@ -1812,6 +1945,8 @@ export async function installAppFixture(page, options = {}) {
       const kind = trashMatch[2] ? 'restore' : 'purge';
       trashWrites.push({ kind, groupId });
       trashGroups.splice(index, 1);
+      if (kind === 'restore') restorable.get(groupId)?.();
+      restorable.delete(groupId);
       return json(route, kind === 'restore' ? { status: 'restored' } : { status: 'purged' });
     }
     if (caseId && path === `/api/cases/${caseId}/bundle/export` && request.method() === 'POST') {
@@ -1996,6 +2131,9 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/inspect/ops') return json(route, { filters: [], analyses: [] });
     if (path === `/api/cases/${CASE_ID}/inspect/works`) return json(route, options.inspectWorks ?? []);
     if (path === `/api/cases/${CASE_ID}/collages`) return json(route, options.collages ?? []);
+    // The scene the case is geolocating, which the pill over the tools reads when a
+    // case opens: none, unless a spec routes its own over this one.
+    if (/^\/api\/cases\/[^/]+\/geolocating$/.test(path) && request.method() === 'GET') return json(route, { geolocating: null });
     // One media file with everything its sidecar holds. The browse index leaves
     // enrichment's metadata dumps out, so the Details panel reads a file at a time.
     if (path === `/api/cases/${CASE_ID}/media/item`) {
@@ -2015,20 +2153,128 @@ export async function installAppFixture(page, options = {}) {
     // the geo index the Map panel groups. Both are needed — a picker whose
     // shelf 404s shows no panels at all.
     if (path === `/api/cases/${CASE_ID}/satellite`) return json(route, options.satCaptures ?? []);
+    if (path === `/api/cases/${CASE_ID}/drafts` && request.method() === 'POST') {
+      // as `api/drafts.py` saves one: under its title, moved from the name it was bound to
+      const body = request.postDataJSON();
+      draftWrites.push(body);
+      // a spec's draft may be filed under a name other than its title: kept, unless renamed
+      const kept = body.rename_from && fixtureDrafts[body.rename_from]?.title === body.title;
+      const name = kept ? body.rename_from : body.title;
+      if (body.rename_from && body.rename_from !== name) {
+        delete fixtureDrafts[body.rename_from];
+        delete fixtureLookupEntities[`.drafts/${body.rename_from}.json`];
+      }
+      const born = fixtureDrafts[body.rename_from ?? name]?.created_at ?? new Date().toISOString();
+      fixtureDrafts[name] = { title: body.title, created_at: born, updated_at: new Date().toISOString(), state: body.state };
+      fixtureLookupEntities[`.drafts/${name}.json`] ??= { id: `d-${name}`, type: 'post' };
+      return json(route, { name, title: body.title, draft: `.drafts/${name}.json` });
+    }
+    if (path.startsWith(`/api/cases/${CASE_ID}/drafts/`) && path.endsWith('/publish') && request.method() === 'PUT') {
+      // as `api/drafts.py` marks a post from its card: only its `publish` record changes
+      const name = decodeURIComponent(path.slice(`/api/cases/${CASE_ID}/drafts/`.length, -'/publish'.length));
+      const draft = fixtureDrafts[name];
+      if (!draft) return json(route, { detail: 'draft not found' }, 404);
+      const body = request.postDataJSON();
+      publishWrites.push({ name, ...body });
+      const state = { ...(draft.state ?? {}) };
+      if (!body.posted) delete state.publish;
+      else {
+        const held = state.publish?.posted_at ? state.publish : {};
+        state.publish = {
+          posted_at: held.posted_at ?? new Date().toISOString(), changed: held.changed ?? false,
+          ...(held.mark ? { mark: held.mark } : {}),
+          site: body.url ? (body.url.startsWith('https://bsky.app/') ? 'bluesky' : 'x') : (held.site ?? state.target ?? 'x'),
+          ...(body.url ? { url: body.url } : {}),
+        };
+      }
+      fixtureDrafts[name] = { ...draft, updated_at: new Date().toISOString(), state };
+      return json(route, { name, state: state.publish ? 'posted' : 'draft' });
+    }
+    if (path.startsWith(`/api/cases/${CASE_ID}/drafts/`) && request.method() === 'DELETE') {
+      // to the Trash, as one group a restore puts back
+      const name = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
+      const draft = fixtureDrafts[name];
+      if (!draft) return json(route, { detail: 'Draft not found' }, 404);
+      const lookup = fixtureLookupEntities[`.drafts/${name}.json`];
+      delete fixtureDrafts[name];
+      delete fixtureLookupEntities[`.drafts/${name}.json`];
+      const group = `trash-draft-${trashGroups.length + restorable.size + 1}`;
+      trashGroups.push({ id: group, item_count: 1, size_bytes: 0, deleted_at: new Date().toISOString(), labels: [draft.title] });
+      restorable.set(group, () => {
+        fixtureDrafts[name] = draft;
+        if (lookup) fixtureLookupEntities[`.drafts/${name}.json`] = lookup;
+      });
+      return json(route, { status: 'deleted', deleted: [`d-${name}`], tombstoned: [], trash: group });
+    }
     if (path === `/api/cases/${CASE_ID}/drafts`) {
-      return json(route, Object.entries(fixtureDrafts).map(([name, draft]) => ({
-        name,
-        title: draft.title,
-        updated_at: draft.updated_at,
-        target: draft.state?.target,
-      })));
+      // a post's first decimal point, as `api/drafts._first_point` reads its coordinates
+      const firstPoint = (text) => {
+        const line = String(text ?? '').split('\n').map((one) => one.trim()).find(Boolean) ?? '';
+        const [lat, lon] = line.split(' — ').at(-1).split(',').map(Number);
+        return Number.isFinite(lat) && Number.isFinite(lon) && line.includes(',') ? [lat, lon] : null;
+      };
+      // as `api/drafts.py` lists them: what Post's home says of each without opening it
+      const listed = Object.entries(fixtureDrafts).map(([name, draft]) => {
+        const publish = draft.state?.publish;
+        // out once it has its link, or once it was marked posted without one
+        const posted = publish?.url || publish?.posted_at
+          ? { url: publish.url ?? null, site: publish.site ?? draft.state?.target ?? 'x', at: publish.posted_at ?? null }
+          : null;
+        return {
+          name,
+          title: draft.title,
+          updated_at: draft.updated_at,
+          target: draft.state?.target,
+          kind: draft.state?.kind ?? 'geolocation',
+          posts: 1 + (draft.state?.mediaType && draft.state.mediaType !== 'none' ? 1 : 0)
+            + (draft.state?.extraTweets ?? []).filter((post) => post.text?.trim() || post.mediaPaths?.length).length,
+          proof: draft.state?.proofPng ?? null,
+          video: draft.state?.video ?? null,
+          // whether it went out, and the picture its card shows
+          state: posted ? (publish.changed ? 'changed' : 'posted') : 'draft',
+          posted,
+          picture: draft.state?.proofPng ?? draft.state?.firstMedia?.[0] ?? draft.state?.mediaPaths?.[0] ?? null,
+          // what a post with no name is labelled by: its place, its date, its first point
+          created_at: draft.created_at ?? null,
+          place: draft.state?.place?.trim() || null,
+          when: draft.state?.date?.trim() || null,
+          coords: firstPoint(draft.state?.coordsText),
+        };
+      });
+      // newest first, as the server sorts them
+      return json(route, listed.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''))));
     }
     if (path.startsWith(`/api/cases/${CASE_ID}/drafts/`)) {
-      const name = path.slice(path.lastIndexOf('/') + 1);
+      const name = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
       const draft = fixtureDrafts[name];
       return draft ? json(route, draft) : json(route, { detail: 'Draft not found' }, 404);
     }
     if (path === `/api/cases/${CASE_ID}/notes`) return json(route, { text: '' });
+    // the Notebook's home and the reads beside it: the catalog's notes, nothing to do, nothing found
+    if (path === `/api/cases/${CASE_ID}/notes/index`) {
+      const card = (id, title, folder = '') => ({
+        id, title, folder, updated_at: '2026-10-01T10:00:00Z', excerpt: '', words: 0,
+        tasks: { open: 0, done: 0 }, mentions: 0, pictures: 0, look: null, includes: 0,
+      });
+      return json(route, {
+        items: [card('case', 'Case notes'), ...fixtureCatalog.filter((entity) => entity.type === 'note')
+          .map((entity) => card(entity.id, entity.label, entity.attrs?.folder ?? ''))],
+      });
+    }
+    // how a note prints, kept beside it: the plain look until a spec says otherwise
+    if (/^\/api\/cases\/[^/]+\/notes\/[\w-]+\/look$/.test(path)) {
+      return json(route, { look: request.method() === 'PUT' ? request.postDataJSON() : {} });
+    }
+    if (path === `/api/cases/${CASE_ID}/notes/preview` && request.method() === 'POST') return pdfAnswer(route);
+    // the Ready badge's check of an open note: nothing to look at, unless a spec answers it itself
+    if (path === `/api/cases/${CASE_ID}/notes/pdf/check` && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      const ready = { format: body.format ?? 'pdf', edition: body.edition, style: 'plain', tlp: '', pictures: [], claims: [], gone: [], unarchived: [], unseen: [] };
+      return json(route, { notes: body.notes.map((note) => ({ note, title: '', internal: 0, warnings: [], ...(body.ready ? { ready } : {}) })) });
+    }
+    if (path === `/api/cases/${CASE_ID}/notes/tasks`) return json(route, { items: [] });
+    if (path === `/api/cases/${CASE_ID}/notes/search`) return json(route, { items: [], total: 0 });
+    if (path.startsWith(`/api/cases/${CASE_ID}/notes/citations/`)) return json(route, { items: [] });
     if (path === `/api/cases/${CASE_ID}/entities/lookup`) {
       return json(route, { entity: fixtureLookupEntities[url.searchParams.get('value')] ?? null });
     }
@@ -2077,6 +2323,15 @@ export async function installAppFixture(page, options = {}) {
         attrs: payload,
       });
     }
+    // The saved proofs, which Geo Proof's home and Open proof list: none, unless a spec
+    // names them (`proofList`) or routes its own over this one.
+    if (path === `/api/cases/${CASE_ID}/proofs` && request.method() === 'GET') return json(route, options.proofList ?? []);
+    // Geo Proof reads a saved proof's scene back when the case moves (`ProofScene.reread`).
+    // The fixture keeps no scene a spec wrote, so it answers that it has none to read, and
+    // the re-read keeps what the tab holds. A spec that tests the re-read routes its own.
+    if (path === `/api/cases/${CASE_ID}/proofs/browser-proof` && request.method() === 'GET' && proofSaves.length) {
+      return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ detail: 'not kept by the fixture' }) });
+    }
     if (path === `/api/cases/${CASE_ID}/proofs` && request.method() === 'POST') {
       const payload = request.postDataJSON();
       proofSaves.push(payload);
@@ -2121,6 +2376,7 @@ export async function installAppFixture(page, options = {}) {
           title: held.title,
           rows: held.rows.length,
           columns: held.columns.length,
+          shape: held.shape,
         })),
       });
     }
@@ -2128,6 +2384,22 @@ export async function installAppFixture(page, options = {}) {
       const body = request.postDataJSON();
       const made = makeSheet(body.title, body.columns ?? ['Subject', 'Status', 'Notes']);
       return json(route, { id: made.id, label: made.title, type: 'sheet', attrs: { path: made.path } });
+    }
+    // A built worklist brought level with the case: unchanged, or the rows the case gained.
+    const followMatch = path.match(new RegExp(`^/api/cases/${caseId}/sheets/([^/]+)/(refresh|pictures)$`));
+    if (followMatch && fixtureSheets.has(followMatch[1]) && request.method() === 'POST') {
+      const held = fixtureSheets.get(followMatch[1]);
+      const body = request.postDataJSON() ?? {};
+      if (followMatch[2] === 'pictures') {
+        const ids = body.ids ?? [];
+        return json(route, { pictures: Object.fromEntries(ids.filter((id) => held.pictures[id]).map((id) => [id, held.pictures[id]])), paths: {} });
+      }
+      if (!held.fromCase.length) return json(route, { status: 'unchanged', added: 0, updated: 0, gone: 0 });
+      const added = held.fromCase.splice(0);
+      held.rows = [...held.rows, ...added.map((row, at) => [`r${held.rows.length + at + 1}`, ...row])];
+      held.stamp = nextStamp();
+      sheetWrites.push({ id: held.id, kind: 'refresh', rows: held.rows.length });
+      return json(route, { status: 'saved', ...sheetPayload(held), reread: false, added: added.length, updated: 0, gone: 0 });
     }
     const sheetMatch = path.match(new RegExp(`^/api/cases/${caseId}/sheets/([^/]+)(/meta|/stamp)?$`));
     if (sheetMatch && fixtureSheets.has(sheetMatch[1])) {
@@ -2215,9 +2487,26 @@ export async function installAppFixture(page, options = {}) {
       });
     }
 
+    // The clip cut for a proof's post, which Post asks for as a proof comes over: none,
+    // unless a spec routes its own over this one.
+    const clipMatch = path.match(new RegExp(`^/api/cases/${caseId}/proofs/([^/]+)/clip$`));
+    if (clipMatch && request.method() === 'GET') {
+      return json(route, { proof: decodeURIComponent(clipMatch[1]), video: null, clip: null });
+    }
     // The layers a proof's point can join: the fixture case has none. A spec
     // that needs some routes its own over this one.
     if (/^\/api\/cases\/[^/]+\/layer-targets$/.test(path)) return json(route, []);
+    // The scenes still to geolocate, which the To-do lists over its own: none, unless a
+    // spec routes its own queue over this one.
+    if (/^\/api\/cases\/[^/]+\/scenes\/queue$/.test(path)) return json(route, { files: [], geolocating: null });
+    // What ties a proof's panels to a video's scene without being cut from it, which Geo
+    // Proof reads for the panels that are no frame: nothing, unless a spec routes its own.
+    if (/^\/api\/cases\/[^/]+\/scenes\/ties$/.test(path) && request.method() === 'POST') return json(route, { ties: [] });
+    // One file's scenes, which the Collage tool reads for its Mark to geolocate: none, unless
+    // a spec routes its own over this one.
+    if (/^\/api\/cases\/[^/]+\/scenes$/.test(path) && request.method() === 'GET') {
+      return json(route, { video: url.searchParams.get('video'), scenes: [], taken: [], used: {}, geolocating: null, collages: [] });
+    }
 
     unexpected.push(`${request.method()} ${path}`);
     return json(route, { detail: `Unhandled browser fixture request: ${path}` }, 404);
@@ -2257,13 +2546,22 @@ export async function installAppFixture(page, options = {}) {
       return held.stamp;
     },
     sheetOnDisk: (id) => fixtureSheets.get(id),
+    /** Play the case gaining what a built worklist lists: a proof filed elsewhere. */
+    fileInCase: (id, row) => fixtureSheets.get(id).fromCase.push(row),
     trashWrites,
+    draftWrites,
+    publishWrites,
     bundleCalls,
+    exampleCalls,
     geoQueries,
     settingsWrites,
+    // the settings as GET /api/settings serves them, live: a spec can change what the
+    // next read answers, as a restart onto a new version does (self-update.spec.js)
+    settings: fixtureSettings,
     folderWrites,
     exportWrites,
     expectNoUnexpectedRequests: () => expect(unexpected).toEqual([]),
+    unexpected: () => [...unexpected],
   };
 }
 
@@ -2348,9 +2646,10 @@ export function repainted(before, after) {
 
 export async function openProofWithPanel(page) {
   await page.goto('/#proof');
-  await expect(page.locator('.tool-header').getByRole('button', { name: 'New proof', exact: true })).toBeVisible();
+  // a fresh dev server compiles the app on this first visit
+  await expect(page.locator('.tool-header').getByRole('button', { name: 'New proof', exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'New proof' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Create proof' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New proof' })).toBeVisible();
   await page.locator('.selectable-pick').click();
   await page.getByRole('button', { name: 'Create proof' }).click();
   await expect(page.locator('.konva canvas')).toHaveCount(2);
@@ -2358,6 +2657,27 @@ export async function openProofWithPanel(page) {
   await page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   }));
+}
+
+/**
+ * One of Geo Proof's side tabs shown: Proof (the facts), Scene, Layout (the panels
+ * and the elements, where a new proof opens) or Style.
+ */
+export async function showProofTab(page, name) {
+  const tab = page.getByRole('tablist', { name: 'Proof settings' }).getByRole('tab', { name });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/**
+ * The kind of the post open in Post, as its header says it: in words where the header
+ * has room, folded to its icon with the name on hover where it does not (`tight` in
+ * PostComposer.svelte). A runner's wider fonts fold it at 1280 px with the case panel open.
+ */
+export async function expectPostKind(page, label) {
+  const chip = page.locator('.kind-chip');
+  await expect(chip).toHaveCount(1);
+  await expect.poll(() => chip.evaluate((el) => el.textContent.trim() || el.getAttribute('title'))).toBe(label);
 }
 
 /**

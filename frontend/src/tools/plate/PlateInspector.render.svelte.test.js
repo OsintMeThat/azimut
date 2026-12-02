@@ -2,11 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import PlateInspector from './PlateInspector.svelte';
+import { createPlateSentinel } from './plateSentinel.svelte.js';
+import { api } from '../../lib/api.js';
 import { houseLayout } from '../../lib/plate/page.js';
+import { FOLDED_FIRST, layout } from '../../lib/plate/layout.svelte.js';
 
 let held = null;
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-20T12:00:00Z')); });
-afterEach(() => { if (held) unmount(held); held = null; document.body.innerHTML = ''; vi.useRealTimers(); });
+/** The effect roots the plate's Sentinel-2 choices live in, as MapPlate's would. */
+let roots = [];
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-20T12:00:00Z')); Object.assign(layout, { folded: [], opened: [] }); });
+afterEach(() => { if (held) unmount(held); held = null; roots.forEach((stop) => stop()); roots = []; document.body.innerHTML = ''; vi.useRealTimers(); });
 
 function show({ element = {}, at = '2026-10-05', moments = ['2026-10-03', '2026-10-05'], kind = 'text' } = {}) {
   const spec = $state(houseLayout());
@@ -78,7 +83,7 @@ describe('what belongs to a step', () => {
 
   it('is shown on its step, or carried to the steps after it, or put back on the whole day', () => {
     const note = onStep({ kind: 'text', step: 's1' });
-    press(act('And after'));
+    press(act('And the next ones'));
     expect(note.carry).toBe(true);
     press([...document.body.querySelectorAll('.days button')].find((button) => button.textContent === 'Put it on the whole day'));
     expect([note.step, note.onward, note.until]).toEqual([null, '2026-10-05', '2026-10-05']);
@@ -107,6 +112,15 @@ describe('what belongs to a step', () => {
     // a video stays upright: the clip is laid in its box as it is
     expect(document.body.querySelector('input[aria-label="Rotation"]')).toBeNull();
   });
+
+  it('says a video went off the page, and brings it back by a press', () => {
+    const video = onStep({ kind: 'video', step: 's1', src: 'media/strike.mp4', clip: [0, 10], box: [-420, 260, 80, 45] });
+    const back = [...document.body.querySelectorAll('.warn button')].find((button) => button.textContent === 'Bring it back');
+    expect(back.closest('.warn').textContent).toContain('Off the page.');
+    press(back);
+    expect(video.box).toEqual([0, 165, 80, 45]);
+    expect(document.body.textContent).not.toContain('Off the page.');
+  });
 });
 
 describe('a symbol on the map', () => {
@@ -124,6 +138,8 @@ describe('a symbol on the map', () => {
 });
 
 describe('hover help on every setting', () => {
+  // every section open, so each setting is looked at, the folded-first ones included
+  beforeEach(() => { layout.opened = [...FOLDED_FIRST]; });
   // what the pointer can rest on: every field, every chooser, every row's key and every button
   const settings = () => [...document.body.querySelectorAll('.inspector :is(select, input:not([type="file"]), textarea, [role="group"], .key, button.btn)')];
   const bare = () => settings().filter((node) => !node.closest('[title]')?.getAttribute('title'))
@@ -185,23 +201,35 @@ describe('hover help on every setting', () => {
     expect(bare()).toEqual([]);
   });
 
-  it('gives a layer what it stands for in one press, its fill with it, and its own look back', () => {
+  it('opens simple: how a map is drawn in detail starts folded, and what an element is said on its ⓘ', async () => {
+    layout.opened = [];
+    const spec = $state(houseLayout());
+    const map = spec.elements.find((element) => element.kind === 'map');
+    spec.elements.push({ id: 'n', kind: 'north', of: map.id, box: [0, 0, 10, 10] });
+    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id] } });
+    flushSync(); await settle();
+    const open = () => [...document.body.querySelectorAll('.part h4 button')].map((node) => [node.querySelector('.title').textContent, node.getAttribute('aria-expanded')]);
+    expect(open()).toEqual([['Ground', 'true'], ['3D', 'false'], ['Grid', 'false'], ['The plain ground', 'false']]);
+    // a section says what it is for on its ⓘ, once
+    expect(document.body.querySelector('[aria-label="About 3D"]').title).toBe('A tilted map has no scale bar and no grid');
+    expect(document.body.querySelectorAll('.inspector p.note').length).toBe(0);
+    unmount(held); held = null; document.body.innerHTML = '';
+    held = mount(PlateInspector, { target: document.body, props: { spec, selection: ['n'] } });
+    flushSync();
+    expect(document.body.querySelector('[aria-label="About it"]').title).toBe('It turns with its map');
+    expect(document.body.querySelector('[aria-label="Rotation"]')).toBeNull();
+    [...document.body.querySelectorAll('.part h4 button')].find((node) => node.textContent.includes('More')).click(); flushSync();
+    expect(document.body.querySelector('[aria-label="Rotation"]')).not.toBeNull();
+  });
+
+  it('sets a map\'s ground, framing and look, its layers left to the list\'s Layers tab', async () => {
     const spec = $state(houseLayout());
     const map = spec.elements.find((element) => element.kind === 'map');
     map.layers = [{ name: 'front', hidden: [], stroke: 1, icons: 1 }];
-    const rows = [{ name: 'front', title: 'Front', categories: [{ name: 'Lines' }] }];
-    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id], rows } });
-    flushSync();
-    const role = document.body.querySelector('[aria-label="Front stands for"]');
-    role.value = 'claimed'; role.dispatchEvent(new Event('change', { bubbles: true })); flushSync();
-    expect(map.layers[0]).toMatchObject({ name: 'front', role: 'claimed', colour: spec.theme.accent, fill: 'hatch', dash: 'dashed' });
-    const fill = (label) => [...document.body.querySelectorAll('[aria-label="Front areas on this plate"] button')].find((node) => node.textContent === label);
-    expect(fill('Hatched').getAttribute('aria-pressed')).toBe('true');
-    fill('Full').click(); flushSync();
-    expect(map.layers[0].fill).toBe('solid');
-    const again = document.body.querySelector('[aria-label="Front stands for"]');
-    again.value = ''; again.dispatchEvent(new Event('change', { bubbles: true })); flushSync();
-    expect(map.layers[0]).toMatchObject({ role: '', colour: null, fill: '', dash: '' });
+    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id], rows: [{ name: 'front', title: 'Front', categories: [] }] } });
+    flushSync(); await settle();
+    expect([...document.body.querySelectorAll('.part .title')].map((node) => node.textContent)).toEqual(['Ground', '3D', 'Grid', 'The plain ground']);
+    expect(document.body.textContent).not.toContain('New layer here');
   });
 
   it('sets a country focus: the rest darkened or faded, how far, and its days like any annotation', async () => {
@@ -214,7 +242,7 @@ describe('hover help on every setting', () => {
     expect(document.body.querySelector('[aria-label="Country lit"]').value).toBe('Ukraine');
     // on a played plate it is shown from a first to a last day, as the other annotations are
     expect(end('First day shown')).not.toBeNull();
-    expect(document.body.textContent).toContain('faded in by the video');
+    expect(document.body.querySelector('[aria-label="About it"]').title).toContain('disputed areas');
   });
 
   it('says it in the words kept for it, and follows a setting whose name changes', async () => {
@@ -238,12 +266,18 @@ describe('the ground, the type and the layers of a plate', () => {
   function showMap(props = {}) {
     const spec = $state(houseLayout());
     const map = spec.elements.find((element) => element.kind === 'map');
-    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id], grounds, years, ...props } });
+    // the plate's one Sentinel-2 state, bound to the map picked alone, as MapPlate keeps it
+    let sentinel = null;
+    roots.push($effect.root(() => {
+      sentinel = createPlateSentinel({ target: () => map, place: (picked) => ({ lat: picked.view.lat, lon: picked.view.lon }), notify: () => {}, api });
+    }));
+    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id], grounds, years, sentinel, ...props } });
     flushSync();
     return { spec, map };
   }
 
   it('picks a ground from its tiles, and a year of Sentinel-2 cloudless with its licence', async () => {
+    layout.opened = ['The plain ground'];
     const { map } = showMap();
     const tile = (label) => [...document.body.querySelectorAll('.ground-tile')].find((node) => node.textContent.trim() === label);
     expect(tile('Plain').getAttribute('aria-checked')).toBe('true');
@@ -323,6 +357,29 @@ describe('the ground, the type and the layers of a plate', () => {
     } finally { copernicus$.restore(); }
   });
 
+  it('sets the Wayback release and the layers as they stood that day under the ground, where the bar sets them too', async () => {
+    const releases = [{ release: 900, date: '2025-02-20' }, { release: 41, date: '2024-03-12' }];
+    const wayback = [...grounds, ['esri-wayback', 'World Imagery Wayback, dated']];
+    const { map } = showMap({ grounds: wayback, releases });
+    map.basemap = 'esri-wayback'; flushSync();
+    const release = document.body.querySelector('[aria-label="Wayback release"]');
+    release.value = '41'; release.dispatchEvent(new Event('change', { bubbles: true })); flushSync();
+    expect(map.release).toBe(41);
+    const layered = () => [...document.body.querySelectorAll('.inspector label')].find((node) => node.textContent.trim() === 'Layers as they stood that day');
+    // under the ground's day, not at the foot of the layers
+    expect(layered().closest('section')?.textContent).toContain('Release');
+    layered().querySelector('input').click(); flushSync();
+    expect(map.layers_on).toBe('imagery');
+    await settle();
+    expect(bare()).toEqual([]);
+    unmount(held); held = null; document.body.innerHTML = '';
+    // a template keeps no layers
+    const { map: kept } = showMap({ grounds: wayback, releases, template: true });
+    kept.basemap = 'esri-wayback'; flushSync();
+    expect(document.body.querySelector('[aria-label="Wayback release"]')).not.toBeNull();
+    expect(layered()).toBeUndefined();
+  });
+
   it('keeps Sentinel-2 in sight, locked, with the steps to a free account, while Copernicus is not set up', () => {
     showMap();
     const locked = document.body.querySelector('.ground-tile.locked');
@@ -334,6 +391,7 @@ describe('the ground, the type and the layers of a plate', () => {
   });
 
   it('sets a plain ground\'s detail, presence and borders, its colours folded until asked', async () => {
+    layout.opened = ['The plain ground'];
     const { map } = showMap();
     expect(document.body.querySelector('[aria-label="Land colour"]')).toBeNull();
     [...document.body.querySelectorAll('[aria-label="Ground detail"] button')].find((node) => node.textContent === 'Less').click(); flushSync();
@@ -349,18 +407,21 @@ describe('the ground, the type and the layers of a plate', () => {
     expect(bare()).toEqual([]);
   });
 
-  it('offers a new layer here, and a layer of what was drawn on the map once something is', () => {
-    const made = [];
-    const spec = $state(houseLayout());
-    const map = spec.elements.find((element) => element.kind === 'map');
-    spec.elements.push({ id: 'z', kind: 'zone', of: map.id, box: [0, 0, 1, 1], points: [[2, 48], [2.1, 48], [2.1, 48.1]] });
-    held = mount(PlateInspector, { target: document.body, props: { spec, selection: [map.id], grounds,
-      onnewlayer: (element) => made.push(['new', element.id]), onkeepdrawn: (element) => made.push(['keep', element.id]) } });
-    flushSync();
-    const button = (start) => [...document.body.querySelectorAll('button')].find((node) => node.textContent.trim().startsWith(start));
-    button('New layer here').click();
-    button('Make a layer of the 1 drawn here').click();
-    expect(made).toEqual([['new', map.id], ['keep', map.id]]);
+  it('sets a map to the edges of the page, its frame off, or to the margins its guides draw, unless it is locked', () => {
+    const { spec, map } = showMap();
+    const button = (text) => [...document.body.querySelectorAll('.inspector button')].find((node) => node.textContent.trim() === text);
+    const before = spec.elements.filter((element) => element.id !== map.id).map((element) => element.box);
+    button('To the margins').click(); flushSync();
+    expect(map.box).toEqual([9, 9, 279, 192]);
+    expect(map.border).not.toBe(false);
+    button('To the edges').click(); flushSync();
+    expect(map.box).toEqual([0, 0, 297, 210]);
+    expect(map.border).toBe(false);
+    // the rest of the page stays where it was
+    expect(spec.elements.filter((element) => element.id !== map.id).map((element) => element.box)).toEqual(before);
+    map.locked = true; flushSync();
+    expect(button('To the edges').disabled).toBe(true);
+    expect(button('To the margins').disabled).toBe(true);
   });
 
   it('sets a text in a style of the page, and draws an inset as a globe', async () => {
@@ -435,6 +496,21 @@ describe('a GIF on a step', () => {
     const runs = document.body.querySelector('[aria-label="GIF runs"]');
     runs.value = '0:07'; runs.dispatchEvent(new Event('change', { bubbles: true })); flushSync();
     expect(note.clip).toEqual([0, 7]);
-    expect(document.body.textContent).toContain('A GIF plays round and round');
+    // what a GIF does is said on the ⓘ beside its name, not in a line under its settings
+    expect(document.body.querySelector('[aria-label="About it"]').title).toContain('A GIF plays round and round');
+  });
+});
+
+describe('the fields each written element asks', () => {
+  it('asks a timeline none of the text, label or credits fields, as it never did', () => {
+    show({ kind: 'timeline' });
+    expect(document.body.querySelector('[aria-label="Text role"]')).toBeNull();
+    expect(document.body.querySelector('[aria-label="Credits printed"]')).toBeNull();
+    // a text still asks its role, and credits their list once there is one
+    unmount(held);
+    held = null;
+    document.body.innerHTML = '';
+    show({ kind: 'text' });
+    expect(document.body.querySelector('[aria-label="Text role"]')).not.toBeNull();
   });
 });

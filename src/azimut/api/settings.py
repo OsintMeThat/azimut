@@ -1,7 +1,9 @@
 """REST API for app-wide keys, preferences, usage and proof branding.
 
 Keys and branding stay together under ``.azimut/settings/`` in the workspace
-directory, outside cases and exports.
+directory, outside cases and exports. Branding is the logo (`/settings/signature`), the
+website's own logo (`/settings/site-logo`: POST, DELETE, and GET of the one the site uses,
+its own else the logo) and the handwritten signature (`/settings/report-signature`).
 """
 
 from __future__ import annotations
@@ -10,10 +12,11 @@ import base64
 import binascii
 import json
 import re
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -24,11 +27,19 @@ from ..engine import (
     extinstall,
     ffmpeg,
     firms,
+    githubpages,
     google_tiles,
     iconlibrary,
+    iconvector,
+    notefill,
+    notelook,
+    notes_web,
+    notes_wordpress,
     reveal,
     scrapers,
+    selfupdate,
     sentinel,
+    site as site_engine,
     tiles,
     updates,
     workspacemove,
@@ -39,6 +50,17 @@ from ..engine.analysis_models import DetectPrefs, Recipe, stored
 # A backup carries the signature logo as base64: 4 characters per 3 bytes, plus
 # slack for padding and any line breaks a hand-edited file picked up.
 SIGNATURE_B64_MAX_CHARS = 4 * (config.SIGNATURE_MAX_BYTES // 3 + 1) + 1024
+# The handwritten signature reports print, under the same rule and its own cap.
+REPORT_SIGNATURE_B64_MAX_CHARS = 4 * (config.REPORT_SIGNATURE_MAX_BYTES // 3 + 1) + 1024
+#: Who signs a report: the name, the role and the organisation, one line each.
+REPORT_TEXT_MAX = 80
+#: The analyst's website: how long its title and the line under it may be, and what a GoatCounter
+#: site code and a Cloudflare Web Analytics token look like ("" for none).
+SITE_TITLE_MAX = 120
+SITE_TAGLINE_MAX = 200
+SITE_CODE = r"^([a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?)?$"
+SITE_TOKEN = r"^([A-Za-z0-9_-]{8,64})?$"
+CLOUDFLARE_ID = r"^([0-9a-f]{32})?$"
 
 router = APIRouter(prefix="/api", tags=["settings"])
 
@@ -54,7 +76,43 @@ DEFAULT_HOME_VIEW = config.DEFAULT_SETTINGS["home_view"]
 DEFAULT_POST_MENTION = config.DEFAULT_SETTINGS["post_mention"]
 DEFAULT_POST_TARGET = config.DEFAULT_SETTINGS["post_target"]
 DEFAULT_POST_TEMPLATE = config.DEFAULT_SETTINGS["post_template"]
+TEMPLATE_ID = r"^[A-Za-z0-9_-]{1,64}$"
+DEFAULT_PROOF_TEMPLATE = config.DEFAULT_SETTINGS["proof_template"]
 DEFAULT_SIGNATURE_HANDLE = config.DEFAULT_SETTINGS["signature_handle"]
+REPORT_KEYS = ("report_name", "report_role", "report_organisation")
+
+
+def _report_site(value: str) -> str:
+    """The analyst's site as typed, checked as a web folder's address is: `https://` and a
+    named site, or "" to take it away; anything else is refused with what is wrong."""
+    text = value.strip()
+    if text and "://" not in text:
+        text = f"https://{text}"
+    if not text:
+        return ""
+    try:
+        return notes_web.address(text)
+    except notes_web.NotesWebError as exc:
+        raise HTTPException(status_code=422, detail=f"The website: {exc}") from exc
+
+
+def _one_line(value: Any) -> Any:
+    """Who signs, on one line: runs of spaces and line breaks become one space."""
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+def _kind_templates(value: Any) -> dict[str, str]:
+    """Each kind's default post template, the readable ones only: a kind this build
+    does not keep, or an id no template can carry, reads as none rather than failing."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        kind: template_id
+        for kind, template_id in value.items()
+        if kind in config.POST_TEMPLATE_KINDS
+        and isinstance(template_id, str)
+        and re.fullmatch(TEMPLATE_ID, template_id)
+    }
 
 
 class KeysIn(BaseModel):
@@ -114,19 +172,56 @@ class PrefsIn(BaseModel):
     sentinel1_layer: str | None = Field(default=None, pattern=r"^$|^[A-Z0-9_]{1,40}$")
     # burn a scale bar and a north arrow into captures (the capture menu's tick)
     capture_scale_north: bool | None = None
-    # whether saving a proof files its point as a place, or asks first
-    proof_place_auto: bool | None = None
+    # capture the map as drawn, its layers and marks credited (the capture menu's tick)
+    capture_layers: bool | None = None
     post_mention: str | None = None  # handle a new post draft is addressed to
+    # the one a new Bluesky post is addressed to; "" is none, and None leaves it as it is
+    post_mention_bluesky: str | None = None
     post_target: str | None = None  # social composer a new post draft starts with
     # id of the post template a new draft starts with; "" is the classic layout
     post_template: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9_-]{1,64}$")
+    # the template each other kind of post starts with, by kind; a kind left out has none
+    post_kind_templates: dict[
+        Literal["video", "plate", "compare", "free"],
+        Annotated[str, Field(pattern=r"^$|^[A-Za-z0-9_-]{1,64}$")],
+    ] | None = None
+    # id of the proof template New proof starts with; "" is none
+    proof_template: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9_-]{1,64}$")
+    # a play button on each of Geo Proof's panels cut from a video
+    proof_scene_plays: bool | None = None
     post_prefill: bool | None = None  # let the extension fill that composer
+    post_alt_text: bool | None = None  # an Alt text field under each picture of a post
     reverse_prefill: bool | None = None  # let it open an engine with the image
+    support_heartbeat: bool | None = None  # the rail's Support heart beats now and then
     signature_handle: str | None = None  # account handle stamped on opted-in proofs
+    # who signs a report: filled into a note's {name}, {role} and {organisation}
+    report_name: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+    report_role: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+    report_organisation: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+    # the analyst's own site, linked from a web map's header; "" takes it away
+    report_site: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+    report_credit_azimut: bool | None = None  # a published document ends on "Made with Azimut"
+    # the analyst's website (Settings › Website, engine/site.py): its title ("" reads the report
+    # name, else the GitHub account), the line under it, whether its home ends on "Made with
+    # Azimut", and how its readers are counted: "" nobody, "goatcounter" with the site's code, or
+    # "cloudflare" with its public token, then the account ID and the site tag its numbers are read from
+    site_title: str | None = Field(default=None, max_length=SITE_TITLE_MAX)
+    site_tagline: str | None = Field(default=None, max_length=SITE_TAGLINE_MAX)
+    site_credit_azimut: bool | None = None
+    site_stats: Literal["", "goatcounter", "cloudflare"] | None = None
+    site_stats_code: str | None = Field(default=None, pattern=SITE_CODE)
+    site_stats_token: str | None = Field(default=None, pattern=SITE_TOKEN)
+    site_stats_account: str | None = Field(default=None, pattern=CLOUDFLARE_ID)
+    site_stats_tag: str | None = Field(default=None, pattern=CLOUDFLARE_ID)
+    # what each note style carries by default, the whole table as Settings shows it;
+    # only what differs from Azimut's own is kept, and {} is Azimut's own throughout
+    note_styles: dict[notelook.Style, notelook.StyleChoices] | None = None
     # app self-update pop-up (engine/updates.py) — check on load, and the tag
     # the user muted with "don't show again"
     update_check_on_start: bool | None = None
     update_dismissed_version: str | None = None
+    # the binary fetches each newer release on its own; installing waits for a press
+    update_auto_download: bool | None = None
     # the first-run tour: "" never started, the page it resumes on, or "done"
     tour: str | None = Field(default=None, pattern=TOUR_PATTERN)
     # the version whose What's new was put away for good
@@ -140,6 +235,26 @@ class PrefsIn(BaseModel):
     # where each kind of export lands (engine/exportdir.py); "" = the case folder
     export_dirs: dict[str, str] | None = None
 
+    @field_validator(*REPORT_KEYS, "site_title", "site_tagline", mode="before")
+    @classmethod
+    def report_one_line(cls, value: Any) -> Any:
+        return _one_line(value)
+
+    @field_validator("site_stats_code", mode="before")
+    @classmethod
+    def counter_code(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("site_stats_token", mode="before")
+    @classmethod
+    def beacon_token(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("site_stats_account", "site_stats_tag", mode="before")
+    @classmethod
+    def cloudflare_id(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
 
 def _detect_view(saved: Any) -> dict[str, Any]:
     """Detect's saved view in the shape the prefs PUT takes back."""
@@ -147,6 +262,19 @@ def _detect_view(saved: Any) -> dict[str, Any]:
         return stored(DetectPrefs, saved).model_dump()
     except ValueError:
         return dict(config.DEFAULT_SETTINGS["detect_view"])
+
+
+def _report_text(settings: dict[str, Any], key: str) -> str:
+    """One of who signs, as the prefs PUT takes it back: a line, bounded."""
+    value = settings.get(key)
+    return " ".join(value.split())[:REPORT_TEXT_MAX] if isinstance(value, str) else ""
+
+
+def _bluesky_mention(settings: dict[str, Any]) -> str | None:
+    """The Bluesky mention as chosen, or None while it is not: what reads as no text is
+    not a choice, so the app goes on deciding it from the X mention."""
+    value = settings.get("post_mention_bluesky")
+    return value[:280] if isinstance(value, str) else None
 
 
 def _quality_3d(settings: dict[str, Any]) -> str:
@@ -172,15 +300,30 @@ def _prefs(settings: dict[str, Any]) -> dict[str, Any]:
         "detect_view": _detect_view(settings.get("detect_view")),
         "sentinel1_layer": settings.get("sentinel1_layer", ""),
         "capture_scale_north": bool(settings.get("capture_scale_north", False)),
-        "proof_place_auto": bool(settings.get("proof_place_auto", True)),
+        "capture_layers": bool(settings.get("capture_layers", False)),
         "post_mention": settings.get("post_mention", DEFAULT_POST_MENTION),
+        "post_mention_bluesky": _bluesky_mention(settings),
         "post_target": settings.get("post_target", DEFAULT_POST_TARGET),
         "post_template": settings.get("post_template", DEFAULT_POST_TEMPLATE),
+        "post_kind_templates": _kind_templates(settings.get("post_kind_templates")),
+        "proof_template": settings.get("proof_template", DEFAULT_PROOF_TEMPLATE),
+        "proof_scene_plays": bool(settings.get("proof_scene_plays", True)),
         "post_prefill": bool(settings.get("post_prefill", True)),
+        "post_alt_text": bool(settings.get("post_alt_text", False)),
         "reverse_prefill": bool(settings.get("reverse_prefill", True)),
+        "support_heartbeat": bool(settings.get("support_heartbeat", True)),
         "signature_handle": settings.get("signature_handle", DEFAULT_SIGNATURE_HANDLE),
+        **{key: _report_text(settings, key) for key in REPORT_KEYS},
+        "report_site": notefill.site_of(settings.get("report_site")),
+        "report_credit_azimut": settings.get("report_credit_azimut") is True,
+        **site_engine.prefs_of(settings),
+        # what each style carries, Settings' changes over Azimut's own, and Azimut's own beside it
+        "note_styles": {style: profile.as_json() for style, profile in
+                        notelook.styles_table(settings.get(notelook.SETTINGS_KEY)).items()},
+        "note_styles_default": {style: profile.as_json() for style, profile in notelook.PROFILES.items()},
         "update_check_on_start": bool(settings.get("update_check_on_start", True)),
         "update_dismissed_version": settings.get("update_dismissed_version", ""),
+        "update_auto_download": settings.get("update_auto_download") is True,
         "tour": settings.get("tour", ""),
         "whats_new_seen": settings.get("whats_new_seen", ""),
         "find_beta_seen": bool(settings.get("find_beta_seen", False)),
@@ -206,6 +349,14 @@ def get_settings() -> dict[str, Any]:
         # whether a logo is on disk — the proof composer's signature control is
         # dead until one is, so it needs to know without fetching the pixels
         "signature": config.signature_path().is_file(),
+        # whether the website has a logo of its own, apart from that one
+        "site_logo": config.site_logo_path().is_file(),
+        # changes with the logo, so every tool asks for the one on disk now
+        "logo_rev": _logo_rev(),
+        # how the logo editor framed it, or None for the picture as picked
+        "logo_look": _logo_look(settings),
+        # whether a handwritten signature is on disk, for Settings and the note picker
+        "report_signature": config.report_signature_path().is_file(),
         # whether an exported cookies.txt is on disk — Settings shows the file
         # fallback as present without ever serving the session back out
         "cookies_file": config.cookies_file_path().is_file(),
@@ -332,24 +483,58 @@ def _apply_prefs(settings: dict[str, Any], body: PrefsIn) -> None:
         settings["sentinel1_layer"] = body.sentinel1_layer
     if body.capture_scale_north is not None:
         settings["capture_scale_north"] = bool(body.capture_scale_north)
-    if body.proof_place_auto is not None:
-        settings["proof_place_auto"] = bool(body.proof_place_auto)
+    if body.capture_layers is not None:
+        settings["capture_layers"] = bool(body.capture_layers)
     if body.post_mention is not None:
         settings["post_mention"] = body.post_mention.strip()[:280]
+    if body.post_mention_bluesky is not None:
+        settings["post_mention_bluesky"] = body.post_mention_bluesky.strip()[:280]
     if body.post_target is not None:
         settings["post_target"] = body.post_target
     if body.post_template is not None:
         settings["post_template"] = body.post_template
+    if body.post_kind_templates is not None:
+        # the whole map, as Settings holds it: a kind cleared is a kind left out
+        settings["post_kind_templates"] = _kind_templates(body.post_kind_templates)
+    if body.proof_template is not None:
+        settings["proof_template"] = body.proof_template
+    if body.proof_scene_plays is not None:
+        settings["proof_scene_plays"] = bool(body.proof_scene_plays)
     if body.post_prefill is not None:
         settings["post_prefill"] = bool(body.post_prefill)
+    if body.post_alt_text is not None:
+        settings["post_alt_text"] = bool(body.post_alt_text)
     if body.reverse_prefill is not None:
         settings["reverse_prefill"] = bool(body.reverse_prefill)
+    if body.support_heartbeat is not None:
+        settings["support_heartbeat"] = bool(body.support_heartbeat)
     if body.signature_handle is not None:
         settings["signature_handle"] = body.signature_handle.strip()[:64]
+    for key in REPORT_KEYS:
+        value = getattr(body, key)
+        if value is not None:
+            settings[key] = value
+    if body.report_site is not None:
+        settings["report_site"] = _report_site(body.report_site)
+    if body.report_credit_azimut is not None:
+        settings["report_credit_azimut"] = body.report_credit_azimut
+    for key in site_engine.PREF_KEYS:
+        if getattr(body, key) is not None:
+            settings[key] = getattr(body, key)
+    if body.site_stats_tag is not None:
+        # a tag typed by hand wins over one found from the site token, and is never looked up
+        settings["site_stats_tag_from"] = ""
+    if body.note_styles is not None:
+        given = {style: choices.model_dump(exclude_none=True) for style, choices in body.note_styles.items()}
+        settings[notelook.SETTINGS_KEY] = notelook.saved_styles(given)
     if body.update_check_on_start is not None:
         settings["update_check_on_start"] = bool(body.update_check_on_start)
     if body.update_dismissed_version is not None:
         settings["update_dismissed_version"] = body.update_dismissed_version.strip()[:64]
+    if body.update_auto_download is not None:
+        settings["update_auto_download"] = bool(body.update_auto_download)
+        if not body.update_auto_download:
+            selfupdate.discard()  # unticked: no file left waiting beside the binary
     if body.tour is not None:
         settings["tour"] = body.tour
     if body.whats_new_seen is not None:
@@ -551,8 +736,9 @@ def mint_ingest_token() -> dict[str, Any]:
     return {"ingest_token": config.ingest_token()}
 
 
-def _signature_b64() -> str:
-    """The signature logo as base64, or ``""`` when there is no usable one.
+def _signature_b64(path: Path | None = None, limit: int = config.SIGNATURE_MAX_BYTES) -> str:
+    """The signature logo (or the handwritten signature) as base64, or ``""`` when
+    there is no usable one.
 
     Size is read from the directory entry before the bytes are: the upload route
     bounds what Settings accepts, but a file dropped into the workspace by hand
@@ -560,14 +746,28 @@ def _signature_b64() -> str:
     The same ``valid_signature`` check the upload and the restore apply decides
     whether it travels.
     """
-    path = config.signature_path()
+    path = path if path is not None else config.signature_path()
     try:
-        if not path.is_file() or path.stat().st_size > config.SIGNATURE_MAX_BYTES:
+        if not path.is_file() or path.stat().st_size > limit:
             return ""
         data = path.read_bytes()
     except OSError:
         return ""
-    return base64.b64encode(data).decode("ascii") if config.valid_signature(data) else ""
+    return base64.b64encode(data).decode("ascii") if config.valid_signature(data, limit) else ""
+
+
+def _restore_picture(encoded: str, path: Path, limit: int) -> bool:
+    """A picture from a backup put back, or left out when it does not pass the gate."""
+    if not encoded:
+        return False
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    if not config.valid_signature(data, limit):
+        return False
+    config.write_private(path, data)
+    return True
 
 
 @router.get("/settings/export")
@@ -575,14 +775,20 @@ def export_settings() -> Response:
     """Download everything app-wide that isn't a case, so another machine can be
     set up identically (POST /settings/import).
 
-    Four things in one: portable settings, templates.json, the signature logo
-    base64-encoded, and the icon library, each icon's PNG base64-encoded. It carries the user's own API keys by design — it's a
-    local download of secrets that already live in their workspace.
+    Six things in one: portable settings, templates.json, the signature logo (with
+    the picture a framed one was drawn from), the website's own logo and the
+    handwritten signature reports print, each base64-encoded, and the icon
+    library, each icon's PNG base64-encoded. It carries the user's own API keys by
+    design — it's a local download of secrets that already live in their workspace.
 
     Deliberately absent: export destinations (absolute paths chosen on this
     machine), how much the 3D views draw (this machine's graphics card), the
     half-written Copernicus layer in the picker,
-    ``cookies.txt`` (a live login session), the cases themselves
+    ``cookies.txt`` (a live login session), ``publishing.json`` (the WordPress
+    application password, the GitHub token and the Cloudflare API token: live
+    credentials stay on the machine that made them, while the site's address, the
+    username, the GitHub account, repository and branch, and the Cloudflare account
+    ID and site tag travel), the cases themselves
     (portable folders already), the extension folder the app owns
     (``config.extension_dir()`` — those are this build's own bundled bytes, and
     the new machine's Install button writes its own copy, which the browser has
@@ -604,6 +810,10 @@ def export_settings() -> Response:
         "settings": portable_settings,
         "templates": config.load_templates(),
         "signature_png": _signature_b64(),
+        # the picture a framed logo was drawn from, so it can be framed again there
+        "logo_original_png": _signature_b64(config.logo_original_path()),
+        "site_logo_png": _signature_b64(config.site_logo_path()),
+        "report_signature_png": _signature_b64(config.report_signature_path(), config.REPORT_SIGNATURE_MAX_BYTES),
         "icons": iconlibrary.backup(),
     }
     payload = json.dumps(bundle, indent=2, ensure_ascii=False)
@@ -702,6 +912,30 @@ class ImportedDownloadCookies(BaseModel):
         return self
 
 
+HexColour = Annotated[str, Field(pattern=r"^#[0-9a-f]{6}$")]
+
+
+class LogoLook(BaseModel):
+    """How the logo editor framed the logo (``frontend/src/lib/logoLook.js``).
+
+    The browser draws it, the server only keeps it. Radius, border and padding are
+    shares of the drawn logo's short side; zoom and the offsets count in the
+    picture's own box.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    shape: Literal["rectangle", "rounded", "circle"] = "rectangle"
+    radius: float = Field(default=0.2, ge=0, le=0.5)
+    border: float = Field(default=0, ge=0, le=0.15)
+    colour: HexColour = "#ffffff"
+    fill: str = Field(default="", pattern=r"^$|^#[0-9a-f]{6}$")
+    padding: float = Field(default=0, ge=0, le=0.25)
+    zoom: float = Field(default=1, ge=0.5, le=4)
+    x: float = Field(default=0, ge=-1, le=1)
+    y: float = Field(default=0, ge=-1, le=1)
+
+
 class ImportedSettings(BaseModel):
     """Validated, canonical subset of a settings backup.
 
@@ -742,20 +976,158 @@ class ImportedSettings(BaseModel):
     )
     map_sync: bool = True
     capture_scale_north: bool = False
-    proof_place_auto: bool = True
+    capture_layers: bool = False
     post_mention: str = Field(default=DEFAULT_POST_MENTION, max_length=280)
+    # None is not chosen yet, as a backup from before it says by leaving it out
+    post_mention_bluesky: str | None = Field(default=None, max_length=280)
     post_target: str = DEFAULT_POST_TARGET
     post_template: str = DEFAULT_POST_TEMPLATE
+    post_kind_templates: dict[str, Any] = Field(default_factory=dict, max_length=16)
+    proof_template: str = DEFAULT_PROOF_TEMPLATE
+    proof_scene_plays: bool = True
     post_prefill: bool = True
+    post_alt_text: bool = False
     reverse_prefill: bool = True
+    support_heartbeat: bool = True
     signature_handle: str = Field(default=DEFAULT_SIGNATURE_HANDLE, max_length=64)
+    report_name: str = Field(default="", max_length=REPORT_TEXT_MAX)
+    report_role: str = Field(default="", max_length=REPORT_TEXT_MAX)
+    report_organisation: str = Field(default="", max_length=REPORT_TEXT_MAX)
+    report_site: str = Field(default="", max_length=REPORT_TEXT_MAX)
+    report_credit_azimut: bool = False
+    # the analyst's website: each part read as Settings reads it, so one this build cannot read is
+    # none rather than a refused backup
+    site_title: str = Field(default="", max_length=SITE_TITLE_MAX)
+    site_tagline: str = Field(default="", max_length=SITE_TAGLINE_MAX)
+    site_credit_azimut: bool = True
+    site_stats: str = ""
+    site_stats_code: str = Field(default="", max_length=64)
+    site_stats_token: str = Field(default="", max_length=128)
+    site_stats_account: str = Field(default="", max_length=64)
+    site_stats_tag: str = Field(default="", max_length=64)
+    site_stats_tag_from: str = Field(default="", max_length=128)
+    github_categories: list[str] = Field(default_factory=list, max_length=100)
+    github_categories_added: list[str] = Field(default_factory=list, max_length=100)
+    # what each note style carries: only what differs from Azimut's own, read the way
+    # the app reads its own (a value this build cannot read keeps Azimut's)
+    note_styles: dict[str, Any] = Field(default_factory=dict, max_length=16)
     ingest_token: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]*$")
     update_check_on_start: bool = True
     update_dismissed_version: str = Field(default="", max_length=64)
+    update_auto_download: bool = False
     tour: str = Field(default="", pattern=TOUR_PATTERN)
     whats_new_seen: str = Field(default="", max_length=64)
     find_beta_seen: bool = False
     download_cookies: ImportedDownloadCookies = Field(default_factory=ImportedDownloadCookies)
+    logo_look: LogoLook | None = None
+    # the WordPress site a note is sent to and its user; the password never travels
+    wordpress_site: str = Field(default="", max_length=notes_wordpress.MAX_ADDRESS + 20)
+    wordpress_user: str = Field(default="", max_length=notes_wordpress.MAX_USER + 20)
+
+    @field_validator("wordpress_site")
+    @classmethod
+    def readable_wordpress_site(cls, value: str) -> str:
+        """An address Settings would refuse reads as none rather than failing the backup."""
+        try:
+            return notes_wordpress.site_address(value)
+        except notes_wordpress.WordPressError:
+            return ""
+
+    @field_validator("wordpress_user")
+    @classmethod
+    def readable_wordpress_user(cls, value: str) -> str:
+        try:
+            return notes_wordpress.user_name(value)
+        except notes_wordpress.WordPressError:
+            return ""
+
+    # the GitHub repository a web folder is published to; the token never travels
+    github_account: str = Field(default="", max_length=60)
+    github_repo: str = Field(default=githubpages.DEFAULT_REPO, max_length=120)
+    github_branch: str = Field(default=githubpages.DEFAULT_BRANCH, max_length=120)
+    github_site: str = Field(default="", max_length=notes_web.MAX_ADDRESS + 20)
+
+    @field_validator("github_account")
+    @classmethod
+    def readable_github_account(cls, value: str) -> str:
+        """A name GitHub would refuse reads as none rather than failing the backup."""
+        try:
+            return githubpages.account_name(value)
+        except githubpages.GitHubError:
+            return ""
+
+    @field_validator("github_repo")
+    @classmethod
+    def readable_github_repo(cls, value: str) -> str:
+        try:
+            return githubpages.repository_name(value) or githubpages.DEFAULT_REPO
+        except githubpages.GitHubError:
+            return githubpages.DEFAULT_REPO
+
+    @field_validator("github_branch")
+    @classmethod
+    def readable_github_branch(cls, value: str) -> str:
+        try:
+            return githubpages.branch_name(value) or githubpages.DEFAULT_BRANCH
+        except githubpages.GitHubError:
+            return githubpages.DEFAULT_BRANCH
+
+    @field_validator("github_site")
+    @classmethod
+    def readable_github_site(cls, value: str) -> str:
+        try:
+            return notes_web.address(value)
+        except notes_web.NotesWebError:
+            return ""
+
+    @field_validator("github_categories", "github_categories_added", mode="before")
+    @classmethod
+    def readable_github_categories(cls, value: Any) -> Any:
+        return site_engine.categories_read(value)
+
+    @field_validator("site_title", "site_tagline", mode="before")
+    @classmethod
+    def readable_site_line(cls, value: Any) -> Any:
+        return _one_line(value)
+
+    @field_validator("site_stats")
+    @classmethod
+    def readable_site_stats(cls, value: str) -> str:
+        return value if value in site_engine.STATS else ""
+
+    @field_validator("site_stats_code")
+    @classmethod
+    def readable_site_stats_code(cls, value: str) -> str:
+        code = value.strip().lower()
+        return code if site_engine.COUNTER_CODE.match(code) else ""
+
+    @field_validator("site_stats_token", "site_stats_tag_from")
+    @classmethod
+    def readable_site_stats_token(cls, value: str) -> str:
+        token = value.strip()
+        return token if site_engine.BEACON_TOKEN.match(token) else ""
+
+    @field_validator("site_stats_account", "site_stats_tag")
+    @classmethod
+    def readable_cloudflare_id(cls, value: str) -> str:
+        return site_engine.cloudflare_id(value)
+
+    @field_validator("note_styles", mode="before")
+    @classmethod
+    def readable_note_styles(cls, value: Any) -> Any:
+        """Styles' defaults this build reads, the rest Azimut's own, rather than failing the backup."""
+        return notelook.saved_styles(value)
+
+    @field_validator("logo_look", mode="before")
+    @classmethod
+    def readable_logo_look(cls, value: Any) -> Any:
+        """A look this build cannot read leaves the logo plain rather than failing the backup."""
+        if value is None:
+            return None
+        try:
+            return LogoLook.model_validate(value)
+        except ValueError:
+            return None
 
     @field_validator("analyzers", mode="before")
     @classmethod
@@ -809,6 +1181,16 @@ class ImportedSettings(BaseModel):
     def strip_short_text(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("post_mention_bluesky")
+    @classmethod
+    def strip_chosen_mention(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator(*REPORT_KEYS, mode="before")
+    @classmethod
+    def report_one_line(cls, value: Any) -> Any:
+        return _one_line(value)
+
     @field_validator("post_target")
     @classmethod
     def known_target(cls, value: str) -> str:
@@ -822,11 +1204,17 @@ class ImportedSettings(BaseModel):
         """
         return value if value in config.POST_TARGETS else DEFAULT_POST_TARGET
 
-    @field_validator("post_template")
+    @field_validator("post_template", "proof_template")
     @classmethod
     def readable_template_id(cls, value: str) -> str:
         """An id no template carries reads as none rather than failing the backup."""
-        return value if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) else DEFAULT_POST_TEMPLATE
+        return value if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) else ""
+
+    @field_validator("post_kind_templates", mode="before")
+    @classmethod
+    def readable_kind_templates(cls, value: Any) -> dict[str, str]:
+        """Each kind's default read as the live route reads it, the unreadable left out."""
+        return _kind_templates(value)
 
 
 class ImportedIcon(BaseModel):
@@ -839,6 +1227,8 @@ class ImportedIcon(BaseModel):
     mode: Literal["disc", "image"] = "image"
     aliases: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=iconlibrary.MAX_ALIASES)
     png_base64: str = Field(max_length=iconlibrary.MAX_BACKUP_B64)
+    #: Its vector copy, cleaned again through the allowlist an import's goes through.
+    svg: str = Field(default="", max_length=iconvector.MAX_SOURCE_BYTES)
 
 
 class ImportIn(BaseModel):
@@ -856,6 +1246,12 @@ class ImportIn(BaseModel):
     # megabytes-long field only to reject it is work an untrusted body shouldn't
     # get. The decoded bytes then face config.valid_signature().
     signature_png: str = Field(default="", max_length=SIGNATURE_B64_MAX_CHARS)
+    #: The picture a framed logo was drawn from, bounded and gated as the logo.
+    logo_original_png: str = Field(default="", max_length=SIGNATURE_B64_MAX_CHARS)
+    #: The website's own logo, bounded and gated as the logo is.
+    site_logo_png: str = Field(default="", max_length=SIGNATURE_B64_MAX_CHARS)
+    #: The handwritten signature reports print, bounded and gated the same way.
+    report_signature_png: str = Field(default="", max_length=REPORT_SIGNATURE_B64_MAX_CHARS)
     #: The icon library, each picture re-encoded as an import would be (`iconlibrary.restore`).
     icons: list[ImportedIcon] = Field(default_factory=list, max_length=iconlibrary.MAX_ICONS)
 
@@ -867,6 +1263,8 @@ def import_settings(body: ImportIn) -> dict[str, Any]:
     # would unpair this one, and its extension would stop with no word why.
     if not canonical.get("ingest_token"):
         canonical.pop("ingest_token", None)
+    # The logo's frame travels with the logo it drew, below, never on its own.
+    logo_look = canonical.pop("logo_look", None)
     applied = sorted(canonical)
 
     def apply(settings: dict[str, Any]) -> None:
@@ -891,21 +1289,24 @@ def import_settings(body: ImportIn) -> dict[str, Any]:
                 restored[kind] = kept + list(incoming.values())
             config.save_templates(restored)
 
-    # A malformed logo is dropped rather than failing the whole restore: the keys
-    # and presets are the valuable part, and the user can re-upload a PNG.
-    signature = False
-    if body.signature_png:
-        try:
-            data = base64.b64decode(body.signature_png, validate=True)
-        except (ValueError, binascii.Error):
-            data = b""
-        if config.valid_signature(data):
-            path = config.signature_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-            signature = True
+    # A malformed logo or signature is dropped rather than failing the whole
+    # restore: the keys and presets are the valuable part, and the user can
+    # re-upload a PNG.
+    signature = _restore_picture(body.signature_png, config.signature_path(), config.SIGNATURE_MAX_BYTES)
+    if signature:
+        # A backup without the original holds a logo as picked: this machine's
+        # original and frame belong to the logo just replaced.
+        original = _restore_picture(body.logo_original_png, config.logo_original_path(), config.SIGNATURE_MAX_BYTES)
+        if not original:
+            config.logo_original_path().unlink(missing_ok=True)
+        _set_logo_look(logo_look if original else None)
+    site_logo = _restore_picture(body.site_logo_png, config.site_logo_path(), config.SIGNATURE_MAX_BYTES)
+    report_signature = _restore_picture(
+        body.report_signature_png, config.report_signature_path(), config.REPORT_SIGNATURE_MAX_BYTES
+    )
     icons = iconlibrary.restore([icon.model_dump() for icon in body.icons]) if body.icons else 0
-    return {"imported": applied, "templates": templates, "signature": signature, "icons": icons}
+    return {"imported": applied, "templates": templates, "signature": signature, "site_logo": site_logo,
+            "report_signature": report_signature, "icons": icons}
 
 
 @router.post("/settings/keys/{provider}/status")
@@ -1009,17 +1410,29 @@ def _wmts_error(body: str) -> str:
 # ---- signature: the analyst's logo, stamped onto proofs they choose to sign ---
 
 
+# The logo changes at a fixed address: without this, a browser keeps the one it
+# read first for a while, and a proof or a plate goes on drawing it.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+def _logo_rev() -> str:
+    """A token that changes whenever the logo does, for the address tools read it at."""
+    try:
+        return str(config.signature_path().stat().st_mtime_ns)
+    except OSError:
+        return ""
+
+
 @router.get("/settings/signature.png")
 def get_signature() -> FileResponse:
     path = config.signature_path()
     if not path.is_file():
         raise HTTPException(status_code=404, detail="no signature saved")
-    return FileResponse(path, media_type="image/png")
+    return FileResponse(path, media_type="image/png", headers=NO_CACHE)
 
 
-@router.post("/settings/signature")
-async def put_signature(file: UploadFile) -> dict[str, Any]:
-    """Replace the stored logo. PNG only, and small — see config.PNG_MAGIC."""
+async def _read_logo(file: UploadFile) -> bytes:
+    """A logo picture's bytes: PNG only, and small — see config.PNG_MAGIC."""
     data = await file.read(config.SIGNATURE_MAX_BYTES + 1)
     if len(data) > config.SIGNATURE_MAX_BYTES:
         raise HTTPException(
@@ -1029,16 +1442,127 @@ async def put_signature(file: UploadFile) -> dict[str, Any]:
     # sniff the bytes rather than trust the filename or the browser's content-type
     if not config.valid_signature(data):
         raise HTTPException(status_code=422, detail="signature must be a PNG image")
-    path = config.signature_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    return data
+
+
+def _logo_look(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """The look the logo was framed with, while its original is still kept.
+
+    Without the original there is nothing to frame again, and handing the look
+    back would have the editor draw a second frame over the first.
+    """
+    raw = settings.get("logo_look")
+    if not raw or not config.logo_original_path().is_file():
+        return None
+    try:
+        return LogoLook.model_validate(raw).model_dump()
+    except ValueError:
+        return None
+
+
+def _set_logo_look(look: dict[str, Any] | None) -> None:
+    def apply(settings: dict[str, Any]) -> None:
+        settings["logo_look"] = look
+
+    config.update_settings(apply)
+
+
+@router.post("/settings/signature")
+async def put_signature(
+    file: UploadFile,
+    original: UploadFile | None = None,
+    look: str | None = Form(default=None, max_length=2000),
+) -> dict[str, Any]:
+    """Replace the stored logo.
+
+    With a ``look``, ``file`` is the logo the editor drew and ``original`` the
+    picture it was drawn from, kept so the next edit starts from it again rather
+    than framing the frame. Without one, the logo is the picture as picked and no
+    original is kept.
+    """
+    data = await _read_logo(file)
+    framed: LogoLook | None = None
+    source: bytes | None = None
+    if look is not None:
+        try:
+            framed = LogoLook.model_validate_json(look)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="the logo's frame does not read") from None
+        if original is None:
+            raise HTTPException(status_code=422, detail="a framed logo needs the picture it was drawn from")
+        source = await _read_logo(original)
+    if source is not None:
+        config.write_private(config.logo_original_path(), source)
+    else:
+        config.logo_original_path().unlink(missing_ok=True)
+    config.write_private(config.signature_path(), data)
+    _set_logo_look(framed.model_dump() if framed else None)
     return {"signature": True}
+
+
+@router.get("/settings/logo-original.png")
+def get_logo_original() -> FileResponse:
+    """The picture a framed logo was drawn from, for the logo editor to start again."""
+    path = config.logo_original_path()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="the logo is not framed")
+    return FileResponse(path, media_type="image/png", headers=NO_CACHE)
 
 
 @router.delete("/settings/signature")
 def delete_signature() -> dict[str, Any]:
     config.signature_path().unlink(missing_ok=True)
+    config.logo_original_path().unlink(missing_ok=True)
+    _set_logo_look(None)
     return {"signature": False}
+
+
+# ---- the website's own logo: its pages carry it, else the Publishing logo ----------
+
+
+@router.post("/settings/site-logo")
+async def put_site_logo(file: UploadFile) -> dict[str, Any]:
+    """Give the website a logo of its own. PNG only, and small, as the logo is."""
+    config.write_private(config.site_logo_path(), await _read_logo(file))
+    return {"site_logo": True}
+
+
+@router.delete("/settings/site-logo")
+def delete_site_logo() -> dict[str, Any]:
+    """Back to the Publishing logo."""
+    config.site_logo_path().unlink(missing_ok=True)
+    return {"site_logo": False}
+
+
+@router.get("/settings/site-logo.png")
+def get_site_logo() -> Response:
+    """The logo the website uses now: its own, else the Publishing logo."""
+    found = config.site_logo()
+    if found is None:
+        raise HTTPException(status_code=404, detail="no logo for the site")
+    return Response(content=found[0], media_type="image/png", headers=NO_CACHE)
+
+
+# ---- the handwritten signature a report prints (azimut:my-signature) ----------
+
+
+@router.post("/settings/report-signature")
+async def put_report_signature(file: UploadFile) -> dict[str, Any]:
+    """Replace the handwritten signature reports print. PNG only, and small."""
+    limit = config.REPORT_SIGNATURE_MAX_BYTES
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail=f"signature must be under {limit // 1024 // 1024} MB")
+    if not config.valid_signature(data, limit):
+        raise HTTPException(status_code=422, detail="signature must be a PNG image")
+    config.write_private(config.report_signature_path(), data)
+    return {"report_signature": True}
+
+
+@router.delete("/settings/report-signature")
+def delete_report_signature() -> dict[str, Any]:
+    config.report_signature_path().unlink(missing_ok=True)
+    return {"report_signature": False}
 
 
 # ---- cookies.txt: the fallback login source where reading the browser can't --
@@ -1104,15 +1628,50 @@ def check_app_update(check: bool = False) -> dict[str, Any]:
     workspace that stays put, or a pip install that has its own command.
     """
     install = {**updates.install(), "workspace": str(config.workspace_root())}
+    # where the one-click update stands: read from this process, never the network
+    self_update = selfupdate.status()
     if not check:
         return {
             "current": __version__,
             "latest": None,
             "update_available": False,
             "install": install,
+            "self_update": self_update,
         }
     asset = updates.asset_name() if install["kind"] == "binary" else None
-    return {**updates.check(__version__, asset=asset), "install": install}
+    return {**updates.check(__version__, asset=asset), "install": install, "self_update": self_update}
+
+
+class PrepareIn(BaseModel):
+    tag: str = Field(max_length=32)
+    # Try again: a release that failed in this run is otherwise left alone until the next start
+    retry: bool = False
+
+
+@router.post("/settings/update/prepare")
+def prepare_app_update(body: PrepareIn) -> dict[str, Any]:
+    """Fetch, check and try a newer release beside the binary. Installs nothing.
+
+    Only with Download new versions automatically ticked: the box is the analyst's
+    say-so for this download, and the server holds to it whoever asks."""
+    if config.load_settings().get("update_auto_download") is not True:
+        raise HTTPException(status_code=409, detail="Download new versions automatically is off.")
+    try:
+        return selfupdate.prepare(body.tag, retry=body.retry)
+    except selfupdate.UpdateRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/settings/update/install")
+def install_app_update() -> dict[str, Any]:
+    """Install the prepared release: the server stops, the binary is swapped and starts
+    again on the same port. The tab waits for /api/health to name the new version."""
+    from .. import server as server_module
+
+    try:
+        return selfupdate.install(server_module.SERVE_PORT or 0)
+    except selfupdate.UpdateRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/settings/diagnostics")

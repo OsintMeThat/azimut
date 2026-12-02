@@ -74,14 +74,39 @@ jobs:
           assert static, "wheel is missing azimut/static/** — did the frontend build run?"
           required = {
               "azimut/assets/fonts/NotoSerif-Regular.ttf",
+              "azimut/assets/fonts/NotoSans-Italic.ttf",
+              "azimut/assets/fonts/Literata-Regular.ttf",
+              "azimut/assets/fonts/IBMPlexSans-Regular.ttf",
               "azimut/assets/fonts/APACHE-2.0.txt",
               "azimut/assets/fonts/OFL.txt",
+              "azimut/assets/fonts/Literata-OFL.txt",
+              "azimut/assets/fonts/IBMPlexSans-OFL.txt",
               "azimut/assets/fonts/BITSTREAM-VERA.txt",
               "azimut/assets/fonts/README.md",
+              "azimut/engine/notes_html_assets/reader.css",
+              "azimut/engine/notes_html_assets/reader.js",
+              "azimut/engine/notes_html_assets/reader.map.css",
+              "azimut/engine/notes_html_assets/reader.map.js",
+              "azimut/engine/notes_html_assets/reader.mapset.css",
+              "azimut/engine/notes_html_assets/reader.chart.css",
+              "azimut/engine/notes_html_assets/reader.infographic.css",
+              "azimut/engine/notes_html_assets/reader.table.css",
+              "azimut/engine/notes_html_assets/reader.post.css",
+              "azimut/engine/notes_html_assets/reader.columns.css",
+              "azimut/engine/notes_html_assets/markers.json",
+              "azimut/engine/notes_html_assets/reader.live.js",
+              "azimut/engine/notes_html_assets/reader.live.css",
+              # MapLibre's own build, which a web folder's live map loads from the folder
+              "azimut/static/vendor/maplibre/maplibre-gl.js",
+              "azimut/static/vendor/maplibre/maplibre-gl-shared.js",
+              "azimut/static/vendor/maplibre/maplibre-gl-worker.js",
+              "azimut/static/vendor/maplibre/maplibre-gl.css",
+              "azimut/static/vendor/maplibre/LICENSE.txt",
+              "azimut/static/vendor/maplibre/VERSION",
           }
           missing = sorted(required - names)
-          assert not missing, f"wheel is missing PDF font assets: {missing}"
-          print(f"{whl}: {len(static)} static files and PDF font assets bundled")
+          assert not missing, f"wheel is missing PDF and HTML report assets: {missing}"
+          print(f"{whl}: {len(static)} static files, PDF fonts and HTML report assets bundled")
           PY
       - uses: actions/upload-artifact@v7
         with:
@@ -104,7 +129,9 @@ jobs:
             asset: azimut-linux-x86_64
             ffmpeg_target: linux-x86_64
           - os: windows-latest
-            asset: azimut-windows-x86_64.exe
+            # the name Windows users download and pin; the one-click update finds
+            # its own file by these names, so they never change (engine/updates.py)
+            asset: Azimut.exe
             ffmpeg_target: windows-x86_64
           - os: macos-latest
             asset: azimut-macos-arm64
@@ -150,10 +177,22 @@ jobs:
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            mv dist-bin/azimut.exe "dist-bin/${{ matrix.asset }}"
+            # through another name: azimut.exe to Azimut.exe only changes case,
+            # which a case-blind file system can take for the same file
+            mv dist-bin/azimut.exe dist-bin/renaming.exe
+            mv dist-bin/renaming.exe "dist-bin/${{ matrix.asset }}"
           else
             mv dist-bin/azimut "dist-bin/${{ matrix.asset }}"
           fi
+      # The digest the release's copy is signed against (scripts/release_signing.py):
+      # printed by the job that built it, whose log no later job of the run can rewrite,
+      # so a publish step that swapped the file would be caught before the signature.
+      - name: Record the binary's digest
+        shell: bash
+        run: >-
+          uv run --no-sync python -c "import hashlib, sys;
+          print('AZIMUT-SHA256', sys.argv[1], hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest())"
+          "${{ matrix.asset }}" "dist-bin/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
@@ -177,7 +216,7 @@ jobs:
           test "$(find artifacts/dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find artifacts/dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           test -s artifacts/azimut-linux-x86_64/azimut-linux-x86_64
-          test -s artifacts/azimut-windows-x86_64.exe/azimut-windows-x86_64.exe
+          test -s artifacts/Azimut.exe/Azimut.exe
           test -s artifacts/azimut-macos-arm64/azimut-macos-arm64
 
   release:

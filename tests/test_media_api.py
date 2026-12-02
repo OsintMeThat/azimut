@@ -431,6 +431,41 @@ def test_a_capture_is_a_file_the_case_produced_itself(client):
     assert page["facets"]["made_here_count"] == 2
 
 
+#: How a file the analyst gathered enters the case: brought in by hand (dropped,
+#: picked or pasted), downloaded, or found already in the folder. Every other route
+#: a file arrives by is the app's own work.
+COLLECTED_ROUTES = {"upload", "clipboard", "download", "manual"}
+
+
+def test_every_route_a_file_arrives_by_is_collected_or_a_working_file(client):
+    """Drift gate. A tool filing a picture of its own stamps its route on the file,
+    and the route has to be in `links.PRODUCED_HERE`, or the picture lands among what
+    the case collected. A note's Add filing a Map plate page or a Timeline reading
+    once did just that. The full case holds a file from every tool, so a new route
+    fails here until it is sorted into one of the two."""
+    import fullcase
+
+    from azimut.engine import links as link_engine
+
+    full = fullcase.build_full_case(client)
+    url = f"/api/cases/{full.case_id}/media/page"
+    everything = client.get(url, params={"limit": 500}).json()
+    assert everything["total"] == len(everything["items"])
+    routes = {(item.get("source") or {}).get("type") for item in everything["items"]}
+    assert not routes - COLLECTED_ROUTES - set(link_engine.PRODUCED_HERE), (
+        "sort each new route into COLLECTED_ROUTES or links.PRODUCED_HERE"
+    )
+
+    collected = client.get(url, params={"limit": 500, "collected_only": "true"}).json()
+    kept = {item["path"]: (item.get("source") or {}).get("type") for item in collected["items"]}
+    assert set(kept.values()) <= COLLECTED_ROUTES
+    # the two a note's Add files, by name
+    assert full.map_plate_figure not in kept and full.reading_figure not in kept
+    held = {item["path"] for item in everything["items"]} - set(kept)
+    assert {full.map_plate_figure, full.reading_figure} <= held
+    assert collected["facets"]["made_here_count"] == len(held)
+
+
 def test_the_switch_reads_how_a_file_entered_not_everything_true_about_it(client):
     """Dedupe hands back the entity that is already there, and its row with it. Bytes
     that arrived as an upload stay on the collected side even once Inspect produces
@@ -730,7 +765,8 @@ def test_media_rename_recovers_after_files_moved_before_database_update(client, 
     assert not case.resolve_inside(item["path"]).exists()
 
     monkeypatch.setattr(Case, "replace_path_references", real_replace)
-    media_engine.recover_media_rename(case)
+    # the next open of the case finishes it
+    case = Case.open(cid)
 
     recovered = media_engine.read_item(case, "media/After.png")
     assert recovered["title"] == "After"
@@ -1169,6 +1205,44 @@ def test_gallery_dl_fallback_downloads_single_image(client, monkeypatch):
         ("download", "https://x.com/u/status/1"),
     ]
 
+
+
+@pytest.mark.parametrize("words", ["", "Impact on the substation"])
+def test_gallery_dl_download_of_an_x_post_takes_missing_words_from_x(client, monkeypatch, words):
+    """X's newer answer keeps a post's words where gallery-dl 1.32.21 does not look, so its
+    `content` came back empty: the download takes X's embed read's words for its title and
+    description, asked once though the post is listed then downloaded, never when
+    gallery-dl had them."""
+    import httpx
+
+    from azimut.engine import media as media_engine
+    from azimut.engine import xwords
+    from azimut.workspace import Case
+
+    cid = client.post("/api/cases", json={"name": "XWords"}).json()["id"]
+    case = Case.open(cid)
+    _install_failing_ydl(monkeypatch)
+    asked = []
+
+    def embed(request):
+        asked.append(request)
+        return httpx.Response(200, json={"__typename": "Tweet", "id_str": "1990000000000000009",
+                                         "text": "Impact on the substation https://t.co/pic",
+                                         "entities": {"media": [{"url": "https://t.co/pic"}]}})
+
+    real = xwords.client
+    monkeypatch.setattr(xwords, "client", lambda transport=None: real(httpx.MockTransport(embed)))
+    monkeypatch.setattr(xwords, "_said", {})
+    items = [("https://pbs.twimg.com/media/abc.jpg", {
+        "category": "twitter", "tweet_id": 1990000000000000009, "filename": "abc", "extension": "jpg",
+        "content": words, "author": {"nick": "someone"}, "date": "2024-05-01 12:34:56",
+    })]
+    _install_fake_gallery_dl(monkeypatch, items)
+
+    result = media_engine.download_url(case, "https://x.com/u/status/1990000000000000009")
+    assert result["item"]["title"] == "Impact on the substation"
+    assert result["item"]["source"]["description"] == "Impact on the substation"
+    assert len(asked) == (0 if words else 1)
 
 
 def test_ytdlp_failure_does_not_print_to_the_terminal(client, monkeypatch, capsys, caplog):

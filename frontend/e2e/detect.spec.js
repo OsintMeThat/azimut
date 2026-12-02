@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { awaitMapReady, installAppFixture, restingCamera } from './app.fixture.js';
+import { awaitMapReady, expectPostKind, installAppFixture, restingCamera } from './app.fixture.js';
 
 const recipe = { id: 'change', name: 'Surface change', method: 'surface', phenomenon: 'Surface change',
   colour: '#f6a81a', style: 'both', parameters: { sensitivity: 60, min_area: 0, max_area: 0,
@@ -47,7 +47,7 @@ async function openDetect(page, withRun = false, withRoutine = false, twoRuns = 
     { id: 'esri-world-imagery', label: 'Esri World Imagery', url: 'https://tiles.invalid/{z}/{x}/{y}.png',
       imagery: true, max_zoom: 19, tile_size: 256, attribution: 'Browser fixture' },
     { id: 'sentinel2', label: 'Copernicus Sentinel-2', url: 'https://tiles.invalid/{z}/{x}/{y}.png',
-      imagery: true, max_zoom: 19, tile_size: 256, attribution: 'Copernicus Sentinel data' },
+      imagery: true, max_zoom: 19, tile_size: 256, attribution: 'Contains modified Copernicus Sentinel data' },
   ] }));
   await page.route('**/api/satellite/sentinel/**', (route) => {
     calls.push(route.request().url()); return route.fulfill({ json: { dates: [] } });
@@ -121,7 +121,7 @@ test('the Saved colour square recolours the routine and its map overlay', async 
   await colour.fill('#eab308');
   await expect(colour).toHaveValue('#eab308');
   await expect(page.locator('.analysis-overlay > path').first()).toHaveAttribute('stroke', '#eab308');
-  await expect(page.locator('.fold[aria-expanded="true"]')).toBeVisible();
+  await expect(page.locator('.fold[aria-expanded="false"]')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -504,6 +504,38 @@ test('review adds a manual point and uses the standard pin dialog', async ({ pag
   await pin.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Routines', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Imagery provider', exact: true })).toContainText('Esri World Imagery');
+  expect(errors).toEqual([]);
+});
+
+test('a pin goes To Post with its picture, and the run offers its pins too', async ({ page }) => {
+  const { errors, run } = await openDetect(page, true);
+  // the first candidate was pinned: its place holds the picture the pin filed
+  Object.assign(run.results[0], { review: 'kept', entity_id: 'place-1', title: 'Burnt hangar', description: 'Scorched roof' });
+  await page.route('**/api/cases/*/entities/place-1/chain', (route) => route.fulfill({ json: {
+    entity: { id: 'place-1', type: 'place', label: 'Burnt hangar', attrs: { evidence: 'media/Burnt hangar.png' } }, links: [] } }));
+  await page.route('**/files/*/media/Burnt*', (route) => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="100%" height="100%" fill="#30352b"/></svg>' }));
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
+  await page.getByRole('button', { name: /^North site pass/ }).click();
+  const foot = page.locator('.review-actions');
+  await expect(foot).toContainText('Kept as a pin in this case');
+  // the run's head carries its pins too, saying how many
+  await expect(page.locator('.run-acts').getByRole('button', { name: 'To Post' })).toHaveAttribute('title', 'A free post with the pinned picture');
+  await foot.getByRole('button', { name: 'To Post' }).click();
+  await expectPostKind(page, 'Free post');
+  await expect(page.locator('.first-media .attach-chip a')).toHaveText('Burnt hangar.png');
+  await expect(page.locator('#pc-desc')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('a run with nothing pinned says how to post in place of its To Post', async ({ page }) => {
+  const { errors, run } = await openDetect(page, true);
+  run.results[0].review = 'noted';
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
+  await page.getByRole('button', { name: /^North site pass/ }).click();
+  const acts = page.locator('.run-acts');
+  await expect(acts.getByText('Pin a candidate to post it', { exact: true })).toBeVisible();
+  await expect(acts.getByRole('button', { name: 'To Post' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

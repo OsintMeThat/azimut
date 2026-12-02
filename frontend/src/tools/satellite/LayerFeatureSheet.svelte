@@ -6,7 +6,7 @@
 <script>
   /**
    * What the selected features of a personal layer say, as a sheet of folding
-   * sections: the case item it follows, its status, its sources, a note, its
+   * sections: the case item it follows, the picture its card shows, its status, its sources, a note, its
    * details (group, day, position), then how it is drawn under Look. A folded
    * section says what it holds on its line, so a sheet stays short: only the
    * sections the analyst opens stay open, from one feature to the next.
@@ -21,6 +21,7 @@
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import LayerSelectionStyle from './LayerSelectionStyle.svelte';
   import LayerFeatureWhen from './LayerFeatureWhen.svelte';
+  import LayerPicturePicker from './LayerPicturePicker.svelte';
   import { linesOf } from '../../lib/map/layerHit.js';
   import { facingLabel } from '../../lib/map/turnRing.js';
   import { formatArea, formatDistance, pathLength, polygonArea } from '../../lib/measure.js';
@@ -30,6 +31,7 @@
   import { parseLatLon } from '../../lib/sheetRoles.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { hasHistory, momentLabel, spanLabel, spanOf } from '../../lib/map/layerHistory.js';
+  import { nameMoves, namePlace, nameShown } from '../../lib/map/layerNames.js';
   import { CONFIDENCE_CHOICES, LAYER_HELP as HELP, STATUS_CHOICES } from '../../lib/map/layerHelp.js';
 
   /** `inline` when it opens under its row in the list rather than above the list. */
@@ -133,13 +135,20 @@
   const originSaid = $derived(origin === null ? 'Several' : origin === 'external' ? 'By others' : 'By me');
   const sourcesSaid = $derived([...(one ? form?.links ?? [] : []).map(host), originSaid].join(' · '));
   const noteSaid = $derived(String(form?.description ?? '').replace(/\s+/g, ' ').trim());
+  /** The picture its card shows, as the layer last named it. */
+  const pictured = $derived(one?.properties.picture ? { path: one.properties.picture_path ?? '',
+    label: one.properties.picture_label ?? '', type: one.properties.picture_type ?? '' } : null);
+  const pictureSaid = $derived(form?.picture && form.picture === one?.properties.picture ? pictured.label || 'Untitled' : '');
   const daySaid = $derived(tracked ? '' : one && hasHistory(one) ? spanLabel(spanOf(one)) : day === null ? 'Several days' : day ? momentLabel(day) : '');
   const detailsSaid = $derived([groups.length > 1 ? (group === null ? 'Several groups' : their?.name ?? '') : '', daySaid,
     measured ? measured[1] : position].filter(Boolean).join(' · '));
+  /** A line's or an area's name the map writes: where the analyst put it, or null where the map finds it a place. */
+  const nameHere = $derived(one && nameMoves(one) && nameShown(one.properties, groups.find((option) => option.id === one.properties.group))
+    ? { placed: !!namePlace(one.properties) } : null);
   /** The look rows set on what is picked, said on the folded Look line. */
-  const lookSet = $derived([['marker_size', 'Size'], ['line_width', 'Width'], ['line_dash', 'Dash'], ['line_arrow', 'Arrow'],
+  const lookSet = $derived([...[['marker_size', 'Size'], ['line_width', 'Width'], ['line_dash', 'Dash'], ['line_arrow', 'Arrow'],
     ['area_fill', 'Fill'], ['fill_opacity', 'Strength'], ['label', 'Name'], ['label_size', 'Name size']]
-    .filter(([field]) => (one ? form?.[field] : shared(field, '')) ?? '').map(([, label]) => label));
+    .filter(([field]) => (one ? form?.[field] : shared(field, '')) ?? '').map(([, label]) => label), ...(nameHere?.placed ? ['Name placed'] : [])]);
   /** Its group's features are events, there on their day and fading after it. */
   const inEvents = $derived(!!groups.find((option) => option.id === one?.properties.group)?.events);
   /** Several picked, all events: their one day is said as an event's. */
@@ -179,7 +188,8 @@
 
 <!-- a section's line: its name, and what it holds while it is folded -->
 {#snippet head(id, title, holds, help)}
-  <button type="button" class="fold" aria-expanded={opened.has(id)} data-section={id} title={help} onclick={() => toggle(id)}>
+  <button type="button" class="fold" aria-expanded={opened.has(id)} data-section={id} title={help} onclick={() => toggle(id)}
+    data-guide={id === 'note' ? 'layer.sheet-note' : id === 'sources' ? 'layer.sheet-sources' : undefined}>
     <Icon name={opened.has(id) ? 'chevronDown' : 'chevronRight'} size={11} /><span class="fold-name">{title}</span>
     {#if !opened.has(id) && holds}<span class="fold-holds">{holds}</span>{/if}
   </button>
@@ -190,7 +200,7 @@
     <div class="sheet-head">
       <LayerSelectionStyle {controller} label="Feature style" size={22} regroup={false} disabled={busy} />
       {#if one}
-        <input class="name" aria-label="Feature name" bind:value={form.name} maxlength="300" placeholder="Name"
+        <input class="name" aria-label="Feature name" data-guide="layer.sheet-name" bind:value={form.name} maxlength="300" placeholder="Name"
           onchange={() => controller.saveForm()} onkeydown={blur} />
       {:else}
         <span class="name count">{chosen.length} selected</span>
@@ -235,6 +245,14 @@
             </span>
           </div>
         </div>
+      {/if}
+    {/if}
+
+    {#if one}
+      {@render head('picture', 'Picture', pictureSaid, HELP.picture)}
+      {#if opened.has('picture')}
+        <LayerPicturePicker caseId={controller.editor?.caseId ?? caseState.current?.id} feature={oneKey} name={one.properties.name ?? ''} value={form.picture ?? ''}
+          shown={pictured} disabled={busy} onpick={(id) => set('picture', id)} onopen={onfollowed} />
       {/if}
     {/if}
 
@@ -289,7 +307,7 @@
                 onkeydown={(event) => { if (event.key === 'Enter') addSource(); else if (event.key === 'Escape') { event.stopPropagation(); adding = false; refused = ''; } }}
                 onblur={addSource} />
             {:else if form.links.length < 10}
-              <button type="button" class="add-source" aria-label="Add a source" title="Add the address of a post, a page or a map" onclick={() => (adding = true)}><Icon name="plus" size={11} /> Add</button>
+              <button type="button" class="add-source" aria-label="Add a source" data-guide="layer.sheet-add-source" title="Add the address of a post, a page or a map" onclick={() => (adding = true)}><Icon name="plus" size={11} /> Add</button>
             {/if}
             {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
           </div>
@@ -399,6 +417,13 @@
           <span class="key" title={HELP.nameSize}>Name size</span>
           {@render slider('label_size', 'Name size', [6, 32, 1], 11, (value) => `${value} px`, HELP.nameSize)}
         {/if}
+        {#if nameHere?.placed}
+          <p class="name-place" title={HELP.namePlace}>Name put by hand
+            <button type="button" class="text-act" title={HELP.nameBack} disabled={busy}
+              onclick={() => controller.placeName(one.properties.key, null)}>Back to the middle</button></p>
+        {:else if nameHere}
+          <p class="name-place quiet">Drag the name on the map to move it</p>
+        {/if}
       </div>
     {/if}
   </div>
@@ -457,6 +482,8 @@
   .credit { margin: 5px 0 0; color: var(--text-3); font-size: 10.5px; overflow-wrap: anywhere; }
   .away { margin: 0 0 8px; padding: 4px 7px; border-radius: var(--r-sm); background: var(--bg-1); color: var(--text-2); font-size: 10.5px; line-height: 1.4; }
   .key { color: var(--text-3); font-size: 11px; }
+  .name-place { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); font-size: 10.5px; }
+  .name-place.quiet { color: var(--text-3); }
   .value { display: flex; align-items: center; gap: 4px; min-height: 24px; color: var(--text-1); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
   .value.quiet { color: var(--text-3); }
   select, textarea, .address { width: 100%; min-width: 0; padding: 3px 6px; font-size: var(--fs-xs); border-radius: var(--r-sm); }

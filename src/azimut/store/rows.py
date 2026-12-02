@@ -60,15 +60,34 @@ def _media_search_text(item: dict[str, Any]) -> str:
     ))
 
 
+def replace_paths(value: Any, moved: dict[str, str]) -> Any:
+    """Recursively replace every string equal to a key of ``moved`` by its value, as
+    a value or as a key; never edit prose.
+
+    A key counts because a record can be keyed by a file: a post's descriptions are
+    one per picture (`api/drafts._alt_texts`). A key that lands on one already there
+    takes its place, since a rename only lands on a free path and whatever was kept
+    under it named nothing.
+    """
+    if isinstance(value, str):
+        return moved.get(value, value)
+    if isinstance(value, list):
+        return [replace_paths(item, moved) for item in value]
+    if isinstance(value, dict):
+        kept: dict[Any, Any] = {}
+        renamed: dict[Any, Any] = {}
+        for key, item in value.items():
+            if isinstance(key, str) and key in moved:
+                renamed[moved[key]] = replace_paths(item, moved)
+            else:
+                kept[key] = replace_paths(item, moved)
+        return {**kept, **renamed}
+    return value
+
+
 def _replace_exact(value: Any, old: str, new: str) -> Any:
     """Recursively replace strings equal to ``old``; never edit prose."""
-    if isinstance(value, str):
-        return new if value == old else value
-    if isinstance(value, list):
-        return [_replace_exact(item, old, new) for item in value]
-    if isinstance(value, dict):
-        return {key: _replace_exact(item, old, new) for key, item in value.items()}
-    return value
+    return replace_paths(value, {old: new})
 
 _MEDIA_CATEGORIES = (
     "image",
@@ -109,11 +128,54 @@ _PRODUCED_HERE_SQL = (
     + ")"
 )
 
+def _quoted(types: tuple[str, ...]) -> str:
+    return ", ".join(f"'{type_}'" for type_ in types)
+
+
+#: Media rows nothing leans on, as far as the graph and the entity photos say: the half
+#: of `engine/uses.py` a query can ask. The other half, the records outside the graph,
+#: arrives as the `temp.used_refs` table the caller fills. The rule and why each part
+#: is there is written down in that module; `_graph_leans` is its reading of one link.
+_UNUSED_SQL = (
+    # incoming: anything of the chain, or a confirmed statement or pointer
+    "NOT EXISTS (SELECT 1 FROM links l WHERE l.to_id = media_items.entity_id AND ("
+    f"l.type IN ({_quoted(link_engine.CHAIN_TYPES)}) OR (l.prov_status = 'confirmed'"
+    f" AND l.type <> '{link_engine.SAME_IMAGE_AS}')))"
+    # outgoing: a confirmed statement; its own sources and pointers do not count
+    " AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id = media_items.entity_id"
+    " AND l.prov_status = 'confirmed' AND l.type NOT IN ("
+    f"{_quoted((*link_engine.CHAIN_TYPES, *link_engine.POINTER_TYPES, link_engine.SAME_IMAGE_AS))}))"
+    " AND NOT EXISTS (SELECT 1 FROM entity_images i WHERE i.media_id = media_items.entity_id)"
+    " AND NOT EXISTS (SELECT 1 FROM temp.used_refs u"
+    " WHERE u.ref = media_items.path OR u.ref = media_items.entity_id)"
+)
+
 #: The same question asked of a timeline row ``t``: whether its owner is such a file.
 _PRODUCED_HERE_ROW_SQL = (
     "EXISTS (SELECT 1 FROM media_items produced"
     f" WHERE produced.entity_id = t.owner_id AND {_PRODUCED_HERE_SQL})"
 )
+
+#: A timeline row's owner's attributes when it is a Claim, read for its ``span``
+#: (`_claim_span`), and nothing for every other row.
+_CLAIM_ATTRS_ROW_SQL = "CASE WHEN e.type = 'claim' THEN e.attrs_json END"
+
+
+def _claim_span(attrs_json: str | None) -> dict[str, Any] | None:
+    """Where in a video a Claim's date holds: ``{path, moments}``, or None.
+
+    A dated proof states it on the Claim about its video (`api/proofs.py`), and the
+    file's Time panel prints the moments beside the date.
+    """
+    if not attrs_json or '"span"' not in attrs_json:
+        return None
+    try:
+        span = json.loads(attrs_json).get("span")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(span, dict) or not isinstance(span.get("moments"), list):
+        return None
+    return span
 
 #: Whether the entity ``file`` pictures the ground from above (`FROM_ABOVE`): a
 #: capture, or a file one of those routes made. The Timeline's two file lanes split on it.

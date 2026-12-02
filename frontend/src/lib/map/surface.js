@@ -201,6 +201,7 @@ export function createSurface(engine, { onPopupOpen, onPopupClose, tints = false
   let built = false;
   let openOn = null; // the mark whose card is up, so it can be closed by name
   let card = null; // the open card itself
+  let cardRoom = null; // the room it keeps from the map's edges, when it asked to be kept in view
   let tip = null; // the shared hover reading
   let tipAnchor; // the side it hangs on, which is the one thing it is rebuilt for
   let pointing = false; // this surface is the one holding the pointer cursor
@@ -459,6 +460,30 @@ export function createSurface(engine, { onPopupOpen, onPopupClose, tints = false
     card = popup;
     openOn = shape.id;
     onPopupOpen?.(shape.id);
+    cardRoom = shape.popup.inView ?? null;
+    if (cardRoom) keepInView(popup, cardRoom);
+  }
+
+  /**
+   * A card taller than the room around its mark opens off the map's edge, where its
+   * buttons cannot be reached: the map slides just far enough to show it whole, and
+   * not at all when it fits. A card taller than the map is shown from its top.
+   * `margin` is the room kept free on each side, for whatever floats over the map
+   * there.
+   */
+  function keepInView(popup, margin) {
+    const box = popup.getElement?.()?.getBoundingClientRect?.();
+    const frame = map.getContainer?.()?.getBoundingClientRect?.();
+    if (!box?.height || !frame?.height) return;
+    const { top = 12, right = 12, bottom = 12, left = 12 } = margin === true ? {} : margin;
+    const shift = (start, end, low, high) => {
+      if (start < low) return start - low;
+      if (end > high) return Math.min(end - high, start - low);
+      return 0;
+    };
+    const dx = shift(box.left, box.right, frame.left + left, frame.right - right);
+    const dy = shift(box.top, box.bottom, frame.top + top, frame.bottom - bottom);
+    if (dx || dy) map.panBy([dx, dy], { duration: 200 });
   }
 
   function closeCard() {
@@ -769,6 +794,11 @@ export function createSurface(engine, { onPopupOpen, onPopupClose, tints = false
     /** Close the open card, wherever it is. */
     closePopup() {
       if (openOn != null) closeCard();
+    },
+
+    /** The open card changed height: shown whole again, if it asked to be. */
+    fitCard() {
+      if (card && cardRoom) keepInView(card, cardRoom);
     },
 
     clear() {

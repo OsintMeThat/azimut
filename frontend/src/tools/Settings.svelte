@@ -3,10 +3,12 @@
   import { api } from '../lib/api.js';
   import { toast, prefs, applyPrefs, uiState, updatesState } from '../lib/state.svelte.js';
   import { updateBadges, carryLatest } from '../lib/staleness.js';
+  import { prepareIfTicked } from '../lib/selfUpdateState.svelte.js';
   import {
     templatesState, loadTemplates, saveTemplate, deleteTemplate,
   } from '../lib/state.svelte.js';
-  import { templateFromProof, textSignatureStyle } from '../lib/composer.js';
+  import { textSignatureStyle } from '../lib/composer.js';
+  import { starterData } from '../lib/proofTemplates.js';
   import { templateFromPost } from '../lib/post.js';
   import { formatCoords, parseHomeView } from '../lib/coords.js';
   import { USAGE_LINKS, ECO_MAX_ZOOM } from '../lib/usage.js';
@@ -19,7 +21,7 @@
   import Icon from '../components/Icon.svelte';
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
   import ProofTemplateEditor from '../components/ProofTemplateEditor.svelte';
-  import { DEFAULT_PROOF_FONT } from '../lib/proofFonts.js';
+  import ProofTemplateStarters from '../components/ProofTemplateStarters.svelte';
   import PostTemplateEditor from '../components/PostTemplateEditor.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import ExtensionTab from './settings/ExtensionTab.svelte';
@@ -27,9 +29,11 @@
   import ImageryTab from './settings/ImageryTab.svelte';
   import { ACCOUNT_STEPS } from '../lib/copernicusSetup.js';
   import PublishingTab from './settings/PublishingTab.svelte';
+  import WebsiteTab from './settings/WebsiteTab.svelte';
   import StorageTab from './settings/StorageTab.svelte';
   import SystemTab from './settings/SystemTab.svelte';
   import TemplatesTab from './settings/TemplatesTab.svelte';
+  import FigureTemplateEditor from './settings/FigureTemplateEditor.svelte';
   import IconsTab from './settings/IconsTab.svelte';
   import { iconLibrary } from '../lib/iconLibrary.svelte.js';
 
@@ -37,6 +41,7 @@
   const TABS = [
     { id: 'general', label: 'General', icon: 'sliders' },
     { id: 'publishing', label: 'Publishing', icon: 'edit' },
+    { id: 'website', label: 'Website', icon: 'globe' },
     { id: 'imagery', label: 'Imagery', icon: 'key' },
     { id: 'templates', label: 'Templates', icon: 'layers' },
     { id: 'icons', label: 'Icons', icon: 'star' },
@@ -339,19 +344,18 @@
   let postTarget = $state('x');
   let postPrefill = $state(true);
   let reversePrefill = $state(true);
+  let supportHeartbeat = $state(true); // the heart on Tip, in the top bar, beats now and then
   let updateOnStart = $state(true); // pop a notice on load when a release is out
-  // whether saving a proof files its point as a place, or asks first
-  let proofPlaceAuto = $state(true);
   let mapSync = $state(true); // Satellite, Compare, Detect and Horizon share one camera
   let radarLayer = $state('');
   // a card of the Imagery tab asked for from elsewhere, opened and scrolled to
   let focusCard = $state('');
   // The app-wide logo lives beside settings.json and reaches cases only in proof PNGs.
-  // `sigBust` refreshes the preview after replacement.
+  // `logoLook` is how the logo editor framed it, null for the picture as picked;
+  // every tool reads the logo at `myLogoUrl()`, which changes with it.
   let signature = $state(false);
   let signatureHandle = $state('');
-  let sigBust = $state(0);
-  let sigInput = $state(null);
+  let logoLook = $state.raw(null);
 
   // Move the app's own state between machines: the export writes one JSON file
   // holding settings, templates and the signature logo; the import merges it
@@ -380,7 +384,9 @@
   }
 
   async function importSettings(event) {
-    const file = event.currentTarget.files?.[0];
+    // the event's target is gone once the first await returns: keep the input to clear it after
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text());
@@ -389,18 +395,20 @@
       const restored = [
         `${r.imported.length} setting${r.imported.length === 1 ? '' : 's'}`,
         r.templates ? `${r.templates} template${r.templates === 1 ? '' : 's'}` : null,
-        r.signature ? 'signature' : null,
+        r.signature ? 'logo' : null,
+        r.site_logo ? 'site logo' : null,
+        r.report_signature ? 'signature' : null,
         r.icons ? `${r.icons} icon${r.icons === 1 ? '' : 's'}` : null,
       ].filter(Boolean);
       toast(`Backup restored: ${restored.join(', ')}`, 'ok');
       await load();
       await loadTemplates();
       if (r.icons) iconLibrary.load(true);
-      sigBust += 1; // the logo changed on disk; re-fetch it past the cache
+      prefs.picturesRev += 1; // the logo and the signature changed on disk: ask for them again
     } catch (e) {
       toast(`Could not import the backup: ${e.message}`, 'danger');
     } finally {
-      event.currentTarget.value = '';
+      input.value = '';
     }
   }
 
@@ -449,6 +457,7 @@
     try {
       const fresh = await api.get('/api/settings/update?check=true');
       updatesState.app = fresh;
+      prepareIfTicked(); // the box downloads what a manual check finds, as the startup one does
       if (fresh.error) toast(`Could not reach GitHub: ${fresh.error}`, 'danger');
       else if (!fresh.update_available) toast('Azimut is up to date', 'ok');
     } catch (e) {
@@ -524,6 +533,7 @@
   async function load() {
     const s = await api.get('/api/settings');
     signature = !!s.signature;
+    logoLook = s.logo_look ?? null;
     signatureHandle = s.signature_handle ?? '';
     keys = perProvider((k) => s.api_keys[k.id] ?? '');
     usage = s.usage;
@@ -555,8 +565,8 @@
     postTarget = s.post_target ?? 'x';
     postPrefill = s.post_prefill ?? true;
     reversePrefill = s.reverse_prefill ?? true;
+    supportHeartbeat = s.support_heartbeat ?? true;
     updateOnStart = s.update_check_on_start ?? true;
-    proofPlaceAuto = s.proof_place_auto ?? true;
     mapSync = s.map_sync ?? true;
     radarLayer = s.sentinel1_layer ?? '';
     applyPrefs(s); // the rest of the app reads these live
@@ -578,29 +588,36 @@
     }
   }
 
-  async function uploadSignature(event) {
-    const file = event.currentTarget.files?.[0];
-    if (!file) return;
+  /**
+   * Save what the logo editor made: the logo to print and, when it framed it, the
+   * picture it drew it from and how, so the next edit starts from that picture.
+   * A failure is thrown back for the editor to show, which stays open.
+   */
+  async function saveLogo({ logo, original, look }) {
     const body = new FormData();
-    body.append('file', file);
-    try {
-      await api.post('/api/settings/signature', body);
-      signature = true;
-      sigBust++;
-      toast('Signature saved', 'ok');
-    } catch (e) {
-      toast(`Could not save the signature: ${e.message}`, 'danger');
+    body.append('file', logo, 'logo.png');
+    if (look) {
+      body.append('original', original, 'original.png');
+      body.append('look', JSON.stringify(look));
     }
-    if (sigInput) sigInput.value = ''; // let the same file be picked again
+    await api.post('/api/settings/signature', body);
+    signature = true;
+    logoLook = look;
+    prefs.logoSet = true;
+    prefs.picturesRev += 1;
+    toast('Logo saved', 'ok');
   }
 
   async function removeSignature() {
     try {
       await api.del('/api/settings/signature');
       signature = false;
-      toast('Signature removed', 'ok');
+      logoLook = null;
+      prefs.logoSet = false;
+      prefs.picturesRev += 1;
+      toast('Logo removed', 'ok');
     } catch (e) {
-      toast(`Could not remove the signature: ${e.message}`, 'danger');
+      toast(`Could not remove the logo: ${e.message}`, 'danger');
     }
   }
 
@@ -731,18 +748,50 @@
   // One editor draft at a time. `editing` = { kind, id|null, name, data }; a
   // fresh id is null until first save, and `fresh` marks a blank new template
   // (a duplicate has no id either, yet is not one). Content-free presets,
-  // workspace-level.
+  // workspace-level. A new proof template is first a choice of starts
+  // (`choosing`), each drawn on the sample proof; the pick opens the editor.
   let editing = $state(null);
   let savingTpl = $state(false);
   let deleteTpl = $state(null); // { kind, id, name } pending confirmation
 
-  function freshTemplate(kind) {
-    // a new house style is set in the shipped default face, not the system's
-    return kind === 'proof' ? templateFromProof({ font: DEFAULT_PROOF_FONT }) : templateFromPost({});
+  /**
+   * A new template; a post one starts as a kind of post, from one of that kind's layouts,
+   * a figure one from what Settings › Templates › Figures picked (`name`, `data`).
+   */
+  function newTemplate(kind, { kind: postKind = 'geolocation', starter = null, name = '', data = null } = {}) {
+    if (kind === 'figure') {
+      editing = { kind, id: null, name, data, fresh: true };
+      return;
+    }
+    editing = kind === 'proof'
+      ? { kind, id: null, name: '', data: null, fresh: true, choosing: true }
+      : {
+        kind,
+        id: null,
+        name: '',
+        data: templateFromPost({
+          kind: postKind,
+          ...(starter ? {
+            body: starter.body, mediaEnabled: starter.mediaEnabled !== false, order: starter.order, posts: starter.posts,
+          } : {}),
+        }),
+        fresh: true,
+      };
   }
 
-  function newTemplate(kind) {
-    editing = { kind, id: null, name: '', data: freshTemplate(kind), fresh: true };
+  /** A start picked: the editor opens on a copy of it, named after it unless it is the blank one. */
+  function startFrom(starter) {
+    editing = {
+      ...editing,
+      choosing: false,
+      data: starterData(starter.id),
+      name: starter.id === 'blank' ? '' : starter.name,
+      sampleLegend: starter.legend,
+    };
+  }
+
+  function otherStarts() {
+    editing = { ...editing, choosing: true, data: null };
   }
 
   function editTemplate(kind, rec) {
@@ -796,6 +845,12 @@
       await deleteTemplate(t.kind, t.id);
       if (editing?.kind === t.kind && editing?.id === t.id) editing = null;
       if (t.kind === 'post' && prefs.postTemplate === t.id) await savePrefs({ post_template: '' });
+      if (t.kind === 'post' && Object.values(prefs.postKindTemplates ?? {}).includes(t.id)) {
+        await savePrefs({
+          post_kind_templates: Object.fromEntries(Object.entries(prefs.postKindTemplates).filter(([, id]) => id !== t.id)),
+        });
+      }
+      if (t.kind === 'proof' && prefs.proofTemplate === t.id) await savePrefs({ proof_template: '' });
       toast(`Deleted "${t.name}"`, 'info');
     } catch (e) {
       toast(e.message, 'danger');
@@ -875,7 +930,7 @@
       {/each}
     </nav>
 
-    <div class="pane settings-pane">
+    <div class="pane settings-pane" class:wide={tab === 'website'}>
       {#if loadError}
         <div class="load-error" role="alert">
           <Icon name="alert" size={15} />
@@ -886,12 +941,12 @@
       {#if tab === 'general'}
         <GeneralTab
           {prefs}
-          {home}
+          bind:home
           {coordSample}
           {savePrefs}
           {saveHome}
-          bind:proofPlaceAuto
           bind:reversePrefill
+          bind:supportHeartbeat
           bind:mapSync
         />
       {/if}
@@ -899,16 +954,19 @@
       {#if tab === 'publishing'}
         <PublishingTab
           {signature}
-          {sigBust}
+          {logoLook}
           {savePrefs}
           {removeSignature}
-          {uploadSignature}
+          {saveLogo}
           bind:mention
           bind:postTarget
           bind:postPrefill
           bind:signatureHandle
-          bind:sigInput
         />
+      {/if}
+
+      {#if tab === 'website'}
+        <WebsiteTab {prefs} {savePrefs} bind:focus={focusCard} />
       {/if}
 
       {#if tab === 'imagery'}
@@ -1020,26 +1078,45 @@
 {#if editing}
   <div class="tpl-modal-overlay" role="presentation"
     onclick={(e) => e.target === e.currentTarget && cancelEdit()}>
-    <div class="tpl-modal">
+    <div class="tpl-modal" class:wide={editing.kind === 'proof'} class:figure={editing.kind === 'figure'} role="dialog" aria-modal="true"
+      aria-label={editing.choosing ? 'New proof template' : 'Template'}>
       <div class="tpl-modal-head">
-        <input class="tpl-title" type="text" placeholder="Template name"
-          maxlength="120" bind:value={editing.name} />
+        {#if editing.choosing}
+          <div class="tpl-heading">
+            <h3>New proof template</h3>
+            <p>Pick a start, then change anything in it.</p>
+          </div>
+        {:else}
+          <input class="tpl-title" type="text" placeholder="Template name"
+            maxlength="120" bind:value={editing.name} />
+        {/if}
         <button class="btn btn-ghost btn-sm" onclick={cancelEdit} aria-label="Close" title="Close">
           <Icon name="x" size={16} />
         </button>
       </div>
-      <div class="tpl-modal-body">
-        {#if editing.kind === 'proof'}
-          <ProofTemplateEditor bind:data={editing.data} />
+      <div class="tpl-modal-body" class:canvas={editing.kind === 'proof' && !editing.choosing}>
+        {#if editing.choosing}
+          <ProofTemplateStarters onpick={startFrom} />
+        {:else if editing.kind === 'proof'}
+          <ProofTemplateEditor bind:data={editing.data} sampleLegend={editing.sampleLegend} />
+        {:else if editing.kind === 'figure'}
+          <FigureTemplateEditor bind:data={editing.data} />
         {:else}
           <PostTemplateEditor bind:data={editing.data} fresh={editing.fresh === true} />
         {/if}
       </div>
       <div class="tpl-modal-foot">
+        {#if editing.kind === 'proof' && editing.fresh && !editing.choosing}
+          <button class="btn btn-ghost tpl-back" onclick={otherStarts}>
+            <Icon name="chevronLeft" size={14} /> Other starts
+          </button>
+        {/if}
         <button class="btn btn-ghost" onclick={cancelEdit}>Cancel</button>
-        <button class="btn btn-primary" disabled={savingTpl} onclick={saveEditingTemplate}>
-          <Icon name="save" size={14} /> {savingTpl ? 'Saving…' : 'Save template'}
-        </button>
+        {#if !editing.choosing}
+          <button class="btn btn-primary" disabled={savingTpl} onclick={saveEditingTemplate}>
+            <Icon name="save" size={14} /> {savingTpl ? 'Saving…' : 'Save template'}
+          </button>
+        {/if}
       </div>
     </div>
   </div>
@@ -1049,7 +1126,8 @@
   <ConfirmDialog
     title="Delete template"
     message={`Delete "${deleteTpl.name}"?`}
-    detail="This preset is removed for every case. Proofs already made keep their style."
+    detail={deleteTpl.kind === 'proof' ? 'This preset is removed for every case. Proofs already made keep their style.'
+      : 'This preset is removed for every case. What was made from it stays as it is.'}
     confirmLabel="Delete"
     tone="danger"
     onconfirm={confirmDeleteTemplate}
@@ -1137,6 +1215,11 @@
     max-width: 640px;
   }
 
+  /* the Website tab is a hub of cards and tables, which a line of settings is not */
+  .pane.wide {
+    max-width: 1120px;
+  }
+
   /* The path can be long, so the button sits after it and never squeezes it. */
 
 
@@ -1184,6 +1267,48 @@
   .tpl-modal-body {
     padding: 16px;
     overflow-y: auto;
+  }
+
+  /* A proof template is a page to look at: the modal takes the room it needs. */
+  .tpl-modal.wide {
+    width: min(1240px, 100%);
+    height: 88vh;
+  }
+
+  /* A figure template's sketch stands beside its fields. */
+  .tpl-modal.figure {
+    width: min(980px, 100%);
+  }
+
+  .tpl-modal.wide .tpl-modal-body {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .tpl-modal-body.canvas {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .tpl-heading {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tpl-heading h3 {
+    margin: 0;
+    font-size: var(--fs-md, 15px);
+    color: var(--text-1);
+  }
+
+  .tpl-heading p {
+    margin: 2px 0 0;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+  }
+
+  .tpl-back {
+    margin-right: auto;
   }
 
   .tpl-modal-foot {

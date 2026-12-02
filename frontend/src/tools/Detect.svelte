@@ -23,7 +23,7 @@
   import { createLayerSet } from '../lib/map/layerSet.svelte.js';
   import { addedLayers } from '../lib/map/addedLayersState.svelte.js';
   import { createMapLayerMemory } from '../lib/map/layerMemory.js';
-  import { savedRow } from '../lib/geoTree.js';
+  import { casePointRows, casePoints } from '../lib/geoTree.js';
   import { copyText } from '../lib/clipboard.js';
   import { marksToZones, sourceLabel, viewZone, zoneMarks, zoneRing } from '../lib/map/analyzers.js';
   import { blinkable } from '../lib/map/detectReview.js';
@@ -61,6 +61,7 @@
   import AnnotationCanvas from './compare/AnnotationCanvas.svelte';
   import AnalysisOverlay from './detect/AnalysisOverlay.svelte';
   import DetectAreas from './detect/DetectAreas.svelte';
+  import DetectSpots from './detect/DetectSpots.svelte';
   import DetectPanel from './detect/DetectPanel.svelte';
   import CheckBench from './detect/CheckBench.svelte';
   import CheckMarks from './detect/CheckMarks.svelte';
@@ -131,13 +132,14 @@
     mapLayers.restore(switchMemory.recall(id));
   });
   $effect(() => switchMemory.keep(layersFor, mapLayers.ids));
-  // The case's saved places, captures and located files, as the other maps draw
-  // them. Off at first: Detect opens on its own findings.
+  // The case's saved places and placed footage, as the other maps draw them. Off at
+  // first: Detect opens on its own findings.
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
   $effect(() => savedWork.load(caseState.current?.id ?? null));
-  $effect(() => savedWork.loadMode(caseState.current?.id, caseState.rev));
-  // the position picked under the layer's row, Media first as on the Map
-  const savedItems = $derived(savedWork.shown);
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+  });
+  const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
   const myLayers = addedLayers.scope('detect');
   // a FIRMS key pasted into Settings, or tested back to life there
   $effect(() => {
@@ -148,9 +150,7 @@
   // menu with the reload that follows it
   $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
   const layerRows = $derived([
-    ...mapLayers.rows({
-      saved: savedRow(savedWork, mapLayers.has('saved')),
-    }),
+    ...mapLayers.rows(casePointRows(savedWork, { places: mapLayers.has('places') })),
     // Detect's own, under the case's: what its runs found, and where it watches
     { id: 'detections', group: 'case', label: 'Saved detections', title: 'What saved runs found, drawn over the map',
       on: savedVisible, toggle: () => (savedVisible = !savedVisible) },
@@ -185,6 +185,10 @@
   let resultMarkers = $state(true);
   let resultOutlines = $state(true);
   let areaGroups = $state([]);
+  // A routine's spots while its dashboard is open: they stand for its runs on the map.
+  let spots = $state([]);
+  let spotRadius = $state(40);
+  let selectedSpot = $state(null);
   let highlight = $state([]);
   let manual = $state(null);
   let manualTool = $state('select');
@@ -262,10 +266,9 @@
   let measureTool = $state('select');
   let selectedMeasure = $state(null);
   let measureCanvas = $state(null);
-  /** A measure started from the right-click menu, which only wants its far end. */
+  /** A measure with its first end down, which only wants its far end. */
   let trailing = $state(false);
   const measuring = $derived(measureTool === 'measure');
-  $effect(() => { if (!measuring) trailing = false; });
   // One tool holds the pointer at a time: drawing an area or a candidate puts
   // the ruler down, and taking the ruler up lets go of both.
   $effect(() => {
@@ -510,7 +513,6 @@
       armMeasure();
       await tick();
       measureCanvas?.startFrom([point.lon, point.lat]);
-      trailing = true;
     } else if (id === 'centre') {
       engine.setView(point, engine.getZoom());
     } else if (id === 'horizon') {
@@ -815,12 +817,13 @@
           onremovefeature={(row, key) => personalLayers.remove(key, row)} ondeleteplace={personalPlaceDeletion.open}
           oncopyfeature={(row, feature, anchor) => personalLayers.copy(row, feature, anchor)}
         />
-        {#if mapLayers.has('saved') && !bare && caseState.current && !personalLayers.armed}
+        {#if savedItems.length && !bare && caseState.current && !personalLayers.armed}
           <SavedOverlay
             engine={ready ? engine : null}
             items={savedItems}
             caseId={caseState.current.id}
             coords={(item) => fmtCoords(item.lat, item.lon)}
+            names={mapLayers.has('places-names')}
             onopen={flyToSaved}
             onrefresh={reloadCase}
           />
@@ -856,6 +859,8 @@
               onturn={() => { builder.flipPin(builder.probe.pin); builder.closeProbe(); }}
               onremove={() => { builder.removePin(builder.probe.pin); builder.closeProbe(); }} />
           {/if}
+        {:else if spots.length && !manual && !bare}
+          <DetectSpots {engine} {spots} radius={spotRadius} selected={selectedSpot} onpick={(id) => panel?.pickSpot(id)} />
         {:else if !bare && (focusedRunId || savedVisible) && visibleRunLayers.some((layer) => layer.visible)}
           <AnalysisOverlay {engine} layers={visibleRunLayers} selected={selectedResult} active={!manual}
             markers={resultMarkers} outlines={resultOutlines}
@@ -883,7 +888,7 @@
         <!-- Over the areas, so a measure started inside one takes the press. -->
         <AnnotationCanvas bind:this={measureCanvas} annotations={measures} {engine} letter="a" units={prefs.units}
           active={!personalLayers.armed}
-          editVertices={true} bind:tool={measureTool} bind:selectedId={selectedMeasure} colour="#f5a623"
+          editVertices={true} bind:tool={measureTool} bind:selectedId={selectedMeasure} bind:trailing colour="#f5a623"
           strokeWidth={2} stampSize={14} onchange={(next) => (measures = next)} />
         {#if pointMenu}
           <MapContextMenu
@@ -915,7 +920,7 @@
         </div>
       {/if}
       {#if measuring}
-        <div class="manual-chip cmp-glass">{trailing ? 'Click the far end' : 'Drag from one end to the other'}
+        <div class="manual-chip cmp-glass">{trailing ? 'Click the far end' : 'Click one end, then the other'}
           <button class="cmp-icon" aria-label="Stop measuring" title="Stop measuring (Esc)" onclick={() => (measureTool = 'select')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
@@ -947,6 +952,9 @@
       bind:markers={resultMarkers}
       bind:outlines={resultOutlines}
       bind:areaGroups
+      bind:spots
+      bind:spotRadius
+      bind:selectedSpot
       bind:highlight
       bind:bare
       bind:blinking

@@ -1,109 +1,223 @@
 <script>
+  /**
+   * The Notebook: the case's notes on a home of cards, and one note open at a time,
+   * written in place (`components/NoteEditor.svelte`).
+   *
+   * A note opened here is the same copy the panel beside the tools and a tab of its
+   * own show (`lib/notes/noteDoc.svelte.js`), so it can be put beside a map, sent
+   * to another screen, and come back without two copies writing over each other.
+   * A note template from Settings is edited here too, as a plate template is in
+   * the Map plate.
+   *
+   * A note prints in a look of its own (`lib/notes/look.js`), set from the header
+   * and kept beside it, never in its Markdown; the Page pane shows the PDF it
+   * makes as the note is typed. The home picks several notes at once, to export
+   * them or to make a report that includes them as chapters.
+   *
+   * The export dialog opens at once and asks the server what the files would warn
+   * about (`lib/notes/warnings.js`). What it finds is listed before anything is
+   * written, each with a way to the line it is about; a check that fails says
+   * nothing and never holds the export back. It writes a PDF or one HTML page per
+   * note (`lib/notes/formats.js`); for HTML the check also says what the file would
+   * weigh, which clips go out as a link, and where a filmer stood, which can be
+   * rounded for that file. When a note picked holds an internal passage, the dialog
+   * asks which edition to write, Internal or Public, the choice kept per note
+   * (`lib/notes/editions.svelte.js`). Every export is a new file, and a note's ⋯
+   * lists its editions, each with Show and Check; a public HTML page after an earlier
+   * one asks what changed, which it prints at its end. The editions' What changed
+   * compares two public texts and drafts that line, which waits in the field.
+   *
+   * A web folder is the public edition as a folder to put online (`engine/notes_web.py`):
+   * the dialog asks the address it will live at, kept per note (`lib/notes/webAddress.js`),
+   * which gives X its picture card, and once written offers Open the folder and How to
+   * publish (`lib/githubPagesSetup.js`). With GitHub Pages set up in Settings, the
+   * address is the site's own plus a short name, and **Publish to GitHub Pages** beside
+   * the export puts the folder online in one commit, then watches the page being built
+   * until it is live (`notebook/GitHubPublish.svelte`, `notebook/GitHubLive.svelte`).
+   * A WordPress draft has its own branch.
+   *
+   * **Archive every link…**, on the check's line of links with no archived copy and in a
+   * note's ⋯, opens `notebook/ArchiveLinks.svelte`: one press sends the note's outside
+   * links to the Internet Archive while the header says how far it got; the check
+   * counts them again once the dialog closes or the run ends.
+   *
+   * **Ready to publish?** gathers what the check before export says of one note in one
+   * panel (`notebook/ReadyPanel.svelte`, `lib/notes/readyPanel.js`), grouped, each line
+   * with its own fix where one exists. The open note's header shows how many lines are
+   * to look at, read once the note opens and again a while after typing stops, in the
+   * format and edition the export would write; the export dialog of one note links to it
+   * at its top. Each fix is the action that exists elsewhere, one Undo step where it
+   * writes in the note, and the panel asks the check again after it.
+   *
+   * To Post, in the open note's ⋯, opens Post on a Free post thread made of the note's
+   * public edition, or of the stretch selected in it (`lib/notes/toPost.js`); nothing is
+   * posted from here.
+   */
   import { onDestroy, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { fetchAllEntities } from '../lib/catalog.js';
   import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
   import { onBackForward, settlePlace } from '../lib/backButton.js';
-  import { foldText } from '../lib/textFold.js';
-  import { caseState, uiState, toast, reloadCase } from '../lib/state.svelte.js';
-  import { entityReference, markdownHtml, remoteImageUrls } from '../lib/markdown.js';
-  import { drawMermaidDiagrams } from '../lib/mermaid.js';
+  import { buildHash, readSolo, splitHash } from '../lib/hash.js';
+  import {
+    caseState, uiState, toast, reloadCase, templatesState, saveTemplate, loadTemplates,
+  } from '../lib/state.svelte.js';
   import { createNote, deleteNote, resetCaseNotes } from '../lib/notes.js';
   import {
-    clampNotebookHelpPosition, clampNotebookSplit, loadNotebookSplit, loadNotebookText,
-    saveNotebookSplit,
-  } from '../lib/notebook.js';
+    coverChoice, isPlainLook, normaliseLook, ownCover, readLook, reportBody, reportLook, styleLabel, templateLook, writeLook,
+  } from '../lib/notes/look.js';
+  import { keepPageView, readPageView } from '../lib/notes/pageView.js';
   import { exportNotes, revealExports } from '../lib/notesExport.js';
+  import { checkNotes, isLeftOut, isNoAddress, jumpFor } from '../lib/notes/warnings.js';
+  import {
+    HTML, HTML_BUDGET, PDF, PUBLIC_ONLY, REVIEW, WEB, WORDPRESS, keepFormat, readFormat, weightWords,
+  } from '../lib/notes/formats.js';
+  import {
+    correctionFor, editionOf, editionOfAll, keepCorrection, keepEdition, listEditions, PUBLIC, showEdition,
+  } from '../lib/notes/editions.svelte.js';
+  import { badgeWords, checkReady, issueCount, readyLines, runFix } from '../lib/notes/readyPanel.js';
+  import { bookmarkLinks } from '../lib/notes/sources.js';
+  import { addressProblem, keepAddress, readAddress } from '../lib/notes/webAddress.js';
+  import { LOOK_HELP } from '../lib/notes/lookHelp.js';
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
-  import { insertNotebookText, notebookImageMarkdown, notebookMediaMarkdown } from '../lib/notebookContent.js';
-  import { caseTab, closeNotebookTab, openNotebookTab } from '../lib/notebookTabs.js';
+  import { assignFolder, renameEntity } from '../lib/filing.js';
   import { openEntity } from '../lib/navigate.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
-  import { matchesTerms } from '../lib/folderBrowse.js';
+  import { CASE_NOTES, flush, noteReady, openNote, releaseNote, retrySave } from '../lib/notes/noteDoc.svelte.js';
+  import { openInDock } from '../lib/notes/noteDock.svelte.js';
+  import { READY_NOTES, filledBody, freeTitle } from '../lib/notes/ready.js';
   import Icon from '../components/Icon.svelte';
-  import SearchInput from '../components/SearchInput.svelte';
-  import FolderBrowser from '../components/FolderBrowser.svelte';
+  import BusyLabel from '../components/BusyLabel.svelte';
+  import BackButton from '../components/BackButton.svelte';
+  import NoteEditor from '../components/NoteEditor.svelte';
+  import NotesHome from './notebook/NotesHome.svelte';
+  import NewNoteDialog from './notebook/NewNoteDialog.svelte';
+  import { makeWebMap } from '../lib/notes/webMap.js';
+  import LookControl from './notebook/LookControl.svelte';
+  import PagePane from './notebook/PagePane.svelte';
+  import InfographicBuilder from './notebook/InfographicBuilder.svelte';
+  import ViewModes from './notebook/ViewModes.svelte';
+  import EditionSwitch from './notebook/EditionSwitch.svelte';
+  import FormatSwitch from './notebook/FormatSwitch.svelte';
+  import EditionsDialog from './notebook/EditionsDialog.svelte';
+  import PublishSteps from './notebook/PublishSteps.svelte';
+  import LinkList from './notebook/LinkList.svelte';
+  import ArchiveLinks from './notebook/ArchiveLinks.svelte';
+  import ReviewExport from './notebook/ReviewExport.svelte';
+  import { followed, isActive, onEnded, progressWords, readPlan } from '../lib/notes/linkArchive.svelte.js';
+  import ReadyPanel from './notebook/ReadyPanel.svelte';
+  import ToPostItem from './notebook/ToPostItem.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import WordPressDraft from './notebook/WordPressDraft.svelte';
+  import GitHubPublish from './notebook/GitHubPublish.svelte';
+  import { BUSY as WEBSITE_BUSY, WEBSITE_HELP } from '../lib/websiteSetup.js';
+  import GitHubLive from './notebook/GitHubLive.svelte';
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
+  import FloatingMenu from '../components/FloatingMenu.svelte';
   import Modal from '../components/Modal.svelte';
   import FolderSelect from '../components/FolderSelect.svelte';
   import NoCase from '../components/NoCase.svelte';
-  import { carriesOutsideFiles } from '../lib/drag.js';
 
-  let tabs = $state([]); // [{ id: 'case' | entity id, noteId }]
-  let activeId = $state('case');
-  let tabsCaseId = $state(null);
-  let menuOpen = $state(false);
-  let query = $state('');
-  // Past a handful of notes the flat list stops being a way to find one: the
-  // menu then offers a search box and a "…" that browses the note folders, the
-  // same pair the media and proof pickers use.
-  const NOTE_SEARCH_MIN = 6;
-  let notesBrowserOpen = $state(false);
-  let notesBrowsePath = $state('');
-  let previewOnly = $state(false);
-  let split = $state(loadNotebookSplit());
-  let panesEl = $state(null);
-  let resizing = $state(false);
-  let writerEl = $state(null);
-  let referenceOpen = $state(false);
-  let referenceQuery = $state('');
-  let mediaOpen = $state(false);
-  let mediaQuery = $state('');
-  let markdownHelpOpen = $state(false);
-  let markdownHelpCollapsed = $state(false);
-  let notebookEl = $state(null);
-  let previewEl = $state(null);
-  let markdownHelpEl = $state(null);
-  let markdownHelpPosition = $state(null);
-  let imageUploading = $state(false);
-  let noteModal = $state(null);
-  let noteModalSaving = $state(false);
+  /** The note on screen: `{ noteId }`, null for the case notes; or null for the home. */
+  let opened = $state(null);
+  let doc = $state(null);
+  let editor = $state(null);
+  // the stretch selected in the note, which To Post sends in its place: { from, to } or null
+  let noteSelection = $state(null);
+  let pendingLine = $state(null);
+  /** How the line asked for is gone to (`editor.jump`'s options): a warning's lands under a heading. */
+  let pendingJump = {};
+  let rows = $state([]);
+  let rowsLoading = $state(false);
+  let titleField = $state('');
+  let titleInput = $state(null);
+  let folderField = $state('');
+  let menu = $state(null); // { row, anchor } for a card's ⋯, or { anchor } for the open note's
+  let noteModal = $state(null); // the New note dialog: { start }
   let noteAction = $state(null);
   let noteActionBusy = $state(false);
+  let naming = $state(null); // keep as template: { value }
   let exportOpen = $state(false);
-  let singleExportOpen = $state(false);
-  let singleExportId = $state('case');
+  let exportIds = $state([]);
   let exportBusy = $state(false);
-  let exportQuery = $state('');
-  let exportSelection = $state(new Set());
-  // Where the PDFs land, app-wide and remembered. Empty = the case's own
-  // exports folder, so a fresh install exports without being asked anything.
   let exportDir = $state('');
   let exportPicker = $state(false);
+  // what the export would warn about: null, { checking: true }, or { found: [...], internal } by note
+  let exportCheck = $state(null);
+  // the edition the export writes, internal or public
+  let exportEdition = $state('internal');
+  // what it writes, a PDF or an HTML page, as last picked in this browser
+  let exportFormat = $state(readFormat('export'));
+  // an HTML page's points of view rounded to about 150 m, in that file only
+  let roundPov = $state(false);
+  /** A web folder's maps kept as the HTML page draws them, rather than live over OpenFreeMap once online. */
+  let offlineMaps = $state(false);
+  // what changed since an earlier public edition, printed at the page's end
+  let exportChanges = $state('');
+  // the address a web folder will live at, kept per note, and whether it was typed in this dialog
+  let webAddress = $state('');
+  let webAddressTyped = false;
+  // the web folders written, which the dialog stays open on: { written, path }
+  let webDone = $state(null);
+  let stepsOpen = $state(false);
+  // the note whose editions are listed: { noteId, title }
+  let editionsOf = $state(null);
+  // the note whose links are being archived, in the dialog: { noteId, title }
+  let archiveOf = $state(null);
+  // the For review branch of the export dialog (`ReviewExport`): its handle, and what it says
+  let reviewBody = $state(null);
+  let reviewBusy = $state(false);
+  let reviewReady = $state(false);
+  let reviewWritten = $state(null);
+  // Ready to publish?: the panel open on { noteId, title, fromExport }, what its check said, and the fix under way
+  let readyOf = $state(null);
+  let readyAnswer = $state(null);
+  let readyChecking = $state(false);
+  let readyFailed = $state('');
+  let readyBusy = $state('');
+  let readyController = null;
+  // the open note's badge: how many lines the panel would list, for the note it was read for
+  let readyBadge = $state(null);
+  let badgeTimer;
+  let badgeController = null;
+  // the note whose next export rounds its points of view, pressed from the panel
+  let roundNext = $state('');
+  let checkController = null;
+  // the WordPress branch of the dialog: its Send, and what WordPress answered
+  let wordpressDraft = $state(null);
+  let draftBusy = $state(false);
+  let draftReady = $state(false);
+  let draftSent = $state(null);
+  // GitHub Pages, in the Web folder branch: its Publish, and the page once published
+  let githubPublish = $state(null);
+  let githubSet = $state(false);
+  // the folder on GitHub was found changed: the next press publishes anyway
+  let githubWarned = $state(false);
+  let githubProblem = $state('');
+  let githubBusy = $state(false);
+  let githubDone = $state(null);
+  // the notes picked on the home, in the order they were picked
+  let selected = $state([]);
+  // the PDF beside the note, as the analyst last left it
+  let pageMode = $state(readPageView('notebook'));
+  // the infographic builder beside the note: `{ from, panel, noteId }` while it is open, null else
+  let builder = $state(null);
+  $effect(() => { if (builder && builder.noteId !== (opened?.noteId ?? null)) builder = null; });
+  // how the open note prints, null while it is read
+  let look = $state(null);
+  let lookWrites = 0;
+  // a template from Settings, edited in place of a note
+  let template = $state(null);
+  let templateDoc = $state(null);
+  let templateTimer;
 
-  let text = $state('');
-  let loadedKey = $state('');
-  let pendingSaves = $state(0);
-  let saved = $state(true);
-  let editVersion = 0;
-  let saveTimer;
-  let pendingSave = null; // the debounced write, callable before its timer fires
+  const caseId = $derived(caseState.current?.id ?? '');
 
-  // The whole entity set — notes to list, references and media to insert, and the
-  // targets `[[mentions]]` resolve to — read off the bounded catalog rather than
-  // the case-open payload. Mention autocomplete inherently spans every entity, so
-  // it fetches the whole slice, but server-side and re-read on any change.
+  // Every record of the case: what `@` offers, what a chip is drawn from.
   let graphEntities = $state([]);
   let referenceRedirects = $state({});
   $effect(() => {
-    const cid = caseState.current?.id;
-    caseState.rev;
-    const ids = [...new Set([...text.matchAll(/\[\[entity:([A-Za-z0-9_-]+)\|/g)].map((match) => match[1]))];
-    referenceRedirects = {};
-    if (!cid || !ids.length) return;
-    let live = true;
-    const batches = [];
-    for (let offset = 0; offset < ids.length; offset += 2000) {
-      batches.push(api.post(`/api/cases/${cid}/entities/redirects`, { ids: ids.slice(offset, offset + 2000) }));
-    }
-    Promise.all(batches).then((results) => {
-      if (live) referenceRedirects = Object.assign({}, ...results.map((result) => result.redirects));
-    }).catch(() => {});
-    return () => { live = false; };
-  });
-  $effect(() => {
-    const id = caseState.current?.id;
+    const id = caseId;
     caseState.rev;
     if (!id) {
       graphEntities = [];
@@ -115,263 +229,402 @@
       .catch(() => { if (live) graphEntities = []; });
     return () => { live = false; };
   });
-
-  const noteEntities = $derived(graphEntities
-    .filter((entity) => entity.type === 'note')
-    .sort((a, b) => a.label.localeCompare(b.label)));
-  const filteredNotes = $derived(noteEntities.filter((entity) => matchesNote(entity, query)));
-  // What the export dialog ticks: the case's own scratchpad first, then every
-  // filed note. The scratchpad has no entity, so it carries the same id the
-  // export route reads it under.
-  const exportChoices = $derived([
-    { id: 'case', label: 'Case notes', folder: '' },
-    ...noteEntities.map((entity) => ({
-      id: entity.id,
-      label: entity.label,
-      folder: entity.attrs?.folder ?? '',
-    })),
-  ].filter((choice) => matchesTerms(`${choice.label} ${choice.folder}`, exportQuery)));
-  const referenceEntities = $derived(graphEntities
-    .filter((entity) => entity.provenance?.status !== 'suggested')
-    .filter((entity) => foldText(`${entity.label} ${entity.type}`).includes(foldText(referenceQuery.trim())))
-    .sort((a, b) => a.label.localeCompare(b.label)));
-  const caseMedia = $derived(graphEntities
-    .filter((entity) => (entity.type === 'media' || entity.type === 'capture') && entity.attrs?.path)
-    .filter((entity) => foldText(`${entity.label} ${entity.attrs?.kind ?? ''}`).includes(foldText(mediaQuery.trim())))
-    .sort((a, b) => a.label.localeCompare(b.label)));
-  const activeTab = $derived(tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null);
-  const noteId = $derived(activeTab?.noteId ?? null);
-  // The filed note open here is what the topbar's Add event seats; the case notes offer nothing.
+  // a record merged into another since a note cited it is drawn as the one it became
   $effect(() => {
-    offerNote('notebook', noteEntities.find((entity) => entity.id === noteId) ?? null);
+    const id = caseId;
+    const text = doc?.text ?? '';
+    caseState.rev;
+    const ids = [...new Set([...text.matchAll(/\[\[entity:([A-Za-z0-9_-]+)\|/g)].map((match) => match[1]))];
+    if (!id || !ids.length) {
+      referenceRedirects = {};
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      api.post(`/api/cases/${id}/entities/redirects`, { ids: ids.slice(0, 2000) })
+        .then((result) => { if (live) referenceRedirects = result.redirects ?? {}; })
+        .catch(() => {});
+    }, 400);
+    return () => { live = false; clearTimeout(timer); };
   });
+
+  const noteEntities = $derived(graphEntities.filter((entity) => entity.type === 'note'));
+  const noteEntity = $derived(opened?.noteId ? noteEntities.find((entity) => entity.id === opened.noteId) ?? null : null);
+
+  // the filed note open here is what the topbar's Add event seats; the case notes offer nothing
+  $effect(() => { offerNote('notebook', noteEntity); });
   onDestroy(() => withdrawNote('notebook'));
-  const title = $derived(noteId
-    ? noteEntities.find((entity) => entity.id === noteId)?.label ?? 'Note'
-    : 'Case Notes');
-  const endpoint = $derived(noteId
-    ? `/api/cases/${caseState.current?.id}/notes/${noteId}`
-    : `/api/cases/${caseState.current?.id}/notes`);
-  const key = $derived(caseState.current?.id ? `${caseState.current.id}:${noteId ?? 'case'}` : '');
-  const preview = $derived(markdownHtml(text, {
-    entities: graphEntities, caseId: caseState.current?.id ?? '', redirects: referenceRedirects,
-  }));
-  const remoteImages = $derived(remoteImageUrls(text));
-  const saving = $derived(pendingSaves > 0);
 
-  // Svelte has swapped the preview HTML by the time this runs, so any Mermaid
-  // fence in it is back to undrawn text.
+  // -- the home ----------------------------------------------------------------
+
+  async function refreshRows() {
+    const id = caseId;
+    if (!id) return;
+    rowsLoading = true;
+    try {
+      const result = await api.get(`/api/cases/${id}/notes/index`);
+      if (id === caseId) rows = result.items ?? [];
+    } catch (error) {
+      toast(`Could not list the notes: ${error.message}`, 'warn');
+    } finally {
+      rowsLoading = false;
+    }
+  }
+  // read again on the home and on each note opened, which shows the others as chapters
   $effect(() => {
-    preview;
-    if (previewEl) drawMermaidDiagrams(previewEl);
+    caseState.rev;
+    void opened;
+    if (caseId) untrack(refreshRows);
   });
 
-  function resetTabs(caseId) {
-    tabsCaseId = caseId;
-    tabs = [caseTab()];
-    activeId = 'case';
-    previewOnly = false;
-    menuOpen = false;
-    notesBrowserOpen = false;
-    notesBrowsePath = '';
-    query = '';
-    referenceOpen = false;
-    referenceQuery = '';
-    mediaOpen = false;
-    mediaQuery = '';
-    markdownHelpOpen = false;
-    markdownHelpCollapsed = false;
-    markdownHelpPosition = null;
-    noteAction = null;
-    noteActionBusy = false;
+  // -- one note ------------------------------------------------------------------
+
+  /** Show a note (`case` or null for the case notes), at a line if one is given. */
+  function show(noteId, { line = null, navigate = true, jump = {} } = {}) {
+    if (!caseId) return;
+    const id = noteId && noteId !== CASE_NOTES ? noteId : null;
+    leaveTemplate({ quiet: true });
+    if (!opened || opened.noteId !== id || doc?.caseId !== caseId) {
+      const previous = doc;
+      doc = openNote(caseId, id);
+      if (previous) void releaseNote(previous);
+      opened = { noteId: id };
+      editor = null;
+    }
+    pendingLine = Number.isInteger(line) ? line : null;
+    pendingJump = jump;
+    uiState.openNotebook = { noteId: id };
+    settlePlace('notebook', place(), { navigate });
   }
 
-  function openRequestedNote(noteId = null) {
-    ({ tabs, activeId } = openNotebookTab(tabs, noteId));
+  function home({ navigate = true } = {}) {
+    const previous = doc;
+    doc = null;
+    opened = null;
+    editor = null;
+    if (previous) void releaseNote(previous);
+    uiState.openNotebook = { home: true };
+    settlePlace('notebook', place(), { navigate });
   }
 
-  // A note asked for from elsewhere (a sidebar row, Details) is a step Back retraces,
-  // unless the case just changed under the tab, which starts it over.
-  let requestedIn = null;
   $effect(() => {
-    const caseId = caseState.current?.id ?? null;
-    if (caseId !== tabsCaseId) {
-      if (caseId) resetTabs(caseId);
-      else {
-        tabsCaseId = null;
-        tabs = [];
-      }
-    }
-    if (caseId) {
-      openRequestedNote(uiState.openNotebook?.noteId ?? null);
-      const sameCase = requestedIn === caseId;
-      requestedIn = caseId;
-      untrack(() => settlePlace('notebook', place(), { navigate: sameCase }));
-    }
+    titleField = noteEntity?.label ?? '';
+    folderField = noteEntity?.attrs?.folder ?? '';
   });
 
-  // Where the tab is, in the address: the note on screen. Choosing a note is a step
-  // Back retraces; closing a tab or deleting its note only rewrites the step it is on.
-  // Notes write themselves as they are typed, so going back costs nothing.
-  const place = () => ({ note: noteId });
-  $effect(() => settlePlace('notebook', place()));
+  // a line asked for (a search hit, a citation) is gone to once the note is read
+  $effect(() => {
+    const ready = editor && doc?.loaded;
+    if (!ready || pendingLine === null) return;
+    const line = pendingLine;
+    const options = pendingJump;
+    pendingLine = null;
+    queueMicrotask(() => editor?.jump(line, options));
+  });
+
+  // a note asked for from elsewhere: a sidebar row, Details, a search, a citation
+  let requestedCase = null;
+  $effect(() => {
+    const request = uiState.openNotebook;
+    const id = caseId;
+    if (!id) {
+      untrack(() => { if (doc) home({ navigate: false }); });
+      requestedCase = null;
+      return;
+    }
+    const caseChanged = requestedCase !== id;
+    requestedCase = id;
+    untrack(() => {
+      if (caseChanged && doc && doc.caseId !== id) home({ navigate: false });
+      if (!request) return;
+      // the home asked for from elsewhere (Notes in the sidebar) while a note is open
+      if (request.home) { if (opened) home({ navigate: !caseChanged }); return; }
+      const wanted = request.noteId ?? null;
+      if (!opened || opened.noteId !== wanted || Number.isInteger(request.line)) show(wanted, { line: request.line ?? null, navigate: !caseChanged });
+    });
+  });
+
+  // Where the tab is, in the address. Choosing a note is a step Back retraces; a tab
+  // of its own also names its case, so a reload opens the same note again.
+  const opening = splitHash(location.hash);
+  const solo = readSolo(opening.params);
+  const place = () => {
+    const note = template ? '' : opened ? opened.noteId ?? CASE_NOTES : '';
+    return solo ? { case: caseId, note, solo: '1' } : { note };
+  };
+  $effect(() => {
+    if (uiState.tool !== 'notebook' || !caseId) return;
+    place();
+    untrack(() => settlePlace('notebook', place()));
+  });
   onDestroy(onBackForward('notebook', (to) => {
-    const id = to.note ?? null;
-    // A note deleted since is not there to go back to.
-    if (id && graphEntities.length && !noteEntities.some((entity) => entity.id === id)) return true;
-    selectNote(id);
+    const id = to.note ?? '';
+    if (!id) home({ navigate: false });
+    else if (id === CASE_NOTES) show(null, { navigate: false });
+    else if (!graphEntities.length || noteEntities.some((entity) => entity.id === id)) show(id, { navigate: false });
     return true;
   }));
 
+  // -- a tab of its own ----------------------------------------------------------
+
+  let soloWaiting = solo && opening.route === 'notebook' && opening.params.get('note')
+    ? { caseId: opening.params.get('case'), note: opening.params.get('note') } : null;
   $effect(() => {
-    if (!key || key === loadedKey) return;
-    const requestedKey = key;
-    const requestedEndpoint = endpoint;
-    loadedKey = requestedKey;
-    text = '';
-    saved = true;
-    editVersion += 1;
-    loadNotebookText(requestedKey, requestedEndpoint, { get: api.get, currentKey: () => key })
-      .then((result) => {
-        if (result.accepted && loadedKey === requestedKey) text = result.text;
-      })
-      .catch((error) => {
-        if (key === requestedKey) toast(`Could not open note: ${error.message}`, 'danger');
-      });
+    if (!soloWaiting || !caseId) return;
+    const { caseId: owner, note } = soloWaiting;
+    soloWaiting = null;
+    if (!owner || owner === caseId) untrack(() => show(note, { navigate: false }));
   });
 
+  /** The note in a tab of its own, for another screen. This tab goes back to the notes. */
+  async function detach(noteId = opened?.noteId ?? null) {
+    const tab = window.open('', '_blank');
+    if (!tab) { toast('The browser refused a new tab. Allow pop-ups for this page', 'warn', 8000); return; }
+    if (doc && (doc.noteId ?? null) === (noteId ?? null)) await flush(doc);
+    tab.location.href = `${location.pathname}${location.search}${buildHash('notebook', { case: caseId, note: noteId ?? CASE_NOTES, solo: '1' })}`;
+    if (opened && (opened.noteId ?? null) === (noteId ?? null)) home();
+    toast('The note is open in its own tab', 'info', 3000);
+  }
+
+  function beside(noteId = opened?.noteId ?? null) {
+    openInDock(caseId, noteId);
+    toast('Pinned to the side', 'info', 2600);
+  }
+
+  // -- how it prints --------------------------------------------------------------
+
+  function setPageMode(on) {
+    pageMode = on;
+    keepPageView('notebook', on);
+  }
+
   $effect(() => {
-    const clampToPanes = () => {
-      if (panesEl) split = clampNotebookSplit(split, panesEl.clientWidth);
-      const bounds = helpBounds();
-      if (markdownHelpPosition && bounds) {
-        const clamped = clampNotebookHelpPosition(
-          markdownHelpPosition.x,
-          markdownHelpPosition.y,
-          bounds.panelWidth,
-          bounds.panelHeight,
-          bounds.containerWidth,
-          bounds.containerHeight,
-        );
-        if (clamped.x !== markdownHelpPosition.x || clamped.y !== markdownHelpPosition.y) {
-          markdownHelpPosition = clamped;
-        }
-      }
-    };
-    window.addEventListener('resize', clampToPanes);
-    clampToPanes();
-    return () => window.removeEventListener('resize', clampToPanes);
+    const id = caseId;
+    const key = opened ? opened.noteId ?? CASE_NOTES : '';
+    look = null;
+    if (!id || !key) return;
+    let live = true;
+    readLook(id, key === CASE_NOTES ? null : key)
+      .then((value) => { if (live) look = value; })
+      .catch(() => { if (live) look = normaliseLook(null); });
+    return () => { live = false; };
   });
 
-  function onWindowKeydown(event) {
-    if (event.key === 'Escape' && menuOpen) closeNotesMenu();
+  /**
+   * A look picked in the header. Turned to Your own page, a note with no cover gets
+   * one at its top, so what page 1 prints is there to write.
+   */
+  function pickLook(next) {
+    if (coverChoice(next) === 'own' && coverChoice(look) !== 'own') editor?.cover();
+    void changeLook(next);
   }
 
-  function matchesNote(entity, search) {
-    return matchesTerms(`${entity.label} ${entity.attrs?.folder ?? ''}`, search);
+  /** `/` › Cover page wrote the page: the look prints it alone on page 1. */
+  function coverWritten() {
+    if (look && coverChoice(look) !== 'own') void changeLook(ownCover(look));
   }
 
-  function toggleNotesMenu() {
-    menuOpen = !menuOpen;
-    if (menuOpen) return;
-    closeNotesMenu();
+  /**
+   * The look of the note the export dialog works on, read again after the dialog changed it (its
+   * category, role and list picture are kept in the look), so a look saved from here never drops them.
+   */
+  async function readOpenLook(noteId) {
+    const id = caseId;
+    const key = noteId === CASE_NOTES ? null : noteId;
+    if (!id || !opened || (opened.noteId ?? null) !== key) return;
+    const mine = ++lookWrites;
+    try {
+      const fresh = await readLook(id, key);
+      if (mine === lookWrites && id === caseId && (opened?.noteId ?? null) === key) look = fresh;
+    } catch {
+      /* the look on screen stays; the next save is the one that may drop what the dialog set */
+    }
   }
 
-  function closeNotesMenu() {
-    menuOpen = false;
-    notesBrowserOpen = false;
-    notesBrowsePath = '';
+  /** A look picked in the header: shown at once, kept beside the note. */
+  async function changeLook(next) {
+    const id = caseId;
+    const key = opened?.noteId ?? null;
+    const mine = ++lookWrites;
+    look = next;
+    try {
+      const saved = await writeLook(id, key, next);
+      if (mine === lookWrites && id === caseId && (opened?.noteId ?? null) === key) look = saved;
+    } catch (error) {
+      toast(`Look not saved: ${error.message}`, 'danger');
+    }
   }
 
-  function toggleNotesBrowser() {
-    notesBrowserOpen = !notesBrowserOpen;
-    notesBrowsePath = '';
-  }
+  // -- naming and filing ---------------------------------------------------------
 
-  function selectTab(tab) {
-    activeId = tab.id;
-    uiState.openNotebook = { noteId: tab.noteId };
-    closeNotesMenu();
-    settlePlace('notebook', place(), { navigate: true });
-  }
-
-  function selectNote(noteId = null) {
-    openRequestedNote(noteId);
-    uiState.openNotebook = { noteId };
-    closeNotesMenu();
-    settlePlace('notebook', place(), { navigate: true });
-  }
-
-  function openNewNote() {
-    noteModal = { title: '', folder: '' };
-  }
-
-  async function saveNote() {
-    if (!noteModal) return;
-    const { title: noteTitle, folder } = noteModal;
-    if (!noteTitle.trim()) {
-      toast('Title required', 'warn');
+  async function commitTitle() {
+    const name = titleField.trim();
+    if (!noteEntity || !name || name === noteEntity.label) {
+      titleField = noteEntity?.label ?? '';
       return;
     }
-    noteModalSaving = true;
     try {
-      const note = await createNote(caseState.current.id, { title: noteTitle, folder });
+      await flush(doc);
+      await renameEntity(caseId, noteEntity, name);
       await reloadCase();
-      noteModal = null;
-      openRequestedNote(note.id);
-      uiState.openNotebook = { noteId: note.id };
-      settlePlace('notebook', place(), { navigate: true });
     } catch (error) {
       toast(error.message, 'danger');
-    } finally {
-      noteModalSaving = false;
+      titleField = noteEntity.label;
     }
   }
 
-  function askNoteAction() {
-    if (!caseState.current) return;
-    if (noteId) {
-      const note = noteEntities.find((entity) => entity.id === noteId);
-      if (!note) return;
-      noteAction = { kind: 'delete', noteId, label: note.label };
-      return;
+  $effect(() => {
+    const wanted = folderField;
+    const entity = untrack(() => noteEntity);
+    if (!entity || wanted === (entity.attrs?.folder ?? '')) return;
+    untrack(async () => {
+      try {
+        await flush(doc);
+        await assignFolder(caseId, entity, wanted);
+        await reloadCase();
+      } catch (error) {
+        toast(error.message, 'danger');
+      }
+    });
+  });
+
+  // -- making notes --------------------------------------------------------------
+
+  /** The New note dialog, on the start asked for (`'from-case'`), else on a blank page. */
+  function newNote(start = 'blank') {
+    noteModal = { start: typeof start === 'string' ? start : 'blank' };
+  }
+
+  // `start` is the name a note gets when none is typed, which is also the one its thumbnail shows
+  const starts = $derived([
+    ...READY_NOTES.map((ready) => ({
+      id: ready.id, name: ready.name, start: ready.id === 'blank' ? 'Note' : ready.name, note: ready.note,
+      body: ready.body, folder: '', look: ready.look,
+    })),
+    ...templatesState.note.map((record) => ({
+      id: `t:${record.id}`, name: record.name, start: record.name, note: styleLabel(record.data?.look?.style ?? 'plain'),
+      body: record.data?.body ?? '', folder: record.data?.folder ?? '', look: record.data?.look ?? null,
+    })),
+  ]);
+
+  async function make({ title, folder = '', body = '', look: start = null }) {
+    const note = await createNote(caseId, { title, folder, content: filledBody(body) });
+    // the look the template prints in goes with the note; a failure leaves the note plain
+    if (!isPlainLook(start)) await writeLook(caseId, note.id, templateLook(start)).catch((error) => toast(`Look not saved: ${error.message}`, 'warn'));
+    await reloadCase();
+    show(note.id);
+    return note;
+  }
+
+  /** What the New note dialog hands over; the dialog stays open when the note could not be made. */
+  async function saveNewNote(start) {
+    try {
+      if (start.webmap) {
+        // a web map: its map put first, its ground filed, then the note that is that map's page
+        const note = await makeWebMap(caseId, { title: start.title, folder: start.folder, layers: start.webmap.layers });
+        noteModal = null;
+        show(note.id);
+        return;
+      }
+      await make(start);
+      noteModal = null;
+    } catch (error) {
+      toast(error.message, 'danger');
     }
-    noteAction = { kind: 'reset' };
   }
 
-  function cancelPendingSave() {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    pendingSave = null; // deliberately dropped: the note is being deleted or reset
-    editVersion += 1;
+  /** A ready note or a template, started at once under a free name that is selected to retype. */
+  async function startFrom({ name, body, folder, look: start = null }) {
+    try {
+      const note = await make({ title: freeTitle(name, noteEntities.map((entity) => entity.label)), folder, body, look: start });
+      retitle = note.id;
+    } catch (error) {
+      toast(error.message, 'danger');
+    }
   }
 
-  function closeDeletedNote(deletedNoteId) {
-    const next = closeNotebookTab(tabs, activeId, deletedNoteId);
-    tabs = next.tabs;
-    activeId = next.activeId;
-    const active = tabs.find((tab) => tab.id === activeId);
-    uiState.openNotebook = { noteId: active?.noteId ?? null };
-    settlePlace('notebook', place());
+  /** A report of the notes picked on the home: one chapter each, in the order picked, opened beside its pages. */
+  async function makeReport(ids) {
+    if (!caseId || !ids.length) return;
+    try {
+      if (doc) await flush(doc);
+      const note = await createNote(caseId, {
+        title: freeTitle('Report', noteEntities.map((entity) => entity.label)), folder: '', content: reportBody(ids),
+      });
+      await writeLook(caseId, note.id, reportLook()).catch((error) => toast(`Look not saved: ${error.message}`, 'warn'));
+      selected = [];
+      setPageMode(true);
+      await reloadCase();
+      show(note.id);
+      retitle = note.id;
+    } catch (error) {
+      toast(error.message, 'danger');
+    }
+  }
+
+  // the name of a note just started is selected once it is there, to be typed over
+  let retitle = $state(null);
+  $effect(() => {
+    if (!retitle || noteEntity?.id !== retitle || !titleInput || titleField !== noteEntity.label) return;
+    retitle = null;
+    titleInput.focus();
+    titleInput.select();
+  });
+
+  async function keepAsTemplate() {
+    const name = naming?.value.trim();
+    if (!name || !doc) return;
+    try {
+      await saveTemplate('note', { name, data: { body: doc.text, folder: noteEntity?.attrs?.folder ?? '', look: templateLook(look) } });
+      naming = null;
+      toast(`“${name}” kept as a note template`, 'ok', 2600);
+    } catch (error) {
+      toast(error.message, 'danger');
+    }
+  }
+
+  // -- the note menu ---------------------------------------------------------------
+
+  /** The note a menu is for: the card it was opened from, or the note open. */
+  function menuRow(open) {
+    return open?.row ?? (opened ? { id: opened.noteId ?? CASE_NOTES, title: noteEntity?.label ?? 'Case notes' } : null);
+  }
+
+  /** Close the menu and act on its note, read first: once the menu is closed it no longer says which. */
+  function fromMenu(action) {
+    const row = menuRow(menu);
+    menu = null;
+    if (row) action(row);
+  }
+
+  // -- deleting --------------------------------------------------------------------
+
+  function askRemove(row) {
+    if (row.id === CASE_NOTES) noteAction = { kind: 'reset' };
+    else noteAction = { kind: 'delete', noteId: row.id, label: row.title };
   }
 
   async function confirmNoteAction() {
     const action = noteAction;
-    if (!action || !caseState.current) return;
+    if (!action || !caseId) return;
     noteActionBusy = true;
-    cancelPendingSave();
     try {
       if (action.kind === 'delete') {
-        const caseId = caseState.current.id;
-        const result = await deleteNote(caseId, action.noteId);
-        closeDeletedNote(action.noteId);
+        const id = caseId;
+        if (opened?.noteId === action.noteId) home({ navigate: false });
+        const result = await deleteNote(id, action.noteId);
         await reloadCase();
-        deletedToast(caseId, result, action.label);
+        deletedToast(id, result, action.label);
       } else {
-        await resetCaseNotes(caseState.current.id);
-        text = '';
-        saved = true;
+        if (doc && !doc.noteId) await flush(doc);
+        await resetCaseNotes(caseId);
+        if (opened && !opened.noteId) {
+          const previous = doc;
+          doc = openNote(caseId, null);
+          void releaseNote(previous);
+        }
         toast('Note content reset', 'ok', 1800);
+        void refreshRows();
       }
     } catch (error) {
       toast(error.message, 'danger');
@@ -381,134 +634,43 @@
     }
   }
 
-  function closeTab(event, tab) {
-    event.stopPropagation();
-    if (tab.id === 'case') return;
-    const next = closeNotebookTab(tabs, activeId, tab.id);
-    tabs = next.tabs;
-    activeId = next.activeId;
-    if (activeId === tab.id) return;
-    const active = tabs.find((item) => item.id === activeId);
-    if (active) uiState.openNotebook = { noteId: active.noteId };
-    settlePlace('notebook', place());
-  }
+  // -- export ----------------------------------------------------------------------
 
-  function saveSoon() {
-    saved = false;
-    clearTimeout(saveTimer);
-    const target = endpoint;
-    const targetKey = key;
-    const contents = text;
-    const version = ++editVersion;
-    // Kept beside the timer so the edit can be written *now* by anything that
-    // has to get it onto disk before it acts (see runExport). The arguments are
-    // the ones captured here, not the live fields: by the time this is flushed
-    // the analyst may be on another note.
-    pendingSave = () => save(target, targetKey, contents, version);
-    unsent = targetKey ? { target, contents } : null;
-    saveTimer = setTimeout(() => {
-      pendingSave = null;
-      unsent = null;
-      save(target, targetKey, contents, version);
-    }, 700);
-  }
-
-  // The edit still waiting for its timer, as a body. A tab closing runs no timer and no
-  // teardown, so it is sent from here with `keepalive`, which outlives the page.
-  let unsent = null;
-  function onpagehide() {
-    if (unsent) api.put(unsent.target, { text: unsent.contents }, { keepalive: true }).catch(() => {});
-  }
-
-  /** Write a debounced edit immediately, if one is still waiting. */
-  async function flushPendingSave() {
-    const write = pendingSave;
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    pendingSave = null;
-    unsent = null;
-    if (write) await write();
-  }
-
-  async function save(target, targetKey, contents, version) {
-    if (!targetKey) return;
-    pendingSaves += 1;
-    try {
-      await api.put(target, { text: contents });
-      if (key === targetKey && editVersion === version) saved = true;
-    } catch (error) {
-      toast(`Note not saved: ${error.message}`, 'danger');
-    } finally {
-      pendingSaves -= 1;
-    }
-  }
-
-  function setSplitFromClientX(clientX) {
-    const rect = panesEl?.getBoundingClientRect();
-    if (!rect) return;
-    split = clampNotebookSplit(((clientX - rect.left) / rect.width) * 100, rect.width);
-  }
-
-  function startResize(event) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    resizing = true;
-    setSplitFromClientX(event.clientX);
-    const move = (moveEvent) => setSplitFromClientX(moveEvent.clientX);
-    const stop = () => {
-      resizing = false;
-      saveNotebookSplit(split);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  }
-
-  function onSplitterKey(event) {
-    const direction = { ArrowLeft: -2, ArrowRight: 2 }[event.key];
-    if (direction === undefined) return;
-    event.preventDefault();
-    split = clampNotebookSplit(split + direction, panesEl?.clientWidth);
-    saveNotebookSplit(split);
-  }
-
-  function resetSplit() {
-    split = 50;
-    saveNotebookSplit(split);
-  }
-
-  /**
-   * Export a selection of notes, one PDF each, into the notes export folder.
-   *
-   * The backend renders from what is on disk, so a pending edit is flushed
-   * first — otherwise the analyst exports the note as it was 700 ms ago.
-   *
-   * The debounced save is flushed, never merely cancelled: the timer may hold
-   * the only copy of an edit made in *another* tab, since switching tabs resets
-   * `saved` without touching it. Dropping it lost that edit while the header
-   * still read "Saved".
-   */
   async function runExport(noteIds) {
-    if (!caseState.current || exportBusy) return;
-    const caseId = caseState.current.id;
+    if (!caseId || exportBusy) return;
+    const id = caseId;
+    // pressed before the check answered: the export does not wait for it
+    if (exportCheck?.checking) stopCheck();
+    // read before the dialog closes, which forgets what the check found
+    const format = exportFormat;
+    const edition = PUBLIC_ONLY.includes(format) ? PUBLIC : exportEdition;
+    const said = exportCheck?.internal ? `${edition} ` : '';
+    const address = format === WEB && noteIds.length === 1 ? webAddress.trim() : '';
+    const options = format === HTML || format === WEB ? { edition, format, roundPov, changes: exportChanges, address, offlineMaps: format === WEB && offlineMaps } : { edition };
+    if (address) keepAddress(id, noteIds[0], address);
     exportBusy = true;
     try {
-      await flushPendingSave();
-      if (!saved) await save(endpoint, key, text, editVersion);
-      const result = await exportNotes(caseId, noteIds);
-      exportOpen = false;
-      singleExportOpen = false;
+      // the file is drawn from the note on disk, so what is still waiting is written first
+      if (doc) await flush(doc);
+      const result = await exportNotes(id, noteIds, options);
+      // the line drafted from What changed has gone out with it, or was cleared on purpose
+      if ((format === HTML || format === WEB) && noteIds.length === 1) keepCorrection(id, noteIds[0], '');
+      if (format === WEB) {
+        // the dialog stays on what was written, with the folder and the steps to put it online
+        stopCheck();
+        webDone = { written: result.written ?? [], path: result.path ?? '' };
+        selected = [];
+        for (const warning of result.warnings) toast(warning, 'warn', 6500);
+        return;
+      }
+      closeExport();
+      selected = [];
       const count = result.written.length;
-      toast(
-        `${count} PDF${count > 1 ? 's' : ''} written to ${destinationLabel(result.path)}`,
-        'ok',
-        5200,
-        {
-          label: 'Show',
-          onClick: () => revealExports(caseId).catch((error) => toast(error.message, 'warn')),
-        },
-      );
+      const what = format === HTML ? `HTML page${count > 1 ? 's' : ''}` : `PDF${count > 1 ? 's' : ''}`;
+      toast(`${count} ${said}${what} written to ${destinationLabel(result.path)}`, 'ok', 5200, {
+        label: 'Show',
+        onClick: () => revealExports(id).catch((error) => toast(error.message, 'warn')),
+      });
       for (const warning of result.warnings) toast(warning, 'warn', 6500);
     } catch (error) {
       toast(`Export failed: ${error.message}`, 'danger');
@@ -518,498 +680,780 @@
   }
 
   function readExportDestination() {
-    readDestinations()
-      .then((dirs) => (exportDir = dirs.notes))
+    readDestinations().then((dirs) => (exportDir = dirs.notes)).catch(() => {});
+  }
+
+  /** The title of the one note in the export dialog, which a short name starts from. */
+  const exportTitle = $derived(exportIds.length === 1
+    ? rows.find((row) => row.id === exportIds[0])?.title
+      ?? (opened && (opened.noteId ?? CASE_NOTES) === exportIds[0] ? noteEntity?.label ?? 'Case notes' : '')
+    : '');
+
+  /**
+   * One note, or the notes picked on the home, each to a file of its own. A line drafted
+   * from What changed waits in its What changed field; `correcting`, from the Editions
+   * dialog, opens on the public HTML page that prints it.
+   */
+  function exportSome(noteIds, { correcting = false } = {}) {
+    exportIds = noteIds.map((id) => id ?? CASE_NOTES);
+    // For review is never kept: an export opens on the last of the four
+    if (exportFormat === REVIEW) exportFormat = readFormat('export');
+    exportEdition = correcting ? PUBLIC : editionOfAll(caseId, exportIds);
+    if (correcting && (exportFormat === PDF || exportFormat === WORDPRESS)) {
+      exportFormat = HTML;
+      keepFormat('export', HTML);
+    }
+    // Round them, pressed in the Ready panel, carries into this note's export
+    roundPov = exportIds.length === 1 && roundNext === exportIds[0];
+    offlineMaps = false;
+    exportChanges = exportIds.length === 1 ? correctionFor(caseId, exportIds[0]) : '';
+    webDone = null;
+    githubDone = null;
+    stepsOpen = false;
+    readWebAddress(exportIds);
+    exportOpen = true;
+    readExportDestination();
+    void checkExport(exportIds);
+  }
+
+  /**
+   * The address one note's web folder was last given: kept in this browser, else the
+   * one its latest web folder was made for, as its record of editions says.
+   */
+  function readWebAddress(noteIds) {
+    webAddressTyped = false;
+    webAddress = noteIds.length === 1 ? readAddress(caseId, noteIds[0]) : '';
+    if (noteIds.length !== 1 || webAddress) return;
+    const id = caseId;
+    listEditions(id, noteIds[0])
+      .then((list) => {
+        const made = list.find((edition) => (edition.format === WEB || edition.format === 'github') && edition.address);
+        // with GitHub set up, the address on the field was made from the title: the one published wins
+        if (made && !webAddressTyped && (!webAddress || githubSet) && id === caseId && exportOpen) webAddress = made.address;
+      })
       .catch(() => {});
   }
 
-  function openCurrentExportDialog() {
-    singleExportId = noteId ?? 'case';
-    singleExportOpen = true;
-    readExportDestination();
+  function typeWebAddress(value) {
+    webAddressTyped = true;
+    webAddress = value;
+    if (exportIds.length === 1 && !addressProblem(value)) keepAddress(caseId, exportIds[0], value);
   }
 
-  function openExportDialog() {
-    exportSelection = new Set([noteId ?? 'case']);
-    exportQuery = '';
-    exportOpen = true;
-    closeNotesMenu();
-    // Read it here rather than on mount: the destination only matters once the
-    // analyst is looking at the dialog that shows it.
-    readExportDestination();
+  /** Publish the one note to GitHub Pages; the dialog then stays on the page being built. */
+  async function runPublish() {
+    if (!caseId || !githubPublish || exportBusy) return;
+    const id = caseId;
+    const result = await githubPublish.publish({ roundPov, changes: exportChanges, offlineMaps });
+    if (result && exportIds.length === 1) keepCorrection(id, exportIds[0], '');
+    if (!result || id !== caseId || !exportOpen) return;
+    stopCheck();
+    githubDone = result;
+    selected = [];
+    for (const warning of result.warnings ?? []) toast(warning, 'warn', 6500);
   }
 
-  function toggleExportNote(id) {
-    const next = new Set(exportSelection);
-    if (!next.delete(id)) next.add(id);
-    exportSelection = next;
-  }
-
-  function toggleExportAll() {
-    const all = exportChoices.map((choice) => choice.id);
-    exportSelection = new Set(exportSelection.size === all.length ? [] : all);
-  }
-
-  function toggleMarkdownHelp() {
-    markdownHelpOpen = !markdownHelpOpen;
-    if (markdownHelpOpen) {
-      markdownHelpCollapsed = false;
-      markdownHelpPosition = null;
-    }
-  }
-
-  function toggleMarkdownHelpCollapsed() {
-    markdownHelpCollapsed = !markdownHelpCollapsed;
-    requestAnimationFrame(() => {
-      const bounds = helpBounds();
-      if (!markdownHelpPosition || !bounds) return;
-      markdownHelpPosition = clampNotebookHelpPosition(
-        markdownHelpPosition.x,
-        markdownHelpPosition.y,
-        bounds.panelWidth,
-        bounds.panelHeight,
-        bounds.containerWidth,
-        bounds.containerHeight,
-      );
-    });
-  }
-
-  function helpBounds() {
-    if (!notebookEl || !markdownHelpEl) return null;
-    return {
-      panelWidth: markdownHelpEl.offsetWidth,
-      panelHeight: markdownHelpEl.offsetHeight,
-      containerWidth: notebookEl.clientWidth,
-      containerHeight: notebookEl.clientHeight,
-    };
-  }
-
-  function startMarkdownHelpDrag(event) {
-    if (event.button !== 0 || event.target.closest('button')) return;
-    const bounds = helpBounds();
-    if (!bounds) return;
-    event.preventDefault();
-    const parentRect = notebookEl.getBoundingClientRect();
-    const panelRect = markdownHelpEl.getBoundingClientRect();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = panelRect.left - parentRect.left;
-    const originY = panelRect.top - parentRect.top;
-    const move = (moveEvent) => {
-      markdownHelpPosition = clampNotebookHelpPosition(
-        originX + moveEvent.clientX - startX,
-        originY + moveEvent.clientY - startY,
-        bounds.panelWidth,
-        bounds.panelHeight,
-        bounds.containerWidth,
-        bounds.containerHeight,
-      );
-    };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  }
-
-  function insertAtCursor(value) {
-    const input = writerEl;
-    const start = input?.selectionStart ?? text.length;
-    const end = input?.selectionEnd ?? text.length;
-    const inserted = insertNotebookText(text, value, start, end);
-    text = inserted.text;
-    saveSoon();
-    requestAnimationFrame(() => {
-      input?.focus();
-      input?.setSelectionRange(inserted.cursor, inserted.cursor);
-    });
-  }
-
-  function insertReference(entity) {
-    insertAtCursor(entityReference(entity));
-    referenceOpen = false;
-    referenceQuery = '';
-  }
-
-  function insertCaseMedia(entity) {
-    insertAtCursor(notebookMediaMarkdown(caseState.current.id, entity));
-    mediaOpen = false;
-    mediaQuery = '';
-  }
-
-  async function importImage(file) {
-    if (!file || !file.type.startsWith('image/') || imageUploading) return;
-    imageUploading = true;
+  /** The web folder just written, in the system's file manager. */
+  async function openWebFolder() {
+    const written = webDone?.written ?? [];
     try {
-      const form = new FormData();
-      form.append('file', file, file.name || 'pasted-image.png');
-      const result = await api.post(`/api/cases/${caseState.current.id}/media/upload`, form);
-      await reloadCase();
-      insertAtCursor(notebookImageMarkdown(caseState.current.id, result.item, result.entity));
-      toast(result.duplicate ? 'Image linked from case media' : 'Image added to case media', 'ok', 1800);
+      if (written.length === 1) await showEdition(caseId, written[0].note, written[0]);
+      else await revealExports(caseId);
     } catch (error) {
-      toast(`Image not added: ${error.message}`, 'danger');
-    } finally {
-      imageUploading = false;
+      toast(error.message, 'warn');
     }
   }
 
-  function onWriterPaste(event) {
-    const image = [...(event.clipboardData?.items ?? [])].find((item) => item.type.startsWith('image/'));
-    if (!image) return;
-    event.preventDefault();
-    importImage(image.getAsFile());
+  /** A format picked in the dialog: kept for the next export, For review aside, and the check asked again. */
+  function chooseFormat(format) {
+    exportFormat = format;
+    if (format !== REVIEW) keepFormat('export', format);
+    void checkExport(exportIds);
   }
 
-  function onWriterDrop(event) {
-    event.preventDefault();
-    if (!carriesOutsideFiles(event)) return;
-    const image = [...(event.dataTransfer?.files ?? [])].find((file) => file.type.startsWith('image/'));
-    if (image) importImage(image);
+  /** The edition picked in the dialog: kept for each note, and the check asked again. */
+  function chooseEdition(edition) {
+    exportEdition = edition;
+    keepEdition(caseId, exportIds, edition);
+    void checkExport(exportIds);
   }
 
-  function bindEntityLinks(node) {
-    const onClick = (event) => {
-      const link = event.target.closest('[data-entity-id]');
-      if (!link) return;
-      event.preventDefault();
-      const entity = graphEntities.find((item) => item.id === link.dataset.entityId);
-      if (entity) openEntity(entity);
-    };
-    node.addEventListener('click', onClick);
-    return { destroy: () => node.removeEventListener('click', onClick) };
+  /** Ask what the PDFs would warn about, from the notes as saved; a failure finds nothing. */
+  async function checkExport(noteIds) {
+    // the switch stays while the edition it shows is checked again: read before the stop forgets it
+    const internal = exportCheck?.internal ?? 0;
+    stopCheck();
+    const id = caseId;
+    const mine = new AbortController();
+    checkController = mine;
+    // the WordPress and For review branches say what they check themselves
+    if (exportFormat === WORDPRESS || exportFormat === REVIEW) {
+      checkController = null;
+      return;
+    }
+    exportCheck = { checking: true, internal };
+    try {
+      if (doc) await flush(doc);
+      const answer = await checkNotes(id, noteIds, { signal: mine.signal, edition: exportEdition, format: exportFormat });
+      if (checkController === mine) exportCheck = answer;
+    } catch {
+      if (checkController === mine) exportCheck = null;
+    } finally {
+      if (checkController === mine) checkController = null;
+    }
   }
+
+  function stopCheck() {
+    checkController?.abort();
+    checkController = null;
+    exportCheck = null;
+  }
+
+  /** The archive dialog closed: the check before export, and the Ready panel's, count the links again. */
+  function closeArchive() {
+    archiveOf = null;
+    if (exportOpen) void checkExport(exportIds);
+    if (readyOf) void askReady();
+  }
+
+  // a run that ends while the export or the Ready panel is open drops its count there
+  $effect(() => onEnded(() => {
+    if (exportOpen) void checkExport(exportIds);
+    if (readyOf) void askReady();
+  }));
+
+  function closeExport() {
+    stopCheck();
+    exportOpen = false;
+    webDone = null;
+    reviewWritten = null;
+    githubDone = null;
+    stepsOpen = false;
+  }
+
+  /** Leave the export for the line a warning is about, in its note. */
+  function goToWarning(noteId, line, jump = {}) {
+    closeExport();
+    show(noteId, { line, jump });
+  }
+
+  // -- Ready to publish? ------------------------------------------------------------
+
+  /** The format and edition the panel checks: the export dialog's when it came from there, else what the export would open on. */
+  function readyChoice(noteId, fromExport) {
+    if (fromExport && exportFormat === REVIEW) return { format: HTML, edition: PUBLIC, address: '' };
+    if (fromExport) return { format: exportFormat, edition: exportEdition, address: webAddress.trim() };
+    return { format: readFormat('export'), edition: editionOf(caseId, noteId), address: readAddress(caseId, noteId) };
+  }
+
+  /** Open the panel on one note: from its header, or from the export dialog, which it goes back to. */
+  function openReady({ noteId = opened?.noteId ?? CASE_NOTES, title = noteEntity?.label ?? 'Case notes', fromExport = false } = {}) {
+    if (!caseId) return;
+    if (fromExport) {
+      // the dialog's choices stay as they are for the way back
+      stopCheck();
+      exportOpen = false;
+    }
+    readyOf = { noteId, title, fromExport };
+    readyAnswer = null;
+    readyFailed = '';
+    void askReady();
+  }
+
+  function closeReady({ toExport = readyOf?.fromExport } = {}) {
+    readyController?.abort();
+    readyController = null;
+    const was = readyOf;
+    readyOf = null;
+    readyChecking = false;
+    if (toExport && was) {
+      exportOpen = true;
+      void checkExport(exportIds);
+    }
+  }
+
+  /** Ask the check for the panel's note, from the note as saved; the open note's badge follows it. */
+  async function askReady() {
+    const of = readyOf;
+    if (!of || !caseId) return;
+    readyController?.abort();
+    const mine = new AbortController();
+    readyController = mine;
+    readyChecking = true;
+    try {
+      if (doc && (doc.noteId ?? CASE_NOTES) === of.noteId) await flush(doc);
+      const answer = await checkReady(caseId, of.noteId, { ...readyChoice(of.noteId, of.fromExport), signal: mine.signal });
+      if (readyController !== mine) return;
+      readyAnswer = answer;
+      readyFailed = '';
+      if (opened && (opened.noteId ?? CASE_NOTES) === of.noteId) readyBadge = { key: badgeKey(), issues: issueCount(readyLines(answer)) };
+    } catch (error) {
+      if (readyController === mine && error?.name !== 'AbortError') readyFailed = error.message;
+    } finally {
+      if (readyController === mine) {
+        readyController = null;
+        readyChecking = false;
+      }
+    }
+  }
+
+  /** The panel's Go to: the note at the line, the way a warning of the export takes it there. */
+  function goReady(line) {
+    const noteId = readyOf?.noteId;
+    closeReady({ toExport: false });
+    show(noteId, { line: line.line, jump: jumpFor(line) });
+  }
+
+  /** Whether the panel's note is the one in the editor, which a fix that writes in it needs. */
+  const readyEditable = $derived(Boolean(readyOf && editor && doc?.loaded && opened && (opened.noteId ?? CASE_NOTES) === readyOf.noteId));
+
+  /** Write one change the panel worked out into the note, as one Undo step. */
+  function writeReady(change, missing) {
+    if (!change || !editor?.replace(change.from, change.to, change.insert, change.expected)) {
+      toast(missing, 'warn', 4500);
+      return false;
+    }
+    return true;
+  }
+
+  /** A fix pressed in the panel: the action that exists elsewhere (`runFix`), then the check again. */
+  async function fixReady(line) {
+    const of = readyOf;
+    if (!of || !line?.fix || readyBusy) return;
+    readyBusy = line.key;
+    try {
+      const again = await runFix(line, {
+        text: () => editor?.text() ?? '',
+        write: writeReady,
+        archive: () => (archiveOf = { noteId: of.noteId, title: of.title }),
+        bookmark: async (links) => {
+          const plan = await readPlan(caseId, of.noteId).catch(() => null);
+          const { filed, failed } = await bookmarkLinks(caseId, links, { folder: plan?.folder ?? '' });
+          if (filed) toast(`${filed} ${filed === 1 ? 'bookmark' : 'bookmarks'} filed${plan?.folder ? ` in ${plan.folder}` : ''}`, 'ok', 3500);
+          if (failed) toast(failed, 'warn', 5000);
+        },
+        round: (on) => {
+          if (of.fromExport) roundPov = on;
+          roundNext = on ? of.noteId : roundNext === of.noteId ? '' : roundNext;
+        },
+        open: (id) => {
+          const entity = graphEntities.find((item) => item.id === id);
+          if (!entity) return;
+          closeReady({ toExport: false });
+          openEntity(entity);
+        },
+      });
+      if (again) await askReady();
+    } catch (error) {
+      toast(error.message, 'danger');
+    } finally {
+      readyBusy = '';
+    }
+  }
+
+  const badgeKey = () => `${caseId}/${opened?.noteId ?? CASE_NOTES}`;
+  /** How long the badge waits once typing stops before it asks the check again: a long note's check lays its page out whole. */
+  const BADGE_QUIET_MS = 15000;
+
+  // the open note's badge: read once it is loaded, then a while after each change; never while the panel asks
+  $effect(() => {
+    const ready = Boolean(caseId && opened && doc?.loaded && !template);
+    void doc?.text;
+    const key = ready ? badgeKey() : '';
+    clearTimeout(badgeTimer);
+    if (!ready) return;
+    const first = untrack(() => readyBadge?.key) !== key;
+    badgeTimer = setTimeout(() => untrack(() => readBadge(key)), first ? 400 : BADGE_QUIET_MS);
+    return () => clearTimeout(badgeTimer);
+  });
+
+  async function readBadge(key) {
+    if (readyOf || exportOpen || key !== badgeKey()) return;
+    badgeController?.abort();
+    const mine = new AbortController();
+    badgeController = mine;
+    const noteId = opened?.noteId ?? CASE_NOTES;
+    try {
+      if (doc) await flush(doc);
+      const answer = await checkReady(caseId, noteId, { ...readyChoice(noteId, false), signal: mine.signal });
+      if (badgeController === mine && key === badgeKey()) readyBadge = { key, issues: issueCount(readyLines(answer)) };
+    } catch {
+      // a check that fails leaves the badge as it was
+    } finally {
+      if (badgeController === mine) badgeController = null;
+    }
+  }
+  onDestroy(() => {
+    clearTimeout(badgeTimer);
+    badgeController?.abort();
+    readyController?.abort();
+  });
+
+  // -- a template from Settings ------------------------------------------------------
+
+  $effect(() => {
+    const id = uiState.openNoteTemplate;
+    if (!id) return;
+    untrack(async () => {
+      if (!templatesState.note.length) await loadTemplates();
+      const record = templatesState.note.find((item) => item.id === id);
+      uiState.openNoteTemplate = null;
+      if (!record) { toast('That template is no longer there', 'warn'); return; }
+      if (doc) home({ navigate: false });
+      template = { id: record.id, name: record.name, folder: record.data?.folder ?? '', look: templateLook(record.data?.look) };
+      templateDoc = { text: record.data?.body ?? '', loaded: true, revision: 1, elsewhere: false, error: '' };
+    });
+  });
+
+  function templateChanged(text) {
+    if (!template || !templateDoc) return;
+    templateDoc.text = text;
+    clearTimeout(templateTimer);
+    templateTimer = setTimeout(saveTemplateNow, 600);
+  }
+
+  async function saveTemplateNow() {
+    clearTimeout(templateTimer);
+    if (!template || !templateDoc) return;
+    const name = template.name.trim() || 'Note template';
+    try {
+      await saveTemplate('note', { id: template.id, name, data: { body: templateDoc.text, folder: template.folder, look: templateLook(template.look) } });
+    } catch (error) {
+      toast(`Template not saved: ${error.message}`, 'danger');
+    }
+  }
+
+  function changeTemplateLook(next) {
+    if (!template) return;
+    if (coverChoice(next) === 'own' && coverChoice(template.look) !== 'own') editor?.cover();
+    template.look = templateLook(next);
+    void saveTemplateNow();
+  }
+
+  async function leaveTemplate({ quiet = false } = {}) {
+    if (!template) return;
+    await saveTemplateNow();
+    template = null;
+    templateDoc = null;
+    if (!quiet) {
+      uiState.settingsTab = 'templates';
+      uiState.tool = 'settings';
+    }
+  }
+
+  // the open note's run, followed by this tab while its links are archived
+  const archiving = $derived(opened ? followed(caseId, opened.noteId ?? CASE_NOTES) : null);
+  const saveSaid = $derived(!doc ? '' : doc.saveError ? 'Not saved' : doc.saving || !doc.saved ? 'Saving…' : 'Saved');
 </script>
-
-<svelte:window onkeydown={onWindowKeydown} {onpagehide} />
 
 {#if !caseState.current}
   <NoCase icon="note" what="write notes" />
 {:else}
-  <section bind:this={notebookEl} class="notebook">
-    <header class="notebook-bar">
-      <div class="notes-menu-wrap" data-guide="notebook.notes">
-        <button class="menu-toggle" class:active={menuOpen} onclick={toggleNotesMenu} aria-expanded={menuOpen}>
-          <Icon name="note" size={15} /> Notes <Icon name="chevronDown" size={13} />
-        </button>
-        {#if menuOpen}
-          <button class="menu-backdrop" onclick={closeNotesMenu} aria-label="Close the notes menu"></button>
-          <div class="notes-menu">
-            {#if notesBrowserOpen || noteEntities.length > NOTE_SEARCH_MIN}
-              <div class="note-search">
-                <SearchInput bind:value={query} placeholder="Find a note…" width="100%" />
-                <button
-                  class="btn btn-ghost btn-sm browse-btn"
-                  title={notesBrowserOpen ? 'Show every note' : 'Browse folders'}
-                  onclick={toggleNotesBrowser}
-                >…</button>
-              </div>
-            {/if}
-            <button class="menu-note" class:selected={activeId === 'case'} onclick={() => selectNote()}>
-              <Icon name="note" size={14} /><span>Case Notes</span>
-            </button>
-            {#if notesBrowserOpen}
-              <FolderBrowser
-                entries={noteEntities}
-                path={notesBrowsePath}
-                rootLabel="Notes"
-                selectedId={activeId}
-                matches={(note) => matchesNote(note, query)}
-                emptyText="This folder has no matching notes."
-                icon={() => 'note'}
-                label={(note) => note.label}
-                onnavigate={(path) => (notesBrowsePath = path)}
-                onselect={(note) => selectNote(note.id)}
-              />
-            {:else}
-              {#each filteredNotes as note (note.id)}
-                <button class="menu-note" class:selected={activeId === note.id} onclick={() => selectNote(note.id)}>
-                  <Icon name="note" size={14} />
-                  <span>{note.label}</span>
-                  {#if note.attrs?.folder}<small>{note.attrs.folder}</small>{/if}
-                </button>
-              {/each}
-              {#if !filteredNotes.length && query.trim()}<p class="menu-empty">No matching notes.</p>{/if}
-            {/if}
-          </div>
-        {/if}
-      </div>
-
-      <div class="tabs" aria-label="Open notes">
-        {#each tabs as tab (tab.id)}
-          {@const tabTitle = tab.noteId ? noteEntities.find((entity) => entity.id === tab.noteId)?.label ?? 'Note' : 'Case Notes'}
-          <div class="tab" class:active={tab.id === activeId}>
-            <button class="tab-main" onclick={() => selectTab(tab)} title={tabTitle}>
-              <Icon name="note" size={13} /><span>{tabTitle}</span>
-            </button>
-            {#if tab.id !== 'case'}<button class="tab-close" aria-label={`Close ${tabTitle}`} title={`Close ${tabTitle}`} onclick={(event) => closeTab(event, tab)}><Icon name="x" size={12} /></button>{/if}
-          </div>
-        {/each}
-      </div>
-      <button class="btn btn-ghost btn-sm bar-button" title="New note" aria-label="New note" onclick={openNewNote}>
-        <Icon name="plus" size={15} />
-      </button>
-      <button class="btn btn-ghost btn-sm bar-button" title="Export several notes as PDF" aria-label="Export several notes as PDF" onclick={openExportDialog}>
-        <Icon name="layers" size={15} />
-      </button>
-
-      <div class="bar-actions">
-        <span class:pending={!saved} class="save-state">{saved ? 'Saved' : saving ? 'Saving…' : 'Unsaved'}</span>
-        <button class="btn btn-ghost btn-sm help-toggle" class:active={markdownHelpOpen} title="Markdown help" aria-label="Markdown help" aria-expanded={markdownHelpOpen} onclick={toggleMarkdownHelp}><Icon name="info" size={15} /></button>
-        {#if markdownHelpOpen}
-          <aside
-            bind:this={markdownHelpEl}
-            class="markdown-help"
-            class:collapsed={markdownHelpCollapsed}
-            aria-label="Markdown help"
-            style:left={markdownHelpPosition ? `${markdownHelpPosition.x}px` : undefined}
-            style:top={markdownHelpPosition ? `${markdownHelpPosition.y}px` : undefined}
-          >
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="help-heading" onpointerdown={startMarkdownHelpDrag} title="Drag to move">
-              <Icon name="grip" size={15} />
-              <div><strong>Markdown reference</strong><span>Drag this header to move the reference.</span></div>
-              <button
-                class="btn btn-ghost btn-sm"
-                title={markdownHelpCollapsed ? 'Expand' : 'Collapse'}
-                aria-label={markdownHelpCollapsed ? 'Expand Markdown help' : 'Collapse Markdown help'}
-                aria-expanded={!markdownHelpCollapsed}
-                onclick={toggleMarkdownHelpCollapsed}
-              ><Icon name={markdownHelpCollapsed ? 'chevronDown' : 'chevronUp'} size={14} /></button>
-              <button class="btn btn-ghost btn-sm" aria-label="Close Markdown help" title="Close Markdown help" onclick={() => (markdownHelpOpen = false)}><Icon name="x" size={14} /></button>
-            </div>
-            {#if !markdownHelpCollapsed}
-            <div class="help-body">
-              <div class="help-section">
-              <span class="help-label">Everyday formatting</span>
-              <div class="example-grid">
-                <div class="example-card">
-                  <span class="example-name">Headings and text</span>
-                  <pre><code># Field notes
-
-**Confirmed** and *unverified*
-
-~~Discarded lead~~</code></pre>
-                  <div class="example-result prose-demo"><h3>Field notes</h3><p><strong>Confirmed</strong> and <em>unverified</em></p><p><s>Discarded lead</s></p></div>
-                </div>
-                <div class="example-card">
-                  <span class="example-name">Lists and tasks</span>
-                  <pre><code>- First observation
-- Second observation
-
-- [x] Archive source
-- [ ] Verify date</code></pre>
-                  <div class="example-result list-demo"><ul><li>First observation</li><li>Second observation</li></ul><label><input type="checkbox" checked disabled> Archive source</label><label><input type="checkbox" disabled> Verify date</label></div>
-                </div>
-                <div class="example-card">
-                  <span class="example-name">Code block</span>
-                  <pre><code>```js
-const status = 'verified';
-console.log(status);
-```</code></pre>
-                  <div class="example-result"><pre class="rendered-code"><code>const status = 'verified';
-console.log(status);</code></pre></div>
-                </div>
-                <div class="example-card">
-                  <span class="example-name">Table</span>
-                  <pre><code>| Source | Status |
-| --- | --- |
-| Photo | Verified |
-| Post | Pending |</code></pre>
-                  <div class="example-result table-demo"><table><thead><tr><th>Source</th><th>Status</th></tr></thead><tbody><tr><td>Photo</td><td>Verified</td></tr><tr><td>Post</td><td>Pending</td></tr></tbody></table></div>
-                </div>
-                <div class="example-card">
-                  <span class="example-name">Diagram</span>
-                  <pre><code>```mermaid
-flowchart LR
-  A[Tip] --&gt; B[Check]
-  B --&gt; C[Confirmed]
-```</code></pre>
-                  <div class="example-result diagram-demo"><i>Tip</i><b></b><i>Check</i><b></b><i>Confirmed</i></div>
-                  <p class="example-note">
-                    <code>LR</code> runs left to right; <code>TD</code>, <code>RL</code> and <code>BT</code> are the
-                    other directions. Sequence, state, pie, Gantt and mindmap diagrams work too.
-                  </p>
-                </div>
-              </div>
-              </div>
-              <div class="help-section">
-              <span class="help-label">Case content</span>
-              <div class="case-help">
-                <div><Icon name="link" size={14} /><span><strong>Link button</strong> inserts a clickable Case item.</span></div>
-                <div><Icon name="media" size={14} /><span><strong>Media button</strong> inserts a Case image or video.</span></div>
-                <div><Icon name="image" size={14} /><span><strong>Paste or drop</strong> adds an image to the Case.</span></div>
-              </div>
-              </div>
-              <div class="help-section layout-help">
-              <span class="help-label">Image and text layout</span>
-              <div class="example-grid">
-                <div class="layout-row"><pre><code>![Map](image.png)&#123;width=50% align=center&#125;</code></pre><div class="image-demo center"><i></i></div></div>
-                <div class="layout-row"><pre><code>::: center
-**Centred finding**
-:::</code></pre><div class="text-demo center"><strong>Centred finding</strong></div></div>
-              </div>
-              <p>Use <code>align=left</code>, <code>align=center</code>, or <code>align=right</code>. Width accepts percentages or pixels.</p>
-              </div>
-            </div>
-            {/if}
-          </aside>
-        {/if}
-      </div>
-    </header>
-
-    <div bind:this={panesEl} class="panes" class:preview-only={previewOnly} class:resizing style={`grid-template-columns: calc(${split}% - 4px) 8px calc(${100 - split}% - 4px);`}>
-      <section class="pane writer" data-guide="notebook.write">
-        <div class="pane-title">
-          <span>Write</span>
-          <div class="writer-actions">
-            <button class="btn btn-ghost btn-sm" class:active={referenceOpen} data-guide="notebook.insert" title="Insert case reference" onclick={() => (referenceOpen = !referenceOpen)}><Icon name="link" size={14} /></button>
-            <button class="btn btn-ghost btn-sm" class:active={mediaOpen} data-guide="notebook.insert" title="Insert case media" onclick={() => (mediaOpen = !mediaOpen)}><Icon name="media" size={14} /></button>
-            <button
-              class="btn btn-ghost btn-sm"
-              title={noteId ? 'Delete note' : 'Reset note content'}
-              aria-label={noteId ? 'Delete note' : 'Reset note content'}
-              onclick={askNoteAction}
-            ><Icon name={noteId ? 'trash' : 'reset'} size={14} /></button>
-            {#if referenceOpen}
-              <div class="reference-menu">
-                <input class="input" bind:value={referenceQuery} placeholder="Find an entity…" />
-                {#each referenceEntities as entity (entity.id)}
-                  <button class="reference-row" onclick={() => insertReference(entity)}><Icon name={entity.type === 'note' ? 'note' : entity.type === 'place' ? 'pin' : 'link'} size={13} /><span>{entity.label}</span><small>{entity.type}</small></button>
-                {/each}
-                {#if !referenceEntities.length}<p>No matching entities.</p>{/if}
-              </div>
-            {/if}
-            {#if mediaOpen}
-              <div class="reference-menu media-menu">
-                <input class="input" bind:value={mediaQuery} placeholder="Find case media…" />
-                {#each caseMedia as entity (entity.id)}
-                  <button class="reference-row" onclick={() => insertCaseMedia(entity)}><Icon name={entity.attrs?.kind === 'video' ? 'video' : 'image'} size={13} /><span>{entity.label}</span><small>{entity.attrs?.kind ?? entity.type}</small></button>
-                {/each}
-                {#if !caseMedia.length}<p>No matching media.</p>{/if}
-              </div>
-            {/if}
-          </div>
+  <section class="notebook">
+    {#if template && templateDoc}
+      <header class="tool-header">
+        <BackButton label="Settings" title="Back to the templates in Settings" onclick={() => leaveTemplate()} />
+        <span class="kind">Template</span>
+        <input class="input title-input" bind:value={template.name} onblur={saveTemplateNow} maxlength="120" aria-label="Template name"
+          onkeydown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+        <span class="hint">{'{today}'} and {'{now}'} are written in when a note starts from it; {'{title}'}, {'{date}'} and the signature's words when it prints.</span>
+        <div class="spacer"></div>
+        <LookControl look={template.look} template onchange={changeTemplateLook} text={templateDoc.text} />
+        <ViewModes page={pageMode} guide="notebook.view" onchange={setPageMode} />
+        <button class="btn btn-primary btn-sm" onclick={() => leaveTemplate()}><Icon name="check" size={14} /> Done</button>
+      </header>
+      <div class="body" class:split={pageMode}>
+        <div class="writing">
+          {#key template.id}
+            <NoteEditor doc={templateDoc} {caseId} entities={graphEntities} onchange={templateChanged} onopen={openEntity} template
+              onready={(handle) => (editor = handle)} oncover={() => template && changeTemplateLook(ownCover(template.look))}
+              placeholder="What a note made from this template starts with. Type / and pick Guidance for grey words that say what goes where." />
+          {/key}
         </div>
-        <textarea bind:this={writerEl} bind:value={text} oninput={saveSoon} onpaste={onWriterPaste} ondragover={(event) => event.preventDefault()} ondrop={onWriterDrop} placeholder={imageUploading ? 'Adding image…' : 'Write in Markdown…'}></textarea>
-        {#if remoteImages.length}
-          <p class="remote-image-note">
-            Remote images contact their host every time this note opens. Add them to the case to keep the note local.
-          </p>
+        {#if pageMode}
+          <PagePane title={template.name} text={filledBody(templateDoc.text)} look={template.look} onjump={(line, options) => editor?.jump(line, options)}
+            onresize={(picture, changes) => editor?.resize(picture.line, picture.ref, changes)} />
         {/if}
-      </section>
-      <button class="splitter" aria-label="Resize writer and preview" title="Drag to resize · double-click to reset" onpointerdown={startResize} ondblclick={resetSplit} onkeydown={onSplitterKey}></button>
-      <article class="pane reader" data-guide="notebook.preview">
-        <div class="pane-title"><span>Preview</span><div class="preview-actions"><button class="btn btn-ghost btn-sm" data-guide="notebook.pdf" title="Export this note as PDF" aria-label="Export this note as PDF" disabled={exportBusy} onclick={openCurrentExportDialog}><Icon name="download" size={14} /></button><button class="btn btn-ghost btn-sm preview-toggle" title={previewOnly ? 'Show writer' : 'Preview only'} onclick={() => (previewOnly = !previewOnly)}><Icon name={previewOnly ? 'minimize' : 'maximize'} size={14} /></button></div></div>
-        <div bind:this={previewEl} class="markdown" aria-label="Markdown preview" use:bindEntityLinks>{@html preview}</div>
-      </article>
-    </div>
+      </div>
+    {:else if opened && doc}
+      <header class="tool-header">
+        <BackButton label="Notes" title="Back to the notes" onclick={() => home()} guide="notebook.home" />
+        {#if opened.noteId}
+          <input class="input title-input" bind:this={titleInput} bind:value={titleField} onblur={commitTitle} maxlength="300"
+            aria-label="Note name" data-guide="notebook.name" onkeydown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+          <div class="folder-pick" title="The folder this note is filed in">
+            <FolderSelect bind:value={folderField} folders={caseState.current?.folders ?? []} emptyLabel="Unfiled" />
+          </div>
+        {:else}
+          <span class="case-title"><Icon name="note" size={14} /> Case notes</span>
+        {/if}
+        <span class="status" class:error={doc.saveError}>
+          {#if doc.saveError}<Icon name="alert" size={12} /> Not saved: {doc.saveError}
+            <button class="btn btn-ghost btn-xs" onclick={() => retrySave(doc)}>Retry</button>
+          {:else if doc.loaded}{#if saveSaid === 'Saved'}<Icon name="check" size={12} />{/if} {saveSaid}{/if}
+        </span>
+        {#if isActive(archiving)}
+          <button type="button" class="btn btn-ghost btn-xs archiving" title="The links of this note are being archived; see how far"
+            onclick={() => (archiveOf = { noteId: opened.noteId ?? CASE_NOTES, title: noteEntity?.label ?? 'Case notes' })}>
+            <Icon name="clock" size={12} /> {progressWords(archiving)}</button>
+        {/if}
+        <div class="spacer"></div>
+        {#if readyBadge && readyBadge.key === badgeKey()}
+          <button type="button" class="btn btn-ghost btn-xs ready-badge" class:clear={!readyBadge.issues} data-guide="notebook.ready-badge"
+            title="What the check before export says, in one place" aria-label={`Ready to publish? ${badgeWords(readyBadge.issues)}`}
+            onclick={() => openReady()}>
+            {#if readyBadge.issues}<span class="ready-dot" aria-hidden="true"></span><span>{readyBadge.issues}<span class="ready-words">{' to look at'}</span></span>
+            {:else}<Icon name="check" size={12} /><span class="ready-words">Ready</span>{/if}</button>
+        {/if}
+        <LookControl {look} onchange={pickLook} entities={graphEntities} disabled={!look} text={doc.text} />
+        <ViewModes page={pageMode} guide="notebook.view" pageGuide="notebook.view-page" onchange={setPageMode} />
+        <button class="btn btn-ghost btn-sm" title="Stays open on the right as you switch tools" aria-label="Pin to the side"
+          data-guide="notebook.dock" onclick={() => beside()}><Icon name="panelRight" size={15} /><span class="wide-only">Pin to the side</span></button>
+        {#if !solo}
+          <button class="btn btn-ghost btn-sm" title="Open in its own tab, for another screen" aria-label="Open in its own tab"
+            data-guide="notebook.tab" onclick={() => detach()}><Icon name="external" size={15} /></button>
+        {/if}
+        <button class="btn btn-sm" title="Export this note as a PDF, an HTML page or a web folder" data-guide="notebook.pdf" onclick={() => exportSome([opened.noteId])}>
+          <Icon name="download" size={14} /> Export</button>
+        <button class="btn btn-ghost btn-sm" aria-label="More" title="More" data-guide="notebook.more" onclick={(event) => (menu = { anchor: event.currentTarget })}>
+          <Icon name="more" size={15} /></button>
+      </header>
+      <div class="body" class:split={pageMode || builder}>
+        <div class="writing">
+          {#key doc}
+            <NoteEditor {doc} {caseId} entities={graphEntities} redirects={referenceRedirects} where="notebook" notes={rows}
+              onopen={openEntity} onnote={(id) => show(id)} onready={(handle) => { editor = handle; noteSelection = null; }} oncover={coverWritten}
+              onselect={(range) => (noteSelection = range)}
+              oninfographic={(at) => (builder = { ...at, noteId: opened?.noteId ?? null, opened: (builder?.opened ?? 0) + 1 })} />
+          {/key}
+        </div>
+        {#if builder && editor && doc.loaded}
+          {#key builder.opened}
+            <InfographicBuilder {caseId} noteId={opened?.noteId ?? null} text={doc.text} {editor} from={builder.from} panel={builder.panel}
+              onclose={() => (builder = null)} />
+          {/key}
+        {/if}
+        {#if pageMode && look && doc.loaded}
+          <PagePane {caseId} note={opened.noteId ?? CASE_NOTES} title={noteEntity?.label ?? 'Case notes'} text={doc.text} {look} entities={graphEntities}
+            onjump={(line, options) => editor?.jump(line, options)} onresize={(picture, changes) => editor?.resize(picture.line, picture.ref, changes)} />
+        {/if}
+      </div>
+    {:else}
+      <NotesHome {caseId} {rows} loading={rowsLoading} templates={templatesState.note} bind:selected
+        onopen={(id, options) => show(id, options)} onnew={newNote} onstart={startFrom}
+        onmenu={(row, anchor) => (menu = { row, anchor })} onexport={exportSome} onreport={makeReport} />
+    {/if}
   </section>
-  {#if noteModal}
-    <Modal title="New note" onclose={() => (noteModal = null)} width="580px">
-      <label class="modal-label" for="notebook-note-title">Title</label>
-      <input id="notebook-note-title" class="input" placeholder="Note title…" bind:value={noteModal.title} />
 
-      <span class="modal-label" style="margin-top:10px">Folder</span>
-      <FolderSelect bind:value={noteModal.folder} folders={caseState.current?.folders ?? []} emptyLabel="Unfiled" fresh />
-
-      <div class="modal-row">
-        <div style="flex:1"></div>
-        <button class="btn" onclick={() => (noteModal = null)}>Cancel</button>
-        <button class="btn btn-primary" onclick={saveNote} disabled={noteModalSaving}>
-          {noteModalSaving ? 'Creating…' : 'Create'}
-        </button>
-      </div>
-    </Modal>
-  {/if}
-  {#if singleExportOpen}
-    <Modal title="Export note as PDF" onclose={() => (singleExportOpen = false)} width="560px">
-      <div class="export-dest">
-        <span class="dest-label">Destination</span>
-        <span class="dest-path mono" title={exportDir || "The case's own exports folder"}>
-          {exportDir || "the case's exports folder"}
-        </span>
-        <button class="btn btn-ghost btn-sm" onclick={() => (exportPicker = true)}>Change</button>
-      </div>
-      <p class="export-note">
-        One PDF will be written.
-        {#if exportDir}Files already there are kept.{:else}An existing file with the same name is replaced.{/if}
-      </p>
-      <div class="modal-row">
-        <div style="flex:1"></div>
-        <button class="btn" onclick={() => (singleExportOpen = false)}>Cancel</button>
-        <button class="btn btn-primary" disabled={exportBusy} onclick={() => runExport([singleExportId])}>
-          {exportBusy ? 'Exporting…' : 'Export PDF'}
-        </button>
-      </div>
-    </Modal>
-  {/if}
-  {#if exportOpen}
-    <Modal title="Export notes as PDF" onclose={() => (exportOpen = false)} width="560px">
-      {#if exportChoices.length > NOTE_SEARCH_MIN}
-        <SearchInput bind:value={exportQuery} placeholder="Find a note…" />
+  {#if menu}
+    {@const row = menuRow(menu)}
+    <FloatingMenu anchor={menu.anchor} align="end" width={230} label="Note actions" onclose={() => (menu = null)}>
+      {#if menu.row}
+        <button type="button" class="fm-item" onclick={() => fromMenu((note) => show(note.id))}><Icon name="edit" size={14} /><span class="fm-grow">Open</span></button>
+        <button type="button" class="fm-item" onclick={() => fromMenu((note) => beside(note.id === CASE_NOTES ? null : note.id))}>
+          <Icon name="panelRight" size={14} /><span class="fm-grow">Pin to the side</span></button>
+        <button type="button" class="fm-item" onclick={() => fromMenu((note) => detach(note.id === CASE_NOTES ? null : note.id))}>
+          <Icon name="external" size={14} /><span class="fm-grow">In its own tab</span></button>
+        <button type="button" class="fm-item" onclick={() => fromMenu((note) => exportSome([note.id]))}>
+          <Icon name="download" size={14} /><span class="fm-grow">Export</span></button>
+      {:else}
+        <button type="button" class="fm-item" onclick={() => { menu = null; naming = { value: noteEntity?.label ?? 'Case notes' }; }}
+          title="Keep this note as it is, to start others from"><Icon name="save" size={14} /><span class="fm-grow">Keep as template</span></button>
+        {#if doc}
+          <ToPostItem {caseId} noteId={opened.noteId ?? CASE_NOTES} text={doc.text} selection={noteSelection} ready={doc.loaded}
+            ondone={() => (menu = null)} />
+        {/if}
       {/if}
-      <div class="export-list">
-        {#each exportChoices as choice (choice.id)}
-          <label class="export-row">
-            <input
-              type="checkbox"
-              checked={exportSelection.has(choice.id)}
-              onchange={() => toggleExportNote(choice.id)}
-            />
-            <span class="export-name">{choice.label}</span>
-            {#if choice.folder}<small>{choice.folder}</small>{/if}
-          </label>
-        {/each}
-        {#if !exportChoices.length}<p class="export-empty">No matching notes.</p>{/if}
-      </div>
-      <div class="export-dest">
-        <span class="dest-label">Destination</span>
-        <span class="dest-path mono" title={exportDir || "The case's own exports folder"}>
-          {exportDir || "the case's exports folder"}
-        </span>
-        <button class="btn btn-ghost btn-sm" onclick={() => (exportPicker = true)}>Change</button>
-      </div>
-      <p class="export-note">
-        One PDF per note.
-        {#if exportDir}Files already there are kept.{:else}Existing files are replaced.{/if}
-      </p>
+      {#if row}
+        <button type="button" class="fm-item" title="Every PDF, HTML page, web folder, WordPress draft and published page of this note"
+          data-guide="notebook.editions" onclick={() => fromMenu((note) => (editionsOf = { noteId: note.id, title: note.title }))}>
+          <Icon name="file" size={14} /><span class="fm-grow">Editions</span></button>
+        <button type="button" class="fm-item" title="Send each outside link to the Internet Archive and keep its copy"
+          onclick={() => fromMenu((note) => (archiveOf = { noteId: note.id, title: note.title }))}>
+          <Icon name="bookmark" size={14} /><span class="fm-grow">Archive every link…</span></button>
+      {/if}
+      {#if row}
+        <div class="fm-sep"></div>
+        <button type="button" class="fm-item danger" onclick={() => fromMenu(askRemove)}>
+          <Icon name={row.id === CASE_NOTES ? 'reset' : 'trash'} size={14} />
+          <span class="fm-grow">{row.id === CASE_NOTES ? 'Clear the case notes' : 'Delete'}</span></button>
+      {/if}
+    </FloatingMenu>
+  {/if}
+
+  {#if noteModal}
+    <NewNoteDialog {caseId} {starts} start={noteModal.start} folders={caseState.current?.folders ?? []}
+      taken={noteEntities.map((entity) => entity.label)} oncreate={saveNewNote} onclose={() => (noteModal = null)} />
+  {/if}
+
+  {#if naming}
+    <Modal title="Keep as a note template" onclose={() => (naming = null)} width="460px">
+      <label class="modal-label" for="notebook-template-name">Name</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="notebook-template-name" class="input" bind:value={naming.value} maxlength="120" autofocus
+        onkeydown={(event) => { if (event.key === 'Enter') keepAsTemplate(); }} />
+      <p class="export-note">New notes can start from it. Settings › Templates edits or deletes it.</p>
       <div class="modal-row">
-        <button class="btn btn-ghost btn-sm" onclick={toggleExportAll}>
-          {exportSelection.size === exportChoices.length ? 'Clear' : 'Select all'}
-        </button>
         <div style="flex:1"></div>
-        <button class="btn" onclick={() => (exportOpen = false)}>Cancel</button>
-        <button
-          class="btn btn-primary"
-          disabled={exportBusy || !exportSelection.size}
-          onclick={() => runExport([...exportSelection])}
-        >
-          {exportBusy ? 'Exporting…' : `Export ${exportSelection.size || ''}`}
-        </button>
+        <button class="btn" onclick={() => (naming = null)}>Cancel</button>
+        <button class="btn btn-primary" onclick={keepAsTemplate} disabled={!naming.value.trim()}>Keep</button>
       </div>
     </Modal>
   {/if}
-  {#if exportPicker}
-    <ExportFolderPicker
-      kind="notes"
-      current={exportDir}
-      onclose={() => (exportPicker = false)}
-      onchosen={(path) => (exportDir = path)}
-    />
+
+  {#if exportOpen}
+    {@const several = exportIds.length > 1}
+    {@const reviewable = !several && exportIds[0] !== CASE_NOTES}
+    {@const review = exportFormat === REVIEW && reviewable}
+    {@const html = exportFormat === HTML}
+    {@const web = exportFormat === WEB}
+    {@const wordpress = exportFormat === WORDPRESS}
+    {@const publicOnly = PUBLIC_ONLY.includes(exportFormat)}
+    {@const named = { [PDF]: 'PDF', [HTML]: 'HTML', [WEB]: several ? 'web folders' : 'a web folder', [WORDPRESS]: several ? 'WordPress drafts' : 'a WordPress draft' }[exportFormat] ?? 'PDF'}
+    {@const checked = exportCheck?.found ?? []}
+    {@const leftOut = checked.flatMap((item) => item.warnings.filter(isLeftOut).map((warning) => ({ ...warning, title: item.title })))}
+    {@const noAddress = checked.flatMap((item) => item.warnings.filter(isNoAddress))[0] ?? null}
+    {@const found = checked.map((item) => ({ ...item, warnings: item.warnings.filter((warning) => !isLeftOut(warning) && !isNoAddress(warning)) }))
+      .filter((item) => item.warnings.length)}
+    {@const page = (html || web) && exportCheck && !exportCheck.checking ? exportCheck : null}
+    {@const shared = exportEdition === PUBLIC || publicOnly || !exportCheck?.internal}
+    {@const problem = web && !several ? (githubSet ? githubProblem : addressProblem(webAddress)) : ''}
+    <Modal title={review ? 'Export note for review' : several ? `Export notes as ${named}` : `Export note as ${named}`}
+      onclose={closeExport} width="560px">
+      {#if webDone}
+        {@const count = webDone.written.length}
+        <section class="web-done" aria-label="Web folder written">
+          <p class="done-line" role="status"><Icon name="check" size={14} />
+            {count === 1 ? `Folder written: web/${webDone.written[0].file}` : `${count} folders written in web/`}</p>
+          {#if count === 1 && webDone.written[0].address}<p class="export-note">Made for {webDone.written[0].address}</p>{/if}
+          <div class="done-actions">
+            <button type="button" class="btn btn-sm" onclick={openWebFolder}><Icon name="folder" size={14} /> Open the folder</button>
+            <button type="button" class="btn btn-sm" aria-expanded={stepsOpen} onclick={() => (stepsOpen = !stepsOpen)}>How to publish</button>
+          </div>
+          {#if stepsOpen}<PublishSteps />{/if}
+        </section>
+        <div class="modal-row">
+          <div style="flex:1"></div>
+          <button class="btn btn-primary" onclick={closeExport}>Done</button>
+        </div>
+      {:else if githubDone}
+        <GitHubLive result={githubDone} />
+        <div class="modal-row">
+          <div style="flex:1"></div>
+          <button class="btn btn-primary" onclick={closeExport}>Done</button>
+        </div>
+      {:else}
+      {#if !several}
+        <button type="button" class="ready-link" title="What the check says of this note, grouped, each with its fix"
+          onclick={() => openReady({ noteId: exportIds[0], title: exportTitle || 'Case notes', fromExport: true })}>
+          <Icon name="check" size={13} /> Ready to publish?
+          <span class="ready-link-said">Everything to look at in one place, each with its fix</span>
+          <Icon name="chevronRight" size={12} /></button>
+      {/if}
+      <div class="export-format">
+        <span class="dest-label">Format</span>
+        <FormatSwitch value={exportFormat} review={reviewable} onchange={chooseFormat} />
+      </div>
+      {#if !wordpress && !review}
+        <div class="export-dest">
+          <span class="dest-label">Destination</span>
+          <span class="dest-path mono" title={exportDir || "The case's own exports folder"}>{exportDir || "the case's exports folder"}</span>
+          <button class="btn btn-ghost btn-sm" onclick={() => (exportPicker = true)}>Change</button>
+        </div>
+      {/if}
+      {#if exportCheck?.internal && !publicOnly}
+        <div class="export-edition">
+          <span class="dest-label">Edition</span>
+          <EditionSwitch value={exportEdition} onchange={chooseEdition} />
+          <span class="edition-said" role="status">
+            {#if exportEdition !== PUBLIC}Internal passages print in marked boxes.
+            {:else if exportCheck?.checking}&nbsp;
+            {:else}{#each leftOut as item, index (index)}<span>{several ? `${item.title}: ` : ''}{item.text}</span>{/each}{/if}
+          </span>
+        </div>
+      {:else if publicOnly && leftOut.length}
+        <p class="export-note" role="status">Public edition. {#each leftOut as item, index (index)}<span>{several ? `${item.title}: ` : ''}{item.text} </span>{/each}</p>
+      {/if}
+      {#if web}
+        <div class="web-fields">
+          {#if !several}
+            <GitHubPublish bind:this={githubPublish} bind:address={webAddress} bind:connected={githubSet}
+              bind:problem={githubProblem} bind:busy={githubBusy} bind:warned={githubWarned} {caseId} noteId={exportIds[0]} title={exportTitle}
+              entities={graphEntities} prepare={async () => { if (doc) await flush(doc); }}
+              onaddress={(value) => { webAddressTyped = true; keepAddress(caseId, exportIds[0], value); }}
+              onlook={() => readOpenLook(exportIds[0])} onleave={closeExport} onpublish={runPublish} />
+          {/if}
+          {#if !several && !githubSet}
+            <label class="dest-label" for="export-address">Address it will live at</label>
+            <input id="export-address" class="input mono" value={webAddress} maxlength="300" spellcheck="false" autocomplete="off"
+              placeholder="https://your-name.github.io/articles/short-name/" title={LOOK_HELP.web_address}
+              aria-invalid={problem ? 'true' : undefined} aria-describedby="export-address-said"
+              oninput={(event) => typeWebAddress(event.currentTarget.value)} />
+            <p id="export-address-said" class="address-said" class:bad={problem} role="status">
+              {problem || (!webAddress.trim() && noAddress ? noAddress.text : '')}</p>
+          {/if}
+          <p class="export-note">{githubSet && !several ? 'Export writes it to web/ in the destination; Publish puts it online in your repository.'
+            : 'Written to web/ in the destination, ready to put online. Exporting again replaces it.'}</p>
+          {#if page?.live}
+            <p class="export-note live-maps">Its maps load their base map from OpenFreeMap when read online.
+              <label class="round" title={LOOK_HELP.offline_maps}><input type="checkbox" bind:checked={offlineMaps} /> Keep its maps offline</label></p>
+          {/if}
+        </div>
+      {:else if wordpress}
+        <!-- WordPress draft: its fields, its button and its result line, filled in by the WordPress branch. -->
+        <WordPressDraft bind:this={wordpressDraft} bind:busy={draftBusy} bind:ready={draftReady} bind:sent={draftSent}
+          {caseId} noteIds={exportIds} prepare={async () => { if (doc) await flush(doc); }} onleave={closeExport} />
+        <!-- end of the WordPress branch -->
+      {:else if review}
+        <ReviewExport bind:this={reviewBody} bind:busy={reviewBusy} bind:ready={reviewReady} bind:written={reviewWritten}
+          {caseId} noteId={exportIds[0]} prepare={async () => { if (doc) await flush(doc); }} />
+      {:else}
+        <p class="export-note">
+          {#if html}{several ? `${exportIds.length} HTML pages will be written, one per note.` : 'One HTML page will be written.'}
+            It holds its pictures and short clips, and reads offline.
+          {:else}{several ? `${exportIds.length} PDFs will be written, one per note.` : 'One PDF will be written.'}{/if}
+          Earlier exports are kept.
+        </p>
+      {/if}
+      {#if page}
+        <section class="html-check" aria-label={web ? 'The web folder' : 'The HTML page'}>
+          {#if page.weight}
+            <p class="weight" class:over={page.weight > HTML_BUDGET} role="status">
+              About {weightWords(page.weight)}{page.weight > HTML_BUDGET ? `, past the ${weightWords(HTML_BUDGET)} it aims under` : ''}.
+            </p>
+          {/if}
+          {#if page.links.length}
+            <div class="listed">
+              <h5 class="listed-head">Played from a link, not inside the {web ? 'folder' : 'file'}</h5>
+              <ul aria-label="Clips turned into a link">
+                {#each page.links as item, index (index)}
+                  <li>{several ? `${item.title}: ` : ''}{item.text}</li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+          {#if page.pov.length}
+            <div class="listed">
+              <h5 class="listed-head">Where a filmer stood, shown to the metre</h5>
+              <ul aria-label="Points of view">
+                {#each page.pov as item, index (index)}
+                  <li>
+                    <span class="listed-words">{several ? `${item.title}: ` : ''}{item.text}</span>
+                    {#if Number.isInteger(item.line)}
+                      <button type="button" class="btn btn-ghost btn-xs" title="Open the note at this line"
+                        onclick={() => goToWarning(item.note, item.line)}>Go to</button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+              <label class="round" title="The note keeps its points as written">
+                <input type="checkbox" bind:checked={roundPov} /> Round them to about 150 m in this {web ? 'folder' : 'file'}
+              </label>
+            </div>
+          {/if}
+          {#if (page.earlier || exportChanges) && shared}
+            <div class="listed">
+              <label class="listed-head" for="export-changes">What changed since the last public edition</label>
+              <textarea id="export-changes" class="input" rows="2" bind:value={exportChanges} maxlength="300"
+                placeholder="Printed at the end of the page, beside the earlier editions"></textarea>
+            </div>
+          {/if}
+        </section>
+      {/if}
+      {#if exportCheck?.checking}
+        <p class="checking" role="status">Checking…</p>
+      {:else if found.length}
+        <section class="before" aria-labelledby="export-before">
+          <h4 id="export-before" class="before-head"><Icon name="alert" size={13} /> Before you export</h4>
+          <div class="before-notes">
+            {#each found as item, at (item.note)}
+              {#if several}<h5 class="before-note">{item.title}</h5>{/if}
+              <ul class="before-list" aria-label={several ? item.title : 'Warnings'}>
+                {#each item.warnings as warning, index (index)}
+                  <li class="before-item" data-kind={warning.kind}>
+                    <span class="before-words" id={`export-warning-${at}-${index}`}>{warning.text}</span>
+                    {#if Number.isInteger(warning.line)}
+                      <button type="button" class="btn btn-ghost btn-xs" title="Open the note at this line"
+                        aria-describedby={`export-warning-${at}-${index}`} onclick={() => goToWarning(item.note, warning.line, jumpFor(warning))}>Go to</button>
+                    {/if}
+                    {#if warning.kind === 'unarchived'}
+                      <button type="button" class="btn btn-primary btn-xs" title="Send each outside link to the Internet Archive and keep its copy"
+                        onclick={() => (archiveOf = { noteId: item.note, title: item.title })}>Archive every link…</button>
+                    {/if}
+                    {#if warning.items}<LinkList items={warning.items} label={warning.text} ongo={(line) => goToWarning(item.note, line)} />{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/each}
+          </div>
+        </section>
+      {/if}
+      <div class="modal-row">
+        {#if review && reviewWritten}
+          <button type="button" class="btn btn-sm" onclick={() => reviewBody?.reveal()}><Icon name="folderOpen" size={14} /> Show in folder</button>
+        {/if}
+        <div style="flex:1"></div>
+        {#if review && reviewWritten}
+          <button class="btn" onclick={closeExport}>Done</button>
+          <button class="btn btn-primary" onclick={() => reviewBody?.download()}><Icon name="download" size={14} /> Download</button>
+        {:else}
+        <button class="btn" onclick={closeExport}>{wordpress && draftSent ? 'Close' : 'Cancel'}</button>
+        {#if review}
+          <button class="btn btn-primary" disabled={reviewBusy || !reviewReady} aria-busy={reviewBusy}
+            data-guide="notebook.export-go" onclick={() => reviewBody?.send()}>{reviewBusy ? 'Exporting…' : 'Export'}</button>
+        {:else if !wordpress}
+          <button class={web && !several && githubSet ? 'btn' : 'btn btn-primary'} disabled={exportBusy || githubBusy || Boolean(problem)}
+            data-guide="notebook.export-go" onclick={() => runExport(exportIds)}>
+            {exportBusy ? 'Exporting…' : found.length ? 'Export anyway' : web ? (several ? `Export ${exportIds.length} web folders` : 'Export web folder')
+              : several ? `Export ${exportIds.length} ${html ? 'HTML pages' : 'PDFs'}` : `Export ${named}`}</button>
+          {#if web && !several}
+            <button class={githubSet ? 'btn btn-primary' : 'btn'} disabled={githubBusy || exportBusy || (githubSet && Boolean(problem))}
+              aria-busy={githubBusy} data-guide="notebook.publish" onclick={runPublish} title={githubWarned ? WEBSITE_HELP.publishAnyway
+                : githubSet ? 'Put the folder online in your GitHub repository, one commit'
+                : 'Publish to your own GitHub Pages site, once it is set up in Settings › Website'}>
+              <BusyLabel busy={githubBusy} text={WEBSITE_BUSY.publish}>{githubWarned ? 'Publish anyway' : 'Publish to GitHub Pages'}</BusyLabel></button>
+          {/if}
+        {:else if draftSent?.edit}
+          <a class="btn btn-primary" href={draftSent.edit} target="_blank" rel="noopener noreferrer"
+            title="The draft in WordPress's editor, where you publish it">Open in WordPress</a>
+        {:else}
+          <button class="btn btn-primary" disabled={draftBusy || !draftReady} data-guide="notebook.send-draft" onclick={() => wordpressDraft?.send()}
+            title="Upload the pictures and save the note as a draft; nothing is published">{draftBusy ? 'Sending…' : 'Send as a draft'}</button>
+        {/if}
+        {/if}
+      </div>
+      {/if}
+    </Modal>
   {/if}
+
+  {#if editionsOf}
+    <EditionsDialog {caseId} noteId={editionsOf.noteId} title={editionsOf.title} onclose={() => (editionsOf = null)}
+      onexport={() => { const id = editionsOf.noteId; editionsOf = null; exportSome([id], { correcting: true }); }} />
+  {/if}
+
+  {#if readyOf}
+    <ReadyPanel title={readyOf.title} ready={readyAnswer} checking={readyChecking} failed={readyFailed} canEdit={readyEditable}
+      rounded={readyOf.fromExport ? roundPov : roundNext === readyOf.noteId} busy={readyBusy} fromExport={readyOf.fromExport}
+      onfix={fixReady} ongo={goReady} onclose={() => closeReady()}
+      onexport={() => { const of = readyOf; closeReady({ toExport: false }); exportSome([of.noteId === CASE_NOTES ? null : of.noteId]); }} />
+  {/if}
+
+  {#if archiveOf}
+    <ArchiveLinks {caseId} noteId={archiveOf.noteId} title={archiveOf.title} onclose={closeArchive} />
+  {/if}
+
+  {#if exportPicker}
+    <ExportFolderPicker kind="notes" current={exportDir} onclose={() => (exportPicker = false)} onchosen={(path) => (exportDir = path)} />
+  {/if}
+
   {#if noteAction}
     <ConfirmDialog
-      title={noteAction.kind === 'delete' ? 'Delete this note?' : 'Reset note content?'}
-      message={noteAction.kind === 'delete'
-        ? `Are you sure you want to delete “${noteAction.label}”?`
-        : 'Are you sure you want to reset the content of this note?'}
-      detail={noteAction.kind === 'delete'
-        ? 'Moves the note and its contents to the case trash.'
-        : 'The case note will remain, but its content will be cleared.'}
+      title={noteAction.kind === 'delete' ? 'Delete this note?' : 'Clear the case notes?'}
+      message={noteAction.kind === 'delete' ? `Are you sure you want to delete “${noteAction.label}”?` : 'Are you sure you want to clear the case notes?'}
+      detail={noteAction.kind === 'delete' ? 'Moves the note and its contents to the case trash.' : 'The page stays, empty.'}
       restorable={noteAction.kind === 'delete' ? RESTORABLE : ''}
-      confirmLabel={noteAction.kind === 'delete' ? 'Delete' : 'Reset'}
+      impact={noteAction.kind === 'delete' ? { caseId, ids: [noteAction.noteId] } : null}
+      confirmLabel={noteAction.kind === 'delete' ? 'Delete' : 'Clear'}
       tone="default"
       icon={noteAction.kind === 'delete' ? 'trash' : 'reset'}
       busy={noteActionBusy}
@@ -1020,130 +1464,83 @@ flowchart LR
 {/if}
 
 <style>
-  .notebook { position: relative; height: 100%; display: flex; flex-direction: column; }
-  .notebook-bar { height: 42px; flex: 0 0 42px; display: flex; align-items: stretch; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--bg-1); }
-  .notes-menu-wrap { position: relative; display: flex; align-items: center; flex-shrink: 0; }
-  .menu-toggle { display: flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm); }
-  .menu-toggle:hover, .menu-toggle.active { background: var(--bg-2); color: var(--text-1); }
-  .notes-menu { position: absolute; z-index: 8; top: calc(100% + 5px); left: 0; width: 270px; max-height: min(440px, calc(100vh - 115px)); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); box-shadow: 0 12px 30px #0004; }
-  .menu-backdrop { position: fixed; inset: 0; z-index: 7; cursor: default; }
-  .note-search { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
-  .note-search :global(.search-box) { flex: 1; }
-  .browse-btn { min-width: 30px; font-size: var(--fs-lg); line-height: 1; }
-  .menu-note { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; width: 100%; padding: 7px; border-radius: var(--r-sm); text-align: left; color: var(--text-2); font-size: var(--fs-sm); }
-  .menu-note:hover, .menu-note.selected { background: var(--bg-2); color: var(--text-1); }
-  .menu-note span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .menu-note small { grid-column: 2; color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .menu-empty { margin: 8px; color: var(--text-3); font-size: var(--fs-sm); }
-  .tabs { flex: 1; min-width: 0; display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .bar-button { flex-shrink: 0; align-self: center; color: var(--text-2); }
-  .bar-button:hover { color: var(--accent); }
-  .tab { display: flex; align-items: center; max-width: 180px; color: var(--text-3); border-bottom: 2px solid transparent; font-size: var(--fs-sm); white-space: nowrap; }
-  .tab:hover { color: var(--text-1); background: var(--bg-2); }
-  .tab.active { color: var(--text-1); border-bottom-color: var(--accent); }
-  .tab-main { min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0 6px 0 8px; color: inherit; }
-  .tab-main > span { overflow: hidden; text-overflow: ellipsis; }
-  .tab-close { display: flex; padding: 2px; color: var(--text-3); border-radius: 3px; }
-  .tab-close:hover { color: var(--text-1); background: var(--bg-3); }
-  .bar-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .save-state { color: var(--text-3); font-size: var(--fs-xs); }
-  .save-state.pending { color: var(--accent); }
-  .help-toggle.active { color: var(--accent); background: var(--accent-soft); }
-  .markdown-help { position: absolute; z-index: 10; top: 54px; right: 12px; width: min(760px, calc(100% - 24px)); max-height: calc(100% - 66px); overflow: auto; padding: 0 16px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: color-mix(in srgb, var(--bg-1) 96%, transparent); box-shadow: 0 20px 50px #0007; backdrop-filter: blur(8px); }
-  .markdown-help.collapsed { width: min(380px, calc(100% - 24px)); overflow: hidden; padding-bottom: 0; }
-  .help-heading { position: sticky; z-index: 1; top: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 9px; padding: 13px 0 11px; border-bottom: 1px solid var(--border); background: var(--bg-1); cursor: grab; touch-action: none; }
-  .markdown-help.collapsed .help-heading { padding-bottom: 13px; border-bottom: 0; }
-  .help-heading:active { cursor: grabbing; }
-  .help-heading strong { display: block; color: var(--text-1); font-size: var(--fs-sm); }
-  .help-heading span { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-xs); }
-  .help-section { padding-top: 15px; }
-  .help-label { display: block; margin-bottom: 8px; color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  .markdown-help code { padding: 2px 4px; border-radius: 3px; background: var(--bg-2); color: var(--text-1); font-family: var(--mono); font-size: 11px; }
-  .example-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .example-card { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-0); }
-  .example-name { display: block; padding: 7px 9px; border-bottom: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
-  .example-card > pre, .layout-row > pre { min-height: 72px; margin: 0; padding: 9px; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-2); line-height: 1.45; white-space: pre-wrap; }
-  .example-card > pre code, .layout-row > pre code, .rendered-code code { padding: 0; background: transparent; }
-  .example-result { min-height: 88px; padding: 10px; color: var(--text-1); font-size: var(--fs-xs); }
-  .prose-demo h3 { margin: 0 0 8px; font-size: 15px; }
-  .prose-demo p { margin: 5px 0; }
-  .list-demo ul { margin: 0 0 7px; padding-left: 18px; }
-  .list-demo label { display: block; margin-top: 4px; }
-  .list-demo input { margin-right: 5px; accent-color: var(--accent); }
-  .rendered-code { margin: 0; padding: 9px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-2); line-height: 1.5; }
-  .diagram-demo { min-height: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; }
-  .diagram-demo i { padding: 5px 9px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent-soft); font-style: normal; }
-  .diagram-demo b { position: relative; width: 22px; height: 1px; background: var(--text-3); }
-  .diagram-demo b::after { content: ''; position: absolute; top: -3px; right: -1px; border: 3.5px solid transparent; border-right: 0; border-left-color: var(--text-3); }
-  .example-note { margin: 0; padding: 0 10px 10px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
-  .table-demo table { width: 100%; border-collapse: collapse; }
-  .table-demo th, .table-demo td { padding: 6px 7px; border: 1px solid var(--border); text-align: left; }
-  .table-demo th { background: var(--bg-2); }
-  .case-help { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .case-help > div { display: flex; align-items: flex-start; gap: 7px; padding: 9px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
-  .case-help :global(svg) { flex: 0 0 auto; margin-top: 1px; color: var(--accent); }
-  .case-help strong { color: var(--text-1); }
-  .layout-help { padding-bottom: 2px; }
-  .layout-row { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-0); }
-  .image-demo { height: 68px; margin: 10px; padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-1); }
-  .image-demo i { display: block; width: 50%; height: 100%; border-radius: 2px; background: linear-gradient(135deg, var(--accent-soft), var(--accent)); opacity: .85; }
-  .image-demo.center i { margin: 0 auto; }
-  .text-demo { margin: 10px; padding: 22px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-2); font-size: var(--fs-xs); }
-  .text-demo.center { text-align: center; }
-  .layout-help p { margin: 9px 0 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
-  @media (max-width: 720px) {
-    .example-grid, .case-help { grid-template-columns: 1fr; }
-    .markdown-help { top: 12px; max-height: calc(100% - 24px); }
+  .notebook { position: relative; height: 100%; display: flex; flex-direction: column; min-height: 0; container: notebook / inline-size; }
+  .tool-header { flex-wrap: nowrap; }
+  .title-input { flex: 0 1 320px; min-width: 96px; font-weight: 600; }
+  .case-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-1); }
+  .folder-pick { flex: 0 1 200px; min-width: 96px; }
+  .kind { color: var(--accent); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .hint { color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { color: var(--text-3); font-size: var(--fs-xs); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .status.error { color: var(--danger); }
+  .spacer { flex: 1; }
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .body.split { flex-direction: row; }
+  .writing { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .writing > :global(.note-editor) { flex: 1; }
+  .body.split > :global(.page-pane) { flex: 0 0 clamp(300px, 46%, 820px); }
+  .body.split > :global(.ib) { flex: 0 0 clamp(320px, 34%, 400px); }
+  @container notebook (max-width: 1180px) { .wide-only { display: none; } }
+  /* the Ready badge keeps its count and its dot where the header is short of room */
+  @container notebook (max-width: 1040px) { .ready-words { display: none; } }
+  .fm-item.danger { color: var(--danger); }
+  .ready-badge { gap: 6px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+  .ready-badge.clear :global(svg) { color: var(--ok); }
+  .ready-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--warn) 75%, var(--text-3)); }
+  .ready-link {
+    display: flex; align-items: center; gap: 6px; width: 100%; margin: 0 0 10px; padding: 7px 10px; border: 1px solid var(--border);
+    border-radius: var(--r-md); background: var(--bg-1); color: var(--text-1); font: inherit; font-size: var(--fs-sm); font-weight: 600;
+    text-align: left; cursor: pointer;
   }
-  .panes { flex: 1; min-height: 0; display: grid; }
-  .remote-image-note { margin: 0; padding: 7px 10px; border-top: 1px solid var(--border); color: var(--warn); background: var(--bg-1); font-size: var(--fs-xs); }
-  .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 14px 18px; }
-  .pane-title > span { color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-  .writer { background: var(--bg-1); }
-  textarea { flex: 1; min-height: 0; resize: none; margin-top: 10px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-1); font: 14px/1.65 var(--mono); outline: none; }
-  .splitter { cursor: col-resize; background: var(--border); transition: background .12s; }
-  .splitter:hover, .splitter:focus-visible, .panes.resizing .splitter { background: var(--accent); outline: none; }
-  .reader { overflow: auto; background: var(--bg-0); }
-  .pane-title { position: relative; display: flex; align-items: center; justify-content: space-between; }
-  .writer-actions { position: relative; display: flex; align-items: center; }
-  .writer-actions .active { color: var(--accent); background: var(--accent-soft); }
-  .reference-menu { position: absolute; z-index: 6; top: calc(100% + 6px); right: 0; width: 260px; max-height: min(380px, calc(100vh - 180px)); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); box-shadow: 0 12px 30px #0004; }
-  .reference-menu .input { width: 100%; margin-bottom: 5px; font-size: var(--fs-sm); }
-  .reference-menu p { margin: 8px; color: var(--text-3); font-size: var(--fs-sm); }
-  .reference-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 7px; width: 100%; padding: 7px; border-radius: var(--r-sm); color: var(--text-2); text-align: left; font-size: var(--fs-sm); }
-  .reference-row:hover { background: var(--bg-2); color: var(--text-1); }
-  .reference-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .reference-row small { color: var(--text-3); font-size: var(--fs-xs); }
-  .preview-toggle { margin: -6px -7px -6px 0; }
-  .preview-actions { display: flex; align-items: center; gap: 2px; }
-  .export-list { max-height: 46vh; margin: 10px 0 0; overflow-y: auto; }
-  .export-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 7px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm); cursor: pointer; }
-  .export-row:hover { background: var(--bg-2); color: var(--text-1); }
-  .export-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .export-row small { color: var(--text-3); font-size: var(--fs-xs); }
-  .export-empty { padding: 14px 7px; color: var(--text-3); font-size: var(--fs-sm); }
-  .export-note { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-xs); }
-  .export-dest { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-  .dest-label { color: var(--text-3); font-size: var(--fs-xs); }
-  .dest-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
-  /* The shared rendered-Markdown rules live in app.css; what follows is what
-     only the Notebook preview shows. */
-  .markdown { margin-top: 10px; }
-  .markdown :global(.entity-ref) { color: var(--accent); font-weight: 600; }
-  .markdown :global(.broken-ref) { color: var(--text-3); font-style: italic; text-decoration: line-through; }
-  .markdown :global(video) { background: #000; }
-  .markdown :global(.markdown-image.align-center) { margin-right: auto; margin-left: auto; }
-  .markdown :global(.markdown-image.align-right) { margin-right: 0; margin-left: auto; }
-  .markdown :global(.markdown-align.align-center) { text-align: center; }
-  .markdown :global(.markdown-align.align-right) { text-align: right; }
-  /* Diagrams are drawn light so they stay readable in the PDF export. */
-  .markdown :global(.mermaid-diagram) { margin: 0 0 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: #fff; text-align: center; overflow-x: auto; }
-  .markdown :global(.mermaid-diagram svg) { max-width: 100%; height: auto; }
-  .markdown :global(.mermaid-diagram .mermaid-source) { margin: 0; padding: 0; border: 0; background: transparent; color: #202124; text-align: left; }
-  .markdown :global(.mermaid-diagram.mermaid-failed) { border-color: var(--warn); }
-  .markdown :global(.mermaid-error) { margin: 0 0 8px; color: var(--warn); font-size: var(--fs-xs); text-align: left; }
-  .preview-only { grid-template-columns: 1fr !important; }
-  .preview-only .writer, .preview-only .splitter { display: none; }
-  @media (max-width: 800px) { .panes { grid-template-columns: 1fr !important; } .splitter { display: none; } .writer { min-height: 52%; border-bottom: 1px solid var(--border); } .preview-only .writer { display: none; } }
+  .ready-link:hover { background: var(--bg-2); }
+  .ready-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ready-link :global(svg:first-child) { color: var(--accent); }
+  .ready-link-said { flex: 1; min-width: 0; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
+  .export-dest { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-sm); }
+  .export-format { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: var(--fs-sm); }
+  .web-fields { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: var(--fs-sm); }
+  .web-fields .input { width: 100%; }
+  .address-said { margin: 0; min-height: 1.2em; color: var(--text-3); font-size: var(--fs-xs); }
+  .address-said.bad { color: var(--danger); }
+  .web-done { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+  .done-line { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-1); font-weight: 600; overflow-wrap: anywhere; }
+  .done-line :global(svg) { color: var(--ok); flex: none; }
+  .done-actions { display: flex; gap: 8px; margin-top: 4px; }
+  .html-check { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
+  .weight { margin: 0; color: var(--text-2); }
+  .weight.over { color: var(--warn); }
+  .listed { border: 1px solid var(--border); border-radius: var(--r-md); padding: 6px 10px; background: var(--bg-1); }
+  .listed-head { display: block; margin: 0 0 4px; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
+  .listed ul { list-style: none; margin: 0; padding: 0; max-height: 120px; overflow: auto; }
+  .listed li { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--text-1); }
+  .listed-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .round { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: var(--fs-xs); cursor: pointer; }
+  .listed .input { width: 100%; }
+  .listed textarea.input { resize: vertical; line-height: 1.45; }
+  .dest-label { color: var(--text-3); }
+  .dest-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .export-note { color: var(--text-3); font-size: var(--fs-xs); margin: 6px 0 0; }
+  .live-maps { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+  .live-maps .round { margin-top: 0; }
+  .export-edition { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--fs-sm); }
+  .edition-said { flex: 1; min-width: 0; display: flex; flex-direction: column; color: var(--text-3); font-size: var(--fs-xs); }
+  .checking { color: var(--text-3); font-size: var(--fs-xs); margin: 10px 0 0; }
+  .before {
+    margin-top: 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--warn) 7%, var(--bg-1)); font-size: var(--fs-sm);
+  }
+  .before-head {
+    display: flex; align-items: center; gap: 6px; margin: 0; padding: 7px 10px 5px; color: var(--warn); font-size: var(--fs-sm); font-weight: 600;
+  }
+  .before-notes { max-height: 260px; overflow: auto; padding: 0 0 5px; }
+  .before-note { margin: 6px 10px 1px; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
+  .before-list { list-style: none; margin: 0; padding: 0; }
+  .before-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 26px; padding: 1px 6px 1px 10px; color: var(--text-1); }
+  .before-item::before { content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
+  .before-item[data-kind='missing']::before { background: var(--danger); }
+  .before-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .before-item .btn { flex: none; }
+  .modal-label { display: block; color: var(--text-2); font-size: var(--fs-sm); margin-bottom: 4px; }
+  .modal-row { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+  .mono { font-family: var(--font-mono); }
 </style>

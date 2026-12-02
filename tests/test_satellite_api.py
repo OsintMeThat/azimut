@@ -120,6 +120,30 @@ def test_capture_records_both_dates(client, monkeypatch):
     assert listed["imagery_date"] == "2021-06-01"
 
 
+def test_an_older_copernicus_credit_is_read_in_today_s_words_and_kept_on_disk(client, monkeypatch):
+    """Captures filed before the credit was fixed keep their words in the sidecar,
+    which is never rewritten; the list the tools read says the notice, with the
+    year of the capture's imagery."""
+    from azimut import config
+
+    monkeypatch.setattr(tiles, "_default_fetch", _fake_tile)
+    config.save_settings({**config.load_settings(), "tile_providers": [{
+        "id": "old-s2", "label": "Old Sentinel-2", "url": "https://tiles.example.test/{z}/{x}/{y}.png",
+        "attribution": "© Copernicus Sentinel data / Sentinel Hub",
+    }]})
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    cap = client.post(
+        f"/api/cases/{cid}/satellite/capture",
+        json={"lat": 48.8584, "lon": 2.2945, "zoom": 14, "width": 512, "height": 512,
+              "provider": "old-s2", "imagery_date": "2023-08-08"},
+    ).json()
+    listed = client.get(f"/api/cases/{cid}/satellite").json()[0]
+    assert listed["attribution"] == "Contains modified Copernicus Sentinel data 2023"
+    media = client.get(f"/api/cases/{cid}/media").json()
+    stored = next(m for m in media if m["path"] == cap["path"])["source"]
+    assert stored["attribution"] == "© Copernicus Sentinel data / Sentinel Hub"
+
+
 def test_an_estimated_imagery_date_is_marked_approximate_on_the_axis(client, monkeypatch):
     """Esri's date is an estimate. The capture keeps the date it shows on its face,
     and the Time panel places it with a `~` rather than as a known day."""
@@ -511,12 +535,17 @@ def test_a_tilted_view_is_filed_with_its_tilt_and_the_relief_it_was_drawn_on(cli
     # over relief the zoom's fraction is part of the camera, so it is kept
     assert body["zoom"] == 13.63
     assert body["relief"] == {"source": "mapterhorn", "exaggeration": 1.0}
-    assert "Relief © Mapterhorn" in body["attribution"]
+    # the relief's credit, and the notice the Copernicus DEM's licence asks of a picture drawn from it
+    assert "Relief © Mapterhorn (mapterhorn.com/attribution), produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014" in body["attribution"]
+    assert body["attribution"].endswith("by the European Union and ESA; all rights reserved")
     assert "AWS" not in body["attribution"]
     assert "exaggerated" not in body["attribution"]
     # a tilted view has no one scale, so no bar or arrow is drawn on it
     assert body["marks"] is None
-    assert body["height"] == 200 + tiles.ATTRIBUTION_BAND
+    # the band holds every line of the credit, none squeezed
+    lines = tiles.attribution_lines(body["attribution"], tiles.ImageFont.load_default(), 800)
+    assert len(lines) > 1
+    assert body["height"] == 200 + tiles.ATTRIBUTION_BAND + (len(lines) - 1) * tiles.ATTRIBUTION_LINE
     assert (body["imagery_date"], body["imagery_exact"]) == ("2024-08-13", False)
     listed = client.get(f"/api/cases/{cid}/satellite").json()
     assert listed[0]["pitch"] == 62.0
@@ -535,7 +564,10 @@ def test_a_tilted_view_drawn_partly_from_the_fallback_relief_credits_it(client):
         data={"lat": "46.5", "lon": "8.0", "zoom": "13", "provider": "esri-world-imagery",
               "pitch": "60", "relief_fallback": "true"},
     ).json()
-    assert "Relief © Mapterhorn and Terrain Tiles, Mapzen and AWS Open Data" in body["attribution"]
+    assert "Relief © Mapterhorn (mapterhorn.com/attribution), produced using Copernicus WorldDEM-30" in body["attribution"]
+    # the fallback's licence page lists every source it requires, the EU-DEM among them
+    assert " · Terrain Tiles, Mapzen and AWS Open Data: ArcticDEM terrain data" in body["attribution"]
+    assert "European Union - EU-DEM layers" in body["attribution"]
     assert body["relief"] == {"source": "mapterhorn", "exaggeration": 1.0, "fallback": "aws-terrain"}
 
 
@@ -596,6 +628,107 @@ def test_a_tilted_capture_refuses_what_the_3d_map_cannot_have_drawn(client, data
         data=form,
     )
     assert r.status_code == status, r.text
+
+
+def _layered(client, cid, **extra):
+    """A capture taken with the layers on the map, flat unless told otherwise."""
+    import json as _json
+
+    data = {"lat": "46.5", "lon": "8.0", "zoom": "15.4", "provider": "esri-world-imagery", "pitch": "0",
+            "layers": _json.dumps(["boundaries", "added", "places", "places-names", "leads"]),
+            "layer_names": _json.dumps(["Front line"]),
+            "credits": "OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors · Front line — geoconfirmed.org",
+            **extra}
+    return client.post(
+        f"/api/cases/{cid}/satellite/oblique",
+        files={"image": ("layers.png", _png_bytes(w=800), "image/png")},
+        data=data,
+    )
+
+
+def test_a_capture_with_its_layers_records_them_and_credits_every_source(client):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    r = _layered(client, cid)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["method"] == "render"
+    # what was drawn over the imagery, so it is never read as the imagery alone
+    assert body["layers"] == ["boundaries", "added", "places", "places-names", "leads"]
+    assert body["layer_names"] == ["Front line"]
+    # the imagery's credit, then every layer's, burned on the picture
+    assert body["attribution"].startswith("Esri")
+    assert body["attribution"].endswith(
+        " · OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors · Front line — geoconfirmed.org"
+    )
+    # looking straight down at a flat map: no relief drawn, none credited
+    assert body["relief"] is None
+    assert "Relief" not in body["attribution"]
+    # the saved list says it carries layers, and which
+    row = client.get(f"/api/cases/{cid}/satellite/index").json()[0]
+    assert (row["layers"], row["layer_names"]) == (body["layers"], ["Front line"])
+
+
+def test_a_capture_of_the_imagery_alone_lists_no_layers(client):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    body = client.post(
+        f"/api/cases/{cid}/satellite/oblique",
+        files={"image": ("tilted.png", _png_bytes(), "image/png")},
+        data={"lat": "46.5", "lon": "8.0", "zoom": "12", "provider": "esri-world-imagery", "pitch": "45"},
+    ).json()
+    assert "layers" not in body
+    assert "layers" not in client.get(f"/api/cases/{cid}/satellite/index").json()[0]
+
+
+def test_a_capture_with_its_layers_carries_a_scale_bar_only_looking_straight_down(client):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    flat = _layered(client, cid, scale_north="true", device_scale="2").json()
+    assert flat["marks"] and flat["marks"]["scale"]
+    tilted = _layered(client, cid, pitch="50", scale_north="true").json()
+    assert tilted["marks"] is None
+    # tilted, the heights were drawn and are credited beside the layers
+    assert tilted["relief"]["source"] == "mapterhorn"
+    assert "Relief" in tilted["attribution"]
+
+
+def test_a_flat_capture_drawn_by_the_3d_view_credits_the_heights(client):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    body = _layered(client, cid, relief="true").json()
+    assert body["relief"]["source"] == "mapterhorn"
+    assert "Relief" in body["attribution"]
+
+
+def test_a_capture_with_its_layers_is_reused_only_for_the_same_layers(client):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    first = _layered(client, cid, reuse="true").json()
+    again = _layered(client, cid, reuse="true").json()
+    assert again["reused"] is True and again["entity"]["id"] == first["entity"]["id"]
+    other = _layered(client, cid, reuse="true", layers='["boundaries"]').json()
+    assert not other.get("reused")
+
+
+@pytest.mark.parametrize("extra, detail", [
+    ({"layers": '["boundaries", "secret-layer"]'}, "unknown capture layer 'secret-layer'"),
+    ({"layers": '{"places": true}'}, "'layers' must be a JSON list"),
+    ({"layers": "not json"}, "'layers' must be a JSON list"),
+    ({"layers": '["places", 4]'}, "by id"),
+    ({"layers": "[" + ", ".join(['"places"'] * 40) + "]"}, "by id"),
+    ({"layer_names": '[' + ', '.join(['"x"'] * 41) + ']'}, "at most 40 names"),
+    ({"credits": "x" * 4001}, "under 4000 characters"),
+    ({"layers": "[]"}, "captured from tiles"),
+])
+def test_a_capture_with_its_layers_refuses_what_no_map_draws(client, extra, detail):
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    r = _layered(client, cid, **extra)
+    assert r.status_code == 422, r.text
+    assert detail in r.text
+
+
+def test_a_capture_names_the_analysts_layers_on_one_line_each(client):
+    import json as _json
+
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    body = _layered(client, cid, layer_names=_json.dumps(["  Front\nline  ", "x" * 300, ""])).json()
+    assert body["layer_names"] == ["Front line", "x" * 120]
 
 
 def test_screenshot_provenance_distinguishes_a_framed_crop_from_a_pasted_image(client):

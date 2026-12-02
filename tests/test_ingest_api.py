@@ -8,6 +8,7 @@ of those walls.
 """
 
 import io
+from datetime import datetime, timezone
 import os
 import struct
 import zlib
@@ -96,7 +97,7 @@ def test_screenshot_files_as_a_capture_with_provenance(client):
     assert body["site"] == "google-maps"
     assert body["imagery_mode"] is None
     assert body["source_url"].startswith("https://www.google.com/maps/")
-    assert body["attribution"] == "Map data © Google"
+    assert body["attribution"] == f"Map data ©{datetime.now(timezone.utc).year} Google"
     assert body["attribution_burned"] is True
     # the footer band grew the image — attribution is pixels, not metadata
     assert body["height"] == 200 + tiles.ATTRIBUTION_BAND
@@ -105,6 +106,101 @@ def test_screenshot_files_as_a_capture_with_provenance(client):
     assert len(listed) == 1
     assert listed[0]["lat"] == 48.8584
     assert listed[0]["method"] == "screenshot"
+
+
+def test_a_screenshot_is_credited_as_the_map_credits_itself(client):
+    """A selection rarely holds the map's own credit strip, and the providers it
+    names must still go with the picture: the extension reads it off the page."""
+    token = _token(client)
+    cid = client.post("/api/cases", json={"name": "Credits"}).json()["id"]
+    shown = ("Images ©2026 Airbus, Images ©2026 Airbus, CNES / Airbus, Maxar Technologies, "
+             "Données cartographiques ©2026")
+    body = _post(client, token=token, case_id=cid, screen_credit=shown).json()
+    assert body["attribution"] == (
+        "Google · Images ©2026 Airbus, CNES / Airbus, Maxar Technologies, Données cartographiques ©2026"
+    )
+    assert body["attribution_burned"] is True
+    # a credit longer than the field allows is refused, not cut silently
+    assert _post(client, token=token, case_id=cid, screen_credit="©" * 401).status_code == 422
+
+
+def test_the_page_s_credit_names_its_operator_once_and_keeps_its_words():
+    from azimut.api.ingest import screenshot_credit
+
+    google = "https://www.google.com/maps/@48.8,2.29,17z"
+    assert screenshot_credit("google-maps", google, None, "Imagery ©2026 Maxar Technologies, Map data ©2026 Google") == (
+        "Imagery ©2026 Maxar Technologies, Map data ©2026 Google"
+    )
+    bing = "https://www.bing.com/maps?cp=48.8~2.29&lvl=17&style=h"
+    assert screenshot_credit("bing-maps", bing, None, "© 2026 Microsoft Corporation · © 2026 Maxar ©CNES (2026)") == (
+        "© 2026 Microsoft Corporation, © 2026 Maxar ©CNES (2026)"
+    )
+    # control characters and runs of spaces go; a site with no operator listed keeps the page's words
+    assert screenshot_credit("zoom-earth", "https://zoom.earth/maps/satellite/", None, "©\x00 2026\n  Zoom   Earth") == "© 2026 Zoom Earth"
+    # with no credit read, the site's own line, with the year where the provider writes one
+    assert screenshot_credit("google-maps", google, None, "", year=2025) == "Map data ©2025 Google"
+    assert screenshot_credit("bing-maps", bing, None, "   ", year=2025) == "Bing Maps · © 2025 Microsoft Corporation"
+    earth = "https://earth.google.com/web/@48.8,2.29,100a,500d,35y,0h,0t,0r"
+    assert screenshot_credit("google-earth", earth, None, "", year=2025) == "Google Earth · ©2025 Google"
+
+
+def test_street_view_is_filed_credited_as_such_with_google_s_rule_said_once(client):
+    """Google's rules forbid Street View screenshots, in print above all: the capture
+    is still the analyst's, credited as Street View, and the answer carries the rule
+    for the extension to say once. A map capture carries no such word."""
+    from azimut.api.ingest import STREET_VIEW_NOTICE
+
+    token = _token(client)
+    pano = "https://www.google.com/maps/@48.8584,2.2945,3a,75y,90h,90t/data=!3m6!1e1"
+    body = _post(client, token=token, url=pano, screen_credit="Image capture: Jun 2023 © 2026 Google").json()
+    assert body["attribution"] == "Street View · Image capture: Jun 2023 © 2026 Google"
+    assert body["notice"] == STREET_VIEW_NOTICE
+    bare = _post(client, token=token, url=pano).json()
+    assert bare["attribution"] == f"Street View · ©{datetime.now(timezone.utc).year} Google"
+    assert "notice" not in _post(client, token=token).json()
+
+
+def test_yandex_is_filed_with_its_own_rule_said_once_and_bing_with_none(client):
+    from azimut.api.ingest import SITE_NOTICES
+
+    token = _token(client)
+    yandex = _post(client, token=token, url="https://yandex.com/maps/?ll=2.2945,48.8584&z=17&l=sat").json()
+    assert yandex["site"] == "yandex-maps"
+    assert yandex["notice"] == SITE_NOTICES["yandex-maps"]
+    assert yandex["attribution"] == "© Yandex"
+    earth = _post(client, token=token, url="https://earth.google.com/web/@48.8584,2.2945,100a,500d,35y,0h,0t,0r").json()
+    assert earth["notice"] == SITE_NOTICES["google-earth"]
+    bing = _post(client, token=token, url="https://www.bing.com/maps?cp=48.8584~2.2945&lvl=17&style=h",
+                 screen_credit="© 2026 Microsoft Corporation · © 2026 Maxar ©CNES (2026) Distribution Airbus DS").json()
+    assert "notice" not in bing
+    assert bing["attribution"] == "© 2026 Microsoft Corporation, © 2026 Maxar ©CNES (2026) Distribution Airbus DS"
+
+
+def test_the_sites_whose_strip_says_less_keep_a_line_of_their_own():
+    """OpenStreetMap's print rule wants the copyright page's address with the credit;
+    Apple's web map keeps its providers behind a link, so its own wording goes."""
+    from azimut.api.ingest import screenshot_credit
+
+    osm = "https://www.openstreetmap.org/#map=17/48.8/2.29"
+    # what a page reader gets off OSM's strip is no better than the line itself
+    assert screenshot_credit("openstreetmap", osm, None, "© OpenStreetMap contributors ♥ Make a Donation") == (
+        "© OpenStreetMap contributors, openstreetmap.org/copyright"
+    )
+    apple = "https://maps.apple.com/?ll=48.8,2.29&z=17&map=satellite"
+    assert screenshot_credit("apple-maps", apple, None, "Legal") == (
+        "Apple Maps · Data from TomTom, © OpenStreetMap and other data providers"
+    )
+
+
+
+def test_a_screenshot_names_the_record_it_filed_so_a_note_can_show_it(client):
+    """The extension's Capture into the note puts this very record in the note."""
+    token = _token(client)
+    cid = client.post("/api/cases", json={"name": "Ingest"}).json()["id"]
+    body = _post(client, token=token, case_id=cid).json()
+    record = client.get(f"/api/cases/{cid}/entities/{body['entity_id']}/chain").json()["entity"]
+    assert record["type"] == "capture"
+    assert record["attrs"]["path"] == body["path"]
 
 
 def test_screenshot_over_100_mp_is_rejected_before_decode(client):
@@ -215,6 +311,39 @@ def test_capture_carries_provider_label_source_link_and_imagery_date(client):
     assert listed[0]["provider_label"] == "Copernicus Browser"
     assert listed[0]["imagery_date"] == "2024-07-01"
     assert listed[0]["source_url"].startswith("https://browser.dataspace.copernicus.eu/")
+    # Copernicus asks for its own notice for data processed in its Browser, with the year
+    assert body["attribution"] == "Contains modified Copernicus Sentinel data 2024"
+
+
+def test_a_copernicus_browser_shot_is_credited_by_the_collection_it_shows():
+    """Sentinel data takes the Sentinel notice, the Land service's products the
+    service-information one; Landsat or the DEM there are credited to the site,
+    whose own credits ride in the pixels, never as Sentinel data."""
+    from azimut.api.ingest import screenshot_credit
+
+    base = "https://browser.dataspace.copernicus.eu/?zoom=12&lat=45.19&lng=11.77&datasetId="
+    site = "copernicus-browser"
+    notice = "Contains modified Copernicus Sentinel data 2024"
+    for dataset in ("S2_L2A_CDAS", "S1_CDAS_IW_VVVH", "S3OLCI_CDAS", "S5_NO2_CDAS"):
+        assert screenshot_credit(site, base + dataset, "2024-07-01") == notice, dataset
+    # no collection named is the Browser's default, Sentinel-2
+    assert screenshot_credit(site, base[: -len("&datasetId=")], "2024-07-01") == notice
+    # and no date known says no year
+    assert screenshot_credit(site, base + "S2_L2A_CDAS", None) == "Contains modified Copernicus Sentinel data"
+    assert screenshot_credit(site, base + "COPERNICUS_CLMS_NDVI_300M_10DAILY_V3", "2025-08-01") == (
+        "Contains modified Copernicus Service information 2025"
+    )
+    # the Copernicus DEM with its licence's notice, Landsat with the USGS's courtesy, the rest to the site
+    from azimut.engine import copernicus_credit
+
+    assert screenshot_credit(site, base + "DEM_COPERNICUS_30_CDAS", None) == (
+        f"Copernicus Browser · {copernicus_credit.DEM}")
+    assert screenshot_credit(site, base + "CDAS_L8_L9_LOTL1", "2024-07-01") == (
+        "Copernicus Browser · Landsat image courtesy of the U.S. Geological Survey")
+    assert screenshot_credit(site, base + "CCM_VHR_IMAGE_2021", "2024-07-01") == "Copernicus Browser"
+    # every other site keeps its own credit
+    assert screenshot_credit("zoom-earth", "https://zoom.earth/", "2024-07-01") == "© Zoom Earth"
+    assert screenshot_credit("unknown", "https://Maps.Example.org/x", None) == "© maps.example.org"
 
 
 def test_malformed_url_and_unknown_case_are_refused(client):
@@ -372,6 +501,27 @@ def test_place_empty_case_files_into_a_scratch_session(client):
     cases = client.get("/api/cases").json()
     match = [c for c in cases if c["id"] == body["case_id"]]
     assert match and match[0]["scratch"] is True
+
+
+def test_a_capture_nudges_open_tabs_with_its_record_and_says_when_a_note_takes_it(client, monkeypatch):
+    """The app's toast offers the capture to the note on the side, by its record. One
+    the extension's notes panel took for its note is put there already, so it says so
+    and the toast offers nothing more."""
+    from azimut.api import ingest as ingest_api
+
+    seen = []
+    monkeypatch.setattr(ingest_api.events, "publish", seen.append)
+    token = _token(client)
+    cid = client.post("/api/cases", json={"name": "Nudged"}).json()["id"]
+    plain = _post(client, token=token, case_id=cid, title="Quay").json()
+    noted = _post(client, token=token, case_id=cid, title="Quay again", for_note="true").json()
+    captures = [e for e in seen if e["type"] == "capture"]
+    assert captures == [
+        {"type": "capture", "case_id": cid, "path": plain["path"], "entity_id": plain["entity_id"],
+         "title": "Quay", "site": "google-maps"},
+        {"type": "capture", "case_id": cid, "path": noted["path"], "entity_id": noted["entity_id"],
+         "title": "Quay again", "site": "google-maps", "for_note": True},
+    ]
 
 
 def test_place_shows_up_in_the_saved_index_and_nudges_open_tabs(client, monkeypatch):

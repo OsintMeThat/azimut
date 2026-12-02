@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,21 +81,41 @@ class FullCase:
     session: str = ""  # the photo's Inspect work
     compare_session: str = ""
     compare_image: str = ""  # the session's render, a media working file
+    compare_pair: str = ""  # a still kept for a note with its two sides, which it is derived from
+    compare_sides: tuple[str, ...] = ()  # those two sides, working files of their own
     horizon_view: str = ""  # a saved Horizon view, matched on the photo
     horizon_thumb: str = ""  # its preview, which travels with it
     horizon_find: str = ""  # a search for where the photo was taken, run to its end
     horizon_work: str = ""  # the work on Horizon's bench, kept so a reload brings it back
     map_plate: str = ""  # a page laid out round a map of the case
     map_plate_thumb: str = ""  # its preview, which travels with it
+    map_plate_figure: str = ""  # a page of it filed in the case for a note: media that names its plate
+    reading_figure: str = ""  # a Timeline reading filed as a picture, naming the snapshot that froze it
+    reading_snapshot_id: str = ""  # that snapshot, stored with the case
     analyzer_zones: str = ""
     analyzer_area: str = ""
     analyzer_followup: str = ""
     analyzer_run: str = ""
     proof: str = ""
     proof_asset: str = ""
+    post_clip: str = ""  # the clip cut for the proof's post, which its scene keeps
+    published_proof: str = ""  # a proof imported as published: its picture is the proof
+    published_asset: str = ""  # that picture, kept in the proof's assets folder
     draft: str = ""
+    thread_draft: str = ""  # a video thread: made from its video, naming its contact sheet and clip
+    thread_sheet: str = ""  # that sheet, a picture filed in Media
+    thread_map: str = ""  # its recap map, a picture filed in Media the same way
     note_id: str = ""
     note: str = ""  # its case-relative path
+    note_edition: str = ""  # the folder keeping the public text its HTML export printed
+    map_note_id: str = ""  # a note holding a map: it names a layer, a plate and its ground
+    map_note: str = ""
+    wall_picture_id: str = ""  # a picture the map note's picture wall shows, named by its id alone
+    social_post_id: str = ""  # someone's post kept for a note: its record and its owned pictures
+    social_post: str = ""
+    social_post_files: str = ""  # its author's profile picture, which travels with it
+    social_picture: str = ""  # the picture it shows, filed as media of its own
+    post_note_id: str = ""  # a note drawing that post
     sheet_id: str = ""
     sheet: str = ""  # the CSV, which is the sheet
     sheet_meta: str = ""  # the sidecar beside it
@@ -118,6 +139,7 @@ class FullCase:
     structure_id: str = ""
     model_id: str = ""
     bookmark_id: str = ""
+    publication_id: str = ""
     claim_id: str = ""
     counted_id: str = ""  # the statement that counts a model rather than objects
     pinned_id: str = ""  # a node placed by hand on the graph canvas
@@ -126,9 +148,38 @@ class FullCase:
     entity_types: set[str] = field(default_factory=set)
 
 
+def _plant_published_proof(client, case_id: str, full: FullCase) -> None:
+    """A proof imported as published: no panel, its picture kept in its assets folder,
+    and a mark drawn over it. Left out of a case standing for a release before it."""
+    published_picture = _png(size=(48, 32), color=(40, 120, 200))
+    published_name = f"{hashlib.sha256(published_picture).hexdigest()[:16]}.png"
+    published = client.post(
+        f"/api/cases/{case_id}/proofs",
+        json={
+            "title": "Published proof",
+            "spec": {
+                "ink": "page",
+                "panels": [],
+                "pastes": [],
+                "published": [{"id": "u0", "asset": published_name, "natural": [48, 32],
+                               "url": "https://example.org/post/1"}],
+                # a mark drawn over someone else's picture
+                "shapes": [{"id": "s1", "panel": "u0", "kind": "rect", "color": "#ff5252",
+                            "x": 4, "y": 4, "w": 20, "h": 12}],
+            },
+            "png_base64": base64.b64encode(_png(size=(48, 32))).decode(),
+            "assets": [{"name": published_name, "data": base64.b64encode(published_picture).decode()}],
+        },
+    )
+    assert published.status_code == 200, published.text
+    full.published_proof = published.json()["spec_path"]
+    full.published_asset = f"{layout.proof_assets_rel(published.json()['name'])}/{published_name}"
+
+
 def build_full_case(
     client, name: str = "Full case", *, subject_changes: bool = True, personal_layers: bool = True,
     horizon_find: bool = True,
+    published_proof: bool = True,
 ) -> FullCase:
     """Fill one case through every tool that files an artifact.
 
@@ -178,17 +229,6 @@ def build_full_case(
     assert collage.status_code == 200, collage.text
     full.collage = collage.json()["item"]["path"]
 
-    # -- capture: a screenshot, which needs no network ------------------------
-    client.put("/api/settings/keys", json={"google_js": "AIza.js"})
-    shot = client.post(
-        f"/api/cases/{case_id}/satellite/screenshot",
-        files={"image": ("shot.png", _png(color=(40, 80, 40)), "image/png")},
-        data={"lat": "48.8584", "lon": "2.2945", "zoom": "18",
-              "provider": "google-js", "bearing": "45"},
-    )
-    assert shot.status_code == 200, shot.text
-    full.capture = client.get(f"/api/cases/{case_id}/satellite").json()[0]["path"]
-
     # -- inspect work: the photo's edits (depends-on) --------------------------
     work = client.put(
         f"/api/cases/{case_id}/inspect/work",
@@ -197,11 +237,31 @@ def build_full_case(
             "spec": {"frames": [{
                 "id": "fr_1", "path": full.photo, "time": None,
                 "adjust": {"brightness": 1.2}, "crop": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5},
-            }], "marks": [{"id": "mk_1", "time": 1.5, "label": "Plate visible"}]},
+            }], "marks": [{"id": "mk_1", "time": 1.5, "label": "Plate visible"}],
+                "scenes": [{"id": "sc_1", "start": 1.0, "end": 2.5, "label": "Bridge?"}]},
         },
     )
     assert work.status_code == 200, work.text
     full.session = f".inspect/{work.json()['name']}.json"
+
+    # -- capture: a screenshot, which needs no network, taken while the photo's
+    #    scene is being geolocated, so the scene gathers it --------------------
+    geolocating = client.put(f"/api/cases/{case_id}/geolocating", json={"video": full.photo, "draft": "sc_1"})
+    assert geolocating.status_code == 200, geolocating.text
+    client.put("/api/settings/keys", json={"google_js": "AIza.js"})
+    shot = client.post(
+        f"/api/cases/{case_id}/satellite/screenshot",
+        files={"image": ("shot.png", _png(color=(40, 80, 40)), "image/png")},
+        data={"lat": "48.8584", "lon": "2.2945", "zoom": "18",
+              "provider": "google-js", "bearing": "45"},
+    )
+    assert shot.status_code == 200, shot.text
+    assert shot.json()["scene"]["id"] == "sc_1", shot.text
+    # and a lead dropped for it, kept on the scene in the work
+    lead = client.post(f"/api/cases/{case_id}/geolocating/leads", json={"lat": 48.8586, "lon": 2.2947})
+    assert lead.status_code == 200, lead.text
+    assert client.delete(f"/api/cases/{case_id}/geolocating").json() == {"ended": True}
+    full.capture = client.get(f"/api/cases/{case_id}/satellite").json()[0]["path"]
 
     # -- a collage layout: pieces from both uploads, its own document ---------
     layout_doc = client.post(
@@ -213,7 +273,7 @@ def build_full_case(
                  "w": 80, "h": 60, "quad": [[0, 0], [80, 0], [80, 60], [0, 60]]},
                 {"id": "nd_2", "save": {"path": full.piece, "time": None, "ops": []},
                  "w": 60, "h": 60, "quad": [[90, 0], [150, 0], [150, 60], [90, 60]]},
-            ]},
+            ], "clip": {"x": 0, "y": 0, "w": 150, "h": 50}},
         },
     )
     assert layout_doc.status_code == 200, layout_doc.text
@@ -249,6 +309,20 @@ def build_full_case(
     )
     assert rendered.status_code == 200, rendered.text
     full.compare_image = rendered.json()["path"]
+    pair = client.post(
+        f"/api/cases/{case_id}/compare/sessions/{comparison.json()['name']}/images",
+        files={"image_a": ("pair.png", _png(color=(90, 60, 30)), "image/png"),
+               "side_a": ("a.png", _png((40, 60), (90, 60, 30)), "image/png"),
+               "side_b": ("b.png", _png((40, 60), (30, 60, 90)), "image/png")},
+        data={"format": "png", "filename": "Harbour change for a note", "imagery_a": "2024-05-03",
+              "imagery_b": "2026-09-02", "spec": json.dumps({
+                  "version": 2, "camera": {"lat": 48.8584, "lon": 2.2945, "zoom": 17, "bearing": 0},
+                  "mode": "swipe", "a": {"present": True, "provider": "esri-world-imagery", "overlays": []},
+                  "b": {"present": True, "provider": "osm", "overlays": []}})},
+    )
+    assert pair.status_code == 200, pair.text
+    full.compare_pair = pair.json()["path"]
+    full.compare_sides = (pair.json()["sides"]["a"], pair.json()["sides"]["b"])
 
     view = client.post(
         f"/api/cases/{case_id}/horizon/views",
@@ -311,6 +385,14 @@ def build_full_case(
     )
     assert plate_thumb.status_code == 200, plate_thumb.text
     full.map_plate_thumb = plate_thumb.json()["thumb"]
+    plate_figure = client.post(
+        f"/api/cases/{case_id}/map-plates/{plate.json()['name']}/figure",
+        files={"frame": ("page.png", _png((120, 90), (230, 230, 230)), "image/png")},
+        data={"filename": "Situation, 2 Mar 2026", "day": "2026-03-02", "attribution": "Esri, Maxar"},
+    )
+    assert plate_figure.status_code == 200, plate_figure.text
+    full.map_plate_figure = plate_figure.json()["path"]
+
 
     # -- a place, and a relation to the photo ---------------------------------
     place = client.post(
@@ -396,6 +478,9 @@ def build_full_case(
         assert stated.status_code == 200, f"{verb}: {stated.text}"
 
     # -- proof: one panel from the case, one pasted image ---------------------
+    # The clip cut for its post. The full case holds no video, so a picture stands in
+    # for the file `postclips` would cut, as one stands in for the video below.
+    full.post_clip = upload("clip.png", _png(color=(90, 30, 160), size=(64, 36)))
     pasted = _png(size=(40, 30), color=(220, 220, 40))
     asset_name = f"{hashlib.sha256(pasted).hexdigest()[:16]}.png"
     proof = client.post(
@@ -405,9 +490,15 @@ def build_full_case(
             "png_base64": base64.b64encode(_png(size=(200, 120))).decode(),
             "spec": {
                 "panels": [{"id": "p0", "src": full.photo, "natural": [80, 60]}],
-                "shapes": [],
+                # A vehicle model, turned and tilted: two fields only a model stamp writes.
+                "shapes": [{"id": "s0", "panel": "p0", "kind": "icon", "name": "model-tank", "color": "#ff5252",
+                            "x": 40, "y": 30, "size": 56, "heading": 40, "tilt": 55}],
                 "pastes": [{"id": "x0", "asset": asset_name, "natural": [40, 30],
                             "x": 10, "y": 10, "scale": 1}],
+                # When in its clip the proof happens. The full case holds no video, so
+                # a picture the proof does not compose stands in for one.
+                "scene": {"video": full.piece, "moments": [{"start": 1.0, "end": 2.5}], "draft": None,
+                          "clip": {"path": full.post_clip, "start": 1.0, "end": 2.5}},
             },
             "assets": [{"name": asset_name, "data": base64.b64encode(pasted).decode()}],
         },
@@ -416,16 +507,55 @@ def build_full_case(
     full.proof = proof.json()["spec_path"]
     full.proof_asset = f"{layout.proof_assets_rel(proof.json()['name'])}/{asset_name}"
 
-    # -- post: derived from the proof and the photo ---------------------------
+    # -- a proof imported as published: no panel, its picture kept with it -----------
+    if published_proof:
+        _plant_published_proof(client, case_id, full)
+
+    # -- post: derived from the proof and the photo, and gone out on X --------
+    # Its link goes on the proof as a `posted` record (`api/drafts.py`), which names no
+    # case file: a record of the post, never a source of the proof.
     draft = client.post(
         f"/api/cases/{case_id}/drafts",
         json={
             "title": "Thread draft",
-            "state": {"proofPng": proof.json()["png"], "mediaPaths": [full.photo]},
+            "state": {
+                "proofPng": proof.json()["png"], "mediaPaths": [full.photo],
+                "publish": {
+                    "opened_at": "2026-11-10T10:00:00Z", "site": "x",
+                    "url": "https://x.com/desk/status/1850000000000000009",
+                    "posted_at": "2026-11-10T10:05:00Z", "mark": "1a2b3c", "changed": False,
+                },
+            },
         },
     )
     assert draft.status_code == 200, draft.text
     full.draft = draft.json()["draft"]
+
+    # -- a video thread: the proof's places, on its contact sheet, then its clip --------
+    # The full case holds no video, so the pictures stand in for the video and the sheet
+    # and the recap map the thread files (`api/postclips.file_sheet`).
+    full.thread_sheet = upload("thread-sheet.png", _png(color=(20, 23, 28), size=(64, 36)))
+    full.thread_map = upload("thread-map.png", _png(color=(40, 70, 40), size=(64, 36)))
+    thread = client.post(
+        f"/api/cases/{case_id}/drafts",
+        json={
+            "title": "Video thread draft",
+            "state": {
+                "kind": "video", "video": full.piece, "order": ["recap", "video", "places"], "sheet": full.thread_sheet, "clip": full.post_clip,
+                "title": "Convoy at dawn", "recap": "map", "map": full.thread_map,
+                "mapOptions": {"background": "satellite", "line": True, "signature": False, "mark": False},
+                "posts": [{"role": "video", "body": "Source: #source"}, {"role": "place", "body": "#description"}],
+                "tweet1": "1. Convoy proof", "firstMedia": [full.thread_map], "firstMediaType": "images",
+                "mediaEnabled": False, "mediaType": "none", "first": "recap",
+                "extraTweets": [
+                    {"text": "", "mediaPaths": [full.post_clip], "mediaType": "video", "key": "video"},
+                    {"text": "Convoy proof", "mediaPaths": [proof.json()["png"]], "mediaType": "images", "key": "place:Convoy proof"},
+                ],
+            },
+        },
+    )
+    assert thread.status_code == 200, thread.text
+    full.thread_draft = thread.json()["draft"]
 
     # -- a filed note, the free-form notes, a folder, and a saved grid --------
     client.post(f"/api/cases/{case_id}/folders", json={"name": "Sources/Telegram"})
@@ -437,6 +567,23 @@ def build_full_case(
     full.note_id = note.json()["id"]
     full.note = note.json()["attrs"]["path"]
     client.put(f"/api/cases/{case_id}/notes", json={"text": "# Full case\n\nRunning notes.\n"})
+    # how both print: a look on the note's entity, and the case notes' in the case settings
+    look = client.put(
+        f"/api/cases/{case_id}/notes/{full.note_id}/look",
+        json={"style": "report", "tlp": "amber", "toc": True, "cover": {"on": True, "subtitle": "Witness"},
+              "font": "book", "size": "large", "category": "Sources", "role": "page",
+              "place": {"lat": 12.725004, "lon": 43.5075, "name": "Bab al-Mandab"},
+              "author": "Guest Writer", "author_image": photo_entity["id"]},
+    )
+    assert look.status_code == 200, look.text
+    case_look = client.put(f"/api/cases/{case_id}/notes/case/look", json={"style": "journal"})
+    assert case_look.status_code == 200, case_look.text
+    # a public HTML edition of it: the note keeps the text it printed, for What changed
+    # (`engine/noteeditions.py`); the page itself is the analyst's file, not case state
+    edition = client.post(f"/api/cases/{case_id}/notes/html", json={"notes": [full.note_id], "edition": "public"})
+    assert edition.status_code == 200, edition.text
+    Path(edition.json()["path"], edition.json()["written"][0]["file"]).unlink()
+    full.note_edition = layout.note_editions_rel(full.note_id)
 
     # -- a sheet: a CSV in the case, and the sidecar that paints it ------------
     sheet = client.post(f"/api/cases/{case_id}/sheets", json={"title": "Candidates"})
@@ -501,6 +648,13 @@ def build_full_case(
             "archive_url": "https://web.archive.test/web/2026/https://example.test/thread/48",
             "reliability": "B",
         },
+    )
+
+    # A book a note cites, which owns nothing on disk and travels as a record.
+    full.publication_id = entity(
+        "publication",
+        "Straits of Salt: A History of the Merrow Crossing",
+        {"author": "Helena Marsh", "publisher": "Northgate University Press", "year": "2019", "medium": "Book"},
     )
 
     full.claim_id = entity(
@@ -597,8 +751,10 @@ def build_full_case(
         shared = client.post(f"/api/cases/{case_id}/map-layers/{personal_name}/links",
                              json={"items": [{"id": full.place_id, "lat": 48.8584, "lon": 2.2945}], "group": group_id})
         assert shared.status_code == 200, shared.text
+        # its card shows the photo, which stands somewhere else: a use of the photo
         added = client.post(f"/api/cases/{case_id}/map-layers/{personal_name}/markers",
-                            json={"lat": 48.8, "lon": 2.3, "name": "Review point", "symbol": "star"})
+                            json={"lat": 48.8, "lon": 2.3, "name": "Review point", "symbol": "star",
+                                  "picture": photo_entity["id"]})
         assert added.status_code == 200, added.text
         # A marker in the analyst's own icon: the layer takes its copy, so the case
         # carries the picture and how it is drawn wherever it goes.
@@ -628,6 +784,26 @@ def build_full_case(
         full.editable_layer_id = client.get(
             f"/api/cases/{case_id}/entities/lookup", params={"attr": "spec", "value": full.editable_layer}
         ).json()["entity"]["id"]
+
+    # -- a note holding a map: the layer and the plate it draws and its ground, all uses ----
+    # Its written link finds the bookmark of that thread, which makes it a use as well, and
+    # its picture wall shows a picture by its id alone, which no graph edge says.
+    ground_id = client.get(
+        f"/api/cases/{case_id}/entities/lookup", params={"attr": "path", "value": full.capture}
+    ).json()["entity"]["id"]
+    full.wall_picture_id = client.get(
+        f"/api/cases/{case_id}/entities/lookup", params={"attr": "path", "value": full.piece}
+    ).json()["entity"]["id"]
+    mapped = client.post(f"/api/cases/{case_id}/notes", json={"title": "Map", "content": (
+        f"::: map\ntitle: Situation\nlayer: {layer_name}\nplate: {Path(full.map_plate).stem}\n"
+        f"proofs: all\nground: {ground_id}\n:::\n\nAs [the harbour thread](https://example.test/thread/48#post-3) said.\n"
+        f"\n::: chart\nkind: pictures\n| Picture | # |\n| --- | --- |\n| {full.wall_picture_id} | #1 |\n:::\n")})
+    assert mapped.status_code == 200, mapped.text
+    full.map_note_id = mapped.json()["id"]
+    full.map_note = mapped.json()["attrs"]["path"]
+
+    # -- someone's post, kept for a note: read from a Bluesky stood in for, never the network
+    _plant_social_post(client, case_id, full)
 
     # -- the graph as the analyst arranged it ---------------------------------
     # Not an artifact and not an assertion: where a node was dragged to, in one
@@ -682,6 +858,21 @@ def build_full_case(
     assert timeline_view.status_code == 200, timeline_view.text
     full.timeline_view_id = timeline_view.json()["id"]
 
+    # a Timeline reading filed as a picture: media that names the snapshot which froze it,
+    # planted once the case holds its statements so that snapshot freezes them
+    reading = client.post(
+        f"/api/cases/{case_id}/analysis-views/figure",
+        json={
+            "name": "Chronology, 1 to 2 Aug 2026", "surface": "timeline", "filename": "Chronology 1 to 2 Aug 2026",
+            "png": base64.b64encode(_png((160, 100), (250, 250, 250))).decode("ascii"),
+            "spec": {"timeline": {"from": "2026-08-01", "to": "2026-08-02",
+                                  "tracks": [{"id": "events", "label": "Events", "categories": ["statement"]}]}},
+        },
+    )
+    assert reading.status_code == 200, reading.text
+    full.reading_figure = reading.json()["path"]
+    full.reading_snapshot_id = reading.json()["view"]
+
     # Analyzer input tiles are deterministic cached provider responses; all
     # permanent case artifacts are still produced through the public API.
     from analyzerfixture import sample_input, seed_images
@@ -726,6 +917,39 @@ def build_full_case(
     ).json()["items"]
     full.entity_types = {e["type"] for e in entities}
     return full
+
+
+def _plant_social_post(client, case_id: str, full: FullCase) -> None:
+    """A post from Bluesky kept in the case (`engine/socialposts.py`): its record, its
+    author's profile picture beside it, its picture filed as media, and a note drawing it."""
+    import httpx
+    from azimut.engine import socialposts
+    from fakeposts import BLUESKY_URL, Sites
+    from jobwait import job_result
+
+    sites = Sites()
+    real = socialposts.client
+    socialposts.client = lambda transport=None: real(httpx.MockTransport(sites.handle))
+    try:
+        job = client.post(f"/api/cases/{case_id}/social-posts/fetch", json={"links": [BLUESKY_URL]})
+        assert job.status_code == 200, job.text
+        answer = job_result(client, job.json()["job_id"])["results"][0]
+    finally:
+        socialposts.client = real
+    assert answer.get("id"), answer
+    full.social_post_id = answer["id"]
+    entity = client.get(f"/api/cases/{case_id}/entities/lookup", params={"attr": "url", "value": BLUESKY_URL}).json()
+    assert entity["entity"]["id"] == full.social_post_id, entity
+    full.social_post = entity["entity"]["attrs"]["spec"]
+    full.social_post_files = layout.social_post_files_rel(Path(full.social_post).stem)
+    described = client.post(f"/api/cases/{case_id}/social-posts/describe",
+                            json={"text": f"post: {full.social_post_id}"}).json()
+    full.social_picture = described["posts"][0]["pictures"][0]["media"]
+    note = client.post(f"/api/cases/{case_id}/notes", json={"title": "Post", "content": (
+        f"The checkpoint emptied.\n\n::: post\npost: {full.social_post_id}\nhighlight: no vehicles left\n"
+        "translation: Aucun véhicule.\n:::\n")})
+    assert note.status_code == 200, note.text
+    full.post_note_id = note.json()["id"]
 
 
 def _add_horizon_find(client, case_id: str, full: FullCase) -> None:

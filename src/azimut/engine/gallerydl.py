@@ -14,6 +14,9 @@ A newer copy fetched from Settings (``engine/scrapers.py``) wins in the child
 exactly as it used to win in-process: through ``PYTHONPATH`` for a pip install,
 through the runtime finder in the binary, whose own importer answers before any
 path entry. Each read is a fresh process, so an update never waits for a restart.
+
+An X post gallery-dl read without its words gets them from X's embed read
+(`xwords.fill`), on every road here: the listing, the post and the download.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import scrapers
+from . import scrapers, xwords
 
 #: What the release binary is started with to act as gallery-dl.
 FROZEN_FLAG = "--run-gallery-dl"
@@ -160,7 +163,40 @@ def listing(url: str, extra: list[str]) -> list[tuple[str, dict[str, Any]]]:
             raise GalleryError(str(message[1].get("message") or ""), message[1].get("error", ""))
         if message[0] == 3:  # Message.Url, a downloadable file
             files.append((message[1], message[2]))
+    xwords.fill(*(kwdict for _, kwdict in files))
     return files
+
+
+def post(url: str, extra: list[str]) -> tuple[dict[str, Any] | None, list[tuple[str, dict[str, Any]]]]:
+    """A post's own metadata and its files, without downloading any.
+
+    The metadata is what gallery-dl says of the post itself (its first directory
+    message): a post with no picture, which `listing` sees as nothing at all, still has
+    its words and its author there. X says it only when asked (`text-tweets`).
+    """
+    finished = run([*_BASE_ARGS, *extra, *option("extractor.twitter.text-tweets", True), "-j", url])
+    try:
+        messages = json.loads(finished.stdout)
+    except ValueError:
+        raise _failure(finished) from None
+    meta: dict[str, Any] | None = None
+    files: list[tuple[str, dict[str, Any]]] = []
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, list) or not message:
+            continue
+        if message[0] == -1:
+            said = message[1] if len(message) > 1 and isinstance(message[1], dict) else {}
+            raise GalleryError(str(said.get("message") or ""), str(said.get("error") or ""))
+        if message[0] == 2 and meta is None and isinstance(message[-1], dict):
+            meta = message[-1]
+        elif message[0] == 3 and len(message) > 2 and isinstance(message[2], dict):
+            files.append((str(message[1]), message[2]))
+    if meta is None and files:
+        meta = files[0][1]
+    if meta is None and finished.returncode:
+        raise _failure(finished)
+    xwords.fill(meta, *(kwdict for _, kwdict in files))
+    return meta, files
 
 
 def download(
@@ -192,7 +228,9 @@ def download(
         kwdict = json.loads(meta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         kwdict = {}
-    return path, kwdict if isinstance(kwdict, dict) else {}
+    kwdict = kwdict if isinstance(kwdict, dict) else {}
+    xwords.fill(kwdict)
+    return path, kwdict
 
 
 def run_frozen(argv: list[str]) -> int:

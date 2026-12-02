@@ -149,6 +149,143 @@ describe('opening an image over the map', () => {
   });
 });
 
+describe('a video held for the scene being geolocated', () => {
+  const SCENE = { video: 'media/walk.mp4', id: 'sc_1', start: 4, end: 6, label: 'bridge?', state: 'todo', captures: [] };
+  const pane = () => panes()[0];
+
+  /** The clip saying how long it is, as a browser does once it has read its head. */
+  function loaded(video, duration = 10) {
+    Object.defineProperty(video, 'duration', { value: duration, configurable: true });
+    video.dispatchEvent(new window.Event('loadedmetadata'));
+  }
+
+  it('marks a passage as a band in the scene’s colour, and opens paused on its start', async () => {
+    refs.holdScene(SCENE, 'The walk');
+    layer.sync();
+    await settle();
+    expect(pane().querySelector('.rw-title').textContent).toBe('bridge? · The walk');
+    expect(pane().style.getPropertyValue('--scene')).toBe('#40c4ff');
+    const band = pane().querySelector('.rw-scene');
+    expect(band.hidden).toBe(true); // nowhere to put it until the clip has a length
+    const video = pane().querySelector('video');
+    video.play = vi.fn(() => Promise.resolve());
+    loaded(video);
+    expect(video.currentTime).toBe(4);
+    expect(video.play).not.toHaveBeenCalled();
+    expect(band.hidden).toBe(false);
+    expect(band.classList.contains('at')).toBe(false);
+    expect(band.style.left).toBe('calc(5px + (100% - 10px) * 0.4)');
+    expect(band.style.width).toBe('calc((100% - 10px) * 0.2)');
+    const rest = pane().querySelector('.rw-rest');
+    expect([rest.style.left, rest.style.width]).toEqual(['40%', '20%']);
+  });
+
+  it('pins an instant, and plays from wherever the analyst takes it', async () => {
+    refs.holdScene({ ...SCENE, end: null }, 'The walk');
+    layer.sync();
+    await settle();
+    const video = pane().querySelector('video');
+    loaded(video, 8);
+    const pin = pane().querySelector('.rw-scene');
+    expect(pin.classList.contains('at')).toBe(true);
+    expect(pin.style.left).toBe('calc(5px + (100% - 10px) * 0.5)');
+    video.currentTime = 1;
+    video.dispatchEvent(new window.Event('loadedmetadata')); // read again: it stays where it was put
+    expect(video.currentTime).toBe(1);
+  });
+
+  it('marks nothing for the whole video, and starts it at the beginning', async () => {
+    refs.holdScene({ ...SCENE, start: null, end: null, label: '' }, 'The walk');
+    layer.sync();
+    await settle();
+    expect(pane().querySelector('.rw-title').textContent).toBe('Whole video · The walk');
+    expect(pane().querySelector('.rw-scene')).toBe(null);
+    expect(pane().querySelector('.rw-rest')).toBe(null);
+    const video = pane().querySelector('video');
+    loaded(video);
+    expect(video.currentTime).toBe(0);
+  });
+
+  it('leaves a clip picked by hand unmarked', async () => {
+    refs.add(CLIP);
+    layer.sync();
+    await settle();
+    expect(pane().querySelector('.rw-scene')).toBe(null);
+    expect(pane().querySelector('.rw-dot')).toBe(null);
+    expect(pane().querySelector('[data-rw="scene"]')).toBe(null);
+  });
+
+  /** The pin that goes back to the scene, where the app's window has it: past the zoom, before the frame steps. */
+  const toScene = () => pane().querySelector('[data-rw="scene"]');
+
+  it('goes back to the start of a passage on its pin, paused, and plays on past it', async () => {
+    refs.holdScene(SCENE, 'The walk');
+    layer.sync();
+    await settle();
+    const video = pane().querySelector('video');
+    video.pause = vi.fn();
+    video.play = vi.fn(() => Promise.resolve());
+    loaded(video);
+    await settle(); // the frame rate read
+    const pin = toScene();
+    expect(pin.tagName).toBe('BUTTON');
+    expect(pin.getAttribute('aria-label')).toBe('Back to the scene');
+    expect(pin.title).toBe('Back to the start of the scene, bridge? · 0:04–0:06');
+    expect(pin.querySelector('svg path').getAttribute('d')).toBe(window.AzimutMapTheme.ICONS.pin);
+    // in the scene's colour, which the window carries
+    expect(pane().style.getPropertyValue('--scene')).toBe('#40c4ff');
+    const row = [...pin.parentElement.children].map((node) => node.dataset.rw ?? node.className);
+    expect(row.indexOf('scene')).toBe(row.indexOf('reset') + 1);
+    expect(row.indexOf('back')).toBe(row.indexOf('scene') + 1);
+    video.currentTime = 8.5;
+    press(pin);
+    // half a frame into its first frame, at the clip's own rate, as a step lands
+    expect(video.currentTime).toBeCloseTo(4.02, 6);
+    expect(video.pause).toHaveBeenCalled();
+    expect(pane().querySelector('.rw-time').textContent).toBe('0:04.000');
+    press(pane().querySelector('[data-rw="play"]'));
+    expect(video.play).toHaveBeenCalled();
+  });
+
+  it('goes back to an instant’s time, and names it by its time when it has no label', async () => {
+    refs.holdScene({ ...SCENE, start: 2, end: null, label: '' }, 'The walk');
+    layer.sync();
+    await settle();
+    const video = pane().querySelector('video');
+    video.pause = vi.fn();
+    loaded(video);
+    expect(toScene().title).toBe('Back to the start of the scene, 0:02');
+    video.currentTime = 7;
+    press(toScene());
+    expect(video.currentTime).toBeGreaterThanOrEqual(2);
+    expect(video.currentTime).toBeLessThan(2.05);
+  });
+
+  it('has no pin for the whole video, nor for a picture', async () => {
+    refs.holdScene({ ...SCENE, start: null, end: null }, 'The walk');
+    refs.holdScene({ ...SCENE, id: 'sc_p', video: 'media/roof.jpg', file_kind: 'image' }, 'The roof');
+    layer.sync();
+    await settle();
+    expect(panes()).toHaveLength(2);
+    expect(document.body.querySelector('[data-rw="scene"]')).toBe(null);
+  });
+
+  it('is in the keyboard’s reach: Enter on it is the button’s, not the clip’s', async () => {
+    refs.holdScene(SCENE, 'The walk');
+    layer.sync();
+    await settle();
+    const video = pane().querySelector('video');
+    video.play = vi.fn(() => Promise.resolve());
+    loaded(video);
+    expect(toScene().tabIndex).toBe(0);
+    const key = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    toScene().dispatchEvent(key);
+    // left to the browser, which presses the focused button
+    expect(key.defaultPrevented).toBe(false);
+    expect(video.play).not.toHaveBeenCalled();
+  });
+});
+
 describe('opening a video over the map', () => {
   const pane = () => panes()[0];
 
