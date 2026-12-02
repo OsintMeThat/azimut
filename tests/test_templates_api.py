@@ -231,6 +231,17 @@ def test_a_typeface_the_app_does_not_ship_is_refused(client):
     assert response.status_code == 422
 
 
+def test_a_style_set_in_an_own_font_keeps_its_name_whether_or_not_this_machine_has_it(client):
+    """Settings → Fonts: a style made where the family was imported reads the same here."""
+    saved = client.post("/api/templates/proof", json={"name": "Ours", "data": {"font": "own:test-sans"}})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["font"] == "own:test-sans"
+
+    for wrong in ("own:", "own:Test Sans", "own:../x", "own:" + "a" * 60):
+        response = client.post("/api/templates/proof", json={"name": "Bad", "data": {"font": wrong}})
+        assert response.status_code == 422, wrong
+
+
 def test_a_proof_template_keeps_its_caption_colour(client):
     saved = client.post(
         "/api/templates/proof",
