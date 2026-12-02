@@ -548,6 +548,26 @@ def _case_files(case: Case) -> Iterator[tuple[str, Path]]:
         yield f"{BUNDLE_ROOT}/{rel}", path
 
 
+def _drop_local_state(conn: sqlite3.Connection) -> None:
+    """Remove what a case database holds about one machine rather than about the case.
+
+    An export drops it, and an import drops it again: a received database is whatever
+    its sender wrote, and this machine's recovery would otherwise act on it (a queued
+    job run at the next start, a Trash restore moving the files its journal names)."""
+    conn.execute("DELETE FROM trash")
+    # Every job, finished ones too: the queue is this machine's work, and an
+    # export's or an import's payload names folders on it (the workspace, the
+    # Downloads folder a bundle came from), which is the account's own name.
+    # An import rebuilds what it needs, thumbnails first.
+    conn.execute("DELETE FROM jobs")
+    # A merge's undo record is local state like the Trash, and names what the
+    # Trash would restore: after an import a merge is final. The redirects travel,
+    # so the ids it absorbed keep answering in the imported case.
+    conn.execute("DELETE FROM entity_merges")
+    conn.execute("DELETE FROM entity_redirects WHERE new_id NOT IN (SELECT id FROM entities)")
+    conn.execute("UPDATE entity_redirects SET merge_id = NULL")
+
+
 def _clean_database(source: Path, target: Path) -> None:
     """Take a consistent copy, remove local machine state, then compact it."""
     src = sqlite3.connect(source)
@@ -561,18 +581,7 @@ def _clean_database(source: Path, target: Path) -> None:
     conn = sqlite3.connect(target)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("DELETE FROM trash")
-        # Every job, finished ones too: the queue is this machine's work, and an
-        # export's or an import's payload names folders on it (the workspace, the
-        # Downloads folder a bundle came from), which is the account's own name.
-        # An import rebuilds what it needs, thumbnails first.
-        conn.execute("DELETE FROM jobs")
-        # A merge's undo record is local state like the Trash, and names what the
-        # Trash would restore: after an import a merge is final. The redirects travel,
-        # so the ids it absorbed keep answering in the imported case.
-        conn.execute("DELETE FROM entity_merges")
-        conn.execute("DELETE FROM entity_redirects WHERE new_id NOT IN (SELECT id FROM entities)")
-        conn.execute("UPDATE entity_redirects SET merge_id = NULL")
+        _drop_local_state(conn)
         conn.commit()
         conn.execute("VACUUM")
     finally:
@@ -1249,6 +1258,11 @@ def _prepare_import_database(
             raise BundleError("the case database has broken references")
     SqliteCase.open(db_path, media_dir=media_dir)
     with closing(sqlite3.connect(db_path)) as conn:
+        # After the open, which brings an older bundle's tables up to this schema, and
+        # before anything on this machine reads them: the case's first open recovers
+        # its Trash, and the next start runs its queue.
+        conn.execute("PRAGMA foreign_keys = ON")
+        _drop_local_state(conn)
         for key, value in (
             ("name", name),
             ("origin_case_id", origin_case_id),

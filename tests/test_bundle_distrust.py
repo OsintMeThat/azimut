@@ -7,6 +7,7 @@ named before the import and left out of it unless the analyst keeps them.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import zipfile
@@ -292,6 +293,52 @@ def test_sqlites_own_statistics_are_no_reason_to_refuse(source, monkeypatch):
     monkeypatch.setattr(bundles, "_clean_database", real)
     landed, _ = _import(exported)
     assert [entity["label"] for entity in landed.list_entities()] == ["Witness"]
+
+
+def test_a_database_carrying_its_senders_queue_and_trash_brings_neither(source, monkeypatch, tmp_path):
+    """A received database is what its sender wrote. Its queue would run at this machine's next
+    start (an import job deletes the file its payload names) and its Trash would be recovered at
+    the case's first open (a restore moves the file its slot names), so an import drops both."""
+    witness = tmp_path / "outside" / "keep.txt"
+    witness.parent.mkdir()
+    witness.write_text("the analyst's own file\n", encoding="utf-8")
+    moved = tmp_path / "outside" / "moved.txt"
+    moved.write_text("another of theirs\n", encoding="utf-8")
+    real = bundles._clean_database
+
+    def planted(origin, target):
+        real(origin, target)
+        with closing(sqlite3.connect(target)) as conn:
+            conn.execute(
+                "INSERT INTO jobs(id, kind, job_key, state, attempts, max_attempts, payload_json,"
+                " error, created_at, updated_at) VALUES('j_planted', ?, NULL, 'queued', 0, 3, ?, NULL,"
+                " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                (bundles.IMPORT_JOB, json.dumps({"source": str(witness), "cleanup_source": True})),
+            )
+            conn.execute(
+                "INSERT INTO trash(id, deleted_at, label, type, item_count, size_bytes, state, payload_json)"
+                " VALUES('t_planted', '2026-01-01T00:00:00Z', 'x', 'media', 1, 0, 'restoring', ?)",
+                (json.dumps({"entities": [], "links": [], "entity_images": [], "tombstones": [],
+                             "files": ["media/moved.txt"], "slots": [str(moved)]}),),
+            )
+            conn.execute(
+                "INSERT INTO entity_merges(id, survivor_id, merged_id, merged_label, at, by, payload_json)"
+                " VALUES('m_planted', 'a', 'b', 'b', '2026-01-01T00:00:00Z', 'x', '{}')"
+            )
+            conn.commit()
+
+    monkeypatch.setattr(bundles, "_clean_database", planted)
+    exported = bundles.export_case(source)
+    monkeypatch.setattr(bundles, "_clean_database", real)
+    landed, _ = _import(exported)
+    with closing(sqlite3.connect(landed.db_path)) as conn:
+        for table in ("jobs", "trash", "entity_merges"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+    reopened = Case.open(landed.id)  # the open recovers the Trash
+    assert not workqueue.has_queued(reopened)
+    assert witness.read_text(encoding="utf-8") == "the analyst's own file\n"
+    assert moved.is_file() and not (reopened.path / "media" / "moved.txt").exists()
+    assert [entity["label"] for entity in reopened.list_entities()] == ["Witness"]
 
 
 def test_the_expected_objects_are_a_fresh_databases_and_none_is_a_trigger_or_a_view():

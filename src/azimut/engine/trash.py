@@ -70,6 +70,10 @@ def _moved(payload: dict[str, Any]) -> list[tuple[str, str]]:
     slots: list[str] = list(payload.get("slots") or [])
     if len(slots) != len(files):
         raise CaseError("trash group predates numbered slots and was not migrated")
+    # A slot is only ever the number `slots_for` gives: anything else would name a
+    # place outside the group.
+    if slots != slots_for(files):
+        raise CaseError("trash group names a slot the Trash never gives")
     return list(zip(files, slots))
 
 

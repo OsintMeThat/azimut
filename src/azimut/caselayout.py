@@ -137,6 +137,19 @@ def _wrap_case_folder(case: "Case") -> None:
     case._forget_store()  # the database is at a new path now
 
 
+def _plain_name(name: str) -> bool:
+    """A single folder name: no separator, no drive, nothing hidden or climbing."""
+    return bool(name) and "/" not in name and "\\" not in name and ":" not in name and not name.startswith(".")
+
+
+def _inside_relative(rel: str) -> bool:
+    """A path that stays below the folder it is joined to, on every system. A colon
+    is a Linux file name's right, so only a drive at the start is refused."""
+    parts = rel.replace("\\", "/").split("/")
+    drive = len(rel) > 1 and rel[1] == ":" and rel[0].isalpha()
+    return bool(rel) and not drive and not rel.startswith(("/", "\\")) and ".." not in parts
+
+
 def _flatten_trash(case: "Case") -> None:
     """Make trash groups stop mirroring the case tree.
 
@@ -155,13 +168,16 @@ def _flatten_trash(case: "Case") -> None:
     groups += [g["id"] for g in case.list_incomplete_trash()]
     for group_id in dict.fromkeys(groups):
         group = case.get_trash_group(group_id)
-        if group is None:
+        # Only a group the Trash itself could have named: a plain folder name.
+        if group is None or not _plain_name(str(group_id)):
             continue
         payload = dict(group.get("payload") or {})
         files = [str(rel) for rel in (payload.get("files") or [])]
         slots = slots_for(files)
         root = case.trash_dir / group_id
         for rel, slot in zip(files, slots):
+            if not _inside_relative(rel):
+                continue
             source = root / rel
             destination = root / slot
             if source.exists() and not destination.exists():
