@@ -2,8 +2,8 @@
 
 The analyst ticks "Download new versions automatically" and the binary fetches the
 release beside itself: the signed manifest first (``releasesign``), then this
-system's binary, hashed as it arrives, then started once with ``--version``. That is
-``prepare``, run in the background. Nothing is installed until the analyst presses
+system's binary, hashed as it arrives, then started once with ``--self-check``.
+That is ``prepare``, run in the background. Nothing is installed until the analyst presses
 Install and restart (``install``), which stops the server; the launcher then calls
 ``finish``, which swaps the files by renaming and starts the new binary in place of
 this one.

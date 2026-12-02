@@ -152,6 +152,31 @@ describe('back from the restart', () => {
     store.announceRestart();
     expect(state.uiState.toasts.length).toBe(before);
   });
+
+  it('after one that did not install, holds it as failed rather than offering the same install again', async () => {
+    localStorage.setItem(store.MARK, '0.3.5');
+    state.appInfo.version = '0.3.4';
+    state.prefs.updateAutoDownload = true;
+    store.announceRestart();
+    await store.prepareIfTicked();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(store.selfUpdate).toMatchObject({ state: 'failed', version: '0.3.5', error: '0.3.5 did not install. You are still on 0.3.4.' });
+    // Try again stays the analyst's call
+    api.post.mockResolvedValue({ ...able, state: 'ready', version: '0.3.5' });
+    store.retry();
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/settings/update/prepare', { tag: 'v0.3.5', retry: true }));
+  });
+
+  it('a newer release than the one that did not install is got ready as usual', async () => {
+    localStorage.setItem(store.MARK, '0.3.5');
+    state.appInfo.version = '0.3.4';
+    state.prefs.updateAutoDownload = true;
+    store.announceRestart();
+    state.updatesState.app = { ...state.updatesState.app, latest: 'v0.3.6' };
+    api.post.mockResolvedValue({ ...able, state: 'ready', version: '0.3.6' });
+    await store.prepareIfTicked();
+    expect(api.post).toHaveBeenCalledWith('/api/settings/update/prepare', { tag: 'v0.3.6' });
+  });
 });
 
 describe('Try again', () => {

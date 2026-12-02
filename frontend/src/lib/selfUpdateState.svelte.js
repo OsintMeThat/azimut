@@ -92,6 +92,12 @@ export async function prepare(tag, { retry = false } = {}) {
 export async function prepareIfTicked() {
   const update = updatesState.app;
   if (update?.self_update) adopt(update.self_update, update.install);
+  if (notInstalled.version && notInstalled.version === update?.latest?.replace(/^v/i, '')) {
+    selfUpdate.state = 'failed';
+    selfUpdate.version = notInstalled.version;
+    selfUpdate.error = notInstalled.said;
+    return;
+  }
   const allowed = { on: prefs.updateAutoDownload, checkOnStart: prefs.updateCheckOnStart };
   if (shouldPrepare(update, selfUpdate, allowed)) await prepare(update.latest);
 }
@@ -168,6 +174,13 @@ export async function installNow() {
   waitForVersion(answer.version);
 }
 
+/**
+ * The version Install and restart did not install, and what the tab said about it.
+ * Until the next start the box holds it as failed rather than getting it ready again,
+ * so the pop-up offers the download by hand and Try again is the analyst's call.
+ */
+let notInstalled = { version: '', said: '' };
+
 /** On load: if this tab is back from Install and restart, say how it went. */
 export function announceRestart() {
   let target = '';
@@ -178,5 +191,6 @@ export function announceRestart() {
     return;
   }
   const said = afterRestart(target, appInfo.version);
+  if (said?.kind === 'danger') notInstalled = { version: target, said: said.text };
   if (said) toast(said.text, said.kind, 8000);
 }
