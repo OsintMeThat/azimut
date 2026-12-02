@@ -149,7 +149,7 @@ export const PAGES = {
     lead: 'What applies to every case on this computer. General sets how points, units and the map tabs read.',
     shot: 'settings',
     marks: [
-      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, the extension, Storage and System. A dot means something to install or update.' },
+      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, Fonts, the extension, Storage and System. A dot means something to install or update.' },
       { anchor: 'settings.appearance', title: 'Accent colour', text: 'The colour of the selection, the main buttons and the tabs, among eleven. The logo and exports keep their own.' },
       { anchor: 'settings.coordinates', title: 'Coordinates', text: 'How every tool writes a point, in decimal, in degrees or as MGRS. The case keeps decimal.' },
       { anchor: 'settings.units', title: 'Measurements', text: 'Metric or imperial, for the rulers and the readouts.' },
@@ -340,13 +340,22 @@ export const PAGES = {
     ],
     tips: [{ title: 'A pack at once', text: 'The folders of a .zip pack become groups of icons.' }],
   },
+  'settings-fonts': {
+    lead: 'Your own fonts for Geo Proof and its templates, offered in every case.',
+    shot: 'settings-fonts',
+    marks: [
+      { anchor: 'settings.fonts-import', title: 'Import', text: 'Drop TrueType or OpenType files. The faces of one family come together.' },
+      { anchor: 'settings.fonts-library', title: 'Your fonts', text: 'Each family is written in its own letters, and listed under Your fonts in every proof’s font menu.' },
+    ],
+    tips: [{ title: 'On another computer', text: 'The settings backup carries your fonts. A proof whose font is missing shows in the system font until you import it again.' }],
+  },
   'settings-storage': {
     lead: 'Where the cases live, where exports go, and the backup that moves Azimut to another computer.',
     shot: 'settings-storage',
     marks: [
       { anchor: 'settings.workspace', title: 'Workspace folder', text: 'Where every case is kept. Pick another folder, then use it or move every case there.' },
       { anchor: 'settings.export-folders', title: 'Export folders', text: 'Where each kind of export is written, the case’s exports folder until you choose.' },
-      { anchor: 'settings.backup', title: 'Settings backup', text: 'Settings, keys, templates, icons, your logo and signature in one file. It holds your keys, so keep it private.' },
+      { anchor: 'settings.backup', title: 'Settings backup', text: 'Settings, keys, templates, icons, fonts, your logo and signature in one file. It holds your keys, so keep it private.' },
     ],
     tips: [
       {
@@ -4352,6 +4361,7 @@ export const SETTINGS_TABS = [
   { id: 'settings-imagery', label: 'Imagery' },
   { id: 'settings-templates', label: 'Templates' },
   { id: 'settings-icons', label: 'Icons' },
+  { id: 'settings-fonts', label: 'Fonts' },
   { id: 'settings-storage', label: 'Storage' },
   { id: 'settings-system', label: 'System' },
 ];

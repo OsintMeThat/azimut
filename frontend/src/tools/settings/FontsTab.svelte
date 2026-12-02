@@ -63,7 +63,7 @@
   }
 </script>
 
-<section class="group">
+<section class="group" data-guide="settings.fonts-import">
   <h3>Fonts</h3>
   <p class="note">Your own fonts for Geo Proof and proof templates, kept on this computer for every case.</p>
   <p class="note">Use a font only if its licence lets you publish pictures set in it.</p>
@@ -95,7 +95,7 @@
   {/if}
 </section>
 
-<section class="group">
+<section class="group" data-guide="settings.fonts-library">
   {#if !fontLibrary.families.length}
     <p class="no-fonts">No fonts yet. Import some, and they show under Your fonts in every proof's font menu.</p>
   {/if}
