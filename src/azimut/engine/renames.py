@@ -108,6 +108,8 @@ def _record_paths(case: "Case") -> list[Path]:
         tool / layout.HORIZON_DIR,
         tool / layout.HORIZON_DIR / layout.HORIZON_FINDS_DIR,
         tool / layout.MAPPLATE_DIR,
+        # A kept post names its pictures and videos by path.
+        tool / layout.SOCIAL_POSTS_DIR,
     )
     return [path for root in roots if root.is_dir() for path in sorted(root.glob("*.json"))]
 
@@ -322,10 +324,56 @@ def _collage_named(case: "Case", old: str, new: str) -> None:
         case.update_entity(picture["id"], {"attrs": {"collage": new}})
 
 
+#: How a note's text opens, closes and fences a block, as `notes_maps.blocks_in` reads it.
+_MAP_OPEN = re.compile(r"^:::[ \t]*map[ \t]*$")
+_BLOCK_CLOSE = re.compile(r"^:::[ \t]*$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _plate_lines_renamed(text: str, old: str, new: str) -> str:
+    """``text`` with each map block's ``plate: old`` line saying ``new``. Only the blocks
+    `notes_maps.blocks_in` reads, and only that line of them: the prose is never touched."""
+    lines = text.split("\n")
+    fenced = False
+    index = 0
+    while index < len(lines):
+        if _FENCE.match(lines[index]):
+            fenced = not fenced
+        elif not fenced and _MAP_OPEN.match(lines[index]):
+            end = index + 1
+            while end < len(lines) and not _BLOCK_CLOSE.match(lines[end]):
+                end += 1
+            if end < len(lines):
+                for at in range(index + 1, end):
+                    raw = lines[at]
+                    key, colon, value = raw.strip().partition(":")
+                    if colon and " ".join(key.split()).lower() == "plate" and " ".join(value.split()) == old:
+                        lead = raw[: len(raw) - len(raw.lstrip())]
+                        lines[at] = f"{lead}{key.strip()}: {new}{chr(13) if raw.endswith(chr(13)) else ''}"
+                index = end
+        index += 1
+    return "\n".join(lines)
+
+
+def _plate_named(case: "Case", old: str, new: str) -> None:
+    """A note's map names its Map plate by its name (`plate: …`), which follows the plate."""
+    for file in _note_files(case):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if old not in text:
+            continue
+        rewritten = _plate_lines_renamed(text, old, new)
+        if rewritten != text:
+            write_text_atomic(file, rewritten)
+
+
 #: The records named by their name somewhere, and what follows them.
 _NAMED: dict[str, Callable[["Case", str, str], None]] = {
     "proof": _proof_named,
     "collage": _collage_named,
+    "map-plate": _plate_named,
 }
 
 

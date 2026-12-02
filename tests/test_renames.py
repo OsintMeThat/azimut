@@ -20,6 +20,7 @@ from PIL import Image
 
 from azimut import layout
 from azimut.engine import media as media_engine
+from azimut.engine import notes_maps
 from azimut.engine import renames as rename_engine
 from azimut.engine import scenes as scene_engine
 from azimut.workspace import Case
@@ -97,6 +98,27 @@ def _entity(cid, attr, value):
 
 
 # -- the post that lost its proof ------------------------------------------------------
+
+
+def test_a_renamed_plate_is_followed_only_on_a_map_blocks_plate_line():
+    text = (
+        "Our plate: Harbour stays prose.\n\n"
+        "::: map\ntitle: Situation\nplate: Harbour\nlayer: Ships\n:::\n\n"
+        "```\n::: map\nplate: Harbour\n:::\n```\n\n"
+        "::: map\n  Plate :  Harbour  \n:::\n\n"
+        "::: map\nplate: Harbour pier\n:::\n"
+    )
+    renamed = rename_engine._plate_lines_renamed(text, "Harbour", "Harbour at dawn")
+    assert renamed == (
+        "Our plate: Harbour stays prose.\n\n"
+        "::: map\ntitle: Situation\nplate: Harbour at dawn\nlayer: Ships\n:::\n\n"
+        "```\n::: map\nplate: Harbour\n:::\n```\n\n"
+        "::: map\n  Plate: Harbour at dawn\n:::\n\n"
+        "::: map\nplate: Harbour pier\n:::\n"
+    )
+    assert [block.plate for block in notes_maps.blocks_in(renamed)] == ["Harbour at dawn", "Harbour at dawn", "Harbour pier"]
+    # run again, as a journalled rename may be: nothing more moves
+    assert rename_engine._plate_lines_renamed(renamed, "Harbour", "Harbour at dawn") == renamed
 
 
 def test_a_renamed_proof_stays_the_proof_of_its_post(client):
@@ -567,6 +589,7 @@ def test_renaming_everything_leaves_nothing_naming_an_old_file(client):
     loaded = client.get(f"/api/cases/{cid}/map-plates/{quote(name, safe='')}").json()
     res = client.post(f"/api/cases/{cid}/map-plates", json={"rename_from": name, "title": "Situation at dawn", "spec": loaded["spec"]})
     assert res.status_code == 200, res.text
+    new_plate = res.json()["name"]
     # and from Details: the Horizon view, the sheet, the Inspect work, the video thread
     for type_, attr, rel, label in (
         ("horizon-view", "spec", full.horizon_view, "Ridge at noon"),
@@ -580,9 +603,15 @@ def test_renaming_everything_leaves_nothing_naming_an_old_file(client):
     # and a file, which every tool may name
     olds.add(full.photo)
     assert client.patch(f"/api/cases/{cid}/media", json={"path": full.photo, "title": "Harbour photo"}).status_code == 200
+    # and the picture a kept post shows, which its record names by path
+    olds.add(full.social_picture)
+    assert client.patch(f"/api/cases/{cid}/media", json={"path": full.social_picture, "title": "Post picture"}).status_code == 200
 
     case = Case.open(cid)
     assert _names_anywhere(case, olds) == []
+    # a note's map names its plate by name, not by path: it follows the plate's new one
+    [block] = notes_maps.blocks_in(case.read_note(full.map_note_id))
+    assert block.plate == new_plate != Path(full.map_plate).stem
     thread = _state(client, cid, "Dawn thread")
     assert [one["key"] for one in thread["extraTweets"]] == ["video", "place:Convoy at dawn"]
     assert _state(client, cid, "Posted thread")["proofPng"] == "proofs/Convoy at dawn.png"
