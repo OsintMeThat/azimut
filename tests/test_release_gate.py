@@ -155,6 +155,60 @@ def test_wheel_bundles_the_frontend_and_leaves_dev_tooling_out():
     assert not (root / "src" / "azimut" / "bigcase.py").exists()
 
 
+def _dist_size():
+    import importlib.util
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "check_dist_size.py"
+    spec = importlib.util.spec_from_file_location("check_dist_size", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_sdist_carries_the_guide_pictures_once():
+    """The built UI holds the guide's pictures, so frontend/'s copies stay out.
+
+    The 0.3.4 tag's sdist carried both and came to 231 MiB, which PyPI refused.
+    """
+    sdist = _pyproject()["tool"]["hatch"]["build"]["targets"]["sdist"]
+    assert sdist["only-include"] == ["src", "extension"]
+
+
+def test_the_build_stops_before_publishing_a_file_pypi_refuses():
+    """The 0.3.4 tag published its GitHub release, then PyPI refused a 117 MiB wheel."""
+    root = Path(__file__).resolve().parent.parent
+    workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    dist = workflow.split("  dist:\n", maxsplit=1)[1].split("\n  binaries:\n")[0]
+    release = workflow.split("  release:\n", maxsplit=1)[1]
+
+    check = dist.index("python scripts/check_dist_size.py dist")
+    assert dist.index("python -m build") < check < dist.index("actions/upload-artifact")
+    assert "needs: artifacts" in release
+    assert _dist_size().LIMIT == 100 * 1024 * 1024
+
+
+def test_the_size_check_names_each_file_over_the_limit(tmp_path, capsys):
+    size = _dist_size()
+    wheel = tmp_path / "azimut-9.9.9-py3-none-any.whl"
+    sdist = tmp_path / "azimut-9.9.9.tar.gz"
+    wheel.write_bytes(b"w" * 10)
+    sdist.write_bytes(b"s" * 30)
+
+    assert size.too_large([wheel, sdist], limit=20) == [(sdist.name, 30)]
+    assert size.too_large([wheel, sdist], limit=30) == []
+    assert size.main([str(tmp_path)]) == 0
+
+    size.LIMIT = 20  # a fresh module per _dist_size(), so nothing to restore
+    assert size.main([str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert sdist.name in err and wheel.name not in err
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert size.main([str(empty)]) == 1
+
+
 def test_wheel_ships_every_file_the_extension_runs_on():
     """The extension is distributed *by* the wheel: a pip or binary user has no
     checkout, so Settings and ``/api/ingest/extension.zip`` both serve the copy

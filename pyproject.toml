@@ -153,6 +153,13 @@ path = "src/azimut/__init__.py"
 [tool.hatch.build]
 artifacts = ["src/azimut/static/**"]
 
+# The sdist holds what builds the wheel and nothing more. The built UI under
+# src/azimut/static already carries the guide's pictures and films, so frontend/'s
+# copies would put them in twice, past PyPI's 100 MiB per file
+# (scripts/check_dist_size.py). The frontend's source stays in the repository.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "extension"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/azimut"]
 # The capture extension (repo root extension/) ships inside the wheel so the
