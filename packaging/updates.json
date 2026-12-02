@@ -3,9 +3,9 @@
     "azimut-capture@osintmethat.github.io": {
       "updates": [
         {
-          "version": "0.3.3",
-          "update_link": "https://github.com/OsintMeThat/azimut/releases/download/v0.3.3/azimut-capture-0.3.3.xpi",
-          "update_hash": "sha256:aac406f89489a5d8ec8027101b69cad8667ec445954681930e65c98e8c05d482",
+          "version": "0.3.4",
+          "update_link": "https://github.com/OsintMeThat/azimut/releases/download/v0.3.4/azimut-capture-0.3.4.xpi",
+          "update_hash": "sha256:4dea6d934369b4e7cc8fea19150be902337d41638193a05d9615cfe0c7cf93eb",
           "applications": {
             "gecko": {
               "strict_min_version": "115.0"
