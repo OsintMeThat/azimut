@@ -144,6 +144,8 @@ The details follow, by what you do with them.
   left out unless you keep them, and the sender's work queue and Trash stay behind.
 - Publishing puts Azimut's home page online before any article, never over your
   own.
+- Geo Proof no longer freezes in Firefox under the pointer, and a page with blur
+  boxes stays quick after an edit.
 - The capture extension no longer types the pictures' alt texts into X or Bluesky,
   where it often missed and warned. Each text keeps its **Copy** in Post.
 
