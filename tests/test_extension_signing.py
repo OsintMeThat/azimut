@@ -66,6 +66,14 @@ def test_firefox_is_told_where_to_look_for_updates(gecko):
     assert gecko["update_url"].startswith("https://")  # Firefox refuses plain HTTP
 
 
+def test_the_description_fits_both_browsers():
+    """AMO's validator refuses a description over 250 characters as an error, so
+    nothing gets signed: the 0.3.4 cut hit it at 291. Chrome's limit is tighter
+    still, at 132, and that is the one held here."""
+    manifest = json.loads((REPO / "extension" / "manifest.json").read_text(encoding="utf-8"))
+    assert 0 < len(manifest["description"]) <= 132
+
+
 def test_the_update_manifest_is_not_part_of_the_payload():
     """It lives under ``packaging/`` on purpose. Shipped, it would land in every
     browser folder and move the payload digest on every release, which the update
