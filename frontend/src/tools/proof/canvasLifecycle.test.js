@@ -3,7 +3,7 @@ import { createCanvasRenderGate } from './canvasLifecycle.js';
 
 describe('createCanvasRenderGate', () => {
   /** Runs the scheduled callback by hand, standing in for the frame. */
-  function gateHarness() {
+  function gateHarness({ busy } = {}) {
     const calls = { rebuild: 0, refreshUi: 0 };
     let pending = null;
     const gate = createCanvasRenderGate(
@@ -17,6 +17,7 @@ describe('createCanvasRenderGate', () => {
       {
         rebuild: () => { calls.rebuild += 1; },
         refreshUi: () => { calls.refreshUi += 1; },
+        busy,
       },
     );
     return { gate, calls, frame: () => { const fn = pending; pending = null; fn?.(); } };
@@ -96,5 +97,22 @@ describe('createCanvasRenderGate', () => {
     gate.endPointer();
     frame();
     expect(calls.rebuild).toBe(1);
+  });
+
+  it('waits out a drag Konva still holds after a release the page never saw', () => {
+    let held = true;
+    const { gate, calls, frame } = gateHarness({ busy: () => held });
+    gate.beginPointer();
+    gate.requestRebuild();
+    gate.requestUi();
+    gate.endPointer(); // the window lost the pointer; Konva has not let go yet
+    frame();
+    expect(calls).toEqual({ rebuild: 0, refreshUi: 0 });
+    frame(); // still held: it asks again rather than dropping the work
+    expect(calls).toEqual({ rebuild: 0, refreshUi: 0 });
+
+    held = false; // the stranded drag is closed
+    frame();
+    expect(calls).toEqual({ rebuild: 1, refreshUi: 0 });
   });
 });

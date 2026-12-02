@@ -240,6 +240,50 @@ test('a blur box moves, resizes, and is framed on its own edges', async ({ page 
   fixture.expectNoUnexpectedRequests();
 });
 
+// Every edit rebuilds the page. Blurring every box again on each one held a 2x
+// screen for a third of a second after any edit, a symbol resized as much as a box.
+test('an edit elsewhere lays a blur box down again rather than blurring it again', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+
+  const canvas = page.locator('.konva canvas').first();
+  const box = await canvas.boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  await page.getByTitle('Blur box (b)').click();
+  await page.mouse.move(cx - 60, cy - 40);
+  await page.mouse.down();
+  await page.mouse.move(cx + 10, cy + 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.shape-row')).toHaveCount(1);
+  await settle(page);
+
+  await page.evaluate(() => {
+    const filters = window.Konva.Filters;
+    const blur = filters.Blur;
+    window.blursSince = 0;
+    filters.Blur = function counted(...args) {
+      window.blursSince += 1;
+      return blur.apply(this, args);
+    };
+  });
+  await page.getByTitle('Box (r)').click();
+  await page.mouse.move(cx + 40, cy + 30);
+  await page.mouse.down();
+  await page.mouse.move(cx + 90, cy + 70, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.shape-row')).toHaveCount(2);
+  await settle(page);
+
+  const after = await page.evaluate(() => {
+    const stage = window.Konva.stages.find((s) => s.container().isConnected && s.findOne('.blur-fill'));
+    return { blurs: window.blursSince, patch: stage.findOne('.blur-fill').image() instanceof HTMLCanvasElement };
+  });
+  expect(after).toEqual({ blurs: 0, patch: true });
+  fixture.expectNoUnexpectedRequests();
+});
+
 test('the colour swatch stays away from a blur box', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);

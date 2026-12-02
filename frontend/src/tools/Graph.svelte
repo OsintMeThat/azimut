@@ -49,6 +49,7 @@
    * beside a satellite capture and a capture is reproducible.
    */
   import Konva from 'konva';
+  import '../lib/konvaHitCopy.js'; // one read of a hit canvas per draw, not one per pointer move
   import { fileUrl } from '../lib/fileUrl.js';
   import { mergedArrangement, validPins } from '../lib/graphArrangement.js';
   import {
