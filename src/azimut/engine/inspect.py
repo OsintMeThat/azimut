@@ -776,11 +776,12 @@ def grey_stream(
     if stamps:
         # showinfo speaks at info level, and copyts keeps each frame's own pts through
         # it. Raw video out is held to a constant rate unless told otherwise, which
-        # repeats or drops frames, so the frames pass through as they are: `-vsync`,
-        # the spelling ffmpeg 4 knows and 8.1 still takes.
+        # repeats or drops frames, so the frames pass through as they are, in the
+        # spelling this ffmpeg takes (`-fps_mode`, or `-vsync` before 5.1).
         chain += ["format=gray", "showinfo"]
-        head = [ffmpeg_engine.ffmpeg_exe(), "-hide_banner", "-nostats", "-v", "info", "-copyts"]
-        tail = ["-vsync", "passthrough"]
+        exe = ffmpeg_engine.ffmpeg_exe()
+        head = [exe, "-hide_banner", "-nostats", "-v", "info", "-copyts"]
+        tail = list(ffmpeg_engine.passthrough_frames(exe))
     seek = ["-ss", f"{start:.6f}"] if start is not None else []
     span = ["-t", f"{length:.6f}"] if length is not None else []
     frame_bytes = w * h
