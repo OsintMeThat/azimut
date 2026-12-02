@@ -44,7 +44,7 @@
       },
       {
         "title": "Send your article to OSINT Me That",
-        "text": "Export › For review sends an article to osintmethat.com. People read it and give you feedback; if it passes, it goes online under your name.",
+        "text": "Export › For review writes a file to send to osintmethat.com, where people give you feedback; if it passes, it goes online under your name.",
         "reel": [
           {
             "shot": "article-review",
@@ -112,7 +112,7 @@
       },
       {
         "title": "And also",
-        "update": { "icon": "download", "text": "Azimut can get each new version ready for you.", "more": "Tick Download new versions automatically; installing stays one press." },
+        "update": { "icon": "download", "text": "Azimut can get each new version ready for you.", "more": "In the downloaded app, tick Download new versions automatically; installing stays one press." },
         "models": {
           "name": "Geo Proof",
           "text": "3D vehicle models, turned and tilted to match the picture",

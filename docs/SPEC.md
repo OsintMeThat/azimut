@@ -176,7 +176,7 @@ proof for publication.
 | ✅ **Layers over time** | Dates every edit and reads a layer on any day with what changed ringed, on its time strip and on the Timeline. |
 | ✅ **Names placed by hand** | Drags a line's or an area's name where it reads best, kept in the layer and written there on the Map, plates, the globe and notebook maps. |
 | ✅ **Layers everywhere** | Offers every layer in Compare, Detect and Horizon from one menu, reopens each case on its layers, and downloads a layer as KMZ, KML or GeoJSON or sends a day of it to My Maps. |
-| ✅ **Map plates** | Lays a page out round the case's maps (legend, scale, north, inset, tables, credits) from ten ready plates or a template, on vector, topographic, 3D or Sentinel-2 grounds. |
+| ✅ **Map plates** | Lays a page out round the case's maps (legend, scale, north, inset, tables, credits) from ten ready plates or a template, on vector, topographic, 3D or Sentinel-2 grounds; To Post hands one to Post. |
 | ✅ **Played plates** | Plays a plate by day and slide, with annotations, framing and case videos, and exports it as a PNG, a print PDF, an MP4, a GIF or an evolution sheet. |
 | ✅ **Plates an outsider reads** | A Layers tab says where each map gets what it draws, Add › From the case brings comparisons, proofs and footage, and each layer can have a page of its own. |
 | ✅ **Horizon** | Draws the terrain seen from a viewpoint in 3D with named summits and buildings, lays a photo over it, live side by side or locked together, and keeps its views. |
@@ -242,7 +242,7 @@ proof for publication.
 | ✅ **Report editions** | Marks passages internal, prints internal or public editions, keeps each PDF with its fingerprint, and drafts the correction line between two public editions. |
 | ✅ **Showcase templates & example case** | Five report templates with their figures set up (front line, losses, damage, claim against footage, web story), shown filled in a fictional example case made offline. |
 | ✅ **From the case** | Writes a note of a period's geolocations from the Notebook home, a figure each or a table, dated by what they show or when they were geolocated. |
-| ✅ **Report covers and signature** | A cover page of one's own filled when the PDF is made, with the Azimut logo, the analyst's logo and a handwritten signature; an article signed under its title. |
+| ✅ **Report covers and signature** | A cover page of one's own filled when the PDF is made, with the Azimut logo, the analyst's logo and a handwritten signature; an article signed under its title; Credit Azimut ends a page, a PDF or a draft with Made with Azimut. |
 | ✅ **Leads and named places** | Save place drops a named pin in a colour of its own; a scene being geolocated drops numbered leads, and the Geolocating pill lists what it gathered. |
 | ✅ **Cards that play and move** | A file's mark plays it in its card; places and proof points move by hand, Save zone draws a place as an area, and a deleted proof takes its geolocation with it. |
 | ✅ **Long videos, several geolocations** | Each scene of a clip is geolocated as a proof: Inspect lists what is still to place, Geo Proof walks a clip's scenes, Post threads them. |
@@ -333,10 +333,9 @@ stops making sense.
 - **Free-form montage editor:** consider only if it stays distinct from Geo Proof and the Collage tool.
 - **Highlight by category in Geo Proof:** paint or lasso an area by hand, one colour per category, with an outline, a light tint, a label and a legend; greying the rest is an option, off by default.
 - **Geographic playback:** step through dated case items on the map instead of showing one fixed Timeline window.
-- **Map plate, next:** Make a post from a plate: a video over a chosen period for one layer, from a template, handed to the Post composer.
-- **Report, next:** an optional Azimut mark in the footer.
+- **Report, next:** the Azimut credit in the PDF's page footer, not only on its last line.
 - **Signed PDFs:** sign the finished file (PAdES, an incremental CMS update, e.g. pyHanko once its wheels are checked on the three OSes) with an X.509 key the analyst holds, kept 0600; a self-signed key proves only that the file is unchanged since it was signed, while a reader-trusted identity needs a CA certificate and a timestamp server, a network call.
-- **A report from a period:** every geolocation of a period written into a note through a per-item layout (card, table, one per page).
+- **From the case, one per page:** a third layout that gives each geolocation of the period its own page.
 - **Interactive map plate:** a map of a period's located videos, each point playing its clip, made without drawing it by hand.
 - **A chronology and a link chart on a plate:** two Map plate elements built by click and drop from the case's events, people and places, plus free cards that stay on the plate until filed in the case.
 - **More on the home page:** the case's own notes beside the tiles, and panels the analyst arranges rather than a fixed grid. Each has to earn its place there rather than beside Board, Graph and Timeline, which already read the case.

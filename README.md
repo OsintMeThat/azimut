@@ -106,16 +106,16 @@ plain directory holding the whole investigation.
 - **Your own website.** A note publishes to your own free site on GitHub Pages in
   one press, and its home, lists, feed and map of places keep themselves up to
   date.
-- **Send your article for review.** Export › For review sends an article to
-  osintmethat.com, where people read it and give you feedback. If it passes, it
-  goes online under your name.
+- **Send your article for review.** Export › For review writes your article as a
+  file you send to osintmethat.com, where people read it and give you feedback. If
+  it passes, it goes online under your name.
 - **Geolocate a video, then post it.** Mark each place a video shows as a scene,
   find it on the map and make the proof. Post, formerly Geo Report, threads the
   proofs as X or Bluesky shows them.
-- **Updates in one press.** Tick Download new versions automatically and each new
-  release is fetched, checked against the project's signature and tried; Install
-  and restart puts it in place and keeps the previous version beside it. On
-  Windows the program is now `Azimut.exe`.
+- **Updates in one press.** In the downloaded app, tick Download new versions
+  automatically and each new release is fetched, checked against the project's
+  signature and tried; Install and restart puts it in place and keeps the
+  previous version beside it. On Windows the program is now `Azimut.exe`.
 - Also new: Detect's routine dashboard, panoramas from a video pan in Collage,
   zone search in Inspect, Horizon side by side with its photo, Align on the map, a
   Layers tab in Map plates, Media's unused files, 3D vehicle models in Geo Proof,

@@ -82,7 +82,7 @@ export const PAGES = {
       { title: 'You do not need a case to start', text: 'The first tool that saves something opens a scratch session, and Keep as case names it later.' },
       { title: 'A note on the side', text: 'The note in the top bar pins a case note on the right, open as you switch tools.' },
       { title: 'Scenes', text: 'A scene is a photo, a video or a passage of one that you mark to geolocate. While one is open, a pill in the top bar follows it from tool to tool.' },
-      { title: 'Tip, with the heart', text: 'It opens Support & feedback: a tip on Ko-fi, a vote on what comes next, an idea, the Discord or a problem to report.' },
+      { title: 'Tip, with the heart', text: 'It opens Support & feedback: a tip on Ko-fi, the Discord or a problem to report.' },
       { title: 'Light or dark', text: 'The button at the foot of the rail switches the theme.' },
       { title: 'Where your files live', text: 'Azimut owns the azimut/ directory inside a case and leaves the rest of the folder alone.' },
       { title: 'Share a case', text: 'In the case menu, Export this case… writes one file, with a password if you want, and Import case… opens one. Azimut is for one person on one computer, so a case moves between people as that file.' },

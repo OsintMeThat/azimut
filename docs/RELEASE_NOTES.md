@@ -106,7 +106,8 @@ The details follow, by what you do with them.
   Settings → System. It is off until you tick it.
 - Azimut then fetches each new release from its GitHub releases only, keeps it
   only if it carries the project's signature, and tries it once. Nothing installs
-  until you press **Install and restart**, which waits for any work under way.
+  until you press **Install and restart**, which waits for downloads and background
+  work to finish.
 - The previous version stays beside the new one, named after its version (for
   example `Azimut-0.3.4.old.exe`), in case you need to go back. Cases and settings
   are not touched.
@@ -138,8 +139,8 @@ The details follow, by what you do with them.
 ## Fixes and safety
 
 - A bundle from someone else is checked before it imports: a case database holding
-  what Azimut never makes is refused, and programs or disguised files are named
-  and left out unless you keep them.
+  what Azimut never makes is refused, programs or disguised files are named and
+  left out unless you keep them, and the sender's work queue and Trash stay behind.
 - Publishing puts Azimut's home page online before any article, never over your
   own.
 - The capture extension no longer types the pictures' alt texts into X or Bluesky,
