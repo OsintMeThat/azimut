@@ -21,7 +21,11 @@ const PANEL_SVG = `
     <rect width="640" height="360" fill="#304b65"/>
     <path d="M0 300L180 150L300 250L450 90L640 280V360H0Z" fill="#6c8f55"/>
   </svg>`;
-const SHOTS = '/tmp/claude-1000/m2c-e2e/shots';
+/** `AZIMUT_SHOTS` names a folder the run also draws its views into. Without it none is
+ * taken, and a view the picture was of is only waited for. */
+const SHOTS = process.env.AZIMUT_SHOTS ?? '';
+const shot = (target, name) =>
+  SHOTS ? target.screenshot({ path: `${SHOTS}/${name}` }) : target.waitFor ? target.waitFor() : Promise.resolve();
 
 const image = (path, title, source) => ({
   path, filename: path.split('/').pop(), title, kind: 'image', width: 640, height: 360, size: 256,
@@ -199,14 +203,14 @@ test('says where each scene to prove stands, with Geolocate first and Make the p
   // the abandoned one waits folded, its stretch still on the bar, greyed and hollow
   await expect(panel(page).getByRole('button', { name: 'Abandoned (1)' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.track .scene-pin.abandoned')).toHaveCount(1);
-  await page.screenshot({ path: `${SHOTS}/tab-dark.png` });
-  await panel(page).screenshot({ path: `${SHOTS}/tab-dark-close.png` });
+  await shot(page, 'tab-dark.png');
+  await shot(panel(page), 'tab-dark-close.png');
 
   await theme(page, 'light');
   await panel(page).getByRole('button', { name: 'Abandoned (1)' }).click();
   await expect(panel(page).getByTestId('scene-row-abandoned')).toContainText('no landmark in view');
-  await panel(page).screenshot({ path: `${SHOTS}/tab-light-abandoned.png` });
-  await page.screenshot({ path: `${SHOTS}/tab-light.png` });
+  await shot(panel(page), 'tab-light-abandoned.png');
+  await shot(page, 'tab-light.png');
   await theme(page, 'dark');
 });
 
@@ -223,7 +227,7 @@ test('abandons a scene with a word, keeps it greyed in its group, and brings it 
 
   await bridge.getByRole('button', { name: 'Abandon' }).click();
   await bridge.getByRole('textbox', { name: 'Why it is abandoned' }).fill('bridge is out of shot');
-  await panel(page).screenshot({ path: `${SHOTS}/tab-abandon-word.png` });
+  await shot(panel(page), 'tab-abandon-word.png');
   await page.keyboard.press('Enter');
   await expect.poll(() => server.calls).toContain('abandon sc_1 bridge is out of shot');
   await expect(rows(page)).toHaveCount(2);
@@ -273,8 +277,8 @@ test('geolocates a scene on the map, its video beside it and the captures counte
   const pill = page.getByRole('group', { name: 'Geolocating · 0:00–0:00 · Road bridge?' });
   await expect(pill).toBeVisible();
   await expect(pill.getByTestId('count-map')).toHaveText('0');
-  await page.screenshot({ path: `${SHOTS}/satellite-dark.png` });
-  await page.locator('.topbar').screenshot({ path: `${SHOTS}/pill-dark.png` });
+  await shot(page, 'satellite-dark.png');
+  await shot(page.locator('.topbar'), 'pill-dark.png');
 
   // a capture filed for it, here or from the extension: the server says so, the count steps up
   server.held.sc_1 = { captures: [CAPTURE], abandoned: null };
@@ -286,8 +290,8 @@ test('geolocates a scene on the map, its video beside it and the captures counte
   await expect(pill.getByTestId('count-map')).toHaveClass(/bump/);
 
   await theme(page, 'light');
-  await page.screenshot({ path: `${SHOTS}/satellite-light.png` });
-  await page.locator('.topbar').screenshot({ path: `${SHOTS}/pill-light.png` });
+  await shot(page, 'satellite-light.png');
+  await shot(page.locator('.topbar'), 'pill-light.png');
   await theme(page, 'dark');
 
   // Geolocate again: the same window takes it, rather than a second
@@ -308,7 +312,7 @@ test('geolocates a scene on the map, its video beside it and the captures counte
   await expect(held).toHaveClass(/active/);
   await expect(held.getByTestId('scene-state')).toHaveText(/Geolocating: 1 map capture/);
   await page.waitForTimeout(1700);
-  await panel(page).screenshot({ path: `${SHOTS}/tab-active-dark.png` });
+  await shot(panel(page), 'tab-active-dark.png');
 
   // ✕ stops it, from whichever tool
   await pill.getByRole('button', { name: 'Stop geolocating' }).click();
@@ -333,7 +337,7 @@ test('makes the proof from the pill, the scene\'s frames first and then its capt
   await expect(chooser.locator('.scene-line')).toHaveText('0:01');
   await expect(chooser).toContainText('No frame in this scene yet.');
   await expect(chooser.getByRole('checkbox', { name: 'Capture Bridge from above' })).toBeChecked();
-  await chooser.screenshot({ path: `${SHOTS}/chooser-captures-dark.png` });
+  await shot(chooser, 'chooser-captures-dark.png');
   await chooser.getByRole('button', { name: 'Make the proof' }).click();
 
   await expect(page).toHaveURL(/#proof/);
@@ -345,7 +349,7 @@ test('makes the proof from the pill, the scene\'s frames first and then its capt
 test('keeps the pill whole and clear of the map at 1280 px', async ({ page }) => {
   const { server } = await openCase(page, { viewport: { width: 1280, height: 800 } });
   const bridge = await openRow(page, 'Road bridge?');
-  await panel(page).screenshot({ path: `${SHOTS}/tab-1280.png` });
+  await shot(panel(page), 'tab-1280.png');
   await bridge.getByRole('button', { name: 'Geolocate' }).click();
   await expect.poll(() => server.calls).toContain('PUT geolocating');
   await awaitMapReady(page);
@@ -355,7 +359,7 @@ test('keeps the pill whole and clear of the map at 1280 px', async ({ page }) =>
   const bar = await page.locator('.topbar').boundingBox();
   expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
   await expect(pill.getByRole('button', { name: 'Make the proof' })).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/satellite-1280.png` });
+  await shot(page, 'satellite-1280.png');
 });
 
 test('makes the proof when the extension\'s map panel asks, from whichever tool is open', async ({ page }) => {
@@ -383,5 +387,5 @@ test('makes the proof when the extension\'s map panel asks, from whichever tool 
   // nothing was written for it: the chooser asks first
   expect(server.frameSaves).toHaveLength(0);
   expect(server.calls).not.toContain('PUT geolocating');
-  await chooser.screenshot({ path: '/tmp/claude-1000/m2h/shots/app-chooser-from-extension-dark.png' });
+  await shot(chooser, 'app-chooser-from-extension-dark.png');
 });

@@ -12,7 +12,11 @@ const row = (id, start, end, label = '', extra = {}) => ({
   kind: 'draft', video: VIDEO, id, start, end, label, state: 'todo', captures: [], abandoned: null, order: 1, ...extra,
 });
 const CAPTURES = ['media/c1.png', 'media/c2.png'];
-const SHOTS = '/tmp/claude-1000/m2h/shots';
+/** `AZIMUT_SHOTS` names a folder the run also draws its views into. Without it none is
+ * taken, and a view the picture was of is only waited for. */
+const SHOTS = process.env.AZIMUT_SHOTS ?? '';
+const shot = (target, name) =>
+  SHOTS ? target.screenshot({ path: `${SHOTS}/${name}` }) : target.waitFor ? target.waitFor() : Promise.resolve();
 
 /** A case geolocating the bridge, its two reads answering from here, slowly once asked to. */
 async function geolocatingBridge(page) {
@@ -81,9 +85,9 @@ test('a capture attached steps the count up before the server is read again, and
   // shown before any read answered
   expect(server.answered).toEqual([]);
   expect(Date.now() - said).toBeLessThan(4000);
-  await page.locator('.topbar').screenshot({ path: `${SHOTS}/app-pill-bump-dark.png` });
+  await shot(page.locator('.topbar'), 'app-pill-bump-dark.png');
   await theme(page, 'light');
-  await page.locator('.topbar').screenshot({ path: `${SHOTS}/app-pill-light.png` });
+  await shot(page.locator('.topbar'), 'app-pill-light.png');
   await theme(page, 'dark');
 
   // the read behind it lands with the same word: nothing flickers back

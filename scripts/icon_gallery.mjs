@@ -5,13 +5,14 @@
  * sizes over a drawn ground, as map badges, as picker previews in both themes,
  * and in each of the app's colours. A page to judge the drawings by eye.
  *
- *   node scripts/icon_gallery.mjs [out.html]
+ *   node scripts/icon_gallery.mjs [out.html]   (default: azimut-icon-gallery.html in the system's temporary folder)
  *
  * The ground is drawn in the page, so the file needs nothing else. It is not
  * real imagery.
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,7 +22,7 @@ const { MODEL_META, MODEL_FAMILIES } = await import(`${lib}/modelMeta.js`);
 const { modelSvg, VIEWS } = await import(`${lib}/paint.js`);
 const { solve } = await import(`${lib}/solve.js`);
 
-const out = resolve(process.argv[2] ?? '/tmp/claude-1000/m3i/gallery.html');
+const out = resolve(process.argv[2] ?? join(tmpdir(), 'azimut-icon-gallery.html'));
 const COLOURS = [['#0072b2', 'Blue'], ['#d55e00', 'Orange'], ['#009e73', 'Green'], ['#cc79a7', 'Purple'], ['#f0e442', 'Yellow']];
 const PROOF_COLOURS = ['#ff5252', '#40c4ff', '#ffd740', '#69f0ae', '#e040fb', '#ff9e40', '#ffffff'];
 const TURNS = [0, 35, 80, 140, 200, 260, 315, 20, 110, 170, 230, 300];
