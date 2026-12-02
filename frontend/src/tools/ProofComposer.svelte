@@ -40,7 +40,10 @@
   import ProofLayersPanel from './proof/ProofLayersPanel.svelte';
   import ProofContextMenu from './proof/ProofContextMenu.svelte';
   import '../lib/proofFontFaces.js';
-  import { PROOF_FONTS, DEFAULT_PROOF_FONT, fontStack, loadProofFont } from '../lib/proofFonts.js';
+  import {
+    DEFAULT_PROOF_FONT, MISSING_FONT_LINE, fontStack, loadProofFont, ownFontMissing, proofFontChoices,
+  } from '../lib/proofFonts.js';
+  import { fontLibrary } from '../lib/fontLibrary.svelte.js';
   import NewProofDialog from './proof/NewProofDialog.svelte';
   import ProofHome from './proof/ProofHome.svelte';
   import ImportProofDialog from './proof/ImportProofDialog.svelte';
@@ -2018,14 +2021,20 @@
 
   // A canvas does not wait for a font: a word measured before its face arrived
   // keeps the fallback's width. So the page is drawn again once the face is in,
-  // and an export waits for it.
+  // and an export waits for it. An own family imported or removed meanwhile in
+  // Settings → Fonts draws the page again too.
   let fontReady = Promise.resolve();
   $effect(() => {
     const face = proof.font;
+    void fontLibrary.find(face);
     fontReady = loadProofFont(face).then(() => {
       if (stage && face === proof.font) rebuild();
     });
   });
+  // The font menu lists the analyst's own families after the shipped faces, and the
+  // one a proof keeps when this computer lacks it.
+  $effect(() => { fontLibrary.load(); });
+  const fontChoices = $derived(proofFontChoices(proof.font));
 
   // A published picture is the page, at its own size: no legend, footer or margin grows it.
   const measureDoc = () => (isPublishedProof(proof)
@@ -8579,7 +8588,7 @@
               <Icon name="text" size={13} />
               <span>Text</span>
             </div>
-            <label class="size-row">
+            <label class="size-row" title={PROOF_TEMPLATE_HELP.font}>
               <span>Font</span>
               <select
                 class="input"
@@ -8587,11 +8596,24 @@
                 onchange={(e) => { proof.font = e.currentTarget.value; dirty = true; }}
                 aria-label="proof font"
               >
-                {#each PROOF_FONTS as face (face.id)}
+                {#each fontChoices.shipped as face (face.id)}
                   <option value={face.id}>{face.label}</option>
                 {/each}
+                {#if fontChoices.own.length}
+                  <optgroup label="Your fonts">
+                    {#each fontChoices.own as face (face.id)}
+                      <option value={face.id}>{face.label}</option>
+                    {/each}
+                  </optgroup>
+                {/if}
+                {#if fontChoices.missing}
+                  <option value={fontChoices.missing.id} disabled>{fontChoices.missing.label}</option>
+                {/if}
               </select>
             </label>
+            {#if ownFontMissing(proof.font)}
+              <div class="side-hint" role="status">{MISSING_FONT_LINE}</div>
+            {/if}
             <label class="sig-check">
               <input
                 type="checkbox"

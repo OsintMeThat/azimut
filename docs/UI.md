@@ -1279,8 +1279,21 @@ would draw less than its picture (a gradient, a `<use>`, a stylesheet, a flat
 background) keeps the picture alone, as every icon imported before does. The
 backup carries the copies, cleaned again as they come in.
 
+Settings → Fonts is the font library, beside Icons: TrueType or OpenType files
+dropped or picked, several at once (20 MB a file, 200 faces and 100 MB in all). The
+server reads each with fontTools and refuses a collection (`.ttc`), a web font
+(WOFF, WOFF2), a file it cannot read or one past the cap, each with its reason; it
+stores the file as it came under the hash of its bytes, so a file imported twice is
+one face, and a new file for a face already held (same family, weight and style)
+takes its place. Faces are grouped by family (name ID 16, else 1), each listed once
+with a sample line drawn in it, its face count and a remove that asks first
+(`engine/fontlibrary.py`, `api/fonts.py`). The page registers every face as a
+`FontFace` of its family at its own weight and style, under a name of its own
+(`azimut-own-<slug>`), so it never shadows a shipped or installed face. The tab
+says once that a font's licence must allow publishing pictures set in it.
+
 The Settings backup carries portable settings, API keys, templates, the icon
-library, the logo and the report signature with its name, role and organisation. Templates and icons are added to those already here,
+library, the font library, the logo and the report signature with its name, role and organisation. Templates, icons and fonts are added to those already here,
 one of the same id replaced. It leaves absolute export paths, the workspace pointer and download
 sessions on the machine that created them, and the UI tells the analyst to keep
 the downloaded backup private.
@@ -5298,7 +5311,13 @@ longer matched what was published. A proof is set in Inter, Barlow Condensed,
 Oxanium or IBM Plex Mono, shipped in the build, with Latin and Cyrillic where the
 face has them; the Style tab picks it per proof, and the house style carries it, with a
 switch for labels, callouts and tags in bold. A proof saved before fonts keeps the
-system's until it is changed. An export waits for the face to be loaded.
+system's until it is changed. An export waits for the face to be loaded. The font
+menus of the Style tab and of the template editor list the families of Settings →
+Fonts after the shipped faces, under Your fonts. A proof or a template keeps such a
+family by an id built from its name (`own:<slug>`, `lib/proofFonts.js`), so it finds
+it again on another computer once the font is imported there; until then it draws in
+the system font, the menu shows the id it keeps and one line says the font is not in
+Settings → Fonts on this computer. Nothing rewrites the id.
 
 **A mark belongs to its picture, its ink to the page.** Where a mark stands and
 what it spans are kept in its picture's own pixels, so a panel that is moved,

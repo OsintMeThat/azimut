@@ -1275,6 +1275,9 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/settings/workspace') return json(route, workspaceStatus);
     if (path === '/api/workspace/folders') return json(route, workspaceFolders);
     if (path === '/api/templates') return json(route, { proof: [], post: [] });
+    // the analyst's own fonts, which Geo Proof's font menu lists: none, unless a spec
+    // routes its own library over this one (`own-fonts.spec.js`)
+    if (path === '/api/fonts') return json(route, { families: [] });
     // the Notebook's gallery draws each template's first page, from no case
     if (path === '/api/templates/note/preview' && request.method() === 'POST') return pdfAnswer(route);
     if (path === '/api/cases/relation-types') return json(route, relationTypes);

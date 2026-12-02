@@ -65,10 +65,13 @@ describe('Backup', () => {
   it('reloads what a restore can change, logo included', () => {
     expect(shell).toContain('await loadTemplates()');
     expect(shell).toContain('prefs.picturesRev += 1; // the logo and the signature changed on disk');
+    // the libraries a backup brings, so their tabs and menus list them without a reload
+    expect(shell).toContain('if (r.icons) iconLibrary.load(true);');
+    expect(shell).toContain('if (r.fonts) fontLibrary.load(true);');
   });
 
   it('says what the file holds, and what it leaves behind', () => {
-    expect(storage).toContain('settings, keys, templates, your icons, your logo and your signature');
+    expect(storage).toContain('settings, keys, templates, your icons and fonts, your logo and your signature');
     expect(storage).toContain('export folders and');
     expect(storage).toContain('download logins stay here');
     expect(storage).toContain('keep this backup private');
@@ -110,6 +113,8 @@ describe('Settings sections', () => {
       ['extension', 'ExtensionTab'],
       ['storage', 'StorageTab'],
       ['system', 'SystemTab'],
+      ['icons', 'IconsTab'],
+      ['fonts', 'FontsTab'],
     ]) {
       expect(shell).toContain(`import ${component} from './settings/${component}.svelte'`);
       expect(shell).toContain(`{#if tab === '${id}'}`);

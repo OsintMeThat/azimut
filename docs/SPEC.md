@@ -194,6 +194,7 @@ proof for publication.
 | ✅ **Support & feedback** | Offers a tip, a form and a problem report from one top-bar button, Tip, each hidden until its link exists and opened only on a press. |
 | ✅ **Inspect & Collage** | Autosaves work per file, captures the frame on screen, straightens collages by a level line, and reverse-searches a zone drawn over a picture or a frame. |
 | ✅ **Panorama from a pan** | Plays the video in a rail under the Collage canvas, picks a pan's frames between A and B, stitches them with seams halfway between frames, and trims the empty edges. |
+| ✅ **Your own fonts** | Imports TrueType and OpenType fonts once in Settings › Fonts, carried by the settings backup, and sets proofs and their templates in them. |
 | ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
 | ✅ **Dates & Timeline** | Shares date entry and clock selection, draws temporal precision explicitly and adds cited events from any tool. |
 | ✅ **Subjects & case analysis** | Corrects and merges subjects, indexes their events, searches across scripts and reviews proposed account and site connections. |
@@ -582,6 +583,10 @@ stops making sense.
   `href` or `url(…)` survives; defusedxml parses it with the DOCTYPE and every entity
   refused, within 256 KB, 2,000 elements and 32 levels, and it is cleaned again when read
   back and when a backup restores it. A copy that would draw less than its PNG is not kept.
+  An imported font is kept as it came, unlike an icon: fontTools reads its tables first,
+  a collection or a web font is refused, 20 MB a file, and it is served only by the hash
+  of its bytes from the library's own index. Accepted risk: the bytes the browser draws
+  with are the analyst's file, which the browser's own font sanitizer reads again.
   Accepted risks recorded here: cleartext keys over
   localhost, the WordPress application password and the GitHub token readable by anyone
   who can read the workspace (as the API keys are), the hash-verified scraper updater,

@@ -19,7 +19,8 @@
     newAzimutMark, newSignature, newSignatureText, normalizeAzimutMark, normalizePreferredColors,
     normalizeProofStyle, normSpace, replacePreferredColor, textColors, FOOTER_LINE,
   } from '../lib/composer.js';
-  import { PROOF_FONTS } from '../lib/proofFonts.js';
+  import { MISSING_FONT_LINE, ownFontMissing, proofFontChoices } from '../lib/proofFonts.js';
+  import { fontLibrary } from '../lib/fontLibrary.svelte.js';
   import { PROOF_TEMPLATE_HELP as HELP } from '../lib/proofTemplateHelp.js';
   import { prefs } from '../lib/state.svelte.js';
   import Icon from './Icon.svelte';
@@ -97,6 +98,10 @@
   let showLegend = $state(untrack(() => sampleLegend ?? data.captionsEnabled !== false));
   let logoMissing = $state(false);
   const handleSet = $derived(Boolean(prefs.signatureHandle?.trim()));
+
+  // The font menu lists the analyst's own families after the shipped faces.
+  $effect(() => { fontLibrary.load(); });
+  const fonts = $derived(proofFontChoices(data.font));
 </script>
 
 <div class="pte">
@@ -176,9 +181,18 @@
         <span class="pte-label">Font</span>
         <select class="input pte-select" value={data.font} aria-label="Font"
           onchange={(e) => (data.font = e.currentTarget.value)}>
-          {#each PROOF_FONTS as face (face.id)}<option value={face.id}>{face.label}</option>{/each}
+          {#each fonts.shipped as face (face.id)}<option value={face.id}>{face.label}</option>{/each}
+          {#if fonts.own.length}
+            <optgroup label="Your fonts">
+              {#each fonts.own as face (face.id)}<option value={face.id}>{face.label}</option>{/each}
+            </optgroup>
+          {/if}
+          {#if fonts.missing}<option value={fonts.missing.id} disabled>{fonts.missing.label}</option>{/if}
         </select>
       </div>
+      {#if ownFontMissing(data.font)}
+        <p class="pte-hint warn"><Icon name="alert" size={12} /> {MISSING_FONT_LINE}</p>
+      {/if}
       <label class="pte-check" title={HELP.bold}><input type="checkbox" checked={data.fontBold !== false}
         onchange={(e) => (data.fontBold = e.currentTarget.checked)} /> Labels, callouts and tags in bold</label>
       <label class="pte-check" title={HELP.captions}><input type="checkbox" checked={data.captionsEnabled !== false}

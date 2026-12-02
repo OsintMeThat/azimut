@@ -16,9 +16,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 vi.mock('konva', async () => ({ default: (await import('../lib/konva.fixture.js')).FakeKonva }));
+// The font menu reads the analyst's own fonts from Settings → Fonts.
+const { api } = vi.hoisted(() => ({ api: { get: vi.fn(async () => ({ families: [] })) } }));
+vi.mock('../lib/api.js', () => ({ api }));
 
 const { default: ProofTemplateEditor } = await import('./ProofTemplateEditor.svelte');
 const { textSignatureStyle } = await import('../lib/composer.js');
+const { fontLibrary } = await import('../lib/fontLibrary.svelte.js');
+const { MISSING_FONT_LINE } = await import('../lib/proofFonts.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(readFileSync(join(here, '../../../tests/fixtures/proof-templates-0.3.3.json'), 'utf8'));
@@ -124,5 +129,35 @@ describe('the sample the template is drawn on', () => {
     expect(target.querySelector('.pte-canvas .psp')).not.toBeNull();
     expect([...target.querySelectorAll('.pte-group h4')].map((h) => h.textContent.trim()))
       .toEqual(['Page', 'Text', 'Footer', 'Signature', 'Drawing colours']);
+  });
+});
+
+describe('the font menu', () => {
+  const TEST_SANS = { id: 'own:test-sans', family: 'Test Sans', faces: [
+    { key: '1111111111111111', subfamily: 'Regular', weight: [400, 400], style: 'normal', format: 'ttf' }] };
+  const menu = () => target.querySelector('select[aria-label="Font"]');
+
+  it('lists the analyst\'s own fonts under their heading after the shipped faces', async () => {
+    api.get.mockResolvedValue({ families: [TEST_SANS] });
+    await fontLibrary.load(true);
+    const data = open(PLAIN);
+    const group = menu().querySelector('optgroup');
+    expect(group.getAttribute('label')).toBe('Your fonts');
+    expect([...group.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['Test Sans']);
+
+    menu().value = 'own:test-sans';
+    menu().dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(data.font).toBe('own:test-sans');
+    expect(target.textContent).not.toContain(MISSING_FONT_LINE);
+  });
+
+  it('keeps a font this computer lacks and says so', async () => {
+    api.get.mockResolvedValue({ families: [] });
+    await fontLibrary.load(true);
+    const data = open({ ...PLAIN, data: { ...PLAIN.data, font: 'own:gone-sans' } });
+    expect(data.font).toBe('own:gone-sans');
+    expect(menu().value).toBe('own:gone-sans');
+    expect(target.textContent).toContain(MISSING_FONT_LINE);
   });
 });
