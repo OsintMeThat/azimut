@@ -6,6 +6,7 @@
   import { holdsUnsaved, onBackForward, settlePlace } from '../lib/backButton.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import Konva from 'konva';
+  import '../lib/konvaHitCopy.js'; // one read of a hit canvas per draw, not one per pointer move
   import { api } from '../lib/api.js';
   import { lookupEntity, fetchAllEntities } from '../lib/catalog.js';
   import { matchesTerms } from '../lib/folderBrowse.js';
@@ -137,6 +138,7 @@
   import { isModel } from '../lib/icons/catalog.js';
   import { drawModelRing } from '../lib/proofModelRing.js';
   import { stampNodes } from '../lib/proofStamp.js';
+  import { createBlurCache } from '../lib/proofBlur.js';
   import { pickedModelView } from '../lib/proofModelNode.js';
   import {
     assetName, base64Of, PASTE_TYPES, MAX_PASTES, MAX_PASTE_BYTES,
@@ -1511,6 +1513,7 @@
       {
         rebuild: () => { if (stage) rebuild(); },
         refreshUi: () => { if (stage) refreshCanvasUi(); },
+        busy: () => Konva.isDragging() || !!transformer?.isTransforming(),
       },
     );
     docLayer = new Konva.Layer();
@@ -1900,7 +1903,7 @@
       if (!stage) return;
       if (tool !== 'select' && cropSurfaceId) endSurfaceCrop();
       syncCanvasListening();
-      if (proofHasContent) refreshCanvasUi();
+      if (proofHasContent) refreshCanvasUiSoon();
     });
   });
 
@@ -2028,7 +2031,10 @@
     const face = proof.font;
     void fontLibrary.find(face);
     fontReady = loadProofFont(face).then(() => {
-      if (stage && face === proof.font) rebuild();
+      if (!stage || face !== proof.font) return;
+      // a face landing under a press waits for the release, like any rebuild
+      if (canvasRenderGate?.active) canvasRenderGate.requestRebuild();
+      else rebuild();
     });
   });
   // The font menu lists the analyst's own families after the shipped faces, and the
@@ -4448,6 +4454,12 @@
     refreshCanvasUi(boxes, width, height);
   }
 
+  /** The handles drawn again now, or at the release of a press: redrawn under it they took the one in hand. */
+  function refreshCanvasUiSoon() {
+    if (canvasRenderGate?.active) canvasRenderGate.requestUi();
+    else refreshCanvasUi();
+  }
+
   function refreshCanvasUi(boxes = null, width = null, height = null) {
     boxes ??= boxesOf();
     if (width === null || height === null) {
@@ -5843,6 +5855,12 @@
    * instead, because a blur box that shows nothing is a blur box that hides
    * nothing.
    */
+  // Each blurred patch is worked out once and laid down again by every rebuild
+  // after it (`lib/proofBlur.js`), with Konva's own blur.
+  const blurPatches = createBlurCache({
+    blur: (data, radius) => Konva.Filters.Blur.call({ blurRadius: () => radius }, data),
+  });
+
   function makeBlurNode(s, surface, { live = true } = {}) {
     const radius = blurRadiusFor(s);
     const turn = s.rotation ?? 0;
@@ -5888,12 +5906,13 @@
             radius
           )
         : null;
-      const node = patch
+      // A picture that cannot be read back is covered like one still loading.
+      const blurred = patch ? blurPatches.patch(surface.img, patch.crop, radius) : null;
+      const node = blurred
         ? new Konva.Image({
-            name: 'blur-fill', image: surface.img,
+            name: 'blur-fill', image: blurred,
             x: patch.dx, y: patch.dy, rotation: patch.turn,
-            width: patch.w, height: patch.h, crop: patch.crop,
-            filters: [Konva.Filters.Blur], blurRadius: radius, listening: false,
+            width: patch.w, height: patch.h, listening: false,
           })
         : new Konva.Rect({
             name: 'blur-fill', x: 0, y: 0, width: s.w, height: s.h,
@@ -5901,7 +5920,7 @@
           });
       // On a cut picture the patch stops at the cut, as it stops at a crop: what
       // the cut hides is not shown again, even blurred.
-      const outline = patch ? cutOutlineOf(surface) : null;
+      const outline = blurred ? cutOutlineOf(surface) : null;
       if (outline) {
         const toBox = group.getTransform().copy().invert();
         const own = outline.map((p) => toBox.point(p));
@@ -5909,12 +5928,10 @@
         node.name('');
         held.add(node);
         group.add(held);
-        node.cache();
         held.moveToTop();
         return;
       }
       group.add(node);
-      if (patch) node.cache();
       node.moveToTop();
     };
     paint();
@@ -6805,14 +6822,14 @@
     // its pixels. Clicking away or saving is what keeps the box instead.
     if (e.key === 'Escape' && cropSurfaceId) {
       discardSurfaceCrop();
-      refreshCanvasUi();
+      refreshCanvasUiSoon();
       return;
     }
     // …and Enter keeps it, like a press off the image
     if (e.key === 'Enter' && cropSurfaceId) {
       e.preventDefault();
       endSurfaceCrop();
-      refreshCanvasUi();
+      refreshCanvasUiSoon();
       return;
     }
     // clipboard / undo / save chords

@@ -32,8 +32,13 @@ export function bindPanelPointerLifecycle(group, { onPress, onSelect, onDragEnd 
  * last built had the same one: a case read again after a save hands the composer
  * equal values in new objects, and rebuilding for them only replaced every node a
  * press about to land would have hit. One asked with none always runs.
+ *
+ * `busy()` answers whether Konva still holds a drag or a resize. A release the
+ * page never saw (the window left, the pointer cancelled) ends the gesture a frame
+ * before Konva lets go of its node, and a rebuild in that frame destroyed the node
+ * in hand. The frame waits for it instead.
  */
-export function createCanvasRenderGate(schedule, cancel, { rebuild, refreshUi }) {
+export function createCanvasRenderGate(schedule, cancel, { rebuild, refreshUi, busy = () => false }) {
   let pointerActive = false;
   let rebuildPending = false;
   let uiPending = false;
@@ -46,6 +51,10 @@ export function createCanvasRenderGate(schedule, cancel, { rebuild, refreshUi })
     frame = schedule(() => {
       frame = null;
       if (pointerActive || (!rebuildPending && !uiPending)) return;
+      if (busy()) {
+        arm();
+        return;
+      }
       const needsRebuild = rebuildPending;
       const needsUi = uiPending;
       rebuildPending = false;

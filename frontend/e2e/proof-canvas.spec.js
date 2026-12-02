@@ -666,6 +666,31 @@ test('leaving the window hands Ctrl+V back to the system clipboard', async ({ pa
   fixture.expectNoUnexpectedRequests();
 });
 
+// Konva finds what is under the pointer by reading the layers' hit canvases, and
+// Firefox copies a whole canvas for each read: several reads a move froze the page
+// for seconds. A layer reads its hit canvas once after each draw (lib/konvaHitCopy.js).
+test('the pointer moving over the page reads each hit canvas once, not on every move', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  const canvas = await page.locator('.konva canvas').first().boundingBox();
+  await page.mouse.move(canvas.x + 90, canvas.y + 110);
+  await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+  await page.evaluate(() => {
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    window.canvasReads = 0;
+    CanvasRenderingContext2D.prototype.getImageData = function counted(...args) {
+      window.canvasReads += 1;
+      return read.apply(this, args);
+    };
+  });
+  for (let i = 1; i <= 40; i++) await page.mouse.move(canvas.x + 90 + i * 6, canvas.y + 110 + i * 3);
+  const reads = await page.evaluate(() => window.canvasReads);
+  expect(reads).toBeLessThanOrEqual(2); // the page's layer and the handles' layer, at most once each
+  fixture.expectNoUnexpectedRequests();
+});
+
 // Konva ends a corner-resize on a window mouseup and on nothing else. A release
 // the page never sees — the button let go outside the window, the tab alt-tabbed
 // away mid-drag — used to leave the resize running: the panel kept growing under

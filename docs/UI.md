@@ -5476,18 +5476,20 @@ line in it, so the width control stays away.
 
 **Blur boxes.** A box dragged over a face, a plate or a name, which **redraws the
 picture under it through a blur** rather than covering it: what comes out of the
-export is the picture's own pixels made unreadable, at full resolution, not a
-rectangle laid over evidence. It lives in the panel's space like every other mark,
-so it follows the panel's turn, crop and scale. The blur is as strong as the box is
-big, and the filter reads a margin of ground around the box that the box then clips
-away — cut exactly to its own edge, a blur mixes in the transparency past it and
+export is the picture's own pixels made unreadable, not a rectangle laid over
+evidence. It lives in the panel's space like every other mark, so it follows the
+panel's turn, crop and scale. The blur is as strong as the box is big, counted in
+the picture's pixels, so it is the same on every screen. Each patch is blurred
+once on a smaller copy and kept (`lib/proofBlur.js`), so an edit elsewhere on the
+page lays it down again rather than blurring it again. The blur reads a margin
+of ground around the box that the box then clips away — cut exactly to its own edge, a blur mixes in the transparency past it and
 comes out washed out at the border, which is the one place a redaction has to hold.
 It keys no legend row and **carries no colour at all**: it hides something rather
 than pointing at it, so the swatch stays away while one is drawn or picked. It
 resizes from every handle and turns like a box, and a turned one still reads the
 ground it stands on — the patch is taken upright and turned back level inside the
-box. Over a surface whose picture has not loaded it draws solid, because a blur box
-that shows nothing hides nothing.
+box. Over a surface whose picture has not loaded or cannot be read back it draws
+solid, because a blur box that shows nothing hides nothing.
 
 **Box tags.** A box can carry its words on a tab of its own colour, hung from
 one of its corners outside it, the way a published geolocation names a vehicle in

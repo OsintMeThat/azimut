@@ -292,6 +292,22 @@ describe('Proof Composer panel pointer lifecycle', () => {
   });
 });
 
+describe('Proof Composer: nothing rebuilt under a gesture Konva still holds', () => {
+  it('waits for a drag or resize Konva has not let go of', () => {
+    expect(source).toContain('busy: () => Konva.isDragging() || !!transformer?.isTransforming(),');
+  });
+
+  it('holds a face that lands under a press until the release', () => {
+    expect(source).toContain('if (canvasRenderGate?.active) canvasRenderGate.requestRebuild();\n      else rebuild();');
+  });
+
+  it('draws the handles again after the press when a key changes the tool or ends a crop', () => {
+    expect(bodyOfFn('refreshCanvasUiSoon')).toContain('if (canvasRenderGate?.active) canvasRenderGate.requestUi();');
+    expect(source).toContain('if (proofHasContent) refreshCanvasUiSoon();');
+    expect(source.match(/SurfaceCrop\(\);\n\s+refreshCanvasUiSoon\(\);/g)).toHaveLength(2);
+  });
+});
+
 describe('Proof Composer canvas render gate', () => {
   function setup() {
     const callbacks = new Map();
@@ -1517,13 +1533,15 @@ describe('Proof Composer — numbered markers and blur boxes', () => {
 
   it('blurs the picture itself, through the surface the box sits on', () => {
     const body = bodyOfFn('makeBlurNode');
-    expect(body).toContain('filters: [Konva.Filters.Blur]');
+    expect(source).toContain('blur: (data, radius) => Konva.Filters.Blur.call({ blurRadius: () => radius }, data),');
     expect(body).toContain('const radius = blurRadiusFor(s);');
-    expect(body).toContain('blurRadius: radius');
     expect(body).toContain('surface.sourceNatural');
     expect(body).toContain('surface.crop');
-    // a filter only draws once the node is cached
-    expect(body).toContain('if (patch) node.cache();');
+    // blurred once and kept (lib/proofBlur.js): a rebuild lays the patch down
+    // again rather than filtering a cached node on every edit
+    expect(body).toContain('const blurred = patch ? blurPatches.patch(surface.img, patch.crop, radius) : null;');
+    expect(body).not.toContain('.cache()');
+    expect(body).not.toContain('filters:');
     // the margin is read, not drawn: the clip keeps the box the size it was drawn
     expect(body).toContain('clip: { x: 0, y: 0, width: s.w, height: s.h }');
     // and it follows the box as it is dragged and as it is turned

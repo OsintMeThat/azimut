@@ -1,5 +1,6 @@
 <script module>
   import Konva from 'konva';
+  import '../lib/konvaHitCopy.js'; // one read of a hit canvas per draw, not one per pointer move
   import { loadImage, normalizeProofStyle } from '../lib/composer.js';
   import { drawPage } from '../lib/proofPage.js';
   import { SAMPLE_SCENE, loadSamplePictures, sampleProof } from '../lib/proofSample.js';

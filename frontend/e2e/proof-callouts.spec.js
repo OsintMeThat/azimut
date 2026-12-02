@@ -249,10 +249,12 @@ test('a blur box over the framed detail is blurred in the enlargement too', asyn
   await drag(page, { x: mid.x, y: mid.y - 20 }, { x: mid.x + 60, y: mid.y + 25 });
   const spec = await save(page, fixture);
   const zoom = spec.shapes.find((s) => s.kind === 'zoom');
+  // the enlargement lays the blurred patch down over its copy of the picture
   const blurred = await page.evaluate((id) => {
     const stage = window.Konva.stages.find((s) => s.container().isConnected && s.findOne(`#${id}`));
-    return stage.findOne(`#${id}`).find('Image')
-      .some((image) => (image.filters() ?? []).includes(window.Konva.Filters.Blur));
+    const images = stage.findOne(`#${id}`).find('Image');
+    return images.some((image) => image.image() instanceof HTMLCanvasElement)
+      && images.some((image) => image.image() instanceof HTMLImageElement);
   }, zoom.id);
   expect(blurred).toBe(true);
   fixture.expectNoUnexpectedRequests();
