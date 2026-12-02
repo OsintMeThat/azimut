@@ -1159,8 +1159,9 @@ describe('a template from Settings', () => {
     await openTemplate();
     expect(target.querySelector('input[aria-label="Template name"]').value).toBe('House write-up');
     expect(target.querySelector('[data-guide="notebook.look"]').textContent).toContain('Brief');
-    // the header says how to pin something to a corner of the cover
-    expect(target.querySelector('.tool-header .hint').textContent).toContain('A ::: top-right block in the cover pins it to a corner.');
+    // the header says which words are written in, and when (Look › Cover says how to pin a corner)
+    expect(target.querySelector('.tool-header .hint').textContent)
+      .toBe('{today} and {now} are written in when a note starts from it; {title}, {date} and the signature\'s words when it prints.');
     // guidance is drawn as grey words in the template too
     expect(target.querySelector('.cm-hint')?.textContent).toBe('Who said it');
     buttonNamed('Page').click();

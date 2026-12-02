@@ -191,7 +191,7 @@
 
 {#if badge && badge.key === key}
   <button type="button" class="btn btn-ghost btn-xs ready-badge" class:clear={!badge.issues}
-    title="Ready to publish? What the check before export says, in one place" aria-label={`Ready to publish? ${badgeWords(badge.issues)}`}
+    title="What the check before export says, in one place" aria-label={`Ready to publish? ${badgeWords(badge.issues)}`}
     aria-haspopup="dialog" onclick={openReady}>
     {#if badge.issues}<span class="ready-dot" aria-hidden="true"></span><span>{badge.issues}<span class="ready-words">{' to look at'}</span></span>
     {:else}<Icon name="check" size={12} /><span class="ready-words">Ready</span>{/if}</button>

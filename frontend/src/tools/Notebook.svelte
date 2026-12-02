@@ -1056,7 +1056,7 @@
         <span class="kind">Template</span>
         <input class="input title-input" bind:value={template.name} onblur={saveTemplateNow} maxlength="120" aria-label="Template name"
           onkeydown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
-        <span class="hint">{'{today}'} and {'{now}'} are written in when a note starts from it; {'{title}'}, {'{date}'} and the signature's words when it prints. A ::: top-right block in the cover pins it to a corner.</span>
+        <span class="hint">{'{today}'} and {'{now}'} are written in when a note starts from it; {'{title}'}, {'{date}'} and the signature's words when it prints.</span>
         <div class="spacer"></div>
         <LookControl look={template.look} template onchange={changeTemplateLook} text={templateDoc.text} />
         <ViewModes page={pageMode} guide="notebook.view" onchange={setPageMode} />
@@ -1100,7 +1100,7 @@
         <div class="spacer"></div>
         {#if readyBadge && readyBadge.key === badgeKey()}
           <button type="button" class="btn btn-ghost btn-xs ready-badge" class:clear={!readyBadge.issues} data-guide="notebook.ready-badge"
-            title="Ready to publish? What the check before export says, in one place" aria-label={`Ready to publish? ${badgeWords(readyBadge.issues)}`}
+            title="What the check before export says, in one place" aria-label={`Ready to publish? ${badgeWords(readyBadge.issues)}`}
             onclick={() => openReady()}>
             {#if readyBadge.issues}<span class="ready-dot" aria-hidden="true"></span><span>{readyBadge.issues}<span class="ready-words">{' to look at'}</span></span>
             {:else}<Icon name="check" size={12} /><span class="ready-words">Ready</span>{/if}</button>
@@ -1165,7 +1165,7 @@
         {/if}
       {/if}
       {#if row}
-        <button type="button" class="fm-item" title="Every PDF, HTML page, web folder, WordPress draft and published page of this note, with Show and Check"
+        <button type="button" class="fm-item" title="Every PDF, HTML page, web folder, WordPress draft and published page of this note"
           data-guide="notebook.editions" onclick={() => fromMenu((note) => (editionsOf = { noteId: note.id, title: note.title }))}>
           <Icon name="file" size={14} /><span class="fm-grow">Editions</span></button>
         <button type="button" class="fm-item" title="Send each outside link to the Internet Archive and keep its copy"

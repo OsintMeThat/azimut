@@ -170,7 +170,7 @@
         <div class="fm-sep"></div>
       {/if}
       {#if own}
-        <button type="button" class="fm-item" title="Keep these rows in the chart, typed in its numbers; no source is followed"
+        <button type="button" class="fm-item" title="Keep these rows in the chart itself, following no source"
           onclick={() => onpick?.({ own: true })}>
           <Icon name="table" size={14} /><span class="fm-grow">Its own rows</span><small class="dp-hint">keep the copy</small></button>
         <div class="fm-sep"></div>

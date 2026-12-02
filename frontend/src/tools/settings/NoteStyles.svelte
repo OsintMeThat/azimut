@@ -46,8 +46,7 @@
 <section class="group note-styles" data-guide="settings.note-styles">
   <h3>Styles</h3>
   <p class="note">
-    What each style carries, for every note that keeps its style's own. A note changes any of these in its Look,
-    and a template keeps its own. The settings backup carries this table.
+    What each style gives every note that keeps its style's own; a note or a template sets its own in its Look.
   </p>
   <div class="grid" role="table" aria-label="What each style carries">
     <div class="line head" role="row">

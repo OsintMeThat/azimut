@@ -101,7 +101,7 @@
                     onclick={() => (map.layers = movedLayer(map.layers, row.name, 1))}><Icon name="chevronDown" size={11} /></button>
                 {/if}
                 {#if onopen && row.editable}
-                  <button type="button" class="mini on-hover" aria-label={`Open ${row.title} in the Map`} title="Edit it in the Map, where this map looks. Back comes back here"
+                  <button type="button" class="mini on-hover" aria-label={`Open ${row.title} in the Map`} title="Edit it in the Map, where this map looks"
                     onclick={() => onopen(map, row)}><Icon name="external" size={11} /></button>
                 {/if}
                 {#if onlayer && entry}

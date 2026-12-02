@@ -7987,7 +7987,7 @@
         class="input title-input"
         aria-label="Proof name"
         placeholder="Name (optional)"
-        title="Name the proof. Left empty, it is listed by its place and date"
+        title="Without a name, the proof is listed by its place and date"
         value={ownName(proof.title, 'proof')}
         oninput={(event) => nameProof(event.currentTarget.value)}
       />

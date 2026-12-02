@@ -1429,7 +1429,7 @@
     const row = rows.find((item) => item.name === hit.layer);
     return [...mediaItems(element, hit), { label: hit.name ? `Hide ${hit.name} on this map` : 'Hide this feature on this map', icon: 'eyeOff',
       title: 'Only this map leaves it out, the layer keeps it', run: () => { element.layers = withHidden(element.layers, hit.layer, hit.id, true); } },
-    ...(hit.named && hit.at ? [{ label: 'Make its name a label to move', icon: 'text', title: 'Its name becomes a label of this plate, tied to it, to move by hand; the layer keeps its own',
+    ...(hit.named && hit.at ? [{ label: 'Make its name a label to move', icon: 'text', title: 'Its name becomes a label of this plate alone, tied to it, to move by hand',
       run: () => featureNameLabel(element, hit) }] : []),
     ...(row && !plate.template ? [{ label: `${row.title} on this map…`, icon: 'layers', title: 'Its look, what shows of it and its names, on this map', run: () => openLayer(element, row) }] : []), 'sep'];
   }

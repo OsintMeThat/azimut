@@ -184,8 +184,7 @@
 <section class="group" data-guide="settings.signature">
   <h3>In reports</h3>
   <p class="note">
-    A note prints these where it says so: type / in a note and pick Signature, or Your logo.
-    Each is optional, and a line left empty is left out.
+    A note prints these with / › Signature or Your logo, and leaves out a line left empty.
   </p>
   <div class="row">
     <div class="row-label" title={HELP.logo}>

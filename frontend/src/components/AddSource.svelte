@@ -76,7 +76,7 @@
       {/each}
     {:else if ready}
       <p class="said" title={answer.url}>{answer.title}</p>
-      <button type="button" class="fm-item" title="Keep the link in the case and cite it. Nothing is fetched"
+      <button type="button" class="fm-item" title="Keep the link in the case and cite it, without fetching the page"
         onclick={() => pick(bookmarkOffer(caseId, answer))}>
         <Icon name="bookmark" size={13} /><span class="fm-grow">Bookmark</span><small>offline</small>
       </button>

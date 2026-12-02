@@ -157,7 +157,7 @@
         {#each columns as column (column)}
           {@const role = columnRole(source, column)}
           <label class="fte-column">
-            <input class="input fte-input" value={column} aria-label={`Column ${column}`} title="The data’s column of this name is read; rename it to match yours"
+            <input class="input fte-input" value={column} aria-label={`Column ${column}`} title="Rename it to match your data’s column"
               onchange={(event) => rename(source, column, event, write)} onkeydown={columnKey} />
             <small>{role ? ROLE_WORDS[role] : 'read'}</small>
           </label>

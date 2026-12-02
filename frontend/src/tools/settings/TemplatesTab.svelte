@@ -328,7 +328,7 @@
 <section class="group" data-guide="settings.note-templates">
   <h3>Notebook templates</h3>
   <p class="note">
-    A note to start others from, with how it prints, shared across cases. {'{today}'} and {'{now}'} are written in when a note starts; {'{title}'}, {'{date}'}, {'{name}'}, {'{role}'} and {'{organisation}'} when it prints.
+    A note to start others from, with how it prints, shared across cases.
   </p>
   <div class="tpl-list">
     {#each templatesState.note as t (t.id)}
@@ -405,7 +405,7 @@
 <section class="group" data-guide="settings.figure-templates">
   <h3>Figure templates</h3>
   <p class="note">
-    An infographic’s panels, a chart’s settings or a map’s look, without their data, shared across cases. A page started from one reads its data’s columns by name.
+    An infographic’s panels, a chart’s settings or a map’s look, without their data, shared across cases.
   </p>
   {#each figureGroups as group (group.figure.id)}
     <h4 class="tpl-kind"><Icon name={group.figure.icon} size={12} /> {group.figure.label}</h4>

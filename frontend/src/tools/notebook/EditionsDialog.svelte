@@ -272,7 +272,7 @@
           title="Draft the What changed line of the next export from this comparison">Write the correction from this</button>
       {:else if onexport}
         <button type="button" class="btn btn-primary" disabled={!line.trim()} data-guide="notebook.correction-export" onclick={useLine}
-          title="Open the export with this line in What changed; nothing is written before you export">Export with this line…</button>
+          title="Open the export with this line in What changed">Export with this line…</button>
       {/if}
     {/if}
     <span class="grow"></span>

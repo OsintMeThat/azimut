@@ -990,7 +990,7 @@
       onclick={() => { const { element, layer, id } = featureMenu; featureMenu = null; element.layers = withHidden(element.layers, layer, id, true); }}>
       <Icon name="eyeOff" size={14} /><span class="fm-grow">Hide it on this map</span></button>
     {#if onfeaturelabel && featureMenu.named && featureMenu.at}
-      <button type="button" class="fm-item" title="Its name becomes a label of this plate, tied to it, to move by hand; the layer keeps its own"
+      <button type="button" class="fm-item" title="Its name becomes a label of this plate alone, tied to it, to move by hand"
         onclick={() => { const { element, ...hit } = featureMenu; featureMenu = null; onfeaturelabel(element, hit); }}>
         <Icon name="text" size={14} /><span class="fm-grow">Make its name a label to move</span></button>
     {/if}

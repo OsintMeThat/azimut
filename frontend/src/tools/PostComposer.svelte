@@ -2979,7 +2979,7 @@
       {#if caseState.current}
         <input class="input title-input" bind:value={postName} onblur={commitName} onkeydown={nameKey}
           maxlength="200" aria-label="Post name" placeholder="Name (optional)"
-          title="Name the post. Left empty, it is listed by its place and date" />
+          title="Without a name, the post is listed by its place and date" />
         {#if draftName}
           <button class="btn btn-ghost btn-sm post-more" aria-label="More for this post" title="More for this post"
             aria-haspopup="menu" aria-expanded={!!postMenu} onclick={(event) => (postMenu = postMenu ? null : event.currentTarget)}>
