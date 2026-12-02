@@ -60,6 +60,13 @@ const CLIP = 'main.canvas .canvas-body';
 const MARGIN = 28;
 /** The tallest a picture may be against its width, so the guide shows it whole. */
 const LANDSCAPE = 0.66;
+/**
+ * Pixels per CSS pixel, and the WebP quality. The guide shows a picture at about its
+ * CSS size, so 1.5 stays sharp there, where 2 put the shipped package past PyPI's
+ * 100 MB per file.
+ */
+const SCALE = 1.5;
+const QUALITY = 0.82;
 /** Anchors that frame a group of controls rather than the first one found. */
 const UNION = new Set(['start.stages', 'start.tabs', 'compare.session', 'proof.save', 'proof.meta', 'inspect.file', 'horizon.views']);
 
@@ -186,7 +193,7 @@ async function measure(page, { anchors, clip, crop, focus }) {
 /** A PNG of the cut, re-encoded as WebP by the browser that took it. */
 async function photograph(page, cut) {
   const png = await page.screenshot({ clip: cut, animations: 'disabled', caret: 'hide' });
-  const dataUrl = await page.evaluate(async (b64) => {
+  const dataUrl = await page.evaluate(async ([b64, quality]) => {
     const image = new Image();
     image.src = `data:image/png;base64,${b64}`;
     await image.decode();
@@ -194,8 +201,8 @@ async function photograph(page, cut) {
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
     canvas.getContext('2d').drawImage(image, 0, 0);
-    return canvas.toDataURL('image/webp', 0.86);
-  }, png.toString('base64'));
+    return canvas.toDataURL('image/webp', quality);
+  }, [png.toString('base64'), QUALITY]);
   return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
 }
 
@@ -337,7 +344,7 @@ async function run() {
 
     const context = await browser.newContext({
       viewport: DEFAULT_WINDOW,
-      deviceScaleFactor: 2,
+      deviceScaleFactor: SCALE,
       colorScheme: 'dark',
       reducedMotion: 'reduce',
       // the pictures read in the guide's own English, whatever this machine's language:
@@ -388,6 +395,7 @@ async function run() {
             caseId: demo.caseId,
             view: { ...CHANNEL, zoom: 16 },
             window: stage.window ?? DEFAULT_WINDOW,
+            scale: SCALE,
           });
         }
         const shooter = outside ? ext.map : page;

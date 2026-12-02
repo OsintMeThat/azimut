@@ -86,9 +86,10 @@ function driveableCopy(source, scratch) {
 
 /**
  * Open the browser with the extension, paired with the app at `api` and on `caseId`,
- * and the map site on `view` (`{ lat, lon, zoom }`) in a `window`-sized tab.
+ * and the map site on `view` (`{ lat, lon, zoom }`) in a `window`-sized tab drawn at
+ * `scale` pixels per CSS pixel, as the app's own pictures are.
  */
-export async function openExtension({ source, scratch, api, token, caseId, view, window }) {
+export async function openExtension({ source, scratch, api, token, caseId, view, window, scale }) {
   const path = driveableCopy(source, scratch);
   const context = await chromium.launchPersistentContext(mkdtempSync(join(scratch, 'profile-')), {
     channel: 'chromium',
@@ -98,7 +99,7 @@ export async function openExtension({ source, scratch, api, token, caseId, view,
     env: { ...process.env, LANG: 'en_GB.UTF-8', LANGUAGE: 'en_GB', LC_ALL: 'en_GB.UTF-8' },
     locale: 'en-GB',
     viewport: window,
-    deviceScaleFactor: 2,
+    deviceScaleFactor: scale,
     colorScheme: 'dark',
     reducedMotion: 'reduce',
   });

@@ -64,6 +64,8 @@ jobs:
         run: |
           uv sync --frozen --no-dev --group release --no-install-project
           uv run --no-sync python -m build --no-isolation
+      - name: Hold the wheel and sdist under PyPI's per-file limit
+        run: uv run --no-sync python scripts/check_dist_size.py dist
       - name: Sanity-check the wheel bundles the UI and PDF assets
         run: |
           python - <<'PY'

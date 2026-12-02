@@ -472,7 +472,10 @@ it: it runs as a separate process through its own command line.
 Releases are automated: push a semver tag and GitHub Actions
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds the
 wheel + Windows/Linux/macOS binaries, attaches them to a GitHub release, and
-publishes to PyPI. **Don't publish by hand.**
+publishes to PyPI. **Don't publish by hand.** PyPI refuses any file over 100 MiB,
+so the build stops before publishing when the wheel or the sdist is bigger
+(`scripts/check_dist_size.py`). The guide's pictures weigh the most, which is why
+`guide:shots` takes them at 1.5 pixels per CSS pixel.
 
 ```bash
 git tag v0.3.4 && git push origin v0.3.4
