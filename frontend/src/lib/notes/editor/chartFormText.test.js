@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { OWN_ROWS, readChart, withSettings } from './chartText.js';
 import { inherits } from './infographicText.js';
 import {
-  FORMS, SCRATCH_KINDS, TIMELINE_LAYOUTS, atPrecision, baseHeading, caseDay, countedRows, eventRows, formKind, hasRows, layoutSaid, leftOutSaid,
+  FORMS, TIMELINE_LAYOUTS, atPrecision, baseHeading, caseDay, countedRows, eventRows, formKind, hasRows, layoutSaid, leftOutSaid,
   pictureCell, pictureRef, pictureRows, readColours, readFloor, readForm, readWhen, starterBlock, timelineColumns, timelineLayout,
   wallPictureColumn, writeColours, writeForm, writeWhen,
 } from './chartFormText.js';
@@ -32,8 +32,8 @@ describe('what each form writes', () => {
   });
 
   it('starts every kind with its columns and no row', () => {
-    expect(Object.keys(FIXTURE.starters)).toEqual(SCRATCH_KINDS);
-    for (const kind of SCRATCH_KINDS) {
+    expect(Object.keys(FIXTURE.starters)).toEqual(Object.keys(FORMS));
+    for (const kind of Object.keys(FORMS)) {
       expect(starterBlock(kind)).toBe(FIXTURE.starters[kind]);
       expect(hasRows(starterBlock(kind))).toBe(false);
       expect(readForm(starterBlock(kind)).model.rows).toEqual([]);

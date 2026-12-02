@@ -27,11 +27,6 @@ const STAMP_GROUP = {
   vehicle: 'Vehicles', truck: 'Vehicles', tank: 'Vehicles', drone: 'Vehicles',
   person: 'People', building: 'Places', antenna: 'Places',
 };
-const STAMP_KEYWORDS = {
-  point: ['pin', 'marker', 'location'], nord: ['north', 'compass', 'orientation'], camera: ['photo', 'viewpoint', 'position'],
-  impact: ['strike', 'hit', 'blast'], vehicle: ['car', 'side view'], truck: ['lorry', 'side view'], tank: ['armour', 'side view'],
-  drone: ['quadcopter', 'uav'], person: ['individual', 'human'], building: ['structure', 'block'], antenna: ['mast', 'tower', 'radio'],
-};
 
 /** A badge's place in a proof's picker, by its layer group, with the exceptions named. */
 const BADGE_GROUP = { Markers: 'Marks', Events: 'Events', Places: 'Places' };
@@ -43,17 +38,17 @@ const BADGE_EXCEPTIONS = {
 };
 
 const stampEntries = STAMPS.map((s) => ({
-  id: s.name, label: s.label, kind: 'stamp', group: STAMP_GROUP[s.name], keywords: STAMP_KEYWORDS[s.name] ?? [],
+  id: s.name, label: s.label, kind: 'stamp', group: STAMP_GROUP[s.name],
 }));
 const layerEntries = symbols.map((s) => {
   const glyph = s.id.startsWith('badge-');
   return {
-    id: s.id, label: s.label, kind: glyph ? 'glyph' : 'plain', layerGroup: s.group, keywords: s.keywords ?? [],
+    id: s.id, label: s.label, kind: glyph ? 'glyph' : 'plain', layerGroup: s.group,
     group: glyph ? (s.id in BADGE_EXCEPTIONS ? BADGE_EXCEPTIONS[s.id] : BADGE_GROUP[s.group] ?? null) : null,
   };
 });
 const modelEntries = MODEL_META.map((m) => ({
-  id: m.id, label: m.label, kind: 'model', group: 'Vehicles', family: m.family, keywords: m.keywords,
+  id: m.id, label: m.label, kind: 'model', group: 'Vehicles', family: m.family,
 }));
 
 export const CATALOG = [...stampEntries, ...layerEntries, ...modelEntries];
@@ -79,15 +74,5 @@ export function proofPicker() {
     if (group === 'Vehicles') items.sort((a, b) => familyRank(a) - familyRank(b));
     else items.sort((a, b) => (a.kind === 'stamp' ? 0 : 1) - (b.kind === 'stamp' ? 0 : 1));
     return { group, items };
-  });
-}
-
-/** Icons whose name or keywords hold every word of `query`, in catalogue order. */
-export function searchCatalog(query, list = CATALOG) {
-  const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return list;
-  return list.filter((e) => {
-    const hay = [e.label, e.id, ...(e.keywords ?? [])].join(' ').toLowerCase();
-    return words.every((w) => hay.includes(w));
   });
 }

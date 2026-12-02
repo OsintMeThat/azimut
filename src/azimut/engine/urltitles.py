@@ -286,12 +286,3 @@ class AddressIndex:
         """Whether ``url`` is where the analyst published a proof of their own."""
         key = url_key(url)
         return bool(key) and key in self.own
-
-
-def find_by_url(case: "Case", url: Any) -> list[dict[str, Any]]:
-    """The items of the case filed for the page at ``url``: downloaded files first,
-    then bookmarks, then captures of it, the first filed first. Read from the case
-    only."""
-    if not url_key(url):
-        return []
-    return AddressIndex(case).find(url, types=FILED)

@@ -121,11 +121,6 @@ export function monthWord(word) {
   return null;
 }
 
-/** Whether a word only wraps a day's parts (`de`, `the`, `г.`), said in a day and skipped. */
-export function connectorWord(word) {
-  return CONNECTORS.has(fold(word));
-}
-
 /**
  * The day, month and year a cell writes in words, unchecked: `{ day, month, year }`
  * (numbers, `day` and `year` null when it says none), or null when it holds anything

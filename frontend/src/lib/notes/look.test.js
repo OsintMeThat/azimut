@@ -5,8 +5,8 @@ const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('../api.js', () => ({ api: { get, put } }));
 
 const {
-  BANDS, BAND_MAX, COVERS, DEFAULT_LOOK, FONTS, HINT_LINE, coverChoice, coverFor, ownCover, INCLUDE_LINE, SIZES, SOURCES_OFF_STYLES, STYLES, hintLine, includeLine, isPlainLook, isReport, lookFont,
-  WEBS, bandStyleOwn, normaliseLook, readLook, sectionsSet, slotText, reportBody, reportLook, sourcesOn, templateLook, writeLook,
+  BANDS, BAND_MAX, COVERS, DEFAULT_LOOK, FONTS, HINT_LINE, coverChoice, coverFor, ownCover, INCLUDE_LINE, SIZES, STYLES, hintLine, includeLine, isPlainLook, isReport, lookFont,
+  WEBS, bandStyleOwn, normaliseLook, readLook, sectionsSet, slotText, reportBody, reportLook, templateLook, writeLook,
   ANNEXES, LINK_CHECKS, SOURCES_STYLES, STYLE_DEFAULTS, profileChanged, profileOf, styleOwn, stylesTable, withProfile,
   SOURCES_LISTS, includesSummary, ownSources, sourcesListOf, OWN_SECTIONS, annexListOf, ownSection,
 } = await import('./look.js');
@@ -179,12 +179,12 @@ describe('a look', () => {
   });
 
   it('lists the sources at the end for every style but Plain, unless set', () => {
-    expect(sourcesOn(null)).toBe(false);
-    expect(sourcesOn({ style: 'plain' })).toBe(false);
-    expect(sourcesOn({ style: 'plain', sources: 'on' })).toBe(true);
+    expect(profileOf(null).sources).toBe(false);
+    expect(profileOf({ style: 'plain' }).sources).toBe(false);
+    expect(profileOf({ style: 'plain', sources: 'on' }).sources).toBe(true);
     for (const style of ['report', 'brief', 'journal']) {
-      expect(sourcesOn({ style }), style).toBe(true);
-      expect(sourcesOn({ style, sources: 'off' }), style).toBe(false);
+      expect(profileOf({ style }).sources, style).toBe(true);
+      expect(profileOf({ style, sources: 'off' }).sources, style).toBe(false);
     }
   });
 
@@ -193,8 +193,7 @@ describe('a look', () => {
     const table = JSON.parse(readFileSync(new URL('../../../../tests/fixtures/note-styles.json', import.meta.url), 'utf8'));
     expect(JSON.parse(JSON.stringify(STYLE_DEFAULTS))).toEqual(table);
     expect(STYLES.map((style) => style.id).sort()).toEqual(Object.keys(table).sort());
-    expect(SOURCES_OFF_STYLES).toEqual(['plain']);
-    for (const { id } of STYLES) expect(sourcesOn({ style: id }), id).toBe(table[id].sources);
+    for (const { id } of STYLES) expect(profileOf({ style: id }).sources, id).toBe(table[id].sources);
   });
 
   it('keeps no picture and no day in a template', () => {

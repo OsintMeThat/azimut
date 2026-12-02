@@ -1,9 +1,9 @@
 /**
  * What a map's settings card asks of the case (`api/notemaps.py`): the map as it shows now,
  * read for the card to draw it and draw on it; the ground of another base or frame, or of the
- * view its Draw tab shows, filed on the press that asks for it; a map started from nothing; the
- * story steps one of its layers makes; and the points, lines and areas drawn on it, kept in a
- * personal layer of the case the block names.
+ * view its Draw tab shows, filed on the press that asks for it; the story steps one of its layers
+ * makes; and the points, lines and areas drawn on it, kept in a personal layer of the case the
+ * block names.
  *
  * What is drawn on a map is case data, not a line of the note, so the Page pane is told
  * (`mapsChanged`) and draws the page again at once, as it does when a picture's source is
@@ -71,11 +71,6 @@ export function fileView(caseId, { text, base: wanted, west, south, east, north 
  */
 export function stepsFromLayer(caseId, request, { post = api.post } = {}) {
   return post(`${base(caseId)}/steps`, request);
-}
-
-/** A map from nothing: `{ title, west, south, east, north, base, provider }` → `{ text, filed, layer }`. */
-export function startMap(caseId, request, { post = api.post } = {}) {
-  return post(`${base(caseId)}/scratch`, request);
 }
 
 /** The personal layer a map's first drawing goes into, made for it: `{ name, title }`. */

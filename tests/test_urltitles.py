@@ -167,7 +167,7 @@ def test_the_index_reads_the_case_once_and_answers_every_page_from_it(client):
     assert [index.first(f"https://www.example.org/{number}/")["label"] for number in range(3)] == ["Page 0", "Page 1", "Page 2"]
     # a proof answers for the post it was imported from, and is never offered for a pasted link
     assert index.first("https://twitter.com/x/status/9")["id"] == proof["id"]
-    assert urltitles.find_by_url(case, "https://x.com/someone/status/9") == []
+    assert index.find("https://x.com/someone/status/9", types=urltitles.FILED) == []
     # where the analyst published it is the case's own work, not a page it holds
     assert index.own_work("https://x.com/me/status/10") and index.first("https://x.com/me/status/10") is None
     assert len(urltitles.AddressIndex(None)) == 0

@@ -68,7 +68,7 @@ def test_each_style_carries_what_the_study_settled():
     for style in ("brief", "journal"):
         kept = notelook.PROFILES[style]
         assert kept.sources and kept.sources_style == "short" and kept.link_check == "grouped"
-    assert notelook.SOURCES_OFF_STYLES == ("plain",)
+    assert [style for style, kept in notelook.PROFILES.items() if not kept.sources] == ["plain"]
 
 
 def test_a_look_overrides_each_switch_and_settings_change_the_style():

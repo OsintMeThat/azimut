@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dot } from './build.js';
 import { GEOMETRY, MODEL_IDS, modelById } from './models.js';
-import { MODEL_FAMILIES, MODEL_META, isModelId, modelMeta } from './modelMeta.js';
+import { MODEL_FAMILIES, MODEL_META, modelMeta } from './modelMeta.js';
 import { VIEWS, modelSvg } from './paint.js';
 import { solve } from './solve.js';
 
@@ -19,7 +19,7 @@ describe('the models', () => {
   it('holds the mockup\'s 23 classes, the eight added ones and the anti-aircraft guns', () => {
     for (const id of ['model-tank', 'model-heli', 'model-cargo', 'model-van', 'model-towed-gun', 'model-dozer',
       'model-fpv', 'model-usv', 'model-locomotive', 'model-wagon', 'model-aa-gun', 'model-aa-pickup', 'model-mrap', 'model-pickup-plain']) {
-      expect(isModelId(id)).toBe(true);
+      expect(modelMeta(id)?.id).toBe(id);
     }
     expect(MODEL_IDS.length).toBe(34);
     expect(modelMeta('model-nope')).toBeNull();

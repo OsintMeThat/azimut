@@ -15,7 +15,6 @@ export { GOATCOUNTER_SIGNUP, counterCode };
 
 // -- the engine's own words (engine/site.py) ------------------------------------------------------
 
-export const SITE_TITLE = 'Website';
 export const SITE_INTRO = 'Publish your notes as a simple website on GitHub Pages: a home page and the list of your articles, kept up to date each time you publish.';
 export const SITE_STAYS_YOURS = 'The site stays yours to change, and Azimut only ever rewrites the files it made.';
 export const SITE_OWN_TITLE = 'Make it yours';

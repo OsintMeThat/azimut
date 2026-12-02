@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  EMPTY_COLUMNS, EMPTY_FIRST, columnShares, inRowLine, isEmptyColumn, movedColumn, pictureOf, picturesOnly, readColumns, rowOf, rowsIn,
+  EMPTY_COLUMNS, EMPTY_FIRST, columnShares, inRowLine, isEmptyColumn, movedColumn, pictureOf, picturesOnly, readColumns, rowOf,
   takenApart, takenOut, widthIn, widthsOf, withColumnAdded, withColumnText, withCount, withWidths, writeColumns,
 } from './columns.js';
 
@@ -66,11 +66,6 @@ describe('a row read', () => {
     expect(widthsOf(readColumns(WORDS).columns)).toBe('left');
     expect(widthsOf([{ width: null }, { width: 66 }])).toBe('right');
     expect(widthsOf([{ width: 30 }, { width: null }])).toBeNull();
-  });
-
-  it('finds every row of a note, never one in code or one left open', () => {
-    const note = ['Intro', ...PICTURES.split('\n'), '```', ':::: columns', '```', ':::: columns', 'open'];
-    expect(rowsIn(note)).toEqual([{ first: 1, last: 8 }]);
   });
 });
 

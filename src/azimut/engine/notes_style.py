@@ -302,10 +302,6 @@ def theme_for(look: NoteLook) -> Theme:
     return theme
 
 
-def tlp_label(look: NoteLook) -> tuple[str, RGB] | None:
-    return TLP_LABELS.get(look.tlp) if look.tlp else None
-
-
 MONTHS = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",

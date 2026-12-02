@@ -109,11 +109,6 @@ export function cutOf(frame, nodes) {
   return holds ? null : clip;
 }
 
-/** The four corners of a frame, as a quad (TL, TR, BR, BL). */
-export function frameQuad({ x, y, w, h }) {
-  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-}
-
 /** Whether two cuts keep the same frame, to a hundredth of a pixel; no cut is one too. */
 export function sameCut(a, b) {
   if (!a || !b) return !a && !b;

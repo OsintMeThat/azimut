@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import symbols from '../map/layerSymbols.json';
-import { CATALOG, PROOF_GROUPS, catalogEntry, isModel, isStampable, proofPicker, searchCatalog } from './catalog.js';
+import { CATALOG, PROOF_GROUPS, catalogEntry, isModel, isStampable, proofPicker } from './catalog.js';
 import { MODEL_META } from './modelMeta.js';
 import { STAMPS } from './stamps.js';
 
@@ -67,13 +67,5 @@ describe('the proof picker', () => {
     // the proof's own person and building are already there
     expect(offered).not.toContain('badge-user');
     expect(offered).not.toContain('badge-building');
-  });
-});
-
-describe('search', () => {
-  it('finds by name, id or keyword, every word required', () => {
-    expect(searchCatalog('helicopter').map((e) => e.id)).toEqual(expect.arrayContaining(['model-heli', 'badge-helicopter']));
-    expect(searchCatalog('anti-aircraft twin').map((e) => e.id)).toEqual(['model-aa-gun', 'model-aa-pickup']);
-    expect(searchCatalog('  ')).toBe(CATALOG);
   });
 });

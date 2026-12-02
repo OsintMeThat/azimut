@@ -73,8 +73,6 @@ LINK = "sheet"
 ROW = "sheet_row"
 SAID = "sheet_said"
 
-#: How a row's place was read, in the order the reader tries.
-HOWS = ("columns", "coordinates", "mgrs", "linked", "named")
 #: Why a row has no point, in the words the dialog lists it with.
 REASONS = {
     "empty": "no place written",
@@ -645,10 +643,3 @@ def undo(case: "Case", name: str, token: str) -> dict[str, Any]:
         spec[LINK] = slot["link"]
         layerediting._save(case, name, spec)
         return maplayers.read(case, name)
-
-
-def sheet_of(spec: dict[str, Any]) -> str:
-    """The sheet a layer spec is made from, or ""."""
-    link = spec.get(LINK)
-    return str(link.get("id") or "") if isinstance(link, dict) else ""
-

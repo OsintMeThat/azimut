@@ -106,10 +106,6 @@ class Vector:
                 f"{self.body}</svg>")
 
 
-class _Lost(Exception):
-    """Something that drew was dropped: the copy would not draw what the PNG draws."""
-
-
 def clean(text: str | bytes) -> Vector | None:
     """An SVG's drawing rebuilt from the allowlist, or None when it cannot be read, is
     past `MAX_SOURCE_BYTES`, has no viewBox, or draws nothing that is kept."""

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SHEET_COLORS, SHEET_HEIGHT, SHEET_MAX, SHEET_MAX_BYTES, SHEET_WIDTH, buildProofSheet, containIn, sheetLayout, sheetPreview, sheetTiles,
+  SHEET_COLORS, SHEET_HEIGHT, SHEET_MAX, SHEET_MAX_BYTES, SHEET_WIDTH, buildProofSheet, containIn, sheetLayout, sheetTiles,
 } from './proofSheet.js';
 
 /**
@@ -189,15 +189,5 @@ describe('the sheet', () => {
     const blob = await buildProofSheet([slide(1)], { makeCanvas, loadPicture: pics.loadPicture });
     expect(made[0].encoded.map((e) => e.quality)).toEqual([0.9, 0.82, 0.74]);
     expect(blob.size).toBe(700_000);
-  });
-
-  it('gives a small preview with a URL to show and let go', async () => {
-    const { made, makeCanvas } = recorder();
-    const pics = pictures();
-    const preview = await sheetPreview([slide(1)], { makeCanvas, loadPicture: pics.loadPicture });
-    expect([made[0].width, made[0].height]).toEqual([800, 450]);
-    expect(preview.url).toMatch(/^blob:/);
-    expect(preview.blob.size).toBeGreaterThan(0);
-    preview.revoke();
   });
 });

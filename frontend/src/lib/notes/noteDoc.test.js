@@ -5,7 +5,7 @@ const put = vi.fn();
 vi.mock('../api.js', () => ({ api: { get: (...a) => get(...a), put: (...a) => put(...a) } }));
 
 const {
-  SAVE_DELAY, adoptSaved, appendToNote, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
+  SAVE_DELAY, adoptSaved, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
   resetOpenNotes, takeBack,
 } = await import('./noteDoc.svelte.js');
 
@@ -90,13 +90,6 @@ describe('a note open in this tab', () => {
     expect(doc.revision).toBe(revision + 1);
     await vi.advanceTimersByTimeAsync(SAVE_DELAY * 2);
     expect(put).not.toHaveBeenCalled();
-  });
-
-  it('adds a block at the end of a note nobody has open', async () => {
-    get.mockResolvedValue({ text: 'First line' });
-    await appendToNote('c1', 'n1', '[[entity:p1|Quay]]');
-    expect(put).toHaveBeenCalledWith('/api/cases/c1/notes/n1', { text: 'First line\n\n[[entity:p1|Quay]]\n' });
-    expect(openCopy('c1', 'n1')).toBeNull();
   });
 });
 

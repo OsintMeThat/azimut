@@ -40,12 +40,6 @@ export function videoName(path, title = '') {
   return (typeof own === 'string' && own.trim()) || fileStem(path);
 }
 
-/** A video's title in the case's media, by its path, for `videoName`. */
-export const mediaTitles = (media) => {
-  const titles = new Map((media ?? []).filter((one) => one?.path).map((one) => [one.path, one.title ?? '']));
-  return (path) => titles.get(path) ?? '';
-};
-
 /**
  * The video and the instant a case file was cut at by Inspect, or null when it was not.
  * A collage filed before its pieces' instants were recorded names its video at no
@@ -168,15 +162,6 @@ export function proofVideos(frames, stated, titleOf = () => '', ties = []) {
 
 /** The moments the ★ video is stated at: none is the whole video. */
 export const statedMoments = (stated, star) => (stated && stated.video === star ? stated.moments : []);
-
-/**
- * The scene still to prove that a proof stating none is about, found by its panels, or
- * null: `sceneOffer`'s `found`. What Make the proof states for a proof made from a scene,
- * read back for one made by hand.
- */
-export function sceneOfFrames(frames, star, answer, options = {}) {
-  return sceneOffer(frames, star, answer, options).found;
-}
 
 /** A scene as the Scene tab names it: the draft, its moments, its label or else its time, its colour, how it was found. */
 const offered = (scene, by) => ({

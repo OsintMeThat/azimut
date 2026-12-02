@@ -6,7 +6,7 @@ vi.mock('../../api.js', () => ({ api: { post: vi.fn(() => new Promise(() => {}))
 
 import {
   EACH_PANEL, EMPTY_INFOGRAPHIC, WORDS_PANEL, addPanel, infographicsIn, movePanel, panelText,
-  readInfographic, removePanel, sharesLegend, withLegend, withSetting, withWidth,
+  readInfographic, removePanel, withLegend, withSetting, withWidth,
 } from './infographicText.js';
 import { replaceBlock } from './infographicBlock.js';
 
@@ -136,10 +136,8 @@ describe('the builder’s gestures, one Undo each', () => {
   });
 
   it('turns the one legend off and on with one line', () => {
-    expect(sharesLegend(BLOCK)).toBe(true);
     const each = gesture((source) => withLegend(source, false));
     expect(each).toContain(`legend: ${EACH_PANEL}`);
-    expect(sharesLegend(each)).toBe(false);
     expect(withLegend(each, true)).toBe(BLOCK);
   });
 

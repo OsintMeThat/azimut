@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PICTURES_PER_POST, placeLabel, scenesText, shortTimecode, timecode, usesSheet, videoSlides, videoThread, videoThreads,
+  PICTURES_PER_POST, placeLabel, scenesText, shortTimecode, timecode, usesSheet, videoSlides, videoThread,
 } from './videoThread.js';
 import { DEFAULT_ORDER, ORDERS, ORDER_NAMES, ORDER_WORDS } from './threadOrder.js';
 import { sceneColorAt } from './scenes.js';
@@ -224,12 +224,5 @@ describe('the four orders', () => {
     for (const order of ['recap', 'video', 'proof', ['places', 'recap', 'video']]) {
       expect(videoThread({ video: VIDEO, slides: [], order }).map((p) => p.media)).toEqual([footage]);
     }
-  });
-
-  it('builds all four at once, as plain data a draft can keep', () => {
-    const all = videoThreads({ video: VIDEO, slides: posted() });
-    expect(Object.keys(all)).toEqual(ORDERS);
-    expect(JSON.parse(JSON.stringify(all))).toEqual(all);
-    expect(all.recap).toEqual(thread('recap'));
   });
 });

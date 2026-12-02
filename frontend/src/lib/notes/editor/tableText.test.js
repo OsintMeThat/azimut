@@ -4,7 +4,7 @@ import {
   MAX_ROWS, applyChanges, cellText, displayWidth, duplicateRow, escapeCell, escapeText, fillColumn, gridToTable,
   guessDelimiter, guessHeader, insertColumn, insertRow, isTotalRow, lineChanges, moveColumn, moveRow, newTable,
   parseTable, pasteInto, plainText, readClipboard, readColumns, readDate, readDelimited, readFile, readNumber,
-  removeColumn, removeRow, serializeTable, setAlign, setCell, sortRows, tableAt, tablesIn, unescapeCell,
+  removeColumn, removeRow, serializeTable, setAlign, setCell, sortRows, tablesIn, unescapeCell,
 } from './tableText.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -600,12 +600,6 @@ describe('finding tables in a note', () => {
   it('finds every table of the real notes, the vehicle register with its nine columns', () => {
     expect(real.map((read) => [read.header.length, read.rows.length])).toEqual([[5, 12], [5, 8], [7, 14], [3, 5], [5, 15], [9, 60], [5, 6], [5, 11], [2, 6], [4, 6]]);
     expect(register.header).toEqual(['#', 'Identification', 'Grade', 'Conf.', 'State', 'Video 1', 'Video 2', 'Position', 'Close-up']);
-  });
-
-  it('gives the table a position stands in', () => {
-    const at = REAL.indexOf('| V3 |');
-    expect(tableAt(REAL, at).table.header[0]).toBe('Vertex');
-    expect(tableAt(REAL, 0)).toBeNull();
   });
 
   it('leaves out tables in a fence, an HTML block or indented as code, and stops at a :: line', () => {

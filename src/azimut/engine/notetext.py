@@ -23,8 +23,6 @@ ENTITY_REF = re.compile(r"\[\[entity:([A-Za-z0-9_-]+)\|([^\]]+)\]\]")
 #: as grey text in place and replaced by what the analyst types; never printed,
 #: counted, searched or excerpted. Any other renderer reads an HTML comment.
 HINT = re.compile(r"^[ \t]*<!--\?(?:(?!-->).)*-->[ \t\r]*$")
-#: The same guidance written inside a line, which nothing prints or counts either.
-INLINE_HINT = re.compile(r"<!--\?.*?-->")
 #: Any HTML comment on a line: hidden by the editor and the PDF, so not read out either.
 COMMENT = re.compile(r"<!--.*?-->")
 #: A chapter: a line that is only `[[include:<note id>]]`, the note printed in

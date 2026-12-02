@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 
 import { noteExtensions, noteState, setNoteCase } from '../liveMarkdown.js';
 import { copiedHtml, copiedMarkdown } from './clipboard.js';
-import { htmlToMarkdown } from './htmlMarkdown.js';
+import { readHtml } from './htmlMarkdown.js';
 
 /**
  * A copy from the drawn page carries the Markdown of what is selected and the page it
@@ -14,13 +14,15 @@ import { htmlToMarkdown } from './htmlMarkdown.js';
  */
 
 const CASE = { caseId: 'c1', entities: [{ id: 'p1', type: 'place', label: 'Quay north', attrs: {} }] };
+/** The Markdown a paste of `html` writes, `''` when it holds no words. */
+const markdownOf = (html) => readHtml(html).markdown;
 
 describe('HTML pasted in, as Markdown', () => {
   it('writes a web page\'s headings, marks, links, lists and quotes', () => {
     const html = '<h1>Port</h1><p>Seen <strong>twice</strong>, <em>once</em> by <a href="https://example.org/p">the port</a>, <s>not</s> <code>x=1</code>.</p>'
       + '<ul><li>One</li><li>Two<ul><li>Deeper</li></ul></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol>'
       + '<blockquote><p>Said on the radio.</p></blockquote><hr><pre>a  b\n  c</pre>';
-    expect(htmlToMarkdown(html)).toBe([
+    expect(markdownOf(html)).toBe([
       '# Port', '', 'Seen **twice**, *once* by [the port](https://example.org/p), ~~not~~ `x=1`.', '',
       '- One', '- Two', '  - Deeper', '', '3. Third', '4. Fourth', '', '> Said on the radio.', '', '---', '', '```', 'a  b', '  c', '```',
     ].join('\n'));
@@ -30,24 +32,24 @@ describe('HTML pasted in, as Markdown', () => {
     const html = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><h2 dir="ltr"><span style="font-weight:400">Findings</span></h2>'
       + '<p dir="ltr"><span style="font-weight:400">Plain </span><span style="font-weight:700">heavy</span><span style="font-style:italic"> slanted</span></p>'
       + '<ul><li aria-level="1"><p role="presentation"><span>Top</span></p></li><li aria-level="2"><p role="presentation"><span>Under</span></p></li></ul></b>';
-    expect(htmlToMarkdown(html)).toBe('## Findings\n\nPlain **heavy** *slanted*\n\n- Top\n  - Under');
+    expect(markdownOf(html)).toBe('## Findings\n\nPlain **heavy** *slanted*\n\n- Top\n  - Under');
   });
 
   it('reads Word\'s lists, its bullet drawn by itself left out', () => {
     const html = '<p class=MsoNormal><b>Lead</b> paragraph<o:p></o:p></p>'
       + '<p class=MsoListParagraphCxSpFirst style=\'mso-list:l0 level1 lfo1\'><span style=\'mso-list:Ignore\'>·<span>&nbsp;&nbsp;</span></span>First</p>'
       + '<p class=MsoListParagraphCxSpLast style=\'mso-list:l0 level2 lfo1\'><span style=\'mso-list:Ignore\'>o<span>&nbsp;</span></span>Second</p>';
-    expect(htmlToMarkdown(html)).toBe('**Lead** paragraph\n\n- First\n  - Second');
+    expect(markdownOf(html)).toBe('**Lead** paragraph\n\n- First\n  - Second');
   });
 
   it('keeps words that Markdown would read as marks as words', () => {
-    expect(htmlToMarkdown('<p>1. not a list, a *star*, [brackets] and <b>** stars</b></p><p># not a heading</p>'))
+    expect(markdownOf('<p>1. not a list, a *star*, [brackets] and <b>** stars</b></p><p># not a heading</p>'))
       .toBe('1\\. not a list, a \\*star\\*, \\[brackets\\] and **\\*\\* stars**\n\n\\# not a heading');
-    expect(htmlToMarkdown('<p>  </p><script>alert(1)</script><img src="x.png">')).toBe('');
+    expect(markdownOf('<p>  </p><script>alert(1)</script><img src="x.png">')).toBe('');
   });
 
   it('writes a to-do list from boxes, ticked or not', () => {
-    expect(htmlToMarkdown('<ul><li><input type="checkbox" checked> Done</li><li><input type="checkbox"> Open</li></ul>'))
+    expect(markdownOf('<ul><li><input type="checkbox" checked> Done</li><li><input type="checkbox"> Open</li></ul>'))
       .toBe('- [x] Done\n- [ ] Open');
   });
 });

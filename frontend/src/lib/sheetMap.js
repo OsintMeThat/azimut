@@ -23,7 +23,7 @@ const PLACE_WORDS = /place|location|position|where|site|coord|mgrs|grid|town|cit
 const COLOUR_WORDS = /grade|confidence|status|state|side|faction|type|kind|category|class|unit/i;
 const END_WORDS = /end|until|till|to\b|last|stop|gone|left/i;
 
-/** How each way of reading a place is said, by `engine/sheetmap.HOWS`. */
+/** How each way of reading a place is said, by the `how` `engine/sheetmap.py` gives a point. */
 export const HOW_WORDS = {
   columns: 'a latitude and a longitude',
   coordinates: 'coordinates',

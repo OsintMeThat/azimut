@@ -9,7 +9,6 @@
  * Bytes are counted in thousands, the smaller reading of "MB" and "GB": a file the
  * table calls within the limit is within it whichever way the platform counts.
  */
-import { CLIP_AUDIO_KBPS, CLIP_VIDEO_KBPS } from './postClip.js';
 import { shortClock } from './scenes.js';
 
 const MB = 1000 ** 2;
@@ -52,9 +51,6 @@ export const VIDEO_LIMITS = Object.freeze({
   }),
 });
 
-/** The platforms the table knows, in the order Post offers them. */
-export const PLATFORMS = Object.freeze(Object.keys(VIDEO_LIMITS));
-
 const known = (value) => Number.isFinite(value) && value >= 0;
 
 /**
@@ -74,27 +70,6 @@ export function videoFits(platform, { seconds = null, bytes = null } = {}, { pre
   if (!known(bytes)) unknown.push('bytes');
   else if (bytes > limit.bytes) over.push('bytes');
   return { fits: over.length === 0, over, unknown, limit: { seconds: limit.seconds, bytes: limit.bytes } };
-}
-
-/**
- * The most a clip of `seconds` weighs once cut (`engine/postclips.py`): its rate is
- * capped, so this is a ceiling, not a guess at the usual size. A few per cent of the
- * container is counted on top.
- */
-export function clipBytesAtMost(seconds) {
-  if (!known(seconds)) return null;
-  return Math.ceil((seconds * (CLIP_VIDEO_KBPS + CLIP_AUDIO_KBPS) * 1000) / 8 * 1.03);
-}
-
-/** Whether the clip of a passage would fit one post on `platform`, before it is cut. */
-export function passageFits(platform, passage, options = {}) {
-  const seconds = Number.isFinite(passage?.start) && Number.isFinite(passage?.end) ? passage.end - passage.start : null;
-  return videoFits(platform, { seconds, bytes: clipBytesAtMost(seconds) }, options);
-}
-
-/** The platforms a video is over the limit on, by name: what a composer says when it offers the cut. */
-export function overOn(video, options = {}) {
-  return PLATFORMS.filter((platform) => !videoFits(platform, video, options).fits).map((p) => VIDEO_LIMITS[p].name);
 }
 
 /** A limit in minutes, as the words under a video say it. */

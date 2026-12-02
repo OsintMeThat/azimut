@@ -53,9 +53,6 @@ export const FORMS = {
   pictures: { family: 'pictures', label: 'Picture wall', needs: 'A picture of the case a row' },
 };
 
-/** The kinds in the gallery's order. */
-export const SCRATCH_KINDS = Object.keys(FORMS);
-
 /** Every word the engine reads a kind by (`notes_charts.register`), to the kind. */
 const KIND_WORDS = {
   bar: 'bars', 'bar chart': 'bars', 'horizontal bars': 'bars', column: 'columns', 'column chart': 'columns', 'vertical bars': 'columns',

@@ -679,9 +679,9 @@ def test_the_sources_key_follows_the_style_unless_set():
     assert notelook.LATE_KEYS == ("font", "size", "sources", "web", "sources_style", "link_check", "sources_list",
                                   "method_list", "geolocations_list", "signed", "counter", "category", "role",
                                   "list_image", "author", "author_image")
-    assert notelook.SOURCES_OFF_STYLES == ("plain",)
+    assert [style for style, kept in notelook.PROFILES.items() if not kept.sources] == ["plain"]
     for style in ("plain", "report", "brief", "journal", "article"):
-        assert look(style=style).profile(notelook.PROFILES).sources is (style not in notelook.SOURCES_OFF_STYLES)
+        assert look(style=style).profile(notelook.PROFILES).sources is (style != "plain")
         assert look(style=style, sources="on").profile().sources is True
         assert look(style=style, sources="off").profile().sources is False
     assert "sources" not in look(style="report").model_dump(mode="json")

@@ -178,7 +178,11 @@ KEYS = {
 
 def write_line(look: TableLook) -> str:
     """The line ``look`` is written as, each key only when it is not its default; '' when
-    nothing is set (the line then goes)."""
+    nothing is set (the line then goes).
+
+    The editor writes the line; this twin is what lets the fixture both test suites read
+    (`frontend/src/lib/notes/editor/fixtures/table-looks.json`) prove the server reads
+    every key as the editor does, by reading each line and writing it back."""
     parts: list[str] = []
     if look.search != DEFAULT.search:
         parts.append(f"search={look.search}")

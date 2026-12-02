@@ -35,7 +35,7 @@
 import { labelCoords, ownName } from './naming.js';
 import { isAbandoned, momentTime, sceneList, sceneMoments, sceneTime, sceneTitle, sortMoments, unplaced } from './scenes.js';
 import { VIDEO_LIMITS } from './videoLimits.js';
-import { DEFAULT_ORDER, hasRecap, isAllInOne, orderBlocks, ORDERS } from './threadOrder.js';
+import { DEFAULT_ORDER, hasRecap, isAllInOne, orderBlocks } from './threadOrder.js';
 
 /** Why a proof of the video is no post of the thread. */
 export const LEFT_WHY = Object.freeze({
@@ -199,9 +199,4 @@ export function videoThread({ video, slides, order = DEFAULT_ORDER, clip = null,
   const [first, ...rest] = each;
   const posts = { recap: [summary], video: [lead], first: [first], places: blocks.includes('first') ? rest : each };
   return blocks.flatMap((block) => posts[block]);
-}
-
-/** The thread in each of the four ready orders, by name. */
-export function videoThreads(input) {
-  return Object.fromEntries(ORDERS.map((order) => [order, videoThread({ ...input, order })]));
 }

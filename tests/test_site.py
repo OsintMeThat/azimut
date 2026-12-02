@@ -600,7 +600,7 @@ def test_the_tab_and_the_dialog_say_the_engines_words():
     """Settings › Website and the publish dialog carry their own copy of what `HOW-TO-PUBLISH.md`
     says too (`lib/websiteSetup.js`): a word moved on one side fails here."""
     source = (FRONTEND / "websiteSetup.js").read_text(encoding="utf-8")
-    for name in ("SITE_TITLE", "SITE_INTRO", "SITE_STAYS_YOURS", "SITE_OWN_TITLE", "LEGAL_SENTENCE", "HAND_EDITED",
+    for name in ("SITE_INTRO", "SITE_STAYS_YOURS", "SITE_OWN_TITLE", "LEGAL_SENTENCE", "HAND_EDITED",
                  "WORKFLOW_NOTICE"):
         assert _js_strings(source, name) == [getattr(site, name)], name
     assert _js_strings(source, "SITE_OWN") == [word for pair in site.SITE_OWN for word in pair]

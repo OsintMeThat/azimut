@@ -78,7 +78,8 @@ function inCell(poly, middles, k) {
 
 /**
  * Each middle's Voronoi cell among the others within `[left, top, right, bottom]`: a
- * convex polygon, empty for a middle another later one sits on.
+ * convex polygon, empty for a middle another later one sits on. Only the test reads it,
+ * to hold `inCell`, which `seamHoles` cuts with, to `engine/seams.cells`.
  */
 export function seamCells(middles, [left, top, right, bottom]) {
   const box = [[left, top], [right, top], [right, bottom], [left, bottom]];

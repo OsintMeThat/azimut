@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cutOf, cutStart, dragCut, filledCells, frameQuad, largestFilled, piecesFrame, sameCut, snapLines, trimFrame,
+  cutOf, cutStart, dragCut, filledCells, largestFilled, piecesFrame, sameCut, snapLines, trimFrame,
 } from './collageCut.js';
 
 const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
@@ -58,10 +58,6 @@ describe('applying a frame', () => {
     expect(cutOf({ x: -10, y: -10, w: 300, h: 300 }, pieces)).toBeNull();
     expect(cutOf({ x: 0, y: 0, w: 180, h: 80 }, pieces)).toBeNull();
     expect(cutOf(null, pieces)).toBeNull();
-  });
-
-  it('reads a frame as the quad of its corners', () => {
-    expect(frameQuad({ x: 1, y: 2, w: 3, h: 4 })).toEqual(rect(1, 2, 3, 4));
   });
 });
 

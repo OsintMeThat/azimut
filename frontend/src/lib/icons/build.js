@@ -23,8 +23,6 @@ export const unit = (a) => {
 const range = (n) => Array.from({ length: n }, (_, k) => k);
 const mean = (points, axis) => points.reduce((s, p) => s + p[axis], 0) / points.length;
 
-export const INKS = ['body', 'light', 'metal', 'dark', 'glass'];
-
 export class Build {
   constructor() {
     this.prims = [];

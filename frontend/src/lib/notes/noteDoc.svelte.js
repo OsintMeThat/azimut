@@ -13,7 +13,6 @@
  */
 import { api } from '../api.js';
 import { docTabs } from '../oneTab.js';
-import { appended } from './syntax.js';
 
 export const NOTE_CHANNEL = 'azimut:note-open';
 export const SAVE_DELAY = 700;
@@ -213,25 +212,6 @@ export function differing(was, now) {
 /** The open copy of a note in this tab, if any. */
 export function openCopy(caseId, noteId) {
   return open.get(noteKey(caseId, noteId)) ?? null;
-}
-
-/**
- * Add a block at the end of a note, open here or not: the way a capture or a
- * citation lands in a note nobody is typing in.
- */
-export async function appendToNote(caseId, noteId, block) {
-  const doc = openNote(caseId, noteId);
-  try {
-    await noteReady(doc);
-    if (doc.error) throw new Error(doc.error);
-    if (doc.elsewhere) throw new Error('This note is open in another tab');
-    editNote(doc, appended(doc.text, block));
-    doc.revision += 1;
-    await flush(doc);
-    if (doc.saveError) throw new Error(doc.saveError);
-  } finally {
-    await releaseNote(doc);
-  }
 }
 
 // A tab closing runs no timer and no teardown, so what is still waiting goes now.

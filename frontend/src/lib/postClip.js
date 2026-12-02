@@ -13,9 +13,6 @@ import { isStretch, shortClock, spanLabel } from './scenes.js';
 /** The longest clip, ten minutes, and the shortest, half a second (`postclips.MAX_SECONDS`). */
 export const CLIP_MAX_SECONDS = 600;
 export const CLIP_MIN_SECONDS = 0.5;
-/** The rates a clip is capped at, in kb/s (`postclips.MAXRATE`, `AUDIO_RATE`). */
-export const CLIP_VIDEO_KBPS = 3500;
-export const CLIP_AUDIO_KBPS = 128;
 /** How often a running cut is asked how far it got. */
 export const POLL_MS = 500;
 

@@ -193,8 +193,6 @@ PROFILES: dict[str, Profile] = {
 #: The settings key holding what Settings › Publishing › Styles changed: by style, only
 #: what differs from `PROFILES`, so a default Azimut changes later still reaches the rest.
 SETTINGS_KEY = "note_styles"
-#: The styles that print no sources list unless the look asks for one, as Azimut ships them.
-SOURCES_OFF_STYLES: tuple[str, ...] = tuple(style for style, kept in PROFILES.items() if not kept.sources)
 
 
 class StyleChoices(BaseModel):

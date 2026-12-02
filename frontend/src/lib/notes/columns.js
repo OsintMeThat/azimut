@@ -242,23 +242,3 @@ export function withColumnAdded(source, line, side) {
   else columns.push(added);
   return blockThen(columns, [strayText(read)]);
 }
-
-/**
- * Every row of columns in a note's lines, `{ first, last }` as line indexes: from its
- * `:::: columns` to its `::::`. One left open is no row, as an unclosed fence is not.
- */
-export function rowsIn(lines) {
-  const all = Array.isArray(lines) ? lines : String(lines ?? '').split('\n');
-  const rows = [];
-  let fenced = false;
-  for (let at = 0; at < all.length; at += 1) {
-    if (/^\s*(```|~~~)/.test(all[at])) fenced = !fenced;
-    if (fenced || !COLUMNS_OPEN.test(all[at])) continue;
-    let end = at + 1;
-    while (end < all.length && !COLUMNS_CLOSE.test(all[end])) end += 1;
-    if (end >= all.length) break;
-    rows.push({ first: at, last: end });
-    at = end;
-  }
-  return rows;
-}

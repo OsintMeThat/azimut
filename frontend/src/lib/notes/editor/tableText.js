@@ -351,17 +351,6 @@ export function tablesIn(text) {
   return found;
 }
 
-/**
- * The table a position of a note's text stands in (its header line to its last
- * row), as `tablesIn` finds it, or null. The editor's own parser draws a table a
- * little differently (it starts after the first line's indent, and a table in a
- * `::: center` block runs on to the closing `:::`), so the grid takes its lines
- * from here.
- */
-export function tableAt(text, position) {
-  return tablesIn(text).find((found) => found.from <= position && position <= found.end) ?? null;
-}
-
 // ── How a table is written ──────────────────────────────────────────────────────
 
 const ASCII = /^[\x20-\x7e]*$/;

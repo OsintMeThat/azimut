@@ -56,13 +56,6 @@ export function metres([lon1, lat1], [lon2, lat2]) {
   return Math.hypot(dx, dy);
 }
 
-/** Days between two ISO days, or null. */
-export function daysBetween(from, to) {
-  const one = Date.parse(`${from}T00:00:00Z`);
-  const two = Date.parse(`${to}T00:00:00Z`);
-  return Number.isFinite(one) && Number.isFinite(two) ? Math.round((two - one) / 86400000) : null;
-}
-
 /**
  * The passes of a series, oldest first: one per run, a day read twice by its newest
  * run, since a run made again on the same pass replaces what the first one saw.

@@ -319,9 +319,6 @@ export const WEBS = [
   { id: 'map', label: 'Map page' },
 ];
 
-/** The styles that print no list of sources unless it is turned on, as Azimut ships them. */
-export const SOURCES_OFF_STYLES = Object.keys(STYLE_DEFAULTS).filter((style) => !STYLE_DEFAULTS[style].sources);
-
 export const SUBTITLE_MAX = 200;
 
 /**
@@ -515,11 +512,6 @@ export function styleLabel(style) {
 /** The words a style's own value of a switch is said with: `Report's own`. */
 export function styleOwn(style) {
   return `${styleLabel(style)}'s own`;
-}
-
-/** Whether a look ends on the list of sources: as it was set, or as its style has it (`table`). */
-export function sourcesOn(look, table = STYLE_DEFAULTS) {
-  return profileOf(look, table).sources;
 }
 
 /** The typeface a look prints its text in: the one picked, or its style's own. */

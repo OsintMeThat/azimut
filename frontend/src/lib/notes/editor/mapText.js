@@ -207,13 +207,8 @@ export function mercY(lat) {
 export const unmercX = (x) => x * 360 - 180;
 export const unmercY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
 
-/** The width a map is drawn at, in its own units (`FRAME`), and its height for `bounds`. */
+/** The width a map is drawn at, in its own units. */
 export const FRAME = 1600;
-export function frameSize(bounds) {
-  const [west, south, east, north] = bounds;
-  const ratio = Math.max(mercY(south) - mercY(north), 1e-9) / Math.max(mercX(east) - mercX(west), 1e-9);
-  return [FRAME, Math.round(FRAME * Math.max(0.2, Math.min(ratio, 3)) * 10) / 10];
-}
 
 /**
  * `[lat, lon, zoom]` showing `bounds` whole in a frame of 1200 by 750 (the map engine's

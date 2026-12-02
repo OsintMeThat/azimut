@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AREA_PALETTE, CATEGORIES, areaColours, buildSeries, inBatches, categoryCounts, daysBetween, metres, presenceLine, seriesFigures, seriesPasses, shortDay,
+  AREA_PALETTE, CATEGORIES, areaColours, buildSeries, inBatches, categoryCounts, metres, presenceLine, seriesFigures, seriesPasses, shortDay,
   spansYears, spotPicks,
 } from './detectSeries.js';
 
@@ -26,7 +26,6 @@ describe('days and distances', () => {
     expect(shortDay('soon')).toBe('');
     expect(spansYears(['2025-12-30', '2026-01-02'])).toBe(true);
     expect(spansYears(['2026-12-30', '2026-01-02'])).toBe(false);
-    expect(daysBetween('2026-11-03', '2026-11-24')).toBe(21);
   });
 
   it('measures metres on the ground', () => {

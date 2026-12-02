@@ -158,9 +158,6 @@ COLUMNS_ASSET_NAMES = ("reader.columns.css",)
 #: What a map page adds: its layout, its panel's script spliced after the map's, and, in a web
 #: folder whose look names a GoatCounter site, the counter beside the page.
 MAPPAGE_ASSET_NAMES = ("reader.mappage.css", "reader.mappage.js", "reader.count.js")
-#: The host a map page's counter reaches, under the analyst's own site code: GoatCounter, which
-#: counts with no cookie (https://www.goatcounter.com). Only a web folder calls it, once online.
-COUNTER_HOST = site_engine.GOATCOUNTER_HOST
 #: The first map of a page as `_map_figure` writes it, whole: its data closes it.
 MAP_FIGURE = re.compile(r'<figure class="az-figure az-map[^"]*" data-kind="map".*?</script>\n</figure>\n', re.S)
 #: What a map page says when its note holds no map, and reads as an article.

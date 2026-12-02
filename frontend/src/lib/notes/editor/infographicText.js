@@ -264,11 +264,6 @@ export function withLegend(source, shared) {
   return withSetting(source, 'legend', shared ? '' : EACH_PANEL);
 }
 
-/** Whether the page draws one shared legend (it does unless `legend: each panel`). */
-export function sharesLegend(source) {
-  return String(readInfographic(source).settings.legend?.value ?? '').toLowerCase() !== EACH_PANEL;
-}
-
 /** An empty infographic, with the line that says how to fill it (never printed). */
 export const EMPTY_INFOGRAPHIC = ':::: infographic\n<!--? Add its panels from the builder beside the note: a chart from a table of this note, a map, words -->\n::::';
 

@@ -56,11 +56,13 @@ export function sheetTiles(slides) {
 }
 
 /**
- * Where each tile goes on a page of `width` × `height`: the grid whose pictures come out
- * the largest. Each cell holds a picture box and a caption line under it, for its time.
+ * Where each tile goes on the sheet's page: the grid whose pictures come out the largest.
+ * Each cell holds a picture box and a caption line under it, for its time.
  */
-export function sheetLayout(count, { width = SHEET_WIDTH, height = SHEET_HEIGHT } = {}) {
-  const unit = width / SHEET_WIDTH;
+export function sheetLayout(count) {
+  const width = SHEET_WIDTH;
+  const height = SHEET_HEIGHT;
+  const unit = 1; // what drawTile scales its strokes by: the page is always SHEET_WIDTH wide
   const margin = Math.round(28 * unit);
   const gap = Math.round(14 * unit);
   const header = 0;
@@ -177,24 +179,21 @@ function drawTile(ctx, cell, tile, picture, unit) {
  * Draw the sheet of `slides` and answer it as a Blob.
  *
  * `caseId` finds the pictures; or give `loadPicture(path, width)` to decode them another
- * way. `makeCanvas(width, height)` is there for the tests, as are `width` and `height`
- * for the preview.
+ * way. `makeCanvas(width, height)` is there for the tests.
  */
 export async function buildProofSheet(slides, {
   caseId = null,
-  width = SHEET_WIDTH,
-  height = SHEET_HEIGHT,
   type = SHEET_TYPE,
   maxBytes = SHEET_MAX_BYTES,
   loadPicture = (path, w) => loadCasePicture(caseId, path, w),
   makeCanvas = defaultCanvas,
 } = {}) {
   const { tiles } = sheetTiles(slides);
-  const layout = sheetLayout(tiles.length, { width, height });
-  const canvas = makeCanvas(width, height);
+  const layout = sheetLayout(tiles.length);
+  const canvas = makeCanvas(SHEET_WIDTH, SHEET_HEIGHT);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = SHEET_COLORS.page;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, SHEET_WIDTH, SHEET_HEIGHT);
   ctx.textBaseline = 'middle';
 
   // one picture at a time, decoded at its cell's size and let go before the next
@@ -223,14 +222,4 @@ export async function buildProofSheet(slides, {
     if (!maxBytes || blob.size <= maxBytes) break;
   }
   return blob;
-}
-
-/**
- * A small sheet to look at before posting: half the size, with a URL to show it and
- * `revoke()` to let it go.
- */
-export async function sheetPreview(slides, options = {}) {
-  const blob = await buildProofSheet(slides, { ...options, width: SHEET_WIDTH / 2, height: SHEET_HEIGHT / 2 });
-  const url = URL.createObjectURL(blob);
-  return { blob, url, revoke: () => URL.revokeObjectURL(url) };
 }

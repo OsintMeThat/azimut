@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WHATS_NEW from './whatsNew.json';
 import { shotOf } from './guide.js';
-import { isModelId } from './icons/modelMeta.js';
+import { modelMeta } from './icons/modelMeta.js';
 import { beatsOf } from './newsReel.js';
 import {
   FIND_BETA,
@@ -148,7 +148,7 @@ describe('the pages as written', () => {
       expect(tile.text.length, `${where}: ${tile.text}`).toBeLessThanOrEqual(24);
     }
     if (page.update) expect(`${page.update.text} ${page.update.more ?? ''}`.length, where).toBeLessThanOrEqual(140);
-    for (const [id] of page.models?.fleet ?? []) expect(isModelId(id), `${where}: ${id}`).toBe(true);
+    for (const [id] of page.models?.fleet ?? []) expect(modelMeta(id)?.id, `${where}: ${id}`).toBe(id);
   }
 
   it('has a What’s new for the version being made', () => {

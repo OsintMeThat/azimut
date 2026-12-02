@@ -239,11 +239,6 @@ function inline(runs) {
   return out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').trim();
 }
 
-/** The Markdown of HTML, `''` when it holds no words. */
-export function htmlToMarkdown(html) {
-  return readHtml(html).markdown;
-}
-
 /**
  * The Markdown of HTML, and whether the HTML sets anything besides words (a mark, a
  * link, a heading, a list, a quote, code): words alone are pasted as their plain text,
