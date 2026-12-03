@@ -358,6 +358,7 @@ stops making sense.
 - **Sun and moon on the globe:** the bodies in the 3D view's sky at the hour the Sun & moon panel is on, and the relief lit from where the sun stands then.
 - **The sky over the area, not the tile:** Detect's pass list and its newest pass judged by the cloud over the drawn area (one small SCL read per pass) rather than the 110 km tile's figure.
 - **A mark of authorship on Proof and Plate exports:** a faint pattern in the pixels, drawn from a key kept on the analyst's machine, that survives a screenshot or a light retouch and that only that key can find. A signed hash beside the file would say the export is untouched.
+- **A Claude chat in the tab:** the analyst's own Claude Code, signed in on their plan, run headless with Azimut's MCP tools only (no files, shell or web), so the chat knows the open case and tab and its proposals show at once. Built on the 0.3.5 MCP server, and waits on the §10 question.
 
 ## 8. Explicit non-goals
 
@@ -783,3 +784,6 @@ stops making sense.
 - Déjà Vu community index: needs infrastructure and moderation; out of scope
   until v5.
 - Name/handle availability: GitHub org/repo `azimut`, x.com handle, domain.
+- May a public app run the analyst's own Claude Code on their plan, as the chat
+  in the tab would? Claude Code's terms let a user sign in to the unmodified
+  binary and ask products to use API keys; ask Anthropic before it ships.
