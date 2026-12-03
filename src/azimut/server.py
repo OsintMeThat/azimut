@@ -93,6 +93,8 @@ class BulkBodyLimit:
         ("POST", ("map-plates", "export", "pictures"), "mapplates", "MAX_PICTURES_BODY_BYTES"),
         ("POST", ("map-plates", "*", "figure"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
+        ("POST", ("landmarks",), "landmarks", "MAX_SEARCH_BODY_BYTES"),
+        ("PUT", ("landmarks", "*"), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
         ("POST", ("compare", "sequence"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("compare", "sessions", "*", "preview"), "compare", "MAX_GIF_BODY_BYTES"),
@@ -354,7 +356,8 @@ def create_app() -> FastAPI:
 
     from .api import (
         analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, fonts, horizon,
-        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
+        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, landmarks, mapplates,
+        maplayers, media,
         notecharts, noteinfographics, notemaps, notes, notes_archive, plates, postclips,
         proofimports, proofs, publishing,
         proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
@@ -391,6 +394,8 @@ def create_app() -> FastAPI:
     app.include_router(horizon_views.router)
     app.include_router(horizon_finds.router)
     app.include_router(horizon_work.router)
+    # Map data for an area loads only on the analyst's press (`/landmarks/prepare`).
+    app.include_router(landmarks.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)

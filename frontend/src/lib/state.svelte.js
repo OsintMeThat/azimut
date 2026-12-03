@@ -375,6 +375,7 @@ export const uiState = $state({
   openCompare: null, // compare-session name to reopen in the Compare tool
   openHorizonView: null, // saved Horizon view name to reopen in the Horizon tab
   openHorizonFind: null, // a search the case keeps, to open in Horizon's Find
+  openLandmarks: null, // a Landmarks search the case keeps, by name, to open in Landmarks
   openPlate: null, // map plate name to reopen in the Map plate tool
   openPlateAt: null, // { day, step } the plate opened by openPlate lands on, from a page in a note
   openPlateTemplate: null, // map template id to edit in the Map plate tool, from Settings
@@ -801,6 +802,7 @@ function clearCaseHandoffs() {
   uiState.openCompare = null;
   uiState.openHorizonView = null;
   uiState.openHorizonFind = null;
+  uiState.openLandmarks = null;
   uiState.openPlate = null;
   uiState.openPlateAt = null;
   uiState.newPlate = false;

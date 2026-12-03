@@ -30,6 +30,7 @@ export const FILE_BACKED = new Set([
   'compare-session',
   'horizon-view',
   'horizon-find',
+  'landmark-search',
   'map-plate',
   'analysis-zones',
   'analysis-area',

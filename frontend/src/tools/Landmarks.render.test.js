@@ -1,0 +1,236 @@
+// @vitest-environment happy-dom
+/** Landmarks: the three columns, the four steps lit as they are done, the size said before loading, the keys. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { caseState, uiState } from '../lib/state.svelte.js';
+import Landmarks from './Landmarks.svelte';
+import { createLandmarksState, ESTIMATE_MS, POLL_MS, RESCORE_MS } from './landmarks/state.svelte.js';
+
+vi.mock('./landmarks/LandmarksMap.svelte', () => import('./detect/MapSurface.stub.svelte'));
+
+const AREA = [
+  { lat: 48.1, lon: 2.5 },
+  { lat: 48.12, lon: 2.5 },
+  { lat: 48.12, lon: 2.53 },
+  { lat: 48.1, lon: 2.53 },
+];
+
+function fakeApi(over = {}) {
+  return {
+    estimate: vi.fn(async () => ({ tiles: 12, cached: 4, megabytes: 38, too_big: false, reason: '' })),
+    prepare: vi.fn(async () => ({ id: 'p1', state: 'running', tiles: 12, done: 0, megabytes: 38, missing: [] })),
+    status: vi.fn(async () => ({ state: 'done', done: 12 })),
+    cancel: vi.fn(async () => ({})),
+    score: vi.fn(async () => ({ of: 1, levels: [{ matched: 1, places: 12 }], spots: [], all_but_one: [], credits: ['© OpenStreetMap contributors'] })),
+    coverage: vi.fn(async () => ({ tiles: [], says: [] })),
+    list: vi.fn(async () => []),
+    read: vi.fn(),
+    save: vi.fn(async (caseId, name) => ({ name })),
+    create: vi.fn(async (caseId, body) => ({ name: body.title })),
+    remove: vi.fn(async () => null),
+    facts: vi.fn(async () => ({})),
+    ...over,
+  };
+}
+
+let shown = null;
+function show(search) {
+  shown = mount(Landmarks, { target: document.body, props: { search } });
+  flushSync();
+  return document.body;
+}
+
+const steps = (root) => [...root.querySelectorAll('.lm-step')];
+const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(text));
+const settle = async (ms = 1) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  flushSync();
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  caseState.current = { id: 'c1', name: 'Case' };
+  uiState.tool = 'landmarks';
+});
+
+afterEach(() => {
+  if (shown) unmount(shown);
+  shown = null;
+  document.body.innerHTML = '';
+  caseState.current = null;
+  vi.useRealTimers();
+});
+
+describe('Landmarks', () => {
+  it('lays out the photo and its plan, the map and four steps, each waiting for what comes before', () => {
+    const root = show(createLandmarksState({ api: fakeApi() }));
+    expect(root.querySelector('.tool-header h2').textContent).toBe('Landmarks');
+    // the app names a first save past the names taken, the Trash's too
+    expect(root.querySelector('.title-input').getAttribute('placeholder')).toBe('Name (optional)');
+    expect(root.querySelector('[aria-label="The photo and its plan"] .lm-photo')).not.toBeNull();
+    expect(root.querySelector('[aria-label="The photo and its plan"] .lm-plan')).not.toBeNull();
+    expect(root.querySelector('[aria-label="The map and the area"]')).not.toBeNull();
+    expect(steps(root).map((step) => step.querySelector('h3').textContent.trim())).toEqual(['1Photo', '2Area', '3Map data', '4Results']);
+    expect(root.querySelectorAll('.lm-step.done')).toHaveLength(0);
+    expect(steps(root)[0].textContent).toContain('Add the photo first.');
+    expect(steps(root)[2].textContent).toContain('Draw the area first.');
+    expect(steps(root)[3].textContent).toContain('Load the map data to score the clues.');
+    expect(root.querySelector('[aria-label="Save the search"]').disabled).toBe(true);
+    expect(root.querySelector('[aria-label="Save the search"]').getAttribute('title')).toBe('Nothing to keep yet');
+  });
+
+  it('says the size before loading the area’s data, and loads it only on the press', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    expect(steps(root)[1].classList.contains('done')).toBe(true);
+    expect(steps(root)[2].textContent).toContain('12 tiles, 4 already here.');
+    const load = button(root, 'Load map data');
+    expect(load.textContent.trim()).toBe('Load map data · 38 MB');
+    expect(api.prepare).not.toHaveBeenCalled();
+    load.click();
+    await settle();
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+    expect(steps(root)[2].textContent).toContain('Loading · 0 of 12 tiles');
+    expect(button(root, 'Stop')).toBeDefined();
+    await settle(POLL_MS);
+    expect(steps(root)[2].classList.contains('done')).toBe(true);
+    expect(steps(root)[2].textContent).toContain('Loaded · 12 tiles');
+  });
+
+  it('lights every step once a clue is scored over the loaded area, and shows the results', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('worship', { click: { u: 0.4, v: 0.5 } });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    expect(api.score).toHaveBeenCalled();
+    expect(root.querySelectorAll('.lm-step.done')).toHaveLength(4);
+    expect(root.querySelector('.lm-result .lr')).not.toBeNull();
+    // the clue is listed in the first step, with where it stands
+    expect(steps(root)[0].querySelector('.lm-clue-row').textContent).toMatch(/Worship.*° left/);
+    expect(root.querySelector('.lm-file').textContent).toBe('a.jpg');
+  });
+
+  it('saves with Ctrl+S while it is on screen, and leaves the keys to the tool in front', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    flushSync();
+    uiState.tool = 'horizon';
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.create).not.toHaveBeenCalled();
+    uiState.tool = 'landmarks';
+    const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(event);
+    await settle();
+    expect(event.defaultPrevented).toBe(true);
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.create.mock.calls[0][1].title).toBe('Landmarks');
+  });
+
+  it('asks before a new search lets go of clues no search keeps', async () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+    flushSync();
+    root.querySelector('[aria-label="New search"]').click();
+    flushSync();
+    expect(root.textContent).toContain('Start a new search?');
+    button(root, 'Start a new one').click();
+    flushSync();
+    expect(state.picture).toBeNull();
+    expect(state.clues).toHaveLength(0);
+  });
+
+  it('asks before a typed name takes the place of another search', async () => {
+    const api = fakeApi({ list: vi.fn(async () => [{ name: 'Church row', title: 'Church row' }]) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    await settle();
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setName('Church row');
+    flushSync();
+    root.querySelector('[aria-label="Save the search"]').click();
+    flushSync();
+    expect(root.textContent).toContain('Replace this search?');
+    expect(api.save).not.toHaveBeenCalled();
+    button(root, 'Replace').click();
+    await settle();
+    expect(api.save).toHaveBeenCalledWith('c1', 'Church row', expect.any(Object));
+  });
+
+  it('opens a search the app hands it by name, from Files or the sidebar', async () => {
+    const kept = { name: 'Church row', picture: { path: 'media/a.jpg', kind: 'image', time: null, title: 'a.jpg' }, lens: { zoom: ['normal'] }, clues: [], area: null };
+    const api = fakeApi({ read: vi.fn(async () => kept) });
+    const state = createLandmarksState({ api });
+    show(state);
+    uiState.openLandmarks = 'Church row';
+    flushSync();
+    await settle();
+    expect(api.read).toHaveBeenCalledWith('c1', 'Church row');
+    expect(uiState.openLandmarks).toBeNull();
+    expect(state.name).toBe('Church row');
+    expect(state.picture.path).toBe('media/a.jpg');
+  });
+
+  it('says an area the app would refuse in plain words, and keeps it from being saved', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setArea([
+      { lat: 48, lon: 2 },
+      { lat: 48.6, lon: 2 },
+      { lat: 48.6, lon: 2.7 },
+    ]);
+    await settle(ESTIMATE_MS);
+    expect(steps(root)[1].textContent).toContain('The area is too wide: keep it within 60 km either way');
+    expect(steps(root)[1].classList.contains('done')).toBe(false);
+    const save = root.querySelector('[aria-label="Save the search"]');
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute('title')).toBe('The area is too wide: keep it within 60 km either way');
+    expect(api.estimate).not.toHaveBeenCalled();
+  });
+
+  it('says a loading it lost track of, and offers to try again', async () => {
+    const api = fakeApi({
+      status: vi.fn(async () => {
+        throw new Error('Azimut is not running.');
+      }),
+    });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    button(root, 'Load map data').click();
+    await settle();
+    await settle(POLL_MS * 8);
+    expect(steps(root)[2].textContent).toContain('Azimut is not running.');
+    const again = button(root, 'Try again');
+    expect(again.disabled).toBe(false);
+    again.click();
+    await settle();
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the setup go when another case opens', async () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    flushSync();
+    caseState.current = { id: 'c2', name: 'Other' };
+    flushSync();
+    expect(state.picture).toBeNull();
+  });
+});

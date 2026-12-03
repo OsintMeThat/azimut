@@ -110,6 +110,8 @@ def _record_paths(case: "Case") -> list[Path]:
         tool / layout.MAPPLATE_DIR,
         # A kept post names its pictures and videos by path.
         tool / layout.SOCIAL_POSTS_DIR,
+        # A Landmarks search names the picture it reads.
+        tool / layout.LANDMARKS_DIR,
     )
     return [path for root in roots if root.is_dir() for path in sorted(root.glob("*.json"))]
 

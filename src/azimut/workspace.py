@@ -1020,6 +1020,7 @@ class Case(CaseStore):
             "compare-session": ("spec", layout.compare_session_rel, "Comparison"),
             "horizon-view": ("spec", layout.horizon_view_rel, "View"),
             "map-plate": ("spec", layout.map_plate_rel, "Map plate"),
+            "landmark-search": ("spec", layout.landmark_search_rel, "Landmarks search"),
             "post": ("draft", layout.draft_rel, "Post"),
             "sheet": ("path", layout.sheet_rel, "Sheet"),
         }
@@ -1471,6 +1472,7 @@ def open_workspace() -> None:
     """
     from .engine import bundles, reviewexport, scrapers, terrain, tilecache, turncache, workqueue
     from .engine.buildings import service as buildings_service
+    from .engine.landmarks import data as landmarks_data
 
     config.ensure_workspace()
     scrapers.activate()
@@ -1488,6 +1490,7 @@ def open_workspace() -> None:
     threading.Thread(target=terrain.sweep, name="terrain-cache-sweep", daemon=True).start()
     threading.Thread(target=turncache.sweep, name="turn-cache-sweep", daemon=True).start()
     threading.Thread(target=buildings_service.sweep, name="buildings-cache-sweep", daemon=True).start()
+    threading.Thread(target=landmarks_data.sweep, name="landmarks-cache-sweep", daemon=True).start()
 
 
 def _one_work_per_file(case: Case) -> None:

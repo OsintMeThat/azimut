@@ -61,6 +61,7 @@ export const ENTITY_TOOL = {
   'compare-session': 'compare',
   'horizon-view': 'horizon',
   'horizon-find': 'horizon',
+  'landmark-search': 'landmarks',
   'map-plate': 'plate',
   'analysis-zones': 'detect',
   'analysis-area': 'detect',
@@ -213,6 +214,12 @@ export function openEntity(entity, resolved = false) {
     const name = specName(entity.attrs?.spec);
     if (name) uiState.openHorizonFind = name;
     uiState.tool = 'horizon';
+    return;
+  }
+  if (entity.type === 'landmark-search') {
+    const name = specName(entity.attrs?.spec);
+    if (name) uiState.openLandmarks = name;
+    uiState.tool = 'landmarks';
     return;
   }
   if (entity.type === 'map-plate') {

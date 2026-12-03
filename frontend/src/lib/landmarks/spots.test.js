@@ -1,0 +1,87 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const geolocating = { caseId: null, scene: null };
+const dropLead = vi.fn();
+vi.mock('../geolocating.svelte.js', () => ({ geolocating, dropLead: (...args) => dropLead(...args) }));
+const openMapAt = vi.fn();
+vi.mock('../navigate.js', () => ({ openMapAt: (...args) => openMapAt(...args) }));
+const caseState = { current: null };
+const toast = vi.fn();
+vi.mock('../state.svelte.js', () => ({ caseState, toast: (...args) => toast(...args) }));
+
+const { LOOK_ZOOM, leadAction, leadOrOpen, leadsOpen, nearKey, picked, readKey, spotKey } = await import('./spots.js');
+
+beforeEach(() => {
+  geolocating.caseId = null;
+  geolocating.scene = null;
+  caseState.current = { id: 'case-1' };
+  dropLead.mockReset();
+  openMapAt.mockReset();
+  toast.mockReset();
+});
+
+describe('the selection’s key', () => {
+  it('names a spot or a place one clue short, and reads both back', () => {
+    expect(readKey(spotKey(3))).toEqual({ list: 'spots', index: 3 });
+    expect(readKey(nearKey(0))).toEqual({ list: 'near', index: 0 });
+    // a bare index is a spot
+    expect(readKey(2)).toEqual({ list: 'spots', index: 2 });
+    expect(readKey(null)).toBeNull();
+    expect(readKey('x:1')).toBeNull();
+    expect(readKey(-1)).toBeNull();
+  });
+
+  it('picks the place in the result, nothing for one it does not hold', () => {
+    const result = { spots: [{ lat: 1, lon: 2 }], all_but_one: [{ lat: 3, lon: 4, missing: 'c1' }] };
+    expect(picked(result, 's:0')).toEqual({ list: 'spots', index: 0, place: { lat: 1, lon: 2 } });
+    expect(picked(result, 'n:0').place.missing).toBe('c1');
+    expect(picked(result, 's:4')).toBeNull();
+    expect(picked(null, 's:0')).toBeNull();
+  });
+});
+
+describe('a place beyond the tool', () => {
+  it('opens in Satellite while no scene is being geolocated', async () => {
+    expect(leadsOpen()).toBe(false);
+    expect(leadAction().label).toBe('Open in Satellite');
+    expect(await leadOrOpen({ lat: 45, lon: 6, heading: 30 })).toBeNull();
+    expect(openMapAt).toHaveBeenCalledWith('satellite', { lat: 45, lon: 6, zoom: LOOK_ZOOM });
+    expect(dropLead).not.toHaveBeenCalled();
+  });
+
+  it('opens in Satellite when the scene held is another case’s', async () => {
+    geolocating.caseId = 'case-2';
+    geolocating.scene = { id: 'd1' };
+    expect(leadsOpen()).toBe(false);
+    await leadOrOpen({ lat: 45, lon: 6 });
+    expect(openMapAt).toHaveBeenCalled();
+  });
+
+  it('goes on as a lead of the scene held, and says so with a way to it', async () => {
+    geolocating.caseId = 'case-1';
+    geolocating.scene = { id: 'd1' };
+    dropLead.mockResolvedValue({ id: 'l1', n: 3 });
+    expect(leadAction().label).toBe('Add as lead');
+    expect(await leadOrOpen({ lat: 45, lon: 6, heading: 30 })).toEqual({ id: 'l1', n: 3 });
+    expect(dropLead).toHaveBeenCalledWith('case-1', { lat: 45, lon: 6 });
+    expect(openMapAt).not.toHaveBeenCalled();
+    const [message, kind, , action] = toast.mock.calls[0];
+    expect([message, kind, action.label]).toEqual(['Lead 3 added to the scene', 'ok', 'Show']);
+    action.onClick();
+    expect(openMapAt).toHaveBeenCalledWith('satellite', { lat: 45, lon: 6, zoom: LOOK_ZOOM });
+  });
+
+  it('says a lead it could not add', async () => {
+    geolocating.caseId = 'case-1';
+    geolocating.scene = { id: 'd1' };
+    dropLead.mockRejectedValue(new Error('offline'));
+    expect(await leadOrOpen({ lat: 45, lon: 6 })).toBeNull();
+    expect(toast).toHaveBeenCalledWith('Could not add the lead: offline', 'danger');
+  });
+
+  it('does nothing for a place with no position', async () => {
+    expect(await leadOrOpen({ lat: Number.NaN, lon: 6 })).toBeNull();
+    expect(await leadOrOpen(null)).toBeNull();
+    expect(openMapAt).not.toHaveBeenCalled();
+  });
+});
