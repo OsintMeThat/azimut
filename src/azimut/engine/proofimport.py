@@ -188,14 +188,24 @@ def sweep(case: Case) -> int:
     return dropped
 
 
-def open_import(case: Case) -> str:
+#: What a staging directory holds an import of. A post's, unless its manifest names
+#: another (`engine/osaimport.py` stages OSA documents the same way), so a token minted
+#: for one is never read as the other.
+KIND_POST = "post"
+
+
+def open_import(case: Case, kind: str = KIND_POST, **held: Any) -> str:
     """Mint a token and its directory. Sweeps first: an import that is starting
-    is the moment an abandoned one costs nothing to notice."""
+    is the moment an abandoned one costs nothing to notice. ``held`` is what another
+    kind of import keeps in its manifest from the start."""
     sweep(case)
     token = uuid.uuid4().hex[: layout.DOWNLOAD_ID_LENGTH]
     directory = staging_dir(case, token)
     ensure_dir(directory)
-    _write_draft(case, token, {"token": token, "opened_at": _now(), "slots": {}, "post": {}})
+    draft: dict[str, Any] = {"token": token, "opened_at": _now(), "slots": {}, "post": {}}
+    if kind != KIND_POST:
+        draft = {"token": token, "opened_at": _now(), "kind": kind, **held}
+    _write_draft(case, token, draft)
     return token
 
 
@@ -203,15 +213,20 @@ def _draft_path(case: Case, token: str) -> Path:
     return staging_dir(case, token) / MANIFEST
 
 
-def read_draft(case: Case, token: str) -> dict[str, Any]:
+def read_draft(case: Case, token: str, kind: str = KIND_POST) -> dict[str, Any]:
     path = _draft_path(case, token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise CaseError("this import is no longer open") from exc
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get("kind", KIND_POST) != kind:
         raise CaseError("this import is no longer open")
     return data
+
+
+def write_draft(case: Case, token: str, draft: dict[str, Any]) -> None:
+    """Keep what an import holds, for another kind of import staged here."""
+    _write_draft(case, token, draft)
 
 
 def _write_draft(case: Case, token: str, draft: dict[str, Any]) -> None:

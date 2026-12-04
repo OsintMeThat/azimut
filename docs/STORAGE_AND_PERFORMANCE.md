@@ -115,7 +115,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
       case.db     #   entities, links, folders, catalog and jobs (SQLite)
       entity-images/ # private, bounded entity photos and their thumbnails
     .drafts/      # post drafts
-    .inspect/     # one Inspect work per file (.v1/ keeps 0.3.0 sessions)
+    .inspect/     # one Inspect work per file (.v1/ keeps 0.3.0 sessions; <work>.osa/ the proof pictures of geolocations imported onto its scenes)
     .collages/    # collage layouts and their previews; the picture is media
     .compare/     # saved Compare session specs
     .horizon/     # saved Horizon views and their previews
