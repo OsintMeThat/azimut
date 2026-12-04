@@ -3,8 +3,9 @@
 Status: **spec v0.3** (2026-09-13). Read in order: Done → Roadmap → Loose ideas.
 Implementation detail belongs in code and tests; see
 [IMAGERY_PROVIDERS.md](IMAGERY_PROVIDERS.md), [UI.md](UI.md),
-[ONTOLOGY.md](ONTOLOGY.md) and
-[STORAGE_AND_PERFORMANCE.md](STORAGE_AND_PERFORMANCE.md).
+[ONTOLOGY.md](ONTOLOGY.md),
+[STORAGE_AND_PERFORMANCE.md](STORAGE_AND_PERFORMANCE.md) and, for a program
+driving Azimut over its API, [PROGRAMS.md](PROGRAMS.md).
 
 ---
 

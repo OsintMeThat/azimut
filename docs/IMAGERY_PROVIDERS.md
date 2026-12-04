@@ -548,8 +548,10 @@ capture matches the screen, and records `native_zoom` +
 is lower than the display zoom implies. The tile proxy
 refuses to fetch past the ceiling at all (`_native_grid_zoom`), for anything
 that isn't the live map. A program stitching tiles itself asks with `climb=false`,
-and a gap then answers 404 with `X-Azimut-Gap` instead of a magnified parent, so
-a billed parent is not bought again for each of its children.
+and a gap then answers 404 with `X-Azimut-Gap` instead of a magnified parent:
+past the ceiling it magnifies the native tile itself, and over a hole in Google,
+whose tiles are never cached, it does not buy the same parent once per child
+([PROGRAMS.md](PROGRAMS.md)).
 
 ### Free tiers are facts about the account, not about us
 

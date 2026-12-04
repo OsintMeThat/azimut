@@ -1,19 +1,3 @@
-# Azimut v0.3.5 (not released yet)
-
-## Changes for programs that drive Azimut
-
-Defaults are unchanged. `features` in `GET /api/health` says which of these this
-Azimut has.
-
-- `GET /api/health` answers `features`, the sorted names of what a program may
-  probe for: `capture-locate-option` and `tiles-no-climb`.
-- `POST /api/cases/{case_id}/satellite/capture` takes `locate`: `false` files the
-  capture without the country lookup, unlocated until the Locate pass. The
-  `screenshot`, `oblique` and `figure` routes take the same field.
-- `GET /api/tiles/{provider_id}/{z}/{x}/{y}` takes `climb`: with `climb=false` a
-  gap answers 404 with `X-Azimut-Gap` (`missing` or `beyond-native`) instead of a
-  magnified parent, and no parent is fetched.
-
 # Azimut v0.3.4
 
 Azimut is a local OSINT workspace: media, geolocation work, proofs and notes in

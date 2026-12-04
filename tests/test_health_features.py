@@ -21,7 +21,8 @@ PINNED = ["capture-locate-option", "tiles-no-climb"]
 Spec = dict[str, Any]
 
 TILE = "/api/tiles/{provider_id}/{z}/{x}/{y}"
-#: Every route that files a capture and looks its country up as it does.
+#: Every capture route a program drives; the extension's `/api/ingest/screenshot`
+#: keeps its lookup.
 CAPTURE_ROUTES = ("capture", "screenshot", "oblique", "figure")
 
 

@@ -26,7 +26,8 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: releases `main` still reads the last version, so the version cannot say which
 #: routes this build has. A name is added with the code that provides it, and never
 #: removed while a released MCP server may read it. `tests/test_health_features.py`
-#: pins the list and finds each name in the app's own routes.
+#: pins the list and finds each name in the app's own routes; docs/PROGRAMS.md says
+#: what each one offers.
 FEATURES = (
     "capture-locate-option",
     "tiles-no-climb",
