@@ -741,3 +741,22 @@ def test_a_time_on_a_video_marked_whole_lands_on_its_whole_scene(client, offline
     assert (landed["outcome"], landed["scene"]) == ("added", whole["id"])
     [scene] = osa.scenes_of(client, cid, video)
     assert (scene["start"], scene["label"]) == (None, "Convoy")
+
+
+def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client, offline):
+    """What Azimut's export writes for a proof's further points (`azimut:points`): the
+    point of view of a proof with no footage to cite is a camera, the others are places
+    the proof concludes on beside the first."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    ev = osa.event()
+    ev["proof"] = {"azimut:points": [{"lat": 48.52, "lng": 35.05, "pov": True}, {"lat": 48.53, "lng": 35.06, "label": "impact 2"}]}
+    ev["azimut:points"] = [{"lat": 48.54, "lng": 35.07}]
+    osa.bring(client, cid, osa.document([ev], [osa.source(digest=digest)]))
+    leads = osa.scene_of(client, cid, path)["leads"]
+    assert [(lead["role"], lead["osa"]["key"], lead.get("label")) for lead in leads] == [
+        ("location", "location", None),
+        ("location", "location:1", None),
+        ("camera", "camera:1", None),
+        ("location", "location:impact 2", "impact 2"),
+    ]

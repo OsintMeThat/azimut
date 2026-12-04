@@ -105,6 +105,9 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: Azimut's own extension: the moments of a video a geolocation is about, in seconds,
 #: on the event's citation of that source (written by the export too).
 MOMENTS = "azimut:moments"
+#: Azimut's own extension: the further points a proof concludes on, ``{lat, lng, label?}``,
+#: one with ``pov: true`` being the camera of a proof with no footage to cite.
+POINTS = "azimut:points"
 #: Which cited source is the footage first: what shows the act, then what is not
 #: assessed, then its consequences, then the rest.
 ROLE_ORDER = {"direct": 0, "": 1, "indirect": 2, "context": 3}
@@ -270,7 +273,14 @@ def read_event(raw: Any, document: Document) -> Event:
     place: dict[str, Any] = {"key": "location", "role": "location", "lat": lat, "lon": lon}
     if radius is not None:
         place["radius_m"] = radius
-    points = [place, *_points(_list(_object(raw.get("proof")).get("points")))]
+    proof = _object(raw.get("proof"))
+    # Azimut's own points (`azimut:points`), kept on the event or its proof: a camera with
+    # no footage to cite reads as one of their camera points, the rest as places concluded on
+    ours = [
+        {**one, "role": "camera" if one.get("pov") is True else "location"}
+        for one in [*_list(raw.get(POINTS)), *_list(proof.get(POINTS))] if isinstance(one, dict)
+    ]
+    points = [place, *_points([*_list(proof.get("points")), *ours])]
     cited: list[dict[str, Any]] = []
     for citation in _list(raw.get("sources")):
         source_id = citation.get("id") if isinstance(citation, dict) else None
@@ -310,10 +320,11 @@ def _points(raw: list[Any]) -> list[dict[str, Any]]:
     """The points of their proof that become leads, each with the key an import finds it by
     again: its role and its name when that names one point of the role, else its rank
     among that role's points. OSA gives a point no id, and a position would shift every
-    key after a point taken out."""
+    key after a point taken out. A place concluded on beside the first (`azimut:points`)
+    is keyed ``location:<name or rank>``, apart from the event's own ``location``."""
     read: list[dict[str, Any]] = []
     for point in raw:
-        if not isinstance(point, dict) or point.get("role") not in POINT_ROLES:
+        if not isinstance(point, dict) or point.get("role") not in (*POINT_ROLES, "location"):
             continue
         lat, lon = _number(point.get("lat"), 90), _number(point.get("lng"), 180)
         if lat is None or lon is None:

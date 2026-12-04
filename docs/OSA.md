@@ -30,6 +30,7 @@ of a video already cut into passages.
 |---|---|
 | `location` | lead 1, role `location`, with `radius_m` |
 | `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`; 50 leads a scene at most |
+| `azimut:points` (on the event or its `proof`) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
 | `proof.media` | kept with the file's Inspect work when the package carries it, shown full size in the scene's pill; one only linked is fetched there on a press |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |
