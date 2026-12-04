@@ -547,7 +547,9 @@ capture matches the screen, and records `native_zoom` +
 `native_meters_per_pixel` next to `zoom`. This records that the native resolution
 is lower than the display zoom implies. The tile proxy
 refuses to fetch past the ceiling at all (`_native_grid_zoom`), for anything
-that isn't the live map.
+that isn't the live map. A program stitching tiles itself asks with `climb=false`,
+and a gap then answers 404 with `X-Azimut-Gap` instead of a magnified parent, so
+a billed parent is not bought again for each of its children.
 
 ### Free tiers are facts about the account, not about us
 

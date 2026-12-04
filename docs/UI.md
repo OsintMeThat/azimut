@@ -3125,7 +3125,8 @@ Branches read `English (native)` — `Russia (Россия)` — and search matc
 spelling. Proofs and posts keep the native name only.
 
 Saving a place or a capture resolves its country as part of the save, so the item
-appears already grouped. Offline it lands under Unlocated for a later Locate.
+appears already grouped. Offline it lands under Unlocated for a later Locate, as
+does a capture a program files with `locate=false`.
 
 Saving a proof turns the coordinates it carries into places, which is where a
 geolocation stops being text in a spec and joins the map (ONTOLOGY §3). A proof
