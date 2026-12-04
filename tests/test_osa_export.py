@@ -1,0 +1,635 @@
+"""OSA export: a proof or the whole case as an OSA 0.5.0 document, or a `.osa.zip`.
+
+Every document an export answers is checked against the format's own schemas,
+vendored from its tag (`tests/fixtures/osa-0.5.0/`), and against the rules the format
+states outside them (the OSA validator's `_checks.py` at that tag): ids once each,
+every reference resolving, time values in its grammar. The mapping itself is
+`docs/OSA.md`.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import re
+import shutil
+import subprocess
+import uuid
+import zipfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
+from PIL import Image
+from referencing import Registry, Resource
+
+from azimut import config, layout
+from azimut.engine import bundles, osa, tiles, workqueue
+from azimut.engine import media as media_engine
+from azimut.workspace import Case
+
+needs_ffmpeg = pytest.mark.skipif(not media_engine.ffmpeg_available(), reason="ffmpeg not installed")
+
+SCHEMAS = Path(__file__).parent / "fixtures" / "osa-0.5.0"
+
+
+def _validator() -> Draft202012Validator:
+    resources = []
+    for path in sorted(SCHEMAS.glob("*.schema.json")):
+        contents = json.loads(path.read_text(encoding="utf-8"))
+        resources.append((contents["$id"], Resource.from_contents(contents)))
+    registry = Registry().with_resources(resources)
+    return Draft202012Validator(
+        registry.contents(osa.SCHEMA), registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER
+    )
+
+
+VALIDATOR = _validator()
+
+# The time grammar OSA's validator checks (`_checks.is_time_value`).
+_DATE = re.compile(r"([0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?)[~?%]?")
+_INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
+
+
+def _kind(bound: str) -> str | None:
+    if match := _DATE.fullmatch(bound):
+        date.fromisoformat((match[1] + "-01-01")[:10])
+        return "date"
+    if _INSTANT.fullmatch(bound):
+        datetime.fromisoformat(bound.replace("Z", "+00:00"))
+        return "instant"
+    return None
+
+
+def _time_value(value: str) -> bool:
+    bounds = value.split("/")
+    if len(bounds) == 1:
+        return _kind(value) is not None
+    kinds = {_kind(bound) for bound in bounds if bound != ".."}
+    return len(bounds) == 2 and len(kinds) == 1 and None not in kinds
+
+
+def assert_osa(document: dict[str, Any]) -> None:
+    """Valid by OSA 0.5.0's schemas and by the rules it states outside them."""
+    errors = [f"{list(error.path)}: {error.message}" for error in VALIDATOR.iter_errors(document)]
+    assert not errors, errors
+    cases, events, sources = document.get("cases", []), document["events"], document["sources"]
+    assert cases or events or sources
+    for records in (cases, events, sources):
+        ids = [record["id"] for record in records]
+        assert len(ids) == len(set(ids)), ids
+    known_events = {event["id"] for event in events}
+    known_sources = {source["id"] for source in sources}
+    for case in cases:
+        assert {ref["id"] for ref in case.get("events", [])} <= known_events
+        assert {ref["id"] for ref in case.get("sources", [])} <= known_sources
+    for event in events:
+        named = [cited["id"] for cited in event["sources"]]
+        named += [entry["source"] for entry in event.get("time", []) if "source" in entry]
+        named += [point["source"] for point in event.get("proof", {}).get("points", []) if "source" in point]
+        assert set(named) <= known_sources, named
+        for entry in event.get("time", []):
+            assert _time_value(entry["value"]), entry
+
+
+# -- building a case through the API --------------------------------------------------
+
+
+def _png(color=(10, 20, 30), size=(64, 48)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _case(client, name: str = "Harbour") -> str:
+    res = client.post("/api/cases", json={"name": name})
+    assert res.status_code == 200, res.text
+    return res.json()["id"]
+
+
+def _upload(client, cid: str, name: str, data: bytes, source_url: str = "") -> dict[str, Any]:
+    res = client.post(
+        f"/api/cases/{cid}/media/upload",
+        files={"file": (name, io.BytesIO(data), "application/octet-stream")},
+        data={"source_url": source_url},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()["item"]
+
+
+def _video(client, cid: str, tmp_path: Path, name: str = "clip.mp4") -> dict[str, Any]:
+    path = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=4",
+         "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    return _upload(client, cid, name, path.read_bytes())
+
+
+def _proof(client, cid: str, title: str, spec: dict[str, Any], png: bytes | None = None) -> dict[str, Any]:
+    res = client.post(
+        f"/api/cases/{cid}/proofs",
+        json={"title": title, "spec": spec, "png_base64": base64.b64encode(png or _png((200, 100, 50))).decode()},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _sign(client, handle: str = "@analyst") -> None:
+    res = client.put("/api/settings/prefs", json={"signature_handle": handle})
+    assert res.status_code == 200, res.text
+
+
+def _export(client, cid: str, **params) -> dict[str, Any]:
+    res = client.get(f"/api/cases/{cid}/osa", params=params)
+    assert res.status_code == 200, res.text
+    document = res.json()
+    assert_osa(document)
+    return document
+
+
+def _harbour(client) -> tuple[str, dict[str, Any]]:
+    """A photo from a stated post, and a proof on it concluding on three points: the
+    conclusion, a second impact and the camera."""
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png(), source_url="https://t.me/harbour_watch/42")
+    _proof(client, cid, "Harbour strike", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "points": [
+            {"coords": "48.85840, 2.29450"},
+            {"coords": "48.86000, 2.30000", "label": "impact 2"},
+            {"coords": "48.85700, 2.29000", "label": "rooftop", "pov": True},
+        ],
+        "coordsText": "48.85840, 2.29450",
+        "when": "2026-03-14",
+        "description": "The crane and the quay match the imagery.",
+    })
+    return cid, photo
+
+
+# -- ids ---------------------------------------------------------------------------------
+
+
+def test_computed_ids_follow_the_osa_vectors():
+    assert osa.OSA_IDS == uuid.uuid5(uuid.NAMESPACE_URL, "https://open-geolocation.org/osa/ids")
+    # the vectors `docs/format.md` lists under "Computed ids" on OSA's main branch
+    vectors = [
+        ("event", "1234", "14bb0d97-9cd2-5d38-9cd5-eeeaa59e1d21"),
+        ("source", "1234", "1ccc6336-0e76-5700-9cde-ae7ddb661d90"),
+        ("case", "1234", "33a41bde-894a-5838-8786-ade6fa05bfc8"),
+        ("event", "EV-0042", "0365a22e-f29b-506a-bc33-4d6b3d7104cf"),
+        ("event", "ev-0042", "bf465272-b23c-5061-9274-b6a5abcc4814"),
+        ("event", "a3f1c2d4-5b6e-4f70-1c2d-3e4f5a6b7c8d", "1f433860-2927-582f-8e75-c8fcab2bff89"),
+        ("event", "layer:42", "bdc931c2-2a37-5d54-b95f-da70abcf4a27"),
+        ("event", "точка-7", "b4a35c8c-1734-5788-95e1-da2fd2a492e4"),
+        ("event", "4F1C0C2E-8A7B-4D2E-9C1A-2B3C4D5E6F70", "4f1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f70"),
+    ]
+    for kind, native, expected in vectors:
+        assert osa.derive_id("example", kind, native) == expected
+
+
+def test_ids_hold_across_two_exports_a_rename_and_a_move(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    first = _export(client, cid)
+    again = _export(client, cid)
+    ids = lambda doc: (  # noqa: E731
+        doc["cases"][0]["id"], [e["id"] for e in doc["events"]], [s["id"] for s in doc["sources"]]
+    )
+    assert ids(first) == ids(again)
+    case_uuid = Case.open(cid).read()["osa_id"]
+    assert first["cases"][0]["id"] == case_uuid
+    proof = Case.open(cid).find_entity(attr="spec", value=layout.proof_spec_rel("Harbour strike"))
+    assert first["events"][0]["id"] == str(uuid.uuid5(osa.OSA_IDS, f"azimut:event:{case_uuid}/{proof['id']}"))
+
+    # a new name, then a new folder: the case id is its folder name, the OSA id is not
+    assert client.patch(f"/api/cases/{cid}", json={"name": "Harbour, March"}).status_code == 200
+    workqueue.wait_until_idle(timeout=60)  # nothing writing into the folder as it moves
+    moved = Case.open(cid).path.with_name("harbour-moved")
+    shutil.move(str(Case.open(cid).path), str(moved))
+    after = _export(client, "harbour-moved")
+    assert ids(after) == ids(first)
+    assert after["cases"][0]["title"] == "Harbour, March"
+
+    # and a renamed proof keeps its event
+    spec = client.get("/api/cases/harbour-moved/proofs/Harbour strike").json()
+    renamed = client.post("/api/cases/harbour-moved/proofs", json={
+        "rename_from": "Harbour strike", "title": "Quay strike", "spec": spec,
+    })
+    assert renamed.status_code == 200, renamed.text
+    assert ids(_export(client, "harbour-moved")) == ids(first)
+
+
+def test_a_bundle_carries_the_case_identity(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    sent = _export(client, cid)
+    exported = bundles.export_case(Case.open(cid))
+    landed = Case.create(bundles.imported_name("Harbour"))
+    received = bundles.import_into(landed, exported)["case_id"]
+    after = _export(client, received)
+    assert after["cases"][0]["id"] == sent["cases"][0]["id"]
+    assert [e["id"] for e in after["events"]] == [e["id"] for e in sent["events"]]
+    assert [s["id"] for s in after["sources"]] == [s["id"] for s in sent["sources"]]
+
+
+# -- the mapping ------------------------------------------------------------------------
+
+
+def test_one_proof_is_a_standalone_event(client):
+    _sign(client)
+    cid, photo = _harbour(client)
+    document = _export(client, cid, proof="Harbour strike")
+
+    assert document["$schema"] == "https://open-geolocation.org/osa/schemas/0.5.0/document.schema.json"
+    assert document["producer"]["tool"] == "azimut"
+    assert "cases" not in document
+    [event] = document["events"]
+    [source] = document["sources"]
+    assert event["title"] == "Harbour strike"
+    # the first point is the conclusion, with no confidence: a proof has none
+    assert event["location"] == {"lat": 48.8584, "lng": 2.2945}
+    # the camera is a proof point that names the footage it filmed
+    assert event["proof"]["points"] == [
+        {"lat": 48.857, "lng": 2.29, "role": "camera", "source": source["id"], "label": "rooftop"},
+    ]
+    # the other points are peer conclusions, never landmarks
+    assert event["azimut:points"] == [{"lat": 48.86, "lng": 2.3, "label": "impact 2"}]
+    # a day stays a day, observed in the footage, on the clock of the place
+    assert event["time"] == [
+        {"value": "2026-03-14", "role": "observed", "source": source["id"], "azimut:zone": "Europe/Paris"},
+    ]
+    assert event["sources"] == [{"id": source["id"]}]
+    assert event["authors"] == [{"name": "@analyst"}]
+    assert event["proof"]["text"] == "The crane and the quay match the imagery."
+    [picture] = event["proof"]["media"]
+    png = Case.open(cid).resolve_inside(layout.proof_export_rel("Harbour strike")).read_bytes()
+    assert picture == {"sha256": hashlib.sha256(png).hexdigest(), "mime": "image/png"}
+    assert event["origin"] == {"tool": "azimut"}
+    spec = json.loads(Case.open(cid).resolve_inside(layout.proof_spec_rel("Harbour strike")).read_text("utf-8"))
+    assert event["updated_at"] == spec["updated_at"]
+
+    assert source["links"] == [{"url": "https://t.me/harbour_watch/42"}]
+    assert source["media"] == {"sha256": photo["sha256"], "mime": "image/png", "filename": "photo.png"}
+    assert source["title"] == "photo"
+    for absent in ("capture_device", "publisher", "graphic", "license"):
+        assert absent not in source
+    for absent in ("confidence",):
+        assert absent not in event["location"]
+
+
+def test_the_case_holds_its_proofs_and_their_sources(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    _upload(client, cid, "unused.png", _png((90, 90, 90)))  # material of no proof stays out
+    document = _export(client, cid)
+    [case] = document["cases"]
+    manifest = Case.open(cid).read()
+    assert case["title"] == "Harbour"
+    assert case["created_at"] == manifest["created_at"]
+    assert case["updated_at"] == Case.open(cid).updated_at()
+    assert case["authors"] == [{"name": "@analyst"}]
+    assert case["events"] == [{"id": event["id"]} for event in document["events"]]
+    assert case["sources"] == [{"id": source["id"]} for source in document["sources"]]
+    assert len(document["sources"]) == 1
+    for absent in ("description", "license"):
+        assert absent not in case
+
+
+def test_a_proof_with_no_checked_point_or_no_file_is_not_an_event(client):
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png())
+    _proof(client, cid, "Still looking", {"panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}]})
+    _proof(client, cid, "Unchecked", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "coords": {"lat": 10.0, "lon": 20.0, "proposed": True},
+    })
+    _proof(client, cid, "Pasted only", {"panels": [], "coordsText": "10, 20"})
+
+    for name, words in (("Still looking", osa.NOT_LOCATED), ("Unchecked", osa.NOT_LOCATED),
+                        ("Pasted only", osa.NO_SOURCE)):
+        res = client.get(f"/api/cases/{cid}/osa", params={"proof": name})
+        assert (res.status_code, res.json()["detail"]) == (422, words), name
+    assert client.get(f"/api/cases/{cid}/osa", params={"proof": "Nowhere"}).status_code == 404
+    assert client.get(f"/api/cases/{cid}/osa", params={"proof": "../../case"}).status_code == 404
+
+    document = _export(client, cid)
+    assert document["events"] == []
+    assert "events" not in document["cases"][0]
+
+
+@pytest.mark.parametrize(("stated", "zone", "written"), [
+    ("2026-03-14", "Europe/Kyiv", "2026-03-14"),
+    ("2026-03", "Europe/Kyiv", "2026-03"),
+    ("2026-03-14~", "Europe/Kyiv", "2026-03-14~"),
+    ("2026-03-14/2026-03-16", "Europe/Kyiv", "2026-03-14/2026-03-16"),
+    ("2026-03-14T08:30:00Z", "Europe/Kyiv", "2026-03-14T08:30:00Z"),
+    ("2026-03-14T08:30:00+05:30", "Europe/Kyiv", "2026-03-14T08:30:00+05:30"),
+    # a wall clock takes the zone's offset on that day, summer time included
+    ("2026-03-14T08:30:00", "Europe/Kyiv", "2026-03-14T08:30:00+02:00"),
+    ("2026-07-14T08:30:00", "Europe/Kyiv", "2026-07-14T08:30:00+03:00"),
+    ("2026-07-14T08:30:00.25", "America/New_York", "2026-07-14T08:30:00.25-04:00"),
+    ("2026-03-14T08:00:00/2026-03-14T09:00:00", "Asia/Aden", "2026-03-14T08:00:00+03:00/2026-03-14T09:00:00+03:00"),
+    # no zone: the day it names, which is how OSA reads a date with no time
+    ("2026-03-14T08:30:00", None, "2026-03-14"),
+    ("not a date", "UTC", None),
+])
+def test_a_stated_date_as_osa_writes_it(stated, zone, written):
+    assert osa.osa_time(stated, zone) == written
+    if written:
+        assert _time_value(written)
+
+
+def test_an_instant_is_stated_with_the_zone_it_was_read_in(client):
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png())
+    _proof(client, cid, "Night", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "coordsText": "15.35, 44.2", "when": "2026-03-14T21:10:00", "whenZone": "UTC",
+    })
+    [event] = _export(client, cid, proof="Night")["events"]
+    assert event["time"][0]["value"] == "2026-03-14T21:10:00+00:00"
+    assert event["time"][0]["azimut:zone"] == "UTC"
+
+
+def test_where_the_place_is_pinned_rides_on_the_location(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    case = Case.open(cid)
+    place = next(e for e in case.list_entities() if e["type"] == "place" and e["attrs"]["lat"] == 48.8584)
+    square = [[2.294, 48.858], [2.295, 48.858], [2.295, 48.859], [2.294, 48.859], [2.294, 48.858]]
+    case.update_entity(place["id"], {"attrs": {"radius_m": 25, "footprint": {"type": "Polygon", "coordinates": [square]}}})
+    [event] = _export(client, cid, proof="Harbour strike")["events"]
+    assert event["location"]["radius_m"] == 25
+    assert event["location"]["footprint"] == {"type": "Polygon", "coordinates": [square]}
+
+
+def test_an_unnamed_proof_is_titled_by_where_it_stands(client):
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png())
+    saved = _proof(client, cid, "", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}], "coordsText": "15.35, 44.2",
+    })
+    [event] = _export(client, cid, proof=saved["name"])["events"]
+    assert event["title"] == "15.350000, 44.200000"
+
+
+def test_the_derivation_reaches_the_footage_and_keeps_the_frames_out(client):
+    """A collage of two photos: the photos are the sources, the collage the analyst made is not."""
+    _sign(client)
+    cid = _case(client)
+    left = _upload(client, cid, "left.png", _png((10, 10, 10)))
+    right = _upload(client, cid, "right.png", _png((200, 200, 200)))
+    collage = client.post(f"/api/cases/{cid}/inspect/compose", json={
+        "width": 120, "height": 60, "label": "Both",
+        "nodes": [{"src": {"path": left["path"]}, "quad": [[0, 0], [60, 0], [60, 60], [0, 60]]},
+                  {"src": {"path": right["path"]}, "quad": [[60, 0], [120, 0], [120, 60], [60, 60]]}],
+    })
+    assert collage.status_code == 200, collage.text
+    _proof(client, cid, "Both sides", {
+        "panels": [{"id": "p0", "src": collage.json()["item"]["path"], "natural": [120, 60]}],
+        "coordsText": "15.35, 44.2", "when": "2026-03-14",
+    })
+    document = _export(client, cid, proof="Both sides")
+    digests = {source["media"]["sha256"] for source in document["sources"]}
+    assert digests == {left["sha256"], right["sha256"]}
+    [event] = document["events"]
+    assert event["time"][0]["source"] in {source["id"] for source in document["sources"]}
+
+
+@needs_ffmpeg
+def test_moments_ride_on_the_footage_the_proof_states_them_in(client, tmp_path):
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    photo = _upload(client, cid, "photo.png", _png())
+    _proof(client, cid, "Passage", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "coordsText": "15.35, 44.2", "when": "2026-03-14",
+        "scene": {"video": clip["path"], "moments": [{"start": 1.0, "end": 2.5}, {"start": 3.0, "end": None}]},
+    })
+    _proof(client, cid, "Whole", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "coordsText": "15.36, 44.21",
+        "scene": {"video": clip["path"], "moments": []},
+    })
+    document = _export(client, cid, proof="Passage")
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    [event] = document["events"]
+    footage = by_digest[clip["sha256"]]
+    assert {"id": footage, "azimut:moments": [{"start": 1.0, "end": 2.5}, {"start": 3.0, "end": None}]} in event["sources"]
+    assert {"id": by_digest[photo["sha256"]]} in event["sources"]
+    assert event["time"][0]["source"] == footage
+
+    [whole] = _export(client, cid, proof="Whole")["events"]
+    assert all("azimut:moments" not in cited for cited in whole["sources"])
+
+
+def test_a_downloaded_file_says_who_posted_it_when_and_where_it_is_archived(client):
+    _sign(client)
+    cid = _case(client)
+    case = Case.open(cid)
+    scratch = config.workspace_root() / "post.jpg"
+    Image.new("RGB", (40, 30), (1, 2, 3)).save(scratch, "JPEG")
+    filed = media_engine.import_produced_file(case, scratch, "post.jpg", {
+        "type": "download", "url": "https://x.com/port_watch/status/1900", "downloader": "yt-dlp",
+        "uploader": "Port Watch", "extractor": "twitter", "upload_date": "20260314",
+    }, by="import")
+    case.add_entity("bookmark", "Port Watch post", attrs={
+        "url": "https://twitter.com/port_watch/status/1900?s=20",
+        "archive_url": "https://web.archive.org/web/20260315000000/https://x.com/port_watch/status/1900",
+        "archived_at": "2026-03-15T00:00:00Z",
+    }, by="capture-extension")
+    _proof(client, cid, "Quay", {
+        "panels": [{"id": "p0", "src": filed["item"]["path"], "natural": [40, 30]}], "coordsText": "15.35, 44.2",
+    })
+    [source] = _export(client, cid, proof="Quay")["sources"]
+    assert source["publisher"] == {"name": "Port Watch", "platform": "twitter"}
+    assert source["links"] == [{
+        "url": "https://x.com/port_watch/status/1900",
+        "posted_at": "2026-03-14",
+        "archive": {
+            "url": "https://web.archive.org/web/20260315000000/https://x.com/port_watch/status/1900",
+            "provider": "wayback",
+            "archived_at": "2026-03-15T00:00:00Z",
+        },
+    }]
+    assert source["media"]["mime"] == "image/jpeg"
+    assert "capture_device" not in source
+
+
+def test_satellite_imagery_is_the_only_satellite_capture(client):
+    _sign(client)
+    cid = _case(client)
+    client.put("/api/settings/keys", json={"google_js": "AIza.js"})
+    shot = client.post(
+        f"/api/cases/{cid}/satellite/screenshot",
+        files={"image": ("shot.png", _png((40, 80, 40)), "image/png")},
+        data={"lat": "15.35", "lon": "44.2", "zoom": "18", "provider": "google-js"},
+    )
+    assert shot.status_code == 200, shot.text
+    token = client.post("/api/settings/ingest-token").json()["ingest_token"]
+    pages = {
+        "satellite": "https://www.google.com/maps/@15.35,44.2,500m/data=!3m1!1e3",
+        "road map": "https://www.google.com/maps/@15.35,44.2,17z",
+    }
+    taken = {}
+    for shade, (kind, page) in enumerate(pages.items()):
+        res = client.post("/api/ingest/screenshot", headers={"X-Azimut-Token": token},
+                          files={"image": ("shot.png", _png((30, 60, 90 + shade)), "image/png")},
+                          data={"url": page, "lat": "15.35", "lon": "44.2", "zoom": "17", "case_id": cid})
+        assert res.status_code == 200, res.text
+        taken[kind] = res.json()["path"]
+    _proof(client, cid, "From above", {
+        "panels": [{"id": f"p{i}", "src": src, "natural": [64, 48]}
+                   for i, src in enumerate([shot.json()["path"], taken["satellite"], taken["road map"]])],
+        "coordsText": "15.35, 44.2",
+    })
+    document = _export(client, cid, proof="From above")
+    by_path = {
+        entity["attrs"]["sha256"]: entity["attrs"]["path"]
+        for entity in Case.open(cid).list_entities() if entity["type"] == "capture"
+    }
+    device = {by_path[source["media"]["sha256"]]: source.get("capture_device") for source in document["sources"]}
+    assert device == {shot.json()["path"]: "satellite", taken["satellite"]: "satellite", taken["road map"]: None}
+    # each capture keeps the credit it was burned with
+    assert all(source["media"].get("credit") for source in document["sources"])
+    assert any("Google" in source["media"]["credit"] for source in document["sources"])
+    # no date: a capture was taken when the provider flew over, so nothing is observed
+    assert "time" not in document["events"][0]
+
+
+def test_a_street_view_screenshot_is_not_satellite_imagery(client):
+    cid = _case(client)
+    reader = osa._Reader(Case.open(cid), "@analyst")
+    street = "https://www.google.com/maps/@15.35,44.2,3a,75y,90t/data=!3m6!1e1!3m4!1sx!2e0!7i1!8i1"
+    assert reader._from_orbit({}, {"type": "screenshot", "imagery_mode": "satellite", "source_url": street}) is False
+    assert reader._from_orbit({}, {"type": "horizon"}) is False
+    assert reader._from_orbit({}, {"type": "satellite", "provider": "osm"}) is False
+    assert reader._from_orbit({}, {"type": "satellite", "provider": "esri-wayback~12345"}) is True
+    assert reader._from_orbit({}, {"type": "satellite", "provider": "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31"}) is True
+
+
+def test_every_keyed_imagery_provider_is_known_offline(tmp_workspace, monkeypatch):
+    """The export reads imagery off the provider's id without resolving it; a keyed
+    provider added to `tiles.all_providers` must join `osa.KEYED_IMAGERY`."""
+    settings = config.load_settings()
+    settings["api_keys"] = {"mapbox": "pk.x", "google": "AIza", "google_js": "AIza.js", "sentinelhub": "inst"}
+    settings["sentinel1_layer"] = "RADAR"
+    config.save_settings(settings)
+    builtin = {provider.id for provider in tiles.BUILTIN_PROVIDERS}
+    keyed = {provider.id for provider in tiles.all_providers() if provider.id not in builtin and provider.imagery}
+    assert keyed == osa.KEYED_IMAGERY
+
+
+# -- who signs ---------------------------------------------------------------------------
+
+
+def test_an_export_with_nobody_to_sign_it_says_where_the_name_is_set(client):
+    cid, _photo = _harbour(client)
+    for path in (f"/api/cases/{cid}/osa", f"/api/cases/{cid}/osa/package"):
+        res = client.get(path, params={"proof": "Harbour strike"})
+        assert (res.status_code, res.json()["detail"]) == (422, osa.NO_AUTHOR)
+    # a name asked for signs it, and the Settings name signs it once set
+    asked = _export(client, cid, author="Field team")
+    assert asked["events"][0]["authors"] == asked["cases"][0]["authors"] == [{"name": "Field team"}]
+    _sign(client, "@harbour_analyst")
+    assert _export(client, cid)["events"][0]["authors"] == [{"name": "@harbour_analyst"}]
+    assert _export(client, cid, author="Field team")["events"][0]["authors"] == [{"name": "Field team"}]
+
+
+def test_the_settings_and_the_dialog_name_the_same_field():
+    tab = Path("frontend/src/tools/settings/PublishingTab.svelte").read_text(encoding="utf-8")
+    words = Path("frontend/src/lib/osaExport.js").read_text(encoding="utf-8")
+    assert "<h3>On proofs</h3>" in tab
+    assert "<span>Your account handle</span>" in tab
+    assert json.dumps(osa.NO_AUTHOR, ensure_ascii=False) in words
+
+
+# -- the package -------------------------------------------------------------------------
+
+
+def test_the_package_holds_the_document_and_each_file_by_its_digest(client):
+    _sign(client)
+    cid, photo = _harbour(client)
+    res = client.get(f"/api/cases/{cid}/osa/package", params={"proof": "Harbour strike"})
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"] == "application/zip"
+    assert "Harbour%20strike.osa.zip" in res.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(res.content)) as archive:
+        names = archive.namelist()
+        document = json.loads(archive.read(osa.PACKAGE_DOCUMENT))
+        assert_osa(document)
+        png = hashlib.sha256(
+            Case.open(cid).resolve_inside(layout.proof_export_rel("Harbour strike")).read_bytes()
+        ).hexdigest()
+        assert sorted(names) == sorted([osa.PACKAGE_DOCUMENT, f"files/{png}.png", f"files/{photo['sha256']}.png"])
+        named = {source["media"]["sha256"] for source in document["sources"]}
+        named |= {image["sha256"] for event in document["events"] for image in event["proof"]["media"]}
+        for name in names[1:]:
+            digest = name.removeprefix("files/").split(".")[0]
+            assert digest in named
+            assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+
+
+def test_the_package_leaves_out_a_file_whose_bytes_changed(client):
+    _sign(client)
+    cid, photo = _harbour(client)
+    Case.open(cid).resolve_inside(photo["path"]).write_bytes(_png((1, 1, 1)))
+    res = client.get(f"/api/cases/{cid}/osa/package")
+    with zipfile.ZipFile(io.BytesIO(res.content)) as archive:
+        assert f"files/{photo['sha256']}.png" not in archive.namelist()
+        document = json.loads(archive.read(osa.PACKAGE_DOCUMENT))
+    # its digest stays in the document, as OSA allows for a file a package leaves out
+    assert photo["sha256"] in {source["media"]["sha256"] for source in document["sources"]}
+
+
+def test_the_package_is_refused_past_its_bounds(client, monkeypatch):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 100)
+    res = client.get(f"/api/cases/{cid}/osa/package")
+    assert res.status_code == 413
+    assert res.json()["detail"].startswith("These files weigh ")
+    assert res.json()["detail"].endswith("Export without files, or one proof at a time.")
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 10**9)
+    monkeypatch.setattr(osa, "MAX_PACKAGE_FILES", 1)
+    assert client.get(f"/api/cases/{cid}/osa/package").status_code == 413
+    # the document alone is never refused for its files
+    assert client.get(f"/api/cases/{cid}/osa").status_code == 200
+
+
+# -- the full case -----------------------------------------------------------------------
+
+
+def test_the_full_case_exports_and_validates(client):
+    """Every tool's artifact in one case: the export reads past what it does not map."""
+    import fullcase
+
+    _sign(client)
+    full = fullcase.build_full_case(client)
+    document = _export(client, full.case_id)
+    assert document["cases"][0]["title"] == "Full case"
+    # its proofs state no point, so none is an event; a located one on its photo is
+    _proof(client, full.case_id, "Located", {
+        "panels": [{"id": "p0", "src": full.photo, "natural": [80, 60]},
+                   {"id": "p1", "src": full.collage, "natural": [200, 120]},
+                   {"id": "p2", "src": full.capture, "natural": [80, 60]}],
+        "coordsText": "48.8584, 2.2945", "when": "2026-03-14",
+    })
+    document = _export(client, full.case_id)
+    [event] = document["events"]
+    assert event["title"] == "Located"
+    package = client.get(f"/api/cases/{full.case_id}/osa/package")
+    assert package.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
+        assert_osa(json.loads(archive.read(osa.PACKAGE_DOCUMENT)))
+        assert len(archive.namelist()) == 1 + len({s["media"]["sha256"] for s in document["sources"]}) + 1

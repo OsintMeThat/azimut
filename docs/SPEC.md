@@ -251,6 +251,7 @@ proof for publication.
 | ✅ **Post** | Geo Report renamed: saves itself, keeps drafts, ready and posted posts, makes five kinds of post and video threads in four orders, previews them as X or Bluesky shows them. |
 | ✅ **Motion and accent colour** | Menus, dialogs, toasts, tabs and the rail move briefly and quietly (never a map, a globe or a timeline), and Settings › General picks one of eleven accent colours for the interface. |
 | ✅ **One-click update** | Download new versions automatically, in the pop-up or Settings, fetches each signed release, checks and tries it; Install and restart swaps it in, the old one kept. |
+| ✅ **OSA export** | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, with its files in a `.osa.zip` on request. |
 
 ---
 

@@ -1192,7 +1192,7 @@ remembered per workspace for the current session. Reloading restores the default
 The switcher creates, renames, opens and deletes cases. The menu leads with the
 list, since switching is what it is opened for: search on top, cases and scratch
 sessions in one scrolling list, and every action in a one-line footer — **New
-case** labelled, then import, open folder, export and close as icons, each with
+case** labelled, then import, open folder, export, Export OSA and close as icons, each with
 its tooltip. The Case Doctor shield sits with those case-level actions. A case
 whose database cannot be opened stays in the list with **Needs attention** and
 its own Doctor button, so repairing it does not require opening it first.
@@ -1201,6 +1201,13 @@ Five stacked verbs no longer push the list below the fold.
 starts a durable job, then downloads the `.azimut.zip` through the browser.
 Optional password protection downloads `.azimut.enc`; the dialog states once
 that a lost password cannot be recovered.
+
+**Export OSA**, beside it, saves the case's proofs as an OSA document other geolocation
+tools read (`<case>.osa.json`), or with **With files** a `.osa.zip` holding them, and says
+the files can carry metadata about who filmed. It is signed with Settings › Publishing ›
+On proofs › Your account handle; without one the dialog names that field, step by step,
+and opens Settings on it. Geo Proof's ⋯ exports the proof open the same way.
+[OSA.md](OSA.md) is the mapping.
 
 **Import case** opens the browser's file picker for `.zip` and `.enc`, uploads
 the selected bundle for a pre-flight check, and shows its case name, size,
@@ -4883,6 +4890,9 @@ beside the search narrows the list to one video or to the proofs on no video. A 
 photos reads as it always did. The list says it for every proof in one pass on the server
 (`GET /cases/{id}/proofs`, `engine/scenes.proof_slides`): about 140 ms for 300 proofs on
 three videos, 50 of them for the slides.
+
+**Export OSA…** is in the header's ⋯ once the proof open is saved: the proof as last saved,
+as one OSA event and its sources (see the case switcher).
 
 **Delete** is in the header's ⋯ once the proof open is saved, with **Show in Inspect** for
 a proof of a video, in a slide's menu, and on each row of the Open list. It asks one question everywhere,

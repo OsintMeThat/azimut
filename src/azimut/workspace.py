@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import threading
@@ -64,6 +65,11 @@ LAYOUT_SCHEMA = 9
 #: and saved comparisons stood on the map.
 WORK_SCHEMA = 10
 CASE_SCHEMA = 11
+
+#: The manifest key holding the case's OSA id (`Case.osa_id`), and the shape OSA gives
+#: an id: a lowercase RFC 9562 UUID.
+OSA_ID_KEY = "osa_id"
+_OSA_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 # from_version -> function(data) returning data reshaped for from_version + 1.
 # The runner (Case.migrate) owns stamping the new schema number, so a migration
@@ -1267,6 +1273,23 @@ class Case(CaseStore):
                 data["link_pass"] = {**mark, "again": [*again, entity_id]}
                 self._write_json(data)
             return True
+
+    # -- its OSA identity -----------------------------------------------------
+    #
+    # The id an OSA export gives the case (`engine/osa.py`). The case's own id is its
+    # folder name, which a rename changes, so a random UUID is minted on the first
+    # export and kept in the manifest, which a bundle carries to another machine.
+
+    def osa_id(self) -> str:
+        with self._lock:
+            data = self.read()
+            held = data.get(OSA_ID_KEY)
+            if isinstance(held, str) and _OSA_UUID.fullmatch(held.lower()):
+                return held.lower()
+            minted = str(uuid.uuid4())
+            data[OSA_ID_KEY] = minted
+            self._write_json(data)
+            return minted
 
 
 

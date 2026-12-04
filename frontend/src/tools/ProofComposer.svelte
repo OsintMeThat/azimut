@@ -35,6 +35,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import FloatingMenu from '../components/FloatingMenu.svelte';
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
+  import OsaExport from '../components/OsaExport.svelte';
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
   import ProofToolbar from './proof/ProofToolbar.svelte';
   import ProofCanvas from './proof/ProofCanvas.svelte';
@@ -7410,6 +7411,8 @@
 
   // The header's ⋯ for the proof open, and the menu it holds.
   let proofMenu = $state(null);
+  // Export OSA, open from that menu: the saved proof as an event other tools read.
+  let osaOpen = $state(false);
 
   /** Show the proof open in Inspect, on its passage: what a slide's menu does. */
   function showInInspect() {
@@ -8095,10 +8098,19 @@
           <Icon name="inspect" size={14} /><span class="fm-grow">Show in Inspect</span></button>
         <div class="fm-sep"></div>
       {/if}
+      <button type="button" class="fm-item" title="Save it as an OSA document, the format other geolocation tools read"
+        onclick={() => { proofMenu = null; osaOpen = true; }}>
+        <Icon name="external" size={14} /><span class="fm-grow">Export OSA…</span></button>
+      <div class="fm-sep"></div>
       <button type="button" class="fm-item danger" title="Send it to the Trash, from where it can be restored"
         onclick={() => { proofMenu = null; askDelete({ name: savedName, title: openLabel(), video: sceneOwned }); }}>
         <Icon name="trash" size={14} /><span class="fm-grow">Delete…</span></button>
     </FloatingMenu>
+  {/if}
+
+  {#if osaOpen && savedName && caseState.current}
+    <OsaExport caseId={caseState.current.id} proof={savedName} name={savedName} stale={dirty}
+      onclose={() => (osaOpen = false)} />
   {/if}
 
   {#if kinWords}
