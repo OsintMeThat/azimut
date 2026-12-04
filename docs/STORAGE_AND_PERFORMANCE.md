@@ -228,7 +228,7 @@ carry enough information to detect staleness.
 
 | Data | Owner | Notes |
 |---|---|---|
-| Case name, storage version, to-do lists, work folder, link-pass mark, OSA id | `case.json` | Small manifest, atomically replaced; the mark is how far the link pass has read; the OSA id is minted on the first OSA export |
+| Case name, storage version, to-do lists, work folder, link-pass mark, OSA id | `case.json` | Small manifest, atomically replaced; the mark is how far the link pass has read; the OSA id is minted by the first OSA export that succeeds, and kept in `case.db` too so a restored manifest keeps it |
 | Entities, links and folders | `case.db` | Transactional and versioned |
 | Entity photo galleries | `case.db` (`entity_images`) | Ordered private photos or Media references, with one primary |
 | Private entity photo bytes | `.data/entity-images/` | Bounded JPEG plus dedicated thumbnail; never indexed as media |
