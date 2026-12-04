@@ -251,7 +251,6 @@ proof for publication.
 | ✅ **Post** | Geo Report renamed: saves itself, keeps drafts, ready and posted posts, makes five kinds of post and video threads in four orders, previews them as X or Bluesky shows them. |
 | ✅ **Motion and accent colour** | Menus, dialogs, toasts, tabs and the rail move briefly and quietly (never a map, a globe or a timeline), and Settings › General picks one of eleven accent colours for the interface. |
 | ✅ **One-click update** | Download new versions automatically, in the pop-up or Settings, fetches each signed release, checks and tries it; Install and restart swaps it in, the old one kept. |
-| ✅ **OSA export** | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, with its files in a `.osa.zip` on request. |
 
 ---
 
@@ -267,6 +266,7 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
 | **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
+| **OSA export** (0.3.5) | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
