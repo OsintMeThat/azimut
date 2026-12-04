@@ -13,9 +13,9 @@ entity id, so it survives a rename of the case, which changes its folder, and of
 proof or the file, which keeps its entity. Two exports of one proof say the same thing
 under the same ids, and a receiver updates rather than duplicates.
 
-**Nothing here reaches the network.** Whether a capture is satellite imagery is read
-off the provider's id against the registry the app ships (`tiles.BUILTIN_PROVIDERS`),
-never by resolving the provider, which may read a release list.
+**Nothing here reaches the network.** Whether a capture was taken from orbit is read
+off the provider id it recorded (`ORBITAL`), never by resolving the provider, which may
+read a release list.
 
 The package (`.osa.zip`) is written as it is sent, a file at a time, so a case of
 videos never sits in memory; it is bounded in bytes and in files before a byte goes.
@@ -36,11 +36,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, cast
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from .. import __version__, config, layout
 from ..workspace import Case, CaseError
-from . import copernicus_credit, localtime, mapsites, satellite, scenes, sentinel, temporal, tiles
+from . import cloudless, copernicus_credit, localtime, satellite, scenes, sentinel, temporal
 from . import links as link_engine
 from .urltitles import AddressIndex
 
@@ -69,10 +69,11 @@ NO_AUTHOR = "An OSA export needs an author: set Your account handle in Settings 
 NOT_LOCATED = "This proof states no checked point yet, and an OSA event needs one."
 NO_SOURCE = "This proof rests on no file of the case, and an OSA event cites at least one."
 
-#: The keyed providers `tiles.all_providers` adds once their key is set: all imagery.
-#: Listed rather than resolved, since resolving one reads settings and may read the
-#: network; `tests/test_osa_export.py` fails when that list gains one this does not know.
-KEYED_IMAGERY = frozenset({"mapbox-satellite", "google-satellite", "google-js", "sentinel2", sentinel.RADAR_ID})
+#: The providers whose every pixel was taken from orbit, by base id: Sentinel-2 and its
+#: dated or scripted variants, the Sentinel-1 radar layer, and EOX's Sentinel-2 cloudless.
+#: Read off the id a capture recorded, never by resolving the provider, which reads
+#: settings and may read the network.
+ORBITAL = frozenset({"sentinel2", sentinel.RADAR_ID, cloudless.BASE_ID})
 
 #: Media types by extension, for the formats a case holds, so the three systems agree:
 #: `mimetypes` reads the Windows registry there, and older Pythons lack some of these.
@@ -85,6 +86,8 @@ _MIME = {
 }
 _MIME_SHAPE = re.compile(r"[a-z]+/[A-Za-z0-9][A-Za-z0-9.+_-]*")
 _SUFFIX = re.compile(r"\.[a-z0-9]{1,8}")
+#: OSA's `url` pattern (common.schema.json): http or https, a host, no whitespace.
+_URL = re.compile(r"https?://[^\s/?#]+[^\s]*")
 
 #: Archive services OSA names, by host. Any other archive is `other`.
 _ARCHIVES = {
@@ -292,12 +295,13 @@ class _Reader:
         self.author = author
         self.case_uuid = case.osa_id()
         self.refusal = ""
+        #: When the case last changed, which every graph write moves.
+        self.case_changed = case.updated_at()
         self._entities: dict[str, dict[str, Any] | None] = {}
         self._links: dict[str, list[dict[str, Any]]] = {}
         self._sources: dict[str, dict[str, Any]] = {}  # entity id -> entity, in citation order
         self._files: dict[str, Packed] = {}  # sha256 -> the file a package carries for it
         self._addresses: AddressIndex | None = None
-        self._settings: dict[str, Any] | None = None
 
     # -- ids
 
@@ -356,13 +360,14 @@ class _Reader:
         """The event a proof states, or None when it cannot state one (`refusal` says why)."""
         self.refusal = ""
         attrs = proof.get("attrs") or {}
-        points = [
-            point for point in satellite.proof_points(self.case, proof["id"], satellite.spec_points(spec))
-            if not point.get("proposed")
-        ]
-        if not points:
+        stated = satellite.proof_points(self.case, proof["id"], satellite.spec_points(spec))
+        # The first point is the conclusion and nothing else takes its rank: one nobody
+        # checked leaves the proof unlocated, rather than handing the location to the
+        # next point, a camera included. A later peer nobody checked is only dropped.
+        if not stated or stated[0].get("proposed"):
             self.refusal = NOT_LOCATED
             return None
+        points = [stated[0], *(point for point in stated[1:] if not point.get("proposed"))]
         material = [entity for entity in self._behind(proof["id"]) if self._is_source(entity)]
         footage, moments = self._footage(spec, material)
         cited = list(material)
@@ -393,13 +398,23 @@ class _Reader:
             event["time"] = [when]
         event["sources"] = [self._citation(entity, footage, moments) for entity in cited]
         event["authors"] = [{"name": self.author}]
-        event["updated_at"] = _instant(spec.get("updated_at")) or _instant(
-            (proof.get("provenance") or {}).get("at")) or _now()
+        # The spec moves on a save only, where Details edits the date and the sentence and
+        # a place's precision is edited on the place: the case's last change covers those.
+        # Saying it changed when it did not costs a reader a look; the other way, an update.
+        event["updated_at"] = _latest(
+            spec.get("updated_at"), (proof.get("provenance") or {}).get("at"), self.case_changed,
+        )
         reasoning = self._proof(proof, spec, points, footage_id)
         if reasoning:
             event["proof"] = reasoning
+        # The camera is a proof point when there is footage it filmed; with none to name,
+        # OSA cannot hold it there, and it stays a peer that says it was the camera.
         others = [
-            {"lat": point["lat"], "lng": point["lon"], **({"label": point["label"]} if point["label"] else {})}
+            {
+                "lat": point["lat"], "lng": point["lon"],
+                **({"label": point["label"]} if point["label"] else {}),
+                **({"pov": True} if point.get("pov") else {}),
+            }
             for point in points[1:]
             if not (point.get("pov") and footage_id)
         ]
@@ -606,30 +621,14 @@ class _Reader:
         return None
 
     def _from_orbit(self, attrs: dict[str, Any], origin: dict[str, Any]) -> bool:
-        """Whether a capture is satellite imagery: a tile provider that serves imagery,
-        or a screenshot of a map site its address says shows satellite imagery. A street
-        map, Street View or a rendered terrain is not."""
-        kind = origin.get("type")
-        if kind == "satellite":
-            return self._imagery(str(origin.get("provider") or attrs.get("provider") or ""))
-        if kind == "screenshot" and origin.get("imagery_mode") == "satellite":
-            parsed = mapsites.parse_map_url(str(origin.get("source_url") or attrs.get("source_url") or ""))
-            return parsed is None or parsed.get("view_kind") != mapsites.VIEW_STREET
-        return False
-
-    def _imagery(self, provider_id: str) -> bool:
-        base = provider_id.partition(sentinel.VARIANT_SEP)[0]
-        for provider in tiles.BUILTIN_PROVIDERS:
-            if provider.id == base:
-                return provider.imagery
-        if base in KEYED_IMAGERY:
-            return True
-        if self._settings is None:
-            self._settings = config.load_settings()
-        for entry in self._settings.get("tile_providers") or []:
-            if isinstance(entry, dict) and entry.get("id") == base:
-                return bool(entry.get("imagery", True))
-        return False  # a provider this installation no longer knows: not claimed
+        """Whether a capture was taken from orbit: one the app drew from a satellite's
+        own layer (`ORBITAL`). Esri, Wayback, Mapbox and Google serve mosaics that turn
+        aerial at high zoom, and OSA counts an aircraft apart, so their captures and every
+        map site's screenshot say nothing: OSA reads that as unknown."""
+        if origin.get("type") != "satellite":
+            return False
+        provider = str(origin.get("provider") or attrs.get("provider") or "")
+        return provider.partition(sentinel.VARIANT_SEP)[0] in ORBITAL
 
     # -- the document
 
@@ -660,7 +659,7 @@ class _Reader:
         created = _instant(manifest.get("created_at"))
         if created:
             made["created_at"] = created
-        made["updated_at"] = _instant(self.case.updated_at()) or _instant(manifest.get("updated_at")) or _now()
+        made["updated_at"] = _latest(self.case_changed, manifest.get("updated_at"), manifest.get("created_at"))
         made["origin"] = {"tool": TOOL}
         return made
 
@@ -789,17 +788,18 @@ def _archive(url: Any, at: Any) -> dict[str, Any] | None:
 
 
 def _address(value: Any) -> str | None:
-    """An absolute http(s) address with no space in it, as OSA takes one."""
+    """An absolute http(s) address as OSA's url pattern takes one, its scheme lowercased
+    (`HTTPS://` names the same page, and the pattern refuses it); None for anything else."""
     if not isinstance(value, str):
         return None
-    text = value.strip()
     try:
-        parts = urlsplit(text)
+        parts = urlsplit(value.strip())
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or not parts.hostname or re.search(r"\s", text):
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
-    return text
+    text = urlunsplit(parts._replace(scheme=parts.scheme.lower()))
+    return text if _URL.fullmatch(text) else None
 
 
 def _sha256(value: Any) -> str | None:
@@ -833,6 +833,12 @@ def _instant(value: Any) -> str | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _latest(*moments: Any) -> str:
+    """The latest of these stored moments as an RFC 3339 instant, now when none reads."""
+    read = [stamp for stamp in (_instant(moment) for moment in moments) if stamp]
+    return max(read) if read else _now()
 
 
 def _now() -> str:

@@ -63,7 +63,7 @@ A single proof's document has no `cases[]`: it is a standalone event.
 | `proof.text` | the proof's description (its notes in Details) |
 | `proof.media[]` | the rendered proof picture: `sha256`, `image/png`, its imagery credits as `credit` |
 | `proof.points[]` | the POV point, `role: camera`, `source` the footage it was filmed from |
-| `azimut:points` | points 2 to N, peers of the conclusion: `{lat, lng, label?}`. Never `landmark` or `candidate` |
+| `azimut:points` | points 2 to N, peers of the conclusion: `{lat, lng, label?, pov?}`. Never `landmark` or `candidate`. A POV point with no footage to name as its `source` stays here with `pov: true` |
 | `origin` | `{tool: "azimut"}` |
 
 A proof with no checked point, or resting on no file the case holds, cannot be an event
@@ -98,7 +98,7 @@ capture. The frames, crops and collages the analyst made are not sources.
 | `media.sha256`, `mime` | the file's digest and type |
 | `media.filename` | the name it was imported with, else its name in the case |
 | `media.credit` | a capture's credit, as burned in |
-| `capture_device` | `satellite` for satellite imagery only: an imagery provider, or a screenshot whose address says satellite. A street map, Street View or a terrain render is not |
+| `capture_device` | `satellite` only for a capture taken from orbit: Sentinel-2 and its variants, the Sentinel-1 radar layer, EOX's Sentinel-2 cloudless. Esri, Wayback, Mapbox and Google are mosaics that turn aerial at high zoom, and a map site's screenshot is whatever the site drew, so those say nothing, which OSA reads as unknown |
 | `publisher` | the downloader's uploader as `name`, its extractor as `platform` |
 | `title` | the file's name in the case |
 | `origin` | `{tool: "azimut"}` |

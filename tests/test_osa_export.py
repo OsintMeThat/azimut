@@ -272,7 +272,7 @@ def test_one_proof_is_a_standalone_event(client):
     assert picture == {"sha256": hashlib.sha256(png).hexdigest(), "mime": "image/png"}
     assert event["origin"] == {"tool": "azimut"}
     spec = json.loads(Case.open(cid).resolve_inside(layout.proof_spec_rel("Harbour strike")).read_text("utf-8"))
-    assert event["updated_at"] == spec["updated_at"]
+    assert event["updated_at"] >= spec["updated_at"]
 
     assert source["links"] == [{"url": "https://t.me/harbour_watch/42"}]
     assert source["media"] == {"sha256": photo["sha256"], "mime": "image/png", "filename": "photo.png"}
@@ -292,7 +292,7 @@ def test_the_case_holds_its_proofs_and_their_sources(client):
     manifest = Case.open(cid).read()
     assert case["title"] == "Harbour"
     assert case["created_at"] == manifest["created_at"]
-    assert case["updated_at"] == Case.open(cid).updated_at()
+    assert case["updated_at"] >= Case.open(cid).updated_at()
     assert case["authors"] == [{"name": "@analyst"}]
     assert case["events"] == [{"id": event["id"]} for event in document["events"]]
     assert case["sources"] == [{"id": source["id"]} for source in document["sources"]]
@@ -311,9 +311,15 @@ def test_a_proof_with_no_checked_point_or_no_file_is_not_an_event(client):
         "coords": {"lat": 10.0, "lon": 20.0, "proposed": True},
     })
     _proof(client, cid, "Pasted only", {"panels": [], "coordsText": "10, 20"})
+    # left for Later in the check dialog: the conclusion unchecked, the camera checked
+    _proof(client, cid, "Later", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "points": [{"coords": "15.35, 44.2", "proposed": True}, {"coords": "15.36, 44.21", "pov": True}],
+        "coordsText": "15.35, 44.2",
+    })
 
     for name, words in (("Still looking", osa.NOT_LOCATED), ("Unchecked", osa.NOT_LOCATED),
-                        ("Pasted only", osa.NO_SOURCE)):
+                        ("Later", osa.NOT_LOCATED), ("Pasted only", osa.NO_SOURCE)):
         res = client.get(f"/api/cases/{cid}/osa", params={"proof": name})
         assert (res.status_code, res.json()["detail"]) == (422, words), name
     assert client.get(f"/api/cases/{cid}/osa", params={"proof": "Nowhere"}).status_code == 404
@@ -322,6 +328,21 @@ def test_a_proof_with_no_checked_point_or_no_file_is_not_an_event(client):
     document = _export(client, cid)
     assert document["events"] == []
     assert "events" not in document["cases"][0]
+
+
+def test_a_peer_nobody_checked_is_dropped_and_the_conclusion_holds(client):
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png())
+    _proof(client, cid, "Checked first", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}],
+        "points": [{"coords": "15.35, 44.2"}, {"coords": "15.36, 44.21", "proposed": True},
+                   {"coords": "15.37, 44.22", "label": "impact 2"}],
+        "coordsText": "15.35, 44.2",
+    })
+    [event] = _export(client, cid, proof="Checked first")["events"]
+    assert event["location"] == {"lat": 15.35, "lng": 44.2}
+    assert event["azimut:points"] == [{"lat": 15.37, "lng": 44.22, "label": "impact 2"}]
 
 
 @pytest.mark.parametrize(("stated", "zone", "written"), [
@@ -369,6 +390,70 @@ def test_where_the_place_is_pinned_rides_on_the_location(client):
     [event] = _export(client, cid, proof="Harbour strike")["events"]
     assert event["location"]["radius_m"] == 25
     assert event["location"]["footprint"] == {"type": "Polygon", "coordinates": [square]}
+
+
+def test_a_camera_with_no_footage_to_name_stays_a_peer_marked_pov(client):
+    """A proof on a capture alone: OSA's camera point needs the footage it filmed, so the
+    point stays under `azimut:points`, saying it was the camera."""
+    _sign(client)
+    cid = _case(client)
+    client.put("/api/settings/keys", json={"google_js": "AIza.js"})
+    shot = client.post(
+        f"/api/cases/{cid}/satellite/screenshot",
+        files={"image": ("shot.png", _png((40, 80, 40)), "image/png")},
+        data={"lat": "15.35", "lon": "44.2", "zoom": "18", "provider": "google-js"},
+    )
+    assert shot.status_code == 200, shot.text
+    _proof(client, cid, "Overhead", {
+        "panels": [{"id": "p0", "src": shot.json()["path"], "natural": [64, 48]}],
+        "points": [{"coords": "15.35, 44.2"}, {"coords": "15.36, 44.21", "label": "rooftop", "pov": True}],
+        "coordsText": "15.35, 44.2",
+    })
+    [event] = _export(client, cid, proof="Overhead")["events"]
+    assert event["azimut:points"] == [{"lat": 15.36, "lng": 44.21, "label": "rooftop", "pov": True}]
+    assert "points" not in event.get("proof", {})
+
+
+def _age_the_spec(cid: str, name: str) -> None:
+    """The proof's spec as if saved long ago, so a later change has to show."""
+    path = Case.open(cid).resolve_inside(layout.proof_spec_rel(name))
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**spec, "updated_at": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+
+
+def test_an_edit_in_details_moves_the_event_on(client):
+    """Details edits the date and the sentence on the entity, never the spec."""
+    _sign(client)
+    cid, _photo = _harbour(client)
+    _age_the_spec(cid, "Harbour strike")
+    proof = Case.open(cid).find_entity(attr="spec", value=layout.proof_spec_rel("Harbour strike"))
+    res = client.patch(f"/api/cases/{cid}/entities/{proof['id']}",
+                       json={"attrs": {"when": "2026-03-15", "notes": "Edited in Details."}})
+    assert res.status_code == 200, res.text
+    [event] = _export(client, cid, proof="Harbour strike")["events"]
+    assert event["time"][0]["value"] == "2026-03-15"
+    assert event["proof"]["text"] == "Edited in Details."
+    assert event["updated_at"] > "2020-01-01T00:00:00Z"
+    assert event["updated_at"] == Case.open(cid).updated_at()
+
+
+def test_a_precision_edit_on_the_place_moves_the_event_on(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    _age_the_spec(cid, "Harbour strike")
+    case = Case.open(cid)
+    place = next(e for e in case.list_entities() if e["type"] == "place" and e["attrs"]["lat"] == 48.8584)
+    case.update_entity(place["id"], {"attrs": {"radius_m": 100}})
+    [event] = _export(client, cid, proof="Harbour strike")["events"]
+    assert event["location"]["radius_m"] == 100
+    assert event["updated_at"] > "2020-01-01T00:00:00Z"
+
+
+def test_a_case_never_changed_before_it_was_made(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    [case] = _export(client, cid)["cases"]
+    assert case["updated_at"] >= case["created_at"]
 
 
 def test_an_unnamed_proof_is_titled_by_where_it_stands(client):
@@ -466,16 +551,42 @@ def test_a_downloaded_file_says_who_posted_it_when_and_where_it_is_archived(clie
     assert "capture_device" not in source
 
 
-def test_satellite_imagery_is_the_only_satellite_capture(client):
+def test_an_address_written_in_capitals_is_written_as_osa_takes_it(client):
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png())
+    case = Case.open(cid)
+    entity = case.find_entity(attr="path", value=photo["path"])
+    case.update_entity(entity["id"], {"attrs": {
+        "source_url": "HTTPS://t.me/x/42",
+        "archive_url": "HTTP://Archive.ph/AbC12", "archived_at": "2026-03-15T00:00:00Z",
+    }})
+    _proof(client, cid, "Capitals", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}], "coordsText": "15.35, 44.2",
+    })
+    [source] = _export(client, cid, proof="Capitals")["sources"]
+    assert source["links"] == [{
+        "url": "https://t.me/x/42",
+        "archive": {"url": "http://Archive.ph/AbC12", "provider": "archive_today", "archived_at": "2026-03-15T00:00:00Z"},
+    }]
+    # what still is not an address OSA takes is left out, never written
+    assert osa._address("https://") is None
+    assert osa._address("ftp://example.org/a") is None
+    assert osa._address("https://example.org/a b") is None
+
+
+def test_only_a_capture_taken_from_orbit_says_satellite(client):
+    """Esri, Wayback, Mapbox and Google are mosaics that turn aerial at high zoom, and a
+    map site's screenshot is whatever the site drew: only a satellite's own layer says so."""
     _sign(client)
     cid = _case(client)
     client.put("/api/settings/keys", json={"google_js": "AIza.js"})
-    shot = client.post(
+    mosaic = client.post(
         f"/api/cases/{cid}/satellite/screenshot",
         files={"image": ("shot.png", _png((40, 80, 40)), "image/png")},
         data={"lat": "15.35", "lon": "44.2", "zoom": "18", "provider": "google-js"},
     )
-    assert shot.status_code == 200, shot.text
+    assert mosaic.status_code == 200, mosaic.text
     token = client.post("/api/settings/ingest-token").json()["ingest_token"]
     pages = {
         "satellite": "https://www.google.com/maps/@15.35,44.2,500m/data=!3m1!1e3",
@@ -488,18 +599,26 @@ def test_satellite_imagery_is_the_only_satellite_capture(client):
                           data={"url": page, "lat": "15.35", "lon": "44.2", "zoom": "17", "case_id": cid})
         assert res.status_code == 200, res.text
         taken[kind] = res.json()["path"]
+    # a Sentinel-2 pass, filed as the satellite tab files one
+    pass_ = media_engine.import_image(
+        Case.open(cid), Image.new("RGB", (64, 48), (90, 60, 30)), "s2.png",
+        {"type": "satellite", "provider": "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31",
+         "attribution": "Contains modified Copernicus Sentinel data", "imagery_date": "2026-05-12"},
+        by="satellite", entity_type="capture", extra_attrs={"lat": 15.35, "lon": 44.2}, title="Sentinel pass",
+        dedupe=False,
+    )["item"]["path"]
+    files = [mosaic.json()["path"], taken["satellite"], taken["road map"], pass_]
     _proof(client, cid, "From above", {
-        "panels": [{"id": f"p{i}", "src": src, "natural": [64, 48]}
-                   for i, src in enumerate([shot.json()["path"], taken["satellite"], taken["road map"]])],
+        "panels": [{"id": f"p{i}", "src": src, "natural": [64, 48]} for i, src in enumerate(files)],
         "coordsText": "15.35, 44.2",
     })
     document = _export(client, cid, proof="From above")
-    by_path = {
+    by_digest = {
         entity["attrs"]["sha256"]: entity["attrs"]["path"]
         for entity in Case.open(cid).list_entities() if entity["type"] == "capture"
     }
-    device = {by_path[source["media"]["sha256"]]: source.get("capture_device") for source in document["sources"]}
-    assert device == {shot.json()["path"]: "satellite", taken["satellite"]: "satellite", taken["road map"]: None}
+    device = {by_digest[source["media"]["sha256"]]: source.get("capture_device") for source in document["sources"]}
+    assert device == {files[0]: None, files[1]: None, files[2]: None, pass_: "satellite"}
     # each capture keeps the credit it was burned with
     assert all(source["media"].get("credit") for source in document["sources"])
     assert any("Google" in source["media"]["credit"] for source in document["sources"])
@@ -507,27 +626,32 @@ def test_satellite_imagery_is_the_only_satellite_capture(client):
     assert "time" not in document["events"][0]
 
 
-def test_a_street_view_screenshot_is_not_satellite_imagery(client):
+def test_orbital_is_read_off_the_provider_id(client):
     cid = _case(client)
     reader = osa._Reader(Case.open(cid), "@analyst")
+    orbital = ["sentinel2", "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31", "sentinel1~2026-05-12",
+               "s2cloudless~2024"]
+    for provider in orbital:
+        assert reader._from_orbit({}, {"type": "satellite", "provider": provider}) is True, provider
+    for provider in ["esri-world-imagery", "esri-wayback~12345", "mapbox-satellite", "google-satellite",
+                     "google-js", "osm", "my-own-tiles", ""]:
+        assert reader._from_orbit({}, {"type": "satellite", "provider": provider}) is False, provider
     street = "https://www.google.com/maps/@15.35,44.2,3a,75y,90t/data=!3m6!1e1!3m4!1sx!2e0!7i1!8i1"
     assert reader._from_orbit({}, {"type": "screenshot", "imagery_mode": "satellite", "source_url": street}) is False
+    assert reader._from_orbit({}, {"type": "screenshot", "imagery_mode": "satellite", "site": "copernicus-browser"}) is False
     assert reader._from_orbit({}, {"type": "horizon"}) is False
-    assert reader._from_orbit({}, {"type": "satellite", "provider": "osm"}) is False
-    assert reader._from_orbit({}, {"type": "satellite", "provider": "esri-wayback~12345"}) is True
-    assert reader._from_orbit({}, {"type": "satellite", "provider": "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31"}) is True
 
 
-def test_every_keyed_imagery_provider_is_known_offline(tmp_workspace, monkeypatch):
-    """The export reads imagery off the provider's id without resolving it; a keyed
-    provider added to `tiles.all_providers` must join `osa.KEYED_IMAGERY`."""
+def test_every_orbital_id_is_a_provider_the_app_has(tmp_workspace):
+    """`osa.ORBITAL` names providers by id; one renamed in `tiles` would quietly stop
+    saying satellite."""
     settings = config.load_settings()
-    settings["api_keys"] = {"mapbox": "pk.x", "google": "AIza", "google_js": "AIza.js", "sentinelhub": "inst"}
+    settings["api_keys"] = {"sentinelhub": "inst"}
     settings["sentinel1_layer"] = "RADAR"
     config.save_settings(settings)
-    builtin = {provider.id for provider in tiles.BUILTIN_PROVIDERS}
-    keyed = {provider.id for provider in tiles.all_providers() if provider.id not in builtin and provider.imagery}
-    assert keyed == osa.KEYED_IMAGERY
+    known = {provider.id: provider for provider in (*tiles.BUILTIN_PROVIDERS, *tiles.all_providers())}
+    for base in osa.ORBITAL:
+        assert base in known and known[base].imagery, base
 
 
 # -- who signs ---------------------------------------------------------------------------
