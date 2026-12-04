@@ -30,7 +30,8 @@ class _Served:
     def __init__(self, held):
         self.held, self.calls = held, []
 
-    def __call__(self, provider, z, x, y):
+    def __call__(self, provider, z, x, y, *, climb):
+        assert climb  # a batch fills a gap as the map's own tile route does
         self.calls.append((provider.id, z, x, y))
         if (z, x, y) not in self.held:
             raise HTTPException(status_code=404, detail="no imagery at this location/zoom")
@@ -57,10 +58,40 @@ def test_imagery_tiles_come_in_one_answer_each_as_its_own_route_would_serve_it(c
     )
 
 
+def test_a_gap_in_a_batch_is_filled_from_its_parent_as_the_map_route_fills_it(client, monkeypatch):
+    """The 3D view asks in batches, and a hole in the imagery must come back as the
+    parent's quarter magnified, never as a missing tile: the batch climbs."""
+    import io
+
+    import httpx
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (256, 256), (30, 90, 30)).save(buf, format="PNG")
+    asked: list[str] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if "/tile/15/" in request.url.path:  # the gap
+            return httpx.Response(404)
+        return httpx.Response(200, content=buf.getvalue(), headers={"content-type": "image/png"})
+
+    monkeypatch.setattr(
+        satellite, "_tile_client", httpx.Client(transport=httpx.MockTransport(upstream))
+    )
+    answer = client.get("/api/tiles/batch/esri-world-imagery", params={"t": "15/16597/11278"})
+    assert answer.status_code == 200
+    tiles, _ = _frames(answer.content)
+    status, body = tiles[0]
+    assert status == 200
+    assert Image.open(io.BytesIO(body)).size == (256, 256)  # the parent's quarter, magnified
+    assert len(asked) == 2  # the tile, then its parent
+
+
 def test_a_slow_tile_holds_up_none_of_the_others(client, monkeypatch):
     fast_done = threading.Event()
 
-    def serve(provider, z, x, y):
+    def serve(provider, z, x, y, *, climb):
         if x == 0:
             # the slow one finishes well after the fast one
             fast_done.wait(timeout=5)
@@ -105,7 +136,7 @@ def test_a_relief_tile_the_fallback_drew_says_so_in_its_status(client, monkeypat
 
 
 def test_a_tile_that_breaks_is_a_failed_tile_not_a_failed_answer(client, monkeypatch):
-    def serve(provider, z, x, y):
+    def serve(provider, z, x, y, *, climb):
         if x == 1:
             raise RuntimeError("boom")
         return Response(content=b"ok")
@@ -123,14 +154,14 @@ def test_a_tile_that_breaks_is_a_failed_tile_not_a_failed_answer(client, monkeyp
     "", "5/1", "a/b/c", "5/1/2,", "5/-1/2", "3/8/0", "3/0/8", "5/1/2 ", "123/0/0",
 ])
 def test_a_bad_batch_is_refused_at_the_edge(client, monkeypatch, t):
-    monkeypatch.setattr(satellite, "serve_tile", lambda *a: pytest.fail("nothing is fetched"))
+    monkeypatch.setattr(satellite, "serve_tile", lambda *a, **k: pytest.fail("nothing is fetched"))
     monkeypatch.setattr(terrain, "tile", lambda *a: pytest.fail("nothing is fetched"))
     assert client.get("/api/tiles/batch/esri-world-imagery", params={"t": t}).status_code == 422
     assert client.get("/api/terrain/batch", params={"t": t}).status_code == 422
 
 
 def test_a_batch_stops_at_the_provider_and_relief_ceilings(client, monkeypatch):
-    monkeypatch.setattr(satellite, "serve_tile", lambda *a: pytest.fail("nothing is fetched"))
+    monkeypatch.setattr(satellite, "serve_tile", lambda *a, **k: pytest.fail("nothing is fetched"))
     monkeypatch.setattr(terrain, "tile", lambda *a: pytest.fail("nothing is fetched"))
     deep = f"{terrain.PLANET_ZOOM + 1}/0/0"
     assert client.get("/api/terrain/batch", params={"t": deep}).status_code == 422
@@ -138,7 +169,7 @@ def test_a_batch_stops_at_the_provider_and_relief_ceilings(client, monkeypatch):
 
 
 def test_a_batch_has_a_size_limit_and_names_a_real_provider(client, monkeypatch):
-    monkeypatch.setattr(satellite, "serve_tile", lambda *a: Response(content=b"x"))
+    monkeypatch.setattr(satellite, "serve_tile", lambda *a, **k: Response(content=b"x"))
     ok = ",".join(f"8/{i}/0" for i in range(tile_batch.BATCH_MAX))
     assert len(ok) <= tile_batch.QUERY_MAX
     assert client.get("/api/tiles/batch/esri-world-imagery", params={"t": ok}).status_code == 200

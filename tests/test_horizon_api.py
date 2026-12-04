@@ -305,10 +305,11 @@ class _Served:
     def __init__(self, held):
         self.held, self.calls = held, []
 
-    def __call__(self, provider, z, x, y):
+    def __call__(self, provider, z, x, y, *, climb):
         from fastapi import HTTPException
         from fastapi.responses import Response
 
+        assert climb  # Horizon's ground fills a gap as the map does
         self.calls.append((provider.id, z, x, y))
         if (z, x, y) not in self.held:
             raise HTTPException(status_code=404, detail="no imagery")
@@ -394,7 +395,7 @@ def test_the_imagery_ceiling_is_the_3d_views_finest_tile():
 def test_imagery_that_is_not_free_imagery_is_refused(client, monkeypatch):
     from azimut.api import satellite
 
-    monkeypatch.setattr(satellite, "serve_tile", lambda *a: pytest.fail("nothing is fetched"))
+    monkeypatch.setattr(satellite, "serve_tile", lambda *a, **k: pytest.fail("nothing is fetched"))
     client.put("/api/settings/keys", json={"mapbox": "pk.test"})
     for provider in ("mapbox-satellite", "osm"):
         answer = client.get("/api/horizon/tiles/imagery", params={"provider": provider, "t": "3/1/1"})
@@ -453,7 +454,7 @@ def test_the_estimate_asks_nothing_of_the_network_and_works_while_paused(client,
     from azimut.engine import tilecache
 
     _sentinel(monkeypatch, blocked=True)
-    monkeypatch.setattr(satellite, "serve_tile", lambda *a: pytest.fail("nothing is fetched"))
+    monkeypatch.setattr(satellite, "serve_tile", lambda *a, **k: pytest.fail("nothing is fetched"))
     monkeypatch.setattr(tilecache, "has", lambda *a: False)
     body = {"lat": 45.0, "lon": 6.0, "near_provider": "sentinel2"}
     answer = client.post("/api/horizon/tiles/estimate", json=body)

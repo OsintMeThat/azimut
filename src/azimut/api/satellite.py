@@ -841,7 +841,7 @@ def batched_tiles(
     keys = tile_batch.tile_keys(t, provider.max_zoom)
 
     def one(z: int, x: int, y: int) -> tile_batch.Served:
-        answer = serve_tile(provider, z, x, y)
+        answer = serve_tile(provider, z, x, y, climb=True)
         return answer.status_code, bytes(answer.body)
 
     return tile_batch.stream(keys, one)
@@ -853,12 +853,13 @@ def batched_tiles(
 GAP_HEADER = "X-Azimut-Gap"
 
 
-def serve_tile(provider: tiles.Provider, z: int, x: int, y: int, *, climb: bool = True) -> Response:
+def serve_tile(provider: tiles.Provider, z: int, x: int, y: int, *, climb: bool) -> Response:
     """One tile of a provider as the map's proxy serves it: disk cache, meter,
     native ceiling and overzoom over gaps. Raises HTTPException when there is none.
 
-    ``climb`` False leaves a gap as it is: a 404 naming it in `GAP_HEADER`, with no
-    parent fetched in its place."""
+    ``climb`` is the map's True, a gap filled by magnifying a parent, or a program's
+    False: the gap left as it is, a 404 naming it in `GAP_HEADER` with no parent
+    fetched in its place. Every caller states which; there is no default."""
     if z < 0 or z > provider.max_zoom:
         raise HTTPException(status_code=422, detail="tile zoom out of range")
     grid_size = 1 << z
