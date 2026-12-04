@@ -11,6 +11,14 @@
  * clues nothing is drawn, so the imagery stays readable where the search has
  * little to say.
  *
+ * A result of the second kind also says, cell by cell, how many clues the map
+ * holds against the place (`against`, a byte in the same order, 255 outside).
+ * The heat is then laid in tiers, as the places rank: nothing against is
+ * strongest, brightest where the most clues are found and fading as fewer are;
+ * one against is one faint look; more against is not drawn, nor a place where
+ * nothing is found at all. A first-kind result, with no `against`, keeps the
+ * levels above.
+ *
  * The grid is laid flat about its middle (engine/landmarks/grid.py), so its
  * rows are even in latitude, and the map's are even in Web Mercator. The
  * picture is resampled row by row onto Mercator rows so a cell lands where it
@@ -64,22 +72,41 @@ export function bytesOf(base64) {
 }
 
 /**
- * The heat as numbers, decoded once per result: `{ width, height, bounds, matched, heading, best }`,
- * `bounds` as `{ south, west, north, east }`, `best` the most clues any cell matches. Null for a
- * heat that does not hold together (sizes that disagree, no bounds).
+ * The heat as numbers, decoded once per result: `{ width, height, bounds, matched, heading, best, against,
+ * clearBest }`, `bounds` as `{ south, west, north, east }`, `best` the most clues any cell matches.
+ * `against` is the bytes of how many clues the map holds against each cell, or null for a result
+ * that sends none (or sends them at the wrong size); `clearBest` the most clues found in a cell with
+ * nothing against (0 when no such cell finds any). Null for a heat that does not hold together
+ * (sizes that disagree, no bounds).
  */
 export function decodeHeat(heat) {
-  const width = Math.trunc(Number(heat?.width));
-  const height = Math.trunc(Number(heat?.height));
-  const [south, west, north, east] = Array.isArray(heat?.bounds) ? heat.bounds.map(Number) : [];
-  if (!(width > 0 && height > 0) || ![south, west, north, east].every(Number.isFinite) || north <= south || east <= west) return null;
+  const grid = heatGrid(heat);
+  if (!grid) return null;
+  const { width, height, bounds } = grid;
   const matched = bytesOf(heat.matched);
   if (matched.length !== width * height) return null;
   const read = bytesOf(heat.heading);
   const heading = read.length === width * height ? read : new Uint8Array(width * height).fill(NO_HEADING);
+  const said = bytesOf(heat.against);
+  const against = said.length === width * height ? said : null;
   let best = 0;
-  for (const value of matched) if (value !== OUTSIDE && value > best) best = value;
-  return { width, height, bounds: { south, west, north, east }, matched, heading, best };
+  let clearBest = 0;
+  for (let i = 0; i < matched.length; i += 1) {
+    const value = matched[i];
+    if (value === OUTSIDE) continue;
+    if (value > best) best = value;
+    if (against && against[i] === 0 && value > clearBest) clearBest = value;
+  }
+  return { width, height, bounds, matched, heading, best, against, clearBest };
+}
+
+/** A heat's grid, `{ width, height, bounds }` (`bounds` as `{ south, west, north, east }`), or null when its sizes or bounds do not hold. */
+export function heatGrid(heat) {
+  const width = Math.trunc(Number(heat?.width));
+  const height = Math.trunc(Number(heat?.height));
+  const [south, west, north, east] = Array.isArray(heat?.bounds) ? heat.bounds.map(Number) : [];
+  if (!(width > 0 && height > 0) || ![south, west, north, east].every(Number.isFinite) || north <= south || east <= west) return null;
+  return { width, height, bounds: { south, west, north, east } };
 }
 
 /**
@@ -98,6 +125,24 @@ export function levelLook(matched, of, floor) {
   return LOOKS[Math.min(LOOKS.length - 1, below)];
 }
 
+/**
+ * How a place is drawn by its tier, `{ colour, alpha }`, or null for one not drawn: with nothing
+ * against, `LOOKS[0]` where as many clues are found as any such place (`clearBest`), `LOOKS[1]` one
+ * fewer, `LOOKS[2]` fewer still; one against, the faint `LOOKS[3]`; more against, or nothing found,
+ * none.
+ */
+export function tierLook(against, matched, clearBest) {
+  if (!(matched >= 1)) return null;
+  if (against === 0) return LOOKS[Math.min(2, Math.max(0, (Number(clearBest) || 0) - matched))];
+  if (against === 1) return LOOKS[3];
+  return null;
+}
+
+/** The most clues found at a place with nothing against, read off the result's `levels` (0 for none). */
+export function clearBestOf(levels) {
+  return Math.max(0, ...(levels ?? []).filter((level) => (level?.against ?? 0) === 0 && level?.places > 0 && Number.isFinite(level?.matched)).map((level) => level.matched));
+}
+
 function rgb(hex) {
   const value = Number.parseInt(hex.slice(1), 16);
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
@@ -111,13 +156,37 @@ const mercatorY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360
  * the rows onto Web Mercator's (see the module's note); off, the rows are the grid's own.
  */
 export function heatPixels(decoded, of, { mercator = true } = {}) {
-  const { width, height, matched, bounds, best } = decoded;
+  const { width, height, matched, bounds, best, against, clearBest } = decoded;
   const floor = heatFloor(of, best);
+  // each cell's look by a key: its count, and in tiers its count against beside it
   const looks = new Map();
-  for (let level = 1; level <= Math.max(of, best); level += 1) {
-    const look = levelLook(level, of, floor);
-    if (look) looks.set(level, [...rgb(look.colour), look.alpha]);
+  const keyOf = against ? (i) => (against[i] << 8) | matched[i] : (i) => matched[i];
+  if (against) {
+    for (const tier of [0, 1]) {
+      for (let level = 1; level <= Math.max(of, best); level += 1) {
+        const look = tierLook(tier, level, clearBest);
+        if (look) looks.set((tier << 8) | level, [...rgb(look.colour), look.alpha]);
+      }
+    }
+  } else {
+    for (let level = 1; level <= Math.max(of, best); level += 1) {
+      const look = levelLook(level, of, floor);
+      if (look) looks.set(level, [...rgb(look.colour), look.alpha]);
+    }
   }
+  const data = paintCells(decoded, (i) => (matched[i] === OUTSIDE ? null : looks.get(keyOf(i))), { mercator });
+  return { width, height, data, floor };
+}
+
+/** A look as the picture's bytes, `[r, g, b, alpha]`. */
+export const lookBytes = (look) => [...rgb(look.colour), look.alpha];
+
+/**
+ * The RGBA bytes of a grid laid at its `bounds`, row 0 north, each cell in the look `lookAt(index)`
+ * gives it (`[r, g, b, alpha]`, or nothing for clear). `mercator` resamples the rows onto Web
+ * Mercator's (see the module's note); off, the rows are the grid's own.
+ */
+export function paintCells({ width, height, bounds }, lookAt, { mercator = true } = {}) {
   const data = new Uint8ClampedArray(width * height * 4);
   const top = mercatorY(bounds.north);
   const span = top - mercatorY(bounds.south);
@@ -132,9 +201,7 @@ export function heatPixels(decoded, of, { mercator = true } = {}) {
     const from = source * width;
     const to = row * width * 4;
     for (let column = 0; column < width; column += 1) {
-      const value = matched[from + column];
-      if (value === OUTSIDE) continue;
-      const look = looks.get(value);
+      const look = lookAt(from + column);
       if (!look) continue;
       const at = to + column * 4;
       data[at] = look[0];
@@ -143,12 +210,12 @@ export function heatPixels(decoded, of, { mercator = true } = {}) {
       data[at + 3] = look[3];
     }
   }
-  return { width, height, data, floor };
+  return data;
 }
 
 /**
- * What the heat says at a point, `{ matched, heading }` (`heading` null when the cell has none), or null
- * outside the grid or the area.
+ * What the heat says at a point, `{ matched, heading, against }` (`heading` null when the cell has none,
+ * `against` null for a result that says none), or null outside the grid or the area.
  */
 export function heatAt(decoded, { lat, lon }) {
   if (!decoded || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
@@ -160,7 +227,8 @@ export function heatAt(decoded, { lat, lon }) {
   const matched = decoded.matched[index];
   if (matched === OUTSIDE) return null;
   const halved = decoded.heading[index];
-  return { matched, heading: halved === NO_HEADING ? null : (halved * 2) % 360 };
+  const against = decoded.against ? decoded.against[index] : null;
+  return { matched, heading: halved === NO_HEADING ? null : (halved * 2) % 360, against: against === OUTSIDE ? null : against };
 }
 
 /**

@@ -396,6 +396,15 @@ def create_app() -> FastAPI:
     app.include_router(horizon_work.router)
     # Map data for an area loads only on the analyst's press (`/landmarks/prepare`).
     app.include_router(landmarks.router)
+    from .api import landmarks_closer  # where each clue should stand, for the analyst's eye
+
+    app.include_router(landmarks_closer.router)
+    from .api import landmarks_above  # a frame seen from above, found on the map as a map
+
+    app.include_router(landmarks_above.router)
+    from .api import landmarks_trace  # tracing assist from a case picture's own edges, on a stroke
+
+    app.include_router(landmarks_trace.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)

@@ -151,27 +151,42 @@ def test_a_planted_truth_comes_first(scene):
 def test_the_result_holds_the_plan_s_keys_and_types(scene):
     m, clues, result = scene
     assert list(result) == ["of", "heat", "levels", "spots", "all_but_one", "mirror", "thin", "ruled_out",
-                            "weak", "unloaded", "credits", "missing", "took_s"]
+                            "weak", "worth", "unloaded", "checks_used", "credits", "missing", "took_s"]
     assert result["of"] == 5
     heat = result["heat"]
-    assert set(heat) == {"bounds", "width", "height", "matched", "heading"}
+    assert set(heat) == {"bounds", "width", "height", "matched", "against", "heading"}
     south, west, north, east = heat["bounds"]
     assert south < LAT0 < north and west < LON0 < east
     matched = np.frombuffer(base64.b64decode(heat["matched"]), np.uint8).reshape(heat["height"], heat["width"])
+    against = np.frombuffer(base64.b64decode(heat["against"]), np.uint8).reshape(matched.shape)
     heading = np.frombuffer(base64.b64decode(heat["heading"]), np.uint8).reshape(matched.shape)
     inside = matched != 255
     assert inside.mean() > 0.9 and matched[inside].max() == 5
+    assert ((against == 255) == ~inside).all()
+    # a clue is found, against or unknown: only trees, road and rail have a `known` here, so only they may
+    # count against a place, and each place is read at its heading with the fewest against
+    assert (matched[inside] + against[inside] <= 5).all() and 0 < against[inside].max() <= 3
     assert (heading[inside & (matched > 0)] < 180).all() and (heading[~inside] == 255).all()
-    assert [level["matched"] for level in result["levels"]] == [5, 4, 3, 2, 1]
-    assert sum(level["places"] for level in result["levels"]) <= int(inside.sum())
-    assert result["levels"][0]["places"] == int((matched == 5).sum())
+    levels = result["levels"]
+    assert all(set(level) == {"against", "matched", "places"} and level["places"] > 0 for level in levels)
+    pairs = [(level["against"], level["matched"]) for level in levels]
+    assert pairs[0] == (0, 5) and pairs == sorted(pairs, key=lambda p: (p[0], -p[1])) and len(set(pairs)) == len(pairs)
+    assert sum(level["places"] for level in levels) <= int(inside.sum())
+    assert levels[0]["places"] == int((matched == 5).sum())
     spot = result["spots"][0]
-    assert set(spot) == {"lat", "lon", "heading", "matched", "of", "clues", "holds"}
+    assert set(spot) == {"lat", "lon", "heading", "matched", "against", "of", "clues", "holds"}
+    assert spot["against"] == 0
     assert isinstance(spot["heading"], int) and 0 <= spot["heading"] < 360
     for clue in spot["clues"]:
-        assert set(clue) == {"id", "ok", "at", "distance_m", "azimuth", "origin", "why"}
+        assert set(clue) == {"id", "ok", "state", "at", "distance_m", "azimuth", "origin", "why"}
+        assert clue["state"] == "found"
         assert isinstance(clue["ok"], bool) and isinstance(clue["why"], str) and clue["why"]
         assert "%" not in clue["why"] and "—" not in clue["why"]
+    assert [w["id"] for w in result["worth"]] == ["c1", "c2", "c3", "c4", "c5"]
+    for worth in result["worth"]:
+        assert set(worth) == {"id", "share", "says"} and 0 <= worth["share"] <= 1
+        assert (worth["says"] != "") == (worth["share"] > sc.COACH_SHARE)
+    assert result["checks_used"] == 0
     assert [h["id"] for h in spot["holds"]] == ["c1", "c2", "c3", "c4", "c5"]
     assert all(isinstance(h["rank_without"], int) and h["rank_without"] >= 1 for h in spot["holds"])
     assert set(result["mirror"]) == {"levels", "says"}
@@ -232,16 +247,23 @@ def test_a_thing_missing_from_the_map_scores_nothing_and_never_counts_against(sc
                        dict(m.stack.points), credits=list(m.stack.credits), missing=["Overture"])
     del stack.presence["trees"]
     result = sc.score(stack, m.area, clues)
-    assert result["levels"][0] == {"matched": 5, "places": 0}
-    assert result["spots"][0]["matched"] == 4
+    assert result["levels"][0]["against"] == 0 and result["levels"][0]["matched"] == 4
+    assert result["spots"][0]["matched"] == 4 and result["spots"][0]["against"] == 0
     assert heat_at(m, result, EYE) == 4  # the truth keeps every other clue: nothing counts against it
     first = result["spots"][0]["clues"][2]
-    assert not first["ok"] and first["at"] is None
-    assert first["why"] == "No trees on the map that way, within 620 m"
+    assert not first["ok"] and first["at"] is None and first["state"] == "unknown"
+    assert first["why"] == "No trees on the map that way, within 620 m: the map may lack it"
     assert result["missing"] == ["Overture"]
 
 
-def test_none_that_way_counts_only_where_the_map_is_complete():
+def around(m: Map, at: tuple[float, float], metres: float = 20.0) -> list[tuple[float, float]]:
+    """A tiny area round a point: the search then reads that place alone."""
+    lat, lon = (float(v) for v in m.grid.latlon(np.array(at[0]), np.array(at[1])))
+    d = metres / K
+    return [(lat - d, lon - d), (lat - d, lon + d), (lat + d, lon + d), (lat + d, lon - d)]
+
+
+def test_none_that_way_counts_against_only_where_the_map_is_complete():
     def run(known: float) -> dict:
         m = Map(known=known)
         m.noise(seed=11)
@@ -249,13 +271,14 @@ def test_none_that_way_counts_only_where_the_map_is_complete():
         # water behind, where the photo says there is none
         m.blob("water", *toward(EYE, HEADING + 180, 700), 150)
         clues.append(g.Clue("c6", "water", side="behind", band="mid", seen=False))
-        result = sc.score(m.stack, m.area, clues)
-        return [s for s in result["spots"] if metres_from(m, s) <= 80][0]
+        return sc.score(m.stack, around(m, EYE), clues)["spots"][0]
 
     full, thin = run(1.0), run(0.2)
-    assert full["matched"] == 5 and not full["clues"][5]["ok"]
+    assert full["matched"] == 5 and full["against"] == 1 and not full["clues"][5]["ok"]
+    assert full["clues"][5]["state"] == "against"
     assert full["clues"][5]["why"].endswith("where the photo shows none")
-    assert thin["matched"] == 6 and thin["clues"][5]["ok"]
+    assert thin["matched"] == 5 and thin["against"] == 0 and not thin["clues"][5]["ok"]
+    assert thin["clues"][5]["state"] == "unknown"
     assert thin["clues"][5]["why"].endswith("but the map is thin here")
 
 
@@ -519,12 +542,14 @@ def test_within_a_count_the_rarer_clue_ranks_first():
     m = Map()
     tower = (-600.0, 300.0)
     m.point("tower", *tower)  # the one tower, in a clearing with no road for 1.5 km round it
+    m.stack.known["tower"] = np.ones(m.grid.shape, np.float32)  # both maps trusted: a miss is against
     road_grid(m, 150.0, clear=tower, radius=1500.0)
     clues = [g.Clue("t", "tower", bearing=0, band="near"), g.Clue("r", "road", bearing=90, band="near")]
     result = sc.score(m.stack, m.area, clues)
-    assert result["levels"][0] == {"matched": 2, "places": 0}
+    assert result["levels"][0]["against"] == 1 and result["levels"][0]["matched"] == 1
     first = result["spots"][0]
     assert first["matched"] == 1 and first["clues"][0]["ok"] and not first["clues"][1]["ok"]
+    assert first["clues"][1]["state"] == "against"
 
 
 def test_a_clue_lining_up_from_most_views_is_said_to_tell_little():
@@ -592,11 +617,13 @@ def test_a_clue_whose_kind_was_not_loaded_is_said_so_and_left_out_of_the_count()
     result = sc.score(m.stack, m.area, clues)
     says = "Towers weren't loaded for this area: load the map data again."
     assert result["of"] == 4 and result["unloaded"] == [{"id": "c2", "says": says}]
-    assert [level["matched"] for level in result["levels"]] == [4, 3, 2, 1]
+    assert result["levels"][0] == {"against": 0, "matched": 4, "places": result["levels"][0]["places"]}
+    assert all(level["matched"] <= 4 and level["against"] <= 4 for level in result["levels"])
     first = result["spots"][0]
     assert first["matched"] == 4 and first["of"] == 4
     assert [line["id"] for line in first["clues"]] == ["c1", "c2", "c3", "c4", "c5"]
     assert first["clues"][1]["ok"] is False and first["clues"][1]["why"] == says
+    assert first["clues"][1]["state"] == "unknown"
     assert [hold["id"] for hold in first["holds"]] == ["c1", "c3", "c4", "c5"]
     assert all(place["missing"] != "c2" for place in result["all_but_one"])
     # a kind read and found absent is still searched: it scores nothing there, and stays in the count

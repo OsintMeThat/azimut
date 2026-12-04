@@ -66,6 +66,10 @@ export function createLandmarksApi(api = http) {
     cancel: (id) => api.post(`/api/landmarks/prepare/${encodeURIComponent(id)}/cancel`, {}),
     /** Scores the clues over a loaded area: the Result JSON. */
     score: (body) => api.post('/api/landmarks/score', body),
+    /** Searches a frame seen from above over a loaded area (`{ prepared, area, pattern }`): the above Result, its `view` said. */
+    above: (body) => api.post('/api/landmarks/above', body),
+    /** What a case picture's file says for a search from above (a drone's original): `{ suggest, … }`, `{}` when nothing. No network. */
+    aboveMeta: (caseId, path) => api.get(`/api/landmarks/above/meta?case=${encodeURIComponent(caseId)}&picture=${encodeURIComponent(path)}`),
     /** Where the map is thin, per tile: `{ tiles, says }`. */
     coverage: (id) => api.get(`/api/landmarks/coverage/${encodeURIComponent(id)}`),
     /** The searches a case keeps, newest first. */

@@ -1,27 +1,39 @@
 <script>
   /**
-   * The side of Landmarks: four numbered steps, each lit once done. Photo lists the clues and which
-   * way the photo may face; Area says what was drawn on the map; Map data says how much the area
-   * needs before anything is fetched, loads it on the press and follows it; Results holds the answer,
-   * scored again a moment after any clue changes.
+   * The side of Landmarks: four numbered steps, each lit once done. Photo lists the clues, what each
+   * tells once scored (the coach), and which way the photo may face; Area says what was drawn on the
+   * map; Map data says how much the area needs before anything is fetched, loads it on the press and
+   * follows it; Results holds the answer, scored again a moment after any clue changes.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
+  import Coach from './Coach.svelte';
   import Results from './Results.svelte';
   import { areaText, DIRECTIONS, facingText, toggleFacing } from '../../lib/horizon/find.js';
-  import { BANDS, cluesText, kindOf, roughDistance, whereText } from '../../lib/landmarks/clues.js';
+  import { BANDS, cluesText, isDrawn, kindOf, roughDistance, whereText } from '../../lib/landmarks/clues.js';
+  import { drawnText } from '../../lib/landmarks/draw.js';
 
   let {
     /** The search (state.svelte.js). */
     search,
-    /** The clues as the routes take them, which Results reads. */
-    sent = [],
     units = 'metric',
     /** Asked to lay the plan at a place, `{ lat, lon, heading }`. */
     onlay = () => {},
+    /** Asked to look closer at places, `(spots, ids?)`: Results offers it. */
+    onlookcloser = null,
   } = $props();
 
-  const pictureDone = $derived(Boolean(search.picture) && search.clues.length > 0);
+  /** What the coach and the results number and name: every clue in the list's order, or the traced elements. */
+  const sent = $derived(search.listed);
+
+  const pictureDone = $derived(Boolean(search.picture) && search.items.length > 0);
+  const aboveMode = $derived(search.mode === 'above');
+  /** What is traced from above, in a line: "2 roads · 5 buildings". */
+  const tracedText = $derived.by(() => {
+    const counts = new Map();
+    for (const one of search.items) counts.set(one.kind, (counts.get(one.kind) ?? 0) + 1);
+    return [...counts].map(([kind, n]) => `${n} ${(kindOf(kind)?.label ?? kind).toLowerCase()}`).join(' · ');
+  });
   const areaDone = $derived(search.areaOk);
   const resultDone = $derived(Boolean(search.result) && !search.stale);
 
@@ -34,7 +46,8 @@
   const tilesText = (n) => `${n.toLocaleString('en-US')} tile${n === 1 ? '' : 's'}`;
   const missingText = (missing) => (Array.isArray(missing) ? missing.filter((one) => typeof one === 'string' && one) : []).join(', ');
   const bandText = (clue) =>
-    Number.isFinite(clue.distance_m) ? roughDistance(clue.distance_m, units) : (BANDS.find((band) => band.id === clue.band)?.label ?? '');
+    isDrawn(clue) ? '' : Number.isFinite(clue.distance_m) ? roughDistance(clue.distance_m, units) : (BANDS.find((band) => band.id === clue.band)?.label ?? '');
+  const where = (clue) => (isDrawn(clue) ? drawnText(clue, search.view, units) : whereText(clue, search.fov));
 </script>
 
 <div class="lm-steps">
@@ -43,10 +56,16 @@
       <h3><span class="lm-num">1</span>Photo</h3>
       {#if !search.picture}
         <p class="lm-say">Add the photo first.</p>
+      {:else if aboveMode}
+        <p class="lm-say">{search.items.length ? `Traced from above: ${tracedText}.` : 'Trace the frame’s roads and houses on it: from above, it is a map.'}</p>
+        {#if search.aboveRead.error && search.items.length}<p class="lm-say warn">{search.aboveRead.error}</p>{/if}
       {:else if !search.clues.length}
-        <p class="lm-say">Click what it shows on the photo: a road, a church, a wood.</p>
+        <p class="lm-say">Draw what it shows, on the photo or the plan: the road you stand on first.</p>
       {:else}
         <p class="lm-say">{cluesText(search.clues)}</p>
+        {#if search.skipped.length}
+          <p class="lm-say warn">{search.skipped.length === 1 ? 'One clue lays nothing on the ground: it is left out of the search and the save.' : `${search.skipped.length} clues lay nothing on the ground: they are left out of the search and the save.`}</p>
+        {/if}
         <ul class="lm-clues">
           {#each search.clues as clue, index (clue.id)}
             {@const kind = kindOf(clue.kind)}
@@ -56,14 +75,15 @@
                 <span class="lm-clue-n">{index + 1}</span>
                 <KindGlyph kind={clue.kind} size={14} />
                 <span class="lm-clue-name">{kind?.label}{clue.seen === false ? ', none' : ''}</span>
-                <span class="lm-clue-where">{whereText(clue, search.fov)}</span>
+                <span class="lm-clue-where">{where(clue)}</span>
                 <span class="lm-clue-far">{bandText(clue)}</span>
               </button>
             </li>
           {/each}
         </ul>
+        <Coach result={search.result} clues={sent} stale={search.stale} focus={search.focus} onfocus={(id) => search.setFocus(id)} />
       {/if}
-      {#if search.picture}
+      {#if search.picture && !aboveMode}
         <div class="lm-row">
           <span class="lm-name" title="Which way the photo may face">Facing</span>
           <div class="lm-compass" role="group" aria-label="Which way the photo may face">
@@ -149,15 +169,17 @@
       </h3>
       {#if !search.ready}
         <p class="lm-say">{search.result ? 'Scored on data no longer loaded: load it to score again.' : 'Load the map data to score the clues.'}</p>
-      {:else if !search.clues.length}
-        <p class="lm-say">Add a clue to score.</p>
+      {:else if !search.items.length}
+        <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : 'Add a clue to score.'}</p>
+      {:else if aboveMode && !search.aboveRead.scale}
+        <p class="lm-say">{search.aboveRead.error || 'Say the drone’s height, or trace a house or a road’s width.'}</p>
       {:else if !search.result && !search.error}
-        <p class="lm-say quiet">Scoring the clues…</p>
+        <p class="lm-say quiet">{aboveMode ? 'Searching the area…' : 'Scoring the clues…'}</p>
       {/if}
       {#if search.error}<p class="lm-say bad">{search.error}</p>{/if}
       {#if search.result}
         <div class="lm-result" class:stale={search.stale}>
-          <Results result={search.result} clues={sent} selected={search.selected} onselect={(value) => search.select(value)} {onlay} />
+          <Results result={search.result} clues={sent} selected={search.selected} onselect={(value) => search.select(value)} {onlay} {onlookcloser} />
         </div>
       {/if}
     </li>

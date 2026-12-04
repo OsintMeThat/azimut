@@ -83,16 +83,74 @@ def mirror(of: int, top: int, places: int, mirrored: int) -> str:
     many = "1 place matches" if mirrored == 1 else f"{mirrored} places match"
     if 2 * mirrored >= places:
         return f"Mirrored, {many} {label}: these landmarks don't tell places apart."
-    return f"Mirrored, {many} {label}, against {places} as clicked."
+    return f"Mirrored, {many} {label}, against {places} as drawn."
+
+
+def _the(kind: str) -> str:
+    head = _name(kind)[0]
+    return "The " + head[2:] if head.startswith("A ") else "The " + head[0].lower() + head[1:]
 
 
 def weak(kind: str, share: float) -> str:
     """A clue lining up from most views here: The road lines up in 96% of the views here: it tells little."""
-    head = _name(kind)[0]
-    the = "The " + head[2:] if head.startswith("A ") else "The " + head[0].lower() + head[1:]
     many = kind in ("buildings", "trees")
-    return (f"{the} line{'' if many else 's'} up in {round(100 * share)}% of the views here: "
+    return (f"{_the(kind)} line{'' if many else 's'} up in {round(100 * share)}% of the views here: "
             f"{'they tell' if many else 'it tells'} little.")
+
+
+# What would make a clue that is found almost everywhere tell more, by kind.
+MORE: dict[str, str] = {
+    "road": "draw its bend or a junction to say more",
+    "rail": "draw its bend or a crossing to say more",
+    "water": "draw its bank or its bend to say more",
+    "buildings": "draw one's outline to say more",
+    "trees": "draw where the wood ends to say more",
+    "field": "draw its outline to say more",
+    "worship": "give its distance to say more",
+    "tower": "give its distance to say more",
+}
+
+
+def worth(kind: str, share: float) -> str:
+    """The coach: The road is found in 96% of the views: draw its bend or a junction to say more."""
+    many = kind in ("buildings", "trees")
+    return (f"{_the(kind)} {'are' if many else 'is'} found in {round(100 * share)}% of the views: "
+            f"{MORE.get(kind, 'draw it closer to say more')}.")
+
+
+def unknown(text: str) -> str:
+    """A clue the map lacks where it is thin, or that may not be mapped: it counts neither way."""
+    return f"{text}: the map may lack it"
+
+
+def in_front(kind: str) -> str:
+    """A clicked thing with a nearer one of its kind standing in front of it: Another road stands nearer."""
+    if kind == "water":
+        return "More water stands nearer on the map, in front of it"
+    noun = "wood" if kind == "trees" else _name(kind)[2]
+    return f"Another {noun} stands nearer on the map, in front of it"
+
+
+def none_drawn(kind: str, near: float, far: float) -> str:
+    """No road on the map where it is drawn, 200 m to 800 m."""
+    return f"No {_name(kind)[1]} on the map where it is drawn, {reach(near, far)}"
+
+
+def not_underfoot(kind: str) -> str:
+    """A thing drawn under the eye, which the map has not there."""
+    return f"No {_name(kind)[1]} under the eye on the map"
+
+
+def underfoot(kind: str, azimuth: float) -> str:
+    """A road under the eye, running 340°."""
+    return f"{_name(kind)[0]} under the eye, running {azimuth:.0f}°"
+
+
+def checked(kind: str, yes: bool) -> str:
+    """What the analyst saw on the imagery, where the clue should stand from the place."""
+    if yes:
+        return f"{_name(kind)[0]} on the imagery, as checked"
+    return f"No {_name(kind)[1]} on the imagery, as checked"
 
 
 # A kind named as a whole, for a clue whose map data was not loaded.

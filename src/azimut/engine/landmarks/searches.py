@@ -2,8 +2,11 @@
 
 A search is case work in `.landmarks/<name>.json`, saved on the analyst's press as a Horizon view
 is: the picture it reads (a media of the case, a still of a video at its time), the lens it was
-read through, the clues as the photo pane made them, the area drawn on the map, the plan laid by
-hand, and a summary of the answer: how many clues, the most any place matched, the first places.
+read through, the clues as the photo pane made them (clicked or drawn), the camera the drawing was
+laid with, the area drawn on the map, the plan laid by hand, the analyst's checks on the imagery,
+whether it searched from the ground or from above (and the pattern traced for that), and a summary
+of the answer: how many clues, the most any place matched, the first places. A search kept before
+the camera, the checks and the view from above were said reads back from the ground, with none.
 
 The heatmap is not kept. The map data under it is a cache of the workspace, and scoring the clues
 again takes seconds once that data is loaded, so a reopened search asks for it again.
@@ -31,8 +34,9 @@ FALLBACK = "Landmarks search"
 PRODUCER = "landmarks"
 #: The places a summary keeps, best first.
 SPOTS_KEPT = 5
-#: What a search keeps of a place: where, which way the camera faced, how many clues it matched.
-SPOT_FIELDS = ("lat", "lon", "heading", "matched", "of")
+#: What a search keeps of a place: where, which way the camera faced, how many clues it matched and
+#: how many the map holds against it.
+SPOT_FIELDS = ("lat", "lon", "heading", "matched", "against", "of")
 
 
 def now() -> str:
@@ -48,7 +52,13 @@ def read(case: Case, name: str) -> dict[str, Any] | None:
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (CaseError, OSError, ValueError):
         return None
-    return saved if isinstance(saved, dict) and saved.get("azimut_landmarks") == VERSION else None
+    if not isinstance(saved, dict) or saved.get("azimut_landmarks") != VERSION:
+        return None
+    saved.setdefault("camera", None)
+    saved.setdefault("checks", [])
+    saved.setdefault("mode", "ground")
+    saved.setdefault("above", None)
+    return saved
 
 
 def taken(case: Case) -> set[str]:
@@ -74,8 +84,8 @@ def summary_of(summary: dict[str, Any] | None) -> dict[str, Any] | None:
 def save(case: Case, name: str, fields: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Keep a search under `name`, a stem `layout` already cleaned, and file it; True when new.
 
-    `fields` holds `picture`, `lens`, `clues`, `area`, `laid` and `summary` as the API checked
-    them. A search saved again keeps the day it was made. The caller holds the case lock.
+    `fields` holds `picture`, `lens`, `clues`, `area`, `laid`, `summary`, `camera`, `checks`, `mode`
+    and `above` as the API checked them. A search saved again keeps the day it was made. The caller holds the case lock.
     """
     rel = layout.landmark_search_rel(name)
     case.subdir(layout.LANDMARKS_DIR)  # made hidden on Windows the first time
@@ -94,6 +104,10 @@ def save(case: Case, name: str, fields: dict[str, Any]) -> tuple[dict[str, Any],
         "area": fields.get("area"),
         "laid": fields.get("laid"),
         "summary": summary_of(fields.get("summary")),
+        "camera": fields.get("camera"),
+        "checks": list(fields.get("checks") or []),
+        "mode": fields.get("mode") or "ground",
+        "above": fields.get("above"),
     }
     write_json_atomic(path, record)
     if case.find_entity(attr="spec", value=rel) is None:

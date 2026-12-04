@@ -6,7 +6,9 @@ clues over it (`score`), again each time a clue changes. The map read for an are
 memory under an opaque id; a score names it and the area it was read for, and is refused when
 either is not the one loaded. A search is kept in the case by name (`engine/landmarks/searches`).
 
-Everything a request carries is bounded here: corners, clues, outlines, distances, angles.
+Everything a request carries is bounded here: corners, clues, outlines, distances, angles, the
+give a drawn clue is held with, the analyst's checks, the camera a search keeps. A clue is clicked
+(V1: a bearing or a side) or drawn (`how` photo or plan: a shape in the eye's frame).
 """
 
 from __future__ import annotations
@@ -46,11 +48,38 @@ SHAPE_POINTS_MAX = 200
 SHAPE_REACH_M = 20_000.0
 DISTANCE_M = (1.0, 20_000.0)
 SLACK_MAX = 45.0
+#: How loosely a drawn clue may be held: the factor on its distances, the degrees it may turn about the
+#: eye, the metres it may stand aside.
+GIVE_DISTANCE = (1.0, 10.0)
+GIVE_ANGLE_MAX = 45.0
+GIVE_METRES_MAX = 500.0
+#: A drawn road's width, metres (a track 4, a road 7, a highway 20), as the drawing pane holds it.
+WIDTH_M = (1.0, 100.0)
+#: A stroke on the photo, as shares of its width and height: the hand may run a little past its edge.
+TRACE_SPAN = (-1.0, 2.0)
+#: The analyst's looks at the imagery a score or a search carries.
+CHECKS_MAX = 200
+#: The eye's height over the ground a search keeps, metres (a drone's is typed).
+EYE_HEIGHT_M = (0.0, 1_000.0)
+#: A drawn horizon's height on the photo, as shares of it from the top: a vanishing point may stand far
+#: off the frame, and the drawing pane keeps it within this much of the middle.
+HORIZON_OFF = 50.0
+#: How far a drawn horizon may be off, a share of the photo's height, and the give the drawing pane gives
+#: one drawn by hand (`sketch/ground.js` HORIZON_GIVE), a horizon kept without one read back with it.
+HORIZON_GIVE_MAX = 0.25
+HORIZON_GIVE = 0.003
+#: The most a summary counts: the clues of a search from the ground (`CLUES_MAX`) or the traced elements
+#: of one from above (`landmarks_above.ELEMENTS_MAX`). `SearchIn` holds each mode to its own.
+COUNT_MAX = 100
+#: A search from above keeps its pattern, as the frame pane writes it (characters of JSON): 60 traced
+#: elements of 200 points fit in about a third of it.
+ABOVE_MAX_CHARS = 1_000_000
 #: The words the lens is kept in, as the photo pane writes them (characters of JSON).
 LENS_MAX_CHARS = 4000
 #: A search's save, read by `server.BulkBodyLimit` before it is parsed: the widest search the
-#: fields allow (30 outlines of 200 points, 100 corners, 100 places) is about a quarter of it.
-MAX_SEARCH_BODY_BYTES = 1 << 20
+#: fields allow (30 drawn clues of 200 points with their strokes, 200 checks, 100 corners, 100 places,
+#: a pattern from above of 60 elements of 200 points) is about two thirds of it.
+MAX_SEARCH_BODY_BYTES = 2 << 20
 #: A prepared area's id, as `data.prepare` makes it: matched whole, never read as a path.
 PREPARED_ID = r"^[A-Za-z0-9_-]{1,64}$"
 
@@ -126,19 +155,30 @@ class LoadIn(AreaIn):
 
 
 class ShapeIn(BaseModel):
-    """An outline or a line drawn under the photo, in the eye's frame: metres, +y ahead, +x right."""
+    """An outline, a line or a point drawn under the photo, in the eye's frame: metres, +y ahead, +x right."""
 
-    kind: Literal["polygon", "line"]
-    points: list[tuple[float, float]] = Field(min_length=2, max_length=SHAPE_POINTS_MAX)
+    kind: Literal["polygon", "line", "point"]
+    points: list[tuple[float, float]] = Field(min_length=1, max_length=SHAPE_POINTS_MAX)
+    #: A drawn line's width on the ground, metres: it widens the room the line is looked for in.
+    width: float | None = Field(default=None, ge=WIDTH_M[0], le=WIDTH_M[1], allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _sane(self) -> ShapeIn:
         if self.kind == "polygon" and len(self.points) < 3:
             raise ValueError("an outline needs three points at least")
+        if self.kind == "line" and len(self.points) < 2:
+            raise ValueError("a line needs two points at least")
+        if self.kind == "point" and len(self.points) != 1:
+            raise ValueError("a point is one point")
         for x, y in self.points:
             if not _finite(x, y) or abs(x) > SHAPE_REACH_M or abs(y) > SHAPE_REACH_M:
                 raise ValueError(f"a drawn shape stays within {SHAPE_REACH_M / 1000:.0f} km of the eye")
         return self
+
+    def to_shape(self) -> grid.Shape:
+        points = tuple((float(x), float(y)) for x, y in self.points)
+        # the engine reads a drawn point as a line of one point: where it stands, nothing of its way
+        return grid.Shape("line" if self.kind == "point" else self.kind, points)
 
 
 class ClickIn(BaseModel):
@@ -146,6 +186,34 @@ class ClickIn(BaseModel):
 
     u: float = Field(ge=0, le=1, allow_inf_nan=False)
     v: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class GiveIn(BaseModel):
+    """How loosely a drawn clue is held (`engine/landmarks/grid.Give`)."""
+
+    distance: float = Field(default=grid.Give.distance, ge=GIVE_DISTANCE[0], le=GIVE_DISTANCE[1],
+                            allow_inf_nan=False)
+    angle: float = Field(default=grid.Give.angle, ge=0, le=GIVE_ANGLE_MAX, allow_inf_nan=False)
+    metres: float = Field(default=grid.Give.metres, ge=0, le=GIVE_METRES_MAX, allow_inf_nan=False)
+
+    def to_give(self) -> grid.Give:
+        return grid.Give(self.distance, self.angle, self.metres)
+
+
+class TraceIn(BaseModel):
+    """A drawn clue's stroke on the photo, and a road's second edge, kept to draw it again; the search
+    reads its `shape`."""
+
+    photo: list[tuple[float, float]] = Field(default_factory=list, max_length=SHAPE_POINTS_MAX)
+    edge: list[tuple[float, float]] | None = Field(default=None, max_length=SHAPE_POINTS_MAX)
+
+    @field_validator("photo", "edge")
+    @classmethod
+    def _on_photo(cls, value: list[tuple[float, float]] | None) -> list[tuple[float, float]] | None:
+        low, high = TRACE_SPAN
+        if any(not _finite(u, v) or not (low <= u <= high and low <= v <= high) for u, v in value or ()):
+            raise ValueError("a stroke stays on the photo")
+        return value
 
 
 class ClueIn(BaseModel):
@@ -161,22 +229,39 @@ class ClueIn(BaseModel):
     seen: bool = True
     sure: bool = False
     shape: ShapeIn | None = None
-    #: Kept to draw the clue again; the search reads `bearing` and `slack`.
+    #: How it was given: clicked (a bearing or a side), or drawn on the photo or on the plan (a shape).
+    how: grid.How = "click"
+    give: GiveIn = Field(default_factory=GiveIn)
+    #: A drawn line the eye stands on (a road under the feet).
+    on_eye: bool = False
+    #: Whether a miss on the map may count against a place: auto, maybe (never), surely (always).
+    mapped: grid.Mapped = "auto"
+    #: Kept to draw the clue again; the search reads `bearing` and `slack`, or the drawn `shape`.
     click: ClickIn | None = None
+    trace: TraceIn | None = None
 
     @model_validator(mode="after")
     def _placed(self) -> ClueIn:
-        if self.bearing is None and self.side is None:
-            raise ValueError("a clue is clicked on the photo (a bearing) or put to a side")
+        if self.how == "click":
+            if self.bearing is None and self.side is None:
+                raise ValueError("a clue is clicked on the photo (a bearing) or put to a side")
+            if self.shape is not None and self.shape.kind == "point":
+                raise ValueError("a clicked clue's shape is an outline or a line")
+        elif self.shape is None:
+            raise ValueError("a drawn clue needs its shape")
+        if self.on_eye and (self.shape is None or self.shape.kind != "line" or self.how == "click"):
+            raise ValueError("only a drawn line passes under the eye")
         return self
 
     def to_clue(self) -> grid.Clue:
-        shape = None
-        if self.shape is not None:
-            shape = grid.Shape(self.shape.kind, tuple((float(x), float(y)) for x, y in self.shape.points))
+        give = self.give.to_give()
+        if self.shape is not None and self.shape.kind == "line" and self.shape.width is not None:
+            # a wide road is looked for at least half its width aside
+            give = grid.Give(give.distance, give.angle, max(give.metres, self.shape.width / 2))
         return grid.Clue(
             self.id, self.kind, self.bearing, self.slack, self.side, self.band, self.distance_m,
-            self.seen, self.sure, shape,
+            self.seen, self.sure, None if self.shape is None else self.shape.to_shape(),
+            how=self.how, give=give, on_eye=self.on_eye, mapped=self.mapped,
         )
 
 
@@ -189,13 +274,30 @@ def _one_each(clues: list[ClueIn]) -> list[ClueIn]:
 Clues = Annotated[list[ClueIn], AfterValidator(_one_each)]
 
 
+class CheckIn(BaseModel):
+    """The analyst's look at the imagery where a clue should stand from a place: yes or no."""
+
+    lat: float = Field(ge=-terrain.MAX_LAT, le=terrain.MAX_LAT, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    clue: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    verdict: Literal["yes", "no"]
+
+    def to_check(self) -> grid.Check:
+        return grid.Check(self.lat, self.lon, self.clue, self.verdict)
+
+
+Checks = Annotated[list[CheckIn], Field(max_length=CHECKS_MAX)]
+
+
 class ScoreIn(AreaIn):
-    """A score asked of a loaded area: its id, the area it was loaded for, the clues, the facing."""
+    """A score asked of a loaded area: its id, the area it was loaded for, the clues, the facing, and the
+    analyst's checks (a check naming no clue of the score is left alone)."""
 
     prepared: str = Field(pattern=PREPARED_ID)
     clues: Clues = Field(min_length=1, max_length=CLUES_MAX)
     #: The compass directions the photo may face, none for any.
     facing: Annotated[list[Direction], AfterValidator(_once)] = Field(default_factory=list, max_length=8)
+    checks: Checks = Field(default_factory=list)
 
 
 # -- the map data for an area ------------------------------------------------------------
@@ -320,7 +422,8 @@ def score_clues(body: ScoreIn) -> dict[str, Any]:
     clues = [clue.to_clue() for clue in body.clues]
     with _SCORING:
         try:
-            result = dict(score.score(stack, corners, clues, facing=body.facing or None, cache=_cache(body.prepared)))
+            result = dict(score.score(stack, corners, clues, facing=body.facing or None, cache=_cache(body.prepared),
+                                      checks=[check.to_check() for check in body.checks]))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
@@ -343,15 +446,17 @@ class SpotIn(BaseModel):
     lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
     lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
     heading: float | None = Field(default=None, ge=-360, le=720, allow_inf_nan=False)
-    matched: int = Field(ge=0, le=CLUES_MAX)
-    of: int = Field(ge=0, le=CLUES_MAX)
+    matched: int = Field(ge=0, le=COUNT_MAX)
+    #: The clues the map holds against the place; none in a search saved before it was said.
+    against: int | None = Field(default=None, ge=0, le=COUNT_MAX)
+    of: int = Field(ge=0, le=COUNT_MAX)
 
 
 class SummaryIn(BaseModel):
     """What a search keeps of its answer; the places past the first few are dropped."""
 
-    of: int = Field(ge=0, le=CLUES_MAX)
-    best: int = Field(ge=0, le=CLUES_MAX)
+    of: int = Field(ge=0, le=COUNT_MAX)
+    best: int = Field(ge=0, le=COUNT_MAX)
     spots: list[SpotIn] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
@@ -369,6 +474,44 @@ class LaidIn(BaseModel):
     heading: float = Field(ge=-360, le=720, allow_inf_nan=False)
 
 
+class HorizonIn(BaseModel):
+    """Where the horizon crosses the photo: `v` its height as a share of the photo's from the top (past
+    the frame when it is out of the picture), `roll` its tilt in degrees, `give` how far it may be off (a
+    share of the height), which the drawing reads distances through."""
+
+    v: float = Field(ge=0.5 - HORIZON_OFF, le=0.5 + HORIZON_OFF, allow_inf_nan=False)
+    roll: float = Field(default=0.0, ge=-45.0, le=45.0, allow_inf_nan=False)
+    give: float = Field(default=HORIZON_GIVE, ge=0.0, le=HORIZON_GIVE_MAX, allow_inf_nan=False)
+
+
+class CameraIn(BaseModel):
+    """The camera a search's drawing is laid with: the horizon, and how high the eye stood."""
+
+    horizon: HorizonIn | None = None
+    eye_height_m: float = Field(default=1.6, ge=EYE_HEIGHT_M[0], le=EYE_HEIGHT_M[1], allow_inf_nan=False)
+    eye: Literal["standing", "vehicle", "roof", "drone"] = "standing"
+
+
+def _pattern(value: Any) -> Any:
+    """A pattern from above as the frame pane keeps it: words and finite numbers, bounded, and once it holds
+    a traced element, one the search from above takes (`landmarks_above.PatternIn`). Kept as it came."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("a pattern from above is an object")
+    try:
+        said = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("a pattern from above holds words and finite numbers only") from exc
+    if len(said) > ABOVE_MAX_CHARS:
+        raise ValueError("the pattern from above says too much to keep")
+    if value.get("elements"):
+        from .landmarks_above import PatternIn  # it reads this module: imported when first asked
+
+        PatternIn.model_validate(value)
+    return value
+
+
 class SearchIn(BaseModel):
     """A search as the tool keeps it. Every part may be missing while it is being made."""
 
@@ -379,6 +522,28 @@ class SearchIn(BaseModel):
     area: Area | None = None
     laid: LaidIn | None = None
     summary: SummaryIn | None = None
+    camera: CameraIn | None = None
+    checks: Checks = Field(default_factory=list)
+    #: Searched from the ground (the photo's clues) or from above (a frame's traced pattern).
+    mode: Literal["ground", "above"] = "ground"
+    above: Annotated[dict[str, Any] | None, BeforeValidator(_pattern)] = None
+
+    @model_validator(mode="after")
+    def _counted(self) -> SearchIn:
+        """A summary counts no more than its mode can: clues from the ground, traced elements from above."""
+        if self.summary is None:
+            return self
+        if self.mode == "ground":
+            most = CLUES_MAX
+        else:
+            from .landmarks_above import ELEMENTS_MAX  # it reads this module: imported when first asked
+
+            most = ELEMENTS_MAX
+        counts = [self.summary.of, *(n for spot in self.summary.spots for n in (spot.of, spot.matched, spot.against or 0))]
+        if max(counts) > most:
+            raise ValueError(f"a search {'from the ground' if self.mode == 'ground' else 'from above'} counts "
+                             f"{most} at most")
+        return self
 
     @field_validator("picture", mode="before")
     @classmethod
@@ -407,6 +572,10 @@ class SearchIn(BaseModel):
             "area": None if self.area is None else [[p.lat, p.lon] for p in self.area],
             "laid": None if self.laid is None else self.laid.model_dump(),
             "summary": None if self.summary is None else self.summary.model_dump(),
+            "camera": None if self.camera is None else self.camera.model_dump(),
+            "checks": [check.model_dump() for check in self.checks],
+            "mode": self.mode,
+            "above": self.above,
         }
 
 

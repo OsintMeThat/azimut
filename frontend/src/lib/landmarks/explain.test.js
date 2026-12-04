@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { LOOKS } from './heat.js';
 import {
+  againstLine,
+  againstOf,
   allButOneGroups,
   capital,
   cellLine,
+  checksLine,
   clueLines,
+  hasUnknown,
+  nearLook,
+  nearState,
+  nearTip,
+  stateOf,
+  tiered,
   clueName,
   distanceWords,
   inUnits,
@@ -125,12 +135,13 @@ describe('a spot', () => {
     expect(lines[0]).toEqual({
       id: 'c1',
       name: 'The road',
+      state: 'found',
       ok: true,
       why: 'A road 640 m away at 205°',
       origin: 'OpenStreetMap',
       at: { lat: 45.001, lon: 6.002 },
     });
-    expect(lines[2]).toMatchObject({ ok: false, why: 'Not on the map that way', origin: '', at: null });
+    expect(lines[2]).toMatchObject({ state: 'unknown', ok: false, why: 'Not on the map that way', origin: '', at: null });
     // "none that way" said, and the map has some there
     expect(lines[5]).toMatchObject({ ok: false, why: 'There is some that way' });
   });
@@ -195,12 +206,12 @@ describe('the other lines', () => {
     expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 5, places: 9 }] } })).toBe(
       "Mirrored, 9 places match all 5: these landmarks don't tell places apart."
     );
-    expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 5, places: 2 }] } })).toBe('Mirrored, 2 places match all 5, against 12 as clicked.');
+    expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 5, places: 2 }] } })).toBe('Mirrored, 2 places match all 5, against 12 as drawn.');
     expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 3, places: 9 }] } })).toBe(
       'Mirrored, no place matches all 5: these landmarks tell places apart.'
     );
     expect(mirrorLine({ of: 5, levels: [{ matched: 4, places: 7 }], mirror: { levels: [{ matched: 4, places: 1 }] } })).toBe(
-      'Mirrored, 1 place matches 4 of 5, against 7 as clicked.'
+      'Mirrored, 1 place matches 4 of 5, against 7 as drawn.'
     );
   });
 
@@ -262,5 +273,165 @@ describe('the other lines', () => {
     expect(cellLine(null, 5)).toBe('');
     expect(coverageTip({ all: 240, share: 0.15 })).toBe('OpenStreetMap holds 15% of the 240 buildings known here');
     expect(coverageTip({ all: 0, share: null })).toBe('No buildings known here');
+  });
+});
+
+describe('a result that says what the map holds against each place', () => {
+  const RESULT = {
+    of: 5,
+    levels: [
+      { against: 0, matched: 5, places: 14 },
+      { against: 0, matched: 4, places: 60 },
+      { against: 0, matched: 3, places: 200 },
+      { against: 0, matched: 1, places: 10 },
+      { against: 0, matched: 0, places: 1200 },
+      { against: 1, matched: 5, places: 300 },
+      { against: 1, matched: 2, places: 20 },
+      { against: 1, matched: 0, places: 40 },
+      { against: 2, matched: 3, places: 9000 },
+    ],
+    spots: [],
+  };
+
+  it('is told from a first-kind one by what it carries', () => {
+    expect(tiered(RESULT)).toBe(true);
+    expect(tiered({ of: 2, levels: [{ matched: 2, places: 3 }], spots: [{ against: 0 }] })).toBe(true);
+    expect(tiered({ heat: { against: 'AAA=' } })).toBe(true);
+    expect(tiered({ of: 2, levels: [{ matched: 2, places: 3 }], spots: [{ matched: 2 }] })).toBe(false);
+    expect(tiered(null)).toBe(false);
+    expect(againstOf({ against: 2 })).toBe(2);
+    expect(againstOf({ matched: 2 })).toBe(0);
+  });
+
+  it('reads its levels in the heat’s tiers, as counts, each with the heat’s look', () => {
+    const lines = levelLines(RESULT);
+    expect(lines.map((line) => line.text)).toEqual([
+      '14 places with nothing against · all 5 found',
+      '60 with nothing against · 4 found',
+      '210 with nothing against · 1 to 3 found',
+      '320 with 1 against',
+      '10,240 others, not drawn',
+    ]);
+    expect(lines.map((line) => line.look)).toEqual([LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[3], null]);
+    for (const line of lines) expect(line.text).not.toMatch(/%|probab|likel|chance/i);
+  });
+
+  it('says first when no place has nothing against, and the best clear tier is the brightest however few it finds', () => {
+    const none = levelLines({ of: 3, levels: [{ against: 1, matched: 3, places: 7 }, { against: 2, matched: 1, places: 90 }] });
+    expect(none.map((line) => line.text)).toEqual(['No place with nothing against', '7 places with 1 against', '90 others, not drawn']);
+    const few = levelLines({ of: 4, levels: [{ against: 0, matched: 2, places: 1 }, { against: 0, matched: 1, places: 30 }] });
+    expect(few.map((line) => [line.text, line.look])).toEqual([
+      ['1 place with nothing against · 2 found', LOOKS[0]],
+      ['30 with nothing against · 1 found', LOOKS[1]],
+    ]);
+    const silent = levelLines({ of: 2, levels: [{ against: 0, matched: 0, places: 400 }] });
+    expect(silent.map((line) => line.text)).toEqual(['No place with nothing against', '400 places with more against, or nothing found']);
+  });
+
+  it('keeps a first-kind result’s levels, each with its look', () => {
+    const lines = levelLines({ of: 5, levels: [{ matched: 5, places: 12 }, { matched: 4, places: 340 }, { matched: 2, places: 9000 }] });
+    expect(lines.map((line) => [line.text, line.look])).toEqual([
+      ['12 places match all 5', LOOKS[0]],
+      ['340 match 4', LOOKS[1]],
+      ['9,000 match 2', null],
+    ]);
+  });
+
+  const spot = {
+    lat: 45,
+    lon: 6,
+    heading: 212,
+    matched: 3,
+    against: 1,
+    of: 5,
+    clues: [
+      { id: 'c1', state: 'found', ok: true, at: [45.001, 6.002], why: 'A road along the drawn line, 60 m away at 205°', origin: 'OpenStreetMap' },
+      { id: 'c2', state: 'against', ok: false, why: 'A nearer tower stands in front of it on the map' },
+      { id: 'c3', state: 'unknown', ok: false, why: 'No place of worship on the map that way: the map may lack it' },
+      { id: 'c4', state: 'checked', ok: true, why: '' },
+      { id: 'c5', state: 'found', ok: true },
+    ],
+  };
+
+  it('heads a spot with what it finds, and names what is against it', () => {
+    expect(spotTitle(spot)).toBe('Facing 212° SW · 3 of 5 found');
+    expect(againstLine(spot, CLUES)).toBe('Against: the first tower');
+    expect(againstLine({ ...spot, against: 0 }, CLUES)).toBe('Nothing against');
+    const two = { against: 2, clues: [{ id: 'c1', state: 'against' }, { id: 'c3', state: 'against' }] };
+    expect(againstLine(two, CLUES)).toBe('Against: the road and the place of worship');
+    // the engine counts more than it names: a count
+    expect(againstLine({ against: 4, clues: [] }, CLUES)).toBe('4 against');
+    expect(againstLine({ matched: 2, of: 3 }, CLUES)).toBe('');
+  });
+
+  it('says each clue’s state there, a clue said nothing of being one the map cannot tell', () => {
+    const lines = clueLines(spot, CLUES);
+    expect(lines.map((line) => [line.id, line.state, line.ok])).toEqual([
+      ['c1', 'found', true],
+      ['c2', 'against', false],
+      ['c3', 'unknown', false],
+      ['c4', 'checked', true],
+      ['c5', 'found', true],
+      ['c6', 'unknown', false],
+    ]);
+    expect(lines[1].why).toBe('A nearer tower stands in front of it on the map');
+    expect(lines[3].why).toBe('Checked on the imagery');
+    expect(clueLines({ clues: [{ id: 'c2', state: 'against' }] }, CLUES)[1].why).toBe('The map holds none there');
+    expect(stateOf({ ok: true })).toBe('found');
+    expect(stateOf({ ok: false })).toBe('unknown');
+    expect(stateOf({ state: 'odd', ok: true })).toBe('found');
+    expect(stateOf(undefined)).toBe('unknown');
+  });
+
+  it('tells a spot the imagery could settle', () => {
+    expect(hasUnknown(spot)).toBe(true);
+    expect(hasUnknown({ clues: [{ id: 'c1', state: 'found' }, { id: 'c2', state: 'against' }] })).toBe(false);
+    // a first-kind spot: a clue not found is one the map cannot tell
+    expect(hasUnknown({ clues: [{ id: 'c1', ok: false }] })).toBe(true);
+    expect(hasUnknown({})).toBe(false);
+  });
+
+  it('groups the places one clue short by the clue and what the map says of it, nothing against first', () => {
+    const result = {
+      all_but_one: [
+        { lat: 1, lon: 1, heading: 0, missing: 'c2', state: 'against' },
+        { lat: 2, lon: 2, heading: 0, missing: 'c3', state: 'unknown' },
+        { lat: 3, lon: 3, heading: 0, missing: 'c2', state: 'against' },
+        { lat: 4, lon: 4, heading: 0, missing: 'c2', state: 'unknown' },
+      ],
+    };
+    const groups = allButOneGroups(result, CLUES);
+    expect(groups.map((group) => [group.text, group.places.map((one) => one.index)])).toEqual([
+      ['All but the place of worship, not on the map here: check it on the imagery', [1]],
+      ['All but the first tower, not on the map here: check it on the imagery', [3]],
+      ['Only the first tower against: check it on the imagery', [0, 2]],
+    ]);
+    expect(new Set(groups.map((group) => group.key)).size).toBe(3);
+    expect(nearTip(result.all_but_one[0], CLUES)).toBe('Only the first tower against');
+    expect(nearTip(result.all_but_one[1], CLUES)).toBe('All but the place of worship, not on the map here');
+    expect(nearTip({ missing: 'c1' }, CLUES)).toBe('Matches all but the road');
+    expect(nearState(result.all_but_one[0])).toBe('against');
+    expect(nearState({ missing: 'c1' })).toBe('unknown');
+  });
+
+  it('draws a place one short in its tier', () => {
+    expect(nearLook({ missing: 'c1', state: 'against' }, { of: 5, clearBest: 5, tiers: true })).toBe(LOOKS[3]);
+    expect(nearLook({ missing: 'c1', state: 'unknown' }, { of: 5, clearBest: 5, tiers: true })).toBe(LOOKS[1]);
+    // the most any clear place finds is four: these are among the best
+    expect(nearLook({ missing: 'c1', state: 'unknown' }, { of: 5, clearBest: 4, tiers: true })).toBe(LOOKS[0]);
+    expect(nearLook({ missing: 'c1' }, { of: 5 })).toBe(LOOKS[1]);
+  });
+
+  it('reads a cell under the pointer with what is against it', () => {
+    expect(cellLine({ matched: 4, heading: 212, against: 0 }, 5)).toBe('Nothing against · 4 of 5 found here · facing 212° SW');
+    expect(cellLine({ matched: 2, heading: null, against: 1 }, 5)).toBe('1 against · 2 of 5 found here');
+    expect(cellLine({ matched: 4, heading: null, against: null }, 5)).toBe('4 of 5 here');
+  });
+
+  it('says the analyst’s checks it counted', () => {
+    expect(checksLine(0)).toBe('');
+    expect(checksLine(undefined)).toBe('');
+    expect(checksLine(1)).toBe('Your check on the imagery is counted.');
+    expect(checksLine(3)).toBe('Your 3 checks on the imagery are counted.');
   });
 });

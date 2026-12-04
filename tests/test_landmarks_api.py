@@ -95,12 +95,13 @@ class FakeScore:
 
         self.Cache = Cache
 
-    def score(self, stack, area, clues, facing=None, cache=None):
+    def score(self, stack, area, clues, facing=None, cache=None, checks=()):
         if self.fail:
             raise ValueError(self.fail)
         if isinstance(cache, real_score.Cache):
             cache.bind(stack)  # as the real search binds it
-        self.calls.append({"stack": stack, "area": area, "clues": clues, "facing": facing, "cache": cache})
+        self.calls.append({"stack": stack, "area": area, "clues": clues, "facing": facing, "cache": cache,
+                           "checks": checks})
         return {"of": len(clues), "levels": [], "spots": [], "thin": ["left for the API to fill"], "took_s": 0.1}
 
 
@@ -242,6 +243,116 @@ def test_the_score_reads_the_clues_as_the_engine_s_own(client, engine):
         grid.Clue("c2", "buildings", None, 3.0, "left", "near", 80.0, True, True,
                   grid.Shape("polygon", ((-10.0, 40.0), (10.0, 40.0), (10.0, 60.0)))),
     ]
+
+
+def drawn(**over):
+    """A clue drawn on the plan, as the drawing pane sends it."""
+    return {"id": "d1", "kind": "road", "how": "plan", "bearing": None, "side": None, "slack": 3.0, "band": "mid",
+            "distance_m": None, "seen": True, "sure": False,
+            "shape": {"kind": "line", "points": [[0, -100], [0, 0], [12.5, 400]], "width": 7},
+            "give": {"distance": 1.5, "angle": 6.0, "metres": 20.0}, "on_eye": True, "mapped": "auto",
+            "click": None, "trace": {"photo": [[0.5, 0.98], [0.52, 0.6]], "edge": [[0.7, 0.98], [0.55, 0.6]]},
+            **over}
+
+
+def test_drawn_clues_and_checks_reach_the_engine_as_its_own(client, engine):
+    ident = _loaded(client, engine)
+    clues = [
+        drawn(),
+        drawn(id="d2", kind="tower", how="photo", on_eye=False, mapped="maybe", give={"distance": 2},
+              shape={"kind": "point", "points": [[-87, 492]]}, trace=None),
+        drawn(id="d3", kind="buildings", on_eye=False, mapped="surely", give={"distance": 10},
+              shape={"kind": "polygon", "points": [[-10, -50], [10, -50], [10, -70], [-10, -70]]}),
+        clue(),  # a V1 click alongside
+    ]
+    checks = [{"lat": 48.86, "lon": 2.30, "clue": "d2", "verdict": "yes"},
+              {"lat": 48.861, "lon": 2.301, "clue": "c1", "verdict": "no"}]
+    scored = client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": clues,
+                                                        "checks": checks})
+    assert scored.status_code == 200, scored.text
+    [call] = engine.score.calls
+    road, tower, house, click = call["clues"]
+    assert road == grid.Clue("d1", "road", None, 3.0, None, "mid", None, True, False,
+                             grid.Shape("line", ((0.0, -100.0), (0.0, 0.0), (12.5, 400.0))), how="plan",
+                             give=grid.Give(1.5, 6.0, 20.0), on_eye=True, mapped="auto")
+    # a drawn point is a line of one point to the engine: where it stands, nothing of its way
+    assert tower.shape == grid.Shape("line", ((-87.0, 492.0),)) and tower.how == "photo" and tower.mapped == "maybe"
+    assert tower.give == grid.Give(2.0, grid.Give.angle, grid.Give.metres)
+    assert house.shape is not None and house.shape.kind == "polygon" and house.mapped == "surely"
+    assert house.give.distance == 10  # a photo trace with no lens chosen reaches the cap, and is kept
+    # a highway is looked for half its width aside at least
+    wide = drawn(shape={"kind": "line", "points": [[0, 0], [0, 400]], "width": 60})
+    assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [wide]}).status_code == 200
+    assert engine.score.calls[-1]["clues"][0].give == grid.Give(1.5, 6.0, 30.0)
+    assert click.how == "click" and click.give == grid.Give() and not click.on_eye and click.mapped == "auto"
+    assert call["checks"] == [grid.Check(48.86, 2.30, "d2", "yes"), grid.Check(48.861, 2.301, "c1", "no")]
+
+
+def test_a_score_with_no_checks_says_none(client, engine):
+    ident = _loaded(client, engine)
+    assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [drawn()]}).status_code == 200
+    assert engine.score.calls[0]["checks"] == []
+
+
+@pytest.mark.parametrize("bad", [
+    drawn(shape=None),
+    drawn(how="sketch"),
+    drawn(mapped="never"),
+    drawn(on_eye=True, shape={"kind": "point", "points": [[0, 10]]}),
+    drawn(on_eye=True, shape={"kind": "polygon", "points": [[0, 10], [5, 10], [5, 20]]}),
+    clue(on_eye=True, shape={"kind": "line", "points": [[0, 0], [0, 100]]}),
+    clue(shape={"kind": "point", "points": [[0, 100]]}),
+    drawn(shape={"kind": "point", "points": [[0, 100], [0, 200]]}),
+    drawn(shape={"kind": "line", "points": [[0, 100]]}),
+    drawn(shape={"kind": "point", "points": []}),
+    drawn(shape={"kind": "line", "points": [[0, i] for i in range(api.SHAPE_POINTS_MAX + 1)]}),
+    drawn(shape={"kind": "point", "points": [[0, 20_001]]}),
+    drawn(give={"distance": 0.5}),
+    drawn(give={"distance": 10.5}),
+    drawn(give={"angle": -1}),
+    drawn(give={"angle": 46}),
+    drawn(give={"metres": 501}),
+    drawn(trace={"photo": [[0.5, 3.0]]}),
+    drawn(trace={"photo": [[0.5, 0.5]], "edge": [[-1.5, 0.5]]}),
+    drawn(shape={"kind": "line", "points": [[0, 0], [0, 100]], "width": 0}),
+    drawn(shape={"kind": "line", "points": [[0, 0], [0, 100]], "width": 101}),
+    drawn(trace={"photo": [[0.5, 0.5]] * (api.SHAPE_POINTS_MAX + 1)}),
+])
+def test_drawn_clues_out_of_bounds_are_refused_before_the_score(client, engine, bad):
+    ident = _loaded(client, engine)
+    refused = client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [bad]})
+    assert refused.status_code == 422, refused.text
+    assert engine.score.calls == []
+
+
+@pytest.mark.parametrize("checks", [
+    [{"lat": 48.86, "lon": 2.30, "clue": "c1", "verdict": "maybe"}],
+    [{"lat": 91, "lon": 2.30, "clue": "c1", "verdict": "yes"}],
+    [{"lat": 48.86, "lon": 181, "clue": "c1", "verdict": "yes"}],
+    [{"lat": 48.86, "lon": 2.30, "clue": "../c1", "verdict": "yes"}],
+    [{"lat": 48.86, "lon": 2.30, "clue": "c1", "verdict": "yes"}] * (api.CHECKS_MAX + 1),
+])
+def test_checks_out_of_bounds_are_refused_before_the_score(client, engine, checks):
+    ident = _loaded(client, engine)
+    refused = client.post("/api/landmarks/score",
+                          json={"prepared": ident, "area": AREA, "clues": [clue()], "checks": checks})
+    assert refused.status_code == 422, refused.text
+    assert engine.score.calls == []
+
+
+def test_a_drawn_number_that_is_not_finite_is_refused(client, engine):
+    ident = _loaded(client, engine)
+    for part in ('"give": {"distance": NaN}', '"trace": {"photo": [[0.5, Infinity]]}',
+                 '"trace": {"photo": [], "edge": [[NaN, 0.5]]}'):
+        body = ('{"prepared": "%s", "area": %s, "clues": [{"id": "d1", "kind": "road", "how": "plan",'
+                ' "shape": {"kind": "point", "points": [[0, 50]]}, %s}]}') % (ident, AREA, part)
+        refused = client.post("/api/landmarks/score", content=body, headers={"Content-Type": "application/json"})
+        assert refused.status_code == 422, part
+    body = ('{"prepared": "%s", "area": %s, "clues": [{"id": "c1", "kind": "road", "bearing": 1}],'
+            ' "checks": [{"lat": NaN, "lon": 2.3, "clue": "c1", "verdict": "yes"}]}') % (ident, AREA)
+    assert client.post("/api/landmarks/score", content=body,
+                       headers={"Content-Type": "application/json"}).status_code == 422
+    assert engine.score.calls == []
 
 
 def test_a_score_keeps_its_cache_per_loaded_area(client, engine):

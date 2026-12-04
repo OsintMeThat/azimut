@@ -7,6 +7,7 @@ import Landmarks from './Landmarks.svelte';
 import { createLandmarksState, ESTIMATE_MS, POLL_MS, RESCORE_MS } from './landmarks/state.svelte.js';
 
 vi.mock('./landmarks/LandmarksMap.svelte', () => import('./detect/MapSurface.stub.svelte'));
+vi.mock('./landmarks/LookCloser.svelte', () => import('./landmarks/LookCloser.stub.svelte'));
 
 const AREA = [
   { lat: 48.1, lon: 2.5 },
@@ -232,5 +233,131 @@ describe('Landmarks', () => {
     caseState.current = { id: 'c2', name: 'Other' };
     flushSync();
     expect(state.picture).toBeNull();
+  });
+
+  it('puts a drawing tool out by its key anywhere in the tool but the map and the fields, Esc putting it away', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    flushSync();
+    const keyOn = (node, key, more = {}) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
+      node.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    const photo = root.querySelector('.lm-photo');
+    keyOn(photo, 'o');
+    expect(state.tool).toBe('outline');
+    keyOn(root.querySelector('.lm-plan-field'), 'P');
+    expect(state.tool).toBe('point');
+    keyOn(document.body, 'h');
+    expect(state.tool).toBe('horizon');
+    keyOn(document.body, 'Escape');
+    expect(state.tool).toBeNull();
+    keyOn(photo, 'm');
+    expect(state.magnet).toBe(false);
+    keyOn(photo, 'M');
+    expect(state.magnet).toBe(true);
+    // the map and a field typed in keep their keys
+    keyOn(root.querySelector('[aria-label="The map and the area"]'), 'l');
+    expect(state.tool).toBeNull();
+    keyOn(root.querySelector('.title-input'), 'l');
+    expect(state.tool).toBeNull();
+    // another tool in front: none of its keys
+    uiState.tool = 'horizon';
+    keyOn(document.body, 'l');
+    expect(state.tool).toBeNull();
+  });
+
+  it('takes an edit back with Ctrl+Z and does it again with Ctrl+Shift+Z, from the photo or the plan', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 } });
+    flushSync();
+    root.querySelector('.lm-photo').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    expect(state.clues).toHaveLength(0);
+    root.querySelector('.lm-plan-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    expect(state.clues).toHaveLength(1);
+  });
+
+  it('lays the traced frame flat in the plan’s place while it is read from above', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    flushSync();
+    expect(root.querySelector('.lm-plan')).not.toBeNull();
+    state.setMode('above');
+    flushSync();
+    expect(root.querySelector('.lm-plan')).toBeNull();
+    expect(root.querySelector('[aria-label="The layout seen from straight above"]')).not.toBeNull();
+    expect(steps(root)[0].textContent).toContain('Trace the frame’s roads and houses on it');
+    // the point has no use from above
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(state.tool).not.toBe('point');
+  });
+
+  it('says from above why it cannot search yet, rather than that it is searching', async () => {
+    const api = fakeApi({ above: vi.fn(async () => ({ view: 'nadir', of: 1, levels: [], spots: [] })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    await settle(RESCORE_MS);
+    expect(steps(root)[3].textContent).toContain('The search needs a scale');
+    expect(steps(root)[3].textContent).not.toContain('Scoring the clues…');
+    expect(api.above).not.toHaveBeenCalled();
+  });
+
+  it('puts the plan in the photo’s place, and keeps it so in this browser', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    const column = root.querySelector('[aria-label="The photo and its plan"]');
+    expect(column.classList.contains('swapped')).toBe(false);
+    root.querySelector('[aria-label="Put the plan on top"]').click();
+    flushSync();
+    expect(column.classList.contains('swapped')).toBe(true);
+    expect(JSON.parse(localStorage.getItem('azimut.landmarks.layout')).swapped).toBe(true);
+    root.querySelector('[aria-label="Put the photo back on top"]').click();
+    flushSync();
+    expect(column.classList.contains('swapped')).toBe(false);
+  });
+
+  it('opens Look closer from the results, its answers going to the search, and shuts it', async () => {
+    const spot = { lat: 48.11, lon: 2.51, heading: 30, matched: 1, of: 1, against: 0, clues: [{ id: 'c1', state: 'unknown' }], holds: [] };
+    const api = fakeApi({ score: vi.fn(async () => ({ of: 1, levels: [{ matched: 1, against: 0, places: 3 }], spots: [spot], all_but_one: [] })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('tower', { click: { u: 0.4, v: 0.5 } });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    button(root, 'Look closer').click();
+    flushSync();
+    const sheet = root.querySelector('.closer-stub');
+    expect(sheet.dataset).toMatchObject({ spots: '1', clues: '1', checks: '0', result: 'true', mode: 'ground', frame: '/files/c1/media/a.jpg', picture: 'media/a.jpg' });
+    // the drawing keys wait while it is open
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(state.tool).not.toBe('outline');
+    button(sheet, 'Yes').click();
+    flushSync();
+    expect(state.checks).toEqual([{ lat: 48.11, lon: 2.51, clue: 'c1', verdict: 'yes' }]);
+    expect(root.querySelector('.closer-stub').dataset.checks).toBe('1');
+    button(root.querySelector('.closer-stub'), 'Close').click();
+    flushSync();
+    expect(root.querySelector('.closer-stub')).toBeNull();
   });
 });

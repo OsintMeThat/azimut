@@ -1,7 +1,8 @@
 <script>
   /**
-   * What is here: the eight kinds in two rows, each its glyph in its colour and its name, opened where
-   * the photo was clicked. A number key picks the kind it shows, Escape or a press elsewhere closes.
+   * What is here: the eight kinds in two rows (or those `only` allows), each its glyph in its colour and
+   * its name, opened where the photo was clicked. A number key picks the kind it shows, Escape or a press
+   * elsewhere closes.
    */
   import { onMount } from 'svelte';
   import KindGlyph from './KindGlyph.svelte';
@@ -18,12 +19,15 @@
     heading = 'What is here?',
     /** The kind on show, when it changes one. */
     current = null,
+    /** The kinds offered, by id, when not all of them are. */
+    only = null,
     onpick = () => {},
     onclose = () => {},
   } = $props();
 
   const W = 244;
   const H = 128;
+  const offered = $derived(only ? KINDS.filter((kind) => only.includes(kind.id)) : KINDS);
   let box = $state();
 
   // beside the point, turned inward near the pane's edges
@@ -42,10 +46,10 @@
       return;
     }
     const n = Number(event.key);
-    if (Number.isInteger(n) && n >= 1 && n <= KINDS.length) {
+    if (Number.isInteger(n) && n >= 1 && n <= offered.length) {
       event.preventDefault();
       event.stopPropagation();
-      onpick(KINDS[n - 1].id);
+      onpick(offered[n - 1].id);
     }
   }
 
@@ -68,7 +72,7 @@
 >
   <p class="lm-picker-head">{heading}</p>
   <div class="lm-picker-kinds" role="group">
-    {#each KINDS as kind, index (kind.id)}
+    {#each offered as kind, index (kind.id)}
       <button
         type="button"
         class="lm-kind"

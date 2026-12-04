@@ -5,6 +5,7 @@ import {
   NO_HEADING,
   OUTSIDE,
   bytesOf,
+  clearBestOf,
   corners,
   decodeHeat,
   heatAt,
@@ -14,12 +15,13 @@ import {
   heatPixels,
   heatUrl,
   levelLook,
+  tierLook,
 } from './heat.js';
 
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 
-/** A heat of `rows` (arrays of matched counts, row 0 north) over a small box. */
-function heatOf(rows, headings = null, bounds = [45, 6, 45.01, 6.02]) {
+/** A heat of `rows` (arrays of matched counts, row 0 north) over a small box, `against` beside them for the second kind. */
+function heatOf(rows, headings = null, bounds = [45, 6, 45.01, 6.02], against = null) {
   const width = rows[0].length;
   return {
     bounds,
@@ -27,6 +29,7 @@ function heatOf(rows, headings = null, bounds = [45, 6, 45.01, 6.02]) {
     height: rows.length,
     matched: b64(rows.flat()),
     heading: headings ? b64(headings.flat()) : undefined,
+    ...(against ? { against: b64(against.flat()) } : {}),
   };
 }
 
@@ -116,12 +119,71 @@ describe('the picture', () => {
 describe('reading a point', () => {
   it('says how many clues the cell under a point matches and its heading, nothing outside', () => {
     const decoded = decodeHeat(heatOf([[5, 4], [OUTSIDE, 3]], [[106, NO_HEADING], [0, 45]], [45, 6, 45.02, 6.02]));
-    expect(heatAt(decoded, { lat: 45.015, lon: 6.005 })).toEqual({ matched: 5, heading: 212 });
-    expect(heatAt(decoded, { lat: 45.015, lon: 6.015 })).toEqual({ matched: 4, heading: null });
+    expect(heatAt(decoded, { lat: 45.015, lon: 6.005 })).toEqual({ matched: 5, heading: 212, against: null });
+    expect(heatAt(decoded, { lat: 45.015, lon: 6.015 })).toEqual({ matched: 4, heading: null, against: null });
     expect(heatAt(decoded, { lat: 45.005, lon: 6.005 })).toBeNull();
-    expect(heatAt(decoded, { lat: 45.005, lon: 6.015 })).toEqual({ matched: 3, heading: 90 });
+    expect(heatAt(decoded, { lat: 45.005, lon: 6.015 })).toEqual({ matched: 3, heading: 90, against: null });
     expect(heatAt(decoded, { lat: 46, lon: 6.01 })).toBeNull();
     expect(heatAt(null, { lat: 45, lon: 6 })).toBeNull();
+  });
+});
+
+describe('the tiers of a result that says what is against each place', () => {
+  it('decodes what is against each cell, and the most found where nothing is', () => {
+    const decoded = decodeHeat(heatOf([[3, 5, OUTSIDE], [2, 4, 1]], null, undefined, [[0, 1, OUTSIDE], [0, 2, 0]]));
+    expect([...decoded.against]).toEqual([0, 1, OUTSIDE, 0, 2, 0]);
+    expect(decoded.best).toBe(5);
+    // the 5 and the 4 have something against them: the best clear cell finds 3
+    expect(decoded.clearBest).toBe(3);
+  });
+
+  it('reads a first-kind heat, or an against of the wrong size, as saying nothing against', () => {
+    expect(decodeHeat(heatOf([[1, 2]])).against).toBeNull();
+    expect(decodeHeat({ ...heatOf([[1, 2]]), against: b64([0]) }).against).toBeNull();
+    expect(decodeHeat(heatOf([[1, 2]])).clearBest).toBe(0);
+  });
+
+  it('draws nothing against strongest by what is found, one against faint, more against and nothing found not at all', () => {
+    expect(tierLook(0, 5, 5)).toBe(LOOKS[0]);
+    expect(tierLook(0, 4, 5)).toBe(LOOKS[1]);
+    expect(tierLook(0, 3, 5)).toBe(LOOKS[2]);
+    expect(tierLook(0, 1, 5)).toBe(LOOKS[2]);
+    expect(tierLook(1, 5, 5)).toBe(LOOKS[3]);
+    expect(tierLook(1, 1, 5)).toBe(LOOKS[3]);
+    expect(tierLook(2, 5, 5)).toBeNull();
+    expect(tierLook(0, 0, 5)).toBeNull();
+    expect(tierLook(1, 0, 5)).toBeNull();
+    // the best clear place is the brightest, however few it finds
+    expect(tierLook(0, 2, 2)).toBe(LOOKS[0]);
+  });
+
+  it('paints each cell in its tier', () => {
+    const decoded = decodeHeat(heatOf([[3, 2, 1, 5, 4, 0, 3]], null, undefined, [[0, 0, 0, 1, 2, 0, OUTSIDE]]));
+    const { data } = heatPixels(decoded, 5, { mercator: false });
+    const pixel = (i) => [...data.slice(i * 4, i * 4 + 4)];
+    expect(pixel(0)).toEqual([...rgb(LOOKS[0].colour), LOOKS[0].alpha]);
+    expect(pixel(1)).toEqual([...rgb(LOOKS[1].colour), LOOKS[1].alpha]);
+    expect(pixel(2)).toEqual([...rgb(LOOKS[2].colour), LOOKS[2].alpha]);
+    // five found with one against: fainter than one found with nothing against
+    expect(pixel(3)).toEqual([...rgb(LOOKS[3].colour), LOOKS[3].alpha]);
+    expect(pixel(4)).toEqual([0, 0, 0, 0]);
+    expect(pixel(5)).toEqual([0, 0, 0, 0]);
+    // against says the cell lies outside: clear
+    expect(pixel(6)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('says what is against the cell under a point', () => {
+    const decoded = decodeHeat(heatOf([[4, 2]], [[106, 0]], [45, 6, 45.01, 6.02], [[0, 3]]));
+    expect(heatAt(decoded, { lat: 45.005, lon: 6.005 })).toEqual({ matched: 4, heading: 212, against: 0 });
+    expect(heatAt(decoded, { lat: 45.005, lon: 6.015 })).toEqual({ matched: 2, heading: 0, against: 3 });
+  });
+
+  it('reads the most found with nothing against off the levels', () => {
+    expect(clearBestOf([{ against: 0, matched: 3, places: 12 }, { against: 0, matched: 5, places: 0 }, { against: 1, matched: 5, places: 40 }])).toBe(3);
+    expect(clearBestOf([{ against: 1, matched: 4, places: 2 }])).toBe(0);
+    // a first-kind level says nothing against
+    expect(clearBestOf([{ matched: 4, places: 2 }])).toBe(4);
+    expect(clearBestOf(null)).toBe(0);
   });
 });
 

@@ -4813,61 +4813,73 @@ pass date, detector, area and run id. Exported layers survive deletion of their 
 
 ## Landmarks
 
-Landmarks searches an area for where a photo was taken, from the things it shows
-rather than from its skyline: a road, water, buildings, trees, a field, a place of
-worship, a tower or a pylon. It is a Map tab of its own, after Horizon, and works
-where Find has no relief to read: plains, deserts, towns and coasts.
+Landmarks searches an area for where a photo or a video frame was taken, from the
+things it shows rather than from its skyline: roads, water, buildings, trees,
+fields, a place of worship, a tower or a pylon. It is a Map tab of its own, after
+Horizon, and works where Find has no relief to read: plains, deserts, towns,
+coasts, and frames a drone took looking down.
 
 Three columns, as in Find, each enlargeable and remembered: the photo over its
-plan, the map, and the numbered steps (**Photo**, **Area**, **Map data**,
-**Results**), each lit once done. The header holds the search's name, **New**,
-**Save** (Ctrl+S) and **Open**, whose cards list the case's saved searches.
+plan (the two swap, or sit side by side in a wide column), the map, and the
+numbered steps (**Photo**, **Area**, **Map data**, **Results**), each lit once
+done. The header holds the search's name, **New**, **Save** (Ctrl+S) and
+**Open**, whose cards list the case's saved searches.
 
-**The photo.** A case picture or a video frame, with the lens said in Find's
-words (×0.5, ×1, ×2–3, ×5+, or the file's own focal length when it gives one).
-A click on the photo opens the eight kinds and lays a numbered clue in its
-kind's colour; its bearing is read through the lens, and an unsure lens widens
-it (`lib/landmarks/clues.js`). **Off the frame** adds a clue on the left, behind
-or on the right. A clue drags, Delete removes it, and a double click changes its
-kind.
+**Two ways of seeing.** *From the ground* reads things at directions and
+distances from an eye; *From above* reads the frame as a map with an unknown
+place, turn and scale. The switch is offered when no horizon shows, and a drone
+original that says its pitch, heading and height fills the rest and says so.
 
-**The plan** under the photo is the clues seen from above, *a sketch, not to
-scale*: the eye at the foot, a ray per clue, rings at 300 m, 2 km and 8 km. A
-clue's dot slides along its own ray only, since the photo already says where it
-points, and snaps to Near, Mid or Far. The bar under it edits the picked clue: a
-measured distance, **None that way**, **Sure** (water only, the one kind the map
-holds whole), and an outline for buildings or a field, a line for a road or
-water. Distances are searched twice as wide as said, because a thing that looks
-close often stands far.
+**Drawing on the photo.** Point, Line, Outline and Horizon (P, L, O, H; Esc
+drops the tool). A line is taken for a road, an outline for buildings; the kind
+picker changes either. Strokes are drawn freehand or corner by corner, and are
+tidied as they end (roads smoothed and given a width, buildings squared into a
+rectangle or an L) unless the wand is off or Alt is held. **The magnet** (M)
+snaps a stroke to the edges in the picture; the first Ctrl+Z gives the stroke
+back as drawn. An outline can also be made **by colour** (a click inside a field
+or on a roof, with a tolerance) or **by box** (dragged round a building).
+**Find it** sets the horizon from the road edges and shows the edges it used; a
+box aims it. The eye's height (standing, vehicle, roof, drone) and the lens lay
+every ground stroke on the plan at its distance; with no lens picked, the tool
+says what that costs and offers ×1.
+
+**The plan** is the ground seen from above, the eye in the middle and the
+photo's cone drawn, and it takes the same tools, behind the camera included.
+Everything stays malleable: corners drag, a shape moves whole, a knob pushes it
+farther or nearer keeping its directions, another turns it about the eye, and a
+soft halo shows how loosely it is held, widened or tightened by its diamonds.
+A line through the eye can be marked **I stand on it**. Each clue says whether
+the map should hold it: **Auto** (the map's own completeness decides), **Maybe
+not mapped** (a miss never counts against a place) or **Surely mapped**. Ctrl+Z
+and Ctrl+Shift+Z undo and redo across the photo and the plan.
 
 **The area and its data.** The area is drawn on the map corner by corner. Its
 size is said before anything is read, and **Load map data** names the megabytes
-first: OpenStreetMap through OpenFreeMap's tiles, Overture's buildings (traced
-by machine where OpenStreetMap has none) and its towers and minarets, and ESA
-WorldCover's land cover. Tiles are kept under the workspace, so a second search
-over the same ground reads nothing. **Thin map here** tints the tiles where
-OpenStreetMap holds few of the buildings Overture sees.
+first: OpenStreetMap through OpenFreeMap's tiles, Overture's buildings (traced by
+machine where OpenStreetMap has none) and its towers and minarets, and ESA
+WorldCover's land cover. Tiles are kept under the workspace. **Thin map here**
+tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
 
-**Results.** Each change to a clue scores again within a second or two. The
-heat shows how many clues line up from each place, in levels: all of them
-strongest, then one short, fainter below, nothing under half. The list reads in
-counts, never a probability: *12 places match all 5*. A spot reads *Facing 212°
-SW · 4 of 5*, each clue found or not with where it stands, and what holds the
-spot (*Without the water tower, it falls to 40th*). **All but one** lists the
-places that miss a single clue, named, since that clue may be the one said
-wrong. A mirrored run of the same clues says whether they tell places apart,
-and a clue that lines up from most of the area says so under the levels (*The
-road lines up in 100% of the views here: it tells little*): in a dense town a
-road or a field tells little, the angle between two minarets or towers a lot.
-What a clue points at is the first thing of its kind along its ray, since a
-nearer one would stand in front of it. A thing missing from the map never
-counts against a place; **None that way** counts only where the map is complete
-enough to say so.
+**Results.** Each clue at each place is *found*, *against* (the map is trusted
+there and says no) or *not on the map here*. Places rank by what contradicts
+them first, then by what they confirm, so a thing the map lacks never buries
+the true place: *14 places with nothing against · all 5 found*. Counts, never a
+probability. A spot card lists each clue's state with its source, and the
+clues' worth shows in **What each clue tells**: a road found in 96% of views
+tells little, and the hint says what would tell more (its bend, a junction, an
+outline). The sketch is laid on the imagery at the picked spot as a ghost, each
+clue in its state's colour. A mirrored run says whether the clues tell places
+apart.
+
+**Look closer** opens, for the best spots, the imagery exactly where each
+unconfirmed clue should stand from there, outlined, one card after another:
+Y yes, N no, → skip. Each answer counts in the next score. From above, the card
+is the frame itself laid on the imagery at the candidate's pose, with an opacity
+slider and a blink, and an optional check that matches the two pictures.
 
 **Lay the plan** puts the plan on the map at a spot or anywhere, turned by a
-ring and moved by its centre, over the imagery: the analyst's own eye, which
-works where every dataset is blank. A spot goes to the scene as a lead while one
-is geolocated, else opens in Satellite.
+ring and moved by its centre, over the imagery. A spot goes to the scene as a
+lead while one is geolocated, else opens in Satellite.
 
 ## Geo Proof
 

@@ -64,3 +64,12 @@ def test_a_clue_off_the_frame_stands_in_its_side_wedge_and_a_mirror_swaps_it():
 def test_the_kinds_stay_few():
     assert len(g.KINDS) <= 8
     assert g.POINT_KINDS <= set(g.KINDS) and g.COMPLETE_KINDS <= set(g.KINDS)
+
+
+def test_a_drawn_clue_keeps_its_give_and_its_mirror_keeps_everything_else():
+    drawn = g.Clue("r", "road", how="plan", shape=g.Shape("line", ((0.0, 0.0), (30.0, 400.0))),
+                   give=g.Give(distance=1.5, angle=5.0, metres=10.0), on_eye=True, mapped="maybe")
+    mirror = drawn.mirrored()
+    assert mirror.how == "plan" and mirror.on_eye and mirror.mapped == "maybe" and mirror.give.angle == 5.0
+    assert mirror.shape is not None and mirror.shape.points[1] == (-30.0, 400.0)
+    assert g.Clue("c", "tower").how == "click" and g.Clue("c", "tower").mapped == "auto"

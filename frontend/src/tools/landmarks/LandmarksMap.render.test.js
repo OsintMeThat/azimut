@@ -22,7 +22,7 @@ vi.mock('../../lib/api.js', () => ({
   },
 }));
 
-/** Every surface made, in the order made: the thin tiles, the area, the picked place, the plan, the corners, the spots, the labels. */
+/** Every surface made, in the order made: the thin tiles, the area, the ghost, the plan, the corners, the spots, the labels, the ghost's names. */
 const surfaces = [];
 vi.mock('../../lib/map/surface.js', () => ({
   createSurface: vi.fn(() => {
@@ -31,7 +31,7 @@ vi.mock('../../lib/map/surface.js', () => ({
     return surface;
   }),
 }));
-const [TILES, OUTLINE, PICKED, PLAN, CORNERS, SPOTS, LABELS] = [0, 1, 2, 3, 4, 5, 6];
+const [TILES, OUTLINE, GHOST, PLAN, CORNERS, SPOTS, LABELS, TAGS] = [0, 1, 2, 3, 4, 5, 6, 7];
 /** What a surface holds now: its last `set`. */
 const held = (index) => surfaces[index].set.mock.calls.at(-1)?.[0] ?? [];
 const ids = (index) => held(index).map((shape) => shape.id);
@@ -42,6 +42,8 @@ const { stubMap } = await import('./MapSurface.stub.svelte');
 const { liveProps } = await import('./MapProps.fixture.svelte.js');
 const { uiState } = await import('../../lib/state.svelte.js');
 const { default: LandmarksMap } = await import('./LandmarksMap.svelte');
+const { STATE_COLOURS } = await import('../../lib/landmarks/laid.js');
+const { LOOKS } = await import('../../lib/landmarks/heat.js');
 
 /** A flat map 10,000 pixels a degree, (45, 6) in the middle of an 800 × 600 frame, north up. */
 function fakeEngine() {
@@ -361,8 +363,17 @@ describe('the result', () => {
 
   it('shows the spot picked: its fan, a ray to each clue found, and the band of each it did not', () => {
     show({ area: AREA, result: RESULT, clues: CLUES, selected: 's:0' });
-    expect(ids(PICKED)).toEqual(['fan', 'ahead', 'case-c1', 'ray-c1', 'at-c1', 'look-c2', 'look-c3']);
-    expect(held(PICKED).find((shape) => shape.id === 'at-c1').tip).toBe('A road 120 m away at 205°');
+    expect(ids(GHOST)).toEqual(['fan', 'ahead', 'g-case-c1', 'g-c1', 'g-at-c1', 'g-case-c2', 'g-c2', 'g-case-c3', 'g-c3']);
+    const ghost = (id) => held(GHOST).find((shape) => shape.id === id);
+    // found: a ray to where the map has it; the others where they should stand, dashed
+    expect(ghost('g-c1').points[1]).toEqual({ lat: 45.004, lon: 5.994 });
+    expect(ghost('g-c1').style.stroke).toBe(STATE_COLOURS.found);
+    expect(ghost('g-c2').style).toMatchObject({ stroke: STATE_COLOURS.unknown, dash: [5, 4] });
+    expect(held(TAGS).map((tag) => tag.html)).toEqual([
+      expect.stringMatching(/class="found".*✓.*road/),
+      expect.stringMatching(/class="unknown".*\?.*tower/),
+      expect.stringMatching(/class="unknown".*\?.*place of worship/),
+    ]);
     expect(held(SPOTS).find((mark) => mark.id === 'spot-0').className).toContain('on');
     // a press on it again lets it go
     held(SPOTS).find((mark) => mark.id === 'spot-0').onClick();
@@ -371,8 +382,10 @@ describe('the result', () => {
 
   it('shows where the clue a place one short misses should stand', () => {
     show({ area: AREA, result: RESULT, clues: CLUES, selected: 'n:0' });
-    expect(ids(PICKED)).toEqual(['fan', 'ahead', 'missing-c3']);
-    expect(held(PICKED)[2].tip).toBe('The place of worship: check the imagery here');
+    expect(ids(GHOST)).toEqual(['fan', 'ahead', 'g-case-c1', 'g-c1', 'g-case-c2', 'g-c2', 'g-case-c3', 'g-c3']);
+    const missed = held(GHOST).find((shape) => shape.id === 'g-c3');
+    expect(missed.style).toMatchObject({ stroke: STATE_COLOURS.unknown, dash: [5, 4] });
+    expect(held(GHOST).find((shape) => shape.id === 'g-c1').style.stroke).toBe(STATE_COLOURS.found);
   });
 
   it('brings a place picked off screen onto it', () => {
@@ -480,5 +493,248 @@ describe('the plan laid by hand', () => {
     expect(ids(PLAN)).toContain('wedge-c2');
     expect(document.querySelector('.lm-knob')).not.toBeNull();
     expect(engine.impl.sources['landmarks-heat']).toBeUndefined();
+  });
+});
+
+describe('the ghost', () => {
+  it('lays the sketch at the best spot while none is picked, with no fan', () => {
+    show({ area: AREA, result: RESULT, clues: CLUES });
+    expect(ids(GHOST)).toEqual(['g-case-c1', 'g-c1', 'g-at-c1', 'g-case-c2', 'g-c2', 'g-case-c3', 'g-c3']);
+    // from the best spot, facing its way
+    expect(held(GHOST).find((shape) => shape.id === 'g-c1').points[0]).toEqual({ lat: 45.005, lon: 5.995 });
+    expect(held(TAGS)).toHaveLength(3);
+    expect(held(TAGS).every((tag) => tag.kind === 'marker' && tag.className === 'lm-ghost-tag')).toBe(true);
+  });
+
+  it('follows the selection', () => {
+    const props = showLive({ area: AREA, result: RESULT, clues: CLUES });
+    props.selected = 's:1';
+    flushSync();
+    // the second spot faces east, its clues said of none: each where it should stand
+    const road = held(GHOST).find((shape) => shape.id === 'g-c1');
+    expect(road.points[0].lat).toBeCloseTo(45, 4);
+    expect(road.points[0].lon).toBeGreaterThan(6.005);
+    expect(ids(GHOST).slice(0, 2)).toEqual(['fan', 'ahead']);
+  });
+
+  it('steps aside while the plan is laid by hand, and is put away and back with its button', () => {
+    const props = showLive({ area: AREA, result: RESULT, clues: CLUES, laid: { lat: 45, lon: 6, heading: 0 } });
+    expect(held(GHOST)).toEqual([]);
+    expect(held(TAGS)).toEqual([]);
+    expect(document.querySelector('button[aria-label="Sketch at the spot"]')).toBeNull();
+    props.laid = null;
+    flushSync();
+    expect(held(GHOST).length).toBeGreaterThan(0);
+    const toggle = document.querySelector('button[aria-label="Sketch at the spot"]');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    toggle.click();
+    flushSync();
+    expect(held(GHOST)).toEqual([]);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.click();
+    flushSync();
+    expect(held(GHOST).length).toBeGreaterThan(0);
+  });
+
+  it('draws nothing with no result', () => {
+    show({ area: AREA, clues: CLUES });
+    expect(held(GHOST)).toEqual([]);
+    expect(document.querySelector('button[aria-label="Sketch at the spot"]')).toBeNull();
+  });
+});
+
+describe('a result that says what the map holds against each place', () => {
+  const DRAWN = [
+    { id: 'c1', kind: 'road', how: 'photo', bearing: null, shape: { kind: 'line', points: [[-20, -150], [10, 300]] }, on_eye: true },
+    { id: 'c2', kind: 'tower', how: 'click', bearing: 15, slack: 3, band: 'mid' },
+    { id: 'c3', kind: 'worship', how: 'plan', bearing: null, shape: { kind: 'point', points: [[120, 600]] } },
+  ];
+  const V2 = {
+    of: 3,
+    heat: { ...RESULT.heat, against: b64([0, 1, 255, 2]) },
+    levels: [
+      { against: 0, matched: 3, places: 1 },
+      { against: 1, matched: 2, places: 1 },
+      { against: 2, matched: 1, places: 1 },
+    ],
+    spots: [
+      {
+        lat: 45.005,
+        lon: 5.995,
+        heading: 212,
+        matched: 2,
+        against: 1,
+        of: 3,
+        clues: [
+          { id: 'c1', state: 'found', ok: true, at: [45.004, 5.994] },
+          { id: 'c2', state: 'against', ok: false, why: 'A nearer tower stands in front of it on the map' },
+          { id: 'c3', state: 'unknown', ok: false },
+        ],
+      },
+      { lat: 45.0, lon: 6.005, heading: 90, matched: 3, against: 0, of: 3, clues: [] },
+    ],
+    all_but_one: [{ lat: 44.995, lon: 6.0, heading: 30, missing: 'c3', state: 'against' }],
+  };
+
+  it('reads the cell under the pointer with what is against it', () => {
+    show({ area: AREA, result: V2, clues: DRAWN });
+    engine.handlers['pointer-move']({ lat: 45.009, lon: 5.991 });
+    flushSync();
+    expect(text()).toContain('Nothing against · 3 of 3 found here · facing 212° SW');
+    engine.handlers['pointer-move']({ lat: 45.009, lon: 6.009 });
+    flushSync();
+    expect(text()).toContain('1 against · 2 of 3 found here');
+  });
+
+  it('marks each spot in its tier and says what is against it, and the places one against by their clue', () => {
+    show({ area: AREA, result: V2, clues: DRAWN });
+    const marks = held(SPOTS);
+    expect(marks.map((mark) => mark.id)).toEqual(['near-0', 'spot-0', 'spot-1']);
+    expect(marks[1].tip).toBe('Against: the tower · 2 of 3 found · facing 212° SW: a click shows why');
+    expect(marks[1].html).toContain(`--level:${LOOKS[3].colour}`);
+    expect(marks[2].tip).toBe('Nothing against · 3 of 3 found · facing 90° E: a click shows why');
+    expect(marks[2].html).toContain(`--level:${LOOKS[0].colour}`);
+    expect(marks[0].tip).toBe('Only the place of worship against');
+    expect(marks[0].html).toContain(`--level:${LOOKS[3].colour}`);
+  });
+
+  it('lays a drawn sketch at a spot in its states: a line through the eye, a point, a click', () => {
+    show({ area: AREA, result: V2, clues: DRAWN, selected: 's:0' });
+    const ghost = (id) => held(GHOST).find((shape) => shape.id === id);
+    expect(ghost('g-c1').style.stroke).toBe(STATE_COLOURS.found);
+    expect(ghost('g-c1').points).toHaveLength(2);
+    // drawn from behind the eye to ahead of it: the spot lies between its ends
+    const [from, to] = ghost('g-c1').points;
+    expect(Math.sign(from.lat - 45.005)).not.toBe(Math.sign(to.lat - 45.005));
+    expect(ghost('g-c2').style.stroke).toBe(STATE_COLOURS.against);
+    expect(ghost('g-c3')).toMatchObject({ kind: 'dot', style: { fill: STATE_COLOURS.unknown } });
+    expect(held(TAGS).map((tag) => tag.html)).toEqual([
+      expect.stringContaining('road'),
+      expect.stringMatching(/class="against".*✗.*tower/),
+      expect.stringContaining('place of worship'),
+    ]);
+  });
+
+  it('shows the clue a place one short misses against it there, the others found', () => {
+    show({ area: AREA, result: V2, clues: DRAWN, selected: 'n:0' });
+    const ghost = (id) => held(GHOST).find((shape) => shape.id === id);
+    expect(ghost('g-c3').style.fill).toBe(STATE_COLOURS.against);
+    expect(ghost('g-c1').style.stroke).toBe(STATE_COLOURS.found);
+  });
+
+  it('lays a drawn clue by hand where it is drawn, with no wedge', () => {
+    show({ area: AREA, clues: DRAWN, laid: { lat: 45, lon: 6, heading: 0 } });
+    expect(ids(PLAN)).toEqual(['plan-fan', 'shape-case-c1', 'shape-c1', 'wedge-c2', 'ray-case-c2', 'ray-c2', 'dot-c3']);
+    expect(held(LABELS)).toHaveLength(3);
+  });
+});
+
+describe('a search from above', () => {
+  const ELEMENTS = [
+    { id: 'e1', kind: 'road', shape: { kind: 'line', points: [[0.1, 0.5], [0.9, 0.5]] } },
+    { id: 'e2', kind: 'buildings', shape: { kind: 'polygon', points: [[0.6, 0.2], [0.7, 0.2], [0.7, 0.3], [0.6, 0.3]] } },
+  ];
+  /** Straight down at one metre a pixel on a 1000 × 750 frame: (u, v) lies (u - 0.5) × 1000 m east and (0.5 - v) × 750 m north. */
+  const GROUND = [[1000, 0, -500], [0, -750, 375], [0, 0, 1]];
+  const spot = (extra) => ({
+    lat: 45.005,
+    lon: 5.995,
+    turn: 212,
+    metres_per_px: 1.4,
+    height_m: 183,
+    found: 1,
+    against: 1,
+    unknown: 0,
+    of: 2,
+    elements: [
+      { id: 'e1', kind: 'road', state: 'found', off_m: 2.6 },
+      { id: 'e2', kind: 'buildings', state: 'against', covered: 0.1 },
+    ],
+    frame: [
+      [45.0084, 5.9886],
+      [45.0084, 6.0014],
+      [45.0016, 6.0014],
+      [45.0016, 5.9886],
+    ],
+    frame_centre: [45.005, 5.995],
+    camera_at: [44.999, 5.995],
+    ground: GROUND,
+    ...extra,
+  });
+  const ABOVE = {
+    view: 'oblique',
+    of: 2,
+    scales: [1.2, 1.8],
+    heat: { bounds: [44.99, 5.99, 45.01, 6.01], width: 2, height: 2, score: b64([254, 200, 255, 100]), turn: b64([106, 0, 255, 45]), scale: b64([1, 0, 255, 0]) },
+    levels: [],
+    spots: [spot(), spot({ lat: 45.0, lon: 6.005, turn: 90, found: 2, against: 0, elements: [{ id: 'e1', kind: 'road', state: 'found', off_m: 1 }, { id: 'e2', kind: 'buildings', state: 'found', covered: 0.9 }] })],
+    dropped: [],
+    unloaded: [],
+  };
+
+  it('lays its heat of fit, and reads the place under the pointer with its turn and scale', () => {
+    show({ area: AREA, result: ABOVE, clues: ELEMENTS });
+    expect(engine.impl.sources['landmarks-heat']).toMatchObject({ type: 'image', url: 'data:image/png;base64,HEAT' });
+    engine.handlers['pointer-move']({ lat: 45.009, lon: 5.991 });
+    flushSync();
+    expect(text()).toContain('Fits about as well as the best · turned 212° · 1.8 m a pixel');
+    engine.handlers['pointer-move']({ lat: 44.991, lon: 6.009 });
+    flushSync();
+    expect(text()).toContain('Fits far behind the best · turned 90° · 1.2 m a pixel');
+  });
+
+  it('marks the spots in their tiers, each with its turn', () => {
+    show({ area: AREA, result: ABOVE, clues: ELEMENTS });
+    const marks = held(SPOTS);
+    expect(marks.map((mark) => mark.id)).toEqual(['spot-0', 'spot-1']);
+    expect(marks[0].tip).toBe('Against: the building · 1 of 2 found · turned 212°: a click shows why');
+    expect(marks[0].html).toContain(`--level:${LOOKS[3].colour}`);
+    expect(marks[1].html).toContain(`--level:${LOOKS[0].colour}`);
+  });
+
+  it('lays the traced layout, the frame and the camera at the best spot, then at the one picked', () => {
+    const props = showLive({ area: AREA, result: ABOVE, clues: ELEMENTS });
+    expect(ids(GHOST)).toEqual(['frame', 'frame-top', 'sight', 'camera', 'l-case-e1', 'l-e1', 'l-case-e2', 'l-e2']);
+    const road = held(GHOST).find((shape) => shape.id === 'l-e1');
+    expect(road.style.stroke).toBe('#f4f1ea');
+    // the road runs through the spot's centre, east and west of it
+    expect(road.points[0].lon).toBeLessThan(5.995);
+    expect(road.points[1].lon).toBeGreaterThan(5.995);
+    expect(held(GHOST).find((shape) => shape.id === 'l-case-e2').style.stroke).toBe(STATE_COLOURS.against);
+    expect(held(TAGS).map((tag) => tag.html)).toEqual([
+      expect.stringMatching(/class="found".*✓.*road/),
+      expect.stringMatching(/class="against".*✗.*building/),
+      expect.stringContaining('camera'),
+    ]);
+    props.selected = 's:1';
+    flushSync();
+    const moved = held(GHOST).find((shape) => shape.id === 'l-e1');
+    expect(moved.points[0].lat).toBeCloseTo(45.0, 6);
+    // no fan: a frame from above faces no way of its own
+    expect(ids(GHOST)).not.toContain('fan');
+  });
+
+  it('draws no camera for a frame straight down', () => {
+    show({ area: AREA, result: { ...ABOVE, view: 'nadir' }, clues: ELEMENTS });
+    expect(ids(GHOST)).not.toContain('camera');
+    expect(ids(GHOST)).toContain('frame');
+  });
+
+  it('has no plan to lay by hand, and puts its layout away with its button', () => {
+    show({ area: AREA, result: ABOVE, clues: ELEMENTS, laid: { lat: 45, lon: 6, heading: 0 } });
+    expect(button('Lay the plan')).toBeUndefined();
+    expect(button('Take the plan off')).toBeUndefined();
+    expect(held(PLAN)).toEqual([]);
+    expect(document.querySelector('.lm-knob')).toBeNull();
+    const toggle = document.querySelector('button[aria-label="Layout at the spot"]');
+    toggle.click();
+    flushSync();
+    expect(held(GHOST)).toEqual([]);
+    expect(held(TAGS)).toEqual([]);
+  });
+
+  it('offers no plan before a result when the search is from above', () => {
+    show({ area: AREA, clues: ELEMENTS, above: true });
+    expect(button('Lay the plan')).toBeUndefined();
   });
 });

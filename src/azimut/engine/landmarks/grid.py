@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -59,6 +59,37 @@ class Shape:
     points: tuple[tuple[float, float], ...]
 
 
+#: How a clue was given: a click on the photo (V1: a bearing and a band), a shape drawn on the photo and
+#: laid on the ground through the horizon, or a shape drawn straight on the plan (anywhere, behind included).
+How = Literal["click", "photo", "plan"]
+#: Whether the map is trusted to hold the clue's kind: `auto` reads the map's completeness there (`known`),
+#: `maybe` never counts a miss against a place (it may simply not be mapped), `surely` always does.
+Mapped = Literal["auto", "maybe", "surely"]
+
+
+@dataclass(frozen=True)
+class Give:
+    """How loosely a drawn clue is held, which the analyst can widen or tighten by hand.
+
+    `distance` widens every distance by that factor each way; `angle` is the ± degrees a drawn point may
+    turn about the eye; `metres` is a floor on the sideways slack, so a thing drawn near the eye keeps room.
+    """
+
+    distance: float = BAND_SLACK
+    angle: float = 8.0
+    metres: float = 15.0
+
+
+@dataclass(frozen=True)
+class Check:
+    """The analyst's own look at the imagery where a clue should stand from a place: `yes` or `no`."""
+
+    lat: float
+    lon: float
+    clue: str
+    verdict: Literal["yes", "no"]
+
+
 @dataclass(frozen=True)
 class Clue:
     """One thing the photo shows, as the analyst said it.
@@ -68,6 +99,10 @@ class Clue:
     dip under the horizon), and then replaces the band. `seen` False says there is none of `kind` that
     way, which counts against a place only where the map is complete enough to say so. `sure` lets the
     clue rule places out, and only on `COMPLETE_KINDS`.
+
+    A clue drawn rather than clicked (`how` "photo" or "plan") holds its `shape` where it stands, behind the
+    eye included, loosened by its `give`; `on_eye` says the eye stands on it (a road under the feet).
+    `mapped` says whether a miss on the map may count against a place.
     """
 
     id: str
@@ -80,6 +115,10 @@ class Clue:
     seen: bool = True
     sure: bool = False
     shape: Shape | None = None
+    how: How = "click"
+    give: Give = field(default_factory=Give)
+    on_eye: bool = False
+    mapped: Mapped = "auto"
 
     def span(self) -> tuple[float, float]:
         """The relative bearings the thing may stand at, degrees (start, end), clockwise from start."""
@@ -108,7 +147,7 @@ class Clue:
         if self.shape is not None:
             shape = Shape(self.shape.kind, tuple((-x, y) for x, y in self.shape.points))
         bearing = None if self.bearing is None else -self.bearing
-        return Clue(self.id, self.kind, bearing, self.slack, side, self.band, self.distance_m, self.seen, self.sure, shape)
+        return replace(self, bearing=bearing, side=side, shape=shape)
 
 
 def to_world(points: np.ndarray, heading: float) -> np.ndarray:

@@ -10,9 +10,17 @@
  * that is, the clues that line up from most places, the mirrored run, where the map
  * is thin, the clues said for sure that ruled ground out, and the sources it ran
  * without. Distances read in the analyst's units.
+ *
+ * A result of the second kind ranks places by what the map holds against them
+ * first, then by what it finds: each clue at a place is found, against (the map is
+ * trusted there and says no), unknown (the map cannot tell), or checked by the
+ * analyst on the imagery. Its lines say so ("14 places with nothing against · 5
+ * found", "Against: the tower"). A first-kind result, which says nothing against,
+ * reads as nothing against, a clue not found as one the map cannot tell.
  */
 import { facingLabel } from '../map/turnRing.js';
 import { formatDistance } from '../measure.js';
+import { clearBestOf, heatFloor, levelLook, LOOKS, tierLook } from './heat.js';
 
 /** A kind, as a sentence names it. */
 export const KIND_NOUNS = {
@@ -62,31 +70,100 @@ export function nameOf(id, clues = []) {
 }
 
 /**
- * The levels, most clues first: "12 places match all 5", "340 match 4". When no place matches every
- * clue, the first line says so before the best level.
+ * Whether a result says what the map holds against each place (the second kind): its levels, its spots
+ * or its heat carry `against`.
+ */
+export function tiered(result) {
+  return Boolean(
+    (result?.levels ?? []).some((level) => Number.isFinite(level?.against)) ||
+      (result?.spots ?? []).some((spot) => Number.isFinite(spot?.against)) ||
+      result?.heat?.against
+  );
+}
+
+/** How many clues the map holds against a place: 0 for one that says nothing of it. */
+export const againstOf = (place) => (Number.isFinite(place?.against) ? place.against : 0);
+
+/**
+ * The levels, as the heat's legend: `{ key, text, places, look }`, `look` the heat's `{ colour, alpha }`
+ * for the places, or null for none drawn. A first-kind result reads most clues first, "12 places match
+ * all 5", "340 match 4", saying first when no place matches every clue. A second-kind one reads in the
+ * heat's tiers: nothing against by how many are found, one against, then the others not drawn ("14
+ * places with nothing against · 5 found", "320 with 1 against", "9,000 others, not drawn").
  */
 export function levelLines(result) {
+  return tiered(result) ? tierLines(result) : countLines(result);
+}
+
+function countLines(result) {
   const of = Number(result?.of) || 0;
   const levels = (result?.levels ?? [])
     .filter((level) => Number.isFinite(level?.matched) && level.matched >= 1 && level.places > 0)
     .sort((a, b) => b.matched - a.matched);
+  const floor = heatFloor(of, levels[0]?.matched ?? 0);
   const lines = [];
-  if (of > 1 && levels.length && levels[0].matched < of) lines.push({ matched: of, places: 0, text: `No place matches all ${of}` });
+  if (of > 1 && levels.length && levels[0].matched < of) lines.push({ key: 'none', places: 0, look: null, text: `No place matches all ${of}` });
   for (const level of levels) {
     const all = level.matched === of;
     const what = of === 1 ? 'the clue' : all ? `all ${of}` : String(level.matched);
     const verb = level.places === 1 ? 'matches' : 'match';
-    const first = !lines.length || (lines.length === 1 && lines[0].places === 0);
-    const who = first ? (level.places === 1 ? 'place ' : 'places ') : '';
-    lines.push({ matched: level.matched, places: level.places, text: `${count(level.places)} ${who}${verb} ${what}` });
+    const who = lines.some((line) => line.places) ? '' : level.places === 1 ? 'place ' : 'places ';
+    lines.push({ key: `m${level.matched}`, places: level.places, look: levelLook(level.matched, of, floor), text: `${count(level.places)} ${who}${verb} ${what}` });
   }
   return lines;
 }
 
-/** A spot's heading line: "Facing 212° SW · 4 of 5". */
+/** "5 found", "all 5 found", "1 to 3 found". */
+function foundWords(low, high, of) {
+  if (low === high) return of > 1 && high === of ? `all ${of} found` : `${high} found`;
+  return `${low} to ${high} found`;
+}
+
+function tierLines(result) {
+  const of = Number(result?.of) || 0;
+  const levels = (result?.levels ?? []).filter((level) => Number.isFinite(level?.matched) && level.places > 0);
+  const best = clearBestOf(levels);
+  const sum = (keep) => levels.filter(keep).reduce((total, level) => total + level.places, 0);
+  const lines = [];
+  const add = (key, places, look, words) => {
+    if (!places) return;
+    const who = lines.some((line) => line.places) ? '' : places === 1 ? ' place' : ' places';
+    lines.push({ key, places, look, text: `${count(places)}${who} ${words}` });
+  };
+  const clear = (level) => againstOf(level) === 0;
+  if (!best) lines.push({ key: 'none', places: 0, look: null, text: 'No place with nothing against' });
+  else {
+    add('a0-best', sum((l) => clear(l) && l.matched === best), tierLook(0, best, best), `with nothing against · ${foundWords(best, best, of)}`);
+    if (best > 1) add('a0-next', sum((l) => clear(l) && l.matched === best - 1), tierLook(0, best - 1, best), `with nothing against · ${foundWords(best - 1, best - 1, of)}`);
+    if (best > 2) add('a0-rest', sum((l) => clear(l) && l.matched >= 1 && l.matched <= best - 2), tierLook(0, 1, best), `with nothing against · ${foundWords(1, best - 2, of)}`);
+  }
+  add('a1', sum((l) => againstOf(l) === 1 && l.matched >= 1), tierLook(1, 1, best), 'with 1 against');
+  add('rest', sum((l) => againstOf(l) > 1 || l.matched < 1), null, lines.some((line) => line.places) ? 'others, not drawn' : 'with more against, or nothing found');
+  return lines;
+}
+
+/** A spot's heading line: "Facing 212° SW · 4 of 5", "Facing 212° SW · 4 of 5 found" for a second-kind spot. */
 export function spotTitle(spot) {
   const facing = Number.isFinite(spot?.heading) ? `Facing ${facingLabel(spot.heading)}` : 'Facing any way';
-  return `${facing} · ${spot?.matched ?? 0} of ${spot?.of ?? 0}`;
+  return `${facing} · ${spot?.matched ?? 0} of ${spot?.of ?? 0}${Number.isFinite(spot?.against) ? ' found' : ''}`;
+}
+
+/** "the tower", "the tower and the road", "the tower, the road and the field". */
+function namesList(names) {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * What the map holds against a spot, in a few words: "Nothing against", "Against: the tower", "Against:
+ * the tower and the road", or a count past three names ("4 against"). Empty for a first-kind spot.
+ * `said` is what the spot says of each (its clues), `name` how one is named by its id.
+ */
+export function againstLine(spot, clues = [], { said = spot?.clues, name = (id) => nameOf(id, clues) } = {}) {
+  if (!Number.isFinite(spot?.against)) return '';
+  if (spot.against <= 0) return 'Nothing against';
+  const ids = (said ?? []).filter((one) => one?.state === 'against').map((one) => one.id);
+  if (ids.length !== spot.against || ids.length > 3) return `${count(spot.against)} against`;
+  return `Against: ${namesList(ids.map(name))}`;
 }
 
 /**
@@ -125,10 +202,22 @@ export function inUnits(why, units = 'metric', exact = null) {
   });
 }
 
+/** What a clue can be at a place: found, against, unknown (the map cannot tell), or checked on the imagery. */
+export const STATES = ['found', 'against', 'unknown', 'checked'];
+
 /**
- * A spot's clues one by one, in the search's order: `{ id, name, ok, why, origin, at }`, `why` in the
- * analyst's `units` and `origin` the source the map has the thing from ('' when none). A clue the
- * engine said nothing about is one it did not find that way.
+ * A clue's state at a place, from what the engine said of it there: its `state`, else found when it is
+ * `ok` and unknown when not (a first-kind result holds nothing against).
+ */
+export function stateOf(said) {
+  if (STATES.includes(said?.state)) return said.state;
+  return said?.ok ? 'found' : 'unknown';
+}
+
+/**
+ * A spot's clues one by one, in the search's order: `{ id, name, state, ok, why, origin, at }`, `why`
+ * in the analyst's `units` and `origin` the source the map has the thing from ('' when none), `ok`
+ * whether it is found or checked. A clue the engine said nothing about is one the map cannot tell.
  */
 export function clueLines(spot, clues = [], units = 'metric') {
   const said = new Map((spot?.clues ?? []).map((one) => [one.id, one]));
@@ -136,18 +225,28 @@ export function clueLines(spot, clues = [], units = 'metric') {
   return order.map((id) => {
     const one = said.get(id);
     const clue = (clues ?? []).find((c) => c.id === id);
-    const ok = Boolean(one?.ok);
+    const state = stateOf(one);
+    const ok = state === 'found' || state === 'checked';
     const exact = Number.isFinite(one?.distance_m) ? one.distance_m : null;
     const why = one?.why
       ? inUnits(one.why, units, exact)
-      : ok
-        ? 'Found that way'
-        : clue?.seen === false
-          ? 'There is some that way'
-          : 'Not on the map that way';
+      : state === 'checked'
+        ? 'Checked on the imagery'
+        : ok
+          ? 'Found that way'
+          : state === 'against'
+            ? 'The map holds none there'
+            : clue?.seen === false
+              ? 'There is some that way'
+              : 'Not on the map that way';
     const origin = typeof one?.origin === 'string' ? one.origin.trim() : '';
-    return { id, name: capital(nameOf(id, clues)), ok, why, origin, at: Array.isArray(one?.at) ? { lat: one.at[0], lon: one.at[1] } : null };
+    return { id, name: capital(nameOf(id, clues)), state, ok, why, origin, at: Array.isArray(one?.at) ? { lat: one.at[0], lon: one.at[1] } : null };
   });
+}
+
+/** Whether the map cannot tell one of a spot's clues there, so a look at the imagery would settle it. */
+export function hasUnknown(spot) {
+  return (spot?.clues ?? []).some((one) => stateOf(one) === 'unknown');
 }
 
 /**
@@ -169,21 +268,56 @@ export function holdLines(spot, rank, clues = [], most = 3) {
   });
 }
 
+/** The clue a place one short misses. */
+export const nearClue = (place) => place?.missing ?? '';
+
 /**
- * The places one clue short, grouped by the clue they miss, the group with the most places first:
- * `{ missing, text, places: [{ place, index }] }`, `index` the place's in `all_but_one`.
+ * What the clue a place one short misses is there: against (the map says no), or unknown (the map cannot
+ * tell, or a first-kind result, which says nothing against).
+ */
+export const nearState = (place) => (place?.state === 'against' ? 'against' : 'unknown');
+
+/**
+ * How a place one short is drawn, as the heat draws it: one against is the faint tier; nothing against,
+ * the tier of `of - 1` found (`clearBest` the most found with nothing against); a first-kind place, one
+ * short of all.
+ */
+export function nearLook(place, { of = 0, clearBest = 0, tiers = false } = {}) {
+  if (nearState(place) === 'against') return LOOKS[3];
+  if (!tiers) return LOOKS[1];
+  return tierLook(0, Math.max(1, of - 1), clearBest || of - 1) ?? LOOKS[1];
+}
+
+/**
+ * The places one clue short (`all_but_one`), grouped by the clue they miss and what it is there, those
+ * with nothing against first, then the group with the most places: `{ key, missing, state, text, places:
+ * [{ place, index }] }`, `index` the place's in `all_but_one`.
  */
 export function allButOneGroups(result, clues = []) {
   const groups = new Map();
   for (const [index, place] of (result?.all_but_one ?? []).entries()) {
     if (!place) continue;
-    const key = place.missing ?? '';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ place, index });
+    const key = `${nearClue(place)}|${place.state ?? ''}`;
+    if (!groups.has(key)) groups.set(key, { key, missing: nearClue(place), state: place.state ?? null, places: [] });
+    groups.get(key).places.push({ place, index });
   }
-  return [...groups.entries()]
-    .sort((a, b) => b[1].length - a[1].length)
-    .map(([missing, places]) => ({ missing, text: `Matches all but ${nameOf(missing, clues)}: check that one`, places }));
+  const text = ({ missing, state }) => {
+    const name = nameOf(missing, clues);
+    if (state === 'against') return `Only ${name} against: check it on the imagery`;
+    if (state === 'unknown') return `All but ${name}, not on the map here: check it on the imagery`;
+    return `Matches all but ${name}: check that one`;
+  };
+  return [...groups.values()]
+    .sort((a, b) => (a.state === 'against') - (b.state === 'against') || b.places.length - a.places.length)
+    .map((group) => ({ ...group, text: text(group) }));
+}
+
+/** A place one short, as its mark on the map says it: "Only the tower against", "Matches all but the tower". */
+export function nearTip(place, clues = []) {
+  const name = nameOf(nearClue(place), clues);
+  if (place?.state === 'against') return `Only ${name} against`;
+  if (place?.state === 'unknown') return `All but ${name}, not on the map here`;
+  return `Matches all but ${name}`;
 }
 
 /**
@@ -217,7 +351,7 @@ export function mirrorLine(result) {
   if (!mirrored) return `Mirrored, no place matches ${label}: these landmarks tell places apart.`;
   const many = mirrored === 1 ? '1 place matches' : `${count(mirrored)} places match`;
   if (2 * mirrored >= places) return `Mirrored, ${many} ${label}: these landmarks don't tell places apart.`;
-  return `Mirrored, ${many} ${label}, against ${count(places)} as clicked.`;
+  return `Mirrored, ${many} ${label}, against ${count(places)} as drawn.`;
 }
 
 /**
@@ -276,11 +410,23 @@ export function creditsLine(credits) {
   return (credits ?? []).filter((one) => typeof one === 'string' && one.trim()).join(' · ');
 }
 
-/** A heat cell under the pointer: "4 of 5 here · facing 212° SW". */
+/**
+ * A heat cell under the pointer: "4 of 5 here · facing 212° SW"; for a second-kind result, "Nothing
+ * against · 4 of 5 found here", "1 against · 3 of 5 found here".
+ */
 export function cellLine(cell, of) {
   if (!cell) return '';
   const facing = Number.isFinite(cell.heading) ? ` · facing ${facingLabel(cell.heading)}` : '';
-  return `${cell.matched} of ${of} here${facing}`;
+  if (!Number.isFinite(cell.against)) return `${cell.matched} of ${of} here${facing}`;
+  const against = cell.against ? `${cell.against} against` : 'Nothing against';
+  return `${against} · ${cell.matched} of ${of} found here${facing}`;
+}
+
+/** The analyst's own looks the score counted: "Your 3 checks on the imagery are counted." */
+export function checksLine(used) {
+  const n = Math.round(Number(used) || 0);
+  if (n <= 0) return '';
+  return n === 1 ? 'Your check on the imagery is counted.' : `Your ${count(n)} checks on the imagery are counted.`;
 }
 
 /** A coverage tile's reading: how many of the buildings known there OpenStreetMap holds. */

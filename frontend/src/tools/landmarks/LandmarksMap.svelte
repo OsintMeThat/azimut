@@ -10,11 +10,25 @@
    * opened) brings the map over it once; one drawn or edited here does not.
    *
    * A result lays its heat under everything else: how many clues each place
-   * matches, in levels (`lib/landmarks/heat.js`), the reading under the pointer
-   * in the corner. Its spots are numbered marks; the one picked shows the way it
-   * faces as a fan, and each clue as a ray to where the map has it (dashed out
-   * along its band when the map has none). A place one clue short shows the
-   * clue it misses, where it should stand.
+   * matches, in levels, or in tiers of what the map holds against it then what
+   * it finds (`lib/landmarks/heat.js`), the reading under the pointer in the
+   * corner. Its spots are numbered marks, the places a single clue keeps down
+   * hollow ones. The one picked shows the way it faces as a fan.
+   *
+   * The ghost is the analyst's sketch laid at the place picked, or at the best
+   * spot while none is, at its heading over the imagery: each clue in the
+   * colour of what the map says of it there, found, against or not on the map
+   * (dashed), named with its mark, a clue found ringed where the map has it
+   * (`laid.js` `ghostShapes`). It follows the selection, steps aside while the
+   * plan is laid by hand, and its eye button puts it away.
+   *
+   * A search from above (a frame seen from a drone, `above` or the result's
+   * `view`) lays its heat as levels of fit against the best place here, the
+   * turn and scale under the pointer; at the place picked, or the best spot,
+   * the traced layout where the spot's ground matrix puts it, each element in
+   * its kind's colour and marked by its state, the frame's footprint with its
+   * top edge whole, and for an oblique frame the camera and its line of sight
+   * (`lib/landmarks/aboveResults.js`). It has no plan to lay by hand.
    *
    * The coverage layer tints the tiles where the map is thin, so a miss there is
    * read for what it is.
@@ -36,21 +50,31 @@
   import { fanOf } from '../../lib/horizon/find.js';
   import { api } from '../../lib/api.js';
   import { prefs, uiState } from '../../lib/state.svelte.js';
-  import { decodeHeat, heatAt, heatLayer, heatPixels, heatUrl, levelLook, LOOKS, THIN_COLOUR, thinTint } from '../../lib/landmarks/heat.js';
+  import {
+    aboveAgainst,
+    aboveCellLine,
+    aboveClearBest,
+    aboveHeatAt,
+    aboveHeatPixels,
+    decodeAboveHeat,
+    frameShapes,
+    isAbove,
+    layoutShapes,
+  } from '../../lib/landmarks/aboveResults.js';
+  import { clearBestOf, decodeHeat, heatAt, heatLayer, heatPixels, heatUrl, levelLook, LOOKS, THIN_COLOUR, thinTint, tierLook } from '../../lib/landmarks/heat.js';
   import {
     along,
-    kindColour,
+    ghostShapes,
     layClues,
     metresTo,
     movedTo,
     planReach,
-    reachOf,
-    sector,
-    spanOf,
+    STATE_COLOURS,
+    STATE_MARKS,
     turnedTo,
     viewHalf,
   } from '../../lib/landmarks/laid.js';
-  import { capital, cellLine, clueName, coverageTip, nameOf } from '../../lib/landmarks/explain.js';
+  import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
   import { nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
   import { loadingEnded } from '../../lib/landmarks/api.js';
   import { createImageryState, FALLBACK_PROVIDER } from '../satellite/state/imagery.svelte.js';
@@ -79,6 +103,8 @@
     coverage = null,
     /** The map data's loading, as `prepare` answers it, or null. */
     prepared = null,
+    /** The search is of a frame seen from above: `clues` are then the elements traced on it, `{ id, kind, shape }` in frame shares. */
+    above = false,
   } = $props();
 
   /** The area's colour, Find's. */
@@ -118,12 +144,15 @@
   }
   const corners = $derived(pointsOf(area));
   const clueList = $derived(($state.snapshot(clues) ?? []).filter(Boolean));
+  /** From above: no plan is laid by hand, and the heat is of fit. */
+  const fromAbove = $derived(above || isAbove(result));
   const plan = $derived(
-    laid && Number.isFinite(Number(laid.lat)) && Number.isFinite(Number(laid.lon))
+    !fromAbove && laid && Number.isFinite(Number(laid.lat)) && Number.isFinite(Number(laid.lon))
       ? { lat: Number(laid.lat), lon: Number(laid.lon), heading: Number(laid.heading) || 0 }
       : null
   );
-  const decoded = $derived(result?.heat ? decodeHeat(result.heat) : null);
+  const aboveResult = $derived(isAbove(result));
+  const decoded = $derived(result?.heat ? (aboveResult ? decodeAboveHeat(result.heat) : decodeHeat(result.heat)) : null);
   const of = $derived(Number(result?.of) || 0);
   const choice = $derived(picked(result, selected));
   const loading = $derived(Boolean(prepared && Number(prepared.tiles) > 0 && !loadingEnded(prepared.state)));
@@ -170,11 +199,12 @@
   let heat = null;
   let tiles = $state.raw(null);
   let outline = $state.raw(null);
-  let spotLines = $state.raw(null);
+  let ghost = $state.raw(null);
   let planShapes = $state.raw(null);
   let handles = $state.raw(null);
   let spotMarks = $state.raw(null);
   let labels = $state.raw(null);
+  let ghostTags = $state.raw(null);
 
   $effect(() => {
     if (!engine || !ready) return;
@@ -183,9 +213,9 @@
     const made = untrack(() => {
       heat = heatLayer(map);
       // each surface's layers are laid as it is first set, so they are set here in the order they stack
-      const list = [createSurface(map), createSurface(map), createSurface(map), createSurface(map), createSurface(map), createSurface(map), createSurface(map)];
+      const list = Array.from({ length: 8 }, () => createSurface(map));
       for (const one of list) one.set([]);
-      [tiles, outline, spotLines, planShapes, handles, spotMarks, labels] = list;
+      [tiles, outline, ghost, planShapes, handles, spotMarks, labels, ghostTags] = list;
       return list;
     });
     untrack(frameFirst);
@@ -193,7 +223,7 @@
       for (const one of made) one.destroy();
       heat?.destroy();
       heat = null;
-      tiles = outline = spotLines = planShapes = handles = spotMarks = labels = null;
+      tiles = outline = ghost = planShapes = handles = spotMarks = labels = ghostTags = null;
     };
   });
 
@@ -240,24 +270,33 @@
   $effect(() => {
     const now = heatShown ? decoded : null;
     const count = of;
+    const fit = aboveResult;
     if (!engine || !ready || !heat) return;
     untrack(() => {
       if (!now) heat.show(null, null);
-      else heat.show(heatUrl(heatPixels(now, count)), now.bounds);
+      else heat.show(heatUrl(fit ? aboveHeatPixels(now) : heatPixels(now, count)), now.bounds);
     });
   });
 
-  /** The heat under the pointer, `{ matched, heading }`, or null. */
+  /** The heat under the pointer, `{ matched, heading, against }` (from above `{ score, tier, turn, metresPerPx }`), or null. */
   let under = $state(null);
   $effect(() => {
     if (!engine || !ready) return;
     return engine.on('pointer-move', (at) => {
+      if (aboveResult) {
+        const cell = decoded && heatShown ? aboveHeatAt(decoded, at, result?.scales) : null;
+        if (cell?.score === under?.score && cell?.turn === under?.turn && cell?.metresPerPx === under?.metresPerPx) return;
+        under = cell;
+        return;
+      }
       const cell = decoded && heatShown ? heatAt(decoded, at) : null;
-      if (cell?.matched === under?.matched && cell?.heading === under?.heading) return;
-      under = cell && cell.matched > 0 ? cell : null;
+      // a cell of the second kind says something wherever it is: what is against it, if nothing is found
+      const said = cell && (cell.matched > 0 || Number.isFinite(cell.against)) ? cell : null;
+      if (said?.matched === under?.matched && said?.heading === under?.heading && said?.against === under?.against) return;
+      under = said;
     });
   });
-  const reading = $derived(under ? cellLine(under, of) : '');
+  const reading = $derived(under ? (aboveResult ? aboveCellLine(under, prefs.units) : cellLine(under, of)) : '');
 
   // -- the coverage ---------------------------------------------------------------
 
@@ -416,18 +455,40 @@
 
   // -- the spots ---------------------------------------------------------------------
 
-  /** A spot's colour: its level's on the heat. */
-  const levelColour = (matched, total) => (levelLook(matched, total, 1) ?? LOOKS.at(-1)).colour;
+  const clearBest = $derived(aboveResult ? aboveClearBest(result?.spots) : clearBestOf(result?.levels));
+  const nearAs = $derived({ of, clearBest, tiers: tiered(result) });
+
+  /** A spot's colour: its tier's on the heat, or its level's for a result that says nothing against. */
+  function spotColour(spot) {
+    const found = aboveResult ? spot.found : spot.matched;
+    const look = Number.isFinite(spot?.against) ? tierLook(spot.against, found, clearBest || found) : levelLook(found, spot.of ?? of, 1);
+    return (look ?? LOOKS.at(-1)).colour;
+  }
+
+  /**
+   * A spot's hover line: "Nothing against · 4 of 5 found · facing 212° SW", "4 of 5 · facing…" for the
+   * first kind, "Nothing against · 9 of 10 found · turned 212°" from above.
+   */
+  function spotTip(spot, list) {
+    if (aboveResult) {
+      const turned = Number.isFinite(spot.turn) ? ` · turned ${Math.round(spot.turn) % 360}°` : '';
+      return `${aboveAgainst(spot, list)} · ${spot.found ?? 0} of ${spot.of ?? of} found${turned}: a click shows why`;
+    }
+    const facing = Number.isFinite(spot.heading) ? ` · facing ${facingLabel(spot.heading)}` : '';
+    if (!Number.isFinite(spot.against)) return `${spot.matched} of ${spot.of ?? of}${facing}: a click shows why`;
+    return `${againstLine(spot, list)} · ${spot.matched} of ${spot.of ?? of} found${facing}: a click shows why`;
+  }
 
   $effect(() => {
     const spots = result?.spots ?? [];
-    const near = result?.all_but_one ?? [];
+    const nearList = result?.all_but_one ?? [];
+    const looks = nearAs;
     const pick = choice;
     const list = clueList;
     if (!spotMarks) return;
     untrack(() => {
       const out = [];
-      for (const [index, place] of near.entries()) {
+      for (const [index, place] of nearList.entries()) {
         if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lon)) continue;
         const lit = pick?.list === 'near' && pick.index === index;
         out.push({
@@ -435,9 +496,9 @@
           kind: 'marker',
           at: { lat: place.lat, lon: place.lon },
           className: `lm-near${lit ? ' on' : ''}`,
-          html: `<span style="--level:${LOOKS[1].colour}"></span>`,
+          html: `<span style="--level:${nearLook(place, looks).colour}"></span>`,
           size: [14, 14],
-          tip: `Matches all but ${nameOf(place.missing, list)}`,
+          tip: nearTip(place, list),
           zIndex: lit ? 569 : 530,
           onClick: () => onselect(lit ? null : nearKey(index)),
         });
@@ -445,15 +506,14 @@
       for (const [index, spot] of spots.entries()) {
         if (!Number.isFinite(spot?.lat) || !Number.isFinite(spot?.lon)) continue;
         const lit = pick?.list === 'spots' && pick.index === index;
-        const facing = Number.isFinite(spot.heading) ? ` · facing ${facingLabel(spot.heading)}` : '';
         out.push({
           id: `spot-${index}`,
           kind: 'marker',
           at: { lat: spot.lat, lon: spot.lon },
           className: `lm-spot${lit ? ' on' : ''}`,
-          html: `<span style="--level:${levelColour(spot.matched, spot.of ?? of)}">${index + 1}</span>`,
+          html: `<span style="--level:${spotColour(spot)}">${index + 1}</span>`,
           size: [22, 22],
-          tip: `${spot.matched} of ${spot.of ?? of}${facing}: a click shows why`,
+          tip: spotTip(spot, list),
           zIndex: lit ? 572 : Math.max(541, 568 - index),
           onClick: () => onselect(lit ? null : spotKey(index)),
         });
@@ -462,21 +522,93 @@
     });
   });
 
-  /** The way a place faces, as a fan, and its clues: rays to where the map has them, or dashed where it has none. */
-  $effect(() => {
-    const pick = choice;
-    const list = clueList;
-    if (!spotLines) return;
-    untrack(() => spotLines.set(pick ? pickedShapes(pick, list) : []));
+  // -- the ghost: the sketch at the place picked, or at the best spot ------------------
+
+  /** The ghost on the map, or put away. */
+  let ghostShown = $state(true);
+
+  /** The place the ghost stands at: the one picked, else the best spot; none while the plan is laid by hand. */
+  const ghostAt = $derived.by(() => {
+    if (plan || !ghostShown) return null;
+    if (choice) return choice;
+    const best = result?.spots?.[0];
+    return best && Number.isFinite(best.lat) && Number.isFinite(best.lon) ? { list: 'spots', index: 0, place: best } : null;
   });
 
-  function pickedShapes({ list: which, place }, list) {
+  $effect(() => {
+    const at = ghostAt;
+    const pick = choice;
+    const list = clueList;
+    const view = aboveResult ? result.view : null;
+    if (!ghost || !ghostTags) return;
+    untrack(() => (view ? drawLayout(at, list, view) : drawGhost(at, pick, list)));
+  });
+
+  /** A tag naming a thing on the map, with its state's mark, in its state's colour. */
+  function tagMark({ id, at, state, label }) {
+    const mark = STATE_MARKS[state] ?? '';
+    const colour = STATE_COLOURS[state] ?? STATE_COLOURS.plain;
+    return {
+      id: `tag-${id}`,
+      kind: 'marker',
+      at,
+      className: 'lm-ghost-tag',
+      html: `<span class="${state}" style="color:${colour}">${mark ? `<b>${mark}</b>` : ''}${escapeText(label)}</span>`,
+      zIndex: 515,
+    };
+  }
+
+  /** From above: the traced layout at the spot, the frame's footprint, and an oblique frame's camera. */
+  function drawLayout(at, list, view) {
+    if (!at) {
+      ghost.set([]);
+      ghostTags.set([]);
+      return;
+    }
+    const frame = frameShapes(at.place, view);
+    const layout = layoutShapes(at.place, list);
+    ghost.set([...frame.shapes, ...layout.shapes]);
+    ghostTags.set([...layout.tags, ...frame.tags].map(tagMark));
+  }
+
+  /**
+   * What each clue is at a place, by id, and where the map has those found: a spot's own states (a clue it
+   * says nothing of is one the map cannot tell); a place one short, the clue it misses against or not on
+   * the map there, the rest found.
+   */
+  function statesAt({ list: which, place }, list) {
+    const states = new Map();
+    const found = new Map();
+    if (which === 'spots' || Array.isArray(place.clues)) {
+      const said = new Map((place.clues ?? []).filter((one) => one?.id != null).map((one) => [one.id, one]));
+      for (const clue of list) {
+        const one = said.get(clue.id);
+        const state = stateOf(one);
+        states.set(clue.id, state);
+        if ((state === 'found' || state === 'checked') && Array.isArray(one?.at)) found.set(clue.id, { lat: one.at[0], lon: one.at[1] });
+      }
+      return { states, found };
+    }
+    const id = nearClue(place);
+    for (const clue of list) states.set(clue.id, clue.id === id ? nearState(place) : 'found');
+    return { states, found };
+  }
+
+  function drawGhost(at, pick, list) {
+    if (!at || !list.length) {
+      ghost.set([]);
+      ghostTags.set([]);
+      return;
+    }
+    const { place } = at;
+    const { states, found } = statesAt(at, list);
+    const laidOut = ghostShapes(list, place, states, found);
     const out = [];
+    // the way the place picked faces, under the sketch
     const heading = Number.isFinite(place.heading) ? place.heading : null;
-    const found = which === 'spots' ? (place.clues ?? []).filter((one) => one?.ok && Array.isArray(one.at)) : [];
-    const far = Math.max(400, ...found.map((one) => metresTo(place, { lat: one.at[0], lon: one.at[1] }) * 1.2));
-    if (heading !== null) {
-      const reach = found.length ? far : Math.min(planReach(list), 3000);
+    if (pick && heading !== null) {
+      const far = Math.max(400, ...[...found.values()].map((point) => metresTo(place, point) * 1.2));
+      const reach = found.size ? far : Math.min(planReach(list), 3000);
       out.push({
         id: 'fan',
         kind: 'polygon',
@@ -486,53 +618,12 @@
       });
       out.push({ id: 'ahead', kind: 'line', points: [place, along(place, heading, reach)], style: { stroke: FAN, strokeWidth: 1, strokeOpacity: 0.6 }, interactive: false });
     }
-    if (which === 'spots') {
-      for (const one of found) {
-        const at = { lat: one.at[0], lon: one.at[1] };
-        const colour = kindColour(list.find((clue) => clue.id === one.id)?.kind);
-        out.push({ id: `case-${one.id}`, kind: 'line', points: [place, at], style: { stroke: CASING, strokeWidth: 4, strokeOpacity: 0.45 }, interactive: false });
-        out.push({ id: `ray-${one.id}`, kind: 'line', points: [place, at], style: { stroke: colour, strokeWidth: 2, strokeOpacity: 0.95 }, interactive: false });
-        out.push({
-          id: `at-${one.id}`,
-          kind: 'dot',
-          at,
-          style: { stroke: CASING, strokeWidth: 1.5, strokeOpacity: 0.8, fill: colour, fillOpacity: 1, radius: 4.5 },
-          tip: one.why || nameOf(one.id, list),
-        });
-      }
-      // a clue the map has none of that way: dashed along its band, where to look on the imagery
-      const had = new Set(found.map((one) => one.id));
-      if (heading !== null) {
-        for (const clue of list) {
-          if (had.has(clue.id) || clue.side || !Number.isFinite(clue.bearing)) continue;
-          const [near, farEdge] = reachOf(clue);
-          const azimuth = heading + clue.bearing;
-          out.push({
-            id: `look-${clue.id}`,
-            kind: 'line',
-            points: [along(place, azimuth, Math.max(near, 20)), along(place, azimuth, farEdge)],
-            style: { stroke: kindColour(clue.kind), strokeWidth: 1.5, strokeOpacity: 0.7, dash: [5, 5] },
-            interactive: false,
-          });
-        }
-      }
-    } else if (heading !== null) {
-      // the clue a place one short misses: where it should stand, to check on the imagery
-      const clue = list.find((one) => one.id === place.missing);
-      if (clue) {
-        const [start, end] = spanOf(clue);
-        const [near, farEdge] = reachOf(clue);
-        const colour = kindColour(clue.kind);
-        out.push({
-          id: `missing-${clue.id}`,
-          kind: 'polygon',
-          points: sector(place, heading + start, heading + end, near, farEdge),
-          style: { stroke: colour, strokeWidth: 1.5, strokeOpacity: 0.9, dash: [5, 4], fill: colour, fillOpacity: 0.12 },
-          tip: `${capital(clueName(clue, list))}: check the imagery here`,
-        });
-      }
-    }
-    return out;
+    ghost.set([...out, ...laidOut.shapes]);
+    ghostTags.set(
+      laidOut.tags.map((tag) =>
+        tagMark({ ...tag, label: clueName(list.find((one) => one.id === tag.id), list).replace(/^the /i, '') })
+      )
+    );
   }
 
   // a place picked in the list comes on screen
@@ -579,20 +670,22 @@
       },
     ];
     for (const one of laidOut) {
-      out.push({
-        id: `wedge-${one.id}`,
-        kind: 'polygon',
-        points: one.wedge,
-        style: {
-          stroke: one.colour,
-          strokeWidth: one.sure ? 2 : 1,
-          strokeOpacity: 0.9,
-          ...(one.none ? { dash: [5, 4] } : {}),
-          fill: one.colour,
-          fillOpacity: one.none ? 0.04 : 0.18,
-        },
-        interactive: false,
-      });
+      if (one.wedge) {
+        out.push({
+          id: `wedge-${one.id}`,
+          kind: 'polygon',
+          points: one.wedge,
+          style: {
+            stroke: one.colour,
+            strokeWidth: one.sure ? 2 : 1,
+            strokeOpacity: 0.9,
+            ...(one.none ? { dash: [5, 4] } : {}),
+            fill: one.colour,
+            fillOpacity: one.none ? 0.04 : 0.18,
+          },
+          interactive: false,
+        });
+      }
       if (one.ray) {
         out.push({ id: `ray-case-${one.id}`, kind: 'line', points: one.ray, style: { stroke: CASING, strokeWidth: 3, strokeOpacity: 0.35 }, interactive: false });
         out.push({ id: `ray-${one.id}`, kind: 'line', points: one.ray, style: { stroke: one.colour, strokeWidth: 1, strokeOpacity: 0.75 }, interactive: false });
@@ -856,9 +949,24 @@
       <button type="button" class="lm-tool" onclick={() => onlaid(null)} title="Take the plan off the map">
         <Icon name="x" size={13} /><span>Take the plan off</span>
       </button>
-    {:else if clueList.length}
+    {:else if clueList.length && !fromAbove}
       <button type="button" class="lm-tool" onclick={layHere} title="Lay the clues on the map to move and turn them by hand">
         <Icon name="viewCone" size={13} /><span>Lay the plan</span>
+      </button>
+    {/if}
+    {#if result?.spots?.length && (clueList.length || aboveResult) && !plan}
+      <button
+        type="button"
+        class="lm-tool square"
+        class:off={!ghostShown}
+        aria-pressed={ghostShown}
+        onclick={() => (ghostShown = !ghostShown)}
+        title={ghostShown
+          ? `Put away the ${aboveResult ? 'layout' : 'sketch'} laid at the spot`
+          : `Lay the ${aboveResult ? 'layout and the frame' : 'sketch'} at the spot picked, or the best one`}
+        aria-label={aboveResult ? 'Layout at the spot' : 'Sketch at the spot'}
+      >
+        <Icon name="ghost" size={14} />
       </button>
     {/if}
     {#if decoded}
@@ -1141,8 +1249,30 @@
       0 0 0 1px #0b0d10,
       0 0 0 4px var(--level);
   }
-  .lm :global(.lm-label) {
+  .lm :global(.lm-label),
+  .lm :global(.lm-ghost-tag) {
     pointer-events: none;
+  }
+  .lm :global(.lm-ghost-tag span) {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    transform: translate(8px, -50%);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0.92;
+    text-shadow:
+      0 0 3px #0b0d10,
+      0 0 2px #0b0d10;
+  }
+  .lm :global(.lm-ghost-tag span.unknown),
+  .lm :global(.lm-ghost-tag span.plain) {
+    font-weight: 500;
+    opacity: 0.8;
+  }
+  .lm :global(.lm-ghost-tag b) {
+    font-weight: 700;
   }
   .lm :global(.lm-label span) {
     display: block;

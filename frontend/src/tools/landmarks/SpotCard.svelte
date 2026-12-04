@@ -1,16 +1,24 @@
 <script>
   /**
    * One spot of a Landmarks result: where it faces and how many clues it
-   * matches, folded; open once picked, every clue found or not with why (in the
-   * analyst's units) and the source the map has it from, what holds the spot up,
-   * and the two acts on it (lay the plan there, add it as a lead or open it in
+   * matches, folded, with what the map holds against it named; open once
+   * picked, every clue found, against, not on the map here, or checked on the
+   * imagery, with why (in the analyst's units) and the source the map has it
+   * from, what holds the spot up, and the acts on it (lay the plan there, look
+   * closer at what the map cannot tell, add it as a lead or open it in
    * Satellite).
+   *
+   * A spot of a search from above (`above`) reads by its turn, the metres a
+   * pixel spans and the height that gives, and how many traced elements it
+   * finds; open, each element with how it fits there. Look closer drapes the
+   * frame on the imagery there, so it is always offered.
    */
   import Icon from '../../components/Icon.svelte';
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
-  import { clueLines, holdLines, spotTitle } from '../../lib/landmarks/explain.js';
+  import { againstLine, againstOf, clueLines, hasUnknown, holdLines, spotTitle } from '../../lib/landmarks/explain.js';
+  import { aboveAgainst, aboveTitle, elementLines } from '../../lib/landmarks/aboveResults.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
-  import { levelLook, LOOKS } from '../../lib/landmarks/heat.js';
+  import { levelLook, LOOKS, tierLook } from '../../lib/landmarks/heat.js';
 
   let {
     spot,
@@ -19,18 +27,37 @@
     clues = [],
     /** Open: its clues and acts show. */
     on = false,
+    /** The most clues found at a place with nothing against (`heat.js` `clearBestOf`), for its badge's tier. */
+    clearBest = null,
     onselect = () => {},
     onlay = () => {},
     onlead = () => {},
+    /** Look closer at the clues the map cannot tell here; none offered when it is not given. */
+    onlookcloser = null,
     /** What the lead press says: `{ label, title, icon }`. */
     action,
+    /** A spot of a search from above: `clues` are then the elements traced on the frame. */
+    above = false,
+    /** From above: the elements left out past the horizon, by id, and the kinds not loaded. */
+    dropped = [],
+    unloaded = [],
   } = $props();
 
-  const lines = $derived(on ? clueLines(spot, clues, prefs.units) : []);
-  const holds = $derived(on ? holdLines(spot, rank, clues) : []);
-  const kindOf = (id) => clues.find((clue) => clue.id === id)?.kind;
-  /** The badge in the colour of the spot's level on the heat. */
-  const badge = $derived((levelLook(spot.matched, spot.of, 1) ?? LOOKS.at(-1)).colour);
+  /** How each state is said to a screen reader, and its mark. */
+  const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read' };
+
+  const lines = $derived(on ? (above ? elementLines(spot, clues, { units: prefs.units, dropped, unloaded }) : clueLines(spot, clues, prefs.units)) : []);
+  const holds = $derived(on && !above ? holdLines(spot, rank, clues) : []);
+  const title = $derived(above ? aboveTitle(spot, prefs.units) : spotTitle(spot));
+  const against = $derived(above ? aboveAgainst(spot, clues) : againstLine(spot, clues));
+  const closer = $derived(Boolean(onlookcloser) && (above || hasUnknown(spot)));
+  const kindOf = (line) => line.kind ?? clues.find((clue) => clue.id === line.id)?.kind;
+  /** What the spot finds: its matched clues, or the elements it found from above. */
+  const found = $derived(above ? spot.found : spot.matched);
+  /** The badge in the colour of the spot's level on the heat: its tier, for a spot that says what is against it. */
+  const badge = $derived(
+    ((Number.isFinite(spot.against) ? tierLook(againstOf(spot), found, clearBest ?? found) : levelLook(found, spot.of, 1)) ?? LOOKS.at(-1)).colour
+  );
 </script>
 
 <li class="sc" class:on>
@@ -43,20 +70,27 @@
   >
     <span class="sc-rank" style:--badge={badge}>{rank}</span>
     <span class="sc-text">
-      <strong>{spotTitle(spot)}</strong>
-      <small class="mono">{fmtCoords(spot.lat, spot.lon)}</small>
+      <strong>{title}</strong>
+      <small>
+        {#if against}<span class="sc-against" class:clear={!spot.against} dir="auto">{against}</span><span class="sc-sep" aria-hidden="true"> · </span>{/if}<span
+          class="mono">{fmtCoords(spot.lat, spot.lon)}</span
+        >
+      </small>
     </span>
     <Icon name={on ? 'chevronDown' : 'chevronRight'} size={13} />
   </button>
   {#if on}
     <div class="sc-body">
-      <ul class="sc-clues" aria-label="Clues at this spot">
+      <ul class="sc-clues" aria-label={above ? 'What was traced, at this spot' : 'Clues at this spot'}>
         {#each lines as line (line.id)}
-          <li class:ok={line.ok}>
-            <span class="sc-mark" role="img" aria-label={line.ok ? 'Found' : 'Not found'}>
-              {#if line.ok}<Icon name="check" size={12} />{:else}–{/if}
+          <li class={line.state}>
+            <span class="sc-mark" role="img" aria-label={SAID[line.state]}>
+              {#if line.state === 'checked'}<Icon name="eye" size={12} />{:else if line.ok}<Icon name="check" size={12} />{:else if line.state === 'against'}<Icon
+                  name="x"
+                  size={12}
+                />{:else if line.state === 'out'}–{:else}?{/if}
             </span>
-            <span class="sc-dot" style:background={kindColour(kindOf(line.id))} aria-hidden="true"></span>
+            <span class="sc-dot" style:background={kindColour(kindOf(line))} aria-hidden="true"></span>
             <span class="sc-clue">
               <span class="sc-name" dir="auto">{line.name}</span>
               <small>{line.why}{#if line.origin}<span class="sc-origin">{` · ${line.origin}`}</span>{/if}</small>
@@ -70,9 +104,21 @@
         </ul>
       {/if}
       <div class="sc-acts">
-        <button type="button" class="btn btn-sm" title="Lay the clues here to check them against the imagery" onclick={() => onlay(spot)}>
-          <Icon name="viewCone" size={13} /> Lay the plan here
-        </button>
+        {#if !above}
+          <button type="button" class="btn btn-sm" title="Lay the clues here to check them against the imagery" onclick={() => onlay(spot)}>
+            <Icon name="viewCone" size={13} /> Lay the plan here
+          </button>
+        {/if}
+        {#if closer}
+          <button
+            type="button"
+            class="btn btn-sm"
+            title={above ? 'Lay the frame on the imagery here to compare' : 'Check on the imagery what the map cannot tell here'}
+            onclick={() => onlookcloser([spot])}
+          >
+            <Icon name="zoomInset" size={13} /> Look closer
+          </button>
+        {/if}
         <button type="button" class="btn btn-sm btn-ghost" title={action.title} onclick={() => onlead(spot)}>
           <Icon name={action.icon} size={13} />
           {action.label}
@@ -143,8 +189,17 @@
     font-weight: 600;
   }
   .sc-text small {
+    overflow: hidden;
     color: var(--text-3);
     font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sc-against {
+    color: var(--danger);
+  }
+  .sc-against.clear {
+    color: var(--text-2);
   }
   .sc-body {
     display: grid;
@@ -173,8 +228,16 @@
     color: var(--text-3);
     text-align: center;
   }
-  .sc-clues li.ok .sc-mark {
+  .sc-clues li.found .sc-mark,
+  .sc-clues li.checked .sc-mark {
     color: var(--ok);
+  }
+  .sc-clues li.against .sc-mark {
+    color: var(--danger);
+  }
+  .sc-clues li.unknown .sc-mark {
+    font-size: 11px;
+    font-weight: 600;
   }
   .sc-dot {
     flex: none;
@@ -191,8 +254,13 @@
   .sc-name {
     color: var(--text-2);
   }
-  .sc-clues li.ok .sc-name {
+  .sc-clues li.found .sc-name,
+  .sc-clues li.checked .sc-name,
+  .sc-clues li.against .sc-name {
     color: var(--text-1);
+  }
+  .sc-clues li.against small {
+    color: var(--text-2);
   }
   .sc-clue small {
     color: var(--text-3);

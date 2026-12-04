@@ -103,7 +103,7 @@ def test_the_words_stay_plain():
     says = explain.mirror(5, 5, 12, 9)
     assert says == "Mirrored, 9 places match all 5: these landmarks don't tell places apart."
     assert explain.mirror(5, 4, 40, 0) == "Mirrored, no place matches 4 of 5: these landmarks tell places apart."
-    assert explain.mirror(5, 5, 40, 3) == "Mirrored, 3 places match all 5, against 40 as clicked."
+    assert explain.mirror(5, 5, 40, 3) == "Mirrored, 3 places match all 5, against 40 as drawn."
     assert explain.mirror(0, 0, 0, 0) == ""
     for text in (says, explain.against("rail", 900, 80, thin=True), explain.along("road", 500, 10, 120, False)):
         assert "%" not in text and "—" not in text

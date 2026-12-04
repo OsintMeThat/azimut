@@ -3,14 +3,18 @@
    * Landmarks: where a photo was taken, from the things it shows.
    *
    * Three columns, as Find's: the photo with the plan under it, the map with the area and the heat,
-   * the steps with the results. The analyst clicks what the photo shows (a road, a church, a wood), says
-   * on the plan how far each stands, draws the area on the map and loads its map data on a press, the
-   * size said first. Every change to a clue is then scored again in about a second.
+   * the steps with the results. The analyst draws what the photo shows (the road under the feet, a
+   * building's foot, a minaret clicked), on the photo or on the plan, behind included, shapes it there by
+   * hand, draws the area on the map and loads its map data on a press, the size said first. Every change
+   * is then scored again in about a second. Look closer opens over it from the results. A frame seen
+   * from above is traced as a map instead, the plan's place taken by its layout laid flat.
    *
    * The line between photo and map is dragged to share the width, the one between photo and plan to
-   * share the height, a column is enlarged by its own button, and the steps fold away; how it was left
-   * is kept in this browser. Searches are saved, opened and deleted from the header, named as the app
-   * names its documents.
+   * share the height; the plan can take the photo's place, a column is enlarged by its own button (wide
+   * enough, the photo and the plan then stand side by side), and the steps fold away; how it was left
+   * is kept in this browser. The drawing keys work anywhere in the tool but the map: P, L, O, H put a
+   * tool out, Esc puts it away, M turns the magnet, Ctrl+Z and Ctrl+Shift+Z take an edit back and do it
+   * again. Searches are saved, opened and deleted from the header, named as the app names its documents.
    */
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../components/Icon.svelte';
@@ -18,11 +22,13 @@
   import PhotoDialog from './horizon/PhotoDialog.svelte';
   import PhotoPane from './landmarks/PhotoPane.svelte';
   import Plan from './landmarks/Plan.svelte';
+  import DrawAbovePreview from './landmarks/DrawAbovePreview.svelte';
   import Steps from './landmarks/Steps.svelte';
   import SearchesMenu from './landmarks/SearchesMenu.svelte';
   import LandmarksMap from './landmarks/LandmarksMap.svelte';
+  import LookCloser from './landmarks/LookCloser.svelte';
   import { createLandmarksState } from './landmarks/state.svelte.js';
-  import { clueJson } from '../lib/landmarks/clues.js';
+  import { toolForKey } from '../lib/landmarks/draw.js';
   import { api } from '../lib/api.js';
   import { touchesNothing } from '../lib/deleteImpact.js';
   import { RESTORABLE } from '../lib/trash.js';
@@ -36,8 +42,6 @@
   const lm = untrack(() => search);
 
   const caseId = $derived(caseState.current?.id ?? null);
-  /** The clues as the routes take them, which the map and the results read. */
-  const sent = $derived(lm.clues.map((clue) => clueJson(clue, lm.fov)));
 
   // a case opened or left: the setup on screen belonged to the one before
   let shownCase;
@@ -69,23 +73,34 @@
   function remembered() {
     try {
       const kept = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? 'null');
-      return { share: clamp(kept?.share, 0.25, 0.75, 0.44), split: clamp(kept?.split, 0.3, 0.8, 0.56), folded: Boolean(kept?.folded) };
+      return {
+        share: clamp(kept?.share, 0.25, 0.75, 0.44),
+        split: clamp(kept?.split, 0.2, 0.8, 0.52),
+        folded: Boolean(kept?.folded),
+        swapped: Boolean(kept?.swapped),
+      };
     } catch {
-      return { share: 0.44, split: 0.56, folded: false };
+      return { share: 0.44, split: 0.52, folded: false, swapped: false };
     }
   }
   const start = remembered();
   let share = $state(start.share);
   let split = $state(start.split);
   let folded = $state(start.folded);
+  /** Whether the plan stands in the photo's place, the photo under it. */
+  let swapped = $state(start.swapped);
   /** The column enlarged, 'photo' or 'map', or null. */
   let big = $state(null);
   let columns = $state();
   let photoColumn = $state();
+  let columnWidth = $state(0);
+  let columnHeight = $state(0);
+  /** A column wide for its height lays the photo and the plan side by side. */
+  const sideBySide = $derived(columnWidth > 900 && columnWidth > columnHeight * 1.3);
 
   function keep() {
     try {
-      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, folded }));
+      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, folded, swapped }));
     } catch {
       // the layout comes back as it starts, which is all a refused storage costs
     }
@@ -108,16 +123,25 @@
   }
   function onSplitDown(event) {
     const bounds = photoColumn.getBoundingClientRect();
-    dragLine(event, (ev) => (split = clamp((ev.clientY - bounds.top) / bounds.height, 0.3, 0.8, split)));
+    dragLine(event, (ev) => {
+      const at = sideBySide ? (ev.clientX - bounds.left) / bounds.width : (ev.clientY - bounds.top) / bounds.height;
+      split = clamp(at, 0.2, 0.8, split);
+    });
   }
   function stepKey(event, which) {
-    const back = which === 'share' ? 'ArrowLeft' : 'ArrowUp';
-    const on = which === 'share' ? 'ArrowRight' : 'ArrowDown';
+    const across = which === 'share' || sideBySide;
+    const back = across ? 'ArrowLeft' : 'ArrowUp';
+    const on = across ? 'ArrowRight' : 'ArrowDown';
     const step = event.key === back ? -0.05 : event.key === on ? 0.05 : 0;
     if (!step) return;
     event.preventDefault();
     if (which === 'share') share = clamp(share + step, 0.25, 0.75, share);
-    else split = clamp(split + step, 0.3, 0.8, split);
+    else split = clamp(split + step, 0.2, 0.8, split);
+    keep();
+  }
+  /** The plan takes the photo's place, and the room it had. */
+  function swap() {
+    swapped = !swapped;
     keep();
   }
 
@@ -128,7 +152,7 @@
   let swapping = $state(null);
 
   function takePicture(item) {
-    if (lm.clues.length && (item.path ?? item.url) !== (lm.picture?.path ?? lm.picture?.url)) swapping = item;
+    if (lm.items.length && (item.path ?? item.url) !== (lm.picture?.path ?? lm.picture?.url)) swapping = item;
     else lm.setPicture(item, caseId);
   }
 
@@ -168,7 +192,7 @@
   const saveProblem = $derived(
     !caseId
       ? 'Open a case first'
-      : !lm.picture?.path && !lm.clues.length && lm.area.length < 3
+      : !lm.picture?.path && !lm.items.length && lm.area.length < 3
         ? 'Nothing to keep yet'
         : lm.area.length >= 3 && lm.areaProblem
           ? lm.areaProblem
@@ -197,7 +221,10 @@
     saving = true;
     try {
       const answer = await lm.save(caseId);
-      toast(`Saved as ${answer?.name ?? lm.name}`, 'ok');
+      const left = lm.skipped.length;
+      const named = answer?.name ?? lm.name;
+      if (left) toast(`Saved as ${named}, without ${left === 1 ? 'one clue' : `${left} clues`} drawn over the horizon`, 'warn');
+      else toast(`Saved as ${named}`, 'ok');
     } catch (failure) {
       toast(failure.message || 'The search could not be saved', 'danger');
     } finally {
@@ -249,18 +276,56 @@
     }
   }
 
+  /** Whether a key belongs to something else: a field typed in, the map, a dialog, the picker. */
+  const elsewhere = (event) => Boolean(event.target?.closest?.('input, select, textarea, [contenteditable="true"], .lm-col.map, [role="dialog"], .lm-picker'));
+
   function onKey(event) {
-    // the tool stays mounted under the others, and its keys are its own
-    if (uiState.tool !== 'landmarks') return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    // the tool stays mounted under the others, and its keys are its own; Look closer has its own
+    if (uiState.tool !== 'landmarks' || closerSpots) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === 's') {
       event.preventDefault();
       askSave();
       return;
     }
-    if (event.key === 'Escape' && big && !event.defaultPrevented) {
-      big = null;
-      event.stopPropagation();
+    if (elsewhere(event) || event.defaultPrevented) return;
+    if (mod && (key === 'z' || key === 'y')) {
+      event.preventDefault();
+      if (key === 'y' || event.shiftKey) lm.redo();
+      else lm.undo();
+      return;
     }
+    if (!mod && !event.altKey && key === 'm' && lm.picture) {
+      event.preventDefault();
+      lm.setMagnet(!lm.magnet);
+      return;
+    }
+    if (!mod && !event.altKey && toolForKey(event.key) && lm.picture) {
+      event.preventDefault();
+      const tool = toolForKey(event.key);
+      lm.setTool(lm.tool === tool ? null : tool);
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (lm.tool) {
+        lm.setTool(null);
+        event.stopPropagation();
+      } else if (big) {
+        big = null;
+        event.stopPropagation();
+      }
+    }
+  }
+
+  // -- look closer --------------------------------------------------------------------------
+
+  /** The places Look closer was opened on, each with the clues asked about (`ids`), or null while it is shut. */
+  let closerSpots = $state.raw(null);
+  function lookCloser(spots, ids = null) {
+    const list = Array.isArray(spots) ? spots : [];
+    if (!list.length) return;
+    closerSpots = ids?.length ? list.map((spot) => ({ ...spot, ids: [...ids] })) : list;
   }
 
   function enlarge(which) {
@@ -287,7 +352,7 @@
     {/if}
     {#if lm.picture}<span class="lm-file" title={lm.picture.title}>{lm.picture.title}</span>{/if}
     <span class="lm-gap"></span>
-    <button type="button" class="btn btn-sm" disabled={!lm.picture && !lm.clues.length && lm.area.length < 3} onclick={askNew} title="Start again from another photo" aria-label="New search">
+    <button type="button" class="btn btn-sm" disabled={!lm.picture && !lm.items.length && lm.area.length < 3} onclick={askNew} title="Start again from another photo" aria-label="New search">
       <Icon name="plus" size={13} /><span>New</span>
     </button>
     <button
@@ -323,11 +388,15 @@
       class="lm-col photo"
       class:hidden={big === 'map'}
       class:big={big === 'photo'}
+      class:across={sideBySide}
+      class:swapped
       style:--split={split}
+      bind:clientWidth={columnWidth}
+      bind:clientHeight={columnHeight}
       aria-label="The photo and its plan"
     >
       <div class="lm-photo-slot">
-        <PhotoPane search={lm} {caseId} onchoose={() => (choosing = true)} />
+        <PhotoPane search={lm} {caseId} units={prefs.units} onchoose={() => (choosing = true)} />
         <button
           type="button"
           class="lm-big"
@@ -342,15 +411,19 @@
       <div
         class="lm-hsplit"
         role="separator"
-        aria-orientation="horizontal"
-        aria-label="Share the height between photo and plan"
+        aria-orientation={sideBySide ? 'vertical' : 'horizontal'}
+        aria-label="Share the room between photo and plan"
         aria-valuenow={Math.round(split * 100)}
         tabindex="0"
         onpointerdown={onSplitDown}
         onkeydown={(event) => stepKey(event, 'split')}
       ></div>
       <div class="lm-plan-slot">
-        <Plan search={lm} units={prefs.units} />
+        {#if lm.mode === 'above'}
+          <DrawAbovePreview search={lm} units={prefs.units} onswap={swap} {swapped} />
+        {:else}
+          <Plan search={lm} units={prefs.units} onswap={swap} {swapped} />
+        {/if}
       </div>
     </section>
     {#if !big}
@@ -371,7 +444,8 @@
         area={lm.area}
         onarea={(points) => lm.setArea(points)}
         result={lm.result}
-        clues={sent}
+        clues={lm.sentItems}
+        above={lm.mode === 'above'}
         selected={lm.selected}
         onselect={(value) => lm.select(value)}
         laid={lm.laid}
@@ -391,11 +465,25 @@
     </section>
     {#if !folded}
       <aside class="lm-col steps" aria-label="Steps">
-        <Steps search={lm} {sent} units={prefs.units} onlay={(value) => lm.setLaid(value)} />
+        <Steps search={lm} units={prefs.units} onlay={(value) => lm.setLaid(value)} onlookcloser={lookCloser} />
       </aside>
     {/if}
   </div>
 </div>
+
+{#if closerSpots}
+  <LookCloser
+    mode={lm.mode}
+    frameUrl={lm.frameUrl}
+    picture={lm.picture}
+    spots={closerSpots}
+    result={lm.result}
+    clues={lm.sentItems}
+    checks={lm.checks}
+    setCheck={(spot, clue, verdict) => lm.setCheck(spot, clue, verdict)}
+    onclose={() => (closerSpots = null)}
+  />
+{/if}
 
 {#if choosing}
   <PhotoDialog {caseId} current={lm.picture?.path ?? null} onpick={pickCase} onfile={pickFile} onclose={() => (choosing = false)} />
@@ -434,7 +522,7 @@
 {#if opening}
   <ConfirmDialog
     title="Open this search?"
-    message="The photo, its clues and the area on screen are kept by no search."
+    message="What is on screen is not saved."
     confirmLabel="Open it"
     icon="folderOpen"
     onconfirm={() => openSearch(opening)}
@@ -445,7 +533,7 @@
 {#if newing}
   <ConfirmDialog
     title="Start a new search?"
-    message="The photo, its clues and the area on screen are kept by no search."
+    message="What is on screen is not saved."
     confirmLabel="Start a new one"
     icon="plus"
     onconfirm={() => {
@@ -512,12 +600,39 @@
   .lm-photo-slot {
     position: relative;
     flex: 0 0 calc((100% - 6px) * var(--split));
+    min-width: 0;
     min-height: 0;
   }
   .lm-plan-slot {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
+  }
+  /* the plan in the photo's place: it takes the first share, the photo the rest */
+  .lm-col.photo.swapped .lm-photo-slot {
+    order: 3;
+    flex: 1;
+  }
+  .lm-col.photo.swapped .lm-hsplit {
+    order: 2;
+  }
+  .lm-col.photo.swapped .lm-plan-slot {
+    order: 1;
+    flex: 0 0 calc((100% - 6px) * var(--split));
+  }
+  /* wide enough: side by side */
+  .lm-col.photo.across {
+    flex-direction: row;
+  }
+  .lm-col.photo.across .lm-hsplit {
+    margin: 0 -3px;
+    cursor: col-resize;
+    background: linear-gradient(to right, transparent 2px, #22272e 2px 4px, transparent 4px);
+  }
+  .lm-col.photo.across .lm-hsplit:hover,
+  .lm-col.photo.across .lm-hsplit:focus-visible {
+    background: linear-gradient(to right, transparent 2px, var(--accent) 2px 4px, transparent 4px);
   }
   .lm-col.map {
     flex: 1;

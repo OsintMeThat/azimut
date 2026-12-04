@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   alongRay,
-  anchorOf,
-  BAND_RADIUS,
+  BAND_METRES,
   bandAt,
   BANDS,
   bearingOf,
@@ -12,29 +11,24 @@ import {
   clueDirection,
   clueFromJson,
   clueJson,
-  clueRadius,
+  clueMetres,
   fileLens,
-  cluesFromJson,
   cluesText,
+  followDot,
   fovRange,
+  GIVE_SENT,
+  isDrawn,
   KINDS,
   kindOf,
-  localScale,
-  MAX_CLUES,
   neededKinds,
   newClue,
   nextClueId,
-  planMetres,
-  planPoint,
-  planRadius,
-  PLAN_FLOOR,
-  PLAN_REACH,
+  pointAt,
+  RAY_FLOOR,
+  RAY_REACH,
   SHAPE_REACH,
   SLACK_MAX,
   roughDistance,
-  shapeDrawn,
-  shapeMetres,
-  shapeOnPlan,
   SIDES,
   snapped,
   whereText,
@@ -61,9 +55,8 @@ describe('the kinds', () => {
     expect(Object.fromEntries(KINDS.map((kind) => [kind.id, kind.colour]))).toEqual(KIND_COLOURS);
   });
 
-  it('give an outline to buildings and fields, a line to roads and water, nothing to the rest', () => {
-    expect(KINDS.filter((kind) => kind.shape === 'polygon').map((kind) => kind.id)).toEqual(['buildings', 'field']);
-    expect(KINDS.filter((kind) => kind.shape === 'line').map((kind) => kind.id)).toEqual(['road', 'water']);
+  it('are found by id, and nothing else is one', () => {
+    expect(kindOf('road').label).toBe('Road');
     expect(kindOf('nope')).toBeNull();
   });
 
@@ -155,37 +148,24 @@ describe('a bearing from a click', () => {
   });
 });
 
-describe('the plan', () => {
-  it('lays each band over a third of the radius, past 8 km on to the engine’s reach', () => {
-    expect(planRadius(0)).toBe(0);
-    expect(near(planRadius(300), 1 / 3)).toBe(true);
-    expect(near(planRadius(2000), 2 / 3)).toBe(true);
-    expect(near(planRadius(8000), 1)).toBe(true);
-    expect(near(planRadius(15000), 1.25)).toBe(true);
-    expect(near(planRadius(99999), 1.25)).toBe(true);
-    for (const m of [10, 150, 299, 750, 1999, 4000, 12000]) expect(near(planMetres(planRadius(m)), m, 1e-6)).toBe(true);
-  });
-
+describe('distances on the plan', () => {
   it('rests a dot in the middle of its band, or at its measured distance', () => {
-    expect(clueRadius({ band: 'near' })).toBe(BAND_RADIUS.near);
-    expect(clueRadius({ band: 'far' })).toBe(BAND_RADIUS.far);
-    expect(clueRadius({ band: 'mid', distance_m: 2000 })).toBeCloseTo(2 / 3);
-    // past the plan's edge: drawn there, sent where it was measured
-    expect(clueRadius({ band: 'mid', distance_m: 15000 })).toBeCloseTo(1.25);
-    expect(bandAt(planMetres(BAND_RADIUS.near))).toBe('near');
-    expect(bandAt(planMetres(BAND_RADIUS.mid))).toBe('mid');
-    expect(bandAt(planMetres(BAND_RADIUS.far))).toBe('far');
+    expect(clueMetres({ band: 'near' })).toBe(BAND_METRES.near);
+    expect(clueMetres({ band: 'far' })).toBe(BAND_METRES.far);
+    expect(clueMetres({ band: 'mid', distance_m: 2000 })).toBe(2000);
+    expect(clueMetres({ band: 'nope' })).toBe(BAND_METRES.mid);
+    for (const band of BANDS) expect(bandAt(BAND_METRES[band.id])).toBe(band.id);
   });
 
-  it('slides a dot along its own ray only, and snaps it to the band it is let go in', () => {
+  it('slides a dot along its own ray only, held to the plan, and snaps it to the band it is let go in', () => {
     // a pointer off to the side of a ray straight ahead counts only for how far along it lies
-    expect(alongRay({ x: 0.4, y: 0.5 }, 0)).toBeCloseTo(0.5);
-    expect(alongRay({ x: 0.5, y: 0 }, 90)).toBeCloseTo(0.5);
-    expect(alongRay({ x: 0, y: -1 }, 0)).toBe(PLAN_FLOOR);
-    expect(alongRay({ x: 0, y: 5 }, 0)).toBe(PLAN_REACH);
-    expect(snapped(0.2)).toEqual({ band: 'near', distance_m: null });
-    expect(snapped(0.5)).toEqual({ band: 'mid', distance_m: null });
-    expect(snapped(0.9)).toEqual({ band: 'far', distance_m: null });
+    expect(alongRay({ x: 400, y: 500 }, 0)).toBeCloseTo(500);
+    expect(alongRay({ x: 500, y: 0 }, 90)).toBeCloseTo(500);
+    expect(alongRay({ x: 0, y: -100 }, 0)).toBe(RAY_FLOOR);
+    expect(alongRay({ x: 0, y: 99_999 }, 0)).toBe(RAY_REACH);
+    expect(snapped(200)).toEqual({ band: 'near', distance_m: null });
+    expect(snapped(900)).toEqual({ band: 'mid', distance_m: null });
+    expect(snapped(4000)).toEqual({ band: 'far', distance_m: null });
   });
 
   it('points a clue at its bearing, a thing off the frame at the middle of its side', () => {
@@ -193,69 +173,18 @@ describe('the plan', () => {
     expect(clueDirection({ click: { u: 1, v: 0.5 } }, fov)).toBeCloseTo(30);
     expect(clueDirection({ side: 'left' }, fov)).toBe(-90);
     expect(clueDirection({ side: 'behind' }, fov)).toBe(180);
-    const p = planPoint(90, 0.5);
-    expect(p.x).toBeCloseTo(0.5);
+    const p = pointAt(90, 500);
+    expect(p.x).toBeCloseTo(500);
     expect(p.y).toBeCloseTo(0);
   });
 
-  it('sizes an outline by the plan’s scale about its dot', () => {
-    expect(localScale(0.1)).toBeCloseTo(900);
-    expect(localScale(0.5)).toBeCloseTo(5100);
-    expect(localScale(0.9)).toBeCloseTo(18000);
-  });
-});
-
-describe('shapes', () => {
-  const anchor = { direction: 0, radius: BAND_RADIUS.mid };
-
-  it('turns an outline about its dot into metres in the eye’s frame, and back', () => {
-    const drawn = { kind: 'polygon', points: [[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]] };
-    const metres = shapeMetres(drawn, anchor);
-    expect(metres.kind).toBe('polygon');
-    // straight ahead, at the middle of the mid band (1150 m), 102 m across
-    const xs = metres.points.map(([x]) => x);
-    const ys = metres.points.map(([, y]) => y);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(102, 0);
-    expect((Math.max(...ys) + Math.min(...ys)) / 2).toBeCloseTo(1150, 0);
-    const back = shapeOnPlan(metres, anchor);
-    back.points.forEach(([x, y], i) => {
-      expect(x).toBeCloseTo(drawn.points[i][0], 3);
-      expect(y).toBeCloseTo(drawn.points[i][1], 3);
-    });
-  });
-
-  it('reads a line point by point through the rings, so it keeps its place whatever the dot', () => {
-    const drawn = { kind: 'line', points: [[-0.5, 1 / 3], [0, 2 / 3]] };
-    const metres = shapeMetres(drawn, anchor);
-    expect(metres.points[1]).toEqual([0, 2000]);
-    expect(Math.hypot(...metres.points[0])).toBeGreaterThan(300);
-    const back = shapeOnPlan(metres, { direction: 40, radius: 0.9 });
-    back.points.forEach(([x, y], i) => {
-      expect(x).toBeCloseTo(drawn.points[i][0], 3);
-      expect(y).toBeCloseTo(drawn.points[i][1], 3);
-    });
-  });
-
-  it('stands about a dot measured far out, and stays within the reach the routes take', () => {
+  it('moves a clicked clue’s kept outline with its dot, and leaves a line where it was drawn', () => {
     const fov = { min: 60, max: 60, projection: 'camera' };
-    const clue = { ...newClue([], 'buildings', { click: { u: 0.5, v: 0.5 } }), distance_m: 15000, shape: { kind: 'polygon', points: [[-0.01, -0.01], [0.01, -0.01], [0, 0.01]] } };
-    const json = clueJson(clue, fov);
-    const ys = json.shape.points.map(([, y]) => y);
-    // centred on the 15 km measured, not on the plan's edge
-    expect((Math.max(...ys) + Math.min(...ys)) / 2).toBeCloseTo(15000, -2);
-    const wide = clueJson({ ...clue, shape: { kind: 'polygon', points: [[-0.5, 0], [0.5, 0], [0, 0.5]] } }, fov);
-    for (const [x, y] of wide.shape.points) {
-      expect(Math.abs(x)).toBeLessThanOrEqual(SHAPE_REACH);
-      expect(Math.abs(y)).toBeLessThanOrEqual(SHAPE_REACH);
-    }
-  });
-
-  it('is nothing until it is whole: an outline of three points, a line of two', () => {
-    expect(shapeMetres(null, anchor)).toBeNull();
-    expect(shapeMetres({ kind: 'line', points: [[0, 0.1]] }, anchor)).toBeNull();
-    expect(shapeMetres({ kind: 'polygon', points: [[0, 0], [0.1, 0]] }, anchor)).toBeNull();
-    expect(shapeDrawn({ kind: 'line', points: [[0, 0.1], [0.2, 0.3]] })).toBe(true);
-    expect(shapeDrawn({ kind: 'polygon', points: [[0, 0], [0.1, 0], [0.1, 0.1]] })).toBe(true);
+    const before = { ...newClue([], 'buildings', { click: { u: 0.5, v: 0.5 } }), band: 'mid', shape: { kind: 'polygon', points: [[-10, 1140], [10, 1140], [10, 1160]] } };
+    const after = followDot(before, { ...before, band: 'near' }, fov);
+    expect(after.shape.points[0][1]).toBeCloseTo(1140 - (BAND_METRES.mid - BAND_METRES.near));
+    const road = { ...before, shape: { kind: 'line', points: [[0, 10], [0, 50]] } };
+    expect(followDot(road, { ...road, band: 'far' }, fov).shape.points).toEqual([[0, 10], [0, 50]]);
   });
 });
 
@@ -265,9 +194,12 @@ describe('clues', () => {
     expect(nextClueId([{ id: 'c1' }, { id: 'c7' }, { id: 'x' }])).toBe('c8');
   });
 
-  it('start in the mid band, seen, not sure, on the photo or off it', () => {
+  it('start clicked, in the mid band, seen, not sure, the map trusted as it reads, on the photo or off it', () => {
     const one = newClue([], 'worship', { click: { u: 0.42123456, v: 0.7 } });
-    expect(one).toEqual({ id: 'c1', kind: 'worship', click: { u: 0.4212, v: 0.7 }, side: null, band: 'mid', distance_m: null, seen: true, sure: false, shape: null });
+    expect(one).toEqual({ id: 'c1', kind: 'worship', how: 'click', click: { u: 0.4212, v: 0.7 }, side: null, band: 'mid', distance_m: null, seen: true, sure: false, shape: null, mapped: 'auto' });
+    expect(isDrawn(one)).toBe(false);
+    expect(isDrawn({ how: 'photo' })).toBe(true);
+    expect(isDrawn({ how: 'plan' })).toBe(true);
     const off = newClue([one], 'water', { side: 'left' });
     expect(off.click).toBeNull();
     expect(off.side).toBe('left');
@@ -278,13 +210,14 @@ describe('clues', () => {
     expect(neededKinds([{ kind: 'tower' }, { kind: 'road' }, { kind: 'tower' }])).toEqual(['road', 'tower']);
   });
 
-  it('go to the API as the plan’s Clue JSON', () => {
+  it('go to the API as the plan’s Clue JSON V2, clicked', () => {
     const fov = { min: 60, max: 60 };
-    const clue = { ...newClue([], 'worship', { click: { u: 0.25, v: 0.71 } }), band: 'far' };
+    const clue = { ...newClue([], 'worship', { click: { u: 0.25, v: 0.71 } }), band: 'far', mapped: 'maybe' };
     const json = clueJson(clue, fov);
     expect(json).toEqual({
       id: 'c1',
       kind: 'worship',
+      how: 'click',
       bearing: expect.any(Number),
       slack: 1,
       side: null,
@@ -293,8 +226,13 @@ describe('clues', () => {
       seen: true,
       sure: false,
       shape: null,
+      give: GIVE_SENT,
+      on_eye: false,
+      mapped: 'maybe',
       click: { u: 0.25, v: 0.71 },
+      trace: null,
     });
+    expect(clueJson({ ...clue, mapped: 'bogus' }, fov).mapped).toBe('auto');
     expect(json.bearing).toBeCloseTo(bearingOf(0.25, 60), 2);
   });
 
@@ -312,46 +250,36 @@ describe('clues', () => {
     expect(clueJson({ ...newClue([], 'tower', { click: { u: 0.5, v: 0.5 } }), distance_m: 99999 }, fov).distance_m).toBe(15000);
   });
 
-  it('come back from the JSON as they went, shapes included', () => {
+  it('come back from the JSON as they went, a kept outline or line included', () => {
     const fov = { min: 50, max: 85 };
     const clues = [
-      { ...newClue([], 'buildings', { click: { u: 0.3, v: 0.6 } }), band: 'near', shape: { kind: 'polygon', points: [[0, 0], [0.05, 0], [0.05, 0.04]] } },
-      { ...newClue([{ id: 'c1' }], 'road', { click: { u: 0.7, v: 0.8 } }), shape: { kind: 'line', points: [[0.1, 0.2], [0.3, 0.6]] } },
+      { ...newClue([], 'buildings', { click: { u: 0.3, v: 0.6 } }), band: 'near', shape: { kind: 'polygon', points: [[0, 140], [40, 140], [40, 170]] } },
+      { ...newClue([{ id: 'c1' }], 'road', { click: { u: 0.7, v: 0.8 } }), shape: { kind: 'line', points: [[10, 20], [30, 60]] }, mapped: 'surely' },
       { ...newClue([{ id: 'c2' }], 'water', { side: 'right' }), sure: true, seen: false },
     ];
-    const back = cluesFromJson(clues.map((clue) => clueJson(clue, fov)), fov);
-    expect(back).toHaveLength(3);
-    back.forEach((clue, i) => {
-      expect({ ...clue, shape: null }).toEqual({ ...clues[i], shape: null });
-      if (clues[i].shape) {
-        clue.shape.points.forEach(([x, y], k) => {
-          expect(x).toBeCloseTo(clues[i].shape.points[k][0], 3);
-          expect(y).toBeCloseTo(clues[i].shape.points[k][1], 3);
-        });
-      }
-    });
-    expect(anchorOf(back[0], fov).radius).toBe(BAND_RADIUS.near);
+    const back = clues.map((clue) => clueFromJson(clueJson(clue, fov)));
+    back.forEach((clue, i) => expect(clue).toEqual(clues[i]));
   });
 
-  it('leave out what is not a clue, and give each one an id of its own', () => {
-    expect(clueFromJson({ kind: 'castle', click: { u: 0.5 } }, { min: 60, max: 60 })).toBeNull();
-    expect(clueFromJson({ kind: 'road' }, { min: 60, max: 60 })).toBeNull();
-    const back = cluesFromJson(
-      [
-        { id: 'c1', kind: 'road', click: { u: 0.1, v: 0.1 } },
-        { id: 'c1', kind: 'rail', click: { u: 0.2, v: 0.2 } },
-        { kind: 'nope' },
-      ],
-      { min: 60, max: 60 }
-    );
-    expect(back.map((clue) => clue.id)).toEqual(['c1', 'c2']);
-    expect(cluesFromJson(Array.from({ length: 40 }, () => ({ kind: 'road', click: { u: 0.5, v: 0.5 } })), { min: 60, max: 60 })).toHaveLength(MAX_CLUES);
+  it('read a search kept before clues were drawn: clicks with no way said', () => {
+    const v1 = { id: 'c1', kind: 'tower', bearing: 12, slack: 4, side: null, band: 'far', distance_m: null, seen: true, sure: false, shape: null, click: { u: 0.7, v: 0.4 } };
+    expect(clueFromJson(v1)).toEqual({ ...newClue([], 'tower', { click: { u: 0.7, v: 0.4 } }), band: 'far' });
+  });
+
+  it('leave out what is not a clicked clue', () => {
+    expect(clueFromJson({ kind: 'castle', click: { u: 0.5 } })).toBeNull();
+    expect(clueFromJson({ kind: 'road' })).toBeNull();
+    expect(clueFromJson({ kind: 'road', how: 'plan', shape: { kind: 'line', points: [[0, 1], [0, 9]] } })).toBeNull();
+    // a kept shape out of reach is held within it
+    const far = clueFromJson({ kind: 'road', click: { u: 0.5, v: 0.5 }, shape: { kind: 'line', points: [[0, 1], [0, 99_999]] } });
+    expect(far.shape.points[1][1]).toBe(SHAPE_REACH);
   });
 
   it('say themselves in a line', () => {
     expect(cluesText([])).toBe('');
     expect(cluesText([{ kind: 'road' }])).toBe('1 clue');
     expect(cluesText([{ kind: 'road' }, { kind: 'water', side: 'left', seen: false }])).toBe('2 clues · 1 off the frame · 1 none that way');
+    expect(cluesText([{ kind: 'road', how: 'photo' }, { kind: 'buildings', how: 'plan' }, { kind: 'tower', how: 'click' }])).toBe('3 clues · 2 drawn');
   });
 
   it('say a distance roughly', () => {

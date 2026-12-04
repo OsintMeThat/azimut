@@ -1,0 +1,273 @@
+"""Landmarks from above: a frame seen from a drone or an aircraft, found on the map as a map
+(`engine/landmarks/above.py`).
+
+The analyst traces the frame's layout (roads, houses, fields) on the frame itself, in shares of its
+width and height, and the search lays it over the loaded area at every turn and scale. The area's map
+is the one `/landmarks/prepare` loaded, named by its id and the area it was loaded for, as a score
+names it. A DJI original's metadata (`/landmarks/above/meta`) can say the tilt, turn and height first.
+
+Everything a request carries is bounded here: corners, elements, points, sizes, ranges.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
+
+from ..engine import media as media_engine
+from ..engine.landmarks import above, coverage, data
+from ..workspace import CaseError
+from .cases import get_case
+from .landmarks import PREPARED_ID, AreaIn, Checks, _release, _same_area, _SCORING
+
+router = APIRouter(prefix="/api", tags=["landmarks"])
+
+ELEMENTS_MAX = 60
+POINTS_MAX = 200
+#: A frame's sides, pixels.
+FRAME_PX = (16, 20_000)
+#: A traced point stays on the frame, a hair past its edges at most.
+UV_SPAN = (-0.05, 1.05)
+#: A line's width as traced, a share of the frame's width, and as said on the ground, metres.
+WIDTH_SHARE_MAX = 0.5
+WIDTH_M = (0.5, 200.0)
+#: A single width said on the ground is held this much either way.
+WIDTH_GIVE = 1.25
+HEIGHT_M = (1.0, 20_000.0)
+HFOV_DEG = (5.0, 150.0)
+FOCAL35_MM = (5.0, 2400.0)
+#: The horizon's height on the frame (it may run above the frame's top) and its roll, degrees.
+HORIZON_V = (-3.0, 0.5)
+ROLL_MAX = 45.0
+
+
+def _finite_pairs(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    low, high = UV_SPAN
+    for u, v in points:
+        if not (low <= u <= high and low <= v <= high):  # NaN fails both
+            raise ValueError("a traced point stays on the frame")
+    return points
+
+
+class FrameIn(BaseModel):
+    width: int = Field(ge=FRAME_PX[0], le=FRAME_PX[1])
+    height: int = Field(ge=FRAME_PX[0], le=FRAME_PX[1])
+
+
+class LensIn(BaseModel):
+    """How wide the camera saw: a horizontal field of view or a 35 mm equivalent focal length."""
+
+    hfov_deg: float | None = Field(default=None, ge=HFOV_DEG[0], le=HFOV_DEG[1], allow_inf_nan=False)
+    focal35_mm: float | None = Field(default=None, ge=FOCAL35_MM[0], le=FOCAL35_MM[1], allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _one(self) -> LensIn:
+        if (self.hfov_deg is None) == (self.focal35_mm is None):
+            raise ValueError("a lens is a field of view or a 35 mm focal length, one of them")
+        return self
+
+
+class HorizonIn(BaseModel):
+    """The horizon on the frame: its height at the frame's middle (a share of the height, above the top
+    when negative) and its roll, degrees, positive when it rises to the right (as the sketch's horizon)."""
+
+    v: float = Field(ge=HORIZON_V[0], le=HORIZON_V[1], allow_inf_nan=False)
+    roll: float = Field(default=0.0, ge=-ROLL_MAX, le=ROLL_MAX, allow_inf_nan=False)
+
+
+class ShapeIn(BaseModel):
+    kind: Literal["line", "polygon"]
+    points: list[tuple[float, float]] = Field(min_length=2, max_length=POINTS_MAX)
+
+    @model_validator(mode="after")
+    def _sane(self) -> ShapeIn:
+        _finite_pairs(self.points)
+        if self.kind == "polygon" and len(self.points) < 3:
+            raise ValueError("an outline needs three points at least")
+        return self
+
+
+def _range(value: Any) -> Any:
+    """A width said as one number, held `WIDTH_GIVE` either way, or as a range."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (value / WIDTH_GIVE, value * WIDTH_GIVE)
+    return value
+
+
+def _ordered(low: float, high: float, bounds: tuple[float, float], what: str) -> None:
+    if not (bounds[0] <= low <= high <= bounds[1]):
+        raise ValueError(f"{what} runs from {bounds[0]:g} to {bounds[1]:g}, its low end first")
+
+
+class ElementIn(BaseModel):
+    """One thing traced on the frame: roads and rail are lines, buildings, fields and trees outlines,
+    water either."""
+
+    id: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    kind: Literal["road", "rail", "water", "buildings", "field", "trees"]
+    shape: ShapeIn
+    #: A line's width as traced, a share of the frame's width.
+    width: float | None = Field(default=None, gt=0, le=WIDTH_SHARE_MAX, allow_inf_nan=False)
+    #: What it measures across on the ground, metres: one number or a range.
+    width_m: Annotated[tuple[float, float] | None, BeforeValidator(_range)] = None
+
+    @model_validator(mode="after")
+    def _fits(self) -> ElementIn:
+        if self.kind in above.LINE_ONLY and self.shape.kind != "line":
+            raise ValueError(f"a {self.kind} is traced as a line")
+        if self.kind in above.AREA_ONLY and self.shape.kind != "polygon":
+            raise ValueError(f"{self.kind} are traced as an outline")
+        if (self.width is not None or self.width_m is not None) and self.shape.kind != "line":
+            raise ValueError("only a line has a width")
+        if self.width_m is not None:
+            _ordered(*self.width_m, WIDTH_M, "a width")
+        return self
+
+    def to_element(self) -> above.Element:
+        return above.Element(
+            self.id, self.kind, self.shape.kind, tuple((float(u), float(v)) for u, v in self.shape.points),
+            self.width, None if self.width_m is None else (float(self.width_m[0]), float(self.width_m[1])),
+        )
+
+
+class ScaleIn(BaseModel):
+    """Metres per pixel at the frame's centre, a range."""
+
+    metres_per_px_min: float = Field(allow_inf_nan=False)
+    metres_per_px_max: float = Field(allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _sane(self) -> ScaleIn:
+        _ordered(self.metres_per_px_min, self.metres_per_px_max, above.SCALE_MPP, "metres per pixel")
+        return self
+
+
+class TurnIn(BaseModel):
+    """The compass azimuth the frame's top faces, and how far either way it may be off."""
+
+    deg: float = Field(ge=-360, le=720, allow_inf_nan=False)
+    give_deg: float = Field(default=above.YAW_GIVE_DEG, ge=0, le=180, allow_inf_nan=False)
+
+
+def _unique(elements: list[ElementIn]) -> list[ElementIn]:
+    if len({e.id for e in elements}) != len(elements):
+        raise ValueError("two elements share an id")
+    return elements
+
+
+class PatternIn(BaseModel):
+    """The frame and what was traced on it (`engine/landmarks/above.Pattern`)."""
+
+    view: above.View = "nadir"
+    frame: FrameIn
+    tilt_deg: float | None = Field(default=None, ge=0, le=above.TILT_MAX_DEG, allow_inf_nan=False)
+    horizon: HorizonIn | None = None
+    lens: LensIn | None = None
+    elements: list[ElementIn] = Field(min_length=1, max_length=ELEMENTS_MAX)
+    scale: ScaleIn | None = None
+    height_m: tuple[float, float] | None = None
+    turn: TurnIn | None = None
+
+    @model_validator(mode="after")
+    def _sane(self) -> PatternIn:
+        _unique(self.elements)
+        if self.view == "oblique" and self.tilt_deg is None and self.horizon is None:
+            raise ValueError("an oblique frame needs its tilt or its horizon")
+        if self.height_m is not None:
+            _ordered(*self.height_m, HEIGHT_M, "a height")
+        return self
+
+    def to_pattern(self) -> above.Pattern:
+        lens = None if self.lens is None else above.Lens(self.lens.hfov_deg, self.lens.focal35_mm)
+        return above.Pattern(
+            self.frame.width, self.frame.height, tuple(e.to_element() for e in self.elements), view=self.view,
+            tilt_deg=self.tilt_deg, horizon=None if self.horizon is None else (self.horizon.v, self.horizon.roll),
+            lens=lens,
+            scale=None if self.scale is None else (self.scale.metres_per_px_min, self.scale.metres_per_px_max),
+            height_m=None if self.height_m is None else (float(self.height_m[0]), float(self.height_m[1])),
+            turn=None if self.turn is None else (self.turn.deg % 360.0, self.turn.give_deg),
+        )
+
+
+class AboveIn(AreaIn):
+    """A search from above asked of a loaded area: its id, the area it was loaded for, the pattern, and
+    the analyst's looks at the imagery (a check naming `above.FRAME_CLUE` is read, any other left alone)."""
+
+    prepared: str = Field(pattern=PREPARED_ID)
+    pattern: PatternIn
+    checks: Checks = Field(default_factory=list)
+
+
+#: The last area searched from above and what was read off its map, up to `above.CACHE_BYTES`. One at
+#: a time: a new area lets the last one's go, and so does the data module letting its map go (`_gone`;
+#: the cache holds the map only weakly and empties when it is freed).
+_held: tuple[str, above.Cache] | None = None
+_held_lock = threading.Lock()
+
+
+def _cache(prepared: str) -> above.Cache:
+    global _held
+    with _held_lock:
+        if _held is None or _held[0] != prepared:
+            _held = (prepared, above.Cache())
+        return _held[1]
+
+
+def _gone(subject: str) -> None:
+    """Let the held cache go when the data module no longer keeps its map, as the score's caches go
+    (`landmarks._release`): asked before the subject's own map, so the subject stays the one used last."""
+    global _held
+    with _held_lock:
+        if _held is not None and _held[0] != subject and data.stack(_held[0]) is None:
+            _held = None
+
+
+def _let_go(prepared: str) -> None:
+    global _held
+    with _held_lock:
+        if _held is not None and _held[0] == prepared:
+            _held = None
+
+
+@router.post("/landmarks/above")
+def search_above(body: AboveIn) -> dict[str, Any]:
+    """Where in the area the traced frame lies on the map, its turn and scale, and each traced thing
+    found, against or unknown there; a place the analyst saw the frame lie at (or not) on the imagery
+    settled so. Synchronous, one heavy search at a time (shared with the score)."""
+    _gone(body.prepared)
+    stack = _release(body.prepared)
+    if stack is None:
+        _let_go(body.prepared)
+        raise HTTPException(status_code=409, detail="This area's map data is not loaded yet: load it first.")
+    corners = body.corners()
+    if not _same_area(corners, data.area_of(body.prepared)):
+        raise HTTPException(status_code=409, detail="The area changed since its map data was loaded: load it again.")
+    with _SCORING:
+        try:
+            result = above.search(stack, corners, body.pattern.to_pattern(), cache=_cache(body.prepared),
+                                  checks=[check.to_check() for check in body.checks])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result["thin"] = coverage.thin_lines(stack)
+    return result
+
+
+@router.get("/landmarks/above/meta")
+def picture_meta(case: str = Query(min_length=1, max_length=200),
+                 picture: str = Query(min_length=1, max_length=1000)) -> dict[str, Any]:
+    """What a case's picture says for a search from above: a DJI original's gimbal, flight, altitude and
+    place, its lens and size, and the view, tilt, turn and height they suggest. `{}` when it says
+    nothing of use (a video, a photo without metadata). Reads the file's head only, never the network."""
+    owner = get_case(case)
+    try:
+        file = owner.resolve_inside(picture)
+    except CaseError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not file.is_file():
+        raise HTTPException(status_code=404, detail="no such file in the case")
+    if media_engine.media_kind(file.name) != "image":
+        return {}
+    return above.picture_meta(file)
