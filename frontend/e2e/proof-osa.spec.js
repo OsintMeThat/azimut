@@ -4,8 +4,8 @@ import { CASE_ID, installAppFixture, openProofWithPanel } from './app.fixture.js
 
 /**
  * Export OSA from Geo Proof: the saved proof leaves as an OSA document, signed with the
- * account handle, downloaded by the browser once the server said yes. Without a handle the
- * dialog names where it is set rather than exporting.
+ * account handle, saved from the one answer under the name the server gave it. Without a
+ * handle the dialog names where it is set rather than exporting.
  */
 
 /** What the server answers for the proof: one event and its source, as `api/osa.py` writes them. */
@@ -52,7 +52,8 @@ test('Geo Proof exports the saved proof as an OSA document', async ({ page }) =>
     return route.fulfill({
       status: 200,
       contentType: 'application/vnd.osa+json',
-      headers: { 'Content-Disposition': "attachment; filename*=UTF-8''browser-proof.osa.json" },
+      // a name the proof's own would never give, so the saved file shows which one named it
+      headers: { 'Content-Disposition': "attachment; filename*=UTF-8''Quay%20at%20dusk.osa.json" },
       body: JSON.stringify(DOCUMENT),
     });
   });
@@ -66,12 +67,12 @@ test('Geo Proof exports the saved proof as an OSA document', async ({ page }) =>
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe('browser-proof.osa.json');
+  expect(file.suggestedFilename()).toBe('Quay at dusk.osa.json');
   const saved = JSON.parse(await readFile(await file.path(), 'utf8'));
   expect(saved.events[0].authors).toEqual([{ name: '@analyst' }]);
   await expect(dialog).toHaveCount(0);
-  // asked once to hear yes, then followed as a link: the proof by its name, no package
-  expect(asked).toEqual(['/api/cases/browser-test/osa?proof=browser-proof', '/api/cases/browser-test/osa?proof=browser-proof']);
+  // asked once, the proof by its name, and saved from that answer
+  expect(asked).toEqual(['/api/cases/browser-test/osa?proof=browser-proof']);
   fixture.expectNoUnexpectedRequests();
 });
 

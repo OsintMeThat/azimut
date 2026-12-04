@@ -1203,10 +1203,11 @@ Optional password protection downloads `.azimut.enc`; the dialog states once
 that a lost password cannot be recovered.
 
 **Export OSA**, beside it, saves the case's proofs as an OSA document other geolocation
-tools read (`<case>.osa.json`), or with **With files** a `.osa.zip` holding them, and says
-the files can carry metadata about who filmed. It is signed with Settings › Publishing ›
+tools read (`<case>.osa.json`), or with **With files** a `.osa.zip` holding them, saying
+then that the files can carry metadata about who filmed. It is signed with Settings › Publishing ›
 On proofs › Your account handle; without one the dialog names that field, step by step,
-and opens Settings on it. Geo Proof's ⋯ exports the proof open the same way.
+and opens Settings on it. A proof with no checked point or no file stays out, and the
+toast says how many. Geo Proof's ⋯ exports the proof open the same way.
 [OSA.md](OSA.md) is the mapping.
 
 **Import case** opens the browser's file picker for `.zip` and `.enc`, uploads
