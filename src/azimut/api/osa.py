@@ -6,16 +6,17 @@ The document answers as JSON; the package is a `.osa.zip` holding the document a
 files it names, streamed as it is written. `engine/osa.py` is the mapping and
 `docs/OSA.md` says it field by field.
 
-Reads, apart from one write: the case's OSA id is minted into its manifest on the
-first export (`Case.osa_id`), so the ids an export gives stay the same on the next.
+Reads, apart from one write: the first export that succeeds mints the case's OSA id
+into its manifest and its database (`Case.keep_osa_id`), so the ids an export gives stay
+the same on the next. A refused export writes nothing.
 """
 
 from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ..engine import osa as osa_engine
 from .cases import get_case
@@ -24,19 +25,24 @@ router = APIRouter(prefix="/api/cases", tags=["osa"])
 
 #: What OSA calls its documents when they travel over HTTP.
 MEDIA_TYPE = "application/vnd.osa+json"
+#: How many proofs of a case export could not be an event: no checked point, or no file.
+LEFT_OUT = "X-Azimut-Left-Out"
 
 
-def _export(case_id: str, proof: str | None, author: str | None) -> osa_engine.Export:
+def _export(case_id: str, proof: str | None, author: str | None, *, package: bool = False) -> osa_engine.Export:
     case = get_case(case_id)
-    signed = (author or "").strip() or osa_engine.signature()
     try:
-        return osa_engine.build(case, author=signed, proof=proof)
+        return osa_engine.build(case, author=author, proof=proof, package=package)
     except osa_engine.OsaError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
-def _attachment(filename: str) -> dict[str, str]:
-    return {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"}
+def _headers(made: osa_engine.Export, suffix: str) -> dict[str, str]:
+    """The file's name, and how many proofs of a case could not be an event."""
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(made.stem + suffix, safe='')}"}
+    if made.left_out:
+        headers[LEFT_OUT] = str(made.left_out)
+    return headers
 
 
 @router.get("/{case_id}/osa")
@@ -47,24 +53,23 @@ def osa_document(
 ) -> JSONResponse:
     """The OSA document: one proof as an event with its sources, or the whole case."""
     made = _export(case_id, proof, author)
-    return JSONResponse(made.document, media_type=MEDIA_TYPE, headers=_attachment(f"{made.stem}.osa.json"))
+    return JSONResponse(made.document, media_type=MEDIA_TYPE, headers=_headers(made, ".osa.json"))
 
 
-@router.get("/{case_id}/osa/package")
+@router.api_route("/{case_id}/osa/package", methods=["GET", "HEAD"])
 def osa_package(
+    request: Request,
     case_id: str,
     proof: str | None = Query(default=None, min_length=1, max_length=200),
     author: str | None = Query(default=None, max_length=200),
-) -> StreamingResponse:
+) -> Response:
     """The same document in a `.osa.zip`, with each file it names that the case holds:
-    every source's file and every proof picture, under `files/<sha256>.<ext>`."""
-    made = _export(case_id, proof, author)
-    try:
-        planned = osa_engine.package_plan(made)
-    except osa_engine.OsaError as exc:
-        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
-    return StreamingResponse(
-        osa_engine.package_chunks(made, planned),
-        media_type="application/zip",
-        headers=_attachment(f"{made.stem}.osa.zip"),
-    )
+    every source's file and every proof picture, under `files/<sha256>.<ext>`.
+
+    HEAD answers what GET would, its refusals and bounds included, without hashing or
+    sending a file: the dialog asks it before the browser downloads."""
+    made = _export(case_id, proof, author, package=True)
+    headers = _headers(made, ".osa.zip")
+    if request.method == "HEAD":
+        return Response(media_type="application/zip", headers=headers)
+    return StreamingResponse(osa_engine.package_chunks(made, made.planned), media_type="application/zip", headers=headers)

@@ -24,6 +24,12 @@ Your account handle, which the dialog names when it is empty.
 |---|---|---|
 | `GET /api/cases/{case_id}/osa` | `proof` (one proof's name, the whole case without it), `author` (signs in place of the handle) | the document, `application/vnd.osa+json` |
 | `GET /api/cases/{case_id}/osa/package` | the same | `application/zip`, streamed |
+| `HEAD /api/cases/{case_id}/osa/package` | the same | what GET would, refusals included, with no file read or sent: the dialog asks it before the browser downloads |
+
+Each names its file in `Content-Disposition`. A case export that left proofs out says how
+many in `X-Azimut-Left-Out`, which the dialog shows. The first export that succeeds writes
+the case's OSA id (`osa_id`, below) into its manifest and its database; a refused one
+writes nothing.
 
 | Refusal | Status |
 |---|---|
@@ -31,6 +37,7 @@ Your account handle, which the dialog names when it is empty.
 | No proof by that name | 404 |
 | The proof states no checked point | 422 |
 | The proof rests on no file of the case | 422 |
+| No proof of the case can be an event | 422 |
 | The package past 4 GB or 2,000 files | 413, before a byte is sent |
 
 ## The case
@@ -40,7 +47,7 @@ Your account handle, which the dialog names when it is empty.
 | `cases[0].id` | the case's OSA id (below) |
 | `title` | the case's name |
 | `events[]`, `sources[]` | every event and source of the document, by id |
-| `authors` | the signature, `[{name}]` |
+| `authors` | `[{name}]`: the `author` asked for, else the handle, with Settings › Publishing › In reports › Website as its `url` |
 | `created_at` | the manifest's `created_at` |
 | `updated_at` | the case's last change, which every graph write moves |
 | `origin` | `{tool: "azimut"}` |
@@ -121,7 +128,9 @@ OSA's computed ids, `uuid5(OSA_IDS, "azimut:<kind>:<native id>")` with `OSA_IDS 
 The case's OSA id is a random UUID minted on its first export and kept in its manifest
 (`case.json`, `osa_id`): the case id is its folder name, which a move changes. Entity ids
 survive renaming the proof or the file. A bundle carries the manifest, so a case moved to
-another machine exports under the same ids; a manifest rebuilt by Restore gets a new one.
+another machine exports under the same ids, and the Doctor's Restore manifest keeps the id,
+which the database holds too. **Copies share ids**: a bundle imported twice, or by a
+colleague, exports the same case, event and source ids as the case it came from.
 
 ## The package
 
@@ -132,7 +141,10 @@ digest staying in the document, as OSA allows.
 
 ## Left out
 
-Notes, layout, marks, the claims graph, folders and links between subjects: OSA has no
-field for them. Where a proof was published or imported from (`posted_url`,
+Case notes (the Notebook), layout, marks, the claims graph, folders and links between
+subjects: OSA has no field for them. Where a proof was published or imported from (`posted_url`,
 `published_url`) waits for OSA's deferred `published[]`. Azimut never writes `confidence`, `graphic`, `license`, a source `role`,
 `topics` or `tags`: nobody stated them.
+
+`extensions[]` is not written: the `azimut:` fields above have no published schema yet
+for it to list.

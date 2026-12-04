@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import { prefs, toast, uiState } from '../lib/state.svelte.js';
-  import { OSA_COPY, SIGNATURE_FIELD, exportOsa } from '../lib/osaExport.js';
+  import { OSA_COPY, SIGNATURE_FIELD, exportOsa, leftOutSaid } from '../lib/osaExport.js';
 
   /** `proof` is the saved proof's name, empty for the whole case; `name` names the file. */
   let { caseId, proof = '', name = '', stale = false, onclose } = $props();
@@ -23,8 +23,9 @@
     busy = true;
     error = '';
     try {
-      const saved = await exportOsa(caseId, { proof, files, name });
-      toast(`Saving ${saved}`, 'ok', 3000);
+      const { file, leftOut } = await exportOsa(caseId, { proof, files, name });
+      if (leftOut) toast(`Saving ${file} · ${leftOutSaid(leftOut)}`, 'warn', 7000);
+      else toast(`Saving ${file}`, 'ok', 3000);
       onclose?.();
     } catch (failure) {
       error = failure.message || 'Could not export';

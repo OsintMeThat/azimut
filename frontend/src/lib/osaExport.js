@@ -4,17 +4,13 @@
  * `api/osa.py` answers a proof or the whole case as an OSA document, the format other
  * geolocation tools read, or as a `.osa.zip` holding the files it names. An export is
  * signed with the account handle of Settings › Publishing. Where that field is lives
- * here once: the dialog names it field by field, `PublishingTab.svelte` is held to the
- * same words by `osaExport.test.js`, and the server's own refusal
- * (`engine/osa.NO_AUTHOR`) by `tests/test_osa_export.py`.
+ * here once: the dialog names it field by field, and `osaExport.test.js` holds
+ * `PublishingTab.svelte` to the same words. A refusal is shown as the server words it.
  */
 import { detailLine, NOT_RUNNING } from './api.js';
 
 /** Where the name an export is signed with is set, field by field. */
 export const SIGNATURE_FIELD = Object.freeze(['Settings', 'Publishing', 'On proofs', 'Your account handle']);
-
-/** What the server answers an export nobody signs. */
-export const NO_AUTHOR = "An OSA export needs an author: set Your account handle in Settings › Publishing › On proofs.";
 
 /** The dialog's words, in the register of the app's labels. */
 export const OSA_COPY = Object.freeze({
@@ -41,21 +37,44 @@ export function osaFileName(stem, files = false) {
   return `${stem || 'export'}.osa.${files ? 'zip' : 'json'}`;
 }
 
+/** How many proofs a case export left out, said in one line. */
+export function leftOutSaid(count) {
+  return `${count} proof${count === 1 ? '' : 's'} left out: no checked point or no file`;
+}
+
+/** The name the server gave the file, out of its `Content-Disposition`, or '' for none. */
+export function attachmentName(header) {
+  const coded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '');
+  if (coded) {
+    try {
+      return decodeURIComponent(coded[1].trim());
+    } catch {
+      /* a name that does not decode: the plain one, if any */
+    }
+  }
+  const plain = /filename="([^"]+)"/i.exec(header ?? '');
+  return plain ? plain[1] : '';
+}
+
+/** A blob's address, given back once the browser had time to start saving it. */
+const BLOB_KEPT_MS = 30_000;
+
 /**
- * Save an export, or throw the server's reason.
+ * Save an export, or throw the server's reason; answer the file's name and how many
+ * proofs a case export left out.
  *
- * The browser downloads it from a link, so a package of videos streams to disk rather
- * than into the tab. The link is followed only once the server has said yes: the
- * export is asked for first and dropped as soon as its headers arrive, so a refusal
- * (no name to sign with, a package past its bound) reaches the dialog instead of a
- * download holding an error.
+ * The document is fetched once and saved from that answer. A package is asked with
+ * HEAD first, which says everything GET would (no name to sign with, past its bound)
+ * without hashing or sending a file; the browser then downloads it from a link, so a
+ * package of videos streams to disk rather than into the tab. A HEAD carries no body,
+ * so a refusal's reason is asked of GET, which refuses before any file is read.
  */
-export async function exportOsa(caseId, { proof = '', files = false, name = '' } = {}, { fetchImpl = fetch, doc = document } = {}) {
+export async function exportOsa(caseId, { proof = '', files = false, name = '' } = {}, { fetchImpl = fetch, doc = document, urls = URL } = {}) {
   const url = osaUrl(caseId, { proof, files });
-  const asked = new AbortController();
   let res;
   try {
-    res = await fetchImpl(url, { signal: asked.signal });
+    res = await fetchImpl(url, files ? { method: 'HEAD' } : undefined);
+    if (!res.ok && files) res = await fetchImpl(url);
   } catch {
     throw new Error(NOT_RUNNING);
   }
@@ -68,12 +87,15 @@ export async function exportOsa(caseId, { proof = '', files = false, name = '' }
     }
     throw new Error(detailLine(detail) || `HTTP ${res.status}`);
   }
-  asked.abort();
+  const file = attachmentName(res.headers.get('content-disposition')) || osaFileName(name, files);
+  const leftOut = Number(res.headers.get('x-azimut-left-out')) || 0;
+  const saved = files ? null : urls.createObjectURL(await res.blob());
   const link = doc.createElement('a');
-  link.href = url;
-  link.download = osaFileName(name, files);
+  link.href = saved ?? url;
+  link.download = file;
   doc.body.append(link);
   link.click();
   link.remove();
-  return link.download;
+  if (saved) setTimeout(() => urls.revokeObjectURL(saved), BLOB_KEPT_MS);
+  return { file, leftOut };
 }

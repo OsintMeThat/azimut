@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { NO_AUTHOR, OSA_COPY, SIGNATURE_FIELD, exportOsa, osaFileName, osaUrl } from './osaExport.js';
+import { OSA_COPY, SIGNATURE_FIELD, attachmentName, exportOsa, leftOutSaid, osaFileName, osaUrl } from './osaExport.js';
 
 const TAB = readFileSync(new URL('../tools/settings/PublishingTab.svelte', import.meta.url), 'utf8');
-const ENGINE = readFileSync(new URL('../../../src/azimut/engine/osa.py', import.meta.url), 'utf8');
 
 /** A page holding links: what each was, and which were followed. */
 function page() {
@@ -20,15 +19,39 @@ function page() {
   return { doc, clicked, held };
 }
 
-/** A fetch answering once, remembering what it was asked and whether it was dropped. */
-function answering(status, body = {}) {
+/** A fetch answering in turn, remembering what it was asked. */
+function answering(...answers) {
   const asked = [];
   const fetchImpl = vi.fn(async (url, init) => {
-    asked.push({ url, signal: init.signal });
-    return { ok: status < 400, status, json: async () => body };
+    asked.push({ url, method: init?.method ?? 'GET' });
+    const { status = 200, body = {}, headers = {} } = answers[Math.min(asked.length, answers.length) - 1];
+    const named = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
+    return {
+      ok: status < 400,
+      status,
+      headers: { get: (key) => named.get(key.toLowerCase()) ?? null },
+      json: async () => body,
+      blob: async () => new Blob([JSON.stringify(body)], { type: 'application/vnd.osa+json' }),
+    };
   });
   return { fetchImpl, asked };
 }
+
+/** Blob addresses, made and given back. */
+function blobs() {
+  const made = [];
+  const revoked = [];
+  return {
+    made,
+    revoked,
+    urls: {
+      createObjectURL: (blob) => { made.push(blob); return `blob:osa/${made.length}`; },
+      revokeObjectURL: (address) => revoked.push(address),
+    },
+  };
+}
+
+const NAMED = { 'Content-Disposition': "attachment; filename*=UTF-8''Quay%20at%20dusk.osa.json" };
 
 describe('where an export is signed from', () => {
   it('names the Settings field the way Publishing labels it', () => {
@@ -36,11 +59,6 @@ describe('where an export is signed from', () => {
     expect(tab).toBe('Publishing');
     expect(TAB).toContain(`<h3>${group}</h3>`);
     expect(TAB).toContain(`<span>${field}</span>`);
-  });
-
-  it('says it in the same words as the server', () => {
-    expect(ENGINE).toContain(`NO_AUTHOR = ${JSON.stringify(NO_AUTHOR)}`);
-    for (const step of SIGNATURE_FIELD) expect(NO_AUTHOR).toContain(step);
   });
 
   it('keeps the terse register of the app', () => {
@@ -68,23 +86,54 @@ describe('the address and the file', () => {
   });
 });
 
-describe('saving an export', () => {
-  it('downloads from a link once the server said yes, and drops the answer it asked first', async () => {
-    const { fetchImpl, asked } = answering(200);
-    const { doc, clicked, held } = page();
-    const saved = await exportOsa('harbour', { proof: 'Quay', files: true, name: 'Quay' }, { fetchImpl, doc });
-
-    expect(saved).toBe('Quay.osa.zip');
-    expect(asked[0].url).toBe('/api/cases/harbour/osa/package?proof=Quay');
-    expect(asked[0].signal.aborted).toBe(true);
-    expect(clicked).toEqual([{ href: '/api/cases/harbour/osa/package?proof=Quay', download: 'Quay.osa.zip' }]);
-    expect(held.size).toBe(0);
+describe('the answer', () => {
+  it('names the file the way the server named it', () => {
+    expect(attachmentName("attachment; filename*=UTF-8''Quay%20at%20dusk.osa.zip")).toBe('Quay at dusk.osa.zip');
+    expect(attachmentName('attachment; filename="plain.osa.json"')).toBe('plain.osa.json');
+    expect(attachmentName(null)).toBe('');
   });
 
-  it('hands the refusal back and downloads nothing', async () => {
-    const { fetchImpl } = answering(413, { detail: 'These files weigh 5.0 GB, past the 4.0 GB a package holds.' });
+  it('says what a case export left out in one line', () => {
+    expect(leftOutSaid(1)).toBe('1 proof left out: no checked point or no file');
+    expect(leftOutSaid(3)).toBe('3 proofs left out: no checked point or no file');
+  });
+});
+
+describe('saving an export', () => {
+  it('saves the document from the one answer it asked for, under the name the server gave', async () => {
+    vi.useFakeTimers();
+    const { fetchImpl, asked } = answering({ body: { events: [] }, headers: { ...NAMED, 'X-Azimut-Left-Out': '3' } });
+    const { doc, clicked, held } = page();
+    const { urls, made, revoked } = blobs();
+    const saved = await exportOsa('harbour', { proof: '', name: 'Harbour' }, { fetchImpl, doc, urls });
+
+    expect(saved).toEqual({ file: 'Quay at dusk.osa.json', leftOut: 3 });
+    expect(asked).toEqual([{ url: '/api/cases/harbour/osa', method: 'GET' }]);
+    expect(await made[0].text()).toBe('{"events":[]}');
+    expect(clicked).toEqual([{ href: 'blob:osa/1', download: 'Quay at dusk.osa.json' }]);
+    expect(held.size).toBe(0);
+    vi.runAllTimers();
+    expect(revoked).toEqual(['blob:osa/1']);
+    vi.useRealTimers();
+  });
+
+  it('asks a package with HEAD, then downloads it from a link', async () => {
+    const zipped = { 'Content-Disposition': "attachment; filename*=UTF-8''Quay.osa.zip" };
+    const { fetchImpl, asked } = answering({ headers: zipped });
     const { doc, clicked } = page();
-    await expect(exportOsa('harbour', { files: true, name: 'Harbour' }, { fetchImpl, doc })).rejects.toThrow('past the 4.0 GB');
+    const saved = await exportOsa('harbour', { proof: 'Quay', files: true, name: 'Quay' }, { fetchImpl, doc, urls: blobs().urls });
+
+    expect(saved).toEqual({ file: 'Quay.osa.zip', leftOut: 0 });
+    expect(asked).toEqual([{ url: '/api/cases/harbour/osa/package?proof=Quay', method: 'HEAD' }]);
+    expect(clicked).toEqual([{ href: '/api/cases/harbour/osa/package?proof=Quay', download: 'Quay.osa.zip' }]);
+  });
+
+  it('hands a refusal back in the server\'s words, asking GET for what HEAD could not say', async () => {
+    const words = 'These files weigh 5.0 GB, past the 4.0 GB a package holds.';
+    const { fetchImpl, asked } = answering({ status: 413 }, { status: 413, body: { detail: words } });
+    const { doc, clicked } = page();
+    await expect(exportOsa('harbour', { files: true, name: 'Harbour' }, { fetchImpl, doc })).rejects.toThrow(words);
+    expect(asked.map((one) => one.method)).toEqual(['HEAD', 'GET']);
     expect(clicked).toEqual([]);
   });
 

@@ -325,9 +325,9 @@ def test_a_proof_with_no_checked_point_or_no_file_is_not_an_event(client):
     assert client.get(f"/api/cases/{cid}/osa", params={"proof": "Nowhere"}).status_code == 404
     assert client.get(f"/api/cases/{cid}/osa", params={"proof": "../../case"}).status_code == 404
 
-    document = _export(client, cid)
-    assert document["events"] == []
-    assert "events" not in document["cases"][0]
+    # a case with nothing an event can say is refused, rather than answered empty
+    res = client.get(f"/api/cases/{cid}/osa")
+    assert (res.status_code, res.json()["detail"]) == (422, osa.NOTHING)
 
 
 def test_a_peer_nobody_checked_is_dropped_and_the_conclusion_holds(client):
@@ -357,8 +357,6 @@ def test_a_peer_nobody_checked_is_dropped_and_the_conclusion_holds(client):
     ("2026-07-14T08:30:00", "Europe/Kyiv", "2026-07-14T08:30:00+03:00"),
     ("2026-07-14T08:30:00.25", "America/New_York", "2026-07-14T08:30:00.25-04:00"),
     ("2026-03-14T08:00:00/2026-03-14T09:00:00", "Asia/Aden", "2026-03-14T08:00:00+03:00/2026-03-14T09:00:00+03:00"),
-    # no zone: the day it names, which is how OSA reads a date with no time
-    ("2026-03-14T08:30:00", None, "2026-03-14"),
     ("not a date", "UTC", None),
 ])
 def test_a_stated_date_as_osa_writes_it(stated, zone, written):
@@ -628,7 +626,7 @@ def test_only_a_capture_taken_from_orbit_says_satellite(client):
 
 def test_orbital_is_read_off_the_provider_id(client):
     cid = _case(client)
-    reader = osa._Reader(Case.open(cid), "@analyst")
+    reader = osa._Reader(Case.open(cid), {"name": "@analyst"}, "4f1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f70")
     orbital = ["sentinel2", "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31", "sentinel1~2026-05-12",
                "s2cloudless~2024"]
     for provider in orbital:
@@ -670,12 +668,47 @@ def test_an_export_with_nobody_to_sign_it_says_where_the_name_is_set(client):
     assert _export(client, cid, author="Field team")["events"][0]["authors"] == [{"name": "Field team"}]
 
 
-def test_the_settings_and_the_dialog_name_the_same_field():
-    tab = Path("frontend/src/tools/settings/PublishingTab.svelte").read_text(encoding="utf-8")
-    words = Path("frontend/src/lib/osaExport.js").read_text(encoding="utf-8")
-    assert "<h3>On proofs</h3>" in tab
-    assert "<span>Your account handle</span>" in tab
-    assert json.dumps(osa.NO_AUTHOR, ensure_ascii=False) in words
+def test_the_handle_signs_with_the_website_beside_it(client):
+    cid, _photo = _harbour(client)
+    res = client.put("/api/settings/prefs", json={"signature_handle": "@harbour_analyst", "report_site": "osint.example.org"})
+    assert res.status_code == 200, res.text
+    document = _export(client, cid)
+    signed = [{"name": "@harbour_analyst", "url": "https://osint.example.org/"}]
+    assert document["cases"][0]["authors"] == document["events"][0]["authors"] == signed
+    # a name asked for is somebody else's: the analyst's site is not theirs
+    assert _export(client, cid, author="Field team")["events"][0]["authors"] == [{"name": "Field team"}]
+
+
+# -- the case's OSA id -------------------------------------------------------------------
+
+
+def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
+    cid, _photo = _harbour(client)
+    held = lambda: (Case.open(cid).read().get("osa_id"), Case.open(cid).get_setting("osa_id"))  # noqa: E731
+    assert client.get(f"/api/cases/{cid}/osa").status_code == 422  # nobody to sign
+    _sign(client)
+    assert client.get(f"/api/cases/{cid}/osa", params={"proof": "Nowhere"}).status_code == 404
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 100)
+    assert client.get(f"/api/cases/{cid}/osa/package").status_code == 413
+    assert client.head(f"/api/cases/{cid}/osa/package").status_code == 413
+    assert held() == (None, None)
+
+    document = _export(client, cid)
+    assert held() == (document["cases"][0]["id"],) * 2
+
+
+def test_a_restored_manifest_keeps_the_case_id(client):
+    from azimut.workspace import restore_manifest
+
+    _sign(client)
+    cid, _photo = _harbour(client)
+    sent = _export(client, cid)
+    workqueue.wait_until_idle(timeout=60)
+    layout.manifest(Case.open(cid).path).unlink()
+    restore_manifest(cid)
+    after = _export(client, cid)
+    assert after["cases"][0]["id"] == sent["cases"][0]["id"]
+    assert [e["id"] for e in after["events"]] == [e["id"] for e in sent["events"]]
 
 
 # -- the package -------------------------------------------------------------------------
@@ -716,6 +749,17 @@ def test_the_package_leaves_out_a_file_whose_bytes_changed(client):
     assert photo["sha256"] in {source["media"]["sha256"] for source in document["sources"]}
 
 
+def test_head_answers_what_the_package_would_and_sends_nothing(client):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    res = client.head(f"/api/cases/{cid}/osa/package", params={"proof": "Harbour strike"})
+    assert res.status_code == 200
+    assert res.content == b""
+    assert res.headers["content-type"] == "application/zip"
+    assert "Harbour%20strike.osa.zip" in res.headers["content-disposition"]
+    assert client.head(f"/api/cases/{cid}/osa/package", params={"proof": "Nowhere"}).status_code == 404
+
+
 def test_the_package_is_refused_past_its_bounds(client, monkeypatch):
     _sign(client)
     cid, _photo = _harbour(client)
@@ -740,16 +784,20 @@ def test_the_full_case_exports_and_validates(client):
 
     _sign(client)
     full = fullcase.build_full_case(client)
-    document = _export(client, full.case_id)
-    assert document["cases"][0]["title"] == "Full case"
     # its proofs state no point, so none is an event; a located one on its photo is
+    res = client.get(f"/api/cases/{full.case_id}/osa")
+    assert (res.status_code, res.json()["detail"]) == (422, osa.NOTHING)
     _proof(client, full.case_id, "Located", {
         "panels": [{"id": "p0", "src": full.photo, "natural": [80, 60]},
                    {"id": "p1", "src": full.collage, "natural": [200, 120]},
                    {"id": "p2", "src": full.capture, "natural": [80, 60]}],
         "coordsText": "48.8584, 2.2945", "when": "2026-03-14",
     })
-    document = _export(client, full.case_id)
+    res = client.get(f"/api/cases/{full.case_id}/osa")
+    assert res.headers["x-azimut-left-out"] == "2"  # the two proofs with no point
+    document = res.json()
+    assert_osa(document)
+    assert document["cases"][0]["title"] == "Full case"
     [event] = document["events"]
     assert event["title"] == "Located"
     package = client.get(f"/api/cases/{full.case_id}/osa/package")

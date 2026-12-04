@@ -8,7 +8,8 @@ footage and the captures behind it are its sources, and the case is the case.
 
 **Ids are computed, never stored per record**, by OSA's rule for a tool without UUIDs:
 `uuid5(OSA_IDS, "azimut:<kind>:<native id>")`. The native id is the case's own OSA id,
-a UUID minted on its first export and kept in its manifest (`Case.osa_id`), then the
+a UUID minted by its first export that succeeds and kept in its manifest and its
+database (`Case.keep_osa_id`), then the
 entity id, so it survives a rename of the case, which changes its folder, and of the
 proof or the file, which keeps its entity. Two exports of one proof say the same thing
 under the same ids, and a receiver updates rather than duplicates.
@@ -39,7 +40,7 @@ from typing import IO, Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from .. import __version__, config, layout
-from ..workspace import Case, CaseError
+from ..workspace import OSA_UUID, Case, CaseError
 from . import cloudless, copernicus_credit, localtime, satellite, scenes, sentinel, temporal
 from . import links as link_engine
 from .urltitles import AddressIndex
@@ -52,7 +53,6 @@ TOOL = "azimut"
 #: OSA's namespace for computed ids, `uuid5(NAMESPACE_URL, "https://open-geolocation.org/osa/ids")`.
 OSA_IDS = uuid.UUID("1d13e93c-12c1-5109-b2bf-0123761aa18f")
 _KINDS = ("case", "event", "source")
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 #: Where the document sits in a package, by OSA's rule.
 PACKAGE_DOCUMENT = "document.osa.json"
@@ -63,11 +63,14 @@ MAX_PACKAGE_FILES = 2000
 #: How much of a file is read, hashed and sent at once.
 _CHUNK = 1024 * 1024
 
-#: Said when nobody would sign the export. `frontend/src/lib/osaExport.js` says the same
-#: words, and `tests/test_osa_export.py` holds the two together.
+#: Said when nobody would sign the export; the dialog shows it as the server says it.
 NO_AUTHOR = "An OSA export needs an author: set Your account handle in Settings › Publishing › On proofs."
 NOT_LOCATED = "This proof states no checked point yet, and an OSA event needs one."
 NO_SOURCE = "This proof rests on no file of the case, and an OSA event cites at least one."
+NOTHING = (
+    "No proof of this case states a checked point and rests on a file of the case, "
+    "so there is no OSA event to export."
+)
 
 #: The providers whose every pixel was taken from orbit, by base id: Sentinel-2 and its
 #: dated or scripted variants, the Sentinel-1 radar layer, and EOX's Sentinel-2 cloudless.
@@ -120,14 +123,25 @@ def derive_id(origin: str, kind: str, native_id: str) -> str:
     other is `uuid5(OSA_IDS, "<origin>:<kind>:<native id>")`, exactly as written."""
     if kind not in _KINDS or not native_id:
         raise ValueError(f"no OSA id for {kind!r} {native_id!r}")
-    if _UUID.fullmatch(native_id.lower()):
+    if OSA_UUID.fullmatch(native_id.lower()):
         return native_id.lower()
     return str(uuid.uuid5(OSA_IDS, f"{origin}:{kind}:{native_id}"))
 
 
-def signature() -> str:
-    """The name the Settings sign with, "" when none is set."""
-    return str(config.load_settings().get("signature_handle") or "").strip()
+def signer(asked: str | None = None) -> dict[str, str]:
+    """Who signs the export: the name asked for, else Settings › Publishing's account
+    handle with the Website beside it as its `url`. Refused when neither names anyone."""
+    named = (asked or "").strip()
+    if named:
+        return {"name": named}
+    settings = config.load_settings()
+    handle = str(settings.get("signature_handle") or "").strip()
+    if not handle:
+        raise OsaError(NO_AUTHOR)
+    from .notefill import site_of
+
+    site = _address(site_of(settings.get("report_site")))
+    return {"name": handle, **({"url": site} if site else {})}
 
 
 @dataclass(frozen=True)
@@ -147,35 +161,63 @@ class Export:
     document: dict[str, Any]
     files: list[Packed] = field(default_factory=list)
     stem: str = "export"
+    #: The case's OSA id the ids were computed from.
+    case_uuid: str = ""
+    #: How many proofs of a case export could not be an event.
+    left_out: int = 0
+    #: What a package carries, each file with its size, once its bounds are checked.
+    planned: list[tuple[Packed, int]] = field(default_factory=list)
 
 
-def build(case: Case, *, author: str, proof: str | None = None) -> Export:
-    """The OSA document for one proof, by its name, or for the whole case.
+def build(case: Case, *, author: str | None = None, proof: str | None = None, package: bool = False) -> Export:
+    """The OSA document for one proof, by its name, or for the whole case, and with
+    ``package`` the files a `.osa.zip` of it carries, bounds checked.
 
     One proof is a standalone event with its sources. The case is `cases[0]`, holding
     every proof that states a checked point and rests on a file as an event; a proof
-    that does neither has nothing an event can say, and stays out.
+    that does neither has nothing an event can say, and stays out, counted.
+
+    The case's OSA id is kept only once the export is known good: a refused one, past
+    a bound included, writes nothing. Two first exports at once keep the first id, and
+    the second is computed again under it.
     """
-    author = author.strip()
-    if not author:
-        raise OsaError(NO_AUTHOR)
-    reader = _Reader(case, author)
+    signed = signer(author)
+    held = case.osa_id()
+    made = _build(case, signed, proof, held or str(uuid.uuid4()), package)
+    if held is None:
+        kept = case.keep_osa_id(made.case_uuid)
+        if kept != made.case_uuid:
+            made = _build(case, signed, proof, kept, package)
+    return made
+
+
+def _build(case: Case, signed: dict[str, str], proof: str | None, case_uuid: str, package: bool) -> Export:
+    reader = _Reader(case, signed, case_uuid)
     if proof is not None:
         entity, spec = _named_proof(case, proof)
         event = reader.event(entity, spec)
         if event is None:
             raise OsaError(reader.refusal or NOT_LOCATED)
-        document = reader.document([event], with_case=False)
-        return Export(document, reader.packed(), stem=Path(entity["attrs"]["spec"]).stem)
-    events = []
-    for filed in _proofs(case):
-        stated = _spec(case, filed)
-        made = reader.event(filed, stated) if stated is not None else None
-        if made is not None:
-            events.append(made)
-    document = reader.document(events, with_case=True)
-    stem = layout.slugify(str(case.read().get("name") or case.id), "case")
-    return Export(document, reader.packed(), stem=stem)
+        made = Export(reader.document([event], with_case=False), reader.packed(),
+                      stem=Path(entity["attrs"]["spec"]).stem, case_uuid=case_uuid)
+    else:
+        events = []
+        left_out = 0
+        for filed in _proofs(case):
+            stated = _spec(case, filed)
+            event = reader.event(filed, stated) if stated is not None else None
+            if event is None:
+                left_out += 1
+            else:
+                events.append(event)
+        if not events:
+            raise OsaError(NOTHING)
+        made = Export(reader.document(events, with_case=True), reader.packed(),
+                      stem=layout.slugify(str(case.read().get("name") or case.id), "case"),
+                      case_uuid=case_uuid, left_out=left_out)
+    if package:
+        made.planned = package_plan(made)
+    return made
 
 
 def package_plan(export: Export) -> list[tuple[Packed, int]]:
@@ -213,7 +255,9 @@ def package_chunks(export: Export, planned: list[tuple[Packed, int]]) -> Iterato
 
     Each file is hashed before it goes. One whose bytes no longer match the digest the
     case recorded is left out rather than sent under a name that would lie about it,
-    which a reader refuses the whole package for.
+    which a reader refuses the whole package for. So each file is read twice, once to
+    check and once to send, and could still change in between: hashing while sending
+    would find a mismatch only after its name was written, and the gap is a moment.
     """
     sink = _Sink()
     archive = zipfile.ZipFile(cast(IO[bytes], sink), mode="w", compression=zipfile.ZIP_STORED, allowZip64=True)
@@ -290,10 +334,10 @@ def _spec(case: Case, entity: dict[str, Any]) -> dict[str, Any] | None:
 class _Reader:
     """One export's reads of the case, each entity, link list and file read once."""
 
-    def __init__(self, case: Case, author: str) -> None:
+    def __init__(self, case: Case, author: dict[str, str], case_uuid: str) -> None:
         self.case = case
         self.author = author
-        self.case_uuid = case.osa_id()
+        self.case_uuid = case_uuid
         self.refusal = ""
         #: When the case last changed, which every graph write moves.
         self.case_changed = case.updated_at()
@@ -397,7 +441,7 @@ class _Reader:
         if when is not None:
             event["time"] = [when]
         event["sources"] = [self._citation(entity, footage, moments) for entity in cited]
-        event["authors"] = [{"name": self.author}]
+        event["authors"] = [dict(self.author)]
         # The spec moves on a save only, where Details edits the date and the sentence and
         # a place's precision is edited on the place: the case's last change covers those.
         # Saying it changed when it did not costs a reader a look; the other way, an update.
@@ -655,7 +699,7 @@ class _Reader:
             made["events"] = [{"id": event["id"]} for event in events]
         if sources:
             made["sources"] = [{"id": source["id"]} for source in sources]
-        made["authors"] = [{"name": self.author}]
+        made["authors"] = [dict(self.author)]
         created = _instant(manifest.get("created_at"))
         if created:
             made["created_at"] = created
@@ -670,14 +714,13 @@ class _Reader:
 # -- values --------------------------------------------------------------------------
 
 
-def osa_time(value: str, zone: str | None) -> str | None:
+def osa_time(value: str, zone: str) -> str | None:
     """A date the proof states, as OSA writes it, or None when it reads as no date.
 
     A date, a month, a year and their intervals are written as they are, qualifiers
     included: OSA reads a date in the local time of the place. An instant with an
-    offset or a Z is too. A wall-clock reading gets the offset of the zone it was
-    stated in, on that day; with no zone it is the day it names, since that is how
-    OSA reads a date with no time.
+    offset or a Z is too. A wall-clock reading gets the offset ``zone`` had on that
+    day; a located proof always has one, its point's when the analyst picked none.
     """
     try:
         parsed = temporal.parse_temporal(value, tz=zone)
@@ -690,11 +733,9 @@ def osa_time(value: str, zone: str | None) -> str | None:
     return "/".join(bound for bound in written if bound is not None)
 
 
-def _bound(end: temporal.TemporalEndpoint, zone: str | None) -> str | None:
+def _bound(end: temporal.TemporalEndpoint, zone: str) -> str | None:
     if end.zone in ("date-only", "utc", "offset"):
         return end.raw
-    if not zone:
-        return end.raw[:10]
     try:
         naive = datetime.fromisoformat(end.raw)
     except ValueError:

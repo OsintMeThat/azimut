@@ -23,8 +23,21 @@ function show(props = {}) {
 
 const button = (dialog, words) => [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === words);
 
+/** What the server answers: its status, its body, and the headers it names the file in. */
+function answer(status, body = {}, headers = {}) {
+  const named = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
+  return {
+    ok: status < 400, status,
+    headers: { get: (key) => named.get(key.toLowerCase()) ?? null },
+    json: async () => body,
+    blob: async () => new Blob([JSON.stringify(body)]),
+  };
+}
+
 beforeEach(() => {
   clicked = [];
+  URL.createObjectURL = vi.fn(() => 'blob:osa/1');
+  URL.revokeObjectURL = vi.fn();
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function record() {
     clicked.push({ href: this.getAttribute('href'), download: this.download });
   });
@@ -59,7 +72,9 @@ describe('with no name to sign with', () => {
 describe('signed', () => {
   it('saves the proof as a document, under its own name', async () => {
     prefs.signatureHandle = '@analyst';
-    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    const fetchImpl = vi.fn(async () => answer(200, { events: [] }, {
+      'Content-Disposition': "attachment; filename*=UTF-8''Quay.osa.json",
+    }));
     vi.stubGlobal('fetch', fetchImpl);
     const onclose = vi.fn();
     const dialog = show({ proof: 'Quay', name: 'Quay', onclose });
@@ -72,14 +87,13 @@ describe('signed', () => {
     button(dialog, 'Export').click();
     await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
     expect(fetchImpl.mock.calls[0][0]).toBe('/api/cases/harbour/osa?proof=Quay');
-    expect(clicked).toEqual([{ href: '/api/cases/harbour/osa?proof=Quay', download: 'Quay.osa.json' }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(clicked).toEqual([{ href: 'blob:osa/1', download: 'Quay.osa.json' }]);
   });
 
   it('saves the case with its files as a package, and says a refusal in place', async () => {
     prefs.signatureHandle = '@analyst';
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: false, status: 413, json: async () => ({ detail: 'These files weigh 5.0 GB, past the 4.0 GB a package holds.' }),
-    })));
+    vi.stubGlobal('fetch', vi.fn(async () => answer(413, { detail: 'These files weigh 5.0 GB, past the 4.0 GB a package holds.' })));
     const onclose = vi.fn();
     const dialog = show({ name: 'Harbour', onclose });
     expect(dialog.textContent).toContain(OSA_COPY.caseLead);
@@ -90,7 +104,7 @@ describe('signed', () => {
 
     button(dialog, 'Export').click();
     await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')).not.toBeNull());
-    expect(fetch.mock.calls[0][0]).toBe('/api/cases/harbour/osa/package');
+    expect(fetch.mock.calls[0]).toEqual(['/api/cases/harbour/osa/package', { method: 'HEAD' }]);
     expect(dialog.querySelector('[role="alert"]').textContent).toContain('past the 4.0 GB');
     expect(onclose).not.toHaveBeenCalled();
     expect(clicked).toEqual([]);
