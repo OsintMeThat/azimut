@@ -67,6 +67,7 @@
   import { caseState, toast, uiState } from '../../lib/state.svelte.js';
   import Icon from '../../components/Icon.svelte';
   import SceneCounts from '../../components/SceneCounts.svelte';
+  import { fromLine } from '../../lib/osaImport.js';
 
   let { caseId } = $props();
 
@@ -222,6 +223,7 @@
                 <button type="button" class="open" title={openTitle(file, scene)} onclick={() => openScene(file, scene)}>
                   <span class="name" dir="auto">{#if !scene.label}{@render mark(scene)}{/if}{nameOf(scene)}</span>
                   {@render meta(scene)}
+                  {#if scene.imported?.length}<span class="from" dir="auto" data-testid="scene-from">{fromLine(scene.imported)}</span>{/if}
                 </button>
                 <button type="button" class="btn btn-ghost btn-sm why-btn" title={isProof(scene) ? 'Abandon this proof' : 'Abandon this scene'} aria-label={`Abandon ${nameOf(scene)}`}
                   aria-expanded={leaving === keyOf(scene)} disabled={busy} onclick={() => (leaving === keyOf(scene) ? stayed() : askWhy(scene))}>
@@ -330,6 +332,7 @@
   .open:hover .name { color: var(--accent); }
   .meta { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.3; overflow-wrap: anywhere; }
   .part { white-space: nowrap; }
+  .from { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.3; overflow-wrap: anywhere; }
   .counts { display: inline-flex; vertical-align: middle; }
   .counts.after { margin-left: 8px; }
   /* a word given on abandoning runs up to two hundred characters */

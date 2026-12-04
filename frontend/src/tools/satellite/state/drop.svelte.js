@@ -29,6 +29,7 @@
 import { createSurface } from '../../../lib/map/surface.js';
 import { DROP, DROP_PATH, placeMark } from '../../../lib/mapMarkers.js';
 import { sceneColorAt } from '../../../lib/scenes.js';
+import { leadTitle } from '../../../lib/osaImport.js';
 
 /** What the status bar's drop button says on hover, one clause each. */
 export const DROP_HELP = {
@@ -40,20 +41,29 @@ export const DROP_HELP = {
 /** The longest name a place takes, as the place dialog does. */
 export const PLACE_NAME_MAX = 200;
 
-/** A lead's mark: a place's drop in the scene's colour, its number inside, its tip the spot. */
+/** A lead's mark: a place's drop in the scene's colour, its number inside, its tip the spot.
+ *  An imported lead the analyst has not moved (`theirs`) is the same drop outlined. */
 export const LEAD_GEOMETRY = DROP;
 
 /** A colour the mark may be painted in: a code, or one of the theme's own variables,
  *  which the scene colours are (`lib/scenes.sceneColorAt`). Anything else is not written. */
 const PAINT = /^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\))$/i;
 
-export function leadSvg(n, color) {
+export function leadSvg(n, color, { hollow = false } = {}) {
   const number = Number.isInteger(n) && n > 0 ? n : '';
   const fill = PAINT.test(String(color)) ? color : '#e5484d';
+  const size = number >= 10 ? 9.5 : 11;
   // in a style rather than the fill attribute: a theme variable resolves there
+  if (hollow) {
+    // someone else's lead, imported and not moved yet: outlined in the scene's colour
+    return `<svg width="26" height="36" viewBox="0 0 26 36" aria-hidden="true">
+    <path d="${DROP_PATH}" style="fill: #fff; stroke: ${fill}" stroke-width="2.5"/>
+    <text x="13" y="16.5" text-anchor="middle" font-size="${size}" font-weight="700" style="fill: ${fill}" font-family="system-ui, sans-serif">${number}</text>
+  </svg>`;
+  }
   return `<svg width="26" height="36" viewBox="0 0 26 36" aria-hidden="true">
     <path d="${DROP_PATH}" style="fill: ${fill}" stroke="rgba(0,0,0,0.55)" stroke-width="1.5"/>
-    <text x="13" y="16.5" text-anchor="middle" font-size="${number >= 10 ? 9.5 : 11}" font-weight="700" fill="#fff" font-family="system-ui, sans-serif">${number}</text>
+    <text x="13" y="16.5" text-anchor="middle" font-size="${size}" font-weight="700" fill="#fff" font-family="system-ui, sans-serif">${number}</text>
   </svg>`;
 }
 
@@ -142,10 +152,10 @@ export function createDropState({ engine, held, dropLead, moveLead, removeLead, 
       kind: 'marker',
       at: { lat: lead.lat, lon: lead.lon },
       className: lead.id === selected ? 'sat-lead is-selected' : 'sat-lead',
-      html: leadSvg(lead.n, color),
+      html: leadSvg(lead.n, color, { hollow: !!lead.theirs }),
       size: LEAD_GEOMETRY.size,
       anchor: LEAD_GEOMETRY.anchor,
-      title: `Lead ${lead.n}: drag to move, click to select, Delete to remove`,
+      title: leadTitle(lead, 'drag to move, click to select, Delete to remove'),
       zIndex: 560,
       draggable: true,
       keyboard: false,

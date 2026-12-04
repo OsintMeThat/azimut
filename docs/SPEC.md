@@ -244,6 +244,7 @@ proof for publication.
 | ✅ **Showcase templates & example case** | Five report templates with their figures set up (front line, losses, damage, claim against footage, web story), shown filled in a fictional example case made offline. |
 | ✅ **From the case** | Writes a note of a period's geolocations from the Notebook home, a figure each or a table, dated by what they show or when they were geolocated. |
 | ✅ **Report covers and signature** | A cover page of one's own filled when the PDF is made, with the Azimut logo, the analyst's logo and a handwritten signature; an article signed under its title; Credit Azimut ends a page, a PDF or a draft with Made with Azimut. |
+| ✅ **OSA import** | A `.osa.json` or `.osa.zip` dropped on Media, or an agent's single event, lands as leads to check on its file's scene, with their proof pictures; importing again updates and keeps the analyst's edits. |
 | ✅ **Leads and named places** | Save place drops a named pin in a colour of its own; a scene being geolocated drops numbered leads, and the Geolocating pill lists what it gathered. |
 | ✅ **Cards that play and move** | A file's mark plays it in its card; places and proof points move by hand, Save zone draws a place as an area, and a deleted proof takes its geolocation with it. |
 | ✅ **Long videos, several geolocations** | Each scene of a clip is geolocated as a proof: Inspect lists what is still to place, Geo Proof walks a clip's scenes, Post threads them. |
