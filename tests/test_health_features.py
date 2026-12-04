@@ -1,0 +1,63 @@
+"""What `/api/health` tells a program driving Azimut it can probe for.
+
+Between releases `main` still reads the last version, so the official MCP server
+and other programs read `features` to learn which optional routes this build has.
+A name is pinned here, and each name must find what it announces in the app's own
+route table: a feature announced and not served would send a program to a route
+that refuses it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from azimut import server
+
+#: Every announced feature, sorted, as `/api/health` answers it. Never drop a name a
+#: released MCP server may read.
+PINNED = ["capture-locate-option", "tiles-no-climb"]
+
+Spec = dict[str, Any]
+
+TILE = "/api/tiles/{provider_id}/{z}/{x}/{y}"
+#: Every route that files a capture and looks its country up as it does.
+CAPTURE_ROUTES = ("capture", "screenshot", "oblique", "figure")
+
+
+def _query(spec: Spec, path: str, method: str = "get") -> set[str]:
+    """The query parameters a route declares."""
+    return {
+        parameter["name"]
+        for parameter in spec["paths"][path][method].get("parameters", [])
+        if parameter["in"] == "query"
+    }
+
+
+def _body(spec: Spec, path: str, method: str = "post") -> set[str]:
+    """The fields of a route's body, JSON or form."""
+    (media,) = spec["paths"][path][method]["requestBody"]["content"].values()
+    name = media["schema"]["$ref"].rsplit("/", 1)[-1]
+    return set(spec["components"]["schemas"][name]["properties"])
+
+
+#: How to find each feature in the route table. One per name in `server.FEATURES`.
+PROBES: dict[str, Callable[[Spec], bool]] = {
+    "capture-locate-option": lambda spec: all(
+        "locate" in _body(spec, f"/api/cases/{{case_id}}/satellite/{route}")
+        for route in CAPTURE_ROUTES
+    ),
+    "tiles-no-climb": lambda spec: "climb" in _query(spec, TILE),
+}
+
+
+def test_health_announces_the_pinned_features_sorted(client):
+    answer = client.get("/api/health").json()
+    assert answer["features"] == PINNED
+    assert PINNED == sorted(PINNED)
+
+
+def test_every_announced_feature_is_in_the_route_table(tmp_workspace):
+    assert set(PROBES) == set(server.FEATURES), "each feature needs its probe here"
+    spec = server.create_app().openapi()
+    assert [name for name, served in PROBES.items() if not served(spec)] == []

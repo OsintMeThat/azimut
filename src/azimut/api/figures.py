@@ -71,6 +71,9 @@ class FigureIn(BaseModel):
     per_row: int = Field(default=figures.DEFAULT_PER_ROW, ge=1, le=figures.MAX_PER_ROW)
     #: Burn a scale bar and a north arrow into each panel, as a capture can.
     scale_north: bool = False
+    #: False skips the country lookup, for a program filing many figures: the panels
+    #: are filed unlocated, and the Locate pass resolves them later.
+    locate: bool = True
 
 
 @router.post("/cases/{case_id}/satellite/figure")
@@ -134,7 +137,8 @@ def build_figure(case_id: str, body: FigureIn) -> dict[str, Any]:
             title=f"{body.title} · {panel.caption or panel.layer}",
             dedupe=False,  # a capture is 1:1 with its entity — never collapsed
         )
-        locate_on_save(case, filed["entity"]["id"], body.lat, body.lon)
+        if body.locate:
+            locate_on_save(case, filed["entity"]["id"], body.lat, body.lon)
         rendered.append(
             {
                 "src": filed["entity"]["attrs"]["path"],

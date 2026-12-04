@@ -21,6 +21,17 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
+#: What a program driving Azimut (its MCP server, an analyst's agent) may probe for,
+#: one short name per optional capability, answered sorted by ``/api/health``. Between
+#: releases `main` still reads the last version, so the version cannot say which
+#: routes this build has. A name is added with the code that provides it, and never
+#: removed while a released MCP server may read it. `tests/test_health_features.py`
+#: pins the list and finds each name in the app's own routes.
+FEATURES = (
+    "capture-locate-option",
+    "tiles-no-climb",
+)
+
 #: The port this run serves on, set by `launcher.serve` before the app is built.
 #: Only used to name ourselves in the workspace lock, so another instance can
 #: say *which* Azimut has the folder rather than only that one does.
@@ -435,8 +446,8 @@ def create_app() -> FastAPI:
     install_local_guard(app)
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "version": __version__, "features": sorted(FEATURES)}
 
     # Registered after every router, so it only catches an /api path nothing serves.
     # Without it the SPA fallback below answers 200 with index.html, and a tab left
