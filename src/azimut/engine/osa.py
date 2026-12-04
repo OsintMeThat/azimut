@@ -216,17 +216,21 @@ def package_chunks(export: Export, planned: list[tuple[Packed, int]]) -> Iterato
     archive = zipfile.ZipFile(cast(IO[bytes], sink), mode="w", compression=zipfile.ZIP_STORED, allowZip64=True)
     try:
         now = datetime.now(timezone.utc)
-        info = zipfile.ZipInfo(PACKAGE_DOCUMENT, date_time=(now.year, now.month, now.day, now.hour, now.minute, now.second))
+        info = zipfile.ZipInfo(PACKAGE_DOCUMENT, (now.year, now.month, now.day, now.hour, now.minute, now.second))
         info.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(info, json.dumps(export.document, ensure_ascii=False, indent=2).encode("utf-8"))
         yield sink.take()
         for packed, size in planned:
-            if _digest(packed.path) != packed.sha256:
-                continue
-            member = zipfile.ZipInfo.from_file(packed.path, packed.name, strict_timestamps=False)
+            try:
+                if _digest(packed.path) != packed.sha256:
+                    continue
+                member = zipfile.ZipInfo.from_file(packed.path, packed.name, strict_timestamps=False)
+                source = packed.path.open("rb")
+            except OSError:
+                continue  # gone since the plan: left out like a file the case no longer holds
             member.compress_type = zipfile.ZIP_STORED
             member.file_size = size
-            with packed.path.open("rb") as source, archive.open(member, "w") as written:
+            with source, archive.open(member, "w") as written:
                 for chunk in iter(lambda: source.read(_CHUNK), b""):
                     written.write(chunk)
                     if sink.size >= _CHUNK:
@@ -259,7 +263,7 @@ def _named_proof(case: Case, name: str) -> tuple[dict[str, Any], dict[str, Any]]
 
 
 def _proofs(case: Case) -> Iterator[dict[str, Any]]:
-    """Every proof of the case, a bounded page at a time, in the order they were filed."""
+    """Every proof of the case, a bounded page at a time."""
     cursor: str | None = None
     while True:
         page = case.page_entities(limit=500, cursor=cursor, types=["proof"])

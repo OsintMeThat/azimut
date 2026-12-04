@@ -133,5 +133,6 @@ digest staying in the document, as OSA allows.
 ## Left out
 
 Notes, layout, marks, the claims graph, folders and links between subjects: OSA has no
-field for them. Azimut never writes `confidence`, `graphic`, `license`, a source `role`,
+field for them. Where a proof was published or imported from (`posted_url`,
+`published_url`) waits for OSA's deferred `published[]`. Azimut never writes `confidence`, `graphic`, `license`, a source `role`,
 `topics` or `tags`: nobody stated them.

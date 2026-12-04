@@ -53,6 +53,7 @@ describe('menu layout', () => {
       'Check this case',
       'Open case folder',
       'Export this case…',
+      'Export OSA…',
       'Close case (one-shot mode)',
     ]) {
       expect(source.indexOf(label)).toBeGreaterThan(icons);
@@ -65,7 +66,7 @@ describe('menu layout', () => {
     const foot = source.slice(source.indexOf('<div class="foot-icons">'), source.indexOf('</div>\n      </div>'));
     const titles = foot.match(/title="/g) ?? [];
     const labels = foot.match(/aria-label="/g) ?? [];
-    expect(titles.length).toBe(5);
+    expect(titles.length).toBe(6);
     expect(labels.length).toBe(titles.length);
   });
 
