@@ -65,7 +65,8 @@ describe('signed', () => {
     const dialog = show({ proof: 'Quay', name: 'Quay', onclose });
     expect(dialog.textContent).toContain('Signed @analyst');
     expect(dialog.textContent).toContain(OSA_COPY.proofLead);
-    expect(dialog.textContent).toContain(OSA_COPY.filesNote);
+    // who filmed is said only when the files go too
+    expect(dialog.textContent).not.toContain(OSA_COPY.filesNote);
     expect(dialog.querySelector('.osa-setup')).toBeNull();
 
     button(dialog, 'Export').click();
@@ -85,6 +86,7 @@ describe('signed', () => {
     const files = dialog.querySelector('input[type="checkbox"]');
     files.click();
     await tick();
+    expect(dialog.textContent).toContain(OSA_COPY.filesNote);
 
     button(dialog, 'Export').click();
     await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')).not.toBeNull());

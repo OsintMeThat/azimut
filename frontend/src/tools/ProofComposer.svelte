@@ -8100,7 +8100,7 @@
       {/if}
       <button type="button" class="fm-item" title="Save it as an OSA document, the format other geolocation tools read"
         onclick={() => { proofMenu = null; osaOpen = true; }}>
-        <Icon name="external" size={14} /><span class="fm-grow">Export OSA…</span></button>
+        <Icon name="download" size={14} /><span class="fm-grow">Export OSA…</span></button>
       <div class="fm-sep"></div>
       <button type="button" class="fm-item danger" title="Send it to the Trash, from where it can be restored"
         onclick={() => { proofMenu = null; askDelete({ name: savedName, title: openLabel(), video: sceneOwned }); }}>

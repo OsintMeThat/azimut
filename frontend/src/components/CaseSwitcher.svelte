@@ -567,7 +567,7 @@
               aria-label="Export OSA…"
               onclick={() => { open = false; osaOpen = true; }}
             >
-              <Icon name="external" size={16} />
+              <Icon name="download" size={16} />
             </button>
             <button
               class="foot-btn icon"

@@ -59,7 +59,7 @@
     <input type="checkbox" bind:checked={files} title={OSA_COPY.withFilesHelp} />
     {OSA_COPY.withFiles}
   </label>
-  <p class="osa-note">{OSA_COPY.filesNote}</p>
+  {#if files}<p class="osa-note">{OSA_COPY.filesNote}</p>{/if}
   {#if stale}<p class="osa-note">{OSA_COPY.stale}</p>{/if}
   {#if error}<p class="osa-error" role="alert">{error}</p>{/if}
   <div class="osa-actions">

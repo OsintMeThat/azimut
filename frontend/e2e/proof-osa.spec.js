@@ -61,7 +61,7 @@ test('Geo Proof exports the saved proof as an OSA document', async ({ page }) =>
   const dialog = await openExport(page);
   await expect(dialog).toContainText('Signed @analyst');
   await expect(dialog).toContainText('This proof as an OSA event');
-  await expect(dialog).toContainText('Files can carry metadata about who filmed them.');
+  await expect(dialog).not.toContainText('Files can carry metadata about who filmed them.');
 
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();
