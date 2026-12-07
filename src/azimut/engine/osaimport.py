@@ -1222,7 +1222,7 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
             record["made"] = True
             record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
             record["said"]["moments"] = [dict(m) for m in moments]
-        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record))
+        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record), bounded=True)
     except BaseException:
         if made:
             inspectwork.remove_scenes(case, {scene_id})
@@ -1254,7 +1254,7 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
     record = _new_record(event, document, source, pictures, points)
     try:
         scene = inspectwork.update_scene(
-            case, path, scene_id, lambda s: _refresh(s, event, before, record, moments, points)
+            case, path, scene_id, lambda s: _refresh(s, event, before, record, moments, points), bounded=True
         )
     except BaseException:
         inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
@@ -1505,5 +1505,5 @@ def fetch_picture(
                 one["pictures"] = kept[: len(entries)]
         s["osa"] = records
 
-    updated = inspectwork.update_scene(case, video, draft_id, keep)
+    updated = inspectwork.update_scene(case, video, draft_id, keep, bounded=True)
     return {"osa": cards(case, video, updated)}

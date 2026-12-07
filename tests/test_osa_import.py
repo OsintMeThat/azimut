@@ -631,11 +631,17 @@ def test_merging_stray_works_keeps_what_the_server_held_on_their_scenes(client, 
     stray = {**work["spec"], "title": "stray", "updated_at": "2999-01-01T00:00:00.000Z", "scenes": []}
     case.resolve_inside(".inspect/stray.json").write_text(json.dumps(stray), encoding="utf-8")
     case.add_entity(inspectwork.WORK_TYPE, "stray", attrs={"spec": ".inspect/stray.json"}, by="test")
+    # and a scene of the older one given up on, with the captures gathered for it
+    older = json.loads(case.resolve_inside(rel).read_text(encoding="utf-8"))
+    older["scenes"].append({"id": "sc_given_up", "start": 1.0, "end": None, "label": "Bridge?",
+                            "captures": ["media/capture.png"], "abandoned": {"reason": "no luck", "at": "t"}})
+    case.resolve_inside(rel).write_text(json.dumps(older), encoding="utf-8")
 
     found = inspectwork.find_work(case, path)
     assert found["name"] == "stray"  # the newer work survives, the older one merged into it
-    [scene] = found["spec"]["scenes"]
+    scene, given_up = sorted(found["spec"]["scenes"], key=lambda one: one["id"] != osa.scene_of(client, cid, path)["id"])
     assert scene["osa"][0]["id"] == osa.EVENT and len(scene["leads"]) == 4
+    assert given_up["captures"] == ["media/capture.png"] and given_up["abandoned"] == {"reason": "no luck", "at": "t"}
     name = scene["osa"][0]["pictures"][0]
     assert case.resolve_inside(f".inspect/stray.osa/{name}").is_file()
     assert not case.resolve_inside(rel).exists()
@@ -1169,3 +1175,65 @@ def test_an_agent_hears_of_an_id_not_in_its_import_and_may_send_any_json_type(cl
     assert [one["event"] for one in done["landed"]] == [osa.EVENT]
     assert done["left"] == [{"event": stray, "reason": "Not in this import", "links": []}]
     assert client.post(f"/api/cases/{cid}/osa-imports", content=b"x", headers={"content-type": "text/plain"}).status_code == 415
+
+
+
+def _kept_package(client, cid, color=(200, 10, 10), shade=(10, 200, 10)):
+    footage, picture = osa.png(color), osa.png(shade, (20, 20))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="f.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage, osa.sha(picture): picture})).json()["token"]
+    return osa.commit(client, cid, token, [osa.EVENT])["landed"][0]["video"]
+
+
+def test_a_merge_carries_only_the_pictures_a_record_still_names(client, offline):
+    """One scene in two works: the newer copy, which names no picture, is the one kept, so the
+    older copy's picture is named by nothing and stays out of the survivor's folder."""
+    cid = _case(client)
+    path = _kept_package(client, cid)
+    case = Case.open(cid)
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    bare = [{k: one[k] for k in ("id", "start", "end", "label")} for one in work["spec"]["scenes"]]
+    stray = {**work["spec"], "title": "stray", "updated_at": "2999-01-01T00:00:00.000Z", "scenes": bare}
+    case.resolve_inside(".inspect/stray.json").write_text(json.dumps(stray), encoding="utf-8")
+    case.add_entity(inspectwork.WORK_TYPE, "stray", attrs={"spec": ".inspect/stray.json"}, by="test")
+    found = inspectwork.find_work(case, path)
+    assert found["name"] == "stray" and "osa" not in found["spec"]["scenes"][0]
+    assert not case.resolve_inside(".inspect/stray.osa").exists()
+    assert not case.resolve_inside(f".inspect/{work['name']}.osa").exists()
+
+
+def test_a_scene_moved_to_a_collage_exported_again_takes_its_pictures(client, offline):
+    cid = _case(client)
+    path = _kept_package(client, cid)
+    again, _ = _photo(client, cid, (9, 9, 9), name="again.png")
+    case = Case.open(cid)
+    [moved] = inspectwork.move_scenes(case, path, again)
+    name = moved["osa"][0]["pictures"][0]
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": again}).json()["work"]
+    assert case.resolve_inside(f".inspect/{work['name']}.osa/{name}").is_file()
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": again, "draft": moved["id"]})
+    card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
+    assert card["pictures"][0]["path"] == f".inspect/{work['name']}.osa/{name}"
+
+
+def test_a_join_past_what_one_scene_holds_is_refused(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    work["scenes"].append({"id": "sc_other", "start": None, "end": None, "label": "other"})
+    client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": work})
+    many = [{"id": f"00000000-0000-4000-8000-{n:012d}"} for n in range(inspectwork.MAX_SCENE_EVENTS)]
+    inspectwork.update_scene(Case.open(cid), path, "sc_other", lambda s: s.update(osa=many))
+    imported = osa.scene_of(client, cid, path)["id"]
+    res = client.post(f"/api/cases/{cid}/scenes/{imported}/join", json={"video": path, "into": "sc_other"})
+    assert res.status_code == 400 and "more geolocations than one scene keeps" in res.json()["detail"]
+
+
+def test_a_lead_is_dropped_whatever_the_imports_beside_it_weigh(client, offline, monkeypatch):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": osa.scene_of(client, cid, path)["id"]})
+    monkeypatch.setattr(inspectwork, "MAX_SPEC_BYTES", 600)
+    assert client.post(f"/api/cases/{cid}/geolocating/leads", json={"lat": 1.0, "lon": 2.0}).status_code == 200

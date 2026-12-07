@@ -660,7 +660,7 @@ def _keep_scene_state(scenes: list[dict[str, Any]], stored: Any) -> None:
 
 
 def update_scene(
-    case: "Case", subject: str, scene_id: str, change: Callable[[dict[str, Any]], None]
+    case: "Case", subject: str, scene_id: str, change: Callable[[dict[str, Any]], None], *, bounded: bool = False
 ) -> dict[str, Any]:
     """Change one scene to prove in a file's work, and answer with it as written.
 
@@ -678,7 +678,10 @@ def update_scene(
             raise CaseError("that scene is no longer in its file's work")
         change(target)
         written = {**previous, "scenes": scenes, "updated_at": _now()}
-        _check_size(written)
+        # only what grows a work by a whole record is held to its bound: a lead dropped or a
+        # scene abandoned is never refused for what the imports beside it weigh
+        if bounded:
+            _check_size(written)
         _write(case.resolve_inside(rel), written)
     return target
 
@@ -882,9 +885,13 @@ def _undo_record(value: Any, max_captures: int) -> dict[str, Any]:
     return record
 
 
-def _joined_osa(target: Any, source: Any) -> list[dict[str, Any]]:
+def _joined_osa(target: Any, source: Any, *, limit: bool = True) -> list[dict[str, Any]]:
     """The geolocations imported onto two scenes joined, the ones joined into first."""
-    return clean_osa([*clean_osa(target), *clean_osa(source)])
+    out: dict[str, dict[str, Any]] = {}
+    for record in [*clean_osa(target), *clean_osa(source)]:
+        out.setdefault(record["id"], record)
+    joined = list(out.values())
+    return joined[:MAX_SCENE_EVENTS] if limit else joined
 
 
 def _joined_label(theirs: Any, mine: Any) -> str:
@@ -921,6 +928,8 @@ def join_scenes(case: "Case", subject: str, scene_id: str, into: str, max_captur
             raise CaseError("that scene is no longer in its file's work")
         if source.get("abandoned") or target.get("abandoned"):
             raise CaseError("an abandoned scene is brought back before it is joined")
+        if len(_joined_osa(target.get("osa"), source.get("osa"), limit=False)) > MAX_SCENE_EVENTS:
+            raise CaseError("those two scenes hold more geolocations than one scene keeps")
         theirs, mine = scene_moments(target), scene_moments(source)
         if bool(theirs) != bool(mine):
             raise CaseError("a scene about the whole video already holds every moment")
@@ -1269,6 +1278,13 @@ def move_scenes(case: "Case", old: str, new: str) -> list[dict[str, Any]]:
             kept = {k: scene[k] for k in SCENE_STATE if k in scene}
             if kept:
                 update_scene(case, new, scene["id"], _merge_into(kept))
+        # the pictures their imports kept follow the records naming them
+        into = work_rel(case, new)
+        named = osa_pictures(moving)
+        if into is not None and named:
+            staying = osa_pictures([s for s in scenes if s not in moving])
+            _carry_osa_pictures(case, rel, into, named - staying)
+            _carry_osa_pictures(case, rel, into, named & staying, keep=True)
     return moving
 
 
@@ -1861,19 +1877,26 @@ def _repoint_links(case: "Case", old_id: str, new_id: str) -> None:
         case.remove_link(link["id"])
 
 
-def _carry_osa_pictures(case: "Case", rel: str, into: str) -> None:
-    """Move the proof pictures a merged work kept into the survivor's folder, whose scenes
-    now hold the records naming them. A picture already there is the same bytes, since
-    each is named by its own hash."""
+def _carry_osa_pictures(case: "Case", rel: str, into: str, named: set[str], *, keep: bool = False) -> None:
+    """Carry the proof pictures one work kept, those ``named`` by the records now in the
+    other's scenes, into the other's folder; a picture already there is the same bytes,
+    since each is named by its own hash. ``keep`` copies, for a work whose own scenes still
+    name them; otherwise the rest go with the folder, no record naming them any more."""
     folder = osa_folder(case, rel)
     if not folder.is_dir():
         return
     target = osa_folder(case, into)
-    target.mkdir(parents=True, exist_ok=True)
-    for path in folder.iterdir():
-        if path.is_file() and OSA_PICTURE_NAME.match(path.name) and not (target / path.name).exists():
-            shutil.move(str(path), str(target / path.name))
-    shutil.rmtree(folder, ignore_errors=True)
+    for name in named:
+        path = folder / name
+        if not OSA_PICTURE_NAME.match(name) or not path.is_file() or (target / name).exists():
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        if keep:
+            shutil.copy2(str(path), str(target / name))
+        else:
+            shutil.move(str(path), str(target / name))
+    if not keep:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _merge_subject(
@@ -2002,7 +2025,7 @@ def _merge_subject(
         if other is not None and case.get_entity(other["id"]) is not None:
             _repoint_links(case, other["id"], entity["id"])
             case.remove_entity(other["id"])
-        _carry_osa_pictures(case, r, rel)
+        _carry_osa_pictures(case, r, rel, osa_pictures(survivor["scenes"]))
         case.resolve_inside(r).unlink(missing_ok=True)
 
     # A name the app made up says nothing about the work; the file's own name does,
