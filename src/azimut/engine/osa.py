@@ -169,7 +169,9 @@ class Export:
     planned: list[tuple[Packed, int]] = field(default_factory=list)
 
 
-def build(case: Case, *, author: str | None = None, proof: str | None = None, package: bool = False) -> Export:
+def build(
+    case: Case, *, author: str | None = None, proof: str | None = None, package: bool = False, keep: bool = True,
+) -> Export:
     """The OSA document for one proof, by its name, or for the whole case, and with
     ``package`` the files a `.osa.zip` of it carries, bounds checked.
 
@@ -178,13 +180,14 @@ def build(case: Case, *, author: str | None = None, proof: str | None = None, pa
     that does neither has nothing an event can say, and stays out, counted.
 
     The case's OSA id is kept only once the export is known good: a refused one, past
-    a bound included, writes nothing. Two first exports at once keep the first id, and
-    the second is computed again under it.
+    a bound included, writes nothing, and nor does one that answers no document
+    (``keep=False``, a HEAD). Two first exports at once keep the first id, and the
+    second is computed again under it.
     """
     signed = signer(author)
     held = case.osa_id()
     made = _build(case, signed, proof, held or str(uuid.uuid4()), package)
-    if held is None:
+    if held is None and keep:
         kept = case.keep_osa_id(made.case_uuid)
         if kept != made.case_uuid:
             made = _build(case, signed, proof, kept, package)
@@ -414,9 +417,12 @@ class _Reader:
         points = [stated[0], *(point for point in stated[1:] if not point.get("proposed"))]
         material = [entity for entity in self._behind(proof["id"]) if self._is_source(entity)]
         footage, moments = self._footage(spec, material)
-        cited = list(material)
-        if footage is not None and all(entity["id"] != footage["id"] for entity in cited):
-            cited.insert(0, footage)
+        # The footage leads the citations, wherever the derivation reached it: a reader
+        # taking the first source for what was filmed must not land on a capture. Its
+        # role stays unsaid, as a proof states none.
+        cited = material if footage is None else [
+            footage, *(entity for entity in material if entity["id"] != footage["id"])
+        ]
         cited = [entity for entity in cited if self._citable(entity)]
         if not cited:
             self.refusal = NO_SOURCE
@@ -830,7 +836,9 @@ def _archive(url: Any, at: Any) -> dict[str, Any] | None:
 
 def _address(value: Any) -> str | None:
     """An absolute http(s) address as OSA's url pattern takes one, its scheme lowercased
-    (`HTTPS://` names the same page, and the pattern refuses it); None for anything else."""
+    (`HTTPS://` names the same page, and the pattern refuses it) and any user name or
+    password taken out, so a login typed into an address never leaves in an export;
+    None for anything else."""
     if not isinstance(value, str):
         return None
     try:
@@ -839,7 +847,8 @@ def _address(value: Any) -> str | None:
         return None
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
-    text = urlunsplit(parts._replace(scheme=parts.scheme.lower()))
+    host = parts.netloc.rpartition("@")[2]
+    text = urlunsplit(parts._replace(scheme=parts.scheme.lower(), netloc=host))
     return text if _URL.fullmatch(text) else None
 
 

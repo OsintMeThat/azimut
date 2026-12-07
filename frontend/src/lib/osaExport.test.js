@@ -22,8 +22,10 @@ function page() {
 /** A fetch answering in turn, remembering what it was asked. */
 function answering(...answers) {
   const asked = [];
+  const signals = [];
   const fetchImpl = vi.fn(async (url, init) => {
     asked.push({ url, method: init?.method ?? 'GET' });
+    signals.push(init?.signal ?? null);
     const { status = 200, body = {}, headers = {} } = answers[Math.min(asked.length, answers.length) - 1];
     const named = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
     return {
@@ -34,7 +36,7 @@ function answering(...answers) {
       blob: async () => new Blob([JSON.stringify(body)], { type: 'application/vnd.osa+json' }),
     };
   });
-  return { fetchImpl, asked };
+  return { fetchImpl, asked, signals };
 }
 
 /** Blob addresses, made and given back. */
@@ -135,6 +137,18 @@ describe('saving an export', () => {
     await expect(exportOsa('harbour', { files: true, name: 'Harbour' }, { fetchImpl, doc })).rejects.toThrow(words);
     expect(asked.map((one) => one.method)).toEqual(['HEAD', 'GET']);
     expect(clicked).toEqual([]);
+  });
+
+  it('drops a fallback GET that answers the package after all, and downloads it once', async () => {
+    const zipped = { 'Content-Disposition': "attachment; filename*=UTF-8''Quay.osa.zip" };
+    const { fetchImpl, asked, signals } = answering({ status: 405 }, { headers: zipped });
+    const { doc, clicked } = page();
+    const saved = await exportOsa('harbour', { proof: 'Quay', files: true, name: 'Quay' }, { fetchImpl, doc, urls: blobs().urls });
+
+    expect(saved).toEqual({ file: 'Quay.osa.zip', leftOut: 0 });
+    expect(asked.map((one) => one.method)).toEqual(['HEAD', 'GET']);
+    expect(signals[1].aborted).toBe(true);
+    expect(clicked).toEqual([{ href: '/api/cases/harbour/osa/package?proof=Quay', download: 'Quay.osa.zip' }]);
   });
 
   it('says the app is not running when nothing answers', async () => {

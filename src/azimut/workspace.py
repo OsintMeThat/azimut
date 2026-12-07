@@ -72,6 +72,11 @@ CASE_SCHEMA = 11
 OSA_ID_KEY = "osa_id"
 OSA_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
+
+def _osa_uuid(value: Any) -> str | None:
+    """``value`` as an OSA id, lowercased, or None when it is not one."""
+    return value.lower() if isinstance(value, str) and OSA_UUID.fullmatch(value.lower()) else None
+
 # from_version -> function(data) returning data reshaped for from_version + 1.
 # The runner (Case.migrate) owns stamping the new schema number, so a migration
 # only rewrites fields.
@@ -1283,11 +1288,26 @@ class Case(CaseStore):
     # database, from which `restore_manifest` writes a lost manifest back.
 
     def osa_id(self) -> str | None:
-        """The case's OSA id, or None before its first export."""
-        for held in (self.read().get(OSA_ID_KEY), self.get_setting(OSA_ID_KEY)):
-            if isinstance(held, str) and OSA_UUID.fullmatch(held.lower()):
-                return held.lower()
-        return None
+        """The case's OSA id, or None before its first export.
+
+        When one copy lacks it (a manifest written back before the database kept the
+        id, a database the Doctor rebuilt), the other gives it back to it, so the next
+        loss of either still leaves the id. Two that disagree keep the manifest's, which
+        is what a bundle and the switcher read.
+        """
+        with self._lock:
+            data = self.read()
+            in_manifest = _osa_uuid(data.get(OSA_ID_KEY))
+            in_database = _osa_uuid(self.get_setting(OSA_ID_KEY))
+            held = in_manifest or in_database
+            if held is None:
+                return None
+            if in_manifest != held:
+                data[OSA_ID_KEY] = held
+                self._write_json(data)
+            if in_database != held:
+                self.set_setting(OSA_ID_KEY, held)
+            return held
 
     def keep_osa_id(self, minted: str) -> str:
         """Keep ``minted`` as the case's OSA id, unless one is held already: that one."""

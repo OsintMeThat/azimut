@@ -24,12 +24,12 @@ Your account handle, which the dialog names when it is empty.
 |---|---|---|
 | `GET /api/cases/{case_id}/osa` | `proof` (one proof's name, the whole case without it), `author` (signs in place of the handle) | the document, `application/vnd.osa+json` |
 | `GET /api/cases/{case_id}/osa/package` | the same | `application/zip`, streamed |
-| `HEAD /api/cases/{case_id}/osa/package` | the same | what GET would, refusals included, with no file read or sent: the dialog asks it before the browser downloads |
+| `HEAD /api/cases/{case_id}/osa/package` | the same | what GET would, refusals included, reading no source file and sending none: the dialog asks it before the browser downloads |
 
 Each names its file in `Content-Disposition`. A case export that left proofs out says how
-many in `X-Azimut-Left-Out`, which the dialog shows. The first export that succeeds writes
+many in `X-Azimut-Left-Out`, which the dialog shows. The first GET that succeeds writes
 the case's OSA id (`osa_id`, below) into its manifest and its database; a refused one
-writes nothing.
+writes nothing, and nor does a HEAD.
 
 | Refusal | Status |
 |---|---|
@@ -49,7 +49,7 @@ writes nothing.
 | `events[]`, `sources[]` | every event and source of the document, by id |
 | `authors` | `[{name}]`: the `author` asked for, else the handle, with Settings › Publishing › In reports › Website as its `url` |
 | `created_at` | the manifest's `created_at` |
-| `updated_at` | the case's last change, which every graph write moves |
+| `updated_at` | the latest of the case's last graph write, the manifest's `updated_at` and `created_at` |
 | `origin` | `{tool: "azimut"}` |
 
 A single proof's document has no `cases[]`: it is a standalone event.
@@ -64,9 +64,9 @@ A single proof's document has no `cases[]`: it is a standalone event.
 | `location.radius_m`, `footprint` | that place's precision fields (ONTOLOGY "How precise a place is") |
 | `location.confidence` | never: a proof has none, and absent means not assessed |
 | `time[]` | the date the proof states (`when`, Details winning over the spec), see below |
-| `sources[]` | every source below, by id, with no role |
+| `sources[]` | every source below, by id, the main footage first, with no role: a proof states none |
 | `authors` | the signature |
-| `updated_at` | the proof spec's `updated_at` |
+| `updated_at` | the latest of the proof spec's `updated_at`, the proof's filing time and the case's last graph write. Details edits the date and the description, and a place's precision is edited on the place, none of which moves the spec, so every event of a case moves with the case's last change |
 | `proof.text` | the proof's description (its notes in Details) |
 | `proof.media[]` | the rendered proof picture: `sha256`, `image/png`, its imagery credits as `credit` |
 | `proof.points[]` | the POV point, `role: camera`, `source` the footage it was filmed from |
@@ -99,7 +99,7 @@ capture. The frames, crops and collages the analyst made are not sources.
 | OSA | Azimut |
 |---|---|
 | `id` | computed from the file's entity |
-| `links[0].url` | the file's source address |
+| `links[0].url` | the file's source address, its scheme lowercased and any user name or password taken out |
 | `links[0].posted_at` | the downloader's upload day |
 | `links[0].archive` | the archived copy kept on the file, else on the bookmark of that page: `url`, `provider` (`wayback`, `archive_today`, `ghostarchive`, `other`), `archived_at` |
 | `media.sha256`, `mime` | the file's digest and type |
@@ -129,7 +129,7 @@ The case's OSA id is a random UUID minted on its first export and kept in its ma
 (`case.json`, `osa_id`): the case id is its folder name, which a move changes. Entity ids
 survive renaming the proof or the file. A bundle carries the manifest, so a case moved to
 another machine exports under the same ids, and the Doctor's Restore manifest keeps the id,
-which the database holds too. **Copies share ids**: a bundle imported twice, or by a
+which the database holds too. When one copy lacks it, reading the id writes it back there. **Copies share ids**: a bundle imported twice, or by a
 colleague, exports the same case, event and source ids as the case it came from.
 
 ## The package

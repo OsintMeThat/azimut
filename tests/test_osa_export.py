@@ -489,6 +489,37 @@ def test_the_derivation_reaches_the_footage_and_keeps_the_frames_out(client):
 
 
 @needs_ffmpeg
+def test_the_footage_leads_the_citations_whatever_the_panel_order(client, tmp_path):
+    """A capture laid out before a frame of the clip: the clip is still cited first, so a
+    reader taking the first source for what was filmed lands on the footage."""
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": clip["path"], "time": 1.5}]})
+    assert cut.status_code == 200, cut.text
+    frame = cut.json()["saved"][0]["item"]["path"]
+    pass_ = media_engine.import_image(
+        Case.open(cid), Image.new("RGB", (64, 48), (90, 60, 30)), "s2.png",
+        {"type": "satellite", "provider": "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31",
+         "attribution": "Contains modified Copernicus Sentinel data", "imagery_date": "2026-05-12"},
+        by="satellite", entity_type="capture", extra_attrs={"lat": 15.35, "lon": 44.2}, title="Sentinel pass",
+        dedupe=False,
+    )["item"]
+    _proof(client, cid, "Capture first", {
+        "panels": [{"id": "p0", "src": pass_["path"], "natural": [64, 48]},
+                   {"id": "p1", "src": frame, "natural": [64, 48]}],
+        "coordsText": "15.35, 44.2", "when": "2026-03-14",
+    })
+    document = _export(client, cid, proof="Capture first")
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    [event] = document["events"]
+    assert [cited["id"] for cited in event["sources"]] == [by_digest[clip["sha256"]], by_digest[pass_["sha256"]]]
+    # no role: a proof never states one
+    assert all("role" not in cited for cited in event["sources"])
+    assert event["time"][0]["source"] == by_digest[clip["sha256"]]
+
+
+@needs_ffmpeg
 def test_moments_ride_on_the_footage_the_proof_states_them_in(client, tmp_path):
     _sign(client)
     cid = _case(client)
@@ -571,6 +602,21 @@ def test_an_address_written_in_capitals_is_written_as_osa_takes_it(client):
     assert osa._address("https://") is None
     assert osa._address("ftp://example.org/a") is None
     assert osa._address("https://example.org/a b") is None
+
+
+def test_a_login_in_an_address_never_leaves_in_an_export(client):
+    assert osa._address("https://u:p@example.org/x") == "https://example.org/x"
+    assert osa._address("HTTPS://user@Example.org:8443/x?q=1#f") == "https://Example.org:8443/x?q=1#f"
+    assert osa._address("http://u:p@[2001:db8::1]:8080/x") == "http://[2001:db8::1]:8080/x"
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png(), source_url="https://analyst:secret@t.me/x/42")
+    _proof(client, cid, "Login", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}], "coordsText": "15.35, 44.2",
+    })
+    res = client.get(f"/api/cases/{cid}/osa", params={"proof": "Login"})
+    assert "secret" not in res.text and "analyst:" not in res.text
+    assert res.json()["sources"][0]["links"] == [{"url": "https://t.me/x/42"}]
 
 
 def test_only_a_capture_taken_from_orbit_says_satellite(client):
@@ -692,9 +738,36 @@ def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
     assert client.get(f"/api/cases/{cid}/osa/package").status_code == 413
     assert client.head(f"/api/cases/{cid}/osa/package").status_code == 413
     assert held() == (None, None)
+    # a HEAD that would succeed answers no document to carry the id, so keeps none either
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 10**9)
+    assert client.head(f"/api/cases/{cid}/osa/package").status_code == 200
+    assert held() == (None, None)
 
     document = _export(client, cid)
     assert held() == (document["cases"][0]["id"],) * 2
+
+
+def test_a_copy_of_the_case_id_that_went_missing_is_written_back(client):
+    """The id is kept twice; a read gives the copy that lost it back its value."""
+    _sign(client)
+    cid, _photo = _harbour(client)
+    sent = _export(client, cid)["cases"][0]["id"]
+    case = Case.open(cid)
+
+    case.set_setting("osa_id", None)  # a database the Doctor rebuilt
+    assert _export(client, cid)["cases"][0]["id"] == sent
+    assert Case.open(cid).get_setting("osa_id") == sent
+
+    manifest = Case.open(cid).read()
+    del manifest["osa_id"]  # a manifest written back without it
+    layout.manifest(case.path).write_text(json.dumps(manifest), encoding="utf-8")
+    assert Case.open(cid).osa_id() == sent
+    assert Case.open(cid).read()["osa_id"] == sent
+
+    # held in both, a read writes nothing
+    before = layout.manifest(case.path).read_bytes()
+    assert Case.open(cid).osa_id() == sent
+    assert layout.manifest(case.path).read_bytes() == before
 
 
 def test_a_restored_manifest_keeps_the_case_id(client):
