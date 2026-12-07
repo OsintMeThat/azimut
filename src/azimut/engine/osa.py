@@ -833,7 +833,9 @@ def _archive(url: Any, at: Any) -> dict[str, Any] | None:
 
 def _address(value: Any) -> str | None:
     """An absolute http(s) address as OSA's url pattern takes one, its scheme lowercased
-    (`HTTPS://` names the same page, and the pattern refuses it); None for anything else."""
+    (`HTTPS://` names the same page, and the pattern refuses it) and any user name or
+    password taken out, so a login typed into an address never leaves in an export;
+    None for anything else."""
     if not isinstance(value, str):
         return None
     try:
@@ -842,7 +844,8 @@ def _address(value: Any) -> str | None:
         return None
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
-    text = urlunsplit(parts._replace(scheme=parts.scheme.lower()))
+    host = parts.netloc.rpartition("@")[2]
+    text = urlunsplit(parts._replace(scheme=parts.scheme.lower(), netloc=host))
     return text if _URL.fullmatch(text) else None
 
 

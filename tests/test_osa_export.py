@@ -573,6 +573,21 @@ def test_an_address_written_in_capitals_is_written_as_osa_takes_it(client):
     assert osa._address("https://example.org/a b") is None
 
 
+def test_a_login_in_an_address_never_leaves_in_an_export(client):
+    assert osa._address("https://u:p@example.org/x") == "https://example.org/x"
+    assert osa._address("HTTPS://user@Example.org:8443/x?q=1#f") == "https://Example.org:8443/x?q=1#f"
+    assert osa._address("http://u:p@[2001:db8::1]:8080/x") == "http://[2001:db8::1]:8080/x"
+    _sign(client)
+    cid = _case(client)
+    photo = _upload(client, cid, "photo.png", _png(), source_url="https://analyst:secret@t.me/x/42")
+    _proof(client, cid, "Login", {
+        "panels": [{"id": "p0", "src": photo["path"], "natural": [64, 48]}], "coordsText": "15.35, 44.2",
+    })
+    res = client.get(f"/api/cases/{cid}/osa", params={"proof": "Login"})
+    assert "secret" not in res.text and "analyst:" not in res.text
+    assert res.json()["sources"][0]["links"] == [{"url": "https://t.me/x/42"}]
+
+
 def test_only_a_capture_taken_from_orbit_says_satellite(client):
     """Esri, Wayback, Mapbox and Google are mosaics that turn aerial at high zoom, and a
     map site's screenshot is whatever the site drew: only a satellite's own layer says so."""

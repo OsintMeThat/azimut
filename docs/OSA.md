@@ -99,7 +99,7 @@ capture. The frames, crops and collages the analyst made are not sources.
 | OSA | Azimut |
 |---|---|
 | `id` | computed from the file's entity |
-| `links[0].url` | the file's source address |
+| `links[0].url` | the file's source address, its scheme lowercased and any user name or password taken out |
 | `links[0].posted_at` | the downloader's upload day |
 | `links[0].archive` | the archived copy kept on the file, else on the bookmark of that page: `url`, `provider` (`wayback`, `archive_today`, `ghostarchive`, `other`), `archived_at` |
 | `media.sha256`, `mime` | the file's digest and type |
