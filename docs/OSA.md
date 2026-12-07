@@ -30,7 +30,7 @@ of a video already cut into passages.
 |---|---|
 | `location` | lead 1, role `location`, with `radius_m` |
 | `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`; 50 leads a scene at most |
-| `azimut:points` (on the event or its `proof`) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
+| `azimut:points` (on the event) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
 | `proof.media` | kept with the file's Inspect work when the package carries it, shown full size in the scene's pill; one only linked is fetched there on a press |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |
@@ -39,10 +39,11 @@ of a video already cut into passages.
 A place its own authors marked `refuted` comes unticked. Nothing reaches the network but
 the analyst's Download and picture presses.
 
-**Importing again** finds each event by its id wherever it landed. An unchanged event is
-left alone; a changed one moves the leads the analyst did not move, adds its new points,
-brings back a deleted lead only when its point changed, and renames or retimes a scene it
-made only while the analyst kept its name and moments. A proved or abandoned scene, and
+**Importing again** finds each event by its id wherever it landed. An event that says
+nothing new is left alone, whatever its `updated_at`; a changed one moves the leads the
+analyst did not move, adds its new points, brings back a deleted lead only when its point
+changed, and renames or retimes a scene it made only while the analyst kept its name and
+moments. A proved or abandoned scene, and
 a copy older than the one imported (`updated_at`), are left as they are.
 
 **The routes**, under `/api/cases/{case_id}`:

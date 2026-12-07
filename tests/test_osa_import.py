@@ -778,8 +778,9 @@ def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client
     cid = _case(client)
     path, digest = _photo(client, cid)
     ev = osa.event()
-    ev["proof"] = {"azimut:points": [{"lat": 48.52, "lng": 35.05, "pov": True}, {"lat": 48.53, "lng": 35.06, "label": "impact 2"}]}
-    ev["azimut:points"] = [{"lat": 48.54, "lng": 35.07}]
+    ev["proof"] = {"azimut:points": [{"lat": 1.0, "lng": 1.0}]}  # not where the export writes them
+    ev["azimut:points"] = [{"lat": 48.54, "lng": 35.07}, {"lat": 48.52, "lng": 35.05, "pov": True},
+                           {"lat": 48.53, "lng": 35.06, "label": "impact 2"}]
     osa.bring(client, cid, osa.document([ev], [osa.source(digest=digest)]))
     leads = osa.scene_of(client, cid, path)["leads"]
     assert [(lead["role"], lead["osa"]["key"], lead.get("label")) for lead in leads] == [
@@ -1115,3 +1116,22 @@ def test_a_picture_is_decoded_only_as_a_format_kept_never_handed_to_another_deco
     token = osa.stage_file(client, cid, osa.package(osa.document([ev], [osa.source(digest=digest)]), {osa.sha(EPS): EPS})).json()["token"]
     osa.commit(client, cid, token, [osa.EVENT])
     assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]
+
+
+
+def test_a_new_change_date_alone_changes_nothing_and_a_06_event_without_one_updates(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([osa.event()], src))
+    # Azimut's own export moves updated_at with anything in the case: the event said nothing new
+    _t, preview = osa.stage(client, cid, osa.document([osa.event(updated_at="2026-12-24T00:00:00Z")], src))
+    assert preview["events"][0]["outcome"] == "unchanged"
+
+    # a 0.6 producer that publishes no change date, its event changed
+    moved = osa.event(updated_at=None, location={"lat": 40.0, "lng": 30.0})
+    _t, preview = osa.stage(client, cid, osa.document([moved], src, schema=osa.SCHEMA_06))
+    assert preview["events"][0]["outcome"] == "update"
+    osa.bring(client, cid, osa.document([moved], src, schema=osa.SCHEMA_06))
+    lead = _leads(osa.scene_of(client, cid, path))["location"]
+    assert (lead["lat"], lead["lon"]) == (40.0, 30.0)

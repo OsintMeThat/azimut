@@ -119,8 +119,8 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: Azimut's own extension: the moments of a video a geolocation is about, in seconds,
 #: on the event's citation of that source (written by the export too).
 MOMENTS = "azimut:moments"
-#: Azimut's own extension: the further points a proof concludes on, ``{lat, lng, label?}``,
-#: one with ``pov: true`` being the camera of a proof with no footage to cite.
+#: Azimut's own extension, on the event: the further points a proof concludes on,
+#: ``{lat, lng, label?}``, one with ``pov: true`` the camera of a proof with no footage to cite.
 POINTS = "azimut:points"
 #: Which cited source is the footage first: what shows the act, then what is not
 #: assessed, then its consequences, then the rest.
@@ -290,11 +290,12 @@ def read_event(raw: Any, document: Document) -> Event:
     if radius is not None:
         place["radius_m"] = radius
     proof = _object(raw.get("proof"))
-    # Azimut's own points (`azimut:points`), kept on the event or its proof: a camera with
-    # no footage to cite reads as one of their camera points, the rest as places concluded on
+    # Azimut's own points (`azimut:points`), on the event where its export writes them: a
+    # camera with no footage to cite reads as one of their camera points, the rest as
+    # places concluded on
     ours = [
         {**one, "role": "camera" if one.get("pov") is True else "location"}
-        for one in [*_list(raw.get(POINTS)), *_list(proof.get(POINTS))] if isinstance(one, dict)
+        for one in _list(raw.get(POINTS)) if isinstance(one, dict)
     ]
     points = [place, *_points([*_list(proof.get("points")), *ours])]
     cited: list[dict[str, Any]] = []
@@ -328,11 +329,17 @@ def read_event(raw: Any, document: Document) -> Event:
     )
     try:
         kept = json.dumps({"event": raw, "sources": sources}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        # what the event says, without when it says it changed: a producer that moves
+        # `updated_at` with anything (Azimut's own export does) changes nothing by it
+        said = json.dumps(
+            {"event": {k: v for k, v in raw.items() if k != "updated_at"}, "sources": sources},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
     except (RecursionError, ValueError, TypeError) as exc:
         raise Unreadable("it is nested too deeply to keep") from exc
     if len(kept.encode("utf-8")) > MAX_RECORD_BYTES:
         raise Unreadable(f"it is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)")
-    event.digest = hashlib.sha256(kept.encode("utf-8")).hexdigest()
+    event.digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
     return event
 
 
