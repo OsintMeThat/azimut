@@ -747,27 +747,57 @@ def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
     assert held() == (document["cases"][0]["id"],) * 2
 
 
+def _drop_manifest_copy(cid: str) -> None:
+    """A manifest written back without the id, as one restored before the database kept it."""
+    manifest = Case.open(cid).read()
+    del manifest["osa_id"]
+    layout.manifest(Case.open(cid).path).write_text(json.dumps(manifest), encoding="utf-8")
+
+
 def test_a_copy_of_the_case_id_that_went_missing_is_written_back(client):
-    """The id is kept twice; a read gives the copy that lost it back its value."""
+    """The id is kept twice; the next export that succeeds gives the copy that lost it
+    back its value, and a read alone writes nothing."""
     _sign(client)
     cid, _photo = _harbour(client)
     sent = _export(client, cid)["cases"][0]["id"]
-    case = Case.open(cid)
 
-    case.set_setting("osa_id", None)  # a database the Doctor rebuilt
+    Case.open(cid).set_setting("osa_id", None)  # a database the Doctor rebuilt
+    assert Case.open(cid).osa_id() == sent
+    assert Case.open(cid).get_setting("osa_id") is None
     assert _export(client, cid)["cases"][0]["id"] == sent
     assert Case.open(cid).get_setting("osa_id") == sent
 
-    manifest = Case.open(cid).read()
-    del manifest["osa_id"]  # a manifest written back without it
-    layout.manifest(case.path).write_text(json.dumps(manifest), encoding="utf-8")
+    _drop_manifest_copy(cid)
+    before = layout.manifest(Case.open(cid).path).read_bytes()
     assert Case.open(cid).osa_id() == sent
+    assert layout.manifest(Case.open(cid).path).read_bytes() == before
+    assert _export(client, cid, proof="Harbour strike")["events"]
     assert Case.open(cid).read()["osa_id"] == sent
 
-    # held in both, a read writes nothing
-    before = layout.manifest(case.path).read_bytes()
-    assert Case.open(cid).osa_id() == sent
-    assert layout.manifest(case.path).read_bytes() == before
+    # held in both, an export writes nothing
+    before = layout.manifest(Case.open(cid).path).read_bytes()
+    _export(client, cid)
+    assert layout.manifest(Case.open(cid).path).read_bytes() == before
+
+
+def test_a_refused_export_or_a_head_leaves_a_missing_copy_missing(client, monkeypatch):
+    _sign(client)
+    cid, _photo = _harbour(client)
+    sent = _export(client, cid)["cases"][0]["id"]
+
+    Case.open(cid).set_setting("osa_id", None)
+    assert client.get(f"/api/cases/{cid}/osa", params={"proof": "Nowhere"}).status_code == 404
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 100)
+    assert client.get(f"/api/cases/{cid}/osa/package").status_code == 413
+    assert Case.open(cid).get_setting("osa_id") is None
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 10**9)
+
+    Case.open(cid).set_setting("osa_id", sent)
+    _drop_manifest_copy(cid)
+    before = layout.manifest(Case.open(cid).path).read_bytes()
+    assert client.head(f"/api/cases/{cid}/osa/package").status_code == 200
+    # nothing written, the manifest's updated_at included
+    assert layout.manifest(Case.open(cid).path).read_bytes() == before
 
 
 def test_a_restored_manifest_keeps_the_case_id(client):
