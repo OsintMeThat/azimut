@@ -222,13 +222,16 @@ export function paintPlaceDrop(ctx, x, y, { colour, count = 1, worked = false, s
   ctx.restore();
 }
 
-/** A lead's drop painted with its tip at (x, y): its scene's colour and its number, in white. */
-export function paintLeadDrop(ctx, x, y, { n, colour, scale = 1 } = {}) {
+/** A lead's drop painted with its tip at (x, y): its scene's colour and its number, in white,
+ *  or outlined in that colour for an imported lead the analyst has not moved (`hollow`). */
+export function paintLeadDrop(ctx, x, y, { n, colour, scale = 1, hollow = false } = {}) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
-  const done = dropBody(ctx, { fill: colour, stroke: 'rgba(0,0,0,0.55)', strokeWidth: 1.5 });
-  if (Number.isInteger(n) && n > 0) heartText(ctx, String(n), { colour: '#fff', size: n >= 10 ? 9.5 : 11 });
+  const done = hollow
+    ? dropBody(ctx, { fill: '#fff', stroke: colour, strokeWidth: 2.5 })
+    : dropBody(ctx, { fill: colour, stroke: 'rgba(0,0,0,0.55)', strokeWidth: 1.5 });
+  if (Number.isInteger(n) && n > 0) heartText(ctx, String(n), { colour: hollow ? colour : '#fff', size: n >= 10 ? 9.5 : 11 });
   done();
   ctx.restore();
 }

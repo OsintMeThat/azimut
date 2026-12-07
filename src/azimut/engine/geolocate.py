@@ -382,7 +382,7 @@ def draft_leads(case: Case, video: str, draft_id: str) -> list[dict[str, Any]]:
     draft = _draft(case, video, draft_id)
     if draft is None:
         raise CaseError("that scene is no longer in its file's work")
-    return inspectwork.clean_leads(draft.get("leads"))
+    return inspectwork.leads_of(draft)
 
 
 # -- what the scene gathered, for its pill ----------------------------------------------
@@ -412,7 +412,13 @@ def gathered(case: Case) -> dict[str, Any]:
         return {"geolocating": None}
     video, draft_id = held["video"], held["id"]
     draft = _draft(case, video, draft_id) or {}
-    answer: dict[str, Any] = {"geolocating": held, "leads": inspectwork.clean_leads(draft.get("leads"))}
+    answer: dict[str, Any] = {"geolocating": held, "leads": inspectwork.leads_of(draft)}
+    if inspectwork.clean_osa(draft.get("osa")):
+        # imported here rather than at the top: the import reads this module's rules
+        from . import osaimport
+
+        # the geolocations imported onto it, as somebody else made them (`engine/osaimport.py`)
+        answer["osa"] = osaimport.cards(case, video, draft)
     joins: list[str] = []
     if held.get("file_kind") == "image":
         frames: list[dict[str, Any]] = []

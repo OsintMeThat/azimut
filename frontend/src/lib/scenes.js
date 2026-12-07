@@ -182,8 +182,9 @@ export const toProve = (scenes) => liveScenes(scenes).filter((s) => s.kind === '
  * moment ago shows before the save lands. A draft a proof took up stays in the work,
  * hidden here, as is one the server names `taken` (a proof about another video now):
  * the proof deleted, it is back at its own time. What only the server writes on a
- * draft, the captures it gathered and the word it was abandoned with, comes from its
- * row there; a draft not saved yet has neither.
+ * draft, the captures it gathered, the word it was abandoned with and who the
+ * geolocations imported onto it come from, comes from its row there; a draft not saved
+ * yet has none of them.
  */
 export function sceneList(listed, drafts, taken = []) {
   const proofs = (listed ?? []).filter((s) => s.kind === 'proof');
@@ -200,6 +201,8 @@ export function sceneList(listed, drafts, taken = []) {
         label: d.label ?? '', state: abandoned ? ABANDONED : captures.length ? PROGRESS : TODO, captures, abandoned,
         // what its video gives it, as the server counted it (`engine/scenes.draft_row`)
         ...(Number.isInteger(row?.footage) ? { footage: row.footage } : {}),
+        // who the geolocations imported onto it come from (`engine/osaimport.py`)
+        ...(Array.isArray(row?.imported) && row.imported.length ? { imported: row.imported } : {}),
       };
     });
   return [...proofs, ...open]

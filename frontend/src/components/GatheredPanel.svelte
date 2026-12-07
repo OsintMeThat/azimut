@@ -13,6 +13,11 @@
    * says what it touches. A frame leaves Inspect's strip, as Inspect's × does, its
    * picture staying in Media. A collage is deleted in Collage, and the picture is the
    * question itself: both only open. The extension's pill lists the same.
+   *
+   * A geolocation imported onto the scene in OSA (`engine/osaimport.py`) is listed folded,
+   * under Their geolocation: who answers for it, how sure they were, when they say it
+   * happened, their reasoning and their proof pictures, full size on a press. A picture
+   * they only link is fetched on the analyst's press, never on opening.
    */
   import { onDestroy, tick, untrack } from 'svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -27,6 +32,7 @@
   import { fmtCoords, toast, uiState } from '../lib/state.svelte.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { frameDrawer } from '../lib/unfiledFrames.js';
+  import { fetchOsaPicture, formatMetres, leadWords } from '../lib/osaImport.js';
 
   let {
     caseId,
@@ -73,7 +79,8 @@
   const frames = $derived(found?.frames ?? []);
   const collages = $derived(found?.collages ?? []);
   const picture = $derived(found?.picture ?? null);
-  const empty = $derived(found && !leads.length && !captures.length && !frames.length && !collages.length && !picture);
+  const theirs = $derived(found?.osa ?? []);
+  const empty = $derived(found && !leads.length && !captures.length && !frames.length && !collages.length && !picture && !theirs.length);
 
   const thumb = (row) => (row?.thumb ? fileUrl(caseId, row.thumb) : row?.path ? fileUrl(caseId, row.path) : '');
   // a picture that does not load shows the icon of its kind, not a broken image
@@ -120,7 +127,27 @@
     ...captures.map((c) => ({ key: c.path, path: c.path, kind: 'image', name: c.title })),
     ...frames.filter((f) => f.path).map((f) => ({ key: f.path, path: f.path, kind: 'image', name: preciseClock(f.time) })),
     ...collages.filter((c) => c.path).map((c) => ({ key: c.path, path: c.path, kind: 'image', name: c.title })),
+    ...theirs.flatMap((card) =>
+      card.pictures.filter((p) => p.path).map((p) => ({ key: p.path, path: p.path, kind: 'image', name: p.credit || card.title })),
+    ),
   ]);
+
+  // a picture their proof only links, fetched on a press and kept with the work
+  let fetching = $state('');
+  async function fetchPicture(card, picture) {
+    const at = `${card.event}:${picture.at}`;
+    if (fetching || !found?.geolocating) return;
+    fetching = at;
+    try {
+      await fetchOsaPicture(caseId, found.geolocating, card.event, picture.at);
+      await read();
+    } catch (e) {
+      toast(e.message, 'danger');
+    } finally {
+      fetching = '';
+    }
+  }
+  const WHEN = { occurred: 'Happened', observed: 'Seen', valid: 'Held' };
   let viewing = $state(null);
 
   function showLead(lead) {
@@ -227,7 +254,8 @@
           {#each leads as lead (lead.id)}
             <li class="row lead">
               <button class="main" onclick={() => showLead(lead)} title={HELP.showLead}>
-                <span class="num" aria-hidden="true">{lead.n}</span>
+                <span class="num" class:hollow={lead.theirs} aria-hidden="true">{lead.n}</span>
+                {#if leadWords(lead)}<span class="role" dir="auto">{leadWords(lead)}</span>{/if}
                 <span class="words mono">{fmtCoords(lead.lat, lead.lon)}</span>
               </button>
               <button class="act" onclick={() => dropLead(lead)} title={HELP.deleteLead} aria-label={`Delete lead ${lead.n}`}>
@@ -236,6 +264,54 @@
             </li>
           {/each}
         </ul>
+      </section>
+    {/if}
+
+    {#if theirs.length}
+      <section>
+        <details class="theirs" data-testid="their-geolocation">
+          <summary><h4>Their geolocation</h4></summary>
+          {#each theirs as card (card.event)}
+            <div class="their">
+              <p class="who" dir="auto">
+                From {card.tool || 'another tool'}{#if card.authors.length}{' · '}{#each card.authors as author, i (i)}{i ? ', ' : ''}{#if author.url}<a href={author.url} target="_blank" rel="noopener noreferrer">{author.name}</a>{:else}{author.name}{/if}{/each}{/if}
+              </p>
+              {#if card.confidence || card.radius_m}
+                <p class="sure">{[card.confidence, card.radius_m ? `± ${formatMetres(card.radius_m)}` : ''].filter(Boolean).join(' · ')}</p>
+              {/if}
+              {#each card.time as when, i (i)}
+                <p class="sure">{WHEN[when.role] ?? 'Happened'} {when.value}{when.confidence ? ` (${when.confidence})` : ''}</p>
+              {/each}
+              {#if card.text}<p class="text" dir="auto">{card.text}</p>{/if}
+              {#if card.pictures.length}
+                <ul class="tiles">
+                  {#each card.pictures as shot (shot.at)}
+                    <li class="tile">
+                      {#if shot.path}
+                        <button class="shot" onclick={() => (viewing = shot.path)} title="Open their proof picture">
+                          {#if unloaded.has(fileUrl(caseId, shot.path))}<Icon name="image" size={16} />{:else}<img src={fileUrl(caseId, shot.path)} alt="" loading="lazy" onerror={() => failed(fileUrl(caseId, shot.path))} />{/if}
+                        </button>
+                      {:else if shot.url}
+                        <button class="shot unsaved" disabled={!!fetching} onclick={() => fetchPicture(card, shot)} title="Fetch their picture from its address">
+                          {#if fetching === `${card.event}:${shot.at}`}<Icon name="reset" size={16} />{:else}<Icon name="download" size={16} />{/if}
+                        </button>
+                      {:else}
+                        <span class="shot unsaved" title="Not in the file they sent"><Icon name="image" size={16} /></span>
+                      {/if}
+                      {#if shot.credit}<span class="caption" dir="auto">{shot.credit}</span>{/if}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              {#if card.origin || card.links.length}
+                <p class="links">
+                  {#if card.origin}<a href={card.origin} target="_blank" rel="noopener noreferrer">Where they made it</a>{/if}
+                  {#each card.links as link, i (i)}<a href={link} target="_blank" rel="noopener noreferrer" dir="auto">{link}</a>{/each}
+                </p>
+              {/if}
+            </div>
+          {/each}
+        </details>
       </section>
     {/if}
 
@@ -412,6 +488,57 @@
     font-weight: 700;
   }
   .words {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .num.hollow {
+    background: var(--bg-1);
+    color: var(--scene);
+    box-shadow: inset 0 0 0 2px var(--scene);
+  }
+  .role {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  .theirs summary {
+    cursor: pointer;
+    list-style-position: inside;
+  }
+  .theirs summary h4 {
+    display: inline;
+  }
+  .their {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .their p {
+    margin: 0;
+  }
+  .their .who {
+    color: var(--text-2);
+  }
+  .their .sure {
+    color: var(--text-3);
+  }
+  .their .text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 8.5em;
+    overflow-y: auto;
+  }
+  .their .links {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .their .links a {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

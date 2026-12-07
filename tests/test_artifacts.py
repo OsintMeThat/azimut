@@ -11,6 +11,7 @@ Both read `tests/fullcase.py`, so a new tool is covered by adding its artifact
 there.
 """
 
+import json
 from pathlib import Path
 
 import fullcase
@@ -196,6 +197,9 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
         if bundles.classify_case_entry(rel) == "bundled"
     }
     assert {full.map_plate, full.horizon_view, full.horizon_find, full.editable_layer, full.note_edition} <= carried
+    # the proof pictures of an imported geolocation travel with the work keeping them
+    osa_folder = full.osa_picture.rsplit("/", 1)[0]
+    assert osa_folder in carried
 
     exported = bundles.export_case(case)
     destination = Case.create(bundles.imported_name(case.id))
@@ -203,6 +207,11 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
 
     assert sorted(rel for rel in carried if not landed.resolve_inside(rel).exists()) == []
     assert landed.resolve_inside(full.horizon_work).is_file()
+    assert landed.resolve_inside(full.osa_picture).is_file()
+    # and the event on its scene, word for word, the fields Azimut does not read included
+    work = json.loads(landed.resolve_inside(full.session).read_text(encoding="utf-8"))
+    [record] = [r for s in work["scenes"] for r in s.get("osa") or []]
+    assert record["id"] == full.osa_event and record["event"]["x:kept"] is True
     # a note's author and their picture travel in its look, for the machine that publishes it
     look = notelook.stored(landed, full.note_id)
     assert look is not None and look.author == "Guest Writer" and landed.get_entity(look.author_image) is not None

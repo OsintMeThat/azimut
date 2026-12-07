@@ -1,0 +1,762 @@
+"""Importing geolocations in OSA: each event lands as leads to check on its file's scene,
+never as a proof (`engine/osaimport.py`, `api/osaimports.py`).
+
+One road for a file dropped on the Media Library and for an agent's single event sent as
+JSON: stage, preview, commit. Nothing reaches the network but the analyst's presses, and
+importing the same document again updates what it made without touching the analyst's
+own edits.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import os
+import time
+
+import graph_read
+import osafixture as osa
+import pytest
+
+from azimut.engine import inspectwork, media as media_engine, osaimport, proofimport
+from azimut.workspace import Case
+
+
+def _case(client, name="OSA") -> str:
+    return client.post("/api/cases", json={"name": name}).json()["id"]
+
+
+@pytest.fixture()
+def offline(monkeypatch):
+    """Fail any download: what an import does before a press reaches nothing."""
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the import reached the network")
+
+    monkeypatch.setattr(media_engine, "fetch_url", refuse)
+    monkeypatch.setattr(media_engine, "download_url", refuse)
+    monkeypatch.setattr(osaimport, "_download", refuse)
+
+
+def _photo(client, cid, color=(120, 60, 30), name="photo.png", source_url=""):
+    data = osa.png(color)
+    item = osa.upload(client, cid, data, name=name, source_url=source_url)["item"]
+    return item["path"], osa.sha(data)
+
+
+def _leads(scene):
+    return {lead.get("role"): lead for lead in scene.get("leads") or []}
+
+
+# -- the JSON entrance, an agent's one event --------------------------------------------
+
+
+def test_an_event_on_a_case_file_lands_as_leads_on_a_new_scene_of_it(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+
+    token, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["outcome"], row["ready"], row["ticked"]) == ("new", True, True)
+    assert row["footage"]["state"] == "case" and row["footage"]["path"] == path
+    assert (row["tool"], row["authors"], row["leads"]) == ("example", ["analyst_a"], 4)
+    # staging wrote nothing to the case: no work, no scene
+    assert osa.scenes_of(client, cid, path) == []
+
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    [landed] = done["landed"]
+    assert (landed["outcome"], landed["video"]) == ("new", path)
+    assert [(one["n"], one["role"]) for one in landed["leads"]] == [
+        (1, "location"), (2, "camera"), (3, "landmark"), (4, "candidate"),
+    ]
+
+    scene = osa.scene_of(client, cid, path)
+    assert scene["label"] == "Strike on a depot north of the river"
+    assert (scene["start"], scene["end"]) == (None, None)
+    leads = _leads(scene)
+    assert (leads["location"]["lat"], leads["location"]["lon"], leads["location"]["radius_m"]) == (48.5123, 35.0456, 50)
+    assert leads["landmark"]["label"] == "Water tower"
+    # each found again by its role, and its name when it has one
+    assert leads["camera"]["osa"] == {"event": osa.EVENT, "key": "camera:1"}
+    assert leads["landmark"]["osa"]["key"] == "landmark:Water tower"
+    # the event is kept word for word, prefixed fields and the sources it cites included
+    [record] = scene["osa"]
+    assert record["event"] == doc["events"][0] and record["event"]["x:review"] == {"state": "checked"}
+    assert record["sources"] == doc["sources"]
+    assert record["made"] is True and record["from"] == {"tool": "example", "authors": ["analyst_a"]}
+    # a lead asserts nothing: no place, no proof in the graph
+    assert not [e for e in graph_read.entities(cid) if e["type"] in ("place", "proof")]
+    # and the staging went with the commit
+    assert client.get(f"/api/cases/{cid}/osa-imports/{token}").status_code == 404
+
+
+def test_the_scene_says_where_its_geolocations_come_from(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    queue = client.get(f"/api/cases/{cid}/scenes/queue").json()
+    row = next(s for f in queue["files"] for s in f["scenes"] if f["video"] == path)
+    assert row["imported"] == [{"tool": "example", "authors": ["analyst_a"]}]
+    assert [lead["role"] for lead in row["leads"]] == ["location", "camera", "landmark", "candidate"]
+
+    # the pill of the scene being geolocated shows their geolocation whole
+    assert client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": row["id"]}).status_code == 200
+    gathered = client.get(f"/api/cases/{cid}/geolocating/gathered").json()
+    [card] = gathered["osa"]
+    assert card["tool"] == "example" and card["authors"][0]["name"] == "analyst_a"
+    assert card["origin"] == "https://platform.example/events/1842"
+    assert (card["confidence"], card["radius_m"]) == ("certain", 50)
+    assert card["text"].startswith("The water tower")
+    assert [t["role"] for t in card["time"]] == ["occurred", "observed"]
+
+
+def test_importing_the_same_document_again_changes_nothing(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    before = osa.scenes_of(client, cid, path)
+
+    token, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["outcome"], row["ready"]) == ("unchanged", False)
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    assert done["landed"] == [] and done["left"][0]["reason"] == "Already imported"
+    assert osa.scenes_of(client, cid, path) == before
+
+
+def test_a_06_document_without_change_dates_and_with_an_uppercase_id_is_read(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    upper = osa.EVENT.upper()
+    doc = osa.document([osa.event(id=upper, updated_at=None)], [osa.source(digest=digest)], schema=osa.SCHEMA_06)
+    token, preview = osa.stage(client, cid, doc)
+    assert preview["document"]["version"] == "0.6.0" and not preview["document"]["newer"]
+    assert preview["events"][0]["id"] == osa.EVENT
+    osa.commit(client, cid, token, [upper])
+    assert osa.scene_of(client, cid, path)["osa"][0]["id"] == osa.EVENT
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ({"events": [], "sources": []}, "not an OSA document"),
+        ({"$schema": "https://open-geolocation.org/osa/schemas/0.4.0/document.schema.json", "events": [], "sources": []}, "older"),
+        ({"$schema": "https://example.org/other.json", "events": [], "sources": []}, "not an OSA document"),
+    ],
+)
+def test_a_document_that_is_not_one_this_reads_is_refused_and_leaves_nothing(client, body, said):
+    cid = _case(client)
+    res = client.post(f"/api/cases/{cid}/osa-imports", json=body)
+    assert res.status_code == 400 and said in res.json()["detail"]
+    assert not list((Case.open(cid).subdir("media") / proofimport.STAGING_PARENT).glob("*/import.json"))
+
+
+def test_a_broken_event_is_listed_and_the_others_still_import(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    broken = osa.event(id="not-a-uuid")
+    no_place = osa.event(id="5a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f71", location={"lat": "north"})
+    doc = osa.document([broken, no_place, osa.event()], [osa.source(digest=digest)])
+    _token, preview = osa.stage(client, cid, doc)
+    outcomes = [(row["outcome"], row["reason"]) for row in preview["events"]]
+    assert outcomes[0] == ("unreadable", "Not read: its id is not a UUID")
+    assert outcomes[1] == ("unreadable", "Not read: its place cannot be read")
+    assert outcomes[2][0] == "new"
+
+
+def test_a_place_its_own_authors_ruled_out_comes_unticked(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    refuted = osa.event(location={"lat": 48.5, "lng": 35.0, "confidence": "refuted"})
+    _token, preview = osa.stage(client, cid, osa.document([refuted], [osa.source(digest=digest)]))
+    [row] = preview["events"]
+    assert row["ready"] and row["refuted"] and not row["ticked"]
+
+
+# -- the footage --------------------------------------------------------------------------
+
+
+def test_footage_is_found_by_its_original_digest_and_by_the_post_it_was_downloaded_from(client, offline):
+    cid = _case(client)
+    first, digest = _photo(client, cid, (10, 20, 30), name="a.png")
+    second, _ = _photo(client, cid, (40, 50, 60), name="b.png", source_url="https://t.me/channel/1234")
+    by_original = osa.source(digest="0" * 64, original_sha256=digest)
+    by_original["media"]["original_sha256"] = digest
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [by_original]))
+    assert preview["events"][0]["footage"]["path"] == first
+
+    linked = osa.source(links=["https://t.me/channel/1234"])
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [linked]))
+    assert preview["events"][0]["footage"]["path"] == second
+
+
+def test_the_footage_is_the_first_cited_source_the_import_holds_in_role_order(client, offline):
+    cid = _case(client)
+    context, context_digest = _photo(client, cid, (1, 2, 3), name="before.png")
+    direct, direct_digest = _photo(client, cid, (4, 5, 6), name="strike.png")
+    sources = [
+        osa.source(ident="00000000-0000-4000-8000-000000000001", digest=context_digest),
+        osa.source(ident="00000000-0000-4000-8000-000000000002", digest=direct_digest),
+    ]
+    cited = [{"id": sources[0]["id"], "role": "context"}, {"id": sources[1]["id"], "role": "direct"}]
+    _t, preview = osa.stage(client, cid, osa.document([osa.event(sources=cited)], sources))
+    assert preview["events"][0]["footage"]["path"] == direct != context
+
+
+def test_linked_footage_waits_for_the_download_press(client, monkeypatch):
+    cid = _case(client)
+    data = osa.png((90, 90, 90))
+    doc = osa.document([osa.event()], [osa.source(links=["https://t.me/channel/77"], digest=osa.sha(data))])
+    calls = []
+
+    def fake_fetch(case, url, **asked):
+        calls.append(url)
+        target = asked["stage"] / "77.png"
+        target.write_bytes(data)
+        return {"staged": media_engine.stage_descriptor(target, {"type": "download", "url": url})}
+
+    monkeypatch.setattr(media_engine, "fetch_url", fake_fetch)
+    token, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["ready"], row["reason"], row["footage"]["state"]) == (False, "Download its footage first", "linked")
+    assert row["footage"]["links"] == ["https://t.me/channel/77"]
+    assert calls == []  # staging and preview fetched nothing
+
+    # only an address the source states is fetched
+    wrong = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "https://evil.example/x"})
+    assert wrong.status_code == 400
+    job = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "https://t.me/channel/77"})
+    assert job.status_code == 200, job.text
+    result = _job(client, job.json()["job_id"])
+    assert calls == ["https://t.me/channel/77"]
+    [row] = result["preview"]["events"]
+    assert (row["ready"], row["footage"]["state"]) == (True, "held")
+
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    [landed] = done["landed"]
+    item = media_engine.read_item(Case.open(cid), landed["video"])
+    assert item["sha256"] == osa.sha(data) and item["source"]["url"] == "https://t.me/channel/77"
+
+
+def _job(client, job_id):
+    for _ in range(200):
+        status = client.get(f"/api/jobs/{job_id}").json()
+        if status["status"] == "done":
+            return status["result"]
+        assert status["status"] != "error", status
+        time.sleep(0.02)
+    raise AssertionError("the job never ended")
+
+
+def test_an_event_nobody_can_reach_is_left_out_until_its_file_is_attached(client, offline):
+    cid = _case(client)
+    doc = osa.document([osa.event()], [osa.source(digest="a" * 64)])
+    token, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["ready"], row["reason"], row["footage"]["state"]) == (False, "No footage", "none")
+    left = osa.commit(client, cid, token, [osa.EVENT])["left"]
+    assert left == [{"event": osa.EVENT, "reason": "No footage", "links": []}]
+
+    token, _ = osa.stage(client, cid, doc)
+    attached = client.post(
+        f"/api/cases/{cid}/osa-imports/{token}/attach",
+        files={"file": ("mine.png", io.BytesIO(osa.png((5, 5, 5))), "image/png")}, data={"source": osa.SOURCE},
+    )
+    assert attached.status_code == 200, attached.text
+    [row] = attached.json()["preview"]["events"]
+    assert row["ready"] and row["footage"]["other_bytes"] is True
+    [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    assert landed["outcome"] == "new"
+
+
+def test_a_token_of_one_kind_of_import_opens_nothing_of_the_other(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    token, _ = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    assert client.post(f"/api/cases/{cid}/proof-imports/{token}/preview", json={}).status_code == 404
+    post = client.post(f"/api/cases/{cid}/proof-imports").json()["token"]
+    assert client.get(f"/api/cases/{cid}/osa-imports/{post}").status_code == 404
+
+
+def test_discard_and_the_sweep_leave_no_staging_behind(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    token, _ = osa.stage(client, cid, doc)
+    case = Case.open(cid)
+    assert client.delete(f"/api/cases/{cid}/osa-imports/{token}").status_code == 200
+    assert not proofimport.staging_dir(case, token).exists()
+
+    token, _ = osa.stage(client, cid, doc)
+    old = time.time() - proofimport.MAX_STAGED_AGE - 60
+    os.utime(proofimport.staging_dir(case, token), (old, old))
+    assert proofimport.sweep(case) == 1
+    assert not proofimport.staging_dir(case, token).exists()
+
+
+# -- the package --------------------------------------------------------------------------
+
+
+def _picture_event(picture_digest, url=""):
+    media = {"sha256": picture_digest, "mime": "image/png", **({"url": url} if url else {}), "credit": "© Them"}
+    ev = osa.event()
+    ev["proof"]["media"] = [media]
+    return ev
+
+
+def test_a_package_files_its_footage_and_keeps_their_proof_picture_with_the_work(client, offline):
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10), (64, 48)), osa.png((10, 200, 10), (40, 30))
+    doc = osa.document(
+        [_picture_event(osa.sha(picture))],
+        [osa.source(digest=osa.sha(footage), filename="1234.png")],
+    )
+    res = osa.stage_file(client, cid, osa.package(doc, {f"{osa.sha(footage)}.png": footage, osa.sha(picture): picture}))
+    assert res.status_code == 200, res.text
+    token, preview = res.json()["token"], res.json()["preview"]
+    [row] = preview["events"]
+    assert preview["document"]["package"] and row["footage"]["state"] == "package" and row["pictures"] == 1
+
+    [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    path = landed["video"]
+    assert path == "media/1234.png"
+    entity = Case.open(cid).find_entity(attr="path", value=path)
+    assert entity["provenance"]["by"] == "osa-import"
+
+    # the picture is kept with the work, and the pill offers it full size
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    [name] = [p for p in osa.scene_of(client, cid, path)["osa"][0]["pictures"] if p]
+    kept = f".inspect/{work['name']}.osa/{name}"
+    assert Case.open(cid).resolve_inside(kept).is_file()
+    draft = osa.scene_of(client, cid, path)["id"]
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": draft})
+    card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
+    assert card["pictures"] == [{"at": 0, "path": kept, "credit": "© Them"}]
+    assert client.get(f"/files/{cid}/{kept}").status_code == 200
+
+
+def test_a_package_file_that_is_not_what_it_names_is_left_out(client, offline):
+    cid = _case(client)
+    footage = osa.png((1, 1, 1))
+    lying = osa.document([osa.event()], [osa.source(digest="b" * 64)])
+    res = osa.stage_file(client, cid, osa.package(lying, {f"{'b' * 64}.png": footage}))
+    token = res.json()["token"]
+    left = osa.commit(client, cid, token, [osa.EVENT])["left"]
+    assert left[0]["reason"] == "Its file in the package is not the one it names"
+
+    disguised = b"MZ" + bytes(200)
+    doc = osa.document([osa.event()], [osa.source(digest=osa.sha(disguised))])
+    token = osa.stage_file(client, cid, osa.package(doc, {f"{osa.sha(disguised)}.png": disguised})).json()["token"]
+    left = osa.commit(client, cid, token, [osa.EVENT])["left"]
+    assert left[0]["reason"] == "Its file in the package is not the picture or the video it claims"
+    assert not [e for e in graph_read.entities(cid) if e["type"] == "media"]
+
+
+def test_a_package_reads_its_document_and_files_and_nothing_else(client, offline):
+    cid = _case(client)
+    doc = osa.document([osa.event()], [osa.source(digest="c" * 64)])
+    data = osa.package(doc, {}, extra={"../../escape.txt": b"x", "files/../../escape.png": osa.png()})
+    res = osa.stage_file(client, cid, data)
+    assert res.status_code == 200, res.text
+    assert res.json()["preview"]["events"][0]["footage"]["state"] == "none"
+    case = Case.open(cid)
+    assert not (case.path / "escape.txt").exists() and not (case.path.parent / "escape.txt").exists()
+
+    empty = io.BytesIO()
+    import zipfile
+    with zipfile.ZipFile(empty, "w") as archive:
+        archive.writestr("readme.txt", "no document")
+    res = osa.stage_file(client, cid, empty.getvalue())
+    assert res.status_code == 400 and "no document.osa.json" in res.json()["detail"]
+    too_big = osa.stage_file(client, cid, b"{" + b" " * (osaimport.MAX_DOCUMENT_BYTES + 1) + b"}", name="big.osa.json")
+    assert too_big.status_code == 400
+
+
+def test_a_picture_only_linked_is_fetched_on_the_press_and_kept(client, monkeypatch, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    picture = osa.png((0, 0, 250), (30, 30))
+    doc = osa.document([_picture_event(osa.sha(picture), url="https://images.example/match.png")], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    draft = osa.scene_of(client, cid, path)["id"]
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": draft})
+    card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
+    assert card["pictures"] == [{"at": 0, "url": "https://images.example/match.png", "credit": "© Them"}]
+
+    asked = []
+    monkeypatch.setattr(osaimport, "_download", lambda url, limit: asked.append(url) or picture)
+    res = client.post(f"/api/cases/{cid}/scenes/{draft}/osa-pictures", json={"video": path, "event": osa.EVENT, "at": 0})
+    assert res.status_code == 200, res.text
+    assert asked == ["https://images.example/match.png"]
+    assert res.json()["osa"][0]["pictures"][0]["path"].endswith(".png")
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8477/api/health", "http://localhost/x.png", "http://10.0.0.1/x.png"])
+def test_a_linked_picture_on_this_machine_or_its_network_is_never_fetched(client, offline, url):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([_picture_event("d" * 64, url=url)], [osa.source(digest=digest)]))
+    draft = osa.scene_of(client, cid, path)["id"]
+    res = client.post(f"/api/cases/{cid}/scenes/{draft}/osa-pictures", json={"video": path, "event": osa.EVENT, "at": 0})
+    assert res.status_code == 409
+
+
+# -- where it lands -----------------------------------------------------------------------
+
+
+def test_an_event_lands_on_the_scene_the_analyst_already_marked(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    marked = client.post(f"/api/cases/{cid}/scenes/mark", json={"path": path, "label": "Bridge?"}).json()["scene"]
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": marked["id"]})
+    mine = client.post(f"/api/cases/{cid}/geolocating/leads", json={"lat": 1.0, "lon": 2.0}).json()["lead"]
+
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    assert preview["events"][0]["outcome"] == "added"
+    assert preview["events"][0]["scene"]["label"] == "Bridge?"
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    [scene] = osa.scenes_of(client, cid, path)
+    assert scene["label"] == "Bridge?"
+    assert [lead["n"] for lead in scene["leads"]] == [1, 2, 3, 4, 5]
+    assert scene["leads"][0] == mine
+    # the analyst's scene keeps its name and time: the event did not make it
+    assert "made" not in scene["osa"][0]
+
+
+def test_a_proved_or_abandoned_scene_takes_no_new_event(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    marked = client.post(f"/api/cases/{cid}/scenes/mark", json={"path": path}).json()["scene"]
+    client.put(f"/api/cases/{cid}/scenes/{marked['id']}/abandon", json={"video": path, "reason": "no luck"})
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    assert (preview["events"][0]["outcome"], preview["events"][0]["ready"]) == ("abandoned", False)
+
+    other, other_digest = _photo(client, cid, (3, 3, 3), name="proved.png")
+    proof = {"title": "Proved", "spec": {"panels": [{"id": "p0", "src": other}], "coordsText": "48.5, 35.0"}}
+    assert client.post(f"/api/cases/{cid}/proofs", json=proof).status_code == 200
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=other_digest)]))
+    assert (preview["events"][0]["outcome"], preview["events"][0]["reason"]) == ("proved", "Its picture is already proved")
+
+
+# -- importing again ----------------------------------------------------------------------
+
+
+def _moved(ev, where, lat, lon):
+    """The event with its place, or the point at this position of its proof, moved."""
+    ev = copy.deepcopy(ev)
+    (ev["location"] if where == "location" else ev["proof"]["points"][where]).update(lat=lat, lng=lon)
+    return ev
+
+
+def test_importing_a_changed_event_updates_it_and_keeps_the_analysts_edits(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    first = osa.event()
+    osa.bring(client, cid, osa.document([first], src))
+    scene = osa.scene_of(client, cid, path)
+    leads = _leads(scene)
+
+    # the analyst moves the camera, deletes the candidate, renames the scene, drops a lead
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": scene["id"]})
+    client.patch(f"/api/cases/{cid}/geolocating/leads/{leads['camera']['id']}", json={"lat": 1.5, "lon": 1.5})
+    client.delete(f"/api/cases/{cid}/geolocating/leads/{leads['candidate']['id']}")
+    own = client.post(f"/api/cases/{cid}/geolocating/leads", json={"lat": 9.0, "lon": 9.0}).json()["lead"]
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    for s in work["scenes"]:
+        if s["id"] == scene["id"]:
+            s["label"] = "My name for it"
+    client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": work})
+
+    # their new version moves every point, renames the event and drops the landmark
+    second = _moved(_moved(_moved(first, "location", 40.0, 30.0), 0, 41.0, 31.0), 2, 42.0, 32.0)
+    second["title"] = "Strike on the depot"
+    second["updated_at"] = "2026-11-06T10:00:00Z"
+    second["proof"]["points"].pop(1)
+    _t, preview = osa.stage(client, cid, osa.document([second], src))
+    assert preview["events"][0]["outcome"] == "update"
+    [landed] = osa.bring(client, cid, osa.document([second], src))["landed"]
+    assert landed["outcome"] == "update"
+
+    after = osa.scene_of(client, cid, path)
+    by_key = {lead["osa"]["key"]: lead for lead in after["leads"] if "osa" in lead}
+    assert (by_key["location"]["lat"], by_key["location"]["lon"]) == (40.0, 30.0)  # untouched: it moves
+    assert (by_key["camera:1"]["lat"], by_key["camera:1"]["lon"]) == (1.5, 1.5)  # moved by the analyst: stays
+    assert (by_key["candidate:1"]["lat"], by_key["candidate:1"]["lon"]) == (42.0, 32.0)  # deleted, then changed: back
+    assert "landmark:Water tower" not in by_key  # gone from the event and never moved
+    assert own in after["leads"]
+    assert after["label"] == "My name for it"
+    assert after["osa"][0]["event"]["title"] == "Strike on the depot"
+
+    # an older copy of the event leaves it as it is
+    _t, preview = osa.stage(client, cid, osa.document([first], src))
+    assert preview["events"][0]["outcome"] == "older"
+
+
+def test_an_unchanged_point_keeps_what_the_analyst_did_to_it(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    first = osa.event()
+    osa.bring(client, cid, osa.document([first], src))
+    scene = osa.scene_of(client, cid, path)
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": scene["id"]})
+    client.delete(f"/api/cases/{cid}/geolocating/leads/{_leads(scene)['candidate']['id']}")
+
+    second = copy.deepcopy(first)
+    second["title"] = "Renamed by them"
+    second["updated_at"] = "2026-11-07T00:00:00Z"
+    osa.bring(client, cid, osa.document([second], src))
+    after = osa.scene_of(client, cid, path)
+    assert "candidate" not in _leads(after)
+    # a scene the import made follows the event's name while the analyst kept it
+    assert after["label"] == "Renamed by them"
+
+
+def test_a_proved_scene_is_left_as_it_is_by_a_new_version(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([osa.event()], src))
+    proof = {"title": "Mine", "spec": {"panels": [{"id": "p0", "src": path}], "coordsText": "48.5123, 35.0456"}}
+    assert client.post(f"/api/cases/{cid}/proofs", json=proof).status_code == 200
+
+    later = osa.event(title="Changed", updated_at="2026-12-01T00:00:00Z")
+    _t, preview = osa.stage(client, cid, osa.document([later], src))
+    assert (preview["events"][0]["outcome"], preview["events"][0]["reason"]) == ("proved", "Proved: left as is")
+
+
+# -- the scene record through every road that rewrites a scene ---------------------------
+
+
+def test_inspect_saving_its_scenes_keeps_the_imported_record(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    bare = [{k: s[k] for k in ("id", "start", "end", "label")} for s in work["scenes"]]
+    assert client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": {**work, "scenes": bare}}).status_code == 200
+    assert osa.scene_of(client, cid, path)["osa"][0]["id"] == osa.EVENT
+
+
+def test_a_scene_deleted_in_inspect_takes_the_pictures_only_it_kept(client, offline):
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10)), osa.png((10, 200, 10), (20, 20))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="f.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage, osa.sha(picture): picture})).json()["token"]
+    path = osa.commit(client, cid, token, [osa.EVENT])["landed"][0]["video"]
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    folder = Case.open(cid).resolve_inside(f".inspect/{work['name']}.osa")
+    assert len(list(folder.iterdir())) == 1
+    client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": {**work["spec"], "scenes": []}})
+    assert not folder.exists()
+
+
+def test_joining_two_scenes_keeps_both_geolocations_and_an_undo_gives_each_back(client, offline, tmp_path):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    imported = osa.scene_of(client, cid, path)
+    # a second scene about the whole picture, as an older case can hold
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    other = "sc_other"
+    work["scenes"].append({"id": other, "start": None, "end": None, "label": "other"})
+    assert client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": work}).status_code == 200
+    joined = client.post(f"/api/cases/{cid}/scenes/{imported['id']}/join", json={"video": path, "into": other})
+    assert joined.status_code == 200, joined.text
+    into = next(s for s in osa.scenes_of(client, cid, path) if s["id"] == other)
+    assert [r["id"] for r in into["osa"]] == [osa.EVENT]
+    assert {lead["osa"]["key"] for lead in into["leads"]} == {"location", "camera:1", "landmark:Water tower", "candidate:1"}
+    undo = joined.json()["undo"]
+    undone = client.post(f"/api/cases/{cid}/scenes/{other}/unjoin", json={"video": path, "kept": undo["kept"], "gone": undo["gone"]})
+    assert undone.status_code == 200, undone.text
+    assert "osa" not in next(s for s in osa.scenes_of(client, cid, path) if s["id"] == other)
+    assert osa.scene_of(client, cid, path)["id"] == imported["id"]
+
+
+def test_a_lead_keeps_what_an_import_said_of_it_and_drops_what_does_not_read():
+    leads = inspectwork.clean_leads([
+        {"id": "a", "n": 1, "lat": 1, "lon": 2, "role": "landmark", "label": " Tower ", "radius_m": 30,
+         "osa": {"event": "e", "key": "landmark:Tower"}},
+        {"id": "b", "n": 2, "lat": 1, "lon": 2, "role": "pin", "label": 4, "radius_m": -1, "osa": {"event": ""}},
+    ])
+    assert leads == [
+        {"id": "a", "n": 1, "lat": 1.0, "lon": 2.0, "role": "landmark", "label": "Tower", "radius_m": 30.0,
+         "osa": {"event": "e", "key": "landmark:Tower"}},
+        {"id": "b", "n": 2, "lat": 1.0, "lon": 2.0},
+    ]
+
+
+def test_merging_stray_works_keeps_what_the_server_held_on_their_scenes(client, offline):
+    """`_merge_subject` used to keep a scene's time and label and drop its captures, leads,
+    abandonment and imports, and the pictures those imports kept."""
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10)), osa.png((10, 200, 10), (20, 20))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="f.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage, osa.sha(picture): picture})).json()["token"]
+    path = osa.commit(client, cid, token, [osa.EVENT])["landed"][0]["video"]
+    case = Case.open(cid)
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    rel = f".inspect/{work['name']}.json"
+    # a second, newer work of the same file beside it, as a restore from the Trash can leave
+    stray = {**work["spec"], "title": "stray", "updated_at": "2999-01-01T00:00:00.000Z", "scenes": []}
+    case.resolve_inside(".inspect/stray.json").write_text(json.dumps(stray), encoding="utf-8")
+    case.add_entity(inspectwork.WORK_TYPE, "stray", attrs={"spec": ".inspect/stray.json"}, by="test")
+
+    found = inspectwork.find_work(case, path)
+    assert found["name"] == "stray"  # the newer work survives, the older one merged into it
+    [scene] = found["spec"]["scenes"]
+    assert scene["osa"][0]["id"] == osa.EVENT and len(scene["leads"]) == 4
+    name = scene["osa"][0]["pictures"][0]
+    assert case.resolve_inside(f".inspect/stray.osa/{name}").is_file()
+    assert not case.resolve_inside(rel).exists()
+    assert not case.resolve_inside(f".inspect/{work['name']}.osa").exists()
+
+
+# -- the case's lifecycle ------------------------------------------------------------------
+
+
+def test_deleting_the_file_takes_its_kept_pictures_to_the_trash_and_a_restore_brings_them(client, offline):
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10)), osa.png((10, 200, 10), (20, 20))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="f.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage, osa.sha(picture): picture})).json()["token"]
+    path = osa.commit(client, cid, token, [osa.EVENT])["landed"][0]["video"]
+    case = Case.open(cid)
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    folder = case.resolve_inside(f".inspect/{work['name']}.osa")
+    assert folder.is_dir()
+
+    media = case.find_entity(attr="path", value=path)
+    res = client.delete(f"/api/cases/{cid}/entities/{media['id']}")
+    assert res.status_code == 200, res.text
+    assert not folder.exists()
+    groups = client.get(f"/api/cases/{cid}/trash").json()["groups"]
+    restored = client.post(f"/api/cases/{cid}/trash/{groups[0]['id']}/restore")
+    assert restored.status_code == 200, restored.text
+    assert folder.is_dir() and osa.scene_of(client, cid, path)["osa"][0]["id"] == osa.EVENT
+
+
+def test_renaming_the_work_moves_its_kept_pictures(client, offline):
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10)), osa.png((10, 200, 10), (20, 20))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="f.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage, osa.sha(picture): picture})).json()["token"]
+    path = osa.commit(client, cid, token, [osa.EVENT])["landed"][0]["video"]
+    case = Case.open(cid)
+    work = case.find_entity(attr="spec", value=f".inspect/{client.get(f'/api/cases/{cid}/inspect/work', params={'path': path}).json()['work']['name']}.json")
+    res = client.patch(f"/api/cases/{cid}/entities/{work['id']}", json={"label": "Renamed work"})
+    assert res.status_code == 200, res.text
+    assert Case.open(cid).resolve_inside(".inspect/Renamed work.osa").is_dir()
+    card_draft = osa.scene_of(client, cid, path)["id"]
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": card_draft})
+    card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
+    assert card["pictures"][0]["path"].startswith(".inspect/Renamed work.osa/")
+
+
+def test_two_events_on_one_downloaded_footage_both_land_on_it(client, monkeypatch):
+    cid = _case(client)
+    data = osa.png((70, 70, 70))
+    second = osa.event(id="5a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f71", title="Second place in the same clip")
+    doc = osa.document([osa.event(), second], [osa.source(links=["https://t.me/channel/88"])])
+
+    def fake_fetch(case, url, **asked):
+        target = asked["stage"] / "88.png"
+        target.write_bytes(data)
+        return {"staged": media_engine.stage_descriptor(target, {"type": "download", "url": url})}
+
+    monkeypatch.setattr(media_engine, "fetch_url", fake_fetch)
+    token, _ = osa.stage(client, cid, doc)
+    job = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "https://t.me/channel/88"})
+    rows = _job(client, job.json()["job_id"])["preview"]["events"]
+    assert [row["ready"] for row in rows] == [True, True]
+    done = osa.commit(client, cid, token, [row["id"] for row in rows])
+    assert done["left"] == [] and len({one["video"] for one in done["landed"]}) == 1
+    # one picture is one place: the second event's leads join the first's scene
+    [scene] = osa.scenes_of(client, cid, done["landed"][0]["video"])
+    assert [r["id"] for r in scene["osa"]] == [osa.EVENT, second["id"]]
+    assert [lead["n"] for lead in scene["leads"]] == list(range(1, 9))
+
+
+# -- a video: its moments, and the whole of it ---------------------------------------------
+
+
+needs_ffmpeg = pytest.mark.skipif(not media_engine.ffmpeg_available(), reason="ffmpeg not installed")
+
+
+def _clip(client, cid, tmp_path, name="clip.mp4"):
+    import subprocess
+
+    path = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=4",
+         "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    data = path.read_bytes()
+    with path.open("rb") as fh:
+        res = client.post(f"/api/cases/{cid}/media/upload", files={"file": (name, fh, "video/mp4")})
+    assert res.status_code == 200, res.text
+    return res.json()["item"]["path"], osa.sha(data)
+
+
+@needs_ffmpeg
+def test_an_event_names_the_moments_of_a_video_it_is_about(client, offline, tmp_path):
+    cid = _case(client)
+    video, digest = _clip(client, cid, tmp_path)
+    cited = [{"id": osa.SOURCE, "role": "direct", "azimut:moments": [{"start": 1.0, "end": 2.0}, {"start": 3.0, "end": None}]}]
+    [landed] = osa.bring(client, cid, osa.document([osa.event(sources=cited)], [osa.source(digest=digest, mime="video/mp4")]))["landed"]
+    assert landed["outcome"] == "new"
+    scene = osa.scene_of(client, cid, video)
+    assert (scene["start"], scene["end"], scene["more"]) == (1.0, 2.0, [{"start": 3.0, "end": None}])
+
+    # a later version moves the passage, and the scene it made follows while nobody retimed it
+    moved = [{"id": osa.SOURCE, "role": "direct", "azimut:moments": [{"start": 1.5, "end": 2.5}]}]
+    later = osa.event(sources=moved, updated_at="2026-12-01T00:00:00Z")
+    osa.bring(client, cid, osa.document([later], [osa.source(digest=digest, mime="video/mp4")]))
+    scene = osa.scene_of(client, cid, video)
+    assert (scene["start"], scene["end"], scene.get("more")) == (1.5, 2.5, None)
+
+
+@needs_ffmpeg
+def test_an_event_about_the_whole_of_a_video_cut_into_passages_is_left_out(client, offline, tmp_path):
+    cid = _case(client)
+    video, digest = _clip(client, cid, tmp_path)
+    assert client.post(f"/api/cases/{cid}/scenes/mark", json={"path": video, "start": 1.0, "end": 2.0}).status_code == 200
+    _t, preview = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=digest, mime="video/mp4")]))
+    [row] = preview["events"]
+    assert (row["outcome"], row["ready"]) == ("passages", False)
+    assert row["reason"] == "Its video holds passages, so the whole of it is not one place"
+
+
+@needs_ffmpeg
+def test_a_time_on_a_video_marked_whole_lands_on_its_whole_scene(client, offline, tmp_path):
+    cid = _case(client)
+    video, digest = _clip(client, cid, tmp_path)
+    whole = client.post(f"/api/cases/{cid}/scenes/mark", json={"path": video, "label": "Convoy"}).json()["scene"]
+    cited = [{"id": osa.SOURCE, "role": "direct", "azimut:moments": [{"start": 1.0, "end": 2.0}]}]
+    [landed] = osa.bring(client, cid, osa.document([osa.event(sources=cited)], [osa.source(digest=digest, mime="video/mp4")]))["landed"]
+    assert (landed["outcome"], landed["scene"]) == ("added", whole["id"])
+    [scene] = osa.scenes_of(client, cid, video)
+    assert (scene["start"], scene["label"]) == (None, "Convoy")
+
+
+def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client, offline):
+    """What Azimut's export writes for a proof's further points (`azimut:points`): the
+    point of view of a proof with no footage to cite is a camera, the others are places
+    the proof concludes on beside the first."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    ev = osa.event()
+    ev["proof"] = {"azimut:points": [{"lat": 48.52, "lng": 35.05, "pov": True}, {"lat": 48.53, "lng": 35.06, "label": "impact 2"}]}
+    ev["azimut:points"] = [{"lat": 48.54, "lng": 35.07}]
+    osa.bring(client, cid, osa.document([ev], [osa.source(digest=digest)]))
+    leads = osa.scene_of(client, cid, path)["leads"]
+    assert [(lead["role"], lead["osa"]["key"], lead.get("label")) for lead in leads] == [
+        ("location", "location", None),
+        ("location", "location:1", None),
+        ("camera", "camera:1", None),
+        ("location", "location:impact 2", "impact 2"),
+    ]

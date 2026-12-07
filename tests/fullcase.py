@@ -99,6 +99,8 @@ class FullCase:
     proof: str = ""
     proof_asset: str = ""
     post_clip: str = ""  # the clip cut for the proof's post, which its scene keeps
+    osa_event: str = ""  # a geolocation imported in OSA onto the photo, as leads on its scene
+    osa_picture: str = ""  # their proof picture, kept with the photo's work
     published_proof: str = ""  # a proof imported as published: its picture is the proof
     published_asset: str = ""  # that picture, kept in the proof's assets folder
     draft: str = ""
@@ -262,6 +264,40 @@ def build_full_case(
     assert lead.status_code == 200, lead.text
     assert client.delete(f"/api/cases/{case_id}/geolocating").json() == {"ended": True}
     full.capture = client.get(f"/api/cases/{case_id}/satellite").json()[0]["path"]
+
+    # -- a geolocation imported in OSA: leads on a scene of the photo, the event kept on
+    #    it word for word and their proof picture kept with the photo's work ----------
+    osa_picture = _png(color=(0, 90, 160), size=(30, 20))
+    full.osa_event = "4f1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f70"
+    osa_source = {"id": "9b2d7e1a-3c4f-4a5b-8c6d-7e8f9a0b1c2d",
+                  "media": {"sha256": hashlib.sha256(_png(color=(10, 20, 30))).hexdigest(), "mime": "image/png"}}
+    osa_document = {
+        "$schema": "https://open-geolocation.org/osa/schemas/0.5.0/document.schema.json",
+        "producer": {"tool": "example", "version": "1.0"}, "created_at": "2026-11-05T10:00:00Z",
+        "events": [{
+            "id": full.osa_event, "title": "Depot", "location": {"lat": 48.5, "lng": 35.0},
+            "sources": [{"id": osa_source["id"], "role": "direct"}], "authors": [{"name": "analyst_a"}],
+            "proof": {"points": [{"lat": 48.51, "lng": 35.01, "role": "landmark", "label": "Tower"}],
+                      "media": [{"sha256": hashlib.sha256(osa_picture).hexdigest(), "mime": "image/png"}]},
+            "x:kept": True,
+        }],
+        "sources": [osa_source],
+    }
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("document.osa.json", json.dumps(osa_document))
+        archive.writestr(f"files/{hashlib.sha256(osa_picture).hexdigest()}.png", osa_picture)
+    staged = client.post(
+        f"/api/cases/{case_id}/osa-imports", files={"file": ("feed.osa.zip", package.getvalue(), "application/zip")}
+    )
+    assert staged.status_code == 200, staged.text
+    landed = client.post(
+        f"/api/cases/{case_id}/osa-imports/{staged.json()['token']}/commit", json={"events": [full.osa_event]}
+    )
+    assert landed.status_code == 200 and landed.json()["landed"], landed.text
+    kept = client.get(f"/api/cases/{case_id}/inspect/work", params={"path": full.photo}).json()["work"]
+    [osa_name] = [p for s in kept["spec"]["scenes"] for r in s.get("osa") or [] for p in r["pictures"] if p]
+    full.osa_picture = f".inspect/{kept['name']}.osa/{osa_name}"
 
     # -- a collage layout: pieces from both uploads, its own document ---------
     layout_doc = client.post(

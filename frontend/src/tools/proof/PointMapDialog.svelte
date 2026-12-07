@@ -33,6 +33,7 @@
   import { turnFromKey, turnFromPress } from '../../lib/map/gestures.js';
   import { markerGeometry, markerSvg } from '../../lib/mapMarkers.js';
   import { LEAD_GEOMETRY, leadSvg } from '../satellite/state/drop.svelte.js';
+  import { leadTitle, leadWords } from '../../lib/osaImport.js';
   // The reference layers, named where they are already named for a reader
   // (`lib/map/compare.js`): the same seven key-less overlays, the same words.
   import { layerInfo, LAYERS } from '../../lib/map/layerCatalog.js';
@@ -118,10 +119,10 @@
       kind: 'marker',
       at: { lat: lead.lat, lon: lead.lon },
       className: 'point-lead',
-      html: leadSvg(lead.n, leadColor ?? '#e5484d'),
+      html: leadSvg(lead.n, leadColor ?? '#e5484d', { hollow: !!lead.theirs }),
       size: LEAD_GEOMETRY.size,
       anchor: LEAD_GEOMETRY.anchor,
-      title: `Lead ${lead.n}: put the point here`,
+      title: leadTitle(lead, 'put the point here'),
       zIndex: 560,
       onClick: () => takeLead(lead),
     }));
@@ -226,7 +227,8 @@
           <li>
             <button type="button" class:on={onLead(lead)} onclick={() => takeLead(lead)} title={`Put the point on lead ${lead.n}`}
               data-guide={lead.n === 1 ? 'point.lead' : undefined}>
-              <span class="num" style:--lead={leadColor ?? '#e5484d'}>{lead.n}</span>
+              <span class="num" class:hollow={lead.theirs} style:--lead={leadColor ?? '#e5484d'}>{lead.n}</span>
+              {#if leadWords(lead)}<span class="role" dir="auto">{leadWords(lead)}</span>{/if}
               <span class="mono">{formatCoords(lead.lat, lead.lon, prefs.coordFormat)}</span>
             </button>
           </li>
@@ -361,6 +363,17 @@
     color: #fff;
     font-size: 11px;
     font-weight: 700;
+  }
+  .leads .num.hollow {
+    background: var(--bg-1);
+    color: var(--lead);
+    box-shadow: inset 0 0 0 2px var(--lead);
+  }
+  .leads .role {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   :global(.point-lead) {
     cursor: pointer;

@@ -76,6 +76,13 @@ scene is abandoned or its proof states a checked place. The proof takes its poin
 capture, or from a lead: Geo Proof's point map (the pin beside Coordinates) draws the
 scene's leads and lists them on its right, a press putting the point on one
 (`GET /scenes/{draft}/leads`). The extension's pill lists the same and drops leads over other sites' maps.
+**Leads also come from another tool**, imported in OSA ([OSA.md](OSA.md)): a `.osa.json`
+or `.osa.zip` dropped on Media or picked with its Import opens **Import geolocations**
+(`components/OsaImportDialog.svelte`), one row per event with its footage and what it
+would do, Download or Attach where the footage is missing. Each event lands on its file's
+scene, whose row says "From ubi · analyst_a"; its leads say their role or name and are
+drawn outlined until the analyst moves one, and the pill's folded **Their geolocation**
+shows their reasoning and proof pictures, full size on a press.
 Every capture filed meanwhile, from any map tool or the extension, is gathered for it on
 the server (`engine/geolocate.py`), and every tab and the extension's panel follow the
 same scene. **Send to Geo Proof** then makes the proof of that scene, from Horizon's

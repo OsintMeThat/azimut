@@ -921,9 +921,13 @@ def draft_row(
         "file_kind": file_kind,
     }
     # the spots dropped for it on a map, only when there are some (`engine/geolocate.py`)
-    leads = inspectwork.clean_leads(draft.get("leads"))
+    leads = inspectwork.leads_of(draft)
     if leads:
         row["leads"] = leads
+    # who the geolocations imported onto it come from, one per event (`engine/osaimport.py`)
+    imported = [record["from"] for record in inspectwork.clean_osa(draft.get("osa")) if isinstance(record.get("from"), dict)]
+    if imported:
+        row["imported"] = imported
     return row
 
 

@@ -27,6 +27,7 @@
   import { filedToast } from '../lib/folders.js';
   import { carriesOutsideFiles, leftZone, startMediaDrag } from '../lib/drag.js';
   import { uploadFiles } from '../lib/mediaImport.js';
+  import { splitOsa } from '../lib/osaImport.js';
   import { TOOL_LABELS } from '../lib/workspaces.js';
   import { revealMediaFolder } from '../lib/reveal.js';
   import { thisBrowser } from '../lib/thisBrowser.js';
@@ -41,6 +42,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EntityDetails from '../components/EntityDetails.svelte';
   import MediaViewer from '../components/MediaViewer.svelte';
+  import OsaImportDialog from '../components/OsaImportDialog.svelte';
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
 
@@ -580,9 +582,17 @@
   let statingBusy = $state(false);
   let lastSource = $state(''); // prefills whichever dialog opens next
 
-  function importFiles(fileList) {
-    const files = [...fileList];
+  // A `.osa.json` or a `.osa.zip` is geolocations to import, not a file to keep: it opens
+  // their preview (`components/OsaImportDialog.svelte`), and the rest of the pick lands here.
+  let osaImport = $state(null); // { caseId, file }
+
+  async function importFiles(fileList) {
+    const { osa, extra, rest: files } = splitOsa(fileList);
     if (files.length) pendingImport = { files };
+    if (!osa) return;
+    if (extra) toast('One OSA file at a time: the first one opens', 'warn');
+    const c = await ensureCase();
+    osaImport = { caseId: c.id, file: osa };
   }
 
   async function runImport(files, sourceUrl) {
@@ -1743,6 +1753,15 @@
     busy={importBusy}
     onconfirm={(source) => runImport(pendingImport.files, source)}
     onclose={() => (pendingImport = null)}
+  />
+{/if}
+
+{#if osaImport && !pendingImport}
+  <OsaImportDialog
+    caseId={osaImport.caseId}
+    file={osaImport.file}
+    ondone={() => Promise.all([refresh(), reloadCase()])}
+    onclose={() => (osaImport = null)}
   />
 {/if}
 
