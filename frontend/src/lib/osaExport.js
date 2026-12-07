@@ -65,16 +65,23 @@ const BLOB_KEPT_MS = 30_000;
  *
  * The document is fetched once and saved from that answer. A package is asked with
  * HEAD first, which says everything GET would (no name to sign with, past its bound)
- * without hashing or sending a file; the browser then downloads it from a link, so a
- * package of videos streams to disk rather than into the tab. A HEAD carries no body,
- * so a refusal's reason is asked of GET, which refuses before any file is read.
+ * without reading or sending a source file; the browser then downloads it from a link,
+ * so a package of videos streams to disk rather than into the tab. A HEAD carries no
+ * body, so a refusal's reason is asked of GET, which refuses before any file is read.
  */
 export async function exportOsa(caseId, { proof = '', files = false, name = '' } = {}, { fetchImpl = fetch, doc = document, urls = URL } = {}) {
   const url = osaUrl(caseId, { proof, files });
+  // The GET a refused HEAD falls back to is asked only for its reason. Should it answer
+  // the package after all, it is dropped once its status says so, and the link below
+  // downloads it: the zip is never read twice.
+  const fallback = new AbortController();
   let res;
   try {
     res = await fetchImpl(url, files ? { method: 'HEAD' } : undefined);
-    if (!res.ok && files) res = await fetchImpl(url);
+    if (!res.ok && files) {
+      res = await fetchImpl(url, { signal: fallback.signal });
+      if (res.ok) fallback.abort();
+    }
   } catch {
     throw new Error(NOT_RUNNING);
   }
