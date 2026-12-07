@@ -746,6 +746,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
     draft = _draft(case, token)
     document = _document(case, token)
     records = _records(case)
+    deleted = set(inspectwork.osa_deleted(inspectwork.subject_specs(case).values()))
     specs = scenes_engine.proof_specs(case)
     seen: set[str] = set()
     plans: list[Plan] = []
@@ -763,6 +764,9 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
             continue
         seen.add(event.id)
+        if event.id in deleted and event.id not in records and plan.row["ready"]:
+            # its scene was deleted by the analyst: offered again, never brought back unasked
+            plan.row.update(ticked=False, reason="You deleted it")
         plans.append(plan)
     return document, draft, plans
 

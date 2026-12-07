@@ -100,6 +100,10 @@ LEAD_ROLES = ("location", "camera", "landmark", "candidate")
 MAX_LEAD_RADIUS = 20_000_000.0
 #: How many geolocations one scene may hold: the events imported onto it, joined ones included.
 MAX_SCENE_EVENTS = 50
+#: Where a work remembers the imported events whose scene the analyst deleted, so a
+#: re-import offers them unticked rather than bringing them back unasked, and how many.
+OSA_DELETED = "osa_deleted"
+MAX_OSA_DELETED = 500
 _PIECE_KEYS = ("id", "frameId", "save", "w", "h", "quad", "frameOps", "crop", "exclude")
 #: The areas painted on a piece that auto-stitch must not match on (Collage's brush):
 #: strokes of points normalised 0–1 in the picture the stitch receives (the piece as
@@ -560,6 +564,12 @@ def save_work(case: "Case", subject: str, spec: dict[str, Any], guard: SceneGuar
         }
         if found and previous.get("merged_from"):
             written["merged_from"] = previous["merged_from"]
+        if found:
+            kept_ids = {scene["id"] for scene in scenes}
+            gone = [s for s in previous.get("scenes") or [] if isinstance(s, dict) and s.get("id") not in kept_ids]
+            deleted = osa_deleted([previous]) + [record["id"] for scene in gone for record in clean_osa(scene.get("osa"))]
+            if deleted:
+                written[OSA_DELETED] = list(dict.fromkeys(deleted))[-MAX_OSA_DELETED:]
         case.subdir(layout.INSPECT_DIR)
         _write(case.resolve_inside(rel), written)
         if found:
@@ -594,6 +604,15 @@ def _instants(frames: Any) -> list[float]:
         float(time) for frame in frames or []
         if isinstance(frame, dict) and isinstance(time := frame.get("time"), (int, float)) and not isinstance(time, bool)
     )
+
+
+def osa_deleted(specs: Any) -> list[str]:
+    """The imported events whose scene the analyst deleted, as these works remember them."""
+    out: list[str] = []
+    for spec in specs:
+        listed = spec.get(OSA_DELETED) if isinstance(spec, dict) else None
+        out += [one for one in listed if isinstance(one, str) and 0 < len(one) <= 64] if isinstance(listed, list) else []
+    return list(dict.fromkeys(out))
 
 
 def osa_pictures(scenes: Any) -> set[str]:
@@ -791,9 +810,9 @@ def leads_of(scene: dict[str, Any]) -> list[dict[str, Any]]:
         for point in points if isinstance(points, list) else []:
             if isinstance(point, dict):
                 said[(record["id"], str(point.get("key")))] = (point.get("lat"), point.get("lon"))
-        event = record.get("event") if isinstance(record.get("event"), dict) else {}
-        location = event.get("location") if isinstance(event.get("location"), dict) else {}
-        if location.get("confidence") == "refuted":
+        event = record.get("event")
+        location = event.get("location") if isinstance(event, dict) else None
+        if isinstance(location, dict) and location.get("confidence") == "refuted":
             ruled_out.add(record["id"])
     for lead in leads:
         origin = lead.get("osa")
@@ -1953,6 +1972,9 @@ def _merge_subject(
     }
     if merged_from:
         survivor["merged_from"] = merged_from
+    deleted = osa_deleted([base, *(spec for _r, spec in others)])
+    if deleted:
+        survivor[OSA_DELETED] = deleted[-MAX_OSA_DELETED:]
     _write(case.resolve_inside(rel), survivor)
 
     entity = entities.get(rel)

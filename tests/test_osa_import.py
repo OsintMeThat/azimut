@@ -1135,3 +1135,22 @@ def test_a_new_change_date_alone_changes_nothing_and_a_06_event_without_one_upda
     osa.bring(client, cid, osa.document([moved], src, schema=osa.SCHEMA_06))
     lead = _leads(osa.scene_of(client, cid, path))["location"]
     assert (lead["lat"], lead["lon"]) == (40.0, 30.0)
+
+
+
+def test_an_event_whose_scene_the_analyst_deleted_comes_back_only_when_ticked(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    assert client.put(f"/api/cases/{cid}/inspect/work", json={"path": path, "spec": {**work, "scenes": []}}).status_code == 200
+    stored = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["spec"]
+    assert stored["osa_deleted"] == [osa.EVENT]
+
+    token, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["ready"], row["ticked"], row["reason"]) == (True, False, "You deleted it")
+    # pressed anyway, it lands again
+    [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    assert landed["outcome"] == "new"
