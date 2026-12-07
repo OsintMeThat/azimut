@@ -747,6 +747,13 @@ def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
     assert held() == (document["cases"][0]["id"],) * 2
 
 
+def _settled_manifest(cid: str) -> bytes:
+    """The manifest once the background work queued by filing has run: the link pass
+    writes its mark into it, and a slow machine would otherwise run it mid-test."""
+    assert workqueue.wait_until_idle(timeout=180)
+    return layout.manifest(Case.open(cid).path).read_bytes()
+
+
 def _drop_manifest_copy(cid: str) -> None:
     """A manifest written back without the id, as one restored before the database kept it."""
     manifest = Case.open(cid).read()
@@ -768,14 +775,14 @@ def test_a_copy_of_the_case_id_that_went_missing_is_written_back(client):
     assert Case.open(cid).get_setting("osa_id") == sent
 
     _drop_manifest_copy(cid)
-    before = layout.manifest(Case.open(cid).path).read_bytes()
+    before = _settled_manifest(cid)
     assert Case.open(cid).osa_id() == sent
     assert layout.manifest(Case.open(cid).path).read_bytes() == before
     assert _export(client, cid, proof="Harbour strike")["events"]
     assert Case.open(cid).read()["osa_id"] == sent
 
     # held in both, an export writes nothing
-    before = layout.manifest(Case.open(cid).path).read_bytes()
+    before = _settled_manifest(cid)
     _export(client, cid)
     assert layout.manifest(Case.open(cid).path).read_bytes() == before
 
@@ -794,7 +801,7 @@ def test_a_refused_export_or_a_head_leaves_a_missing_copy_missing(client, monkey
 
     Case.open(cid).set_setting("osa_id", sent)
     _drop_manifest_copy(cid)
-    before = layout.manifest(Case.open(cid).path).read_bytes()
+    before = _settled_manifest(cid)
     assert client.head(f"/api/cases/{cid}/osa/package").status_code == 200
     # nothing written, the manifest's updated_at included
     assert layout.manifest(Case.open(cid).path).read_bytes() == before
