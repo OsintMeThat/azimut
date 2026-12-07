@@ -1088,3 +1088,14 @@ def test_a_linked_picture_with_other_bytes_than_their_proof_names_is_refused(cli
     assert res.status_code == 409
     assert res.json()["detail"] == "that address serves another picture than the one their proof names"
     assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]
+
+
+
+def test_the_place_its_own_authors_ruled_out_says_so_on_its_lead(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    refuted = osa.event(location={"lat": 48.5, "lng": 35.0, "confidence": "refuted"})
+    osa.bring(client, cid, osa.document([refuted], [osa.source(digest=digest)]))
+    queue = client.get(f"/api/cases/{cid}/scenes/queue").json()
+    [row] = [s for f in queue["files"] for s in f["scenes"]]
+    assert [lead.get("refuted", False) for lead in row["leads"]] == [True, False, False, False]

@@ -781,19 +781,28 @@ def _imported_lead(one: dict[str, Any]) -> dict[str, Any]:
 
 def leads_of(scene: dict[str, Any]) -> list[dict[str, Any]]:
     """A scene's leads as every surface draws them: an imported one still where its
-    geolocation put it says so (``theirs``), drawn hollow until the analyst moves it."""
+    geolocation put it says so (``theirs``), drawn hollow until the analyst moves it, and
+    the place of an event its own authors ruled out says that (``refuted``)."""
     leads = clean_leads(scene.get("leads"))
     said: dict[tuple[str, str], tuple[Any, Any]] = {}
+    ruled_out: set[str] = set()
     for record in clean_osa(scene.get("osa")):
         points = (record.get("said") or {}).get("points") if isinstance(record.get("said"), dict) else None
         for point in points if isinstance(points, list) else []:
             if isinstance(point, dict):
                 said[(record["id"], str(point.get("key")))] = (point.get("lat"), point.get("lon"))
+        event = record.get("event") if isinstance(record.get("event"), dict) else {}
+        location = event.get("location") if isinstance(event.get("location"), dict) else {}
+        if location.get("confidence") == "refuted":
+            ruled_out.add(record["id"])
     for lead in leads:
         origin = lead.get("osa")
         at = said.get((origin["event"], origin["key"])) if origin else None
         if at is not None and _coordinate(at[0], 90) == lead["lat"] and _coordinate(at[1], 180) == lead["lon"]:
             lead["theirs"] = True
+        # the place its own authors ruled out says so wherever the lead is named
+        if origin and origin["key"] == "location" and origin["event"] in ruled_out:
+            lead["refuted"] = True
     return leads
 
 

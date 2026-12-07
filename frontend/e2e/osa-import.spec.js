@@ -137,7 +137,7 @@ test('a dropped OSA package lands as leads to check, with their proof picture, a
   await page.locator('.geo-pill').getByTestId('geolocating-count').click();
   const list = page.getByTestId('gathered-panel');
   await expect(list).toContainText('location ± 50 m');
-  await expect(list).toContainText('Water tower');
+  await expect(list).toContainText('landmark · Water tower');
   await expect(list.locator('.num.hollow')).toHaveCount(2);
 
   // their geolocation, folded, and their proof picture full size
