@@ -716,6 +716,29 @@ def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
     assert held() == (document["cases"][0]["id"],) * 2
 
 
+def test_a_copy_of_the_case_id_that_went_missing_is_written_back(client):
+    """The id is kept twice; a read gives the copy that lost it back its value."""
+    _sign(client)
+    cid, _photo = _harbour(client)
+    sent = _export(client, cid)["cases"][0]["id"]
+    case = Case.open(cid)
+
+    case.set_setting("osa_id", None)  # a database the Doctor rebuilt
+    assert _export(client, cid)["cases"][0]["id"] == sent
+    assert Case.open(cid).get_setting("osa_id") == sent
+
+    manifest = Case.open(cid).read()
+    del manifest["osa_id"]  # a manifest written back without it
+    layout.manifest(case.path).write_text(json.dumps(manifest), encoding="utf-8")
+    assert Case.open(cid).osa_id() == sent
+    assert Case.open(cid).read()["osa_id"] == sent
+
+    # held in both, a read writes nothing
+    before = layout.manifest(case.path).read_bytes()
+    assert Case.open(cid).osa_id() == sent
+    assert layout.manifest(case.path).read_bytes() == before
+
+
 def test_a_restored_manifest_keeps_the_case_id(client):
     from azimut.workspace import restore_manifest
 

@@ -129,7 +129,7 @@ The case's OSA id is a random UUID minted on its first export and kept in its ma
 (`case.json`, `osa_id`): the case id is its folder name, which a move changes. Entity ids
 survive renaming the proof or the file. A bundle carries the manifest, so a case moved to
 another machine exports under the same ids, and the Doctor's Restore manifest keeps the id,
-which the database holds too. **Copies share ids**: a bundle imported twice, or by a
+which the database holds too. When one copy lacks it, reading the id writes it back there. **Copies share ids**: a bundle imported twice, or by a
 colleague, exports the same case, event and source ids as the case it came from.
 
 ## The package
