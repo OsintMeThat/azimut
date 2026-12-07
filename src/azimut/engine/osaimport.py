@@ -45,11 +45,13 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import lzma
 import math
 import re
 import shutil
 import socket
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -98,6 +100,13 @@ MAX_AUTHORS = 10
 MAX_TIMES = 20
 MAX_LINKS = 10
 MAX_CARD_TEXT = 4000
+
+#: What a corrupt, encrypted or truncated package raises as it is read: refused, never
+#: answered as a crash. `RuntimeError` is an encrypted member asking for a password.
+UNREADABLE_ZIP = (
+    zipfile.BadZipFile, zipfile.LargeZipFile, OSError, NotImplementedError, RuntimeError,
+    EOFError, zlib.error, lzma.LZMAError, ValueError,
+)
 
 #: The OSA versions this reads. A newer 0.x is read too, and the preview says so.
 READ_MINORS = (5, 6)
@@ -190,6 +199,8 @@ def read_document(raw: bytes) -> Document:
         data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise CaseError("that file is not JSON") from exc
+    except RecursionError as exc:
+        raise CaseError("that document is nested too deeply to read") from exc
     schema = data.get("$schema") if isinstance(data, dict) else None
     found = SCHEMA.match(schema) if isinstance(schema, str) else None
     if not isinstance(data, dict) or found is None:
@@ -289,7 +300,8 @@ def read_event(raw: Any, document: Document) -> Event:
         source_id = citation.get("id") if isinstance(citation, dict) else None
         if not isinstance(source_id, str) or not source_id:
             continue
-        role = citation.get("role") if citation.get("role") in ROLE_ORDER else ""
+        role = citation.get("role")
+        role = role if isinstance(role, str) and role in ROLE_ORDER else ""
         cited.append({"id": source_id.lower(), "role": role, "moments": _moments(citation.get(MOMENTS))})
     if not cited:
         raise Unreadable("it cites no source")
@@ -312,7 +324,10 @@ def read_event(raw: Any, document: Document) -> Event:
         raw=raw,
         sources=sources,
     )
-    kept = json.dumps({"event": raw, "sources": sources}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    try:
+        kept = json.dumps({"event": raw, "sources": sources}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    except (RecursionError, ValueError, TypeError) as exc:
+        raise Unreadable("it is nested too deeply to keep") from exc
     if len(kept.encode("utf-8")) > MAX_RECORD_BYTES:
         raise Unreadable(f"it is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)")
     event.digest = hashlib.sha256(kept.encode("utf-8")).hexdigest()
@@ -425,7 +440,7 @@ def stage_upload(case: Case, token: str, path: Path) -> None:
                 found = PACKAGE_FILE.match(info.filename)
                 if found and not info.is_dir() and found.group(1) not in members:
                     members[found.group(1)] = {"name": info.filename, "size": int(info.file_size)}
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, NotImplementedError) as exc:
+    except UNREADABLE_ZIP as exc:
         raise CaseError("that package cannot be read") from exc
     stage_document(case, token, raw)
     draft["package"] = {"members": members}
@@ -702,14 +717,22 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             event = read_event(raw, document)
             if event.id in seen:
                 raise Unreadable("it appears twice in the file")
+            plan = _plan_event(case, event, document, draft, records, specs)
         except Unreadable as exc:
-            title = _text(raw.get("title"), MAX_TITLE) if isinstance(raw, dict) else ""
-            plans.append(Plan({"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False,
-                               "reason": f"Not read: {exc}"}))
+            plans.append(_unreadable(raw, str(exc)))
+            continue
+        except (TypeError, ValueError, AttributeError, KeyError, RecursionError):
+            # a field shaped as nothing OSA writes: that event is refused, the rest read on
+            plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
             continue
         seen.add(event.id)
-        plans.append(_plan_event(case, event, document, draft, records, specs))
+        plans.append(plan)
     return document, draft, plans
+
+
+def _unreadable(raw: Any, why: str) -> Plan:
+    title = _text(raw.get("title"), MAX_TITLE) if isinstance(raw, dict) else ""
+    return Plan({"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False, "reason": f"Not read: {why}"})
 
 
 def _row(event: Event, outcome: str, ready: bool, reason: str = "") -> dict[str, Any]:
@@ -820,7 +843,7 @@ def _unpack(case: Case, token: str, member: dict[str, Any], digest: str, into: P
                         return False
                     hasher.update(chunk)
                     out.write(chunk)
-    except (KeyError, zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError):
+    except (KeyError, *UNREADABLE_ZIP):
         return False
     return hasher.hexdigest() == digest
 

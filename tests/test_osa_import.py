@@ -841,3 +841,59 @@ def test_footage_is_never_downloaded_from_this_machine_or_its_network(client, of
     token, _ = osa.stage(client, cid, doc)
     res = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "http://127.1:8477/clip.mp4"})
     assert res.status_code == 400 and "on this machine or its network" in res.json()["detail"]
+
+
+# -- a document that is not what it says, from a file or an agent ---------------------------
+
+
+def _staging(cid):
+    return list((Case.open(cid).subdir("media") / proofimport.STAGING_PARENT).glob("*/import.json"))
+
+
+def test_a_field_shaped_as_nothing_osa_writes_is_read_around_never_a_crash(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    odd = osa.event(sources=[{"id": osa.SOURCE, "role": ["direct"]}])
+    other = osa.event(id="5a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f71", proof={"points": "everywhere"}, location={"lat": 1, "lng": 2, "confidence": ["x"]})
+    _t, preview = osa.stage(client, cid, osa.document([odd, other], [osa.source(digest=digest)]))
+    assert [row["outcome"] for row in preview["events"]] == ["new", "new"]
+
+
+def test_a_document_nested_too_deeply_is_refused_and_leaves_nothing(client):
+    cid = _case(client)
+    deep = '{"$schema": "' + osa.SCHEMA_05 + '", "events": [' + "[" * 100_000 + "]" * 100_000 + '], "sources": []}'
+    res = client.post(f"/api/cases/{cid}/osa-imports", content=deep, headers={"content-type": "application/json"})
+    assert res.status_code == 400 and res.json()["detail"]
+    assert _staging(cid) == []
+
+
+def _corrupt(data: bytes, member: str) -> bytes:
+    """A package whose member's compressed bytes were damaged on the way."""
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo(member)
+    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    raw = bytearray(data)
+    for at in range(start + 2, start + min(info.compress_size, 40)):
+        raw[at] ^= 0xFF
+    return bytes(raw)
+
+
+def _deflated(doc, files):
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("document.osa.json", json.dumps(doc) + " " * 4000)
+        for name, data in files.items():
+            archive.writestr(f"files/{name}", data)
+    return buf.getvalue()
+
+
+def test_a_damaged_package_is_refused_with_a_sentence_and_leaves_nothing(client):
+    cid = _case(client)
+    doc = osa.document([osa.event()], [osa.source(digest="c" * 64)])
+    res = osa.stage_file(client, cid, _corrupt(_deflated(doc, {}), "document.osa.json"))
+    assert res.status_code == 400 and res.json()["detail"] == "that package cannot be read"
+    assert _staging(cid) == []
+    res = osa.stage_file(client, cid, b"PK\x03\x04" + bytes(64))
+    assert res.status_code == 400 and _staging(cid) == []
