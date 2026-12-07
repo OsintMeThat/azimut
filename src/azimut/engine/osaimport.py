@@ -165,7 +165,10 @@ def _text(value: Any, limit: int) -> str:
 def _number(value: Any, bound: float) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an integer of hundreds of digits is no coordinate
+        return None
     return number if math.isfinite(number) and -bound <= number <= bound else None
 
 
@@ -302,9 +305,14 @@ def _shape_fault(value: Any) -> str | None:
 
 
 def _source_fault(document: Document, source_id: str) -> str | None:
-    """A cited source's shape fault, judged once per document."""
+    """A cited source's fault, judged once per document: its shape, then its size, which
+    a source of few nodes and long strings can pass the shape with."""
     if source_id not in document.faults:
-        document.faults[source_id] = _shape_fault(document.sources[source_id])
+        source = document.sources[source_id]
+        fault = _shape_fault(source)
+        if fault is None and len(json.dumps(source, ensure_ascii=False).encode("utf-8")) > MAX_RECORD_BYTES:
+            fault = f"is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)"
+        document.faults[source_id] = fault
     return document.faults[source_id]
 
 
@@ -808,7 +816,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
         except Unreadable as exc:
             plans.append(_unreadable(raw, str(exc)))
             continue
-        except (TypeError, ValueError, AttributeError, KeyError, RecursionError):
+        except (TypeError, ValueError, AttributeError, KeyError, RecursionError, OverflowError):
             # a field shaped as nothing OSA writes: that event is refused, the rest read on
             plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
             continue
@@ -1528,7 +1536,15 @@ def fetch_public(url: str, limit: int, transport: httpx.BaseTransport | None = N
     """One GET of a page on the internet, bounded: every hop's host is resolved and
     checked (`public_addresses`), the connection is made to an address checked, each in
     turn until one answers, rather than resolved again, and redirects are followed here,
-    each checked the same way."""
+    each checked the same way. An address the client cannot parse, the first or a
+    redirect's, does not read."""
+    try:
+        return _fetch_public(url, limit, transport)
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        raise CaseError("that address does not read") from exc
+
+
+def _fetch_public(url: str, limit: int, transport: httpx.BaseTransport | None) -> bytes:
     current = httpx.URL(url)
     with httpx.Client(
         timeout=FETCH_TIMEOUT, follow_redirects=False, transport=transport, headers={"User-Agent": USER_AGENT}

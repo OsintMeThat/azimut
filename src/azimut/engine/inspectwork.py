@@ -332,9 +332,13 @@ def _seconds(value: Any) -> float | None:
     """A moment in the file, or None when it is not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    try:
+        seconds = float(value)
+    except OverflowError:  # an integer past any float is no moment
         return None
-    return float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
 
 
 def _scene_order(scene: dict[str, Any]) -> tuple[float, float]:
