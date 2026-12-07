@@ -64,7 +64,7 @@ A single proof's document has no `cases[]`: it is a standalone event.
 | `location.radius_m`, `footprint` | that place's precision fields (ONTOLOGY "How precise a place is") |
 | `location.confidence` | never: a proof has none, and absent means not assessed |
 | `time[]` | the date the proof states (`when`, Details winning over the spec), see below |
-| `sources[]` | every source below, by id, with no role |
+| `sources[]` | every source below, by id, the main footage first, with no role: a proof states none |
 | `authors` | the signature |
 | `updated_at` | the latest of the proof spec's `updated_at`, the proof's filing time and the case's last graph write. Details edits the date and the description, and a place's precision is edited on the place, none of which moves the spec, so every event of a case moves with the case's last change |
 | `proof.text` | the proof's description (its notes in Details) |

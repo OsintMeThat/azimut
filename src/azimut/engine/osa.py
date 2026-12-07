@@ -417,9 +417,12 @@ class _Reader:
         points = [stated[0], *(point for point in stated[1:] if not point.get("proposed"))]
         material = [entity for entity in self._behind(proof["id"]) if self._is_source(entity)]
         footage, moments = self._footage(spec, material)
-        cited = list(material)
-        if footage is not None and all(entity["id"] != footage["id"] for entity in cited):
-            cited.insert(0, footage)
+        # The footage leads the citations, wherever the derivation reached it: a reader
+        # taking the first source for what was filmed must not land on a capture. Its
+        # role stays unsaid, as a proof states none.
+        cited = material if footage is None else [
+            footage, *(entity for entity in material if entity["id"] != footage["id"])
+        ]
         cited = [entity for entity in cited if self._citable(entity)]
         if not cited:
             self.refusal = NO_SOURCE

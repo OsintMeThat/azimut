@@ -489,6 +489,37 @@ def test_the_derivation_reaches_the_footage_and_keeps_the_frames_out(client):
 
 
 @needs_ffmpeg
+def test_the_footage_leads_the_citations_whatever_the_panel_order(client, tmp_path):
+    """A capture laid out before a frame of the clip: the clip is still cited first, so a
+    reader taking the first source for what was filmed lands on the footage."""
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": clip["path"], "time": 1.5}]})
+    assert cut.status_code == 200, cut.text
+    frame = cut.json()["saved"][0]["item"]["path"]
+    pass_ = media_engine.import_image(
+        Case.open(cid), Image.new("RGB", (64, 48), (90, 60, 30)), "s2.png",
+        {"type": "satellite", "provider": "sentinel2~TRUE_COLOR~2026-05-01~2026-05-31",
+         "attribution": "Contains modified Copernicus Sentinel data", "imagery_date": "2026-05-12"},
+        by="satellite", entity_type="capture", extra_attrs={"lat": 15.35, "lon": 44.2}, title="Sentinel pass",
+        dedupe=False,
+    )["item"]
+    _proof(client, cid, "Capture first", {
+        "panels": [{"id": "p0", "src": pass_["path"], "natural": [64, 48]},
+                   {"id": "p1", "src": frame, "natural": [64, 48]}],
+        "coordsText": "15.35, 44.2", "when": "2026-03-14",
+    })
+    document = _export(client, cid, proof="Capture first")
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    [event] = document["events"]
+    assert [cited["id"] for cited in event["sources"]] == [by_digest[clip["sha256"]], by_digest[pass_["sha256"]]]
+    # no role: a proof never states one
+    assert all("role" not in cited for cited in event["sources"])
+    assert event["time"][0]["source"] == by_digest[clip["sha256"]]
+
+
+@needs_ffmpeg
 def test_moments_ride_on_the_footage_the_proof_states_them_in(client, tmp_path):
     _sign(client)
     cid = _case(client)
