@@ -784,7 +784,6 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             event = read_event(raw, document)
             if event.id in seen:
                 raise Unreadable("it appears twice in the file")
-            plan = _plan_event(case, event, document, draft, records, specs)
         except Unreadable as exc:
             plans.append(_unreadable(raw, str(exc)))
             continue
@@ -792,6 +791,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             # a field shaped as nothing OSA writes: that event is refused, the rest read on
             plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
             continue
+        plan = _plan_event(case, event, document, draft, records, specs)
         seen.add(event.id)
         if event.id in deleted and event.id not in records and plan.row["ready"]:
             # its scene was deleted by the analyst: offered again, never brought back unasked

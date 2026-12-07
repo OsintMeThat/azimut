@@ -1350,3 +1350,19 @@ def test_behind_a_proxy_an_address_not_resolved_here_says_it_could_not_be_checke
     monkeypatch.setattr(osaimport.urllib.request, "getproxies", lambda: {"https": "http://proxy.example:3128"})
     with pytest.raises(CaseError, match="could not be checked from this machine"):
         osaimport.public_addresses("https://images.example/a.png")
+
+
+
+def test_a_bug_in_planning_an_event_is_not_passed_off_as_an_unreadable_field(client, offline, monkeypatch):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+
+    def broken(*args, **kwargs):
+        raise KeyError("a bug, not a field")
+
+    case = Case.open(cid)
+    token = osaimport.open_import(case, "feed.osa.json")
+    osaimport.stage_document(case, token, json.dumps(osa.document([osa.event()], [osa.source(digest=digest)])).encode())
+    monkeypatch.setattr(osaimport, "_plan_event", broken)
+    with pytest.raises(KeyError, match="a bug"):
+        osaimport.preview(case, token)
