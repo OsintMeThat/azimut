@@ -1282,6 +1282,8 @@ def test_a_field_nested_past_the_limit_is_refused_and_inspect_still_reads_the_fi
     assert reasons[2] == f"Not read: a source it cites nests deeper than {osaimport.MAX_DEPTH} levels"
     done = osa.commit(client, cid, token, [osa.EVENT, past["id"]])
     assert [one["event"] for one in done["landed"]] == [osa.EVENT]
+    # asked for by its id, the event it could not read says why, as the preview did
+    assert done["left"] == [{"event": past["id"], "reason": reasons[1], "links": []}]
     for route, params in ((f"/api/cases/{cid}/inspect/work", {"path": path}), (f"/api/cases/{cid}/inspect/works", {})):
         res = client.get(route, params=params)
         assert res.status_code == 200, res.text

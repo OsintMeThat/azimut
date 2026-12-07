@@ -761,6 +761,8 @@ class Plan:
     footage: Footage | None = None
     video: str = ""
     scene: dict[str, Any] | None = None
+    #: The id an unreadable event gives, as written, for a commit asking for it by that id.
+    said_id: str = ""
 
 
 def _moments_on(event: Event, source: str) -> list[inspectwork.Moment]:
@@ -799,7 +801,9 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
 
 def _unreadable(raw: Any, why: str) -> Plan:
     title = _text(raw.get("title"), MAX_TITLE) if isinstance(raw, dict) else ""
-    return Plan({"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False, "reason": f"Not read: {why}"})
+    ident = raw.get("id") if isinstance(raw, dict) else None
+    row = {"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False, "reason": f"Not read: {why}"}
+    return Plan(row, said_id=ident.lower() if isinstance(ident, str) else "")
 
 
 def _row(event: Event, outcome: str, ready: bool, reason: str = "") -> dict[str, Any]:
@@ -1318,9 +1322,11 @@ def commit(case: Case, token: str, wanted: list[str]) -> dict[str, Any]:
             LOG.warning("an OSA event could not be landed", exc_info=True)
             left.append({"event": event.id, "reason": "It could not be landed", "links": []})
     known = {plan.event.id for plan in plans if plan.event is not None}
+    # an event in the document it could not read answers why, as the preview said it
+    unread = {plan.said_id: plan.row["reason"] for plan in plans if plan.event is None and plan.said_id}
     for unknown in dict.fromkeys(str(one).lower() for one in wanted):
         if unknown not in known:
-            left.append({"event": unknown, "reason": "Not in this import", "links": []})
+            left.append({"event": unknown, "reason": unread.get(unknown, "Not in this import"), "links": []})
     return {"landed": landed, "left": left}
 
 
