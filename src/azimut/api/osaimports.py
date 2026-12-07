@@ -18,6 +18,7 @@ on the analyst's press too (``POST /scenes/{draft}/osa-pictures``).
 
 from __future__ import annotations
 
+import logging
 import shutil
 from typing import Any, BinaryIO
 
@@ -36,6 +37,7 @@ from .cases import get_case
 from .inspect import say_geolocating
 
 router = APIRouter(prefix="/api", tags=["osa-imports"])
+LOG = logging.getLogger(__name__)
 
 #: Where an uploaded file is written while it is read, inside the import's staging directory.
 UPLOAD = "upload.part"
@@ -95,33 +97,44 @@ def _copy(source: BinaryIO, case: Case, token: str) -> Any:
 @router.post("/cases/{case_id}/osa-imports")
 async def start_import(case_id: str, request: Request) -> dict[str, Any]:
     """Stage an OSA document and answer its preview. The body is the document itself as
-    JSON, or a form whose ``file`` is a ``.osa.json`` or a ``.osa.zip``. Nothing enters
+    JSON (``application/json`` or any ``+json`` type, such as ``application/vnd.osa+json``),
+    or a form whose ``file`` is a ``.osa.json`` or a ``.osa.zip``. Nothing enters
     the case and nothing is fetched."""
     case = get_case(case_id)
     kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if kind == "application/json":
+    if kind == "application/json" or (kind.startswith("application/") and kind.endswith("+json")):
         raw = await _body(request, osaimport.MAX_DOCUMENT_BYTES)
         token = osaimport.open_import(case, "document")
-        try:
-            await run_in_threadpool(osaimport.stage_document, case, token, raw)
-        except CaseError as exc:
-            proofimport.discard(case, token)
-            raise _refused(exc) from exc
-    elif kind == "multipart/form-data":
+        return await _staged(case, token, lambda: osaimport.stage_document(case, token, raw))
+    if kind == "multipart/form-data":
         async with request.form(max_files=1, max_fields=2) as form:
             upload = form.get("file")
             if not isinstance(upload, UploadFile):
                 raise HTTPException(status_code=422, detail="send the document as the form's file")
             token = osaimport.open_import(case, upload.filename or "")
-            try:
-                staged = await run_in_threadpool(_copy, upload.file, case, token)
-                await run_in_threadpool(osaimport.stage_upload, case, token, staged)
-            except CaseError as exc:
-                proofimport.discard(case, token)
-                raise _refused(exc) from exc
-    else:
-        raise HTTPException(status_code=415, detail="send an OSA document as JSON, or as a file")
-    return {"token": token, "preview": osaimport.preview(case, token)}
+            received = upload.file
+
+            def stage() -> None:
+                osaimport.stage_upload(case, token, _copy(received, case, token))
+
+            return await _staged(case, token, stage)
+    raise HTTPException(status_code=415, detail="send an OSA document as JSON, or as a file")
+
+
+async def _staged(case: Case, token: str, stage: Any) -> dict[str, Any]:
+    """Stage a document and read its preview, or refuse it with a sentence and leave no
+    staging behind: a document is somebody else's file, and nothing in it answers a crash."""
+    try:
+        await run_in_threadpool(stage)
+        preview = await run_in_threadpool(osaimport.preview, case, token)
+    except CaseError as exc:
+        proofimport.discard(case, token)
+        raise _refused(exc) from exc
+    except Exception as exc:
+        proofimport.discard(case, token)
+        LOG.warning("an OSA document could not be read", exc_info=True)
+        raise HTTPException(status_code=400, detail="that document cannot be read") from exc
+    return {"token": token, "preview": preview}
 
 
 @router.get("/cases/{case_id}/osa-imports/{token}")
@@ -139,6 +152,9 @@ def fetch(case_id: str, token: str, body: FetchIn) -> dict[str, str]:
     _open(case, token)
     try:
         osaimport.source_of(case, token, body.source, body.url)
+        # the downloaders follow their own redirects; the address the document hands
+        # them is at least one on the internet, never this machine or its network
+        osaimport.public_addresses(body.url)
     except CaseError as exc:
         raise _refused(exc) from exc
     stage = proofimport.staging_dir(case, token)

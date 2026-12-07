@@ -16,8 +16,9 @@
    *
    * A geolocation imported onto the scene in OSA (`engine/osaimport.py`) is listed folded,
    * under Their geolocation: who answers for it, how sure they were, when they say it
-   * happened, their reasoning and their proof pictures, full size on a press. A picture
-   * they only link is fetched on the analyst's press, never on opening.
+   * happened, their reasoning and their proof pictures, full size on a press. Pictures of
+   * an event whose sources are graphic, or not said not to be, stay behind a press under
+   * one line saying so. A picture they only link is fetched on a press, never on opening.
    */
   import { onDestroy, tick, untrack } from 'svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -121,15 +122,20 @@
   });
   const drawnUrl = (id) => drawn.find((one) => one.id === id)?.url ?? '';
 
+  // their pictures stay behind a press while their sources are graphic, or not said not to be
+  let shownGraphic = $state(new Set());
+
   // ← and → walk every picture the list shows, in its order.
   const shown = $derived([
     ...(picture ? [{ key: picture.path, path: picture.path, kind: 'image', name: picture.title }] : []),
     ...captures.map((c) => ({ key: c.path, path: c.path, kind: 'image', name: c.title })),
     ...frames.filter((f) => f.path).map((f) => ({ key: f.path, path: f.path, kind: 'image', name: preciseClock(f.time) })),
     ...collages.filter((c) => c.path).map((c) => ({ key: c.path, path: c.path, kind: 'image', name: c.title })),
-    ...theirs.flatMap((card) =>
-      card.pictures.filter((p) => p.path).map((p) => ({ key: p.path, path: p.path, kind: 'image', name: p.credit || card.title })),
-    ),
+    ...theirs
+      .filter((card) => card.graphic === 'no' || shownGraphic.has(card.event))
+      .flatMap((card) =>
+        card.pictures.filter((p) => p.path).map((p) => ({ key: p.path, path: p.path, kind: 'image', name: p.credit || card.title })),
+      ),
   ]);
 
   // a picture their proof only links, fetched on a press and kept with the work
@@ -283,7 +289,13 @@
                 <p class="sure">{WHEN[when.role] ?? 'Happened'} {when.value}{when.confidence ? ` (${when.confidence})` : ''}</p>
               {/each}
               {#if card.text}<p class="text" dir="auto">{card.text}</p>{/if}
-              {#if card.pictures.length}
+              {#if card.pictures.length && card.graphic !== 'no' && !shownGraphic.has(card.event)}
+                <p class="graphic" data-testid="their-graphic">
+                  <Icon name="alert" size={12} />
+                  {card.graphic === 'yes' ? 'Their sources show death, injury or remains.' : 'Their sources do not say whether they are graphic.'}
+                  <button class="link" onclick={() => (shownGraphic = new Set(shownGraphic).add(card.event))}>Show their pictures</button>
+                </p>
+              {:else if card.pictures.length}
                 <ul class="tiles">
                   {#each card.pictures as shot (shot.at)}
                     <li class="tile">
@@ -532,6 +544,21 @@
     overflow-wrap: anywhere;
     max-height: 8.5em;
     overflow-y: auto;
+  }
+  .their .graphic {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-2);
+  }
+  .their .graphic .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
   }
   .their .links {
     display: flex;

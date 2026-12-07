@@ -72,6 +72,11 @@ describe('the case’s marks on a capture', () => {
     expect(marks.at(-1)).toMatchObject({ kind: 'lead', n: 2, x: 60, y: 120, colour: '#4a93cc' });
   });
 
+  it('paints an imported lead the analyst has not moved outlined, as the map draws it', () => {
+    const marks = paint({ leads: [{ id: 'a', n: 1, lat: 160, lon: 130, theirs: true }, { id: 'b', n: 2, lat: 161, lon: 131 }], leadColour: '#ff5252' });
+    expect(marks.map((mark) => mark.hollow)).toEqual([true, false]);
+  });
+
   it('skips a point the screen shows nowhere, as one behind the relief', () => {
     expect(paint({ saved: [place('Hidden', 150, 120)], project: () => null })).toEqual([]);
   });

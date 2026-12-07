@@ -295,6 +295,39 @@ describe('what the scene gathered, and the links', () => {
     await settle();
   }
 
+  it('shows their geolocation folded, its graphic pictures behind a press, and fetches a linked one on the press', async () => {
+    const THEIRS = {
+      event: 'e1', title: 'Strike', tool: 'ubi', authors: [{ name: 'analyst_a' }], origin: '', confidence: 'certain',
+      time: [], text: 'The water tower matches.', links: [], graphic: 'unknown',
+      pictures: [{ at: 0, path: '.inspect/convoy.osa/0123456789abcdef.png' }, { at: 1, url: 'https://images.example/b.png' }],
+    };
+    const IMPORTED = { ...LEAD, role: 'landmark', label: 'Water tower', theirs: true };
+    answers.set('GET /api/cases/c1/geolocating', { geolocating: { ...SCENE, leads: [IMPORTED] } });
+    answers.set('GET /api/cases/c1/geolocating/gathered', { ...GATHERED, leads: [IMPORTED], osa: [THEIRS] });
+    await show();
+    target.querySelector('[data-testid="geolocating-count"]').click();
+    await settle();
+    const list = panel();
+    // an imported lead says its role and its name, and is drawn outlined
+    expect(list.querySelector('.lead .role').textContent).toBe('landmark · Water tower');
+    expect(list.querySelector('.lead .num').classList.contains('hollow')).toBe(true);
+    const theirs = list.querySelector('[data-testid="their-geolocation"]');
+    expect(theirs.textContent).toContain('From ubi · analyst_a');
+    // nobody said their sources are not graphic: one line, and the pictures behind a press
+    expect(theirs.querySelector('[data-testid="their-graphic"]').textContent).toContain('do not say whether they are graphic');
+    expect(theirs.querySelector('.tiles')).toBeNull();
+    [...theirs.querySelectorAll('button')].find((b) => b.textContent === 'Show their pictures').click();
+    flushSync();
+    expect(theirs.querySelector('.tiles img').getAttribute('src')).toBe('/files/c1/.inspect/convoy.osa/0123456789abcdef.png');
+
+    // the one they only link is fetched on its press, never before
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([]);
+    answers.set('POST /api/cases/c1/scenes/sc_1/osa-pictures', { osa: [THEIRS] });
+    theirs.querySelector('button[title="Fetch their picture from its address"]').click();
+    await settle();
+    expect(calls).toContain('POST /api/cases/c1/scenes/sc_1/osa-pictures');
+  });
+
   it('counts the scene’s leads beside what the map and the video gave it, only when it has some', async () => {
     answers.set('GET /api/cases/c1/geolocating', { geolocating: SCENE });
     await show();

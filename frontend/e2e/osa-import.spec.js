@@ -53,8 +53,8 @@ async function caseWithImport(page) {
       return json(route, {
         token: `t${server.staged}`,
         preview: {
-          document: { name: 'feed.osa.zip', version: '0.5.0', newer: false, producer: { tool: 'ubi', version: '0.1' }, package: true, events: 1 },
-          events, counts: {}, ready: events.filter((e) => e.ready).length,
+          document: { name: 'feed.osa.zip', version: '0.5.0', newer: false, producer: { tool: 'ubi', version: '0.1' }, events: 1 },
+          events,
         },
       });
     }
@@ -85,7 +85,7 @@ async function caseWithImport(page) {
         osa: [{
           event: EVENT, title: 'Strike on a depot', tool: 'ubi', authors: [{ name: 'analyst_a' }], origin: '',
           confidence: 'certain', radius_m: 50, time: [{ value: '2026-03-14', role: 'occurred' }],
-          text: 'The water tower and the rail spur match.', links: [], imported_at: 'now',
+          text: 'The water tower and the rail spur match.', links: [], graphic: 'unknown',
           pictures: [{ at: 0, path: PICTURE, credit: '© Them' }],
         }],
       });
@@ -137,7 +137,7 @@ test('a dropped OSA package lands as leads to check, with their proof picture, a
   await page.locator('.geo-pill').getByTestId('geolocating-count').click();
   const list = page.getByTestId('gathered-panel');
   await expect(list).toContainText('location ± 50 m');
-  await expect(list).toContainText('Water tower');
+  await expect(list).toContainText('landmark · Water tower');
   await expect(list.locator('.num.hollow')).toHaveCount(2);
 
   // their geolocation, folded, and their proof picture full size
@@ -145,6 +145,8 @@ test('a dropped OSA package lands as leads to check, with their proof picture, a
   const theirs = list.getByTestId('their-geolocation');
   await expect(theirs).toContainText('From ubi · analyst_a');
   await expect(theirs).toContainText('The water tower and the rail spur match.');
+  await expect(theirs.getByTestId('their-graphic')).toContainText('do not say whether they are graphic');
+  await theirs.getByRole('button', { name: 'Show their pictures' }).click();
   await theirs.getByRole('button', { name: 'Open their proof picture' }).click();
   await expect(page.locator(`img[src$="${PICTURE.split('/').pop()}"]`).last()).toBeVisible();
   await page.keyboard.press('Escape');

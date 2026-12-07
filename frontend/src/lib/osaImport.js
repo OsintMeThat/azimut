@@ -96,10 +96,11 @@ export function fromLine(imported) {
 
 const ROLE_WORDS = { location: 'location', camera: 'camera', landmark: 'landmark', candidate: 'candidate' };
 
-/** What an imported lead is, in a few words: its name or its role, and how wide its place is. */
+/** What an imported lead is, in a few words: its role, its name, whether its own authors
+ *  ruled the place out, and how wide the place is ("landmark · Water tower"). */
 export function leadWords(lead) {
   if (!lead?.role) return '';
-  const what = lead.label || ROLE_WORDS[lead.role] || '';
+  const what = [ROLE_WORDS[lead.role] ?? '', lead.label ?? '', lead.refuted ? 'ruled out' : ''].filter(Boolean).join(' · ');
   const wide = Number.isFinite(lead.radius_m) ? ` ± ${formatMetres(lead.radius_m)}` : '';
   return `${what}${wide}`;
 }

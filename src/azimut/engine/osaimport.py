@@ -45,26 +45,34 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import logging
+import lzma
 import math
 import re
 import shutil
+import socket
+import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlsplit
 
-from PIL import Image
+import httpx
 
 from .. import layout
 from ..workspace import CaseError, _new_id
-from . import filescreen, geolocate, inspectwork, proofimport
+from . import artifacts, filescreen, geolocate, inspectwork, proofimport
 from . import media as media_engine
 from . import scenes as scenes_engine
+from .tiles import USER_AGENT
 
 if TYPE_CHECKING:
     from ..workspace import Case
+
+LOG = logging.getLogger(__name__)
 
 #: The kind of import a staging directory holds (`proofimport.open_import`).
 KIND = "osa"
@@ -95,6 +103,17 @@ MAX_AUTHORS = 10
 MAX_TIMES = 20
 MAX_LINKS = 10
 MAX_CARD_TEXT = 4000
+#: How deeply an event and the sources it cites may nest. Kept on a scene, they are read
+#: back with every Inspect work, and a work nested past what its answer can serialize
+#: would leave that file's work unreadable: no field OSA writes nests past a few levels.
+MAX_DEPTH = 32
+
+#: What a corrupt, encrypted or truncated package raises as it is read: refused, never
+#: answered as a crash. `RuntimeError` is an encrypted member asking for a password.
+UNREADABLE_ZIP = (
+    zipfile.BadZipFile, zipfile.LargeZipFile, OSError, NotImplementedError, RuntimeError,
+    EOFError, zlib.error, lzma.LZMAError, ValueError,
+)
 
 #: The OSA versions this reads. A newer 0.x is read too, and the preview says so.
 READ_MINORS = (5, 6)
@@ -105,8 +124,8 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: Azimut's own extension: the moments of a video a geolocation is about, in seconds,
 #: on the event's citation of that source (written by the export too).
 MOMENTS = "azimut:moments"
-#: Azimut's own extension: the further points a proof concludes on, ``{lat, lng, label?}``,
-#: one with ``pov: true`` being the camera of a proof with no footage to cite.
+#: Azimut's own extension, on the event: the further points a proof concludes on,
+#: ``{lat, lng, label?}``, one with ``pov: true`` the camera of a proof with no footage to cite.
 POINTS = "azimut:points"
 #: Which cited source is the footage first: what shows the act, then what is not
 #: assessed, then its consequences, then the rest.
@@ -159,8 +178,14 @@ def _object(value: Any) -> dict[str, Any]:
 
 
 def _web(url: Any) -> str:
-    """An address worth showing as a link or fetching: http or https, or ""."""
-    return url.strip() if isinstance(url, str) and len(url) <= 4000 and media_engine.is_address(url) else ""
+    """An address worth showing as a link or fetching: http or https, or "". One that does
+    not even parse (``http://[::1``) is no address, never an error."""
+    if not isinstance(url, str) or len(url) > 4000:
+        return ""
+    try:
+        return url.strip() if media_engine.is_address(url) else ""
+    except ValueError:
+        return ""
 
 
 # -- reading a document ----------------------------------------------------------------
@@ -171,10 +196,11 @@ class Document:
     version: str
     newer: bool
     producer: dict[str, str]
-    created_at: str
     license: str
     events: list[Any]
     sources: dict[str, dict[str, Any]]
+    #: Each cited source's shape, judged once per document however many events cite it.
+    faults: dict[str, str | None] = field(default_factory=dict)
 
 
 def read_document(raw: bytes) -> Document:
@@ -187,6 +213,8 @@ def read_document(raw: bytes) -> Document:
         data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise CaseError("that file is not JSON") from exc
+    except RecursionError as exc:
+        raise CaseError("that document is nested too deeply to read") from exc
     schema = data.get("$schema") if isinstance(data, dict) else None
     found = SCHEMA.match(schema) if isinstance(schema, str) else None
     if not isinstance(data, dict) or found is None:
@@ -207,7 +235,6 @@ def read_document(raw: bytes) -> Document:
         version=f"0.{minor}.{found.group(2)}",
         newer=minor > READ_MINORS[-1],
         producer={"tool": _text(producer.get("tool"), 64), "version": _text(producer.get("version"), 64)},
-        created_at=_text(data.get("created_at"), 64),
         license=_text(data.get("license"), 400),
         events=events,
         sources=sources,
@@ -252,10 +279,42 @@ def _moments(value: Any) -> list[inspectwork.Moment] | None:
     return inspectwork.scene_moments(time)
 
 
+def _shape_fault(value: Any) -> str | None:
+    """Why a JSON value cannot be kept, judged by its shape before its bytes, or None.
+
+    Walked without recursion, so no depth can make the walk run out of stack, and under a
+    budget of nodes: a value of more nodes than `MAX_RECORD_BYTES` cannot fit in that many
+    bytes, so the walk stops there rather than visit millions of them."""
+    seen = 0
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        children: Any = item.values() if isinstance(item, dict) else item
+        if level > MAX_DEPTH:
+            return f"nests deeper than {MAX_DEPTH} levels"
+        for child in children:
+            seen += 1
+            if seen > MAX_RECORD_BYTES:
+                return f"is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)"
+            if isinstance(child, (dict, list)):
+                stack.append((child, level + 1))
+    return None
+
+
+def _source_fault(document: Document, source_id: str) -> str | None:
+    """A cited source's shape fault, judged once per document."""
+    if source_id not in document.faults:
+        document.faults[source_id] = _shape_fault(document.sources[source_id])
+    return document.faults[source_id]
+
+
 def read_event(raw: Any, document: Document) -> Event:
     """One event, read as far as a lead needs, or `Unreadable` with why."""
     if not isinstance(raw, dict):
         raise Unreadable("it is not an object")
+    fault = _shape_fault(raw)
+    if fault:
+        raise Unreadable(f"it {fault}")
     ident = raw.get("id")
     ident = ident.lower() if isinstance(ident, str) else ""
     if not UUID.match(ident):
@@ -274,11 +333,12 @@ def read_event(raw: Any, document: Document) -> Event:
     if radius is not None:
         place["radius_m"] = radius
     proof = _object(raw.get("proof"))
-    # Azimut's own points (`azimut:points`), kept on the event or its proof: a camera with
-    # no footage to cite reads as one of their camera points, the rest as places concluded on
+    # Azimut's own points (`azimut:points`), on the event where its export writes them: a
+    # camera with no footage to cite reads as one of their camera points, the rest as
+    # places concluded on
     ours = [
         {**one, "role": "camera" if one.get("pov") is True else "location"}
-        for one in [*_list(raw.get(POINTS)), *_list(proof.get(POINTS))] if isinstance(one, dict)
+        for one in _list(raw.get(POINTS)) if isinstance(one, dict)
     ]
     points = [place, *_points([*_list(proof.get("points")), *ours])]
     cited: list[dict[str, Any]] = []
@@ -286,13 +346,19 @@ def read_event(raw: Any, document: Document) -> Event:
         source_id = citation.get("id") if isinstance(citation, dict) else None
         if not isinstance(source_id, str) or not source_id:
             continue
-        role = citation.get("role") if citation.get("role") in ROLE_ORDER else ""
+        role = citation.get("role")
+        role = role if isinstance(role, str) and role in ROLE_ORDER else ""
         cited.append({"id": source_id.lower(), "role": role, "moments": _moments(citation.get(MOMENTS))})
     if not cited:
         raise Unreadable("it cites no source")
     authors = _authors(raw)
     origin = _object(raw.get("origin"))
-    sources = [document.sources[c["id"]] for c in cited if c["id"] in document.sources]
+    known = [c["id"] for c in cited if c["id"] in document.sources]
+    for source_id in known:
+        fault = _source_fault(document, source_id)
+        if fault:
+            raise Unreadable(f"a source it cites {fault}")
+    sources = [document.sources[source_id] for source_id in known]
     event = Event(
         id=ident,
         title=title,
@@ -309,19 +375,30 @@ def read_event(raw: Any, document: Document) -> Event:
         raw=raw,
         sources=sources,
     )
-    kept = json.dumps({"event": raw, "sources": sources}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    try:
+        kept = json.dumps({"event": raw, "sources": sources}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        # what the event says, without when it says it changed: a producer that moves
+        # `updated_at` with anything (Azimut's own export does) changes nothing by it
+        said = json.dumps(
+            {"event": {k: v for k, v in raw.items() if k != "updated_at"}, "sources": sources},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
+    except (RecursionError, ValueError, TypeError) as exc:
+        raise Unreadable("it is nested too deeply to keep") from exc
     if len(kept.encode("utf-8")) > MAX_RECORD_BYTES:
         raise Unreadable(f"it is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)")
-    event.digest = hashlib.sha256(kept.encode("utf-8")).hexdigest()
+    event.digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
     return event
 
 
 def _points(raw: list[Any]) -> list[dict[str, Any]]:
     """The points of their proof that become leads, each with the key an import finds it by
-    again: its role and its name when that names one point of the role, else its rank
-    among that role's points. OSA gives a point no id, and a position would shift every
-    key after a point taken out. A place concluded on beside the first (`azimut:points`)
-    is keyed ``location:<name or rank>``, apart from the event's own ``location``."""
+    again: ``<role>:<name>`` when its whole name names one point of the role, else
+    ``<role>#<rank>`` among that role's points no name tells apart, two spellings no name
+    and no rank share.
+    OSA gives a point no id; a re-import matches a ranked point by its exact place first
+    (`_rekeyed`), so taking one out does not shift the others. A place concluded on beside
+    the first (`azimut:points`) is a ``location`` point keyed apart from the event's own."""
     read: list[dict[str, Any]] = []
     for point in raw:
         if not isinstance(point, dict) or point.get("role") not in (*POINT_ROLES, "location"):
@@ -340,9 +417,12 @@ def _points(raw: list[Any]) -> list[dict[str, Any]]:
             names[(one["role"], one["label"])] = names.get((one["role"], one["label"]), 0) + 1
     ranks: dict[str, int] = {}
     for one in read:
+        if "label" in one and names[(one["role"], one["label"])] == 1:
+            one["key"] = f"{one['role']}:{one['label']}"
+            continue
+        # ranked among the points of its role a name does not tell apart
         ranks[one["role"]] = ranks.get(one["role"], 0) + 1
-        named = "label" in one and names[(one["role"], one["label"])] == 1
-        one["key"] = f"{one['role']}:{one['label'][:48] if named else ranks[one['role']]}"
+        one["key"] = f"{one['role']}#{ranks[one['role']]}"
     return read
 
 
@@ -422,7 +502,7 @@ def stage_upload(case: Case, token: str, path: Path) -> None:
                 found = PACKAGE_FILE.match(info.filename)
                 if found and not info.is_dir() and found.group(1) not in members:
                     members[found.group(1)] = {"name": info.filename, "size": int(info.file_size)}
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, NotImplementedError) as exc:
+    except UNREADABLE_ZIP as exc:
         raise CaseError("that package cannot be read") from exc
     stage_document(case, token, raw)
     draft["package"] = {"members": members}
@@ -554,15 +634,38 @@ def _case_file(case: Case, entity: dict[str, Any] | None) -> tuple[str, str] | N
     return (path, kind) if kind in ("image", "video") else None
 
 
+def _footage_order(event: Event, document: Document) -> list[str]:
+    """The cited sources footage is looked for in, by id. What the event itself says was
+    filmed comes first and alone: the source its moments are on (`azimut:moments`), the
+    one an ``observed`` time names, the one its camera point stood for. Without any of
+    those, every source in role order. Imagery from orbit is never footage."""
+    usable = [
+        c["id"] for c in event.cited
+        if (source := document.sources.get(c["id"])) is not None and _inspectable(source)
+        and source.get("capture_device") != "satellite"
+    ]
+    named = [c["id"] for c in event.cited if c["moments"]]
+    named += [
+        t["source"].lower() for t in _list(event.raw.get("time"))
+        if isinstance(t, dict) and t.get("role") == "observed" and isinstance(t.get("source"), str)
+    ]
+    named += [
+        p["source"].lower() for p in _list(_object(event.raw.get("proof")).get("points"))
+        if isinstance(p, dict) and p.get("role") == "camera" and isinstance(p.get("source"), str)
+    ]
+    said = [one for one in dict.fromkeys(named) if one in usable]
+    if said:
+        return said
+    order = {c["id"]: ROLE_ORDER.get(c["role"], 1) for c in event.cited}
+    return sorted(usable, key=lambda one: order.get(one, 1))
+
+
 def _footage(case: Case, event: Event, document: Document, draft: dict[str, Any]) -> Footage:
     """Which file the event is geolocated on, and how far the import holds it."""
     held, members = _held(draft), _members(draft)
     linked: Footage | None = None
-    for citation in sorted(event.cited, key=lambda c: ROLE_ORDER.get(c["role"], 1)):
-        source = document.sources.get(citation["id"])
-        if source is None or not _inspectable(source):
-            continue
-        sid = citation["id"]
+    for sid in _footage_order(event, document):
+        source = document.sources[sid]
         for digest in _digests(source):
             found = _case_file(case, case.find_entity(attr="sha256", value=digest))
             if found:
@@ -680,6 +783,8 @@ class Plan:
     footage: Footage | None = None
     video: str = ""
     scene: dict[str, Any] | None = None
+    #: The id an unreadable event gives, as written, for a commit asking for it by that id.
+    said_id: str = ""
 
 
 def _moments_on(event: Event, source: str) -> list[inspectwork.Moment]:
@@ -691,6 +796,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
     draft = _draft(case, token)
     document = _document(case, token)
     records = _records(case)
+    deleted = set(inspectwork.osa_deleted(inspectwork.subject_specs(case).values()))
     specs = scenes_engine.proof_specs(case)
     seen: set[str] = set()
     plans: list[Plan] = []
@@ -700,13 +806,26 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             if event.id in seen:
                 raise Unreadable("it appears twice in the file")
         except Unreadable as exc:
-            title = _text(raw.get("title"), MAX_TITLE) if isinstance(raw, dict) else ""
-            plans.append(Plan({"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False,
-                               "reason": f"Not read: {exc}"}))
+            plans.append(_unreadable(raw, str(exc)))
             continue
+        except (TypeError, ValueError, AttributeError, KeyError, RecursionError):
+            # a field shaped as nothing OSA writes: that event is refused, the rest read on
+            plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
+            continue
+        plan = _plan_event(case, event, document, draft, records, specs)
         seen.add(event.id)
-        plans.append(_plan_event(case, event, document, draft, records, specs))
+        if event.id in deleted and event.id not in records and plan.row["ready"]:
+            # its scene was deleted by the analyst: offered again, never brought back unasked
+            plan.row.update(ticked=False, reason="You deleted it")
+        plans.append(plan)
     return document, draft, plans
+
+
+def _unreadable(raw: Any, why: str) -> Plan:
+    title = _text(raw.get("title"), MAX_TITLE) if isinstance(raw, dict) else ""
+    ident = raw.get("id") if isinstance(raw, dict) else None
+    row = {"id": "", "title": title, "outcome": UNREADABLE, "ready": False, "ticked": False, "reason": f"Not read: {why}"}
+    return Plan(row, said_id=ident.lower() if isinstance(ident, str) else "")
 
 
 def _row(event: Event, outcome: str, ready: bool, reason: str = "") -> dict[str, Any]:
@@ -777,22 +896,15 @@ def preview(case: Case, token: str) -> dict[str, Any]:
     Read-only and offline: it downloads nothing and writes nothing to the case."""
     document, draft, plans = _plan(case, token)
     rows = [plan.row for plan in plans]
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
     return {
         "document": {
             "name": str(draft.get("name") or ""),
             "version": document.version,
             "newer": document.newer,
             "producer": document.producer,
-            "created_at": document.created_at,
-            "package": bool(draft.get("package")),
             "events": len(rows),
         },
         "events": rows,
-        "counts": counts,
-        "ready": sum(1 for row in rows if row["ready"]),
     }
 
 
@@ -817,17 +929,20 @@ def _unpack(case: Case, token: str, member: dict[str, Any], digest: str, into: P
                         return False
                     hasher.update(chunk)
                     out.write(chunk)
-    except (KeyError, zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError):
+    except (KeyError, *UNREADABLE_ZIP):
         return False
     return hasher.hexdigest() == digest
 
 
-def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> tuple[str, str]:
-    """Bring the event's footage into the case and answer its path and kind."""
+def _file_footage(
+    case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document
+) -> tuple[str, str, bool]:
+    """Bring the event's footage into the case and answer its path, its kind, and whether
+    it was filed now rather than found in the case."""
     footage = plan.footage
     assert footage is not None and plan.event is not None
     if footage.state == "case":
-        return footage.path, footage.kind
+        return footage.path, footage.kind, False
     source = document.sources[footage.source]
     stage = _stage(case, token)
     if footage.state == "held":
@@ -838,7 +953,7 @@ def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, doc
             same = _case_file(case, case.find_entity(attr="sha256", value=str(held.get("sha256") or "")))
             if same is None:
                 raise CaseError("its footage is no longer held")
-            return same
+            return (*same, False)
         filed = media_engine.import_produced_file(case, path, path.name, dict(held.get("source") or {}), by=BY)
     else:
         digest = _digests(source)[0]
@@ -864,7 +979,7 @@ def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, doc
     found = _case_file(case, case.get_entity(filed["entity"]["id"]))
     if found is None:
         raise CaseError("its footage is not a picture or a video")
-    return rel, found[1]
+    return rel, found[1], not filed.get("duplicate")
 
 
 def _pictures_of(raw: dict[str, Any]) -> list[dict[str, Any]]:
@@ -872,15 +987,22 @@ def _pictures_of(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return [m if isinstance(m, dict) else {} for m in media][:MAX_PICTURES]
 
 
-def _keep_picture(folder: Path, data: bytes) -> str | None:
-    """Keep one proof picture in a work's folder, as a proof keeps a published one
-    (`proofimport.published_asset`), and answer its name; None when it is no picture."""
+def _picture(data: bytes) -> tuple[str, bytes] | None:
+    """How one proof picture is kept, as a proof keeps a published one
+    (`proofimport.published_asset`): its name and bytes, or None when it is no picture
+    Azimut keeps. A stranger's file that does not decode is left out, never a crash."""
     if len(data) > MAX_PICTURE_BYTES:
         return None
     try:
         name, kept, _natural = proofimport.published_asset(data)
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+    except Exception:
         return None
+    return name, kept
+
+
+def _keep_picture(folder: Path, picture: tuple[str, bytes]) -> str:
+    """Write one prepared picture into a work's folder, once, and answer its name."""
+    name, kept = picture
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
     if not target.exists():
@@ -890,30 +1012,52 @@ def _keep_picture(folder: Path, data: bytes) -> str | None:
     return name
 
 
-def _kept_pictures(
-    case: Case, token: str, draft: dict[str, Any], rel: str, event: Event, before: dict[str, Any] | None
-) -> list[str | None]:
-    """The proof pictures of an event the work keeps, by position in its ``proof.media``:
-    those it kept already, by their digest, then those the package carries."""
+#: One proof picture as prepared before anything is written: the name it is kept under
+#: already, or the name and bytes to keep, or nothing.
+Prepared = tuple[str | None, tuple[str, bytes] | None]
+
+
+def _earlier_pictures(case: Case, rel: str | None, before: dict[str, Any] | None) -> dict[str, str]:
+    """The pictures a work keeps for an event already, by their digest in its proof."""
+    if not before or rel is None:
+        return {}
     folder = inspectwork.osa_folder(case, rel)
     earlier: dict[str, str] = {}
-    if before:
-        for entry, name in zip(_pictures_of(before.get("event") or {}), before.get("pictures") or []):
-            digest = str(entry.get("sha256") or "").lower()
-            if digest and isinstance(name, str) and (folder / name).is_file():
-                earlier[digest] = name
-    members = _members(draft) if token else {}
-    kept: list[str | None] = []
+    for entry, name in zip(_pictures_of(_object(before.get("event"))), _list(before.get("pictures"))):
+        digest = str(entry.get("sha256") or "").lower()
+        if digest and isinstance(name, str) and (folder / name).is_file():
+            earlier[digest] = name
+    return earlier
+
+
+def _prepare_pictures(
+    case: Case, token: str, draft: dict[str, Any], event: Event, earlier: dict[str, str]
+) -> list[Prepared]:
+    """An event's proof pictures, by position in its ``proof.media``, read and checked
+    before any scene is written: those kept already by their digest, then those the
+    package carries, its bytes checked against the digest they are named by."""
+    members = _members(draft)
+    prepared: list[Prepared] = []
     for entry in _pictures_of(event.raw):
         digest = str(entry.get("sha256") or "").lower()
-        name = earlier.get(digest)
-        if name is None and DIGEST.match(digest) and digest in members:
+        if digest in earlier:
+            prepared.append((earlier[digest], None))
+            continue
+        picture = None
+        if DIGEST.match(digest) and digest in members:
             part = _stage(case, token) / f"{digest}.picture"
-            if _unpack(case, token, members[digest], digest, part, MAX_PICTURE_BYTES):
-                name = _keep_picture(folder, part.read_bytes())
-            part.unlink(missing_ok=True)
-        kept.append(name)
-    return kept
+            try:
+                if _unpack(case, token, members[digest], digest, part, MAX_PICTURE_BYTES):
+                    picture = _picture(part.read_bytes())
+            finally:
+                part.unlink(missing_ok=True)
+        prepared.append((None, picture))
+    return prepared
+
+
+def _write_pictures(case: Case, rel: str, prepared: list[Prepared]) -> list[str | None]:
+    folder = inspectwork.osa_folder(case, rel)
+    return [name if name else (_keep_picture(folder, picture) if picture else None) for name, picture in prepared]
 
 
 def _lead(point: dict[str, Any], event_id: str, n: int) -> dict[str, Any]:
@@ -925,11 +1069,14 @@ def _lead(point: dict[str, Any], event_id: str, n: int) -> dict[str, Any]:
     return lead
 
 
-def _said_points(event: Event) -> list[dict[str, Any]]:
-    return [{"key": p["key"], "lat": p["lat"], "lon": p["lon"]} for p in event.points]
+def _said_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"key": p["key"], "lat": p["lat"], "lon": p["lon"]} for p in points]
 
 
-def _new_record(event: Event, document: Document, source: str, pictures: list[str | None]) -> dict[str, Any]:
+def _new_record(
+    event: Event, document: Document, source: str, pictures: list[str | None],
+    points: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     record: dict[str, Any] = {
         "id": event.id,
         "source": source,
@@ -937,7 +1084,7 @@ def _new_record(event: Event, document: Document, source: str, pictures: list[st
         "imported_at": _now(),
         "producer": document.producer,
         "from": {"tool": event.tool, "authors": [a["name"] for a in event.authors][:3]},
-        "said": {"points": _said_points(event)},
+        "said": {"points": _said_points(event.points if points is None else points)},
         "pictures": pictures,
         "event": event.raw,
         "sources": event.sources,
@@ -981,13 +1128,49 @@ def _said_places(record: dict[str, Any]) -> dict[str, tuple[float, float]]:
     return out
 
 
+def _ranked(key: str, role: str) -> bool:
+    """Whether a key is a rank of this role (``candidate#2``), never a name holding a ``#``
+    (``candidate:Tower #9``)."""
+    return key.startswith(f"{role}#")
+
+
+def _rekeyed(points: list[dict[str, Any]], said: dict[str, tuple[float, float]]) -> list[dict[str, Any]]:
+    """The event's points keyed as the import knew them: a ranked point standing exactly
+    where a ranked point of its role stood last time takes that point's key, whatever its
+    rank now, and a ranked point whose key another took gets a rank no key holds yet."""
+    out = [dict(point) for point in points]
+    fixed = [False] * len(out)
+    adopted: set[str] = set()
+    for at, point in enumerate(out):
+        if not _ranked(point["key"], point["role"]):
+            fixed[at] = True
+            continue
+        for key, place in said.items():
+            if key not in adopted and _ranked(key, point["role"]) and place == (point["lat"], point["lon"]):
+                point["key"] = key
+                adopted.add(key)
+                fixed[at] = True
+                break
+    taken = {point["key"] for at, point in enumerate(out) if fixed[at]}
+    for at, point in enumerate(out):
+        if fixed[at]:
+            continue
+        if point["key"] in taken:
+            rank = 1
+            while f"{point['role']}#{rank}" in taken or f"{point['role']}#{rank}" in said:
+                rank += 1
+            point["key"] = f"{point['role']}#{rank}"
+        taken.add(point["key"])
+    return out
+
+
 def _close(a: tuple[float, float], b: tuple[float, float]) -> bool:
     return abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9
 
 
 def _refresh(
     scene: dict[str, Any], event: Event, before: dict[str, Any], record: dict[str, Any],
-    moments: list[inspectwork.Moment] | None,
+    moments: list[inspectwork.Moment] | None, points: list[dict[str, Any]],
 ) -> None:
     """Bring an event already on a scene up to date, the analyst's edits left as they are.
 
@@ -1001,7 +1184,7 @@ def _refresh(
     leads = inspectwork.clean_leads(scene.get("leads"))
     mine = {lead["osa"]["key"]: lead for lead in leads if (lead.get("osa") or {}).get("event") == event.id}
     keys = set()
-    for point in event.points:
+    for point in points:
         keys.add(point["key"])
         now = (point["lat"], point["lon"])
         was = said.get(point["key"])
@@ -1057,14 +1240,48 @@ def _said_moments(value: Any) -> list[inspectwork.Moment] | None:
 
 
 def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> dict[str, Any]:
+    """Land one event on its file, all of it or nothing of it: its pictures are read and
+    checked first, and a scene made for it goes again when what follows fails, with the
+    work it made. Footage it filed is a file of the case and stays: the reason says so."""
+    path, kind, filed = _file_footage(case, token, draft, plan, document)
+    try:
+        return _land_on(case, token, draft, plan, document, path, kind)
+    except CaseError as exc:
+        if filed:
+            raise CaseError(f"{exc}; its footage stays in Media") from exc
+        raise
+    except Exception as exc:
+        if not filed:
+            raise
+        LOG.warning("an OSA event could not be landed", exc_info=True)
+        raise CaseError("it could not be landed; its footage stays in Media") from exc
+
+
+def _forget_empty_work(case: Case, path: str) -> None:
+    """Take away a file's work a landing made and then emptied again, as if never made."""
+    found = inspectwork.find_work(case, path)
+    spec = (found or {}).get("spec") or {}
+    if found is None or spec.get("scenes") or spec.get("frames") or spec.get("marks"):
+        return
+    rel = layout.session_rel(str(found["name"]))
+    entity = case.find_entity(attr="spec", value=rel)
+    artifacts.delete(case, entity or {"type": inspectwork.WORK_TYPE, "attrs": {"spec": rel}})
+    if entity is not None:
+        case.remove_entity(entity["id"])
+
+
+def _land_on(
+    case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document, path: str, kind: str
+) -> dict[str, Any]:
     event, footage = plan.event, plan.footage
     assert event is not None and footage is not None
-    path, kind = _file_footage(case, token, draft, plan, document)
     moments = [] if kind == "image" else _moments_on(event, footage.source)
     landing = _landing(case, path, kind, moments, scenes_engine.proof_specs(case))
     if landing.outcome not in (NEW, ADDED):
         raise CaseError(landing.reason)
+    prepared = _prepare_pictures(case, token, draft, event, {})
     made = landing.scene is None
+    created = inspectwork.work_rel(case, path) is None
     if made:
         time = inspectwork.scene_time(moments)
         label = event.title[: inspectwork.MAX_SCENE_LABEL]
@@ -1075,19 +1292,25 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
     else:
         assert landing.scene is not None
         scene_id = landing.scene["id"]
+    written: list[str | None] = []
     rel = inspectwork.work_rel(case, path)
-    if rel is None:
-        raise CaseError("its file has no work to keep it in")
-    pictures = _kept_pictures(case, token, draft, rel, event, None)
-    record = _new_record(event, document, footage.source, pictures)
-    if made:
-        record["made"] = True
-        record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
-        record["said"]["moments"] = [dict(m) for m in moments]
     try:
-        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record))
-    except CaseError:
-        inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
+        if rel is None:
+            raise CaseError("its file has no work to keep it in")
+        written = _write_pictures(case, rel, prepared)
+        record = _new_record(event, document, footage.source, written)
+        if made:
+            record["made"] = True
+            record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
+            record["said"]["moments"] = [dict(m) for m in moments]
+        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record), bounded=True)
+    except BaseException:
+        if made:
+            inspectwork.remove_scenes(case, {scene_id})
+        if rel is not None:
+            inspectwork.drop_osa_pictures(case, rel, {p for p in written if p} - _still_kept(case, path))
+        if created:
+            _forget_empty_work(case, path)
         raise
     return _landed(path, scene, event, NEW if made else ADDED)
 
@@ -1105,13 +1328,21 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
     before = _record(plan.scene, event.id) or {}
     if rel is None:
         raise CaseError("its scene is no longer there")
-    pictures = _kept_pictures(case, token, draft, rel, event, before)
+    prepared = _prepare_pictures(case, token, draft, event, _earlier_pictures(case, rel, before))
     source = str(before.get("source") or "")
-    record = _new_record(event, document, source, pictures)
     kind = geolocate._kinds(case, [path]).get(path, "video")
     moments = _moments_on(event, source) if kind == "video" else None
-    scene = inspectwork.update_scene(case, path, scene_id, lambda s: _refresh(s, event, before, record, moments))
-    inspectwork.drop_osa_pictures(case, rel, {p for p in before.get("pictures") or [] if isinstance(p, str)} - _still_kept(case, path))
+    points = _rekeyed(event.points, _said_places(before))
+    pictures = _write_pictures(case, rel, prepared)
+    record = _new_record(event, document, source, pictures, points)
+    try:
+        scene = inspectwork.update_scene(
+            case, path, scene_id, lambda s: _refresh(s, event, before, record, moments, points), bounded=True
+        )
+    except BaseException:
+        inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
+        raise
+    inspectwork.drop_osa_pictures(case, rel, {p for p in _list(before.get("pictures")) if isinstance(p, str)} - _still_kept(case, path))
     return _landed(path, scene, event, UPDATE)
 
 
@@ -1146,6 +1377,16 @@ def commit(case: Case, token: str, wanted: list[str]) -> dict[str, Any]:
                 landed.append(_land_new(case, token, draft, plan, document))
         except CaseError as exc:
             left.append({"event": event.id, "reason": str(exc)[:1].upper() + str(exc)[1:], "links": []})
+        except Exception:
+            # one event that cannot land never takes the others, or the answer, with it
+            LOG.warning("an OSA event could not be landed", exc_info=True)
+            left.append({"event": event.id, "reason": "It could not be landed", "links": []})
+    known = {plan.event.id for plan in plans if plan.event is not None}
+    # an event in the document it could not read answers why, as the preview said it
+    unread = {plan.said_id: plan.row["reason"] for plan in plans if plan.event is None and plan.said_id}
+    for unknown in dict.fromkeys(str(one).lower() for one in wanted):
+        if unknown not in known:
+            left.append({"event": unknown, "reason": unread.get(unknown, "Not in this import"), "links": []})
     return {"landed": landed, "left": left}
 
 
@@ -1162,6 +1403,16 @@ def _times(raw: dict[str, Any]) -> list[dict[str, str]]:
                 **({"confidence": entry["confidence"]} if entry.get("confidence") in CONFIDENCES else {}),
             })
     return out[:MAX_TIMES]
+
+
+def _graphic(sources: list[Any]) -> str:
+    """Whether what an event cites shows death, injury or remains: ``yes`` when a source
+    says so, ``no`` only when every one says not, else ``unknown``, which OSA asks a
+    reader to warn on as it would on ``yes``."""
+    said = [source.get("graphic") for source in sources if isinstance(source, dict)]
+    if any(value is True for value in said):
+        return "yes"
+    return "no" if said and all(value is False for value in said) else "unknown"
 
 
 def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1204,7 +1455,7 @@ def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]
             "text": _text(proof.get("text"), MAX_CARD_TEXT),
             "pictures": pictures,
             "links": list(dict.fromkeys(links))[:MAX_LINKS],
-            "imported_at": str(record.get("imported_at") or ""),
+            "graphic": _graphic(_list(record.get("sources"))),
         }
         radius = _number(location.get("radius_m"), inspectwork.MAX_LEAD_RADIUS)
         if radius is not None and radius > 0:
@@ -1216,16 +1467,111 @@ def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]
 # -- a proof picture only linked, fetched on the analyst's press ------------------------
 
 
-def _public(url: str) -> bool:
-    """Whether an address names a host on the internet rather than this machine or its
-    network: a document from elsewhere does not get to make the app read those."""
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith(".localhost"):
-        return False
+#: How many redirects one fetch may take, each hop checked before it is followed.
+MAX_HOPS = 5
+FETCH_TIMEOUT = 20.0
+#: NAT64's prefixes, whose addresses carry an IPv4 one in their last 32 bits.
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+#: How a host's name becomes addresses: the system's resolver, which a test replaces.
+resolve: Callable[..., Any] = socket.getaddrinfo
+
+
+def _global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether an address is on the internet, an IPv4 one wrapped in IPv6 read as itself."""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return _global(address.ipv4_mapped)
+        if address.sixtofour is not None:
+            return _global(address.sixtofour)
+        if address.teredo is not None:
+            return _global(address.teredo[1])
+        if any(address in network for network in _NAT64):
+            return _global(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    return address.is_global and not address.is_multicast
+
+
+def public_addresses(url: str) -> list[str]:
+    """The addresses an http or https URL's host is reached at, refused unless every one
+    its name resolves to is on the internet: a document from elsewhere does not get to
+    make the app read this machine or its network. A short or numeric spelling of an
+    address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it.
+    Where only a proxy resolves names, the refusal says the address could not be checked
+    from this machine rather than that it does not exist."""
     try:
-        return ipaddress.ip_address(host).is_global
-    except ValueError:
-        return True  # a name, resolved by the request itself
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise CaseError("that address does not read") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise CaseError("that is not a web address")
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise CaseError("that address does not read") from exc
+    try:
+        infos = resolve(parts.hostname, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        if urllib.request.getproxies():
+            raise CaseError("that address could not be checked from this machine") from exc
+        raise CaseError("that address does not resolve") from exc
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    for info in infos:
+        try:
+            addresses.append(ipaddress.ip_address(str(info[4][0]).split("%")[0]))
+        except (ValueError, IndexError, TypeError):
+            continue
+    if not addresses or not all(_global(one) for one in addresses):
+        raise CaseError("that address is on this machine or its network")
+    return list(dict.fromkeys(str(one) for one in addresses))
+
+
+def fetch_public(url: str, limit: int, transport: httpx.BaseTransport | None = None) -> bytes:
+    """One GET of a page on the internet, bounded: every hop's host is resolved and
+    checked (`public_addresses`), the connection is made to an address checked, each in
+    turn until one answers, rather than resolved again, and redirects are followed here,
+    each checked the same way."""
+    current = httpx.URL(url)
+    with httpx.Client(
+        timeout=FETCH_TIMEOUT, follow_redirects=False, transport=transport, headers={"User-Agent": USER_AGENT}
+    ) as http:
+        for _hop in range(MAX_HOPS + 1):
+            name = current.raw_host.decode("ascii")
+            response = None
+            for address in public_addresses(str(current)):
+                request = http.build_request(
+                    "GET", current.copy_with(host=address), headers={"Host": current.netloc.decode("ascii")},
+                    extensions={"sni_hostname": name} if current.scheme == "https" else {},
+                )
+                try:
+                    response = http.send(request, stream=True)
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    continue  # that address does not answer: the next one the name gave
+                except httpx.HTTPError as exc:
+                    raise CaseError("that address could not be reached") from exc
+            if response is None:
+                raise CaseError("that address could not be reached")
+            try:
+                if response.is_redirect:
+                    current = current.join(response.headers.get("location") or "")
+                    continue
+                if response.status_code >= 400:
+                    raise CaseError(f"that address answered {response.status_code}")
+                declared = response.headers.get("content-length")
+                if declared and declared.isdigit() and int(declared) > limit:
+                    raise CaseError(f"that picture is over {limit // 1024 // 1024} MB")
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > limit:
+                        raise CaseError(f"that picture is over {limit // 1024 // 1024} MB")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+            except httpx.HTTPError as exc:
+                raise CaseError("that address could not be reached") from exc
+            finally:
+                response.close()
+    raise CaseError("that address redirects too many times")
 
 
 def fetch_picture(
@@ -1242,15 +1588,21 @@ def fetch_picture(
     if not 0 <= at < len(entries):
         raise CaseError("that picture is not in their proof")
     url = _web(entries[at].get("url"))
-    if not url or not _public(url):
+    if not url:
         raise CaseError("that picture has no address to fetch it from")
+    public_addresses(url)
     rel = inspectwork.work_rel(case, video)
     if rel is None:
         raise CaseError("that scene is no longer in its file's work")
-    data = (download or _download)(url, MAX_PICTURE_BYTES)
-    name = _keep_picture(inspectwork.osa_folder(case, rel), data)
-    if name is None:
+    data = (download or fetch_public)(url, MAX_PICTURE_BYTES)
+    # their picture is the one their proof names: other bytes at that address are refused
+    named = [d.lower() for d in (entries[at].get("sha256"), entries[at].get("original_sha256")) if isinstance(d, str)]
+    if named and hashlib.sha256(data).hexdigest() not in named:
+        raise CaseError("that address serves another picture than the one their proof names")
+    picture = _picture(data)
+    if picture is None:
         raise CaseError("that address does not serve a picture")
+    name = _keep_picture(inspectwork.osa_folder(case, rel), picture)
 
     def keep(s: dict[str, Any]) -> None:
         records = inspectwork.clean_osa(s.get("osa"))
@@ -1262,15 +1614,5 @@ def fetch_picture(
                 one["pictures"] = kept[: len(entries)]
         s["osa"] = records
 
-    updated = inspectwork.update_scene(case, video, draft_id, keep)
+    updated = inspectwork.update_scene(case, video, draft_id, keep, bounded=True)
     return {"osa": cards(case, video, updated)}
-
-
-def _download(url: str, limit: int) -> bytes:
-    from . import maplayers
-
-    try:
-        data, _name = maplayers.download(url, limit=limit)
-    except maplayers.LayerFetchError as exc:
-        raise CaseError(str(exc)) from exc
-    return data

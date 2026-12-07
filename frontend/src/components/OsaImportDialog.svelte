@@ -38,7 +38,14 @@
 
   const rows = $derived(preview?.events ?? []);
   const ticked = $derived(rows.filter((row) => row.ready && ticks[row.id]));
-  const linked = $derived(rows.filter((row) => row.footage?.state === 'linked' && !(pending[row.id] && 'percent' in pending[row.id])));
+  // one download a footage: two events filmed in one clip share it
+  const linked = $derived(
+    [...new Map(
+      rows
+        .filter((row) => row.footage?.state === 'linked' && !(pending[row.id] && 'percent' in pending[row.id]))
+        .map((row) => [row.footage.source, row]),
+    ).values()],
+  );
 
   // an event ticks by its own default the first time it is ready, and keeps the analyst's tick after
   const wasReady = new Set();
@@ -93,9 +100,13 @@
     }
   }
 
-  /** Download every linked footage, one after the other. */
+  /** Download every linked footage once, one after the other. */
   async function downloadAll() {
-    for (const row of linked) await download(row);
+    for (const row of linked) {
+      // an earlier download may have brought this one's footage too
+      const now = rows.find((one) => one.id === row.id);
+      if (now?.footage?.state === 'linked') await download(now);
+    }
   }
 
   let attaching = $state(null);
@@ -159,6 +170,10 @@
     return [doc.name || file?.name, tool, `${doc.events} event${doc.events === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   });
   const who = (row) => [row.tool ? `From ${row.tool}` : '', row.authors?.[0] ?? ''].filter(Boolean).join(' · ');
+  const brings = (row) =>
+    [`${row.leads} lead${row.leads === 1 ? '' : 's'}`, row.pictures ? `${row.pictures} proof picture${row.pictures === 1 ? '' : 's'}` : '']
+      .filter(Boolean)
+      .join(' · ');
 </script>
 
 <Modal title="Import geolocations" onclose={close} width="620px">
@@ -188,6 +203,7 @@
             <div class="body">
               <span class="title" dir="auto">{row.title || 'Untitled'}</span>
               {#if who(row)}<span class="who" dir="auto">{who(row)}</span>{/if}
+              {#if row.leads}<span class="who">{brings(row)}</span>{/if}
               {#if row.footage}
                 <span class="footage">
                   <Icon name={row.footage.kind === 'video' ? 'video' : 'image'} size={11} />

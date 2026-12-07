@@ -37,13 +37,15 @@ describe('the words an imported geolocation is shown with', () => {
     expect(fromLine([])).toBe('');
   });
 
-  it('names an imported lead by its label or its role, with how wide its place is', () => {
+  it('names an imported lead by its role and its name, with how wide its place is', () => {
     expect(leadWords({ n: 1, role: 'location', radius_m: 50 })).toBe('location ± 50 m');
-    expect(leadWords({ n: 3, role: 'landmark', label: 'Water tower' })).toBe('Water tower');
+    expect(leadWords({ n: 3, role: 'landmark', label: 'Water tower' })).toBe('landmark · Water tower');
     expect(leadWords({ n: 2, role: 'candidate', radius_m: 2500 })).toBe('candidate ± 2.5 km');
+    // a place its own authors ruled out says so
+    expect(leadWords({ n: 1, role: 'location', refuted: true })).toBe('location · ruled out');
     // the analyst's own lead says nothing more than its number
     expect(leadWords({ n: 4 })).toBe('');
-    expect(leadTitle({ n: 3, role: 'landmark', label: 'Water tower' }, 'drag to move')).toBe('Lead 3 · Water tower: drag to move');
+    expect(leadTitle({ n: 3, role: 'landmark', label: 'Water tower' }, 'drag to move')).toBe('Lead 3 · landmark · Water tower: drag to move');
     expect(leadTitle({ n: 4 }, 'drag to move')).toBe('Lead 4: drag to move');
   });
 

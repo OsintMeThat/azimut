@@ -29,8 +29,8 @@ const LINKED = {
 };
 const REFUTED = { ...ROW, id: 'e3', title: 'Ruled out', refuted: true, ticked: false };
 const preview = (events) => ({
-  document: { name: 'feed.osa.zip', version: '0.5.0', newer: false, producer: { tool: 'ubi', version: '0.1' }, package: true, events: events.length },
-  events, counts: {}, ready: events.filter((e) => e.ready).length,
+  document: { name: 'feed.osa.zip', version: '0.5.0', newer: false, producer: { tool: 'ubi', version: '0.1' }, events: events.length },
+  events,
 });
 
 let live = null;
@@ -80,6 +80,7 @@ describe('the preview', () => {
 
     const [first, second, third] = rows();
     expect(first.textContent).toContain('From ubi · analyst_a');
+    expect(first.textContent).toContain('4 leads · 1 proof picture');
     expect(first.textContent).toContain('In the case: clip');
     expect(first.textContent).toContain('New scene');
     expect(first.querySelector('input').checked).toBe(true);
@@ -150,5 +151,23 @@ describe('importing', () => {
     open();
     await settle();
     expect(document.querySelector('[role="alert"]').textContent).toContain('not an OSA document');
+  });
+});
+
+describe('downloading every linked footage', () => {
+  it('downloads one footage once, two events filmed in it sharing the download', async () => {
+    const twin = { ...LINKED, id: 'e4', title: 'Second place in the clip' };
+    post.mockImplementation(async (path) => {
+      if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([LINKED, twin, { ...LINKED, id: 'e5', footage: { ...LINKED.footage, source: 's9' } }]) };
+      if (path.endsWith('/fetch')) return { job_id: 'j1' };
+      return {};
+    });
+    get.mockResolvedValue({ status: 'done', result: { staged: {} } });
+    open();
+    await settle();
+    button('Download linked (2)').click();
+    await settle();
+    const fetched = post.mock.calls.filter(([path]) => path.endsWith('/fetch')).map(([, body]) => body.source);
+    expect(fetched).toEqual(['s2', 's9']);
   });
 });
