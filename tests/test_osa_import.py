@@ -1289,3 +1289,14 @@ def test_a_field_nested_past_the_limit_is_refused_and_inspect_still_reads_the_fi
         assert res.status_code == 200, res.text
     name = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["name"]
     assert client.get(f"/api/cases/{cid}/inspect/works/{name}").status_code == 200
+
+
+
+def test_a_name_holding_a_hash_is_a_name_never_a_rank():
+    tower = {"key": "candidate:Tower #9", "role": "candidate", "lat": 5.0, "lon": 5.0}
+    ranked = {"key": "candidate#1", "role": "candidate", "lat": 6.0, "lon": 6.0}
+    # last time a ranked candidate stood exactly where the named one stands now: the name
+    # keeps its key, and the ranked point its rank
+    keyed = osaimport._rekeyed([tower, ranked], {"candidate#1": (5.0, 5.0)})
+    assert [point["key"] for point in keyed] == ["candidate:Tower #9", "candidate#1"]
+    assert osaimport._points([{"lat": 5, "lng": 5, "role": "candidate", "label": "Tower #9"}])[0]["key"] == "candidate:Tower #9"

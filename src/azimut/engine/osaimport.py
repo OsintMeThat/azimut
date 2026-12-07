@@ -1103,8 +1103,10 @@ def _said_places(record: dict[str, Any]) -> dict[str, tuple[float, float]]:
     return out
 
 
-def _role_of(key: str) -> str:
-    return key.split(":", 1)[0].split("#", 1)[0]
+def _ranked(key: str, role: str) -> bool:
+    """Whether a key is a rank of this role (``candidate#2``), never a name holding a ``#``
+    (``candidate:Tower #9``)."""
+    return key.startswith(f"{role}#")
 
 
 def _rekeyed(points: list[dict[str, Any]], said: dict[str, tuple[float, float]]) -> list[dict[str, Any]]:
@@ -1115,11 +1117,11 @@ def _rekeyed(points: list[dict[str, Any]], said: dict[str, tuple[float, float]])
     fixed = [False] * len(out)
     adopted: set[str] = set()
     for at, point in enumerate(out):
-        if "#" not in point["key"]:
+        if not _ranked(point["key"], point["role"]):
             fixed[at] = True
             continue
         for key, place in said.items():
-            if "#" in key and key not in adopted and _role_of(key) == point["role"] and place == (point["lat"], point["lon"]):
+            if key not in adopted and _ranked(key, point["role"]) and place == (point["lat"], point["lon"]):
                 point["key"] = key
                 adopted.add(key)
                 fixed[at] = True
