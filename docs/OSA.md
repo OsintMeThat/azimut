@@ -49,7 +49,7 @@ writes nothing.
 | `events[]`, `sources[]` | every event and source of the document, by id |
 | `authors` | `[{name}]`: the `author` asked for, else the handle, with Settings › Publishing › In reports › Website as its `url` |
 | `created_at` | the manifest's `created_at` |
-| `updated_at` | the case's last change, which every graph write moves |
+| `updated_at` | the latest of the case's last graph write, the manifest's `updated_at` and `created_at` |
 | `origin` | `{tool: "azimut"}` |
 
 A single proof's document has no `cases[]`: it is a standalone event.
@@ -66,7 +66,7 @@ A single proof's document has no `cases[]`: it is a standalone event.
 | `time[]` | the date the proof states (`when`, Details winning over the spec), see below |
 | `sources[]` | every source below, by id, with no role |
 | `authors` | the signature |
-| `updated_at` | the proof spec's `updated_at` |
+| `updated_at` | the latest of the proof spec's `updated_at`, the proof's filing time and the case's last graph write. Details edits the date and the description, and a place's precision is edited on the place, none of which moves the spec, so every event of a case moves with the case's last change |
 | `proof.text` | the proof's description (its notes in Details) |
 | `proof.media[]` | the rendered proof picture: `sha256`, `image/png`, its imagery credits as `credit` |
 | `proof.points[]` | the POV point, `role: camera`, `source` the footage it was filmed from |
