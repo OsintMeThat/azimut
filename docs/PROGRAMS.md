@@ -64,13 +64,14 @@ proofs a case export left out. [OSA.md](OSA.md) holds the mapping and the ids.
 `osa-import`. A program proposes a geolocation through the road the Import dialog
 takes, with no download:
 
-1. `POST /api/cases/{case_id}/osa-imports` with a JSON body: an OSA 0.5 or 0.6
-   document holding the event and the sources it cites, the footage named by the case
+1. `POST /api/cases/{case_id}/osa-imports` with a JSON body (`application/json` or
+   any `+json` type): an OSA 0.5 or 0.6 document holding the event and the sources it cites, the footage named by the case
    file's SHA-256. It answers `{token, preview}`.
 2. If `preview.events[0].ready` is true, `POST .../osa-imports/{token}/commit` with
    `{"events": ["<event id>"]}`. The event lands as leads to check, never a proof.
 3. Otherwise `DELETE .../osa-imports/{token}`; the preview's `reason` and `links` say
    what the analyst must add.
 
-Sending the same event id again updates its leads and keeps the analyst's edits.
+Sending the same event id again updates its leads and keeps the analyst's edits. An id
+the import does not hold comes back in `left`, with its reason.
 [OSA.md](OSA.md) holds the whole import.
