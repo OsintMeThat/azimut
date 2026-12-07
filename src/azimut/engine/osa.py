@@ -169,7 +169,9 @@ class Export:
     planned: list[tuple[Packed, int]] = field(default_factory=list)
 
 
-def build(case: Case, *, author: str | None = None, proof: str | None = None, package: bool = False) -> Export:
+def build(
+    case: Case, *, author: str | None = None, proof: str | None = None, package: bool = False, keep: bool = True,
+) -> Export:
     """The OSA document for one proof, by its name, or for the whole case, and with
     ``package`` the files a `.osa.zip` of it carries, bounds checked.
 
@@ -178,13 +180,14 @@ def build(case: Case, *, author: str | None = None, proof: str | None = None, pa
     that does neither has nothing an event can say, and stays out, counted.
 
     The case's OSA id is kept only once the export is known good: a refused one, past
-    a bound included, writes nothing. Two first exports at once keep the first id, and
-    the second is computed again under it.
+    a bound included, writes nothing, and nor does one that answers no document
+    (``keep=False``, a HEAD). Two first exports at once keep the first id, and the
+    second is computed again under it.
     """
     signed = signer(author)
     held = case.osa_id()
     made = _build(case, signed, proof, held or str(uuid.uuid4()), package)
-    if held is None:
+    if held is None and keep:
         kept = case.keep_osa_id(made.case_uuid)
         if kept != made.case_uuid:
             made = _build(case, signed, proof, kept, package)

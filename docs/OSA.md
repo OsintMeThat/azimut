@@ -24,12 +24,12 @@ Your account handle, which the dialog names when it is empty.
 |---|---|---|
 | `GET /api/cases/{case_id}/osa` | `proof` (one proof's name, the whole case without it), `author` (signs in place of the handle) | the document, `application/vnd.osa+json` |
 | `GET /api/cases/{case_id}/osa/package` | the same | `application/zip`, streamed |
-| `HEAD /api/cases/{case_id}/osa/package` | the same | what GET would, refusals included, with no file read or sent: the dialog asks it before the browser downloads |
+| `HEAD /api/cases/{case_id}/osa/package` | the same | what GET would, refusals included, reading no source file and sending none: the dialog asks it before the browser downloads |
 
 Each names its file in `Content-Disposition`. A case export that left proofs out says how
-many in `X-Azimut-Left-Out`, which the dialog shows. The first export that succeeds writes
+many in `X-Azimut-Left-Out`, which the dialog shows. The first GET that succeeds writes
 the case's OSA id (`osa_id`, below) into its manifest and its database; a refused one
-writes nothing.
+writes nothing, and nor does a HEAD.
 
 | Refusal | Status |
 |---|---|

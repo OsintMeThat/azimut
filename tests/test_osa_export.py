@@ -692,6 +692,10 @@ def test_only_an_export_that_succeeds_keeps_the_case_id(client, monkeypatch):
     assert client.get(f"/api/cases/{cid}/osa/package").status_code == 413
     assert client.head(f"/api/cases/{cid}/osa/package").status_code == 413
     assert held() == (None, None)
+    # a HEAD that would succeed answers no document to carry the id, so keeps none either
+    monkeypatch.setattr(osa, "MAX_PACKAGE_BYTES", 10**9)
+    assert client.head(f"/api/cases/{cid}/osa/package").status_code == 200
+    assert held() == (None, None)
 
     document = _export(client, cid)
     assert held() == (document["cases"][0]["id"],) * 2
