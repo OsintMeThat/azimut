@@ -1099,3 +1099,19 @@ def test_the_place_its_own_authors_ruled_out_says_so_on_its_lead(client, offline
     queue = client.get(f"/api/cases/{cid}/scenes/queue").json()
     [row] = [s for f in queue["files"] for s in f["scenes"]]
     assert [lead.get("refuted", False) for lead in row["leads"]] == [True, False, False, False]
+
+
+EPS = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nnewpath 0 0 moveto 10 10 lineto stroke\nshowpage\n%%EOF\n"
+
+
+def test_a_picture_is_decoded_only_as_a_format_kept_never_handed_to_another_decoder(client, offline):
+    from PIL import UnidentifiedImageError
+    with pytest.raises(UnidentifiedImageError):
+        proofimport.published_asset(EPS)
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    ev = osa.event()
+    ev["proof"]["media"] = [{"sha256": osa.sha(EPS), "mime": "image/png"}]
+    token = osa.stage_file(client, cid, osa.package(osa.document([ev], [osa.source(digest=digest)]), {osa.sha(EPS): EPS})).json()["token"]
+    osa.commit(client, cid, token, [osa.EVENT])
+    assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]
