@@ -154,7 +154,7 @@ def fetch(case_id: str, token: str, body: FetchIn) -> dict[str, str]:
         osaimport.source_of(case, token, body.source, body.url)
         # the downloaders follow their own redirects; the address the document hands
         # them is at least one on the internet, never this machine or its network
-        osaimport.public_address(body.url)
+        osaimport.public_addresses(body.url)
     except CaseError as exc:
         raise _refused(exc) from exc
     stage = proofimport.staging_dir(case, token)

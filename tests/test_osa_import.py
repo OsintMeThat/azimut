@@ -1317,3 +1317,36 @@ def test_a_name_holding_a_hash_is_a_name_never_a_rank():
     keyed = osaimport._rekeyed([tower, ranked], {"candidate#1": (5.0, 5.0)})
     assert [point["key"] for point in keyed] == ["candidate:Tower #9", "candidate#1"]
     assert osaimport._points([{"lat": 5, "lng": 5, "role": "candidate", "label": "Tower #9"}])[0]["key"] == "candidate:Tower #9"
+
+
+
+def test_a_fetch_tries_each_address_checked_until_one_answers(monkeypatch):
+    import httpx
+
+    def two(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (one, port)) for one in ("93.184.216.34", "93.184.216.35")]
+
+    monkeypatch.setattr(osaimport, "resolve", two)
+    asked = []
+
+    def handle(request):
+        asked.append(request.url.host)
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, content=b"bytes")
+
+    assert osaimport.fetch_public("https://images.example/a.png", 100, transport=httpx.MockTransport(handle)) == b"bytes"
+    assert asked == ["93.184.216.34", "93.184.216.35"]
+
+
+def test_behind_a_proxy_an_address_not_resolved_here_says_it_could_not_be_checked(monkeypatch):
+    def nowhere(host, port, *args, **kwargs):
+        raise socket.gaierror("no resolver here")
+
+    monkeypatch.setattr(osaimport, "resolve", nowhere)
+    monkeypatch.setattr(osaimport.urllib.request, "getproxies", lambda: {})
+    with pytest.raises(CaseError, match="does not resolve"):
+        osaimport.public_addresses("https://images.example/a.png")
+    monkeypatch.setattr(osaimport.urllib.request, "getproxies", lambda: {"https": "http://proxy.example:3128"})
+    with pytest.raises(CaseError, match="could not be checked from this machine"):
+        osaimport.public_addresses("https://images.example/a.png")

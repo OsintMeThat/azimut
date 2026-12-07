@@ -51,6 +51,7 @@ import math
 import re
 import shutil
 import socket
+import urllib.request
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -1468,11 +1469,13 @@ def _global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return address.is_global and not address.is_multicast
 
 
-def public_address(url: str) -> str:
-    """The address an http or https URL's host is reached at, refused unless every address
+def public_addresses(url: str) -> list[str]:
+    """The addresses an http or https URL's host is reached at, refused unless every one
     its name resolves to is on the internet: a document from elsewhere does not get to
     make the app read this machine or its network. A short or numeric spelling of an
-    address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it."""
+    address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it.
+    Where only a proxy resolves names, the refusal says the address could not be checked
+    from this machine rather than that it does not exist."""
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise CaseError("that is not a web address")
@@ -1483,6 +1486,8 @@ def public_address(url: str) -> str:
     try:
         infos = resolve(parts.hostname, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
+        if urllib.request.getproxies():
+            raise CaseError("that address could not be checked from this machine") from exc
         raise CaseError("that address does not resolve") from exc
     addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     for info in infos:
@@ -1492,28 +1497,35 @@ def public_address(url: str) -> str:
             continue
     if not addresses or not all(_global(one) for one in addresses):
         raise CaseError("that address is on this machine or its network")
-    return str(addresses[0])
+    return list(dict.fromkeys(str(one) for one in addresses))
 
 
 def fetch_public(url: str, limit: int, transport: httpx.BaseTransport | None = None) -> bytes:
     """One GET of a page on the internet, bounded: every hop's host is resolved and
-    checked (`public_address`), the connection is made to the address checked rather
-    than resolved again, and redirects are followed here, each checked the same way."""
+    checked (`public_addresses`), the connection is made to an address checked, each in
+    turn until one answers, rather than resolved again, and redirects are followed here,
+    each checked the same way."""
     current = httpx.URL(url)
     with httpx.Client(
         timeout=FETCH_TIMEOUT, follow_redirects=False, transport=transport, headers={"User-Agent": USER_AGENT}
     ) as http:
         for _hop in range(MAX_HOPS + 1):
-            address = public_address(str(current))
             name = current.raw_host.decode("ascii")
-            request = http.build_request(
-                "GET", current.copy_with(host=address), headers={"Host": current.netloc.decode("ascii")},
-                extensions={"sni_hostname": name} if current.scheme == "https" else {},
-            )
-            try:
-                response = http.send(request, stream=True)
-            except httpx.HTTPError as exc:
-                raise CaseError("that address could not be reached") from exc
+            response = None
+            for address in public_addresses(str(current)):
+                request = http.build_request(
+                    "GET", current.copy_with(host=address), headers={"Host": current.netloc.decode("ascii")},
+                    extensions={"sni_hostname": name} if current.scheme == "https" else {},
+                )
+                try:
+                    response = http.send(request, stream=True)
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    continue  # that address does not answer: the next one the name gave
+                except httpx.HTTPError as exc:
+                    raise CaseError("that address could not be reached") from exc
+            if response is None:
+                raise CaseError("that address could not be reached")
             try:
                 if response.is_redirect:
                     current = current.join(response.headers.get("location") or "")
@@ -1554,7 +1566,7 @@ def fetch_picture(
     url = _web(entries[at].get("url"))
     if not url:
         raise CaseError("that picture has no address to fetch it from")
-    public_address(url)
+    public_addresses(url)
     rel = inspectwork.work_rel(case, video)
     if rel is None:
         raise CaseError("that scene is no longer in its file's work")
