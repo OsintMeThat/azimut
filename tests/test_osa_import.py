@@ -97,7 +97,7 @@ def test_an_event_on_a_case_file_lands_as_leads_on_a_new_scene_of_it(client, off
     assert (leads["location"]["lat"], leads["location"]["lon"], leads["location"]["radius_m"]) == (48.5123, 35.0456, 50)
     assert leads["landmark"]["label"] == "Water tower"
     # each found again by its role, and its name when it has one
-    assert leads["camera"]["osa"] == {"event": osa.EVENT, "key": "camera:1"}
+    assert leads["camera"]["osa"] == {"event": osa.EVENT, "key": "camera#1"}
     assert leads["landmark"]["osa"]["key"] == "landmark:Water tower"
     # the event is kept word for word, prefixed fields and the sources it cites included
     [record] = scene["osa"]
@@ -510,8 +510,8 @@ def test_importing_a_changed_event_updates_it_and_keeps_the_analysts_edits(clien
     after = osa.scene_of(client, cid, path)
     by_key = {lead["osa"]["key"]: lead for lead in after["leads"] if "osa" in lead}
     assert (by_key["location"]["lat"], by_key["location"]["lon"]) == (40.0, 30.0)  # untouched: it moves
-    assert (by_key["camera:1"]["lat"], by_key["camera:1"]["lon"]) == (1.5, 1.5)  # moved by the analyst: stays
-    assert (by_key["candidate:1"]["lat"], by_key["candidate:1"]["lon"]) == (42.0, 32.0)  # deleted, then changed: back
+    assert (by_key["camera#1"]["lat"], by_key["camera#1"]["lon"]) == (1.5, 1.5)  # moved by the analyst: stays
+    assert (by_key["candidate#1"]["lat"], by_key["candidate#1"]["lon"]) == (42.0, 32.0)  # deleted, then changed: back
     assert "landmark:Water tower" not in by_key  # gone from the event and never moved
     assert own in after["leads"]
     assert after["label"] == "My name for it"
@@ -595,7 +595,7 @@ def test_joining_two_scenes_keeps_both_geolocations_and_an_undo_gives_each_back(
     assert joined.status_code == 200, joined.text
     into = next(s for s in osa.scenes_of(client, cid, path) if s["id"] == other)
     assert [r["id"] for r in into["osa"]] == [osa.EVENT]
-    assert {lead["osa"]["key"] for lead in into["leads"]} == {"location", "camera:1", "landmark:Water tower", "candidate:1"}
+    assert {lead["osa"]["key"] for lead in into["leads"]} == {"location", "camera#1", "landmark:Water tower", "candidate#1"}
     undo = joined.json()["undo"]
     undone = client.post(f"/api/cases/{cid}/scenes/{other}/unjoin", json={"video": path, "kept": undo["kept"], "gone": undo["gone"]})
     assert undone.status_code == 200, undone.text
@@ -784,8 +784,8 @@ def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client
     leads = osa.scene_of(client, cid, path)["leads"]
     assert [(lead["role"], lead["osa"]["key"], lead.get("label")) for lead in leads] == [
         ("location", "location", None),
-        ("location", "location:1", None),
-        ("camera", "camera:1", None),
+        ("location", "location#1", None),
+        ("camera", "camera#1", None),
         ("location", "location:impact 2", "impact 2"),
     ]
 
@@ -1019,3 +1019,57 @@ def test_the_footage_is_what_the_event_says_was_filmed_never_the_orbital_pass(cl
     assert res.status_code == 200, res.text
     [row] = res.json()["preview"]["events"]
     assert row["footage"]["title"] == "clip.mp4"
+
+
+
+# -- keys a re-import finds each point by ----------------------------------------------------
+
+
+def _candidates(*points):
+    ev = osa.event()
+    ev["proof"] = {"points": [{"lat": lat, "lng": lng, "role": "candidate", **({"label": label} if label else {})}
+                              for lat, lng, label in points]}
+    return ev
+
+
+def _by_place(scene):
+    return {(lead["lat"], lead["lon"]): lead for lead in scene["leads"] if lead.get("role") == "candidate"}
+
+
+def test_two_names_alike_for_48_characters_and_a_name_like_a_rank_stay_apart(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    long = "Zone of the northern industrial estate beyond the river, sector "
+    first = _candidates((10.0, 10.0, long + "A"), (20.0, 20.0, long + "B"), (30.0, 30.0, "1"), (40.0, 40.0, None))
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([first], src))
+    keys = [lead["osa"]["key"] for lead in osa.scene_of(client, cid, path)["leads"]]
+    assert len(set(keys)) == len(keys) == 5
+    assert "candidate:1" in keys and "candidate#1" in keys
+
+    # their new version moves zone B alone: zone A stays where it was
+    second = _candidates((10.0, 10.0, long + "A"), (21.0, 21.0, long + "B"), (30.0, 30.0, "1"), (40.0, 40.0, None))
+    second["updated_at"] = "2026-11-06T00:00:00Z"
+    osa.bring(client, cid, osa.document([second], src))
+    places = _by_place(osa.scene_of(client, cid, path))
+    assert set(places) == {(10.0, 10.0), (21.0, 21.0), (30.0, 30.0), (40.0, 40.0)}
+
+
+def test_a_candidate_taken_out_leaves_the_other_where_it_is(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([_candidates((10.0, 10.0, None), (20.0, 20.0, None))], src))
+    scene = osa.scene_of(client, cid, path)
+    first = _by_place(scene)[(10.0, 10.0)]
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": scene["id"]})
+    client.patch(f"/api/cases/{cid}/geolocating/leads/{first['id']}", json={"lat": 11.0, "lon": 11.0})
+    untouched = _by_place(osa.scene_of(client, cid, path))[(20.0, 20.0)]
+
+    # their new version drops the first candidate: the second stays its own lead, untouched
+    later = _candidates((20.0, 20.0, None))
+    later["updated_at"] = "2026-11-06T00:00:00Z"
+    osa.bring(client, cid, osa.document([later], src))
+    places = _by_place(osa.scene_of(client, cid, path))
+    assert set(places) == {(11.0, 11.0), (20.0, 20.0)}
+    assert places[(20.0, 20.0)]["id"] == untouched["id"] and places[(20.0, 20.0)]["n"] == untouched["n"]

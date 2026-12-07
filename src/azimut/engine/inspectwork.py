@@ -774,7 +774,7 @@ def _imported_lead(one: dict[str, Any]) -> dict[str, Any]:
     origin = one.get("osa")
     if isinstance(origin, dict):
         event, key = origin.get("event"), origin.get("key")
-        if isinstance(event, str) and 0 < len(event) <= 64 and isinstance(key, str) and 0 < len(key) <= 64:
+        if isinstance(event, str) and 0 < len(event) <= 64 and isinstance(key, str) and 0 < len(key) <= 256:
             said["osa"] = {"event": event, "key": key}
     return said
 

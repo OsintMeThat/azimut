@@ -338,10 +338,12 @@ def read_event(raw: Any, document: Document) -> Event:
 
 def _points(raw: list[Any]) -> list[dict[str, Any]]:
     """The points of their proof that become leads, each with the key an import finds it by
-    again: its role and its name when that names one point of the role, else its rank
-    among that role's points. OSA gives a point no id, and a position would shift every
-    key after a point taken out. A place concluded on beside the first (`azimut:points`)
-    is keyed ``location:<name or rank>``, apart from the event's own ``location``."""
+    again: ``<role>:<name>`` when its whole name names one point of the role, else
+    ``<role>#<rank>`` among that role's points no name tells apart, two spellings no name
+    and no rank share.
+    OSA gives a point no id; a re-import matches a ranked point by its exact place first
+    (`_rekeyed`), so taking one out does not shift the others. A place concluded on beside
+    the first (`azimut:points`) is a ``location`` point keyed apart from the event's own."""
     read: list[dict[str, Any]] = []
     for point in raw:
         if not isinstance(point, dict) or point.get("role") not in (*POINT_ROLES, "location"):
@@ -360,9 +362,12 @@ def _points(raw: list[Any]) -> list[dict[str, Any]]:
             names[(one["role"], one["label"])] = names.get((one["role"], one["label"]), 0) + 1
     ranks: dict[str, int] = {}
     for one in read:
+        if "label" in one and names[(one["role"], one["label"])] == 1:
+            one["key"] = f"{one['role']}:{one['label']}"
+            continue
+        # ranked among the points of its role a name does not tell apart
         ranks[one["role"]] = ranks.get(one["role"], 0) + 1
-        named = "label" in one and names[(one["role"], one["label"])] == 1
-        one["key"] = f"{one['role']}:{one['label'][:48] if named else ranks[one['role']]}"
+        one["key"] = f"{one['role']}#{ranks[one['role']]}"
     return read
 
 
@@ -1005,11 +1010,14 @@ def _lead(point: dict[str, Any], event_id: str, n: int) -> dict[str, Any]:
     return lead
 
 
-def _said_points(event: Event) -> list[dict[str, Any]]:
-    return [{"key": p["key"], "lat": p["lat"], "lon": p["lon"]} for p in event.points]
+def _said_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"key": p["key"], "lat": p["lat"], "lon": p["lon"]} for p in points]
 
 
-def _new_record(event: Event, document: Document, source: str, pictures: list[str | None]) -> dict[str, Any]:
+def _new_record(
+    event: Event, document: Document, source: str, pictures: list[str | None],
+    points: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     record: dict[str, Any] = {
         "id": event.id,
         "source": source,
@@ -1017,7 +1025,7 @@ def _new_record(event: Event, document: Document, source: str, pictures: list[st
         "imported_at": _now(),
         "producer": document.producer,
         "from": {"tool": event.tool, "authors": [a["name"] for a in event.authors][:3]},
-        "said": {"points": _said_points(event)},
+        "said": {"points": _said_points(event.points if points is None else points)},
         "pictures": pictures,
         "event": event.raw,
         "sources": event.sources,
@@ -1061,13 +1069,47 @@ def _said_places(record: dict[str, Any]) -> dict[str, tuple[float, float]]:
     return out
 
 
+def _role_of(key: str) -> str:
+    return key.split(":", 1)[0].split("#", 1)[0]
+
+
+def _rekeyed(points: list[dict[str, Any]], said: dict[str, tuple[float, float]]) -> list[dict[str, Any]]:
+    """The event's points keyed as the import knew them: a ranked point standing exactly
+    where a ranked point of its role stood last time takes that point's key, whatever its
+    rank now, and a ranked point whose key another took gets a rank no key holds yet."""
+    out = [dict(point) for point in points]
+    fixed = [False] * len(out)
+    adopted: set[str] = set()
+    for at, point in enumerate(out):
+        if "#" not in point["key"]:
+            fixed[at] = True
+            continue
+        for key, place in said.items():
+            if "#" in key and key not in adopted and _role_of(key) == point["role"] and place == (point["lat"], point["lon"]):
+                point["key"] = key
+                adopted.add(key)
+                fixed[at] = True
+                break
+    taken = {point["key"] for at, point in enumerate(out) if fixed[at]}
+    for at, point in enumerate(out):
+        if fixed[at]:
+            continue
+        if point["key"] in taken:
+            rank = 1
+            while f"{point['role']}#{rank}" in taken or f"{point['role']}#{rank}" in said:
+                rank += 1
+            point["key"] = f"{point['role']}#{rank}"
+        taken.add(point["key"])
+    return out
+
+
 def _close(a: tuple[float, float], b: tuple[float, float]) -> bool:
     return abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9
 
 
 def _refresh(
     scene: dict[str, Any], event: Event, before: dict[str, Any], record: dict[str, Any],
-    moments: list[inspectwork.Moment] | None,
+    moments: list[inspectwork.Moment] | None, points: list[dict[str, Any]],
 ) -> None:
     """Bring an event already on a scene up to date, the analyst's edits left as they are.
 
@@ -1081,7 +1123,7 @@ def _refresh(
     leads = inspectwork.clean_leads(scene.get("leads"))
     mine = {lead["osa"]["key"]: lead for lead in leads if (lead.get("osa") or {}).get("event") == event.id}
     keys = set()
-    for point in event.points:
+    for point in points:
         keys.add(point["key"])
         now = (point["lat"], point["lon"])
         was = said.get(point["key"])
@@ -1196,10 +1238,13 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
     source = str(before.get("source") or "")
     kind = geolocate._kinds(case, [path]).get(path, "video")
     moments = _moments_on(event, source) if kind == "video" else None
+    points = _rekeyed(event.points, _said_places(before))
     pictures = _write_pictures(case, rel, prepared)
-    record = _new_record(event, document, source, pictures)
+    record = _new_record(event, document, source, pictures, points)
     try:
-        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _refresh(s, event, before, record, moments))
+        scene = inspectwork.update_scene(
+            case, path, scene_id, lambda s: _refresh(s, event, before, record, moments, points)
+        )
     except BaseException:
         inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
         raise
