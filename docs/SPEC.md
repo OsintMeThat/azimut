@@ -617,7 +617,16 @@ stops making sense.
   always cookie-less. A sheet's link check refuses a literal loopback, private or
   link-local address on the first hop and on every redirect; a hostname that
   resolves to one is not looked up to find out, and what such a hop could learn is
-  "this port answered" and never a body. An imported workbook is bounded on its
+  "this port answered" and never a body. An OSA import is a stranger's file: its
+  package is bounded and read by digest, its pictures decoded from a short list of
+  formats under the pixel clamp, and a linked picture or footage is fetched only on
+  the analyst's press, every hop's host resolved and refused unless all its
+  addresses are on the internet, the connection pinned to the address checked. The
+  accepted risk is the footage Download handing that checked link to yt-dlp or
+  gallery-dl, which resolve it again, follow their own redirects and links found in
+  the page: the link is shown before the press, the answer never goes back to the
+  file's author, and the exposure is that of Media's Download of a pasted link. An
+  imported workbook is bounded on its
   compressed bytes and on the size its own directory declares once unzipped. An
   added map layer is the second untrusted archive and the first untrusted XML: a
   KML is parsed by `defusedxml`, which refuses an external entity and an expansion
