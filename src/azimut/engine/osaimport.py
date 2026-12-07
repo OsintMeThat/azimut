@@ -1220,9 +1220,19 @@ def _said_moments(value: Any) -> list[inspectwork.Moment] | None:
 def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> dict[str, Any]:
     """Land one event on its file, all of it or nothing of it: its pictures are read and
     checked first, and a scene made for it goes again when what follows fails, with the
-    work it made."""
-    path, kind, _filed = _file_footage(case, token, draft, plan, document)
-    return _land_on(case, token, draft, plan, document, path, kind)
+    work it made. Footage it filed is a file of the case and stays: the reason says so."""
+    path, kind, filed = _file_footage(case, token, draft, plan, document)
+    try:
+        return _land_on(case, token, draft, plan, document, path, kind)
+    except CaseError as exc:
+        if filed:
+            raise CaseError(f"{exc}; its footage stays in Media") from exc
+        raise
+    except Exception as exc:
+        if not filed:
+            raise
+        LOG.warning("an OSA event could not be landed", exc_info=True)
+        raise CaseError("it could not be landed; its footage stays in Media") from exc
 
 
 def _forget_empty_work(case: Case, path: str) -> None:

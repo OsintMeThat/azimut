@@ -938,6 +938,22 @@ def test_an_event_that_fails_to_land_leaves_no_scene_and_the_others_still_land(c
     assert _staging(cid) == []
 
 
+def test_an_event_that_fails_after_filing_its_footage_says_the_footage_stays(client, offline, monkeypatch):
+    cid = _case(client)
+    footage = osa.png((44, 44, 44))
+    doc = osa.document([osa.event()], [osa.source(digest=osa.sha(footage), filename="kept.png")])
+    token = osa.stage_file(client, cid, osa.package(doc, {osa.sha(footage): footage})).json()["token"]
+
+    def fails(scene, event, record):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(osaimport, "_arrive", fails)
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    assert done["left"] == [{"event": osa.EVENT, "reason": "It could not be landed; its footage stays in Media", "links": []}]
+    assert [e["attrs"]["path"] for e in graph_read.entities(cid) if e["type"] == "media"] == ["media/kept.png"]
+    assert client.get(f"/api/cases/{cid}/inspect/work", params={"path": "media/kept.png"}).json()["work"] is None
+
+
 def test_an_event_its_scene_cannot_hold_is_left_out_and_its_scene_goes(client, offline, monkeypatch):
     cid = _case(client)
     path, digest = _photo(client, cid)
