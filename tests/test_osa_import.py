@@ -932,8 +932,9 @@ def test_an_event_that_fails_to_land_leaves_no_scene_and_the_others_still_land(c
     done = osa.commit(client, cid, token, [osa.EVENT, two["id"]])
     assert done["left"] == [{"event": osa.EVENT, "reason": "It could not be landed", "links": []}]
     assert [one["video"] for one in done["landed"]] == [second]
-    # the scene made for the event that failed went with it
-    assert osa.scenes_of(client, cid, first) == []
+    # the scene made for the event that failed went with it, and the work it made too
+    assert client.get(f"/api/cases/{cid}/inspect/work", params={"path": first}).json()["work"] is None
+    assert not [e for e in graph_read.entities(cid) if e["type"] == "inspect-session" and e["label"] == "a"]
     assert _staging(cid) == []
 
 

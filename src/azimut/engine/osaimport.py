@@ -63,7 +63,7 @@ import httpx
 
 from .. import layout
 from ..workspace import CaseError, _new_id
-from . import filescreen, geolocate, inspectwork, proofimport
+from . import artifacts, filescreen, geolocate, inspectwork, proofimport
 from . import media as media_engine
 from . import scenes as scenes_engine
 from .tiles import USER_AGENT
@@ -912,12 +912,15 @@ def _unpack(case: Case, token: str, member: dict[str, Any], digest: str, into: P
     return hasher.hexdigest() == digest
 
 
-def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> tuple[str, str]:
-    """Bring the event's footage into the case and answer its path and kind."""
+def _file_footage(
+    case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document
+) -> tuple[str, str, bool]:
+    """Bring the event's footage into the case and answer its path, its kind, and whether
+    it was filed now rather than found in the case."""
     footage = plan.footage
     assert footage is not None and plan.event is not None
     if footage.state == "case":
-        return footage.path, footage.kind
+        return footage.path, footage.kind, False
     source = document.sources[footage.source]
     stage = _stage(case, token)
     if footage.state == "held":
@@ -928,7 +931,7 @@ def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, doc
             same = _case_file(case, case.find_entity(attr="sha256", value=str(held.get("sha256") or "")))
             if same is None:
                 raise CaseError("its footage is no longer held")
-            return same
+            return (*same, False)
         filed = media_engine.import_produced_file(case, path, path.name, dict(held.get("source") or {}), by=BY)
     else:
         digest = _digests(source)[0]
@@ -954,7 +957,7 @@ def _file_footage(case: Case, token: str, draft: dict[str, Any], plan: Plan, doc
     found = _case_file(case, case.get_entity(filed["entity"]["id"]))
     if found is None:
         raise CaseError("its footage is not a picture or a video")
-    return rel, found[1]
+    return rel, found[1], not filed.get("duplicate")
 
 
 def _pictures_of(raw: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1216,16 +1219,37 @@ def _said_moments(value: Any) -> list[inspectwork.Moment] | None:
 
 def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> dict[str, Any]:
     """Land one event on its file, all of it or nothing of it: its pictures are read and
-    checked first, and a scene made for it goes again when what follows fails."""
+    checked first, and a scene made for it goes again when what follows fails, with the
+    work it made."""
+    path, kind, _filed = _file_footage(case, token, draft, plan, document)
+    return _land_on(case, token, draft, plan, document, path, kind)
+
+
+def _forget_empty_work(case: Case, path: str) -> None:
+    """Take away a file's work a landing made and then emptied again, as if never made."""
+    found = inspectwork.find_work(case, path)
+    spec = (found or {}).get("spec") or {}
+    if found is None or spec.get("scenes") or spec.get("frames") or spec.get("marks"):
+        return
+    rel = layout.session_rel(str(found["name"]))
+    entity = case.find_entity(attr="spec", value=rel)
+    artifacts.delete(case, entity or {"type": inspectwork.WORK_TYPE, "attrs": {"spec": rel}})
+    if entity is not None:
+        case.remove_entity(entity["id"])
+
+
+def _land_on(
+    case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document, path: str, kind: str
+) -> dict[str, Any]:
     event, footage = plan.event, plan.footage
     assert event is not None and footage is not None
-    path, kind = _file_footage(case, token, draft, plan, document)
     moments = [] if kind == "image" else _moments_on(event, footage.source)
     landing = _landing(case, path, kind, moments, scenes_engine.proof_specs(case))
     if landing.outcome not in (NEW, ADDED):
         raise CaseError(landing.reason)
     prepared = _prepare_pictures(case, token, draft, event, {})
     made = landing.scene is None
+    created = inspectwork.work_rel(case, path) is None
     if made:
         time = inspectwork.scene_time(moments)
         label = event.title[: inspectwork.MAX_SCENE_LABEL]
@@ -1253,6 +1277,8 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
             inspectwork.remove_scenes(case, {scene_id})
         if rel is not None:
             inspectwork.drop_osa_pictures(case, rel, {p for p in written if p} - _still_kept(case, path))
+        if created:
+            _forget_empty_work(case, path)
         raise
     return _landed(path, scene, event, NEW if made else ADDED)
 
