@@ -897,3 +897,53 @@ def test_a_damaged_package_is_refused_with_a_sentence_and_leaves_nothing(client)
     assert _staging(cid) == []
     res = osa.stage_file(client, cid, b"PK\x03\x04" + bytes(64))
     assert res.status_code == 400 and _staging(cid) == []
+
+
+# -- one event at a time, all of it or nothing of it -----------------------------------------
+
+
+def test_an_event_that_fails_to_land_leaves_no_scene_and_the_others_still_land(client, offline, monkeypatch):
+    cid = _case(client)
+    first, first_digest = _photo(client, cid, (1, 1, 1), name="a.png")
+    second, second_digest = _photo(client, cid, (2, 2, 2), name="b.png")
+    one = osa.event(sources=[{"id": "00000000-0000-4000-8000-000000000001", "role": "direct"}])
+    two = osa.event(id="5a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f71", sources=[{"id": "00000000-0000-4000-8000-000000000002", "role": "direct"}])
+    sources = [osa.source(ident="00000000-0000-4000-8000-000000000001", digest=first_digest),
+               osa.source(ident="00000000-0000-4000-8000-000000000002", digest=second_digest)]
+    real = osaimport._arrive
+
+    def fails_first(scene, event, record):
+        if event.id == osa.EVENT:
+            raise RuntimeError("disk gone")
+        return real(scene, event, record)
+
+    monkeypatch.setattr(osaimport, "_arrive", fails_first)
+    token, _ = osa.stage(client, cid, osa.document([one, two], sources))
+    done = osa.commit(client, cid, token, [osa.EVENT, two["id"]])
+    assert done["left"] == [{"event": osa.EVENT, "reason": "It could not be landed", "links": []}]
+    assert [one["video"] for one in done["landed"]] == [second]
+    # the scene made for the event that failed went with it
+    assert osa.scenes_of(client, cid, first) == []
+    assert _staging(cid) == []
+
+
+def test_an_event_its_scene_cannot_hold_is_left_out_and_its_scene_goes(client, offline, monkeypatch):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    monkeypatch.setattr(inspectwork, "MAX_SPEC_BYTES", 600)
+    token, _ = osa.stage(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    assert done["landed"] == [] and done["left"][0]["reason"] == "That is too large to save"
+    assert osa.scenes_of(client, cid, path) == []
+
+
+def test_a_picture_that_does_not_decode_is_left_out_and_the_event_lands(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    broken = b"\x89PNG\r\n\x1a\n" + bytes(40)
+    ev = osa.event()
+    ev["proof"]["media"] = [{"sha256": osa.sha(broken), "mime": "image/png"}]
+    token = osa.stage_file(client, cid, osa.package(osa.document([ev], [osa.source(digest=digest)]), {osa.sha(broken): broken})).json()["token"]
+    [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    assert landed["outcome"] == "new"
+    assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]

@@ -45,6 +45,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import logging
 import lzma
 import math
 import re
@@ -59,7 +60,6 @@ from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
-from PIL import Image
 
 from .. import layout
 from ..workspace import CaseError, _new_id
@@ -70,6 +70,8 @@ from .tiles import USER_AGENT
 
 if TYPE_CHECKING:
     from ..workspace import Case
+
+LOG = logging.getLogger(__name__)
 
 #: The kind of import a staging directory holds (`proofimport.open_import`).
 KIND = "osa"
@@ -898,15 +900,22 @@ def _pictures_of(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return [m if isinstance(m, dict) else {} for m in media][:MAX_PICTURES]
 
 
-def _keep_picture(folder: Path, data: bytes) -> str | None:
-    """Keep one proof picture in a work's folder, as a proof keeps a published one
-    (`proofimport.published_asset`), and answer its name; None when it is no picture."""
+def _picture(data: bytes) -> tuple[str, bytes] | None:
+    """How one proof picture is kept, as a proof keeps a published one
+    (`proofimport.published_asset`): its name and bytes, or None when it is no picture
+    Azimut keeps. A stranger's file that does not decode is left out, never a crash."""
     if len(data) > MAX_PICTURE_BYTES:
         return None
     try:
         name, kept, _natural = proofimport.published_asset(data)
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+    except Exception:
         return None
+    return name, kept
+
+
+def _keep_picture(folder: Path, picture: tuple[str, bytes]) -> str:
+    """Write one prepared picture into a work's folder, once, and answer its name."""
+    name, kept = picture
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
     if not target.exists():
@@ -916,30 +925,52 @@ def _keep_picture(folder: Path, data: bytes) -> str | None:
     return name
 
 
-def _kept_pictures(
-    case: Case, token: str, draft: dict[str, Any], rel: str, event: Event, before: dict[str, Any] | None
-) -> list[str | None]:
-    """The proof pictures of an event the work keeps, by position in its ``proof.media``:
-    those it kept already, by their digest, then those the package carries."""
+#: One proof picture as prepared before anything is written: the name it is kept under
+#: already, or the name and bytes to keep, or nothing.
+Prepared = tuple[str | None, tuple[str, bytes] | None]
+
+
+def _earlier_pictures(case: Case, rel: str | None, before: dict[str, Any] | None) -> dict[str, str]:
+    """The pictures a work keeps for an event already, by their digest in its proof."""
+    if not before or rel is None:
+        return {}
     folder = inspectwork.osa_folder(case, rel)
     earlier: dict[str, str] = {}
-    if before:
-        for entry, name in zip(_pictures_of(before.get("event") or {}), before.get("pictures") or []):
-            digest = str(entry.get("sha256") or "").lower()
-            if digest and isinstance(name, str) and (folder / name).is_file():
-                earlier[digest] = name
-    members = _members(draft) if token else {}
-    kept: list[str | None] = []
+    for entry, name in zip(_pictures_of(_object(before.get("event"))), _list(before.get("pictures"))):
+        digest = str(entry.get("sha256") or "").lower()
+        if digest and isinstance(name, str) and (folder / name).is_file():
+            earlier[digest] = name
+    return earlier
+
+
+def _prepare_pictures(
+    case: Case, token: str, draft: dict[str, Any], event: Event, earlier: dict[str, str]
+) -> list[Prepared]:
+    """An event's proof pictures, by position in its ``proof.media``, read and checked
+    before any scene is written: those kept already by their digest, then those the
+    package carries, its bytes checked against the digest they are named by."""
+    members = _members(draft)
+    prepared: list[Prepared] = []
     for entry in _pictures_of(event.raw):
         digest = str(entry.get("sha256") or "").lower()
-        name = earlier.get(digest)
-        if name is None and DIGEST.match(digest) and digest in members:
+        if digest in earlier:
+            prepared.append((earlier[digest], None))
+            continue
+        picture = None
+        if DIGEST.match(digest) and digest in members:
             part = _stage(case, token) / f"{digest}.picture"
-            if _unpack(case, token, members[digest], digest, part, MAX_PICTURE_BYTES):
-                name = _keep_picture(folder, part.read_bytes())
-            part.unlink(missing_ok=True)
-        kept.append(name)
-    return kept
+            try:
+                if _unpack(case, token, members[digest], digest, part, MAX_PICTURE_BYTES):
+                    picture = _picture(part.read_bytes())
+            finally:
+                part.unlink(missing_ok=True)
+        prepared.append((None, picture))
+    return prepared
+
+
+def _write_pictures(case: Case, rel: str, prepared: list[Prepared]) -> list[str | None]:
+    folder = inspectwork.osa_folder(case, rel)
+    return [name if name else (_keep_picture(folder, picture) if picture else None) for name, picture in prepared]
 
 
 def _lead(point: dict[str, Any], event_id: str, n: int) -> dict[str, Any]:
@@ -1083,6 +1114,8 @@ def _said_moments(value: Any) -> list[inspectwork.Moment] | None:
 
 
 def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, document: Document) -> dict[str, Any]:
+    """Land one event on its file, all of it or nothing of it: its pictures are read and
+    checked first, and a scene made for it goes again when what follows fails."""
     event, footage = plan.event, plan.footage
     assert event is not None and footage is not None
     path, kind = _file_footage(case, token, draft, plan, document)
@@ -1090,6 +1123,7 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
     landing = _landing(case, path, kind, moments, scenes_engine.proof_specs(case))
     if landing.outcome not in (NEW, ADDED):
         raise CaseError(landing.reason)
+    prepared = _prepare_pictures(case, token, draft, event, {})
     made = landing.scene is None
     if made:
         time = inspectwork.scene_time(moments)
@@ -1101,19 +1135,23 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
     else:
         assert landing.scene is not None
         scene_id = landing.scene["id"]
+    written: list[str | None] = []
     rel = inspectwork.work_rel(case, path)
-    if rel is None:
-        raise CaseError("its file has no work to keep it in")
-    pictures = _kept_pictures(case, token, draft, rel, event, None)
-    record = _new_record(event, document, footage.source, pictures)
-    if made:
-        record["made"] = True
-        record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
-        record["said"]["moments"] = [dict(m) for m in moments]
     try:
+        if rel is None:
+            raise CaseError("its file has no work to keep it in")
+        written = _write_pictures(case, rel, prepared)
+        record = _new_record(event, document, footage.source, written)
+        if made:
+            record["made"] = True
+            record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
+            record["said"]["moments"] = [dict(m) for m in moments]
         scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record))
-    except CaseError:
-        inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
+    except BaseException:
+        if made:
+            inspectwork.remove_scenes(case, {scene_id})
+        if rel is not None:
+            inspectwork.drop_osa_pictures(case, rel, {p for p in written if p} - _still_kept(case, path))
         raise
     return _landed(path, scene, event, NEW if made else ADDED)
 
@@ -1131,13 +1169,18 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
     before = _record(plan.scene, event.id) or {}
     if rel is None:
         raise CaseError("its scene is no longer there")
-    pictures = _kept_pictures(case, token, draft, rel, event, before)
+    prepared = _prepare_pictures(case, token, draft, event, _earlier_pictures(case, rel, before))
     source = str(before.get("source") or "")
-    record = _new_record(event, document, source, pictures)
     kind = geolocate._kinds(case, [path]).get(path, "video")
     moments = _moments_on(event, source) if kind == "video" else None
-    scene = inspectwork.update_scene(case, path, scene_id, lambda s: _refresh(s, event, before, record, moments))
-    inspectwork.drop_osa_pictures(case, rel, {p for p in before.get("pictures") or [] if isinstance(p, str)} - _still_kept(case, path))
+    pictures = _write_pictures(case, rel, prepared)
+    record = _new_record(event, document, source, pictures)
+    try:
+        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _refresh(s, event, before, record, moments))
+    except BaseException:
+        inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
+        raise
+    inspectwork.drop_osa_pictures(case, rel, {p for p in _list(before.get("pictures")) if isinstance(p, str)} - _still_kept(case, path))
     return _landed(path, scene, event, UPDATE)
 
 
@@ -1172,6 +1215,10 @@ def commit(case: Case, token: str, wanted: list[str]) -> dict[str, Any]:
                 landed.append(_land_new(case, token, draft, plan, document))
         except CaseError as exc:
             left.append({"event": event.id, "reason": str(exc)[:1].upper() + str(exc)[1:], "links": []})
+        except Exception:
+            # one event that cannot land never takes the others, or the answer, with it
+            LOG.warning("an OSA event could not be landed", exc_info=True)
+            left.append({"event": event.id, "reason": "It could not be landed", "links": []})
     return {"landed": landed, "left": left}
 
 
@@ -1356,9 +1403,10 @@ def fetch_picture(
     if rel is None:
         raise CaseError("that scene is no longer in its file's work")
     data = (download or fetch_public)(url, MAX_PICTURE_BYTES)
-    name = _keep_picture(inspectwork.osa_folder(case, rel), data)
-    if name is None:
+    picture = _picture(data)
+    if picture is None:
         raise CaseError("that address does not serve a picture")
+    name = _keep_picture(inspectwork.osa_folder(case, rel), picture)
 
     def keep(s: dict[str, Any]) -> None:
         records = inspectwork.clean_osa(s.get("osa"))
