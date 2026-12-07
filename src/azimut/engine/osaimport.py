@@ -178,8 +178,14 @@ def _object(value: Any) -> dict[str, Any]:
 
 
 def _web(url: Any) -> str:
-    """An address worth showing as a link or fetching: http or https, or ""."""
-    return url.strip() if isinstance(url, str) and len(url) <= 4000 and media_engine.is_address(url) else ""
+    """An address worth showing as a link or fetching: http or https, or "". One that does
+    not even parse (``http://[::1``) is no address, never an error."""
+    if not isinstance(url, str) or len(url) > 4000:
+        return ""
+    try:
+        return url.strip() if media_engine.is_address(url) else ""
+    except ValueError:
+        return ""
 
 
 # -- reading a document ----------------------------------------------------------------
@@ -193,6 +199,8 @@ class Document:
     license: str
     events: list[Any]
     sources: dict[str, dict[str, Any]]
+    #: Each cited source's shape, judged once per document however many events cite it.
+    faults: dict[str, str | None] = field(default_factory=dict)
 
 
 def read_document(raw: bytes) -> Document:
@@ -271,32 +279,42 @@ def _moments(value: Any) -> list[inspectwork.Moment] | None:
     return inspectwork.scene_moments(time)
 
 
-def _depth(value: Any) -> int:
-    """How deeply a JSON value nests, counted without recursion, so no value can make the
-    count itself run out of stack."""
-    deepest = 0
+def _shape_fault(value: Any) -> str | None:
+    """Why a JSON value cannot be kept, judged by its shape before its bytes, or None.
+
+    Walked without recursion, so no depth can make the walk run out of stack, and under a
+    budget of nodes: a value of more nodes than `MAX_RECORD_BYTES` cannot fit in that many
+    bytes, so the walk stops there rather than visit millions of them."""
+    seen = 0
     stack: list[tuple[Any, int]] = [(value, 1)]
     while stack:
         item, level = stack.pop()
-        if isinstance(item, dict):
-            children: Any = item.values()
-        elif isinstance(item, list):
-            children = item
-        else:
-            continue
-        deepest = max(deepest, level)
-        if deepest > MAX_DEPTH:
-            return deepest
-        stack.extend((child, level + 1) for child in children)
-    return deepest
+        children: Any = item.values() if isinstance(item, dict) else item
+        if level > MAX_DEPTH:
+            return f"nests deeper than {MAX_DEPTH} levels"
+        for child in children:
+            seen += 1
+            if seen > MAX_RECORD_BYTES:
+                return f"is too large to keep (over {MAX_RECORD_BYTES // 1024} KB)"
+            if isinstance(child, (dict, list)):
+                stack.append((child, level + 1))
+    return None
+
+
+def _source_fault(document: Document, source_id: str) -> str | None:
+    """A cited source's shape fault, judged once per document."""
+    if source_id not in document.faults:
+        document.faults[source_id] = _shape_fault(document.sources[source_id])
+    return document.faults[source_id]
 
 
 def read_event(raw: Any, document: Document) -> Event:
     """One event, read as far as a lead needs, or `Unreadable` with why."""
     if not isinstance(raw, dict):
         raise Unreadable("it is not an object")
-    if _depth(raw) > MAX_DEPTH:
-        raise Unreadable(f"it nests deeper than {MAX_DEPTH} levels")
+    fault = _shape_fault(raw)
+    if fault:
+        raise Unreadable(f"it {fault}")
     ident = raw.get("id")
     ident = ident.lower() if isinstance(ident, str) else ""
     if not UUID.match(ident):
@@ -335,9 +353,12 @@ def read_event(raw: Any, document: Document) -> Event:
         raise Unreadable("it cites no source")
     authors = _authors(raw)
     origin = _object(raw.get("origin"))
-    sources = [document.sources[c["id"]] for c in cited if c["id"] in document.sources]
-    if any(_depth(source) > MAX_DEPTH for source in sources):
-        raise Unreadable(f"a source it cites nests deeper than {MAX_DEPTH} levels")
+    known = [c["id"] for c in cited if c["id"] in document.sources]
+    for source_id in known:
+        fault = _source_fault(document, source_id)
+        if fault:
+            raise Unreadable(f"a source it cites {fault}")
+    sources = [document.sources[source_id] for source_id in known]
     event = Event(
         id=ident,
         title=title,
@@ -1476,7 +1497,10 @@ def public_addresses(url: str) -> list[str]:
     address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it.
     Where only a proxy resolves names, the refusal says the address could not be checked
     from this machine rather than that it does not exist."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise CaseError("that address does not read") from exc
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise CaseError("that is not a web address")
     try:

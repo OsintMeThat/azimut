@@ -1366,3 +1366,64 @@ def test_a_bug_in_planning_an_event_is_not_passed_off_as_an_unreadable_field(cli
     monkeypatch.setattr(osaimport, "_plan_event", broken)
     with pytest.raises(KeyError, match="a bug"):
         osaimport.preview(case, token)
+
+
+def test_a_wide_source_is_judged_once_and_refused_without_walking_all_of_it(client, offline, monkeypatch):
+    """A source of millions of items, cited by many events, once cost a full walk per
+    citing event; its shape is judged once per document and stops at the node budget."""
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    wide = osa.source(digest=digest, **{"x:wide": list(range(osaimport.MAX_RECORD_BYTES * 3))})
+    events = [osa.event(id=f"{n:08x}-8a7b-4d2e-9c1a-2b3c4d5e6f70") for n in range(1, 21)]
+    calls = []
+    judge = osaimport._shape_fault
+
+    def counted(value):
+        calls.append(value is wide or value.get("id") == osa.SOURCE)
+        return judge(value)
+
+    monkeypatch.setattr(osaimport, "_shape_fault", counted)
+    _token, preview = osa.stage(client, cid, osa.document(events, [wide]))
+    reasons = {row["reason"] for row in preview["events"]}
+    assert reasons == {f"Not read: a source it cites is too large to keep (over {osaimport.MAX_RECORD_BYTES // 1024} KB)"}
+    # the source judged once for the twenty events that cite it
+    assert sum(calls) == 1
+
+
+def test_the_shape_walk_stops_at_its_node_budget():
+    budget = osaimport.MAX_RECORD_BYTES
+    assert osaimport._shape_fault({"x": list(range(budget - 1))}) is None
+    assert "too large" in osaimport._shape_fault({"x": list(range(budget * 50))})
+    assert osaimport._shape_fault({"x": 1}) is None
+
+
+def test_a_malformed_link_neither_breaks_the_pill_nor_refuses_the_document(client, offline):
+    """`http://[::1` does not parse: it is no address, never an error, wherever it sits."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    broken = "http://[::1"
+    here = osa.event(
+        origin={"tool": "example", "url": broken},
+        proof={**osa.event()["proof"], "media": [{"sha256": "a" * 64, "mime": "image/png", "url": broken}]},
+    )
+    elsewhere_id = "7b1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f73"
+    elsewhere = osa.event(id=elsewhere_id, sources=[{"id": "00000000-0000-4000-8000-000000000009"}])
+    sources = [
+        osa.source(digest=digest, links=[broken]),
+        osa.source(ident="00000000-0000-4000-8000-000000000009", digest="b" * 64, links=[broken]),
+    ]
+    token, preview = osa.stage(client, cid, osa.document([here, elsewhere], sources))
+    rows = {row["id"]: row for row in preview["events"]}
+    assert rows[osa.EVENT]["ready"] is True
+    assert rows[elsewhere_id]["footage"]["links"] == []
+    done = osa.commit(client, cid, token, [osa.EVENT])
+    assert [one["event"] for one in done["landed"]] == [osa.EVENT]
+    held = client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": done["landed"][0]["scene"]})
+    assert held.status_code == 200, held.text
+    gathered = client.get(f"/api/cases/{cid}/geolocating/gathered")
+    assert gathered.status_code == 200, gathered.text
+
+
+def test_a_malformed_address_is_refused_by_the_address_check(offline):
+    with pytest.raises(CaseError, match="does not read"):
+        osaimport.public_addresses("http://[::1")
