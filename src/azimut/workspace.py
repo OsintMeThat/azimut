@@ -1288,38 +1288,27 @@ class Case(CaseStore):
     # database, from which `restore_manifest` writes a lost manifest back.
 
     def osa_id(self) -> str | None:
-        """The case's OSA id, or None before its first export.
+        """The case's OSA id, or None before its first export. Reads only: the manifest's
+        copy, else the database's, which is what a bundle and the switcher read first."""
+        return _osa_uuid(self.read().get(OSA_ID_KEY)) or _osa_uuid(self.get_setting(OSA_ID_KEY))
 
-        When one copy lacks it (a manifest written back before the database kept the
-        id, a database the Doctor rebuilt), the other gives it back to it, so the next
-        loss of either still leaves the id. Two that disagree keep the manifest's, which
-        is what a bundle and the switcher read.
-        """
+    def keep_osa_id(self, minted: str) -> str:
+        """Keep the case's OSA id in both its copies, and answer it: the one either copy
+        holds, else ``minted``. Only a copy that lacks it is written, so a manifest written
+        back before the database kept the id, or a database the Doctor rebuilt, gets it
+        back from the other, and the next loss of either still leaves it. Two that disagree
+        keep the manifest's."""
         with self._lock:
             data = self.read()
             in_manifest = _osa_uuid(data.get(OSA_ID_KEY))
             in_database = _osa_uuid(self.get_setting(OSA_ID_KEY))
-            held = in_manifest or in_database
-            if held is None:
-                return None
-            if in_manifest != held:
-                data[OSA_ID_KEY] = held
+            kept = in_manifest or in_database or minted
+            if in_manifest != kept:
+                data[OSA_ID_KEY] = kept
                 self._write_json(data)
-            if in_database != held:
-                self.set_setting(OSA_ID_KEY, held)
-            return held
-
-    def keep_osa_id(self, minted: str) -> str:
-        """Keep ``minted`` as the case's OSA id, unless one is held already: that one."""
-        with self._lock:
-            held = self.osa_id()
-            if held is not None:
-                return held
-            data = self.read()
-            data[OSA_ID_KEY] = minted
-            self._write_json(data)
-            self.set_setting(OSA_ID_KEY, minted)
-            return minted
+            if in_database != kept:
+                self.set_setting(OSA_ID_KEY, kept)
+            return kept
 
 
     @property

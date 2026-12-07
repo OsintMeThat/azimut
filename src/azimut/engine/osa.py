@@ -179,15 +179,17 @@ def build(
     every proof that states a checked point and rests on a file as an event; a proof
     that does neither has nothing an event can say, and stays out, counted.
 
-    The case's OSA id is kept only once the export is known good: a refused one, past
-    a bound included, writes nothing, and nor does one that answers no document
-    (``keep=False``, a HEAD). Two first exports at once keep the first id, and the
-    second is computed again under it.
+    The case's OSA id is kept only once the export is known good, in whichever of its
+    two copies lacks it: a refused one, past a bound included, writes nothing, and nor
+    does one that answers no document (``keep=False``, a HEAD). Two first exports at once
+    keep the first id, and the second is computed again under it.
     """
     signed = signer(author)
     held = case.osa_id()
     made = _build(case, signed, proof, held or str(uuid.uuid4()), package)
-    if held is None and keep:
+    if keep:
+        # Written only now, and only into a copy that lacks it: a refused export and a
+        # HEAD leave the case as they found it, its last change included.
         kept = case.keep_osa_id(made.case_uuid)
         if kept != made.case_uuid:
             made = _build(case, signed, proof, kept, package)
