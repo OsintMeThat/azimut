@@ -337,7 +337,7 @@ def test_a_package_files_its_footage_and_keeps_their_proof_picture_with_the_work
     assert res.status_code == 200, res.text
     token, preview = res.json()["token"], res.json()["preview"]
     [row] = preview["events"]
-    assert preview["document"]["package"] and row["footage"]["state"] == "package" and row["pictures"] == 1
+    assert row["footage"]["state"] == "package" and row["pictures"] == 1
 
     [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
     path = landed["video"]
@@ -354,6 +354,8 @@ def test_a_package_files_its_footage_and_keeps_their_proof_picture_with_the_work
     client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": draft})
     card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
     assert card["pictures"] == [{"at": 0, "path": kept, "credit": "© Them"}]
+    # nobody said whether their sources are graphic: the pill warns as on graphic ones
+    assert card["graphic"] == "unknown"
     assert client.get(f"/files/{cid}/{kept}").status_code == 200
 
 
@@ -1237,3 +1239,19 @@ def test_a_lead_is_dropped_whatever_the_imports_beside_it_weigh(client, offline,
     client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": osa.scene_of(client, cid, path)["id"]})
     monkeypatch.setattr(inspectwork, "MAX_SPEC_BYTES", 600)
     assert client.post(f"/api/cases/{cid}/geolocating/leads", json={"lat": 1.0, "lon": 2.0}).status_code == 200
+
+
+
+@pytest.mark.parametrize(("said", "graphic"), [((True, False), "yes"), ((False, False), "no"), ((False, None), "unknown")])
+def test_the_pill_says_whether_their_sources_are_graphic(client, offline, said, graphic):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    first = osa.source(ident="00000000-0000-4000-8000-000000000001", digest=digest)
+    second = osa.source(ident="00000000-0000-4000-8000-000000000002", links=["https://t.me/c/1"])
+    for source, value in zip((first, second), said):
+        if value is not None:
+            source["graphic"] = value
+    ev = osa.event(sources=[{"id": first["id"], "role": "direct"}, {"id": second["id"]}])
+    osa.bring(client, cid, osa.document([ev], [first, second]))
+    client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": osa.scene_of(client, cid, path)["id"]})
+    assert client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]["graphic"] == graphic

@@ -185,7 +185,6 @@ class Document:
     version: str
     newer: bool
     producer: dict[str, str]
-    created_at: str
     license: str
     events: list[Any]
     sources: dict[str, dict[str, Any]]
@@ -223,7 +222,6 @@ def read_document(raw: bytes) -> Document:
         version=f"0.{minor}.{found.group(2)}",
         newer=minor > READ_MINORS[-1],
         producer={"tool": _text(producer.get("tool"), 64), "version": _text(producer.get("version"), 64)},
-        created_at=_text(data.get("created_at"), 64),
         license=_text(data.get("license"), 400),
         events=events,
         sources=sources,
@@ -844,22 +842,15 @@ def preview(case: Case, token: str) -> dict[str, Any]:
     Read-only and offline: it downloads nothing and writes nothing to the case."""
     document, draft, plans = _plan(case, token)
     rows = [plan.row for plan in plans]
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
     return {
         "document": {
             "name": str(draft.get("name") or ""),
             "version": document.version,
             "newer": document.newer,
             "producer": document.producer,
-            "created_at": document.created_at,
-            "package": bool(draft.get("package")),
             "events": len(rows),
         },
         "events": rows,
-        "counts": counts,
-        "ready": sum(1 for row in rows if row["ready"]),
     }
 
 
@@ -1320,6 +1311,16 @@ def _times(raw: dict[str, Any]) -> list[dict[str, str]]:
     return out[:MAX_TIMES]
 
 
+def _graphic(sources: list[Any]) -> str:
+    """Whether what an event cites shows death, injury or remains: ``yes`` when a source
+    says so, ``no`` only when every one says not, else ``unknown``, which OSA asks a
+    reader to warn on as it would on ``yes``."""
+    said = [source.get("graphic") for source in sources if isinstance(source, dict)]
+    if any(value is True for value in said):
+        return "yes"
+    return "no" if said and all(value is False for value in said) else "unknown"
+
+
 def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]:
     """The geolocations imported onto a scene, as its pill shows them: who answers for
     each and where it was made, how sure they were, when they say it happened, their
@@ -1360,7 +1361,7 @@ def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]
             "text": _text(proof.get("text"), MAX_CARD_TEXT),
             "pictures": pictures,
             "links": list(dict.fromkeys(links))[:MAX_LINKS],
-            "imported_at": str(record.get("imported_at") or ""),
+            "graphic": _graphic(_list(record.get("sources"))),
         }
         radius = _number(location.get("radius_m"), inspectwork.MAX_LEAD_RADIUS)
         if radius is not None and radius > 0:
