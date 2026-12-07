@@ -98,7 +98,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
 <case>/           # the analyst's: Azimut writes nothing here but azimut/
   README.txt      # which half of the folder is whose
   azimut/
-    case.json     # small manifest: name, dates, storage format, schema, to-do lists, work folder, link-pass mark
+    case.json     # small manifest: name, dates, storage format, schema, to-do lists, work folder, link-pass mark, OSA id
     notes.md      # case-wide Markdown note
     notes/        # note bodies, named after their title, filed as in the notebook
       .editions/  #   each note's public texts as its exports printed them, by SHA-256
@@ -149,8 +149,8 @@ names that keep a case's longest path inside Windows' 260-character limit.
 new directory level or a raised cap breaks it.
 
 `case.json` is the discovery manifest: name, creation date, and the storage and
-schema fields, plus two pieces of case metadata that own no files, the to-do lists
-and the work folder. It no longer holds the graph, so the case switcher can identify a
+schema fields, plus case metadata that owns no files: the to-do lists, the work folder,
+the link-pass mark and the id an OSA export gives the case ([OSA.md](OSA.md)). It no longer holds the graph, so the case switcher can identify a
 case without opening its database. `case.db` is the source of truth for mutable
 structured state (entities, links, folders, jobs). The files under `media/`,
 `proofs/`, `sheets/`, `.drafts/`, `.inspect/`, `.collages/`, `.compare/`, `.horizon/`, `.analysis/`,
@@ -228,7 +228,7 @@ carry enough information to detect staleness.
 
 | Data | Owner | Notes |
 |---|---|---|
-| Case name, storage version, to-do lists, work folder, link-pass mark | `case.json` | Small manifest, atomically replaced; the mark is how far the link pass has read |
+| Case name, storage version, to-do lists, work folder, link-pass mark, OSA id | `case.json` | Small manifest, atomically replaced; the mark is how far the link pass has read; the OSA id is minted by the first OSA export that succeeds, and kept in `case.db` too so a restored manifest keeps it |
 | Entities, links and folders | `case.db` | Transactional and versioned |
 | Entity photo galleries | `case.db` (`entity_images`) | Ordered private photos or Media references, with one primary |
 | Private entity photo bytes | `.data/entity-images/` | Bounded JPEG plus dedicated thumbnail; never indexed as media |

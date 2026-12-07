@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/source.schema.json",
+  "title": "Source",
+  "description": "Published content, described only by facts that can be checked without redoing the analysis. A source has links, media, or both.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*:": {}
+  },
+  "required": [
+    "id"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/id",
+      "description": "The source's identity, kept by every tool as for the event. Matching digests only mean the same file."
+    },
+    "links": {
+      "description": "Addresses where the content was published.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    },
+    "media": {
+      "$ref": "media.schema.json",
+      "description": "The file, by reference."
+    },
+    "graphic": {
+      "description": "Whether the content shows death, injury or human remains. It warns readers before they open it. Absent: not assessed, and readers warn by default. An event that cites a graphic source is graphic, proof images included.",
+      "type": "boolean"
+    },
+    "capture_device": {
+      "description": "What took the image or video. Absent: not a capture, or unknown.",
+      "type": "string",
+      "enum": [
+        "smartphone",
+        "camera",
+        "static_camera",
+        "drone",
+        "aircraft",
+        "satellite",
+        "dashcam",
+        "body_cam"
+      ]
+    },
+    "publisher": {
+      "$ref": "#/$defs/publisher",
+      "description": "The account, channel, outlet or agency that published the content."
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title",
+      "description": "A name for the source, of 1 to 255 characters."
+    },
+    "tags": {
+      "$ref": "common.schema.json#/$defs/tags",
+      "description": "Free labels on the source."
+    },
+    "license": {
+      "$ref": "common.schema.json#/$defs/license",
+      "description": "The licence of the source's data, never of files. Absent: the document's."
+    },
+    "origin": {
+      "$ref": "common.schema.json#/$defs/origin",
+      "description": "Where the source was created. It never changes, even after several exchanges between tools."
+    }
+  },
+  "$defs": {
+    "link": {
+      "title": "Link",
+      "description": "An address where the content was published.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "$ref": "common.schema.json#/$defs/url",
+          "description": "The URL of the post or page."
+        },
+        "posted_at": {
+          "description": "When the content was published at this address: an RFC 3339 instant, or a date when only the day is known.",
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/instant"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/day"
+            }
+          ]
+        },
+        "archive": {
+          "$ref": "#/$defs/archive",
+          "description": "An archived copy of this address."
+        }
+      }
+    },
+    "archive": {
+      "title": "Archive",
+      "description": "An archived copy of a link.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "url",
+        "provider"
+      ],
+      "properties": {
+        "url": {
+          "$ref": "common.schema.json#/$defs/url",
+          "description": "The URL of the archived copy."
+        },
+        "provider": {
+          "description": "The service that holds the copy.",
+          "type": "string",
+          "enum": [
+            "wayback",
+            "archive_today",
+            "ghostarchive",
+            "other"
+          ]
+        },
+        "archived_at": {
+          "$ref": "common.schema.json#/$defs/instant",
+          "description": "When the copy was recorded."
+        }
+      }
+    },
+    "publisher": {
+      "title": "Publisher",
+      "description": "The account, channel, outlet or agency that published a source.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "The publisher's name or handle, as it shows.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "description": "The platform the publisher is on, such as telegram.",
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "$ref": "common.schema.json#/$defs/url",
+          "description": "The publisher's page."
+        }
+      }
+    }
+  },
+  "if": {
+    "not": {
+      "required": [
+        "links"
+      ]
+    }
+  },
+  "then": {
+    "required": [
+      "media"
+    ]
+  }
+}

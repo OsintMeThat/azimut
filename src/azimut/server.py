@@ -371,6 +371,7 @@ def create_app() -> FastAPI:
         proofimports, proofs, publishing,
         proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
     )
+    from .api import osa as osa_api
     from .engine import sheets as sheet_engine
 
     app.include_router(cases.router)
@@ -406,6 +407,8 @@ def create_app() -> FastAPI:
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)
+    # OSA: a proof or the case as the exchange format other geolocation tools read.
+    app.include_router(osa_api.router)
     app.include_router(proposals.router)
     app.include_router(drafts.router)
     # `/post` in a note: the one road that reads a post from X or Bluesky, on a press.

@@ -355,6 +355,10 @@ class CaseStore:
         """Entity total for the case switcher — one indexed count."""
         return self._graph().count_entities()
 
+    def updated_at(self) -> str | None:
+        """When the case last changed, which every graph write moves."""
+        return self._graph().updated_at()
+
     def batch(self) -> AbstractContextManager[None]:
         """One transaction for every store write made inside it. See
         `sqlite_backend.SqliteCase.batch` for what it costs and when not to."""

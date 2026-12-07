@@ -246,7 +246,7 @@
   <label class="row" title={HELP.site}>
     <span class="row-label">
       <span>Website</span>
-      <span class="row-hint">Linked from your name and logo in your notes and web maps. Left empty, they have no link.</span>
+      <span class="row-hint">Linked from your name and logo in your notes, web maps and OSA exports. Left empty, they have no link.</span>
     </span>
     <input class="input who" type="url" value={prefs.reportSite} maxlength={REPORT_FIELD_MAX} placeholder="osint.example.org" title={HELP.site}
       onchange={(event) => saveLine('report_site', event.currentTarget.value)} />
@@ -295,7 +295,7 @@
   <div class="row">
     <div class="row-label" title={HELP.handle}>
       <span>Your account handle</span>
-      <span class="row-hint">Shown on proofs that enable “Add account handle”.</span>
+      <span class="row-hint">Shown on proofs that enable “Add account handle”, and signs your OSA exports.</span>
     </div>
     <input
       class="input mention"

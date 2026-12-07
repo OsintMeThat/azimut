@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import threading
@@ -64,6 +65,12 @@ LAYOUT_SCHEMA = 9
 #: and saved comparisons stood on the map.
 WORK_SCHEMA = 10
 CASE_SCHEMA = 11
+
+#: The manifest key holding the case's OSA id (`Case.osa_id`), also kept in its database
+#: as the case setting of that name, and the shape OSA gives an id: a lowercase RFC 9562
+#: UUID (`engine/osa.py` reads ids by it too).
+OSA_ID_KEY = "osa_id"
+OSA_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 # from_version -> function(data) returning data reshaped for from_version + 1.
 # The runner (Case.migrate) owns stamping the new schema number, so a migration
@@ -1268,6 +1275,31 @@ class Case(CaseStore):
                 self._write_json(data)
             return True
 
+    # -- its OSA identity -----------------------------------------------------
+    #
+    # The id an OSA export gives the case (`engine/osa.py`). The case's own id is its
+    # folder name, which a move changes, so a random UUID is minted by the first export
+    # that succeeds. It is kept twice: in the manifest, which a bundle carries, and in the
+    # database, from which `restore_manifest` writes a lost manifest back.
+
+    def osa_id(self) -> str | None:
+        """The case's OSA id, or None before its first export."""
+        for held in (self.read().get(OSA_ID_KEY), self.get_setting(OSA_ID_KEY)):
+            if isinstance(held, str) and OSA_UUID.fullmatch(held.lower()):
+                return held.lower()
+        return None
+
+    def keep_osa_id(self, minted: str) -> str:
+        """Keep ``minted`` as the case's OSA id, unless one is held already: that one."""
+        with self._lock:
+            held = self.osa_id()
+            if held is not None:
+                return held
+            data = self.read()
+            data[OSA_ID_KEY] = minted
+            self._write_json(data)
+            self.set_setting(OSA_ID_KEY, minted)
+            return minted
 
 
     @property
@@ -1438,6 +1470,8 @@ def restore_manifest(name: str) -> "Case":
             "name": meta.get("name") or name,
             "created_at": meta.get("created_at") or _now(),
             "updated_at": meta.get("updated_at") or _now(),
+            # what OSA exports called the case, so a receiver still updates rather than duplicates
+            **({OSA_ID_KEY: osa} if OSA_UUID.fullmatch(osa := meta.get(f"setting:{OSA_ID_KEY}") or "") else {}),
         }
     )
     write_readme(path)

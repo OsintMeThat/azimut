@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/document.schema.json",
+  "title": "Document",
+  "description": "An OSA document: cases, events, and sources. At least one of cases, events, or sources must be non-empty, checked by the validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*:": {}
+  },
+  "required": [
+    "$schema",
+    "producer",
+    "created_at",
+    "events",
+    "sources"
+  ],
+  "properties": {
+    "$schema": {
+      "description": "The URL of the versioned document schema. It carries the version.",
+      "type": "string",
+      "pattern": "^https://open-geolocation\\.org/osa/schemas/0\\.5\\.[0-9]+/document\\.schema\\.json$"
+    },
+    "producer": {
+      "$ref": "#/$defs/producer",
+      "description": "The tool that wrote the document."
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/instant",
+      "description": "When the document was written."
+    },
+    "license": {
+      "$ref": "common.schema.json#/$defs/license",
+      "description": "The default licence of the cases', events' and sources' data, never of the files. Absent: no licence is granted. A file's licence is its media.license."
+    },
+    "extensions": {
+      "description": "The URLs of the schemas of the extensions the document uses. A reader that knows none of them still reads the document.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/url"
+      }
+    },
+    "cases": {
+      "description": "Investigation cases that group events and collected sources in the document, by id. Absent when the document exchanges only standalone events or sources.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "case.schema.json"
+      }
+    },
+    "events": {
+      "description": "The events of the document, once each. May be empty when the document holds cases or standalone sources. At least one of cases, events, or sources must be non-empty, checked by the validator.",
+      "type": "array",
+      "items": {
+        "$ref": "event.schema.json"
+      }
+    },
+    "sources": {
+      "description": "The sources of the document, once each. May be empty when the document holds cases. A source can be cited by an event, listed in a case, or exchanged standalone without a parent.",
+      "type": "array",
+      "items": {
+        "$ref": "source.schema.json"
+      }
+    }
+  },
+  "$defs": {
+    "producer": {
+      "title": "Producer",
+      "description": "The tool that wrote a document.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "tool",
+        "version"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "common.schema.json#/$defs/tool",
+          "description": "The lowercase name of the tool."
+        },
+        "version": {
+          "description": "The version of the tool.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}
