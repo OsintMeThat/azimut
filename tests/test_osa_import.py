@@ -13,6 +13,7 @@ import copy
 import io
 import json
 import os
+import socket
 import time
 
 import graph_read
@@ -20,11 +21,27 @@ import osafixture as osa
 import pytest
 
 from azimut.engine import inspectwork, media as media_engine, osaimport, proofimport
-from azimut.workspace import Case
+from azimut.workspace import Case, CaseError
 
 
 def _case(client, name="OSA") -> str:
     return client.post("/api/cases", json={"name": name}).json()["id"]
+
+
+#: The names the tests resolve, and what to: one on the internet, one on a home network.
+NAMES = {"images.example": "93.184.216.34", "t.me": "149.154.167.99", "printer.local": "192.168.1.20",
+         "localtest.me": "127.0.0.1"}
+
+
+def _resolve(host, port, *args, **kwargs):
+    """A resolver that reads a spelled address as the system does and looks a name up
+    here, never on the network."""
+    try:
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
+    except socket.gaierror:
+        if host not in NAMES:
+            raise
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (NAMES[host], port))]
 
 
 @pytest.fixture()
@@ -35,7 +52,8 @@ def offline(monkeypatch):
 
     monkeypatch.setattr(media_engine, "fetch_url", refuse)
     monkeypatch.setattr(media_engine, "download_url", refuse)
-    monkeypatch.setattr(osaimport, "_download", refuse)
+    monkeypatch.setattr(osaimport, "fetch_public", refuse)
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
 
 
 def _photo(client, cid, color=(120, 60, 30), name="photo.png", source_url=""):
@@ -218,6 +236,7 @@ def test_linked_footage_waits_for_the_download_press(client, monkeypatch):
         return {"staged": media_engine.stage_descriptor(target, {"type": "download", "url": url})}
 
     monkeypatch.setattr(media_engine, "fetch_url", fake_fetch)
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
     token, preview = osa.stage(client, cid, doc)
     [row] = preview["events"]
     assert (row["ready"], row["reason"], row["footage"]["state"]) == (False, "Download its footage first", "linked")
@@ -386,14 +405,21 @@ def test_a_picture_only_linked_is_fetched_on_the_press_and_kept(client, monkeypa
     assert card["pictures"] == [{"at": 0, "url": "https://images.example/match.png", "credit": "© Them"}]
 
     asked = []
-    monkeypatch.setattr(osaimport, "_download", lambda url, limit: asked.append(url) or picture)
+    monkeypatch.setattr(osaimport, "fetch_public", lambda url, limit: asked.append(url) or picture)
     res = client.post(f"/api/cases/{cid}/scenes/{draft}/osa-pictures", json={"video": path, "event": osa.EVENT, "at": 0})
     assert res.status_code == 200, res.text
     assert asked == ["https://images.example/match.png"]
     assert res.json()["osa"][0]["pictures"][0]["path"].endswith(".png")
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:8477/api/health", "http://localhost/x.png", "http://10.0.0.1/x.png"])
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8477/api/health", "http://localhost/x.png", "http://10.0.0.1/x.png",
+    # the short and numeric spellings of the loopback, and nothing at all
+    "http://127.1/x.png", "http://2130706433/x.png", "http://0x7f000001/x.png", "http://0177.0.0.1/x.png",
+    "http://0/x.png", "http://[::ffff:127.0.0.1]/x.png", "http://[64:ff9b::7f00:1]/x.png",
+    # names that resolve to this machine or a home network
+    "http://localtest.me/x.png", "http://printer.local/x.png",
+])
 def test_a_linked_picture_on_this_machine_or_its_network_is_never_fetched(client, offline, url):
     cid = _case(client)
     path, digest = _photo(client, cid)
@@ -668,6 +694,7 @@ def test_two_events_on_one_downloaded_footage_both_land_on_it(client, monkeypatc
         return {"staged": media_engine.stage_descriptor(target, {"type": "download", "url": url})}
 
     monkeypatch.setattr(media_engine, "fetch_url", fake_fetch)
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
     token, _ = osa.stage(client, cid, doc)
     job = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "https://t.me/channel/88"})
     rows = _job(client, job.json()["job_id"])["preview"]["events"]
@@ -760,3 +787,57 @@ def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client
         ("camera", "camera:1", None),
         ("location", "location:impact 2", "impact 2"),
     ]
+
+
+# -- what a fetch of their picture may reach ---------------------------------------------
+
+
+def _hops(answers):
+    """A transport answering each request in turn, and keeping what it was asked."""
+    asked = []
+
+    def handle(request):
+        asked.append(request)
+        return answers.pop(0)
+
+    import httpx
+    return httpx.MockTransport(handle), asked
+
+
+def test_a_fetch_connects_to_the_address_it_checked_and_keeps_the_name(monkeypatch):
+    import httpx
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
+    transport, asked = _hops([httpx.Response(200, content=b"bytes")])
+    assert osaimport.fetch_public("https://images.example/match.png", 100, transport=transport) == b"bytes"
+    [request] = asked
+    assert request.url.host == "93.184.216.34" and request.headers["host"] == "images.example"
+    assert request.extensions["sni_hostname"] == "images.example"
+
+
+def test_a_redirect_to_this_machine_is_refused_before_it_is_followed(monkeypatch):
+    import httpx
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
+    transport, asked = _hops([httpx.Response(302, headers={"location": "http://127.1:8477/secret.png"})])
+    with pytest.raises(CaseError, match="on this machine or its network"):
+        osaimport.fetch_public("https://images.example/match.png", 100, transport=transport)
+    assert len(asked) == 1  # the loopback was never asked
+
+
+def test_a_fetch_refuses_a_picture_over_its_limit_and_too_many_redirects(monkeypatch):
+    import httpx
+    monkeypatch.setattr(osaimport, "resolve", _resolve)
+    transport, _ = _hops([httpx.Response(200, content=b"x" * 101)])
+    with pytest.raises(CaseError, match="over"):
+        osaimport.fetch_public("https://images.example/big.png", 100, transport=transport)
+    loop = [httpx.Response(302, headers={"location": "/again"}) for _ in range(osaimport.MAX_HOPS + 1)]
+    transport, _ = _hops(loop)
+    with pytest.raises(CaseError, match="too many"):
+        osaimport.fetch_public("https://images.example/a", 100, transport=transport)
+
+
+def test_footage_is_never_downloaded_from_this_machine_or_its_network(client, offline):
+    cid = _case(client)
+    doc = osa.document([osa.event()], [osa.source(links=["http://127.1:8477/clip.mp4"])])
+    token, _ = osa.stage(client, cid, doc)
+    res = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "http://127.1:8477/clip.mp4"})
+    assert res.status_code == 400 and "on this machine or its network" in res.json()["detail"]

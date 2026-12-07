@@ -48,6 +48,7 @@ import json
 import math
 import re
 import shutil
+import socket
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -55,6 +56,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlsplit
 
+import httpx
 from PIL import Image
 
 from .. import layout
@@ -62,6 +64,7 @@ from ..workspace import CaseError, _new_id
 from . import filescreen, geolocate, inspectwork, proofimport
 from . import media as media_engine
 from . import scenes as scenes_engine
+from .tiles import USER_AGENT
 
 if TYPE_CHECKING:
     from ..workspace import Case
@@ -1216,16 +1219,97 @@ def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]
 # -- a proof picture only linked, fetched on the analyst's press ------------------------
 
 
-def _public(url: str) -> bool:
-    """Whether an address names a host on the internet rather than this machine or its
-    network: a document from elsewhere does not get to make the app read those."""
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith(".localhost"):
-        return False
+#: How many redirects one fetch may take, each hop checked before it is followed.
+MAX_HOPS = 5
+FETCH_TIMEOUT = 20.0
+#: NAT64's prefixes, whose addresses carry an IPv4 one in their last 32 bits.
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+#: How a host's name becomes addresses: the system's resolver, which a test replaces.
+resolve: Callable[..., Any] = socket.getaddrinfo
+
+
+def _global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether an address is on the internet, an IPv4 one wrapped in IPv6 read as itself."""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return _global(address.ipv4_mapped)
+        if address.sixtofour is not None:
+            return _global(address.sixtofour)
+        if address.teredo is not None:
+            return _global(address.teredo[1])
+        if any(address in network for network in _NAT64):
+            return _global(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    return address.is_global and not address.is_multicast
+
+
+def public_address(url: str) -> str:
+    """The address an http or https URL's host is reached at, refused unless every address
+    its name resolves to is on the internet: a document from elsewhere does not get to
+    make the app read this machine or its network. A short or numeric spelling of an
+    address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise CaseError("that is not a web address")
     try:
-        return ipaddress.ip_address(host).is_global
-    except ValueError:
-        return True  # a name, resolved by the request itself
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise CaseError("that address does not read") from exc
+    try:
+        infos = resolve(parts.hostname, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise CaseError("that address does not resolve") from exc
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    for info in infos:
+        try:
+            addresses.append(ipaddress.ip_address(str(info[4][0]).split("%")[0]))
+        except (ValueError, IndexError, TypeError):
+            continue
+    if not addresses or not all(_global(one) for one in addresses):
+        raise CaseError("that address is on this machine or its network")
+    return str(addresses[0])
+
+
+def fetch_public(url: str, limit: int, transport: httpx.BaseTransport | None = None) -> bytes:
+    """One GET of a page on the internet, bounded: every hop's host is resolved and
+    checked (`public_address`), the connection is made to the address checked rather
+    than resolved again, and redirects are followed here, each checked the same way."""
+    current = httpx.URL(url)
+    with httpx.Client(
+        timeout=FETCH_TIMEOUT, follow_redirects=False, transport=transport, headers={"User-Agent": USER_AGENT}
+    ) as http:
+        for _hop in range(MAX_HOPS + 1):
+            address = public_address(str(current))
+            name = current.raw_host.decode("ascii")
+            request = http.build_request(
+                "GET", current.copy_with(host=address), headers={"Host": current.netloc.decode("ascii")},
+                extensions={"sni_hostname": name} if current.scheme == "https" else {},
+            )
+            try:
+                response = http.send(request, stream=True)
+            except httpx.HTTPError as exc:
+                raise CaseError("that address could not be reached") from exc
+            try:
+                if response.is_redirect:
+                    current = current.join(response.headers.get("location") or "")
+                    continue
+                if response.status_code >= 400:
+                    raise CaseError(f"that address answered {response.status_code}")
+                declared = response.headers.get("content-length")
+                if declared and declared.isdigit() and int(declared) > limit:
+                    raise CaseError(f"that picture is over {limit // 1024 // 1024} MB")
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > limit:
+                        raise CaseError(f"that picture is over {limit // 1024 // 1024} MB")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+            except httpx.HTTPError as exc:
+                raise CaseError("that address could not be reached") from exc
+            finally:
+                response.close()
+    raise CaseError("that address redirects too many times")
 
 
 def fetch_picture(
@@ -1242,12 +1326,13 @@ def fetch_picture(
     if not 0 <= at < len(entries):
         raise CaseError("that picture is not in their proof")
     url = _web(entries[at].get("url"))
-    if not url or not _public(url):
+    if not url:
         raise CaseError("that picture has no address to fetch it from")
+    public_address(url)
     rel = inspectwork.work_rel(case, video)
     if rel is None:
         raise CaseError("that scene is no longer in its file's work")
-    data = (download or _download)(url, MAX_PICTURE_BYTES)
+    data = (download or fetch_public)(url, MAX_PICTURE_BYTES)
     name = _keep_picture(inspectwork.osa_folder(case, rel), data)
     if name is None:
         raise CaseError("that address does not serve a picture")
@@ -1264,13 +1349,3 @@ def fetch_picture(
 
     updated = inspectwork.update_scene(case, video, draft_id, keep)
     return {"osa": cards(case, video, updated)}
-
-
-def _download(url: str, limit: int) -> bytes:
-    from . import maplayers
-
-    try:
-        data, _name = maplayers.download(url, limit=limit)
-    except maplayers.LayerFetchError as exc:
-        raise CaseError(str(exc)) from exc
-    return data
