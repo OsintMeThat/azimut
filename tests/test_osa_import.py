@@ -1427,3 +1427,49 @@ def test_a_malformed_link_neither_breaks_the_pill_nor_refuses_the_document(clien
 def test_a_malformed_address_is_refused_by_the_address_check(offline):
     with pytest.raises(CaseError, match="does not read"):
         osaimport.public_addresses("http://[::1")
+
+
+def test_a_source_of_long_strings_is_judged_once_by_its_size(client, offline, monkeypatch):
+    """Few nodes but many bytes pass the shape walk; the size is measured once per document."""
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    heavy = osa.source(digest=digest, **{"x:heavy": ["x" * 300] * 400})
+    events = [osa.event(id=f"{n:08x}-8a7b-4d2e-9c1a-2b3c4d5e6f70") for n in range(1, 11)]
+    dumped = []
+    real_dumps = osaimport.json.dumps
+
+    def counted(value, *args, **kwargs):
+        # the document arrives as JSON, so its source is a copy: known by its field
+        if isinstance(value, dict) and "x:heavy" in value:
+            dumped.append(1)
+        return real_dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(osaimport.json, "dumps", counted)
+    _token, preview = osa.stage(client, cid, osa.document(events, [heavy]))
+    assert {row["reason"] for row in preview["events"]} == {
+        f"Not read: a source it cites is too large to keep (over {osaimport.MAX_RECORD_BYTES // 1024} KB)"
+    }
+    assert sum(dumped) == 1
+
+
+def test_a_number_too_long_for_a_float_spoils_only_its_own_event(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    huge = int("9" * 400)
+    clean = osa.event()
+    bad_place = osa.event(id="8c1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f74", location={"lat": huge, "lng": 35.0})
+    bad_moment = osa.event(id="9d1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f75",
+                           sources=[{"id": osa.SOURCE, "azimut:moments": [{"start": huge, "end": None}]}])
+    _token, preview = osa.stage(client, cid, osa.document([clean, bad_place, bad_moment], [osa.source(digest=digest)]))
+    clean_row, place_row, moment_row = preview["events"]
+    assert clean_row["ready"] is True
+    # an unreadable event shows no id, only why it was not read
+    assert (place_row["outcome"], place_row["reason"]) == ("unreadable", "Not read: its place cannot be read")
+    # a moment past any float is no moment: the event lands on the whole clip
+    assert moment_row["ready"] is True
+
+
+def test_an_address_the_http_client_cannot_parse_does_not_read():
+    for url in ("http://pics.example/a\x7f.png", "https://ﬁ.example/a.png"):
+        with pytest.raises(CaseError, match="does not read"):
+            osaimport.fetch_public(url, 1024)
