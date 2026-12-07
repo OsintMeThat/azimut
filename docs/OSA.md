@@ -9,14 +9,17 @@ or abandons it. Code: `engine/osaimport.py`, `api/osaimports.py`.
 `*.osa.zip` opens **Import geolocations** instead of filing it. An agent sends one event
 as a JSON document over the local API (below).
 
-**The footage** is the first source the event cites, in role order (`direct`, not
-assessed, `indirect`, `context`), that Azimut holds:
+**The footage** is what the event says was filmed: the source its `azimut:moments` are
+on, else the one an `observed` time names, else the one its camera point stands for; only
+without any of those, the sources it cites in role order (`direct`, not assessed,
+`indirect`, `context`). A source with `capture_device: "satellite"` is never footage.
+Among those, the first Azimut holds:
 
 | Case | Found by | The preview says |
 |---|---|---|
 | In the case | a media file whose SHA-256 is the source's `sha256` or `original_sha256`, else one downloaded from one of its `links` | In the case |
 | In the package | `files/<sha256>[.ext]`, unpacked at the commit, its digest checked and its first bytes screened | In the file |
-| Linked | `media.url`, then `links[].url` | Linked, with **Download** (a press, one event at a time) |
+| Linked | `media.url`, then `links[].url`, each on the internet, never this machine or its network | Linked, with **Download** (a press; Download linked fetches each footage once) |
 | Unreachable | nothing of the above | No footage, with **Attach…**; left out until a file is attached |
 
 **Where the lead goes**, by the rules Media's *Mark to geolocate* follows: the scene at
@@ -29,15 +32,18 @@ of a video already cut into passages.
 | OSA | In Azimut |
 |---|---|
 | `location` | lead 1, role `location`, with `radius_m` |
-| `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`; 50 leads a scene at most |
+| `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`, found again by `role:name`, or `role#rank` among the unnamed, matched by exact place first; 50 leads a scene at most |
 | `azimut:points` (on the event) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
-| `proof.media` | kept with the file's Inspect work when the package carries it, shown full size in the scene's pill; one only linked is fetched there on a press |
+| `proof.media` | kept with the file's Inspect work when the package carries it, decoded only as PNG, JPEG, WebP, GIF or AVIF, shown full size in the scene's pill; one only linked is fetched there on a press, kept only when its bytes match its `sha256`. Behind one more press when a cited source is `graphic`, or none says it is not |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |
 | everything else, prefixed fields included | kept on the scene word for word with the sources the event cites |
 
-A place its own authors marked `refuted` comes unticked. Nothing reaches the network but
-the analyst's Download and picture presses.
+A place its own authors marked `refuted` comes unticked and its lead says "ruled out". An
+event whose scene the analyst deleted comes unticked too, saying "You deleted it". Each
+event lands whole or not at all, and a document that cannot be read is refused with a
+sentence, leaving nothing staged. Nothing reaches the network but the analyst's Download
+and picture presses.
 
 **Importing again** finds each event by its id wherever it landed. An event that says
 nothing new is left alone, whatever its `updated_at`; a changed one moves the leads the
