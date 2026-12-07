@@ -59,14 +59,24 @@ says nothing of which way the camera faced; the other clues still choose it): ye
 The mirrored run reads the map alone, so it is set against the real run read without the checks: what the
 analyst saw is never taken for the landmarks telling places apart.
 
+**Tagged clues.** A clue naming a tag (a mosque, a water tower, an unpaved road: `tags.py`) reads a stack
+holding that tag alone under the kind it reads as (`tags.View`), its readings kept apart from the kind's in
+the cache, and is said by the tag's name; everything else about it is as above.
+
 **Drawn clues.** A clue drawn on the photo or on the plan (`how`) is a shape in the eye's frame, behind the
 eye included, held where it is drawn rather than as the first thing along a ray, loosened by its `give`
 (distances times `give.distance` each way, plus or minus `give.angle` about the eye, `give.metres` sideways
-at least). A line or an area of a raster kind is read as samples, each a sector of the map read in fixed
-rings (`RING_EDGES`, shared by every drawn clue of a kind, so moving a shape reads no map again), and holds
-where `SKETCH_MOST` of them do; a drawn tower or place of worship is a point, a drawn building or field an
-outline (`shapes`). A line drawn under the eye (`on_eye`) also needs its kind under the eye, and the way
-the map's lines run there (their grain) binds the heading to the way it is drawn.
+at least). An area of a raster kind is read as samples, each a sector of the map read in fixed rings
+(`RING_EDGES`, shared by every drawn clue of a kind), and holds where `SKETCH_MOST` of them do; a drawn
+tower or place of worship is a point, a building or field outlined on the plan an outline (`shapes`). An
+outline traced on the photo is a front seen in perspective, a sliver once laid flat: it is read as an area,
+the kind present where it is drawn. A drawn line is read
+for its shape (`lines.line_shape`): each sample reads only the map's line running the way the drawing runs
+there (the map's grain against the ray from the eye, which turning the camera leaves alone), so a road
+crossing the drawing counts for nothing; each stretch and each bend must hold on its own, so a bend must be
+on the map; and where two drawn lines meet (`lines.find_junctions`), the map must have a junction there
+whose arms leave the way the drawn ones do (`_crossings`). A line drawn under the eye (`on_eye`) also needs
+its kind under the eye, and the way the map's lines run there binds the heading to the way it is drawn.
 
 **Measured** on a synthetic 20 by 20 km area as the data lot lays it (a 25 m map with a 15 km margin, 2000
 cells a side, 40 000 footprints, 3 400 points; 160 000 eyes every 50 m; 8 clues of 8 kinds over 3 reaches,
@@ -87,7 +97,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import Any
@@ -96,8 +106,9 @@ import cv2
 import numpy as np
 
 from .. import finder
-from . import explain, shapes
+from . import explain, lines, shapes
 from . import grid as g
+from . import tags as tag_views
 
 # Azimuth bins a full turn is read in; headings are tried at their centres.
 AZIMUTH_BINS = 72
@@ -198,6 +209,35 @@ GRAIN_M = 40.0
 GRAIN_SLACK = 10.0
 GRAIN_CLEAR = 0.5
 ON_EYE_NEAR_M = 100.0
+# A drawn line holds where the map's line of its kind runs along it, not across it: each sample of a line
+# reads only the map's cells whose grain runs the drawn way there, within DIRECTION_GIVE degrees. That way is
+# read against the ray from the eye (turning the camera leaves it alone), in DIRECTIONS steps of
+# DIRECTION_STEP. A line holds where SKETCH_MOST of the samples of each of its parts and bends hold, so a
+# bend must be on the map too. Where two drawn lines meet, each also needs a junction of the map's (`_crossings`:
+# a cell of its kind whose ring JUNCTION_RING_M round is crossed three times or more, ARM_STEP degrees apart
+# at least) where the drawing puts it, every drawn arm within the give's angle plus ARM_SLACK of one of its.
+DIRECTION_STEP = 10.0
+DIRECTIONS = int(round(180.0 / DIRECTION_STEP))
+DIRECTION_GIVE = 10.0
+# The way is read over a few fixed spans of rings, shared by every drawn line of a kind so an edit reads no map
+# again: a sample reads the span round its own distance, as bits (a bin holding DIRECTION_HOLD of a threshold
+# of the kind running that way), on the map's own cells near the eye (coarser ones merge close roads into a
+# block whose edge reads as a road). Where it stands is read as before, on the plain rings. The way is read
+# on the map's own cells, then pooled onto cells a span's far edge over DIRECTION_KERNEL wide at least.
+DIRECTION_SPANS = ((1, 3), (3, 5), (5, 7), (7, 10))
+DIRECTION_HOLD = 0.25
+DIRECTION_KERNEL = 16.0
+JUNCTION_RING_M = 100.0
+ARM_STEP = 10.0
+ARM_SLACK = 12.0
+# The map's junctions are read against each drawn one on cells its far reach over JOINT_CELLS wide (half an
+# eye's cell at least).
+JOINT_CELLS = 16.0
+# A drawn line is held to JOINTS_MOST junctions at most, the clearest (their narrowest angle the widest,
+# then the nearest the eye), JOINTS_APART_M apart at least: two scribbles crossing each other a thousand
+# times are read as a few junctions, not a thousand.
+JOINTS_MOST = 4
+JOINTS_APART_M = 30.0
 # A check settles its clue at the eyes within this many metres of where it was made.
 CHECK_M = 60.0
 # Where a drawn thing stands is looked for from this many metres round the drawing, twice as far each time
@@ -227,6 +267,8 @@ class Cache:
 
     Cheap to make; keep one per prepared area and pass it to every `score` over it. It holds at most
     `budget` bytes, dropping the readings used longest ago, and forgets everything when handed another map.
+    A score reads its clues and their mirrors in two threads: a reading one asks for while the other makes
+    it is waited for, never made twice.
     """
 
     def __init__(self, budget: int = CACHE_BYTES) -> None:
@@ -236,6 +278,8 @@ class Cache:
         self._stack: g.MapStack | None = None
         self._items: OrderedDict[Hashable, tuple[Any, int]] = OrderedDict()
         self._bytes = 0
+        self._guard = threading.Lock()
+        self._making: dict[Hashable, threading.Event] = {}
 
     @property
     def nbytes(self) -> int:
@@ -248,19 +292,45 @@ class Cache:
             self._stack = stack
 
     def get(self, key: Hashable, make: Callable[[], Any]) -> Any:
-        found = self._items.get(key)
-        if found is not None:
-            self._items.move_to_end(key)
-            self.hits += 1
-            return found[0]
-        value = make()
-        size = _size(value)
-        self._items[key] = (value, size)
-        self._bytes += size
-        while self._bytes > self.budget and len(self._items) > 1:
-            _, (_, dropped) = self._items.popitem(last=False)
-            self._bytes -= dropped
+        while True:
+            with self._guard:
+                found = self._items.get(key)
+                if found is not None:
+                    self._items.move_to_end(key)
+                    self.hits += 1
+                    return found[0]
+                made = self._making.get(key)
+                if made is None:
+                    self._making[key] = threading.Event()
+                    break
+            made.wait()  # the other thread is making it: taken from the cache once made
+        try:
+            value = make()
+            size = _size(value)
+            with self._guard:
+                self._items[key] = (value, size)
+                self._bytes += size
+                while self._bytes > self.budget and len(self._items) > 1:
+                    _, (_, dropped) = self._items.popitem(last=False)
+                    self._bytes -= dropped
+        finally:
+            with self._guard:
+                self._making.pop(key).set()
         return value
+
+    def scoped(self, scope: Hashable) -> Cache:
+        """This cache as a tagged clue reads it: its keys kept apart from the kinds' own, the budget shared."""
+        return _Scoped(self, scope)
+
+
+class _Scoped(Cache):
+    """A cache's readings for one tag (`Cache.scoped`); it keeps nothing of its own."""
+
+    def __init__(self, inner: Cache, scope: Hashable) -> None:  # the inner cache holds everything
+        self._inner, self._scope = inner, scope
+
+    def get(self, key: Hashable, make: Callable[[], Any]) -> Any:
+        return self._inner.get(("tag", self._scope, key), make)
 
 
 # -- where the eyes stand ---------------------------------------------------------
@@ -385,20 +455,27 @@ def _plane(stack: g.MapStack, eyes: _Eyes, far: float, at_least: float = 0.0) ->
     return _Plane(factor, _window(coarse, c0, r0, c1 - c0, r1 - r0), (r0, r1), (c0, c1))
 
 
-def _pooled(stack: g.MapStack, layer: np.ndarray, plane: _Plane, mean: bool = False) -> np.ndarray:
-    """`layer` summed (or averaged) onto the plane's cells, zero past the map. As `Grid.coarser`, the
-    coarse cells line up with the map's south and west edges."""
+def _window_of(stack: g.MapStack, layer: np.ndarray, plane: _Plane, dtype: Any = np.float32) -> np.ndarray:
+    """`layer` on the map's own cells over the plane's window, zero past the map: (rows × factor, columns ×
+    factor). As `Grid.coarser`, the coarse cells line up with the map's south and west edges."""
     f = plane.factor
     height, width = layer.shape
     pad_top = stack.grid.coarser(f).height * f - height
     (r0, r1), (c0, c1) = plane.rows, plane.cols
     fr0, fr1, fc0, fc1 = r0 * f - pad_top, r1 * f - pad_top, c0 * f, c1 * f
-    out = np.zeros(((r1 - r0) * f, (c1 - c0) * f), dtype=np.float32)
+    out = np.zeros(((r1 - r0) * f, (c1 - c0) * f), dtype=dtype)
     a0, a1, b0, b1 = max(fr0, 0), min(fr1, height), max(fc0, 0), min(fc1, width)
     if a1 > a0 and b1 > b0:
         out[a0 - fr0:a1 - fr0, b0 - fc0:b1 - fc0] = layer[a0:a1, b0:b1]
+    return out
+
+
+def _pooled(stack: g.MapStack, layer: np.ndarray, plane: _Plane, mean: bool = False) -> np.ndarray:
+    """`layer` summed (or averaged) onto the plane's cells, zero past the map."""
+    f = plane.factor
+    out = _window_of(stack, layer, plane)
     if f > 1:
-        out = out.reshape(r1 - r0, f, c1 - c0, f).sum(axis=(1, 3))
+        out = out.reshape(plane.grid.height, f, plane.grid.width, f).sum(axis=(1, 3))
     return out / (f * f) if mean else out
 
 
@@ -610,17 +687,29 @@ def _sight(things: _Things, eyes: _Eyes, near: float, far: float, said: tuple[fl
 @dataclass(frozen=True)
 class _Sketch:
     """A drawn clue read as samples, each a sector (first ring, last ring, first bin, last bin after a
-    heading's own), found where `need` of them hold its kind. `points` are the samples in the eye's frame
-    (metres, +y ahead), `under` the metres the eye holds the kind within for a line drawn under it, `runs`
-    the way that line runs (degrees from the centre line, 0 to 180) and `turn` how far the map's may turn
-    from it, each way."""
+    heading's own), the way the map's line must run there (a `DIRECTIONS` step against the ray, -1 for any)
+    and the part of the drawing it reads (a stretch, a bend, a junction's arm). It is found where each part
+    has `need[part]` of its samples holding its kind. `points` are the samples in the eye's frame (metres,
+    +y ahead), `under` the metres the eye holds the kind within for a line drawn under it, `runs` the way
+    that line runs (degrees from the centre line, 0 to 180) and `turn` how far the map's may turn from it,
+    each way."""
 
-    samples: tuple[tuple[int, int, int, int], ...]
+    samples: tuple[tuple[int, int, int, int, int, int], ...]
     points: tuple[tuple[float, float], ...]
-    need: int
+    need: tuple[int, ...]
     under: float | None
     runs: float | None = None
     turn: float = 0.0
+
+    def rings(self) -> set[tuple[int, int, int]]:
+        """What its samples read: (ring, ring, -1) for each plain ring where they stand, shared by every
+        drawn clue of the kind, and (-1, span, way) for each fixed span (`DIRECTION_SPANS`) read a way."""
+        out = set()
+        for k0, k1, _, _, way, _ in self.samples:
+            out |= {(k, k, -1) for k in range(k0, k1 + 1)}
+            if way >= 0:
+                out.add((-1, _span_of(k0, k1), way))
+        return out
 
 
 @dataclass
@@ -643,6 +732,8 @@ class _Read:
     sketch: _Sketch | None = None
     underfoot: np.ndarray | None = None
     grain: tuple[np.ndarray, np.ndarray] | None = None
+    #: Where a drawn line meets another: whether the map has that junction at each eye and heading (bits).
+    joint: np.ndarray | None = None
     #: A raster clue's wedges (`_Entry.holds`), set only while its says are read.
     holds: np.ndarray | None = None
     share: float = 1.0
@@ -650,6 +741,10 @@ class _Read:
     bits: np.ndarray | None = None
     #: The analyst's checks at each eye (1 yes, -1 no, 0 none), set per score, never kept.
     verdict: np.ndarray | None = None
+    #: The stack a tagged clue reads (its tag alone, `tags.View`); None for the area's own. `version` is that
+    #: reading's (`tags.View.version`): a pack read again gives another.
+    view: g.MapStack | None = None
+    version: str = ""
 
     @property
     def exact(self) -> bool:
@@ -677,6 +772,11 @@ class _Read:
     @property
     def drawn(self) -> bool:
         return _drawn(self.clue)
+
+
+def _named(clue: g.Clue) -> str:
+    """What a clue is said as: its tag, else its kind (`explain` names either)."""
+    return clue.tag or clue.kind
 
 
 def _said(clue: g.Clue) -> tuple[float, float]:
@@ -756,9 +856,11 @@ def _gap(give: g.Give, metres: float) -> float:
     return max(SKETCH_GAP_MIN_M, give.metres, metres * math.tan(math.radians(give.angle)))
 
 
-def _sample_points(clue: g.Clue) -> np.ndarray:
-    """Points a drawn shape is read at, in the eye's frame: along a line one per sideways give, over an
-    outline a grid as fine (SKETCH_DENSE a side at most, however wide it is drawn), and its centroid."""
+def _sample_points(clue: g.Clue) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Points a drawn shape is read at, in the eye's frame, with the way the drawing runs at each (degrees
+    from the centre line, NaN where it says none) and the part of it each reads. Along a line one per
+    sideways give in each stretch and each bend (`lines.line_shape`), its local way kept; over an outline a
+    grid as fine (SKETCH_DENSE a side at most, however wide it is drawn) and its centroid, any way."""
     assert clue.shape is not None
     pts = np.asarray(clue.shape.points, dtype=np.float64).reshape(-1, 2)
     give = clue.give
@@ -770,15 +872,28 @@ def _sample_points(clue: g.Clue) -> np.ndarray:
         ys = np.arange(pts[:, 1].min() + step / 2, pts[:, 1].max(), step)
         gx, gy = (a.ravel() for a in np.meshgrid(xs, ys))
         keep = _inside(pts, gx, gy)
-        return np.concatenate([[[cx, cy]], np.stack([gx[keep], gy[keep]], axis=1)])
-    dense = shapes.resample(clue.shape.points, SKETCH_DENSE) if len(pts) >= 2 else pts
-    kept = [dense[0]]
-    for p in dense[1:]:
-        if math.dist(p, kept[-1]) >= _gap(give, math.hypot(*p)):
-            kept.append(p)
-    if len(dense) > 1 and math.dist(dense[-1], kept[-1]) > 1e-6:
-        kept.append(dense[-1])
-    return np.asarray(kept, dtype=np.float64)
+        out = np.concatenate([[[cx, cy]], np.stack([gx[keep], gy[keep]], axis=1)])
+        return out, np.full(len(out), np.nan), np.zeros(len(out), dtype=np.int64)
+    shape = lines.line_shape(clue.shape.points) if len(pts) >= 2 else None
+    if shape is None:
+        return pts[:1], np.full(1, np.nan), np.zeros(1, dtype=np.int64)
+    dense = shapes.resample(clue.shape.points, SKETCH_DENSE)
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(dense, axis=0).T))])
+    # the way the line runs at each point: its neighbours' chord, a turn of the line read where it is
+    ahead = np.vstack([dense[1:], dense[-1:]]) - np.vstack([dense[:1], dense[:-1]])
+    way = np.degrees(np.arctan2(ahead[:, 0], ahead[:, 1]))
+    # its stretches and bends in order, each a part the map must hold: a bend is where the drawing turns
+    marks = [0.0, *(m for bend in shape.bends for m in (bend.start, bend.stop)), shape.length]
+    part = np.searchsorted(np.asarray(marks[1:-1]), along, side="right")
+    kept: list[int] = []
+    for q in np.unique(part):
+        last: np.ndarray | None = None
+        for i in np.flatnonzero(part == q):
+            if last is None or math.dist(dense[i], last) >= _gap(give, float(np.hypot(*dense[i]))):
+                kept.append(int(i))
+                last = dense[i]
+    order = np.asarray(sorted(set(kept)), dtype=np.int64)
+    return dense[order], way[order], np.unique(part[order], return_inverse=True)[1].astype(np.int64)
 
 
 def _rings_of(metres: np.ndarray, up: bool) -> np.ndarray:
@@ -790,13 +905,14 @@ def _rings_of(metres: np.ndarray, up: bool) -> np.ndarray:
 def _sketch_of(clue: g.Clue, eye_res: float) -> tuple[_Sketch, float, float]:
     """A drawn raster clue's samples, and the nearest and farthest it is looked for (metres)."""
     give = clue.give
-    pts = _sample_points(clue)
+    pts, way, part = _sample_points(clue)
     under = runs = None
     if clue.on_eye and clue.shape is not None and clue.shape.kind == "line":
         under = ON_EYE_M + give.metres + eye_res * math.sqrt(2) / 2
         if clue.kind in LINE_KINDS:
             runs = _runs(clue.shape)
-        pts = pts[np.hypot(pts[:, 0], pts[:, 1]) > (ON_EYE_NEAR_M if runs is not None else ON_EYE_M + give.metres)]
+        far_enough = np.hypot(pts[:, 0], pts[:, 1]) > (ON_EYE_NEAR_M if runs is not None else ON_EYE_M + give.metres)
+        pts, way, part = pts[far_enough], way[far_enough], part[far_enough]
     # every point at once, as `_side`, `_loose` and `_bins` read one
     d = np.hypot(pts[:, 0], pts[:, 1])
     bearing = np.degrees(np.arctan2(pts[:, 0], pts[:, 1]))
@@ -810,18 +926,245 @@ def _sketch_of(clue: g.Clue, eye_res: float) -> tuple[_Sketch, float, float]:
     # the ground under the camera (the first ring) has every way in it: read only for a thing drawn on it
     first = _rings_of(nears, up=False)
     first = np.where(d < RING_EDGES[1], first, np.maximum(1, first))
-    rows = np.stack([first, np.maximum(first, _rings_of(fars, up=True)), lo, hi], axis=1)
-    # points reading the same sectors say the same thing: the first of each, in the order drawn
+    # the way a drawn line runs, against the ray to it: the same whichever way the camera turned
+    against_ray = np.mod(way - bearing, 180.0)
+    steps = np.where(np.isfinite(against_ray) & (d >= RING_EDGES[1]),
+                     np.round(np.nan_to_num(against_ray) / DIRECTION_STEP).astype(np.int64) % DIRECTIONS, -1)
+    rows = np.stack([first, np.maximum(first, _rings_of(fars, up=True)), lo, hi, steps, part], axis=1)
+    # points reading the same sectors the same way say the same thing: the first of each, in the order drawn
     keep = np.sort(np.unique(rows, axis=0, return_index=True)[1]) if len(rows) else np.zeros(0, dtype=np.int64)
     if len(keep) > SKETCH_SAMPLES:
-        keep = keep[np.unique(np.linspace(0, len(keep) - 1, SKETCH_SAMPLES).round().astype(int))]
-    samples = tuple((int(a), int(b), int(c), int(e)) for a, b, c, e in rows[keep])
+        # evenly within each part, every part keeping one at least
+        parts = rows[keep, 5]
+        picked = []
+        for q in np.unique(parts):
+            mine = keep[parts == q]
+            most = max(1, round(SKETCH_SAMPLES * len(mine) / len(keep)))
+            picked.append(mine[np.unique(np.linspace(0, len(mine) - 1, min(most, len(mine))).round().astype(int))])
+        keep = np.sort(np.concatenate(picked))
+    rows = rows[keep]
+    # the parts numbered in order, each needing most of its samples
+    rows[:, 5] = np.unique(rows[:, 5], return_inverse=True)[1].reshape(-1) if len(rows) else rows[:, 5]
+    samples = tuple((int(a), int(b), int(c), int(e), int(f), int(q)) for a, b, c, e, f, q in rows)
+    counts = np.bincount(rows[:, 5]) if len(rows) else np.zeros(0, dtype=np.int64)
+    need = tuple(max(1, math.ceil(SKETCH_MOST * int(n))) for n in counts)
     points = tuple((float(x), float(y)) for x, y in pts[keep])
-    need = max(1, math.ceil(SKETCH_MOST * len(samples))) if samples else 0
     near = _ladder(float(nears[keep].min()), up=False) if len(keep) else 0.0
     far = _ladder(float(fars[keep].max()), up=True) if len(keep) else _ladder(under or REACH_BASE_M, up=True)
     sketch = _Sketch(samples, points, need, under, runs, give.angle + GRAIN_SLACK)
     return sketch, near, min(far, g.REACH_MAX_M * REACH_STEP)
+
+
+#: A junction drawn on the plan: where (x, y, metres in the eye's frame) and the bearings its arms leave it in.
+Joint = tuple[float, float, tuple[float, ...]]
+
+
+def _joints_of(clues: Sequence[g.Clue]) -> dict[str, tuple[Joint, ...]]:
+    """Where drawn lines of one kind meet (`lines.find_junctions`), for each line the junctions it is in."""
+    out: dict[str, list[Joint]] = {}
+    drawn_lines = [c for c in clues if _drawn(c) and c.seen and c.shape is not None and c.shape.kind == "line"
+                   and len(c.shape.points) >= 2]
+    for kind, tag in {(c.kind, c.tag) for c in drawn_lines}:
+        same = [c for c in drawn_lines if c.kind == kind and c.tag == tag]
+        if len(same) < 2:
+            continue
+        meets = [m for m in lines.find_junctions([c.shape.points for c in same if c.shape is not None])
+                 if m.kind != "end"]  # two lines joined end to end are one line bending, read as such
+        meets.sort(key=lambda m: (-m.angle, math.hypot(*m.at)))
+        for meet in meets:
+            for index in meet.lines:
+                kept = out.setdefault(same[index].id, [])
+                if len(kept) >= JOINTS_MOST or any(math.dist(meet.at, j[:2]) < JOINTS_APART_M for j in kept):
+                    continue
+                kept.append((round(meet.at[0], 1), round(meet.at[1], 1), tuple(round(a, 1) for a in meet.arms)))
+    return {ident: tuple(joints) for ident, joints in out.items() if joints}
+
+
+@dataclass
+class _Crossings:
+    """The map's junctions of one kind: where (metres) and the bearings their arms leave in, padded with NaN."""
+
+    x: np.ndarray
+    y: np.ndarray
+    arms: np.ndarray
+
+
+def _crossings(stack: g.MapStack, kind: str) -> _Crossings:
+    """The map's junctions of `kind`: cells of it whose ring JUNCTION_RING_M round is crossed by three runs
+    of it or more, each joined to the cell along the way it leaves (a straight road or a bend crosses the
+    ring twice, an end once, an area all round, a road running alongside never joins it). Each run is an
+    arm at its middle; neighbouring junction cells are one junction, where they stand on average."""
+    layer = stack.presence.get(kind)
+    sg = stack.grid
+    empty = _Crossings(np.zeros(0), np.zeros(0), np.zeros((0, 1)))
+    if layer is None or not np.any(layer):
+        return empty
+    # a line of cells touching at their corners leaves gaps a ring slips through: closed, widening it little
+    cross = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)
+    held = cv2.dilate((layer > 0).astype(np.uint8), cross) > 0
+    rows, cols = np.nonzero(layer > 0)
+    turns = np.arange(0.0, 360.0, ARM_STEP)
+    reach = JUNCTION_RING_M / sg.res_m
+
+    def at(r: np.ndarray, c: np.ndarray) -> np.ndarray:
+        inside = (r >= 0) & (r < sg.height) & (c >= 0) & (c < sg.width)
+        out = np.zeros(r.shape, dtype=bool)
+        out[inside] = held[r[inside], c[inside]]
+        return out
+
+    def ring_of(r0: np.ndarray, c0: np.ndarray, share: float) -> np.ndarray:
+        dr = np.rint(-share * reach * np.cos(np.radians(turns))).astype(np.int64)
+        dc = np.rint(share * reach * np.sin(np.radians(turns))).astype(np.int64)
+        return at(r0[:, None] + dr[None, :], c0[:, None] + dc[None, :])
+
+    found: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for a in range(0, len(rows), 100_000):
+        r0, c0 = rows[a:a + 100_000], cols[a:a + 100_000]
+        ring = ring_of(r0, c0, 1.0)
+        # a run of the ring is an arm when the way to it is held all along: a third and two thirds out
+        joined = ring & ring_of(r0, c0, 1 / 3) & ring_of(r0, c0, 2 / 3)
+        many = _arms_count(ring, joined) >= 3
+        if many.any():
+            found.append((r0[many], c0[many], _joined_runs(ring[many], joined[many])))
+    if not found:
+        return empty
+    jr = np.concatenate([f[0] for f in found])
+    jc = np.concatenate([f[1] for f in found])
+    rings = np.concatenate([f[2] for f in found])
+    mask = np.zeros(layer.shape, dtype=np.uint8)
+    mask[jr, jc] = 1
+    count, labels = cv2.connectedComponents(mask, connectivity=8)
+    group = labels[jr, jc]
+    sums = np.bincount(group, minlength=count)
+    mean_r = np.bincount(group, weights=jr, minlength=count) / np.maximum(sums, 1)
+    mean_c = np.bincount(group, weights=jc, minlength=count) / np.maximum(sums, 1)
+    # each junction's arms read at its cell nearest where its cells stand on average
+    off = np.hypot(jr - mean_r[group], jc - mean_c[group])
+    order = np.lexsort((off, group))
+    first = order[np.r_[True, group[order][1:] != group[order][:-1]]]
+    middles = [_run_middles(rings[i], turns) for i in first]
+    arms_out = np.full((len(first), max(len(m) for m in middles)), np.nan, dtype=np.float32)
+    for k, middle in enumerate(middles):
+        arms_out[k, :len(middle)] = middle
+    x = sg.x0 + (mean_c[group[first]] + 0.5) * sg.res_m
+    y = sg.top - (mean_r[group[first]] + 0.5) * sg.res_m
+    return _Crossings(x, y, arms_out)
+
+
+def _joined_runs(ring: np.ndarray, joined: np.ndarray) -> np.ndarray:
+    """(n, steps): the runs of each ring that hold a step joined to the centre, whole; the others dropped."""
+    n, steps = ring.shape
+    label = np.cumsum(ring & ~np.roll(ring, 1, axis=1), axis=1)
+    # a run crossing the ring's start is one with the last run
+    wraps = ring[:, 0] & ring[:, -1]
+    label = np.where(wraps[:, None] & (label == label[:, -1:]), 0, label)
+    label = np.where(ring, label, -1)
+    keep = np.zeros((n, steps + 1), dtype=bool)
+    rows = np.repeat(np.arange(n), steps)
+    flat = label.ravel()
+    good = joined.ravel() & (flat >= 0)
+    keep[rows[good], flat[good]] = True
+    return ring & keep[np.arange(n)[:, None], np.where(label >= 0, label, steps)]
+
+
+def _arms_count(ring: np.ndarray, joined: np.ndarray) -> np.ndarray:
+    """How many runs of each ring are joined to its centre, an area's ring (held all round) none."""
+    kept = _joined_runs(ring, joined)
+    runs = (kept & ~np.roll(kept, 1, axis=1)).sum(axis=1)
+    return np.where(ring.all(axis=1), 0, runs)
+
+
+def _run_middles(ring: np.ndarray, turns: np.ndarray) -> np.ndarray:
+    """The middle bearing of each run of a ring, round the turn."""
+    begin = np.flatnonzero(ring & ~np.roll(ring, 1))
+    end = np.flatnonzero(ring & ~np.roll(ring, -1))
+    if not len(begin):
+        return np.zeros(0)
+    span = (end[np.searchsorted(end, begin) % len(end)] - begin) % len(turns)
+    return (turns[begin] + span * (turns[1] - turns[0]) / 2) % 360.0
+
+
+def _joints(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, joints: Sequence[Joint], cache: Cache) -> np.ndarray | None:
+    """Whether the map has every junction a drawn line is in, at each eye and heading bin (bits)."""
+    if not eyes.count:
+        return None
+    found = cache.get(("crossings", clue.kind), lambda: _crossings(stack, clue.kind))
+    out: np.ndarray | None = None
+    for joint in joints:
+        bits = cache.get(("joint", eyes.key, clue.kind, joint, clue.give), lambda: _joint_ok(found, eyes, joint, clue.give))
+        out = bits if out is None else out & bits
+    return out
+
+
+def _joint_ok(found: _Crossings, eyes: _Eyes, joint: Joint, give: g.Give) -> np.ndarray:
+    """(BINS / 8, eyes) bits: whether, at each eye and heading bin, a junction of the map's stands where the
+    drawn one does (its bearing within the give's angle, its distance within the give's distances) with
+    every drawn arm, turned with the heading, within the give's angle plus ARM_SLACK of one of its arms."""
+    nb = AZIMUTH_BINS
+    out = np.zeros((nb, eyes.count), dtype=bool)
+    x, y, drawn_arms = joint
+    metres = math.hypot(x, y)
+    bearing = math.degrees(math.atan2(x, y))
+    side = _side(give, metres)
+    near, far = _loose(give, metres)
+    if not len(found.x) or not eyes.count or not drawn_arms:
+        return np.packbits(out, axis=0)
+    # for each heading bin, the junctions fitting there laid on cells (JOINT_CELLS to the far reach), and the
+    # sector the drawn one may stand in from each eye read as a convolution: a junction counts where one of
+    # them stands at the drawn bearing (give or take the side, the bin's own width included), in reach.
+    # Only the junctions within reach of some eye are read at all.
+    res = max(eyes.grid.res_m / 2, far / JOINT_CELLS)
+    pad = far + 2 * res
+    west, east = float(eyes.x.min()) - pad, float(eyes.x.max()) + pad
+    south, north = float(eyes.y.min()) - pad, float(eyes.y.max()) + pad
+    width, height = math.ceil((east - west) / res), math.ceil((north - south) / res)
+    jc = np.floor((found.x - west) / res).astype(np.int64)
+    jr = np.floor((north - found.y) / res).astype(np.int64)
+    inside = np.flatnonzero((jc >= 0) & (jc < width) & (jr >= 0) & (jr < height))
+    if not len(inside):
+        return np.packbits(out, axis=0)
+    jc, jr, arms = jc[inside], jr[inside], found.arms[inside]
+    # the heading bins at which each of them has every drawn arm
+    heads = (np.arange(nb) + 0.5) * BIN_DEG
+    turned = np.asarray(drawn_arms)[None, :] + heads[:, None]  # (bins, drawn arms)
+    gap = np.abs((turned.astype(np.float32)[None, :, :, None] - arms[:, None, None, :] + 180.0) % 360.0 - 180.0)
+    reach = give.angle + ARM_SLACK + BIN_DEG / 2
+    fits = (np.nan_to_num(gap, nan=360.0).min(axis=3) <= reach).all(axis=2)  # (junctions, bins)
+    mx = ((eyes.x - west) / res - 0.5).astype(np.float32)
+    my = ((north - eyes.y) / res - 0.5).astype(np.float32)
+    rows = max(1, -(-eyes.count // REMAP_ROW))
+    gx = np.full(rows * REMAP_ROW, -1.0, dtype=np.float32)
+    gy = np.full(rows * REMAP_ROW, -1.0, dtype=np.float32)
+    gx[:eyes.count], gy[:eyes.count] = mx, my
+    map_x, map_y = gx.reshape(rows, REMAP_ROW), gy.reshape(rows, REMAP_ROW)
+    for t in range(nb):
+        here = fits[:, t]
+        if not here.any():
+            continue
+        points = np.zeros((height, width), dtype=np.float32)
+        np.add.at(points, (jr[here], jc[here]), 1.0)
+        kern = _sector(near, far, t * BIN_DEG + bearing - side, (t + 1) * BIN_DEG + bearing + side, res)
+        conv = cv2.filter2D(points, cv2.CV_32F, kern, borderType=cv2.BORDER_CONSTANT)
+        at = cv2.remap(conv, map_x, map_y, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT).ravel()[:eyes.count]
+        out[t] = at > 1e-3
+    return np.packbits(out, axis=0)
+
+
+def _sector(near: float, far: float, start: float, end: float, res_m: float) -> np.ndarray:
+    """A kernel holding the cells (`res_m` wide) whose share lies between `near` and `far` metres from the
+    centre and between compass azimuths `start` and `end`, clockwise; row 0 north, the centre in the middle."""
+    half = int(math.ceil(far / res_m)) + 1
+    size = 2 * half + 1
+    sub = 4
+    off = (np.arange(size * sub) + 0.5) / sub - 0.5 - half
+    dx = off[None, :] * res_m
+    dy = -off[:, None] * res_m
+    dist = np.hypot(dx, dy)
+    az = (np.degrees(np.arctan2(dx, dy)) - start) % 360.0
+    keep = (dist >= near) & (dist <= far)
+    if end - start < 360.0:
+        keep &= az <= end - start
+    return keep.reshape(size, sub, size, sub).mean(axis=(1, 3)).astype(np.float32)
 
 
 def _runs(shape: g.Shape) -> float | None:
@@ -841,48 +1184,140 @@ def _runs(shape: g.Shape) -> float | None:
     return math.degrees(math.atan2(dx, dy)) % 180.0
 
 
-def _grain(stack: g.MapStack, eyes: _Eyes, kind: str) -> tuple[np.ndarray, np.ndarray]:
-    """The way the map's `kind` runs round each eye, compass degrees 0 to 180, and how clearly (0 to 1): the
-    structure tensor of its layer over GRAIN_M. A road gives one way; a junction or an area none clear."""
-    layer = stack.presence.get(kind)
-    if layer is None or not eyes.count:
-        return np.zeros(eyes.count, dtype=np.float32), np.zeros(eyes.count, dtype=np.float32)
-    plane = _plane(stack, eyes, 4 * GRAIN_M)
-    raster = _pooled(stack, layer, plane, mean=True)
+def _tensor(raster: np.ndarray, res_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A layer's structure tensor over GRAIN_M, cell by cell: (east², north², east × north) of its slope."""
     east = cv2.Sobel(raster, cv2.CV_32F, 1, 0, ksize=3)
     north = -cv2.Sobel(raster, cv2.CV_32F, 0, 1, ksize=3)  # rows run south
-    sigma = max(0.5, GRAIN_M / plane.grid.res_m)
+    sigma = max(0.5, GRAIN_M / res_m)
     size = 2 * int(math.ceil(3 * sigma)) + 1
-    mx, my = _at_eyes(plane, eyes)
 
     def smooth(values: np.ndarray) -> np.ndarray:
-        out = cv2.GaussianBlur(values, (size, size), sigma, borderType=cv2.BORDER_CONSTANT)
-        return cv2.remap(out, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT).ravel()[:eyes.count]
+        return cv2.GaussianBlur(values, (size, size), sigma, borderType=cv2.BORDER_CONSTANT)
 
-    jee, jnn, jen = smooth(east * east), smooth(north * north), smooth(east * north)
+    return smooth(east * east), smooth(north * north), smooth(east * north)
+
+
+def _way(jee: np.ndarray, jnn: np.ndarray, jen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The way a layer's lines run, compass degrees 0 to 180, and how clearly (0 to 1), from its tensor.
+    A road gives one way; a junction or an area none clear."""
     across = np.degrees(0.5 * np.arctan2(2 * jen, jnn - jee))  # the way the layer changes most
     clear = np.hypot(jnn - jee, 2 * jen) / np.maximum(jee + jnn, 1e-12)
     return ((across + 90.0) % 180.0).astype(np.float32), clear.astype(np.float32)
 
 
-def _sketch_ok(read: _Read, rings: dict[int, np.ndarray], cols: slice | np.ndarray, m: int) -> np.ndarray:
-    """(BINS, m): whether a drawn raster clue holds at every heading bin for the eyes `cols`: most of its
-    samples hold their kind (none of them, said none), and a line drawn under the eye has it there."""
+def _grain(stack: g.MapStack, eyes: _Eyes, kind: str) -> tuple[np.ndarray, np.ndarray]:
+    """The way the map's `kind` runs round each eye, compass degrees 0 to 180, and how clearly (0 to 1)."""
+    layer = stack.presence.get(kind)
+    if layer is None or not eyes.count:
+        return np.zeros(eyes.count, dtype=np.float32), np.zeros(eyes.count, dtype=np.float32)
+    plane = _plane(stack, eyes, 4 * GRAIN_M)
+    mx, my = _at_eyes(plane, eyes)
+
+    def at_eyes(values: np.ndarray) -> np.ndarray:
+        return cv2.remap(values, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT).ravel()[:eyes.count]
+
+    jee, jnn, jen = (at_eyes(v) for v in _tensor(_pooled(stack, layer, plane, mean=True), plane.grid.res_m))
+    return _way(jee, jnn, jen)
+
+
+def _span_of(k0: int, k1: int) -> int:
+    """The fixed span (`DIRECTION_SPANS`) a sample reading rings k0 to k1 reads its way over: the one whose
+    middle stands nearest its own."""
+    middle = (k0 + k1) / 2
+    return min(range(len(DIRECTION_SPANS)), key=lambda i: abs(sum(DIRECTION_SPANS[i]) / 2 - middle))
+
+
+def _native_way(stack: g.MapStack, kind: str) -> tuple[np.ndarray, np.ndarray]:
+    """The way the map's `kind` runs at each of its own cells (whole degrees, 0 to 179) and whether that way
+    is clear, read once per map (a junction, a road's end or an area has none)."""
+    way, clear = _way(*_tensor(np.asarray(stack.presence[kind], dtype=np.float32), stack.grid.res_m))
+    return (np.rint(way).astype(np.int64) % 180).astype(np.uint8), clear >= GRAIN_CLEAR
+
+
+def _ring_way(stack: g.MapStack, eyes: _Eyes, kind: str, span: int, step: int,
+              native: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """(BINS / 8, eyes) bits: whether each azimuth bin of a fixed span (`DIRECTION_SPANS`) holds
+    DIRECTION_HOLD of a threshold of `kind` running `step` DIRECTION_STEPs from the ray to it (within
+    DIRECTION_GIVE; a cell with no clear way counts for none): a drawn line's samples read the map's lines
+    running along it, never those crossing it. `native` is `_native_way`: the way is told on the map's own
+    cells, so a coarse plane never merges two roads into one."""
+    k0, k1 = DIRECTION_SPANS[span]
+    near, far = RING_EDGES[k0], RING_EDGES[k1 + 1]
+    plane = _plane(stack, eyes, far, at_least=max(near * math.radians(BIN_DEG), far / DIRECTION_KERNEL))
+    f, h, w = plane.factor, plane.grid.height, plane.grid.width
+    way, clear = native
+    raster = _window_of(stack, stack.presence[kind], plane) * (stack.grid.res_m**2 / THRESHOLDS[kind])
+    raster *= _window_of(stack, clear, plane, bool)
+    half = AZIMUTH_BINS // 2
+    # each cell's way in bins as wide as the azimuth's (half of them span 180°), and how many either side of a
+    # class's own its give takes in
+    ways = ((_window_of(stack, way, plane, np.uint8).astype(np.int64) * half) // 180).astype(np.uint8)
+    reach = int(round(DIRECTION_GIVE / BIN_DEG))
+    if f > 1:
+        # what each plane cell holds running each way, in one pass over the map's own cells
+        index = (np.arange(h * f) // f)[:, None] * w + (np.arange(w * f) // f)[None, :]
+        index = index * half + ways
+        held = np.bincount(index.ravel(), weights=raster.ravel(), minlength=h * w * half)
+        by_way = np.ascontiguousarray(held.reshape(h, w, half).transpose(2, 0, 1), dtype=np.float32)
+        del held, index
+    kern = kernels(near, far, plane.grid.res_m, weighted=True)
+    mx, my = _at_eyes(plane, eyes)
+    out = np.empty((AZIMUTH_BINS, eyes.count), dtype=bool)
+    shift = int(round(step * DIRECTION_STEP / BIN_DEG))
+    # a way class a bin wide: bins j and j + half read the same one, `shift` bins on from their own ray's
+    for c in range(half):
+        near_ways = [(c + d) % half for d in range(-reach, reach + 1)]
+        masked: np.ndarray
+        if f > 1:
+            masked = by_way[near_ways[0]].copy()
+            for k in near_ways[1:]:
+                masked += by_way[k]
+        else:
+            keep = np.zeros(half, dtype=np.float32)
+            keep[near_ways] = 1.0
+            masked = raster * keep[ways]
+        for j in ((c - shift) % half, (c - shift) % half + half):
+            conv = cv2.filter2D(masked, cv2.CV_32F, kern[j], borderType=cv2.BORDER_CONSTANT)
+            at = cv2.remap(conv, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT).ravel()[:eyes.count]
+            out[j] = at >= DIRECTION_HOLD
+    return np.packbits(out, axis=0)
+
+
+def _sketch_rings(stack: g.MapStack, eyes: _Eyes, kind: str, sketch: _Sketch,
+                  cache: Cache) -> dict[tuple[int, int, int], np.ndarray]:
+    """What a drawn clue's samples read (`_Sketch.rings`): plain rings, and fixed spans read a way."""
+
+    def read(k0: int, k1: int, way: int) -> np.ndarray:
+        if way < 0:
+            return cache.get(("ring", eyes.key, kind, k0), lambda: _ring(stack, eyes, kind, k0))
+        native = cache.get(("nativeway", kind), lambda: _native_way(stack, kind))
+        return cache.get(("ringway", eyes.key, kind, k1, way),
+                         lambda: _ring_way(stack, eyes, kind, k1, way, native))
+
+    return {key: read(*key) for key in sorted(sketch.rings())}
+
+
+def _sketch_ok(read: _Read, rings: dict[tuple[int, int, int], np.ndarray], cols: slice | np.ndarray,
+               m: int) -> np.ndarray:
+    """(BINS, m): whether a drawn raster clue holds at every heading bin for the eyes `cols`: most of the
+    samples of each of its parts hold their kind, the way it is drawn (none of them, said none), and a line
+    drawn under the eye has it there."""
     sketch = read.sketch
     assert sketch is not None
     nb = AZIMUTH_BINS
-    held = np.zeros((nb, m), dtype=np.uint8)
+    held = np.zeros((len(sketch.need), nb, m), dtype=np.uint8)
     hit = np.empty((nb, m), dtype=bool)
     # per ring set, what the bins hold summed three times round the turn: any run of bins after any heading
     # is then the difference of two blocks of rows. A bin holding a whole threshold holds every run it is
     # in, so each is capped there and the sums stay small.
     sums: dict[tuple[int, int], np.ndarray] = {}
-    for k0, k1, lo, hi in sketch.samples:
+    ways: dict[tuple[int, int], np.ndarray] = {}
+    for k0, k1, lo, hi, way, part in sketch.samples:
         cum = sums.get((k0, k1))
         if cum is None:
-            total = rings[k0][:, cols].astype(np.int16)
+            total = rings[(k0, k0, -1)][:, cols].astype(np.int16)
             for k in range(k0 + 1, k1 + 1):
-                total += rings[k][:, cols]
+                total += rings[(k, k, -1)][:, cols]
             np.minimum(total, HOLD_Q, out=total)
             cum = np.empty((3 * nb + 1, m), dtype=np.int16)
             cum[0] = 0
@@ -892,16 +1327,32 @@ def _sketch_ok(read: _Read, rings: dict[int, np.ndarray], cols: slice | np.ndarr
         width = min(hi - lo + 1, nb)
         start = lo % nb
         np.greater_equal(cum[start + width:start + width + nb] - cum[start:start + nb], HOLD_Q, out=hit)
-        held += hit
+        if way >= 0:
+            # and somewhere in the sector, about that distance, the map's line runs the drawn way: its bits
+            # laid three times round the turn once a chunk, so any run of bins is a few slices of them
+            span = _span_of(k0, k1)
+            runs = ways.get((span, way))
+            if runs is None:
+                bits = np.unpackbits(rings[(-1, span, way)][:, cols], axis=0)[:nb].view(bool)
+                runs = ways[(span, way)] = np.concatenate([bits, bits, bits])
+            along = runs[start:start + nb].copy()
+            for k in range(1, width):
+                along |= runs[start + k:start + k + nb]
+            hit &= along
+        held[part] += hit
     if not read.clue.seen:
-        return held == 0
-    ok = held >= sketch.need
+        return ~held.any(axis=0)
+    ok = np.ones((nb, m), dtype=bool)
+    for part, need in enumerate(sketch.need):
+        ok &= held[part] >= need
+    if read.joint is not None:
+        ok &= np.unpackbits(read.joint[:, cols], axis=0)[:nb].view(bool)
     if read.underfoot is not None:
         ok &= read.underfoot[cols][None, :]
     if read.grain is not None and sketch.runs is not None:
-        way, clear = read.grain[0][cols], read.grain[1][cols]
+        runs, clear = read.grain[0][cols], read.grain[1][cols]
         heads = (np.arange(AZIMUTH_BINS) + 0.5) * BIN_DEG
-        off = np.abs((heads[:, None] + sketch.runs - way[None, :] + 90.0) % 180.0 - 90.0)
+        off = np.abs((heads[:, None] + sketch.runs - runs[None, :] + 90.0) % 180.0 - 90.0)
         ok &= (off <= sketch.turn + BIN_DEG / 2) | (clear < GRAIN_CLEAR)[None, :]
     return ok
 
@@ -919,7 +1370,8 @@ def _trusted(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, near: float, far: flo
     return cache.get(("known", eyes.key, kind, near, far), lambda: _known_high(stack, eyes, kind, near, far))
 
 
-def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
+def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache,
+          joints: Sequence[Joint] = ()) -> _Read:
     kind = clue.kind
     shape = clue.shape
     drawn = _drawn(clue)
@@ -943,7 +1395,10 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
     sketch: _Sketch | None = None
     source: Hashable = kind
     polygons = getattr(stack, OUTLINE_KINDS[kind]) if kind in OUTLINE_KINDS else []
-    if shape is not None and shape.kind == "polygon" and len(shape.points) >= 3 and polygons:
+    # an outline traced on the photo is a front seen in perspective, laid flat a sliver: only one drawn on the
+    # plan (or clicked with one) is compared with the map's outlines; a photo's is the kind present there
+    if shape is not None and shape.kind == "polygon" and len(shape.points) >= 3 and polygons \
+            and clue.how != "photo":
         drawn_moments = shapes.moments([np.asarray(shape.points, dtype=np.float64)])
         if drawn_moments[0, 0] > 0:
             found = cache.get(("outlines", kind), lambda: shapes.outlines(polygons))
@@ -972,7 +1427,7 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
     entry: _Entry | None = None
     get_holds: Callable[[], np.ndarray] | None = None
     sight: _Sight | None = None
-    underfoot = grain = None
+    underfoot = grain = joint = None
     if things is not None:
         seen_things = things
         if eyes.count and len(things.x):
@@ -985,6 +1440,7 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
                                   lambda: _underfoot(stack, eyes, kind, under))
         if sketch.runs is not None and eyes.count:
             grain = cache.get(("grain", eyes.key, kind), lambda: _grain(stack, eyes, kind))
+        joint = _joints(stack, eyes, clue, joints, cache) if joints and clue.seen else None
     else:
         layer = stack.presence.get(kind)
         if eyes.count and layer is not None and cache.get(("any", kind), lambda: bool(np.any(layer))):
@@ -992,25 +1448,24 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
     trusted = _trusted(stack, eyes, clue, near, far, cache)
     read = _Read(clue, start, end, near, far, lo, hi, entry, sight, trusted, things, outline, line, rules, told,
                  sketch, underfoot, grain)
+    read.joint = joint
     # what the clue says at every eye and heading depends on these alone: kept, so editing one clue
     # re-reads that clue only
     signature: tuple[Any, ...]
     if read.exact:
         signature = (source, near, far, read.first, read.width)
     elif sketch is not None:
-        signature = ("sketch", kind, sketch.samples, sketch.need, sketch.under, sketch.runs, sketch.turn)
+        signature = ("sketch", kind, sketch.samples, sketch.need, sketch.under, sketch.runs, sketch.turn,
+                     tuple(joints) if joint is not None else (), clue.give)
     else:
         signature = (source, near, far, lo, hi)
 
-    def ring(k: int) -> np.ndarray:
-        return cache.get(("ring", eyes.key, kind, k), lambda: _ring(stack, eyes, kind, k))
-
     def says() -> np.ndarray:
-        rings: dict[int, np.ndarray] | None = None
+        rings: dict[tuple[int, int, int], np.ndarray] | None = None
         present = stack.presence.get(kind)
         if sketch is not None and eyes.count and present is not None \
                 and cache.get(("any", kind), lambda: bool(np.any(present))):
-            rings = {k: ring(k) for k in {k for k0, k1, _, _ in sketch.samples for k in range(k0, k1 + 1)}}
+            rings = _sketch_rings(stack, eyes, kind, sketch, cache)
         read.holds = get_holds() if get_holds is not None else None
         try:
             return _says(read, eyes, rings)
@@ -1025,7 +1480,7 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache) -> _Read:
     return read
 
 
-def _says(read: _Read, eyes: _Eyes, rings: dict[int, np.ndarray] | None = None) -> np.ndarray:
+def _says(read: _Read, eyes: _Eyes, rings: dict[tuple[int, int, int], np.ndarray] | None = None) -> np.ndarray:
     """Whether a clue is found at every eye and heading, bits packed: (BINS / 8, eyes) for a raster or drawn
     clue, (eyes, FINE_BINS / 8) degree by degree for a point or outline clue."""
     if read.exact:
@@ -1582,7 +2037,7 @@ def _check(reads: Sequence[_Read], eyes: _Eyes, pool: np.ndarray, allowed: np.nd
     for i, read in enumerate(reads):
         if read.entry is not None and read.clue.seen and read.clue.side is None:
             azimuths = (hh[:, None] + read.first + np.arange(read.width)[None, :]) % FINE_BINS
-            shows = _rays(read, stack, ex[pp], ey[pp], azimuths.astype(np.float64))
+            shows = _rays(read, read.view or stack, ex[pp], ey[pp], azimuths.astype(np.float64))
             settled, refused = _settle(read, pool[pp], shows.any(axis=1)[None, :], axis=1)
             okp[i], nop[i] = settled[0], refused[0]
             # degrees from the clicked bearing to each ray's own degree (0 inside it)
@@ -1593,7 +2048,8 @@ def _check(reads: Sequence[_Read], eyes: _Eyes, pool: np.ndarray, allowed: np.nd
         elif not read.exact and read.clue.seen:
             fitp[i] = 1.0
         if read.line is not None and read.clue.seen:
-            field = cache.get(("field", read.clue.kind), lambda: _field(stack, read.clue.kind))
+            own = read.view or stack
+            field = cache.get(("field", read.clue.kind, read.clue.tag, read.version), lambda: _field(own, read.clue.kind))
             line_fit, line_off = _chamfer(field, ex[pp], ey[pp], hh[:, None].astype(np.float64), read.line,
                                           _scales(read))
             fitp[i], offp[i] = line_fit[:, 0], line_off[:, 0]
@@ -1720,9 +2176,10 @@ def _locate(read: _Read, stack: g.MapStack, eye: int, ex: float, ey: float, head
     if cells is None:
         return None
     cx, cy, dist, az = cells
-    beyond = np.maximum(_off(az, aim) - half, 0.0)
-    pick = np.lexsort((dist, np.round(beyond)))[0]
     assert read.entry is not None
+    spread = np.degrees(np.arctan2(read.entry.plane.grid.res_m * 0.71, np.maximum(dist, 1e-6)))
+    beyond = np.maximum(_off(az, aim) - half - spread, 0.0)
+    pick = np.lexsort((dist, np.round(beyond)))[0]
     return _densest(stack, read.clue.kind, float(cx[pick]), float(cy[pick]), read.entry.plane.factor)
 
 
@@ -1749,10 +2206,14 @@ def _wedge_cells(read: _Read, eye: int, ex: float, ey: float, t: int, shown: boo
     # the bins the sweep read at this heading's bin
     first = (t + read.lo) * BIN_DEG
     width = (read.hi - read.lo + 1) * BIN_DEG
-    within = ((az - first) % 360.0) < width
+    # a read cell spans more than a bin near the eye on a coarse plane (a reach of any distance): its bearing
+    # is held as loosely as the cell is wide, and the map's own cell picked inside it (`_densest`)
+    spread = np.degrees(np.arctan2(gd.res_m * 0.71, np.maximum(dist, 1e-6)))
+    within = ((az - first + spread) % 360.0) < width + 2 * spread
     if shown:
         shows = np.unpackbits(read.entry.open[:, eye])[:AZIMUTH_BINS].view(bool)
-        within &= shows[(az // BIN_DEG).astype(np.int64) % AZIMUTH_BINS]
+        near_bins = [((az + k * spread) // BIN_DEG).astype(np.int64) % AZIMUTH_BINS for k in (-1, 0, 1)]
+        within &= shows[near_bins[0]] | shows[near_bins[1]] | shows[near_bins[2]]
     keep = (raster[r0:r1, c0:c1] > least) & within & (dist >= read.near - gd.res_m) & (dist <= read.far + gd.res_m)
     if not keep.any():
         return None
@@ -1794,6 +2255,8 @@ def _in_front(read: _Read, eye: int, ex: float, ey: float, t: int) -> bool:
 def _report(read: _Read, stack: g.MapStack, eye: int, ex: float, ey: float, heading: int, t: int, ok: bool,
             no: bool, fit: float, off_m: float) -> dict[str, Any]:
     clue = read.clue
+    stack = read.view or stack
+    name = _named(clue)
     verdict = int(read.verdict[eye]) if read.verdict is not None else 0
     state = _state(ok, no, verdict)
     aim = (heading + (read.start + read.end) / 2) % 360.0
@@ -1809,33 +2272,38 @@ def _report(read: _Read, stack: g.MapStack, eye: int, ex: float, ey: float, head
     sketch = read.sketch
     if verdict:
         out["origin"] = CHECKED
-        out["why"] = explain.checked(clue.kind, (verdict > 0) == clue.seen)
+        out["why"] = explain.checked(name, (verdict > 0) == clue.seen)
     elif not clue.seen:
         if out["at"] is None:
-            out["why"] = explain.none_as_said(clue.kind)
+            out["why"] = explain.none_as_said(name)
         else:
-            out["why"] = explain.against(clue.kind, out["distance_m"], out["azimuth"], thin=not no)
+            out["why"] = explain.against(name, out["distance_m"], out["azimuth"], thin=not no)
     elif not ok:
         if sketch is not None and sketch.under is not None and read.underfoot is not None \
                 and not read.underfoot[eye]:
-            why = explain.not_underfoot(clue.kind)
+            why = explain.not_underfoot(name)
+        elif read.joint is not None and not np.unpackbits(read.joint[:, eye])[t % AZIMUTH_BINS]:
+            why = explain.no_junction(name)
         elif read.drawn and not read.exact:
-            why = explain.none_drawn(clue.kind, read.near, read.far)
+            line = clue.shape is not None and clue.shape.kind == "line" and len(clue.shape.points) > 1
+            shape = lines.line_shape(clue.shape.points) if line and clue.shape is not None else None
+            why = explain.none_drawn(name, read.near, read.far, line=line,
+                                     bends=len(shape.bends) if shape is not None else 0)
         elif no and _in_front(read, eye, ex, ey, t):
-            why = explain.in_front(clue.kind)
+            why = explain.in_front(name)
         else:
             outlines = bool(getattr(stack, OUTLINE_KINDS[clue.kind])) if clue.kind in OUTLINE_KINDS else False
-            why = explain.none_there(clue.kind, read.near, read.far, outline=read.outline or (
+            why = explain.none_there(name, read.near, read.far, outline=read.outline or (
                 clue.shape is not None and clue.shape.kind == "polygon"), outlines=outlines)
         out["why"] = why if no else explain.unknown(why)
     elif out["at"] is None:
-        out["why"] = explain.found(clue.kind, (read.near + read.far) / 2, aim)
+        out["why"] = explain.found(name, (read.near + read.far) / 2, aim)
     elif sketch is not None and sketch.under is not None and out["distance_m"] <= sketch.under:
-        out["why"] = explain.underfoot(clue.kind, _running(read, heading))
+        out["why"] = explain.underfoot(name, _running(read, heading))
     elif read.line is not None and math.isfinite(off_m):
-        out["why"] = explain.along(clue.kind, out["distance_m"], out["azimuth"], off_m, fit >= 0.5)
+        out["why"] = explain.along(name, out["distance_m"], out["azimuth"], off_m, fit >= 0.5)
     else:
-        out["why"] = explain.found(clue.kind, out["distance_m"], out["azimuth"], outline=read.outline)
+        out["why"] = explain.found(name, out["distance_m"], out["azimuth"], outline=read.outline)
     return out
 
 
@@ -1859,7 +2327,7 @@ def _angles(reads: Sequence[_Read], reports: list[dict[str, Any]]) -> None:
         photo = float(_off((reads[j].start + reads[j].end) / 2, (reads[i].start + reads[i].end) / 2))
         slack = (reads[i].end - reads[i].start + reads[j].end - reads[j].start) / 2
         fits = abs(seen - photo) <= slack + FINE_DEG
-        b["why"] = explain.angle(b["why"], reads[i].clue.kind, seen, photo, fits)
+        b["why"] = explain.angle(b["why"], _named(reads[i].clue), seen, photo, fits)
 
 
 # -- the result ----------------------------------------------------------------------
@@ -1924,8 +2392,14 @@ def _loaded(stack: g.MapStack, kind: str) -> bool:
     return any(layer is not None and bool(np.any(layer)) for layer in (stack.known.get(kind), stack.presence.get(kind)))
 
 
+def _unloaded_says(clue: g.Clue, views: Mapping[tuple[str, str], tag_views.View]) -> str:
+    """Why a clue whose map was not loaded tells nothing: its tag's own line when it has one."""
+    view = views.get((clue.tag, clue.kind)) if clue.tag is not None else None
+    return view.unread if view is not None and view.unread else explain.unloaded(_named(clue))
+
+
 def _in_order(clues: Sequence[g.Clue], reports: list[dict[str, Any]], unloaded: Sequence[g.Clue],
-              heading: int) -> list[dict[str, Any]]:
+              heading: int, views: Mapping[tuple[str, str], tag_views.View]) -> list[dict[str, Any]]:
     """A spot's clue lines in the clues' own order (`reports` hold the scored ones in theirs), those whose
     kind was not loaded said so."""
     scored = iter(reports)
@@ -1934,7 +2408,7 @@ def _in_order(clues: Sequence[g.Clue], reports: list[dict[str, Any]], unloaded: 
         if any(clue is left for left in unloaded):
             aim = heading + sum(clue.span()) / 2
             out.append({"id": clue.id, "ok": False, "state": "unknown", "at": None, "distance_m": None,
-                        "azimuth": int(round(aim)) % 360, "origin": "", "why": explain.unloaded(clue.kind)})
+                        "azimuth": int(round(aim)) % 360, "origin": "", "why": _unloaded_says(clue, views)})
         else:
             out.append(next(scored))
     return out
@@ -1980,20 +2454,31 @@ def _settled(checks: Sequence[g.Check], eyes: _Eyes, reads: Sequence[_Read]) -> 
 
 
 def _worth(reads: Sequence[_Read]) -> list[dict[str, Any]]:
-    """Each clue's share of the views it is found in, and what would tell more when it tells little."""
-    return [{"id": r.clue.id, "share": round(r.share, 3),
-             "says": explain.worth(r.clue.kind, r.share) if r.share > COACH_SHARE else ""} for r in reads]
+    """Each clue's share of the views it is found in, and what would tell more when it tells little: a line
+    drawn bending, or meeting another, tells more than a straight one, and is told what is left."""
+    out = []
+    for r in reads:
+        says = ""
+        if r.share > COACH_SHARE:
+            shape = r.clue.shape
+            bent = r.drawn and shape is not None and shape.kind == "line" and len(shape.points) > 2 and bool(
+                (found := lines.line_shape(shape.points)) and found.bends)
+            says = explain.worth(_named(r.clue), r.share, bent=bent, joined=r.joint is not None)
+        out.append({"id": r.clue.id, "share": round(r.share, 3), "says": says})
+    return out
 
 
 def score(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequence[g.Clue], *,
           facing: Sequence[str] | None = None, cache: Cache | None = None,
-          checks: Sequence[g.Check] = ()) -> dict[str, Any]:
+          checks: Sequence[g.Check] = (), tags: Mapping[tuple[str, str], tag_views.View] | None = None,
+          ) -> dict[str, Any]:
     """Rank the places in `area` by how few `clues` the map holds against them, then how many it shows
     where the photo puts them.
 
     `area` is a polygon of (lat, lon) corners, `facing` Find's compass words (n, ne, ...) the camera may
     have faced, `cache` the readings kept for this map (`Cache`), `checks` the analyst's own looks at the
-    imagery. Returns the Result JSON of the plan.
+    imagery, `tags` what each tag a clue names reads, by tag and kind (`tags.view`). Returns the Result JSON
+    of the plan.
     """
     started = time.monotonic()
     if len(area) < 3:
@@ -2001,24 +2486,53 @@ def score(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequenc
     cache = cache if cache is not None else Cache()
     with cache.lock:
         cache.bind(stack)
-        return _score(stack, area, clues, facing, checks, cache, started)
+        return _score(stack, area, clues, facing, checks, cache, started, tags or {})
 
 
 def _score(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequence[g.Clue],
-           facing: Sequence[str] | None, checks: Sequence[g.Check], cache: Cache, started: float) -> dict[str, Any]:
+           facing: Sequence[str] | None, checks: Sequence[g.Check], cache: Cache, started: float,
+           views: Mapping[tuple[str, str], tag_views.View]) -> dict[str, Any]:
     unknown = [clue.kind for clue in clues if clue.kind not in g.KINDS]
     if unknown:
         raise ValueError(f"unknown kind {unknown[0]!r}")
+    untold = [clue.tag for clue in clues if clue.tag is not None and (clue.tag, clue.kind) not in views]
+    if untold:
+        raise ValueError(f"no map was read for the tag {untold[0]!r}")
     eyes = cache.get(("eyes", tuple((float(a), float(o)) for a, o in area)), lambda: _eyes(stack, area))
     degrees, allowed = _allowed(facing)
+
+    def own(clue: g.Clue) -> tuple[g.MapStack, Cache]:
+        """The stack a clue reads and the cache its readings are kept in: a tagged one's apart."""
+        if clue.tag is None:
+            return stack, cache
+        view = views[(clue.tag, clue.kind)]
+        return view.stack, cache.scoped((clue.tag, clue.kind, view.version))
+
     # a clue whose kind the map data was not loaded for can tell nothing: said so, and left out of the count
-    loaded = {kind: cache.get(("loaded", kind), lambda: _loaded(stack, kind)) for kind in {c.kind for c in clues}}
-    scored = [clue for clue in clues if loaded[clue.kind]]
-    unloaded = [clue for clue in clues if not loaded[clue.kind]]
-    # each clue read with its mirror, while what both read off the map is still in the cache
-    pairs = [(_read(stack, eyes, clue, cache), _read(stack, eyes, clue.mirrored(), cache)) for clue in scored]
-    reads = [read for read, _ in pairs]
-    mirrored = [mirror for _, mirror in pairs]
+    def loads(clue: g.Clue) -> bool:
+        version = views[(clue.tag, clue.kind)].version if clue.tag is not None else ""
+        return bool(cache.get(("loaded", clue.kind, clue.tag, version), lambda: _loaded(own(clue)[0], clue.kind)))
+
+    loaded = {(clue.kind, clue.tag): loads(clue) for clue in clues}
+    scored = [clue for clue in clues if loaded[(clue.kind, clue.tag)]]
+    unloaded = [clue for clue in clues if not loaded[(clue.kind, clue.tag)]]
+
+    def read(clue: g.Clue, meets: Mapping[str, Sequence[Joint]]) -> _Read:
+        where, kept = own(clue)
+        found = _read(where, eyes, clue, kept, meets.get(clue.id, ()))
+        if clue.tag is not None:
+            found.view = where
+            found.version = views[(clue.tag, clue.kind)].version
+        return found
+
+    # the clues read in this thread, their mirrors beside it (two threads, as the sweeps below), clue by clue
+    # in step, so what both read off the map is made once and still in the cache; where drawn lines meet,
+    # each with the junction (`_joints_of`), its mirror with the mirrored one
+    meets, mirror_meets = _joints_of(scored), _joints_of([clue.mirrored() for clue in scored])
+    with ThreadPoolExecutor(max_workers=1) as beside:
+        mirror_reads = beside.submit(lambda: [read(clue.mirrored(), mirror_meets) for clue in scored])
+        reads = [read(clue, meets) for clue in scored]
+        mirrored = mirror_reads.result()
     n = len(reads)
     used = _settled(checks, eyes, reads)
     # the mirrored run sweeps beside the real one (two threads, as Find runs; it reads no cache). It knows
@@ -2057,7 +2571,7 @@ def _score(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequen
                 for c, read in enumerate(reads)
             ]
             _angles(reads, reports)
-            reports = _in_order(clues, reports, unloaded, heading)
+            reports = _in_order(clues, reports, unloaded, heading, views)
             spots.append({
                 "lat": round(float(eyes.lat[eye]), 6), "lon": round(float(eyes.lon[eye]), 6),
                 "heading": heading, "matched": int(checked.matched[i]), "against": int(checked.against[i]),
@@ -2093,10 +2607,10 @@ def _score(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequen
         "mirror": {"levels": mirror_levels, "says": says},
         "thin": [],  # the API fills it from the map's coverage (coverage.thin_lines)
         "ruled_out": [{"id": r.clue.id, "places": int(swept.ruled[i])} for i, r in enumerate(reads) if r.rules],
-        "weak": [{"id": r.clue.id, "share": round(r.share, 2), "says": explain.weak(r.clue.kind, r.share)}
+        "weak": [{"id": r.clue.id, "share": round(r.share, 2), "says": explain.weak(_named(r.clue), r.share)}
                  for r in reads if r.share > WEAK_SHARE],
         "worth": _worth(reads),
-        "unloaded": [{"id": clue.id, "says": explain.unloaded(clue.kind)} for clue in unloaded],
+        "unloaded": [{"id": clue.id, "says": _unloaded_says(clue, views)} for clue in unloaded],
         "checks_used": used,
         "credits": list(stack.credits),
         "missing": list(stack.missing),

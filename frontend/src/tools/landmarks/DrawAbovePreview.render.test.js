@@ -76,6 +76,13 @@ describe('the layout from above', () => {
     state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
     const root = preview(state);
     expect(root.querySelector('.ap-say').textContent).toContain('The search needs a scale');
+    // what the analyst may know folds under one button, every field optional
+    expect(root.querySelector('[aria-label="Lowest height in metres"]')).toBeNull();
+    const know = button(root, 'If you know it');
+    expect(know.getAttribute('aria-expanded')).toBe('false');
+    know.click();
+    flushSync();
+    expect(root.querySelector('.ap-know-box').textContent).toContain('All optional');
     type(root.querySelector('[aria-label="Lowest height in metres"]'), 90);
     type(root.querySelector('[aria-label="Highest height in metres"]'), 120);
     expect(state.above.height_m).toEqual([90, 120]);
@@ -97,6 +104,8 @@ describe('the layout from above', () => {
     button(root, 'Let the horizon go').click();
     flushSync();
     expect(state.above.horizon).toBeNull();
+    button(root, 'If you know it').click();
+    flushSync();
     type(root.querySelector('[aria-label="Lens width in degrees"]'), 82);
     expect(state.above.lens).toEqual({ hfov_deg: 82 });
     type(root.querySelector('[aria-label="Facing in degrees"]'), 212);
@@ -104,6 +113,20 @@ describe('the layout from above', () => {
     expect(root.querySelector('.ap-north')).not.toBeNull();
     type(root.querySelector('[aria-label="Fewest metres per pixel"]'), 0.1);
     expect(state.above.scale).toEqual({ metres_per_px_min: 0.1, metres_per_px_max: 0.1 });
+    // something said there keeps it open
+    expect(button(root, 'If you know it').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('fades an element switched off, kept in the layout', () => {
+    const state = traced();
+    state.setOff('e2', true);
+    const root = preview(state);
+    const els = [...root.querySelectorAll('.ap-el')];
+    expect(els).toHaveLength(4);
+    expect(els.filter((el) => el.classList.contains('off'))).toHaveLength(1);
+    // and the search is asked without it
+    expect(state.sentItems.map((one) => one.id)).not.toContain('e2');
+    expect(state.pattern.elements.map((one) => one.id)).toContain('e2');
   });
 
   it('takes a drag of the tilt slider back as one edit', () => {

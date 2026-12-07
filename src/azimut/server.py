@@ -405,6 +405,9 @@ def create_app() -> FastAPI:
     from .api import landmarks_trace  # tracing assist from a case picture's own edges, on a stroke
 
     app.include_router(landmarks_trace.router)
+    from .api import landmarks_pattern  # places ranked by the things round them, no camera
+
+    app.include_router(landmarks_pattern.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)

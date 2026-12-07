@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE } from './edit.js';
 import { ANY_LENS, HORIZON_GIVE, shapeOnPhoto, toGround, toPhoto } from './ground.js';
+import { lineShape } from './line.js';
 import { ringArea } from './plane.js';
-import { buildingFromFront, DEPTH, footOf, roadFromEdges, TRACE_NOTES, traceToPlan } from './trace.js';
+import { buildingFromFront, DEPTH, footOf, PHOTO_SHIVER, roadFromEdges, TRACE_NOTES, tidyOnPhoto, traceToPlan } from './trace.js';
 
 const ASPECT = 16 / 9;
 const view = (more = {}) => ({
@@ -219,5 +220,42 @@ describe('a trace laid on the plan', () => {
     const field = traceToPlan('field', { kind: 'polygon', points: outline }, view());
     const back = shapeOnPhoto(field.shape, view()).pieces[0].points;
     for (const corner of outline) expect(back.some((p) => Math.hypot(p[0] - corner[0], p[1] - corner[1]) < 1e-9)).toBe(true);
+  });
+});
+
+describe('a line traced on the photo', () => {
+  /** A road on the ground traced on the photo every half metre, a pixel or so of shiver on each point but the ends. */
+  function traced(ground, size = 0.0012) {
+    const dense = [];
+    for (let i = 1; i < ground.length; i += 1) {
+      const [a, b] = [ground[i - 1], ground[i]];
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5);
+      for (let k = 0; k < n; k += 1) dense.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    }
+    dense.push(ground.at(-1));
+    const shiver = (i) => size * (0.6 * Math.sin(i * 1.7) + 0.4 * Math.sin(i * 4.3 + 1));
+    return onPhoto(dense).map((p, i, all) => (i === 0 || i === all.length - 1 ? p : [p[0] + shiver(i), p[1] + shiver(i + 40)]));
+  }
+
+  it('is tidied where the hand drew it: its shiver gone, its bend kept on the ground', () => {
+    const bend = 25 * (Math.PI / 180);
+    const hand = traced([[0, 6], [0, 30], [30 * Math.sin(bend), 30 + 30 * Math.cos(bend)]]);
+    const out = traceToPlan('road', { kind: 'line', points: hand }, view());
+    const [turn, ...more] = lineShape(out.shape.points).bends;
+    expect(more).toEqual([]);
+    expect(Math.abs(turn.angle - 25)).toBeLessThan(2.5);
+    expect(out.shape.width).toBe(7);
+    expect(out.shape.points.length).toBeLessThan(hand.length / 4);
+    // as drawn, every point of the hand laid on the ground
+    expect(out.raw).toHaveLength(hand.length);
+  });
+
+  it('straightens a shivering straight trace on the photo, its ends kept', () => {
+    const hand = traced([[2, 6], [2, 60]]);
+    const out = tidyOnPhoto(hand, ASPECT);
+    expect(out).toHaveLength(2);
+    close(out[0], hand[0], 12);
+    close(out[1], hand.at(-1), 12);
+    expect(PHOTO_SHIVER).toBeGreaterThan(0);
   });
 });

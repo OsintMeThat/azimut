@@ -630,3 +630,27 @@ def test_a_clue_whose_kind_was_not_loaded_is_said_so_and_left_out_of_the_count()
     m.stack.known["tower"] = np.ones(m.grid.shape, np.float32)
     again = sc.score(m.stack, m.area, clues)
     assert again["of"] == 5 and again["unloaded"] == []
+
+
+def test_a_thing_seen_with_no_idea_how_far_is_looked_for_all_along_its_ray():
+    def seen(*waters: tuple[float, float], band: str = "any") -> dict:
+        m = Map(margin_m=8000.0)
+        m.stack.known["tower"] = np.ones(m.grid.shape, np.float32)
+        m.point("tower", *toward(EYE, HEADING, 1200))  # fixes the heading
+        for metres, radius in waters:
+            m.blob("water", *toward(EYE, HEADING - 20, metres), radius)
+        clues = [g.Clue("t", "tower", bearing=0, band="mid"), g.Clue("w", "water", bearing=-20, slack=3, band=band)]
+        lat, lon = (float(v) for v in m.grid.latlon(np.array(EYE[0]), np.array(EYE[1])))
+        d = 20 / K
+        tiny = [(lat - d, lon - d), (lat - d, lon + d), (lat + d, lon + d), (lat + d, lon - d)]
+        return next(c for c in sc.score(m.stack, tiny, clues)["spots"][0]["clues"] if c["id"] == "w")
+
+    near, far = seen((300.0, 60.0)), seen((6000.0, 250.0))
+    assert near["state"] == far["state"] == "found"
+    assert near["distance_m"] == pytest.approx(300, abs=80) and far["distance_m"] == pytest.approx(6000, rel=0.1)
+    # still the first of its kind that way: a nearer one in front is the one the photo shows, and read
+    hidden = seen((100.0, 30.0), (6000.0, 250.0))
+    assert hidden["state"] == "found" and hidden["distance_m"] == pytest.approx(100, abs=60)
+    # said far, the nearer one in front stands against it
+    assert seen((100.0, 30.0), (6000.0, 250.0), band="far")["state"] == "against"
+    assert g.Clue("w", "water", band="any").reach() == (g.ANY_NEAR_M, g.REACH_MAX_M)

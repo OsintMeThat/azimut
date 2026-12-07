@@ -239,8 +239,10 @@ def test_samples_keep_off_the_ground_under_the_eye_and_stay_few():
     long = drawn("r", "road", (0.0, 30.0), (0.0, 9000.0), line=True)
     sketch, near, far = sc._sketch_of(long, 25.0)
     assert 1 <= len(sketch.samples) <= sc.SKETCH_SAMPLES
-    assert all(k0 >= 1 for k0, _, _, _ in sketch.samples)  # never the first ring, the ground under the camera
-    assert sketch.need == math.ceil(sc.SKETCH_MOST * len(sketch.samples))
+    assert all(sample[0] >= 1 for sample in sketch.samples)  # never the first ring, the ground under the camera
+    # one straight stretch: one part, read the way the line runs (radially here: 0 against the ray)
+    assert sketch.need == (math.ceil(sc.SKETCH_MOST * len(sketch.samples)),)
+    assert {way for _, _, _, _, way, _ in sketch.samples} == {0}
     assert near <= 30 and far >= 9000
 
 
@@ -409,3 +411,24 @@ def test_where_a_loosely_drawn_thing_stands_is_looked_for_outward_and_not_over_t
     whole = real(m.stack, "trees", EYE[0] + world[:, 0], EYE[1] + world[:, 1], np.full(len(pts), 4500.0))
     pick = int(np.argmin(whole[2]))
     assert at == pytest.approx((float(whole[0][pick]), float(whole[1][pick])))
+
+
+def test_a_building_traced_on_the_photo_is_found_where_buildings_stand_whatever_its_shape():
+    m = towers_trusted(Map())
+    m.point("tower", *toward(EYE, HEADING, 1200))
+    # a house 140 m off at 20° right, as the map traces it: 14 by 11 m
+    cx, cy = toward(EYE, HEADING + 20, 140)
+    m.footprint(np.array([(-7.0, -5.5), (7.0, -5.5), (7.0, 5.5), (-7.0, 5.5)]) + (cx, cy))
+    # its front traced on the photo and laid on the ground: a sliver 16 m long and a metre deep, askew
+    px, py = plan(HEADING + 20, 140)
+    sliver = ((px - 8, py - 3), (px + 8, py - 1), (px + 8, py), (px - 8, py - 2))
+    tower = g.Clue("t", "tower", bearing=0, band="mid")
+    photo = g.Clue("b", "buildings", how="photo", shape=g.Shape("polygon", sliver))
+    assert states(at_eye(m, [tower, photo])) == {"t": "found", "b": "found"}
+    # drawn on the plan, the same sliver is an outline the map's footprint does not fit
+    on_plan = g.Clue("b", "buildings", how="plan", shape=g.Shape("polygon", sliver))
+    assert states(at_eye(m, [tower, on_plan]))["b"] == "against"
+    # and traced where no building stands, it is against
+    qx, qy = plan(HEADING - 60, 140)
+    elsewhere = g.Clue("b", "buildings", how="photo", shape=g.Shape("polygon", tuple((x - px + qx, y - py + qy) for x, y in sliver)))
+    assert states(at_eye(m, [tower, elsewhere]))["b"] == "against"

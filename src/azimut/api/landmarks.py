@@ -8,7 +8,13 @@ either is not the one loaded. A search is kept in the case by name (`engine/land
 
 Everything a request carries is bounded here: corners, clues, outlines, distances, angles, the
 give a drawn clue is held with, the analyst's checks, the camera a search keeps. A clue is clicked
-(V1: a bearing or a side) or drawn (`how` photo or plan: a shape in the eye's frame).
+(V1: a bearing or a side) or drawn (`how` photo or plan: a shape in the eye's frame), and may name a
+tag (`engine/landmarks/tags`): a mosque, a water tower, any key=value a country pack holds.
+
+What the area's map holds can be asked too, from the disk alone: the tags it holds and how many
+(`/landmarks/tags/{prepared}`), and the things of a kind or a tag as GeoJSON for the map
+(`/landmarks/features/{prepared}`). An OpenStreetMap country pack is looked up for an area, and
+downloaded, only on the analyst's press (`/landmarks/pack`), from Geofabrik (`pack.HOST`).
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ import threading
 from collections import OrderedDict
 from typing import Annotated, Any, Literal, get_args
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi import Path as PathParam
 import numpy as np
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator, model_validator
@@ -28,7 +34,8 @@ from .. import layout
 from ..engine import artifacts as artifact_engine
 from ..engine import renames as rename_engine
 from ..engine import terrain
-from ..engine.landmarks import coverage, data, grid, score, searches
+from ..engine.landmarks import coverage, data, grid, pack, score, searches, tags
+from ..engine.landmarks import features as feature_engine
 from ..workspace import Case, CaseError
 from .cases import delete_by_path, get_case
 from .naming import case_only, existing_stem, holders, slugify
@@ -239,6 +246,11 @@ class ClueIn(BaseModel):
     #: Kept to draw the clue again; the search reads `bearing` and `slack`, or the drawn `shape`.
     click: ClickIn | None = None
     trace: TraceIn | None = None
+    #: Switched off by the analyst: kept with the search, left out of every score and look.
+    off: bool = False
+    #: What it is more closely than its kind (`engine/landmarks/tags`): `key=value`, or `key=*` for any
+    #: value. A tag the map tiles carry is read as its own kind; any other, from a country pack, as `kind`.
+    tag: str | None = Field(default=None, max_length=200, pattern=tags.TAG_PATTERN)
 
     @model_validator(mode="after")
     def _placed(self) -> ClueIn:
@@ -251,6 +263,9 @@ class ClueIn(BaseModel):
             raise ValueError("a drawn clue needs its shape")
         if self.on_eye and (self.shape is None or self.shape.kind != "line" or self.how == "click"):
             raise ValueError("only a drawn line passes under the eye")
+        entry = tags.get(self.tag) if self.tag is not None else None
+        if entry is not None and self.kind != entry.reads_as:
+            raise ValueError(f"the tag {self.tag} is read as {entry.reads_as}: send that kind with it")
         return self
 
     def to_clue(self) -> grid.Clue:
@@ -261,7 +276,7 @@ class ClueIn(BaseModel):
         return grid.Clue(
             self.id, self.kind, self.bearing, self.slack, self.side, self.band, self.distance_m,
             self.seen, self.sure, None if self.shape is None else self.shape.to_shape(),
-            how=self.how, give=give, on_eye=self.on_eye, mapped=self.mapped,
+            how=self.how, give=give, on_eye=self.on_eye, mapped=self.mapped, tag=self.tag,
         )
 
 
@@ -269,6 +284,18 @@ def _one_each(clues: list[ClueIn]) -> list[ClueIn]:
     if len({clue.id for clue in clues}) != len(clues):
         raise ValueError("two clues share an id")
     return clues
+
+
+#: What is said when every clue of a score or a look is switched off.
+ALL_OFF = "Every clue is switched off: switch one on to search."
+
+
+def switched_on(clues: list[ClueIn]) -> list[ClueIn]:
+    """The clues the analyst left on; a 422 when none is (a saved search may hold clues switched off)."""
+    on = [clue for clue in clues if not clue.off]
+    if not on:
+        raise HTTPException(status_code=422, detail=ALL_OFF)
+    return on
 
 
 Clues = Annotated[list[ClueIn], AfterValidator(_one_each)]
@@ -407,6 +434,10 @@ def _cache(prepared: str) -> score.Cache:
     return cache
 
 
+#: What is said of an area whose map data is not loaded (or no longer kept).
+NOT_LOADED = "This area's map data is not loaded yet: load it first."
+
+
 @router.post("/landmarks/score")
 def score_clues(body: ScoreIn) -> dict[str, Any]:
     """The places in the area ranked by how many clues the map holds where the photo puts them.
@@ -419,11 +450,16 @@ def score_clues(body: ScoreIn) -> dict[str, Any]:
     corners = body.corners()
     if not _same_area(corners, data.area_of(body.prepared)):
         raise HTTPException(status_code=409, detail="The area changed since its map data was loaded: load it again.")
-    clues = [clue.to_clue() for clue in body.clues]
+    clues = [clue.to_clue() for clue in switched_on(body.clues)]
     with _SCORING:
         try:
+            views = {(clue.tag, clue.kind): tags.view(body.prepared, stack, clue.tag, clue.kind)
+                     for clue in clues if clue.tag is not None}
+        except tags.NotRead as exc:
+            raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+        try:
             result = dict(score.score(stack, corners, clues, facing=body.facing or None, cache=_cache(body.prepared),
-                                      checks=[check.to_check() for check in body.checks]))
+                                      checks=[check.to_check() for check in body.checks], tags=views))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
@@ -512,6 +548,35 @@ def _pattern(value: Any) -> Any:
     return value
 
 
+def _together(value: Any) -> Any:
+    """A pattern as the pattern pane keeps it (`{items, radius_m, pairs}`, items switched off included),
+    each part read by the pattern route's own models (`landmarks_pattern`); none while it is being made."""
+    if value is None:
+        return None
+    from .landmarks_pattern import ITEMS_MAX, PAIRS_MAX, RADIUS_M, ItemIn, PairIn  # it reads this module
+
+    if not isinstance(value, dict):
+        raise ValueError("a pattern is an object")
+    items, pairs = value.get("items") or [], value.get("pairs") or []
+    if not isinstance(items, list) or not isinstance(pairs, list):
+        raise ValueError("a pattern's items and pairs are lists")
+    if len(items) > ITEMS_MAX or len(pairs) > PAIRS_MAX:
+        raise ValueError(f"a pattern holds {ITEMS_MAX} items and {PAIRS_MAX} pairs at most")
+    read = [ItemIn.model_validate(item) for item in items]
+    joined = [PairIn.model_validate(pair) for pair in pairs]
+    ids = [item.id for item in read]
+    if len(set(ids)) != len(ids):
+        raise ValueError("two items share an id")
+    if any(pair.a not in ids or pair.b not in ids for pair in joined):
+        raise ValueError("a pair names an item that is not in the pattern")
+    radius = value.get("radius_m", 500.0)
+    if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not _finite(radius) \
+            or not RADIUS_M[0] <= radius <= RADIUS_M[1]:
+        raise ValueError(f"a pattern's radius runs from {RADIUS_M[0]:g} to {RADIUS_M[1]:g} metres")
+    return {"items": [item.model_dump(exclude_none=True) for item in read], "radius_m": float(radius),
+            "pairs": [pair.model_dump(exclude_none=True) for pair in joined]}
+
+
 class SearchIn(BaseModel):
     """A search as the tool keeps it. Every part may be missing while it is being made."""
 
@@ -524,25 +589,32 @@ class SearchIn(BaseModel):
     summary: SummaryIn | None = None
     camera: CameraIn | None = None
     checks: Checks = Field(default_factory=list)
-    #: Searched from the ground (the photo's clues) or from above (a frame's traced pattern).
-    mode: Literal["ground", "above"] = "ground"
+    #: Searched from the ground (the photo's clues), from above (a frame's traced pattern), or by a pattern
+    #: of things standing together (no camera).
+    mode: Literal["ground", "above", "pattern"] = "ground"
     above: Annotated[dict[str, Any] | None, BeforeValidator(_pattern)] = None
+    pattern: Annotated[dict[str, Any] | None, BeforeValidator(_together)] = None
 
     @model_validator(mode="after")
     def _counted(self) -> SearchIn:
-        """A summary counts no more than its mode can: clues from the ground, traced elements from above."""
+        """A summary counts no more than its mode can: clues from the ground, traced elements from above, a
+        pattern's items and pairs."""
         if self.summary is None:
             return self
+        # the other routes read this module: imported when first asked
         if self.mode == "ground":
-            most = CLUES_MAX
-        else:
-            from .landmarks_above import ELEMENTS_MAX  # it reads this module: imported when first asked
+            most, said = CLUES_MAX, "from the ground"
+        elif self.mode == "above":
+            from .landmarks_above import ELEMENTS_MAX
 
-            most = ELEMENTS_MAX
+            most, said = ELEMENTS_MAX, "from above"
+        else:
+            from .landmarks_pattern import ITEMS_MAX, PAIRS_MAX
+
+            most, said = ITEMS_MAX + PAIRS_MAX, "by pattern"
         counts = [self.summary.of, *(n for spot in self.summary.spots for n in (spot.of, spot.matched, spot.against or 0))]
         if max(counts) > most:
-            raise ValueError(f"a search {'from the ground' if self.mode == 'ground' else 'from above'} counts "
-                             f"{most} at most")
+            raise ValueError(f"a search {said} counts {most} at most")
         return self
 
     @field_validator("picture", mode="before")
@@ -576,6 +648,7 @@ class SearchIn(BaseModel):
             "checks": [check.model_dump() for check in self.checks],
             "mode": self.mode,
             "above": self.above,
+            "pattern": self.pattern,
         }
 
 
@@ -693,3 +766,131 @@ def delete_search(case_id: str, name: str) -> dict[str, Any]:
         if not result["deleted"]:
             artifact_engine.delete(case, {"type": searches.TYPE, "attrs": {"spec": rel}})
     return result
+
+
+# -- what the area's map holds: its tags, and what a kind or a tag shows ------------------------
+
+
+@router.get("/landmarks/tags/catalogue")
+def tag_catalogue() -> dict[str, Any]:
+    """Every tag a clue may name from a list: the map tiles' (`source` OpenStreetMap or Overture) and those
+    a country pack names. `{groups, tags: [{tag, label, group, kind, reads_as, geometry, synonyms, source,
+    osm, trusted}], note}`. Any other `key=value` may be typed."""
+    return tags.catalogue()
+
+
+@router.get("/landmarks/tags/{prepared}")
+def area_tags(prepared: Prepared) -> dict[str, Any]:
+    """The tags a loaded area holds and how many, from the disk alone: the tiles' tags, and a read country
+    pack's (`pack.state` "reading" starts reading a pack on the disk for the area, in the background, with no
+    network; ask again). Each entry is the catalogue's with `count`, `km` (a line) and `km2` (an area)."""
+    if _release(prepared) is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    try:
+        counted = dict(tags.counts(prepared))
+        state = pack.area_state(prepared)
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+    listed = pack.listing(prepared) if state["state"] == "ready" else []
+    counted["tags"] = tags.in_order([*counted["tags"], *listed])
+    counted["pack"] = {**state, "offer": pack.offer(data.area_of(prepared)) if state["state"] == "none" else ""}
+    return counted
+
+
+@router.get("/landmarks/features/{prepared}")
+def area_features(prepared: Prepared, kind: grid.Kind | None = None,
+                  tag: Annotated[str | None, Query(max_length=200, pattern=tags.TAG_PATTERN)] = None) -> dict[str, Any]:
+    """The things of a kind, or holding a tag, in a loaded area, as a GeoJSON FeatureCollection the map
+    draws (`engine/landmarks/features`): read from the disk alone, the nearest first, capped, with `count`,
+    `truncated` and a `note` when there is nothing to show."""
+    if (kind is None) == (tag is None):
+        raise HTTPException(status_code=422, detail="Ask for a kind or a tag.")
+    stack = _release(prepared)
+    if stack is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    try:
+        return feature_engine.features(prepared, stack, kind=kind, tag=tag)
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# -- OpenStreetMap country packs ---------------------------------------------------------------
+
+
+def _pack_area(area: str) -> list[tuple[float, float]]:
+    try:
+        corners = pack.pack_area(area)
+        _sized([LatLon(lat=lat, lon=lon) for lat, lon in corners])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return corners
+
+
+@router.get("/landmarks/pack")
+def pack_lookup(area: Annotated[str, Query(min_length=11, max_length=4000)], check: bool = False,
+                tag: Annotated[str | None, Query(max_length=200, pattern=tags.TAG_PATTERN)] = None) -> dict[str, Any]:
+    """Which OpenStreetMap country packs cover an area (`lat,lon,lat,lon,...`): every country it touches,
+    each with its smallest extract, size, and whether it is on the disk and how old, the one covering most
+    first. From the disk alone; `check=true` is the analyst's press that reads Geofabrik's list and the
+    sizes. With a `tag` the map tiles don't carry, `says` why a pack would help."""
+    corners = _pack_area(area)
+    if check:
+        try:
+            found = pack.check(corners)
+        except pack.Unavailable as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+    else:
+        found = pack.lookup(corners)
+    found["says"] = pack.wanting(tag, corners) if tag is not None and tags.get(tag) is None else ""
+    return found
+
+
+class PackIn(BaseModel):
+    """A pack, by Geofabrik's id ("yemen", "us/california")."""
+
+    id: str = Field(min_length=1, max_length=81, pattern=pack.PACK_ID)
+
+    @field_validator("id")
+    @classmethod
+    def _plain(cls, value: str) -> str:
+        if not pack.valid_id(value):
+            raise ValueError("not a pack's id")
+        return value
+
+
+@router.post("/landmarks/pack")
+def pack_download(body: PackIn) -> dict[str, Any]:
+    """Download a pack, on the analyst's press, its size said first by the lookup. Follow it with
+    `GET /landmarks/pack/state`; stop it with `POST /landmarks/pack/cancel`."""
+    try:
+        return pack.start(body.id)
+    except pack.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/landmarks/pack/state")
+def pack_progress(id: Annotated[str, Query(min_length=1, max_length=81, pattern=pack.PACK_ID)]) -> dict[str, Any]:
+    """How a pack stands: `kept` (with its age), `downloading` (with its progress), `failed` or `none`."""
+    if not pack.valid_id(id):
+        raise HTTPException(status_code=422, detail="not a pack's id")
+    return pack.pack_state(id)
+
+
+@router.post("/landmarks/pack/cancel")
+def pack_cancel(body: PackIn) -> dict[str, Any]:
+    """Stop a pack's download; what came in is thrown away."""
+    return pack.cancel(body.id)
+
+
+@router.delete("/landmarks/pack")
+def pack_remove(id: Annotated[str, Query(min_length=1, max_length=81, pattern=pack.PACK_ID)]) -> dict[str, Any]:
+    """Delete a kept pack and what was read of it, on the analyst's press: its state ("none") with the
+    megabytes freed (`freed_mb`). 409 while it downloads."""
+    if not pack.valid_id(id):
+        raise HTTPException(status_code=422, detail="not a pack's id")
+    try:
+        return pack.remove(id)
+    except pack.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

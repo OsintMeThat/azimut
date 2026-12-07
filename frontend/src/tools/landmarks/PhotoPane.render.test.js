@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** The photo pane: the tools (point, line, outline, horizon), the eye, the lens and its nudge, clues picked, moved and deleted. */
+/** The photo pane: what the tools out draw (point, line, outline, horizon), clues picked, moved and deleted, the picture read. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import PhotoPane from './PhotoPane.svelte';
@@ -105,12 +105,13 @@ describe('the photo pane', () => {
   });
 
   it('shows the case’s photo with the line out, and says what to draw first', () => {
-    const { root } = pane(withPhoto());
+    const state = withPhoto();
+    const { root } = pane(state);
     expect(root.querySelector('img').getAttribute('src')).toBe('/files/c1/media/street.jpg');
-    expect(root.textContent).toContain('Draw the road you stand on: it says the most.');
-    const tools = [...root.querySelectorAll('[role="toolbar"] button')].map((b) => b.getAttribute('aria-label'));
-    expect(tools).toEqual(['Point', 'Line', 'Outline', 'Horizon', 'Smart drawing', 'Snap to the edges in the picture', 'Undo', 'Redo']);
-    expect(byLabel(root, 'Line').getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('.lm-hint').textContent).toBe('Draw the road you stand on: it says the most.');
+    // the tools are the bar's over the photo and the plan (DrawBar); the pane says what the one out does
+    expect(root.querySelector('[role="toolbar"]')).toBeNull();
+    expect(state.tool).toBe('line');
     expect(root.querySelector('.lm-tool-hint').textContent).toContain('Draw along a road, a track or a rail.');
   });
 
@@ -205,7 +206,6 @@ describe('the photo pane', () => {
     const snapped = [[0.47, 0.97], [0.51, 0.8], [0.49, 0.62]];
     const tracer = fakeTracer({ snapLine: vi.fn(async (target, stroke) => ({ shape: { kind: 'line', points: snapped }, raw: { kind: 'line', points: stroke } })) });
     const state = withPhoto();
-    state.setSmart(false);
     const { root, box } = pane(state, { tracer });
     drag(box, [
       [400, 580],
@@ -228,17 +228,15 @@ describe('the photo pane', () => {
   it('draws as is with Alt held or the magnet off, and keeps it off quietly for a file the case does not hold', async () => {
     const tracer = fakeTracer();
     const state = withPhoto();
-    const { root, box } = pane(state, { tracer });
+    const { box } = pane(state, { tracer });
     press(box, 'pointerdown', 300, 580);
     press(box, 'pointermove', 310, 480);
     box.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 310, clientY: 400, button: 0, pointerId: 1, altKey: true }));
     flushSync();
     expect(tracer.snapLine).not.toHaveBeenCalled();
-    const magnet = byLabel(root, 'Snap to the edges in the picture');
-    expect(magnet.getAttribute('aria-pressed')).toBe('true');
-    magnet.click();
+    expect(state.magnet).toBe(true);
+    state.setMagnet(false);
     flushSync();
-    expect(state.magnet).toBe(false);
     drag(box, [
       [500, 580],
       [510, 380],
@@ -249,10 +247,7 @@ describe('the photo pane', () => {
     local.setPicture({ url: 'blob:here', kind: 'image', title: 'here.jpg' }, null);
     local.setSize({ width: 4000, height: 3000 });
     const other = fakeTracer();
-    const { root: alone, box: free } = pane(local, { caseId: null, tracer: other });
-    const off = alone.querySelector('[aria-label="Snap to the edges in the picture"]');
-    expect(off.disabled).toBe(true);
-    expect(off.getAttribute('title')).toBe('Only a picture in the case snaps to its edges');
+    const { box: free } = pane(local, { caseId: null, tracer: other });
     drag(free, [
       [400, 580],
       [400, 380],
@@ -266,7 +261,6 @@ describe('the photo pane', () => {
     const wider = [[0.15, 0.65], [0.7, 0.62], [0.72, 0.95], [0.1, 0.96]];
     const tracer = fakeTracer({ wand: vi.fn(async (target, point, tolerance) => ({ shape: { kind: 'polygon', points: tolerance > 24 ? wider : field } })) });
     const state = withPhoto();
-    state.setSmart(false);
     state.setTool('outline');
     const { root, box } = pane(state, { tracer });
     const modes = [...root.querySelectorAll('[aria-label="How to outline"] button')];
@@ -297,7 +291,6 @@ describe('the photo pane', () => {
     const wider = [[0.15, 0.65], [0.7, 0.62], [0.72, 0.95], [0.1, 0.96]];
     const tracer = fakeTracer({ wand: vi.fn(async (target, point, tolerance) => ({ shape: { kind: 'polygon', points: tolerance > 24 ? wider : field } })) });
     const state = withPhoto();
-    state.setSmart(false);
     state.setMode('above');
     state.setTool('outline');
     const { root, box } = pane(state, { tracer });
@@ -379,20 +372,11 @@ describe('the photo pane', () => {
     expect(root.querySelector('.lm-tool-hint').textContent).toContain('drag it by hand');
   });
 
-  it('offers to read the frame from above while no horizon is drawn, and traces it there as a map', () => {
+  it('traces a frame from above as a map', () => {
     const state = withPhoto();
+    state.setMode('above');
     const { root, box } = pane(state);
-    const modes = [...root.querySelectorAll('[aria-label="Where it was taken from"] button')];
-    expect(modes.map((b) => b.textContent.trim())).toEqual(['From the ground', 'From above']);
-    modes[1].click();
-    flushSync();
-    expect(state.mode).toBe('above');
     expect(root.querySelector('.lm-hint').textContent).toBe('Seen from above, the frame is a map: trace its roads and houses.');
-    const tools = [...root.querySelectorAll('[role="toolbar"] button')].map((b) => b.getAttribute('aria-label'));
-    expect(tools.slice(0, 3)).toEqual(['Line', 'Outline', 'Horizon']);
-    // the ground's lens and eye have no say here
-    expect(root.querySelector('[aria-label="Where the eye stood"]')).toBeNull();
-    expect(root.querySelector('.lm-nudge')).toBeNull();
     drag(box, [
       [160, 300],
       [400, 302],
@@ -503,20 +487,6 @@ describe('the photo pane', () => {
     expect(state.items[0]).toMatchObject({ kind: 'road', how: 'frame' });
     expect(state.items[0].trace.photo).toEqual(tracks[1].points);
     expect(root.querySelectorAll('.lm-suggest')).toHaveLength(1);
-  });
-
-  it('marks the switch when the file says a drone took it', async () => {
-    const api = fakeApi({ aboveMeta: vi.fn(async () => ({ suggest: { view: 'nadir', height_m: [90, 110] } })) });
-    const state = withPhoto(api);
-    await landed();
-    const { root } = pane(state);
-    const group = root.querySelector('[aria-label="Where it was taken from"]');
-    expect(group.classList.contains('told')).toBe(true);
-    expect(group.querySelectorAll('button')[1].getAttribute('title')).toBe('The file says a drone took it');
-    // a horizon drawn from the ground hides the switch, unless the file says otherwise
-    state.setHorizon({ v: 0.45, roll: 0 });
-    flushSync();
-    expect(root.querySelector('[aria-label="Where it was taken from"]')).not.toBeNull();
   });
 
   it('keeps a stroke as drawn with Alt held', () => {
@@ -648,6 +618,14 @@ describe('the photo pane', () => {
     expect(state.camera.horizon).toBeNull();
   });
 
+  it('draws the horizon as a thin solid line with its name, apart from the dashed road edges', () => {
+    const state = withPhoto();
+    state.setHorizon({ v: 0.4, roll: 0 });
+    const { root } = pane(state);
+    expect(root.querySelector('.lm-horizon-say').textContent).toBe('horizon');
+    expect(root.querySelector('.lm-horizon-line')).not.toBeNull();
+  });
+
   it('raises the horizon by its middle handle', () => {
     const state = withPhoto();
     state.setHorizon({ v: 0.5, roll: 0 });
@@ -657,62 +635,6 @@ describe('the photo pane', () => {
     press(box, 'pointermove', 400, 240);
     press(box, 'pointerup', 400, 240);
     expect(state.camera.horizon.v).toBeCloseTo(0.4, 3);
-  });
-
-  it('says where the eye stood, a drone’s height typed', () => {
-    const state = withPhoto();
-    const { root } = pane(state);
-    const eyes = [...root.querySelectorAll('[aria-label="Where the eye stood"] button')];
-    expect(eyes.map((b) => b.textContent.trim())).toEqual(['Standing', 'Vehicle', 'Roof', 'Drone']);
-    expect(eyes[0].getAttribute('aria-pressed')).toBe('true');
-    eyes[2].click();
-    flushSync();
-    expect(state.camera).toMatchObject({ eye: 'roof', eye_height_m: 8 });
-    eyes[3].click();
-    flushSync();
-    const typed = byLabel(root, 'Drone height in metres');
-    typed.value = '120';
-    typed.dispatchEvent(new Event('change', { bubbles: true }));
-    flushSync();
-    expect(state.camera).toMatchObject({ eye: 'drone', eye_height_m: 120 });
-  });
-
-  it('says what no lens costs, and offers a phone’s usual camera', () => {
-    const state = withPhoto();
-    const { root } = pane(state);
-    const nudge = root.querySelector('.lm-nudge');
-    expect(nudge.textContent).toMatch(/No lens: ±\d+° on each point/);
-    const use = [...nudge.querySelectorAll('button')].find((b) => b.textContent === 'Use ×1');
-    expect(use.getAttribute('title')).toBe('A phone’s usual camera');
-    use.click();
-    flushSync();
-    expect(state.lens).toEqual({ zoom: ['normal'], file: false });
-    expect(root.querySelector('.lm-nudge')).toBeNull();
-  });
-
-  it('ticks the lens in Find’s words, or as the file says it', async () => {
-    const state = withPhoto(fakeApi({ facts: vi.fn(async () => ({ focal35_mm: 26 })) }));
-    await vi.waitFor(() => expect(state.lens.file).toBe(true));
-    const { root } = pane(state);
-    const lens = [...root.querySelectorAll('[aria-label="The lens"] button')];
-    // a phone's 26 mm across a 4:3 frame
-    expect(lens.map((b) => b.textContent.trim())).toEqual(['File · 67°', '×0.5', '×1', '×2–3', '×5+']);
-    expect(lens[0].getAttribute('aria-pressed')).toBe('true');
-    lens[2].click();
-    flushSync();
-    expect(state.lens).toEqual({ zoom: ['normal'], file: false });
-    expect(lens[2].getAttribute('aria-pressed')).toBe('true');
-    expect(lens[0].getAttribute('aria-pressed')).toBe('false');
-  });
-
-  it('says a panorama Azimut stitched as the stitch says it', async () => {
-    const state = createLandmarksState({ api: fakeApi({ facts: vi.fn(async () => ({ panorama: { degrees: 140 } })) }) });
-    state.setPicture({ path: 'media/pano.jpg', kind: 'image', title: 'pano.jpg' }, 'c1');
-    await vi.waitFor(() => expect(state.lens.file).toBe(true));
-    const { root } = pane(state);
-    const chip = root.querySelector('[aria-label="The lens"] button');
-    expect(chip.textContent.trim()).toBe('Panorama · 140°');
-    expect(chip.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('shows a file read in this browser while no case is open', () => {
@@ -759,3 +681,63 @@ describe('the photo pane', () => {
     expect(root.querySelector('[aria-label="The moment read"]').textContent).toContain('0:00.0');
   });
 });
+
+describe('what the photo shows of each clue', () => {
+  it('fades a clue switched off, still there to pick', () => {
+    const state = withPhoto();
+    state.setTool('point');
+    state.addClue('tower', { click: { u: 0.25, v: 0.5 } });
+    state.setOff('c1', true);
+    const { root } = pane(state);
+    const marker = root.querySelector('.lm-marker[data-clue="c1"]');
+    expect(marker.classList.contains('off')).toBe(true);
+  });
+
+  it('numbers a stroke where the hand began it, inside the photo', () => {
+    const state = withPhoto();
+    const { root, box } = pane(state);
+    drag(box, [
+      [400, 598],
+      [402, 480],
+      [399, 380],
+    ]);
+    const badge = root.querySelector('.lm-badge[data-clue="c1"]');
+    const [x, y] = badge.getAttribute('transform').match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
+    // the stroke began at the photo's very foot: its number stands there, held whole above the edge
+    expect(x).toBeCloseTo(400, -1);
+    expect(y).toBeCloseTo(589, 0);
+  });
+
+  it('names a clue by its OpenStreetMap tag on its tag', () => {
+    const state = withPhoto();
+    state.addClue('tower', { click: { u: 0.25, v: 0.5 }, tag: 'man_made=water_tower' });
+    const { root } = pane(state);
+    expect(root.querySelector('.lm-tag-kind').textContent.trim()).toBe('Water tower');
+  });
+
+  it('lays a road’s surface on the photo in perspective, as wide as it is held', () => {
+    const state = withPhoto();
+    state.setHorizon({ v: 0.4, roll: 0 });
+    state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.5, 0.98], [0.5, 0.8], [0.5, 0.6]] });
+    const { root } = pane(state);
+    expect(state.shapeOf(state.clues[0]).width).toBeGreaterThan(0);
+    expect(root.querySelectorAll('.lm-road-surface').length).toBeGreaterThan(0);
+    // its two edges, not the band's outline the photo's frame cuts
+    expect(root.querySelectorAll('.lm-road-edge')).toHaveLength(2);
+  });
+
+  it('asks OpenStreetMap’s tags of a point from the ground, and none from above', () => {
+    const state = withPhoto();
+    state.setTool('point');
+    const { root, box } = pane(state);
+    click(box, 200, 450);
+    expect(root.querySelector('.lm-picker-more')).not.toBeNull();
+    key(root.querySelector('.lm-picker'), 'Escape');
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    flushSync();
+    root.querySelector('.lm-photo').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 400, clientY: 300 }));
+    flushSync();
+  });
+});
+

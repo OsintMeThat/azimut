@@ -2,15 +2,15 @@
   /**
    * The photo of a Landmarks search, and what is clicked and drawn on it.
    *
-   * The tools are the plan's too (DrawTools): **Point** asks what is there and puts a numbered clue,
+   * The tools are the plan's too (DrawBar, over both): **Point** asks what is there and puts a numbered clue,
    * **Line** follows a road, a track or a rail, **Outline** goes round a building's foot, a field or a wood,
    * **Horizon** says where the horizon runs. A stroke is dragged, or clicked corner by corner and ended
    * with a double click or Enter; a line is taken for a road and an outline for buildings until the
    * analyst says another. A stroke is tidied as it is drawn (a line straightened, a building squared on
-   * the ground), unless the smart drawing is off or Alt is held.
+   * the ground), unless Alt is held; a clue's card gives the stroke back as drawn.
    *
    * What is drawn here lands on the plan through the camera: the horizon (level when none is said) and
-   * the eye's height, chosen at the foot with the lens. What is drawn on the plan shows here where it is
+   * the eye's height, chosen under the plan with the lens. What is drawn on the plan shows here where it is
    * in view, dashed. A clue is pressed to pick it and dragged to move it, its corners dragged one by one;
    * Delete takes the one picked away and a double click changes its kind.
    *
@@ -22,8 +22,7 @@
    *
    * From above (`search.mode`), the frame is a map: its roads, rail and water are traced as lines, a
    * line's width dragged by its handle, its houses, fields and woods as outlines; the app may suggest
-   * light tracks, kept one by one. The switch between the two sits top right, offered while no horizon
-   * is drawn or when the file says a drone took it.
+   * light tracks, kept one by one. The switch between the two is the bar's (DrawBar).
    *
    * The wheel looks closer about the pointer and a drag moves the photo once closer, with no tool out
    * or with the middle button; 0 fits it again. A video is read at one moment, chosen with the slider
@@ -33,16 +32,17 @@
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import KindPicker from './KindPicker.svelte';
-  import DrawTools from './DrawTools.svelte';
+  import Seg from './Seg.svelte';
   import { api } from '../../lib/api.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { frameBlob } from '../../lib/landmarks/api.js';
   import { canBeSure, isDrawn, kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
-  import { drawnText, elementText, EYES, kindsFor, lensCost, strokeForm, TOOL_HINTS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
+  import { drawnText, elementText, kindsFor, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
   import { HORIZON_NOTES, horizonAt as levelAt, horizonFromEdges, horizonFromLine, shapeOnPhoto, toGround, toPhoto } from '../../lib/landmarks/sketch/ground.js';
   import { createTracer, magnetic, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
+  import { kindForTag, tagLabel } from '../../lib/landmarks/tags.js';
   import { moveShape } from '../../lib/landmarks/sketch/edit.js';
-  import { toggleZoom, ZOOMS } from '../../lib/horizon/hints.js';
+  import { offsetLine, roadBand } from '../../lib/landmarks/sketch/line.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -122,7 +122,7 @@
       if (from) void snap(id, points, 'line', 'edge', from, alt);
       return;
     }
-    const clue = search.addDrawn({ how: aboveMode ? 'frame' : 'photo', form, stroke: points, tidy: search.smart && !alt });
+    const clue = search.addDrawn({ how: aboveMode ? 'frame' : 'photo', form, stroke: points, tidy: !alt });
     if (clue) void snap(clue.id, points, form, 'photo', clue.trace.photo, alt);
   }
 
@@ -149,9 +149,6 @@
     traceNote = suggested.length ? `${suggested.length} more: click one to keep it.` : '';
   }
 
-  /** Whether the switch between the ground and above is offered: no horizon drawn, a drone's file, or above already. */
-  const offerAbove = $derived(aboveMode || !search.camera.horizon || Boolean(search.aboveMeta?.suggest && Object.keys(search.aboveMeta.suggest).length));
-  const droneFile = $derived(Boolean(search.aboveMeta?.suggest && Object.keys(search.aboveMeta.suggest).length));
 
   // -- a video's moment caught as an image, for Look closer to lay on the imagery ------------------------
 
@@ -209,7 +206,7 @@
     if (!said) return;
     traceNote = said.says ?? '';
     if (!said.shape) return;
-    const clue = search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, tidy: search.smart });
+    const clue = search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, tidy: true });
     lastFill = clue ? { id: clue.id, point: [p.u, p.v] } : null;
     // a field, a roof, a wood or water: the colour cannot tell, so the analyst is asked
     if (clue && rect) {
@@ -235,7 +232,7 @@
     const said = await tracer.cut(target, { box: area });
     if (!said) return;
     traceNote = said.says ?? '';
-    if (said.shape) search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, kind: 'buildings', tidy: search.smart });
+    if (said.shape) search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, kind: 'buildings', tidy: true });
   }
 
   /** The horizon found where the picture's edges meet, in a box when one aims it. */
@@ -458,7 +455,7 @@
   // -- clicks, strokes and drags ----------------------------------------------------------------
 
   /** Whether a press lands on the pane's own controls, which take it. */
-  const onControls = (event) => Boolean(event.target?.closest?.('button, input, .lm-picker, .lm-chip, .dt, .lm-bar, .lm-tag, .lm-nudge, .lm-tool-hint'));
+  const onControls = (event) => Boolean(event.target?.closest?.('button, input, select, .lm-picker, .lm-chip, .lm-tag, .lm-tool-hint, .lm-fit'));
 
   function onWheel(event) {
     if (!rect || onControls(event)) return;
@@ -736,16 +733,26 @@
     asking = { x: at.x, y: at.y, change: marker.getAttribute('data-clue') };
   }
 
-  function picked(kind) {
+  /** A kind picked: the clue asked about takes it (and lets a tag it named go), or a new one is put where it was clicked. */
+  function picked(kind, tag = null) {
     const was = asking;
     asking = null;
     if (!was) return;
     if (was.change) {
-      search.updateClue(was.change, { kind, ...(canBeSure(kind) ? {} : { sure: false }) });
+      search.updateClue(was.change, { kind, tag, ...(canBeSure(kind) ? {} : { sure: false }) });
       search.setFocus(was.change);
-    } else search.addClue(kind, { click: was.click });
+    } else search.addClue(kind, { click: was.click, tag });
     box?.focus?.({ preventScroll: true });
   }
+
+  /** An OpenStreetMap tag picked: the clue names it, under the kind it falls in. */
+  function pickedTag(entry) {
+    const clue = asking?.change ? clueById(asking.change) : null;
+    picked(kindForTag(entry, clue?.kind ?? null, clue?.form ?? clue?.shape?.kind ?? 'point'), entry.tag);
+  }
+
+  /** The clue the picker asks about, and its form, for the tags its geometry takes. */
+  const askedClue = $derived(asking?.change ? clueById(asking.change) : null);
 
   function onKey(event) {
     if (event.target?.closest?.('input, select, textarea')) return;
@@ -777,8 +784,28 @@
     return shapeOnPhoto(shape, view).pieces.map((piece) => ({ closed: piece.closed, pts: piece.points.map(([u, v]) => toScreen({ u, v })) }));
   }
 
+  /** A road's surface on the photo, in perspective: its band on the ground (sketch `roadBand`) laid back through the lens. */
+  function surfaceOf(clue, shape) {
+    if (clue.kind !== 'road' || shape?.kind !== 'line' || !(shape.width > 0)) return { fill: [], edges: [] };
+    const band = roadBand(shape.points, shape.width);
+    // its two edges drawn, not the band's outline, which the photo's frame cuts
+    const edges = [-1, 1].flatMap((side) => {
+      const edge = offsetLine(shape.points, (side * shape.width) / 2);
+      return edge ? onPhoto({ kind: 'line', points: edge }) : [];
+    });
+    return { fill: band ? onPhoto(band) : [], edges };
+  }
+
   /** Corners of a trace shown as handles: a trace drawn by hand with many points has none, it moves whole. */
   const CORNERS_MAX = 16;
+  /** Two corners closer than this on screen, pixels, are too tight to grab one by one: the shape moves whole. */
+  const CORNERS_APART = 14;
+  /** A trace's corners as handles, while they are few and far enough apart to grab one by one. */
+  function cornersOf(pts) {
+    if (pts.length > CORNERS_MAX || pts.length < 2) return [];
+    const tight = pts.slice(1).some((p, i) => Math.hypot(p.x - pts[i].x, p.y - pts[i].y) < CORNERS_APART);
+    return tight ? [] : pts.map((p, index) => ({ ...p, index }));
+  }
 
   /**
    * Each drawn clue as the photo shows it: one drawn here as traced (and, picked, what the ground makes of
@@ -792,18 +819,18 @@
       if (clue.how === 'frame' && clue.trace?.photo) {
         // traced from above: the frame is the map, nothing is laid on the ground
         const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
-        const label = clue.form === 'line' ? pts[Math.floor((pts.length - 1) / 2)] : centroidScreen(pts);
-        const corners = pts.length <= CORNERS_MAX ? pts.map((p, index) => ({ ...p, index })) : [];
+        const label = startOf(pts, clue.form === 'polygon');
+        const corners = cornersOf(pts);
         const band = clue.form === 'line' && clue.width > 0 ? clue.width * rect.w : 0;
         out.push({ ...one, form: clue.form, pts, edge: null, read: [], corners, label, from: 'photo', sky: false, band, widthAt: clue.form === 'line' ? widthHandle(pts, band) : null });
       } else if (clue.how === 'photo' && clue.trace?.photo) {
         const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
-        const label = clue.form === 'line' ? pts.reduce((best, p) => (p.y > best.y ? p : best), pts[0]) : centroidScreen(pts);
+        const label = startOf(pts, clue.form === 'polygon');
         const shape = search.shapeOf(clue);
         const read = clue.id === search.focus ? onPhoto(shape) : [];
-        const corners = pts.length <= CORNERS_MAX ? pts.map((p, index) => ({ ...p, index })) : [];
+        const corners = cornersOf(pts);
         const edge = clue.trace.edge?.map(([u, v]) => toScreen({ u, v })) ?? null;
-        out.push({ ...one, form: clue.form, pts, edge, read, corners, label, from: 'photo', sky: !shape });
+        out.push({ ...one, form: clue.form, pts, edge, read, corners, label, from: 'photo', sky: !shape, surface: surfaceOf(clue, shape) });
       } else if (clue.how === 'plan' && clue.shape) {
         const form = clue.shape.kind;
         const runs = onPhoto(clue.shape);
@@ -819,7 +846,7 @@
             return q.visible && q.inFrame ? { ...toScreen(q), index } : null;
           })
           .filter(Boolean);
-        out.push({ ...one, form, runs, corners, label: corners[0] ?? runs[0].pts[0], from: 'plan' });
+        out.push({ ...one, form, runs, corners, label: corners[0] ?? runs[0].pts[0], from: 'plan', surface: surfaceOf(clue, clue.shape) });
       }
     }
     return out;
@@ -836,6 +863,20 @@
     return { x: mid.x + normal.x * out, y: mid.y + normal.y * out, mid, normal };
   }
 
+  /**
+   * Where a stroke's number stands: at its start, where the hand began it, kept whole inside the photo; an
+   * outline's a little outside its first corner, clear of the corner's handle.
+   */
+  function startOf(pts, closed) {
+    let at = pts[0];
+    if (closed && pts.length > 2) {
+      const middle = centroidScreen(pts);
+      const away = Math.hypot(at.x - middle.x, at.y - middle.y) || 1;
+      at = { x: at.x + ((at.x - middle.x) / away) * 13, y: at.y + ((at.y - middle.y) / away) * 13 };
+    }
+    return { x: Math.min(rect.x + rect.w - 11, Math.max(rect.x + 11, at.x)), y: Math.min(rect.y + rect.h - 11, Math.max(rect.y + 11, at.y)) };
+  }
+
   function centroidScreen(pts) {
     const sum = pts.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 });
     return { x: sum.x / pts.length, y: sum.y / pts.length };
@@ -845,32 +886,18 @@
   const focusAt = $derived.by(() => {
     if (!focused || !rect) return null;
     if (focused.clue.how === 'click') return focused.clue.side ? null : toScreen(focused.clue.click);
-    return drawn.find((one) => one.clue.id === focused.clue.id)?.label ?? null;
+    const one = drawn.find((item) => item.clue.id === focused.clue.id);
+    if (!one) return null;
+    // an outline's tag stands under it, clear of what it outlines
+    if (one.form === 'polygon' && one.pts?.length) {
+      const foot = one.pts.reduce((best, p) => (p.y > best.y ? p : best), one.pts[0]);
+      const middle = one.pts.reduce((sum, p) => sum + p.x, 0) / one.pts.length;
+      return { x: middle, y: foot.y + 16 };
+    }
+    return one.label;
   });
   const askingHeading = $derived(asking?.change ? 'What is it?' : 'What is here?');
   const line = (pts) => pts.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
-
-  /** The lens the file says, as its chip reads: a stitched panorama's span, or a focal's degrees. */
-  const fileChip = $derived.by(() => {
-    const said = search.fileLens;
-    if (!said) return null;
-    const degrees = Math.round(said.fov);
-    return said.projection === 'panorama'
-      ? { label: `Panorama · ${degrees}°`, title: `A panorama Azimut stitched, ${degrees}° across` }
-      : { label: `File · ${degrees}°`, title: `The lens the file says, ${degrees}° across` };
-  });
-
-  /** With no lens picked, what it costs each point: the nudge toward ×1. */
-  const noLens = $derived(!search.lens.file && !search.lens.zoom.length);
-  const cost = $derived.by(() => {
-    if (!noLens) return 0;
-    const us = [];
-    for (const clue of search.clues) {
-      if (clue.how === 'click' && clue.click) us.push(clue.click.u);
-      if (clue.how === 'photo' && clue.trace?.photo) for (const [u] of clue.trace.photo) us.push(Math.min(1, Math.max(0, u)));
-    }
-    return lensCost(us, search.fov);
-  });
 
   const hint = $derived(
     clicking
@@ -886,9 +913,13 @@
             : ''
   );
 
+  /** The icon of the tool out, beside its hint. */
+  const toolIcon = $derived(clicking ? null : (TOOLS.find((one) => one.id === tool)?.icon ?? null));
+
   const cursor = $derived(clicking || tool === 'line' || tool === 'outline' || tool === 'point' || tool === 'horizon' ? 'crosshair' : zoom > 1 ? 'grab' : 'default');
 </script>
 
+<div class="lm-photo-pane">
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={box}
@@ -961,13 +992,16 @@
           <clipPath id="{uid}-clip"><rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} /></clipPath>
         </defs>
 
-        <!-- the horizon: dashed while set, with its handles while its tool is out -->
+        <!-- the horizon: a thin solid line named at its right end, apart from the dashed road edges;
+             its handles while its tool is out -->
         {#if horizon}
           {@const a = toScreen({ u: 0, v: horizonAt(0) })}
           {@const b = toScreen({ u: 1, v: horizonAt(1) })}
+          {@const say = toScreen({ u: 0.985, v: horizonAt(0.985) })}
           <g class="lm-horizon" class:out={tool === 'horizon'} clip-path="url(#{uid}-clip)">
             <line class="lm-horizon-under" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
             <line class="lm-horizon-line" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+            <text class="lm-horizon-say" x={say.x} y={say.y - 5} text-anchor="end">horizon</text>
           </g>
           {#if tool === 'horizon'}
             {#each [['h-left', HANDLE_U[0]], ['h-mid', 0.5], ['h-right', HANDLE_U[1]]] as [id, u] (id)}
@@ -1001,7 +1035,14 @@
         <g clip-path="url(#{uid}-clip)">
           {#each drawn as one (one.clue.id)}
             {@const on = one.clue.id === search.focus}
-            <g class="lm-drawn" class:on class:plan={one.from === 'plan'} class:sky={one.sky} style:--kind={one.kind?.colour}>
+            <g class="lm-drawn" class:on class:off={one.clue.off} class:plan={one.from === 'plan'} class:sky={one.sky} style:--kind={one.kind?.colour}>
+              {#each one.surface?.fill ?? [] as piece, index (index)}
+                <polygon class="lm-road-surface" points={line(piece.pts)} />
+              {/each}
+              {#each one.surface?.edges ?? [] as piece, index (index)}
+                <polyline class="lm-road-edge-under" points={line(piece.pts)} />
+                <polyline class="lm-road-edge" points={line(piece.pts)} />
+              {/each}
               {#each one.read ?? [] as piece, index (index)}
                 {#if piece.closed}
                   <polygon class="lm-drawn-read" points={line(piece.pts)} />
@@ -1045,7 +1086,7 @@
         {/each}
         {#each drawn as one (one.clue.id)}
           {@const on = one.clue.id === search.focus}
-          <g class="lm-badge" class:on data-clue={one.clue.id} transform="translate({fmt(one.label.x)} {fmt(one.label.y)})" style:--kind={one.kind?.colour}>
+          <g class="lm-badge" class:on class:off={one.clue.off} data-clue={one.clue.id} transform="translate({fmt(one.label.x)} {fmt(one.label.y)})" style:--kind={one.kind?.colour}>
             <circle r={on ? 9.5 : 8} />
             <text text-anchor="middle" dy="3.6">{one.n}</text>
           </g>
@@ -1071,7 +1112,7 @@
         {#each clicked as one (one.clue.id)}
           {@const at = toScreen(one.clue.click)}
           {@const on = one.clue.id === search.focus}
-          <g class="lm-marker" class:on class:none={one.clue.seen === false} data-clue={one.clue.id} transform="translate({at.x.toFixed(1)} {at.y.toFixed(1)})" style:--kind={one.kind?.colour}>
+          <g class="lm-marker" class:on class:off={one.clue.off} class:none={one.clue.seen === false} data-clue={one.clue.id} transform="translate({at.x.toFixed(1)} {at.y.toFixed(1)})" style:--kind={one.kind?.colour}>
             {#if on}<circle class="lm-marker-halo" r="15" />{/if}
             <circle class="lm-marker-dot" r={on ? 11 : 9.5} />
             <text text-anchor="middle" dy="3.8">{one.n}</text>
@@ -1093,7 +1134,15 @@
     {/if}
 
     {#if focused && focusAt && !asking}
-      <div class="lm-tag" class:flip={focusAt.x > width - 240} style:left="{focusAt.x}px" style:top="{focusAt.y}px" style:--kind={focused.kind?.colour}>
+      {@const flip = focusAt.x > width - 240 && focusAt.x > width / 2}
+      <div
+        class="lm-tag"
+        class:flip
+        style:left="{focusAt.x}px"
+        style:top="{Math.min(height - 18, Math.max(18, focusAt.y))}px"
+        style:max-width="{Math.max(150, (flip ? focusAt.x : width - focusAt.x) - 30)}px"
+        style:--kind={focused.kind?.colour}
+      >
         <button
           type="button"
           class="lm-tag-kind"
@@ -1105,7 +1154,7 @@
           }}
         >
           <KindGlyph kind={focused.clue.kind} size={13} />
-          <span>{focused.kind?.label}</span>
+          <span>{focused.clue.tag ? tagLabel(focused.clue.tag) : focused.kind?.label}</span>
           <Icon name="chevronDown" size={10} />
         </button>
         <span class="lm-tag-where">{focused.clue.how === 'frame' ? elementText(focused.clue) : isDrawn(focused.clue) ? drawnText(focused.clue, view, units) : whereText(focused.clue, search.fov)}</span>
@@ -1139,191 +1188,122 @@
       {/if}
     {/each}
 
-    <div class="lm-top">
-      <div class="lm-top-left">
-        <DrawTools {search} surface="photo" traceable={Boolean(target)} />
-        {#if hint || edgeNote || traceNote}
-          <div class="lm-tool-hint" class:warn={Boolean(edgeNote)}>
-            <span role="status">{edgeNote || traceNote || hint}</span>
-            {#if tool === 'outline' && !clicking && !search.edging}
-              <span class="lm-modes" role="group" aria-label="How to outline">
-                {#each OUTLINE_MODES as mode (mode.id)}
-                  {@const locked = mode.id !== 'hand' && !target}
-                  <button
-                    type="button"
-                    class:on={outlineNow === mode.id}
-                    aria-pressed={outlineNow === mode.id}
-                    disabled={locked}
-                    title={locked ? 'Only a picture in the case can be read' : mode.title}
-                    onclick={() => (outlineMode = mode.id)}>{mode.label}</button
-                  >
-                {/each}
-              </span>
-              {#if outlineNow === 'colour'}
-                <input
-                  class="lm-tolerance"
-                  type="range"
-                  min={TOLERANCE.min}
-                  max={TOLERANCE.max}
-                  step="1"
-                  value={tolerance}
-                  title="How far a colour may stray from the one clicked"
-                  aria-label="Colour tolerance"
-                  oninput={(event) => void refill(Number(event.currentTarget.value))}
-                />
-              {/if}
-            {/if}
-            {#if aboveMode && tool === 'line' && !clicking}
-              <button type="button" disabled={!target} title={target ? 'Show the light tracks the app sees on the frame' : 'Only a picture in the case can be read'} onclick={() => void suggestTracks()}
-                >Suggest tracks</button
-              >
-            {/if}
-            {#if tool === 'horizon' && !edgeNote}
-              <button
-                type="button"
-                disabled={!target}
-                title={target ? 'Read it where the picture’s edges meet (Shift and a box: aim at a road)' : 'Only a picture in the case can be read'}
-                onclick={() => void findHorizon()}>Find it</button
-              >
-              {#if horizon}
-                {#if aboveMode}
-                  <button type="button" onclick={() => search.setHorizon(null)} title="Let the horizon go: the tilt it gave stays">No horizon</button>
-                {:else}
-                  <button type="button" onclick={() => search.setHorizon(null)} title="Read the photo as taken level">Level</button>
-                {/if}
-              {/if}
-            {/if}
-          </div>
+    {#if hint || edgeNote || traceNote}
+      <div class="lm-tool-hint" class:warn={Boolean(edgeNote)}>
+        {#if toolIcon && !edgeNote && !traceNote}<span class="lm-tool-hint-icon"><Icon name={toolIcon} size={13} /></span>{/if}
+        <span role="status">{edgeNote || traceNote || hint}</span>
+        {#if tool === 'outline' && !clicking && !search.edging}
+          <Seg
+            label="How to outline"
+            size="sm"
+            options={OUTLINE_MODES.map((mode) => ({ ...mode, disabled: mode.id !== 'hand' && !target, title: mode.id !== 'hand' && !target ? 'Only a picture in the case can be read' : mode.title }))}
+            on={(id) => outlineNow === id}
+            onpick={(id) => (outlineMode = id)}
+          />
+          {#if outlineNow === 'colour'}
+            <input
+              class="lm-tolerance"
+              type="range"
+              min={TOLERANCE.min}
+              max={TOLERANCE.max}
+              step="1"
+              value={tolerance}
+              title="How far a colour may stray from the one clicked"
+              aria-label="Colour tolerance"
+              oninput={(event) => void refill(Number(event.currentTarget.value))}
+            />
+          {/if}
         {/if}
-      </div>
-      <span class="lm-gap"></span>
-      {#if offerAbove}
-        <div class="lm-bar lm-mode" class:told={droneFile && !aboveMode} role="group" aria-label="Where it was taken from">
-          <button type="button" class:on={!aboveMode} aria-pressed={!aboveMode} title="A photo taken on the ground: its clues are read through the horizon" onclick={() => search.setMode('ground')}
-            >From the ground</button
+        {#if aboveMode && tool === 'line' && !clicking}
+          <button type="button" disabled={!target} title={target ? 'Show the light tracks the app sees on the frame' : 'Only a picture in the case can be read'} onclick={() => void suggestTracks()}
+            ><Icon name="wand" size={12} />Suggest tracks</button
           >
+        {/if}
+        {#if tool === 'horizon' && !edgeNote}
           <button
             type="button"
-            class:on={aboveMode}
-            aria-pressed={aboveMode}
-            title={droneFile ? 'The file says a drone took it' : 'A drone’s or an aircraft’s frame: traced as a map'}
-            onclick={() => search.setMode('above')}>From above</button
+            disabled={!target}
+            title={target ? 'Read it where the picture’s edges meet (Shift and a box: aim at a road)' : 'Only a picture in the case can be read'}
+            onclick={() => void findHorizon()}><Icon name="wand" size={12} />Find it</button
           >
-        </div>
-      {/if}
-      <button type="button" class="lm-bar lm-change" onclick={onchoose} title="Read another photo or frame" aria-label="Change the photo">
-        <Icon name="image" size={13} /><span>Change</span>
-      </button>
-    </div>
-
-    <div class="lm-bottom">
-      {#if noLens && loaded && !aboveMode}
-        <p class="lm-nudge" role="note">
-          <span>No lens: ±{cost}° on each point</span>
-          <button type="button" title="A phone’s usual camera" onclick={() => search.setLens({ zoom: ['normal'], file: false })}>Use ×1</button>
-        </p>
-      {/if}
-      <div class="lm-bottom-row">
-        {#if !aboveMode}
-        <div class="lm-bar" role="group" aria-label="The lens" title="None ticked: any lens">
-          <span class="lm-bar-name">Lens</span>
-          {#if fileChip}
-            <button type="button" class:on={search.lens.file} aria-pressed={search.lens.file} title={fileChip.title} onclick={() => search.setLens({ zoom: [], file: !search.lens.file })}
-              >{fileChip.label}</button
-            >
+          {#if horizon}
+            {#if aboveMode}
+              <button type="button" onclick={() => search.setHorizon(null)} title="Let the horizon go: the tilt it gave stays">No horizon</button>
+            {:else}
+              <button type="button" onclick={() => search.setHorizon(null)} title="Read the photo as taken level">Level</button>
+            {/if}
           {/if}
-          {#each ZOOMS as word (word.id)}
-            {@const on = !search.lens.file && search.lens.zoom.includes(word.id)}
-            <button
-              type="button"
-              class:on
-              aria-pressed={on}
-              title={word.title}
-              onclick={() => search.setLens({ zoom: toggleZoom(search.lens.file ? [] : search.lens.zoom, word.id), file: false })}>{word.label}</button
-            >
-          {/each}
-        </div>
-        <div class="lm-bar" role="group" aria-label="Where the eye stood">
-          <span class="lm-bar-name">Eye</span>
-          {#each EYES as eye (eye.id)}
-            {@const on = search.camera.eye === eye.id}
-            <button type="button" class:on aria-pressed={on} title={eye.title} onclick={() => search.setEye(eye.id)}>{eye.label}</button>
-          {/each}
-          {#if search.camera.eye === 'drone'}
-            <label class="lm-eye-m" title="The drone’s height above the ground">
-              <input
-                class="mono"
-                type="number"
-                min="1"
-                max="500"
-                step="5"
-                value={search.camera.eye_height_m}
-                onchange={(event) => search.setEye('drone', Number(event.currentTarget.value))}
-                aria-label="Drone height in metres"
-              />m
-            </label>
-          {/if}
-        </div>
-        {/if}
-        {#if picture.kind === 'video'}
-          <div class="lm-bar lm-moment" role="group" aria-label="The moment read">
-            <input
-              type="range"
-              min="0"
-              max={Math.max(duration, 0.01)}
-              step={1 / (fps || 25)}
-              value={picture.at ?? 0}
-              disabled={!(duration > 0)}
-              oninput={(event) => setMoment(Number(event.currentTarget.value))}
-              aria-label="The moment of the video the clues are read on"
-            />
-            <span class="mono">{clock(picture.at)}</span>
-          </div>
-        {/if}
-        {#if zoom > 1}
-          <button type="button" class="lm-bar lm-fit" onclick={fit} title="Show the whole photo (0)">×{zoom.toFixed(1)} Fit</button>
         {/if}
       </div>
-    </div>
+    {/if}
+
+    {#if zoom > 1}
+      <button type="button" class="lm-fit" onclick={fit} title="Show the whole photo (0)"><Icon name="centre" size={13} /><span class="mono">×{zoom.toFixed(1)}</span></button>
+    {/if}
 
     {#if !search.items.length && loaded && !clicking && stroke.length < 2 && !suggested.length}
-      <p class="lm-hint">{aboveMode ? 'Seen from above, the frame is a map: trace its roads and houses.' : 'Draw the road you stand on: it says the most. A drone looking down? Switch to From above.'}</p>
+      <p class="lm-hint">{search.mode === 'pattern' ? 'Here for reference: a pattern needs no camera.' : aboveMode ? 'Seen from above, the frame is a map: trace its roads and houses.' : 'Draw the road you stand on: it says the most.'}</p>
     {/if}
     {#if failed}
       <p class="lm-note bad">{failed}</p>
     {:else if !loaded}
       <p class="lm-note">Opening…</p>
     {/if}
-
-    {#if asking}
-      <KindPicker
-        x={asking.x}
-        y={asking.y}
-        {width}
-        {height}
-        heading={askingHeading}
-        current={asking.change ? (search.items.find((one) => one.id === asking.change)?.kind ?? null) : null}
-        only={aboveMode && asking.change ? kindsFor(search.items.find((one) => one.id === asking.change)?.form ?? 'line') : null}
-        onpick={picked}
-        onclose={() => (asking = null)}
-      />
-    {/if}
   {/if}
+</div>
+<!-- the picker stands outside the photo, which clips what passes its edge, so it may run over the plan -->
+{#if picture && asking}
+  <KindPicker
+    bounded={false}
+    x={asking.x}
+    y={asking.y}
+    {width}
+    {height}
+    heading={askingHeading}
+    current={askedClue?.kind ?? null}
+    currentTag={askedClue?.tag ?? null}
+    only={aboveMode && asking.change ? kindsFor(askedClue?.form ?? 'line') : null}
+    tags={!aboveMode}
+    form={askedClue ? (askedClue.form ?? askedClue.shape?.kind ?? 'point') : 'point'}
+    prepared={search.ready ? search.prepared.id : null}
+    onpick={(kind) => picked(kind)}
+    onpicktag={pickedTag}
+    onclose={() => (asking = null)}
+  />
+{/if}
+{#if picture?.kind === 'video'}
+  <div class="lm-moment" role="group" aria-label="The moment read">
+    <Icon name="video" size={13} />
+    <input
+      type="range"
+      min="0"
+      max={Math.max(duration, 0.01)}
+      step={1 / (fps || 25)}
+      value={picture.at ?? 0}
+      disabled={!(duration > 0)}
+      oninput={(event) => setMoment(Number(event.currentTarget.value))}
+      aria-label="The moment of the video the clues are read on"
+    />
+    <span class="mono">{clock(picture.at)}</span>
+  </div>
+{/if}
 </div>
 
 <style>
   .lm-photo {
     position: relative;
+    flex: 1;
     width: 100%;
-    height: 100%;
+    min-height: 0;
     overflow: clip;
     background: #0b0d10;
     outline: none;
     touch-action: none;
     user-select: none;
   }
+  /* focus said quietly: the accent is kept for what is picked and pressed */
   .lm-photo:focus-visible {
-    box-shadow: inset 0 0 0 2px var(--accent);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .lm-media {
     position: absolute;
@@ -1343,18 +1323,26 @@
     opacity: 0.75;
     pointer-events: none;
   }
-  /* the horizon: a quiet dashed line, bright while its tool is out */
-  .lm-horizon line {
+  /* the horizon: a thin solid line, named, bright while its tool is out */
+  .lm-horizon line,
+  .lm-horizon text {
     pointer-events: none;
   }
   .lm-horizon-under {
-    stroke: rgba(11, 13, 16, 0.55);
-    stroke-width: 3;
+    stroke: rgba(11, 13, 16, 0.5);
+    stroke-width: 2.75;
   }
   .lm-horizon-line {
-    stroke: rgba(255, 255, 255, 0.55);
-    stroke-width: 1.25;
-    stroke-dasharray: 10 6;
+    stroke: rgba(255, 255, 255, 0.7);
+    stroke-width: 1;
+  }
+  .lm-horizon-say {
+    fill: rgba(255, 255, 255, 0.78);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    paint-order: stroke;
+    stroke: rgba(11, 13, 16, 0.65);
+    stroke-width: 3px;
   }
   .lm-horizon.out .lm-horizon-line {
     stroke: var(--accent);
@@ -1365,6 +1353,30 @@
     stroke-width: 1;
     stroke-dasharray: 2 6;
     pointer-events: none;
+  }
+  /* a road's surface on the ground, laid back on the photo */
+  /* a light wash in its colour, and its two edges in its colour over a dark casing, so it reads on a pale road */
+  .lm-road-surface {
+    fill: var(--kind);
+    fill-opacity: 0.12;
+    stroke: none;
+    pointer-events: none;
+  }
+  .lm-road-edge-under,
+  .lm-road-edge {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .lm-road-edge-under {
+    stroke: rgba(11, 13, 16, 0.55);
+    stroke-width: 3.5;
+  }
+  .lm-road-edge {
+    stroke: var(--kind);
+    stroke-width: 1.5;
+    stroke-dasharray: 8 5;
   }
   /* a traced line's width on the frame, to scale */
   .lm-band {
@@ -1396,10 +1408,6 @@
     opacity: 1;
     stroke-dasharray: none;
   }
-  /* the file says a drone took it: the switch says so */
-  .lm-mode.told {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
-  }
   /* the edges the horizon was found from, faint, so the analyst can judge them */
   .lm-voter {
     fill: none;
@@ -1423,10 +1431,11 @@
     pointer-events: none;
   }
   /* drawn things in their kind's colour over a dark edge, so they read on any photo */
+  /* each stroke in its kind's colour over a dark casing, so it reads on bright desert and pale roads alike */
   .lm-drawn-under {
     fill: none;
-    stroke: rgba(11, 13, 16, 0.7);
-    stroke-width: 5;
+    stroke: rgba(11, 13, 16, 0.78);
+    stroke-width: 7;
     stroke-linejoin: round;
     stroke-linecap: round;
     pointer-events: none;
@@ -1434,7 +1443,7 @@
   .lm-drawn-shape {
     fill: none;
     stroke: var(--kind);
-    stroke-width: 2.5;
+    stroke-width: 3.5;
     stroke-linejoin: round;
     stroke-linecap: round;
     cursor: move;
@@ -1444,14 +1453,26 @@
     fill: color-mix(in srgb, var(--kind) 18%, transparent);
   }
   .lm-drawn.on .lm-drawn-shape {
-    stroke-width: 3.25;
+    stroke-width: 4.5;
+  }
+  .lm-drawn.on .lm-drawn-under {
+    stroke-width: 8.5;
   }
   .lm-drawn.plan .lm-drawn-shape {
     stroke-dasharray: 7 5;
     cursor: pointer;
   }
   .lm-drawn:not(.on) .lm-drawn-shape {
-    opacity: 0.85;
+    opacity: 0.92;
+  }
+  /* switched off: still there to pick and to switch on, faint */
+  .lm-drawn.off,
+  .lm-badge.off,
+  .lm-marker.off {
+    opacity: 0.38;
+  }
+  .lm-drawn.off .lm-drawn-shape {
+    stroke-dasharray: 5 5;
   }
   .lm-drawn-hit {
     fill: none;
@@ -1594,6 +1615,7 @@
   }
   .lm-tag-kind {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 5px;
     height: 22px;
@@ -1613,6 +1635,8 @@
     background: color-mix(in srgb, var(--kind) 26%, transparent);
   }
   .lm-tag-where {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     color: #b9b9b9;
     text-overflow: ellipsis;
@@ -1670,65 +1694,34 @@
   .lm-chip-n {
     color: #e8e8e8;
   }
-  .lm-top,
-  .lm-bottom {
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    z-index: 4;
-    display: flex;
-    gap: 6px;
-    pointer-events: none;
-  }
-  .lm-top {
-    top: 10px;
-    align-items: flex-start;
-  }
-  .lm-top-left {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    min-width: 0;
-  }
-  /* clear of the column's enlarge button, bottom right */
-  .lm-bottom {
-    bottom: 10px;
-    right: 48px;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .lm-bottom-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .lm-gap {
-    flex: 1;
-  }
+  /* what the tool out says, and its options: one quiet pill at the photo's top */
   .lm-tool-hint {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 4;
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    max-width: 100%;
+    max-width: calc(100% - 20px);
     margin: 0;
-    padding: 4px 10px;
-    border-radius: var(--r-md);
-    background: rgba(11, 13, 16, 0.8);
-    color: #d4d4d4;
+    padding: 4px 6px 4px 10px;
+    border-radius: var(--r-lg);
+    background: rgba(14, 16, 19, 0.82);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    color: #d8d8d8;
     font-size: var(--fs-xs);
-    pointer-events: auto;
+    backdrop-filter: blur(6px);
     animation: lm-fade var(--motion-pop) var(--ease-out);
   }
-  .lm-modes {
-    display: inline-flex;
-    gap: 2px;
+  .lm-tool-hint-icon {
+    display: grid;
+    place-items: center;
+    color: rgba(255, 255, 255, 0.7);
   }
-  .lm-tool-hint .lm-modes button.on {
-    border-color: var(--accent);
-    color: var(--accent);
+  .lm-tool-hint > span[role='status'] {
+    padding-right: 4px;
   }
   .lm-tool-hint button:disabled {
     opacity: 0.45;
@@ -1741,113 +1734,64 @@
   .lm-tool-hint.warn {
     color: var(--warn);
   }
-  .lm-tool-hint button,
-  .lm-nudge button {
-    height: 22px;
-    padding: 0 8px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text-1);
-    font: inherit;
-    cursor: pointer;
-  }
-  .lm-tool-hint button:hover,
-  .lm-nudge button:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .lm-nudge {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    padding: 3px 4px 3px 10px;
-    border-radius: var(--r-md);
-    background: rgba(11, 13, 16, 0.84);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent);
-    color: #e2d2b0;
-    font-size: var(--fs-xs);
-    pointer-events: auto;
-    animation: lm-fade var(--motion-pop) var(--ease-out);
-  }
-  .lm-bar {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 3px;
-    border: none;
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--bg-1) 88%, transparent);
-    box-shadow: 0 0 0 1px var(--border);
-    color: var(--text-2);
-    font: inherit;
-    font-size: var(--fs-xs);
-    pointer-events: auto;
-  }
-  .lm-bar-name {
-    padding: 0 6px 0 5px;
-    color: var(--text-3);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-  .lm-bar button,
-  button.lm-bar {
+  .lm-tool-hint > button {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 26px;
-    padding: 0 8px;
-    border: none;
-    border-radius: var(--r-sm);
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--text-2);
+    color: #ececec;
     font: inherit;
-    font-size: var(--fs-xs);
     cursor: pointer;
-    transition:
-      background var(--motion-hover) var(--ease),
-      color var(--motion-hover) var(--ease);
   }
-  button.lm-bar {
-    padding: 0 10px 0 8px;
-    height: 32px;
-    background: color-mix(in srgb, var(--bg-1) 88%, transparent);
+  .lm-tool-hint > button:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #fff;
   }
-  .lm-bar button:hover,
-  button.lm-bar:hover {
-    color: var(--text-1);
-    background: color-mix(in srgb, var(--text-1) 7%, transparent);
-  }
-  .lm-bar button.on {
-    color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .lm-eye-m {
+  .lm-fit {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 4;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 6px 0 2px;
-    color: var(--text-3);
-  }
-  .lm-eye-m input {
-    width: 52px;
-    height: 22px;
-    padding: 0 5px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--bg-0);
-    color: var(--text-1);
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--r-md);
+    background: rgba(14, 16, 19, 0.82);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    color: #d8d8d8;
     font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .lm-fit:hover {
+    color: #fff;
+  }
+  /* the pane: the photo, and under it a video's moment */
+  .lm-photo-pane {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
   }
   .lm-moment {
-    gap: 8px;
-    padding: 3px 10px;
-    flex: 1;
-    min-width: 160px;
-    max-width: 360px;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-1);
+    color: var(--text-2);
+    font-size: var(--fs-xs);
   }
   .lm-moment input {
     flex: 1;
@@ -1860,14 +1804,15 @@
   .lm-hint {
     position: absolute;
     left: 50%;
-    top: 50%;
+    bottom: 14px;
     z-index: 2;
     max-width: calc(100% - 48px);
     margin: 0;
-    padding: 6px 12px;
+    padding: 6px 14px;
     border-radius: 999px;
-    transform: translate(-50%, -50%);
-    background: rgba(11, 13, 16, 0.78);
+    transform: translateX(-50%);
+    background: rgba(14, 16, 19, 0.82);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
     color: #dcdcdc;
     font-size: var(--fs-sm);
     text-align: center;

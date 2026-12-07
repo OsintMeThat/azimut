@@ -29,8 +29,10 @@ none) and their `known` is 0, so a far minaret scores nothing rather than agains
   buildings' sweep never takes an area's tiles; a tile Horizon read already is taken from its file.
 - Overture's base theme `infrastructure`, which it holds at zoom 13 only, over the detail ring: power,
   communication, mobile phone and water towers, watchtowers, observation, cooling, defensive and radar
-  towers are towers; minarets and bell towers are worship. A city tile can weigh 17 MB of lamp posts and
-  benches, so one past `BASE_TILE_MAX` is left out and said.
+  towers are towers; minarets and bell towers are worship. Its other landmarks (silos, substations, wind
+  turbines) and lines (power lines, walls, pipelines) are kept by class beside them, for the tags a clue may
+  ask (`tags.py`). A city tile can weigh 17 MB of lamp posts and benches, so one past `BASE_TILE_MAX` is
+  left out and said.
 - ESA WorldCover 2021 v200, 10 m, over the whole grid: trees (and mangroves), cropland as field, built-up
   land for `coverage`, permanent water. Its COGs are deflated, unpredicted bytes, which `cog.py` reads;
   each 1,024 px block is kept for good (the dataset is frozen), a file the bucket lacks (open sea) as such.
@@ -103,6 +105,19 @@ TOWER_CLASSES = frozenset({
     "observation", "cooling", "defensive", "radar",
 })
 WORSHIP_CLASSES = frozenset({"minaret", "bell_tower"})
+#: What else is kept of the base theme's infrastructure, for the tags a clue may ask (`tags.py`): things a
+#: photo shows as one (a polygon kept as its middle), and lines. The rest (lamps, benches, bus stops) is not.
+BASE_THINGS = frozenset({
+    *TOWER_CLASSES, *WORSHIP_CLASSES, "silo", "storage_tank", "gasometer", "substation", "plant", "generator",
+    "helipad", "artwork", "fountain",
+})
+BASE_LINES = frozenset({
+    "power_line", "minor_line", "pipeline", "city_wall", "wall", "fence", "dam", "weir", "breakwater", "pier",
+    "cable_car", "gondola", "chair_lift",
+})
+#: The OpenStreetMap tag (from Overture's `source_tags`) that tells some classes apart: a wind turbine from
+#: solar panels.
+BASE_SUBS = {"generator": "generator:source", "plant": "plant:source"}
 
 WORLDCOVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/{name}"
 WORLDCOVER_DEGREES = 3
@@ -380,8 +395,10 @@ def _overture_path(key: Key) -> Path:
 
 
 def _base_path(key: Key) -> Path:
+    """A base tile's infrastructure, as kept: its class and place, and its lines (the folder before held
+    towers and minarets alone, and is swept like any old file)."""
     z, x, y = key
-    return cache_dir() / "overture-base" / str(z) / str(x) / f"{y}.json.gz"
+    return cache_dir() / "overture-infrastructure" / str(z) / str(x) / f"{y}.json.gz"
 
 
 def _block_path(name: str, row: int, column: int) -> Path:
@@ -600,8 +617,8 @@ def _base_fetch(z: int, x: int, y: int) -> bytes | None:
         raise
 
 
-def _base_kind(properties: dict[str, mvt.Value]) -> str | None:
-    kind = properties.get("class")
+def base_kind(kind: object) -> str | None:
+    """The kind a base theme's class is read as, None for none of them."""
     if kind in WORSHIP_CLASSES:
         return "worship"
     if kind in TOWER_CLASSES:
@@ -609,35 +626,79 @@ def _base_kind(properties: dict[str, mvt.Value]) -> str | None:
     return None
 
 
-def _base_points(body: bytes, key: Key) -> list[list[Any]]:
-    """The towers and minarets of one base tile, inside it: [kind, lat, lon] each."""
+def _sub(properties: dict[str, mvt.Value]) -> str:
+    """The value of the one OpenStreetMap tag that tells a class apart (`BASE_SUBS`), "" for none."""
+    key = BASE_SUBS.get(str(properties.get("class")))
+    raw = properties.get("source_tags")
+    if key is None or not isinstance(raw, str):
+        return ""
+    try:
+        said = json.loads(raw).get(key)
+    except (ValueError, AttributeError):
+        return ""
+    return said[:40] if isinstance(said, str) else ""
+
+
+#: A base tile as kept: `points` [class, sub, lat, lon] inside it, `lines` [class, sub, [[lat, lon], ...]]
+#: as far past its edge as they run.
+Infrastructure = dict[str, list[list[Any]]]
+
+
+def _base_things(body: bytes, key: Key) -> Infrastructure:
+    """The infrastructure of one base tile Landmarks keeps (`BASE_THINGS`, `BASE_LINES`)."""
     z, x, y = key
-    found: list[list[Any]] = []
+
+    def degrees(fx: float, fy: float) -> list[float]:
+        lat, lon = tiles.unproject(x + fx, y + fy, z)
+        return [round(lat, 7), round(lon, 7)]
+
     spots = [(fx, fy, properties) for fx, fy, properties in mvt.read_points(body, BASE_LAYER)]
     for rings, properties in mvt.read_polygons(body, BASE_LAYER):
         ring = rings[0]
         spots.append((sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring), properties))
-    for fx, fy, properties in spots:
-        kind = _base_kind(properties)
-        if kind is None or not (0 <= fx < 1 and 0 <= fy < 1):
-            continue
-        lat, lon = tiles.unproject(x + fx, y + fy, z)
-        found.append([kind, round(lat, 7), round(lon, 7)])
-    return found
+    points = [[str(properties["class"]), _sub(properties), *degrees(fx, fy)]
+              for fx, fy, properties in spots
+              if properties.get("class") in BASE_THINGS and 0 <= fx < 1 and 0 <= fy < 1]
+    lines = [[str(properties["class"]), _sub(properties), [degrees(fx, fy) for fx, fy in part]]
+             for part, properties in mvt.read_lines(body, BASE_LAYER) if properties.get("class") in BASE_LINES]
+    return {"points": points, "lines": lines}
 
 
-def _read_base(key: Key, reading: _Reading) -> list[list[Any]] | None:
-    """The towers and minarets of one base tile; None when the tile is too dense to read."""
+def _is_infrastructure(kept: Any) -> bool:
+    points, lines = kept.get("points"), kept.get("lines")
+    return isinstance(points, list) and isinstance(lines, list) and all(
+        isinstance(p, list) and len(p) == 4 and isinstance(p[0], str) and isinstance(p[1], str)
+        and all(isinstance(v, (int, float)) for v in p[2:]) for p in points
+    ) and all(
+        isinstance(line, list) and len(line) == 3 and isinstance(line[0], str) and isinstance(line[1], str)
+        and isinstance(line[2], list) and all(isinstance(v, list) and len(v) == 2 for v in line[2]) for line in lines
+    )
+
+
+def kept_base(key: Key) -> Infrastructure | None:
+    """A base tile's infrastructure from the disk alone (no network); None when it is not kept, too dense
+    to have been read, or does not read."""
+    path = _base_path(key)
+    if not _fresh(path, TTL_DAYS["base"]):
+        return None
+    try:
+        kept = json.loads(gzip.decompress(path.read_bytes()))
+    except _UNREADABLE:
+        return None
+    return kept if isinstance(kept, dict) and not kept.get("dense") and _is_infrastructure(kept) else None
+
+
+def _read_base(key: Key, reading: _Reading) -> Infrastructure | None:
+    """The infrastructure of one base tile; None when the tile is too dense to read."""
     path = _base_path(key)
     if _fresh(path, TTL_DAYS["base"]):
         try:
             kept = json.loads(gzip.decompress(path.read_bytes()))
             if kept.get("dense"):
                 return None
-            points = kept["points"]
-            if not all(isinstance(p, list) and len(p) == 3 and p[0] in g.POINT_KINDS for p in points):
-                raise ValueError("a kept tile of towers that is not one")
-            return points
+            if not _is_infrastructure(kept):
+                raise ValueError("a kept tile of infrastructure that is not one")
+            return {"points": kept["points"], "lines": kept["lines"]}
         except (*_UNREADABLE, AttributeError, TypeError):
             _drop(path)
     try:
@@ -646,8 +707,8 @@ def _read_base(key: Key, reading: _Reading) -> list[list[Any]] | None:
         _keep_json(path, {"dense": True})
         return None
     reading.count(len(body or b""))
-    found = _base_points(body, key) if body else []
-    _keep_json(path, {"points": found})
+    found = _base_things(body, key) if body else {"points": [], "lines": []}
+    _keep_json(path, found)
     return found
 
 
@@ -766,12 +827,96 @@ def _read_job(job: _Job, reading: _Reading) -> _Got:
 # -- laying the tiles on the grid --------------------------------------------------------------
 
 
-class _Build:
+class Painter:
+    """Lines and outlines in a tile's own fractions, or in degrees, drawn on a grid's cells: each cell
+    `SUPERSAMPLE` pixels a side on a patch round the tile, then averaged into the share it holds. The stack
+    is laid with it, and so is a tag a clue asks for (`tags.py`)."""
+
+    #: cv2 draws the painter's pixels in eighths: what `split` and `on_patch` give are drawn with this shift.
+    shift = _SHIFT
+
+    def __init__(self, grid: g.Grid, detail_box: Box) -> None:
+        self.grid = grid
+        self.detail = self.cells(detail_box)
+
+    def cols_rows(self, lat: np.ndarray, lon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return self.grid.cell(*self.grid.xy(lat, lon))
+
+    def cells(self, box: Box) -> tuple[int, int, int, int]:
+        """Rows and columns (r0, r1, c0, c1) whose centres lie in a box, clipped to the grid."""
+        south, west, north, east = box
+        cols, rows = self.cols_rows(np.array([north, south]), np.array([west, east]))
+        height, width = self.grid.shape
+
+        def edge(value: float, top: int) -> int:
+            return min(max(math.ceil(value - 0.5), 0), top)
+
+        return edge(rows[0], height), edge(rows[1], height), edge(cols[0], width), edge(cols[1], width)
+
+    def patch(self, box: Box) -> tuple[int, int, int, int] | None:
+        """The cells a tile touches, one more each way, clipped to the grid; None when off it."""
+        south, west, north, east = box
+        cols, rows = self.cols_rows(np.array([north, south]), np.array([west, east]))
+        height, width = self.grid.shape
+        r0, r1 = max(math.floor(rows[0]) - 1, 0), min(math.ceil(rows[1]) + 1, height)
+        c0, c1 = max(math.floor(cols[0]) - 1, 0), min(math.ceil(cols[1]) + 1, width)
+        return (r0, r1, c0, c1) if r1 > r0 and c1 > c0 else None
+
+    def on_patch(self, lat: np.ndarray, lon: np.ndarray, rect: tuple[int, int, int, int],
+                  ss: int) -> tuple[np.ndarray, np.ndarray]:
+        """Points as cv2's fixed-point pixels of a patch (N×2 int32), and as metres east and north (N×2)."""
+        x, y = self.grid.xy(lat, lon)
+        cols, rows = self.grid.cell(x, y)
+        r0, _r1, c0, _c1 = rect
+        # cv2 puts a pixel's centre on the whole number
+        px = np.clip(np.round(((cols - c0) * ss - 0.5) * _FIX), -(1 << 28), 1 << 28)
+        py = np.clip(np.round(((rows - r0) * ss - 0.5) * _FIX), -(1 << 28), 1 << 28)
+        return np.stack([px, py], axis=1).astype(np.int32), np.stack([x, y], axis=1)
+
+    def split(self, parts: list[list[tuple[float, float]]], key: Key, rect: tuple[int, int, int, int],
+               ss: int) -> tuple[list[np.ndarray], list[np.ndarray]]:
+        """Many lines or rings at once, in fractions of a tile, to pixels and metres."""
+        if not parts:
+            return [], []
+        flat = np.array([point for part in parts for point in part], dtype=np.float64).reshape(-1, 2)
+        z, x, y = key
+        n = 1 << z
+        lon = (x + flat[:, 0]) / n * 360.0 - 180.0
+        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (y + flat[:, 1]) / n))))
+        pixels, metres = self.on_patch(lat, lon, rect, ss)
+        cuts = np.cumsum([len(part) for part in parts])[:-1]
+        return np.split(pixels, cuts), np.split(metres, cuts)
+
+    def share(self, canvas: np.ndarray, rect: tuple[int, int, int, int], ss: int, far: bool) -> np.ndarray:
+        """A drawn patch averaged into each cell's share; a far tile leaves the detail ring's to its own."""
+        r0, r1, c0, c1 = rect
+        share = canvas.reshape(r1 - r0, ss, c1 - c0, ss).mean(axis=(1, 3), dtype=np.float32) / np.float32(255)
+        if far:
+            d0, d1, e0, e1 = self.detail
+            share[max(d0 - r0, 0):max(d1 - r0, 0), max(e0 - c0, 0):max(e1 - c0, 0)] = 0
+        return share
+
+    def fill(self, target: np.ndarray, polygons: list[list[list[tuple[float, float]]]], key: Key,
+              rect: tuple[int, int, int, int], ss: int) -> list[np.ndarray]:
+        """Each polygon filled on its own (cv2 fills overlapping rings even-odd); the outlines in metres."""
+        rings = [ring for polygon in polygons for ring in polygon]
+        pixels, metres = self.split(rings, key, rect, ss)
+        outlines = []
+        at = 0
+        for polygon in polygons:
+            cv2.fillPoly(target, pixels[at:at + len(polygon)], 255, cv2.LINE_8, _SHIFT)
+            outlines.append(metres[at])
+            at += len(polygon)
+        return outlines
+
+
+class _Build(Painter):
     """One area's stack, laid tile by tile on the thread that builds it."""
 
     def __init__(self, plan: _Plan, record: _Record, generation: int, cancel: threading.Event) -> None:
+        super().__init__(plan.grid, plan.detail_box)
         self.plan, self.record, self.generation, self.cancel = plan, record, generation, cancel
-        grid = self.grid = plan.grid
+        grid = self.grid
         shape = grid.shape
         self.kinds = set(plan.kinds)
         self.presence = {kind: np.zeros(shape, dtype=np.float32) for kind in plan.kinds}
@@ -779,9 +924,8 @@ class _Build:
         self.osm_read = np.zeros(shape, dtype=bool)
         self.base_read = np.zeros(shape, dtype=bool)
         self.counts = np.zeros((5, *shape), dtype=np.uint16)  # WorldCover pixels, all then by class
-        self.detail = self._cells(plan.detail_box)
         self.covers = {
-            job.key: coverage.TileCover(job.key, _tile_box(job.key), self._cells(_tile_box(job.key)),
+            job.key: coverage.TileCover(job.key, _tile_box(job.key), self.cells(_tile_box(job.key)),
                                         near=job.key in plan.overture_keys)
             for job in plan.jobs if job.source == "osm"
         }
@@ -797,64 +941,11 @@ class _Build:
         self.given_up: set[str] = set()
         self.dense = 0
 
-    # -- where things fall on the grid
-
-    def _cols_rows(self, lat: np.ndarray, lon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return self.grid.cell(*self.grid.xy(lat, lon))
-
-    def _cells(self, box: Box) -> tuple[int, int, int, int]:
-        """Rows and columns (r0, r1, c0, c1) whose centres lie in a box, clipped to the grid."""
-        south, west, north, east = box
-        cols, rows = self._cols_rows(np.array([north, south]), np.array([west, east]))
-        height, width = self.grid.shape
-
-        def edge(value: float, top: int) -> int:
-            return min(max(math.ceil(value - 0.5), 0), top)
-
-        return edge(rows[0], height), edge(rows[1], height), edge(cols[0], width), edge(cols[1], width)
-
-    def _patch(self, box: Box) -> tuple[int, int, int, int] | None:
-        """The cells a tile touches, one more each way, clipped to the grid; None when off it."""
-        south, west, north, east = box
-        cols, rows = self._cols_rows(np.array([north, south]), np.array([west, east]))
-        height, width = self.grid.shape
-        r0, r1 = max(math.floor(rows[0]) - 1, 0), min(math.ceil(rows[1]) + 1, height)
-        c0, c1 = max(math.floor(cols[0]) - 1, 0), min(math.ceil(cols[1]) + 1, width)
-        return (r0, r1, c0, c1) if r1 > r0 and c1 > c0 else None
-
-    def _on_patch(self, lat: np.ndarray, lon: np.ndarray, rect: tuple[int, int, int, int],
-                  ss: int) -> tuple[np.ndarray, np.ndarray]:
-        """Points as cv2's fixed-point pixels of a patch (N×2 int32), and as metres east and north (N×2)."""
-        x, y = self.grid.xy(lat, lon)
-        cols, rows = self.grid.cell(x, y)
-        r0, _r1, c0, _c1 = rect
-        # cv2 puts a pixel's centre on the whole number
-        px = np.clip(np.round(((cols - c0) * ss - 0.5) * _FIX), -(1 << 28), 1 << 28)
-        py = np.clip(np.round(((rows - r0) * ss - 0.5) * _FIX), -(1 << 28), 1 << 28)
-        return np.stack([px, py], axis=1).astype(np.int32), np.stack([x, y], axis=1)
-
-    def _split(self, parts: list[list[tuple[float, float]]], key: Key, rect: tuple[int, int, int, int],
-               ss: int) -> tuple[list[np.ndarray], list[np.ndarray]]:
-        """Many lines or rings at once, in fractions of a tile, to pixels and metres."""
-        if not parts:
-            return [], []
-        flat = np.array([point for part in parts for point in part], dtype=np.float64).reshape(-1, 2)
-        z, x, y = key
-        n = 1 << z
-        lon = (x + flat[:, 0]) / n * 360.0 - 180.0
-        lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (y + flat[:, 1]) / n))))
-        pixels, metres = self._on_patch(lat, lon, rect, ss)
-        cuts = np.cumsum([len(part) for part in parts])[:-1]
-        return np.split(pixels, cuts), np.split(metres, cuts)
-
     def _merge(self, kind: str, canvas: np.ndarray, rect: tuple[int, int, int, int], ss: int, code: int,
                far: bool = False) -> None:
         """A drawn patch, averaged into each cell's share, laid over what the kind holds there."""
         r0, r1, c0, c1 = rect
-        share = canvas.reshape(r1 - r0, ss, c1 - c0, ss).mean(axis=(1, 3), dtype=np.float32) / np.float32(255)
-        if far:
-            d0, d1, e0, e1 = self.detail
-            share[max(d0 - r0, 0):max(d1 - r0, 0), max(e0 - c0, 0):max(e1 - c0, 0)] = 0
+        share = self.share(canvas, rect, ss, far)
         target = self.presence[kind][r0:r1, c0:c1]
         np.maximum(target, share, out=target)
         origin = self.origin[kind][r0:r1, c0:c1]
@@ -862,7 +953,7 @@ class _Build:
 
     def _mark(self, read: np.ndarray, box: Box, far: bool = False) -> None:
         """Cells a tile was read over; a far tile leaves the detail ring's to its own tiles."""
-        r0, r1, c0, c1 = self._cells(box)
+        r0, r1, c0, c1 = self.cells(box)
         if r1 <= r0 or c1 <= c0:
             return
         block = np.ones((r1 - r0, c1 - c0), dtype=bool)
@@ -880,7 +971,7 @@ class _Build:
         box = _tile_box(key)
         self._mark(self.osm_read, box, far=far)
         cover = self.covers.get(key)
-        rect = self._patch(box)
+        rect = self.patch(box)
         if rect is None:
             return
         ss = SUPERSAMPLE[key[0]]
@@ -935,11 +1026,11 @@ class _Build:
             return canvases[kind]
 
         for (kind, thickness), lines in strokes.items():
-            pixels, _ = self._split(lines, key, rect, ss)
+            pixels, _ = self.split(lines, key, rect, ss)
             cv2.polylines(canvas(kind), pixels, False, 255, thickness, cv2.LINE_8, _SHIFT)
         for kind, polygons in fills.items():
             if kind in self.kinds:
-                self._fill(canvas(kind), polygons, key, rect, ss)
+                self.fill(canvas(kind), polygons, key, rect, ss)
         if buildings:
             count = self._osm_buildings(key, buildings, rect, ss,
                                         canvas("buildings") if "buildings" in self.kinds else None)
@@ -951,7 +1042,7 @@ class _Build:
             self._merge(kind, drawn, rect, ss, OSM, far=far)
         if fields and "field" in self.kinds:
             clipped_fields = [part for part in (osm_buildings.clip_rings([ring]) for ring in fields) if part]
-            _, metres = self._split([part[0] for part in clipped_fields], key, rect, ss)
+            _, metres = self.split([part[0] for part in clipped_fields], key, rect, ss)
             for outline in metres:
                 if len(self.parcels) < MAX_PARCELS and len(outline) >= 3:
                     self.parcels.append(outline.astype(np.float32))
@@ -963,27 +1054,14 @@ class _Build:
                     px, py = self.grid.xy(np.array(lat), np.array(lon))
                     self.points["worship"].append((float(px), float(py), OSM))
 
-    def _fill(self, target: np.ndarray, polygons: list[list[list[tuple[float, float]]]], key: Key,
-              rect: tuple[int, int, int, int], ss: int) -> list[np.ndarray]:
-        """Each polygon filled on its own (cv2 fills overlapping rings even-odd); the outlines in metres."""
-        rings = [ring for polygon in polygons for ring in polygon]
-        pixels, metres = self._split(rings, key, rect, ss)
-        outlines = []
-        at = 0
-        for polygon in polygons:
-            cv2.fillPoly(target, pixels[at:at + len(polygon)], 255, cv2.LINE_8, _SHIFT)
-            outlines.append(metres[at])
-            at += len(polygon)
-        return outlines
-
     def _osm_buildings(self, key: Key, buildings: list[list[list[tuple[float, float]]]],
                        rect: tuple[int, int, int, int], ss: int, target: np.ndarray | None) -> int:
         """OpenStreetMap's buildings in a tile: drawn when the kind is read, counted for `coverage`, and
         their footprints kept aside until Overture's come in (or do not)."""
         if target is not None:
-            outlines = self._fill(target, buildings, key, rect, ss)
+            outlines = self.fill(target, buildings, key, rect, ss)
         else:
-            _, outlines = self._split([building[0] for building in buildings], key, rect, ss)
+            _, outlines = self.split([building[0] for building in buildings], key, rect, ss)
         count = 0
         # Overture's footprints, where it is read, hold OpenStreetMap's: these wait for it there
         aside = key in self.plan.overture_keys
@@ -1011,12 +1089,12 @@ class _Build:
         self.osm_footprints.pop(key, None)
         if "buildings" not in self.kinds or not len(per):
             return
-        rect = self._patch(_tile_box(key))
+        rect = self.patch(_tile_box(key))
         if rect is None:
             return
         ss = SUPERSAMPLE[DETAIL_ZOOM]
         canvas = np.zeros(((rect[1] - rect[0]) * ss, (rect[3] - rect[2]) * ss), dtype=np.uint8)
-        pixels, metres = self._on_patch(points[:, 1], points[:, 0], rect, ss)
+        pixels, metres = self.on_patch(points[:, 1], points[:, 0], rect, ss)
         cuts = np.cumsum(sizes)[:-1]
         rings_px, rings_m = np.split(pixels, cuts), np.split(metres, cuts)
         at = 0
@@ -1028,13 +1106,14 @@ class _Build:
             at += count
         self._merge("buildings", canvas, rect, ss, OVERTURE)
 
-    def _base(self, key: Key, found: list[list[Any]] | None) -> None:
+    def _base(self, key: Key, found: Infrastructure | None) -> None:
         if found is None:
             self.dense += 1
             return
         self._mark(self.base_read, _tile_box(key))
-        for kind, lat, lon in found:
-            if kind in self.kinds:
+        for kept_class, _sub_value, lat, lon in found["points"]:
+            kind = base_kind(kept_class)
+            if kind is not None and kind in self.kinds:
                 x, y = self.grid.xy(np.array(lat), np.array(lon))
                 self.points[kind].append((float(x), float(y), OVERTURE))
 
@@ -1047,8 +1126,8 @@ class _Build:
         top = lat_sw + WORLDCOVER_DEGREES
         lats = top - (row * WORLDCOVER_BLOCK + np.arange(block.shape[0]) + 0.5) * pixel
         lons = lon_sw + (column * WORLDCOVER_BLOCK + np.arange(block.shape[1]) + 0.5) * pixel
-        cols, _ = self._cols_rows(np.full(lons.shape, self.grid.lat0), lons)
-        _, rows = self._cols_rows(lats, np.full(lats.shape, self.grid.lon0))
+        cols, _ = self.cols_rows(np.full(lons.shape, self.grid.lat0), lons)
+        _, rows = self.cols_rows(lats, np.full(lats.shape, self.grid.lon0))
         cols, rows = np.floor(cols).astype(np.int64), np.floor(rows).astype(np.int64)
         height, width = self.grid.shape
         keep_c, keep_r = (cols >= 0) & (cols < width), (rows >= 0) & (rows < height)
@@ -1417,6 +1496,47 @@ def stack(prepared_id: str) -> g.MapStack | None:
             return None
         _records.move_to_end(prepared_id)
         return record.stack
+
+
+@dataclass(frozen=True)
+class AreaTiles:
+    """What a read area was laid from, for the tags a clue asks (`tags.py`): its grid, its detail ring's box
+    and the tiles of each ring, OpenFreeMap's at zoom 14 then 12, Overture's infrastructure at 13.
+    `generation` changes each time the area is read again."""
+
+    grid: g.Grid
+    detail_box: Box
+    osm: tuple[Key, ...]
+    far: tuple[Key, ...]
+    base: tuple[Key, ...]
+    generation: int
+
+
+def area_tiles(prepared_id: str) -> AreaTiles | None:
+    """The tiles a read area was laid from; None while it is read, or for an id unknown or failed."""
+    with _lock:
+        record = _records.get(prepared_id)
+        if record is None or record.state != "done":
+            return None
+        plan, generation = record.plan, record.generation
+
+    def keys(source: str) -> tuple[Key, ...]:
+        return tuple(job.key for job in plan.jobs if job.source == source)
+
+    return AreaTiles(plan.grid, plan.detail_box, keys("osm"), keys("osm-far"), keys("base"), generation)
+
+
+def kept_openfreemap(key: Key) -> bytes | None:
+    """An OpenFreeMap tile from the disk alone (no network); None when it is not kept, the build has no such
+    tile, or it does not read."""
+    path = _osm_path(key)
+    if not _fresh(path, TTL_DAYS["osm"]):
+        return None
+    try:
+        kept = path.read_bytes()
+        return gzip.decompress(kept) if kept else None
+    except _UNREADABLE:
+        return None
 
 
 def area_of(prepared_id: str) -> list[tuple[float, float]] | None:

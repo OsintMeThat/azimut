@@ -1473,6 +1473,7 @@ def open_workspace() -> None:
     from .engine import bundles, reviewexport, scrapers, terrain, tilecache, turncache, workqueue
     from .engine.buildings import service as buildings_service
     from .engine.landmarks import data as landmarks_data
+    from .engine.landmarks import pack as landmarks_pack
 
     config.ensure_workspace()
     scrapers.activate()
@@ -1491,6 +1492,7 @@ def open_workspace() -> None:
     threading.Thread(target=turncache.sweep, name="turn-cache-sweep", daemon=True).start()
     threading.Thread(target=buildings_service.sweep, name="buildings-cache-sweep", daemon=True).start()
     threading.Thread(target=landmarks_data.sweep, name="landmarks-cache-sweep", daemon=True).start()
+    threading.Thread(target=landmarks_pack.sweep, name="landmarks-pack-sweep", daemon=True).start()
 
 
 def _one_work_per_file(case: Case) -> None:

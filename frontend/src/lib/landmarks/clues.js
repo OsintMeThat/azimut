@@ -104,6 +104,7 @@ export const BANDS = [
   { id: 'near', label: 'Near', range: [0, 300], title: 'Under 300 m' },
   { id: 'mid', label: 'Mid', range: [300, 2000], title: '300 m to 2 km' },
   { id: 'far', label: 'Far', range: [2000, 8000], title: '2 to 8 km' },
+  { id: 'any', label: 'Any', range: [30, 15000], title: 'How far is not known: anywhere along its bearing' },
 ];
 
 /** Where a thing off the frame stands, relative to the centre line, degrees clockwise (grid.py `SIDES`). */
@@ -212,7 +213,7 @@ export function roughDistance(metres, units = 'metric') {
 // -- distances -----------------------------------------------------------------------------------
 
 /** Where a clicked clue's dot rests in its band, metres: the band's middle as the plan once drew it. */
-export const BAND_METRES = { near: 150, mid: 1150, far: 5000 };
+export const BAND_METRES = { near: 150, mid: 1150, far: 5000, any: 1150 };
 
 /** The band a distance falls in. */
 export function bandAt(metres) {

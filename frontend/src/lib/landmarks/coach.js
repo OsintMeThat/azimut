@@ -43,6 +43,25 @@ export function toneOf(share) {
   return 'tells';
 }
 
+/** A share under this is a rare clue, one that narrows the search; at or over it, a common one. */
+export const RARE = 0.5;
+
+/** A clue's share in a word, as its row says it: 'rare', 'common', 'nowhere', or null for none known. */
+export function rarityOf(share) {
+  if (share === null || share === undefined || !Number.isFinite(share)) return null;
+  if (share <= NOWHERE) return 'nowhere';
+  return share < RARE ? 'rare' : 'common';
+}
+
+/** A share as its hover says it: "Found in 11% of places", "Found in no place here". */
+export function placesText(share) {
+  if (share === null || share === undefined || !Number.isFinite(share)) return '';
+  return share > 0 ? `Found in ${shareText(share)} of places` : 'Found in no place here';
+}
+
+/** What no lens costs, as the camera row and the coach both say it: "No lens: ±12° on each point. Most phones: ×1." */
+export const noLensText = (degrees) => `No lens: ±${Math.round(degrees)}° on each point. Most phones: ×1.`;
+
 /** A share as the coach writes it: "96%", "under 1%", "none". */
 export function shareText(share) {
   if (share === null || share === undefined || !Number.isFinite(share)) return '';
@@ -119,7 +138,7 @@ export function sharperHint(clue) {
  * is about (null for one about them all), `says` what its share is, in a sentence. The engine's own words
  * on each clue stay on its row.
  */
-export function coachHint(result, clues = []) {
+export function coachHint(result, clues = [], { pattern = false, lensCost = 0 } = {}) {
   const list = (clues ?? []).filter(Boolean);
   const rows = worthRows(result, list);
   const byId = new Map(list.map((clue) => [clue.id, clue]));
@@ -131,23 +150,25 @@ export function coachHint(result, clues = []) {
     const maybe = byId.get(nowhere.id)?.mapped === 'maybe';
     return {
       id: nowhere.id,
-      says: `${name(nowhere.id)} ${verb(nowhere.id)} found in no view here.`,
-      text: maybe ? 'Check its kind and where it is drawn.' : 'If the map may lack it, say it may not be mapped.',
+      says: `${name(nowhere.id)} ${verb(nowhere.id)} found in no place here.`,
+      text: maybe ? 'Check its kind and where it is drawn.' : 'If the map may lack it, tick May be missing from the map.',
     };
   }
 
-  const wide = list.filter((clue) => !isDrawn(clue) && !clue.side && Number(clue.slack) >= WIDE_SLACK);
+  const wide = pattern ? [] : list.filter((clue) => !isDrawn(clue) && !clue.side && Number(clue.slack) >= WIDE_SLACK);
   if (wide.length) {
-    const most = Math.round(Math.max(...wide.map((clue) => Number(clue.slack))));
-    return { id: null, says: '', text: `Pick a lens: ±${most}° on each point.` };
+    // the camera row's own figure when it is given, so the two never say two numbers
+    const most = lensCost > 0 ? lensCost : Math.round(Math.max(...wide.map((clue) => Number(clue.slack))));
+    return { id: null, says: '', text: noLensText(most) };
   }
 
   const little = rows.filter((row) => row.tone === 'little' && byId.get(row.id)?.seen !== false).sort((a, b) => b.share - a.share)[0];
   if (little) {
     return {
       id: little.id,
-      says: `${name(little.id)} ${verb(little.id)} found in ${shareText(little.share)} of the views here.`,
-      text: sharperHint(byId.get(little.id)),
+      says: `${name(little.id)} ${verb(little.id)} found in ${shareText(little.share)} of the places here.`,
+      // a pattern's thing is not drawn: only naming it more precisely, or holding it nearer, says more
+      text: pattern ? 'A tag says more than its kind: try More precise, or a pair held nearer.' : sharperHint(byId.get(little.id)),
     };
   }
   return null;

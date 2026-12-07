@@ -15,7 +15,8 @@
    */
   import Icon from '../../components/Icon.svelte';
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
-  import { againstLine, againstOf, clueLines, hasUnknown, holdLines, spotTitle } from '../../lib/landmarks/explain.js';
+  import { againstLine, againstOf, clueLines, holdLines, isPatternSpot, pairLines, spotTitle } from '../../lib/landmarks/explain.js';
+  import { copyText } from '../../lib/clipboard.js';
   import { aboveAgainst, aboveTitle, elementLines } from '../../lib/landmarks/aboveResults.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
   import { levelLook, LOOKS, tierLook } from '../../lib/landmarks/heat.js';
@@ -46,11 +47,16 @@
   /** How each state is said to a screen reader, and its mark. */
   const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read' };
 
-  const lines = $derived(on ? (above ? elementLines(spot, clues, { units: prefs.units, dropped, unloaded }) : clueLines(spot, clues, prefs.units)) : []);
+  /** A pattern's place: things within a distance, no camera to lay a plan from. */
+  const pattern = $derived(isPatternSpot(spot));
+  const lines = $derived(
+    on ? (above ? elementLines(spot, clues, { units: prefs.units, dropped, unloaded }) : [...clueLines(spot, clues, prefs.units), ...pairLines(spot, clues, prefs.units)]) : []
+  );
   const holds = $derived(on && !above ? holdLines(spot, rank, clues) : []);
   const title = $derived(above ? aboveTitle(spot, prefs.units) : spotTitle(spot));
   const against = $derived(above ? aboveAgainst(spot, clues) : againstLine(spot, clues));
-  const closer = $derived(Boolean(onlookcloser) && (above || hasUnknown(spot)));
+  // every spot can be checked on the imagery, a clue found included: confirm it, don't just trust the map
+  const closer = $derived(Boolean(onlookcloser));
   const kindOf = (line) => line.kind ?? clues.find((clue) => clue.id === line.id)?.kind;
   /** What the spot finds: its matched clues, or the elements it found from above. */
   const found = $derived(above ? spot.found : spot.matched);
@@ -71,26 +77,29 @@
     <span class="sc-rank" style:--badge={badge}>{rank}</span>
     <span class="sc-text">
       <strong>{title}</strong>
-      <small>
-        {#if against}<span class="sc-against" class:clear={!spot.against} dir="auto">{against}</span><span class="sc-sep" aria-hidden="true"> · </span>{/if}<span
-          class="mono">{fmtCoords(spot.lat, spot.lon)}</span
-        >
+      <small class="sc-sub">
+        {#if against}<span class="sc-against" class:clear={!spot.against} dir="auto">{against}</span>{/if}
+        <span class="mono sc-where">{fmtCoords(spot.lat, spot.lon)}</span>
       </small>
     </span>
     <Icon name={on ? 'chevronDown' : 'chevronRight'} size={13} />
   </button>
   {#if on}
     <div class="sc-body">
-      <ul class="sc-clues" aria-label={above ? 'What was traced, at this spot' : 'Clues at this spot'}>
+      <ul class="sc-clues" aria-label={above ? 'What was traced, at this spot' : pattern ? 'Things at this place' : 'Clues at this spot'}>
         {#each lines as line (line.id)}
-          <li class={line.state}>
+          <li class={line.state} class:pair={line.pair}>
             <span class="sc-mark" role="img" aria-label={SAID[line.state]}>
               {#if line.state === 'checked'}<Icon name="eye" size={12} />{:else if line.ok}<Icon name="check" size={12} />{:else if line.state === 'against'}<Icon
                   name="x"
                   size={12}
                 />{:else if line.state === 'out'}–{:else}?{/if}
             </span>
-            <span class="sc-dot" style:background={kindColour(kindOf(line))} aria-hidden="true"></span>
+            {#if line.pair}
+              <span class="sc-pair" aria-hidden="true"><Icon name="link" size={11} /></span>
+            {:else}
+              <span class="sc-dot" style:background={kindColour(kindOf(line))} aria-hidden="true"></span>
+            {/if}
             <span class="sc-clue">
               <span class="sc-name" dir="auto">{line.name}</span>
               <small>{line.why}{#if line.origin}<span class="sc-origin">{` · ${line.origin}`}</span>{/if}</small>
@@ -104,7 +113,7 @@
         </ul>
       {/if}
       <div class="sc-acts">
-        {#if !above}
+        {#if !above && !pattern}
           <button type="button" class="btn btn-sm" title="Lay the clues here to check them against the imagery" onclick={() => onlay(spot)}>
             <Icon name="viewCone" size={13} /> Lay the plan here
           </button>
@@ -113,16 +122,22 @@
           <button
             type="button"
             class="btn btn-sm"
-            title={above ? 'Lay the frame on the imagery here to compare' : 'Check on the imagery what the map cannot tell here'}
+            title={above ? 'Lay the frame on the imagery here to compare' : pattern ? 'Check each thing on the imagery here' : 'Check each clue on the imagery here, those not found first'}
             onclick={() => onlookcloser([spot])}
           >
             <Icon name="zoomInset" size={13} /> Look closer
           </button>
         {/if}
-        <button type="button" class="btn btn-sm btn-ghost" title={action.title} onclick={() => onlead(spot)}>
-          <Icon name={action.icon} size={13} />
-          {action.label}
-        </button>
+        <!-- where the place goes, and its coordinates copied: kept together on one line -->
+        <span class="sc-place">
+          <button type="button" class="btn btn-sm btn-ghost" title={action.title} onclick={() => onlead(spot)}>
+            <Icon name={action.icon} size={13} />
+            {action.label}
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost sc-copy" title="Copy its coordinates" aria-label="Copy its coordinates" onclick={() => copyText(fmtCoords(spot.lat, spot.lon), { said: 'Coordinates copied' })}>
+            <Icon name="copy" size={13} />
+          </button>
+        </span>
       </div>
     </div>
   {/if}
@@ -188,12 +203,29 @@
     font-size: var(--fs-xs);
     font-weight: 600;
   }
-  .sc-text small {
+  /* what is against it, then where it is, a dot between */
+  .sc-sub {
+    display: flex;
+    min-width: 0;
+    gap: 6px;
     overflow: hidden;
     color: var(--text-3);
     font-size: 11px;
-    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sc-sub > span {
+    flex: none;
+  }
+  .sc-sub > .sc-where {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sc-sub > span + span::before {
+    content: '·';
+    margin-right: 6px;
+    color: var(--text-3);
   }
   .sc-against {
     color: var(--danger);
@@ -247,6 +279,13 @@
     box-shadow: 0 0 0 1px rgba(11, 13, 16, 0.6);
     transform: translateY(-1px);
   }
+  .sc-pair {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 7px;
+    color: var(--text-2);
+  }
   .sc-clue {
     display: grid;
     min-width: 0;
@@ -280,5 +319,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .sc-place {
+    display: inline-flex;
+    gap: 2px;
   }
 </style>

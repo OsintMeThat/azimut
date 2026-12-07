@@ -209,7 +209,12 @@ describe('the spots', () => {
 
   it('says so when no place stands out', () => {
     show({ result: { ...RESULT, spots: [] } });
-    expect(text()).toContain('No place stands out: loosen a clue, mark one as maybe not mapped, or widen the area.');
+    expect(text()).toContain('No place stands out: loosen a clue, tick May be missing from the map on one, or widen the area.');
+    unmount(live);
+    document.body.innerHTML = '';
+    // a pattern's says its things, and the radius it can widen
+    show({ result: { ...RESULT, radius_m: 500, spots: [] } });
+    expect(text()).toContain('No place stands out: tick May be missing from the map on a thing, widen the radius or the area.');
   });
 });
 
@@ -338,14 +343,58 @@ describe('a result that says what the map holds against each place', () => {
   };
   const onlookcloser = vi.fn();
 
-  it('lists the levels in the heat’s tiers, swatched as the heat draws them', () => {
-    show({ result: V2 });
+  it('lists the levels in the heat’s tiers, swatched as the heat draws them: the top tier alone until asked', () => {
+    const onweaker = vi.fn();
+    show({ result: V2, onweaker });
     const lines = [...document.querySelectorAll('.lr-levels li')].map((li) => li.textContent.trim());
     expect(lines).toEqual(['14 places with nothing against · all 5 found', '60 with nothing against · 4 found', '320 with 1 against', '9,000 others, not drawn']);
-    const swatches = [...document.querySelectorAll('.lr-swatch')];
-    expect(swatches.map((one) => one.classList.contains('hollow'))).toEqual([false, false, false, true]);
+    const hollow = () => [...document.querySelectorAll('.lr-swatch')].map((one) => one.classList.contains('hollow'));
+    expect(hollow()).toEqual([false, true, true, true]);
+    expect([...document.querySelectorAll('.lr-levels li.faint')]).toHaveLength(2);
     expect(text()).toContain('Counts of places, not a probability.');
     expect(document.querySelector('.lr-levels').textContent).not.toContain('%');
+    const weaker = document.querySelector('.lr-weaker');
+    expect(weaker.textContent.trim()).toBe('Show weaker');
+    expect(weaker.getAttribute('aria-pressed')).toBe('false');
+    weaker.click();
+    expect(onweaker).toHaveBeenCalledWith(true);
+    unmount(live);
+    document.body.innerHTML = '';
+    show({ result: V2, onweaker, weaker: true });
+    expect(hollow()).toEqual([false, false, false, true]);
+    expect(document.querySelector('.lr-weaker').textContent.trim()).toBe('Top tier only');
+  });
+
+  it('says beside a wide top tier that these clues don’t narrow it yet, with the coach’s one hint', () => {
+    const wide = { ...V2, levels: [{ against: 0, matched: 5, places: 5150 }, { against: 2, matched: 3, places: 16330 }] };
+    show({ result: wide });
+    const note = document.querySelector('.lr-wide');
+    expect(note.textContent).toContain('These clues don’t narrow it yet:');
+    expect(note.textContent.replace('These clues don’t narrow it yet:', '').trim().length).toBeGreaterThan(10);
+    unmount(live);
+    document.body.innerHTML = '';
+    // 14 places of 9,394: narrow enough, nothing said
+    show({ result: V2 });
+    expect(document.querySelector('.lr-wide')).toBeNull();
+  });
+
+  it('says what is against a spot and where it is as two parts, its coordinates a press from the clipboard', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    show({ result: V2, selected: 's:0' });
+    const sub = document.querySelector('.sc-sub');
+    // two parts, the dot between them drawn by the card, so the text never runs "Nothing against45.12…"
+    expect([...sub.children].map((one) => one.className.split(' ')[0])).toEqual(['sc-against', 'mono']);
+    const copy = document.querySelector('.sc-copy');
+    expect(copy.getAttribute('aria-label')).toBe('Copy its coordinates');
+    copy.click();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(sub.querySelector('.sc-where').textContent);
+  });
+
+  it('says how equal places are ordered, under the spots', () => {
+    show({ result: V2 });
+    expect(text()).toContain('Equal places: the one holding its clues closest comes first.');
   });
 
   it('leaves what each clue tells to the coach', () => {
@@ -384,22 +433,74 @@ describe('a result that says what the map holds against each place', () => {
     expect(first[2].querySelector('.sc-mark').textContent.trim()).toBe('?');
   });
 
-  it('looks closer at the best spots the map cannot tell everything of, or at one', () => {
+  it('looks closer at the best spots, every clue there, or at one, found clues included', () => {
     show({ result: V2, onlookcloser });
     const head = document.querySelector('.lr-closer');
     expect(head.textContent.trim()).toBe('Look closer');
     head.click();
-    // the second spot has nothing unknown: the map tells it all
-    expect(onlookcloser).toHaveBeenLastCalledWith([V2.spots[0]]);
-    unmount(live);
-    document.body.innerHTML = '';
-    show({ result: V2, onlookcloser, selected: 's:0' });
-    document.querySelector('.sc-body .btn:nth-child(2)').click();
-    expect(onlookcloser).toHaveBeenLastCalledWith([V2.spots[0]]);
+    // the map can be wrong either way: the best places are all offered, not only those it was unsure of
+    expect(onlookcloser).toHaveBeenLastCalledWith(V2.spots.slice(0, 5));
     unmount(live);
     document.body.innerHTML = '';
     show({ result: V2, onlookcloser, selected: 's:1' });
-    expect([...document.querySelectorAll('.sc-acts .btn')].map((one) => one.textContent.trim())).not.toContain('Look closer');
+    document.querySelector('.sc-body .btn:nth-child(2)').click();
+    expect(onlookcloser).toHaveBeenLastCalledWith([V2.spots[1]]);
+    unmount(live);
+    document.body.innerHTML = '';
+    // every clue found: confirmed on the imagery all the same, not just trusted
+    const all = { ...V2, spots: [{ ...V2.spots[1], against: 0, clues: V2.spots[1].clues.map((one) => ({ ...one, state: 'found', ok: true })) }] };
+    show({ result: all, onlookcloser, selected: 's:0' });
+    expect([...document.querySelectorAll('.sc-acts .btn')].map((one) => one.textContent.trim())).toContain('Look closer');
+  });
+
+  it('offers no plan to lay at a pattern’s place one short, only a look at the thing it lacks', () => {
+    const pattern = {
+      of: 2,
+      radius_m: 500,
+      levels: [{ against: 0, matched: 2, places: 1 }],
+      spots: [],
+      all_but_one: [{ lat: 16.18, lon: 44.78, missing: 'p2', against: 0, state: 'unknown', within_m: 500 }],
+    };
+    show({ result: pattern, clues: [{ id: 'p1', kind: 'worship' }, { id: 'p2', kind: 'tower' }], onlookcloser, selected: 'n:0' });
+    const acts = [...document.querySelectorAll('.lr-acts .btn')].map((one) => one.textContent.trim());
+    expect(acts).not.toContain('Lay the plan here');
+    expect(acts).toContain('Look closer');
+  });
+
+  it('lists a pattern place’s pairs after its things, offers no plan to lay, and looks closer at every thing', () => {
+    const pattern = {
+      of: 3,
+      radius_m: 500,
+      levels: [{ against: 0, matched: 3, places: 1 }],
+      spots: [
+        {
+          lat: 16.18,
+          lon: 44.78,
+          matched: 3,
+          against: 0,
+          of: 3,
+          within_m: 500,
+          clues: [
+            { id: 'p1', state: 'found', at: [16.181, 44.781], why: 'A mosque 120 m away' },
+            { id: 'p2', state: 'found', at: [16.179, 44.779] },
+          ],
+          pairs: [{ a: 'p1', b: 'p2', state: 'found', distance_m: 140 }],
+        },
+      ],
+    };
+    const items = [
+      { id: 'p1', kind: 'worship' },
+      { id: 'p2', kind: 'tower' },
+    ];
+    show({ result: pattern, clues: items, onlookcloser, selected: 's:0' });
+    expect(document.querySelector('.sc-head strong').textContent).toBe('Within 500 m · 3 of 3 found');
+    const lines = [...document.querySelectorAll('.sc-clues li')];
+    expect(lines.at(-1).classList.contains('pair')).toBe(true);
+    expect(lines.at(-1).textContent).toContain('The place of worship and the tower');
+    expect(lines.at(-1).textContent).toContain('140 m apart');
+    const acts = [...document.querySelectorAll('.sc-acts .btn')].map((one) => one.textContent.trim());
+    expect(acts).not.toContain('Lay the plan here');
+    expect(acts).toContain('Look closer');
   });
 
   it('offers no Look closer when nothing opens it', () => {
@@ -494,7 +595,7 @@ describe('a search from above', () => {
     show({ result: ABOVE, clues: ELEMENTS });
     const lines = [...document.querySelectorAll('.lr-levels li')].map((li) => li.textContent.trim());
     expect(lines).toEqual(['1 place fits about as well as the best', '1 fits a little less well', '1 others, not drawn']);
-    expect([...document.querySelectorAll('.lr-swatch')].map((one) => one.classList.contains('hollow'))).toEqual([false, false, true]);
+    expect([...document.querySelectorAll('.lr-swatch')].map((one) => one.classList.contains('hollow'))).toEqual([false, true, true]);
     expect(text()).toContain('Fit against the best place here, not a probability.');
     expect(document.querySelector('.lr-levels').textContent).not.toMatch(/probab(?!ility\.)|likel|chance/i);
   });
@@ -503,7 +604,7 @@ describe('a search from above', () => {
     show({ result: { ...ABOVE, dropped: ['e3'] }, clues: ELEMENTS });
     const notes = [...document.querySelectorAll('.lr-above')];
     expect(notes.map((note) => note.textContent)).toEqual([
-      'Searched 1.2 m to 2.4 m a pixel, from the height.',
+      'Searched 1.2 m/px to 2.4 m/px, from the height.',
       'No lens was said: the frame is laid flat as through a 70° lens.',
       'The field lies past the horizon: left out.',
       "Fields weren't loaded for this area: load the map data again.",
@@ -514,7 +615,7 @@ describe('a search from above', () => {
   it('heads each spot by its turn, its scale and the height it gives, and names what is against it', () => {
     show({ result: ABOVE, clues: ELEMENTS });
     const heads = [...document.querySelectorAll('.sc-head strong')].map((one) => one.textContent);
-    expect(heads).toEqual(['Turned 212° · 1.4 m a pixel (≈ 180 m high) · 2 of 2 found', 'Turned 30° · 1.4 m a pixel (≈ 180 m high) · 1 of 2 found']);
+    expect(heads).toEqual(['Top faces 212° SW · 1.4 m/px (≈ 180 m high) · 2 of 2 found', 'Top faces 30° NE · 1.4 m/px (≈ 180 m high) · 1 of 2 found']);
     expect([...document.querySelectorAll('.sc-against')].map((one) => one.textContent)).toEqual(['Nothing against', 'Against: the building']);
   });
 

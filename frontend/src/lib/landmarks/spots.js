@@ -35,6 +35,28 @@ export function picked(result, key) {
   return place && Number.isFinite(place.lat) && Number.isFinite(place.lon) ? { ...read, place } : null;
 }
 
+/** How far apart, in screen pixels, two numbered spots stand before the lesser one is thinned to a dot. */
+export const SPOT_GAP = 26;
+
+/**
+ * The spots too close on screen to a better one to carry their number, by index: the list is ranked, so the
+ * first ones keep theirs; the one picked (`keep`) always does. `points` are screen points, null for a spot
+ * not on the map.
+ */
+export function crowded(points, gap = SPOT_GAP, keep = -1) {
+  const order = [...points.keys()];
+  if (keep >= 0 && keep < points.length) order.unshift(...order.splice(keep, 1));
+  const shown = [];
+  const thin = new Set();
+  for (const index of order) {
+    const at = points[index];
+    if (!at) continue;
+    if (shown.some((other) => Math.hypot(other.x - at.x, other.y - at.y) < gap)) thin.add(index);
+    else shown.push(at);
+  }
+  return thin;
+}
+
 /** The zoom a place opens at in Satellite: close enough to read a building. */
 export const LOOK_ZOOM = 17;
 

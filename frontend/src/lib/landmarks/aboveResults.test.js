@@ -117,6 +117,9 @@ describe('the heat of fit', () => {
     expect(pixel(2)).toEqual([...rgb(LOOKS[2].colour), LOOKS[2].alpha]);
     expect(pixel(3)).toEqual([0, 0, 0, 0]);
     expect(pixel(4)).toEqual([0, 0, 0, 0]);
+    // the top tier alone, as the map draws it until the weaker ones are asked for
+    const top = aboveHeatPixels(decoded, { mercator: false, top: true });
+    expect([...top.data].filter((_, i) => i % 4 === 3)).toEqual([LOOKS[0].alpha, 0, 0, 0, 0]);
   });
 
   it('says under the pointer how well the place fits, its turn and its scale', () => {
@@ -124,8 +127,8 @@ describe('the heat of fit', () => {
     const scales = [0.7, 1.4];
     const cell = aboveHeatAt(decoded, { lat: 45.015, lon: 6.005 }, scales);
     expect(cell).toEqual({ score: 240, tier: 0, turn: 212, metresPerPx: 1.4 });
-    expect(aboveCellLine(cell)).toBe('Fits about as well as the best · turned 212° · 1.4 m a pixel');
-    expect(aboveCellLine(aboveHeatAt(decoded, { lat: 45.015, lon: 6.015 }, scales))).toBe('Fits less well than the best · turned 90° · 0.70 m a pixel');
+    expect(aboveCellLine(cell)).toBe('Fits about as well as the best · top faces 212° SW · 1.4 m/px');
+    expect(aboveCellLine(aboveHeatAt(decoded, { lat: 45.015, lon: 6.015 }, scales))).toBe('Fits less well than the best · top faces 90° E · 0.70 m/px');
     expect(aboveCellLine(aboveHeatAt(decoded, { lat: 45.005, lon: 6.015 }, scales))).toBe('Fits far behind the best');
     expect(aboveHeatAt(decoded, { lat: 45.005, lon: 6.005 }, scales)).toBeNull();
     expect(aboveHeatAt(decoded, { lat: 46, lon: 6.01 }, scales)).toBeNull();
@@ -148,9 +151,9 @@ describe('the heat of fit', () => {
 
 describe('a spot from above', () => {
   it('heads with its turn, the metres a pixel spans and the height it gives, and what it finds', () => {
-    expect(aboveTitle(SPOT)).toBe('Turned 212° · 1.4 m a pixel (≈ 180 m high) · 2 of 3 found');
-    expect(aboveTitle({ ...SPOT, metres_per_px: 0.35, height_m: 46 })).toBe('Turned 212° · 0.35 m a pixel (≈ 50 m high) · 2 of 3 found');
-    expect(aboveTitle(SPOT, 'imperial')).toBe('Turned 212° · 4.6 ft a pixel (≈ 600 ft high) · 2 of 3 found');
+    expect(aboveTitle(SPOT)).toBe('Top faces 212° SW · 1.4 m/px (≈ 180 m high) · 2 of 3 found');
+    expect(aboveTitle({ ...SPOT, metres_per_px: 0.35, height_m: 46 })).toBe('Top faces 212° SW · 0.35 m/px (≈ 50 m high) · 2 of 3 found');
+    expect(aboveTitle(SPOT, 'imperial')).toBe('Top faces 212° SW · 4.6 ft/px (≈ 600 ft high) · 2 of 3 found');
     expect(aboveTitle({ found: 1, of: 2 })).toBe('1 of 2 found');
   });
 
@@ -199,9 +202,9 @@ describe('a spot from above', () => {
 
 describe('what the search says beside', () => {
   it('says the scale it searched and where it came from', () => {
-    expect(scaleLine({ scale: { metres_per_px: [1.2, 2.4], source: 'height' } })).toBe('Searched 1.2 m to 2.4 m a pixel, from the height.');
-    expect(scaleLine({ scale: { metres_per_px: [0.5, 0.5], source: 'typed' } })).toBe('Searched 0.50 m a pixel, as said.');
-    expect(scaleLine({ scale: { metres_per_px: [1, 3], source: 'sizes' } })).toBe('Searched 1.0 m to 3.0 m a pixel, from the sizes traced.');
+    expect(scaleLine({ scale: { metres_per_px: [1.2, 2.4], source: 'height' } })).toBe('Searched 1.2 m/px to 2.4 m/px, from the height.');
+    expect(scaleLine({ scale: { metres_per_px: [0.5, 0.5], source: 'typed' } })).toBe('Searched 0.50 m/px, as said.');
+    expect(scaleLine({ scale: { metres_per_px: [1, 3], source: 'sizes' } })).toBe('Searched 1.0 m/px to 3.0 m/px, from the sizes traced.');
     expect(scaleLine({})).toBe('');
   });
 

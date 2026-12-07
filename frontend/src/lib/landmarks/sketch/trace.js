@@ -12,13 +12,16 @@
  */
 import { GIVE, cleanGive } from './edit.js';
 import { cleanView, groundGive, groundTrace, toGround } from './ground.js';
+import { tidyLine } from './line.js';
 import { cleanPoints, dist, median, nearestOnPath, nearestOnSegment, simplifyLine } from './plane.js';
-import { roadClass, roadWidth, smartShape, smoothRoad } from './stroke.js';
+import { roadClass, roadWidth, smartShape } from './stroke.js';
 
 /** A building's depth when only its front is seen, metres: the analyst changes it on the plan. */
 export const DEPTH = 10;
 /** Points a road's first edge is read at against the second. */
-const ROAD_SAMPLES = 24;
+const ROAD_SAMPLES = 48;
+/** The hand's shiver on the photo, a share of its height: about three pixels of a 1080-row frame. */
+export const PHOTO_SHIVER = 0.003;
 
 /** Why a trace laid nothing on the plan, by code. */
 export const TRACE_NOTES = {
@@ -144,6 +147,15 @@ function along(points, count) {
   return out;
 }
 
+/**
+ * A line drawn on the photo tidied where the hand drew it, before it is laid: its shiver (`PHOTO_SHIVER`)
+ * smoothed away, its bends and corners kept (`tidyLine`, read in the photo's own proportions).
+ */
+export function tidyOnPhoto(points, aspect = 16 / 9) {
+  const line = tidyLine(cleanPoints(points).map(([u, v]) => [u * aspect, v]), { tolerance: PHOTO_SHIVER });
+  return line ? line.points.map(([x, v]) => [x / aspect, v]) : cleanPoints(points);
+}
+
 /** The give a trace asks for: `GIVE` at least, wider where the lens or the horizon leave the photo unsure. */
 function giveFor(points, laid) {
   const said = groundGive(points, laid);
@@ -155,16 +167,16 @@ function giveFor(points, laid) {
 }
 
 /**
- * A road from its two edges drawn on the photo (strokes of `[u, v]`): each laid on the ground, the first
- * read against the second, the middles between them its centre line (smoothed), the median gap its
- * measured width, and its class `road` when the analyst chose one, else the nearest to that width.
- * Returns `{ shape: { kind: 'line', points, width }, road, measured, raw: { left, right }, give }`, or null
- * when an edge has nothing below the horizon.
+ * A road from its two edges drawn on the photo (strokes of `[u, v]`): each tidied on the photo and laid on
+ * the ground, the first read against the second, the middles between them its centre line (tidied, its
+ * bends kept), the median gap its measured width, and its class `road` when the analyst chose one, else the
+ * nearest to that width. Returns `{ shape: { kind: 'line', points, width }, road, measured, raw: { left,
+ * right }, give }`, `raw` the edges laid as drawn; null when an edge has nothing below the horizon.
  */
 export function roadFromEdges(left, right, view, { road: chosen = null } = {}) {
   const laid = cleanView(view);
-  const [a] = groundTrace(cleanPoints(left), laid);
-  const [b] = groundTrace(cleanPoints(right), laid);
+  const [a] = groundTrace(tidyOnPhoto(left, laid.aspect), laid);
+  const [b] = groundTrace(tidyOnPhoto(right, laid.aspect), laid);
   if (!a || !b) return null;
   // a point of the first edge past either end of the second has nothing across from it
   const past = (p, from, to) => (p[0] - from[0]) * (to[0] - from[0]) + (p[1] - from[1]) * (to[1] - from[1]) < -1e-9;
@@ -177,13 +189,13 @@ export function roadFromEdges(left, right, view, { road: chosen = null } = {}) {
   const used = facing.length >= 2 ? facing : pairs;
   const measured = median(used.map((pair) => pair.gap));
   const road = chosen ?? roadClass(measured);
-  const centre = smoothRoad(used.map((pair) => pair.middle));
+  const centre = tidyLine(used.map((pair) => pair.middle));
   if (!centre) return null;
   return {
     shape: { kind: 'line', points: centre.points, width: roadWidth(road) },
     road,
     measured,
-    raw: { left: a, right: b },
+    raw: { left: groundTrace(cleanPoints(left), laid)[0], right: groundTrace(cleanPoints(right), laid)[0] },
     give: giveFor([...cleanPoints(left), ...cleanPoints(right)], laid),
   };
 }
@@ -196,7 +208,9 @@ export function roadFromEdges(left, right, view, { road: chosen = null } = {}) {
  *   `slack` for a clue clicked as before;
  * - a building's foot line, or its outline (whose foot is read, `footOf`): `buildingFromFront`, `depth` deep;
  * - two edges of a road: `roadFromEdges` (with `options.edge`, the second edge's points, and `options.road`);
- * - any other line or outline: laid on the ground and tidied by `smartShape` (`options.road`, `options.as`).
+ * - any other line: tidied on the photo (`tidyOnPhoto`) and laid on the ground, a road given its width
+ *   (`options.road`);
+ * - any other outline: laid on the ground and tidied by `smartShape` (`options.as`).
  *
  * Returns `{ shape, raw, give, note }`: `shape` the plan shape (`{ kind, points, width? }`, metres), `raw`
  * the trace laid on the ground untidied (a road's two edges as `{ left, right }`), `give` what the photo's
@@ -229,6 +243,13 @@ export function traceToPlan(kind, trace, view, options = {}) {
   const closed = trace.kind === 'polygon';
   const [ground] = groundTrace(points, laid, { closed });
   if (!ground) return none('sky');
+  if (!closed) {
+    const [line] = groundTrace(tidyOnPhoto(points, laid.aspect), laid);
+    if (!line) return none('sky');
+    const shape = { kind: 'line', points: line };
+    if (kind === 'road') shape.width = roadWidth(options.road ?? null);
+    return { shape, raw: ground, give: giveFor(points, laid), note: null };
+  }
   const smart = smartShape(kind, { kind: trace.kind, points: ground }, options);
   if (!smart) return none('short');
   const shape = { kind: smart.kind, points: smart.points };

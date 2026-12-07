@@ -41,7 +41,7 @@ export const KIND_COLOURS = {
 };
 
 /** Distance bands, metres from the eye, as the analyst picks them (grid.py `BANDS`). */
-export const BANDS = { near: [0, 300], mid: [300, 2000], far: [2000, 8000] };
+export const BANDS = { near: [0, 300], mid: [300, 2000], far: [2000, 8000], any: [30, 15000] };
 
 /** The wedge a thing off the frame stands in, relative to the centre line (grid.py `SIDES`). */
 export const SIDES = { left: [-135, -45], right: [45, 135], behind: [135, 225] };

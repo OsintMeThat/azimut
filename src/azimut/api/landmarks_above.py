@@ -113,6 +113,8 @@ class ElementIn(BaseModel):
     width: float | None = Field(default=None, gt=0, le=WIDTH_SHARE_MAX, allow_inf_nan=False)
     #: What it measures across on the ground, metres: one number or a range.
     width_m: Annotated[tuple[float, float] | None, BeforeValidator(_range)] = None
+    #: Switched off by the analyst: kept with the search, left out of the search from above.
+    off: bool = False
 
     @model_validator(mode="after")
     def _fits(self) -> ElementIn:
@@ -181,9 +183,13 @@ class PatternIn(BaseModel):
         return self
 
     def to_pattern(self) -> above.Pattern:
+        """The pattern the search reads: the elements switched off are left out (ValueError when all are)."""
         lens = None if self.lens is None else above.Lens(self.lens.hfov_deg, self.lens.focal35_mm)
+        elements = tuple(e.to_element() for e in self.elements if not e.off)
+        if not elements:
+            raise ValueError("Every traced element is switched off: switch one on to search.")
         return above.Pattern(
-            self.frame.width, self.frame.height, tuple(e.to_element() for e in self.elements), view=self.view,
+            self.frame.width, self.frame.height, elements, view=self.view,
             tilt_deg=self.tilt_deg, horizon=None if self.horizon is None else (self.horizon.v, self.horizon.roll),
             lens=lens,
             scale=None if self.scale is None else (self.scale.metres_per_px_min, self.scale.metres_per_px_max),

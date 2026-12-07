@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Coach from './Coach.svelte';
 
-/** The coach: what each clue tells as it is drawn, and the one hint that would tell more. */
+/** The coach: the one hint that would tell more, under the clue list that shows what each tells. */
 
 const CLUES = [
   { id: 'c1', kind: 'road', how: 'photo', shape: { kind: 'line', points: [[0, 20], [0, 400]] } },
@@ -20,46 +20,27 @@ const RESULT = {
 };
 
 let live = null;
-const onfocus = vi.fn();
 
 function show(props = {}) {
   const target = document.createElement('div');
   document.body.append(target);
-  live = mount(Coach, { target, props: { result: RESULT, clues: CLUES, onfocus, ...props } });
+  live = mount(Coach, { target, props: { result: RESULT, clues: CLUES, ...props } });
   flushSync();
 }
-
-const rows = () => [...document.querySelectorAll('.lc-row')];
 
 afterEach(() => {
   if (live) unmount(live);
   live = null;
   document.body.innerHTML = '';
-  onfocus.mockReset();
 });
 
 describe('the coach', () => {
-  it('shows a row per clue, numbered, with the share of the views it is found in as a gauge', () => {
+  it('gives one hint, for the clue that tells least, under the key to the gauges', () => {
     show();
-    expect(rows().map((row) => [row.querySelector('.lc-n').textContent, row.querySelector('.lc-name').textContent, row.querySelector('.lc-share').textContent])).toEqual([
-      ['1', 'Road', '96%'],
-      ['2', 'Tower', '12%'],
-      ['3', 'Worship', '3%'],
-    ]);
-    expect(rows().map((row) => row.querySelector('.lc-gauge i').style.width)).toEqual(['96%', '12%', '3%']);
-    // a clue found almost everywhere is told apart, and the engine's words stay on its row
-    expect(rows()[0].classList.contains('little')).toBe(true);
-    expect(rows()[1].classList.contains('tells')).toBe(true);
-    expect(rows()[0].title).toBe(RESULT.worth[0].says);
-    expect(document.querySelector('.lc-key').textContent).toBe('The fewer views a clue is found in, the more it tells.');
-  });
-
-  it('gives one hint, for the clue that tells least, lit in the list', () => {
-    show();
+    expect(document.querySelector('.lc-key').textContent).toBe('Rare clues narrow it most.');
     const hints = document.querySelectorAll('.lc-hint');
     expect(hints).toHaveLength(1);
-    expect(hints[0].textContent.replace(/\s+/g, ' ').trim()).toBe('The road is found in 96% of the views here. Draw the bend, if it has one.');
-    expect(rows()[0].classList.contains('hinted')).toBe(true);
+    expect(hints[0].textContent.replace(/\s+/g, ' ').trim()).toBe('The road is found in 96% of the places here. Draw the bend, if it has one.');
     expect(document.body.textContent).not.toMatch(/probab|likel|chance/i);
   });
 
@@ -68,33 +49,28 @@ describe('the coach', () => {
     expect(document.querySelector('.lc-hint')).toBeNull();
   });
 
-  it('says a clue found nowhere first', () => {
+  it('says a clue found nowhere first, and the box that lets the map lack it', () => {
     show({ result: { ...RESULT, worth: [RESULT.worth[0], { id: 'c2', share: 0, says: '' }, RESULT.worth[2]] } });
-    expect(rows()[1].classList.contains('nowhere')).toBe(true);
-    expect(rows()[1].querySelector('.lc-share').textContent).toBe('none');
-    expect(document.querySelector('.lc-hint').textContent).toContain('If the map may lack it, say it may not be mapped.');
+    expect(document.querySelector('.lc-hint').textContent).toContain('If the map may lack it, tick May be missing from the map.');
   });
 
-  it('picks a clue from its row, and lights the one picked', () => {
-    show({ focus: 'c2' });
-    expect(rows()[1].classList.contains('on')).toBe(true);
-    expect(rows()[1].getAttribute('aria-pressed')).toBe('true');
-    rows()[2].click();
-    expect(onfocus).toHaveBeenCalledWith('c3');
-  });
-
-  it('fades and holds its hint while the clues have changed since the score', () => {
+  it('holds its hint while the clues have changed since the score, and says nothing before a result', () => {
     show({ stale: true });
-    expect(document.querySelector('.lc').classList.contains('stale')).toBe(true);
     expect(document.querySelector('.lc-hint')).toBeNull();
-  });
-
-  it('shows a dash for a clue not scored, and nothing at all before a result', () => {
-    show({ result: { of: 3, worth: [RESULT.worth[0]] } });
-    expect(rows()[1].querySelector('.lc-share').textContent).toBe('–');
+    expect(document.querySelector('.lc-key')).toBeNull();
     unmount(live);
     document.body.innerHTML = '';
     show({ result: null });
-    expect(document.querySelector('.lc')).toBeNull();
+    expect(document.body.textContent.trim()).toBe('');
+  });
+
+  it('leaves its hint to Results while the top tier is too wide, and says the camera row’s lens figure', () => {
+    show({ hint: false });
+    expect(document.querySelector('.lc-hint')).toBeNull();
+    unmount(live);
+    document.body.innerHTML = '';
+    show({ clues: [CLUES[0], { ...CLUES[1], slack: 12 }, CLUES[2]], lensCost: 15, result: { ...RESULT, worth: RESULT.worth.map((one) => ({ ...one, share: 0.2 })) } });
+    expect(document.querySelector('.lc-hint').textContent).toContain('No lens: ±15° on each point. Most phones: ×1.');
   });
 });
+

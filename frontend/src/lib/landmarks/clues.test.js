@@ -69,6 +69,7 @@ describe('the kinds', () => {
       ['near', [0, 300]],
       ['mid', [300, 2000]],
       ['far', [2000, 8000]],
+      ['any', [30, 15000]],
     ]);
     expect(Object.fromEntries(SIDES.map((side) => [side.id, side.wedge]))).toEqual({ left: [-135, -45], right: [45, 135], behind: [135, 225] });
   });
@@ -154,7 +155,10 @@ describe('distances on the plan', () => {
     expect(clueMetres({ band: 'far' })).toBe(BAND_METRES.far);
     expect(clueMetres({ band: 'mid', distance_m: 2000 })).toBe(2000);
     expect(clueMetres({ band: 'nope' })).toBe(BAND_METRES.mid);
-    for (const band of BANDS) expect(bandAt(BAND_METRES[band.id])).toBe(band.id);
+    for (const band of BANDS.filter((one) => one.id !== 'any')) expect(bandAt(BAND_METRES[band.id])).toBe(band.id);
+    // a distance not known rests where a mid one would, its wedge the whole ray
+    expect(clueMetres({ band: 'any' })).toBe(BAND_METRES.mid);
+    expect(clueFromJson({ id: 'c1', kind: 'tower', how: 'click', band: 'any', click: { u: 0.5, v: 0.4 } }).band).toBe('any');
   });
 
   it('slides a dot along its own ray only, held to the plan, and snaps it to the band it is let go in', () => {

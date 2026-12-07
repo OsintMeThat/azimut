@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LITTLE, NOWHERE, WIDE_SLACK, coachHint, isStraight, shareText, sharperHint, toneOf, worthRows } from './coach.js';
+import { LITTLE, NOWHERE, WIDE_SLACK, coachHint, isStraight, placesText, rarityOf, shareText, sharperHint, toneOf, worthRows } from './coach.js';
 
 const CLUES = [
   { id: 'c1', kind: 'road', how: 'photo', shape: { kind: 'line', points: [[0, 20], [0, 400]] } },
@@ -67,21 +67,34 @@ describe('the hint that would tell more', () => {
 
   it('says first a clue found nowhere, then a lens not picked, then the clue that tells least', () => {
     const nowhere = coachHint(worth({ c1: 0.96, c2: 0, c3: 0.3 }), CLUES);
-    expect(nowhere).toEqual({ id: 'c2', says: 'The tower is found in no view here.', text: 'If the map may lack it, say it may not be mapped.' });
+    expect(nowhere).toEqual({ id: 'c2', says: 'The tower is found in no place here.', text: 'If the map may lack it, tick May be missing from the map.' });
     const maybe = coachHint(worth({ c2: 0 }), [CLUES[0], { ...CLUES[1], mapped: 'maybe' }]);
     expect(maybe.text).toBe('Check its kind and where it is drawn.');
 
     const loose = [CLUES[0], { ...CLUES[1], slack: 12.4 }, CLUES[2]];
-    expect(coachHint(worth({ c1: 0.96, c2: 0.05, c3: 0.3 }), loose)).toEqual({ id: null, says: '', text: 'Pick a lens: ±12° on each point.' });
+    expect(coachHint(worth({ c1: 0.96, c2: 0.05, c3: 0.3 }), loose)).toEqual({ id: null, says: '', text: 'No lens: ±12° on each point. Most phones: ×1.' });
+    // the camera row's own figure, when it is given: the two never say two numbers
+    expect(coachHint(worth({ c1: 0.96, c2: 0.05, c3: 0.3 }), loose, { lensCost: 15 }).text).toBe('No lens: ±15° on each point. Most phones: ×1.');
     expect(WIDE_SLACK).toBeLessThan(12);
 
     const little = coachHint(worth({ c1: 0.84, c2: 0.05, c3: 0.97 }), CLUES);
-    expect(little).toEqual({ id: 'c3', says: 'The buildings are found in 97% of the views here.', text: 'One building standing out says more than the block.' });
+    expect(little).toEqual({ id: 'c3', says: 'The buildings are found in 97% of the places here.', text: 'One building standing out says more than the block.' });
   });
 
   it('says nothing when every clue tells, or of a clue said to be none that way', () => {
     expect(coachHint(worth({ c1: 0.4, c2: 0.05, c3: 0.3 }), CLUES)).toBeNull();
     expect(coachHint(worth({ c1: 0.99 }), [{ ...CLUES[0], seen: false }])).toBeNull();
     expect(coachHint(null, CLUES)).toBeNull();
+  });
+});
+
+describe('a clue’s rarity', () => {
+  it('reads rare or common, the share kept for its hover, never a chance', () => {
+    expect(rarityOf(0.11)).toBe('rare');
+    expect(rarityOf(0.9)).toBe('common');
+    expect(rarityOf(0)).toBe('nowhere');
+    expect(rarityOf(null)).toBeNull();
+    expect(placesText(0.11)).toBe('Found in 11% of places');
+    expect(placesText(0)).toBe('Found in no place here');
   });
 });

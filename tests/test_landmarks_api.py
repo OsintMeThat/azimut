@@ -95,13 +95,13 @@ class FakeScore:
 
         self.Cache = Cache
 
-    def score(self, stack, area, clues, facing=None, cache=None, checks=()):
+    def score(self, stack, area, clues, facing=None, cache=None, checks=(), tags=None):
         if self.fail:
             raise ValueError(self.fail)
         if isinstance(cache, real_score.Cache):
             cache.bind(stack)  # as the real search binds it
         self.calls.append({"stack": stack, "area": area, "clues": clues, "facing": facing, "cache": cache,
-                           "checks": checks})
+                           "checks": checks, "tags": tags})
         return {"of": len(clues), "levels": [], "spots": [], "thin": ["left for the API to fill"], "took_s": 0.1}
 
 
@@ -286,6 +286,13 @@ def test_drawn_clues_and_checks_reach_the_engine_as_its_own(client, engine):
     assert engine.score.calls[-1]["clues"][0].give == grid.Give(1.5, 6.0, 30.0)
     assert click.how == "click" and click.give == grid.Give() and not click.on_eye and click.mapped == "auto"
     assert call["checks"] == [grid.Check(48.86, 2.30, "d2", "yes"), grid.Check(48.861, 2.301, "c1", "no")]
+
+
+def test_a_clue_seen_at_no_known_distance_reaches_the_engine_as_such(client, engine):
+    ident = _loaded(client, engine)
+    scored = client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [clue(band="any")]})
+    assert scored.status_code == 200, scored.text
+    assert engine.score.calls[0]["clues"][0].band == "any"
 
 
 def test_a_score_with_no_checks_says_none(client, engine):

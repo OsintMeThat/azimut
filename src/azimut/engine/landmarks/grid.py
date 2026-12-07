@@ -38,13 +38,17 @@ COMPLETE_KINDS: frozenset[str] = frozenset({"water"})
 
 #: Distance bands, metres from the eye, as the analyst picks them.
 BANDS: dict[str, tuple[float, float]] = {"near": (0.0, 300.0), "mid": (300.0, 2000.0), "far": (2000.0, 8000.0)}
-Band = Literal["near", "mid", "far"]
+#: "any" is a thing seen with no idea how far: looked for all along its ray, from just past the eye's own
+#: ground (`ANY_NEAR_M`) to `REACH_MAX_M`, still the first of its kind that way.
+Band = Literal["near", "mid", "far", "any"]
+ANY_NEAR_M = 30.0
 #: A said band is searched this many times wider each way.
 BAND_SLACK = 2.0
 #: A measured distance is searched this many times wider each way.
 MEASURED_SLACK = 1.33
 #: No clue is looked for farther than this.
 REACH_MAX_M = 15_000.0
+BANDS["any"] = (ANY_NEAR_M, REACH_MAX_M)
 
 #: The wedge a thing off the frame stands in, relative to the centre line, degrees (start, end), clockwise.
 SIDES: dict[str, tuple[float, float]] = {"left": (-135.0, -45.0), "right": (45.0, 135.0), "behind": (135.0, 225.0)}
@@ -103,6 +107,9 @@ class Clue:
     A clue drawn rather than clicked (`how` "photo" or "plan") holds its `shape` where it stands, behind the
     eye included, loosened by its `give`; `on_eye` says the eye stands on it (a road under the feet).
     `mapped` says whether a miss on the map may count against a place.
+
+    `tag` names what it is more closely than its kind (`tags.py`: a mosque, a water tower, an unpaved road):
+    it is then scored on that tag alone, read as `kind`.
     """
 
     id: str
@@ -119,6 +126,7 @@ class Clue:
     give: Give = field(default_factory=Give)
     on_eye: bool = False
     mapped: Mapped = "auto"
+    tag: str | None = None
 
     def span(self) -> tuple[float, float]:
         """The relative bearings the thing may stand at, degrees (start, end), clockwise from start."""
@@ -131,6 +139,8 @@ class Clue:
         """The distances it is looked for at, metres, with the slack the analyst's estimate deserves."""
         if self.distance_m is not None:
             near, far = self.distance_m / MEASURED_SLACK, self.distance_m * MEASURED_SLACK
+        elif self.band == "any":
+            near, far = BANDS["any"]
         else:
             low, high = BANDS[self.band]
             near, far = low / BAND_SLACK, high * BAND_SLACK

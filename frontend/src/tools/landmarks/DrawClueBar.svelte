@@ -1,14 +1,20 @@
 <script>
   /**
-   * The bar under the plan: the clue picked, edited by number and by word. Its kind; where it stands; for
-   * a drawn one how far its middle stands (typed, it is pushed along its rays), a turn about the eye, and
-   * how loosely it is held; for a clicked one its band or a measured distance. Then whether the map may
-   * miss it, "I stand on it" for a line under the eye, sure for water, and the tidying taken back.
+   * The card under the plan for the clue picked. In plain sight: its number and kind (a press changes
+   * it, an OpenStreetMap tag included), where it stands, and the two questions that matter most: whether
+   * the eye stands on a line drawn, and whether the map may lack it. A clicked clue says how far it
+   * stands, near, mid or far, or a distance measured.
+   *
+   * The rest folds under More, since the plan's knobs and halo do it by hand: how far its middle stands
+   * (typed, it is pushed along its rays), a turn about the eye, how loosely it is held, a road's other
+   * edge, the stroke kept as drawn, none that way for a click.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
-  import { bandAt, BANDS, canBeSure, isDrawn, kindOf, MEASURED_MAX, whereText } from '../../lib/landmarks/clues.js';
-  import { centroidOf, cleanGive, drawnText, floorOf, GIVE_BOUNDS, MAPPED, takesEdge } from '../../lib/landmarks/draw.js';
+  import Seg from './Seg.svelte';
+  import { bandAt, BANDS, isDrawn, kindOf, MEASURED_MAX, whereText } from '../../lib/landmarks/clues.js';
+  import { centroidOf, cleanGive, drawnText, floorOf, GIVE_BOUNDS, takesEdge } from '../../lib/landmarks/draw.js';
+  import { tagLabel } from '../../lib/landmarks/tags.js';
   import { pushShape, turnShape } from '../../lib/landmarks/sketch/edit.js';
   import { HORIZON_NOTES, horizonFromEdges } from '../../lib/landmarks/sketch/ground.js';
 
@@ -20,9 +26,13 @@
     onaskkind = () => {},
   } = $props();
 
+  /** Whether the finer settings show: kept while the tool is open, clue after clue. */
+  let more = $state(false);
+
   const index = $derived(search.clues.findIndex((clue) => clue.id === search.focus));
   const clue = $derived(index >= 0 ? search.clues[index] : null);
   const kind = $derived(clue ? kindOf(clue.kind) : null);
+  const named = $derived(clue?.tag ? tagLabel(clue.tag) : kind?.label);
   const drawn = $derived(clue ? isDrawn(clue) : false);
   const shape = $derived(clue && drawn ? search.shapeOf(clue) : null);
   const points = $derived(shape?.points ?? []);
@@ -33,6 +43,7 @@
   const floor = $derived(clue && drawn ? floorOf(clue, search.view) : null);
   const looser = $derived(Boolean(floor) && (floor.angle > give.angle + 0.5 || floor.distance > give.distance + 0.05));
   const measured = $derived(clue && Number.isFinite(clue.distance_m) ? Math.round(clue.distance_m) : '');
+  const band = $derived(clue && !Number.isFinite(clue.distance_m) ? clue.band : null);
 
   function setMiddle(value) {
     const metres = Number(value);
@@ -64,331 +75,354 @@
     const distance = value === '' || !(metres > 0) ? null : Math.min(MEASURED_MAX, metres);
     search.updateClue(clue.id, distance === null ? { distance_m: null } : { distance_m: distance, band: bandAt(distance) });
   }
+
+  const note = $derived(
+    !clue
+      ? ''
+      : clue.off
+        ? 'Switched off: it stays drawn and is left out of the search.'
+        : drawn && clue.how === 'photo' && !shape
+          ? 'Nothing of it stands on the ground: it is left out of the search and the save.'
+          : edgeNote
+            ? edgeNote
+            : clue.how === 'photo' && !search.camera.horizon
+              ? 'Read as from a level camera: set the horizon (H) to read it truer.'
+              : ''
+  );
+  const warn = $derived(Boolean(clue) && !clue.off && ((drawn && clue.how === 'photo' && !shape) || Boolean(edgeNote)));
 </script>
 
 {#if clue}
-  <div class="db" style:--kind={kind?.colour} aria-label="The clue picked">
-    <div class="db-row">
-      <button type="button" class="db-who" onclick={onaskkind} title="Change what it is" aria-label="Clue {index + 1}: {kind?.label}, change what it is">
-        <span class="db-n">{index + 1}</span>
+  <div class="lm-card" class:off={clue.off} style:--kind={kind?.colour} aria-label="The clue picked">
+    <div class="lm-card-head">
+      <button type="button" class="lm-card-kind" onclick={onaskkind} title={clue.tag ? `${clue.tag}: change what it is` : 'Change what it is'} aria-label="Clue {index + 1}: {named}, change what it is">
+        <span class="lm-card-n">{index + 1}</span>
         <KindGlyph kind={clue.kind} size={14} />
-        <span>{kind?.label}</span>
+        <span class="lm-card-name">{named}</span>
         <Icon name="chevronDown" size={11} />
       </button>
-      <span class="db-where">{drawn ? drawnText(clue, search.view, units) : whereText(clue, search.fov)}</span>
-      {#if drawn}
-        <span class="db-from" title={clue.how === 'photo' ? 'It follows the horizon, the eye and the lens' : 'It stays where the plan holds it'}>
-          {clue.how === 'photo' ? 'Read from the photo' : 'Set on the plan'}
-        </span>
-      {/if}
-      <span class="db-gap"></span>
-      <button type="button" class="db-x" onclick={() => search.removeClue(clue.id)} title="Delete this clue (Delete)" aria-label="Delete clue {index + 1}">
+      <span class="lm-card-where" title={drawn ? (clue.how === 'photo' ? 'Read from the photo: it follows the horizon, the eye and the lens' : 'Set on the plan: it stays where the plan holds it') : ''}>
+        {drawn ? drawnText(clue, search.view, units) : whereText(clue, search.fov)}
+      </span>
+      <span class="lm-card-gap"></span>
+      <button type="button" class="lm-card-icon" class:on={more} aria-expanded={more} onclick={() => (more = !more)} title={more ? 'Fewer settings' : 'How far, how loosely, and the rest'}>
+        <Icon name="sliders" size={13} /><span>More</span>
+      </button>
+      <button type="button" class="lm-card-icon danger" onclick={() => search.removeClue(clue.id)} title="Delete this clue (Delete)" aria-label="Delete clue {index + 1}">
         <Icon name="trash" size={13} />
       </button>
     </div>
 
-    {#if drawn}
-      <div class="db-row">
-        {#if points.length && middle > 0}
-          <label class="db-field" title="How far its middle stands: a new distance pushes it along its rays">
-            <span>Middle at</span>
-            <input class="input mono" type="number" min="1" max="20000" step="5" value={middle} onchange={(event) => setMiddle(event.currentTarget.value)} aria-label="Distance to its middle in metres" />
-            <span>m</span>
-          </label>
-          <div class="db-pair" role="group" aria-label="Turn it about the eye">
-            <button type="button" title="Turn it a degree left about the eye (←)" aria-label="Turn left" onclick={() => search.reshape(clue.id, turnShape({ points }, -1).points)}><Icon name="rotateLeft" size={13} /></button>
-            <button type="button" title="Turn it a degree right about the eye (→)" aria-label="Turn right" onclick={() => search.reshape(clue.id, turnShape({ points }, 1).points)}><Icon name="rotateRight" size={13} /></button>
-          </div>
-        {/if}
-        <div class="db-field" role="group" aria-label="How loosely it is held">
-          <span title="How loosely it is held, the halo on the plan">Give</span>
-          <label title="Its bearing, either way">
-            ±<input class="input mono" type="number" min="1" max={GIVE_BOUNDS.angle[1]} step="1" value={give.angle} onchange={(event) => setGive('angle', event.currentTarget.value)} aria-label="Bearing give in degrees" />°
-          </label>
-          <label title="Its distances, times this either way">
-            ×<input class="input mono small" type="number" min="1.1" max={GIVE_BOUNDS.distance[1]} step="0.1" value={give.distance} onchange={(event) => setGive('distance', event.currentTarget.value)} aria-label="Distance give, times either way" />
-          </label>
-          {#if looser}
-            <span class="db-floor" title="A lens picked and the horizon drawn tighten it">at best ±{Math.round(Math.max(floor.angle, give.angle))}° ×{Math.max(floor.distance, give.distance).toFixed(1)}</span>
-          {/if}
-        </div>
-        {#if takesEdge(clue)}
-          <div class="db-pills" role="group" aria-label="The road’s edges">
-            {#if clue.trace.edge}
-              <button type="button" title="Set the horizon where its two edges meet" onclick={horizonFromRoad}><Icon name="horizon" size={12} />Horizon from its edges</button>
-              <button type="button" title="Let its other edge go" aria-label="Let its other edge go" onclick={() => search.dropEdge(clue.id)}><Icon name="x" size={11} /></button>
-              {#if shape?.width}<span class="db-width">{Math.round(shape.width)} m wide</span>{/if}
-            {:else}
-              <button
-                type="button"
-                class:on={search.edging === clue.id}
-                aria-pressed={search.edging === clue.id}
-                title="Draw its other edge on the photo: the two say its width and where the horizon runs"
-                onclick={() => {
-                  search.setTool('line');
-                  search.setEdging(search.edging === clue.id ? null : clue.id);
-                }}><Icon name="line" size={12} />Other edge</button
-              >
-            {/if}
-          </div>
-        {/if}
-        {#if clue.raw}
-          <div class="db-pills" role="group" aria-label="Tidied or as drawn">
-            <button type="button" class:on={clue.smart} aria-pressed={clue.smart} title="Straightened or squared" onclick={() => search.setTidy(clue.id, true)}>Tidied</button>
-            <button type="button" class:on={!clue.smart} aria-pressed={!clue.smart} title="Kept as the hand drew it" onclick={() => search.setTidy(clue.id, false)}>As drawn</button>
-          </div>
-        {/if}
-      </div>
-    {:else}
-      <div class="db-row">
-        <div class="db-pills" role="group" aria-label="How far it stands">
-          {#each BANDS as band (band.id)}
-            {@const on = !Number.isFinite(clue.distance_m) && clue.band === band.id}
-            <button type="button" class:on aria-pressed={on} title={band.title} onclick={() => search.updateClue(clue.id, { band: band.id, distance_m: null })}>{band.label}</button>
-          {/each}
-        </div>
-        <label class="db-field" title="A distance measured on a map or from a known size, in metres">
-          <input class="input mono" type="number" min="1" max={MEASURED_MAX} step="10" placeholder="Measured" value={measured} onchange={(event) => setMeasured(event.currentTarget.value)} aria-label="Measured distance in metres" />
+    <div class="lm-card-row">
+      {#if !drawn}
+        <Seg
+          label="How far it stands"
+          size="sm"
+          options={BANDS.map((one) => ({ id: one.id, label: one.label, title: one.title }))}
+          on={(id) => band === id}
+          onpick={(id) => search.updateClue(clue.id, { band: id, distance_m: null })}
+        />
+        <label class="lm-card-field" title="A distance measured on a map or from a known size, in metres">
+          <span>or</span>
+          <input class="input mono" type="number" min="1" max={MEASURED_MAX} step="10" value={measured} onchange={(event) => setMeasured(event.currentTarget.value)} aria-label="Measured distance in metres" />
           <span>m</span>
         </label>
-        <div class="db-pills" role="group" aria-label="What it says">
-          <button type="button" class:on={clue.seen === false} aria-pressed={clue.seen === false} title="Counts only where the map is complete" onclick={() => search.updateClue(clue.id, { seen: clue.seen === false })}
-            >None that way</button
-          >
-        </div>
-      </div>
-    {/if}
-
-    <div class="db-row">
-      <div class="db-seg" role="group" aria-label="On the map?">
-        {#each MAPPED as mode (mode.id)}
-          {@const on = (clue.mapped ?? 'auto') === mode.id}
-          <button type="button" class:on aria-pressed={on} title={mode.title} onclick={() => search.updateClue(clue.id, { mapped: mode.id })}>{mode.label}</button>
-        {/each}
-      </div>
+      {/if}
       {#if drawn && form === 'line'}
-        <div class="db-pills">
-          <button type="button" class:on={clue.on_eye} aria-pressed={clue.on_eye} title="The eye stands on this line: its way binds the heading" onclick={() => search.updateClue(clue.id, { on_eye: !clue.on_eye })}
-            ><Icon name="pin" size={12} />I stand on it</button
-          >
-        </div>
+        <label class="lm-card-check" title="The eye stands on this line: its way binds the heading">
+          <input type="checkbox" checked={clue.on_eye} onchange={(event) => search.updateClue(clue.id, { on_eye: event.currentTarget.checked })} />
+          <span>I stand on it</span>
+        </label>
       {/if}
-      {#if canBeSure(clue.kind)}
-        <div class="db-pills">
-          <button type="button" class:on={clue.sure} aria-pressed={clue.sure} title="Places with no water there are ruled out" onclick={() => search.updateClue(clue.id, { sure: !clue.sure })}>Sure</button>
-        </div>
-      {/if}
+      <label class="lm-card-check" title="A miss on the map never counts against a place">
+        <input type="checkbox" checked={clue.mapped === 'maybe'} onchange={(event) => search.updateClue(clue.id, { mapped: event.currentTarget.checked ? 'maybe' : 'auto' })} />
+        <span>May be missing from the map</span>
+      </label>
     </div>
-    {#if drawn && clue.how === 'photo' && !shape}
-      <p class="db-note warn">Nothing of it stands on the ground: it is left out of the search and the save.</p>
-    {:else if edgeNote}
-      <p class="db-note warn">{edgeNote}</p>
-    {:else if clue.how === 'photo' && !search.camera.horizon}
-      <p class="db-note">Read as from a level camera: set the horizon (H) to read it truer.</p>
+
+    {#if more}
+      <div class="lm-card-more">
+        {#if drawn}
+          <div class="lm-card-row">
+            {#if points.length && middle > 0}
+              <label class="lm-card-field" title="How far its middle stands: a new distance pushes it along its rays">
+                <span>Middle at</span>
+                <input class="input mono" type="number" min="1" max="20000" step="5" value={middle} onchange={(event) => setMiddle(event.currentTarget.value)} aria-label="Distance to its middle in metres" />
+                <span>m</span>
+              </label>
+              <span class="lm-card-pair" role="group" aria-label="Turn it about the eye">
+                <button type="button" title="Turn it a degree left about the eye (←)" aria-label="Turn left" onclick={() => search.reshape(clue.id, turnShape({ points }, -1).points)}><Icon name="rotateLeft" size={13} /></button>
+                <button type="button" title="Turn it a degree right about the eye (→)" aria-label="Turn right" onclick={() => search.reshape(clue.id, turnShape({ points }, 1).points)}><Icon name="rotateRight" size={13} /></button>
+              </span>
+            {/if}
+            <span class="lm-card-field" role="group" aria-label="How loosely it is held">
+              <span title="How loosely it is held, the halo on the plan">Held</span>
+              <label title="Its bearing, either way">
+                ±<input class="input mono" type="number" min="1" max={GIVE_BOUNDS.angle[1]} step="1" value={give.angle} onchange={(event) => setGive('angle', event.currentTarget.value)} aria-label="Bearing give in degrees" />°
+              </label>
+              <label title="Its distances, times this either way">
+                ×<input class="input mono" type="number" min="1.1" max={GIVE_BOUNDS.distance[1]} step="0.1" value={give.distance} onchange={(event) => setGive('distance', event.currentTarget.value)} aria-label="Distance give, times either way" />
+              </label>
+            </span>
+            {#if looser}
+              <span class="lm-card-floor" title="A lens picked and the horizon drawn tighten it">at best ±{Math.round(Math.max(floor.angle, give.angle))}° ×{Math.max(floor.distance, give.distance).toFixed(1)}</span>
+            {/if}
+          </div>
+          <div class="lm-card-row">
+            {#if takesEdge(clue)}
+              {#if clue.trace.edge}
+                <button type="button" class="lm-card-button" title="Set the horizon where its two edges meet" onclick={horizonFromRoad}><Icon name="horizon" size={12} />Horizon from its edges</button>
+                {#if shape?.width}<span class="lm-card-quiet">{Math.round(shape.width)} m wide</span>{/if}
+                <button type="button" class="lm-card-icon" title="Let its other edge go" aria-label="Let its other edge go" onclick={() => search.dropEdge(clue.id)}><Icon name="x" size={11} /></button>
+              {:else}
+                <button
+                  type="button"
+                  class="lm-card-button"
+                  class:on={search.edging === clue.id}
+                  aria-pressed={search.edging === clue.id}
+                  title="Draw its other edge on the photo: the two say its width and where the horizon runs"
+                  onclick={() => {
+                    search.setTool('line');
+                    search.setEdging(search.edging === clue.id ? null : clue.id);
+                  }}><Icon name="line" size={12} />Other edge</button
+                >
+              {/if}
+            {/if}
+            {#if clue.raw}
+              <label class="lm-card-check" title="Not straightened or squared">
+                <input type="checkbox" checked={!clue.smart} onchange={(event) => search.setTidy(clue.id, !event.currentTarget.checked)} />
+                <span>Keep it as drawn</span>
+              </label>
+            {/if}
+          </div>
+        {:else}
+          <div class="lm-card-row">
+            <label class="lm-card-check" title="Nothing of this kind that way: counts only where the map is complete">
+              <input type="checkbox" checked={clue.seen === false} onchange={(event) => search.updateClue(clue.id, { seen: !event.currentTarget.checked })} />
+              <span>None that way</span>
+            </label>
+          </div>
+        {/if}
+      </div>
     {/if}
+    {#if note}<p class="lm-card-note" class:warn>{note}</p>{/if}
   </div>
 {:else if search.clues.length}
-  <div class="db quiet">
-    <span class="db-note">Pick a clue to say how far and how loosely it stands.</span>
+  <div class="lm-card quiet">
+    <span class="lm-card-note">Pick a clue to say how far and how loosely it stands.</span>
   </div>
 {/if}
 
 <style>
-  .db {
+  .lm-card {
     display: flex;
+    flex: none;
     flex-direction: column;
-    gap: 7px;
-    padding: 8px 10px 9px;
+    gap: 8px;
+    padding: 9px 12px 10px;
     border-top: 1px solid var(--border);
     background: var(--bg-1);
     box-shadow: inset 3px 0 0 var(--kind, transparent);
     color: var(--text-1);
+    font-size: var(--fs-xs);
   }
-  .db.quiet {
+  .lm-card.off {
+    box-shadow: inset 3px 0 0 var(--border-strong);
+  }
+  .lm-card.quiet {
     flex-direction: row;
   }
-  .db-row {
+  .lm-card-head,
+  .lm-card-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: 6px 14px;
     min-width: 0;
   }
-  .db-gap {
+  .lm-card-head {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .lm-card-gap {
     flex: 1;
   }
-  .db-who {
+  .lm-card-kind {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
-    height: 26px;
-    padding: 0 8px 0 3px;
+    height: 28px;
+    max-width: 60%;
+    padding: 0 9px 0 3px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: transparent;
+    background: var(--bg-2);
     color: var(--kind);
     font: inherit;
     font-size: var(--fs-sm);
     cursor: pointer;
+    transition: border-color var(--motion-hover) var(--ease);
   }
-  .db-who:hover {
-    border-color: color-mix(in srgb, var(--kind) 50%, var(--border));
+  .lm-card-kind:hover {
+    border-color: color-mix(in srgb, var(--kind) 60%, var(--border));
   }
-  .db-who span:not(.db-n) {
-    color: var(--text-1);
-    font-weight: 600;
-  }
-  .db-who :global(svg[data-icon]) {
+  .lm-card-kind :global(svg[data-icon]) {
     color: var(--text-2);
   }
-  .db-n {
+  .lm-card-name {
+    overflow: hidden;
+    color: var(--text-1);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lm-card-n {
     display: grid;
+    flex: none;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     background: var(--kind);
     color: #111;
     font-size: 11px;
     font-weight: 700;
   }
-  .db-where {
+  .lm-card.off .lm-card-n {
+    background: var(--bg-3);
+    color: var(--text-2);
+  }
+  .lm-card-where {
     min-width: 0;
     overflow: hidden;
     color: var(--text-2);
-    font-size: var(--fs-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .db-from {
-    padding: 1px 7px;
-    border-radius: var(--r-sm);
-    background: var(--bg-2);
-    color: var(--text-2);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  .db-x {
-    display: grid;
-    place-items: center;
-    width: 26px;
+  .lm-card-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
     height: 26px;
+    min-width: 26px;
+    justify-content: center;
+    padding: 0 7px;
     border: none;
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--text-2);
+    font: inherit;
     cursor: pointer;
+    transition:
+      background var(--motion-hover) var(--ease),
+      color var(--motion-hover) var(--ease);
   }
-  .db-x:hover {
+  .lm-card-icon:hover {
+    color: var(--text-1);
+    background: color-mix(in srgb, var(--text-1) 7%, transparent);
+  }
+  .lm-card-icon.on {
+    color: var(--text-1);
+    background: var(--bg-3);
+  }
+  .lm-card-icon.danger:hover {
     color: var(--danger);
     background: var(--danger-soft);
   }
-  .db-field {
+  .lm-card-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-1);
+    cursor: pointer;
+    user-select: none;
+  }
+  .lm-card-field {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     color: var(--text-2);
-    font-size: var(--fs-xs);
   }
-  .db-field label {
+  .lm-card-field label {
     display: inline-flex;
     align-items: center;
     gap: 2px;
   }
-  .db-field input {
-    width: 72px;
+  .lm-card-field input {
+    width: 70px;
     height: 26px;
     padding: 2px 6px;
     font-size: var(--fs-xs);
   }
-  .db-field input.small,
-  .db-field label input {
-    width: 54px;
+  .lm-card-field label input {
+    width: 52px;
   }
-  .db-width {
-    align-self: center;
-    color: var(--text-2);
-    font-size: 11px;
+  .lm-card-more {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    animation: lm-card-in var(--motion-pop) var(--ease-out);
   }
-  .db-note.warn {
-    color: var(--warn);
+  @keyframes lm-card-in {
+    from {
+      opacity: 0;
+    }
   }
-  .db-floor {
-    color: var(--warn);
-    font-size: 11px;
-  }
-  .db-pair,
-  .db-pills,
-  .db-seg {
+  .lm-card-pair {
     display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    gap: 2px;
   }
-  .db-pair button {
+  .lm-card-pair button {
     display: grid;
     place-items: center;
     width: 28px;
     height: 26px;
     border: 1px solid var(--border);
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--text-2);
     cursor: pointer;
   }
-  .db-pair button:hover {
+  .lm-card-pair button:hover {
     color: var(--text-1);
     border-color: var(--border-strong);
   }
-  .db-pills button,
-  .db-seg button {
+  .lm-card-button {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     height: 26px;
     padding: 0 10px;
     border: 1px solid var(--border);
-    border-radius: 13px;
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--text-2);
-    font: inherit;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-    transition:
-      background var(--motion-hover) var(--ease),
-      border-color var(--motion-hover) var(--ease),
-      color var(--motion-hover) var(--ease);
-  }
-  /* the three map modes read as one choice */
-  .db-seg {
-    gap: 0;
-  }
-  .db-seg button {
-    border-radius: 0;
-  }
-  .db-seg button + button {
-    margin-left: -1px;
-  }
-  .db-seg button:first-child {
-    border-radius: 13px 0 0 13px;
-  }
-  .db-seg button:last-child {
-    border-radius: 0 13px 13px 0;
-  }
-  .db-pills button:hover,
-  .db-seg button:hover {
     color: var(--text-1);
+    font: inherit;
+    cursor: pointer;
+  }
+  .lm-card-button:hover {
     border-color: var(--border-strong);
   }
-  .db-pills button.on,
-  .db-seg button.on {
-    position: relative;
+  .lm-card-button.on {
     border-color: var(--accent);
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .db-note {
+  .lm-card-floor {
+    color: var(--warn);
+  }
+  .lm-card-quiet {
+    color: var(--text-2);
+  }
+  .lm-card-note {
     margin: 0;
     color: var(--text-3);
-    font-size: var(--fs-xs);
+  }
+  .lm-card-note.warn {
+    color: var(--warn);
   }
 </style>

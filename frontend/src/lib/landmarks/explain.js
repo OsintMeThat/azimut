@@ -142,10 +142,19 @@ function tierLines(result) {
   return lines;
 }
 
-/** A spot's heading line: "Facing 212° SW · 4 of 5", "Facing 212° SW · 4 of 5 found" for a second-kind spot. */
+/**
+ * A spot's heading line: "Facing 212° SW · 4 of 5", "Facing 212° SW · 4 of 5 found" for a second-kind spot,
+ * "Within 500 m · 4 of 4 found" for a pattern's, which no camera faces.
+ */
 export function spotTitle(spot) {
-  const facing = Number.isFinite(spot?.heading) ? `Facing ${facingLabel(spot.heading)}` : 'Facing any way';
+  const facing = placeWords(spot);
   return `${facing} · ${spot?.matched ?? 0} of ${spot?.of ?? 0}${Number.isFinite(spot?.against) ? ' found' : ''}`;
+}
+
+/** Where a place stands as a line says it: the way it faces, or for a pattern how close its things stand. */
+export function placeWords(place) {
+  if (Number.isFinite(place?.within_m)) return `Within ${place.within_m < 1000 ? `${Math.round(place.within_m)} m` : `${Math.round(place.within_m / 100) / 10} km`}`;
+  return Number.isFinite(place?.heading) ? `Facing ${facingLabel(place.heading)}` : 'Facing any way';
 }
 
 /** "the tower", "the tower and the road", "the tower, the road and the field". */
@@ -244,9 +253,38 @@ export function clueLines(spot, clues = [], units = 'metric') {
   });
 }
 
-/** Whether the map cannot tell one of a spot's clues there, so a look at the imagery would settle it. */
-export function hasUnknown(spot) {
-  return (spot?.clues ?? []).some((one) => stateOf(one) === 'unknown');
+/** The most places a top tier may hold, or the share of all places, before it is said not to narrow it yet. */
+export const WIDE_PLACES = 1000;
+export const WIDE_SHARE = 0.2;
+
+/**
+ * Whether the top tier holds too many places to narrow anything yet: over `WIDE_PLACES`, or over
+ * `WIDE_SHARE` of every place counted.
+ */
+export function wideTop(result) {
+  const lines = levelLines(result);
+  const top = lines.find((line) => line.look && line.places);
+  if (!top) return false;
+  const all = lines.reduce((sum, line) => sum + (Number(line.places) || 0), 0);
+  return top.places > WIDE_PLACES || (all > 0 && top.places / all > WIDE_SHARE && all >= 20);
+}
+
+/** Whether a spot is a pattern's: things that stand together within a distance, no camera. */
+export const isPatternSpot = (spot) => Number.isFinite(spot?.within_m);
+
+/**
+ * A pattern's pairs at a spot, as its card lists them after its things: `{ id, name, state, ok, why }`,
+ * "Worship and tower", why in the analyst's `units` or how far apart they stand.
+ */
+export function pairLines(spot, clues = [], units = 'metric') {
+  return (spot?.pairs ?? [])
+    .filter((pair) => pair?.a && pair?.b)
+    .map((pair, index) => {
+      const state = stateOf(pair);
+      const apart = Number.isFinite(pair.distance_m) ? `${distanceWords(pair.distance_m, units)} apart` : '';
+      const why = pair.why ? inUnits(pair.why, units, pair.distance_m) : apart || (state === 'found' ? 'Near enough' : 'Not near enough');
+      return { id: `pair-${index}`, name: `${capital(nameOf(pair.a, clues))} and ${nameOf(pair.b, clues)}`, state, ok: state === 'found' || state === 'checked', why, pair: true };
+    });
 }
 
 /**

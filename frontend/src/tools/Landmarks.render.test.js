@@ -8,6 +8,22 @@ import { createLandmarksState, ESTIMATE_MS, POLL_MS, RESCORE_MS } from './landma
 
 vi.mock('./landmarks/LandmarksMap.svelte', () => import('./detect/MapSurface.stub.svelte'));
 vi.mock('./landmarks/LookCloser.svelte', () => import('./landmarks/LookCloser.stub.svelte'));
+// the packs are read from the disk on the app's side: none here, unless a test keeps one
+const packs = vi.hoisted(() => ({ kept: false }));
+vi.mock('../lib/landmarks/packs.js', async (original) => ({
+  ...(await original()),
+  packsApi: {
+    lookup: vi.fn(async () =>
+      packs.kept
+        ? { listed: true, packs: [{ id: 'yemen', name: 'Yemen', state: 'kept', megabytes: 44, share: 1, tooBig: false, ageDays: 1, dataDate: '2026-11-30', progress: null, reason: '' }], says: '' }
+        : { listed: false, packs: [], says: '' }
+    ),
+    start: vi.fn(),
+    state: vi.fn(),
+    cancel: vi.fn(),
+    remove: vi.fn(async () => ({ id: 'yemen', name: 'yemen', state: 'none', megabytes: null, freedMb: 44 })),
+  },
+}));
 
 const AREA = [
   { lat: 48.1, lon: 2.5 },
@@ -117,7 +133,109 @@ describe('Landmarks', () => {
     expect(root.querySelector('.lm-result .lr')).not.toBeNull();
     // the clue is listed in the first step, with where it stands
     expect(steps(root)[0].querySelector('.lm-clue-row').textContent).toMatch(/Worship.*° left/);
-    expect(root.querySelector('.lm-file').textContent).toBe('a.jpg');
+    expect(root.querySelector('.lm-file').textContent.trim()).toBe('a.jpg');
+    expect(root.querySelector('.lm-file').getAttribute('title')).toBe('Read another photo or frame');
+  });
+
+  it('lets a fresh search go to a pattern and back, the New button letting the pattern go', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    expect(root.querySelector('[aria-label="New search"]').disabled).toBe(true);
+    root.querySelector('[aria-label="Pattern"]').click();
+    flushSync();
+    expect(state.mode).toBe('pattern');
+    expect(root.querySelector('[aria-label="New search"]').disabled).toBe(false);
+    expect(button(root, 'Add a photo')).toBeDefined();
+    // the steps speak of things, not of a photo
+    expect(steps(root)[1].textContent).toContain('where the things may stand');
+    expect(steps(root)[3].textContent).toContain('Load the map data to search for the things.');
+    root.querySelector('[aria-label="From the ground"]').click();
+    flushSync();
+    expect(state.mode).toBe('ground');
+    expect(root.querySelector('.lm-photo-empty')).not.toBeNull();
+  });
+
+  it('reads the area and the score again once a kept pack is removed', async () => {
+    packs.kept = true;
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    const changed = vi.spyOn(state, 'packChanged');
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    button(root, 'Every OpenStreetMap tag').click();
+    await settle();
+    button(root, 'Remove').click();
+    flushSync();
+    [...document.querySelectorAll('[role="alertdialog"] button')].find((b) => b.textContent.trim() === 'Remove · 44 MB').click();
+    await settle();
+    expect(changed).toHaveBeenCalledTimes(1);
+    packs.kept = false;
+  });
+
+  it('switches a clue off from its row: drawn still, faded, and scored without it at once', async () => {
+    const api = fakeApi({
+      score: vi.fn(async () => ({ of: 2, levels: [{ matched: 2, places: 3 }], spots: [], all_but_one: [], worth: [{ id: 'c1', share: 0.11 }, { id: 'c2', share: 0.4 }] })),
+    });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('worship', { click: { u: 0.4, v: 0.5 } });
+    state.addClue('tower', { click: { u: 0.6, v: 0.4 } });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    expect(api.score.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c1', 'c2']);
+    const box = root.querySelector('[aria-label="Search with clue 1, Worship"]');
+    expect(box.checked).toBe(true);
+    box.click();
+    flushSync();
+    expect(state.clues[0].off).toBe(true);
+    expect(root.querySelector('.lm-clue').classList.contains('off')).toBe(true);
+    expect(root.querySelector('.lm-clue-share').textContent).toBe('off');
+    box.click();
+    flushSync();
+    await settle(RESCORE_MS);
+    // a clue reads rare or common; its share of places is said on hover and to a reader, never a bare chance
+    const shares = [...root.querySelectorAll('.lm-clue-share')];
+    expect(shares.map((one) => one.textContent)).toEqual(['rare', 'rare']);
+    expect(shares[0].getAttribute('aria-label')).toBe('Found in 11% of places');
+    expect(root.querySelector('.lm-clue-gauge').classList.contains('rare')).toBe(true);
+    box.click();
+    flushSync();
+    expect(steps(root)[0].textContent).toContain('2 clues · 1 off');
+    await settle(RESCORE_MS);
+    expect(api.score.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c2']);
+    // it is still kept with the search
+    expect(state.body().clues.find((clue) => clue.id === 'c1').off).toBe(true);
+    state.undo();
+    flushSync();
+    expect(state.clues[0].off).toBeUndefined();
+  });
+
+  it('shows every feature of a clue’s kind on the map from its eye, read once the data is in', async () => {
+    const api = fakeApi({ features: vi.fn(async () => ({ type: 'FeatureCollection', features: [], count: 0 })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('tower', { click: { u: 0.6, v: 0.4 } });
+    flushSync();
+    const eye = root.querySelector('[aria-label="Show every Tower of the area on the map"]');
+    expect(eye.getAttribute('aria-pressed')).toBe('false');
+    // off reads as an eye not pressed, never a crossed one that would say hidden
+    expect(eye.querySelector('svg').getAttribute('data-icon')).toBe('eye');
+    expect(eye.getAttribute('title')).toBe('Shown on the map once its data is loaded');
+    eye.click();
+    flushSync();
+    expect(eye.getAttribute('aria-pressed')).toBe('true');
+    expect(api.features).not.toHaveBeenCalled();
+    expect(state.featureLayers[0].data.status).toBe('waiting');
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'tower' });
   });
 
   it('saves with Ctrl+S while it is on screen, and leaves the keys to the tool in front', async () => {
@@ -318,10 +436,60 @@ describe('Landmarks', () => {
     expect(api.above).not.toHaveBeenCalled();
   });
 
+  it('folds the eight directions into one Facing line, opened on a press', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    flushSync();
+    const facing = root.querySelector('.lm-facing');
+    expect(facing.textContent.replace(/\s+/g, ' ').trim()).toBe('Facing: any');
+    expect(facing.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('[aria-label="Which way the photo may face"][role="group"]')).toBeNull();
+    facing.click();
+    flushSync();
+    const compass = root.querySelector('[role="group"][aria-label="Which way the photo may face"]');
+    expect(compass.querySelectorAll('button')).toHaveLength(8);
+    [...compass.querySelectorAll('button')].find((one) => one.textContent === 'SW').click();
+    flushSync();
+    expect(state.facing).toEqual(['sw']);
+    facing.click();
+    flushSync();
+    expect(root.querySelector('.lm-facing').textContent.replace(/\s+/g, ' ').trim()).toBe('Facing: SW');
+  });
+
+  it('tells traced roads apart in the list by where each lies on the frame', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.05, 0.5], [0.95, 0.52]], tidy: false });
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.5, 0.05], [0.49, 0.95]], tidy: false });
+    flushSync();
+    const wheres = [...root.querySelectorAll('.lm-clue-where')].map((one) => one.textContent);
+    expect(wheres).toEqual(['left to right', 'top to bottom']);
+  });
+
+  it('gives a pattern’s photo less of the column, its line dragged apart from the plan’s', () => {
+    localStorage.removeItem('azimut.landmarks.layout');
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    const line = () => root.querySelector('.lm-hsplit');
+    expect(line().getAttribute('aria-valuenow')).toBe('52');
+    state.setMode('pattern');
+    flushSync();
+    expect(line().getAttribute('aria-valuenow')).toBe('30');
+    line().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    flushSync();
+    expect(line().getAttribute('aria-valuenow')).toBe('35');
+    state.setMode('ground');
+    flushSync();
+    expect(line().getAttribute('aria-valuenow')).toBe('52');
+  });
+
   it('puts the plan in the photo’s place, and keeps it so in this browser', () => {
     const state = createLandmarksState({ api: fakeApi() });
     const root = show(state);
-    const column = root.querySelector('[aria-label="The photo and its plan"]');
+    const column = root.querySelector('[aria-label="The photo and its plan"] .lm-panes');
     expect(column.classList.contains('swapped')).toBe(false);
     root.querySelector('[aria-label="Put the plan on top"]').click();
     flushSync();

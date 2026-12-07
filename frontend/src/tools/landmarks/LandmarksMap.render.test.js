@@ -22,7 +22,7 @@ vi.mock('../../lib/api.js', () => ({
   },
 }));
 
-/** Every surface made, in the order made: the thin tiles, the area, the ghost, the plan, the corners, the spots, the labels, the ghost's names. */
+/** Every surface made, in the order made: what the map data holds of a kind, the thin tiles, the area, the ghost, the plan, the corners, the spots, the labels, the ghost's names. */
 const surfaces = [];
 vi.mock('../../lib/map/surface.js', () => ({
   createSurface: vi.fn(() => {
@@ -31,19 +31,22 @@ vi.mock('../../lib/map/surface.js', () => ({
     return surface;
   }),
 }));
-const [TILES, OUTLINE, GHOST, PLAN, CORNERS, SPOTS, LABELS, TAGS] = [0, 1, 2, 3, 4, 5, 6, 7];
+const [FEATURES, TILES, OUTLINE, GHOST, PLAN, CORNERS, SPOTS, LABELS, TAGS] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 /** What a surface holds now: its last `set`. */
 const held = (index) => surfaces[index].set.mock.calls.at(-1)?.[0] ?? [];
 const ids = (index) => held(index).map((shape) => shape.id);
 
-vi.mock('../../lib/landmarks/heat.js', async (original) => ({ ...(await original()), heatUrl: () => 'data:image/png;base64,HEAT' }));
+vi.mock('../../lib/landmarks/heat.js', async (original) => {
+  const real = await original();
+  return { ...real, heatUrl: () => 'data:image/png;base64,HEAT', heatPixels: vi.fn(real.heatPixels) };
+});
 
 const { stubMap } = await import('./MapSurface.stub.svelte');
 const { liveProps } = await import('./MapProps.fixture.svelte.js');
 const { uiState } = await import('../../lib/state.svelte.js');
 const { default: LandmarksMap } = await import('./LandmarksMap.svelte');
 const { STATE_COLOURS } = await import('../../lib/landmarks/laid.js');
-const { LOOKS } = await import('../../lib/landmarks/heat.js');
+const { heatPixels, LOOKS } = await import('../../lib/landmarks/heat.js');
 
 /** A flat map 10,000 pixels a degree, (45, 6) in the middle of an 800 × 600 frame, north up. */
 function fakeEngine() {
@@ -248,6 +251,33 @@ describe('the area', () => {
     expect(onarea).not.toHaveBeenCalled();
   });
 
+  it('opens once with no area of its own: on the case’s last area, else where the other maps look, never the world', () => {
+    const props = showLive({ area: [], opening: { view: { lat: 13.1, lon: 43.8, zoom: 12 } } });
+    expect(engine.setView).toHaveBeenLastCalledWith({ lat: 13.1, lon: 43.8 }, 12);
+    // another map tab moving afterwards does not pull it about
+    engine.setView.mockClear();
+    props.opening = { view: { lat: 1, lon: 2, zoom: 9 } };
+    flushSync();
+    expect(engine.setView).not.toHaveBeenCalled();
+    // the case's last area, read a moment later, takes the place of the view, once
+    props.opening = { area: AREA };
+    flushSync();
+    expect(engine.fitBounds).toHaveBeenCalledTimes(1);
+    const [box] = engine.fitBounds.mock.calls[0];
+    expect([box.south, box.north].map((v) => Math.round(v * 100) / 100)).toEqual([44.99, 45.01]);
+    props.opening = { area: AREA.map((p) => ({ lat: p.lat + 1, lon: p.lon })) };
+    flushSync();
+    expect(engine.fitBounds).toHaveBeenCalledTimes(1);
+  });
+
+  it('never opens elsewhere once the analyst has moved the map by hand', () => {
+    const props = showLive({ area: [], opening: null });
+    document.querySelector('.lm').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    props.opening = { area: AREA };
+    flushSync();
+    expect(engine.fitBounds).not.toHaveBeenCalled();
+  });
+
   it('brings the map over an area that comes from elsewhere, once', () => {
     const props = showLive({ area: AREA });
     expect(engine.fitBounds).toHaveBeenCalledTimes(1);
@@ -328,6 +358,14 @@ describe('the result', () => {
     expect(text()).not.toContain('here ·');
   });
 
+  it('draws the top tier alone, and the weaker ones once asked', () => {
+    const props = showLive({ area: AREA, result: RESULT, clues: CLUES });
+    expect(heatPixels.mock.calls.at(-1)[2]).toEqual({ top: true });
+    props.weaker = true;
+    flushSync();
+    expect(heatPixels.mock.calls.at(-1)[2]).toEqual({ top: false });
+  });
+
   it('puts the heat aside to read the imagery under it, and back', () => {
     show({ area: AREA, result: RESULT, clues: CLUES });
     const toggle = document.querySelector('button[aria-label="Heat"]');
@@ -348,6 +386,13 @@ describe('the result', () => {
     expect(document.querySelector('button[aria-label="Heat"]')).toBeNull();
   });
 
+  it('names a pattern’s things in its places’ tips, with no plan to lay', () => {
+    const pattern = { ...RESULT, spots: [], all_but_one: [{ lat: 44.995, lon: 6.0, missing: 'p2', within_m: 500 }] };
+    show({ area: AREA, result: pattern, clues: [], names: [{ id: 'p1', kind: 'worship' }, { id: 'p2', kind: 'tower' }] });
+    expect(held(SPOTS)[0].tip).toBe('Matches all but the tower');
+    expect(button('Lay the plan')).toBeUndefined();
+  });
+
   it('marks the spots in their level’s colour, and a click picks one', () => {
     show({ area: AREA, result: RESULT, clues: CLUES });
     const marks = held(SPOTS);
@@ -359,6 +404,15 @@ describe('the result', () => {
     expect(onselect).toHaveBeenCalledWith('s:1');
     marks[0].onClick();
     expect(onselect).toHaveBeenCalledWith('n:0');
+  });
+
+  it('thins a spot too close on screen to a better one to a dot, its number on hover', () => {
+    const close = { ...RESULT, spots: [RESULT.spots[0], { ...RESULT.spots[1], lat: 45.005, lon: 5.9951 }] };
+    show({ area: AREA, result: close, clues: CLUES });
+    const spot = (id) => held(SPOTS).find((mark) => mark.id === id);
+    expect(spot('spot-0').className).not.toContain('thin');
+    expect(spot('spot-1').className).toContain('thin');
+    expect(spot('spot-1').html).toContain('>2</span>');
   });
 
   it('shows the spot picked: its fan, a ray to each clue found, and the band of each it did not', () => {
@@ -677,17 +731,17 @@ describe('a search from above', () => {
     expect(engine.impl.sources['landmarks-heat']).toMatchObject({ type: 'image', url: 'data:image/png;base64,HEAT' });
     engine.handlers['pointer-move']({ lat: 45.009, lon: 5.991 });
     flushSync();
-    expect(text()).toContain('Fits about as well as the best · turned 212° · 1.8 m a pixel');
+    expect(text()).toContain('Fits about as well as the best · top faces 212° SW · 1.8 m/px');
     engine.handlers['pointer-move']({ lat: 44.991, lon: 6.009 });
     flushSync();
-    expect(text()).toContain('Fits far behind the best · turned 90° · 1.2 m a pixel');
+    expect(text()).toContain('Fits far behind the best · top faces 90° E · 1.2 m/px');
   });
 
   it('marks the spots in their tiers, each with its turn', () => {
     show({ area: AREA, result: ABOVE, clues: ELEMENTS });
     const marks = held(SPOTS);
     expect(marks.map((mark) => mark.id)).toEqual(['spot-0', 'spot-1']);
-    expect(marks[0].tip).toBe('Against: the building · 1 of 2 found · turned 212°: a click shows why');
+    expect(marks[0].tip).toBe('Against: the building · 1 of 2 found · top faces 212° SW: a click shows why');
     expect(marks[0].html).toContain(`--level:${LOOKS[3].colour}`);
     expect(marks[1].html).toContain(`--level:${LOOKS[0].colour}`);
   });

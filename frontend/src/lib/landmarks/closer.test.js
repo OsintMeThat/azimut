@@ -72,9 +72,10 @@ describe('what to look for', () => {
     expect(stateOf(one, 'gone')).toBe('unknown');
   });
 
-  it('asks what the map could not tell first, then what it says against, never what it found or said none of', () => {
+  it('asks what the map could not tell first, then what it says against, then what it found, never what was said none of', () => {
     const at = spot({ r: 'against', t: 'unknown', w: 'unknown', b: 'found', f: 'checked' });
-    expect(cluesToLook(at, CLUES)).toEqual(['t', 'f', 'r']);
+    // the map can be wrong either way: what it found is confirmed too, last
+    expect(cluesToLook(at, CLUES)).toEqual(['t', 'f', 'r', 'b']);
     expect(cluesToLook(spot({}), CLUES)).toEqual(['r', 't', 'b', 'f']);
   });
 
@@ -84,7 +85,7 @@ describe('what to look for', () => {
     expect(cluesToLook(spot({ r: 'found', b: 'found' }, { ids: ['b', 'gone', 'w', 'r'] }), CLUES)).toEqual(['b', 'r']);
     expect(cluesToLook(spot({}, { ids: [] }), CLUES)).toEqual([]);
     const { body } = lookBody([spot({}, { ids: ['t'] }), spot({ t: 'found', b: 'found', f: 'found' }, { lat: 13.61 })], CLUES);
-    expect(body.spots.map((one) => one.ids)).toEqual([['t'], ['r']]);
+    expect(body.spots.map((one) => one.ids)).toEqual([['t'], ['r', 't', 'b', 'f']]);
   });
 
   it('numbers a place by its own rank, else by its place in the list', () => {
@@ -97,19 +98,21 @@ describe('what to look for', () => {
 });
 
 describe('the body asked', () => {
-  it('sends the places best first with their clues, skipping those with nothing to look for or no heading', () => {
+  it('sends the places best first with their clues, every clue found included, skipping those with nothing to look for or no heading', () => {
     const spots = [
       spot({ r: 'found', t: 'found', b: 'found', f: 'found' }),
       spot({ t: 'unknown', r: 'found', b: 'found', f: 'found' }, { lat: 13.61 }),
       spot({}, { heading: null }),
       spot({ r: 'against', t: 'found', b: 'found', f: 'found' }, { lat: 13.62 }),
+      spot({}, { lat: 13.63, ids: [] }),
     ];
     const { body, asked } = lookBody(spots, CLUES);
-    expect(asked).toEqual([1, 3]);
+    expect(asked).toEqual([0, 1, 3]);
     expect(body.clues).toBe(CLUES);
     expect(body.spots).toEqual([
-      { lat: 13.61, lon: 44.0, heading: 212, ids: ['t'] },
-      { lat: 13.62, lon: 44.0, heading: 212, ids: ['r'] },
+      { lat: 13.6, lon: 44.0, heading: 212, ids: ['r', 't', 'b', 'f'] },
+      { lat: 13.61, lon: 44.0, heading: 212, ids: ['t', 'r', 'b', 'f'] },
+      { lat: 13.62, lon: 44.0, heading: 212, ids: ['r', 't', 'b', 'f'] },
     ]);
   });
 
@@ -120,12 +123,12 @@ describe('the body asked', () => {
     expect(count).toBe(CARDS_MAX);
     expect(asked.length).toBe(CARDS_MAX / 4);
     expect(lookBody(many, CLUES, { most: 6 }).body.spots.map((one) => one.ids.length)).toEqual([4, 2]);
-    const single = Array.from({ length: 40 }, (_, i) => spot({ r: 'found', t: 'found', b: 'found' }, { lat: 13 + i / 100 }));
+    const single = Array.from({ length: 40 }, (_, i) => spot({}, { lat: 13 + i / 100, ids: ['t'] }));
     expect(lookBody(single, CLUES).asked.length).toBe(SPOTS_MAX);
   });
 
   it('asks nothing when there is nothing to look at', () => {
-    expect(lookBody([spot({ r: 'found', t: 'found', b: 'found', f: 'found' })], CLUES)).toEqual({ body: null, asked: [] });
+    expect(lookBody([spot({ r: 'found' }, { heading: null }), spot({}, { ids: ['w'] })], CLUES)).toEqual({ body: null, asked: [] });
   });
 
   it('reads the cards back onto the places asked', () => {
@@ -461,7 +464,7 @@ describe('the frame drawn', () => {
 describe('the words from above, and a match', () => {
   it('asks after the frame and says where it lies', () => {
     expect(ABOVE_QUESTION).toBe('Does the frame fit the imagery here?');
-    expect(aboveWhere(flat(), 3)).toBe('Spot 3 · top facing 30° NE · about 90 m up · 5 of 7 found');
+    expect(aboveWhere(flat(), 3)).toBe('Spot 3 · top faces 30° NE · about 90 m up · 5 of 7 found');
     expect(aboveWhere({}, 1)).toBe('Spot 1');
   });
 

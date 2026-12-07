@@ -11,8 +11,9 @@
    * nothing against first, by how many clues are found, then one against; the
    * places one clue short say whether the map holds that clue against them or
    * cannot tell, since it may be the one said wrong or missing from the map.
-   * Look closer opens the imagery where the map cannot tell, at the best spots,
-   * at one, or at the clue a place one short misses (`onlookcloser`).
+   * Look closer opens the imagery where a clue was not found (the map cannot
+   * tell, or holds against it), at the best spots, at one, or at the clue a place
+   * one short misses (`onlookcloser`); for a pattern, where each thing stands.
    *
    * A search from above (a frame seen from a drone, `result.view`) reads its heat
    * as levels of fit against the best place here, its spots by turn, scale and
@@ -28,16 +29,17 @@
   import Icon from '../../components/Icon.svelte';
   import SpotCard from './SpotCard.svelte';
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
-  import { facingLabel } from '../../lib/map/turnRing.js';
   import {
     allButOneGroups,
     checksLine,
     creditsLine,
-    hasUnknown,
+    isPatternSpot,
+    wideTop,
     levelLines,
     missingLine,
     mirrorLine,
     mirrorWarns,
+    placeWords,
     nearLook,
     ruledOutLines,
     tiered,
@@ -46,6 +48,7 @@
     unloadedLines,
   } from '../../lib/landmarks/explain.js';
   import { clearBestOf, THIN_COLOUR } from '../../lib/landmarks/heat.js';
+  import { coachHint } from '../../lib/landmarks/coach.js';
   import { aboveClearBest, decodeAboveHeat, droppedLine, fitLines, isAbove, scaleLine, unloadedKindsLine } from '../../lib/landmarks/aboveResults.js';
   import { leadAction, leadOrOpen, nearKey, readKey, spotKey } from '../../lib/landmarks/spots.js';
 
@@ -69,6 +72,11 @@
      * not given.
      */
     onlookcloser = null,
+    /** Whether the heat draws its weaker tiers, and the press that changes it. */
+    weaker = false,
+    onweaker = null,
+    /** What no lens costs each point, degrees, when none is ticked: the coach's figure (0 for a lens). */
+    lensCost = 0,
   } = $props();
 
   const picked = $derived(readKey(selected));
@@ -100,8 +108,12 @@
   const weak = $derived(Array.isArray(result?.worth) ? [] : weakLines(result));
   const unloaded = $derived(unloadedLines(result));
   const thin = $derived((result?.thin ?? []).filter((line) => typeof line === 'string' && line.trim()));
-  /** The best spots the map cannot tell everything of, or from above the best spots: what Look closer opens. */
-  const unsure = $derived((result?.spots ?? []).filter((spot) => fromAbove || hasUnknown(spot)).slice(0, CLOSER_SPOTS));
+  /** The best spots, what Look closer opens: every clue there checked by eye, those not found first. */
+  const best = $derived((result?.spots ?? []).slice(0, CLOSER_SPOTS));
+  const pattern = $derived(Number.isFinite(result?.radius_m));
+  /** The top tier holds too many places to narrow anything yet: the coach's one hint goes beside the count. */
+  const wide = $derived(!fromAbove && wideTop(result));
+  const wideHint = $derived(wide ? coachHint(result, clues, { pattern, lensCost }) : null);
   /** What the lead press says: read on every draw, so it follows the scene being geolocated. */
   const action = $derived(leadAction());
 
@@ -115,13 +127,24 @@
   {#if result}
     <div class="lr-levels" aria-label="Levels">
       <ul>
-        {#each levels as line (line.key)}
-          <li class:none={!line.places} class:lit={line.look && line.places}>
-            <i class="lr-swatch" class:hollow={!line.look || !line.places} style:--swatch={line.look?.colour ?? 'transparent'} aria-hidden="true"></i>
+        {#each levels as line, index (line.key)}
+          {@const drawn = line.look && line.places && (weaker || index === levels.findIndex((one) => one.look && one.places))}
+          <li class:none={!line.places} class:lit={drawn} class:faint={line.look && line.places && !drawn}>
+            <i class="lr-swatch" class:hollow={!drawn} style:--swatch={line.look?.colour ?? 'transparent'} aria-hidden="true"></i>
             <span>{line.text}</span>
           </li>
         {/each}
       </ul>
+      {#if onweaker && levels.filter((line) => line.look && line.places).length > 1}
+        <button type="button" class="lr-weaker" aria-pressed={weaker} onclick={() => onweaker(!weaker)} title={weaker ? 'Draw the top tier alone, the imagery showing round it' : 'Draw the weaker tiers on the map too'}
+          >{weaker ? 'Top tier only' : 'Show weaker'}</button
+        >
+      {/if}
+      {#if wide}
+        <div class="lr-wide" role="note">
+          <p><strong>These clues don’t narrow it yet:</strong> {wideHint ? wideHint.text : 'a rarer clue would.'}</p>
+        </div>
+      {/if}
       <p class="lr-say quiet">
         {fromAbove ? 'Fit against the best place here, not a probability.' : twoKinds ? 'Counts of places, not a probability.' : 'A count of clues matched, not a probability.'}
       </p>
@@ -138,12 +161,12 @@
 
     <div class="lr-head-row">
       <h4 class="lr-head">Spots</h4>
-      {#if onlookcloser && unsure.length}
+      {#if onlookcloser && best.length}
         <button
           type="button"
           class="lr-closer"
-          title={`${fromAbove ? 'Lay the frame on the imagery' : 'Check on the imagery what the map cannot tell'} at the best ${unsure.length === 1 ? 'spot' : `${unsure.length} spots`}`}
-          onclick={() => onlookcloser(unsure)}
+          title={`${fromAbove ? 'Lay the frame on the imagery' : 'Check each clue on the imagery, those not found first,'} at the best ${best.length === 1 ? 'spot' : `${best.length} spots`}`}
+          onclick={() => onlookcloser(best)}
         >
           <Icon name="zoomInset" size={12} />Look closer
         </button>
@@ -169,9 +192,16 @@
           />
         {/each}
       </ol>
+      {#if !fromAbove && result.spots.length > 1}
+        <p class="lr-say quiet">Equal places: the one holding its clues closest comes first.</p>
+      {/if}
     {:else}
       <p class="lr-say">
-        {fromAbove ? 'No place fits the layout: check the scale, or widen the area.' : 'No place stands out: loosen a clue, mark one as maybe not mapped, or widen the area.'}
+        {fromAbove
+          ? 'No place fits the layout: check the scale, or widen the area.'
+          : Number.isFinite(result?.radius_m)
+            ? 'No place stands out: tick May be missing from the map on a thing, widen the radius or the area.'
+            : 'No place stands out: loosen a clue, tick May be missing from the map on one, or widen the area.'}
       </p>
     {/if}
 
@@ -186,19 +216,21 @@
               <li class:on>
                 <button type="button" class="lr-near-row" aria-expanded={on} onclick={() => pick(nearKey(index))} title="Show this place on the map">
                   <span class="lr-near-dot" style:--swatch={nearLook(place, nearAs).colour} aria-hidden="true"></span>
-                  <span>{Number.isFinite(place.heading) ? `Facing ${facingLabel(place.heading)}` : 'Facing any way'}</span>
+                  <span>{placeWords(place)}</span>
                   <small class="mono">{fmtCoords(place.lat, place.lon)}</small>
                 </button>
                 {#if on}
                   <div class="lr-acts">
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      title="Lay the clues here to check them against the imagery"
-                      onclick={() => onlay({ lat: place.lat, lon: place.lon, heading: place.heading ?? 0 })}
-                    >
-                      <Icon name="viewCone" size={13} /> Lay the plan here
-                    </button>
+                    {#if !isPatternSpot(place)}
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        title="Lay the clues here to check them against the imagery"
+                        onclick={() => onlay({ lat: place.lat, lon: place.lon, heading: place.heading ?? 0 })}
+                      >
+                        <Icon name="viewCone" size={13} /> Lay the plan here
+                      </button>
+                    {/if}
                     {#if onlookcloser && group.state && group.missing}
                       <button
                         type="button"
@@ -296,11 +328,46 @@
   .lr-levels li:not(:first-child) {
     color: var(--text-2);
   }
+  .lr-levels li.faint {
+    color: var(--text-3);
+  }
   .lr-levels li.none {
     color: var(--text-2);
   }
   .lr-levels li.none:not(:first-child) {
     color: var(--text-3);
+  }
+  .lr-weaker {
+    justify-self: start;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: var(--fs-xs);
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .lr-weaker:hover {
+    color: var(--text-1);
+  }
+  .lr-wide {
+    padding: 7px 9px;
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--warn) 8%, transparent);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--warn) 70%, transparent);
+  }
+  .lr-wide p {
+    margin: 0;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+    line-height: 1.45;
+  }
+  .lr-wide strong {
+    color: var(--text-1);
+    font-weight: 600;
   }
   .lr-head-row {
     display: flex;

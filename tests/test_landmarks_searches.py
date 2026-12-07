@@ -183,6 +183,53 @@ def test_a_horizon_keeps_its_give_and_may_stand_far_off_the_frame(client):
     assert client.get(f"/api/cases/{cid}/landmarks/Bare").json()["camera"]["horizon"]["give"] == 0.003
 
 
+TOGETHER = {
+    "items": [{"id": "m", "tag": "amenity=place_of_worship", "kind": "worship", "at_least": 2, "mapped": "auto", "off": False},
+              {"id": "w", "kind": "water", "mapped": "maybe", "off": True},
+              {"id": "t", "kind": "tower", "mapped": "surely", "off": False}],
+    "radius_m": 400,
+    "pairs": [{"a": "m", "b": "t", "within_m": 150}],
+}
+
+
+def test_a_search_by_pattern_is_saved_and_reopened_as_it_was(client):
+    cid = _case(client)
+    # a pattern's places face nowhere: its spots carry no heading
+    summary = {"of": 4, "best": 3, "spots": [{"lat": 48.86, "lon": 2.30, "matched": 3, "against": 0, "of": 4}]}
+    saved = client.put(f"/api/cases/{cid}/landmarks/Together", json=_search(None, mode="pattern", pattern=TOGETHER,
+                                                                           summary=summary, clues=[]))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["spot"] == {"lat": 48.86, "lon": 2.30, "heading": None, "matched": 3, "against": 0, "of": 4}
+    opened = client.get(f"/api/cases/{cid}/landmarks/Together").json()
+    assert opened["mode"] == "pattern"
+    # each item read with its defaults filled in
+    items = [{"at_least": 1, **item} for item in TOGETHER["items"]]
+    assert opened["pattern"] == {**TOGETHER, "items": items, "radius_m": 400.0}
+    # saved again as it came back, it is the same search
+    back = {key: opened[key] for key in ("picture", "lens", "clues", "area", "laid", "summary", "camera", "checks", "mode",
+                                         "above", "pattern")}
+    assert client.put(f"/api/cases/{cid}/landmarks/Together", json=back).status_code == 200
+    assert client.get(f"/api/cases/{cid}/landmarks/Together").json()["pattern"] == opened["pattern"]
+    # a pattern being made, with nothing in it yet, is kept too
+    empty = {"items": [], "radius_m": 500, "pairs": []}
+    assert client.put(f"/api/cases/{cid}/landmarks/Empty", json=_search(None, mode="pattern", pattern=empty)).status_code == 200
+
+
+@pytest.mark.parametrize("pattern", [
+    {"items": [{"id": "m", "kind": "castle"}]},
+    {"items": [{"id": "m", "kind": "worship"}], "pairs": [{"a": "m", "b": "x", "within_m": 100}]},
+    {"items": [{"id": "m", "kind": "worship"}, {"id": "m", "kind": "tower"}]},
+    {"items": [{"id": "m", "kind": "water", "at_least": 3}]},
+    {"items": [], "radius_m": 1},
+    {"items": [{"id": f"i{i}", "kind": "road"} for i in range(31)]},
+    ["not", "a", "pattern"],
+])
+def test_a_pattern_kept_is_read_as_the_pattern_search_reads_it(client, pattern):
+    cid = _case(client)
+    refused = client.put(f"/api/cases/{cid}/landmarks/Together", json=_search(None, mode="pattern", pattern=pattern))
+    assert refused.status_code == 422, refused.text
+
+
 def test_a_search_kept_before_drawing_reads_back_with_no_camera_and_no_checks(client):
     cid = _case(client)
     case = Case.open(cid)
@@ -198,10 +245,10 @@ def test_a_search_kept_before_drawing_reads_back_with_no_camera_and_no_checks(cl
     opened = client.get(f"/api/cases/{cid}/landmarks/Old")
     assert opened.status_code == 200, opened.text
     assert opened.json()["camera"] is None and opened.json()["checks"] == []
-    assert opened.json()["mode"] == "ground" and opened.json()["above"] is None
+    assert opened.json()["mode"] == "ground" and opened.json()["above"] is None and opened.json()["pattern"] is None
     # and saved again as it came back, it is a search like any other
     back = {key: opened.json()[key] for key in ("picture", "lens", "clues", "area", "laid", "summary", "camera", "checks",
-                                                 "mode", "above")}
+                                                 "mode", "above", "pattern")}
     again = client.put(f"/api/cases/{cid}/landmarks/Old", json=back)
     assert again.status_code == 200, again.text
     assert again.json()["spot"]["against"] is None

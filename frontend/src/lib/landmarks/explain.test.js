@@ -8,7 +8,7 @@ import {
   cellLine,
   checksLine,
   clueLines,
-  hasUnknown,
+  wideTop,
   nearLook,
   nearState,
   nearTip,
@@ -127,6 +127,8 @@ describe('a spot', () => {
   it('heads with where it faces and how many clues it matches', () => {
     expect(spotTitle(spot)).toBe('Facing 212° SW · 4 of 5');
     expect(spotTitle({ matched: 2, of: 3 })).toBe('Facing any way · 2 of 3');
+    // a pattern's place faces no way: it says how close its things stand
+    expect(spotTitle({ matched: 4, against: 0, of: 4, within_m: 500 })).toBe('Within 500 m · 4 of 4 found');
   });
 
   it('lists every clue in the search’s order, each found or not with why', () => {
@@ -383,12 +385,13 @@ describe('a result that says what the map holds against each place', () => {
     expect(stateOf(undefined)).toBe('unknown');
   });
 
-  it('tells a spot the imagery could settle', () => {
-    expect(hasUnknown(spot)).toBe(true);
-    expect(hasUnknown({ clues: [{ id: 'c1', state: 'found' }, { id: 'c2', state: 'against' }] })).toBe(false);
-    // a first-kind spot: a clue not found is one the map cannot tell
-    expect(hasUnknown({ clues: [{ id: 'c1', ok: false }] })).toBe(true);
-    expect(hasUnknown({})).toBe(false);
+  it('says when the top tier holds too many places to narrow it yet', () => {
+    const tiers = (top, rest) => ({ of: 3, levels: [{ against: 0, matched: 3, places: top }, { against: 1, matched: 2, places: rest }] });
+    expect(wideTop(tiers(5150, 21_480))).toBe(true);
+    expect(wideTop(tiers(14, 9000))).toBe(false);
+    // a fifth of the places, even under a thousand
+    expect(wideTop(tiers(300, 600))).toBe(true);
+    expect(wideTop({ of: 3, levels: [] })).toBe(false);
   });
 
   it('groups the places one clue short by the clue and what the map says of it, nothing against first', () => {

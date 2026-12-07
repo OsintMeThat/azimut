@@ -1,6 +1,11 @@
-"""What Landmarks says of a place, clue by clue, and of its mirrored run: plain words, never a probability."""
+"""What Landmarks says of a place, clue by clue, and of its mirrored run: plain words, never a probability.
+
+A clue is named by its kind, or by its tag when it names one (`tags.phrases`: "A water tower 640 m away").
+"""
 
 from __future__ import annotations
+
+from . import tags
 
 # How each kind is named: at the head of a sentence, after "No", and as one thing of a drawn outline.
 NAMES: dict[str, tuple[str, str, str]] = {
@@ -16,7 +21,14 @@ NAMES: dict[str, tuple[str, str, str]] = {
 
 
 def _name(kind: str) -> tuple[str, str, str]:
-    return NAMES.get(kind, (kind.capitalize(), kind, kind))
+    named = NAMES.get(kind) or tags.phrases(kind)
+    return named if named is not None else (kind.capitalize(), kind, kind)
+
+
+def _reads_as(name: str) -> str:
+    """The kind a name is read as: a tag's own (`tags.Tag.reads_as`), else the name."""
+    entry = tags.described(name) if name not in NAMES and tags.valid(name) else None
+    return entry.reads_as if entry is not None else name
 
 
 def distance(metres: float) -> str:
@@ -111,11 +123,17 @@ MORE: dict[str, str] = {
 }
 
 
-def worth(kind: str, share: float) -> str:
-    """The coach: The road is found in 96% of the views: draw its bend or a junction to say more."""
+# What would tell more of a line already drawn with its shape: a bend drawn, a junction drawn.
+MORE_BENT = "draw a junction or where it ends to say more"
+MORE_JOINED = "draw another thing the photo shows to say more"
+
+
+def worth(kind: str, share: float, *, bent: bool = False, joined: bool = False) -> str:
+    """The coach: The road is found in 96% of the views: draw its bend or a junction to say more. A line
+    drawn with its bend, or meeting another, is told what is left to draw."""
     many = kind in ("buildings", "trees")
-    return (f"{_the(kind)} {'are' if many else 'is'} found in {round(100 * share)}% of the views: "
-            f"{MORE.get(kind, 'draw it closer to say more')}.")
+    more = MORE_JOINED if joined else MORE_BENT if bent else MORE.get(_reads_as(kind), "draw it closer to say more")
+    return f"{_the(kind)} {'are' if many else 'is'} found in {round(100 * share)}% of the views: {more}."
 
 
 def unknown(text: str) -> str:
@@ -131,9 +149,18 @@ def in_front(kind: str) -> str:
     return f"Another {noun} stands nearer on the map, in front of it"
 
 
-def none_drawn(kind: str, near: float, far: float) -> str:
-    """No road on the map where it is drawn, 200 m to 800 m."""
-    return f"No {_name(kind)[1]} on the map where it is drawn, {reach(near, far)}"
+def none_drawn(kind: str, near: float, far: float, *, line: bool = False, bends: int = 0) -> str:
+    """No road on the map where it is drawn, 200 m to 800 m; for a line, along it (and its bend)."""
+    if not line:
+        return f"No {_name(kind)[1]} on the map where it is drawn, {reach(near, far)}"
+    shape = "the drawn line" if not bends else "the drawn line and its bend" if bends == 1 else \
+        "the drawn line and its bends"
+    return f"No {_name(kind)[1]} on the map along {shape}, {reach(near, far)}"
+
+
+def no_junction(kind: str) -> str:
+    """Two drawn lines meet where the map has no such junction."""
+    return f"No junction of {_name(kind)[1]}s on the map where the lines are drawn meeting"
 
 
 def not_underfoot(kind: str) -> str:
@@ -161,6 +188,9 @@ PLURALS: dict[str, str] = {
 
 
 def unloaded(kind: str) -> str:
-    """Towers weren't loaded for this area: load the map data again."""
+    """Towers weren't loaded for this area: load the map data again. A tag the map data holds none of round
+    the area: No water towers in the map data round this area: it counts neither way."""
+    if kind not in PLURALS and tags.valid(kind):
+        return f"No {tags.lowered(tags.plural(kind)) if tags.described(kind) else kind} in the map data round this area: it counts neither way."
     name = PLURALS.get(kind, kind.capitalize())
     return f"{name} {'wasn' if kind == 'water' else 'weren'}'t loaded for this area: load the map data again."

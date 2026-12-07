@@ -138,14 +138,14 @@ afterEach(() => {
 });
 
 describe('Look closer', () => {
-  it('asks the route once for the clues the map could not settle, best places first', async () => {
+  it('asks the route once for every clue, those the map could not settle first, best places first', async () => {
     await show();
     expect(load).toHaveBeenCalledTimes(1);
     expect(load.mock.calls[0][0]).toEqual({
       clues: CLUES,
       spots: [
-        { lat: 13.6, lon: 44.0, heading: 212, ids: ['t'] },
-        { lat: 13.61, lon: 44.01, heading: 90, ids: ['t', 'r'] },
+        { lat: 13.6, lon: 44.0, heading: 212, ids: ['t', 'r', 'b'] },
+        { lat: 13.61, lon: 44.01, heading: 90, ids: ['t', 'r', 'b'] },
       ],
     });
   });
@@ -258,11 +258,15 @@ describe('Look closer', () => {
     expect(cards()).toHaveLength(3);
   });
 
-  it('asks nothing when the map found every clue, and says so', async () => {
+  it('confirms what the map found too, and asks nothing when no place faces a way', async () => {
     const found = SPOTS.map((spot) => ({ ...spot, clues: CLUES.map((clue) => ({ id: clue.id, state: 'found' })) }));
     await show({ spots: found });
+    expect(load.mock.calls[0][0].spots.map((one) => one.ids)).toEqual([['r', 't', 'b'], ['r', 't', 'b']]);
+    unmount(app);
+    document.body.innerHTML = '';
+    await show({ spots: SPOTS.map((spot) => ({ ...spot, heading: null })) });
     expect(load).not.toHaveBeenCalled();
-    expect(text()).toContain('Nothing to look at closer');
+    expect(text()).toContain('Nothing to look at closer: no place here faces a way.');
   });
 
   it('says what it left out and what is past the cap', async () => {
@@ -364,8 +368,8 @@ describe('Look closer from above', () => {
     expect(cards()).toHaveLength(2);
     expect(progress()).toBe('1 of 2');
     expect(text()).toContain('Does the frame fit the imagery here?');
-    expect(text()).toContain('Spot 1 · top facing 30° NE · about 90 m up · 4 of 5 found');
-    expect(text()).toContain('Spot 2, top facing 200° S');
+    expect(text()).toContain('Spot 1 · top faces 30° NE · about 90 m up · 4 of 5 found');
+    expect(text()).toContain('Spot 2, top faces 200° S');
     const laid = surfaces[0].set.mock.calls.at(-1)[0];
     expect(laid.map((shape) => shape.id)).toEqual(['casing', 'outline', 'spot']);
     expect(laid.find((shape) => shape.id === 'outline').points[0]).toEqual({ lat: ABOVE[0].frame[0][0], lon: ABOVE[0].frame[0][1] });
@@ -450,3 +454,39 @@ describe('Look closer from above', () => {
     expect(text()).toContain('no place here lays the frame on the ground');
   });
 });
+
+describe('look closer at a pattern’s places', () => {
+  const PLACES = [
+    {
+      lat: 16.18,
+      lon: 44.78,
+      matched: 1,
+      against: 0,
+      of: 2,
+      within_m: 500,
+      clues: [
+        { id: 'p1', state: 'found', at: [16.181, 44.781] },
+        { id: 'p2', state: 'unknown' },
+      ],
+    },
+  ];
+  const ITEMS = [
+    { id: 'p1', kind: 'worship' },
+    { id: 'p2', kind: 'tower' },
+  ];
+
+  it('lays a card for each thing without asking the route: one not found in a disk round the place first, one found in a box where the map has it', async () => {
+    await show({ mode: 'pattern', spots: PLACES, clues: ITEMS });
+    expect(load).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(2);
+    expect(text()).toContain('Do you see the tower in the outline?');
+    const outline = surfaces[0].set.mock.calls.at(-1)[0].find((shape) => shape.id === 'outline');
+    // a disk of the pattern's radius round the place
+    expect(outline.points).toHaveLength(36);
+    press('y');
+    expect(setCheck).toHaveBeenCalledWith(PLACES[0], 'p2', 'yes');
+    const box = surfaces[0].set.mock.calls.at(-1)[0].find((shape) => shape.id === 'outline');
+    expect(box.points).toHaveLength(4);
+  });
+});
+

@@ -75,13 +75,6 @@ export function viewOf({ camera = DEFAULT_CAMERA, fov, aspect = 16 / 9 } = {}) {
   return { aspect, lens: fov, horizon: camera.horizon, eyeHeight: camera.eye_height_m };
 }
 
-/** Whether a clue's map may miss it, as the analyst says it, one line each. */
-export const MAPPED = [
-  { id: 'auto', label: 'Auto', title: 'A miss counts only where the map is full enough' },
-  { id: 'maybe', label: 'Maybe not mapped', title: 'A miss on the map never counts against a place' },
-  { id: 'surely', label: 'Surely mapped', title: 'A miss on the map always counts against a place' },
-];
-
 /** The give the analyst set, held within the sketch's bounds. */
 export const cleanGive = sketchGive;
 
@@ -90,7 +83,8 @@ export const cleanGive = sketchGive;
 /** A trace on the photo kept light: tidied, a hand's shiver; as drawn, a pixel's. Shares of the photo. */
 function lightTrace(points, form, tidy) {
   const tolerance = tidy ? 0.003 : 0.0008;
-  const most = 64;
+  // as many as the routes take (api/landmarks.py), so a long winding trace keeps its curves
+  const most = 200;
   const out = form === 'polygon' ? simplifyRing(points, tolerance, most) : simplifyLine(points, tolerance, most);
   // the hand may run a little past the photo's edge, as far as the routes take (api/landmarks.py `TRACE_SPAN`)
   const held = (value) => Math.round(Math.min(2, Math.max(-1, value)) * 1e4) / 1e4;
@@ -127,9 +121,9 @@ function readAfresh(clue, view) {
 }
 
 /** A stroke drawn on the plan (metres) as the clue keeps it: tidied for what it is, or as drawn. */
-function planShape(form, points, kind, tidy) {
+function planShape(form, points, kind, tidy, tolerance = null) {
   const stroke = form === 'point' ? { kind: 'point', points: [points[0]] } : { kind: form, points };
-  return holdShape((tidy && smartShape(kind, stroke)) || stroke);
+  return holdShape((tidy && smartShape(kind, stroke, { tolerance })) || stroke);
 }
 
 /**
@@ -149,7 +143,7 @@ export function strokeForm(pixels, asked) {
  * plan: `stroke` in metres, tidied for its kind. `kind` is the form's until said; a line under the eye is
  * stood on (sketch `onEye`). `raw` keeps the stroke while the search is open, so the tidying can go.
  */
-export function newDrawn(clues, { how, form, stroke, kind = null, tidy = true, view = null }) {
+export function newDrawn(clues, { how, form, stroke, kind = null, tidy = true, view = null, tolerance = null }) {
   const said = kind ?? KIND_FOR_FORM[form] ?? 'tower';
   const base = { id: nextClueId(clues), kind: said, how, form, smart: tidy && form !== 'point', raw: stroke.map(([a, b]) => [a, b]), give: { ...GIVE }, mapped: 'auto', seen: true, sure: false };
   if (how === 'photo') {
@@ -157,7 +151,7 @@ export function newDrawn(clues, { how, form, stroke, kind = null, tidy = true, v
     const shape = readTrace(clue, view).shape;
     return { ...clue, on_eye: onEye(shape) };
   }
-  const shape = planShape(form, stroke, said, base.smart);
+  const shape = planShape(form, stroke, said, base.smart, tolerance);
   return shape ? { ...base, trace: null, shape, on_eye: onEye(shape) } : null;
 }
 
@@ -207,10 +201,31 @@ export const floorOf = (clue, view) => (clue.how === 'photo' && view ? groundGiv
  * keeps it). Null for a drawn clue whose trace lays nothing on the ground.
  */
 export function clueJson(clue, fov, view, { kept = false } = {}) {
-  if (!isDrawn(clue)) return clickJson(clue, fov);
+  if (!isDrawn(clue)) return withFlags(clickJson(clue, fov), clue);
   const read = clue.how === 'photo' ? readTrace(clue, view) : { shape: clue.shape, floor: null };
   if (!read.shape) return null;
-  return sketchJson({ ...clue, shape: read.shape, give: kept ? clue.give : giveSent(clue.give, read.floor) });
+  return withFlags(sketchJson({ ...clue, shape: read.shape, give: kept ? clue.give : giveSent(clue.give, read.floor) }), clue);
+}
+
+/** An OpenStreetMap tag as a clue may name it, `key=value` or `key=*` (engine/landmarks/tags.py), or null. */
+export const TAG_PATTERN = /^[A-Za-z0-9_:.-]{1,64}=(\*|[^\x00-\x1f=]{1,128})$/;
+export const cleanTag = (tag) => (typeof tag === 'string' && TAG_PATTERN.test(tag.trim()) ? tag.trim() : null);
+
+/**
+ * A clue or an element as the routes take it, with what the analyst said beside its kind: the tag it is
+ * scored on, and that it is left out of the search for now (`off`). Each rides only when said, so a clue
+ * that says neither reads as it always did.
+ */
+function withFlags(json, item) {
+  if (!json) return json;
+  const tag = cleanTag(item?.tag);
+  return { ...json, ...(tag ? { tag } : {}), ...(item?.off ? { off: true } : {}) };
+}
+
+/** What a kept clue or element said beside its kind: `{ tag, off }`, each only when said. */
+function flagsOf(json) {
+  const tag = cleanTag(json?.tag);
+  return { ...(tag ? { tag } : {}), ...(json?.off === true ? { off: true } : {}) };
 }
 
 /** How near a kept shape must lie to its trace read again to still follow the photo: metres, or a share of its distance. */
@@ -244,8 +259,9 @@ export function drawnFromJson(json, view) {
 export function cluesFromJson(list, view) {
   const out = [];
   for (const json of list ?? []) {
-    const clue = isDrawn(json) ? drawnFromJson(json, view) : clickFromJson(json);
-    if (!clue) continue;
+    const read = isDrawn(json) ? drawnFromJson(json, view) : clickFromJson(json);
+    if (!read) continue;
+    const clue = { ...read, ...flagsOf(json) };
     if (!clue.id || !/^[A-Za-z0-9_-]{1,40}$/.test(clue.id) || out.some((one) => one.id === clue.id)) clue.id = nextClueId(out);
     out.push(clue);
   }
@@ -305,14 +321,6 @@ function densify(points, samples) {
     for (let k = 1; k <= n; k += 1) out.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
   }
   return out;
-}
-
-/** The ring step a plan shows: 1, 2 or 5 times a power of ten, about four rings across `metres`. */
-export function ringStep(metres) {
-  const raw = Math.max(1, metres / 4);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  for (const k of [1, 2, 5]) if (power * k >= raw) return power * k;
-  return power * 10;
 }
 
 /** A distance as a ring says it: "50 m", "2 km", "1.5 km". */
@@ -415,6 +423,7 @@ export function elementJson(element) {
   const out = { id: element.id, kind: element.kind, shape: { kind: element.form, points: element.trace.photo.map(([u, v]) => [u, v]) } };
   if (element.form === 'line' && element.width > 0) out.width = Math.round(Math.min(WIDTH_SHARE_MAX, element.width) * 1e4) / 1e4;
   if (element.form === 'line' && element.width_m > 0) out.width_m = element.width_m;
+  if (element.off) out.off = true;
   return out;
 }
 
@@ -443,7 +452,18 @@ export function cleanAbove(json) {
     const width = finite(one.width);
     const range = pair(one.width_m);
     const widthM = finite(one.width_m) ?? (range ? Math.sqrt(range[0] * range[1]) : null);
-    elements.push({ id, kind: one.kind, how: 'frame', form, trace: { photo: points }, width: form === 'line' && width > 0 ? Math.min(WIDTH_SHARE_MAX, width) : null, width_m: form === 'line' && widthM > 0 ? Math.round(widthM * 10) / 10 : null, raw: null, smart: false });
+    elements.push({
+      id,
+      kind: one.kind,
+      how: 'frame',
+      form,
+      trace: { photo: points },
+      width: form === 'line' && width > 0 ? Math.min(WIDTH_SHARE_MAX, width) : null,
+      width_m: form === 'line' && widthM > 0 ? Math.round(widthM * 10) / 10 : null,
+      raw: null,
+      smart: false,
+      ...(one.off === true ? { off: true } : {}),
+    });
   }
   const horizon = hv !== null ? { v: Math.min(0.5, Math.max(-3, hv)), roll: Math.min(45, Math.max(-45, finite(json.horizon.roll) ?? 0)) } : null;
   return {
@@ -482,6 +502,32 @@ export function fromFileText(suggest) {
     finite(suggest?.turn?.deg) !== null ? `facing ${Math.round(suggest.turn.deg)}°` : '',
   ].filter(Boolean);
   return parts.length ? `From the file: ${parts.join(', ')}` : '';
+}
+
+/** Where a point of the frame lies, by thirds: "top left", "bottom", "middle". */
+function frameSpot([u, v]) {
+  const column = u < 1 / 3 ? 'left' : u > 2 / 3 ? 'right' : '';
+  const row = v < 1 / 3 ? 'top' : v > 2 / 3 ? 'bottom' : '';
+  return [row, column].filter(Boolean).join(' ') || 'middle';
+}
+
+/**
+ * Where an element lies on the frame, so the list tells three roads apart: a line from where it starts to
+ * where it ends ("top right to middle"), an outline where its middle is ("in the bottom left"), a width known
+ * after it ("· 6 m wide").
+ */
+export function frameWhere(element) {
+  const points = element?.trace?.photo ?? [];
+  if (!points.length) return '';
+  let said;
+  if (element.form === 'line') {
+    const [from, to] = [frameSpot(points[0]), frameSpot(points.at(-1))];
+    said = from === to ? `in the ${from}` : `${from} to ${to}`;
+  } else {
+    const middle = [points.reduce((sum, [u]) => sum + u, 0) / points.length, points.reduce((sum, [, v]) => sum + v, 0) / points.length];
+    said = `in the ${frameSpot(middle)}`;
+  }
+  return element.form === 'line' && element.width_m > 0 ? `${said} · ${element.width_m} m wide` : said;
 }
 
 /** Where an element stands, as words: "a line · 6 m wide", "an outline". */

@@ -9,6 +9,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import Plan from './Plan.svelte';
 import { createLandmarksState } from './state.svelte.js';
 import { BAND_METRES } from '../../lib/landmarks/clues.js';
+import { fromOffset, radial, toOffset } from '../../lib/landmarks/planScale.js';
 
 function fakeApi() {
   return {
@@ -19,9 +20,9 @@ function fakeApi() {
   };
 }
 
-// the field 600 × 300: the eye in its middle, the plan framing what is drawn within 128 px of it
-const EYE = { x: 300, y: 150 };
-const FRAME_PX = 128;
+// the field 600 × 300: the eye in its middle, the plan framing what is drawn within 128 px of it, the
+// near ground stretched (lib/landmarks/planScale.js)
+let EYE = { x: 300, y: 150 };
 const RAD = Math.PI / 180;
 
 let live = [];
@@ -36,6 +37,9 @@ function plan(state, props = {}) {
   const component = mount(Plan, { target, props: { search: state, ...props } });
   live.push({ component, target });
   flushSync();
+  // the eye stands in the middle, or low in the field when all is ahead of it
+  const eye = target.querySelector('.lm-eye')?.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/);
+  EYE = eye ? { x: Number(eye[1]), y: Number(eye[2]) } : { x: 300, y: 150 };
   return { root: target, field: target.querySelector('.lm-plan-field') };
 }
 
@@ -48,7 +52,20 @@ function drag(node, field, points) {
   for (const p of points.slice(1)) press(field, 'pointermove', ...p);
   press(field, 'pointerup', ...points.at(-1));
 }
+const check = (root, label) => [...root.querySelectorAll('label')].find((l) => l.textContent.trim() === label)?.querySelector('input');
 const button = (root, label) => [...root.querySelectorAll('button')].find((b) => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
+/** The plan's scale on show, as its picture says it. */
+const scaleOf = (root) => {
+  const svg = root.querySelector('.lm-plan-field svg');
+  return { k: Number(svg.getAttribute('data-k')), knee: Number(svg.getAttribute('data-knee')) };
+};
+/** Where a handle at pixel (x, y) goes for its point to stand `times` as far from the eye in metres. */
+const fartherPx = (root, [x, y], times) => {
+  const scale = scaleOf(root);
+  const [mx, my] = fromOffset({ x: x - EYE.x, y: y - EYE.y }, scale);
+  const o = toOffset([mx * times, my * times], scale);
+  return [EYE.x + o.x, EYE.y + o.y];
+};
 const translate = (node) => node.getAttribute('transform').match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
 const bearing = ([x, y]) => Math.atan2(x, y) / RAD;
 
@@ -62,22 +79,29 @@ afterEach(() => {
 });
 
 describe('the plan', () => {
-  it('waits for the first clue, its rings at round distances and its tools the photo’s but the horizon', () => {
+  it('waits for the first clue, its rings at round distances, the photo’s tools drawing on it from the bar over both', () => {
     const { root } = plan(createLandmarksState({ api: fakeApi() }));
     expect(root.textContent).toContain('Seen from above: draw here too, behind you included.');
+    // round distances, each tenfold farther about as far again out, and only the labels that fit apart
     const rings = [...root.querySelectorAll('.lm-ring-say')].map((t) => t.textContent);
-    expect(rings.slice(0, 3)).toEqual(['50 m', '100 m', '150 m']);
-    const tools = [...root.querySelectorAll('[role="toolbar"] button')].map((b) => b.getAttribute('aria-label'));
-    expect(tools).toEqual(['Point', 'Line', 'Outline', 'Smart drawing', 'Undo', 'Redo']);
-    expect(root.querySelector('.lm-eye').getAttribute('transform')).toBe(`translate(${EYE.x.toFixed(1)} ${EYE.y.toFixed(1)})`);
+    expect(rings.slice(0, 3)).toEqual(['10 m', '30 m', '100 m']);
+    const radii = [...root.querySelectorAll('.lm-ring')].map((c) => Number(c.getAttribute('r')));
+    expect(radii[2] - radii[0]).toBeCloseTo(radii[4] - radii[2], -1);
+    expect(root.querySelector('[role="toolbar"]')).toBeNull();
+    // how the photo was taken sits under it, since it lays the photo's strokes on it
+    expect(root.querySelector('[aria-label="How the photo was taken"]')).not.toBeNull();
+    // nothing drawn yet: the eye in the middle, ready for what stands behind too
+    expect(EYE).toEqual({ x: 300, y: 150 });
   });
 
   it('draws a clicked clue as a ray with its band, its dot in the middle of it, framed to fit', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.addClue('worship', { click: { u: 0.5, v: 0.4 } });
     const { root } = plan(state);
-    const s = FRAME_PX / (BAND_METRES.mid * 1.18);
-    expect(translate(root.querySelector('.lm-dot'))).toEqual([EYE.x, Number((EYE.y - BAND_METRES.mid * s).toFixed(1))]);
+    expect(translate(root.querySelector('.lm-dot'))).toEqual([EYE.x, Number((EYE.y - radial(BAND_METRES.mid, scaleOf(root))).toFixed(1))]);
+    // all of it ahead: the eye stands low, the frame holding it in the room above, with some to spare
+    expect(EYE).toEqual({ x: 300, y: 240 });
+    expect(radial(BAND_METRES.mid * 1.18, scaleOf(root))).toBeCloseTo(216, 0);
     expect(root.querySelectorAll('.lm-ray')).toHaveLength(1);
     expect(root.querySelector('.lm-wedge')).not.toBeNull();
     expect(root.querySelector('.lm-clue').getAttribute('style')).toContain('#ff7ad9');
@@ -88,13 +112,13 @@ describe('the plan', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.addClue('tower', { click: { u: 0.5, v: 0.4 } });
     const { root, field } = plan(state);
-    const s = FRAME_PX / (BAND_METRES.mid * 1.18);
     const [x, y] = translate(root.querySelector('.lm-dot'));
     press(root.querySelector('.lm-dot circle'), 'pointerdown', x, y);
-    // far off to the side: only how far along the ray it lies counts
-    press(field, 'pointermove', EYE.x + 120, EYE.y - 200 * s);
+    // off to the side: only how far along the ray it lies counts, said in true metres
+    const o = toOffset([0, 200], scaleOf(root));
+    press(field, 'pointermove', EYE.x + 6, EYE.y + o.y);
     expect(root.querySelector('.lm-saying').textContent).toBe('≈ 200 m');
-    press(field, 'pointerup', EYE.x + 120, EYE.y - 200 * s);
+    press(field, 'pointerup', EYE.x + 6, EYE.y + o.y);
     expect(state.clues[0]).toMatchObject({ band: 'near', distance_m: null });
   });
 
@@ -155,11 +179,8 @@ describe('the plan', () => {
     const { root, field } = plan(state);
     const handle = root.querySelector('[data-handle="push"]');
     const [hx, hy] = translate(handle);
-    drag(handle, field, [
-      [hx, hy],
-      [EYE.x + (hx - EYE.x) * 1.25, EYE.y + (hy - EYE.y) * 1.25],
-      [EYE.x + (hx - EYE.x) * 1.5, EYE.y + (hy - EYE.y) * 1.5],
-    ]);
+    // half as far again on the ground, wherever the stretch puts that on screen
+    drag(handle, field, [[hx, hy], fartherPx(root, [hx, hy], 1.25), fartherPx(root, [hx, hy], 1.5)]);
     const after = state.clues[0].shape.points;
     after.forEach((p, i) => {
       expect(bearing(p)).toBeCloseTo(bearing(before[i]), 1);
@@ -203,7 +224,7 @@ describe('the plan', () => {
     ]);
     expect(state.clues[0]).toMatchObject({ how: 'plan', trace: null });
     expect(state.clues[0].shape.points[0][0]).toBeGreaterThan(before[0][0]);
-    expect(root.querySelector('.lm-plan').textContent).toContain('Set on the plan');
+    expect(root.querySelector('.lm-card-where').getAttribute('title')).toContain('Set on the plan');
   });
 
   it('shows how loosely the clue picked is held, and widens it by the halo’s handle', () => {
@@ -213,10 +234,7 @@ describe('the plan', () => {
     expect(root.querySelectorAll('.lm-halo path').length).toBeGreaterThan(5);
     const handle = root.querySelector('[data-handle="give-far"]');
     const [hx, hy] = translate(handle);
-    drag(handle, field, [
-      [hx, hy],
-      [EYE.x + (hx - EYE.x) * 1.5, EYE.y + (hy - EYE.y) * 1.5],
-    ]);
+    drag(handle, field, [[hx, hy], fartherPx(root, [hx, hy], 1.5)]);
     expect(state.clues[0].give.distance).toBeCloseTo(3, 0);
     expect(state.clues[0].shape.points).toEqual([
       [0, 100],
@@ -237,14 +255,14 @@ describe('the plan', () => {
   });
 });
 
-describe('the bar under the plan', () => {
-  it('edits a clicked clue: its band, a measured distance, none that way, on the map or not', () => {
+describe('the card under the plan', () => {
+  it('edits a clicked clue: its band, a measured distance, whether the map may lack it, none that way under More', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.addClue('worship', { click: { u: 0.3, v: 0.4 } });
     const { root } = plan(state);
-    const bar = root.querySelector('.db');
-    expect(bar.textContent).toContain('Worship');
-    expect(bar.textContent).toMatch(/° left ±\d+°/);
+    const card = root.querySelector('.lm-card');
+    expect(card.textContent).toContain('Worship');
+    expect(card.textContent).toMatch(/° left ±\d+°/);
     button(root, 'Far').click();
     flushSync();
     expect(state.clues[0].band).toBe('far');
@@ -253,51 +271,153 @@ describe('the bar under the plan', () => {
     measured.dispatchEvent(new Event('change', { bubbles: true }));
     flushSync();
     expect(state.clues[0]).toMatchObject({ distance_m: 640, band: 'mid' });
-    button(root, 'None that way').click();
-    flushSync();
-    expect(state.clues[0].seen).toBe(false);
-    const modes = [...root.querySelectorAll('[aria-label="On the map?"] button')];
-    expect(modes.map((b) => b.textContent.trim())).toEqual(['Auto', 'Maybe not mapped', 'Surely mapped']);
-    expect(modes.every((b) => b.getAttribute('title'))).toBe(true);
-    modes[1].click();
+    // one box says whether the map may lack it, in place of three modes
+    const missing = check(root, 'May be missing from the map');
+    expect(missing.checked).toBe(false);
+    missing.click();
     flushSync();
     expect(state.clues[0].mapped).toBe('maybe');
-    expect(modes[1].getAttribute('aria-pressed')).toBe('true');
+    missing.click();
+    flushSync();
+    expect(state.clues[0].mapped).toBe('auto');
+    // the rest folds under More
+    expect(check(root, 'None that way')).toBeUndefined();
+    button(root, 'More').click();
+    flushSync();
+    check(root, 'None that way').click();
+    flushSync();
+    expect(state.clues[0].seen).toBe(false);
     expect(button(root, 'Sure')).toBeUndefined();
   });
 
-  it('edits a drawn line: its middle’s distance, a turn, its give, the eye standing on it, its tidying', () => {
+  it('edits a drawn line: the eye standing on it in sight, its middle’s distance, a turn and its give under More', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 100], [3, 140], [-2, 170], [0, 200]] });
     const { root } = plan(state);
+    check(root, 'I stand on it').click();
+    flushSync();
+    expect(state.clues[0].on_eye).toBe(true);
+    expect(root.querySelector('.lm-on-eye')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Distance to its middle in metres"]')).toBeNull();
+    const more = button(root, 'More');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    flushSync();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
     const middle = root.querySelector('[aria-label="Distance to its middle in metres"]');
     const was = Number(middle.value);
     middle.value = String(was * 2);
     middle.dispatchEvent(new Event('change', { bubbles: true }));
     flushSync();
-    expect(Math.hypot(...state.clues[0].shape.points[0])).toBeCloseTo(200, -1);
+    expect(Math.hypot(...state.clues[0].shape.points.at(-1))).toBeGreaterThan(300);
+    const turned = state.clues[0].shape.points.map((p) => bearing(p));
     button(root, 'Turn right').click();
     flushSync();
-    expect(bearing(state.clues[0].shape.points[0])).toBeCloseTo(1, 0);
+    state.clues[0].shape.points.forEach((p, i) => expect(bearing(p) - turned[i]).toBeCloseTo(1, 0));
     const angle = root.querySelector('[aria-label="Bearing give in degrees"]');
     angle.value = '15';
     angle.dispatchEvent(new Event('change', { bubbles: true }));
     flushSync();
     expect(state.clues[0].give.angle).toBe(15);
-    button(root, 'I stand on it').click();
-    flushSync();
-    expect(state.clues[0].on_eye).toBe(true);
-    expect(root.querySelector('.lm-on-eye')).not.toBeNull();
   });
 
-  it('takes the tidying back while the stroke is still here', () => {
+  it('keeps a stroke as drawn while it is still here, from More', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-10, -60], [9, -61], [11, -40], [-9, -39], [-10, -58]] });
     const { root } = plan(state);
-    expect(button(root, 'Tidied').getAttribute('aria-pressed')).toBe('true');
-    button(root, 'As drawn').click();
+    button(root, 'More').click();
+    flushSync();
+    const raw = check(root, 'Keep it as drawn');
+    expect(raw.checked).toBe(false);
+    raw.click();
     flushSync();
     expect(state.clues[0].smart).toBe(false);
+  });
+
+  it('names a clue by the OpenStreetMap tag it was given, and says it is off', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=water_tower' });
+    const { root } = plan(state);
+    expect(root.querySelector('.lm-card-name').textContent).toBe('Water tower');
+    state.setOff('c1', true);
+    flushSync();
+    expect(root.querySelector('.lm-card').classList.contains('off')).toBe(true);
+    expect(root.querySelector('.lm-card-note').textContent).toBe('Switched off: it stays drawn and is left out of the search.');
+    expect(root.querySelector('.lm-clue').classList.contains('off')).toBe(true);
+  });
+
+  it('shows a road under the feet and a tower over a kilometre off at once, the near ground stretched', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 } });
+    state.updateClue('c1', { distance_m: 1200 });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 5], [0, 35]], tidy: false });
+    const { root } = plan(state);
+    const pts = root.querySelector('.lm-shape-hit').getAttribute('points').split(' ').map((p) => p.split(',').map(Number));
+    // a linear plan would give the road 30 m of 1,416 over 216 px, under 5 px; stretched it is long enough to grab
+    expect(Math.abs(pts[0][1] - pts.at(-1)[1])).toBeGreaterThan(40);
+    const [, dotY] = translate(root.querySelector('.lm-dot'));
+    expect(dotY).toBeGreaterThan(12);
+    expect(EYE.y - dotY).toBeGreaterThan(150);
+  });
+
+  it('keeps the eye still while a shape is dragged behind it, and frames again once let go', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-5, 20], [5, 20], [5, 30], [-5, 30]], kind: 'field', tidy: false });
+    const { root, field } = plan(state);
+    const eyeY = () => Number(root.querySelector('.lm-eye').getAttribute('transform').match(/translate\(([-\d.]+) ([-\d.]+)\)/)[2]);
+    const before = eyeY();
+    const body = root.querySelector('.lm-shape-body');
+    const pts = body.getAttribute('points').split(' ').map((p) => p.split(',').map(Number));
+    const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
+    const cy = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
+    press(body, 'pointerdown', cx, cy);
+    const seen = [];
+    for (let k = 1; k <= 12; k += 1) {
+      press(field, 'pointermove', cx, cy + k * 12);
+      seen.push(eyeY());
+    }
+    // dragged behind the eye: the eye stays where the hand found it
+    expect(Math.min(...state.clues[0].shape.points.map((p) => p[1]))).toBeLessThan(0);
+    expect(new Set(seen)).toEqual(new Set([before]));
+    press(field, 'pointerup', cx, cy + 144);
+    expect(eyeY()).toBe(150);
+  });
+
+  it('stands the eye in the middle when something is drawn behind it', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, -40], [0, 60]], tidy: false });
+    plan(state);
+    expect(EYE).toEqual({ x: 300, y: 150 });
+  });
+
+  it('marks where the roads drawn meet', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[-40, 60], [40, 60]], tidy: false });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 0], [0, 60]], tidy: false });
+    const { root } = plan(state);
+    const marks = [...root.querySelectorAll('.lm-junction')];
+    expect(marks).toHaveLength(1);
+    expect(marks[0].textContent).toContain('T');
+  });
+
+  it('marks a junction only between lines of one kind, as the engine reads them, and none for two joined end to end', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[-40, 60], [40, 60]], tidy: false });
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 0], [0, 60]], kind: 'rail', tidy: false });
+    const { root } = plan(state);
+    expect(root.querySelectorAll('.lm-junction')).toHaveLength(0);
+    state.updateClue('c2', { kind: 'road' });
+    flushSync();
+    expect(root.querySelectorAll('.lm-junction')).toHaveLength(1);
+    // switched off, a line meets nothing
+    state.setOff('c2', true);
+    flushSync();
+    expect(root.querySelectorAll('.lm-junction')).toHaveLength(0);
+    state.setOff('c2', false);
+    state.removeClue('c2');
+    state.addDrawn({ how: 'plan', form: 'line', stroke: [[40, 60], [80, 120]], tidy: false });
+    flushSync();
+    expect(root.querySelectorAll('.lm-junction')).toHaveLength(0);
   });
 
   it('asks to pick a clue when none is, and deletes the one picked', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { lineShape } from './line.js';
 import { ringArea } from './plane.js';
 import {
   KIND_FOR_FORM,
@@ -9,7 +10,6 @@ import {
   ROAD_WIDTHS,
   simplifyArea,
   smartShape,
-  smoothRoad,
   squareBuilding,
 } from './stroke.js';
 
@@ -131,30 +131,6 @@ describe('roads', () => {
     expect(roadClass(0)).toBe('road');
     expect(roadClass(NaN)).toBe('road');
   });
-
-  it('smooths a wobbly road, keeping its two ends', () => {
-    const drawn = Array.from({ length: 80 }, (_, i) => [i * 2 + wobble(i, 0.3), 50 + wobble(i + 9, 0.3)]);
-    const out = smoothRoad(drawn);
-    expect(out.kind).toBe('line');
-    expect(out.points[0]).toEqual(drawn[0]);
-    expect(out.points.at(-1)).toEqual(drawn.at(-1));
-    expect(out.points.length).toBeLessThan(10);
-    expect(out.raw).toEqual(drawn);
-  });
-
-  it('rounds a bend rather than leaving a corner', () => {
-    const bend = [...Array.from({ length: 20 }, (_, i) => [0, i * 5]), ...Array.from({ length: 20 }, (_, i) => [i * 5 + 5, 95])];
-    const out = smoothRoad(bend);
-    // the corner at (0, 95) is cut: no point of the smooth road stands on it
-    expect(out.points.some(([x, y]) => x === 0 && y === 95)).toBe(false);
-    expect(out.points.length).toBeGreaterThan(3);
-    // and it stays close to the drawn line
-    for (const [x, y] of out.points) expect(Math.min(Math.abs(x), Math.abs(y - 95))).toBeLessThan(12);
-  });
-
-  it('needs two points', () => {
-    expect(smoothRoad([[1, 1]])).toBeNull();
-  });
 });
 
 describe('buildings', () => {
@@ -259,6 +235,23 @@ describe('the smart shape for a kind', () => {
   it("gives a road its width, a road's unless chosen", () => {
     expect(smartShape('road', { kind: 'line', points: line }).width).toBe(7);
     expect(smartShape('road', { kind: 'line', points: line }, { road: 'highway' }).width).toBe(20);
+  });
+
+  it("keeps a road's corner where it was drawn, its two ends too", () => {
+    const corner = [...Array.from({ length: 20 }, (_, i) => [wobble(i, 0.2), i * 5]), ...Array.from({ length: 20 }, (_, i) => [i * 5 + 5, 95 + wobble(i + 30, 0.2)])];
+    const out = smartShape('road', { kind: 'line', points: corner });
+    expect(out.points[0]).toEqual(corner[0]);
+    expect(out.points.at(-1)).toEqual(corner.at(-1));
+    expect(Math.min(...out.points.map(([x, y]) => Math.hypot(x, y - 95)))).toBeLessThan(1);
+    const [bend] = lineShape(out.points).bends;
+    expect(bend.angle).toBeCloseTo(90, -1);
+    expect(bend.span).toBeLessThan(2);
+  });
+
+  it('tidies with the shiver the caller knows', () => {
+    const shaky = Array.from({ length: 60 }, (_, i) => [i * 2, 40 + wobble(i, 1.5)]);
+    expect(smartShape('trees', { kind: 'line', points: shaky }, { tolerance: 0.2 }).points.length).toBeGreaterThan(10);
+    expect(smartShape('trees', { kind: 'line', points: shaky }, { tolerance: 2 }).points).toHaveLength(2);
   });
 
   it('smooths a rail or a river, without a width', () => {

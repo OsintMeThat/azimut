@@ -7,6 +7,7 @@ import {
   elementText,
   fromFile,
   fromFileText,
+  frameWhere,
   kindsFor,
   newElement,
   clueJson,
@@ -21,7 +22,6 @@ import {
   lensCost,
   newDrawn,
   redrawn,
-  ringStep,
   ringText,
   shapeOf,
   strokeForm,
@@ -204,10 +204,7 @@ describe('the plan’s marks', () => {
     expect(haloPieces([[0, 0], [0, 100]], GIVE).length).toBeGreaterThan(10);
   });
 
-  it('rings at round distances, said shortly', () => {
-    expect(ringStep(400)).toBe(100);
-    expect(ringStep(2000)).toBe(500);
-    expect(ringStep(9000)).toBe(5000);
+  it('says a ring’s distance shortly', () => {
     expect(ringText(50)).toBe('50 m');
     expect(ringText(2000)).toBe('2 km');
     expect(ringText(1500)).toBe('1.5 km');
@@ -271,5 +268,15 @@ describe('from above', () => {
     expect(fromFileText({})).toBe('');
     expect(elementText({ form: 'line', width_m: 6 })).toBe('a line · 6 m wide');
     expect(elementText({ form: 'polygon' })).toBe('an outline, traced from above');
+  });
+
+  it('says where each element lies on the frame, so three roads read apart', () => {
+    const road = (points, width_m = null) => ({ form: 'line', trace: { photo: points }, width_m });
+    expect(frameWhere(road([[0.9, 0.1], [0.5, 0.5]]))).toBe('top right to middle');
+    expect(frameWhere(road([[0.05, 0.5], [0.95, 0.52]], 6))).toBe('left to right · 6 m wide');
+    expect(frameWhere(road([[0.1, 0.9], [0.2, 0.95]]))).toBe('in the bottom left');
+    const house = { form: 'polygon', trace: { photo: [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]] } };
+    expect(frameWhere(house)).toBe('in the top left');
+    expect(frameWhere({ form: 'line', trace: { photo: [] } })).toBe('');
   });
 });

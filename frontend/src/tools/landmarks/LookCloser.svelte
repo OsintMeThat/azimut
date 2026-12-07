@@ -28,6 +28,7 @@
   import MapSurface from '../satellite/MapSurface.svelte';
   import { createImageryState, FALLBACK_PROVIDER } from '../satellite/state/imagery.svelte.js';
   import { createSurface } from '../../lib/map/surface.js';
+  import { togetherCards } from '../../lib/landmarks/together.js';
   import { api } from '../../lib/api.js';
   import { caseState, prefs } from '../../lib/state.svelte.js';
   import { along, kindColour } from '../../lib/landmarks/laid.js';
@@ -95,11 +96,12 @@
     clues: $state.snapshot(clues) ?? [],
     all: $state.snapshot(result?.spots) ?? null,
   }));
-  /** Whether the sheet looks from above, as it was opened. */
+  /** Whether the sheet looks from above, or at a pattern's places, as it was opened. */
   const above = untrack(() => mode === 'above');
-  const ask = above ? { body: null, asked: [] } : lookBody(opened.spots, opened.clues);
+  const pattern = untrack(() => mode === 'pattern');
+  const ask = above || pattern ? { body: null, asked: [] } : lookBody(opened.spots, opened.clues);
 
-  let cards = $state.raw(untrack(() => (above ? aboveCards(opened.spots) : [])));
+  let cards = $state.raw(untrack(() => (above ? aboveCards(opened.spots) : pattern ? togetherCards(opened.spots, opened.clues) : [])));
   let leftOut = $state.raw([]);
   let more = $state(0);
   let loading = $state(Boolean(ask.body));
@@ -379,7 +381,7 @@
       <p class="lc-say lc-failed" role="alert">{failed}</p>
     {:else if !cards.length}
       <p class="lc-say">
-        {above ? 'Nothing to look at closer: no place here lays the frame on the ground.' : 'Nothing to look at closer: the map found every clue at these places, or none faces a way.'}
+        {above ? 'Nothing to look at closer: no place here lays the frame on the ground.' : 'Nothing to look at closer: no place here faces a way.'}
       </p>
       {#if leftOut.length}
         <ul class="lc-left">
@@ -427,7 +429,7 @@
               <span class="lc-rank">{rank(group.at)}</span>
               <span>
                 Spot {rank(group.at)}{above
-                  ? Number.isFinite(spot?.turn) ? `, top facing ${facingLabel(spot.turn)}` : ''
+                  ? Number.isFinite(spot?.turn) ? `, top faces ${facingLabel(spot.turn)}` : ''
                   : Number.isFinite(spot?.heading) ? `, facing ${facingLabel(spot.heading)}` : ''}
               </span>
             </h4>

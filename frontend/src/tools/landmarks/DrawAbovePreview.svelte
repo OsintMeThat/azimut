@@ -6,12 +6,15 @@
    * search will try, a north arrow when the turn is known. A press on a traced thing picks it.
    *
    * Under it, what is said of the frame: how the camera looked (straight down, or oblique with its tilt
-   * or the horizon drawn), the lens, the drone's height or a scale typed, the way the frame's top faced;
-   * then the thing picked: its kind, its width on the ground for a line, its tidying, delete.
+   * or the horizon drawn) and where the scale comes from. What the analyst may know besides folds under
+   * **If you know it**, every field optional: the lens, the drone's height or a scale typed, the way the
+   * frame's top faced; it stays open while one holds a value. Then the thing picked: its kind, its width
+   * on the ground for a line, kept as drawn, delete.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import KindPicker from './KindPicker.svelte';
+  import Seg from './Seg.svelte';
   import { kindOf } from '../../lib/landmarks/clues.js';
   import { elementJson, elementText, kindsFor, VIEWS } from '../../lib/landmarks/draw.js';
   import { fitPreview, widthRho } from '../../lib/landmarks/above/pattern.js';
@@ -45,7 +48,7 @@
     (read.laid?.elements ?? []).map((laidOut) => {
       const element = search.items.find((one) => one.id === laidOut.id);
       const rho = element && read.cam ? widthRho(read.cam, elementJson(element)) : null;
-      return { ...laidOut, n: index.get(laidOut.id), colour: kindOf(laidOut.kind)?.colour, band: rho && fit ? rho * fit.scale : 0, pieces: laidOut.pieces.map((piece) => piece.map(toPx)) };
+      return { ...laidOut, n: index.get(laidOut.id), off: Boolean(element?.off), colour: kindOf(laidOut.kind)?.colour, band: rho && fit ? rho * fit.scale : 0, pieces: laidOut.pieces.map((piece) => piece.map(toPx)) };
     })
   );
 
@@ -54,6 +57,11 @@
   const bar = $derived(read.scale && fit ? rangeText((BAR_PX / fit.scale) * read.scale.low, (BAR_PX / fit.scale) * read.scale.high, units) : '');
 
   const picked = $derived(search.items.find((one) => one.id === search.focus) ?? null);
+
+  /** Whether what the analyst may know shows: asked, or something is said there. */
+  let knowing = $state(false);
+  const known = $derived(Boolean(above.lens || above.height_m || above.scale || above.turn));
+  const knowOpen = $derived(knowing || known);
 
   const number = (value) => (value === '' || value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value));
   const tilt = $derived(above.tilt_deg ?? 30);
@@ -94,7 +102,7 @@
         {#if quad}<polygon class="ap-quad" points={path(quad)} />{/if}
         {#each shown as one (one.id)}
           {@const on = one.id === search.focus}
-          <g class="ap-el" class:on style:--kind={one.colour}>
+          <g class="ap-el" class:on class:off={one.off} style:--kind={one.colour}>
             {#each one.pieces as piece, i (i)}
               {#if one.shape === 'polygon'}
                 <polygon class="ap-shape fill" data-element={one.id} points={path(piece)} />
@@ -146,16 +154,17 @@
 
   <div class="ap-bar">
     {#if search.aboveSaid}<p class="ap-said">{search.aboveSaid}</p>{/if}
-    {#if read.scale?.says?.length && !read.error}<p class="ap-note">{read.scale.says.join(' ')}</p>{/if}
     <div class="ap-row">
-      <div class="ap-seg" role="group" aria-label="How the camera looked">
-        {#each VIEWS as view (view.id)}
-          <button type="button" class:on={above.view === view.id} aria-pressed={above.view === view.id} title={view.title} onclick={() => search.setAbove(view.id === 'oblique' && above.tilt_deg === null && !above.horizon ? { view: 'oblique', tilt_deg: tilt } : { view: view.id })}>{view.label}</button>
-        {/each}
-      </div>
+      <Seg
+        label="How the camera looked"
+        size="sm"
+        options={VIEWS}
+        on={(id) => above.view === id}
+        onpick={(id) => search.setAbove(id === 'oblique' && above.tilt_deg === null && !above.horizon ? { view: 'oblique', tilt_deg: tilt } : { view: id })}
+      />
       {#if above.view === 'oblique'}
         {#if above.horizon}
-          <span class="ap-field-say" title="The tilt is read from the horizon drawn on the frame">Tilt from the horizon</span>
+          <span class="ap-quiet" title="The tilt is read from the horizon drawn on the frame">Tilt from the horizon</span>
           <button type="button" class="ap-x" title="Let the horizon go: the tilt it gave stays" aria-label="Let the horizon go" onclick={() => search.setHorizon(null)}><Icon name="x" size={11} /></button>
         {:else}
           <label class="ap-tilt" title="How far from straight down the camera looked">
@@ -176,74 +185,83 @@
           </label>
         {/if}
       {/if}
+      <span class="ap-gap"></span>
+      <button type="button" class="ap-know" class:on={knowOpen} aria-expanded={knowOpen} disabled={known} onclick={() => (knowing = !knowing)} title={known ? 'Open while something is said there' : 'The lens, the height, the scale or the way it faced, if you know them'}>
+        If you know it<Icon name={knowOpen ? 'chevronUp' : 'chevronDown'} size={11} />
+      </button>
     </div>
-    <div class="ap-row">
-      <label class="ap-in" title="The lens's width, degrees across the frame: none said, a drone's usual 70°">
-        <span>Lens</span>
-        <input class="input mono" type="number" min="5" max="150" step="1" placeholder="70" value={above.lens?.hfov_deg ?? ''} onchange={(event) => search.setAbove({ lens: number(event.currentTarget.value) ? { hfov_deg: number(event.currentTarget.value) } : null })} aria-label="Lens width in degrees" />°
-      </label>
-      <span class="ap-in" title="The drone's height over the ground, a range">
-        <span>Height</span>
-        <input class="input mono" type="number" min="1" step="5" placeholder="min" value={above.height_m?.[0] ?? ''} onchange={(event) => setRange('height_m', 0, event.currentTarget.value)} aria-label="Lowest height in metres" />–<input
-          class="input mono"
-          type="number"
-          min="1"
-          step="5"
-          placeholder="max"
-          value={above.height_m?.[1] ?? ''}
-          onchange={(event) => setRange('height_m', 1, event.currentTarget.value)}
-          aria-label="Highest height in metres"
-        />m
-      </span>
-      <span class="ap-in" title="Or the metres a pixel spans at the frame's middle, a range">
-        <span>or</span>
-        <input class="input mono" type="number" min="0.005" step="0.01" placeholder="min" value={above.scale?.metres_per_px_min ?? ''} onchange={(event) => setRange('scale', 0, event.currentTarget.value)} aria-label="Fewest metres per pixel" />–<input
-          class="input mono"
-          type="number"
-          min="0.005"
-          step="0.01"
-          placeholder="max"
-          value={above.scale?.metres_per_px_max ?? ''}
-          onchange={(event) => setRange('scale', 1, event.currentTarget.value)}
-          aria-label="Most metres per pixel"
-        />m/px
-      </span>
-      <span class="ap-in" title="The compass way the frame's top faced, give or take">
-        <span>Facing</span>
-        <input class="input mono" type="number" min="0" max="359" step="1" placeholder="any" value={above.turn?.deg ?? ''} onchange={(event) => setTurn('deg', event.currentTarget.value)} aria-label="Facing in degrees" />°
-        {#if above.turn}±<input class="input mono" type="number" min="0" max="180" step="1" value={above.turn.give_deg} onchange={(event) => setTurn('give_deg', event.currentTarget.value)} aria-label="Facing give in degrees" />°{/if}
-      </span>
-    </div>
-
-    {#if picked}
-      {@const kind = kindOf(picked.kind)}
-      <div class="ap-row ap-picked" style:--kind={kind?.colour}>
-        <button type="button" class="ap-who" onclick={askKind} title="Change what it is" aria-label="Element {index.get(picked.id)}: {kind?.label}, change what it is">
-          <span class="ap-n">{index.get(picked.id)}</span>
-          <KindGlyph kind={picked.kind} size={14} />
-          <span>{kind?.label}</span>
-          <Icon name="chevronDown" size={11} />
-        </button>
-        <span class="ap-where">{elementText(picked)}</span>
-        {#if picked.form === 'line'}
-          <label class="ap-in" title="What it measures across on the ground, if known">
-            <input class="input mono" type="number" min="0.5" max="200" step="0.5" placeholder="?" value={picked.width_m ?? ''} onchange={(event) => search.updateClue(picked.id, { width_m: number(event.currentTarget.value) })} aria-label="Width on the ground in metres" />m wide
-          </label>
-        {/if}
-        {#if picked.raw}
-          <div class="ap-seg" role="group" aria-label="Tidied or as drawn">
-            <button type="button" class:on={picked.smart} aria-pressed={picked.smart} title="Straightened or squared" onclick={() => search.setTidy(picked.id, true)}>Tidied</button>
-            <button type="button" class:on={!picked.smart} aria-pressed={!picked.smart} title="Kept as the hand drew it" onclick={() => search.setTidy(picked.id, false)}>As drawn</button>
-          </div>
-        {/if}
-        <span class="ap-gap"></span>
-        <button type="button" class="ap-x" onclick={() => search.removeClue(picked.id)} title="Delete it (Delete)" aria-label="Delete element {index.get(picked.id)}"><Icon name="trash" size={13} /></button>
+    {#if read.scale?.says?.length && !read.error}<p class="ap-note">{read.scale.says.join(' ')}</p>{/if}
+    {#if knowOpen}
+      <div class="ap-know-box" role="group" aria-label="If you know it">
+        <label class="ap-in" title="The lens's width, degrees across the frame: none said, a drone's usual 70°">
+          <span class="ap-in-name">Lens</span>
+          <input class="input mono" type="number" min="5" max="150" step="1" placeholder="70" value={above.lens?.hfov_deg ?? ''} onchange={(event) => search.setAbove({ lens: number(event.currentTarget.value) ? { hfov_deg: number(event.currentTarget.value) } : null })} aria-label="Lens width in degrees" />°
+        </label>
+        <span class="ap-in" title="The drone's height over the ground, a range">
+          <span class="ap-in-name">Height</span>
+          <input class="input mono" type="number" min="1" step="5" placeholder="min" value={above.height_m?.[0] ?? ''} onchange={(event) => setRange('height_m', 0, event.currentTarget.value)} aria-label="Lowest height in metres" />–<input
+            class="input mono"
+            type="number"
+            min="1"
+            step="5"
+            placeholder="max"
+            value={above.height_m?.[1] ?? ''}
+            onchange={(event) => setRange('height_m', 1, event.currentTarget.value)}
+            aria-label="Highest height in metres"
+          />m
+        </span>
+        <span class="ap-in" title="Or the metres a pixel spans at the frame's middle, a range">
+          <span class="ap-in-name">or scale</span>
+          <input class="input mono" type="number" min="0.005" step="0.01" placeholder="min" value={above.scale?.metres_per_px_min ?? ''} onchange={(event) => setRange('scale', 0, event.currentTarget.value)} aria-label="Fewest metres per pixel" />–<input
+            class="input mono"
+            type="number"
+            min="0.005"
+            step="0.01"
+            placeholder="max"
+            value={above.scale?.metres_per_px_max ?? ''}
+            onchange={(event) => setRange('scale', 1, event.currentTarget.value)}
+            aria-label="Most metres per pixel"
+          />m/px
+        </span>
+        <span class="ap-in" title="The compass way the frame's top faced, give or take">
+          <span class="ap-in-name">Facing</span>
+          <input class="input mono" type="number" min="0" max="359" step="1" placeholder="any" value={above.turn?.deg ?? ''} onchange={(event) => setTurn('deg', event.currentTarget.value)} aria-label="Facing in degrees" />°
+          {#if above.turn}±<input class="input mono" type="number" min="0" max="180" step="1" value={above.turn.give_deg} onchange={(event) => setTurn('give_deg', event.currentTarget.value)} aria-label="Facing give in degrees" />°{/if}
+        </span>
+        <p class="ap-quiet ap-know-say">All optional: the houses traced give the scale.</p>
       </div>
     {/if}
   </div>
 
+  {#if picked}
+    {@const kind = kindOf(picked.kind)}
+    <div class="ap-picked" class:off={picked.off} style:--kind={kind?.colour}>
+      <button type="button" class="ap-who" onclick={askKind} title="Change what it is" aria-label="Element {index.get(picked.id)}: {kind?.label}, change what it is">
+        <span class="ap-n">{index.get(picked.id)}</span>
+        <KindGlyph kind={picked.kind} size={14} />
+        <span class="ap-who-name">{kind?.label}</span>
+        <Icon name="chevronDown" size={11} />
+      </button>
+      <span class="ap-where">{elementText(picked)}</span>
+      {#if picked.form === 'line'}
+        <label class="ap-in" title="What it measures across on the ground, if known">
+          <input class="input mono" type="number" min="0.5" max="200" step="0.5" placeholder="?" value={picked.width_m ?? ''} onchange={(event) => search.updateClue(picked.id, { width_m: number(event.currentTarget.value) })} aria-label="Width on the ground in metres" />m wide
+        </label>
+      {/if}
+      {#if picked.raw}
+        <label class="ap-check" title="Not straightened or squared">
+          <input type="checkbox" checked={!picked.smart} onchange={(event) => search.setTidy(picked.id, !event.currentTarget.checked)} />
+          <span>Keep it as drawn</span>
+        </label>
+      {/if}
+      <span class="ap-gap"></span>
+      <button type="button" class="ap-x" onclick={() => search.removeClue(picked.id)} title="Delete it (Delete)" aria-label="Delete element {index.get(picked.id)}"><Icon name="trash" size={13} /></button>
+    </div>
+  {/if}
+
   {#if asking && picked}
     <KindPicker
+      bounded={false}
       x={asking.x}
       y={asking.y}
       width={outerWidth}
@@ -301,6 +319,10 @@
   }
   .ap-el:not(.on) .ap-shape {
     opacity: 0.75;
+  }
+  /* switched off: left out of the search, faint */
+  .ap-el.off {
+    opacity: 0.38;
   }
   .ap-el.on .ap-shape {
     stroke-width: 3.25;
@@ -405,21 +427,23 @@
   }
   .ap-bar {
     display: flex;
+    flex: none;
     flex-direction: column;
-    gap: 7px;
-    padding: 8px 10px 9px;
+    gap: 8px;
+    padding: 8px 12px 9px;
     border-top: 1px solid var(--border);
     background: var(--bg-1);
+    color: var(--text-2);
+    font-size: var(--fs-xs);
   }
   .ap-said {
     margin: 0;
-    color: var(--accent);
-    font-size: var(--fs-xs);
+    color: var(--text-1);
   }
-  .ap-note {
+  .ap-note,
+  .ap-quiet {
     margin: 0;
     color: var(--text-3);
-    font-size: var(--fs-xs);
   }
   .ap-row {
     display: flex;
@@ -427,46 +451,50 @@
     align-items: center;
     gap: 6px 12px;
   }
-  .ap-picked {
-    padding-top: 7px;
-    border-top: 1px solid var(--border);
-    box-shadow: inset 3px 0 0 var(--kind, transparent);
-    margin-left: -10px;
-    padding-left: 10px;
-  }
   .ap-gap {
     flex: 1;
   }
-  .ap-seg {
+  .ap-know {
     display: inline-flex;
-  }
-  .ap-seg button {
+    align-items: center;
+    gap: 6px;
     height: 26px;
-    padding: 0 10px;
-    border: 1px solid var(--border);
+    padding: 0 9px;
+    border: none;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--text-2);
     font: inherit;
-    font-size: var(--fs-xs);
     cursor: pointer;
   }
-  .ap-seg button + button {
-    margin-left: -1px;
+  .ap-know:hover:not(:disabled) {
+    color: var(--text-1);
+    background: color-mix(in srgb, var(--text-1) 7%, transparent);
   }
-  .ap-seg button:first-child {
-    border-radius: 13px 0 0 13px;
-  }
-  .ap-seg button:last-child {
-    border-radius: 0 13px 13px 0;
-  }
-  .ap-seg button:hover {
+  .ap-know.on {
     color: var(--text-1);
   }
-  .ap-seg button.on {
-    position: relative;
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
+  .ap-know:disabled {
+    cursor: default;
+  }
+  .ap-know-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 10px;
+    border-radius: var(--r-md);
+    background: var(--bg-0);
+    box-shadow: inset 0 0 0 1px var(--border);
+    animation: ap-in var(--motion-pop) var(--ease-out);
+  }
+  @keyframes ap-in {
+    from {
+      opacity: 0;
+    }
+  }
+  .ap-know-say {
+    flex-basis: 100%;
   }
   .ap-tilt,
   .ap-in {
@@ -474,7 +502,10 @@
     align-items: center;
     gap: 4px;
     color: var(--text-2);
-    font-size: var(--fs-xs);
+  }
+  .ap-in-name {
+    margin-right: 3px;
+    color: var(--text-3);
   }
   .ap-tilt input {
     width: 120px;
@@ -486,17 +517,14 @@
     padding: 2px 5px;
     font-size: var(--fs-xs);
   }
-  .ap-field-say {
-    color: var(--text-2);
-    font-size: var(--fs-xs);
-  }
   .ap-x {
     display: grid;
+    flex: none;
     place-items: center;
     width: 26px;
     height: 26px;
     border: none;
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--text-2);
     cursor: pointer;
@@ -505,37 +533,70 @@
     color: var(--danger);
     background: var(--danger-soft);
   }
+  /* the element picked, as the clue picked reads from the ground */
+  .ap-picked {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 9px 12px 10px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-1);
+    box-shadow: inset 3px 0 0 var(--kind, transparent);
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+  }
+  .ap-picked.off {
+    box-shadow: inset 3px 0 0 var(--border-strong);
+  }
   .ap-who {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
-    padding: 0 8px 0 3px;
+    height: 28px;
+    padding: 0 9px 0 3px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: transparent;
+    background: var(--bg-2);
     color: var(--kind);
     font: inherit;
     font-size: var(--fs-sm);
     cursor: pointer;
   }
-  .ap-who span:not(.ap-n) {
+  .ap-who:hover {
+    border-color: color-mix(in srgb, var(--kind) 60%, var(--border));
+  }
+  .ap-who :global(svg[data-icon]) {
+    color: var(--text-2);
+  }
+  .ap-who-name {
     color: var(--text-1);
     font-weight: 600;
   }
   .ap-n {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     background: var(--kind);
     color: #111;
     font-size: 11px;
     font-weight: 700;
   }
+  .ap-picked.off .ap-n {
+    background: var(--bg-3);
+    color: var(--text-2);
+  }
   .ap-where {
     color: var(--text-2);
-    font-size: var(--fs-xs);
+  }
+  .ap-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-1);
+    cursor: pointer;
   }
 </style>

@@ -680,7 +680,14 @@ stops making sense.
   yes to their size. They are third-party binaries parsed locally (a zip, a
   shapefile, a PMTiles archive, a GeoTIFF), an accepted risk bounded by fixed hosts and readers
   that refuse what they do not know: zip members are written by their stem only,
-  never by their path. A plate's Sentinel-2 cloudless ground reaches EOX's tile
+  never by their path. Landmarks reads an area's map data only on the analyst's press; an
+  OpenStreetMap country pack comes from Geofabrik (`download.geofabrik.de`): its list and
+  sizes are read on a press, each pack downloads on a press of its own with its size said
+  first, is checked against Geofabrik's checksum, and is parsed locally by a reader that
+  refuses a block it does not know. The list and each checksum are read over HTTPS only;
+  Geofabrik sends a pack itself over plain HTTP from its own redirect, and the checksum
+  vouches for its bytes. Packs are kept under the workspace's cache, held under a budget
+  at opening and deleted on a press. A plate's Sentinel-2 cloudless ground reaches EOX's tile
   server (`tiles.maps.eox.at`) only once the analyst picks it, through the same proxy
   as every basemap; the years it offers and their licences are answered by the app. Remote images embedded in a
   Notebook note contact their host whenever the note opens; Notebook warns

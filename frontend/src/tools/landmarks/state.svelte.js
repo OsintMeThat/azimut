@@ -32,6 +32,7 @@ import {
   cleanAbove,
   DEFAULT_TILT,
   cleanCamera,
+  cleanTag,
   cleanTool,
   clueJson,
   cluesFromJson,
@@ -40,6 +41,7 @@ import {
   fromFile,
   fromFileText,
   kindsFor,
+  lensCost as lensCostOf,
   newDrawn,
   newElement,
   redrawn,
@@ -54,6 +56,8 @@ import {
 } from '../../lib/landmarks/draw.js';
 import { camera as aboveCamera, trace as aboveTrace } from '../../lib/landmarks/above/rectify.js';
 import { onEye } from '../../lib/landmarks/sketch/clue.js';
+import { cleanFeatures, featureKey } from '../../lib/landmarks/features.js';
+import { asScored, cleanItem, cleanTogether, DEFAULT_TOGETHER, ITEMS_MAX, togetherRequest } from '../../lib/landmarks/together.js';
 import { scaleRange, toRequest } from '../../lib/landmarks/above/pattern.js';
 import { fileUrl } from '../../lib/fileUrl.js';
 import { cleanFacing } from '../../lib/horizon/find.js';
@@ -182,12 +186,17 @@ export function createLandmarksState({
   /** The plan laid by hand on the map, `{ lat, lon, heading }`. */
   let laid = $state.raw(null);
   let coverageOn = $state(false);
+  /** Whether the heat draws its weaker tiers too: off, the top tier alone, so the imagery shows. */
+  let weaker = $state(false);
   let coverage = $state.raw(null);
   /** The search's name as the header shows it, the name it is kept under, and what was kept. */
   let name = $state('');
   let bound = $state(null);
   let savedKey = $state(null);
   let list = $state.raw([]);
+  /** The area of the case's newest search that has one, `{ lat, lon }` corners, where the map opens with none of its own. */
+  let lastArea = $state.raw([]);
+  let lastAreaOf = '';
   /** The clues the result on show was scored with. */
   let scoredKey = $state('');
   /** How a stroke on the photo lands on the ground: the horizon or none (level), the eye and its height. */
@@ -196,14 +205,14 @@ export function createLandmarksState({
   let checks = $state.raw([]);
   /** The tool out ('point', 'line', 'outline', 'horizon'), or none. */
   let tool = $state(null);
-  /** Whether strokes are tidied as they are drawn. */
-  let smart = $state(true);
   /** The road whose other edge the next line drawn on the photo is, by id, or null. */
   let edging = $state(null);
   /** Whether a stroke on the photo is laid on the edges the picture shows (lib/landmarks/trace.js). */
   let magnet = $state(true);
-  /** From the ground (clues) or from above (a frame traced as a map). */
+  /** From the ground (clues), from above (a frame traced as a map), or a pattern (things that stand together, no camera). */
   let mode = $state('ground');
+  /** A pattern's things, how close they all stand and the pairs held nearer (`lib/landmarks/together.js`). */
+  let together = $state.raw(DEFAULT_TOGETHER);
   /** What is said and traced of a frame seen from above (`lib/landmarks/draw.js` `cleanAbove`). */
   let above = $state.raw(DEFAULT_ABOVE);
   /** What the picture's file says for a search from above, and what of it was taken, in a line. */
@@ -215,6 +224,10 @@ export function createLandmarksState({
   let caught = $state(null);
   /** The frame's size as a kept search says it, until the picture shows. */
   let keptFrame = $state.raw(null);
+  /** The clues whose kind or tag the map shows, by id (the eye on a clue's row): for this sitting only, not saved. */
+  let eyes = $state.raw([]);
+  /** What the map data holds of each kind or tag asked, by `${prepared}|${key}`: `{ status, …cleanFeatures }`. */
+  let featureData = $state.raw(new Map());
   /** Edits that can be taken back, and edits taken back that can be done again: `{ clues, camera }`. */
   let past = $state.raw([]);
   let future = $state.raw([]);
@@ -227,12 +240,16 @@ export function createLandmarksState({
   const fov = $derived(fovRange(lens, { aspect, file: said }));
   const areaKey = $derived(JSON.stringify(areaJson(area)));
   /** What is clicked and drawn now: the clues from the ground, the traced elements from above. */
-  const items = $derived(mode === 'above' ? above.elements : clues);
+  const items = $derived(mode === 'above' ? above.elements : mode === 'pattern' ? together.items : clues);
   const kinds = $derived(neededKinds(items));
   /** The frame's size in pixels, as a search from above reads its scale. */
   const frame = $derived(size ? { width: size.width, height: size.height } : (keptFrame ?? { width: Math.round(1000 * aspect), height: 1000 }));
-  /** The pattern a search from above sends (`lib/landmarks/above/pattern.js` `toRequest` reads it). */
+  /** The pattern a search from above keeps and lays flat (`lib/landmarks/above/pattern.js` reads it), every element in it. */
   const pattern = $derived({ ...aboveJson(above), frame });
+  /** The elements switched off: drawn, kept, left out of the search. */
+  const offIds = $derived(new Set(above.elements.filter((one) => one.off).map((one) => one.id)));
+  /** The pattern the search from above is asked with: the elements switched on. */
+  const searched = $derived(offIds.size ? { ...pattern, elements: pattern.elements.filter((one) => !offIds.has(one.id)) } : pattern);
   /**
    * The pattern laid flat, as the preview draws it and the search will read it: `{ cam, laid, scale,
    * error }`, `error` the words the engine would refuse it with (no tilt for an oblique frame, a horizon
@@ -244,7 +261,9 @@ export function createLandmarksState({
       const cam = aboveCamera(pattern);
       const laid = aboveTrace(pattern, cam);
       try {
-        return { cam, laid, scale: scaleRange(pattern, cam, laid), error: '' };
+        // the scale is read from what the search will be asked with: an element switched off says nothing
+        const on = { ...laid, elements: laid.elements.filter((one) => !offIds.has(one.id)) };
+        return { cam, laid, scale: scaleRange(searched, cam, on), error: '' };
       } catch (failure) {
         return { cam, laid, scale: null, error: above.elements.length ? failure.message : '' };
       }
@@ -261,22 +280,29 @@ export function createLandmarksState({
   const view = $derived(viewOf({ camera, fov, aspect }));
   /** The clues as the routes take them, which the score, the map and the results read. */
   const readClues = $derived(clues.map((clue) => clueJson(clue, fov, view)));
-  const sent = $derived(readClues.filter(Boolean));
+  /** The clues the score is asked with: those laying something on the ground, switched on. */
+  const sent = $derived(readClues.filter((one) => one && !one.off));
   /** The clues a stroke over the horizon lays nothing of on the ground: neither scored nor kept. */
   const skipped = $derived(clues.filter((_, i) => !readClues[i]).map((clue) => clue.id));
   /** The looks at the imagery for clues still there. */
   /** The looks at the imagery a score carries: for clues still there, or from above, the frame's own. */
   const checksSent = $derived(
-    mode === 'above' ? checks.filter((check) => check.clue === FRAME_CHECK) : checks.filter((check) => clues.some((clue) => clue.id === check.clue))
+    mode === 'above'
+      ? checks.filter((check) => check.clue === FRAME_CHECK)
+      : checks.filter((check) => items.some((one) => one.id === check.clue))
   );
   const scoreBody = $derived(
     !ready
       ? null
-      : mode === 'above'
-        ? above.elements.length && aboveRead.scale
-          ? { prepared: prepared.id, area: areaJson(area), pattern: toRequest(pattern), ...(checksSent.length ? { checks: checksSent } : {}) }
+      : mode === 'pattern'
+        ? together.items.some((one) => !one.off)
+          ? { prepared: prepared.id, area: areaJson(area), ...togetherRequest(together), ...(checksSent.length ? { checks: checksSent } : {}) }
           : null
-        : clues.length
+      : mode === 'above'
+        ? searched.elements.length && aboveRead.scale
+          ? { prepared: prepared.id, area: areaJson(area), pattern: toRequest(searched), ...(checksSent.length ? { checks: checksSent } : {}) }
+          : null
+        : sent.length
           ? {
               prepared: prepared.id,
               area: areaJson(area),
@@ -287,7 +313,7 @@ export function createLandmarksState({
           : null
   );
   /** What the analyst set, as words they chose: the file's lens landing later changes no clue of theirs. */
-  const setupKey = $derived(JSON.stringify({ picture: pictureKey(picture), at: picture?.at ?? 0, lens, facing, clues, camera, checks, mode, above: aboveJson(above), area: areaJson(area), laid }));
+  const setupKey = $derived(JSON.stringify({ picture: pictureKey(picture), at: picture?.at ?? 0, lens, facing, clues, camera, checks, mode, above: aboveJson(above), together, area: areaJson(area), laid }));
 
   let scoreTimer = null;
   let estimateTimer = null;
@@ -303,8 +329,8 @@ export function createLandmarksState({
 
   // -- edits, taken back and done again ------------------------------------------------------
 
-  const snapshot = () => ({ clues, camera, above });
-  const sameAs = (a, b) => a.clues === b.clues && a.camera === b.camera && a.above === b.above;
+  const snapshot = () => ({ clues, camera, above, together });
+  const sameAs = (a, b) => a.clues === b.clues && a.camera === b.camera && a.above === b.above && a.together === b.together;
 
   /** Before an edit: what stood is kept to go back to, unless a drag is under way (it keeps its start). */
   function record() {
@@ -317,6 +343,7 @@ export function createLandmarksState({
     clues = to.clues;
     camera = to.camera;
     above = to.above;
+    together = to.together;
     if (!items.some((one) => one.id === focus)) focus = items.at(-1)?.id ?? null;
     touched();
   }
@@ -325,6 +352,13 @@ export function createLandmarksState({
   function editAbove(elements) {
     record();
     above = { ...above, elements };
+    touched();
+  }
+
+  /** A pattern edited: kept to go back to first. */
+  function editTogether(next) {
+    record();
+    together = next;
     touched();
   }
 
@@ -454,7 +488,7 @@ export function createLandmarksState({
     inFlight = true;
     scoring = true;
     try {
-      const answer = await (body.pattern ? api.above(body) : api.score(body));
+      const answer = await (body.pattern ? api.above(body) : body.items ? api.pattern(body).then(asScored) : api.score(body));
       // the clues changed meanwhile: the next answer is theirs
       if (mine === scoreSeq && !again) {
         result = answer;
@@ -520,6 +554,8 @@ export function createLandmarksState({
       const answer = await api.prepare(area, asked.kinds);
       prepared = { ...answer, ...asked };
       coverage = null;
+      // what the map showed was the area before's
+      featureData = new Map();
       follow();
     } catch (failure) {
       loadError = failure?.message || 'The map data could not be loaded';
@@ -533,6 +569,7 @@ export function createLandmarksState({
     if (loadingEnded(prepared.state)) {
       if (LOADED.has(prepared.state)) {
         if (coverageOn) void readCoverage();
+        readFeatures();
         scheduleScore(0);
       } else if (FAILED.has(prepared.state)) loadError = prepared.error || prepared.reason || 'The map data could not be loaded';
       return;
@@ -585,11 +622,85 @@ export function createLandmarksState({
     }
   }
 
+  // -- what the map shows of a clue's kind ----------------------------------------------------
+
+  /** The kinds and tags the eyes ask for, each once, with the colour of the first clue asking: `{ key, kind, tag, colour, ids }`. */
+  const eyeLayers = $derived.by(() => {
+    const out = new Map();
+    for (const one of items) {
+      if (!eyes.includes(one.id)) continue;
+      const key = featureKey(one);
+      if (out.has(key)) out.get(key).ids.push(one.id);
+      else out.set(key, { key, kind: one.kind, tag: one.tag ?? null, ids: [one.id] });
+    }
+    return [...out.values()];
+  });
+
+  /** What a layer says while its features are on their way, and before the area's data is loaded. */
+  const READING = Object.freeze({ status: 'reading' });
+  const WAITING = Object.freeze({ status: 'waiting' });
+  /** How long an answer that is not final (a pack being read, a pack wanted) waits before it is asked again. */
+  const FEATURES_AGAIN_MS = 4000;
+
+  /**
+   * The layers the map shows: the eyes' kinds and tags with what is read of each. Built afresh only when one
+   * of those changes, so an edit to a clue (a drag, a radius step) never sends the map its features again.
+   */
+  let shownLayers = [];
+  const featureLayersNow = $derived.by(() => {
+    const next = eyeLayers.map((layer) => ({ ...layer, data: ready ? (featureData.get(`${prepared.id}|${layer.key}`) ?? READING) : WAITING }));
+    const same =
+      next.length === shownLayers.length &&
+      next.every((one, i) => one.key === shownLayers[i].key && one.data === shownLayers[i].data && one.ids.join() === shownLayers[i].ids.join());
+    if (!same) shownLayers = next;
+    return shownLayers;
+  });
+
+  function setFeatures(key, value) {
+    const next = new Map(featureData);
+    next.set(key, value);
+    featureData = next;
+  }
+
+  /**
+   * Whether an answer stands for good: features, or none on the map here. An empty answer with another word
+   * (a country pack being read, one wanted) is asked again a little later, and whenever a pack lands.
+   */
+  const finalAnswer = (read) => read.total > 0 || !read.note || /^None on the map here/i.test(read.note);
+
+  /** Reads what the eyes ask for and the loaded area holds, each once per loading unless its answer was not final. */
+  function readFeatures() {
+    if (!ready || !api.features) return;
+    const id = prepared.id;
+    for (const layer of eyeLayers) {
+      const key = `${id}|${layer.key}`;
+      const kept = featureData.get(key);
+      if (kept && (kept.status !== 'done' || kept.final)) continue;
+      if (kept && Date.now() - kept.at < FEATURES_AGAIN_MS) continue;
+      if (!kept) setFeatures(key, READING);
+      const query = layer.tag ? { tag: layer.tag } : { kind: layer.kind };
+      api.features(id, query).then(
+        (answer) => {
+          if (prepared?.id !== id) return;
+          const read = cleanFeatures(answer);
+          const final = finalAnswer(read);
+          setFeatures(key, { status: 'done', ...read, final, at: Date.now() });
+          if (!final) later(readFeatures, FEATURES_AGAIN_MS);
+        },
+        (failure) => {
+          if (prepared?.id === id) setFeatures(key, { status: 'failed', error: failure?.message || 'could not be read', features: [] });
+        }
+      );
+    }
+  }
+
   /** After anything the search depends on changed. */
   function touched({ areaMoved = false } = {}) {
     if (areaMoved && loading && prepared.key !== areaKey) void stopLoading();
     scheduleEstimate();
     scheduleScore();
+    // a kind or a tag changed under an eye is read for it
+    readFeatures();
   }
 
   // -- the photo ---------------------------------------------------------------------------
@@ -624,6 +735,7 @@ export function createLandmarksState({
       checks,
       mode,
       above: { ...aboveJson(above), frame },
+      ...(together.items.length ? { pattern: together } : {}),
       area: kept,
       laid,
       summary: summaryOf(result),
@@ -633,6 +745,8 @@ export function createLandmarksState({
   async function refresh(caseId) {
     if (!caseId) {
       list = [];
+      lastArea = [];
+      lastAreaOf = '';
       return list;
     }
     try {
@@ -641,7 +755,33 @@ export function createLandmarksState({
     } catch {
       list = [];
     }
+    void readLastArea(caseId);
     return list;
+  }
+
+  /** How many of the newest searches are read for an area, at most. */
+  const LAST_AREA_TRIES = 5;
+
+  /** The area of the newest search that has one, read from the case once the list changes (no network). */
+  async function readLastArea(caseId) {
+    const names = list.slice(0, LAST_AREA_TRIES).map((row) => row.name);
+    const key = `${caseId}|${names.join('|')}`;
+    if (key === lastAreaOf) return;
+    lastAreaOf = key;
+    for (const name of names) {
+      try {
+        const kept = await api.read(caseId, name);
+        if (lastAreaOf !== key) return;
+        const points = areaPoints(kept?.area);
+        if (points.length >= 3) {
+          lastArea = points;
+          return;
+        }
+      } catch {
+        if (lastAreaOf !== key) return;
+      }
+    }
+    lastArea = [];
   }
 
   /** A picture let go: the file this browser was reading is let go with it. */
@@ -667,11 +807,14 @@ export function createLandmarksState({
     facing = [];
     clues = [];
     focus = null;
+    eyes = [];
+    featureData = new Map();
     camera = DEFAULT_CAMERA;
     checks = [];
     edging = null;
     mode = 'ground';
     above = DEFAULT_ABOVE;
+    together = DEFAULT_TOGETHER;
     aboveMeta = null;
     aboveSaid = '';
     metaSeq += 1;
@@ -747,14 +890,24 @@ export function createLandmarksState({
     get tool() {
       return tool;
     },
-    get smart() {
-      return smart;
-    },
     get edging() {
       return edging;
     },
     get magnet() {
       return magnet;
+    },
+    /**
+     * What no lens costs each point on the photo, degrees either way, while none is ticked; 0 with one. The
+     * camera row and the coach both say this figure.
+     */
+    get lensCost() {
+      if (lens.file || lens.zoom.length) return 0;
+      const us = [];
+      for (const clue of clues) {
+        if (clue.how === 'click' && clue.click) us.push(clue.click.u);
+        if (clue.how === 'photo' && clue.trace?.photo) for (const [u] of clue.trace.photo) us.push(Math.min(1, Math.max(0, u)));
+      }
+      return lensCostOf(us, fov);
     },
     get canUndo() {
       return past.length > 0;
@@ -770,6 +923,10 @@ export function createLandmarksState({
     get above() {
       return above;
     },
+    /** A pattern: `{ items, radius_m, pairs }`. */
+    get together() {
+      return together;
+    },
     /** What is clicked and drawn now: the clues from the ground, the elements from above. */
     get items() {
       return items;
@@ -780,7 +937,7 @@ export function createLandmarksState({
     },
     /** What the map and Look closer read of what was clicked or traced: the clues as sent, or the traced elements as the route takes them. */
     get sentItems() {
-      return mode === 'above' ? pattern.elements : sent;
+      return mode === 'above' ? searched.elements : mode === 'pattern' ? togetherRequest(together).items : sent;
     },
     /**
      * Every clue in the list's order, as the coach and the results number and name them: as sent, or for
@@ -788,6 +945,7 @@ export function createLandmarksState({
      */
     get listed() {
       if (mode === 'above') return pattern.elements;
+      if (mode === 'pattern') return together.items;
       return clues.map((clue, i) => readClues[i] ?? { id: clue.id, kind: clue.kind, how: clue.how, shape: null });
     },
     /** The ids of the clues left out of the score and the save: drawn over the horizon, nothing on the ground. */
@@ -886,6 +1044,40 @@ export function createLandmarksState({
     get laid() {
       return laid;
     },
+    /** The clues whose kind or tag the map shows, by id. */
+    get eyes() {
+      return eyes;
+    },
+    /**
+     * What the map shows of the kinds and tags asked: `{ key, kind, tag, ids, data }`, `data` the features
+     * read (`{ status, features, total, truncated, source }`), or `{ status: 'waiting' }` before the map
+     * data is loaded.
+     */
+    get featureLayers() {
+      return featureLayersNow;
+    },
+    /**
+     * A country pack landed for the area, or was removed: what the map shows of a tag and the score are read
+     * again, since a tag the tiles lack reads from the pack now, or no more.
+     */
+    packChanged() {
+      featureData = new Map();
+      scoredKey = '';
+      readFeatures();
+      scheduleScore(0);
+    },
+    /** The map shows every feature of a clue's kind or tag in the area, or stops showing it. */
+    toggleEye(id) {
+      if (!items.some((one) => one.id === id)) return;
+      eyes = eyes.includes(id) ? eyes.filter((one) => one !== id) : [...eyes, id];
+      readFeatures();
+    },
+    get weaker() {
+      return weaker;
+    },
+    setWeaker(on) {
+      weaker = Boolean(on);
+    },
     get coverageOn() {
       return coverageOn;
     },
@@ -901,6 +1093,18 @@ export function createLandmarksState({
     },
     get list() {
       return list;
+    },
+    /** The area of the case's newest search, where the map opens while this one has none. */
+    get lastArea() {
+      return lastArea;
+    },
+    /**
+     * Where the map opens while this search has no area: `{ area }`, the case's last one, else `{ view }`,
+     * the camera the other map tabs share while they share one (`mapSync`), else null.
+     */
+    openingFor({ mapSync = false, mapView = null } = {}) {
+      if (lastArea.length >= 3) return { area: lastArea };
+      return mapSync && Number.isFinite(mapView?.lat) && Number.isFinite(mapView?.lon) ? { view: mapView } : null;
     },
     /** Whether what is on screen differs from what the case keeps of it. */
     get dirty() {
@@ -930,10 +1134,13 @@ export function createLandmarksState({
       letGo(before, picture);
       caseOf = caseId ?? null;
       if (!same) {
+        // a pattern needs no photo: one changed beside it keeps the pattern, its looks and its undo
+        const keeping = mode === 'pattern';
         clues = [];
-        focus = null;
+        focus = keeping ? focus : null;
+        eyes = keeping ? eyes.filter((id) => together.items.some((one) => one.id === id)) : [];
         camera = DEFAULT_CAMERA;
-        checks = [];
+        checks = keeping ? checks.filter((check) => together.items.some((one) => one.id === check.clue)) : [];
         edging = null;
         above = DEFAULT_ABOVE;
         aboveSaid = '';
@@ -944,9 +1151,16 @@ export function createLandmarksState({
           metaSeq += 1;
           aboveMeta = null;
         }
-        forget();
-        // a new photo starts with the line out: the road the eye stands on says the most, or the frame's roads from above
-        tool = picture ? 'line' : null;
+        if (keeping) {
+          // what an undo brings back is the pattern's alone: the photo before's clues and camera stay gone
+          const bare = (one) => ({ ...one, clues: [], camera: DEFAULT_CAMERA, above: DEFAULT_ABOVE });
+          past = past.map(bare);
+          future = future.map(bare);
+          gesture = null;
+        } else forget();
+        // a new photo starts with the line out (the road the eye stands on says the most, or the frame's roads
+        // from above); a pattern is not drawn, so nothing is armed there
+        tool = picture && !keeping ? 'line' : null;
         size = null;
         facts = null;
         lens = { zoom: [], file: false };
@@ -977,20 +1191,56 @@ export function createLandmarksState({
     },
 
     // -- the clues
-    /** A clue clicked on the photo (`click`), or off the frame on a `side`. */
+    // -- a pattern
+    /** A thing added to the pattern: one of the kinds, or an OpenStreetMap tag under its kind. */
+    addThing(kind, { tag = null } = {}) {
+      if (together.items.length >= ITEMS_MAX) return null;
+      // never the id a look at the imagery still names, so a new thing inherits no answer
+      const item = cleanItem({ kind, tag }, [...together.items, ...checks.map((check) => ({ id: check.clue }))]);
+      if (!item) return null;
+      editTogether({ ...together, items: [...together.items, item] });
+      focus = item.id;
+      return item;
+    },
+    /** How close everything in the pattern stands, metres. */
+    setRadius(metres) {
+      const next = cleanTogether({ ...together, radius_m: metres });
+      if (next.radius_m !== together.radius_m) editTogether({ ...together, radius_m: next.radius_m });
+    },
+    /** Two things held nearer than the rest: `{ a, b, within_m }`, added, changed (by its place) or let go (null). */
+    setPair(index, pair) {
+      const list = [...together.pairs];
+      if (pair === null) list.splice(index, 1);
+      else {
+        const next = { ...list[index], ...pair };
+        // a pair is two things: one side made the other is no change, never a pair let go unasked
+        if (!next.a || !next.b || next.a === next.b) return;
+        list[index] = next;
+      }
+      editTogether(cleanTogether({ ...together, pairs: list }));
+    },
+    addPair() {
+      const [a, b] = together.items;
+      if (!a || !b) return;
+      editTogether(cleanTogether({ ...together, pairs: [...together.pairs, { a: a.id, b: b.id, within_m: Math.min(together.radius_m, 200) }] }));
+    },
+
+    /** A clue clicked on the photo (`click`), or off the frame on a `side`, an OpenStreetMap `tag` said with it. */
     addClue(kind, at = {}) {
       if (clues.length >= MAX_CLUES) return null;
-      const clue = newClue(taken(), kind, at);
+      const tag = cleanTag(at.tag);
+      const clue = { ...newClue(taken(), kind, at), ...(tag ? { tag } : {}) };
       edit([...clues, clue]);
       focus = clue.id;
       return clue;
     },
     /**
      * A stroke drawn on the photo (`how` 'photo', `[u, v]` shares) or the plan (`how` 'plan', metres) made a
-     * clue: a 'point', a 'line' or a 'polygon', tidied when smart, its kind the one a shape is taken for
-     * unless said. A line drawn from the photo's foot near the middle is the one the eye stands on.
+     * clue: a 'point', a 'line' or a 'polygon', tidied unless `tidy` is false (Alt held), its kind the one
+     * a shape is taken for unless said. A line drawn from the photo's foot near the middle is the one the
+     * eye stands on.
      */
-    addDrawn({ how, form, stroke, kind = null, tidy = smart }) {
+    addDrawn({ how, form, stroke, kind = null, tidy = true, tag = null, tolerance = null }) {
       if (mode === 'above') {
         if (above.elements.length >= 60 || form === 'point' || !(stroke?.length >= 2)) return null;
         const element = newElement(above.elements, { form, stroke, kind, tidy, frame, view: above.view });
@@ -999,8 +1249,9 @@ export function createLandmarksState({
         return element;
       }
       if (clues.length >= MAX_CLUES || !stroke?.length) return null;
-      const clue = newDrawn(taken(), { how, form, stroke, kind, tidy, view });
-      if (!clue) return null;
+      const drawn = newDrawn(taken(), { how, form, stroke, kind, tidy, view, tolerance });
+      if (!drawn) return null;
+      const clue = cleanTag(tag) ? { ...drawn, tag: cleanTag(tag) } : drawn;
       edit([...clues, clue]);
       focus = clue.id;
       return clue;
@@ -1011,6 +1262,7 @@ export function createLandmarksState({
     },
     updateClue(id, patch) {
       if (mode === 'above') editAbove(above.elements.map((one) => (one.id === id ? patchedElement(one, patch) : one)));
+      else if (mode === 'pattern') editTogether({ ...together, items: together.items.map((one) => (one.id === id ? (cleanItem({ ...one, ...patch }, together.items.filter((other) => other.id !== id)) ?? one) : one)) });
       else edit(clues.map((clue) => (clue.id === id ? patched(clue, patch) : clue)));
     },
     /**
@@ -1077,10 +1329,28 @@ export function createLandmarksState({
       }
       edit(clues.map((clue) => (clue.id === id && clue.raw && clue.smart !== Boolean(on) ? redrawn(clue, Boolean(on)) : clue)));
     },
+    /**
+     * A clue or a traced element switched off (left out of the search, still drawn and kept) or on again:
+     * an edit an undo takes back, so the score follows at once either way.
+     */
+    setOff(id, off) {
+      if (!items.some((one) => one.id === id && Boolean(one.off) !== Boolean(off))) return;
+      const flip = (one) => {
+        if (one.id !== id) return one;
+        const next = { ...one };
+        if (off) next.off = true;
+        else delete next.off;
+        return next;
+      };
+      if (mode === 'above') editAbove(above.elements.map(flip));
+      else if (mode === 'pattern') editTogether({ ...together, items: together.items.map(flip) });
+      else edit(clues.map(flip));
+    },
     removeClue(id) {
       const at = items.findIndex((one) => one.id === id);
       if (at < 0) return;
       if (mode === 'above') editAbove(above.elements.filter((one) => one.id !== id));
+      else if (mode === 'pattern') editTogether({ ...together, items: together.items.filter((one) => one.id !== id), pairs: together.pairs.filter((pair) => pair.a !== id && pair.b !== id) });
       else edit(clues.filter((clue) => clue.id !== id));
       if (focus === id) focus = items[Math.min(at, items.length - 1)]?.id ?? null;
     },
@@ -1125,12 +1395,16 @@ export function createLandmarksState({
      * (its view, tilt, turn, height and lens), and says so in a line.
      */
     setMode(next) {
-      const now = next === 'above' ? 'above' : 'ground';
+      const now = ['above', 'pattern'].includes(next) ? next : 'ground';
       if (now === mode) return;
+      const was = mode;
       mode = now;
       focus = null;
       edging = null;
       if (now === 'above' && (tool === 'point' || !tool)) tool = 'line';
+      // a pattern is listed, not drawn
+      if (now === 'pattern') tool = null;
+      else if (was === 'pattern' && !tool && picture) tool = 'line';
       // a result answers the mode it was asked in: the other's, and any answer on its way, go
       scoreSeq += 1;
       again = false;
@@ -1154,12 +1428,9 @@ export function createLandmarksState({
     // -- the hand
     setTool(id) {
       tool = cleanTool(id);
-      // from above, everything is traced: nothing stands alone to click
-      if (mode === 'above' && tool === 'point') tool = null;
+      // from above, everything is traced: nothing stands alone to click; a pattern is not drawn at all
+      if ((mode === 'above' && tool === 'point') || mode === 'pattern') tool = null;
       if (tool !== 'line') edging = null;
-    },
-    setSmart(on) {
-      smart = Boolean(on);
     },
     setMagnet(on) {
       magnet = Boolean(on);
@@ -1276,8 +1547,9 @@ export function createLandmarksState({
       laid = kept?.laid ?? null;
       camera = cleanCamera(kept?.camera);
       checks = cleanChecks(kept?.checks);
-      mode = kept?.mode === 'above' ? 'above' : 'ground';
+      mode = ['above', 'pattern'].includes(kept?.mode) ? kept.mode : 'ground';
       above = cleanAbove(kept?.above);
+      together = cleanTogether(kept?.pattern);
       const sides = kept?.above?.frame;
       keptFrame = sides?.width > 0 && sides?.height > 0 ? { width: Math.round(sides.width), height: Math.round(sides.height) } : null;
       caseOf = caseId;

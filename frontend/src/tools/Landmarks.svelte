@@ -20,9 +20,11 @@
   import Icon from '../components/Icon.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import PhotoDialog from './horizon/PhotoDialog.svelte';
+  import DrawBar from './landmarks/DrawBar.svelte';
   import PhotoPane from './landmarks/PhotoPane.svelte';
   import Plan from './landmarks/Plan.svelte';
   import DrawAbovePreview from './landmarks/DrawAbovePreview.svelte';
+  import PatternPanel from './landmarks/PatternPanel.svelte';
   import Steps from './landmarks/Steps.svelte';
   import SearchesMenu from './landmarks/SearchesMenu.svelte';
   import LandmarksMap from './landmarks/LandmarksMap.svelte';
@@ -69,6 +71,10 @@
 
   const KEY = 'azimut.landmarks.layout';
   const STEPS_W = 340;
+  /** A pattern's photo is only looked at: it opens this share of the column, the list under it in full. */
+  const PATTERN_SPLIT = 0.3;
+  /** Pixels kept under a wide photo fitted to its column, before the line between it and the plan. */
+  const FOOT_PX = 14;
   const clamp = (value, low, high, otherwise) => (Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : otherwise);
   function remembered() {
     try {
@@ -86,6 +92,8 @@
   const start = remembered();
   let share = $state(start.share);
   let split = $state(start.split);
+  /** The line between photo and list in a pattern, dragged apart from the one over the plan. */
+  let patternSplit = $state(PATTERN_SPLIT);
   let folded = $state(start.folded);
   /** Whether the plan stands in the photo's place, the photo under it. */
   let swapped = $state(start.swapped);
@@ -97,6 +105,22 @@
   let columnHeight = $state(0);
   /** A column wide for its height lays the photo and the plan side by side. */
   const sideBySide = $derived(columnWidth > 900 && columnWidth > columnHeight * 1.3);
+  /** A pattern needs no photo: with none, its list takes the whole column. */
+  const photoShown = $derived(lm.mode !== 'pattern' || Boolean(lm.picture));
+  /**
+   * The photo's share of the column's height: the one dragged, but never taller than a wide photo is at
+   * the column's width, so the room it would leave black goes to the plan.
+   */
+  const splitNow = $derived(lm.mode === 'pattern' ? patternSplit : split);
+  const photoShare = $derived.by(() => {
+    if (sideBySide || swapped || !(lm.aspect > 0) || !(columnWidth > 0) || !(columnHeight > 0)) return splitNow;
+    // a little room under it, so a stroke begun at the photo's very foot starts on the photo, not on the line
+    return Math.min(splitNow, Math.max(0.2, (columnWidth / lm.aspect + FOOT_PX) / columnHeight));
+  });
+  function setSplit(value) {
+    if (lm.mode === 'pattern') patternSplit = clamp(value, 0.2, 0.8, patternSplit);
+    else split = clamp(value, 0.2, 0.8, split);
+  }
 
   function keep() {
     try {
@@ -124,8 +148,7 @@
   function onSplitDown(event) {
     const bounds = photoColumn.getBoundingClientRect();
     dragLine(event, (ev) => {
-      const at = sideBySide ? (ev.clientX - bounds.left) / bounds.width : (ev.clientY - bounds.top) / bounds.height;
-      split = clamp(at, 0.2, 0.8, split);
+      setSplit(sideBySide ? (ev.clientX - bounds.left) / bounds.width : (ev.clientY - bounds.top) / bounds.height);
     });
   }
   function stepKey(event, which) {
@@ -136,7 +159,7 @@
     if (!step) return;
     event.preventDefault();
     if (which === 'share') share = clamp(share + step, 0.25, 0.75, share);
-    else split = clamp(split + step, 0.2, 0.8, split);
+    else setSplit(splitNow + step);
     keep();
   }
   /** The plan takes the photo's place, and the room it had. */
@@ -350,9 +373,13 @@
         title="Left empty, the app names it on the first save"
       />
     {/if}
-    {#if lm.picture}<span class="lm-file" title={lm.picture.title}>{lm.picture.title}</span>{/if}
+    {#if lm.picture}
+      <button type="button" class="lm-file" onclick={() => (choosing = true)} title="Read another photo or frame" aria-label="Change the photo: {lm.picture.title}">
+        <Icon name="image" size={13} /><span>{lm.picture.title}</span>
+      </button>
+    {/if}
     <span class="lm-gap"></span>
-    <button type="button" class="btn btn-sm" disabled={!lm.picture && !lm.items.length && lm.area.length < 3} onclick={askNew} title="Start again from another photo" aria-label="New search">
+    <button type="button" class="btn btn-sm" disabled={!lm.picture && !lm.items.length && lm.area.length < 3 && lm.mode === 'ground'} onclick={askNew} title="Start again from another photo" aria-label="New search">
       <Icon name="plus" size={13} /><span>New</span>
     </button>
     <button
@@ -383,18 +410,18 @@
   </header>
 
   <div class="lm-cols" bind:this={columns} style:--share={share} class:folded>
-    <section
-      bind:this={photoColumn}
-      class="lm-col photo"
-      class:hidden={big === 'map'}
-      class:big={big === 'photo'}
-      class:across={sideBySide}
-      class:swapped
-      style:--split={split}
-      bind:clientWidth={columnWidth}
-      bind:clientHeight={columnHeight}
-      aria-label="The photo and its plan"
-    >
+    <section class="lm-col photo" class:hidden={big === 'map'} class:big={big === 'photo'} aria-label="The photo and its plan">
+      <DrawBar search={lm} {caseId} />
+      <div
+        bind:this={photoColumn}
+        class="lm-panes"
+        class:across={sideBySide}
+        class:swapped
+        class:alone={!photoShown}
+        style:--split={photoShare}
+        bind:clientWidth={columnWidth}
+        bind:clientHeight={columnHeight}
+      >
       <div class="lm-photo-slot">
         <PhotoPane search={lm} {caseId} units={prefs.units} onchoose={() => (choosing = true)} />
         <button
@@ -413,7 +440,7 @@
         role="separator"
         aria-orientation={sideBySide ? 'vertical' : 'horizontal'}
         aria-label="Share the room between photo and plan"
-        aria-valuenow={Math.round(split * 100)}
+        aria-valuenow={Math.round(splitNow * 100)}
         tabindex="0"
         onpointerdown={onSplitDown}
         onkeydown={(event) => stepKey(event, 'split')}
@@ -421,9 +448,12 @@
       <div class="lm-plan-slot">
         {#if lm.mode === 'above'}
           <DrawAbovePreview search={lm} units={prefs.units} onswap={swap} {swapped} />
+        {:else if lm.mode === 'pattern'}
+          <PatternPanel search={lm} onchoose={() => (choosing = true)} />
         {:else}
           <Plan search={lm} units={prefs.units} onswap={swap} {swapped} />
         {/if}
+      </div>
       </div>
     </section>
     {#if !big}
@@ -444,7 +474,9 @@
         area={lm.area}
         onarea={(points) => lm.setArea(points)}
         result={lm.result}
-        clues={lm.sentItems}
+        clues={lm.mode === 'pattern' ? [] : lm.sentItems}
+        names={lm.mode === 'pattern' ? lm.listed : []}
+        weaker={lm.weaker}
         above={lm.mode === 'above'}
         selected={lm.selected}
         onselect={(value) => lm.select(value)}
@@ -452,6 +484,8 @@
         onlaid={(value) => lm.setLaid(value)}
         coverage={lm.coverage}
         prepared={lm.prepared}
+        features={lm.featureLayers}
+        opening={lm.openingFor({ mapSync: prefs.mapSync, mapView: uiState.mapView })}
       />
       <button
         type="button"
@@ -566,11 +600,32 @@
     margin: 0;
     white-space: nowrap;
   }
+  /* the photo read, pressed to read another */
   .lm-file {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
-    overflow: hidden;
-    color: var(--text-3);
+    max-width: 320px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
     font-size: var(--fs-xs);
+    cursor: pointer;
+    transition:
+      border-color var(--motion-hover) var(--ease),
+      color var(--motion-hover) var(--ease);
+  }
+  .lm-file:hover {
+    border-color: var(--border-strong);
+    color: var(--text-1);
+  }
+  .lm-file span {
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -594,6 +649,19 @@
     flex: 0 0 calc((100% - 340px) * var(--share));
     flex-direction: column;
   }
+  .lm-panes {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* a pattern with no photo: its list alone */
+  .lm-panes.alone .lm-photo-slot,
+  .lm-panes.alone .lm-hsplit {
+    display: none;
+  }
   .lm-cols.folded .lm-col.photo {
     flex-basis: calc(100% * var(--share));
   }
@@ -610,29 +678,28 @@
     min-height: 0;
   }
   /* the plan in the photo's place: it takes the first share, the photo the rest */
-  .lm-col.photo.swapped .lm-photo-slot {
+  .lm-panes.swapped .lm-photo-slot {
     order: 3;
     flex: 1;
   }
-  .lm-col.photo.swapped .lm-hsplit {
+  .lm-panes.swapped .lm-hsplit {
     order: 2;
   }
-  .lm-col.photo.swapped .lm-plan-slot {
+  .lm-panes.swapped .lm-plan-slot {
     order: 1;
     flex: 0 0 calc((100% - 6px) * var(--split));
   }
   /* wide enough: side by side */
-  .lm-col.photo.across {
+  .lm-panes.across {
     flex-direction: row;
   }
-  .lm-col.photo.across .lm-hsplit {
-    margin: 0 -3px;
+  .lm-panes.across .lm-hsplit {
     cursor: col-resize;
-    background: linear-gradient(to right, transparent 2px, #22272e 2px 4px, transparent 4px);
+    background: linear-gradient(to right, var(--bg-1) 2px, var(--border-strong) 2px 4px, var(--bg-1) 4px);
   }
-  .lm-col.photo.across .lm-hsplit:hover,
-  .lm-col.photo.across .lm-hsplit:focus-visible {
-    background: linear-gradient(to right, transparent 2px, var(--accent) 2px 4px, transparent 4px);
+  .lm-panes.across .lm-hsplit:hover,
+  .lm-panes.across .lm-hsplit:focus-visible {
+    background: linear-gradient(to right, var(--bg-1) 2px, var(--accent) 2px 4px, var(--bg-1) 4px);
   }
   .lm-col.map {
     flex: 1;
@@ -656,12 +723,12 @@
     cursor: col-resize;
     background: linear-gradient(to right, transparent 2px, var(--border) 2px 4px, transparent 4px);
   }
+  /* a gutter of its own, so a stroke started at the photo's very foot is never taken for it */
   .lm-hsplit {
     flex: 0 0 6px;
-    margin: -3px 0;
     z-index: 5;
     cursor: row-resize;
-    background: linear-gradient(to bottom, transparent 2px, #22272e 2px 4px, transparent 4px);
+    background: linear-gradient(to bottom, var(--bg-1) 2px, var(--border-strong) 2px 4px, var(--bg-1) 4px);
   }
   .lm-vsplit:hover,
   .lm-vsplit:focus-visible {
@@ -671,7 +738,7 @@
   .lm-hsplit:hover,
   .lm-hsplit:focus-visible {
     outline: none;
-    background: linear-gradient(to bottom, transparent 2px, var(--accent) 2px 4px, transparent 4px);
+    background: linear-gradient(to bottom, var(--bg-1) 2px, var(--accent) 2px 4px, var(--bg-1) 4px);
   }
   .lm-big {
     position: absolute;

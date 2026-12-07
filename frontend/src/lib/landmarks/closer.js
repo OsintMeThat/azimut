@@ -67,13 +67,13 @@ export function stateOf(spot, id) {
   return said.ok ? 'found' : 'unknown';
 }
 
-/** The order clues are asked in at a place: what the map could not say first, then what it says against. */
-const ASKED_FIRST = { unknown: 0, checked: 0, against: 1 };
+/** The order clues are asked in at a place: what the map could not say first, then what it says against, then what it found. */
+const ASKED_FIRST = { unknown: 0, checked: 0, against: 1, found: 2 };
 
 /**
- * The clues to look for at a place, ids in the order they are asked: every clue said seen that the map
- * did not find there, those it could not tell first, then those it says against (the map can be wrong
- * there too). A clue already checked stays, so its answer can be read and changed.
+ * The clues to look for at a place, ids in the order they are asked: every clue said seen, those the map
+ * could not tell first, then those it says against, then those it found (the map can be wrong either way:
+ * confirm, don't just trust it). A clue already checked stays, so its answer can be read and changed.
  *
  * A place opened on given clues (`spot.ids`, a place one clue short asked about the clue it misses) asks
  * those alone, in that order, whatever the map said there: such a place carries no states of its own.
@@ -577,10 +577,10 @@ export function frameLayer(engine, { id = 'landmarks-frame' } = {}) {
 /** The question a card from above asks. */
 export const ABOVE_QUESTION = 'Does the frame fit the imagery here?';
 
-/** Where a frame lies: "Spot 3 · top facing 212° SW · about 85 m up · 5 of 7 found". */
+/** Where a frame lies: "Spot 3 · top faces 212° SW · about 85 m up · 5 of 7 found". */
 export function aboveWhere(spot, rank, units = 'metric') {
   const parts = [`Spot ${rank}`];
-  if (Number.isFinite(spot?.turn)) parts.push(`top facing ${facingLabel(spot.turn)}`);
+  if (Number.isFinite(spot?.turn)) parts.push(`top faces ${facingLabel(spot.turn)}`);
   if (Number.isFinite(spot?.height_m) && spot.height_m > 0) parts.push(`about ${distanceWords(spot.height_m, units)} up`);
   if (Number.isFinite(spot?.found) && Number.isFinite(spot?.of)) parts.push(`${spot.found} of ${spot.of} found`);
   return parts.join(' · ');

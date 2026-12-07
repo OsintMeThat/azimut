@@ -15,6 +15,7 @@ import { layAt } from './above/pattern.js';
 import { bytesOf, heatGrid, LOOKS, lookBytes, OUTSIDE, paintCells } from './heat.js';
 import { againstLine, capital, distanceWords, stateOf } from './explain.js';
 import { kindColour, shapeMiddle, STATE_COLOURS } from './laid.js';
+import { facingLabel } from '../map/turnRing.js';
 
 /** Whether a result is a search from above: its frame was seen straight down or tilted. */
 export const isAbove = (result) => result?.view === 'nadir' || result?.view === 'oblique';
@@ -53,10 +54,11 @@ export function decodeAboveHeat(heat) {
 }
 
 /** The picture of the heat: RGBA bytes, row 0 north, each place in its tier's look, the rest clear. */
-export function aboveHeatPixels(decoded, { mercator = true } = {}) {
+export function aboveHeatPixels(decoded, { mercator = true, top = false } = {}) {
   const looks = Array.from({ length: 256 }, (_, score) => {
     const tier = fitTier(score);
-    return tier < 0 ? null : lookBytes(FIT_TIERS[tier].look);
+    // the top tier alone, the analyst's default: what fits about as well as the best
+    return tier < 0 || (top && tier > 0) ? null : lookBytes(FIT_TIERS[tier].look);
   });
   return { width: decoded.width, height: decoded.height, data: paintCells(decoded, (i) => looks[decoded.score[i]], { mercator }) };
 }
@@ -126,12 +128,12 @@ export function pixelWords(metres, units = 'metric') {
   return m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
 }
 
-/** A heat cell under the pointer: "Fits about as well as the best · turned 212° · 1.4 m a pixel". */
+/** A heat cell under the pointer: "Fits about as well as the best · top faces 212° SW · 1.4 m/px". */
 export function aboveCellLine(cell, units = 'metric') {
   if (!cell) return '';
   const fit = FIT_TIERS[cell.tier]?.cell ?? 'Fits far behind the best';
-  const turn = Number.isFinite(cell.turn) ? ` · turned ${Math.round(cell.turn)}°` : '';
-  const scale = Number.isFinite(cell.metresPerPx) ? ` · ${pixelWords(cell.metresPerPx, units)} a pixel` : '';
+  const turn = Number.isFinite(cell.turn) ? ` · top faces ${facingLabel(Math.round(cell.turn) % 360)}` : '';
+  const scale = Number.isFinite(cell.metresPerPx) ? ` · ${pixelWords(cell.metresPerPx, units)}/px` : '';
   return `${fit}${turn}${scale}`;
 }
 
@@ -212,12 +214,15 @@ export function aboveAgainst(spot, elements = []) {
   return againstLine(spot, elements, { said: spot?.elements, name: (id) => elementName(id, elements) });
 }
 
-/** A spot's heading line: "Turned 212° · 1.4 m a pixel (≈ 180 m high) · 9 of 10 found". */
+/**
+ * A spot's heading line, in the ground's words where it can: "Top faces 212° SW · 1.4 m/px (≈ 180 m high)
+ * · 9 of 10 found", as a spot from the ground says "Facing 212° SW · 9 of 10 found".
+ */
 export function aboveTitle(spot, units = 'metric') {
   const parts = [];
-  if (Number.isFinite(spot?.turn)) parts.push(`Turned ${Math.round(spot.turn) % 360}°`);
+  if (Number.isFinite(spot?.turn)) parts.push(`Top faces ${facingLabel(Math.round(spot.turn) % 360)}`);
   const pixel = pixelWords(spot?.metres_per_px, units);
-  if (pixel) parts.push(`${pixel} a pixel${Number(spot?.height_m) > 0 ? ` (≈ ${distanceWords(spot.height_m, units)} high)` : ''}`);
+  if (pixel) parts.push(`${pixel}/px${Number(spot?.height_m) > 0 ? ` (≈ ${distanceWords(spot.height_m, units)} high)` : ''}`);
   parts.push(`${spot?.found ?? 0} of ${spot?.of ?? 0} found`);
   return parts.join(' · ');
 }
@@ -227,13 +232,13 @@ export function aboveClearBest(spots) {
   return Math.max(0, ...(spots ?? []).filter((spot) => spot && (spot.against ?? 0) === 0).map((spot) => Number(spot.found) || 0));
 }
 
-/** The search's scale, in a line: "Searched 1.2 m to 2.4 m a pixel, from the height." */
+/** The search's scale, in a line: "Searched 1.2 m/px to 2.4 m/px, from the height." */
 export function scaleLine(result, units = 'metric') {
   const [low, high] = Array.isArray(result?.scale?.metres_per_px) ? result.scale.metres_per_px : [];
   if (!(low > 0) || !(high > 0)) return '';
   const from = { typed: ', as said', height: ', from the height', sizes: ', from the sizes traced' }[result.scale.source] ?? '';
-  const span = Math.abs(high - low) / high < 0.01 ? pixelWords(low, units) : `${pixelWords(low, units)} to ${pixelWords(high, units)}`;
-  return `Searched ${span} a pixel${from}.`;
+  const span = Math.abs(high - low) / high < 0.01 ? `${pixelWords(low, units)}/px` : `${pixelWords(low, units)}/px to ${pixelWords(high, units)}/px`;
+  return `Searched ${span}${from}.`;
 }
 
 /** The elements left out past the horizon, in a sentence: "The road lies past the horizon: left out." */

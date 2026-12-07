@@ -9,7 +9,7 @@ const caseState = { current: null };
 const toast = vi.fn();
 vi.mock('../state.svelte.js', () => ({ caseState, toast: (...args) => toast(...args) }));
 
-const { LOOK_ZOOM, leadAction, leadOrOpen, leadsOpen, nearKey, picked, readKey, spotKey } = await import('./spots.js');
+const { LOOK_ZOOM, crowded, leadAction, leadOrOpen, leadsOpen, nearKey, picked, readKey, spotKey } = await import('./spots.js');
 
 beforeEach(() => {
   geolocating.caseId = null;
@@ -37,6 +37,16 @@ describe('the selection’s key', () => {
     expect(picked(result, 'n:0').place.missing).toBe('c1');
     expect(picked(result, 's:4')).toBeNull();
     expect(picked(null, 's:0')).toBeNull();
+  });
+});
+
+describe('spots crowded on screen', () => {
+  it('thins the lesser of two spots too close to keep both numbers, the one picked kept whole', () => {
+    const points = [{ x: 100, y: 100 }, { x: 110, y: 105 }, { x: 300, y: 100 }, null, { x: 305, y: 110 }];
+    expect([...crowded(points, 26)]).toEqual([1, 4]);
+    // the one picked keeps its number, the better one beside it thins
+    expect([...crowded(points, 26, 1)].sort()).toEqual([0, 4]);
+    expect(crowded([], 26).size).toBe(0);
   });
 });
 

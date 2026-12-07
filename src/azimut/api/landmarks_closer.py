@@ -29,7 +29,7 @@ from ..engine import terrain, tiles
 from ..engine.landmarks import closer
 from ..workspace import CaseError
 from .cases import get_case
-from .landmarks import _SCORING, CLUES_MAX, Clues
+from .landmarks import _SCORING, CLUES_MAX, Clues, switched_on
 from .satellite import serve_tile
 
 router = APIRouter(prefix="/api", tags=["landmarks"])
@@ -80,7 +80,7 @@ def look_closer(body: CloserIn) -> dict[str, Any]:
         closer.Spot(spot.lat, spot.lon, spot.heading, None if spot.ids is None else tuple(spot.ids))
         for spot in body.spots
     ]
-    return closer.cards([clue.to_clue() for clue in body.clues], spots, body.ids)
+    return closer.cards([clue.to_clue() for clue in switched_on(body.clues)], spots, body.ids)
 
 
 # -- a frame seen from above, matched against the imagery ----------------------------------------

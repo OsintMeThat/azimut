@@ -33,6 +33,11 @@
    * The coverage layer tints the tiles where the map is thin, so a miss there is
    * read for what it is.
    *
+   * What the map data holds of a clue's kind or tag (`features`, asked by the eye
+   * on its row) lies thin in the clue's colour over the heat and under the rest,
+   * each layer named in the corner with how many there are and where from
+   * (`lib/landmarks/features.js`).
+   *
    * The plan laid by hand needs no data at all: the clues drawn from a point at
    * a heading (`lib/landmarks/laid.js`), the centre dragged to move it and the
    * ring's knob to turn it, in steps of five degrees (Shift for any). Each move
@@ -75,8 +80,10 @@
     viewHalf,
   } from '../../lib/landmarks/laid.js';
   import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
-  import { nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
+  import { crowded, nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
   import { loadingEnded } from '../../lib/landmarks/api.js';
+  import { featureShapes, legendText } from '../../lib/landmarks/features.js';
+  import { kindColour } from '../../lib/landmarks/laid.js';
   import { createImageryState, FALLBACK_PROVIDER } from '../satellite/state/imagery.svelte.js';
   import MapSurface from '../satellite/MapSurface.svelte';
   import MapNavigation from '../horizon/MapNavigation.svelte';
@@ -105,6 +112,17 @@
     prepared = null,
     /** The search is of a frame seen from above: `clues` are then the elements traced on it, `{ id, kind, shape }` in frame shares. */
     above = false,
+    /** What the map data holds of the kinds and tags the eyes ask for (the store's `featureLayers`). */
+    features = [],
+    /** What the spots' tips name when there are no clues to lay: a pattern's things, `{ id, kind, tag }`. */
+    names = [],
+    /** Whether the heat draws its weaker tiers: off, the top tier alone. */
+    weaker = false,
+    /**
+     * Where the map opens while it has no area, no plan and no answer of its own: `{ area }`, the case's
+     * last area searched, or `{ view }`, where the other map tabs look (`uiState.mapView`). Never the world.
+     */
+    opening = null,
   } = $props();
 
   /** The area's colour, Find's. */
@@ -144,6 +162,8 @@
   }
   const corners = $derived(pointsOf(area));
   const clueList = $derived(($state.snapshot(clues) ?? []).filter(Boolean));
+  /** What a spot's tip names its things by: the clues, else a pattern's things. */
+  const nameList = $derived(clueList.length ? clueList : ($state.snapshot(names) ?? []).filter(Boolean));
   /** From above: no plan is laid by hand, and the heat is of fit. */
   const fromAbove = $derived(above || isAbove(result));
   const plan = $derived(
@@ -159,12 +179,14 @@
 
   // -- where the map opens --------------------------------------------------------
 
-  /** Its area, else the plan laid, else where the app opens. */
+  const middleOf = (points) => ({ lat: points.reduce((s, p) => s + p.lat, 0) / points.length, lon: points.reduce((s, p) => s + p.lon, 0) / points.length });
+
+  /** Its area, else the plan laid, else the case's last area or where the other maps look, else where the app opens. */
   function homeView() {
-    if (corners.length) {
-      return { lat: corners.reduce((s, p) => s + p.lat, 0) / corners.length, lon: corners.reduce((s, p) => s + p.lon, 0) / corners.length, zoom: 11 };
-    }
+    if (corners.length) return { ...middleOf(corners), zoom: 11 };
     if (plan) return { lat: plan.lat, lon: plan.lon, zoom: 14 };
+    if (opening?.area?.length >= 3) return { ...middleOf(pointsOf(opening.area)), zoom: 11 };
+    if (Number.isFinite(opening?.view?.lat) && Number.isFinite(opening?.view?.lon)) return { lat: opening.view.lat, lon: opening.view.lon, zoom: Number(opening.view.zoom) || 11 };
     return { ...(prefs.homeView ?? { lat: 20, lon: 0, zoom: 2 }) };
   }
   const home = untrack(homeView);
@@ -197,6 +219,7 @@
   // -- the surfaces, made once in the order they stack ----------------------------
 
   let heat = null;
+  let featureSurface = $state.raw(null);
   let tiles = $state.raw(null);
   let outline = $state.raw(null);
   let ghost = $state.raw(null);
@@ -212,10 +235,11 @@
     const map = engine;
     const made = untrack(() => {
       heat = heatLayer(map);
-      // each surface's layers are laid as it is first set, so they are set here in the order they stack
-      const list = Array.from({ length: 8 }, () => createSurface(map));
+      // each surface's layers are laid as it is first set, so they are set here in the order they stack; the
+      // heat goes under the first, what the map data holds
+      const list = Array.from({ length: 9 }, () => createSurface(map));
       for (const one of list) one.set([]);
-      [tiles, outline, ghost, planShapes, handles, spotMarks, labels, ghostTags] = list;
+      [featureSurface, tiles, outline, ghost, planShapes, handles, spotMarks, labels, ghostTags] = list;
       return list;
     });
     untrack(frameFirst);
@@ -223,17 +247,48 @@
       for (const one of made) one.destroy();
       heat?.destroy();
       heat = null;
-      tiles = outline = ghost = planShapes = handles = spotMarks = labels = ghostTags = null;
+      featureSurface = tiles = outline = ghost = planShapes = handles = spotMarks = labels = ghostTags = null;
     };
   });
 
-  /** The map over the area once it is up, else over the plan, else over the spots. */
+  /** The map over the area once it is up, else over the plan, else over the spots, else where it opens. */
   function frameFirst() {
     knownArea = areaKey(corners);
     if (corners.length >= 3) fitTo(corners);
     else if (plan) engine.setView?.(plan, Math.max(engine.getZoom?.() ?? 14, 14));
     else if (result?.spots?.length) engine.fitPoints?.(result.spots, { padding: 40, maxZoom: 15 });
+    else openOn(opening);
   }
+
+  /** Where the map last opened while it had nothing of its own, so it opens there once. */
+  /** How the map opened while it had nothing of its own: '', 'view' or 'area'. */
+  let openedOn = '';
+  /** Whether the analyst has moved the map by hand: from then on, nothing opens it elsewhere. */
+  let handled = false;
+  /**
+   * Opens the map once: on the case's last area, or else where the other maps look; an area read late may
+   * still take the place of a view, until the analyst moves the map.
+   */
+  function openOn(asked) {
+    if (!engine || handled || openedOn === 'area') return;
+    if (asked?.area?.length >= 3) {
+      openedOn = 'area';
+      fitTo(pointsOf(asked.area));
+    } else if (!openedOn && Number.isFinite(asked?.view?.lat) && Number.isFinite(asked?.view?.lon)) {
+      openedOn = 'view';
+      engine.setView?.({ lat: asked.view.lat, lon: asked.view.lon }, Number(asked.view.zoom) || engine.getZoom?.() || 11);
+    }
+  }
+
+  // the case's last area read, or the other maps moved, while this map has nothing of its own: it opens there
+  $effect(() => {
+    const asked = opening;
+    if (!engine || !ready) return;
+    untrack(() => {
+      if (corners.length >= 3 || plan || drawing && drawn.length) return;
+      openOn(asked);
+    });
+  });
 
   function fitTo(points) {
     if (!engine || points.length < 2) return;
@@ -271,10 +326,11 @@
     const now = heatShown ? decoded : null;
     const count = of;
     const fit = aboveResult;
+    const top = !weaker;
     if (!engine || !ready || !heat) return;
     untrack(() => {
       if (!now) heat.show(null, null);
-      else heat.show(heatUrl(fit ? aboveHeatPixels(now) : heatPixels(now, count)), now.bounds);
+      else heat.show(heatUrl(fit ? aboveHeatPixels(now, { top }) : heatPixels(now, count, { top })), now.bounds);
     });
   });
 
@@ -323,6 +379,17 @@
         })
       )
     );
+  });
+
+  // -- what the map data holds of a clue's kind ------------------------------------------
+
+  /** The layers the eyes ask for, each in its clue's colour. */
+  const featureLayers = $derived((features ?? []).map((layer) => ({ ...layer, colour: kindColour(layer.kind) })));
+
+  $effect(() => {
+    const list = featureLayers;
+    if (!featureSurface) return;
+    untrack(() => featureSurface.set(list.flatMap((layer) => featureShapes(layer))));
   });
 
   // -- the area ----------------------------------------------------------------------
@@ -467,11 +534,11 @@
 
   /**
    * A spot's hover line: "Nothing against · 4 of 5 found · facing 212° SW", "4 of 5 · facing…" for the
-   * first kind, "Nothing against · 9 of 10 found · turned 212°" from above.
+   * first kind, "Nothing against · 9 of 10 found · top faces 212° SW" from above.
    */
   function spotTip(spot, list) {
     if (aboveResult) {
-      const turned = Number.isFinite(spot.turn) ? ` · turned ${Math.round(spot.turn) % 360}°` : '';
+      const turned = Number.isFinite(spot.turn) ? ` · top faces ${facingLabel(Math.round(spot.turn) % 360)}` : '';
       return `${aboveAgainst(spot, list)} · ${spot.found ?? 0} of ${spot.of ?? of} found${turned}: a click shows why`;
     }
     const facing = Number.isFinite(spot.heading) ? ` · facing ${facingLabel(spot.heading)}` : '';
@@ -484,10 +551,14 @@
     const nearList = result?.all_but_one ?? [];
     const looks = nearAs;
     const pick = choice;
-    const list = clueList;
+    const list = nameList;
+    // the numbers thinned again once the map settles at another zoom
+    void view;
     if (!spotMarks) return;
     untrack(() => {
       const out = [];
+      const onScreen = (spot) => (engine?.latLngToContainerPoint && Number.isFinite(spot?.lat) && Number.isFinite(spot?.lon) ? engine.latLngToContainerPoint({ lat: spot.lat, lon: spot.lon }) : null);
+      const thin = crowded(spots.map(onScreen), undefined, pick?.list === 'spots' ? pick.index : -1);
       for (const [index, place] of nearList.entries()) {
         if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lon)) continue;
         const lit = pick?.list === 'near' && pick.index === index;
@@ -506,15 +577,17 @@
       for (const [index, spot] of spots.entries()) {
         if (!Number.isFinite(spot?.lat) || !Number.isFinite(spot?.lon)) continue;
         const lit = pick?.list === 'spots' && pick.index === index;
+        // a spot too close to a better one shows as a dot, its number on hover
+        const dot = thin.has(index);
         out.push({
           id: `spot-${index}`,
           kind: 'marker',
           at: { lat: spot.lat, lon: spot.lon },
-          className: `lm-spot${lit ? ' on' : ''}`,
+          className: `lm-spot${lit ? ' on' : ''}${dot ? ' thin' : ''}`,
           html: `<span style="--level:${spotColour(spot)}">${index + 1}</span>`,
           size: [22, 22],
           tip: spotTip(spot, list),
-          zIndex: lit ? 572 : Math.max(541, 568 - index),
+          zIndex: lit ? 572 : dot ? 535 : Math.max(541, 568 - index),
           onClick: () => onselect(lit ? null : spotKey(index)),
         });
       }
@@ -878,7 +951,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="lm" class:drawing onpointerleave={() => (under = null)}>
+<div class="lm" class:drawing onpointerleave={() => (under = null)} onpointerdowncapture={() => (handled = true)} onwheelcapture={() => (handled = true)}>
   {#if view}
     <MapSurface
       bind:engine
@@ -1020,6 +1093,11 @@
     {#if reading}
       <p class="lm-note mono" aria-live="off">{reading}</p>
     {/if}
+    {#each featureLayers as layer (layer.key)}
+      <p class="lm-note lm-shown" role="status">
+        <i style:background={layer.colour} aria-hidden="true"></i>{legendText(layer)}
+      </p>
+    {/each}
     {#if thinTiles.length}
       <p class="lm-note lm-thin" title={(coverage?.says ?? []).join(' ')}>
         <i style:background={THIN_COLOUR} aria-hidden="true"></i>Tinted where the map holds few of the buildings known
@@ -1137,7 +1215,9 @@
     width: 28px;
     padding: 0;
   }
-  .lm-tool:hover,
+  .lm-tool:hover {
+    color: var(--text-1);
+  }
   .lm-tool.on {
     color: var(--accent);
   }
@@ -1190,6 +1270,13 @@
   .lm-thin {
     color: var(--text-2);
   }
+  .lm-shown i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px rgba(11, 13, 16, 0.8);
+  }
   .lm-thin i {
     flex: none;
     width: 14px;
@@ -1227,6 +1314,24 @@
     font-weight: 700;
     box-shadow: 0 0 0 2px #0b0d10;
     cursor: pointer;
+  }
+  .lm :global(.lm-spot.thin span) {
+    width: 10px;
+    height: 10px;
+    margin: 6px;
+    font-size: 0;
+    box-shadow: 0 0 0 1.5px #0b0d10;
+  }
+  /* a dot hovered rises over its neighbours to show its number */
+  .lm :global(.lm-spot.thin:hover) {
+    z-index: 571 !important;
+  }
+  .lm :global(.lm-spot.thin:hover span) {
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    font-size: 12px;
+    box-shadow: 0 0 0 2px #0b0d10;
   }
   .lm :global(.lm-spot.on span) {
     box-shadow:

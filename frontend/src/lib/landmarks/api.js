@@ -68,8 +68,15 @@ export function createLandmarksApi(api = http) {
     score: (body) => api.post('/api/landmarks/score', body),
     /** Searches a frame seen from above over a loaded area (`{ prepared, area, pattern }`): the above Result, its `view` said. */
     above: (body) => api.post('/api/landmarks/above', body),
+    /** Searches a loaded area for things that stand together (`{ prepared, area, items, radius_m, pairs? }`): a Result as a score's. */
+    pattern: (body) => api.post('/api/landmarks/pattern', body),
     /** What a case picture's file says for a search from above (a drone's original): `{ suggest, … }`, `{}` when nothing. No network. */
     aboveMeta: (caseId, path) => api.get(`/api/landmarks/above/meta?case=${encodeURIComponent(caseId)}&picture=${encodeURIComponent(path)}`),
+    /**
+     * Every feature of a kind (`{ kind }`) or a tag (`{ tag }`) the loaded area holds, as GeoJSON with how
+     * many in all (`count`), whether only the first came (`truncated`) and their `source`. No network.
+     */
+    features: (id, query) => api.get(`/api/landmarks/features/${encodeURIComponent(id)}?${new URLSearchParams(query)}`),
     /** Where the map is thin, per tile: `{ tiles, says }`. */
     coverage: (id) => api.get(`/api/landmarks/coverage/${encodeURIComponent(id)}`),
     /** The searches a case keeps, newest first. */

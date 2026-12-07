@@ -1,7 +1,8 @@
 /**
  * A stroke as the hand drew it, read for what it means and tidied the way the thing is built: a tap is a
- * point, a stroke that comes back to its start an outline, anything else a line; a road runs smooth and has
- * a width, a building has right angles, a field or a lake keeps its outline with the wobble taken out.
+ * point, a stroke that comes back to its start an outline, anything else a line; a line keeps the bends it
+ * was drawn with and loses the shiver (`line.js` `tidyLine`), a road has a width, a building has right
+ * angles, a field or a lake keeps its outline with the wobble taken out.
  *
  * Every smart answer keeps the stroke it came from (`raw`), so the analyst can take the tidying back.
  *
@@ -9,7 +10,7 @@
  * tidying (`smartShape` and the rest) works on the plan, in metres (the engine's frame: the eye at (0, 0),
  * +y ahead, +x right), where right angles and widths are true ones.
  */
-import { smoothed } from '../../plate/contours.js';
+import { tidyLine } from './line.js';
 import {
   boxOf,
   centreOf,
@@ -104,19 +105,6 @@ export function readStroke(points, { tap = TAP, close = CLOSE, epsilon = EPSILON
     }
   }
   return { kind: 'line', points: simplifyLine(raw, epsilon), raw };
-}
-
-/**
- * A road drawn by hand, smooth: its wobble thinned out (`tolerance` metres or a function of the point,
- * `rangeTolerance` by default), its corners rounded (Chaikin, lib/plate/contours.js `smoothed`), its two
- * ends kept. Null when it has fewer than two points.
- */
-export function smoothRoad(points, { tolerance = rangeTolerance, rounds = 2 } = {}) {
-  const raw = cleanPoints(points);
-  if (raw.length < 2) return null;
-  const tol = typeof tolerance === 'function' ? tolerance : () => tolerance;
-  const kept = simplifyLine(raw, tol);
-  return { kind: 'line', points: simplifyLine(smoothed(kept, rounds), (p) => tol(p) / 20), raw };
 }
 
 /**
@@ -326,11 +314,12 @@ export function squareBuilding(points, { as = 'auto' } = {}) {
 
 /**
  * A stroke on the plan (`{ kind, points }` metres, as `readStroke` read it and the caller scaled it) tidied
- * for what it is: a road smoothed and given its width class's metres (`road`, a `ROAD_WIDTHS` id), a rail
- * or a river smoothed, a building's outline squared (`as`), any other outline simplified, any other line
- * thinned. Returns `{ kind, points, raw, ... }` (a road's `width`, a building's `form` and `size`), or null.
+ * for what it is: a line of any kind tidied with its bends kept (`tidyLine`, `tolerance` the hand's shiver
+ * in metres when the caller knows it, else read from its size and distance), a road's given its width
+ * class's metres (`road`, a `ROAD_WIDTHS` id); a building's outline squared (`as`), any other outline
+ * simplified. Returns `{ kind, points, raw, ... }` (a road's `width`, a building's `form` and `size`), or null.
  */
-export function smartShape(kind, stroke, { road = null, as = 'auto' } = {}) {
+export function smartShape(kind, stroke, { road = null, as = 'auto', tolerance = null } = {}) {
   const points = cleanPoints(stroke?.points);
   if (!points.length) return null;
   if (stroke.kind === 'point') return { kind: 'point', points: [points[0]], raw: points };
@@ -338,11 +327,7 @@ export function smartShape(kind, stroke, { road = null, as = 'auto' } = {}) {
     if (kind === 'buildings') return squareBuilding(points, { as }) ?? simplifyArea(points);
     return simplifyArea(points);
   }
-  if (points.length < 2) return null;
-  if (kind === 'road') {
-    const line = smoothRoad(points);
-    return { ...line, width: roadWidth(road) };
-  }
-  if (kind === 'rail' || kind === 'water') return smoothRoad(points);
-  return { kind: 'line', points: simplifyLine(points, rangeTolerance), raw: points };
+  const line = tidyLine(points, { tolerance });
+  if (!line) return null;
+  return kind === 'road' ? { ...line, width: roadWidth(road) } : line;
 }

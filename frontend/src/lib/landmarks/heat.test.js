@@ -172,6 +172,16 @@ describe('the tiers of a result that says what is against each place', () => {
     expect(pixel(6)).toEqual([0, 0, 0, 0]);
   });
 
+  it('paints the top tier alone when asked: nothing against and the most found, the rest left to the imagery', () => {
+    const decoded = decodeHeat(heatOf([[3, 2, 1, 5, 4, 0, 3]], null, undefined, [[0, 0, 0, 1, 2, 0, OUTSIDE]]));
+    const { data } = heatPixels(decoded, 5, { mercator: false, top: true });
+    const alpha = [...data].filter((_, i) => i % 4 === 3);
+    expect(alpha).toEqual([LOOKS[0].alpha, 0, 0, 0, 0, 0, 0]);
+    // a first-kind heat: the most matched alone
+    const first = heatPixels(decodeHeat(heatOf([[5, 4, 3, 5]])), 5, { mercator: false, top: true });
+    expect([...first.data].filter((_, i) => i % 4 === 3)).toEqual([LOOKS[0].alpha, 0, 0, LOOKS[0].alpha]);
+  });
+
   it('says what is against the cell under a point', () => {
     const decoded = decodeHeat(heatOf([[4, 2]], [[106, 0]], [45, 6, 45.01, 6.02], [[0, 3]]));
     expect(heatAt(decoded, { lat: 45.005, lon: 6.005 })).toEqual({ matched: 4, heading: 212, against: 0 });

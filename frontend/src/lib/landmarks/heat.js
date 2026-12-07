@@ -153,11 +153,14 @@ const mercatorY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360
 /**
  * The picture of the heat, `{ width, height, data, floor }`: RGBA bytes, row 0 north, ready for a
  * canvas. The levels under `floor` and the cells outside the area are clear. `mercator` resamples
- * the rows onto Web Mercator's (see the module's note); off, the rows are the grid's own.
+ * the rows onto Web Mercator's (see the module's note); off, the rows are the grid's own. `top` draws
+ * the top tier alone, so the weaker ones never hide the imagery unasked.
  */
-export function heatPixels(decoded, of, { mercator = true } = {}) {
+export function heatPixels(decoded, of, { mercator = true, top = false } = {}) {
   const { width, height, matched, bounds, best, against, clearBest } = decoded;
   const floor = heatFloor(of, best);
+  // the top tier alone, the analyst's default: nothing against and the most found, else the most matched
+  const shown = (tier, level) => !top || (against ? tier === 0 && level === clearBest : level === best);
   // each cell's look by a key: its count, and in tiers its count against beside it
   const looks = new Map();
   const keyOf = against ? (i) => (against[i] << 8) | matched[i] : (i) => matched[i];
@@ -165,13 +168,13 @@ export function heatPixels(decoded, of, { mercator = true } = {}) {
     for (const tier of [0, 1]) {
       for (let level = 1; level <= Math.max(of, best); level += 1) {
         const look = tierLook(tier, level, clearBest);
-        if (look) looks.set((tier << 8) | level, [...rgb(look.colour), look.alpha]);
+        if (look && shown(tier, level)) looks.set((tier << 8) | level, [...rgb(look.colour), look.alpha]);
       }
     }
   } else {
     for (let level = 1; level <= Math.max(of, best); level += 1) {
       const look = levelLook(level, of, floor);
-      if (look) looks.set(level, [...rgb(look.colour), look.alpha]);
+      if (look && shown(0, level)) looks.set(level, [...rgb(look.colour), look.alpha]);
     }
   }
   const data = paintCells(decoded, (i) => (matched[i] === OUTSIDE ? null : looks.get(keyOf(i))), { mercator });

@@ -1,7 +1,9 @@
 <script>
   /**
-   * The side of Landmarks: four numbered steps, each lit once done. Photo lists the clues, what each
-   * tells once scored (the coach), and which way the photo may face; Area says what was drawn on the
+   * The side of Landmarks: four numbered steps, each lit once done. Photo lists the clues (or what was
+   * traced from above), each switched on or off by its box so the search runs with or without it, and
+   * once scored how much each tells with the one hint that would tell more (the coach); then which way
+   * the photo may face. Area says what was drawn on the
    * map; Map data says how much the area needs before anything is fetched, loads it on the press and
    * follows it; Results holds the answer, scored again a moment after any clue changes.
    */
@@ -11,7 +13,12 @@
   import Results from './Results.svelte';
   import { areaText, DIRECTIONS, facingText, toggleFacing } from '../../lib/horizon/find.js';
   import { BANDS, cluesText, isDrawn, kindOf, roughDistance, whereText } from '../../lib/landmarks/clues.js';
-  import { drawnText } from '../../lib/landmarks/draw.js';
+  import { drawnText, frameWhere } from '../../lib/landmarks/draw.js';
+  import { placesText, rarityOf, worthRows } from '../../lib/landmarks/coach.js';
+  import { wideTop } from '../../lib/landmarks/explain.js';
+  import { forgetCounts, tagLabel } from '../../lib/landmarks/tags.js';
+  import PackOffer from './PackOffer.svelte';
+  import { radiusText } from '../../lib/landmarks/together.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -26,8 +33,10 @@
   /** What the coach and the results number and name: every clue in the list's order, or the traced elements. */
   const sent = $derived(search.listed);
 
-  const pictureDone = $derived(Boolean(search.picture) && search.items.length > 0);
   const aboveMode = $derived(search.mode === 'above');
+  /** A pattern: things that stand together, no camera, no photo needed. */
+  const patternMode = $derived(search.mode === 'pattern');
+  const pictureDone = $derived((patternMode || Boolean(search.picture)) && search.items.length > 0);
   /** What is traced from above, in a line: "2 roads · 5 buildings". */
   const tracedText = $derived.by(() => {
     const counts = new Map();
@@ -47,53 +56,111 @@
   const missingText = (missing) => (Array.isArray(missing) ? missing.filter((one) => typeof one === 'string' && one) : []).join(', ');
   const bandText = (clue) =>
     isDrawn(clue) ? '' : Number.isFinite(clue.distance_m) ? roughDistance(clue.distance_m, units) : (BANDS.find((band) => band.id === clue.band)?.label ?? '');
-  const where = (clue) => (isDrawn(clue) ? drawnText(clue, search.view, units) : whereText(clue, search.fov));
+  // from above, an element says where it lies on the frame; a pattern's thing says how many
+  const where = (clue) =>
+    patternMode
+      ? clue.at_least > 1
+        ? `at least ${clue.at_least}`
+        : ''
+      : clue.how === 'frame'
+        ? frameWhere(clue)
+        : isDrawn(clue)
+          ? drawnText(clue, search.view, units)
+          : whereText(clue, search.fov);
+  /** What each clue tells once scored, by id: its share of the views it is found in, in words and tone. */
+  const worth = $derived(new Map(search.result && !aboveMode ? worthRows(search.result, sent).map((row) => [row.id, row]) : []));
+  const offCount = $derived(search.items.filter((one) => one.off).length);
+  /** A share in words, as its hover says it: a count of places, never a probability. */
+  const viewsText = (told) => placesText(told.share);
+  /** Whether the eight directions show: folded to one line ("Facing: any") until it is pressed. */
+  let facingOpen = $state(false);
 </script>
 
 <div class="lm-steps">
   <ol>
     <li class="lm-step" class:done={pictureDone}>
-      <h3><span class="lm-num">1</span>Photo</h3>
-      {#if !search.picture}
+      <h3><span class="lm-num">1</span>{patternMode ? 'Pattern' : 'Photo'}</h3>
+      {#if patternMode && !search.items.length}
+        <p class="lm-say">List what stands together, with how close: no camera needed.</p>
+      {:else if !search.picture && !patternMode}
         <p class="lm-say">Add the photo first.</p>
-      {:else if aboveMode}
-        <p class="lm-say">{search.items.length ? `Traced from above: ${tracedText}.` : 'Trace the frame’s roads and houses on it: from above, it is a map.'}</p>
-        {#if search.aboveRead.error && search.items.length}<p class="lm-say warn">{search.aboveRead.error}</p>{/if}
-      {:else if !search.clues.length}
-        <p class="lm-say">Draw what it shows, on the photo or the plan: the road you stand on first.</p>
+      {:else if !search.items.length}
+        <p class="lm-say">{aboveMode ? 'Trace the frame’s roads and houses on it: from above, it is a map.' : 'Draw what it shows, on the photo or the plan: the road you stand on first.'}</p>
       {:else}
-        <p class="lm-say">{cluesText(search.clues)}</p>
+        <p class="lm-say">
+          {aboveMode ? `Traced from above: ${tracedText}.` : patternMode ? `${search.items.length} thing${search.items.length === 1 ? '' : 's'}, all within ${radiusText(search.together.radius_m)}` : cluesText(search.clues)}{offCount ? ` · ${offCount} off` : ''}
+        </p>
+        {#if aboveMode && search.aboveRead.error}<p class="lm-say warn">{search.aboveRead.error}</p>{/if}
         {#if search.skipped.length}
           <p class="lm-say warn">{search.skipped.length === 1 ? 'One clue lays nothing on the ground: it is left out of the search and the save.' : `${search.skipped.length} clues lay nothing on the ground: they are left out of the search and the save.`}</p>
         {/if}
-        <ul class="lm-clues">
-          {#each search.clues as clue, index (clue.id)}
+        <ul class="lm-clues" aria-label={aboveMode ? 'What was traced' : patternMode ? 'The things' : 'The clues'}>
+          {#each search.items as clue, index (clue.id)}
             {@const kind = kindOf(clue.kind)}
             {@const on = clue.id === search.focus}
-            <li>
-              <button type="button" class="lm-clue-row" class:on class:none={clue.seen === false} style:--kind={kind?.colour} onclick={() => search.setFocus(clue.id)} aria-pressed={on}>
+            {@const told = worth.get(clue.id)}
+            {@const name = clue.tag ? tagLabel(clue.tag) : kind?.label}
+            <li class="lm-clue" class:on class:off={clue.off} style:--kind={kind?.colour}>
+              <input
+                type="checkbox"
+                checked={!clue.off}
+                onchange={(event) => search.setOff(clue.id, !event.currentTarget.checked)}
+                aria-label="Search with {aboveMode ? 'element' : patternMode ? 'thing' : 'clue'} {index + 1}, {name}"
+                title={clue.off ? 'Left out of the search: tick it to search with it' : 'Untick it to search without it'}
+              />
+              <button type="button" class="lm-clue-row" class:none={clue.seen === false} onclick={() => search.setFocus(clue.id)} aria-pressed={on}>
                 <span class="lm-clue-n">{index + 1}</span>
-                <KindGlyph kind={clue.kind} size={14} />
-                <span class="lm-clue-name">{kind?.label}{clue.seen === false ? ', none' : ''}</span>
-                <span class="lm-clue-where">{where(clue)}</span>
-                <span class="lm-clue-far">{bandText(clue)}</span>
+                <span class="lm-clue-glyph"><KindGlyph kind={clue.kind} size={14} /></span>
+                <span class="lm-clue-name">{name}{clue.seen === false ? ', none' : ''}</span>
+                {#if clue.off}
+                  <span class="lm-clue-share quiet">off</span>
+                {:else if told?.share !== null && told?.share !== undefined}
+                  {@const rarity = rarityOf(told.share)}
+                  <span class="lm-clue-gauge {rarity}" title={viewsText(told)} aria-hidden="true"><i style:width="{Math.round(told.share * 100)}%"></i></span>
+                  <span class="lm-clue-share {rarity}" title={told.says || viewsText(told)} aria-label={viewsText(told)}>{rarity === 'nowhere' ? 'none' : rarity}</span>
+                {:else}
+                  <span class="lm-clue-far">{bandText(clue)}</span>
+                {/if}
+                {#if where(clue)}<span class="lm-clue-where">{where(clue)}</span>{/if}
               </button>
+              <button
+                type="button"
+                class="lm-clue-eye"
+                class:on={search.eyes.includes(clue.id)}
+                aria-pressed={search.eyes.includes(clue.id)}
+                aria-label="Show every {name} of the area on the map"
+                title={search.eyes.includes(clue.id) ? 'Shown on the map: press to hide' : search.ready ? 'Show them all on the map, as the map data holds them' : 'Shown on the map once its data is loaded'}
+                onclick={() => search.toggleEye(clue.id)}><Icon name="eye" size={13} /></button
+              >
             </li>
           {/each}
         </ul>
-        <Coach result={search.result} clues={sent} stale={search.stale} focus={search.focus} onfocus={(id) => search.setFocus(id)} />
+        {#if !aboveMode}
+          <!-- while the top tier is too wide, the one hint stands beside the count in Results -->
+          <Coach result={search.result} clues={sent} stale={search.stale} pattern={patternMode} lensCost={search.lensCost} hint={!wideTop(search.result)} />
+        {/if}
       {/if}
-      {#if search.picture && !aboveMode}
-        <div class="lm-row">
-          <span class="lm-name" title="Which way the photo may face">Facing</span>
+      {#if search.picture && !aboveMode && !patternMode}
+        <!-- the way the photo faces, folded to one line: any, or the directions ticked -->
+        <button
+          type="button"
+          class="lm-facing"
+          aria-expanded={facingOpen}
+          onclick={() => (facingOpen = !facingOpen)}
+          title="Which way the photo may face"
+        >
+          <span class="lm-name">Facing:</span>
+          <span>{search.facing.length ? facingText(search.facing) : 'any'}</span>
+          <Icon name={facingOpen ? 'chevronUp' : 'chevronDown'} size={11} />
+        </button>
+        {#if facingOpen}
           <div class="lm-compass" role="group" aria-label="Which way the photo may face">
             {#each DIRECTIONS as direction (direction.id)}
               {@const on = search.facing.includes(direction.id)}
               <button type="button" class:on aria-pressed={on} onclick={() => search.setFacing(toggleFacing(search.facing, direction.id))}>{direction.label}</button>
             {/each}
           </div>
-        </div>
-        <p class="lm-say quiet">{search.facing.length ? `Facing ${facingText(search.facing)}.` : 'Any way, until a direction is ticked.'}</p>
+        {/if}
       {/if}
     </li>
 
@@ -103,7 +170,7 @@
         <p class="lm-say">{areaText(search.area)}</p>
         {#if search.areaProblem}<p class="lm-say bad">{search.areaProblem}</p>{/if}
       {:else}
-        <p class="lm-say">Click each corner of the area on the map, where the photo may have been taken.</p>
+        <p class="lm-say">{patternMode ? 'Click each corner of the area on the map, where the things may stand.' : 'Click each corner of the area on the map, where the photo may have been taken.'}</p>
       {/if}
     </li>
 
@@ -160,6 +227,12 @@
         </div>
         <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, kept for next time.</p>
       {/if}
+      {#if areaDone && !aboveMode}
+        <PackOffer area={search.area} tag={search.items.find((one) => one.tag)?.tag ?? null} onchanged={() => {
+            forgetCounts();
+            search.packChanged();
+          }} />
+      {/if}
     </li>
 
     <li class="lm-step" class:done={resultDone}>
@@ -168,18 +241,28 @@
         {#if search.scoring}<span class="lm-busy" role="status">Scoring…</span>{/if}
       </h3>
       {#if !search.ready}
-        <p class="lm-say">{search.result ? 'Scored on data no longer loaded: load it to score again.' : 'Load the map data to score the clues.'}</p>
+        <p class="lm-say">{search.result ? 'Scored on data no longer loaded: load it to score again.' : patternMode ? 'Load the map data to search for the things.' : 'Load the map data to score the clues.'}</p>
       {:else if !search.items.length}
-        <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : 'Add a clue to score.'}</p>
+        <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : patternMode ? 'Add a thing to search for.' : 'Add a clue to score.'}</p>
       {:else if aboveMode && !search.aboveRead.scale}
         <p class="lm-say">{search.aboveRead.error || 'Say the drone’s height, or trace a house or a road’s width.'}</p>
       {:else if !search.result && !search.error}
-        <p class="lm-say quiet">{aboveMode ? 'Searching the area…' : 'Scoring the clues…'}</p>
+        <p class="lm-say quiet">{aboveMode || patternMode ? 'Searching the area…' : 'Scoring the clues…'}</p>
       {/if}
       {#if search.error}<p class="lm-say bad">{search.error}</p>{/if}
       {#if search.result}
         <div class="lm-result" class:stale={search.stale}>
-          <Results result={search.result} clues={sent} selected={search.selected} onselect={(value) => search.select(value)} {onlay} {onlookcloser} />
+          <Results
+            result={search.result}
+            clues={sent}
+            selected={search.selected}
+            onselect={(value) => search.select(value)}
+            {onlay}
+            {onlookcloser}
+            weaker={search.weaker}
+            onweaker={(on) => search.setWeaker(on)}
+            lensCost={search.lensCost}
+          />
         </div>
       {/if}
     </li>
@@ -269,37 +352,91 @@
   }
   .lm-clues {
     display: grid;
-    gap: 2px;
+    gap: 1px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
+  /* one row a clue: its box, then the clue pressed to pick it */
+  .lm-clue {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    padding-left: 4px;
+    border-radius: var(--r-md);
+    transition: background var(--motion-hover) var(--ease);
+  }
+  .lm-clue:hover {
+    background: color-mix(in srgb, var(--text-1) 5%, transparent);
+  }
+  .lm-clue.on {
+    background: color-mix(in srgb, var(--kind) 11%, transparent);
+    box-shadow: inset 2px 0 0 var(--kind);
+  }
+  .lm-clue > input {
+    flex: none;
+    margin: 8px 2px 0 0;
+  }
+  /* shown on the map: the eye, apart from the box that says searched with */
+  .lm-clue-eye {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-top: 1px;
+    border: none;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--text-2);
+    cursor: pointer;
+    transition:
+      color var(--motion-hover) var(--ease),
+      background var(--motion-hover) var(--ease);
+  }
+  .lm-clue-eye:hover {
+    color: var(--text-1);
+    background: color-mix(in srgb, var(--text-1) 7%, transparent);
+  }
+  .lm-clue-eye.on {
+    color: var(--kind);
+    background: color-mix(in srgb, var(--kind) 14%, transparent);
+  }
+  .lm-clue-eye:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
   .lm-clue-row {
     display: grid;
-    grid-template-columns: 18px 16px minmax(0, auto) minmax(0, 1fr) auto;
+    flex: 1;
+    grid-template-columns: 18px 16px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'n glyph name gauge share'
+      '. . where where where';
     align-items: center;
-    gap: 7px;
-    width: 100%;
-    padding: 4px 8px 4px 5px;
+    column-gap: 7px;
+    row-gap: 1px;
+    min-width: 0;
+    padding: 5px 8px 5px 2px;
     border: none;
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--kind);
     font: inherit;
     font-size: var(--fs-xs);
     text-align: left;
     cursor: pointer;
-    transition: background var(--motion-hover) var(--ease);
   }
-  .lm-clue-row:hover {
-    background: color-mix(in srgb, var(--text-1) 6%, transparent);
+  .lm-clue-row:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
-  .lm-clue-row.on {
-    background: color-mix(in srgb, var(--kind) 12%, transparent);
-    box-shadow: inset 2px 0 0 var(--kind);
+  .lm-clue.off .lm-clue-row {
+    opacity: 0.5;
   }
   .lm-clue-n {
     display: grid;
+    grid-area: n;
     place-items: center;
     width: 18px;
     height: 18px;
@@ -314,7 +451,13 @@
     box-shadow: inset 0 0 0 1.5px var(--kind);
     color: var(--kind);
   }
+  .lm-clue-glyph {
+    display: grid;
+    grid-area: glyph;
+    place-items: center;
+  }
   .lm-clue-name {
+    grid-area: name;
     overflow: hidden;
     color: var(--text-1);
     font-weight: 600;
@@ -322,23 +465,75 @@
     white-space: nowrap;
   }
   .lm-clue-where {
+    grid-area: where;
     overflow: hidden;
     color: var(--text-2);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .lm-clue-far {
+  .lm-clue-far,
+  .lm-clue-share {
+    grid-area: share;
     color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
   }
-  .lm-row {
-    display: grid;
-    grid-template-columns: 52px 1fr;
-    align-items: center;
-    gap: 8px;
+  /* what a clue tells: a small gauge of the views it is found in, the fewer the more it tells */
+  .lm-clue-gauge {
+    grid-area: gauge;
+    width: 44px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--bg-3);
+  }
+  .lm-clue-gauge i {
+    display: block;
+    height: 100%;
+    background: var(--ok);
+  }
+  .lm-clue-gauge.common i {
+    background: var(--text-3);
+  }
+  .lm-clue-gauge.nowhere i {
+    background: var(--warn);
+  }
+  .lm-clue-share {
+    color: var(--text-2);
+  }
+  .lm-clue-share.rare {
+    color: var(--ok);
+  }
+  .lm-clue-share.nowhere {
+    color: var(--warn);
+  }
+  .lm-clue-share.quiet {
+    color: var(--text-3);
+    font-style: italic;
   }
   .lm-name {
     color: var(--text-2);
     font-size: var(--fs-xs);
+  }
+  .lm-facing {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px 0 0;
+    border: none;
+    background: transparent;
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .lm-facing :global(svg) {
+    color: var(--text-2);
+  }
+  .lm-facing:hover :global(svg) {
+    color: var(--text-1);
   }
   .lm-compass {
     display: grid;
