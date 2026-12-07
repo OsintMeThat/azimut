@@ -30,6 +30,8 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: what each one offers.
 FEATURES = (
     "capture-locate-option",
+    "osa-export",
+    "osa-import",
     "tiles-no-climb",
 )
 

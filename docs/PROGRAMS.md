@@ -49,3 +49,28 @@ Any other answer (an upstream failure, a paused quota, a zoom the provider does
 not draw) keeps its own status and has no such header. Over a hole in
 Google, whose tiles are never cached, this spares buying the same parent once
 per child.
+
+## Exporting OSA
+
+`osa-export`. `GET /api/cases/{case_id}/osa` answers the case, or one proof with
+`?proof=<name>`, as an OSA 0.5.0 document. `GET` or `HEAD` on
+`.../osa/package` answers the same as a `.osa.zip` with the files, `HEAD` checking
+the bounds without reading any. `?author=` signs in place of the analyst's handle.
+A case with nothing exportable answers 422, and `X-Azimut-Left-Out` counts the
+proofs a case export left out. [OSA.md](OSA.md) holds the mapping and the ids.
+
+## Importing OSA
+
+`osa-import`. A program proposes a geolocation through the road the Import dialog
+takes, with no download:
+
+1. `POST /api/cases/{case_id}/osa-imports` with a JSON body: an OSA 0.5 or 0.6
+   document holding the event and the sources it cites, the footage named by the case
+   file's SHA-256. It answers `{token, preview}`.
+2. If `preview.events[0].ready` is true, `POST .../osa-imports/{token}/commit` with
+   `{"events": ["<event id>"]}`. The event lands as leads to check, never a proof.
+3. Otherwise `DELETE .../osa-imports/{token}`; the preview's `reason` and `links` say
+   what the analyst must add.
+
+Sending the same event id again updates its leads and keeps the analyst's edits.
+[OSA.md](OSA.md) holds the whole import.
