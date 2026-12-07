@@ -1255,3 +1255,35 @@ def test_the_pill_says_whether_their_sources_are_graphic(client, offline, said, 
     osa.bring(client, cid, osa.document([ev], [first, second]))
     client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": osa.scene_of(client, cid, path)["id"]})
     assert client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]["graphic"] == graphic
+
+
+
+def _nested(levels):
+    value: object = "bottom"
+    for _ in range(levels - 1):
+        value = {"x": value}
+    return {"x:deep": value} if levels else {}
+
+
+def test_a_field_nested_past_the_limit_is_refused_and_inspect_still_reads_the_file(client, offline):
+    """Kept on a scene, an event nested hundreds of levels deep made the file's Inspect work
+    fail to serialize, and nothing could take it off again."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    at_limit = osa.event(**{"x:deep": _nested(osaimport.MAX_DEPTH - 1)["x:deep"]})
+    past = osa.event(id="5a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f71", **{"x:deep": _nested(250)["x:deep"]})
+    deep_source = osa.event(id="6a1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f72",
+                            sources=[{"id": "00000000-0000-4000-8000-000000000003"}])
+    sources = [osa.source(digest=digest), osa.source(ident="00000000-0000-4000-8000-000000000003", digest=digest,
+                                                     **{"x:deep": _nested(40)["x:deep"]})]
+    token, preview = osa.stage(client, cid, osa.document([at_limit, past, deep_source], sources))
+    reasons = [row["reason"] for row in preview["events"]]
+    assert reasons[1] == f"Not read: it nests deeper than {osaimport.MAX_DEPTH} levels"
+    assert reasons[2] == f"Not read: a source it cites nests deeper than {osaimport.MAX_DEPTH} levels"
+    done = osa.commit(client, cid, token, [osa.EVENT, past["id"]])
+    assert [one["event"] for one in done["landed"]] == [osa.EVENT]
+    for route, params in ((f"/api/cases/{cid}/inspect/work", {"path": path}), (f"/api/cases/{cid}/inspect/works", {})):
+        res = client.get(route, params=params)
+        assert res.status_code == 200, res.text
+    name = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]["name"]
+    assert client.get(f"/api/cases/{cid}/inspect/works/{name}").status_code == 200

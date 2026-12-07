@@ -102,6 +102,10 @@ MAX_AUTHORS = 10
 MAX_TIMES = 20
 MAX_LINKS = 10
 MAX_CARD_TEXT = 4000
+#: How deeply an event and the sources it cites may nest. Kept on a scene, they are read
+#: back with every Inspect work, and a work nested past what its answer can serialize
+#: would leave that file's work unreadable: no field OSA writes nests past a few levels.
+MAX_DEPTH = 32
 
 #: What a corrupt, encrypted or truncated package raises as it is read: refused, never
 #: answered as a crash. `RuntimeError` is an encrypted member asking for a password.
@@ -266,10 +270,32 @@ def _moments(value: Any) -> list[inspectwork.Moment] | None:
     return inspectwork.scene_moments(time)
 
 
+def _depth(value: Any) -> int:
+    """How deeply a JSON value nests, counted without recursion, so no value can make the
+    count itself run out of stack."""
+    deepest = 0
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        if isinstance(item, dict):
+            children: Any = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        deepest = max(deepest, level)
+        if deepest > MAX_DEPTH:
+            return deepest
+        stack.extend((child, level + 1) for child in children)
+    return deepest
+
+
 def read_event(raw: Any, document: Document) -> Event:
     """One event, read as far as a lead needs, or `Unreadable` with why."""
     if not isinstance(raw, dict):
         raise Unreadable("it is not an object")
+    if _depth(raw) > MAX_DEPTH:
+        raise Unreadable(f"it nests deeper than {MAX_DEPTH} levels")
     ident = raw.get("id")
     ident = ident.lower() if isinstance(ident, str) else ""
     if not UUID.match(ident):
@@ -309,6 +335,8 @@ def read_event(raw: Any, document: Document) -> Event:
     authors = _authors(raw)
     origin = _object(raw.get("origin"))
     sources = [document.sources[c["id"]] for c in cited if c["id"] in document.sources]
+    if any(_depth(source) > MAX_DEPTH for source in sources):
+        raise Unreadable(f"a source it cites nests deeper than {MAX_DEPTH} levels")
     event = Event(
         id=ident,
         title=title,
