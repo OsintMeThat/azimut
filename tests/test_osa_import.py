@@ -1073,3 +1073,18 @@ def test_a_candidate_taken_out_leaves_the_other_where_it_is(client, offline):
     places = _by_place(osa.scene_of(client, cid, path))
     assert set(places) == {(11.0, 11.0), (20.0, 20.0)}
     assert places[(20.0, 20.0)]["id"] == untouched["id"] and places[(20.0, 20.0)]["n"] == untouched["n"]
+
+
+
+def test_a_linked_picture_with_other_bytes_than_their_proof_names_is_refused(client, monkeypatch, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    picture = osa.png((0, 0, 250), (30, 30))
+    doc = osa.document([_picture_event(osa.sha(picture), url="https://images.example/match.png")], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    draft = osa.scene_of(client, cid, path)["id"]
+    monkeypatch.setattr(osaimport, "fetch_public", lambda url, limit: osa.png((250, 0, 0), (30, 30)))
+    res = client.post(f"/api/cases/{cid}/scenes/{draft}/osa-pictures", json={"video": path, "event": osa.EVENT, "at": 0})
+    assert res.status_code == 409
+    assert res.json()["detail"] == "that address serves another picture than the one their proof names"
+    assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]

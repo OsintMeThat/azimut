@@ -1471,6 +1471,10 @@ def fetch_picture(
     if rel is None:
         raise CaseError("that scene is no longer in its file's work")
     data = (download or fetch_public)(url, MAX_PICTURE_BYTES)
+    # their picture is the one their proof names: other bytes at that address are refused
+    named = [d.lower() for d in (entries[at].get("sha256"), entries[at].get("original_sha256")) if isinstance(d, str)]
+    if named and hashlib.sha256(data).hexdigest() not in named:
+        raise CaseError("that address serves another picture than the one their proof names")
     picture = _picture(data)
     if picture is None:
         raise CaseError("that address does not serve a picture")
