@@ -1298,6 +1298,10 @@ def commit(case: Case, token: str, wanted: list[str]) -> dict[str, Any]:
             # one event that cannot land never takes the others, or the answer, with it
             LOG.warning("an OSA event could not be landed", exc_info=True)
             left.append({"event": event.id, "reason": "It could not be landed", "links": []})
+    known = {plan.event.id for plan in plans if plan.event is not None}
+    for unknown in dict.fromkeys(str(one).lower() for one in wanted):
+        if unknown not in known:
+            left.append({"event": unknown, "reason": "Not in this import", "links": []})
     return {"landed": landed, "left": left}
 
 

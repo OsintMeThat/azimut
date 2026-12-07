@@ -97,11 +97,12 @@ def _copy(source: BinaryIO, case: Case, token: str) -> Any:
 @router.post("/cases/{case_id}/osa-imports")
 async def start_import(case_id: str, request: Request) -> dict[str, Any]:
     """Stage an OSA document and answer its preview. The body is the document itself as
-    JSON, or a form whose ``file`` is a ``.osa.json`` or a ``.osa.zip``. Nothing enters
+    JSON (``application/json`` or any ``+json`` type, such as ``application/vnd.osa+json``),
+    or a form whose ``file`` is a ``.osa.json`` or a ``.osa.zip``. Nothing enters
     the case and nothing is fetched."""
     case = get_case(case_id)
     kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if kind == "application/json":
+    if kind == "application/json" or (kind.startswith("application/") and kind.endswith("+json")):
         raw = await _body(request, osaimport.MAX_DOCUMENT_BYTES)
         token = osaimport.open_import(case, "document")
         return await _staged(case, token, lambda: osaimport.stage_document(case, token, raw))

@@ -1154,3 +1154,18 @@ def test_an_event_whose_scene_the_analyst_deleted_comes_back_only_when_ticked(cl
     # pressed anyway, it lands again
     [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
     assert landed["outcome"] == "new"
+
+
+
+def test_an_agent_hears_of_an_id_not_in_its_import_and_may_send_any_json_type(client, offline):
+    cid = _case(client)
+    _path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    res = client.post(f"/api/cases/{cid}/osa-imports", content=json.dumps(doc),
+                      headers={"content-type": "application/vnd.osa+json; charset=utf-8"})
+    assert res.status_code == 200, res.text
+    stray = "00000000-0000-4000-8000-0000000000ff"
+    done = osa.commit(client, cid, res.json()["token"], [osa.EVENT, stray])
+    assert [one["event"] for one in done["landed"]] == [osa.EVENT]
+    assert done["left"] == [{"event": stray, "reason": "Not in this import", "links": []}]
+    assert client.post(f"/api/cases/{cid}/osa-imports", content=b"x", headers={"content-type": "text/plain"}).status_code == 415

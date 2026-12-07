@@ -50,7 +50,7 @@ a copy older than the one imported (`updated_at`), are left as they are.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /osa-imports` | the OSA document as `application/json`, or a form whose `file` is a `.osa.json` or `.osa.zip` | `{token, preview}`; nothing enters the case |
+| `POST /osa-imports` | the OSA document as `application/json` (or any `+json` type), or a form whose `file` is a `.osa.json` or `.osa.zip` | `{token, preview}`; nothing enters the case |
 | `GET /osa-imports/{token}` | | `preview` |
 | `POST /osa-imports/{token}/fetch` | `{source, url, index?}`, `url` one the source states | `{job_id}`, whose result is `{staged, preview}` |
 | `POST /osa-imports/{token}/attach` | a form with `file` and `source` | `{staged, preview}` |
@@ -62,5 +62,6 @@ a copy older than the one imported (`updated_at`), are left as they are.
 holding the event and the sources it cites, naming the footage by the case file's
 SHA-256, then commits that event's id. `landed[0]` is
 `{event, outcome: "new"|"added"|"update", video, scene, leads: [{n, role, label?}]}`; an
-event that cannot land is in `left` with its `reason` and the `links` its footage has.
+event that cannot land is in `left` with its `reason` and the `links` its footage has, and
+an id the import does not hold is there too, its reason "Not in this import".
 Sending the same event id again updates it.
