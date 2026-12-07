@@ -104,6 +104,9 @@ class CaptureIn(BaseModel):
     # cite a capture already filed in this very state rather than file it again
     # (a view put in a note); a plain capture always files a new one
     reuse: bool = False
+    #: False skips the country lookup, for a program filing many captures: the capture
+    #: is filed unlocated, and the Locate pass resolves it later.
+    locate: bool = True
 
 
 class PlaceIn(BaseModel):
@@ -800,7 +803,7 @@ def _min_grid_zoom(provider: tiles.Provider) -> int:
 
 
 @router.get("/tiles/{provider_id}/{z}/{x}/{y}")
-def tile_proxy(provider_id: str, z: int, x: int, y: int) -> Response:
+def tile_proxy(provider_id: str, z: int, x: int, y: int, climb: bool = True) -> Response:
     """Live-map tiles for every provider, proxied through the app.
 
     Why a proxy (docs/IMAGERY_PROVIDERS.md): API keys and the Google
@@ -809,12 +812,16 @@ def tile_proxy(provider_id: str, z: int, x: int, y: int) -> Response:
     cacheable providers get the shared disk tile cache; and coverage gaps
     (404s / "not yet available" placeholders) are overzoomed — the parent
     tile's quadrant upscaled — instead of breaking the map.
+
+    ``climb=false`` is for a program stitching tiles itself, which would pay for
+    the same uncached parent once per sibling: a gap answers 404 with
+    ``X-Azimut-Gap`` instead, and no parent is fetched.
     """
     try:
         provider = tiles.get_provider(provider_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return serve_tile(provider, z, x, y)
+    return serve_tile(provider, z, x, y, climb=climb)
 
 
 @router.get("/tiles/batch/{provider_id}")
@@ -834,15 +841,25 @@ def batched_tiles(
     keys = tile_batch.tile_keys(t, provider.max_zoom)
 
     def one(z: int, x: int, y: int) -> tile_batch.Served:
-        answer = serve_tile(provider, z, x, y)
+        answer = serve_tile(provider, z, x, y, climb=True)
         return answer.status_code, bytes(answer.body)
 
     return tile_batch.stream(keys, one)
 
 
-def serve_tile(provider: tiles.Provider, z: int, x: int, y: int) -> Response:
+#: The header a gap answers with when the caller asked not to climb (`serve_tile`):
+#: ``missing`` when the provider has no imagery there, ``beyond-native`` past its
+#: native ceiling, where nothing was fetched at all.
+GAP_HEADER = "X-Azimut-Gap"
+
+
+def serve_tile(provider: tiles.Provider, z: int, x: int, y: int, *, climb: bool) -> Response:
     """One tile of a provider as the map's proxy serves it: disk cache, meter,
-    native ceiling and overzoom over gaps. Raises HTTPException when there is none."""
+    native ceiling and overzoom over gaps. Raises HTTPException when there is none.
+
+    ``climb`` is the map's True, a gap filled by magnifying a parent, or a program's
+    False: the gap left as it is, a 404 naming it in `GAP_HEADER` with no parent
+    fetched in its place. Every caller states which; there is no default."""
     if z < 0 or z > provider.max_zoom:
         raise HTTPException(status_code=422, detail="tile zoom out of range")
     grid_size = 1 << z
@@ -864,12 +881,16 @@ def serve_tile(provider: tiles.Provider, z: int, x: int, y: int) -> Response:
         raise HTTPException(status_code=404, detail="no imagery at this location/zoom")
     native_z = _native_grid_zoom(provider)
     beyond_native = max(0, z - native_z) if native_z is not None else 0
+    if beyond_native and not climb:
+        raise _gap("beyond-native")
     served = None if beyond_native else _serve_tile(provider, z, x, y)
     if isinstance(served, Response):
         return served
     if served is not None:
         content, media_type, headers = served
         return Response(content=content, media_type=media_type, headers=headers)
+    if not climb:
+        raise _gap("missing")
 
     # no imagery at this zoom — climb parents and upscale the matching quadrant
     import io
@@ -906,6 +927,13 @@ def serve_tile(provider: tiles.Provider, z: int, x: int, y: int) -> Response:
             headers={"Cache-Control": "private, max-age=3600", "X-Azimut-Overzoom": str(up)},
         )
     raise HTTPException(status_code=404, detail="no imagery at this location/zoom")
+
+
+def _gap(kind: str) -> HTTPException:
+    """The 404 of a gap left as it is, saying which one in `GAP_HEADER`."""
+    return HTTPException(
+        status_code=404, detail="no imagery at this location/zoom", headers={GAP_HEADER: kind}
+    )
 
 
 def warmable(provider: tiles.Provider) -> bool:
@@ -1751,7 +1779,8 @@ def file_capture(case_id: str, body: CaptureIn, provider: tiles.Provider) -> dic
         title=label,
         dedupe=False,  # a capture is 1:1 with its entity — never collapse re-captures
     )
-    locate_on_save(case, result["entity"]["id"], marker_lat, marker_lon)
+    if body.locate:
+        locate_on_save(case, result["entity"]["id"], marker_lat, marker_lon)
     saved_changed(case)
 
     return _attached(case, {"path": result["item"]["path"], "title": label, "entity": result["entity"], **provenance})
@@ -1772,6 +1801,7 @@ async def capture_screenshot(
     # pixels, so a 2× screen puts two of the file's pixels inside every one of
     # them — without this the bar would state twice the ground it covers.
     device_scale: float = Form(default=1.0, gt=0, le=8),
+    locate: bool = Form(default=True),
 ) -> dict[str, Any]:
     """File a user-made screenshot of a widget basemap as a capture.
 
@@ -1787,6 +1817,9 @@ async def capture_screenshot(
     ``lon`` are the *centre of the crop*; a pasted or dropped screenshot is
     not, so they only describe the *map view when it was filed*. Readers of the
     provenance must be able to tell which they are holding.
+
+    ``locate`` false skips the country lookup, for a program filing many captures,
+    as ``/capture`` does.
     """
     case = get_case(case_id)
     try:
@@ -1871,7 +1904,8 @@ async def capture_screenshot(
         title=label,
         dedupe=False,
     )
-    locate_on_save(case, result["entity"]["id"], lat, lon)
+    if locate:
+        locate_on_save(case, result["entity"]["id"], lat, lon)
     saved_changed(case)
     return _attached(case, {"path": result["item"]["path"], "title": label, "entity": result["entity"], **provenance})
 
@@ -1959,6 +1993,7 @@ async def capture_oblique(
     relief: bool | None = Form(default=None),
     scale_north: bool = Form(default=False),
     device_scale: float = Form(default=1.0, gt=0, le=8),
+    locate: bool = Form(default=True),
 ) -> dict[str, Any]:
     """File the view the map drew as a capture: tilted over the relief, or taken with
     the layers laid on it.
@@ -1993,6 +2028,9 @@ async def capture_oblique(
     a billed basemap stops where a flat view would, and the free one carries on
     to the horizon (frontend lib/map/quotaGuard.js). A picture made of two
     providers credits both and records both.
+
+    ``locate`` false skips the country lookup, for a program filing many captures,
+    as ``/capture`` does.
     """
     case = get_case(case_id)
     zoom = round(zoom, 2)
@@ -2121,7 +2159,8 @@ async def capture_oblique(
         title=label,
         dedupe=False,
     )
-    locate_on_save(case, result["entity"]["id"], lat, lon)
+    if locate:
+        locate_on_save(case, result["entity"]["id"], lat, lon)
     saved_changed(case)
     return _attached(case, {"path": result["item"]["path"], "title": label, "entity": result["entity"], **provenance})
 
