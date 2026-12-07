@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import time
+from pathlib import Path
 
 import graph_read
 import osafixture as osa
@@ -947,3 +948,74 @@ def test_a_picture_that_does_not_decode_is_left_out_and_the_event_lands(client, 
     [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
     assert landed["outcome"] == "new"
     assert osa.scene_of(client, cid, path)["osa"][0]["pictures"] == [None]
+
+
+# -- Azimut's own export, read back ------------------------------------------------------------
+
+#: A package Azimut's OSA export wrote (the `osa-export` branch, `GET /osa/package`): a clip,
+#: a frame of it and a Sentinel-2 pass laid out in a proof stating 1–2 s of the clip, its
+#: conclusion and a camera on a rooftop.
+EXPORTED = Path(__file__).parent / "fixtures" / "osa-export-harbour.osa.zip"
+
+
+def _exported(change=None) -> bytes:
+    """The exported package, its document changed by ``change`` and its files as written."""
+    import zipfile
+    with zipfile.ZipFile(EXPORTED) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    doc = json.loads(files.pop("document.osa.json"))
+    if change:
+        change(doc["events"][0])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("document.osa.json", json.dumps(doc))
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_azimuts_own_export_lands_on_its_clip_at_its_moments(client, offline):
+    cid = _case(client)
+    res = osa.stage_file(client, cid, EXPORTED.read_bytes(), name="Harbour strike.osa.zip")
+    assert res.status_code == 200, res.text
+    [row] = res.json()["preview"]["events"]
+    assert (row["outcome"], row["footage"]["kind"], row["footage"]["title"]) == ("new", "video", "clip.mp4")
+    [landed] = osa.commit(client, cid, res.json()["token"], [row["id"]])["landed"]
+    assert landed["video"] == "media/clip.mp4"
+    scene = osa.scene_of(client, cid, landed["video"], row["id"])
+    assert (scene["start"], scene["end"], scene["label"]) == (1.0, 2.0, "Harbour strike")
+    assert [(lead["role"], lead.get("label")) for lead in scene["leads"]] == [("location", None), ("camera", "rooftop")]
+    assert scene["osa"][0]["pictures"][0]  # the proof's picture, kept
+    # the orbital pass is no footage, and nothing files it
+    assert [e["attrs"]["path"] for e in graph_read.entities(cid) if e["type"] == "media"] == ["media/clip.mp4"]
+
+
+def _capture_first(ev):
+    ev["sources"].reverse()
+
+
+def _no_moments(ev):
+    _capture_first(ev)
+    for cited in ev["sources"]:
+        cited.pop("azimut:moments", None)
+
+
+def _no_time(ev):
+    _no_moments(ev)
+    ev.pop("time", None)
+
+
+def _no_camera(ev):
+    _no_time(ev)
+    ev["proof"].pop("points", None)
+
+
+@pytest.mark.parametrize("change", [_capture_first, _no_moments, _no_time, _no_camera])
+def test_the_footage_is_what_the_event_says_was_filmed_never_the_orbital_pass(client, offline, change):
+    """The clip is found by its moments, then by the observed time naming it, then by the
+    camera standing for it; the Sentinel-2 pass cited first is never taken for footage."""
+    cid = _case(client)
+    res = osa.stage_file(client, cid, _exported(change))
+    assert res.status_code == 200, res.text
+    [row] = res.json()["preview"]["events"]
+    assert row["footage"]["title"] == "clip.mp4"

@@ -574,15 +574,38 @@ def _case_file(case: Case, entity: dict[str, Any] | None) -> tuple[str, str] | N
     return (path, kind) if kind in ("image", "video") else None
 
 
+def _footage_order(event: Event, document: Document) -> list[str]:
+    """The cited sources footage is looked for in, by id. What the event itself says was
+    filmed comes first and alone: the source its moments are on (`azimut:moments`), the
+    one an ``observed`` time names, the one its camera point stood for. Without any of
+    those, every source in role order. Imagery from orbit is never footage."""
+    usable = [
+        c["id"] for c in event.cited
+        if (source := document.sources.get(c["id"])) is not None and _inspectable(source)
+        and source.get("capture_device") != "satellite"
+    ]
+    named = [c["id"] for c in event.cited if c["moments"]]
+    named += [
+        t["source"].lower() for t in _list(event.raw.get("time"))
+        if isinstance(t, dict) and t.get("role") == "observed" and isinstance(t.get("source"), str)
+    ]
+    named += [
+        p["source"].lower() for p in _list(_object(event.raw.get("proof")).get("points"))
+        if isinstance(p, dict) and p.get("role") == "camera" and isinstance(p.get("source"), str)
+    ]
+    said = [one for one in dict.fromkeys(named) if one in usable]
+    if said:
+        return said
+    order = {c["id"]: ROLE_ORDER.get(c["role"], 1) for c in event.cited}
+    return sorted(usable, key=lambda one: order.get(one, 1))
+
+
 def _footage(case: Case, event: Event, document: Document, draft: dict[str, Any]) -> Footage:
     """Which file the event is geolocated on, and how far the import holds it."""
     held, members = _held(draft), _members(draft)
     linked: Footage | None = None
-    for citation in sorted(event.cited, key=lambda c: ROLE_ORDER.get(c["role"], 1)):
-        source = document.sources.get(citation["id"])
-        if source is None or not _inspectable(source):
-            continue
-        sid = citation["id"]
+    for sid in _footage_order(event, document):
+        source = document.sources[sid]
         for digest in _digests(source):
             found = _case_file(case, case.find_entity(attr="sha256", value=digest))
             if found:
