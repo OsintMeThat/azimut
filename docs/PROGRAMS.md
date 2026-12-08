@@ -69,6 +69,9 @@ takes, with no download:
    file's SHA-256. It answers `{token, preview}`.
 2. If `preview.events[0].ready` is true, `POST .../osa-imports/{token}/commit` with
    `{"events": ["<event id>"]}`. The event lands as leads to check, never a proof.
+   Each item of `landed` names the `video` and `scene` it landed on, and `at`, the
+   first second of that video whose frame the event's proof shows (`azimut:frames`),
+   when it names one.
 3. Otherwise `DELETE .../osa-imports/{token}`; the preview's `reason` and `links` say
    what the analyst must add.
 

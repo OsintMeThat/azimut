@@ -194,6 +194,7 @@ of a video already cut into passages.
 | `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`, found again by `role:name`, or `role#rank` among the unnamed, matched by exact place first; 50 leads a scene at most |
 | `azimut:points` (on the event) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
 | `proof.media` | kept with the file's Inspect work when the package carries it, decoded only as PNG, JPEG, WebP, GIF or AVIF, shown full size in the scene's pill; one only linked is fetched there on a press, kept only when its bytes match its `sha256`. Behind one more press when a cited source is `graphic`, or none says it is not |
+| `azimut:frames` (on the footage's citation) | the seconds of the video whose frames their proof shows, on the scene's card as `frames` and the first as the landing's `at`. Where to look, never a cut: the scene lands by its moments. None on a picture |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |
 | everything else, prefixed fields included | kept on the scene word for word with the sources the event cites |
@@ -226,7 +227,8 @@ a copy older than the one imported (`updated_at`), are left as they are.
 **An agent's single event** takes the same road with no download: it sends a document
 holding the event and the sources it cites, naming the footage by the case file's
 SHA-256, then commits that event's id. `landed[0]` is
-`{event, outcome: "new"|"added"|"update", video, scene, leads: [{n, role, label?}]}`; an
+`{event, outcome: "new"|"added"|"update", video, scene, at?, leads: [{n, role, label?}]}`,
+`at` the first second of `video` whose frame their proof shows (`azimut:frames`); an
 event that cannot land is in `left` with its `reason` and the `links` its footage has, and
 an id the import does not hold is there too, its reason "Not in this import".
 Sending the same event id again updates it.

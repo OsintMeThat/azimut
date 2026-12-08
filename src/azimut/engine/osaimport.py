@@ -25,7 +25,9 @@ stays a link until the analyst asks for what it points at.
 (``azimut:moments`` on its citation of the source, else the whole clip; a picture is
 always whole), a live scene about the whole video when the event names a time, else
 a new scene named after the event. A scene the analyst abandoned or already proved
-is left alone, and so is the whole of a video already cut into passages.
+is left alone, and so is the whole of a video already cut into passages. The seconds
+of the footage whose frames their proof shows (``azimut:frames``) say where to look in
+it, never where to cut: the scene's card answers them, and the landing the first.
 
 **What lands.** The concluded place is lead 1 and the points of their proof follow,
 each lead saying its role (`inspectwork.LEAD_ROLES`). The event is kept on the scene
@@ -66,6 +68,7 @@ from .. import layout
 from ..workspace import CaseError, _new_id
 from . import artifacts, filescreen, geolocate, inspectwork, proofimport
 from . import media as media_engine
+from . import osa as osa_engine
 from . import scenes as scenes_engine
 from .tiles import USER_AGENT
 
@@ -124,6 +127,12 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: Azimut's own extension: the moments of a video a geolocation is about, in seconds,
 #: on the event's citation of that source (written by the export too).
 MOMENTS = "azimut:moments"
+#: Azimut's own extension: the seconds of a video whose frames a geolocation shows, on
+#: the event's citation of that source (written by the export too). Where to look in the
+#: video, never a cut: the scene still lands by its moments.
+FRAMES = osa_engine.FRAMES
+#: The most of those seconds an import reads off one citation.
+MAX_FRAMES = 100
 #: Azimut's own extension, on the event: the further points a proof concludes on,
 #: ``{lat, lng, label?}``, one with ``pov: true`` the camera of a proof with no footage to cite.
 POINTS = "azimut:points"
@@ -259,7 +268,8 @@ class Event:
     #: The points that become leads, the concluded place first: ``key``, ``role``,
     #: ``lat``, ``lon``, ``label`` and ``radius_m`` when they say one.
     points: list[dict[str, Any]]
-    #: The sources it cites, in its order: ``id``, ``role``, ``moments`` (None: not said).
+    #: The sources it cites, in its order: ``id``, ``role``, ``moments`` (None: not said),
+    #: ``frames`` (the seconds whose frames it shows, maybe none).
     cited: list[dict[str, Any]]
     authors: list[dict[str, str]]
     tool: str
@@ -280,6 +290,13 @@ def _moments(value: Any) -> list[inspectwork.Moment] | None:
     except CaseError:
         return None
     return inspectwork.scene_moments(time)
+
+
+def _frames(value: Any) -> list[float]:
+    """The seconds a citation says the geolocation shows frames at (`FRAMES`), ascending,
+    each once, to the millisecond; what does not read as a second is left out."""
+    seconds = {round(at, 3) for one in _list(value)[:MAX_FRAMES] if (at := inspectwork._seconds(one)) is not None}
+    return sorted(seconds)
 
 
 def _shape_fault(value: Any) -> str | None:
@@ -356,7 +373,10 @@ def read_event(raw: Any, document: Document) -> Event:
             continue
         role = citation.get("role")
         role = role if isinstance(role, str) and role in ROLE_ORDER else ""
-        cited.append({"id": source_id.lower(), "role": role, "moments": _moments(citation.get(MOMENTS))})
+        cited.append({
+            "id": source_id.lower(), "role": role, "moments": _moments(citation.get(MOMENTS)),
+            "frames": _frames(citation.get(FRAMES)),
+        })
     if not cited:
         raise Unreadable("it cites no source")
     authors = _authors(raw)
@@ -798,6 +818,11 @@ class Plan:
 def _moments_on(event: Event, source: str) -> list[inspectwork.Moment]:
     citation = next((c for c in event.cited if c["id"] == source), None)
     return list((citation or {}).get("moments") or [])
+
+
+def _frames_on(event: Event, source: str) -> list[float]:
+    citation = next((c for c in event.cited if c["id"] == source), None)
+    return list((citation or {}).get("frames") or [])
 
 
 def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]:
@@ -1320,7 +1345,8 @@ def _land_on(
         if created:
             _forget_empty_work(case, path)
         raise
-    return _landed(path, scene, event, NEW if made else ADDED)
+    frames = _frames_on(event, footage.source) if kind == "video" else []
+    return _landed(path, scene, event, NEW if made else ADDED, frames)
 
 
 def _still_kept(case: Case, path: str) -> set[str]:
@@ -1351,16 +1377,22 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
         inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
         raise
     inspectwork.drop_osa_pictures(case, rel, {p for p in _list(before.get("pictures")) if isinstance(p, str)} - _still_kept(case, path))
-    return _landed(path, scene, event, UPDATE)
+    frames = _frames_on(event, source) if kind == "video" else []
+    return _landed(path, scene, event, UPDATE, frames)
 
 
-def _landed(path: str, scene: dict[str, Any], event: Event, outcome: str) -> dict[str, Any]:
+def _landed(path: str, scene: dict[str, Any], event: Event, outcome: str, frames: list[float]) -> dict[str, Any]:
+    """What a landing answers: where it landed, the first second of the video whose frame
+    their geolocation shows (``at``, when it names one) and the leads it holds there."""
     leads = [
         {"n": lead["n"], "role": lead.get("role", ""), **({"label": lead["label"]} if "label" in lead else {})}
         for lead in inspectwork.clean_leads(scene.get("leads"))
         if (lead.get("osa") or {}).get("event") == event.id
     ]
-    return {"event": event.id, "outcome": outcome, "video": path, "scene": scene["id"], "leads": leads}
+    return {
+        "event": event.id, "outcome": outcome, "video": path, "scene": scene["id"],
+        **({"at": frames[0]} if frames else {}), "leads": leads,
+    }
 
 
 def commit(case: Case, token: str, wanted: list[str]) -> dict[str, Any]:
@@ -1423,15 +1455,29 @@ def _graphic(sources: list[Any]) -> str:
     return "no" if said and all(value is False for value in said) else "unknown"
 
 
+def _record_frames(record: dict[str, Any]) -> list[float]:
+    """The seconds of its footage whose frames an imported event shows, read off its
+    citation of that source as the scene keeps it word for word: an event imported before
+    the import read them answers them too, and no field is added to what is stored."""
+    source = str(record.get("source") or "")
+    for citation in _list(_object(record.get("event")).get("sources")):
+        ident = citation.get("id") if isinstance(citation, dict) else None
+        if isinstance(ident, str) and ident.lower() == source:
+            return _frames(citation.get(FRAMES))
+    return []
+
+
 def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]:
     """The geolocations imported onto a scene, as its pill shows them: who answers for
-    each and where it was made, how sure they were, when they say it happened, their
-    reasoning, their proof pictures (kept, or only linked) and the posts they cite."""
+    each and where it was made, how sure they were, when they say it happened, the seconds
+    of the video whose frames they show (``frames``, none on a picture), their reasoning,
+    their proof pictures (kept, or only linked) and the posts they cite."""
     records = inspectwork.clean_osa(scene.get("osa"))
     if not records:
         return []
     rel = inspectwork.work_rel(case, video)
     folder = inspectwork.osa_folder(case, rel) if rel else None
+    filmed = geolocate._kinds(case, [video]).get(video) == "video"
     out = []
     for record in records:
         raw = _object(record.get("event"))
@@ -1460,6 +1506,7 @@ def cards(case: Case, video: str, scene: dict[str, Any]) -> list[dict[str, Any]]
             "origin": _web(origin.get("url")),
             "confidence": location.get("confidence") if location.get("confidence") in CONFIDENCES else "",
             "time": _times(raw),
+            "frames": _record_frames(record) if filmed else [],
             "text": _text(proof.get("text"), MAX_CARD_TEXT),
             "pictures": pictures,
             "links": list(dict.fromkeys(links))[:MAX_LINKS],

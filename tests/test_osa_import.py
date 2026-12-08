@@ -779,6 +779,61 @@ def test_a_time_on_a_video_marked_whole_lands_on_its_whole_scene(client, offline
     assert (scene["start"], scene["label"]) == (None, "Convoy")
 
 
+def _cards(client, cid, video, scene_id):
+    assert client.put(f"/api/cases/{cid}/geolocating", json={"video": video, "draft": scene_id}).status_code == 200
+    return client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"]
+
+
+@needs_ffmpeg
+def test_the_seconds_their_frames_show_reach_the_pill_and_the_landing(client, offline, tmp_path):
+    """`azimut:frames` on the footage's citation: the seconds whose frames their proof shows,
+    ascending, once each, to the millisecond, what is no second left out. They say where to
+    look, never a cut: the scene is still the whole clip."""
+    cid = _case(client)
+    video, digest = _clip(client, cid, tmp_path)
+    cited = [{"id": osa.SOURCE, "role": "direct", "azimut:frames": [2.65, 1.2, 1.2, 2.6504, -1, "3", True, None]}]
+    doc = osa.document([osa.event(sources=cited)], [osa.source(digest=digest, mime="video/mp4")])
+    [landed] = osa.bring(client, cid, doc)["landed"]
+    assert (landed["outcome"], landed["video"], landed["at"]) == ("new", video, 1.2)
+    assert list(landed) == ["event", "outcome", "video", "scene", "at", "leads"]
+    scene = osa.scene_of(client, cid, video)
+    assert (scene["start"], scene["end"]) == (None, None)
+    [card] = _cards(client, cid, video, scene["id"])
+    assert card["frames"] == [1.2, 2.65]
+    # kept word for word on the scene, so the same document again is no update
+    record = scene["osa"][0]
+    assert record["event"]["sources"] == cited and "frames" not in record
+    _token, preview = osa.stage(client, cid, doc)
+    assert preview["events"][0]["outcome"] == "unchanged"
+
+    # a later version looks elsewhere: the landing and the pill follow
+    later = osa.event(sources=[{"id": osa.SOURCE, "role": "direct", "azimut:frames": [3.5]}], updated_at="2026-12-01T00:00:00Z")
+    [again] = osa.bring(client, cid, osa.document([later], [osa.source(digest=digest, mime="video/mp4")]))["landed"]
+    assert (again["outcome"], again["at"]) == ("update", 3.5)
+    assert _cards(client, cid, video, scene["id"])[0]["frames"] == [3.5]
+
+
+@needs_ffmpeg
+def test_frames_are_read_only_on_the_footage_and_never_on_a_picture(client, offline, tmp_path):
+    """Seconds named on another source than the footage are no seconds of the scene's video,
+    and a picture has none: the pill answers an empty list, and the landing no `at`."""
+    cid = _case(client)
+    video, digest = _clip(client, cid, tmp_path)
+    other = "00000000-0000-4000-8000-00000000abcd"
+    cited = [{"id": osa.SOURCE, "role": "direct"}, {"id": other, "azimut:frames": [1.0]}]
+    sources = [osa.source(digest=digest, mime="video/mp4"), osa.source(ident=other, links=["https://t.me/x/1"])]
+    [landed] = osa.bring(client, cid, osa.document([osa.event(sources=cited)], sources))["landed"]
+    assert landed["video"] == video and "at" not in landed
+    assert _cards(client, cid, video, landed["scene"])[0]["frames"] == []
+
+    path, photo = _photo(client, cid)
+    named = [{"id": osa.SOURCE, "role": "direct", "azimut:frames": [1.0]}]
+    ev = osa.event(id="00000000-0000-4000-8000-00000000beef", sources=named)
+    [pictured] = osa.bring(client, cid, osa.document([ev], [osa.source(digest=photo)]))["landed"]
+    assert pictured["video"] == path and "at" not in pictured
+    assert _cards(client, cid, path, pictured["scene"])[0]["frames"] == []
+
+
 def test_azimuts_own_points_read_back_as_a_camera_and_places_concluded_on(client, offline):
     """What Azimut's export writes for a proof's further points (`azimut:points`): the
     point of view of a proof with no footage to cite is a camera, the others are places
