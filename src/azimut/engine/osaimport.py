@@ -39,7 +39,8 @@ pictures a package carries are kept in the work's own folder
 **Importing again updates.** An event is found by its id wherever it landed. What the
 import wrote last (``said``) is how the analyst's own edits are told apart: a lead they
 moved or deleted, a scene they renamed or retimed, stays theirs. A proved or abandoned
-scene is left as it is.
+scene is left as it is. An event that is one of the case's own proofs, exported and
+brought back (`osa.event_ids`), lands nothing: it is proved here already.
 """
 
 from __future__ import annotations
@@ -160,6 +161,7 @@ PROVED = "proved"
 ABANDONED = "abandoned"
 PASSAGES = "passages"
 UNREADABLE = "unreadable"
+OWN = "own"  # one of this case's own proofs, exported and brought back
 LANDING = (NEW, ADDED, UPDATE)
 
 
@@ -831,6 +833,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
     records = _records(case)
     deleted = set(inspectwork.osa_deleted(inspectwork.subject_specs(case).values()))
     specs = scenes_engine.proof_specs(case)
+    own = osa_engine.event_ids(case)
     seen: set[str] = set()
     plans: list[Plan] = []
     for raw in document.events:
@@ -845,7 +848,7 @@ def _plan(case: Case, token: str) -> tuple[Document, dict[str, Any], list[Plan]]
             # a field shaped as nothing OSA writes: that event is refused, the rest read on
             plans.append(_unreadable(raw, "it holds a field Azimut cannot read"))
             continue
-        plan = _plan_event(case, event, document, draft, records, specs)
+        plan = _plan_event(case, event, document, draft, records, specs, own)
         seen.add(event.id)
         if event.id in deleted and event.id not in records and plan.row["ready"]:
             # its scene was deleted by the analyst: offered again, never brought back unasked
@@ -886,7 +889,11 @@ def _plan_event(
     draft: dict[str, Any],
     records: dict[str, tuple[str, dict[str, Any]]],
     specs: list[tuple[str, dict[str, Any]]],
+    own: set[str],
 ) -> Plan:
+    if event.id in own:
+        # the case's own proof, exported and brought back: it is proved here already
+        return Plan(_row(event, OWN, False, "Already a proof in this case"), event)
     if event.id in records:
         video, scene = records[event.id]
         record = _record(scene, event.id) or {}

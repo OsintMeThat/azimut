@@ -9,6 +9,7 @@ own edits.
 
 from __future__ import annotations
 
+import base64
 import copy
 import io
 import json
@@ -1235,6 +1236,46 @@ def test_an_event_whose_scene_the_analyst_deleted_comes_back_only_when_ticked(cl
     [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
     assert landed["outcome"] == "new"
 
+
+
+# -- a case's own proof, brought back ---------------------------------------------------------
+
+
+def _proof_exported(client, cid, photo):
+    """A proof laying out this photo, exported alone as Geo Proof's Export OSA does."""
+    assert client.put("/api/settings/prefs", json={"signature_handle": "@analyst"}).status_code == 200
+    res = client.post(f"/api/cases/{cid}/proofs", json={
+        "title": "Depot", "spec": {"panels": [{"id": "p0", "src": photo, "natural": [80, 60]}],
+                                   "coordsText": "48.5123, 35.0456"},
+        "png_base64": base64.b64encode(osa.png((200, 100, 50))).decode(),
+    })
+    assert res.status_code == 200, res.text
+    exported = client.get(f"/api/cases/{cid}/osa", params={"proof": "Depot"})
+    assert exported.status_code == 200, exported.text
+    return exported.json()
+
+
+def test_a_proof_brought_back_into_its_own_case_lands_nothing_and_another_case_copies_it(client, offline):
+    cid = _case(client)
+    path, _digest = _photo(client, cid)
+    document = _proof_exported(client, cid, path)
+    token, preview = osa.stage(client, cid, document)
+    [row] = preview["events"]
+    assert (row["outcome"], row["ready"], row["ticked"]) == ("own", False, False)
+    assert row["reason"] == "Already a proof in this case"
+    # asked for anyway, it is left out with the same reason, and no scene or lead appears
+    done = osa.commit(client, cid, token, [row["id"]])
+    assert done == {"landed": [], "left": [{"event": row["id"], "reason": "Already a proof in this case", "links": []}]}
+    assert osa.scenes_of(client, cid, path) == []
+
+    # a case that never exported owns no event, and importing gives it no OSA id
+    other = _case(client, "Other")
+    copied, _same = _photo(client, other)
+    token, preview = osa.stage(client, other, document)
+    assert (preview["events"][0]["outcome"], preview["events"][0]["ready"]) == ("new", True)
+    [landed] = osa.commit(client, other, token, [row["id"]])["landed"]
+    assert landed["video"] == copied
+    assert Case.open(other).osa_id() is None
 
 
 def test_an_agent_hears_of_an_id_not_in_its_import_and_may_send_any_json_type(client, offline):

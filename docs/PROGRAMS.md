@@ -73,7 +73,8 @@ takes, with no download:
    first second of that video whose frame the event's proof shows (`azimut:frames`),
    when it names one.
 3. Otherwise `DELETE .../osa-imports/{token}`; the preview's `reason` and `links` say
-   what the analyst must add.
+   what the analyst must add. An event that is one of the case's own proofs, exported
+   and sent back, is outcome `own` with the reason "Already a proof in this case".
 
 Sending the same event id again updates its leads and keeps the analyst's edits. An id
 the import does not hold comes back in `left`, with its reason.

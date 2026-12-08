@@ -143,6 +143,16 @@ def _native(case_uuid: str, entity_id: str) -> str:
     return f"{case_uuid}/{entity_id}"
 
 
+def event_ids(case: Case) -> set[str]:
+    """The event ids this case's proofs export under, none before its first export: what
+    an import reads to know the case's own proofs. Reads only, so an import never mints
+    the case's OSA id."""
+    held = case.osa_id()
+    if not held:
+        return set()
+    return {derive_id(TOOL, "event", _native(held, proof["id"])) for proof in _proofs(case)}
+
+
 def signer(asked: str | None = None) -> dict[str, str]:
     """Who signs the export: the name asked for, else Settings › Publishing's account
     handle with the Website beside it as its `url`. Refused when neither names anyone."""
