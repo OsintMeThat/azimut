@@ -547,6 +547,117 @@ def test_moments_ride_on_the_footage_the_proof_states_them_in(client, tmp_path):
     assert all("azimut:moments" not in cited for cited in whole["sources"])
 
 
+def _cut(client, cid: str, video: str, *times: float) -> list[str]:
+    res = client.post(f"/api/cases/{cid}/inspect/save-frames",
+                      json={"items": [{"path": video, "time": time} for time in times]})
+    assert res.status_code == 200, res.text
+    return [one["item"]["path"] for one in res.json()["saved"]]
+
+
+def _esri(cid: str, name: str = "Oceanside z17.png") -> dict[str, Any]:
+    """A capture of Esri's imagery, as Satellite files one."""
+    return media_engine.import_image(
+        Case.open(cid), Image.new("RGB", (64, 48), (40, 90, 60)), name,
+        {"type": "satellite", "provider": "esri-world-imagery",
+         "attribution": "Esri, Maxar, Earthstar Geographics", "imagery_date": "2025-02-20"},
+        by="satellite", entity_type="capture", extra_attrs={"lat": 33.2597, "lon": -117.4365}, title=name,
+        dedupe=False,
+    )["item"]
+
+
+@needs_ffmpeg
+def test_each_cited_video_names_the_seconds_of_the_frames_the_proof_shows(client, tmp_path):
+    """The demo case, built: Inspect cut frames of a clip at 1.2 s and 2.65 s, and each
+    proof lays one or two out beside a capture. Its citation of the clip names the seconds
+    it shows (`azimut:frames`), once each and in order; a proof about the clip that shows
+    no frame of it names none, and a capture never does."""
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    late, early = _cut(client, cid, clip["path"], 2.65, 1.2)
+    esri = _esri(cid)
+    _proof(client, cid, "Shoreline and rail line", {
+        "panels": [{"id": "p0", "src": esri["path"], "natural": [64, 48]},
+                   {"id": "p1", "src": early, "natural": [64, 48]}],
+        "coordsText": "33.259707, -117.436515",
+    })
+    _proof(client, cid, "Candidate check", {
+        "panels": [{"id": "p0", "src": late, "natural": [64, 48]},
+                   {"id": "p1", "src": early, "natural": [64, 48]},
+                   {"id": "p2", "src": early, "natural": [64, 48]}],
+        "coordsText": "33.37194, -117.55611",
+    })
+    _proof(client, cid, "Whole clip", {
+        "panels": [{"id": "p0", "src": esri["path"], "natural": [64, 48]}],
+        "coordsText": "33.26, -117.44",
+        "scene": {"video": clip["path"], "moments": []},
+    })
+    document = _export(client, cid)
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    footage = by_digest[clip["sha256"]]
+    events = {event["title"]: event for event in document["events"]}
+    assert events["Shoreline and rail line"]["sources"] == [
+        {"id": footage, "azimut:frames": [1.2]}, {"id": by_digest[esri["sha256"]]},
+    ]
+    assert events["Candidate check"]["sources"] == [{"id": footage, "azimut:frames": [1.2, 2.65]}]
+    assert events["Whole clip"]["sources"] == [{"id": footage}, {"id": by_digest[esri["sha256"]]}]
+    # one proof exported alone says the same
+    [alone] = _export(client, cid, proof="Shoreline and rail line")["events"]
+    assert alone["sources"][0]["azimut:frames"] == [1.2]
+
+
+@needs_ffmpeg
+def test_the_frames_are_read_through_the_derivation_on_the_collected_clips_clock(client, tmp_path):
+    """A collage laying the clip at two instants beside a frame of it, a Horizon capture
+    made over a frame, a frame of an enhanced copy and one of a clip cut from 1 s on: every
+    second is stated on the clip the case collected, on its own clock."""
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    frame, under = _cut(client, cid, clip["path"], 1.2, 2.65)
+    quad = [[0, 0], [64, 0], [64, 48], [0, 48]]
+    collage = client.post(f"/api/cases/{cid}/inspect/compose", json={
+        "width": 200, "height": 60, "background": None, "label": "Strip",
+        "nodes": [{"src": {"path": clip["path"], "time": 0.5}, "quad": quad},
+                  {"src": {"path": frame}, "quad": quad},
+                  {"src": {"path": clip["path"], "time": 3.0}, "quad": quad}],
+    })
+    assert collage.status_code == 200, collage.text
+    horizon = client.post(
+        f"/api/cases/{cid}/horizon/captures",
+        files={"image": ("capture.png", io.BytesIO(_png((30, 40, 90))), "image/png")},
+        data={"filename": "Ridge", "lat": "33.26", "lon": "-117.44", "heading": "303", "fov": "30", "photo": under},
+    )
+    assert horizon.status_code == 200, horizon.text
+    enhanced = client.post(f"/api/cases/{cid}/inspect/enhance-video",
+                           json={"path": clip["path"], "params": {"brightness": 2}})
+    assert enhanced.status_code == 200, enhanced.text
+    [brighter] = _cut(client, cid, enhanced.json()["item"]["path"], 2.0)
+    cut_path = tmp_path / "cut.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=2",
+         "-pix_fmt", "yuv420p", str(cut_path)],
+        check=True,
+    )
+    post_clip = media_engine.import_produced_file(
+        Case.open(cid), cut_path, "For the post.mp4",
+        {"type": "inspect", "op": "clip", "from": clip["path"], "start": 1.0, "end": 3.0}, by="proof",
+    )["item"]["path"]
+    [from_cut] = _cut(client, cid, post_clip, 0.5)
+    _proof(client, cid, "Derived", {
+        "panels": [{"id": "p0", "src": collage.json()["item"]["path"], "natural": [200, 60]},
+                   {"id": "p1", "src": horizon.json()["path"], "natural": [80, 60]},
+                   {"id": "p2", "src": brighter, "natural": [64, 48]},
+                   {"id": "p3", "src": from_cut, "natural": [64, 48]}],
+        "coordsText": "33.259707, -117.436515",
+    })
+    document = _export(client, cid, proof="Derived")
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    [event] = document["events"]
+    # everything here was made from the clip, so the clip is all the event cites
+    assert event["sources"] == [{"id": by_digest[clip["sha256"]], "azimut:frames": [0.5, 1.2, 1.5, 2.0, 2.65, 3.0]}]
+
+
 def test_a_downloaded_file_says_who_posted_it_when_and_where_it_is_archived(client):
     _sign(client)
     cid = _case(client)
