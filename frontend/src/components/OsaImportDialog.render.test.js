@@ -97,6 +97,24 @@ describe('the preview', () => {
     expect(button('Import').textContent.trim()).toBe('Import 1');
   });
 
+  it('shows one of the case\'s own proofs, its export brought back, as a row that cannot land', async () => {
+    // as the server says it: no footage planned, not ready, its reason in place of an outcome
+    const own = {
+      id: 'e8', title: 'Our own strike', tool: 'Azimut', authors: [], refuted: false, graphic: false,
+      outcome: 'own', ready: false, ticked: false, reason: 'Already a proof in this case', leads: 2, pictures: 1,
+    };
+    post.mockResolvedValue({ token: 't1', preview: preview([own]) });
+    open();
+    await settle();
+    const [row] = rows();
+    expect(row.classList.contains('off')).toBe(true);
+    expect(row.querySelector('input').disabled).toBe(true);
+    expect(row.querySelector('input').checked).toBe(false);
+    expect(row.querySelector('.outcome').textContent.trim()).toBe('Already a proof in this case');
+    expect(row.querySelector('.footage')).toBeNull();
+    expect(button('Import').disabled).toBe(true);
+  });
+
   it('downloads linked footage on the press and ticks the event once it is ready', async () => {
     post.mockImplementation(async (path) => {
       if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([LINKED]) };
