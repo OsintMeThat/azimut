@@ -119,19 +119,19 @@
   const onLead = (lead) => Math.abs(at.lat - lead.lat) < 1e-9 && Math.abs(at.lon - lead.lon) < 1e-9;
 
   // their proof picture beside each lead imported from it, and ← → across them full size,
-  // a graphic one only once the analyst opened it
+  // a graphic event's only once the analyst opened one of them, as the scene's list does
   const shotOf = (lead) => (caseId ? theirPictures(theirs, lead)[0] ?? null : null);
   let shownGraphic = $state(new Set());
   const shots = $derived([
     ...new Map(
       leads.flatMap((lead) => (caseId ? theirPictures(theirs, lead) : []))
-        .filter((shot) => shot.graphic !== 'yes' || shownGraphic.has(shot.path))
+        .filter((shot) => shot.graphic !== 'yes' || shownGraphic.has(shot.event))
         .map((shot) => [shot.path, { key: shot.path, path: shot.path, kind: 'image', name: shot.credit || 'Their proof picture' }]),
     ).values(),
   ]);
   let viewing = $state(null);
   function openShot(shot) {
-    if (shot.graphic === 'yes') shownGraphic = new Set(shownGraphic).add(shot.path);
+    if (shot.graphic === 'yes') shownGraphic = new Set(shownGraphic).add(shot.event);
     viewing = shot.path;
   }
 

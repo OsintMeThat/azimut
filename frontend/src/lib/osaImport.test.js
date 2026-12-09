@@ -74,11 +74,11 @@ describe('their proof pictures behind a lead', () => {
 
   it('finds the kept pictures of the geolocation a lead came from, with whether its sources are graphic', () => {
     expect(theirPictures(CARDS, { n: 1, osa: { event: 'e1', key: 'location' }, theirs: true })).toEqual([
-      { path: '.inspect/a.osa/1.png', credit: '© Them', graphic: 'unknown' },
+      { path: '.inspect/a.osa/1.png', credit: '© Them', graphic: 'unknown', event: 'e1' },
     ]);
     // moved by the analyst, the lead still came from their geolocation
     expect(theirPictures(CARDS, { n: 2, osa: { event: 'e2', key: 'camera#1' } })).toEqual([
-      { path: '.inspect/a.osa/2.png', credit: '', graphic: 'yes' },
+      { path: '.inspect/a.osa/2.png', credit: '', graphic: 'yes', event: 'e2' },
     ]);
   });
 

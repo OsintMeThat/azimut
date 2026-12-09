@@ -163,7 +163,7 @@ describe('the leads of the scene the proof takes up', () => {
   describe('a lead imported from another analyst', () => {
     const THEIRS = [
       { event: 'e1', graphic: 'unknown', pictures: [{ at: 0, path: '.inspect/clip.osa/1.png', credit: '© Them' }] },
-      { event: 'e2', graphic: 'yes', pictures: [{ at: 0, path: '.inspect/clip.osa/2.png' }] },
+      { event: 'e2', graphic: 'yes', pictures: [{ at: 0, path: '.inspect/clip.osa/2.png' }, { at: 1, path: '.inspect/clip.osa/2b.png' }] },
     ];
     const IMPORTED = [
       { id: 'ld_1', n: 1, lat: 48.86, lon: 2.3, role: 'location', theirs: true, osa: { event: 'e1', key: 'location' } },
@@ -214,6 +214,10 @@ describe('the leads of the scene the proof takes up', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
       flushSync();
       expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/1.png');
+      // and every picture of that geolocation, not only the one beside the lead
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      flushSync();
+      expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/2b.png');
     });
 
     it('shows nothing more when the scene holds no imported geolocation', async () => {

@@ -120,7 +120,7 @@ export function theirPictures(cards, lead) {
   const card = event ? (cards ?? []).find((one) => one.event === event) : null;
   return (card?.pictures ?? [])
     .filter((picture) => picture.path)
-    .map((picture) => ({ path: picture.path, credit: picture.credit ?? '', graphic: card.graphic }));
+    .map((picture) => ({ path: picture.path, credit: picture.credit ?? '', graphic: card.graphic, event }));
 }
 
 /** A lead's hover title on a map, its origin said when it is imported. */
