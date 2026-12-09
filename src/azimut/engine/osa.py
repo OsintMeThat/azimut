@@ -545,13 +545,15 @@ class _Reader:
         return {entity_id: sorted(instants) for entity_id, instants in found.items()}
 
     def _carry(self, entity: dict[str, Any], at: float, found: dict[str, set[float]], depth: int) -> None:
-        """Hand an instant of a video on to the video the case collected: that one itself,
-        else through a video made from it on its clock, an enhanced copy or a clip."""
+        """Note an instant on each video it is a second of, each on its own clock: the one
+        the frame was cut from, then back through an enhanced copy or a clip to the video
+        the case collected. Each video keeps its own, since the footage an event cites
+        can be the enhanced copy the analyst worked on."""
         path = _path_of(entity)
         item = (self._trace.items([path]).get(path) if path else None) or {}
+        if item.get("kind") == "video":
+            found.setdefault(entity["id"], set()).add(round(at, 3))
         if self._is_source(entity):
-            if item.get("kind") == "video":
-                found.setdefault(entity["id"], set()).add(round(at, 3))
             return
         shift = _clock_shift(item.get("source"))
         if shift is None or depth >= _CLOCK_DEPTH:

@@ -658,6 +658,49 @@ def test_the_frames_are_read_through_the_derivation_on_the_collected_clips_clock
     assert event["sources"] == [{"id": by_digest[clip["sha256"]], "azimut:frames": [0.5, 1.2, 1.5, 2.0, 2.65, 3.0]}]
 
 
+@needs_ffmpeg
+def test_footage_made_from_the_clip_names_its_frames_on_its_own_clock(client, tmp_path):
+    """A proof cut from an enhanced copy, or from a clip made for a post, cites that video
+    as its footage. The footage names the seconds of its own frames, and the collected
+    clip names the same frames on its clock, so the import lands at the right second."""
+    _sign(client)
+    cid = _case(client)
+    clip = _video(client, cid, tmp_path)
+    enhanced = client.post(f"/api/cases/{cid}/inspect/enhance-video",
+                           json={"path": clip["path"], "params": {"brightness": 2}})
+    assert enhanced.status_code == 200, enhanced.text
+    brighter = enhanced.json()["item"]
+    [frame] = _cut(client, cid, brighter["path"], 2.0)
+    _proof(client, cid, "On the brighter copy", {
+        "panels": [{"id": "p0", "src": frame, "natural": [64, 48]}],
+        "coordsText": "33.259707, -117.436515",
+    })
+    cut_path = tmp_path / "cut.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=2",
+         "-pix_fmt", "yuv420p", str(cut_path)],
+        check=True,
+    )
+    post_clip = media_engine.import_produced_file(
+        Case.open(cid), cut_path, "For the post.mp4",
+        {"type": "inspect", "op": "clip", "from": clip["path"], "start": 1.0, "end": 3.0}, by="proof",
+    )["item"]
+    [from_cut] = _cut(client, cid, post_clip["path"], 0.5)
+    _proof(client, cid, "On the post clip", {
+        "panels": [{"id": "p0", "src": from_cut, "natural": [64, 48]}],
+        "coordsText": "33.259707, -117.436515",
+    })
+    document = _export(client, cid)
+    by_digest = {source["media"]["sha256"]: source["id"] for source in document["sources"]}
+    events = {event["title"]: event for event in document["events"]}
+    on_copy = events["On the brighter copy"]["sources"]
+    assert on_copy[0] == {"id": by_digest[brighter["sha256"]], "azimut:frames": [2.0]}
+    assert {"id": by_digest[clip["sha256"]], "azimut:frames": [2.0]} in on_copy
+    on_cut = events["On the post clip"]["sources"]
+    assert on_cut[0] == {"id": by_digest[post_clip["sha256"]], "azimut:frames": [0.5]}
+    assert {"id": by_digest[clip["sha256"]], "azimut:frames": [1.5]} in on_cut
+
+
 def test_a_downloaded_file_says_who_posted_it_when_and_where_it_is_archived(client):
     _sign(client)
     cid = _case(client)

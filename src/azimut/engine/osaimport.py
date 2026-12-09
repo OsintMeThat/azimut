@@ -1454,8 +1454,9 @@ def _times(raw: dict[str, Any]) -> list[dict[str, str]]:
 
 def _graphic(sources: list[Any]) -> str:
     """Whether what an event cites shows death, injury or remains: ``yes`` when a source
-    says so, ``no`` only when every one says not, else ``unknown``, which OSA asks a
-    reader to warn on as it would on ``yes``."""
+    says so, ``no`` only when every one says not, else ``unknown``. OSA asks a reader to
+    warn on ``unknown`` too; Azimut warns on ``yes`` only, since their pictures are how
+    the analyst checks the answer and Azimut's own export never says (`docs/OSA.md`)."""
     said = [source.get("graphic") for source in sources if isinstance(source, dict)]
     if any(value is True for value in said):
         return "yes"

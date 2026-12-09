@@ -118,7 +118,8 @@ Each cited video carries `azimut:frames`, `[1.2, 8.65]`: the seconds of it whose
 the proof shows, ascending, once each, to the millisecond. They are the frames Inspect cut
 and the pieces a collage laid at an instant, wherever the derivation reached them, a
 capture made over a frame included. A frame of an enhanced copy or of a clip cut from the
-video is stated on the video's own clock. Moments are the passage the proof is about, and
+video is stated on each of them on its own clock: at 2 s on a clip that starts at 1 s, and at
+3 s on the video. Moments are the passage the proof is about, and
 an import lands a scene there; frames only say where to look in the video, so they stay a
 separate list. A video the proof shows no frame of states none.
 
