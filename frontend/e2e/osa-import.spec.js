@@ -3,9 +3,10 @@ import { CASE_ID, PANEL_PATH, installAppFixture } from './app.fixture.js';
 
 /**
  * Importing geolocations in OSA. A `.osa.zip` dropped on Media opens its preview rather
- * than being filed; Import lands the event as leads to check on its picture's scene,
- * the To-do says where it comes from, the pill lists its leads outlined and shows their
- * proof picture full size. Dropping the same file again changes nothing.
+ * than being filed; Import lands the event as leads to check on its picture's scene and
+ * the analyst in Inspect on that scene, geolocated, the pill's list open on their
+ * geolocation with their proof picture in plain sight, full size on a press. The To-do
+ * says where it comes from. Dropping the same file again changes nothing.
  */
 
 const EVENT = '4f1c0c2e-8a7b-4d2e-9c1a-2b3c4d5e6f70';
@@ -33,7 +34,7 @@ function row(outcome, reason = '') {
 
 async function caseWithImport(page) {
   const fixture = await installAppFixture(page);
-  const server = { landed: false, staged: 0, commits: [], discarded: [] };
+  const server = { landed: false, staged: 0, commits: [], discarded: [], started: [] };
   const scene = () => ({
     kind: 'draft', video: PANEL_PATH, id: 'sc_osa', start: null, end: null, label: 'Strike on a depot', state: 'todo',
     captures: [], abandoned: null, file_kind: 'image', footage: 1, order: 0,
@@ -75,8 +76,21 @@ async function caseWithImport(page) {
     }
     if (path === `${base}/todos`) return json(route, { revision: 0, lists: [{ id: 'default', name: 'Tasks', tasks: [] }] });
     if (path === `${base}/geolocating`) {
-      if (method === 'PUT') state.geolocating = { ...scene(), file_title: 'panel', since: 'now' };
+      if (method === 'PUT') {
+        server.started.push(request.postDataJSON());
+        state.geolocating = { ...scene(), file_title: 'panel', since: 'now' };
+      }
       return json(route, { geolocating: state.geolocating });
+    }
+    // Inspect on the picture, its one scene the import made
+    if (path === `${base}/inspect/probe`) return json(route, { kind: 'image', width: 640, height: 360 });
+    if (path === `${base}/inspect/work` && method === 'GET') return json(route, { work: null });
+    if (path === `${base}/inspect/work` && method === 'PUT') return json(route, { name: 'Work', title: 'Work' });
+    if (path === `${base}/scenes` && method === 'GET') {
+      return json(route, {
+        video: PANEL_PATH, video_id: 'e_panel', used: {}, taken: [], collages: [],
+        scenes: server.landed ? [scene()] : [], geolocating: state.geolocating,
+      });
     }
     if (path === `${base}/geolocating/gathered`) {
       return json(route, {
@@ -107,7 +121,7 @@ async function dropFile(page, name) {
   }, name);
 }
 
-test('a dropped OSA package lands as leads to check, with their proof picture, and a second drop changes nothing', async ({ page }) => {
+test('a dropped OSA package lands the analyst on its scene in Inspect, their proof picture in plain sight, and a second drop changes nothing', async ({ page }) => {
   const { fixture, server } = await caseWithImport(page);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto('/#media');
@@ -125,31 +139,34 @@ test('a dropped OSA package lands as leads to check, with their proof picture, a
   expect(server.commits).toEqual([[EVENT]]);
   expect(server.discarded).toEqual([]);
 
-  // the To-do lists the scene and says where its geolocation comes from
-  const toast = page.locator('.toast', { hasText: '1 geolocation to check' });
-  await toast.getByRole('button', { name: 'Open To-do' }).click();
-  const group = page.locator('aside.sidebar').getByRole('region', { name: 'To geolocate' });
-  await expect(group.getByTestId('scene-from')).toHaveText('From ubi · analyst_a');
+  // straight to its scene in Inspect, geolocated, with no toast to catch
+  await expect(page).toHaveURL(/#inspect/);
+  expect(server.started).toEqual([{ video: PANEL_PATH, draft: 'sc_osa' }]);
+  await expect(page.locator('.geo-pill')).toContainText('Strike on a depot');
+  await expect(page.locator('.toast', { hasText: 'to check' })).toHaveCount(0);
 
-  // geolocated, the pill counts its leads and lists them by what they are, outlined
-  await group.getByRole('button', { name: 'Geolocate Strike on a depot' }).click();
-  await expect(page).toHaveURL(/#satellite/);
-  await page.locator('.geo-pill').getByTestId('geolocating-count').click();
+  // the pill's list open on what it brought: their leads outlined, their geolocation unfolded
   const list = page.getByTestId('gathered-panel');
   await expect(list).toContainText('location ± 50 m');
   await expect(list).toContainText('landmark · Water tower');
   await expect(list.locator('.num.hollow')).toHaveCount(2);
-
-  // their geolocation, folded, and their proof picture full size
-  await list.getByText('Their geolocation').click();
   const theirs = list.getByTestId('their-geolocation');
   await expect(theirs).toContainText('From ubi · analyst_a');
   await expect(theirs).toContainText('The water tower and the rail spur match.');
-  await expect(theirs.getByTestId('their-graphic')).toContainText('do not say whether they are graphic');
-  await theirs.getByRole('button', { name: 'Show their pictures' }).click();
-  await theirs.getByRole('button', { name: 'Open their proof picture' }).click();
-  await expect(page.locator(`img[src$="${PICTURE.split('/').pop()}"]`).last()).toBeVisible();
+  // their file does not say whether its sources are graphic: their picture shows all the same
+  await expect(theirs.getByTestId('their-graphic')).toHaveCount(0);
+  const shot = theirs.getByRole('button', { name: 'Open their proof picture' });
+  await expect(shot.locator('img')).toBeVisible();
+  await shot.click();
+  await expect(page.locator(`.viewer img[src$="${PICTURE.split('/').pop()}"]`)).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(page.locator('.viewer')).toHaveCount(0);
+
+  // the To-do says where its geolocation comes from
+  const sidebar = page.locator('aside.sidebar');
+  await sidebar.getByRole('tab', { name: /^To-do/ }).click();
+  const group = sidebar.getByRole('region', { name: 'To geolocate' });
+  await expect(group.getByTestId('scene-from')).toHaveText('From ubi · analyst_a');
 
   // the same file again: already imported, nothing to land, and closing leaves nothing staged
   await page.goto('/#media');

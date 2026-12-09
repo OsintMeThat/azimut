@@ -1248,21 +1248,29 @@
   let pointMap = $state(null);
 
   // The leads of the scene this proof takes up, for its point map: spots dropped on the
-  // map while it was geolocated, kept until the proof states its place (`engine/geolocate.py`).
-  let pointLeads = $state({ leads: [], color: null });
+  // map while it was geolocated, kept until the proof states its place (`engine/geolocate.py`),
+  // and the geolocations imported onto it, whose proof pictures stand beside their leads (`osa`).
+  const noLeads = () => ({ leads: [], color: null, osa: [] });
+  let pointLeads = $state(noLeads());
+  const readLeads = (caseId, video, draft) =>
+    api.get(`/api/cases/${caseId}/scenes/${encodeURIComponent(draft)}/leads?${new URLSearchParams({ video })}`);
   async function readPointLeads() {
     const c = caseState.current;
     const held = c && geolocating.caseId === c.id ? geolocating.scene : null;
-    pointLeads = { leads: [], color: null };
+    pointLeads = noLeads();
     if (!c) return;
     try {
       if (scene.draft && scene.star) {
-        const query = new URLSearchParams({ video: scene.star });
-        const { leads = [] } = await api.get(`/api/cases/${c.id}/scenes/${encodeURIComponent(scene.draft)}/leads?${query}`);
-        pointLeads = { leads, color: held?.id === scene.draft ? sceneColorAt(held.order) : null };
+        const { leads = [], osa = [] } = await readLeads(c.id, scene.star, scene.draft);
+        pointLeads = { leads, color: held?.id === scene.draft ? sceneColorAt(held.order) : null, osa };
       } else if (held?.file_kind === 'image' && proof.panels.some((panel) => panel.src === held.video)) {
         // a picture's proof states no scene: the picture it lays out is the one geolocated
-        pointLeads = { leads: held.leads ?? [], color: sceneColorAt(held.order) };
+        const leads = held.leads ?? [];
+        pointLeads = { leads, color: sceneColorAt(held.order), osa: [] };
+        if (leads.some((lead) => lead.osa)) {
+          const { osa = [] } = await readLeads(c.id, held.video, held.id);
+          pointLeads = { ...pointLeads, osa };
+        }
       }
     } catch {
       // no leads to offer is a map like any other
@@ -1272,7 +1280,7 @@
   // point would open the map narrowed beside leads that are not this proof's
   $effect(() => {
     if (pointMap || checking) untrack(readPointLeads);
-    else pointLeads = { leads: [], color: null };
+    else pointLeads = noLeads();
   });
   let newProofTemplateId = $state('');
   let newProofLoading = $state(false);
@@ -8922,6 +8930,8 @@
     view={pointMap.view}
     leads={pointLeads.leads}
     leadColor={pointLeads.color}
+    theirs={pointLeads.osa}
+    caseId={caseState.current?.id ?? ''}
     onpick={(point) => movePoint(pointMap.row, point)}
     onclose={() => (pointMap = null)}
   />
@@ -8935,6 +8945,8 @@
       check={checkStep?.check}
       leads={pointLeads.leads}
       leadColor={pointLeads.color}
+      theirs={pointLeads.osa}
+      caseId={caseState.current?.id ?? ''}
       onpick={checkPick}
       onlater={checkStep?.later ? () => finishCheck(true) : null}
       onclose={() => (checking = null)}

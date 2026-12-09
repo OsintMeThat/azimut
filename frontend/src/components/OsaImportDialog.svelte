@@ -8,6 +8,12 @@
    * Footage only linked downloads on the analyst's press, one event at a time; footage no
    * link reaches is attached from the computer. A place its own authors ruled out comes
    * unticked. Closing without importing leaves nothing behind.
+   *
+   * Import lands the analyst on what it brought: one event, and Inspect opens on its
+   * scene, geolocated, its pill listing their geolocation (`geolocateInInspect`), at the
+   * first second their proof shows when it says one (`at`). Several, or some left out,
+   * and the dialog stays on what landed, each with Open doing the same, and what was left
+   * out with why.
    */
   import { onDestroy } from 'svelte';
   import Icon from './Icon.svelte';
@@ -21,8 +27,7 @@
     outcomeWords,
     stageOsa,
   } from '../lib/osaImport.js';
-  import { openTodo } from '../lib/navigate.js';
-  import { readSceneQueue } from '../lib/geolocating.svelte.js';
+  import { geolocateInInspect, readSceneQueue } from '../lib/geolocating.svelte.js';
   import { toast } from '../lib/state.svelte.js';
 
   let { caseId, file, onclose = () => {}, ondone = () => {} } = $props();
@@ -35,6 +40,9 @@
   let pending = $state({});
   let busy = $state(false);
   let done = false;
+  // the commit's answer, `{ landed, left }`, once the dialog stays on what it did
+  let finished = $state(null);
+  let opening = $state('');
 
   const rows = $derived(preview?.events ?? []);
   const ticked = $derived(rows.filter((row) => row.ready && ticks[row.id]));
@@ -137,20 +145,31 @@
     try {
       const answer = await commitOsa(caseId, token, ticked.map((row) => row.id));
       done = true;
-      const count = answer.landed.length;
-      if (count) {
-        toast(`${count} geolocation${count > 1 ? 's' : ''} to check`, 'ok', 8000, { label: 'Open To-do', onClick: openTodo });
-      }
-      if (answer.left.length) {
-        toast(`${answer.left.length} left out: ${answer.left[0].reason}`, 'warn', 8000);
-      }
       void readSceneQueue(caseId);
       ondone(answer);
-      onclose();
+      // one event landed whole: straight to it
+      if (answer.landed.length === 1 && !answer.left.length && (await openLanded(answer.landed[0]))) return;
+      finished = answer;
     } catch (e) {
       toast(e.message, 'danger');
     } finally {
       busy = false;
+    }
+  }
+
+  /** Geolocate a landed event's scene in Inspect, and close. False when the server refused. */
+  async function openLanded(item) {
+    if (opening) return false;
+    opening = item.event;
+    try {
+      await geolocateInInspect(caseId, { video: item.video, id: item.scene }, { time: item.at });
+      onclose();
+      return true;
+    } catch (e) {
+      toast(e.message, 'danger');
+      return false;
+    } finally {
+      opening = '';
     }
   }
 
@@ -170,6 +189,8 @@
     return [doc.name || file?.name, tool, `${doc.events} event${doc.events === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   });
   const who = (row) => [row.tool ? `From ${row.tool}` : '', row.authors?.[0] ?? ''].filter(Boolean).join(' · ');
+  const titleOf = (event) => rows.find((row) => row.id === event)?.title || 'Untitled';
+  const leadCount = (item) => `${item.leads?.length ?? 0} lead${item.leads?.length === 1 ? '' : 's'}`;
   const brings = (row) =>
     [`${row.leads} lead${row.leads === 1 ? '' : 's'}`, row.pictures ? `${row.pictures} proof picture${row.pictures === 1 ? '' : 's'}` : '']
       .filter(Boolean)
@@ -182,7 +203,35 @@
     {#if preview?.document?.newer}
       <p class="note">Made with a newer OSA: what Azimut does not read is kept.</p>
     {/if}
-    {#if error}
+    {#if finished}
+      {#if finished.landed.length}
+        <p class="sum">{finished.landed.length} geolocation{finished.landed.length === 1 ? '' : 's'} to check</p>
+        <ul class="rows">
+          {#each finished.landed as item (item.event)}
+            <li class="row" data-testid="osa-landed">
+              <div class="body">
+                <span class="title" dir="auto">{titleOf(item.event)}</span>
+                <span class="who">{leadCount(item)}</span>
+              </div>
+              <button type="button" class="btn btn-xs" disabled={!!opening} title="Geolocate it in Inspect" onclick={() => openLanded(item)}>Open</button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if finished.left.length}
+        <p class="sum">{finished.left.length} left out</p>
+        <ul class="rows">
+          {#each finished.left as item, at (item.event || `left-${at}`)}
+            <li class="row off" data-testid="osa-left">
+              <div class="body">
+                <span class="title" dir="auto">{titleOf(item.event)}</span>
+                <span class="outcome refuted">{item.reason}</span>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {:else if error}
       <p class="error" role="alert">{error}</p>
     {:else if !preview}
       <p class="note">Reading…</p>
@@ -244,14 +293,19 @@
     {/if}
     <input type="file" hidden bind:this={picker} onchange={attach} accept="image/*,video/*" />
     <div class="buttons">
-      {#if linked.length > 1}
-        <button type="button" class="btn" onclick={downloadAll} title="Download each linked footage, one after the other">Download linked ({linked.length})</button>
+      {#if finished}
+        <span class="spacer"></span>
+        <button type="button" class="btn" onclick={close}>Close</button>
+      {:else}
+        {#if linked.length > 1}
+          <button type="button" class="btn" onclick={downloadAll} title="Download each linked footage, one after the other">Download linked ({linked.length})</button>
+        {/if}
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" onclick={close}>Cancel</button>
+        <button type="button" class="btn btn-primary" disabled={busy || !ticked.length} onclick={bring}>
+          Import {ticked.length || ''}
+        </button>
       {/if}
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-ghost" onclick={close}>Cancel</button>
-      <button type="button" class="btn btn-primary" disabled={busy || !ticked.length} onclick={bring}>
-        Import {ticked.length || ''}
-      </button>
     </div>
   </div>
 </Modal>
@@ -266,6 +320,10 @@
   .head {
     margin: 0;
     color: var(--text-2);
+  }
+  .sum {
+    margin: 0;
+    font-weight: 600;
   }
   .note {
     margin: 0;

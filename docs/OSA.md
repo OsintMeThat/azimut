@@ -193,7 +193,7 @@ of a video already cut into passages.
 | `location` | lead 1, role `location`, with `radius_m` |
 | `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`, found again by `role:name`, or `role#rank` among the unnamed, matched by exact place first; 50 leads a scene at most |
 | `azimut:points` (on the event) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
-| `proof.media` | kept with the file's Inspect work when the package carries it, decoded only as PNG, JPEG, WebP, GIF or AVIF, shown full size in the scene's pill; one only linked is fetched there on a press, kept only when its bytes match its `sha256`. Behind one more press when a cited source is `graphic`, or none says it is not |
+| `proof.media` | kept with the file's Inspect work when the package carries it, decoded only as PNG, JPEG, WebP, GIF or AVIF, shown in the scene's pill and beside its leads in Geo Proof's point map, full size on a press; one only linked is fetched there on a press, kept only when its bytes match its `sha256`. Behind one more press when a cited source is `graphic`; one that does not say shows, since the pictures are how their answer is checked |
 | `azimut:frames` (on the footage's citation) | the seconds of the video whose frames their proof shows, on the scene's card as `frames` and the first as the landing's `at`. Where to look, never a cut: the scene lands by its moments. None on a picture |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |

@@ -358,10 +358,14 @@ export const uiState = $state({
   openNotebook: null, // { noteId: string|null, line? }; null noteId opens case notes.md, `home` the Notebook's home
   openNoteTemplate: null, // note template id to edit in the Notebook, from Settings
   inspectPath: null, // media path to open in the Inspect tool
-  // A scene to open in Inspect: { video, draft, proof? }, its file opened on it (a
+  // A scene to open in Inspect: { video, draft, proof?, time? }, its file opened on it (a
   // video, or a picture marked to geolocate), the Scenes tab on its row; `proof: true`
-  // opens its Make the proof as well (the pill's).
+  // opens its Make the proof as well (the pill's), and `time` stands the video there
+  // rather than at the scene's start.
   inspectScene: null,
+  // The scene being geolocated whose pill opens its list of what it gathered, `{ video,
+  // draft }`: an import lands the analyst on it (`lib/geolocating.svelte.js`, geolocateInInspect).
+  openGathered: null,
   /**
    * A picture handed to Reverse Search from wherever it is being looked at, in the
    * shape `normalizeReverseTarget` (lib/reverseSearch.js) returns: a case file by
@@ -793,6 +797,7 @@ function clearCaseHandoffs() {
   uiState.openNotebook = null;
   uiState.inspectPath = null;
   uiState.inspectScene = null;
+  uiState.openGathered = null;
   uiState.reverseTarget = null;
   uiState.focusMedia = null;
   uiState.focusCapture = null;

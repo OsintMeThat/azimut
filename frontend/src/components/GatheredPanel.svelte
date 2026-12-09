@@ -14,11 +14,14 @@
    * picture staying in Media. A collage is deleted in Collage, and the picture is the
    * question itself: both only open. The extension's pill lists the same.
    *
-   * A geolocation imported onto the scene in OSA (`engine/osaimport.py`) is listed folded,
+   * A geolocation imported onto the scene in OSA (`engine/osaimport.py`) is listed unfolded,
    * under Their geolocation: who answers for it, how sure they were, when they say it
-   * happened, their reasoning and their proof pictures, full size on a press. Pictures of
-   * an event whose sources are graphic, or not said not to be, stay behind a press under
-   * one line saying so. A picture they only link is fetched on a press, never on opening.
+   * happened, their reasoning, their proof pictures in plain sight, the fastest check of
+   * their answer, full size on a press, and the seconds of the video their proof shows,
+   * each standing Inspect there. Pictures of an event whose sources are said to show death,
+   * injury or remains stay behind a press under one line saying so. A picture they only
+   * link is fetched on a press, never on opening. An import landing the analyst here opens
+   * the list on them (`focus`).
    */
   import { onDestroy, tick, untrack } from 'svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -43,6 +46,8 @@
     color,
     /** The element the list hangs under. */
     anchor,
+    /** `theirs` scrolls the list to their geolocation once it shows. */
+    focus = '',
     onclose = () => {},
   } = $props();
 
@@ -122,8 +127,9 @@
   });
   const drawnUrl = (id) => drawn.find((one) => one.id === id)?.url ?? '';
 
-  // their pictures stay behind a press while their sources are graphic, or not said not to be
+  // their pictures stay behind a press while their sources are said to be graphic
   let shownGraphic = $state(new Set());
+  const hidden = (card) => card.graphic === 'yes' && !shownGraphic.has(card.event);
 
   // ← and → walk every picture the list shows, in its order.
   const shown = $derived([
@@ -132,7 +138,7 @@
     ...frames.filter((f) => f.path).map((f) => ({ key: f.path, path: f.path, kind: 'image', name: preciseClock(f.time) })),
     ...collages.filter((c) => c.path).map((c) => ({ key: c.path, path: c.path, kind: 'image', name: c.title })),
     ...theirs
-      .filter((card) => card.graphic === 'no' || shownGraphic.has(card.event))
+      .filter((card) => !hidden(card))
       .flatMap((card) =>
         card.pictures.filter((p) => p.path).map((p) => ({ key: p.path, path: p.path, kind: 'image', name: p.credit || card.title })),
       ),
@@ -169,6 +175,22 @@
       toast(e.message, 'danger');
     }
   }
+
+  /** A second their proof shows, stood on in Inspect, the list left open to compare. */
+  function seekTheirs(time) {
+    if (!scene) return;
+    uiState.inspectScene = { video: scene.video, draft: scene.id, time };
+    uiState.tool = 'inspect';
+  }
+
+  // Opened on their geolocation: the list scrolls to it once, when it first shows.
+  let theirsEl = $state();
+  let focused = false;
+  $effect(() => {
+    if (focus !== 'theirs' || focused || !theirsEl || !panel) return;
+    focused = true;
+    panel.scrollTop = Math.max(0, theirsEl.offsetTop - 10);
+  });
 
   /** A frame never saved to the case opens where it lives: Inspect, on its scene. */
   function openInInspect() {
@@ -274,8 +296,8 @@
     {/if}
 
     {#if theirs.length}
-      <section>
-        <details class="theirs" data-testid="their-geolocation">
+      <section bind:this={theirsEl}>
+        <details class="theirs" open data-testid="their-geolocation">
           <summary><h4>Their geolocation</h4></summary>
           {#each theirs as card (card.event)}
             <div class="their">
@@ -289,10 +311,10 @@
                 <p class="sure">{WHEN[when.role] ?? 'Happened'} {when.value}{when.confidence ? ` (${when.confidence})` : ''}</p>
               {/each}
               {#if card.text}<p class="text" dir="auto">{card.text}</p>{/if}
-              {#if card.pictures.length && card.graphic !== 'no' && !shownGraphic.has(card.event)}
+              {#if card.pictures.length && hidden(card)}
                 <p class="graphic" data-testid="their-graphic">
                   <Icon name="alert" size={12} />
-                  {card.graphic === 'yes' ? 'Their sources show death, injury or remains.' : 'Their sources do not say whether they are graphic.'}
+                  Their sources show death, injury or remains.
                   <button class="link" onclick={() => (shownGraphic = new Set(shownGraphic).add(card.event))}>Show their pictures</button>
                 </p>
               {:else if card.pictures.length}
@@ -314,6 +336,14 @@
                     </li>
                   {/each}
                 </ul>
+              {/if}
+              {#if !picture && card.frames?.length}
+                <p class="seconds" data-testid="their-frames">
+                  <span class="sure">Their frames</span>
+                  {#each card.frames as time, i (i)}
+                    <button class="btn btn-ghost btn-xs mono" onclick={() => seekTheirs(time)} title="Show this frame in Inspect">{preciseClock(time)}</button>
+                  {/each}
+                </p>
               {/if}
               {#if card.origin || card.links.length}
                 <p class="links">
@@ -551,6 +581,12 @@
     align-items: center;
     gap: 4px;
     color: var(--text-2);
+  }
+  .their .seconds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
   }
   .their .graphic .link {
     padding: 0;

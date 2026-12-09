@@ -20,11 +20,15 @@
    * says the point is right.
    *
    * The leads of the scene the proof takes up (`leads`), dropped on the map while it was
-   * geolocated, are drawn and listed beside it: a press puts the point on one.
+   * geolocated, are drawn and listed beside it: a press puts the point on one. A lead
+   * imported from another analyst's geolocation shows their proof picture beside it
+   * (`theirs`), full size on a press; one whose sources are said to be graphic shows a
+   * warning in its place.
    */
   import { onMount, untrack } from 'svelte';
   import Modal from '../../components/Modal.svelte';
   import Icon from '../../components/Icon.svelte';
+  import MediaViewer from '../../components/MediaViewer.svelte';
   import TurnGuide from '../../components/TurnGuide.svelte';
   import MapSurface from '../satellite/MapSurface.svelte';
   import MapLayers from '../satellite/MapLayers.svelte';
@@ -33,7 +37,8 @@
   import { turnFromKey, turnFromPress } from '../../lib/map/gestures.js';
   import { markerGeometry, markerSvg } from '../../lib/mapMarkers.js';
   import { LEAD_GEOMETRY, leadSvg } from '../satellite/state/drop.svelte.js';
-  import { leadTitle, leadWords } from '../../lib/osaImport.js';
+  import { leadTitle, leadWords, theirPictures } from '../../lib/osaImport.js';
+  import { fileUrl } from '../../lib/fileUrl.js';
   // The reference layers, named where they are already named for a reader
   // (`lib/map/compare.js`): the same seven key-less overlays, the same words.
   import { layerInfo, LAYERS } from '../../lib/map/layerCatalog.js';
@@ -51,6 +56,9 @@
     /** The leads of the scene the proof takes up, `{ id, n, lat, lon }` each, and their colour. */
     leads = [],
     leadColor = null,
+    /** The geolocations imported onto that scene, whose proof pictures stand beside their leads. */
+    theirs = [],
+    caseId = '',
     /** `{ step, label }` when checking a point before a save or a post. */
     check = null,
     /** Checking before a save only: save now, leaving the point unchecked. */
@@ -109,6 +117,16 @@
     engine?.setView?.(at, Math.max(engine.getZoom?.() ?? 16, 16));
   }
   const onLead = (lead) => Math.abs(at.lat - lead.lat) < 1e-9 && Math.abs(at.lon - lead.lon) < 1e-9;
+
+  // their proof picture beside each lead imported from it, and ← → across all of them full size
+  const shotOf = (lead) => (caseId ? theirPictures(theirs, lead)[0] ?? null : null);
+  const shots = $derived([
+    ...new Map(
+      leads.flatMap((lead) => (caseId ? theirPictures(theirs, lead) : []))
+        .map((shot) => [shot.path, { key: shot.path, path: shot.path, kind: 'image', name: shot.credit || 'Their proof picture' }]),
+    ).values(),
+  ]);
+  let viewing = $state(null);
 
   $effect(() => {
     if (!ready || !engine) return;
@@ -224,6 +242,7 @@
       <p class="leads-note">Dropped while the scene was geolocated. Press one to put the point on it.</p>
       <ul>
         {#each leads as lead (lead.id)}
+          {@const shot = shotOf(lead)}
           <li>
             <button type="button" class:on={onLead(lead)} onclick={() => takeLead(lead)} title={`Put the point on lead ${lead.n}`}
               data-guide={lead.n === 1 ? 'point.lead' : undefined}>
@@ -231,6 +250,13 @@
               {#if leadWords(lead)}<span class="role" dir="auto">{leadWords(lead)}</span>{/if}
               <span class="mono">{formatCoords(lead.lat, lead.lon, prefs.coordFormat)}</span>
             </button>
+            {#if shot}
+              <button type="button" class="their-shot" data-testid="their-shot" onclick={() => (viewing = shot.path)}
+                title={shot.graphic === 'yes' ? 'Their sources show death, injury or remains' : 'Open their proof picture'}
+                aria-label={`Open their proof picture for lead ${lead.n}`}>
+                {#if shot.graphic === 'yes'}<Icon name="alert" size={13} />{:else}<img src={fileUrl(caseId, shot.path)} alt="" loading="lazy" />{/if}
+              </button>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -254,6 +280,10 @@
     >
   </div>
 </Modal>
+
+{#if viewing}
+  <MediaViewer {caseId} items={shots} current={viewing} onmove={(next) => (viewing = next)} onclose={() => (viewing = null)} />
+{/if}
 
 <style>
   .check {
@@ -351,6 +381,35 @@
   }
   .leads button.on {
     background: var(--accent-soft);
+  }
+  .leads li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .leads li > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .leads .their-shot {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--border);
+    background: var(--bg-3);
+    color: var(--text-3);
+  }
+  .leads .their-shot:hover {
+    border-color: var(--accent);
+  }
+  .their-shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
   .leads .num {
     flex-shrink: 0;
