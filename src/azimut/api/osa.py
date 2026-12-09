@@ -58,7 +58,8 @@ def osa_document(
     return JSONResponse(made.document, media_type=MEDIA_TYPE, headers=_headers(made, ".osa.json"))
 
 
-@router.api_route("/{case_id}/osa/package", methods=["GET", "HEAD"])
+@router.get("/{case_id}/osa/package")
+@router.head("/{case_id}/osa/package")
 def osa_package(
     request: Request,
     case_id: str,
