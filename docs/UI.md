@@ -81,9 +81,14 @@ or `.osa.zip` dropped on Media or picked with its Import opens **Import geolocat
 (`components/OsaImportDialog.svelte`), one row per event with its footage and what it
 would do, Download or Attach where the footage is missing. Each event lands on its file's
 scene, whose row says "From ubi · analyst_a"; its leads say their role and name and are
-drawn outlined until the analyst moves one (the extension draws them as any lead), and the
-pill's folded **Their geolocation** shows their reasoning and proof pictures, full size on
-a press, behind one more press when their sources are graphic or do not say.
+drawn outlined until the analyst moves one (the extension draws them as any lead). Import
+lands the analyst on what it brought: one event opens Inspect on its scene, geolocated,
+with the pill's list open on **Their geolocation**; several stay listed in the dialog, each
+with Open, beside what was left out and why. Their geolocation shows their reasoning,
+their proof pictures in plain sight, full size on a press and behind one more press only
+when their sources are said to be graphic, and the seconds of the video their proof shows,
+each standing Inspect there. Geo Proof's point map shows their picture beside each lead
+it came from.
 Every capture filed meanwhile, from any map tool or the extension, is gathered for it on
 the server (`engine/geolocate.py`), and every tab and the extension's panel follow the
 same scene. **Send to Geo Proof** then makes the proof of that scene, from Horizon's

@@ -2,7 +2,8 @@
 /**
  * Import geolocations, mounted: one row per event, what it would do, and the analyst's
  * presses. Nothing is downloaded on opening, a refuted place comes unticked, Import lands
- * only what is ticked, and closing without importing discards what was staged.
+ * only what is ticked and the analyst on what it brought, and closing without importing
+ * discards what was staged.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
@@ -13,8 +14,8 @@ const del = vi.fn();
 const toast = vi.fn();
 vi.mock('../lib/api.js', () => ({ api: { get, post, del } }));
 vi.mock('../lib/state.svelte.js', () => ({ toast, uiState: {} }));
-vi.mock('../lib/geolocating.svelte.js', () => ({ readSceneQueue: vi.fn() }));
-vi.mock('../lib/navigate.js', () => ({ openTodo: vi.fn() }));
+const geolocateInInspect = vi.fn();
+vi.mock('../lib/geolocating.svelte.js', () => ({ readSceneQueue: vi.fn(), geolocateInInspect }));
 
 const { default: OsaImportDialog } = await import('./OsaImportDialog.svelte');
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   post.mockReset();
   del.mockReset().mockResolvedValue({ discarded: true });
   toast.mockReset();
+  geolocateInInspect.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -115,10 +117,14 @@ describe('the preview', () => {
 });
 
 describe('importing', () => {
-  it('lands only what is ticked and says what to check', async () => {
+  const landed = (event, extra = {}) => ({
+    event, outcome: 'new', video: 'media/clip.mp4', scene: `sc_${event}`, leads: [{ n: 1, role: 'location' }], ...extra,
+  });
+
+  it('lands only what is ticked, and the analyst on its scene in Inspect, at the first second their proof shows', async () => {
     post.mockImplementation(async (path, body) => {
       if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([ROW, REFUTED]) };
-      if (path.endsWith('/commit')) return { landed: body.events.map((event) => ({ event })), left: [] };
+      if (path.endsWith('/commit')) return { landed: body.events.map((event) => landed(event, { at: 12.4 })), left: [] };
       return {};
     });
     const ondone = vi.fn();
@@ -128,11 +134,101 @@ describe('importing', () => {
     button('Import').click();
     await settle();
     expect(post).toHaveBeenCalledWith('/api/cases/c1/osa-imports/t1/commit', { events: ['e1'] });
-    expect(toast.mock.calls[0][0]).toBe('1 geolocation to check');
-    expect(toast.mock.calls[0][3].label).toBe('Open To-do');
+    expect(geolocateInInspect).toHaveBeenCalledWith('c1', { video: 'media/clip.mp4', id: 'sc_e1' }, { time: 12.4 });
+    // no second road: no toast to catch
+    expect(toast).not.toHaveBeenCalled();
     expect(ondone).toHaveBeenCalled();
     expect(onclose).toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('opens a landed event at its scene\'s start when no second is said', async () => {
+    post.mockImplementation(async (path, body) => {
+      if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([ROW]) };
+      if (path.endsWith('/commit')) return { landed: body.events.map((event) => landed(event)), left: [] };
+      return {};
+    });
+    open();
+    await settle();
+    button('Import').click();
+    await settle();
+    expect(geolocateInInspect).toHaveBeenCalledWith('c1', { video: 'media/clip.mp4', id: 'sc_e1' }, { time: undefined });
+  });
+
+  it('stays on what landed when several did, each opened in a press, and says what was left out', async () => {
+    const twin = { ...ROW, id: 'e6', title: 'Second strike' };
+    const third = { ...ROW, id: 'e7', title: 'Third strike' };
+    post.mockImplementation(async (path) => {
+      if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([ROW, twin, third]) };
+      if (path.endsWith('/commit')) {
+        return {
+          landed: [landed('e1'), landed('e6', { leads: [{ n: 1 }, { n: 2 }], at: 3 })],
+          left: [{ event: 'e7', reason: 'It could not be landed', links: [] }],
+        };
+      }
+      return {};
+    });
+    const onclose = vi.fn();
+    open({ onclose });
+    await settle();
+    button('Import').click();
+    await settle();
+    expect(geolocateInInspect).not.toHaveBeenCalled();
+    expect(onclose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('2 geolocations to check');
+    const done = [...document.querySelectorAll('[data-testid="osa-landed"]')];
+    expect(done.map((row) => row.querySelector('.title').textContent)).toEqual(['Strike on a depot', 'Second strike']);
+    expect(done[1].textContent).toContain('2 leads');
+    const [left] = document.querySelectorAll('[data-testid="osa-left"]');
+    expect(document.body.textContent).toContain('1 left out');
+    expect(left.textContent).toContain('Third strike');
+    expect(left.textContent).toContain('It could not be landed');
+    expect(toast).not.toHaveBeenCalled();
+    // the preview's presses are gone
+    expect(button('Import')).toBeUndefined();
+    expect(button('Cancel')).toBeUndefined();
+
+    done[1].querySelector('button').click();
+    await settle();
+    expect(geolocateInInspect).toHaveBeenCalledWith('c1', { video: 'media/clip.mp4', id: 'sc_e6' }, { time: 3 });
+    expect(onclose).toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('stays on what landed when the scene cannot be geolocated, and says why', async () => {
+    post.mockImplementation(async (path, body) => {
+      if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([ROW]) };
+      if (path.endsWith('/commit')) return { landed: body.events.map((event) => landed(event)), left: [] };
+      return {};
+    });
+    geolocateInInspect.mockRejectedValue(new Error('that scene is no longer in its file'));
+    const onclose = vi.fn();
+    open({ onclose });
+    await settle();
+    button('Import').click();
+    await settle();
+    expect(toast).toHaveBeenCalledWith('that scene is no longer in its file', 'danger');
+    expect(onclose).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('[data-testid="osa-landed"]')).toHaveLength(1);
+    // closing then discards nothing: the staging went with the commit
+    button('Close').click();
+    await settle();
+    expect(onclose).toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('says what was left out when nothing landed', async () => {
+    post.mockImplementation(async (path) => {
+      if (path.endsWith('/osa-imports')) return { token: 't1', preview: preview([ROW]) };
+      if (path.endsWith('/commit')) return { landed: [], left: [{ event: 'e1', reason: 'Download its footage first', links: [] }] };
+      return {};
+    });
+    open();
+    await settle();
+    button('Import').click();
+    await settle();
+    expect(document.body.textContent).not.toContain('to check');
+    expect(document.querySelector('[data-testid="osa-left"]').textContent).toContain('Download its footage first');
   });
 
   it('discards what was staged when it is closed without importing', async () => {
