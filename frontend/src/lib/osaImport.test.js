@@ -8,6 +8,7 @@ import {
   leadWords,
   outcomeWords,
   splitOsa,
+  theirPictures,
 } from './osaImport.js';
 import { leadSvg } from '../tools/satellite/state/drop.svelte.js';
 
@@ -62,6 +63,29 @@ describe('the words an imported geolocation is shown with', () => {
     expect(footageWords({ state: 'held', title: 'clip', other_bytes: true })).toBe('Ready: clip · not their bytes');
     expect(footageWords({ state: 'linked' })).toBe('Linked');
     expect(footageWords({ state: 'none' })).toBe('No footage');
+  });
+});
+
+describe('their proof pictures behind a lead', () => {
+  const CARDS = [
+    { event: 'e1', graphic: 'unknown', pictures: [{ at: 0, path: '.inspect/a.osa/1.png', credit: '© Them' }, { at: 1, url: 'https://images.example/b.png' }] },
+    { event: 'e2', graphic: 'yes', pictures: [{ at: 0, path: '.inspect/a.osa/2.png' }] },
+  ];
+
+  it('finds the kept pictures of the geolocation a lead came from, with whether its sources are graphic', () => {
+    expect(theirPictures(CARDS, { n: 1, osa: { event: 'e1', key: 'location' }, theirs: true })).toEqual([
+      { path: '.inspect/a.osa/1.png', credit: '© Them', graphic: 'unknown' },
+    ]);
+    // moved by the analyst, the lead still came from their geolocation
+    expect(theirPictures(CARDS, { n: 2, osa: { event: 'e2', key: 'camera#1' } })).toEqual([
+      { path: '.inspect/a.osa/2.png', credit: '', graphic: 'yes' },
+    ]);
+  });
+
+  it('finds none for the analyst\'s own lead, or a geolocation the scene no longer holds', () => {
+    expect(theirPictures(CARDS, { n: 3 })).toEqual([]);
+    expect(theirPictures(CARDS, { n: 4, osa: { event: 'gone', key: 'location' } })).toEqual([]);
+    expect(theirPictures(undefined, { n: 1, osa: { event: 'e1', key: 'location' } })).toEqual([]);
   });
 });
 

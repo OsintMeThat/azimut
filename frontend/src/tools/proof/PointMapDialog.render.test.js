@@ -159,6 +159,51 @@ describe('the leads of the scene the proof takes up', () => {
     await open();
     expect(document.querySelector('.leads')).toBeNull();
   });
+
+  describe('a lead imported from another analyst', () => {
+    const THEIRS = [
+      { event: 'e1', graphic: 'unknown', pictures: [{ at: 0, path: '.inspect/clip.osa/1.png', credit: '© Them' }] },
+      { event: 'e2', graphic: 'yes', pictures: [{ at: 0, path: '.inspect/clip.osa/2.png' }] },
+    ];
+    const IMPORTED = [
+      { id: 'ld_1', n: 1, lat: 48.86, lon: 2.3, role: 'location', theirs: true, osa: { event: 'e1', key: 'location' } },
+      { id: 'ld_2', n: 2, lat: 48.87, lon: 2.31 },
+      { id: 'ld_3', n: 3, lat: 48.88, lon: 2.32, role: 'camera', osa: { event: 'e2', key: 'camera#1' } },
+    ];
+    const shots = () => [...document.querySelectorAll('[data-testid="their-shot"]')];
+
+    it('shows their proof picture beside it, full size on a press, and none beside the analyst\'s own', async () => {
+      await open(VIEW, { leads: IMPORTED, theirs: THEIRS, caseId: 'c1' });
+      const rows = [...document.querySelectorAll('.leads li')];
+      expect(rows[0].querySelector('[data-testid="their-shot"] img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/1.png');
+      expect(rows[1].querySelector('[data-testid="their-shot"]')).toBeNull();
+      shots()[0].click();
+      flushSync();
+      expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/1.png');
+      // the point stays where it was: the picture is looked at, not taken
+      expect(onpick).not.toHaveBeenCalled();
+      // the dialog under it stays open while the viewer closes
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      flushSync();
+      expect(document.querySelector('.viewer')).toBeNull();
+      expect(onclose).not.toHaveBeenCalled();
+    });
+
+    it('warns in place of a picture whose sources are said to be graphic, the press still opening it', async () => {
+      await open(VIEW, { leads: IMPORTED, theirs: THEIRS, caseId: 'c1' });
+      const graphic = shots()[1];
+      expect(graphic.querySelector('img')).toBeNull();
+      expect(graphic.title).toBe('Their sources show death, injury or remains');
+      graphic.click();
+      flushSync();
+      expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/2.png');
+    });
+
+    it('shows nothing more when the scene holds no imported geolocation', async () => {
+      await open(VIEW, { leads: IMPORTED, caseId: 'c1' });
+      expect(shots()).toHaveLength(0);
+    });
+  });
 });
 
 describe('moving a proof point on the map', () => {

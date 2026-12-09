@@ -109,6 +109,20 @@ export function formatMetres(metres) {
   return metres >= 1000 ? `${Math.round(metres / 100) / 10} km` : `${Math.round(metres)} m`;
 }
 
+/**
+ * Their proof pictures behind an imported lead, kept with the work: `{ path, credit,
+ * graphic }` each, from the scene's imported geolocations (`osa` beside its leads, as
+ * `GET /scenes/{draft}/leads` and `GET /geolocating/gathered` answer it). None for a lead
+ * of the analyst's own, or a picture they only link.
+ */
+export function theirPictures(cards, lead) {
+  const event = lead?.osa?.event;
+  const card = event ? (cards ?? []).find((one) => one.event === event) : null;
+  return (card?.pictures ?? [])
+    .filter((picture) => picture.path)
+    .map((picture) => ({ path: picture.path, credit: picture.credit ?? '', graphic: card.graphic }));
+}
+
 /** A lead's hover title on a map, its origin said when it is imported. */
 export function leadTitle(lead, action) {
   const words = leadWords(lead);
