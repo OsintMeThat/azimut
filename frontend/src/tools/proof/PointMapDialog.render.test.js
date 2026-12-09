@@ -199,6 +199,23 @@ describe('the leads of the scene the proof takes up', () => {
       expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/2.png');
     });
 
+    it('never walks onto a graphic picture with the arrows before its own press', async () => {
+      await open(VIEW, { leads: IMPORTED, theirs: THEIRS, caseId: 'c1' });
+      shots()[0].click();
+      flushSync();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      flushSync();
+      expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/1.png');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      flushSync();
+      // once opened by its own press, the arrows reach it
+      shots()[1].click();
+      flushSync();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      flushSync();
+      expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/clip.osa/1.png');
+    });
+
     it('shows nothing more when the scene holds no imported geolocation', async () => {
       await open(VIEW, { leads: IMPORTED, caseId: 'c1' });
       expect(shots()).toHaveLength(0);

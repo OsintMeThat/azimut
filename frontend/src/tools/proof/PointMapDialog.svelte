@@ -118,15 +118,22 @@
   }
   const onLead = (lead) => Math.abs(at.lat - lead.lat) < 1e-9 && Math.abs(at.lon - lead.lon) < 1e-9;
 
-  // their proof picture beside each lead imported from it, and ← → across all of them full size
+  // their proof picture beside each lead imported from it, and ← → across them full size,
+  // a graphic one only once the analyst opened it
   const shotOf = (lead) => (caseId ? theirPictures(theirs, lead)[0] ?? null : null);
+  let shownGraphic = $state(new Set());
   const shots = $derived([
     ...new Map(
       leads.flatMap((lead) => (caseId ? theirPictures(theirs, lead) : []))
+        .filter((shot) => shot.graphic !== 'yes' || shownGraphic.has(shot.path))
         .map((shot) => [shot.path, { key: shot.path, path: shot.path, kind: 'image', name: shot.credit || 'Their proof picture' }]),
     ).values(),
   ]);
   let viewing = $state(null);
+  function openShot(shot) {
+    if (shot.graphic === 'yes') shownGraphic = new Set(shownGraphic).add(shot.path);
+    viewing = shot.path;
+  }
 
   $effect(() => {
     if (!ready || !engine) return;
@@ -251,7 +258,7 @@
               <span class="mono">{formatCoords(lead.lat, lead.lon, prefs.coordFormat)}</span>
             </button>
             {#if shot}
-              <button type="button" class="their-shot" data-testid="their-shot" onclick={() => (viewing = shot.path)}
+              <button type="button" class="their-shot" data-testid="their-shot" onclick={() => openShot(shot)}
                 title={shot.graphic === 'yes' ? 'Their sources show death, injury or remains' : 'Open their proof picture'}
                 aria-label={`Open their proof picture for lead ${lead.n}`}>
                 {#if shot.graphic === 'yes'}<Icon name="alert" size={13} />{:else}<img src={fileUrl(caseId, shot.path)} alt="" loading="lazy" />{/if}
