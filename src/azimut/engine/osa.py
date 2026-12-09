@@ -103,6 +103,16 @@ _ARCHIVES = {
 _NO_PLATFORM = frozenset({"generic", "gallery-dl", "html5"})
 _PLATFORM_OF = {"telegram-scrape": "telegram"}
 
+#: Azimut's own extension on a citation of a video: the seconds of it whose frames the
+#: proof shows, ascending, each once. Where to look in it, never a cut of it.
+FRAMES = "azimut:frames"
+#: The videos Inspect makes from another that keep its clock: an enhanced copy runs on
+#: it (`inspect.enhance_video`), a clip cut for a post starts at its ``start`` (`postclips`).
+_ENHANCED = "enhance-video"
+_CLIP = "clip"
+#: How many such videos an instant is carried back through to the one the case collected.
+_CLOCK_DEPTH = 4
+
 
 class OsaError(Exception):
     """An export that cannot be written, and the status that says why."""
@@ -126,6 +136,21 @@ def derive_id(origin: str, kind: str, native_id: str) -> str:
     if OSA_UUID.fullmatch(native_id.lower()):
         return native_id.lower()
     return str(uuid.uuid5(OSA_IDS, f"{origin}:{kind}:{native_id}"))
+
+
+def _native(case_uuid: str, entity_id: str) -> str:
+    """The native id of a record of the case: its OSA id, then the entity's."""
+    return f"{case_uuid}/{entity_id}"
+
+
+def event_ids(case: Case) -> set[str]:
+    """The event ids this case's proofs export under, none before its first export: what
+    an import reads to know the case's own proofs. Reads only, so an import never mints
+    the case's OSA id."""
+    held = case.osa_id()
+    if not held:
+        return set()
+    return {derive_id(TOOL, "event", _native(held, proof["id"])) for proof in _proofs(case)}
 
 
 def signer(asked: str | None = None) -> dict[str, str]:
@@ -351,11 +376,13 @@ class _Reader:
         self._sources: dict[str, dict[str, Any]] = {}  # entity id -> entity, in citation order
         self._files: dict[str, Packed] = {}  # sha256 -> the file a package carries for it
         self._addresses: AddressIndex | None = None
+        # each file's media item, looked up once, and the collages read back to their pieces
+        self._trace = scenes._Trace(case)
 
     # -- ids
 
     def native(self, entity_id: str) -> str:
-        return f"{self.case_uuid}/{entity_id}"
+        return _native(self.case_uuid, entity_id)
 
     def source_id(self, entity_id: str) -> str:
         return derive_id(TOOL, "source", self.native(entity_id))
@@ -417,7 +444,8 @@ class _Reader:
             self.refusal = NOT_LOCATED
             return None
         points = [stated[0], *(point for point in stated[1:] if not point.get("proposed"))]
-        material = [entity for entity in self._behind(proof["id"]) if self._is_source(entity)]
+        behind = self._behind(proof["id"])
+        material = [entity for entity in behind if self._is_source(entity)]
         footage, moments = self._footage(spec, material)
         # The footage leads the citations, wherever the derivation reached it: a reader
         # taking the first source for what was filmed must not land on a capture. Its
@@ -448,7 +476,8 @@ class _Reader:
         when = self._time(attrs, spec, first, footage_id)
         if when is not None:
             event["time"] = [when]
-        event["sources"] = [self._citation(entity, footage, moments) for entity in cited]
+        frames = self._frames(behind)
+        event["sources"] = [self._citation(entity, footage, moments, frames) for entity in cited]
         event["authors"] = [dict(self.author)]
         # The spec moves on a save only, where Details edits the date and the sentence and
         # a place's precision is edited on the place: the case's last change covers those.
@@ -476,14 +505,59 @@ class _Reader:
         return event
 
     def _citation(
-        self, entity: dict[str, Any], footage: dict[str, Any] | None, moments: list[dict[str, Any]]
+        self, entity: dict[str, Any], footage: dict[str, Any] | None, moments: list[dict[str, Any]],
+        frames: dict[str, list[float]],
     ) -> dict[str, Any]:
         """One source the event cites, with the moments the proof states in it when it
-        is the footage the proof is about. A proof about a whole video states none."""
+        is the footage the proof is about (a proof about a whole video states none), and
+        the seconds of each video whose frames it shows."""
         cited: dict[str, Any] = {"id": self.source_id(entity["id"])}
         if moments and footage is not None and entity["id"] == footage["id"]:
             cited["azimut:moments"] = moments
+        if frames.get(entity["id"]):
+            cited[FRAMES] = frames[entity["id"]]
         return cited
+
+    def _frames(self, behind: list[dict[str, Any]]) -> dict[str, list[float]]:
+        """The seconds of each video whose frames the proof shows, by the video's entity:
+        each frame Inspect cut and each piece a collage laid at an instant of a video,
+        wherever the derivation reached them, a capture made over a frame included."""
+        items = self._trace.items([path for entity in behind if (path := _path_of(entity))])
+        found: dict[str, set[float]] = {}
+        for entity in behind:
+            item = items.get(_path_of(entity) or "")
+            source = (item or {}).get("source")
+            if not isinstance(source, dict) or source.get("type") != "inspect":
+                continue
+            if source.get("op") == scenes.FRAME_OP:
+                at = scenes._seconds(source.get("time"))
+                if at is not None:
+                    for parent in self._collected_parents(entity["id"]):
+                        self._carry(parent, at, found, 0)
+            elif source.get("op") == scenes.COLLAGE_OP:
+                # a piece that is a frame is reached by the walk itself; one that is the
+                # video names its instant only on the collage
+                parents = {_path_of(parent): parent for parent in self._collected_parents(entity["id"])}
+                for path, time in scenes._composed_pieces(self._trace, item) or []:
+                    at = scenes._seconds(time)
+                    if at is not None and path in parents:
+                        self._carry(parents[path], at, found, 0)
+        return {entity_id: sorted(instants) for entity_id, instants in found.items()}
+
+    def _carry(self, entity: dict[str, Any], at: float, found: dict[str, set[float]], depth: int) -> None:
+        """Hand an instant of a video on to the video the case collected: that one itself,
+        else through a video made from it on its clock, an enhanced copy or a clip."""
+        path = _path_of(entity)
+        item = (self._trace.items([path]).get(path) if path else None) or {}
+        if self._is_source(entity):
+            if item.get("kind") == "video":
+                found.setdefault(entity["id"], set()).add(round(at, 3))
+            return
+        shift = _clock_shift(item.get("source"))
+        if shift is None or depth >= _CLOCK_DEPTH:
+            return
+        for parent in self._collected_parents(entity["id"]):
+            self._carry(parent, at + shift, found, depth + 1)
 
     def _footage(
         self, spec: dict[str, Any], material: list[dict[str, Any]]
@@ -808,6 +882,21 @@ def _footprint(shape: Any) -> dict[str, Any] | None:
     if any(part is None for part in parts):
         return None
     return {"type": "MultiPolygon", "coordinates": [part for part in parts if part is not None]}
+
+
+def _path_of(entity: dict[str, Any]) -> str | None:
+    path = (entity.get("attrs") or {}).get("path")
+    return path if isinstance(path, str) and path else None
+
+
+def _clock_shift(source: Any) -> float | None:
+    """How far into the video it was made from a video Inspect made starts, when it keeps
+    that video's clock: an enhanced copy at 0, a clip at its ``start``. None for any other."""
+    if not isinstance(source, dict) or source.get("type") != "inspect":
+        return None
+    if source.get("op") == _ENHANCED:
+        return 0.0
+    return scenes._seconds(source.get("start")) if source.get("op") == _CLIP else None
 
 
 def _publisher(origin: dict[str, Any]) -> dict[str, Any] | None:

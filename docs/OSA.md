@@ -114,6 +114,14 @@ Each event cites them by id. The footage carries `azimut:moments`, `[{start, end
 seconds (`end` null for an instant), when the proof states moments in it; a proof about
 the whole video states none.
 
+Each cited video carries `azimut:frames`, `[1.2, 8.65]`: the seconds of it whose frames
+the proof shows, ascending, once each, to the millisecond. They are the frames Inspect cut
+and the pieces a collage laid at an instant, wherever the derivation reached them, a
+capture made over a frame included. A frame of an enhanced copy or of a clip cut from the
+video is stated on the video's own clock. Moments are the passage the proof is about, and
+an import lands a scene there; frames only say where to look in the video, so they stay a
+separate list. A video the proof shows no frame of states none.
+
 ## Ids
 
 OSA's computed ids, `uuid5(OSA_IDS, "azimut:<kind>:<native id>")` with `OSA_IDS =
@@ -186,12 +194,16 @@ of a video already cut into passages.
 | `proof.points` | one lead each, role `camera`, `landmark` or `candidate`, with its `label`, found again by `role:name`, or `role#rank` among the unnamed, matched by exact place first; 50 leads a scene at most |
 | `azimut:points` (on the event) | the one with `pov: true` a `camera` lead, the others `location` leads, the further places a proof concludes on |
 | `proof.media` | kept with the file's Inspect work when the package carries it, decoded only as PNG, JPEG, WebP, GIF or AVIF, shown full size in the scene's pill; one only linked is fetched there on a press, kept only when its bytes match its `sha256`. Behind one more press when a cited source is `graphic`, or none says it is not |
+| `azimut:frames` (on the footage's citation) | the seconds of the video whose frames their proof shows, on the scene's card as `frames` and the first as the landing's `at`. Where to look, never a cut: the scene lands by its moments. None on a picture |
 | `title` | the label of a scene it made |
 | `proof.text`, `time[]`, `authors`, `origin`, confidences | shown in the pill's **Their geolocation**; never a claim, a date or a proof note |
 | everything else, prefixed fields included | kept on the scene word for word with the sources the event cites |
 
 A place its own authors marked `refuted` comes unticked and its lead says "ruled out". An
-event whose scene the analyst deleted comes unticked too, saying "You deleted it". Each
+event whose scene the analyst deleted comes unticked too, saying "You deleted it". One of
+the case's own proofs, its export brought back (its id is computed from the case's OSA
+id, so a case that never exported has none), is outcome `own`, not ready, saying "Already
+a proof in this case", and lands nothing; another case's export lands as leads. Each
 event lands whole or not at all, and a document that cannot be read is refused with a
 sentence, leaving nothing staged. Nothing reaches the network but the analyst's Download
 and picture presses.
@@ -218,7 +230,8 @@ a copy older than the one imported (`updated_at`), are left as they are.
 **An agent's single event** takes the same road with no download: it sends a document
 holding the event and the sources it cites, naming the footage by the case file's
 SHA-256, then commits that event's id. `landed[0]` is
-`{event, outcome: "new"|"added"|"update", video, scene, leads: [{n, role, label?}]}`; an
+`{event, outcome: "new"|"added"|"update", video, scene, at?, leads: [{n, role, label?}]}`,
+`at` the first second of `video` whose frame their proof shows (`azimut:frames`); an
 event that cannot land is in `left` with its `reason` and the `links` its footage has, and
 an id the import does not hold is there too, its reason "Not in this import".
 Sending the same event id again updates it.
