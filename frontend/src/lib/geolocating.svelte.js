@@ -88,6 +88,8 @@ export async function startGeolocating(caseId, video, draft) {
  */
 export async function geolocateScene(caseId, scene, { picture = null } = {}) {
   const held = await startGeolocating(caseId, scene.video, scene.id);
+  // another case opened while the server answered: its tools are not taken over
+  if (caseState.current?.id !== caseId) return held;
   uiState.geolocateRef = sceneRef(held, { kind: scene.file_kind, picture });
   uiState.tool = 'satellite';
   return held;
@@ -101,6 +103,7 @@ export async function geolocateScene(caseId, scene, { picture = null } = {}) {
  */
 export async function geolocateInInspect(caseId, scene, { time = null } = {}) {
   const held = await startGeolocating(caseId, scene.video, scene.id);
+  if (caseState.current?.id !== caseId) return held;
   uiState.inspectScene = { video: scene.video, draft: scene.id, ...(Number.isFinite(time) ? { time } : {}) };
   uiState.openGathered = { video: scene.video, draft: scene.id };
   uiState.tool = 'inspect';

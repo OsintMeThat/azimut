@@ -12,7 +12,7 @@ vi.mock('./api.js', () => {
   return { api: { get: request('GET'), put: request('PUT'), del: request('DELETE'), post: request('POST') } };
 });
 
-vi.mock('./state.svelte.js', () => ({ uiState: { tool: 'inspect', geolocateRef: null }, caseState: { rev: 0 }, toast: vi.fn() }));
+vi.mock('./state.svelte.js', () => ({ uiState: { tool: 'inspect', geolocateRef: null }, caseState: { rev: 0, current: { id: 'c1' } }, toast: vi.fn() }));
 
 const { dispatch } = await import('./events.js');
 const { caseState, toast, uiState } = await import('./state.svelte.js');
@@ -113,6 +113,25 @@ describe('Geolocate in Inspect, where an import lands', () => {
     expect(uiState.inspectScene).toEqual({ video: 'media/clip.mp4', draft: 's1', time: 12.5 });
     await geolocateInInspect('c1', { video: 'media/clip.mp4', id: 's1' }, { time: undefined });
     expect(uiState.inspectScene).toEqual({ video: 'media/clip.mp4', draft: 's1' });
+  });
+
+  it('takes no tool over when another case opened while the server answered', async () => {
+    uiState.tool = 'media';
+    uiState.inspectScene = null;
+    uiState.openGathered = null;
+    uiState.geolocateRef = null;
+    answers.set('PUT /api/cases/c1/geolocating', { geolocating: SCENE });
+    caseState.current = { id: 'c2' };
+    try {
+      await geolocateInInspect('c1', { video: 'media/clip.mp4', id: 's1' }, { time: 3 });
+      await geolocateScene('c1', { video: 'media/clip.mp4', id: 's1' });
+    } finally {
+      caseState.current = { id: 'c1' };
+    }
+    expect(uiState.tool).toBe('media');
+    expect(uiState.inspectScene).toBe(null);
+    expect(uiState.openGathered).toBe(null);
+    expect(uiState.geolocateRef).toBe(null);
   });
 
   it('opens nothing when the server refuses', async () => {
