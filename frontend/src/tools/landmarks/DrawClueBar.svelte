@@ -14,7 +14,9 @@
   import Seg from './Seg.svelte';
   import { bandAt, BANDS, isDrawn, kindOf, MEASURED_MAX, whereText } from '../../lib/landmarks/clues.js';
   import { centroidOf, cleanGive, drawnText, floorOf, GIVE_BOUNDS, takesEdge } from '../../lib/landmarks/draw.js';
-  import { tagLabel } from '../../lib/landmarks/tags.js';
+  import { FLOORS_MOST, HEIGHT_MOST_M, itemName, namedTitle, rangeText, readRange } from '../../lib/landmarks/named.js';
+  import { clueSuggestion } from '../../lib/landmarks/coach.js';
+  import { readCounts } from '../../lib/landmarks/tags.js';
   import { pushShape, turnShape } from '../../lib/landmarks/sketch/edit.js';
   import { HORIZON_NOTES, horizonFromEdges } from '../../lib/landmarks/sketch/ground.js';
 
@@ -32,7 +34,7 @@
   const index = $derived(search.clues.findIndex((clue) => clue.id === search.focus));
   const clue = $derived(index >= 0 ? search.clues[index] : null);
   const kind = $derived(clue ? kindOf(clue.kind) : null);
-  const named = $derived(clue?.tag ? tagLabel(clue.tag) : kind?.label);
+  const named = $derived(clue ? itemName(clue, kind?.label) : '');
   const drawn = $derived(clue ? isDrawn(clue) : false);
   const shape = $derived(clue && drawn ? search.shapeOf(clue) : null);
   const points = $derived(shape?.points ?? []);
@@ -56,6 +58,15 @@
     if (!clue || !Number.isFinite(number)) return;
     const [low, high] = GIVE_BOUNDS[key];
     search.updateClue(clue.id, { give: { ...give, [key]: Math.min(high, Math.max(low, number)) } });
+  }
+
+  /** Storeys or a height typed as a range ("3", "3–4"): cleared when emptied, left as it was when it does not read. */
+  function setRange(key, input) {
+    const text = input.value.trim();
+    if (!text) return void search.updateClue(clue.id, { [key]: null });
+    const range = readRange(text, key === 'floors' ? { whole: true, most: FLOORS_MOST } : { most: HEIGHT_MOST_M });
+    if (range) search.updateClue(clue.id, { [key]: range });
+    else input.value = rangeText(clue[key]);
   }
 
   /** What the road's two edges said of the horizon, when they could not set it. */
@@ -90,12 +101,34 @@
               : ''
   );
   const warn = $derived(Boolean(clue) && !clue.off && ((drawn && clue.how === 'photo' && !shape) || Boolean(edgeNote)));
+
+  /** What tends to go wrong with a clue like this one, offered once; a suggestion put aside stays away for it. */
+  let putAside = $state.raw([]);
+  /** Whether a country pack covers the loaded area, read only while the pole tag is being offered: null until said. */
+  let packHere = $state(null);
+  const nearest = $derived(points.length ? Math.min(...points.map(([x, y]) => Math.hypot(x, y))) : null);
+  // asked only while the pole tag would be offered: no other clue reads the area's tags for it
+  const wantsPack = $derived(search.ready && clueSuggestion(clue, { nearest })?.id === 'pole');
+  $effect(() => {
+    const id = wantsPack ? search.prepared.id : null;
+    packHere = null;
+    if (!id) return;
+    let live = true;
+    readCounts(id).then((told) => {
+      if (live && told.read) packHere = Boolean(told.pack) && told.pack.state !== 'none';
+    });
+    return () => (live = false);
+  });
+  const suggestion = $derived.by(() => {
+    const said = clueSuggestion(clue, { nearest, packHere });
+    return said && !putAside.includes(`${clue.id}:${said.id}`) ? said : null;
+  });
 </script>
 
 {#if clue}
   <div class="lm-card" class:off={clue.off} style:--kind={kind?.colour} aria-label="The clue picked">
     <div class="lm-card-head">
-      <button type="button" class="lm-card-kind" onclick={onaskkind} title={clue.tag ? `${clue.tag}: change what it is` : 'Change what it is'} aria-label="Clue {index + 1}: {named}, change what it is">
+      <button type="button" class="lm-card-kind" onclick={onaskkind} title={namedTitle(clue) ? `${namedTitle(clue)}: change what it is` : 'Change what it is'} aria-label="Clue {index + 1}: {named}, change what it is">
         <span class="lm-card-n">{index + 1}</span>
         <KindGlyph kind={clue.kind} size={14} />
         <span class="lm-card-name">{named}</span>
@@ -138,10 +171,34 @@
         <input type="checkbox" checked={clue.mapped === 'maybe'} onchange={(event) => search.updateClue(clue.id, { mapped: event.currentTarget.checked ? 'maybe' : 'auto' })} />
         <span>May be missing from the map</span>
       </label>
+      {#if clue.kind === 'buildings'}
+        <!-- storeys counted on the photo, in plain sight: what a building says most -->
+        <label class="lm-card-field" title="Storeys counted on the photo: 3, or 3–4">
+          <span>Floors</span>
+          <input class="input mono lm-card-range" type="text" inputmode="numeric" value={rangeText(clue.floors)} placeholder="3–4" onchange={(event) => setRange('floors', event.currentTarget)} aria-label="Floors counted on the photo" />
+        </label>
+      {/if}
     </div>
+    {#if suggestion}
+      <p class="lm-card-suggest" role="note">
+        <span>{suggestion.text}</span>
+        <button type="button" class="lm-card-act" onclick={() => search.updateClue(clue.id, suggestion.patch)}>{suggestion.act}</button>
+        <button type="button" class="lm-card-x" onclick={() => (putAside = [...putAside, `${clue.id}:${suggestion.id}`])} title="Not this time" aria-label="Put the suggestion aside"><Icon name="x" size={11} /></button>
+      </p>
+    {/if}
 
     {#if more}
       <div class="lm-card-more">
+        {#if clue.kind === 'buildings'}
+          <!-- a height if known: a tall one stands out on the map -->
+          <div class="lm-card-row">
+            <label class="lm-card-field" title="Its height, if known: 12, or 10–15">
+              <span>Height</span>
+              <input class="input mono lm-card-range" type="text" inputmode="decimal" value={rangeText(clue.height_m)} placeholder="m" onchange={(event) => setRange('height_m', event.currentTarget)} aria-label="Building height in metres" />
+              <span>m</span>
+            </label>
+          </div>
+        {/if}
         {#if drawn}
           <div class="lm-card-row">
             {#if points.length && middle > 0}
@@ -424,5 +481,43 @@
   }
   .lm-card-note.warn {
     color: var(--warn);
+  }
+  .lm-card-range {
+    width: 64px;
+  }
+  .lm-card-suggest {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 0;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+  }
+  .lm-card-act {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-1);
+    font: inherit;
+    cursor: pointer;
+  }
+  .lm-card-act:hover {
+    border-color: var(--text-2);
+  }
+  .lm-card-x {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+  }
+  .lm-card-x:hover {
+    color: var(--text-1);
   }
 </style>

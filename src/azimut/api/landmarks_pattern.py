@@ -15,8 +15,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from ..engine.landmarks import above, coverage, data, grid, pattern, tags
-from .landmarks import NOT_LOADED, PREPARED_ID, AreaIn, Checks, _release, _same_area, _SCORING
+from ..engine.landmarks import above, coverage, data, filters, grid, pattern, qlrun, tags
+from .landmarks import NOT_LOADED, PREPARED_ID, AreaIn, Checks, _release, _same_area, _SCORING, named_by
 
 router = APIRouter(prefix="/api", tags=["landmarks"])
 
@@ -34,11 +34,15 @@ ALL_OFF = "Every item is switched off: switch one on to search."
 
 
 class ItemIn(BaseModel):
-    """One thing the place holds round it: a kind, or a tag read as its kind (`tags.Tag.reads_as`)."""
+    """One thing the place holds round it: a kind, a tag read as its kind (`tags.Tag.reads_as`), or an
+    Overpass filter (`filters.py`), read as the kind given, else as its own (`filters.suggest`)."""
 
     id: str = Field(min_length=1, max_length=40, pattern=ID_PATTERN)
     kind: grid.Kind | None = None
     tag: str | None = Field(default=None, max_length=200, pattern=tags.TAG_PATTERN)
+    filter: str | None = Field(default=None, min_length=1, max_length=filters.TEXT_MAX)
+    #: Or an Overpass query (`qlrun.py`), read as the kind given.
+    query: str | None = Field(default=None, min_length=1, max_length=qlrun.THING_TEXT_MAX)
     #: How many of it at least: things counted one by one only (places of worship, towers, buildings).
     at_least: int = Field(default=1, ge=1, le=AT_LEAST_MAX)
     #: Whether a miss may count against a place: auto (where the map is trusted), maybe (never), surely.
@@ -48,13 +52,21 @@ class ItemIn(BaseModel):
 
     @model_validator(mode="after")
     def _named(self) -> ItemIn:
-        if self.kind is None and self.tag is None:
-            raise ValueError("an item is a kind or a tag")
-        entry = tags.get(self.tag) if self.tag is not None else None
+        if self.kind is None and self.tag is None and self.filter is None and self.query is None:
+            raise ValueError("an item is a kind, a tag, a filter or a query")
+        named = named_by(self.tag, self.filter, self.query)
+        entry = tags.get(named) if named is not None else None
         if entry is not None:
             if self.kind is not None and self.kind != entry.reads_as:
-                raise ValueError(f"the tag {self.tag} is read as {entry.reads_as}: send that kind with it")
+                raise ValueError(f"the tag {named} is read as {entry.reads_as}: send that kind with it")
             self.kind = entry.reads_as  # type: ignore[assignment]
+        elif self.kind is None and self.filter is not None:
+            suggested = filters.reads_as(self.filter)
+            if suggested is None:
+                raise ValueError("the filter says no kind of its own: say the kind it is read as")
+            self.kind = suggested  # type: ignore[assignment]
+        elif self.kind is None and self.query is not None:
+            raise ValueError("a query says no kind of its own: say the kind it is read as")
         elif self.kind is None:
             raise ValueError(f"the tag {self.tag} is not in the catalogue: say the kind it is read as")
         if self.at_least > 1 and self.kind not in pattern.COUNTED:
@@ -63,7 +75,8 @@ class ItemIn(BaseModel):
 
     def to_item(self) -> pattern.Item:
         assert self.kind is not None
-        return pattern.Item(self.id, self.kind, self.tag, self.at_least, self.mapped)
+        return pattern.Item(self.id, self.kind, named_by(self.tag, self.filter, self.query), self.at_least,
+                            self.mapped)
 
 
 class PairIn(BaseModel):
@@ -170,4 +183,5 @@ def search_pattern(body: PatternIn) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
+    result["said"] = sorted({view.says for view in views.values() if view.says})  # a query item cut, say
     return result

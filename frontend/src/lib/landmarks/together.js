@@ -8,7 +8,7 @@
  * switched on and the pairs between them, and answers a Result as a score from the ground does.
  */
 import { kindOf } from './clues.js';
-import { cleanTag } from './draw.js';
+import { namedOf } from './named.js';
 import { CARDS_MAX, zoomFor } from './closer.js';
 
 /** How close everything stands, metres: the least and the most a pattern takes, and where it starts. */
@@ -46,12 +46,11 @@ export function nextItemId(items) {
 export function cleanItem(item, taken = []) {
   if (!kindOf(item?.kind)) return null;
   const id = /^[A-Za-z0-9_-]{1,40}$/.test(String(item.id ?? '')) && !taken.some((one) => one.id === item.id) ? String(item.id) : nextItemId(taken);
-  const tag = cleanTag(item.tag);
   const atLeast = Number(item.at_least);
   return {
     id,
     kind: item.kind,
-    ...(tag ? { tag } : {}),
+    ...namedOf(item),
     ...(COUNTED.has(item.kind) && Number.isInteger(atLeast) && atLeast > 1 ? { at_least: Math.min(AT_LEAST_MAX, atLeast) } : {}),
     mapped: item.mapped === 'maybe' ? 'maybe' : 'auto',
     ...(item.off === true ? { off: true } : {}),

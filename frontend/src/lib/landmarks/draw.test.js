@@ -19,7 +19,12 @@ import {
   GIVE,
   giveSent,
   haloPieces,
-  lensCost,
+  cleanFitted,
+  EYES,
+  eyeFor,
+  fittedEyeText,
+  fittedFor,
+  fittedLensText,
   newDrawn,
   redrawn,
   ringText,
@@ -29,7 +34,7 @@ import {
   TOOLS,
   viewOf,
 } from './draw.js';
-import { fovRange } from './clues.js';
+import { fovRange, LENS_TRIES, READ_LENS_GIVE, zoomWord } from './clues.js';
 
 const ANY = fovRange({ zoom: [] });
 const ONE = fovRange({ zoom: ['normal'] });
@@ -210,9 +215,37 @@ describe('the plan’s marks', () => {
     expect(ringText(1500)).toBe('1.5 km');
   });
 
-  it('says what no lens costs a point, more than ×1 does', () => {
-    expect(lensCost([], ANY)).toBeGreaterThan(lensCost([], ONE));
-    expect(lensCost([0.5], ANY)).toBe(1);
+  it('names the cameras an analyst knows, Street View with its wide lens, and a height unknown', () => {
+    expect(EYES.map((eye) => eye.label)).toEqual(['Phone', 'Street View', 'Roof', 'Drone', 'Unknown height']);
+    expect(EYES.find((eye) => eye.id === 'vehicle').lens).toEqual(['wide']);
+    // a height unknown is read at a phone's until the search says
+    expect(cleanCamera({ eye: 'unknown' })).toMatchObject({ eye: 'unknown', eye_height_m: 1.6 });
+  });
+
+  it('reads what the search read of the camera, and the camera a height stands for', () => {
+    expect(cleanFitted({ fov_deg: 74.6, eye_height_m: 2.46 })).toEqual({ fov_deg: 75, eye_height_m: 2.5 });
+    expect(cleanFitted({ fov_deg: 400 })).toBeNull();
+    expect(cleanFitted(null)).toBeNull();
+    expect(fittedLensText({ fov_deg: 75 })).toBe("Lens: about 75°, a phone's ×1");
+    expect(fittedLensText({ fov_deg: 100 })).toBe("Lens: about 100°, a phone's ×0.5");
+    expect(fittedEyeText({ eye_height_m: 2.5 })).toBe('Height: about 2.5 m');
+    // the engine's own sentence rides along: whether other lenses fit about as well there
+    const says = 'Read through a lens about 70° wide, the eye about 2.5 m up: others fit about as well here, this one a little better.';
+    expect(cleanFitted({ fov_deg: 70, eye_height_m: 2.5, says })).toEqual({ fov_deg: 70, eye_height_m: 2.5, says });
+    expect(fittedFor({ fov_deg: 70, eye_height_m: 2.5, says }, { lens: true, eye: false })).toEqual({ fov_deg: 70, says });
+    expect(eyeFor(2.3)).toEqual({ eye: 'vehicle', metres: null });
+    expect(eyeFor(1.5)).toEqual({ eye: 'standing', metres: null });
+    expect(eyeFor(9)).toEqual({ eye: 'roof', metres: null });
+    // no camera that high: the height typed, on the chip that takes any
+    expect(eyeFor(40)).toEqual({ eye: 'drone', metres: 40 });
+    expect(eyeFor(4.1)).toEqual({ eye: 'drone', metres: 4.1 });
+  });
+
+  it('says only what the search was let try: a lens it was given back is no reading', () => {
+    const read = { fov_deg: 100, eye_height_m: 2.4 };
+    expect(fittedFor(read, { lens: false, eye: true })).toEqual({ eye_height_m: 2.4 });
+    expect(fittedFor(read, { lens: true, eye: false })).toEqual({ fov_deg: 100 });
+    expect(fittedFor(read, { lens: false, eye: false })).toBeNull();
   });
 });
 
@@ -280,3 +313,15 @@ describe('from above', () => {
     expect(frameWhere({ form: 'line', trace: { photo: [] } })).toBe('');
   });
 });
+
+describe('a lens read by the search', () => {
+  it('is held half a try either way, a true 78° read as 70° still about inside', () => {
+    const read = fovRange({ read: 70 });
+    expect(read.max).toBeGreaterThanOrEqual(70 + 7.5);
+    expect(read.min).toBeLessThanOrEqual(70 - 7.5);
+    expect(READ_LENS_GIVE).toBeCloseTo(0.11, 2);
+    // the tries, said in a phone's words
+    expect(LENS_TRIES.map(zoomWord)).toEqual(['×1', '×1', '×0.5', '×0.5']);
+  });
+});
+

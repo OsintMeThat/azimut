@@ -12,7 +12,7 @@
  * and its glyph.
  */
 import { api as http } from '../api.js';
-import { TAG_PATTERN } from './draw.js';
+import { TAG_PATTERN } from './named.js';
 
 /** A tag found at most this many times in the area is rare there: it tells the most. */
 export const RARE_MAX = 5;

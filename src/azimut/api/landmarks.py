@@ -13,8 +13,9 @@ tag (`engine/landmarks/tags`): a mosque, a water tower, any key=value a country 
 
 What the area's map holds can be asked too, from the disk alone: the tags it holds and how many
 (`/landmarks/tags/{prepared}`), and the things of a kind or a tag as GeoJSON for the map
-(`/landmarks/features/{prepared}`). An OpenStreetMap country pack is looked up for an area, and
-downloaded, only on the analyst's press (`/landmarks/pack`), from Geofabrik (`pack.HOST`).
+(`/landmarks/features/{prepared}`), and any Overpass query run on this machine over the area
+(`/landmarks/overpass`, `engine/landmarks/qlrun`). An OpenStreetMap country pack is looked up for an
+area, and downloaded, only on the analyst's press (`/landmarks/pack`), from Geofabrik (`pack.HOST`).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import json
 import math
 import threading
 from collections import OrderedDict
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi import Path as PathParam
@@ -34,8 +35,9 @@ from .. import layout
 from ..engine import artifacts as artifact_engine
 from ..engine import renames as rename_engine
 from ..engine import terrain
-from ..engine.landmarks import coverage, data, grid, pack, score, searches, tags
+from ..engine.landmarks import coverage, data, filters, grid, overpassql, pack, ql, qlrun, score, searches, tags
 from ..engine.landmarks import features as feature_engine
+from ..engine.landmarks.score import Camera
 from ..workspace import Case, CaseError
 from .cases import delete_by_path, get_case
 from .naming import case_only, existing_stem, holders, slugify
@@ -47,8 +49,9 @@ AREA_CORNERS = (3, 100)
 #: The least ground worth searching, square metres.
 AREA_MIN_M2 = 1e4
 #: The widest an area reaches north to south or east to west, metres. What it costs to load is
-#: the data's to say (`estimate`); this only keeps a request from asking for a continent.
-AREA_SPAN_MAX_M = 60_000.0
+#: the data's to say (`estimate`: a big area is laid coarser, and read for its clues alone); this only
+#: keeps a request from asking for a continent.
+AREA_SPAN_MAX_M = 120_000.0
 CLUES_MAX = 30
 SHAPE_POINTS_MAX = 200
 #: How far from the eye an outline may reach, metres, either way.
@@ -68,6 +71,9 @@ TRACE_SPAN = (-1.0, 2.0)
 CHECKS_MAX = 200
 #: The eye's height over the ground a search keeps, metres (a drone's is typed).
 EYE_HEIGHT_M = (0.0, 1_000.0)
+#: The most storeys and the tallest building a clue may say.
+FLOORS_MOST = 200
+HEIGHT_MOST_M = 1_000.0
 #: A drawn horizon's height on the photo, as shares of it from the top: a vanishing point may stand far
 #: off the frame, and the drawing pane keeps it within this much of the middle.
 HORIZON_OFF = 50.0
@@ -142,10 +148,6 @@ def _once(value: list[Any]) -> list[Any]:
     return list(dict.fromkeys(value))
 
 
-def _every_kind() -> list[grid.Kind]:
-    return list(get_args(grid.Kind))
-
-
 class AreaIn(BaseModel):
     area: Area
 
@@ -153,12 +155,43 @@ class AreaIn(BaseModel):
         return [(p.lat, p.lon) for p in self.area]
 
 
+#: The tags a load may name outright, past its clues'.
+LOAD_TAGS_MAX = 60
+
+
 class LoadIn(AreaIn):
-    """What an area's map data is read for: the area, and the kinds of things the clues name."""
+    """What an area's map data is read for: the area, and what the clues ask of it, given as the clues
+    themselves (`clues`, or a pattern's `pattern`: the kinds, tags and reach are then read off them by the
+    search's own rule) or said outright (`kinds`, `reach_m` in metres, `tags`), or both. No kinds and no
+    clues reads every kind. `prepared`, for an estimate, names the area loaded already, so it says what
+    that one lacks (`lacks`)."""
 
     kinds: Annotated[list[grid.Kind], AfterValidator(_once)] = Field(
-        default_factory=_every_kind, min_length=1, max_length=len(grid.KINDS),
+        default_factory=list, max_length=len(grid.KINDS),
     )
+    reach_m: float | None = Field(default=None, ge=0, le=grid.REACH_MAX_M, allow_inf_nan=False)
+    tags: Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], AfterValidator(_once)] = Field(
+        default_factory=list, max_length=LOAD_TAGS_MAX,
+    )
+    clues: list[ClueIn] = Field(default_factory=list, max_length=CLUES_MAX)
+    #: How the shapes drawn on the photo were laid, as the score is sent it: the map is read as far as the
+    #: lenses and heights it will try lay them (none: as far as any search tries).
+    laid_with: LaidWithIn | None = None
+    pattern: Annotated[dict[str, Any] | None, AfterValidator(lambda value: _together(value))] = None
+    prepared: str | None = Field(default=None, pattern=PREPARED_ID)
+
+    def needs(self) -> dict[str, Any]:
+        """The arguments `data.estimate` and `data.prepare` read what to load from."""
+        from .landmarks_pattern import ItemIn, PairIn  # it reads this module
+
+        said: dict[str, Any] = {"kinds": list(self.kinds), "reach_m": self.reach_m, "tags": list(self.tags),
+                                "clues": [clue.to_clue() for clue in self.clues if not clue.off],
+                                "camera": None if self.laid_with is None else self.laid_with.to_camera()}
+        if self.pattern:
+            said["items"] = [ItemIn.model_validate(item).to_item() for item in self.pattern["items"]]
+            said["pairs"] = [PairIn.model_validate(pair).to_pair() for pair in self.pattern["pairs"]]
+            said["radius_m"] = self.pattern["radius_m"]
+        return said
 
 
 class ShapeIn(BaseModel):
@@ -223,6 +256,25 @@ class TraceIn(BaseModel):
         return value
 
 
+def named_by(tag: str | None, text: str | None, query: str | None = None) -> str | None:
+    """What a clue or a Pattern item is read by: its tag, its filter's name (`filters.name_of`), or its
+    query's (`qlrun.name_of`). ValueError for more than one, or a filter or a query that does not read, said
+    as their checkers say it."""
+    if sum(given is not None for given in (tag, text, query)) > 1:
+        raise ValueError("name a tag, a filter or a query, one of them")
+    if query is not None:
+        try:
+            return qlrun.name_of(query)
+        except ql.QLError as exc:
+            raise ValueError(f"the query does not read at line {exc.line}, column {exc.col}: {exc}") from exc
+    if text is None:
+        return tag
+    try:
+        return filters.name_of(text)
+    except filters.FilterError as exc:
+        raise ValueError(f"the filter does not read: {exc}") from exc
+
+
 class ClueIn(BaseModel):
     """One thing the photo shows, as the photo pane said it (`engine/landmarks/grid.Clue`)."""
 
@@ -251,6 +303,19 @@ class ClueIn(BaseModel):
     #: What it is more closely than its kind (`engine/landmarks/tags`): `key=value`, or `key=*` for any
     #: value. A tag the map tiles carry is read as its own kind; any other, from a country pack, as `kind`.
     tag: str | None = Field(default=None, max_length=200, pattern=tags.TAG_PATTERN)
+    #: Or an Overpass tag filter (`engine/landmarks/filters`): `[shop][name~"^BLA",i]`, read as `kind`.
+    filter: str | None = Field(default=None, min_length=1, max_length=filters.TEXT_MAX)
+    #: Or an Overpass query (`engine/landmarks/qlrun`): what its `out` statements give, read as `kind`.
+    query: str | None = Field(default=None, min_length=1, max_length=qlrun.THING_TEXT_MAX)
+    #: A building's storeys counted on the photo, and its height, metres: each [least, most] when said.
+    floors: list[Annotated[int, Field(ge=1, le=FLOORS_MOST)]] | None = Field(default=None, min_length=2, max_length=2)
+    height_m: list[Annotated[float, Field(gt=0, le=HEIGHT_MOST_M, allow_inf_nan=False)]] | None = Field(
+        default=None, min_length=2, max_length=2)
+
+    def named(self) -> str | None:
+        """What the engine reads it by: its tag, its filter (the one tag it amounts to, else its text), or
+        its query (`qlrun.NAME_PREFIX` and its text)."""
+        return named_by(self.tag, self.filter, self.query)
 
     @model_validator(mode="after")
     def _placed(self) -> ClueIn:
@@ -263,9 +328,13 @@ class ClueIn(BaseModel):
             raise ValueError("a drawn clue needs its shape")
         if self.on_eye and (self.shape is None or self.shape.kind != "line" or self.how == "click"):
             raise ValueError("only a drawn line passes under the eye")
-        entry = tags.get(self.tag) if self.tag is not None else None
+        for said, what in ((self.floors, "storeys"), (self.height_m, "height")):
+            if said is not None and (self.kind != "buildings" or said[0] > said[1]):
+                raise ValueError(f"a building's {what} is said as [least, most]")
+        named = self.named()
+        entry = tags.get(named) if named is not None else None
         if entry is not None and self.kind != entry.reads_as:
-            raise ValueError(f"the tag {self.tag} is read as {entry.reads_as}: send that kind with it")
+            raise ValueError(f"the tag {named} is read as {entry.reads_as}: send that kind with it")
         return self
 
     def to_clue(self) -> grid.Clue:
@@ -276,7 +345,9 @@ class ClueIn(BaseModel):
         return grid.Clue(
             self.id, self.kind, self.bearing, self.slack, self.side, self.band, self.distance_m,
             self.seen, self.sure, None if self.shape is None else self.shape.to_shape(),
-            how=self.how, give=give, on_eye=self.on_eye, mapped=self.mapped, tag=self.tag,
+            how=self.how, give=give, on_eye=self.on_eye, mapped=self.mapped, tag=self.named(),
+            floors=None if self.floors is None else (self.floors[0], self.floors[1]),
+            height_m=None if self.height_m is None else (self.height_m[0], self.height_m[1]),
         )
 
 
@@ -316,15 +387,38 @@ class CheckIn(BaseModel):
 Checks = Annotated[list[CheckIn], Field(max_length=CHECKS_MAX)]
 
 
+class LaidWithIn(BaseModel):
+    """How the shapes drawn on the photo were laid on the ground (`score.Camera`): the lens's width across
+    the photo they were read through (the middle of the range the pane read them with), its projection, the
+    eye's height and what it stood on, and whether the search should try other lenses or heights, the
+    analyst having said none."""
+
+    fov_deg: float = Field(gt=0.0, le=360.0, allow_inf_nan=False)
+    projection: Literal["camera", "panorama"] = "camera"
+    eye_height_m: float = Field(gt=EYE_HEIGHT_M[0], le=EYE_HEIGHT_M[1], allow_inf_nan=False)
+    eye: Literal["standing", "vehicle", "roof", "drone"] = "standing"
+    search_lens: bool = False
+    search_height: bool = False
+
+    def to_camera(self) -> Camera:
+        return Camera(self.fov_deg, self.eye_height_m, self.projection, self.eye, self.search_lens,
+                      self.search_height)
+
+
 class ScoreIn(AreaIn):
-    """A score asked of a loaded area: its id, the area it was loaded for, the clues, the facing, and the
-    analyst's checks (a check naming no clue of the score is left alone)."""
+    """A score asked of a loaded area: its id, the area it was loaded for, the clues, the facing, the
+    analyst's checks (a check naming no clue of the score is left alone), and how the photo's drawn shapes
+    were laid, when the search is to try other lenses or eye heights."""
 
     prepared: str = Field(pattern=PREPARED_ID)
     clues: Clues = Field(min_length=1, max_length=CLUES_MAX)
     #: The compass directions the photo may face, none for any.
     facing: Annotated[list[Direction], AfterValidator(_once)] = Field(default_factory=list, max_length=8)
     checks: Checks = Field(default_factory=list)
+    laid_with: LaidWithIn | None = None
+
+
+LoadIn.model_rebuild()  # it names the clues, written after it
 
 
 # -- the map data for an area ------------------------------------------------------------
@@ -334,7 +428,7 @@ class ScoreIn(AreaIn):
 def estimate_area(body: LoadIn) -> dict[str, Any]:
     """What loading the area's map data would take, said before it is asked: no network."""
     try:
-        return dict(data.estimate(body.corners(), body.kinds))
+        return dict(data.estimate(body.corners(), prepared=body.prepared, **body.needs()))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -351,7 +445,7 @@ def prepare_area(body: LoadIn) -> dict[str, Any]:
     """Start loading the area's map data in the background, on the analyst's press. The same area
     and kinds give the same id."""
     try:
-        prepared = data.prepare(body.corners(), body.kinds)
+        prepared = data.prepare(body.corners(), **body.needs())
     except ValueError as exc:  # too big to load, said as `estimate` says it
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _status(prepared)
@@ -459,10 +553,13 @@ def score_clues(body: ScoreIn) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
         try:
             result = dict(score.score(stack, corners, clues, facing=body.facing or None, cache=_cache(body.prepared),
-                                      checks=[check.to_check() for check in body.checks], tags=views))
+                                      checks=[check.to_check() for check in body.checks], tags=views,
+                                      camera=body.laid_with.to_camera() if body.laid_with is not None else None,
+                                      window=lambda box, res: data.window(body.prepared, box, res)))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
+    result["said"] = sorted({view.says for view in views.values() if view.says})  # a query thing cut, say
     return result
 
 
@@ -779,13 +876,34 @@ def tag_catalogue() -> dict[str, Any]:
     return tags.catalogue()
 
 
+#: A filter as a query carries it.
+FilterQuery = Annotated[str | None, Query(alias="filter", min_length=1, max_length=filters.TEXT_MAX)]
+
+
 @router.get("/landmarks/tags/{prepared}")
-def area_tags(prepared: Prepared) -> dict[str, Any]:
+def area_tags(prepared: Prepared, filter_text: FilterQuery = None) -> dict[str, Any]:
     """The tags a loaded area holds and how many, from the disk alone: the tiles' tags, and a read country
     pack's (`pack.state` "reading" starts reading a pack on the disk for the area, in the background, with no
-    network; ask again). Each entry is the catalogue's with `count`, `km` (a line) and `km2` (an area)."""
-    if _release(prepared) is None:
+    network; ask again). Each entry is the catalogue's with `count`, `km` (a line) and `km2` (an area).
+
+    With a `filter`, how many things it holds there instead: `{filter, count, kind, geometry, needs_pack,
+    source, note}`, read as the map's eye reads them (`/landmarks/features`)."""
+    stack = _release(prepared)
+    if stack is None:
         raise HTTPException(status_code=409, detail=NOT_LOADED)
+    if filter_text is not None:
+        checked = filters.check(filter_text)
+        if not checked["ok"]:
+            raise HTTPException(status_code=422, detail=f"The filter does not read: {checked['error']}")
+        try:
+            shown = feature_engine.features(prepared, stack, filter_text=filter_text)
+        except tags.NotRead as exc:
+            raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"filter": checked["filter"], "count": shown["count"], "kind": checked["kind"],
+                "geometry": checked["geometry"], "needs_pack": checked["needs_pack"], "source": shown["source"],
+                "note": shown["note"]}
     try:
         counted = dict(tags.counts(prepared))
         state = pack.area_state(prepared)
@@ -799,21 +917,43 @@ def area_tags(prepared: Prepared) -> dict[str, Any]:
 
 @router.get("/landmarks/features/{prepared}")
 def area_features(prepared: Prepared, kind: grid.Kind | None = None,
-                  tag: Annotated[str | None, Query(max_length=200, pattern=tags.TAG_PATTERN)] = None) -> dict[str, Any]:
-    """The things of a kind, or holding a tag, in a loaded area, as a GeoJSON FeatureCollection the map
-    draws (`engine/landmarks/features`): read from the disk alone, the nearest first, capped, with `count`,
-    `truncated` and a `note` when there is nothing to show."""
-    if (kind is None) == (tag is None):
-        raise HTTPException(status_code=422, detail="Ask for a kind or a tag.")
+                  tag: Annotated[str | None, Query(max_length=200, pattern=tags.TAG_PATTERN)] = None,
+                  filter_text: FilterQuery = None) -> dict[str, Any]:
+    """The things of a kind, holding a tag, or matching a `filter`, in a loaded area, as a GeoJSON
+    FeatureCollection the map draws (`engine/landmarks/features`): read from the disk alone, the nearest
+    first, capped, with `count`, `truncated`, `source` and a `note` when there is nothing to show."""
+    if sum(asked is not None for asked in (kind, tag, filter_text)) != 1:
+        raise HTTPException(status_code=422, detail="Ask for a kind, a tag or a filter.")
     stack = _release(prepared)
     if stack is None:
         raise HTTPException(status_code=409, detail=NOT_LOADED)
     try:
-        return feature_engine.features(prepared, stack, kind=kind, tag=tag)
+        return feature_engine.features(prepared, stack, kind=kind, tag=tag, filter_text=filter_text)
     except tags.NotRead as exc:
         raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class QueryThingIn(BaseModel):
+    """A clue's or a Pattern item's query, for its eye on the map: in a body, since a query outgrows a URL."""
+
+    query: str = Field(min_length=1, max_length=qlrun.THING_TEXT_MAX)
+
+
+@router.post("/landmarks/features/{prepared}")
+def area_query_features(prepared: Prepared, body: QueryThingIn) -> dict[str, Any]:
+    """What a query thing gives in a loaded area, as the GeoJSON FeatureCollection `GET` gives for a filter
+    (`query` set, `source` where it was read from, `note` when nothing shows and why), capped and kept alike."""
+    stack = _release(prepared)
+    if stack is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    try:
+        return feature_engine.features(prepared, stack, query_text=body.query)
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"The query does not read: {exc}") from exc
 
 
 # -- OpenStreetMap country packs ---------------------------------------------------------------
@@ -894,3 +1034,85 @@ def pack_remove(id: Annotated[str, Query(min_length=1, max_length=81, pattern=pa
         return pack.remove(id)
     except pack.Refused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# -- Overpass filters ----------------------------------------------------------------------------
+
+
+class FilterIn(BaseModel):
+    """A filter as the analyst types it."""
+
+    text: str = Field(min_length=1, max_length=filters.TEXT_MAX)
+
+
+@router.post("/landmarks/filters/check")
+def filter_check(body: FilterIn) -> dict[str, Any]:
+    """A filter checked as it is typed (`engine/landmarks/filters.check`): `{ok: true, filter, name, tag,
+    kind, geometry, needs_pack, says}`, or `{ok: false, error, at}` (200 either way: the box says why)."""
+    return filters.check(body.text)
+
+
+class QueryIn(BaseModel):
+    """A query pasted from Overpass Turbo."""
+
+    text: str = Field(min_length=1, max_length=overpassql.TEXT_MAX)
+
+
+@router.post("/landmarks/filters/parse")
+def filter_query(body: QueryIn) -> dict[str, Any]:
+    """A pasted Overpass query mapped to things and pairs (`engine/landmarks/overpassql.parse_query`):
+    `{things, pairs, notes, skipped}`, everything it cannot map listed with why."""
+    try:
+        return overpassql.parse_query(body.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+RUN_ID = r"^[A-Za-z0-9_-]{1,40}$"
+
+
+class OverpassIn(BaseModel):
+    """An Overpass query to run over a loaded area, under an id its caller may stop it by."""
+
+    prepared: str = Field(pattern=PREPARED_ID)
+    query: str = Field(min_length=1, max_length=ql.TEXT_MAX)
+    run: str | None = Field(default=None, pattern=RUN_ID)
+
+
+@router.post("/landmarks/overpass")
+def overpass(body: OverpassIn) -> dict[str, Any]:
+    """An Overpass query run on this machine over the area (`engine/landmarks/qlrun.run`): `{ok, source,
+    elements (GeoJSON features), counts, style, csv, errors: [{line, col, message}], unsupported, needs_pack,
+    says, truncated, took_s}`. 200 whether it ran or not: `errors` and `says` tell why."""
+    if _release(body.prepared) is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    try:
+        return qlrun.run(body.prepared, body.query, run_id=body.run)
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+
+
+class OverpassCheckIn(BaseModel):
+    """An Overpass query as the analyst types it."""
+
+    query: str = Field(min_length=1, max_length=ql.TEXT_MAX)
+
+
+@router.post("/landmarks/overpass/check")
+def overpass_check(body: OverpassCheckIn) -> dict[str, Any]:
+    """A query read for its syntax as it is typed (`qlrun.check`): `{ok, errors: [{line, col, message}],
+    statements, settings, style, tiles, tiles_why}`."""
+    return qlrun.check(body.query)
+
+
+class OverpassStopIn(BaseModel):
+    """The id a running query was given."""
+
+    run: str = Field(pattern=RUN_ID)
+
+
+@router.post("/landmarks/overpass/cancel")
+def overpass_cancel(body: OverpassStopIn) -> dict[str, bool]:
+    """Stop a running query (`qlrun.cancel`): `{stopped}`, false when none ran under that id. `all` stops
+    every one, a query a score or the map reads for a clue included."""
+    return {"stopped": qlrun.cancel(body.run)}

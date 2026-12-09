@@ -55,7 +55,7 @@ TREES_WORLDCOVER = 0.85
 FIELD_WORLDCOVER = 0.8
 # (floor, slope) on OpenStreetMap's completeness, for the kinds it alone holds
 ROAD = (0.4, 0.55)
-ROAD_FAR = (0.3, 0.4)  # zoom 12 drops tracks and service roads
+ROAD_FAR = (0.3, 0.4)  # zoom 12 drops the tracks
 BUILDINGS_OSM = (0.2, 0.7)
 LANDCOVER_OSM = (0.3, 0.5)
 WORSHIP = (0.15, 0.65)
@@ -91,6 +91,7 @@ class Reads:
     worldcover: np.ndarray  # bool: WorldCover has pixels in the cell
     base: np.ndarray  # bool: Overture's towers and minarets were read over the cell
     detail: tuple[int, int, int, int]  # rows and columns of the detail ring (r0, r1, c0, c1)
+    overture: np.ndarray | None = None  # bool: Overture's buildings were read over the cell (else: the covers')
 
 
 def share(cover: TileCover) -> float | None:
@@ -122,54 +123,73 @@ def completeness(cover: TileCover) -> float:
 
 def known_layers(
     shape: tuple[int, int], kinds: Sequence[str], covers: Sequence[TileCover], reads: Reads,
+    detail_zoom: int = 14,
 ) -> dict[str, np.ndarray]:
-    """`MapStack.known` for the kinds read: float32 rasters, 0 where nothing could be read."""
+    """`MapStack.known` for the kinds read: float32 rasters, 0 where nothing could be read.
+
+    `detail_zoom` is the zoom the detail ring was read at (a big area's is coarser, `data.LOST_AT`): at 13
+    it holds no places of worship and only the larger buildings, which are then trusted nowhere but where
+    Overture's footprints are read; at 12 it is trusted as the far ring is, every kind.
+    """
+    f32 = np.float32
     level = [completeness(cover) for cover in covers if cover.osm is not None]
     complete = np.full(shape, float(np.median(level)) if level else 0.5, dtype=np.float32)
-    overture = np.zeros(shape, dtype=bool)
+    overture = np.zeros(shape, dtype=bool) if reads.overture is None else reads.overture
     for cover in covers:
         r0, r1, c0, c1 = cover.rect
         complete[r0:r1, c0:c1] = completeness(cover)
-        if cover.all is not None:
+        if cover.all is not None and reads.overture is None:
             overture[r0:r1, c0:c1] = True
     detail = np.zeros(shape, dtype=bool)
-    r0, r1, c0, c1 = reads.detail
-    detail[r0:r1, c0:c1] = True
+    if detail_zoom > 12:
+        r0, r1, c0, c1 = reads.detail
+        detail[r0:r1, c0:c1] = True
+    # what only zoom 14 holds: the small buildings, the places of worship
+    fine = detail if detail_zoom >= 14 else np.zeros(shape, dtype=bool)
     osm, worldcover = reads.osm, reads.worldcover
 
     def held(rule: tuple[float, float], where: np.ndarray) -> np.ndarray:
         floor, slope = rule
-        return np.where(where, floor + slope * complete, 0.0)
+        layer = complete * f32(slope)
+        layer += f32(floor)
+        layer[~where] = 0
+        return layer
+
+    def either(both: float, one: float) -> np.ndarray:
+        return np.where(osm & worldcover, f32(both), np.where(osm | worldcover, f32(one), f32(0)))
 
     out: dict[str, np.ndarray] = {}
     for kind in kinds:
         if kind == "water":
-            near = np.where(osm & worldcover, WATER_BOTH, np.where(osm | worldcover, WATER_ONE, 0.0))
-            far = np.where(osm & worldcover, WATER_FAR_BOTH, np.where(osm | worldcover, WATER_FAR_ONE, 0.0))
-            layer = np.where(detail, near, far)
+            layer = np.where(detail, either(WATER_BOTH, WATER_ONE), either(WATER_FAR_BOTH, WATER_FAR_ONE))
         elif kind == "road":
             layer = np.where(detail, held(ROAD, osm), held(ROAD_FAR, osm))
         elif kind == "rail":
-            layer = np.where(osm, np.where(detail, RAIL, RAIL_FAR), 0.0)
+            layer = np.where(osm, np.where(detail, f32(RAIL), f32(RAIL_FAR)), f32(0))
         elif kind == "buildings":
-            layer = np.where(detail & overture, BUILDINGS_OVERTURE, held(BUILDINGS_OSM, osm & detail))
+            layer = np.where(detail & overture, f32(BUILDINGS_OVERTURE), held(BUILDINGS_OSM, osm & fine))
         elif kind == "trees":
-            layer = np.where(worldcover, TREES_WORLDCOVER, held(LANDCOVER_OSM, osm))
+            layer = np.where(worldcover, f32(TREES_WORLDCOVER), held(LANDCOVER_OSM, osm))
         elif kind == "field":
-            layer = np.where(worldcover, FIELD_WORLDCOVER, held(LANDCOVER_OSM, osm))
+            layer = np.where(worldcover, f32(FIELD_WORLDCOVER), held(LANDCOVER_OSM, osm))
         elif kind == "worship":
-            layer = held(WORSHIP, osm & detail)
+            layer = held(WORSHIP, osm & fine)
         elif kind == "tower":
             layer = held(TOWER, reads.base)
         else:
             raise ValueError(f"{kind} is not a kind Landmarks reads")
-        out[kind] = layer.astype(np.float32)
+        out[kind] = layer.astype(np.float32, copy=False)
     return out
 
 
+def _listed(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def say(covers: Sequence[TileCover], *, overture_asked: bool, far_kinds: Sequence[str],
-        far_km: float) -> list[str]:
-    """What the analyst is told about a thin map over the area, one sentence each."""
+        far_km: float, lost: dict[str, str] | None = None) -> list[str]:
+    """What the analyst is told about a thin map over the area, one sentence each. `lost` is what a big
+    area's detail ring leaves out (`data.LOST_AT`), `far_kinds` what the far ring does, past `far_km`."""
     lines: list[str] = []
     near = [c for c in covers if c.near and c.osm is not None and c.all is not None]
     osm = sum(c.osm or 0 for c in near)
@@ -181,12 +201,13 @@ def say(covers: Sequence[TileCover], *, overture_asked: bool, far_kinds: Sequenc
             lines.append(f"OpenStreetMap has {max(1, round(100 * osm / total))}% of the buildings Overture holds here.")
     if any(c.all == 0 and c.built_up is not None and c.built_up > OPEN_LAND for c in near):
         lines.append("Some built-up land here has no building on any map.")
-    if overture_asked and not near:
+    if overture_asked and not near and not lost:
         lines.append("Without Overture's buildings, how complete OpenStreetMap is here is not known.")
-    names = [FAR_NAMES[kind] for kind in FAR_NAMES if kind in far_kinds]
+    if lost:
+        lines.append(f"Over an area this big, {_listed(list(lost.values()))} are not read.")
+    names = [FAR_NAMES[kind] for kind in FAR_NAMES if kind in far_kinds and kind not in (lost or {})]
     if names:
-        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        lines.append(f"Past {far_km:g} km from the area, {listed} are not read.")
+        lines.append(f"Past {far_km:g} km from the area, {_listed(names)} are not read.")
     return lines
 
 

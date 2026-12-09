@@ -39,7 +39,8 @@ of the zone, the area's edge an edge of every zone), so spots sit in the hearts 
 than in the raster's first row.
 
 **The area's edge.** A place at the edge reads its whole disk, past the area included: the map is laid
-4 km past the area in full detail (`data.DETAIL_MARGIN_M`), so up to that radius the heat is not thinner
+past the area in full detail as far as the clues ask (`AreaTiles.detail_m`, 4 km at most), so up to that
+radius the heat is not thinner
 at the edge. Two things are read on a narrower ring: Overture's buildings 1 km past the area
 (OpenStreetMap's alone past it, where `known` is lower) and, past 4 km, only roads, rail, water and land
 cover (no buildings, places of worship or towers, trusted nowhere: unknown, never against).
@@ -121,6 +122,15 @@ class Pair:
     b: str
     within_m: float | None = None
     beyond_m: float | None = None
+
+
+def reach_of(radius_m: float, pairs: Sequence[Pair] = ()) -> float:
+    """The farthest a pattern looks from a place, metres (`REACH_MAX_M` at most): its radius, and past it the
+    largest distance a pair names (its upper bound, else its lower one), what the data must hold past the
+    area (`score.reach_of` for clues)."""
+    apart = max((pair.within_m if pair.within_m is not None else (pair.beyond_m or 0.0) for pair in pairs),
+                default=0.0)
+    return min(radius_m + apart, g.REACH_MAX_M)
 
 
 # -- what an item is called --------------------------------------------------------------------

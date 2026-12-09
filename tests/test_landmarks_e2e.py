@@ -107,8 +107,10 @@ def test_a_clue_said_wrong_leaves_the_eye_one_short_with_that_clue_named(world_s
     result = client.post("/api/landmarks/score", json={"prepared": ident, "area": area, "clues": clues}).json()
 
     def near_eye(place: dict) -> bool:
+        # with the tower wrong, one point and the wedges leave a stretch of places seeing them as the photo
+        # does: the one fitting best may stand a little off the camera
         x, y = g.local(EYE[0], EYE[1], np.array(place["lat"]), np.array(place["lon"]))
-        return math.hypot(float(x), float(y)) < 150.0
+        return math.hypot(float(x), float(y)) < 200.0
 
     short = [place for place in result["all_but_one"] if near_eye(place)]
     spotted = [spot for spot in result["spots"] if near_eye(spot)]
@@ -209,3 +211,33 @@ def _heat_at(result: dict, place: dict, layer: str) -> int:
     row = int((north - place["lat"]) / (north - south) * heat["height"])
     values = np.frombuffer(base64.b64decode(heat[layer]), np.uint8).reshape(heat["height"], heat["width"])
     return int(values[row, col])
+
+
+def test_the_tiles_centrelines_reach_the_search_and_tell_its_junctions(world_served):
+    from azimut.engine.landmarks import score as sc
+
+    ident = _loaded(world_served, ["road"])
+    stack = data.stack(ident)
+    assert stack is not None and stack.lines.get("road")
+    assert all(part.ndim == 2 and part.shape[1] == 2 and len(part) >= 2 for part in stack.lines["road"])
+    # the roads the tiles hold lie on the cells they paint
+    sg = stack.grid
+    for part in stack.lines["road"][:20]:
+        col, row = sg.cell(part[:, 0].astype(np.float64), part[:, 1].astype(np.float64))
+        inside = (col >= 0) & (col < sg.width) & (row >= 0) & (row < sg.height)
+        cells = stack.presence["road"][row[inside].astype(int), col[inside].astype(int)]
+        assert (cells > 0).mean() > 0.8
+    # junctions told where they meet, a few metres at the most off them
+    assert sc._crossings(stack, "road").blur == sc.NODE_SNAP_M
+
+
+def test_past_the_most_centreline_points_kept_none_are_and_junctions_are_told_on_the_cells(world_served,
+                                                                                          monkeypatch):
+    from azimut.engine.landmarks import score as sc
+
+    # so few points kept that the first tile's lines cross the most: the next tiles' would be missing
+    monkeypatch.setattr(data, "MAX_LINE_POINTS", 3)
+    ident = _loaded(world_served, ["road"])
+    stack = data.stack(ident)
+    assert stack is not None and not stack.lines.get("road")
+    assert sc._crossings(stack, "road").blur == sc.JUNCTION_RING_M

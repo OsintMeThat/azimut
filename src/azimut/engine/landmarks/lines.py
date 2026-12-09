@@ -25,12 +25,16 @@ BEND_MIN = 5.0
 JOIN_SHARE = 0.2
 # A vertex turning less than this, degrees, is not read as part of a bend.
 TURN_FLOOR = 0.1
-# Two lines meet within this many metres at least, or this share of the distance from the eye or of the
-# shorter line, whichever is most, never more than REACH_MOST nor a quarter of the shorter line.
+# Two lines meet within this many metres at least, or this share of the distance from the eye (a hand's
+# slip on the photo spans more ground the farther it stands), never more than REACH_MOST nor a quarter of
+# the shorter line. A long line is not given more: the road under the feet runs kilometres, and a side road
+# meeting it 20 m out still leaves it an arm back to the eye.
 REACH_FLOOR = 2.0
 REACH_RANGE = 0.03
-REACH_SIZE = 0.03
 REACH_MOST = 50.0
+# A line running past a junction by less than this share of its distance from the eye (its reach at the
+# least) overshoots it: no arm (line.js STUB_SHARE).
+STUB_SHARE = 0.2
 # An end beside another line, running within this many degrees of it, runs alongside it rather than into it.
 ALONGSIDE = 20.0
 # Arms this close to opposite run straight through; a third arm this far from both others leaves a T.
@@ -232,8 +236,7 @@ def _nearest_on_path(p: Point, points: Sequence[Point]) -> tuple[Point, float, i
 def _reach_at(point: Point, shorter: float, said: float | None) -> float:
     if said is not None and said > 0:
         return said
-    reach = max(REACH_FLOOR, REACH_RANGE * math.hypot(*point), REACH_SIZE * shorter)
-    return max(REACH_FLOOR, min(reach, shorter / 4, REACH_MOST))
+    return max(REACH_FLOOR, min(REACH_RANGE * math.hypot(*point), shorter / 4, REACH_MOST))
 
 
 def _meetings(a: _Line, b: _Line, said: float | None) -> list[tuple[Point, float, float]]:
@@ -278,8 +281,10 @@ def _arms(at: Point, members: Sequence[tuple[int, float]], lines: Sequence[_Line
         one = lines[index]
         reach = _reach_at(at, one.length, said)
         reach_out = min(one.length / 4, max(3 * reach, 10.0))
-        back = s > reach
-        ahead = s < one.length - reach
+        # a line running a little past the junction is the hand overshooting, not an arm
+        stub = reach if said is not None and said > 0 else max(reach, STUB_SHARE * math.hypot(*at))
+        back = s > stub
+        ahead = s < one.length - stub
         if back or not ahead:
             arms.append(heading(at, point_along(one.points, one.along, max(0.0, s - reach_out))))
         if ahead or not back:

@@ -19,8 +19,6 @@ import { capital, clueName } from './explain.js';
 export const LITTLE = 0.8;
 /** A clue found in this share of the views or fewer is found nowhere to speak of. */
 export const NOWHERE = 0.005;
-/** A click this loose either side, degrees, says no lens was picked. */
-export const WIDE_SLACK = 8;
 /** A line whose points stray from its chord by less than this share of its length is straight. */
 const STRAIGHT = 0.06;
 
@@ -58,9 +56,6 @@ export function placesText(share) {
   if (share === null || share === undefined || !Number.isFinite(share)) return '';
   return share > 0 ? `Found in ${shareText(share)} of places` : 'Found in no place here';
 }
-
-/** What no lens costs, as the camera row and the coach both say it: "No lens: ±12° on each point. Most phones: ×1." */
-export const noLensText = (degrees) => `No lens: ±${Math.round(degrees)}° on each point. Most phones: ×1.`;
 
 /** A share as the coach writes it: "96%", "under 1%", "none". */
 export function shareText(share) {
@@ -107,6 +102,9 @@ export function isStraight(points) {
 
 const NOUNS = { road: 'road', rail: 'railway', water: 'bank' };
 
+/** Whether a clue is a line drawn with bends (a road, a railway, a bank), whose shape should tell. */
+const looseBends = (clue) => Boolean(clue && NOUNS[clue.kind] && clue.seen !== false && clue.shape?.kind === 'line' && !isStraight(clue.shape.points));
+
 /** What would make a clue that tells little tell more, by its kind and how it was drawn. */
 export function sharperHint(clue) {
   const shape = clue?.shape;
@@ -138,7 +136,7 @@ export function sharperHint(clue) {
  * is about (null for one about them all), `says` what its share is, in a sentence. The engine's own words
  * on each clue stay on its row.
  */
-export function coachHint(result, clues = [], { pattern = false, lensCost = 0 } = {}) {
+export function coachHint(result, clues = [], { pattern = false, cameraKnown = true } = {}) {
   const list = (clues ?? []).filter(Boolean);
   const rows = worthRows(result, list);
   const byId = new Map(list.map((clue) => [clue.id, clue]));
@@ -155,11 +153,17 @@ export function coachHint(result, clues = [], { pattern = false, lensCost = 0 } 
     };
   }
 
-  const wide = pattern ? [] : list.filter((clue) => !isDrawn(clue) && !clue.side && Number(clue.slack) >= WIDE_SLACK);
-  if (wide.length) {
-    // the camera row's own figure when it is given, so the two never say two numbers
-    const most = lensCost > 0 ? lensCost : Math.round(Math.max(...wide.map((clue) => Number(clue.slack))));
-    return { id: null, says: '', text: noLensText(most) };
+  // a lens unknown is no hint: the search tries lenses by default (the camera row says which)
+  // a line drawn with its bends that still tells little, or that the engine says is held too loosely to tell
+  const loose = new Set((result?.worth ?? []).filter((one) => one?.shape === 'loose').map((one) => one.id));
+  const bent = rows.find((row) => (loose.has(row.id) || row.tone === 'little') && looseBends(byId.get(row.id)));
+  if (!pattern && bent) {
+    const noun = NOUNS[byId.get(bent.id).kind];
+    return {
+      id: bent.id,
+      says: `${name(bent.id)} ${verb(bent.id)} found in ${shareText(bent.share)} of the places here.`,
+      text: cameraKnown ? `This ${noun}'s bends are too loose to tell: draw where it meets another.` : `This ${noun}'s bends are too loose to tell: say the camera, or the lens if you know it.`,
+    };
   }
 
   const little = rows.filter((row) => row.tone === 'little' && byId.get(row.id)?.seen !== false).sort((a, b) => b.share - a.share)[0];
@@ -169,6 +173,40 @@ export function coachHint(result, clues = [], { pattern = false, lensCost = 0 } 
       says: `${name(little.id)} ${verb(little.id)} found in ${shareText(little.share)} of the places here.`,
       // a pattern's thing is not drawn: only naming it more precisely, or holding it nearer, says more
       text: pattern ? 'A tag says more than its kind: try More precise, or a pair held nearer.' : sharperHint(byId.get(little.id)),
+    };
+  }
+  return null;
+}
+
+// -- one clue's suggestion, under its card ---------------------------------------------------------
+
+/** Buildings drawn this near the eye, metres, are often what the map lacks: roadside cabins, sheds. */
+export const NEAR_BUILDINGS_M = 20;
+/** A tower this near the eye, metres, is more often a pole. */
+export const NEAR_POLE_M = 60;
+
+/**
+ * A suggestion for the clue picked, from what tends to go wrong, or null: `{ id, text, act, patch }`, the
+ * patch what Act changes on the clue. `nearest` is how far its nearest drawn point stands, metres (null
+ * for a click). Buildings drawn within `NEAR_BUILDINGS_M` are offered May be missing; a tower clicked near
+ * the eye and named by nothing yet (no tag, filter or script, which the tag would replace), the
+ * `power=pole` tag, said to need a country pack when `packHere` is false (none on this computer covers the
+ * area).
+ */
+export function clueSuggestion(clue, { nearest = null, packHere = null } = {}) {
+  if (!clue || clue.off || clue.seen === false) return null;
+  const measured = Number(clue.distance_m) > 0 ? Number(clue.distance_m) : null;
+  const near = Number.isFinite(nearest) ? nearest : measured;
+  if (clue.kind === 'buildings' && clue.mapped !== 'maybe' && near !== null && near <= NEAR_BUILDINGS_M) {
+    return { id: 'missing', text: 'Buildings this close are often roadside cabins the map lacks.', act: 'Tick May be missing', patch: { mapped: 'maybe' } };
+  }
+  const close = near !== null ? near <= NEAR_POLE_M : clue.band === 'near';
+  if (clue.kind === 'tower' && !clue.tag && !clue.filter && !clue.query && close) {
+    return {
+      id: 'pole',
+      text: packHere === false ? 'A pole this close? The tag power=pole finds power poles, read from a country pack: load one under Map data.' : 'A pole this close? The tag power=pole finds power poles.',
+      act: 'Use power=pole',
+      patch: { tag: 'power=pole' },
     };
   }
   return null;

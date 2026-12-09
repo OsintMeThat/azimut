@@ -12,9 +12,11 @@
  */
 import { kindOf } from './clues.js';
 import { tagLabel } from './tags.js';
+import { shortText } from './named.js';
 
-/** What a clue's eye asks for: its tag when it names one, else its kind. */
-export const featureKey = (clue) => (clue?.tag ? `tag:${clue.tag}` : `kind:${clue?.kind ?? ''}`);
+/** What a clue's eye asks for: its script, its filter or its tag when it names one, else its kind. */
+export const featureKey = (clue) =>
+  clue?.query ? `query:${clue.query}` : clue?.filter ? `filter:${clue.filter}` : clue?.tag ? `tag:${clue.tag}` : `kind:${clue?.kind ?? ''}`;
 
 /** The kinds in the plural, as a legend names them. */
 const PLURALS = {
@@ -29,7 +31,9 @@ const PLURALS = {
 };
 
 /** A kind or a tag named as a whole, as the legend says it: "Roads", "Water towers". */
-export function featuresName({ kind = null, tag = null } = {}) {
+export function featuresName({ kind = null, tag = null, filter = null, query = null } = {}) {
+  if (query) return `From the script ${shortText(query, 26)}`;
+  if (filter) return `Matching ${shortText(filter)}`;
   if (tag) {
     const label = tagLabel(tag);
     return /s$/.test(label) ? label : `${label}s`;
@@ -60,8 +64,12 @@ export function legendText(layer) {
   const { total, features, truncated, source, note } = layer.data;
   if (total === 0 && note) return `${name} · ${note}`;
   const count = total === 0 ? 'none in the area' : `${total.toLocaleString('en-US')} in the area`;
-  return [name, count, truncated ? `first ${features.length.toLocaleString('en-US')} shown` : '', source].filter(Boolean).join(' · ');
+  // a query thing cut at its limit says so in its own words
+  return [name, count, truncated ? note || `first ${features.length.toLocaleString('en-US')} shown` : '', source].filter(Boolean).join(' · ');
 }
+
+/** What a layer cut short says, beside its clue's eye: its note, '' when it was not cut or says nothing. */
+export const cutNote = (layer) => (layer?.data?.status === 'done' && layer.data.truncated && layer.data.note ? layer.data.note : '');
 
 const POINTS = new Set(['Point', 'MultiPoint']);
 const AREAS = new Set(['Polygon', 'MultiPolygon']);

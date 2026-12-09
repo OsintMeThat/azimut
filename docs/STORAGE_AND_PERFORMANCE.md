@@ -23,7 +23,8 @@ exported copy stays a finished file under `exports/` or the selected Views folde
     cache/turns/             # skylines a Find swept, bounded by size
     cache/water/             # where water lies, read for Find's mesh step
     cache/landmarks/         # Landmarks' map data by source and tile, bounded by size (1 GB);
-                             #   osm-pack/ holds what a country pack holds round each area
+                             #   osm-pack/ holds what a country pack holds round each area:
+                             #   its tagged things, and its whole map for Overpass queries
     cache/osm-packs/         # OpenStreetMap country packs (Geofabrik), a folder each, held
                              #   under 8 GB at opening, the oldest downloaded going first
     lock                     # held by the one Azimut using this workspace

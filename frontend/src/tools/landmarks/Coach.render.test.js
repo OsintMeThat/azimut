@@ -64,13 +64,14 @@ describe('the coach', () => {
     expect(document.body.textContent.trim()).toBe('');
   });
 
-  it('leaves its hint to Results while the top tier is too wide, and says the camera row’s lens figure', () => {
+  it('leaves its hint to Results while the top tier is too wide, and never nags for a lens', () => {
     show({ hint: false });
     expect(document.querySelector('.lc-hint')).toBeNull();
     unmount(live);
     document.body.innerHTML = '';
-    show({ clues: [CLUES[0], { ...CLUES[1], slack: 12 }, CLUES[2]], lensCost: 15, result: { ...RESULT, worth: RESULT.worth.map((one) => ({ ...one, share: 0.2 })) } });
-    expect(document.querySelector('.lc-hint').textContent).toContain('No lens: ±15° on each point. Most phones: ×1.');
+    // a loose click with every clue telling: the search tries lenses, nothing to say
+    show({ clues: [CLUES[0], { ...CLUES[1], slack: 12 }, CLUES[2]], result: { ...RESULT, worth: RESULT.worth.map((one) => ({ ...one, share: 0.2 })) } });
+    expect(document.querySelector('.lc-hint')).toBeNull();
   });
 });
 

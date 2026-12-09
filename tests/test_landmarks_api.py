@@ -42,12 +42,12 @@ class FakeData:
         self.estimated: list[tuple] = []
         self.prepared: list[tuple] = []
 
-    def estimate(self, area, kinds):
+    def estimate(self, area, kinds=(), reach_m=None, tags=(), prepared=None, **clues):
         self.estimated.append((area, kinds))
         return {"tiles": 4, "cached": 1, "megabytes": 2.5, "too_big": self.too_big,
                 "reason": "This area needs 900 MB of map data: draw a smaller one." if self.too_big else ""}
 
-    def prepare(self, area, kinds):
+    def prepare(self, area, kinds=(), reach_m=None, tags=(), **clues):
         if self.too_big:
             raise ValueError("This area needs 900 MB of map data: draw a smaller one.")
         ident = f"p{len(self.loads) + 1}"
@@ -95,13 +95,13 @@ class FakeScore:
 
         self.Cache = Cache
 
-    def score(self, stack, area, clues, facing=None, cache=None, checks=(), tags=None):
+    def score(self, stack, area, clues, facing=None, cache=None, checks=(), tags=None, camera=None, window=None):
         if self.fail:
             raise ValueError(self.fail)
         if isinstance(cache, real_score.Cache):
             cache.bind(stack)  # as the real search binds it
         self.calls.append({"stack": stack, "area": area, "clues": clues, "facing": facing, "cache": cache,
-                           "checks": checks, "tags": tags})
+                           "checks": checks, "tags": tags, "camera": camera})
         return {"of": len(clues), "levels": [], "spots": [], "thin": ["left for the API to fill"], "took_s": 0.1}
 
 
@@ -156,7 +156,7 @@ def test_the_estimate_says_the_cost_and_takes_corners_either_way(client, engine)
     assert as_points.status_code == 200, as_points.text
     (area, kinds), (_, every) = engine.data.estimated
     assert area == CORNERS and kinds == ["road", "water"]
-    assert every == list(grid.KINDS)
+    assert every == []  # none said and no clues: the data reads every kind
 
 
 @pytest.mark.parametrize("area, said", [
@@ -164,7 +164,7 @@ def test_the_estimate_says_the_cost_and_takes_corners_either_way(client, engine)
     ([[48.85 + i * 1e-4, 2.29 + (i % 2) * 1e-3] for i in range(101)], "too many"),
     ([[95.0, 2.29], [48.85, 2.31], [48.87, 2.31]], "at most"),
     ([[48.85, 2.29], [48.85, 2.29], [48.85, 2.29]], "too small"),
-    ([[48.0, 2.0], [48.0, 3.0], [48.5, 3.0]], "too wide"),
+    ([[48.0, 1.0], [48.0, 3.0], [48.5, 3.0]], "too wide"),
     ([[48.85, 179.9], [48.85, -179.9], [48.86, -179.9]], "too wide"),
 ])
 def test_an_area_out_of_bounds_is_refused_before_the_data_hears_of_it(client, engine, area, said):
@@ -286,6 +286,34 @@ def test_drawn_clues_and_checks_reach_the_engine_as_its_own(client, engine):
     assert engine.score.calls[-1]["clues"][0].give == grid.Give(1.5, 6.0, 30.0)
     assert click.how == "click" and click.give == grid.Give() and not click.on_eye and click.mapped == "auto"
     assert call["checks"] == [grid.Check(48.86, 2.30, "d2", "yes"), grid.Check(48.861, 2.301, "c1", "no")]
+
+
+def test_how_the_drawing_was_laid_reaches_the_engine_for_it_to_search_the_lens_and_height(client, engine):
+    ident = _loaded(client, engine)
+    laid = {"fov_deg": 60.75, "eye_height_m": 1.6, "search_lens": True, "search_height": True}
+    scored = client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [drawn()],
+                                                        "laid_with": laid})
+    assert scored.status_code == 200, scored.text
+    assert engine.score.calls[0]["camera"] == real_score.Camera(60.75, 1.6, "camera", "standing", True, True)
+    assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA,
+                                                      "clues": [drawn()]}).status_code == 200
+    assert engine.score.calls[1]["camera"] is None
+    for bad in ({**laid, "fov_deg": 0}, {**laid, "eye_height_m": -1}, {**laid, "projection": "fisheye"},
+                {**laid, "eye": "kite"}):
+        assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [drawn()],
+                                                          "laid_with": bad}).status_code == 422
+
+
+def test_a_building_s_storeys_and_height_reach_the_engine_and_are_bounded(client, engine):
+    ident = _loaded(client, engine)
+    tall = clue(kind="buildings", floors=[7, 9], height_m=[20, 30])
+    assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA, "clues": [tall]}).status_code == 200
+    sent = engine.score.calls[0]["clues"][0]
+    assert sent.floors == (7, 9) and sent.height_m == (20.0, 30.0)
+    for bad in (clue(floors=[7, 9]), clue(kind="buildings", floors=[9, 7]), clue(kind="buildings", floors=[0, 2]),
+                clue(kind="buildings", floors=[3]), clue(kind="buildings", height_m=[30, 20])):
+        assert client.post("/api/landmarks/score", json={"prepared": ident, "area": AREA,
+                                                          "clues": [bad]}).status_code == 422, bad
 
 
 def test_a_clue_seen_at_no_known_distance_reaches_the_engine_as_such(client, engine):

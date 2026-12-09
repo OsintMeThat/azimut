@@ -75,8 +75,12 @@
     /** Whether the heat draws its weaker tiers, and the press that changes it. */
     weaker = false,
     onweaker = null,
-    /** What no lens costs each point, degrees, when none is ticked: the coach's figure (0 for a lens). */
-    lensCost = 0,
+    /** Take what the search read of the camera at a place as said. */
+    onusefitted = null,
+    /** Whether the lens and the eye's height are said, for the coach's one hint. */
+    cameraKnown = true,
+    /** What the search was let try of the camera, `{ lens, eye }`, whose readings the spot cards say. */
+    searched = { lens: true, eye: true },
   } = $props();
 
   const picked = $derived(readKey(selected));
@@ -108,12 +112,19 @@
   const weak = $derived(Array.isArray(result?.worth) ? [] : weakLines(result));
   const unloaded = $derived(unloadedLines(result));
   const thin = $derived((result?.thin ?? []).filter((line) => typeof line === 'string' && line.trim()));
+  /**
+   * What the search says of itself: a query cut at its limit, places read only roughly; each once, never
+   * unsaid. The places read roughly are said here unless the tied line under the levels says them already.
+   */
+  const said = $derived([
+    ...new Set([...(Array.isArray(result?.said) ? result.said : []), result?.tied?.unread ? null : result?.unread?.says].filter((line) => typeof line === 'string' && line.trim())),
+  ]);
   /** The best spots, what Look closer opens: every clue there checked by eye, those not found first. */
   const best = $derived((result?.spots ?? []).slice(0, CLOSER_SPOTS));
   const pattern = $derived(Number.isFinite(result?.radius_m));
   /** The top tier holds too many places to narrow anything yet: the coach's one hint goes beside the count. */
   const wide = $derived(!fromAbove && wideTop(result));
-  const wideHint = $derived(wide ? coachHint(result, clues, { pattern, lensCost }) : null);
+  const wideHint = $derived(wide ? coachHint(result, clues, { pattern, cameraKnown }) : null);
   /** What the lead press says: read on every draw, so it follows the scene being geolocated. */
   const action = $derived(leadAction());
 
@@ -132,6 +143,10 @@
           <li class:none={!line.places} class:lit={drawn} class:faint={line.look && line.places && !drawn}>
             <i class="lr-swatch" class:hollow={!drawn} style:--swatch={line.look?.colour ?? 'transparent'} aria-hidden="true"></i>
             <span>{line.text}</span>
+            {#if line.unread}
+              <!-- some of its places were read only roughly: its count is not exact -->
+              <span class="lr-rough" title="{line.unread.toLocaleString('en-US')} of them read only roughly, so the count is rough" aria-label="{line.unread.toLocaleString('en-US')} of them read only roughly">≈</span>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -139,6 +154,9 @@
         <button type="button" class="lr-weaker" aria-pressed={weaker} onclick={() => onweaker(!weaker)} title={weaker ? 'Draw the top tier alone, the imagery showing round it' : 'Draw the weaker tiers on the map too'}
           >{weaker ? 'Top tier only' : 'Show weaker'}</button
         >
+      {/if}
+      {#if result.tied?.says}
+        <p class="lr-say quiet lr-tied">{result.tied.says}</p>
       {/if}
       {#if wide}
         <div class="lr-wide" role="note">
@@ -185,6 +203,8 @@
             onlay={() => onlay({ lat: spot.lat, lon: spot.lon, heading: spot.heading ?? 0 })}
             onlead={() => onlead(spot)}
             {onlookcloser}
+            {onusefitted}
+            {searched}
             {action}
             above={fromAbove}
             dropped={fromAbove ? (result.dropped ?? []) : []}
@@ -192,7 +212,7 @@
           />
         {/each}
       </ol>
-      {#if !fromAbove && result.spots.length > 1}
+      {#if !fromAbove && result.tied}
         <p class="lr-say quiet">Equal places: the one holding its clues closest comes first.</p>
       {/if}
     {:else}
@@ -254,13 +274,16 @@
       {/each}
     {/if}
 
-    {#if mirror || thin.length || ruled.length || checks || missing}
+    {#if mirror || thin.length || said.length || ruled.length || checks || missing}
       <div class="lr-notes">
         {#if mirror}
           <p class="lr-note" class:warn={warns}>{mirror}</p>
         {/if}
         {#each thin as line (line)}
           <p class="lr-note" style:border-left-color={THIN_COLOUR}>{line}</p>
+        {/each}
+        {#each said as line (line)}
+          <p class="lr-note warn lr-said">{line}</p>
         {/each}
         {#each ruled as line (line)}
           <p class="lr-note">{line}</p>
@@ -336,6 +359,10 @@
   }
   .lr-levels li.none:not(:first-child) {
     color: var(--text-3);
+  }
+  .lr-rough {
+    color: var(--text-3);
+    cursor: help;
   }
   .lr-weaker {
     justify-self: start;

@@ -266,7 +266,7 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
 | **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
-| **Landmarks** (0.3.5) | A Map tab of its own. Draw what a photo shows (roads, buildings, fields, water, a minaret, a tower) on the photo or on a plan seen from above, behind the camera included, or trace a drone frame as a map; draw an area: the map ranks where the camera stood and which way it faced by what contradicts each place, then by what it confirms, so a thing the map lacks never buries the true place. Look closer checks the imagery where each clue should stand. |
+| **Landmarks** (0.3.5) | A Map tab of its own. Draw what a photo shows (roads, buildings, fields, water, a minaret, a tower) on the photo or on a plan seen from above, behind the camera included, or trace a drone frame as a map; draw an area: the map ranks where the camera stood and which way it faced by what contradicts each place, then by what it confirms, so a thing the map lacks never buries the true place. Look closer checks the imagery where each clue should stand. The lens and eye height can be searched, buildings matched by storeys, and Overpass tags, filters and QL run locally. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
@@ -311,7 +311,7 @@ search; optional quota-aware X publishing.
 | Tool | What it does |
 |------|--------------|
 | **Search Orchestrator** | Run username/alias/email across services, analyst selects → entities. Integrations, not clones. |
-| **OSM Query (Overpass)** | Feature search from a form, and a described pattern ("filling station, roundabout, railway within 300 m") turned into candidates on the map; clicking a point looks it up in OSM, Wikidata and geolocated Commons photos. No Overpass QL. |
+| **OSM Query (Overpass)** | Feature search from a form, and a described pattern ("filling station, roundabout, railway within 300 m") turned into candidates on the map; clicking a point looks it up in OSM, Wikidata and geolocated Commons photos. Landmarks (0.3.5) already runs such patterns, and Overpass QL, locally. |
 | **Camera Track (video SfM)** | Solves a moving camera's path from a video: frames sampled from a window, position and viewing azimuth per keyframe, and a sparse point cloud. Reports insufficient parallax instead of guessing. Bundles a native SfM binary (COLMAP/GLOMAP), CPU-capable. |
 | **Vessel and Aircraft Tracks** | Historic ADS-B and AIS tracks on the map for a date, plus a watchlist that follows chosen callsigns or MMSIs. |
 | **Map Measures** | Measure on a resected photo's imagery, and a bearing layer that absorbs the v2 sun/moon arcs. |
@@ -333,6 +333,7 @@ stops making sense.
 - **Media in the analyst's half:** a button that looks for media beside `azimut/` and offers to bring them into the case, rather than waiting for them to be moved into `media/` by hand.
 - **Count a statement's independence by origin, not by wrapper:** three collages made from one video are three sources today, and are arguably one. The graph already answers this for a place; changing it for a statement changes a published number.
 - **Free-form montage editor:** consider only if it stays distinct from Geo Proof and the Collage tool.
+- **Fill Landmarks' thin map from space:** Meta and Microsoft's detected roads conflated against OSM as Rapid does, Meta's canopy heights, and a segmenter of our own on Sentinel-2 or imagery the analyst may read (never Esri or Bing tiles).
 - **Highlight by category in Geo Proof:** paint or lasso an area by hand, one colour per category, with an outline, a light tint, a label and a legend; greying the rest is an option, off by default.
 - **Geographic playback:** step through dated case items on the map instead of showing one fixed Timeline window.
 - **Report, next:** the Azimut credit in the PDF's page footer, not only on its last line.
@@ -687,7 +688,16 @@ stops making sense.
   refuses a block it does not know. The list and each checksum are read over HTTPS only;
   Geofabrik sends a pack itself over plain HTTP from its own redirect, and the checksum
   vouches for its bytes. Packs are kept under the workspace's cache, held under a budget
-  at opening and deleted on a press. A plate's Sentinel-2 cloudless ground reaches EOX's tile
+  at opening and deleted on a press. Landmarks also runs the Overpass QL and the regex filters
+  the analyst pastes or writes, locally, over the map already loaded. That is an accepted risk,
+  bounded by these caps:
+  - a query: 50,000 characters and 500 statements once shortcuts are expanded;
+  - a run: one at a time, 60 s and 30M steps, stoppable between steps;
+  - memory: about 0.7 GB beyond the loaded map;
+  - a regex: no repetition nested in a repetition or over alternatives, at most two of varying
+    length, counts up to 100, patterns up to 200 characters.
+  A single regex match or array step can't be interrupted; the caps keep each one short.
+  A plate's Sentinel-2 cloudless ground reaches EOX's tile
   server (`tiles.maps.eox.at`) only once the analyst picks it, through the same proxy
   as every basemap; the years it offers and their licences are answered by the app. Remote images embedded in a
   Notebook note contact their host whenever the note opens; Notebook warns

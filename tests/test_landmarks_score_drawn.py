@@ -106,8 +106,12 @@ def test_places_rank_by_fewest_against_then_most_found():
              g.Clue("t", "tower", bearing=10, band="mid")]
     result = sc.score(m.stack, m.area, clues)
     first = result["spots"][0]
-    assert metres_from(m, first) < sc.SPREAD_M and (first["matched"], first["against"]) == (2, 0)
-    assert states(first) == {"r": "found", "w": "found", "t": "unknown"}
+    # the place round the truth comes first, nothing against it (a fine eye there may even see the decoy's
+    # tower lined up as well)
+    assert metres_from(m, first) < sc.SPREAD_M and first["against"] == 0 and first["matched"] >= 2
+    truth = at_eye(m, clues)
+    assert (truth["matched"], truth["against"]) == (2, 0)
+    assert states(truth) == {"r": "found", "w": "found", "t": "unknown"}
     # the heat's levels are the sweep's counts, read by bin: a spot read ray by ray may fall under its cell's
     assert result["levels"][0]["against"] == 0
     lured = at_eye(m, clues, eye=decoy)

@@ -405,3 +405,10 @@ def test_the_disk_reads_what_stands_within_it() -> None:
     assert disk.shape == (11, 11)
     assert disk[5, 5] == 1.0 and disk[5, 9] > 0.4 and disk[5, 10] == 0.0
     assert disk.sum() == pytest.approx(math.pi * 16, rel=0.03)
+
+
+def test_reach_of_a_pattern_is_its_radius_and_its_widest_pair() -> None:
+    assert pt.reach_of(500.0) == 500.0
+    pairs = [pt.Pair("a", "b", within_m=300.0), pt.Pair("a", "c", beyond_m=800.0), pt.Pair("b", "c")]
+    assert pt.reach_of(500.0, pairs) == 1300.0
+    assert pt.reach_of(14_000.0, [pt.Pair("a", "b", within_m=5000.0)]) == g.REACH_MAX_M

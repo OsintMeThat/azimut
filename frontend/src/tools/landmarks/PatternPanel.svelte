@@ -10,8 +10,10 @@
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import KindPicker from './KindPicker.svelte';
+  import QueryPaste from './QueryPaste.svelte';
   import { kindOf } from '../../lib/landmarks/clues.js';
-  import { kindForTag, tagLabel } from '../../lib/landmarks/tags.js';
+  import { kindForTag } from '../../lib/landmarks/tags.js';
+  import { itemName, namedOf, namedTitle } from '../../lib/landmarks/named.js';
   import { AT_LEAST_MAX, COUNTED, DISTANCE_PRESETS, ITEMS_MAX, RADIUS_STEPS, radiusStep, radiusText } from '../../lib/landmarks/together.js';
 
   let {
@@ -27,7 +29,7 @@
   let asking = $state(null);
 
   const items = $derived(search.together.items);
-  const nameOf = (item) => (item.tag ? tagLabel(item.tag) : (kindOf(item.kind)?.label ?? item.kind));
+  const nameOf = (item) => itemName(item, kindOf(item.kind)?.label ?? item.kind);
   const numberOf = (id) => items.findIndex((one) => one.id === id) + 1;
   const asked = $derived(asking?.change ? (items.find((one) => one.id === asking.change) ?? null) : null);
 
@@ -37,13 +39,26 @@
     asking = { x: own.left - bounds.left - 14, y: own.bottom - bounds.top + 60, change };
   }
 
-  function picked(kind, tag = null) {
+  function picked(kind, named = {}) {
     const was = asking;
     asking = null;
     if (!was) return;
-    if (was.change) search.updateClue(was.change, { kind, tag });
-    else search.addThing(kind, { tag });
+    if (was.change) search.updateClue(was.change, { kind, tag: null, ...named });
+    else search.addThing(kind, named);
   }
+
+  /** The script editor opened: Use as a thing adds the query to the pattern, or names the thing asked about by it. */
+  function script(change = null) {
+    const item = change ? items.find((one) => one.id === change) : null;
+    // a thing named by a script opens on it, in Free
+    search.openScript({
+      query: item?.query ?? '',
+      kind: item?.kind ?? null,
+      onuse: ({ kind, query }) => (change ? search.updateClue(change, { kind, query }) : search.addThing(kind, { query })),
+    });
+  }
+  /** A query pasted from Overpass Turbo, open under the list. */
+  let pasting = $state(false);
 
   /** A pair's distance typed: an empty or a nought one is no distance, and leaves the one there was. */
   function setWithin(index, input) {
@@ -84,7 +99,7 @@
       {#each items as item, index (item.id)}
         {@const kind = kindOf(item.kind)}
         <li class="lm-pattern-item" class:on={item.id === search.focus} class:off={item.off} style:--kind={kind?.colour}>
-          <button type="button" class="lm-pattern-kind" onclick={(event) => ask(event, item.id)} title={item.tag ? `${item.tag}: change what it is` : 'Change what it is'} aria-label="Thing {index + 1}: {nameOf(item)}, change what it is">
+          <button type="button" class="lm-pattern-kind" onclick={(event) => ask(event, item.id)} title={namedTitle(item) ? `${namedTitle(item)}: change what it is` : 'Change what it is'} aria-label="Thing {index + 1}: {nameOf(item)}, change what it is">
             <span class="lm-pattern-n">{index + 1}</span>
             <KindGlyph kind={item.kind} size={14} />
             <span class="lm-pattern-name">{nameOf(item)}</span>
@@ -108,7 +123,14 @@
         </li>
       {/each}
     </ol>
-    <button type="button" class="lm-pattern-add" disabled={items.length >= ITEMS_MAX} onclick={(event) => ask(event)}><Icon name="plus" size={13} />Add a thing</button>
+    <div class="lm-pattern-adds">
+      <button type="button" class="lm-pattern-add" disabled={items.length >= ITEMS_MAX} onclick={(event) => ask(event)}><Icon name="plus" size={13} />Add a thing</button>
+      <button type="button" class="lm-pattern-add quiet" onclick={() => (pasting = !pasting)} aria-expanded={pasting} title="Read a query from Overpass Turbo as things and pairs"><Icon name="clipboard" size={12} />Paste an Overpass query</button>
+      <button type="button" class="lm-pattern-add quiet" disabled={items.length >= ITEMS_MAX} onclick={() => script()} title="A whole Overpass query, guided or written by hand, as one thing"><Icon name="text" size={12} />Script…</button>
+    </div>
+    {#if pasting}
+      <QueryPaste {search} onclose={() => (pasting = false)} />
+    {/if}
 
     <div class="lm-pattern-radius">
       <span class="lm-pattern-label">All within</span>
@@ -167,7 +189,12 @@
       form={null}
       prepared={search.ready ? search.prepared.id : null}
       onpick={(kind) => picked(kind)}
-      onpicktag={(entry) => picked(kindForTag(entry, asked?.kind ?? null, 'point'), entry.tag)}
+      onpicktag={(entry) => picked(kindForTag(entry, asked?.kind ?? null, 'point'), namedOf(entry))}
+      onscript={() => {
+        const was = asking;
+        asking = null;
+        if (was) script(was.change);
+      }}
       onclose={() => (asking = null)}
     />
   {/if}
@@ -360,6 +387,11 @@
   .lm-pattern-add:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .lm-pattern-adds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .lm-pattern-add.quiet {
     height: 26px;

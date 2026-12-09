@@ -83,6 +83,7 @@
   import { crowded, nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
   import { loadingEnded } from '../../lib/landmarks/api.js';
   import { featureShapes, legendText } from '../../lib/landmarks/features.js';
+  import { styledShapes } from '../../lib/landmarks/overpass.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
   import { createImageryState, FALLBACK_PROVIDER } from '../satellite/state/imagery.svelte.js';
   import MapSurface from '../satellite/MapSurface.svelte';
@@ -114,6 +115,8 @@
     above = false,
     /** What the map data holds of the kinds and tags the eyes ask for (the store's `featureLayers`). */
     features = [],
+    /** What a script run gave, `{ elements, style }`, drawn as Overpass Turbo draws it; null for none. */
+    script = null,
     /** What the spots' tips name when there are no clues to lay: a pattern's things, `{ id, kind, tag }`. */
     names = [],
     /** Whether the heat draws its weaker tiers: off, the top tier alone. */
@@ -388,8 +391,10 @@
 
   $effect(() => {
     const list = featureLayers;
+    const ran = script;
     if (!featureSurface) return;
-    untrack(() => featureSurface.set(list.flatMap((layer) => featureShapes(layer))));
+    // a script's results lie over the eyes' layers, in the query's own style or Turbo's
+    untrack(() => featureSurface.set([...list.flatMap((layer) => featureShapes(layer)), ...(ran ? styledShapes(ran.elements, ran.style) : [])]));
   });
 
   // -- the area ----------------------------------------------------------------------

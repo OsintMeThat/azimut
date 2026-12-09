@@ -16,6 +16,11 @@
    * The plan frames what is drawn until the wheel or a drag moves it; Fit frames it again. A knob dragged
    * says the distance under the pointer in true metres. Under it, how the photo was taken (CameraRow) and
    * the clue picked.
+   *
+   * The scale ground lays faint real imagery under the plan at true scale, the plan's stretch let go while
+   * it shows (it would lie about sizes), with gauges near the eye: a car, a house, a road, a pitch. It is a
+   * sizing aid only, centred on the area's middle and moved or turned anywhere: it moves no clue
+   * (`lib/landmarks/scaleGround.js`).
    */
   import Icon from '../../components/Icon.svelte';
   import KindPicker from './KindPicker.svelte';
@@ -23,10 +28,12 @@
   import DrawClueBar from './DrawClueBar.svelte';
   import { alongRay, BANDS, bearingText, clueAngles, clueDirection, clueMetres, isDrawn, kindOf, pointAt, roughDistance, sideOf, snapped } from '../../lib/landmarks/clues.js';
   import { bearingOfPoint, centroidOf, cleanGive, floorOf, GIVE_BOUNDS, giveSent, haloPieces, ringText, turnBetween } from '../../lib/landmarks/draw.js';
-  import { densify, fitScale as fitted, fromOffset, metresPerPixel, radial, ringLabels, ringsFor, toOffset, unradial } from '../../lib/landmarks/planScale.js';
+  import { densify, fitScale as fitted, fromOffset, linearScale, metresPerPixel, pxPerMetre, radial, ringLabels, ringsFor, toOffset, unradial } from '../../lib/landmarks/planScale.js';
+  import { cleanTurn, GAUGES, GAUGES_ON, groundTiles } from '../../lib/landmarks/scaleGround.js';
   import { moveShape, moveVertex, pushShape, turnShape } from '../../lib/landmarks/sketch/edit.js';
   import { findJunctions, roadBand } from '../../lib/landmarks/sketch/line.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
+  import { namedOf } from '../../lib/landmarks/named.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -35,10 +42,14 @@
     /** Asked to swap the plan with the photo, and whether it stands in the photo's place. */
     onswap = null,
     swapped = false,
+    /** Where the scale ground is read from, `{ lat, lon }`: the area's middle, else the last one's, else the map's. */
+    groundAt = null,
   } = $props();
 
   const RAD = Math.PI / 180;
   const CLICK_PX = 4;
+  /** Pixels two corners of the shape picked need between them to show full size. */
+  const CORNER_ROOM = 12;
   const CLOSE_PX = 10;
   /** The least and the most the plan frames, metres from the eye to its nearer edge, and what it frames empty. */
   const FRAME_MIN = 40;
@@ -72,6 +83,29 @@
   let saying = $state(null);
   /** The kind picker: `{ x, y, at? }` for a new point, `{ x, y, change }` to change one. */
   let asking = $state(null);
+
+  // -- the scale ground ---------------------------------------------------------------------------
+
+  /** How far the plan frames the ground at true scale, metres: near enough for the gauges to size a house by. */
+  const GROUND_REACH = 120;
+  /** Whether real imagery lies under the plan at true scale. */
+  let groundOn = $state(false);
+  /** Where the ground's middle sits in the plan, metres, and the bearing the plan's ahead faces on it. */
+  let groundOffset = $state.raw([0, 0]);
+  let groundTurn = $state(0);
+  /** A drag moves the ground rather than the plan, and the wheel turns it. */
+  let movingGround = $state(false);
+  /** The gauges shown near the eye. */
+  let gauges = $state.raw([...GAUGES_ON]);
+
+  function toggleGround() {
+    groundOn = !groundOn;
+    if (!groundOn) movingGround = false;
+    // the plan reframes at the scale it now shows: true, or stretched
+    fitAgain();
+  }
+  const turnGround = (by) => (groundTurn = cleanTurn(groundTurn + by));
+  const toggleGauge = (id) => (gauges = gauges.includes(id) ? gauges.filter((one) => one !== id) : [...gauges, id]);
 
   const tool = $derived(search.tool === 'horizon' ? null : search.tool);
   const fov = $derived(search.fov);
@@ -119,7 +153,9 @@
   );
   /** Where the eye stands while the plan frames itself: low in the field when all is ahead. */
   const home = $derived({ x: width / 2, y: behind ? height / 2 : height * 0.8 });
-  const fitScale = $derived(fitted(reach, Math.max(10, behind ? Math.min(width, height) / 2 - 22 : Math.min(home.y - 24, width / 2 - 24))));
+  const fitPx = $derived(Math.max(10, behind ? Math.min(width, height) / 2 - 22 : Math.min(home.y - 24, width / 2 - 24)));
+  // on the scale ground, true scale: the stretch would lie about the sizes it is there to show
+  const fitScale = $derived(groundOn ? linearScale(fitPx / Math.min(reach, GROUND_REACH)) : fitted(reach, fitPx));
   /** The scale on show: `{ k, knee }`, a point `r` metres off standing `k · ln(1 + r / knee)` pixels from the eye. */
   const sc = $derived(scale ?? heldScale ?? fitScale);
   const eye = $derived(scale === null ? (heldEye ?? home) : { x: width / 2 + pan.x, y: height / 2 + pan.y });
@@ -133,6 +169,12 @@
   /** The farthest the field shows from the eye: pixels, and metres. */
   const cornerPx = $derived(Math.max(...[[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => Math.hypot(x - eye.x, y - eye.y))));
   const farthest = $derived(unradial(cornerPx, sc));
+
+  /** The ground's tiles on show, and the gauges as the plan draws them. */
+  const tiles = $derived(
+    groundOn && groundAt ? groundTiles({ centre: groundAt, offset: groundOffset, turn: groundTurn, pxPerMetre: pxPerMetre(sc), eye, width, height }) : []
+  );
+  const gaugesShown = $derived(groundOn ? GAUGES.filter((one) => gauges.includes(one.id)) : []);
 
   const fmt = (n) => n.toFixed(1);
   const path = (pts) => pts.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
@@ -250,8 +292,9 @@
   }
 
   function onWheel(event) {
-    if (event.target?.closest?.('button, input, .lm-picker')) return;
+    if (event.target?.closest?.('button, input, .lm-picker, .lm-ground-bar')) return;
     event.preventDefault();
+    if (movingGround) return void turnGround(Math.sign(event.deltaY || event.deltaX) * 3);
     const unit = event.deltaMode === 1 ? 0.05 : event.ctrlKey ? 0.01 : 0.0015;
     zoomBy(Math.exp(-(event.deltaY || event.deltaX) * unit), local(event));
   }
@@ -260,7 +303,7 @@
   const pointsOf = (id) => items.find((one) => one.clue.id === id)?.points ?? [];
 
   function onPointerDown(event) {
-    if (event.button > 1 || event.target?.closest?.('button, input, .lm-picker, .lm-plan-corner')) return;
+    if (event.button > 1 || event.target?.closest?.('button, input, .lm-picker, .lm-plan-corner, .lm-ground-bar')) return;
     event.preventDefault();
     field.focus?.({ preventScroll: true });
     field.setPointerCapture?.(event.pointerId);
@@ -274,6 +317,10 @@
     }
     heldScale = sc;
     heldEye = eye;
+    if (movingGround) {
+      press = { ground: true, from: here, start: groundOffset, moved: false };
+      return;
+    }
     const handle = event.target?.closest?.('[data-handle]');
     if (handle && focused) {
       const kind = handle.getAttribute('data-handle');
@@ -320,6 +367,12 @@
     const dy = here.y - press.from.y;
     if (!press.moved && Math.hypot(dx, dy) < CLICK_PX) return;
     press.moved = true;
+    if (press.ground) {
+      // the ground follows the hand, metres at the plan's true scale; no clue moves
+      const per = pxPerMetre(sc);
+      groundOffset = [press.start[0] + dx / per, press.start[1] - dy / per];
+      return;
+    }
     if (press.handle) return void dragHandle(p, here);
     if (press.slide) {
       const one = items.find((c) => c.clue.id === press.slide);
@@ -471,13 +524,30 @@
   }
 
   /** A kind picked, or a tag with the kind it falls in: the clue asked about takes it, or a point is put where it was clicked. */
-  function picked(kind, tag = null) {
+  function picked(kind, named = {}) {
     const was = asking;
     asking = null;
     if (!was) return;
-    if (was.change) search.updateClue(was.change, { kind, tag });
-    else if (was.at) search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, tag });
+    if (was.change) search.updateClue(was.change, { kind, tag: null, ...named });
+    else if (was.at) search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, ...named });
     field?.focus?.({ preventScroll: true });
+  }
+
+  /** The script editor opened for the clue asked about, or the point clicked: Use as a thing names it by the query. */
+  function scriptFor() {
+    const was = asking;
+    asking = null;
+    if (!was) return;
+    const clue = was.change ? clueById(was.change) : null;
+    // a clue named by a script opens on it, in Free
+    search.openScript({
+      query: clue?.query ?? '',
+      kind: clue?.kind ?? null,
+      onuse: ({ kind, query }) => {
+        if (was.change) search.updateClue(was.change, { kind, query });
+        else if (was.at) search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, query });
+      },
+    });
   }
 
   /** The clue the picker asks about. */
@@ -531,7 +601,7 @@
     asking = { x: own.left - bounds.left - 14, y: own.top - bounds.top - 72, change: search.focus };
   }
 
-  const cursor = $derived(clicking || tool ? 'crosshair' : scale !== null ? 'grab' : 'default');
+  const cursor = $derived(movingGround ? 'move' : clicking || tool ? 'crosshair' : scale !== null ? 'grab' : 'default');
   const hint = $derived(
     clicking
       ? clicking.form === 'polygon'
@@ -570,9 +640,28 @@
         </defs>
         <rect class="lm-glow" {width} {height} fill="url(#lm-plan-glow)" />
 
+        <!-- the scale ground: real imagery at true scale, a reference that moves no clue -->
+        {#if tiles.length}
+          <g class="lm-ground">
+            {#each tiles as tile (tile.key)}
+              <image href={tile.src} width="257" height="257" preserveAspectRatio="none" transform={tile.matrix} />
+            {/each}
+          </g>
+        {/if}
+
         <!-- rings at round distances, the near ground stretched -->
         {#each rings as ring (ring.metres)}
           <circle class="lm-ring" class:strong={ring.strong} cx={eye.x} cy={eye.y} r={ring.px} />
+        {/each}
+
+        <!-- the gauges near the eye, at their true sizes -->
+        {#each gaugesShown as gauge (gauge.id)}
+          {@const label = toPx(gauge.at)}
+          <g class="lm-gauge" data-gauge={gauge.id}>
+            <polygon points={path(gauge.points.map(toPx))} />
+            <text x={label.x} y={label.y} text-anchor="middle">{gauge.label}</text>
+            <title>{gauge.title}</title>
+          </g>
         {/each}
 
         <!-- what the photo sees: the lens at both ends of its range, over the rings -->
@@ -683,8 +772,10 @@
               </g>
             {/if}
             {#if focused.form !== 'point'}
+              <!-- corners crowded on screen (a zigzag, a winding track) shrink, so the shape they hold shows through -->
+              {@const crowded = pts.some((p, index) => index > 0 && Math.hypot(p.x - pts[index - 1].x, p.y - pts[index - 1].y) < CORNER_ROOM)}
               {#each pts as p, index (index)}
-                <circle class="lm-corner" data-handle="corner" data-index={index} cx={p.x} cy={p.y} r="4.5"><title>Drag this corner</title></circle>
+                <circle class="lm-corner" class:small={crowded} data-handle="corner" data-index={index} cx={p.x} cy={p.y} r={crowded ? 2.5 : 4.5}><title>Drag this corner</title></circle>
               {/each}
             {:else if pts.length}
               <circle class="lm-corner point" data-handle="corner" data-index="0" cx={pts[0].x} cy={pts[0].y} r="12.5"><title>Drag it where it stands</title></circle>
@@ -728,17 +819,40 @@
 
     <div class="lm-plan-top">
       {#if hint}<p class="lm-plan-hint" role="status">{hint}</p>{/if}
+      {#if groundOn}
+        <div class="lm-ground-bar" role="group" aria-label="The scale ground">
+          <button type="button" class="lm-ground-move" class:on={movingGround} aria-pressed={movingGround} onclick={() => (movingGround = !movingGround)} title="Drag to move the ground, the wheel turns it: no clue moves">
+            <Icon name="hand" size={12} />Move
+          </button>
+          <button type="button" onclick={() => turnGround(-15)} title="Turn the ground 15° left" aria-label="Turn the ground left"><Icon name="rotateLeft" size={12} /></button>
+          <button type="button" onclick={() => turnGround(15)} title="Turn the ground 15° right" aria-label="Turn the ground right"><Icon name="rotateRight" size={12} /></button>
+          <span class="lm-ground-sep"></span>
+          {#each GAUGES as gauge (gauge.id)}
+            <button type="button" class="lm-ground-gauge" class:on={gauges.includes(gauge.id)} aria-pressed={gauges.includes(gauge.id)} onclick={() => toggleGauge(gauge.id)} title={gauge.title}>{gauge.label}</button>
+          {/each}
+          <span class="lm-ground-credit">True scale · a reference only · Esri</span>
+        </div>
+      {/if}
       <span class="lm-gap"></span>
       <div class="lm-plan-corner" role="group" aria-label="The plan's frame">
         <button type="button" onclick={() => zoomBy(1 / 1.5)} title="Show farther" aria-label="Zoom out"><Icon name="minus" size={13} /></button>
         <button type="button" onclick={() => zoomBy(1.5)} title="Show closer" aria-label="Zoom in"><Icon name="plus" size={13} /></button>
         <button type="button" class:on={scale === null} aria-pressed={scale === null} onclick={fitAgain} title="Frame what is drawn (0)" aria-label="Frame what is drawn"><Icon name="centre" size={13} /></button>
+        <button
+          type="button"
+          class:on={groundOn}
+          aria-pressed={groundOn}
+          disabled={!groundAt && !groundOn}
+          onclick={toggleGround}
+          title={groundAt ? 'Lay real ground under the plan at true scale, to size what is drawn' : 'Draw an area first: the ground is read from its middle'}
+          aria-label="Scale ground"><Icon name="ruler" size={13} /></button
+        >
         {#if onswap}
           <button type="button" onclick={onswap} title={swapped ? 'Put the photo back on top' : 'Put the plan on top'} aria-label={swapped ? 'Put the photo back on top' : 'Put the plan on top'}><Icon name="swap" size={13} /></button>
         {/if}
       </div>
     </div>
-    {#if !search.clues.length}
+    {#if !groundOn && !search.clues.length}
       <p class="lm-plan-empty">Seen from above: draw here too, behind you included.</p>
     {/if}
   </div>
@@ -760,8 +874,11 @@
       form={askedForm}
       prepared={search.ready ? search.prepared.id : null}
       onpick={(kind) => picked(kind)}
-      onpicktag={(entry) => picked(kindForTag(entry, askedClue?.kind ?? null, askedForm), entry.tag)}
+      onpicktag={(entry) => picked(kindForTag(entry, askedClue?.kind ?? null, askedForm), namedOf(entry))}
       onclose={() => (asking = null)}
+      {search}
+      fromQuery={search.queryThings}
+      onscript={scriptFor}
     />
   {/if}
 </div>
@@ -847,6 +964,77 @@
   }
   .lm-plan-corner button.on {
     color: var(--accent);
+  }
+  .lm-plan-corner button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  /* the ground: faint, under everything drawn */
+  .lm-ground {
+    opacity: 0.42;
+    pointer-events: none;
+  }
+  .lm-gauge polygon {
+    fill: rgba(255, 255, 255, 0.04);
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+  }
+  .lm-gauge text {
+    fill: rgba(255, 255, 255, 0.6);
+    font-size: 10px;
+  }
+  .lm-gauge {
+    pointer-events: none;
+  }
+  /* at the top, beside the frame's buttons: the eye and the gauges stay clear below */
+  .lm-ground-bar {
+    flex: 0 1 auto;
+    max-width: calc(100% - 190px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: var(--r-md);
+    background: rgba(11, 13, 16, 0.82);
+    color: #d4d4d4;
+    font-size: var(--fs-xs);
+  }
+  .lm-ground-bar button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: #d4d4d4;
+    font: inherit;
+    cursor: pointer;
+  }
+  .lm-ground-bar button:hover {
+    border-color: rgba(255, 255, 255, 0.32);
+    color: #fff;
+  }
+  .lm-ground-bar button.on {
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    color: #fff;
+  }
+  .lm-ground-gauge:not(.on) {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .lm-ground-sep {
+    width: 1px;
+    height: 16px;
+    margin: 0 2px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .lm-ground-credit {
+    margin-left: auto;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 10px;
   }
   .lm-fov {
     fill: rgba(255, 255, 255, 0.025);
@@ -1043,6 +1231,9 @@
     stroke: var(--kind);
     stroke-width: 2;
     cursor: grab;
+  }
+  .lm-corner.small {
+    stroke-width: 1;
   }
   .lm-corner.point {
     fill: transparent;

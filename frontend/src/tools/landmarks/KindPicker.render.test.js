@@ -132,3 +132,109 @@ describe('the kind picker', () => {
   });
 });
 
+
+describe('a filter, a pasted query and a script', () => {
+  const type = (node, value) => {
+    node.value = value;
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const filters = (over = {}) => ({
+    checkFilter: vi.fn(async (text) =>
+      text.includes('((')
+        ? { ok: false, error: 'a bracket is not closed', at: 9 }
+        : { ok: true, filter: text, name: text, tag: null, kind: 'buildings', geometry: 'area', needs_pack: false, says: 'Read from the map tiles, which merge some values and keep names on points of interest only.' }
+    ),
+    countFilter: vi.fn(async () => ({ count: 12, note: '' })),
+    parseQuery: vi.fn(async () => ({ things: [], pairs: [], notes: [], skipped: [] })),
+    ...over,
+  });
+  const openFilter = async (root) => {
+    root.querySelector('.lm-picker-more').click();
+    await landed();
+    [...root.querySelectorAll('[role="tab"]')].find((one) => one.textContent.trim() === 'Filter').click();
+    flushSync();
+  };
+
+  it('checks a filter as it is typed, says how many the area holds, and hands it on with the kind it reads as', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const api = filters();
+      const { root, onpicktag } = picker({ tags: true, form: 'polygon', prepared: 'p1', filters: api, waitMs: 10 });
+      root.querySelector('.lm-picker-more').click();
+      await vi.advanceTimersByTimeAsync(5);
+      flushSync();
+      [...root.querySelectorAll('[role="tab"]')].find((one) => one.textContent.trim() === 'Filter').click();
+      flushSync();
+      const box = root.querySelector('[aria-label="Overpass filter"]');
+      type(box, '[building]((height>20]');
+      await vi.advanceTimersByTimeAsync(20);
+      flushSync();
+      expect(root.querySelector('.lm-picker-filter [role="alert"]').textContent).toBe('a bracket is not closed (at 10)');
+      type(box, '[building][height>20]');
+      await vi.advanceTimersByTimeAsync(20);
+      flushSync();
+      expect(api.countFilter).toHaveBeenCalledWith('p1', '[building][height>20]');
+      expect(root.querySelector('.lm-picker-filter').textContent).toContain('12 in the area');
+      [...root.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Use this filter').click();
+      expect(onpicktag).toHaveBeenCalledWith(expect.objectContaining({ filter: '[building][height>20]', kind: 'buildings' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets the filter box and the pasted query be typed into: no digit picks a kind, no letter searches the tags', async () => {
+    const search = { mode: 'ground', takeQuery: vi.fn() };
+    const { root, onpick } = picker({ tags: true, filters: filters(), search });
+    await openFilter(root);
+    const keys = (node, text) =>
+      [...text].map((key) => {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        node.dispatchEvent(event);
+        flushSync();
+        return event.defaultPrevented;
+      });
+    const box = root.querySelector('[aria-label="Overpass filter"]');
+    expect(keys(box, '[building][height>20]').some(Boolean)).toBe(false);
+    expect(onpick).not.toHaveBeenCalled();
+    // still the filter, not a tag search opened by a letter
+    expect(root.querySelector('[aria-label="Overpass filter"]')).not.toBeNull();
+    [...root.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Paste an Overpass query…').click();
+    flushSync();
+    expect(keys(root.querySelector('.qp textarea'), 'nwr[shop](around.a:20);').some(Boolean)).toBe(false);
+    expect(onpick).not.toHaveBeenCalled();
+  });
+
+  it('offers a pasted query’s things first, and the script editor beside the tags', async () => {
+    const onscript = vi.fn();
+    const { root, onpicktag } = picker({ tags: true, fromQuery: [{ kind: 'tower', filter: '["man_made"="water_tower"]', label: 'Water tower' }], onscript });
+    const chip = root.querySelector('.lm-picker-chip');
+    expect(chip.textContent.trim()).toBe('Water tower');
+    chip.click();
+    expect(onpicktag).toHaveBeenCalledWith({ kind: 'tower', filter: '["man_made"="water_tower"]', label: 'Water tower' });
+    await openFilter(root);
+    [...root.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Script…').click();
+    expect(onscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a pasted Overpass query into the search, saying what it left out', async () => {
+    const api = filters({ parseQuery: vi.fn(async () => ({ things: [{ id: 'a', filter: '["amenity"="cafe"]', kind: 'buildings', label: 'Cafe' }], pairs: [], notes: ['Draw the area the query names on the map.'], skipped: [{ text: 'is_in', why: 'the area is drawn on the map' }] })) });
+    const search = { mode: 'ground', takeQuery: vi.fn(() => ({ taken: 1, left: [{ text: 'is_in', why: 'the area is drawn on the map' }] })) };
+    const { root } = picker({ tags: true, filters: api, search });
+    await openFilter(root);
+    [...root.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Paste an Overpass query…').click();
+    flushSync();
+    const area = root.querySelector('.qp textarea');
+    area.value = 'nwr["amenity"="cafe"]({{bbox}});';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    [...root.querySelectorAll('.qp button')].find((one) => one.textContent.trim() === 'Read it').click();
+    await landed();
+    expect(api.parseQuery).toHaveBeenCalledWith('nwr["amenity"="cafe"]({{bbox}});');
+    expect(search.takeQuery).toHaveBeenCalled();
+    const said = root.querySelector('.qp').textContent;
+    expect(said).toContain('1 thing offered first in the kind picker: click where the photo shows each.');
+    expect(said).toContain('Draw the area the query names on the map.');
+    expect(said).toContain('is_in: the area is drawn on the map');
+  });
+});

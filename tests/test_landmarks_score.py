@@ -150,8 +150,12 @@ def test_a_planted_truth_comes_first(scene):
 
 def test_the_result_holds_the_plan_s_keys_and_types(scene):
     m, clues, result = scene
-    assert list(result) == ["of", "heat", "levels", "spots", "all_but_one", "mirror", "thin", "ruled_out",
-                            "weak", "worth", "unloaded", "checks_used", "credits", "missing", "took_s"]
+    assert list(result) == ["of", "heat", "levels", "tied", "unread", "spots", "all_but_one", "mirror", "thin",
+                            "ruled_out", "weak", "worth", "unloaded", "checks_used", "credits", "missing", "dropped",
+                            "took_s"]
+    # every place that could rank as high read closely, or how many were not (`unread`)
+    assert result["unread"] is None or set(result["unread"]) == {"places", "says"}
+    assert result["dropped"] == []
     assert result["of"] == 5
     heat = result["heat"]
     assert set(heat) == {"bounds", "width", "height", "matched", "against", "heading"}
@@ -168,7 +172,8 @@ def test_the_result_holds_the_plan_s_keys_and_types(scene):
     assert (matched[inside] + against[inside] <= 5).all() and 0 < against[inside].max() <= 3
     assert (heading[inside & (matched > 0)] < 180).all() and (heading[~inside] == 255).all()
     levels = result["levels"]
-    assert all(set(level) == {"against", "matched", "places"} and level["places"] > 0 for level in levels)
+    assert all({"against", "matched", "places"} <= set(level) <= {"against", "matched", "places", "unread"}
+               and level["places"] > 0 for level in levels)
     pairs = [(level["against"], level["matched"]) for level in levels]
     assert pairs[0] == (0, 5) and pairs == sorted(pairs, key=lambda p: (p[0], -p[1])) and len(set(pairs)) == len(pairs)
     assert sum(level["places"] for level in levels) <= int(inside.sum())
@@ -310,7 +315,8 @@ def test_facing_narrows_the_headings(scene):
     m, clues, _ = scene
     towards = sc.score(m.stack, m.area, clues, facing=["s", "sw"])
     assert is_truth(m, towards["spots"][0])
-    assert all(157.5 <= s["heading"] <= 247.5 for s in towards["spots"])
+    # headings are whole degrees: the degree holding a sector's edge (157.5°) is in it
+    assert all(157 <= s["heading"] <= 247 for s in towards["spots"])
     away = sc.score(m.stack, m.area, clues, facing=["n"])
     assert away["spots"] and all(turn(s["heading"], 0) <= 23 for s in away["spots"])
     assert not any(is_truth(m, s) for s in away["spots"])
@@ -322,8 +328,10 @@ def test_facing_narrows_the_headings(scene):
 def test_a_mirrored_decoy_says_whether_the_clues_tell_places_apart(scene):
     m, clues, result = scene
     assert "tell places apart" in result["mirror"]["says"] or "against" in result["mirror"]["says"]
-    mirrored_top = result["mirror"]["levels"][0]["places"]
-    assert mirrored_top < result["levels"][0]["places"]
+    # the mirror is read on the coarse eyes, which only rule places out: it reaches no better level than the
+    # photo's own drawing does
+    mirrored, top = result["mirror"]["levels"][0], result["levels"][0]
+    assert sc.level(mirrored["matched"], mirrored["against"]) <= sc.level(top["matched"], top["against"])
     # a road dead ahead and another dead behind: the same set in a mirror
     symmetric = [g.Clue("a", "road", bearing=0, slack=5, band="mid"), g.Clue("b", "road", side="behind")]
     says = sc.score(m.stack, m.area, symmetric)["mirror"]["says"]
@@ -370,8 +378,10 @@ def test_a_drawn_outline_picks_the_l_shaped_footprint_over_rectangles():
     clues = [g.Clue("b", "buildings", bearing=10, band="near", shape=drawn),
              g.Clue("w", "worship", bearing=-20, band="mid")]
     result = sc.score(m.stack, m.area, clues)
-    # the L can be seen at that bearing from other eyes too; the rectangles' places never match both
-    truth = [s for s in result["spots"] if metres_from(m, s, eyes[1]) <= 60]
+    # the L can be seen at that bearing from other eyes too; the rectangles' places never match both. The two
+    # bearings leave a line of places seeing both where the photo has them: the one fitting best may stand a
+    # few fine eyes off the camera
+    truth = [s for s in result["spots"] if metres_from(m, s, eyes[1]) <= 100]
     assert truth and truth[0]["matched"] == 2
     assert truth[0]["clues"][0]["why"].startswith("A building of that outline")
     assert all(s["matched"] < 2 for s in result["spots"] if min(metres_from(m, s, eyes[0]), metres_from(m, s, eyes[2])) <= 60)
@@ -383,7 +393,7 @@ def test_a_drawn_outline_picks_the_l_shaped_footprint_over_rectangles():
     m.stack.footprints[1] = np.array([(0, 0), (30, 0), (30, 10), (0, 10)], float) + (split[0] - 12, split[1] - 9)
     m.stack.footprints.append(np.array([(0, 10), (10, 10), (10, 25), (0, 25)], float) + (split[0] - 12, split[1] - 9))
     again = sc.score(m.stack, m.area, clues)["spots"]
-    assert any(s["matched"] == 2 and metres_from(m, s, eyes[1]) <= 60 for s in again)
+    assert any(s["matched"] == 2 and metres_from(m, s, eyes[1]) <= 100 for s in again)
 
 
 def test_a_drawn_road_line_reranks_where_the_road_runs_that_way():

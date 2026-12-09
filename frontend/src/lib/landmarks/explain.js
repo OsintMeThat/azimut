@@ -95,6 +95,9 @@ export function levelLines(result) {
   return tiered(result) ? tierLines(result) : countLines(result);
 }
 
+/** How many of the levels' places were read only roughly, the search's budget spent before them (`level.unread`). */
+const unreadOf = (levels) => levels.reduce((total, level) => total + (Number(level?.unread) > 0 ? Number(level.unread) : 0), 0);
+
 function countLines(result) {
   const of = Number(result?.of) || 0;
   const levels = (result?.levels ?? [])
@@ -108,7 +111,7 @@ function countLines(result) {
     const what = of === 1 ? 'the clue' : all ? `all ${of}` : String(level.matched);
     const verb = level.places === 1 ? 'matches' : 'match';
     const who = lines.some((line) => line.places) ? '' : level.places === 1 ? 'place ' : 'places ';
-    lines.push({ key: `m${level.matched}`, places: level.places, look: levelLook(level.matched, of, floor), text: `${count(level.places)} ${who}${verb} ${what}` });
+    lines.push({ key: `m${level.matched}`, places: level.places, unread: unreadOf([level]), look: levelLook(level.matched, of, floor), text: `${count(level.places)} ${who}${verb} ${what}` });
   }
   return lines;
 }
@@ -123,22 +126,23 @@ function tierLines(result) {
   const of = Number(result?.of) || 0;
   const levels = (result?.levels ?? []).filter((level) => Number.isFinite(level?.matched) && level.places > 0);
   const best = clearBestOf(levels);
-  const sum = (keep) => levels.filter(keep).reduce((total, level) => total + level.places, 0);
   const lines = [];
-  const add = (key, places, look, words) => {
+  const add = (key, keep, look, words) => {
+    const held = levels.filter(keep);
+    const places = held.reduce((total, level) => total + level.places, 0);
     if (!places) return;
     const who = lines.some((line) => line.places) ? '' : places === 1 ? ' place' : ' places';
-    lines.push({ key, places, look, text: `${count(places)}${who} ${words}` });
+    lines.push({ key, places, unread: unreadOf(held), look, text: `${count(places)}${who} ${words}` });
   };
   const clear = (level) => againstOf(level) === 0;
   if (!best) lines.push({ key: 'none', places: 0, look: null, text: 'No place with nothing against' });
   else {
-    add('a0-best', sum((l) => clear(l) && l.matched === best), tierLook(0, best, best), `with nothing against · ${foundWords(best, best, of)}`);
-    if (best > 1) add('a0-next', sum((l) => clear(l) && l.matched === best - 1), tierLook(0, best - 1, best), `with nothing against · ${foundWords(best - 1, best - 1, of)}`);
-    if (best > 2) add('a0-rest', sum((l) => clear(l) && l.matched >= 1 && l.matched <= best - 2), tierLook(0, 1, best), `with nothing against · ${foundWords(1, best - 2, of)}`);
+    add('a0-best', (l) => clear(l) && l.matched === best, tierLook(0, best, best), `with nothing against · ${foundWords(best, best, of)}`);
+    if (best > 1) add('a0-next', (l) => clear(l) && l.matched === best - 1, tierLook(0, best - 1, best), `with nothing against · ${foundWords(best - 1, best - 1, of)}`);
+    if (best > 2) add('a0-rest', (l) => clear(l) && l.matched >= 1 && l.matched <= best - 2, tierLook(0, 1, best), `with nothing against · ${foundWords(1, best - 2, of)}`);
   }
-  add('a1', sum((l) => againstOf(l) === 1 && l.matched >= 1), tierLook(1, 1, best), 'with 1 against');
-  add('rest', sum((l) => againstOf(l) > 1 || l.matched < 1), null, lines.some((line) => line.places) ? 'others, not drawn' : 'with more against, or nothing found');
+  add('a1', (l) => againstOf(l) === 1 && l.matched >= 1, tierLook(1, 1, best), 'with 1 against');
+  add('rest', (l) => againstOf(l) > 1 || l.matched < 1, null, lines.some((line) => line.places) ? 'others, not drawn' : 'with more against, or nothing found');
   return lines;
 }
 

@@ -1,18 +1,25 @@
 """The map stack for an area: what OpenStreetMap, Overture and ESA WorldCover hold, laid on one grid.
 
 Nothing is read until the analyst presses to load an area's data (`prepare`); `estimate` says first how
-much that is, from the disk alone.
+much that is, source by source, from the disk alone. Both read what to load off the clues themselves (their
+kinds, their tags, and how far the search will look: `score.reach_of`, `pattern.reach_of`), so an area is
+read for what its search needs and no more. For an area loaded already, `estimate` says what a new clue
+lacks (`lacks`) and what reading it costs; the tiles on the disk are never asked again.
 
-**The grid.** Cells `RES_M` (25 m) wide, over the area and `FAR_MARGIN_M` (the farthest a clue is looked
-for, `grid.REACH_MAX_M`) round it: the camera may stand at the area's edge and look out. A 20×20 km area
-is a 50 km square, 2,000 cells a side, and its stack about 290 MB (each kind a float32 share, a float32
-trust and a byte of origin per cell). The largest area is `MAX_CELLS` cells, about 30×30 km.
+**The grid.** Cells `RES_M` (25 m) wide, over the area and the clues' reach round it (at most
+`FAR_MARGIN_M`, `grid.REACH_MAX_M`): the camera may stand at the area's edge and look out. A stack takes 9
+bytes a cell for each kind read (a float32 share, a float32 trust, a byte of origin); one that would pass
+`STACK_BYTES` is laid coarser, `RES_STEP_M` at a time, up to `RES_MAX_M`. A 20×20 km area read for every
+kind and 15 km round is a 50 km square at 25 m, about 290 MB; a 100×100 km one read for roads and rail is
+laid at 40 to 45 m. A search refines its survivors on `window`s, laid again from the disk at 25 m or finer.
 
-**Two rings.** Near and mid clues are read in full detail: OpenFreeMap's zoom 14 tiles out to
-`DETAIL_MARGIN_M` (4 km) past the area, the farthest a mid clue reaches. Past it the far ring is read at
-zoom 12, a sixteenth of the tiles, which keeps the roads (down to the minor ones), rail, rivers, lakes and
-land cover a far clue names. Buildings, places of worship and towers are not read there (zoom 12 holds
-none) and their `known` is 0, so a far minaret scores nothing rather than against.
+**Two rings.** Near and mid clues are read in full detail: OpenFreeMap's zoom 14 tiles out to the clues'
+reach or `DETAIL_MARGIN_M` (4 km), the nearer. An area that would need more than `MAX_TILES["osm"]` of them
+is read at zoom 13, then 12, and what that leaves out is said (`LOST_AT`, `MapStack.dropped`) with its
+`known` 0. Past the detail ring, when the clues look farther, the far ring is read at zoom 12, a sixteenth
+of the tiles, which keeps the roads (down to the minor ones), rail, rivers, lakes and land cover a far clue
+names. Buildings, places of worship and towers are not read there (zoom 12 holds none) and their `known` is
+0, so a far minaret scores nothing rather than against.
 
 **The sources.**
 - OpenFreeMap's OpenMapTiles (OpenStreetMap): `transportation` (roads by class, rail and transit as rail,
@@ -23,11 +30,13 @@ none) and their `known` is 0, so a far minaret scores nothing rather than agains
   share of a cell. Tiles are kept raw for `TTL_DAYS["osm"]` (OpenFreeMap rebuilds weekly). A tile the
   build lacks (open sea, mostly) says nothing, so nothing there is trusted unless WorldCover reads it.
   OpenStreetMap's building outlines are kept over the whole detail ring, Overture's in its stead where read.
-- Overture's buildings (`buildings/overture.py`), over the area and `OVERTURE_MARGIN_M` (1 km) round it:
-  a zoom 14 tile weighs up to a few MB. They give the footprints and fill the buildings OpenStreetMap
-  lacks. They are kept packed in this cache, under its budget rather than the buildings' one, so the
-  buildings' sweep never takes an area's tiles; a tile Horizon read already is taken from its file.
-- Overture's base theme `infrastructure`, which it holds at zoom 13 only, over the detail ring: power,
+- Overture's buildings, only for a buildings clue, over the area and `OVERTURE_MARGIN_M` (1 km) round it:
+  a zoom 14 tile weighs up to a few MB. They give the footprints (each with its height, starting level and
+  floors, `MapStack.footprint_height_m` and beside it) and fill the buildings OpenStreetMap lacks. They are
+  kept packed in this cache, under its budget rather than the buildings' one, so the buildings' sweep never
+  takes an area's tiles; a tile Horizon read already is taken from its file (with no floors).
+- Overture's base theme `infrastructure`, which it holds at zoom 13 only, over the detail ring, for a
+  worship or tower clue or a tag it holds: power,
   communication, mobile phone and water towers, watchtowers, observation, cooling, defensive and radar
   towers are towers; minarets and bell towers are worship. Its other landmarks (silos, substations, wind
   turbines) and lines (power lines, walls, pipelines) are kept by class beside them, for the tags a clue may
@@ -81,21 +90,54 @@ from . import grid as g
 
 logger = logging.getLogger(__name__)
 
-#: Metres a cell is wide.
+#: Metres a cell is wide when the area allows; a bigger one is laid coarser, in `RES_STEP_M` steps, up to
+#: `RES_MAX_M`, so that its stack holds within `STACK_BYTES`.
 RES_M = 25.0
-#: The most cells a stack holds: a 50 km square at 25 m, an area of about 30×30 km with its margin.
-MAX_CELLS = 6_250_000
+RES_STEP_M = 5.0
+RES_MAX_M = 200.0
+#: What one stack may take while it is laid: each kind's share, trust and origin (9 bytes a cell) and what
+#: laying it holds besides (WorldCover's counts, the read masks, the trust's working layers, the zeros the
+#: kinds not read share: `_CELL_BYTES_LAYING`).
+STACK_BYTES = 450_000_000
+_CELL_BYTES_KIND = 9
+_CELL_BYTES_LAYING = 33
+#: What the stacks kept in memory may take together, with the one being laid.
+KEPT_BYTES = 800_000_000
 DETAIL_ZOOM = 14
 FAR_ZOOM = 12
 BASE_ZOOM = 13
-#: Full detail out to here past the area: a mid clue reaches 4 km (`grid.BANDS` with its slack).
+#: Full detail out to here past the area at most: a mid clue reaches 4 km (`grid.BANDS` with its slack).
+#: The clues' own reach, when shorter, is the detail ring's.
 DETAIL_MARGIN_M = 4_000.0
-#: The far ring, read at `FAR_ZOOM`, out to the farthest a clue is looked for.
+#: The farthest a clue is looked for, and so the widest margin; the clues' own reach sets it.
 FAR_MARGIN_M = g.REACH_MAX_M
-#: Overture's footprints, heavy tiles, over the area and this much round it.
+#: The least margin, for clues that all stand near.
+REACH_MIN_M = 100.0
+#: The zooms the detail ring may be read at, finest first: an area that would need more than
+#: `MAX_TILES["osm"]` tiles at one is read at the next (`LOST_AT` says what each leaves out).
+DETAIL_ZOOMS = (14, 13, 12)
+#: Overture's footprints, heavy tiles, over the area and this much round it (or the clues' reach).
 OVERTURE_MARGIN_M = 1_000.0
-#: Each cell is drawn as this many pixels a side, then averaged into its share.
-SUPERSAMPLE = {DETAIL_ZOOM: 5, FAR_ZOOM: 2}
+#: The ground a drawn pixel covers at each zoom, metres: each cell is drawn as `supersample` pixels a side,
+#: then averaged into its share.
+PIXEL_M = {14: 5.0, 13: 6.25, 12: 12.5}
+#: The largest window `window` lays, in cells.
+WINDOW_CELLS_MAX = 4_000_000
+
+
+def supersample(zoom: int, res_m: float) -> int:
+    """How many pixels a side a cell `res_m` wide is drawn as, from a tile at `zoom`."""
+    return max(1, round(res_m / PIXEL_M[zoom]))
+
+
+#: The pixels a side of a cell at `RES_M`, by zoom.
+SUPERSAMPLE = {zoom: supersample(zoom, RES_M) for zoom in PIXEL_M}
+#: What the detail ring leaves out when read at a coarser zoom, kind by kind, as the analyst is told: its
+#: `known` is 0 there, so a miss never counts against a place.
+LOST_AT: dict[int, dict[str, str]] = {
+    13: {"worship": "places of worship", "buildings": "small buildings"},
+    12: {"worship": "places of worship", "buildings": "buildings", "road": "tracks", "water": "streams"},
+}
 
 BASE_ARCHIVE = "https://tiles.overturemaps.org/{release}/base.pmtiles"
 BASE_LAYER = "infrastructure"
@@ -142,7 +184,10 @@ FIELD_SKIPPED = frozenset({"orchard", "plant_nursery"})
 #: the city, and Taiz's busiest tile weighs 0.7 MB.
 TILE_MB = {"osm": 0.2, "osm-far": 0.3, "overture": 1.0, "base": 0.5, "worldcover": 0.15}
 #: The most tiles one area reads from each source.
-MAX_TILES = {"osm": 900, "osm-far": 400, "overture": 600, "base": 300, "worldcover": 400}
+MAX_TILES = {"osm": 900, "osm-far": 600, "overture": 600, "base": 700, "worldcover": 600}
+#: The sources as `estimate` names them, each with what it is read from.
+SOURCE_NAMES = {"osm": "openstreetmap", "osm-far": "openstreetmap", "overture": "overture",
+                "base": "overture_base", "worldcover": "worldcover"}
 TTL_DAYS = {"osm": 30, "overture": 30, "base": 30, "worldcover": 3650}
 #: What Landmarks' tiles may take on disk (`sweep`): the last few big areas, a few hundred MB each.
 CACHE_BUDGET = 1 << 30
@@ -155,6 +200,10 @@ RECORDS_KEPT = 16
 FOOTPRINT_MIN_M2 = 30.0
 MAX_FOOTPRINTS = 300_000
 MAX_PARCELS = 100_000
+#: The most centreline points the detail tiles keep, all line kinds together (12 bytes each with the arrays).
+#: The junction finder peaks near 156 bytes a point (186 MB at 1.19 million), so 2 million holds it near
+#: 310 MB beside the stack; a denser detail ring tells its junctions on the cells instead.
+MAX_LINE_POINTS = 2_000_000
 
 OSM, OVERTURE, WORLDCOVER_ORIGIN = (g.ORIGINS.index(name) for name in ("OpenStreetMap", "Overture", "ESA WorldCover"))
 CREDITS = {
@@ -186,6 +235,10 @@ class _Absent(Exception):
     """A WorldCover file the bucket does not hold."""
 
 
+class _NotKept(Exception):
+    """A tile a reading from the disk alone (`window`) finds missing: it is said, never fetched."""
+
+
 # -- what an area needs ------------------------------------------------------------------------
 
 
@@ -206,6 +259,24 @@ class _Plan:
     overture_keys: frozenset[Key]
     reason: str | None = None
     tiles: int = 0
+    reach_m: float = FAR_MARGIN_M
+    detail_m: float = DETAIL_MARGIN_M
+    detail_zoom: int = DETAIL_ZOOM
+    sources: frozenset[str] = frozenset()
+    tags: tuple[str, ...] = ()
+
+    @property
+    def lost(self) -> dict[str, str]:
+        """What the detail ring leaves out of the kinds read, at the zoom it is read at."""
+        gone = LOST_AT.get(self.detail_zoom, {})
+        overture = bool(self.overture_keys)
+        return {kind: words for kind, words in gone.items()
+                if kind in self.kinds and not (kind == "buildings" and overture)}
+
+    @property
+    def nbytes(self) -> int:
+        """What the stack takes once laid."""
+        return self.grid.width * self.grid.height * (_CELL_BYTES_KIND * (len(self.kinds) + 1))
 
 
 def _kinds(kinds: Sequence[str]) -> tuple[str, ...]:
@@ -226,15 +297,61 @@ def _area(area: Sequence[Sequence[float]]) -> tuple[tuple[float, float], ...]:
     return points
 
 
-def _sources(kinds: tuple[str, ...]) -> frozenset[str]:
-    """OpenStreetMap and WorldCover always (the coverage needs them); Overture when a kind needs it."""
+def _tag_needs(tag: str) -> str | None:
+    """What a tag (or an Overpass filter, or a query) a clue names needs past the tiles every area reads:
+    Overture's base theme ("base"), an OpenStreetMap country pack ("pack"), or nothing (None)."""
+    from . import filters, qlrun  # both read this module
+    from . import tags as tag_catalogue
+
+    if qlrun.is_query(tag):
+        return qlrun.needs(tag)
+    entry = tag_catalogue.get(tag)
+    if entry is not None and entry.read is not None:
+        return "base" if entry.read.overture else None
+    if filters.is_filter(tag):
+        found = filters.parse(tag)
+        plan, _why = filters.tile_plan(found)
+        if plan is not None:
+            return "base" if any(group.overture for group in plan.groups) else None
+        if filters.footprints(found) is not None:
+            return None  # the building footprints' heights, read with the buildings
+    return "pack"
+
+
+def _sources(kinds: tuple[str, ...], tags: Sequence[str] = ()) -> frozenset[str]:
+    """OpenStreetMap and WorldCover always (cheap, and the coverage reads them); Overture's buildings, the
+    heaviest tiles, only for a buildings clue; its base theme for worship, towers or a tag it holds."""
     asked = set(kinds)
     sources = {"osm", "osm-far", "worldcover"}
-    if asked & {"buildings", "road", "rail", "worship", "tower"}:
-        sources.add("overture")  # its buildings say how complete OpenStreetMap is
-    if asked & {"worship", "tower"}:
+    if "buildings" in asked:
+        sources.add("overture")
+    if asked & {"worship", "tower"} or any(_tag_needs(tag) == "base" for tag in tags):
         sources.add("base")
     return frozenset(sources)
+
+
+def _reach(reach_m: float | None) -> float:
+    """The margin the clues ask, metres: their farthest reach, held to what a clue may ask."""
+    if reach_m is None:
+        return FAR_MARGIN_M
+    if not math.isfinite(reach_m):
+        raise ValueError("a reach must be a number of metres")
+    return min(max(float(reach_m), REACH_MIN_M), FAR_MARGIN_M)
+
+
+def _res(area: tuple[tuple[float, float], ...], kinds: tuple[str, ...], margin: float) -> float | None:
+    """The finest cell, in `RES_STEP_M` steps from `RES_M`, whose stack holds within `STACK_BYTES`;
+    None past `RES_MAX_M`."""
+    probe = g.Grid.around(area, RES_M, margin)
+    ground = probe.width * probe.height * RES_M**2
+    per_cell = _CELL_BYTES_KIND * len(kinds) + _CELL_BYTES_LAYING
+    res = max(RES_M, math.ceil(math.sqrt(ground * per_cell / STACK_BYTES) / RES_STEP_M) * RES_STEP_M)
+    while res <= RES_MAX_M:
+        grid = g.Grid.around(area, res, margin)
+        if grid.width * grid.height * per_cell <= STACK_BYTES:
+            return res
+        res += RES_STEP_M
+    return None
 
 
 def _widen(grid: g.Grid, area: tuple[tuple[float, float], ...], metres: float) -> Box:
@@ -328,21 +445,39 @@ def _worldcover_blocks(box: Box) -> list[tuple[str, int, int, Box]]:
     return found
 
 
-def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str]) -> _Plan:
-    """What an area needs from each source, nearest first; `reason` says when it is too big. No network."""
+def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str], reach_m: float | None = None,
+          tags: Sequence[str] = ()) -> _Plan:
+    """What an area needs from each source, nearest first; `reason` says when it is too big. No network.
+
+    The margin is the clues' farthest reach (`reach_m`, the widest by default), the detail ring the
+    nearer of it and `DETAIL_MARGIN_M`, read at the finest zoom whose tiles stay under `MAX_TILES`; the
+    zoom 12 ring past it is read only when the clues reach past it.
+    """
     points = _area(area)
     asked = _kinds(kinds)
-    grid = g.Grid.around(points, RES_M, FAR_MARGIN_M)
-    detail_box = _widen(grid, points, DETAIL_MARGIN_M)
-    plan = _Plan(points, asked, grid, detail_box, [], frozenset())
-    if grid.width * grid.height > MAX_CELLS:
-        plan.reason = "This area is too big for one search: draw one under about 30 by 30 km."
+    reach = _reach(reach_m)
+    detail_m = min(DETAIL_MARGIN_M, reach)
+    res = _res(points, asked, reach)
+    grid = g.Grid.around(points, res or RES_MAX_M, reach)
+    detail_box = _widen(grid, points, detail_m)
+    sources = _sources(asked, tags)
+    plan = _Plan(points, asked, grid, detail_box, [], frozenset(), reach_m=reach, detail_m=detail_m,
+                 sources=sources, tags=tuple(dict.fromkeys(tags)))
+    if res is None:
+        plan.reason = "This area is too big for these clues: draw a smaller one, or ask fewer kinds of things."
         return plan
-    sources = _sources(asked)
+    zoom = next((z for z in DETAIL_ZOOMS if _count(detail_box, z) <= MAX_TILES["osm"]), None)
+    if zoom is None:
+        plan.reason = (f"This area needs {_count(detail_box, DETAIL_ZOOMS[-1])} tiles of OpenStreetMap, more "
+                       f"than {MAX_TILES['osm']}: draw a smaller one.")
+        return plan
+    plan.detail_zoom = zoom
     far_box = grid.bounds()
-    overture_box = _widen(grid, points, OVERTURE_MARGIN_M)
-    boxes = {"osm": (detail_box, DETAIL_ZOOM), "osm-far": (far_box, FAR_ZOOM),
+    overture_box = _widen(grid, points, min(OVERTURE_MARGIN_M, reach))
+    boxes = {"osm": (detail_box, zoom), "osm-far": (far_box, FAR_ZOOM),
              "overture": (overture_box, DETAIL_ZOOM), "base": (detail_box, BASE_ZOOM)}
+    if reach <= detail_m or zoom == FAR_ZOOM:
+        del boxes["osm-far"]  # the clues look no farther than the detail ring, or it is read at zoom 12
     counts = {source: _count(*boxes[source]) for source in boxes if source in sources}
     blocks = _worldcover_blocks(far_box)
     counts["worldcover"] = len(blocks)
@@ -350,20 +485,20 @@ def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str]) -> _Plan:
     for source, count in counts.items():
         if count > MAX_TILES[source]:
             plan.reason = (f"This area needs {count} tiles of {LABELS[source]}, more than "
-                           f"{MAX_TILES[source]}: draw a smaller one.")
+                           f"{MAX_TILES[source]}: draw a smaller one, or ask fewer kinds of things.")
             return plan
     # the detail ring's own tiles, so the far ring leaves them out
-    detail_keys = _keys(detail_box, DETAIL_ZOOM)
+    detail_keys = _keys(detail_box, zoom)
     union = _tile_box(detail_keys[0])
     for key in detail_keys:
         box = _tile_box(key)
         union = (min(union[0], box[0]), min(union[1], box[1]), max(union[2], box[2]), max(union[3], box[3]))
     plan.detail_box = union
     jobs = []
-    for source, (box, zoom) in boxes.items():
+    for source, (box, z) in boxes.items():
         if source not in sources:
             continue
-        for key in _keys(box, zoom):
+        for key in _keys(box, z):
             if source == "osm-far" and _inside(_tile_box(key), union):
                 continue
             jobs.append(_Job(source, key, _distance(grid, _tile_box(key))))
@@ -375,6 +510,20 @@ def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str]) -> _Plan:
     if "overture" in sources:
         plan.overture_keys = frozenset(_keys(overture_box, DETAIL_ZOOM))
     return plan
+
+
+def _job_box(job: _Job) -> Box:
+    if job.source != "worldcover":
+        return _tile_box(job.key)
+    name, row, column = job.key
+    lat_sw, lon_sw = _corner(name)
+    per, size, top = WORLDCOVER_PER_DEGREE, WORLDCOVER_DEGREES * WORLDCOVER_PER_DEGREE, lat_sw + WORLDCOVER_DEGREES
+    return (top - min((row + 1) * WORLDCOVER_BLOCK, size) / per, lon_sw + column * WORLDCOVER_BLOCK / per,
+            top - row * WORLDCOVER_BLOCK / per, lon_sw + min((column + 1) * WORLDCOVER_BLOCK, size) / per)
+
+
+def _meets(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 # -- the disk --------------------------------------------------------------------------------
@@ -510,10 +659,12 @@ def sweep(budget: int | None = None) -> int:
 
 
 class _Reading:
-    """What one build shares with the threads reading its tiles: the bytes read, and WorldCover's files."""
+    """What one build shares with the threads reading its tiles: the bytes read, WorldCover's files, and
+    whether it reads the disk alone (`window`): then a tile not kept raises `_NotKept`, never fetched."""
 
-    def __init__(self, counted: Any) -> None:
+    def __init__(self, counted: Any, disk_only: bool = False) -> None:
         self.counted = counted
+        self.disk_only = disk_only
         self.lock = threading.Lock()
         self.files: dict[str, cog.GeoTiff | None] = {}
         self.file_locks: dict[str, threading.Lock] = {}
@@ -531,34 +682,80 @@ def _read_openfreemap(key: Key, reading: _Reading) -> bytes | None:
             return gzip.decompress(kept) if kept else None
         except _UNREADABLE:
             _drop(path)
+    if reading.disk_only:
+        raise _NotKept()
     body, _template = peaks.fetch_vector_tile(*key)
     reading.count(len(body or b""))
     _write(path, gzip.compress(body, 6) if body else b"")
     return body
 
 
-#: Overture's footprints in one tile, packed: (lon, lat) points, each ring's size, each building's rings.
-Packed = tuple[np.ndarray, np.ndarray, np.ndarray]
+#: A footprint as read: its rings of (lon, lat), its height, the level it starts at and its floors (NaN where
+#: the source does not say).
+Footprint = tuple[tuple[tuple[tuple[float, float], ...], ...], float, float, float]
+#: Overture's footprints in one tile, packed: (lon, lat) points, each ring's size, each building's rings, and
+#: each building's (height, starting level, floors), float32.
+Packed = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+_NAN = float("nan")
 
 
-def _pack(found: list[buildings_model.Building]) -> Packed:
-    rings = [ring for building in found for ring in building.rings]
+def _or_nan(value: float | None) -> float:
+    return _NAN if value is None else float(value)
+
+
+def _pack(rows: list[Footprint]) -> Packed:
+    rings = [ring for row in rows for ring in row[0]]
     points = np.array([point for ring in rings for point in ring], dtype=np.float64).reshape(-1, 2)
     sizes = np.array([len(ring) for ring in rings], dtype=np.int32)
-    return points, sizes, np.array([len(building.rings) for building in found], dtype=np.int32)
+    per = np.array([len(row[0]) for row in rows], dtype=np.int32)
+    tall = np.array([row[1:] for row in rows], dtype=np.float32).reshape(-1, 3)
+    return points, sizes, per, tall
+
+
+def _rows_of(found: list[buildings_model.Building]) -> list[Footprint]:
+    """Buildings as Horizon keeps them: their height and starting level, no floors."""
+    return [(b.rings, _or_nan(b.height), _NAN if b.height is None else b.min_height, _NAN) for b in found]
+
+
+def _overture_fetch(z: int, x: int, y: int) -> list[Footprint]:
+    """Overture's footprints in one zoom 14 tile, each clipped to it, with the height, starting level and
+    floors its properties give. `buildings/overture.py` reads the same archive for Horizon, without floors."""
+    try:
+        body = overture._open().tile(z, x, y)
+    except pmtiles.PMTilesUnavailable as exc:
+        overture._forget_release()  # a release taken down: the next read looks the newest one up again
+        raise buildings_model.BuildingsUnavailable(f"Overture's buildings could not be read just now ({exc})") from exc
+    if body is None:
+        return []
+    rows: list[Footprint] = []
+    for rings, properties in mvt.read_polygons(body, overture.LAYER):
+        if properties.get("is_underground") in (True, 1):
+            continue
+        clipped = osm_buildings.clip_rings(rings)
+        if not clipped:
+            continue
+        height = buildings_model.clean_height(properties.get("height"))
+        low = buildings_model.clean_height(properties.get("min_height"))
+        rows.append((
+            tuple(osm_buildings.to_lonlat(ring, x, y, z) for ring in clipped), _or_nan(height),
+            _NAN if height is None else (low if low is not None and low < height else 0.0),
+            _or_nan(buildings_model.clean_height(properties.get("num_floors"))),
+        ))
+    return rows
 
 
 def _load_packed(path: Path) -> Packed | None:
     """A kept tile of footprints; None (and the file dropped) when it does not read."""
     try:
         with np.load(path) as kept:
-            points, sizes, per = (np.asarray(kept[name]) for name in ("p", "r", "b"))
-        if points.ndim != 2 or points.shape[1] != 2 or sizes.sum() != len(points) or per.sum() != len(sizes):
+            points, sizes, per, tall = (np.asarray(kept[name]) for name in ("p", "r", "b", "t"))
+        if points.ndim != 2 or points.shape[1] != 2 or sizes.sum() != len(points) or per.sum() != len(sizes) \
+                or tall.shape != (len(per), 3):
             raise ValueError("a footprint tile that does not add up")
     except _UNREADABLE:
         _drop(path)
         return None
-    return points.astype(np.float64), sizes.astype(np.int32), per.astype(np.int32)
+    return points.astype(np.float64), sizes.astype(np.int32), per.astype(np.int32), tall.astype(np.float32)
 
 
 def _read_overture(key: Key, reading: _Reading) -> Packed:
@@ -577,11 +774,14 @@ def _read_overture(key: Key, reading: _Reading) -> Packed:
             rows = None
         found = buildings_model.from_rows(rows.get("rows") if isinstance(rows, dict) else None)
         if found is not None:
-            packed = _pack(found)
-            _keep_npz(path, p=packed[0], r=packed[1], b=packed[2])
+            packed = _pack(_rows_of(found))
+            if not reading.disk_only:
+                _keep_npz(path, p=packed[0], r=packed[1], b=packed[2], t=packed[3])
             return packed
-    packed = _pack(overture.fetch_tile(*key))
-    _keep_npz(path, p=packed[0], r=packed[1], b=packed[2])
+    if reading.disk_only:
+        raise _NotKept()
+    packed = _pack(_overture_fetch(*key))
+    _keep_npz(path, p=packed[0], r=packed[1], b=packed[2], t=packed[3])
     try:
         reading.count(path.stat().st_size)
     except OSError:
@@ -701,6 +901,8 @@ def _read_base(key: Key, reading: _Reading) -> Infrastructure | None:
             return {"points": kept["points"], "lines": kept["lines"]}
         except (*_UNREADABLE, AttributeError, TypeError):
             _drop(path)
+    if reading.disk_only:
+        raise _NotKept()
     try:
         body = _base_fetch(*key)
     except _TooDense:
@@ -794,6 +996,8 @@ def _read_worldcover(key: tuple[Any, ...], reading: _Reading) -> np.ndarray | No
             return block
         except _UNREADABLE:
             _drop(path)
+    if reading.disk_only:
+        raise _NotKept()
     fetched = _worldcover_fetch(name, row, column, reading)
     if fetched is None:
         _write(_absent_path(name), b"")
@@ -807,6 +1011,7 @@ class _Got:
     job: _Job
     value: Any = None
     error: str | None = None
+    not_kept: bool = False
 
 
 def _read_job(job: _Job, reading: _Reading) -> _Got:
@@ -819,6 +1024,8 @@ def _read_job(job: _Job, reading: _Reading) -> _Got:
         if job.source == "base":
             return _Got(job, _read_base(job.key, reading))
         return _Got(job, _read_worldcover(job.key, reading))
+    except _NotKept:
+        return _Got(job, error="not on the disk", not_kept=True)
     except Exception as exc:  # any failure is the same "not this tile" for the build
         logger.info("landmarks: %s tile %s: %s", job.source, job.key, exc)
         return _Got(job, error=str(exc) or type(exc).__name__)
@@ -829,7 +1036,7 @@ def _read_job(job: _Job, reading: _Reading) -> _Got:
 
 class Painter:
     """Lines and outlines in a tile's own fractions, or in degrees, drawn on a grid's cells: each cell
-    `SUPERSAMPLE` pixels a side on a patch round the tile, then averaged into the share it holds. The stack
+    `supersample` pixels a side on a patch round the tile, then averaged into the share it holds. The stack
     is laid with it, and so is a tag a clue asks for (`tags.py`)."""
 
     #: cv2 draws the painter's pixels in eighths: what `split` and `on_patch` give are drawn with this shift.
@@ -913,7 +1120,7 @@ class Painter:
 class _Build(Painter):
     """One area's stack, laid tile by tile on the thread that builds it."""
 
-    def __init__(self, plan: _Plan, record: _Record, generation: int, cancel: threading.Event) -> None:
+    def __init__(self, plan: _Plan, record: _Record | None, generation: int, cancel: threading.Event) -> None:
         super().__init__(plan.grid, plan.detail_box)
         self.plan, self.record, self.generation, self.cancel = plan, record, generation, cancel
         grid = self.grid
@@ -923,22 +1130,29 @@ class _Build(Painter):
         self.origin = {kind: np.zeros(shape, dtype=np.uint8) for kind in plan.kinds}
         self.osm_read = np.zeros(shape, dtype=bool)
         self.base_read = np.zeros(shape, dtype=bool)
+        self.overture_cells = np.zeros(shape, dtype=bool)
         self.counts = np.zeros((5, *shape), dtype=np.uint16)  # WorldCover pixels, all then by class
+        # OpenStreetMap's share of the buildings is counted on zoom 14 tiles only: coarser ones drop the
+        # small buildings
         self.covers = {
             job.key: coverage.TileCover(job.key, _tile_box(job.key), self.cells(_tile_box(job.key)),
                                         near=job.key in plan.overture_keys)
-            for job in plan.jobs if job.source == "osm"
+            for job in plan.jobs if job.source == "osm" and plan.detail_zoom == DETAIL_ZOOM
         }
         self.points: dict[str, list[tuple[float, float, int]]] = {kind: [] for kind in g.POINT_KINDS}
         self.footprints: list[np.ndarray] = []
-        self.osm_footprints: dict[Key, list[np.ndarray]] = {}
+        self.tall: list[tuple[float, float, float]] = []  # each footprint's height, starting level, floors
+        self.osm_footprints: dict[Key, list[tuple[np.ndarray, tuple[float, float, float]]]] = {}
         self.overture_read: set[Key] = set()
         self.parcels: list[np.ndarray] = []
+        self.lines: dict[str, list[np.ndarray]] = {}
+        self.line_points = 0
         self.credits: list[str] = []
         self.ok: Counter[str] = Counter()
         self.failed: Counter[str] = Counter()
         self.streak: Counter[str] = Counter()
         self.given_up: set[str] = set()
+        self.not_kept: Counter[str] = Counter()
         self.dense = 0
 
     def _merge(self, kind: str, canvas: np.ndarray, rect: tuple[int, int, int, int], ss: int, code: int,
@@ -974,7 +1188,7 @@ class _Build(Painter):
         rect = self.patch(box)
         if rect is None:
             return
-        ss = SUPERSAMPLE[key[0]]
+        ss = supersample(key[0], self.grid.res_m)
         px_m = self.grid.res_m / ss
         strokes: dict[tuple[str, int], list[list[tuple[float, float]]]] = {}
 
@@ -1010,6 +1224,7 @@ class _Build(Painter):
                 if not far:
                     fields.append(rings[0])
         buildings: list[list[list[tuple[float, float]]]] = []
+        tall: list[tuple[float, float, float]] = []
         if not far:
             for rings, properties in mvt.read_polygons(body, "building"):
                 if properties.get("hide_3d") in (True, 1):
@@ -1017,6 +1232,7 @@ class _Build(Painter):
                 clipped = osm_buildings.clip_rings(rings)
                 if clipped:
                     buildings.append(clipped)
+                    tall.append(_osm_tall(properties))
 
         canvases: dict[str, np.ndarray] = {}
 
@@ -1026,13 +1242,24 @@ class _Build(Painter):
             return canvases[kind]
 
         for (kind, thickness), lines in strokes.items():
-            pixels, _ = self.split(lines, key, rect, ss)
+            pixels, metres = self.split(lines, key, rect, ss)
             cv2.polylines(canvas(kind), pixels, False, 255, thickness, cv2.LINE_8, _SHIFT)
+            if not far and self.line_points < MAX_LINE_POINTS:
+                # the centrelines too, where the map's junctions are told (`score._crossings`)
+                kept = self.lines.setdefault(kind, [])
+                for part in metres:
+                    if len(part) >= 2:
+                        kept.append(part.astype(np.float32))
+                        self.line_points += len(part)
+                if self.line_points >= MAX_LINE_POINTS:
+                    # past the most kept, the next tiles' lines would be missing: none are kept, so the
+                    # junctions are told on the cells everywhere rather than only where lines were kept
+                    self.lines.clear()
         for kind, polygons in fills.items():
             if kind in self.kinds:
                 self.fill(canvas(kind), polygons, key, rect, ss)
         if buildings:
-            count = self._osm_buildings(key, buildings, rect, ss,
+            count = self._osm_buildings(key, buildings, tall, rect, ss,
                                         canvas("buildings") if "buildings" in self.kinds else None)
             if cover is not None:
                 cover.osm = count
@@ -1055,7 +1282,8 @@ class _Build(Painter):
                     self.points["worship"].append((float(px), float(py), OSM))
 
     def _osm_buildings(self, key: Key, buildings: list[list[list[tuple[float, float]]]],
-                       rect: tuple[int, int, int, int], ss: int, target: np.ndarray | None) -> int:
+                       tall: list[tuple[float, float, float]], rect: tuple[int, int, int, int], ss: int,
+                       target: np.ndarray | None) -> int:
         """OpenStreetMap's buildings in a tile: drawn when the kind is read, counted for `coverage`, and
         their footprints kept aside until Overture's come in (or do not)."""
         if target is not None:
@@ -1066,43 +1294,47 @@ class _Build(Painter):
         # Overture's footprints, where it is read, hold OpenStreetMap's: these wait for it there
         aside = key in self.plan.overture_keys
         keep = target is not None and key not in self.overture_read
-        for outline in outlines:
+        for outline, said in zip(outlines, tall):
             area = _area_m2(outline)
             if area < buildings_model.MIN_AREA:
                 continue
             count += 1
             if keep and area >= FOOTPRINT_MIN_M2:
                 if aside:
-                    self.osm_footprints.setdefault(key, []).append(outline.astype(np.float32))
+                    self.osm_footprints.setdefault(key, []).append((outline.astype(np.float32), said))
                 elif len(self.footprints) < MAX_FOOTPRINTS:
                     self.footprints.append(outline.astype(np.float32))
+                    self.tall.append(said)
         return count
 
     # -- Overture and WorldCover
 
     def _overture(self, key: Key, packed: Packed) -> None:
-        points, sizes, per = packed
+        points, sizes, per, tall = packed
         cover = self.covers.get(key)
         if cover is not None:
             cover.all = len(per)
         self.overture_read.add(key)
+        self._mark(self.overture_cells, _tile_box(key))
         self.osm_footprints.pop(key, None)
         if "buildings" not in self.kinds or not len(per):
             return
         rect = self.patch(_tile_box(key))
         if rect is None:
             return
-        ss = SUPERSAMPLE[DETAIL_ZOOM]
+        ss = supersample(DETAIL_ZOOM, self.grid.res_m)
         canvas = np.zeros(((rect[1] - rect[0]) * ss, (rect[3] - rect[2]) * ss), dtype=np.uint8)
         pixels, metres = self.on_patch(points[:, 1], points[:, 0], rect, ss)
         cuts = np.cumsum(sizes)[:-1]
         rings_px, rings_m = np.split(pixels, cuts), np.split(metres, cuts)
         at = 0
-        for count in per.tolist():
+        for i, count in enumerate(per.tolist()):
             cv2.fillPoly(canvas, rings_px[at:at + count], 255, cv2.LINE_8, _SHIFT)
             outline = rings_m[at]
             if len(self.footprints) < MAX_FOOTPRINTS and _area_m2(outline) >= FOOTPRINT_MIN_M2:
                 self.footprints.append(outline.astype(np.float32))
+                h, low, floors = tall[i].tolist()
+                self.tall.append((h, low, floors))
             at += count
         self._merge("buildings", canvas, rect, ss, OVERTURE)
 
@@ -1149,6 +1381,8 @@ class _Build(Painter):
     # -- the whole area
 
     def _progress(self, done: int = 0, missing: list[str] | None = None) -> None:
+        if self.record is None:  # a window, laid while it is asked
+            return
         with _lock:
             if self.record.generation != self.generation:
                 return
@@ -1177,6 +1411,10 @@ class _Build(Painter):
                     _drop(_osm_path(job.key))  # read again next time rather than kept broken
         # counted by what the analyst is told: both of OpenStreetMap's rings ask the same host
         label = LABELS[job.source]
+        if got.not_kept:
+            self.not_kept[label] += 1
+            self._progress(1, self.missing())
+            return
         if got.error is not None:
             self.failed[label] += 1
             self.streak[label] += 1
@@ -1196,10 +1434,12 @@ class _Build(Painter):
         part = {label: self.ok[label] > 0 for label in self.failed}
         if self.dense:
             part[LABELS["base"]] = True
-        return [f"{label} (part of the area)" if some else label for label, some in part.items()]
+        said = [f"{label} (part of the area)" if some else label for label, some in part.items()]
+        return said + [f"{label} (not on the disk)" for label in self.not_kept]
 
-    def run(self, pool: ThreadPoolExecutor, reading: _Reading) -> g.MapStack:
-        """Read every tile, `WINDOW` ahead of the one being laid, in the plan's order; then finish."""
+    def run(self, pool: ThreadPoolExecutor | None, reading: _Reading) -> g.MapStack:
+        """Read every tile, `WINDOW` ahead of the one being laid, in the plan's order; then finish. With no
+        pool, each is read on this thread (a window: its tiles come off the disk)."""
         pending: deque[Future[_Got]] = deque()
         try:
             for job in self.plan.jobs:
@@ -1207,6 +1447,9 @@ class _Build(Painter):
                     raise _Cancelled()
                 if LABELS[job.source] in self.given_up:
                     self._progress(1)
+                    continue
+                if pool is None:
+                    self._apply(_read_job(job, reading))
                     continue
                 pending.append(pool.submit(_read_job, job, reading))
                 while len(pending) >= WINDOW:
@@ -1267,12 +1510,17 @@ class _Build(Painter):
             self.origin[kind][ri, ci] = found[:, 2].astype(np.uint8)
             points[kind] = found[:, :2].copy()
 
-        for key, outlines in self.osm_footprints.items():
+        for key, aside in self.osm_footprints.items():
             if key not in self.overture_read:
-                self.footprints.extend(outlines[:max(0, MAX_FOOTPRINTS - len(self.footprints))])
+                for outline, said in aside[:max(0, MAX_FOOTPRINTS - len(self.footprints))]:
+                    self.footprints.append(outline)
+                    self.tall.append(said)
+        tall = np.array(self.tall, dtype=np.float32).reshape(-1, 3)
 
-        reads = coverage.Reads(osm=self.osm_read, worldcover=worldcover, base=self.base_read, detail=self.detail)
-        known = coverage.known_layers(shape, self.plan.kinds, list(self.covers.values()), reads)
+        reads = coverage.Reads(osm=self.osm_read, worldcover=worldcover, base=self.base_read, detail=self.detail,
+                               overture=self.overture_cells)
+        known = coverage.known_layers(shape, self.plan.kinds, list(self.covers.values()), reads,
+                                      detail_zoom=self.plan.detail_zoom)
         zeros = np.zeros(shape, dtype=np.float32)
         nothing = np.zeros(shape, dtype=np.uint8)
         presence, origin = dict(self.presence), dict(self.origin)
@@ -1284,8 +1532,24 @@ class _Build(Painter):
                 array.setflags(write=False)
         return g.MapStack(
             grid=grid, presence=presence, known=known, origin=origin, points=points,
-            footprints=self.footprints, parcels=self.parcels, credits=list(self.credits), missing=self.missing(),
+            footprints=self.footprints, parcels=self.parcels, lines=self.lines, credits=list(self.credits),
+            missing=self.missing(),
+            dropped=frozenset(self.plan.lost),
+            footprint_height_m=tall[:, 0].copy(), footprint_min_height_m=tall[:, 1].copy(),
+            footprint_floors=tall[:, 2].copy(),
         )
+
+
+def _osm_tall(properties: dict[str, mvt.Value]) -> tuple[float, float, float]:
+    """A tile building's height and starting level (OpenMapTiles' `render_height`, whose 5 m is its fill
+    for a building with no height said: unknown), and no floors (the tiles keep none)."""
+    raw = properties.get("render_height")
+    height = None if raw is None or raw == osm_buildings.NO_HEIGHT else buildings_model.clean_height(raw)
+    if height is None:
+        return _NAN, _NAN, _NAN
+    low = properties.get("render_min_height")
+    start = float(low) if isinstance(low, int | float) and not isinstance(low, bool) and 0 < low < height else 0.0
+    return height, start, _NAN
 
 
 def _area_m2(outline: np.ndarray) -> float:
@@ -1322,37 +1586,140 @@ _build_lock = threading.Lock()
 _pool: ThreadPoolExecutor | None = None
 
 
-def estimate(area: Sequence[tuple[float, float]], kinds: Sequence[str]) -> dict[str, Any]:
-    """How much an area's map is, before any of it is read: the tiles, how many are on the disk already,
-    and about how many MB the rest weigh. Reads the disk only. Raises ValueError on a malformed area."""
-    plan = _plan(area, kinds)
-    if plan.reason is not None:
-        return {"tiles": plan.tiles, "cached": 0, "megabytes": 0.0, "too_big": True, "reason": plan.reason}
-    cached = 0
-    megabytes = 0.0
+def _needs(kinds: Sequence[str] = (), reach_m: float | None = None, tags: Sequence[str] = (),
+           clues: Sequence[g.Clue] = (), items: Sequence[Any] = (), radius_m: float | None = None,
+           pairs: Sequence[Any] = (), camera: Any = None) -> tuple[list[str], float | None, list[str]]:
+    """The kinds, the reach and the tags a set of clues (or a pattern's items) ask, with any said outright.
+
+    A clue's reach is the search's own rule (`score.reach_of`), a shape drawn on the photo laid as far out
+    as the lenses and eye heights the search will try for `camera` (`score.Camera`) take it
+    (`score.scale_of`), so the map is read as far as the search will look; a pattern's is its radius and
+    widest pair (`pattern.reach_of`). With neither clues nor a reach, the widest margin is read.
+    """
+    asked = list(dict.fromkeys([*kinds, *(c.kind for c in clues), *(i.kind for i in items)]))
+    named = list(dict.fromkeys([*tags, *(c.tag for c in clues if c.tag), *(i.tag for i in items if i.tag)]))
+    if reach_m is not None and not math.isfinite(reach_m):
+        raise ValueError("a reach must be a number of metres")
+    reaches = [] if reach_m is None else [float(reach_m)]
+    if clues:
+        from . import score  # it reads this module
+
+        reaches.append(score.reach_of(list(clues), scale=score.scale_of(camera)))
+    if items:
+        from . import pattern  # it reads this module
+
+        reaches.append(pattern.reach_of(FAR_MARGIN_M if radius_m is None else float(radius_m), list(pairs)))
+    reaches = [reach for reach in reaches if reach > 0]
+    return asked, (max(reaches) if reaches else None), named
+
+
+def _costs(plan: _Plan) -> tuple[int, float, dict[str, dict[str, Any]]]:
+    """The tiles on the disk already, the MB the rest weigh, and both by source as `estimate` names them."""
+    cached, megabytes = 0, 0.0
+    sources: dict[str, dict[str, Any]] = {}
     for job in plan.jobs:
+        name = SOURCE_NAMES[job.source]
+        entry = sources.setdefault(name, {"label": LABELS[job.source], "tiles": 0, "cached": 0, "megabytes": 0.0})
+        entry["tiles"] += 1
         if _cached(job):
             cached += 1
+            entry["cached"] += 1
         else:
             megabytes += TILE_MB[job.source]
+            entry["megabytes"] += TILE_MB[job.source]
+    for entry in sources.values():
+        entry["megabytes"] = round(entry["megabytes"], 1)
+    return cached, megabytes, sources
+
+
+def _covers(loaded: _Plan, wanted: _Plan) -> bool:
+    """Whether an area read for `loaded` holds everything `wanted` asks."""
+    return (set(wanted.kinds) <= set(loaded.kinds) and wanted.reach_m <= loaded.reach_m + 1e-6
+            and wanted.sources <= loaded.sources and _area_key(loaded)[0] == _area_key(wanted)[0])
+
+
+def _lacks(record: _Record, plan: _Plan, megabytes: float) -> dict[str, Any]:
+    """What an area loaded for `record` lacks for `plan`: kinds, reach, tags (Overture's base theme, or a
+    country pack not on the disk), and the MB that reading them takes."""
+    from . import pack  # it reads this module
+
+    loaded = record.plan
+    kinds = [kind for kind in plan.kinds if kind not in loaded.kinds]
+    reach = plan.reach_m if plan.reach_m > loaded.reach_m + 1e-6 else None
+    tags: list[dict[str, Any]] = []
+    packs: list[dict[str, Any]] | None = None
+    for tag in plan.tags:
+        need = _tag_needs(tag)
+        if need == "base" and "base" not in loaded.sources:
+            tags.append({"tag": tag, "needs": "overture_base"})
+        elif need == "pack":
+            if packs is None:
+                packs = pack.lookup(list(plan.area))["packs"]
+            if not any(entry.get("state") == "kept" for entry in packs):
+                tags.append({"tag": tag, "needs": "pack", "pack": pack.offer(list(plan.area))})
+    more = bool(kinds or reach is not None or any(t["needs"] != "pack" for t in tags))
+    return {"kinds": kinds, "reach_m": reach, "tags": tags, "any": bool(more or tags),
+            "megabytes": round(megabytes, 1) if more else 0.0}
+
+
+def estimate(area: Sequence[tuple[float, float]], kinds: Sequence[str] = (), reach_m: float | None = None,
+             tags: Sequence[str] = (), prepared: str | None = None, *, clues: Sequence[g.Clue] = (),
+             items: Sequence[Any] = (), radius_m: float | None = None, pairs: Sequence[Any] = (),
+             camera: Any = None) -> dict[str, Any]:
+    """How much an area's map is for these clues, before any of it is read. Reads the disk only.
+
+    `tiles`, `cached` and `megabytes` (what the rest weighs) in all and by source (`sources`); the cell
+    (`res_m`), the margin (`reach_m`), the detail ring (`detail_m`, read at `detail_zoom`) and what a big
+    area's coarser detail leaves out (`lost`, kind: words). Given the id of an area loaded already,
+    `lacks` says what it lacks for these clues and what reading that takes (None for an id unknown, or
+    loaded over another area). Raises ValueError on a malformed area, kind or reach.
+    """
+    asked, reach, named = _needs(kinds, reach_m, tags, clues, items, radius_m, pairs, camera)
+    plan = _plan(area, asked, reach, named)
+    said: dict[str, Any] = {
+        "res_m": plan.grid.res_m, "reach_m": plan.reach_m, "detail_m": plan.detail_m,
+        "detail_zoom": plan.detail_zoom, "lost": plan.lost, "lacks": None,
+    }
+    if plan.reason is not None:
+        return {"tiles": plan.tiles, "cached": 0, "megabytes": 0.0, "too_big": True, "reason": plan.reason,
+                "sources": {}, **said}
+    cached, megabytes, sources = _costs(plan)
+    if prepared is not None:
+        with _lock:
+            record = _records.get(prepared)
+        if record is not None and _area_key(record.plan)[0] == _area_key(plan)[0]:
+            said["lacks"] = _lacks(record, plan, megabytes)
     return {"tiles": len(plan.jobs), "cached": cached, "megabytes": round(megabytes, 1), "too_big": False,
-            "reason": None}
+            "reason": None, "sources": sources, **said}
 
 
 def _area_key(plan: _Plan) -> tuple[Any, ...]:
-    return tuple((round(lat, 7), round(lon, 7)) for lat, lon in plan.area), plan.kinds
+    return tuple((round(lat, 7), round(lon, 7)) for lat, lon in plan.area), plan.kinds, round(plan.reach_m), \
+        plan.sources
 
 
-def prepare(area: Sequence[tuple[float, float]], kinds: Sequence[str]) -> str:
-    """Start reading an area's map in the background; its id. The same area and kinds give the same id,
-    read again only when its stack has left memory, failed or was cancelled (afresh each time). Raises
-    ValueError on a malformed area or one too big (the reason `estimate` gives)."""
-    plan = _plan(area, kinds)
+def prepare(area: Sequence[tuple[float, float]], kinds: Sequence[str] = (), reach_m: float | None = None,
+            tags: Sequence[str] = (), *, clues: Sequence[g.Clue] = (), items: Sequence[Any] = (),
+            radius_m: float | None = None, pairs: Sequence[Any] = (), camera: Any = None) -> str:
+    """Start reading an area's map for these clues in the background; its id.
+
+    An area read (or being read) already for everything these clues ask gives its own id back, read again
+    only once its stack has left memory, failed or was cancelled (afresh each time). Otherwise the area is
+    read for what they ask: the tiles on the disk already are not asked again, so a clue that needs more
+    costs only what it adds. Raises ValueError on a malformed area or one too big (`estimate`'s reason).
+    """
+    asked, reach, named = _needs(kinds, reach_m, tags, clues, items, radius_m, pairs, camera)
+    plan = _plan(area, asked, reach, named)
     if plan.reason is not None:
         raise ValueError(plan.reason)
     key = _area_key(plan)
     with _lock:
-        record = next((r for r in _records.values() if r.key == key), None)
+        record = next((r for r in reversed(_records.values()) if r.key == key), None)
+        if record is None:
+            # an area read for more holds what these clues ask
+            record = next((r for r in reversed(_records.values()) if _covers(r.plan, plan) and (
+                r.state == "running" and r.thread is not None and r.thread.is_alive()
+                or r.state == "done" and r.stack is not None)), None)
         if record is not None:
             _records.move_to_end(record.id)
             alive = record.thread is not None and record.thread.is_alive()
@@ -1420,7 +1787,7 @@ def _fail(record: _Record, generation: int, reason: str) -> None:
 def _lay(record: _Record, generation: int, cancel: threading.Event) -> None:
     global _pool
     with _lock:
-        _make_room()
+        _make_room(record.plan)
         if _pool is None:
             _pool = ThreadPoolExecutor(max_workers=PARALLEL, thread_name_prefix="landmarks")
         pool = _pool
@@ -1430,9 +1797,7 @@ def _lay(record: _Record, generation: int, cancel: threading.Event) -> None:
         if record.generation == generation:
             record.build = build
     stack = build.run(pool, _Reading(_counter(record, generation)))
-    far = [kind for kind in plan.kinds if kind in coverage.FAR_NAMES]
-    says = coverage.say(list(build.covers.values()), overture_asked=bool(plan.overture_keys),
-                        far_kinds=far, far_km=DETAIL_MARGIN_M / 1000)
+    says = _says(plan, list(build.covers.values()))
     coverage.remember(stack, says)
     with _lock:
         if record.generation != generation or cancel.is_set():
@@ -1446,19 +1811,38 @@ def _lay(record: _Record, generation: int, cancel: threading.Event) -> None:
         _trim()
 
 
-def _make_room() -> None:
-    """Called with the lock held, before a build: what memory keeps, with the stack being made, stays
-    within `STACKS_KEPT`."""
+def _says(plan: _Plan, covers: list[coverage.TileCover]) -> list[str]:
+    far = [kind for kind in plan.kinds if kind in coverage.FAR_NAMES] if plan.reach_m > plan.detail_m else []
+    return coverage.say(covers, overture_asked=bool(plan.overture_keys), far_kinds=far,
+                        far_km=round(plan.detail_m / 1000, 1), lost=plan.lost)
+
+
+def _let_go(keep: int, room: int) -> None:
+    """Called with the lock held: the oldest stacks leave memory until at most `keep` stay and they take
+    no more than `room` bytes."""
     kept = [r for r in _records.values() if r.stack is not None]
-    for record in kept[:max(0, len(kept) - (STACKS_KEPT - 1))]:
+    total = sum(r.plan.nbytes for r in kept)
+    for record in kept:
+        if len(kept) <= keep and total <= room:
+            break
         record.stack = None
+        kept = kept[1:]
+        total -= record.plan.nbytes
+    if _windows:
+        _windows.clear()  # a window holds its area's tiles read again: it goes with the memory it shares
+
+
+def _make_room(plan: _Plan | None = None) -> None:
+    """Called with the lock held, before a build: what memory keeps, with the stack being made, stays
+    within `STACKS_KEPT` and `KEPT_BYTES`."""
+    _let_go(STACKS_KEPT - 1, KEPT_BYTES - (0 if plan is None else plan.nbytes))
 
 
 def _trim() -> None:
     """Called with the lock held: the oldest stacks leave memory, then the oldest records."""
     kept = [r for r in _records.values() if r.stack is not None]
-    for record in kept[:max(0, len(kept) - STACKS_KEPT)]:
-        record.stack = None
+    if len(kept) > STACKS_KEPT or sum(r.plan.nbytes for r in kept) > KEPT_BYTES:
+        _let_go(STACKS_KEPT, KEPT_BYTES)
     for record in list(_records.values()):
         if len(_records) <= RECORDS_KEPT:
             break
@@ -1471,10 +1855,12 @@ def status(prepared_id: str) -> dict[str, Any]:
     (None otherwise). KeyError on an unknown id."""
     with _lock:
         record = _records[prepared_id]
+        plan = record.plan
         return {
-            "id": record.id, "state": record.state, "tiles": len(record.plan.jobs), "done": record.done,
+            "id": record.id, "state": record.state, "tiles": len(plan.jobs), "done": record.done,
             "megabytes": round(record.received / 1e6, 1), "missing": list(record.missing),
-            "reason": record.reason,
+            "reason": record.reason, "kinds": list(plan.kinds), "reach_m": plan.reach_m,
+            "res_m": plan.grid.res_m, "detail_zoom": plan.detail_zoom, "lost": plan.lost,
         }
 
 
@@ -1501,8 +1887,9 @@ def stack(prepared_id: str) -> g.MapStack | None:
 @dataclass(frozen=True)
 class AreaTiles:
     """What a read area was laid from, for the tags a clue asks (`tags.py`): its grid, its detail ring's box
-    and the tiles of each ring, OpenFreeMap's at zoom 14 then 12, Overture's infrastructure at 13.
-    `generation` changes each time the area is read again."""
+    and the tiles of each ring, OpenFreeMap's at `detail_zoom` (14 unless the area is big) then 12,
+    Overture's infrastructure at 13. `detail_m` is how far the detail ring reaches past the area, `reach_m`
+    how far the map was read. `generation` changes each time the area is read again."""
 
     grid: g.Grid
     detail_box: Box
@@ -1510,6 +1897,9 @@ class AreaTiles:
     far: tuple[Key, ...]
     base: tuple[Key, ...]
     generation: int
+    detail_m: float = DETAIL_MARGIN_M
+    detail_zoom: int = DETAIL_ZOOM
+    reach_m: float = FAR_MARGIN_M
 
 
 def area_tiles(prepared_id: str) -> AreaTiles | None:
@@ -1523,7 +1913,8 @@ def area_tiles(prepared_id: str) -> AreaTiles | None:
     def keys(source: str) -> tuple[Key, ...]:
         return tuple(job.key for job in plan.jobs if job.source == source)
 
-    return AreaTiles(plan.grid, plan.detail_box, keys("osm"), keys("osm-far"), keys("base"), generation)
+    return AreaTiles(plan.grid, plan.detail_box, keys("osm"), keys("osm-far"), keys("base"), generation,
+                     plan.detail_m, plan.detail_zoom, plan.reach_m)
 
 
 def kept_openfreemap(key: Key) -> bytes | None:
@@ -1537,6 +1928,67 @@ def kept_openfreemap(key: Key) -> bytes | None:
         return gzip.decompress(kept) if kept else None
     except _UNREADABLE:
         return None
+
+
+#: What the windows kept for their identity may take together; they go when a stack leaves memory too.
+WINDOWS_BYTES = 250_000_000
+_windows: OrderedDict[tuple[Any, ...], tuple[g.MapStack, int]] = OrderedDict()
+
+
+def window(prepared_id: str, box: Box, res_m: float = RES_M) -> g.MapStack | None:
+    """A read area's map over a window (south, west, north, east), laid again from the tiles on the disk
+    at `res_m`: for the fine rescore round a coarse search's survivors.
+
+    Never asks the network: None when a tile the window needs is not on the disk (or the id is unknown, or
+    not read yet), and the caller reads the area's own stack instead. Its grid is in the area's own frame
+    (same middle, metres comparable), snapped to `res_m` and clipped to the area's grid; its kinds,
+    `known`, `origin`, points, footprints and `dropped` are laid as `prepare` lays them. The same
+    (area, box, res) gives the same stack while it is kept (`WINDOWS_BYTES`). Safe from any thread.
+    ValueError for a window past `WINDOW_CELLS_MAX` cells or off the area.
+    """
+    if not math.isfinite(res_m) or res_m <= 0:
+        raise ValueError("a window's cell must be a number of metres")
+    with _lock:
+        record = _records.get(prepared_id)
+        if record is None or record.state != "done":
+            return None
+        plan, generation, says = record.plan, record.generation, list(record.says)
+    key = (prepared_id, generation, tuple(round(v, 7) for v in box), round(float(res_m), 3))
+    with _lock:
+        kept = _windows.get(key)
+        if kept is not None:
+            _windows.move_to_end(key)
+            return kept[0]
+    base = plan.grid
+    south, west, north, east = box
+    xs, ys = base.xy(np.array([south, north]), np.array([west, east]))
+    x0, x1 = max(float(xs.min()), base.x0), min(float(xs.max()), base.x0 + base.width * base.res_m)
+    y0, y1 = max(float(ys.min()), base.y0), min(float(ys.max()), base.top)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError("the window is off the area's map")
+    x0 = base.x0 + math.floor((x0 - base.x0) / res_m) * res_m
+    y0 = base.y0 + math.floor((y0 - base.y0) / res_m) * res_m
+    width, height = math.ceil((x1 - x0) / res_m - 1e-9), math.ceil((y1 - y0) / res_m - 1e-9)
+    if width * height > WINDOW_CELLS_MAX:
+        raise ValueError(f"a window holds at most {WINDOW_CELLS_MAX} cells")
+    grid = g.Grid(base.lat0, base.lon0, float(res_m), x0, y0, width, height)
+    bounds = grid.bounds()
+    jobs = [job for job in plan.jobs if _meets(_job_box(job), bounds)]
+    sub = _Plan(plan.area, plan.kinds, grid, plan.detail_box, jobs, plan.overture_keys, tiles=len(jobs),
+                reach_m=plan.reach_m, detail_m=plan.detail_m, detail_zoom=plan.detail_zoom, sources=plan.sources,
+                tags=plan.tags)
+    build = _Build(sub, None, 0, threading.Event())
+    laid = build.run(None, _Reading(lambda _size: None, disk_only=True))
+    if build.not_kept:
+        return None
+    coverage.remember(laid, says)
+    size = sum(a.nbytes for layers in (laid.presence, laid.known, laid.origin)
+               for a in {id(a): a for a in layers.values()}.values())
+    with _lock:
+        _windows[key] = (laid, size)
+        while sum(nbytes for _stack, nbytes in _windows.values()) > WINDOWS_BYTES and len(_windows) > 1:
+            _windows.popitem(last=False)
+    return laid
 
 
 def area_of(prepared_id: str) -> list[tuple[float, float]] | None:
@@ -1574,5 +2026,6 @@ def forget() -> None:
     wait_idle()
     with _lock:
         _records.clear()
+        _windows.clear()
     with _base_lock:
         _base_archive = None

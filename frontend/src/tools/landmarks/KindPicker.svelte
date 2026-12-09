@@ -8,6 +8,10 @@
    * search over the catalogue, grouped, each tag with how many the loaded area holds ("Water tower · 3
    * here"). A tag the area holds a few times tells the most and is marked so; one it holds nowhere is
    * dimmed, since it can only count against every place. The kinds stay the simple way.
+   *
+   * Beside the tags, **Filter** takes an Overpass tag filter (`[shop][name~"^BLA",i]`, a number compared,
+   * a tag missing), checked as it is typed with how many the area holds, and a query pasted from Overpass
+   * Turbo; **Script…** opens the script editor. Things a pasted query named wait at the top (`fromQuery`).
    */
   import { onMount, tick } from 'svelte';
   import Icon from '../../components/Icon.svelte';
@@ -15,6 +19,9 @@
   import { KINDS } from '../../lib/landmarks/clues.js';
   import { countText, GEOMETRY_OF, groupTags, humanTag, rareness, readCatalogue, readCounts, ROWS_MAX, searchTags } from '../../lib/landmarks/tags.js';
   import { cleanTag } from '../../lib/landmarks/draw.js';
+  import { overpassApi } from '../../lib/landmarks/overpass.js';
+  import { itemName } from '../../lib/landmarks/named.js';
+  import QueryPaste from './QueryPaste.svelte';
 
   let {
     /** Where it opens in the pane, pixels: the point clicked. */
@@ -45,10 +52,57 @@
     /** What reads the tags (lib/landmarks/tags.js), handed in by tests. */
     read = { catalogue: readCatalogue, counts: readCounts },
     onpick = () => {},
-    /** A tag picked: its catalogue entry. */
+    /** A tag picked: its catalogue entry; or a filter, a script or a pasted query's thing: `{ kind, filter | query | tag }`. */
     onpicktag = () => {},
     onclose = () => {},
+    /** The search, for a pasted query to fill (state.svelte.js); none hides the paste. */
+    search = null,
+    /** The things a pasted query named, offered first: `{ kind, tag | filter, label }`. */
+    fromQuery = [],
+    /** Asked to open the script editor; none hides it. */
+    onscript = null,
+    /** The routes a filter is checked and counted by, handed in by tests. */
+    filters = overpassApi,
+    /** How long the typing rests before a filter is checked, milliseconds. */
+    waitMs = 300,
   } = $props();
+
+  /** Tags or a filter, in the precise view. */
+  let way = $state('tags');
+  let filterText = $state('');
+  let filterSaid = $state.raw(null);
+  let filterCount = $state.raw(null);
+  let pasting = $state(false);
+  let filterTimer = null;
+  let filterSeq = 0;
+  $effect(() => {
+    const text = filterText.trim();
+    clearTimeout(filterTimer);
+    filterSaid = null;
+    filterCount = null;
+    if (way !== 'filter' || !text) return;
+    filterTimer = setTimeout(async () => {
+      const mine = ++filterSeq;
+      try {
+        const said = await filters.checkFilter(text);
+        if (mine !== filterSeq) return;
+        filterSaid = said;
+        if (said?.ok && prepared) {
+          const counted = await filters.countFilter(prepared, said.filter).catch(() => null);
+          if (mine === filterSeq) filterCount = counted;
+        }
+      } catch (failure) {
+        if (mine === filterSeq) filterSaid = { ok: false, error: failure?.message || 'could not be checked' };
+      }
+    }, waitMs);
+    return () => clearTimeout(filterTimer);
+  });
+  /** A filter that reads, as the picker hands it on: its kind the one it reads as, refused when its shape is not the clue's. */
+  const filterEntry = $derived.by(() => {
+    if (!filterSaid?.ok) return null;
+    const entry = { filter: filterSaid.filter, label: filterSaid.name || filterSaid.filter, kind: filterSaid.kind ?? null, readsAs: filterSaid.kind ?? null, geometry: filterSaid.geometry ?? null };
+    return { ...entry, refused: entry.geometry ? misfit(entry) : '' };
+  });
 
   const W = 268;
   const WIDE = 300;
@@ -154,6 +208,8 @@
       }
       return;
     }
+    // typing in a field (the filter, a pasted query) is the field's own: no digit picks a kind, no letter searches
+    if (event.target?.closest?.('input, textarea, select')) return;
     const n = Number(event.key);
     if (Number.isInteger(n) && n >= 1 && n <= offered.length) {
       event.preventDefault();
@@ -207,12 +263,51 @@
       </button>
     {/each}
   </div>
+  {#if fromQuery.length}
+    <div class="lm-picker-query" role="group" aria-label="From the query pasted">
+      {#each fromQuery as thing, i (i)}
+        <button type="button" class="lm-picker-chip" style:--kind={kindColour(thing.kind)} onclick={() => onpicktag(thing)} title="From the query pasted">
+          <KindGlyph kind={thing.kind} size={12} /><span>{thing.label || itemName(thing, thing.kind)}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if tags}
     {#if !precise}
       <button type="button" class="lm-picker-more" onclick={() => openPrecise()} title="OpenStreetMap’s own words: a water tower, a school, a mosque">
         <Icon name="search" size={12} /><span>More precise…</span><span class="lm-picker-more-say">OSM tags</span>
       </button>
     {:else}
+      <div class="lm-picker-ways" role="tablist" aria-label="How it is named">
+        <button type="button" role="tab" aria-selected={way === 'tags'} class:on={way === 'tags'} onclick={() => (way = 'tags')}>Tags</button>
+        <button type="button" role="tab" aria-selected={way === 'filter'} class:on={way === 'filter'} onclick={() => (way = 'filter')} title="An Overpass tag filter, as Overpass Turbo writes it">Filter</button>
+        {#if onscript}
+          <button type="button" onclick={() => onscript()} title="A whole Overpass query, guided or written by hand">Script…</button>
+        {/if}
+      </div>
+    {/if}
+    {#if precise && way === 'filter'}
+      <div class="lm-picker-filter">
+        <input class="input mono" bind:value={filterText} placeholder={'[shop][name~"^BLA",i]'} aria-label="Overpass filter" spellcheck="false" />
+        {#if filterSaid && !filterSaid.ok}
+          <p class="lm-picker-quiet bad" role="alert">{filterSaid.error}{Number.isFinite(filterSaid.at) ? ` (at ${filterSaid.at + 1})` : ''}</p>
+        {:else if filterEntry}
+          <p class="lm-picker-quiet">{filterSaid.says}</p>
+          {#if filterCount}<p class="lm-picker-quiet">{Number(filterCount.count).toLocaleString('en-US')} in the area{filterCount.note ? ` · ${filterCount.note}` : ''}</p>{/if}
+          {#if filterEntry.refused}<p class="lm-picker-quiet">{filterEntry.refused}.</p>{/if}
+          <button type="button" class="lm-picker-use" disabled={Boolean(filterEntry.refused)} onclick={() => onpicktag(filterEntry)}>Use this filter</button>
+        {:else if !filterText.trim()}
+          <p class="lm-picker-quiet">Tags in brackets, a value, a pattern with ,i, a number compared: [building][height&gt;20].</p>
+        {/if}
+        {#if search}
+          {#if pasting}
+            <QueryPaste {search} api={filters} onclose={() => (pasting = false)} />
+          {:else}
+            <button type="button" class="lm-picker-link" onclick={() => (pasting = true)}>Paste an Overpass query…</button>
+          {/if}
+        {/if}
+      </div>
+    {:else if precise}
       <div class="lm-picker-search">
         <Icon name="search" size={12} />
         <input bind:this={input} bind:value={query} type="search" placeholder="A water tower, or key=value" aria-label="Search OpenStreetMap tags" spellcheck="false" />
@@ -292,6 +387,76 @@
       opacity: 0;
       transform: translateY(var(--motion-shift));
     }
+  }
+  .lm-picker-ways {
+    display: flex;
+    gap: 2px;
+  }
+  .lm-picker-ways button,
+  .lm-picker-use,
+  .lm-picker-link {
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .lm-picker-ways button.on {
+    border-color: var(--border-strong);
+    color: var(--text-1);
+  }
+  .lm-picker-use {
+    justify-self: start;
+    border-color: var(--border-strong);
+    color: var(--text-1);
+  }
+  .lm-picker-use:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .lm-picker-link {
+    justify-self: start;
+    padding: 0;
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+  }
+  .lm-picker-quiet.bad {
+    color: var(--danger);
+  }
+  .lm-picker-filter {
+    display: grid;
+    gap: 6px;
+  }
+  .lm-picker-filter input {
+    width: 100%;
+    height: 28px;
+    font-size: 12px;
+  }
+  .lm-picker-query {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .lm-picker-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid color-mix(in srgb, var(--kind) 45%, var(--border));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .lm-picker-chip :global(svg) {
+    color: var(--kind);
   }
   .lm-picker-head {
     margin: 0 2px;

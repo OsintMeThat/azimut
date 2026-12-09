@@ -28,6 +28,10 @@ def _name(kind: str) -> tuple[str, str, str]:
 def _reads_as(name: str) -> str:
     """The kind a name is read as: a tag's own (`tags.Tag.reads_as`), else the name."""
     entry = tags.described(name) if name not in NAMES and tags.valid(name) else None
+    if entry is None and name not in NAMES and tags.named(name):
+        from . import filters  # filters reads `tags`, which this module reads
+
+        return filters.reads_as(name) or name
     return entry.reads_as if entry is not None else name
 
 
@@ -98,6 +102,26 @@ def mirror(of: int, top: int, places: int, mirrored: int) -> str:
     return f"Mirrored, {many} {label}, against {places} as drawn."
 
 
+def tied(of: int, matched: int, against: int, places: int, shown: int, unread: int = 0) -> str:
+    """One line when the best level holds more places than are given, or places the search read only roughly
+    (`unread`): how many, and which are shown."""
+    if (places <= shown or shown == 0) and not unread:
+        return ""
+    label = f"all {of}" if matched == of else f"{matched} of {of}"
+    held = "with nothing against" if against == 0 else f"with {against} against"
+    rough = f", {unread} of them read only roughly" if unread else ""
+    if places <= shown or shown == 0:
+        return f"{places} place{'' if places == 1 else 's'} {'matches' if places == 1 else 'match'} {label} {held}{rough}."
+    return f"{places} places match {label} {held}{rough}: the {shown} the drawing fits best are shown."
+
+
+def unread(places: int) -> str:
+    """Places the search had no room left to read closely though they could rank as high as the best."""
+    one = places == 1
+    return (f"{places} place{'' if one else 's'} that could rank as high {'was' if one else 'were'} read only "
+            f"roughly, past what one search reads closely: a smaller area reads {'it' if one else 'them'} too.")
+
+
 def _the(kind: str) -> str:
     head = _name(kind)[0]
     return "The " + head[2:] if head.startswith("A ") else "The " + head[0].lower() + head[1:]
@@ -158,8 +182,33 @@ def none_drawn(kind: str, near: float, far: float, *, line: bool = False, bends:
     return f"No {_name(kind)[1]} on the map along {shape}, {reach(near, far)}"
 
 
-def no_junction(kind: str) -> str:
-    """Two drawn lines meet where the map has no such junction."""
+def fitted(fov_deg: float, eye_height_m: float, tied: bool, nearest: bool = True) -> str:
+    """What the search read the lens and the eye's height as, at a place, and whether others fit about as
+    well there and this one is the nearest how the shapes were drawn."""
+    said = f"Read through a lens about {fov_deg:.0f}° wide, the eye about {eye_height_m:g} m up"
+    if tied and nearest:
+        return f"{said}: others fit about as well here, and this one is nearest how it was drawn."
+    if tied:
+        return f"{said}: others fit about as well here, this one a little better."
+    return f"{said}: the one the drawing fits best here."
+
+
+def storeys(count: int, source: str) -> str:
+    """Where a found building's storeys come from: 8 storeys, counted by Overture."""
+    return f"{count} storey{'' if count == 1 else 's'}, counted by {source}"
+
+
+def storeys_from_height(metres: float, count: int, source: str) -> str:
+    """A found building's storeys read off its height: 25 m high by OpenStreetMap, about 7 storeys."""
+    return f"{metres:.0f} m high by {source}, about {count} storey{'' if count == 1 else 's'}"
+
+
+def no_junction(kind: str, meets: bool = True, bends: bool = False) -> str:
+    """Two drawn lines meet, or a drawn line turns, where the map has no such junction or bend."""
+    if bends and not meets:
+        return f"No bend of the {_name(kind)[1]} on the map turning the way it is drawn"
+    if bends:
+        return f"No junction or bend of {_name(kind)[1]}s on the map as they are drawn"
     return f"No junction of {_name(kind)[1]}s on the map where the lines are drawn meeting"
 
 
@@ -190,7 +239,8 @@ PLURALS: dict[str, str] = {
 def unloaded(kind: str) -> str:
     """Towers weren't loaded for this area: load the map data again. A tag the map data holds none of round
     the area: No water towers in the map data round this area: it counts neither way."""
-    if kind not in PLURALS and tags.valid(kind):
-        return f"No {tags.lowered(tags.plural(kind)) if tags.described(kind) else kind} in the map data round this area: it counts neither way."
+    if kind not in PLURALS and tags.named(kind):
+        said = tags.lowered(tags.plural(kind)) if tags.described(kind) or not tags.valid(kind) else kind
+        return f"No {said} in the map data round this area: it counts neither way."
     name = PLURALS.get(kind, kind.capitalize())
     return f"{name} {'wasn' if kind == 'water' else 'weren'}'t loaded for this area: load the map data again."

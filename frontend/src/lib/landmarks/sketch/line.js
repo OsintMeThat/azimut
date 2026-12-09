@@ -44,11 +44,15 @@ const MITRE = 2;
 const ROUND_STEP = 15;
 /** Two lines meet when they come within this many metres of each other at least... */
 const REACH_FLOOR = 2;
-/** ...or this share of the distance from the eye, or of the shorter line, whichever is most... */
+/**
+ * ...or this share of the distance from the eye: a slip of the hand spans more ground the farther out it is.
+ * A long line gets no more: a side road meeting the road under the feet 20 m out leaves it an arm back.
+ */
 const REACH_RANGE = 0.03;
-const REACH_SIZE = 0.03;
 /** ...and never more than this, metres, nor a quarter of the shorter line. */
 const REACH_MOST = 50;
+/** A line running past a junction by less than this share of its distance from the eye overshoots it: no arm. */
+const STUB_SHARE = 0.2;
 /** An end beside another line, running within this many degrees of it, runs alongside it rather than into it. */
 const ALONGSIDE = 20;
 /** Arms of a junction this close to opposite (degrees) run straight through it. */
@@ -329,11 +333,10 @@ function crossing(a, b, c, d) {
 
 const pointsOf = (line) => cleanPoints(Array.isArray(line) ? line : line?.points);
 
-/** How near two lines must come to meet about a point: a few metres, more far out or for long lines. */
+/** How near two lines must come to meet about a point: a few metres, more the farther it stands from the eye. */
 function reachAt(point, shorter, said) {
   if (said > 0) return said;
-  const reach = Math.max(REACH_FLOOR, REACH_RANGE * Math.hypot(point[0], point[1]), REACH_SIZE * shorter);
-  return Math.max(REACH_FLOOR, Math.min(reach, shorter / 4, REACH_MOST));
+  return Math.max(REACH_FLOOR, Math.min(REACH_RANGE * Math.hypot(point[0], point[1]), shorter / 4, REACH_MOST));
 }
 
 /** Where two lines meet or nearly do: their crossings, and each end that stops short of or runs past the other. */
@@ -379,8 +382,10 @@ function armsOf(node, lines, said) {
     const one = lines[line];
     const reach = reachAt(node.at, one.length, said);
     const reachOut = Math.min(one.length / 4, Math.max(3 * reach, 10));
-    const back = s > reach;
-    const ahead = s < one.length - reach;
+    // a line running a little past the junction is the hand overshooting, not an arm
+    const stub = said > 0 ? reach : Math.max(reach, STUB_SHARE * Math.hypot(node.at[0], node.at[1]));
+    const back = s > stub;
+    const ahead = s < one.length - stub;
     if (back || !ahead) arms.push(heading(node.at, pointAlong(one.points, one.along, Math.max(0, s - reachOut))));
     if (ahead || !back) arms.push(heading(node.at, pointAlong(one.points, one.along, Math.min(one.length, s + reachOut))));
   }

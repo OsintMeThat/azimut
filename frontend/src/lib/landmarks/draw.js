@@ -10,14 +10,14 @@
  * stand. It is held as loosely as its `give` says, never tighter than the photo leaves it: a lens or a
  * horizon unsaid widens what a trace can say (sketch `groundGive`).
  */
-import { clueJson as clickJson, clueFromJson as clickFromJson, isDrawn, MAX_CLUES, nextClueId } from './clues.js';
+import { clueJson as clickJson, clueFromJson as clickFromJson, isDrawn, MAX_CLUES, nextClueId, zoomWord } from './clues.js';
 import { sketchFromJson, sketchJson, onEye } from './sketch/clue.js';
 import { cleanGive as sketchGive, GIVE, GIVE_BOUNDS, holdShape, shapeText } from './sketch/edit.js';
 import { cleanHorizon, eyeHeight, EYES as EYE_HEIGHTS, groundGive, groundTrace } from './sketch/ground.js';
 import { simplifyLine, simplifyRing } from './sketch/plane.js';
 import { KIND_FOR_FORM, readStroke, smartShape } from './sketch/stroke.js';
 import { traceToPlan } from './sketch/trace.js';
-import { photoOffset } from '../horizon/find.js';
+import { namedOf, storeysOf } from './named.js';
 import { shapeFor } from './above/pattern.js';
 
 const RAD = Math.PI / 180;
@@ -47,14 +47,69 @@ export const TOOL_HINTS = {
 /** The form a tool draws. */
 export const FORM_OF = { point: 'point', line: 'line', outline: 'polygon' };
 
-/** Where the eye stood, the sketch's heights with what each chip says. */
-const EYE_TITLES = {
-  standing: 'A person standing, eyes 1.6 m up',
-  vehicle: 'From a vehicle, about 2.5 m up',
-  roof: 'From a roof or a balcony, about 8 m up',
-  drone: 'From a drone: type its height',
+/**
+ * Where the eye stood, as cameras the analyst knows: the sketch's heights with what each says, and an eye
+ * whose height is not known, read at a phone's height and searched by the engine. Street View stands for a
+ * dashcam too: higher, and a wide lens (`lens`, the zoom words it ticks).
+ */
+const CAMERAS = {
+  standing: { label: 'Phone', title: 'A phone held by someone standing, 1.6 m up' },
+  vehicle: { label: 'Street View', title: 'Street View or a dashcam: a camera on a car, 2.5 m up, a wide lens', lens: ['wide'] },
+  roof: { label: 'Roof', title: 'From a roof or a balcony, about 8 m up' },
+  drone: { label: 'Drone', title: 'From a drone or anywhere higher: type its height' },
 };
-export const EYES = EYE_HEIGHTS.map((eye) => ({ ...eye, title: EYE_TITLES[eye.id] }));
+export const EYES = [
+  ...EYE_HEIGHTS.map((eye) => ({ ...eye, ...CAMERAS[eye.id] })),
+  { id: 'unknown', label: 'Unknown height', metres: null, title: 'Not known: the search tries heights and keeps the one that fits' },
+];
+const heightText = (metres) => `${Math.round(Number(metres) * 10) / 10} m`;
+
+/**
+ * The eye a height read by the search stands for: the camera whose height it is within a third of, else a
+ * height typed (the drone's chip, which takes any). `{ eye, metres }`.
+ */
+export function eyeFor(metres) {
+  const height = Number(metres);
+  if (!(height > 0)) return { eye: 'standing', metres: null };
+  const near = EYE_HEIGHTS.filter((one) => one.metres).find((one) => Math.abs(height - one.metres) / one.metres <= 1 / 3);
+  return near ? { eye: near.id, metres: null } : { eye: 'drone', metres: Math.round(height * 10) / 10 };
+}
+
+/**
+ * What the search read of the camera at a place, `{ fov_deg, eye_height_m }`, either alone, held to what
+ * can be: null when it says neither.
+ */
+export function cleanFitted(fitted) {
+  const fov = Number(fitted?.fov_deg);
+  const eye = Number(fitted?.eye_height_m);
+  const out = {
+    ...(fov >= 1 && fov <= 179 ? { fov_deg: Math.round(fov) } : {}),
+    ...(eye >= 0.5 && eye <= 1000 ? { eye_height_m: Math.round(eye * 10) / 10 } : {}),
+  };
+  if (!Object.keys(out).length) return null;
+  // the engine's own sentence, and whether other lenses fit about as well there (`tied`)
+  return {
+    ...out,
+    ...(typeof fitted.says === 'string' && fitted.says.trim() ? { says: fitted.says.trim() } : {}),
+    ...(fitted.tied === true ? { tied: true } : {}),
+  };
+}
+
+/**
+ * What the search read of what it was let try (`searched`: `{ lens, eye }`): a lens it did not try is the
+ * one it was given back, no reading, and so is a height. Null when nothing it tried is left.
+ */
+export function fittedFor(fitted, searched = { lens: true, eye: true }) {
+  const said = cleanFitted(fitted);
+  if (!said) return null;
+  const out = { ...(searched.lens && said.fov_deg ? { fov_deg: said.fov_deg } : {}), ...(searched.eye && said.eye_height_m ? { eye_height_m: said.eye_height_m } : {}) };
+  if (!Object.keys(out).length) return null;
+  return { ...out, ...(said.says ? { says: said.says } : {}), ...(said.tied ? { tied: true } : {}) };
+}
+
+/** What the search read, in words: "Lens: about 75°, a phone's ×1", "Height: about 2.5 m". */
+export const fittedLensText = (fitted) => (fitted?.fov_deg ? `Lens: about ${fitted.fov_deg}°, a phone's ${zoomWord(fitted.fov_deg)}` : '');
+export const fittedEyeText = (fitted) => (fitted?.eye_height_m ? `Height: about ${heightText(fitted.eye_height_m)}` : '');
 
 /** A camera as the store keeps it: a horizon or none (level), where the eye stood and its height. */
 export function cleanCamera(camera) {
@@ -207,25 +262,21 @@ export function clueJson(clue, fov, view, { kept = false } = {}) {
   return withFlags(sketchJson({ ...clue, shape: read.shape, give: kept ? clue.give : giveSent(clue.give, read.floor) }), clue);
 }
 
-/** An OpenStreetMap tag as a clue may name it, `key=value` or `key=*` (engine/landmarks/tags.py), or null. */
-export const TAG_PATTERN = /^[A-Za-z0-9_:.-]{1,64}=(\*|[^\x00-\x1f=]{1,128})$/;
-export const cleanTag = (tag) => (typeof tag === 'string' && TAG_PATTERN.test(tag.trim()) ? tag.trim() : null);
+export { cleanTag, TAG_PATTERN } from './named.js';
 
 /**
- * A clue or an element as the routes take it, with what the analyst said beside its kind: the tag it is
- * scored on, and that it is left out of the search for now (`off`). Each rides only when said, so a clue
- * that says neither reads as it always did.
+ * A clue or an element as the routes take it, with what the analyst said beside its kind: the tag, filter
+ * or query it is scored on (`named.js`), and that it is left out of the search for now (`off`). Each rides
+ * only when said, so a clue that says neither reads as it always did.
  */
 function withFlags(json, item) {
   if (!json) return json;
-  const tag = cleanTag(item?.tag);
-  return { ...json, ...(tag ? { tag } : {}), ...(item?.off ? { off: true } : {}) };
+  return { ...json, ...namedOf(item), ...storeysOf(item), ...(item?.off ? { off: true } : {}) };
 }
 
-/** What a kept clue or element said beside its kind: `{ tag, off }`, each only when said. */
+/** What a kept clue or element said beside its kind: `{ tag | filter | query, off }`, each only when said. */
 function flagsOf(json) {
-  const tag = cleanTag(json?.tag);
-  return { ...(tag ? { tag } : {}), ...(json?.off === true ? { off: true } : {}) };
+  return { ...namedOf(json), ...storeysOf(json), ...(json?.off === true ? { off: true } : {}) };
 }
 
 /** How near a kept shape must lie to its trace read again to still follow the photo: metres, or a share of its distance. */
@@ -327,21 +378,6 @@ function densify(points, samples) {
 export function ringText(metres) {
   if (metres < 1000) return `${Math.round(metres)} m`;
   return `${Math.round(metres / 100) / 10} km`;
-}
-
-// -- the lens ----------------------------------------------------------------------------------------
-
-/** Half the spread of a point's bearing across the lens range, degrees. */
-function spreadAt(u, fov) {
-  const read = (lens) => photoOffset({ u: 0.5, v: 0 }, { u, v: 0 }, { fov: fov.projection === 'panorama' ? lens : Math.min(lens, 179), projection: fov.projection }) ?? 0;
-  return Math.abs(read(fov.max) - read(fov.min)) / 2;
-}
-
-/** What no lens costs a point on the photo, degrees either way, as the nudge says it: the mean over `us` (a quarter in when none). */
-export function lensCost(us, fov) {
-  const points = us.length ? us : [0.25, 0.75];
-  const spread = points.reduce((sum, u) => sum + spreadAt(u, fov), 0) / points.length;
-  return Math.max(1, Math.round(spread + 1));
 }
 
 // -- from above --------------------------------------------------------------------------------------

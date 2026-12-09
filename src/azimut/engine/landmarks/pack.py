@@ -22,9 +22,12 @@ oldest downloaded going first.
 **Read for an area, on demand.** A pack is a whole country; an area needs a few square kilometres of it.
 A pack is read for an area its outline meets (not its box: Alaska and Fiji straddle the antimeridian).
 `osmpbf.read` goes through the file once, keeping what falls in the area's detail ring (the area and
-`data.DETAIL_MARGIN_M` round it, where the tiles' points are read too): tagged nodes, ways with a node
-inside, and multipolygons' outer rings, as points, lines or areas, every tag on them but free text (names,
-addresses, notes). Past `NODES_MAX` nodes it stops and says the area is too dense: a reading peaks at about
+`AreaTiles.detail_m` round it, the ring the clues ask, where the tiles' points are read too): tagged nodes,
+ways with a node inside, and multipolygons' outer rings, as points, lines or areas, with what each was drawn
+as (a node, a way, a relation), every tag on them but what says nothing a filter asks (addresses, notes,
+sources); names are kept, for a filter (`filters.py`) asking for a shop whose name starts with BLA. The same
+pass keeps the area's whole OpenStreetMap model (`osmarea.py`: every node, way and relation, ids, members
+and all tags) for an Overpass query (`qlrun.py`). Past `NODES_MAX` nodes it stops and says the area is too dense: a reading peaks at about
 66 bytes a node (5.3 million nodes of Yemen, ways and tags included, took 395 MB and 11 s), so some 400 MB
 at the cap. The detail ring of a 30 by 30 km area holds a few million nodes even in a large city. That index is kept on the disk per area and pack
 (`cache/landmarks/osm-pack/`), read again only when the pack changes. A reading that fails says why and is
@@ -58,7 +61,7 @@ import numpy as np
 
 from ... import config
 from .. import dirswap, tiles
-from . import data, osmpbf
+from . import data, osmarea, osmpbf
 from . import grid as g
 from . import tags as t
 
@@ -104,13 +107,20 @@ INDEXES_KEPT = 4
 RELATION_IDS = -(2**50)
 RELATION_RINGS = 1024
 
-#: Tags whose values are free text, or say nothing a photo shows: left out of a pack's index.
+#: Tags that say nothing a photo shows, or nothing a filter asks: left out of a pack's index. Names are kept
+#: (`name`, `name:en`, `alt_name`...): a filter may ask for a shop whose name starts with BLA.
 _DROPPED = re.compile(
-    r"^(name|.*_name|name:.*|.*_name:.*|addr:.*|source|source:.*|.*:source|note|note:.*|fixme|FIXME|description"
+    r"^(addr:.*|source|source:.*|.*:source|note|note:.*|fixme|FIXME|description"
     r"|description:.*|wikidata|.*:wikidata|wikipedia|.*:wikipedia|wikimedia_commons|image|website|url|phone|fax"
     r"|email|contact:.*|opening_hours.*|created_by|check_date.*|survey.*|is_in.*|GNS:.*|population.*|ref"
-    r"|.*_ref|ref:.*|tiger:.*|gnis:.*|NHD:.*|osak:.*|ele|ele:.*|start_date|.*:date|old_.*|alt_.*|int_.*)$"
+    r"|.*_ref|ref:.*|tiger:.*|gnis:.*|NHD:.*|osak:.*|ele:.*|start_date|.*:date)$"
 )
+#: What an area's index holds and how; a kept index of another version is read again.
+INDEX_VERSION = 3
+#: The tagged things one reading keeps for the area's whole model (`osmarea.py`), plain buildings included.
+FULL_MOST = 600_000
+#: A tag a reading keeps: keys and values past these lengths are not ones a filter or a query names.
+KEY_MAX, VALUE_MAX = 64, 255
 #: The keys whose values are listed for an area (any key=value may still be named).
 LISTED_KEYS = frozenset({
     "amenity", "man_made", "power", "military", "natural", "landuse", "leisure", "historic", "tourism",
@@ -732,6 +742,8 @@ def _forget_pack(pack_id: str) -> None:
     for job in _indexing.values():
         if pack_id in job.packs:
             job.cancel.set()
+    for key in [key for key, whole in _osms.items() if pack_id in whole.packs]:
+        del _osms[key]
     for key in [key for key, found in _indexes.items() if pack_id in found.packs]:
         del _indexes[key]
         for layer_key in [k for k in _layers if k[0] == key]:
@@ -829,6 +841,7 @@ def forget() -> None:
         _downloads.clear()
         _indexing.clear()
         _indexes.clear()
+        _osms.clear()
         _layers.clear()
     with _list_lock:
         _regions = None
@@ -853,6 +866,8 @@ class AreaPack:
     values: np.ndarray
     truncated: bool
     packs: tuple[str, ...]
+    #: What each thing was drawn as in OpenStreetMap: 0 a node, 1 a way, 2 a relation (a multipolygon).
+    origin: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.uint8))
     #: Which reading of which packs it is (`_index_key`), set once kept.
     key: str = ""
 
@@ -896,11 +911,25 @@ def _is_area(tags: osmpbf.Tags, closed: bool) -> bool:
     return any(key in _AREA_KEYS and value not in _NOT_AREA.get(key, ()) for key, value in said.items())
 
 
+def _bounded(tags: osmpbf.Tags) -> osmpbf.Tags:
+    """A thing's tags as the whole model keeps them: every one, but those too long to be named."""
+    return [(k, v) for k, v in tags if len(k) <= KEY_MAX and 0 < len(v) <= VALUE_MAX]
+
+
 def index_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callable[[float], None] | None = None,
                cancelled: Callable[[], bool] | None = None) -> AreaPack:
+    """What the packs hold in a box as tagged things (`read_area`)."""
+    return read_area(paths, box, progress=progress, cancelled=cancelled)[0]
+
+
+def read_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callable[[float], None] | None = None,
+              cancelled: Callable[[], bool] | None = None) -> tuple[AreaPack, osmarea.OsmArea]:
     """Read the packs for what they hold in a box (degrees): one pass over each file, the country never
-    held. Things two packs both hold (an extract's border overlaps its neighbour's) are kept once."""
+    held. Gives the tagged things (free text left out, `_sift`) and the area's whole model (`osmarea.py`).
+    Things two packs both hold (an extract's border overlaps its neighbour's) are kept once."""
+    readings: list[osmpbf.Found] = []
     kinds: list[int] = []
+    origins: list[int] = []
     starts: list[int] = [0]
     coords: list[np.ndarray] = []
     rows: list[tuple[int, int, int]] = []
@@ -914,7 +943,8 @@ def index_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callabl
 
     def add(ident: int, kind: int, where: np.ndarray, tags: osmpbf.Tags) -> None:
         nonlocal points, truncated
-        if ident in seen:
+        tags = _sift(tags)
+        if not tags or ident in seen:
             return
         if len(kinds) >= THINGS_MAX or points + len(where) > POINTS_MAX:
             truncated = True
@@ -922,6 +952,7 @@ def index_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callabl
         seen.add(ident)
         thing = len(kinds)
         kinds.append(kind)
+        origins.append(0 if ident > 0 else 2 if ident <= RELATION_IDS else 1)
         coords.append(where)
         points += len(where)
         starts.append(points)
@@ -936,7 +967,7 @@ def index_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callabl
             if progress is not None:
                 progress(min(1.0, (offset + read) / total))
 
-        found = osmpbf.read(path, box, MARGIN_DEG, keep=_sift, most=THINGS_MAX, nodes_most=NODES_MAX,
+        found = osmpbf.read(path, box, MARGIN_DEG, keep=_bounded, most=FULL_MOST, nodes_most=NODES_MAX,
                             refs_most=POINTS_MAX, progress=told, cancelled=cancelled)
         truncated |= found.truncated
         for node, lat, lon, tags in found.nodes:
@@ -953,18 +984,19 @@ def index_area(paths: Sequence[tuple[str, Path]], box: Box, *, progress: Callabl
                 where = osmpbf.lay(found, ring)
                 if len(where) == len(ring):  # a ring the box cut is left out
                     add(RELATION_IDS - relation * RELATION_RINGS - k, 2, where, tags)
-        del found
+        readings.append(found)
         done += size
     table = np.array(rows, dtype=np.int64).reshape(-1, 3)
-    return AreaPack(
+    things = AreaPack(
         kind=np.array(kinds, dtype=np.uint8),
         start=np.array(starts, dtype=np.int64),
         coords=np.concatenate(coords) if coords else np.zeros((0, 2), dtype=np.float64),
         tag_thing=table[:, 0].astype(np.int32), tag_key=table[:, 1].astype(np.int32),
         tag_value=table[:, 2].astype(np.int32),
         keys=np.array(list(keys), dtype=str), values=np.array(list(values), dtype=str),
-        truncated=truncated, packs=tuple(ident for ident, _ in paths),
+        truncated=truncated, packs=tuple(ident for ident, _ in paths), origin=np.array(origins, dtype=np.uint8),
     )
+    return things, osmarea.build(readings, box, [ident for ident, _ in paths])
 
 
 def _save(path: Path, pack: AreaPack) -> None:
@@ -973,7 +1005,8 @@ def _save(path: Path, pack: AreaPack) -> None:
     try:
         np.savez_compressed(part, kind=pack.kind, start=pack.start, coords=pack.coords, tag_thing=pack.tag_thing,  # type: ignore[arg-type]
                             tag_key=pack.tag_key, tag_value=pack.tag_value, keys=pack.keys, values=pack.values,
-                            truncated=np.array(pack.truncated), packs=np.array(pack.packs, dtype=str))
+                            truncated=np.array(pack.truncated), packs=np.array(pack.packs, dtype=str),
+                            origin=pack.origin)
         dirswap.replace_file(part, path)
     except OSError:
         logger.info("landmarks: could not keep %s", path)
@@ -990,11 +1023,13 @@ def _load(path: Path) -> AreaPack | None:
                 tag_key=np.asarray(kept_file["tag_key"]), tag_value=np.asarray(kept_file["tag_value"]),
                 keys=np.asarray(kept_file["keys"]), values=np.asarray(kept_file["values"]),
                 truncated=bool(kept_file["truncated"]), packs=tuple(str(p) for p in kept_file["packs"]),
+                origin=np.asarray(kept_file["origin"]),
             )
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
         return None
     n = len(pack.kind)
-    if len(pack.start) != n + 1 or int(pack.start[-1]) != len(pack.coords) or pack.coords.ndim != 2:
+    if len(pack.start) != n + 1 or int(pack.start[-1]) != len(pack.coords) or pack.coords.ndim != 2 \
+            or len(pack.origin) != n:
         return None
     return pack
 
@@ -1058,7 +1093,7 @@ def _area_packs(box: Box) -> list[dict[str, Any]]:
 
 
 def _index_key(box: Box, metas: Sequence[dict[str, Any]]) -> str:
-    said = json.dumps([[round(v, 5) for v in box], [[m.get("id"), m.get("md5")] for m in metas]])
+    said = json.dumps([INDEX_VERSION, [round(v, 5) for v in box], [[m.get("id"), m.get("md5")] for m in metas]])
     return hashlib.sha256(said.encode()).hexdigest()[:24]
 
 
@@ -1091,7 +1126,7 @@ def area_state(prepared_id: str, start_reading: bool = True, retry: bool = False
             return {"state": "reading" if job.state == "running" else "failed", "progress": round(job.progress, 2),
                     "packs": names, "reason": job.reason}
     path = _index_dir() / f"{key}.npz"
-    if path.is_file():
+    if path.is_file() and _osm_path(path).is_file():
         loaded = _load(path)
         if loaded is not None:
             loaded.key = key
@@ -1128,11 +1163,15 @@ def _index_job(job: _Indexing, box: Box, metas: Sequence[dict[str, Any]], path: 
 
     try:
         with _index_lock:
-            found = index_area([(str(m["id"]), Path(m["path"])) for m in metas], box, progress=told,
-                               cancelled=job.cancel.is_set)
-        found.key = job.key
+            found, whole = read_area([(str(m["id"]), Path(m["path"])) for m in metas], box, progress=told,
+                                     cancelled=job.cancel.is_set)
+        found.key = whole.key = job.key
         _save(path, found)
+        osmarea.save(_osm_path(path), whole)
         with _lock:
+            _osms[job.key] = whole
+            while len(_osms) > OSMS_KEPT:
+                _osms.popitem(last=False)
             _indexes[job.key] = found
             while len(_indexes) > INDEXES_KEPT:
                 _indexes.popitem(last=False)
@@ -1155,6 +1194,49 @@ def _index_job(job: _Indexing, box: Box, metas: Sequence[dict[str, Any]], path: 
         with _lock:
             if job.state == "running" and _indexing.get(job.key) is job:
                 job.state, job.reason = "failed", job.reason or f"{named[:1].upper()}{named[1:]} could not be read."
+
+
+def _osm_path(path: Path) -> Path:
+    """Where an area's whole model is kept, beside its tagged things."""
+    return path.with_name(f"{path.stem}.osm.npz")
+
+
+#: The whole models kept in memory: an area's can weigh tens of MB.
+OSMS_KEPT = 2
+_osms: OrderedDict[str, osmarea.OsmArea] = OrderedDict()
+
+
+def area_osm(prepared_id: str) -> osmarea.OsmArea | None:
+    """What the kept packs hold round a read area, whole (`osmarea.py`), once read (`area_state`); None
+    before, or when its kept model does not read (the next `area_state` reads the pack again)."""
+    tiles_of = data.area_tiles(prepared_id)
+    if tiles_of is None:
+        return None
+    box = tiles_of.detail_box
+    metas = _area_packs(box)
+    if not metas:
+        return None
+    key = _index_key(box, metas)
+    with _lock:
+        found = _osms.get(key)
+        if found is not None:
+            _osms.move_to_end(key)
+            return found
+        if key not in _indexes:
+            return None
+    path = _osm_path(_index_dir() / f"{key}.npz")
+    loaded = osmarea.load(path)
+    if loaded is None:
+        path.unlink(missing_ok=True)
+        with _lock:
+            _indexes.pop(key, None)  # read again whole on the next press
+        return None
+    loaded.key = key
+    with _lock:
+        _osms[key] = loaded
+        while len(_osms) > OSMS_KEPT:
+            _osms.popitem(last=False)
+    return loaded
 
 
 def area_pack(prepared_id: str) -> AreaPack | None:
@@ -1210,8 +1292,9 @@ def listing(prepared_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def offer(area: Sequence[tuple[float, float]] | None) -> str:
-    """The pack an area would read a tag from, as a sentence names it: "the Yemen pack (44 MB)"."""
+def offer(area: Sequence[tuple[float, float]] | None, *, sized: bool = True) -> str:
+    """The pack an area would read a tag from, as a sentence names it: "the Yemen pack (44 MB)", or "the
+    Yemen pack" not `sized`."""
     known = regions()
     if area is None or known is None:
         return "an OpenStreetMap country pack"
@@ -1219,6 +1302,8 @@ def offer(area: Sequence[tuple[float, float]] | None) -> str:
     if not found:
         return "an OpenStreetMap country pack"
     region = found[0][0]
+    if not sized:
+        return f"the {region.name} pack"
     size = _sizes().get(region.id, {}).get("bytes")
     return f"the {region.name} pack ({_said_size(None if size is None else size / 1e6)})"
 
@@ -1277,28 +1362,33 @@ def unready(state: dict[str, Any], again: str) -> str:
     return f"{named} being read for this area: {again} in a moment."
 
 
-def view(prepared_id: str, stack: g.MapStack, tag: str, kind: str) -> t.View:
+def view(prepared_id: str, stack: g.MapStack, tag: str, kind: str, *, shown: t.Tag | None = None,
+         select: Callable[[AreaPack], np.ndarray] | None = None, wants: str | None = None) -> t.View:
     """What a clue naming a tag the tiles don't carry reads: what the packs hold round the area, read as
-    `kind`; nothing, and why, when no read pack holds it here."""
-    shown = t.reading(tag, kind)
+    `kind`; nothing, and why, when no read pack holds it here. A filter (`filters.py`) passes its own entry
+    (`shown`), how it picks the things (`select`, `AreaPack.holding` by default) and what is said when no
+    pack holds it (`wants`); `tag` is then its text."""
+    shown = shown or t.reading(tag, kind)
     nothing = t.TagLayer(np.zeros((0, 2)), None, [], data.OSM, False)
     tiles_of = data.area_tiles(prepared_id)
     if tiles_of is None:
         raise t.NotRead(prepared_id)
     state = area_state(prepared_id, retry=True)  # a score is the analyst's press
     area = data.area_of(prepared_id)
+    wanted = wants if wants is not None else wanting(tag, area)
     if state["state"] == "none":
-        return t.View(t.stack_of(stack, shown, nothing), wanting(tag, area), "none")
+        return t.View(t.stack_of(stack, shown, nothing), wanted, "none")
     if state["state"] != "ready":
         return t.View(t.stack_of(stack, shown, nothing), unready(state, "score again"), state["state"])
     pack = area_pack(prepared_id)
     if pack is None:
-        return t.View(t.stack_of(stack, shown, nothing), wanting(tag, area), "none")
+        return t.View(t.stack_of(stack, shown, nothing), wanted, "none")
     key = (pack.key, tag, shown.reads_as)
     with _lock:
         made = _layers.get(key)
     if made is None:
-        made = _lay(pack, pack.holding(tag), tiles_of.grid, shown.reads_as)
+        things = select(pack) if select is not None else pack.holding(tag)
+        made = _lay(pack, things, tiles_of.grid, shown.reads_as)
         with _lock:
             _layers[key] = made
             while len(_layers) > 1 and (len(_layers) > t.LAYERS_KEPT

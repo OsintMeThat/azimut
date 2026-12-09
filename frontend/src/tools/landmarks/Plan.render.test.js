@@ -433,6 +433,135 @@ describe('the card under the plan', () => {
     expect(root.textContent).toContain('Pick a clue to say how far and how loosely it stands.');
   });
 
+  it('lays real ground under the plan at true scale, moved and turned anywhere without moving a clue', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-5, 20], [5, 20], [5, 30], [-5, 30]], tidy: false });
+    const { root, field } = plan(state, { groundAt: { lat: 37.9687, lon: 37.5155 } });
+    expect(root.querySelector('.lm-ground')).toBeNull();
+    const stretched = scaleOf(root);
+    button(root, 'Scale ground').click();
+    flushSync();
+    // true scale: the stretch let go, the imagery's tiles from the free imagery, faint under the plan
+    const linear = scaleOf(root);
+    expect(linear.knee).toBeGreaterThan(1e9);
+    expect(stretched.knee).toBeLessThan(100);
+    const images = [...root.querySelectorAll('.lm-ground image')];
+    expect(images.length).toBeGreaterThan(0);
+    expect(images.every((one) => one.getAttribute('href').startsWith('/api/tiles/esri-world-imagery/'))).toBe(true);
+    // the car, the house and the road near the eye; the pitch on a press
+    expect([...root.querySelectorAll('.lm-gauge')].map((one) => one.getAttribute('data-gauge'))).toEqual(['car', 'house', 'road']);
+    button(root, 'Pitch').click();
+    button(root, 'Car').click();
+    flushSync();
+    expect([...root.querySelectorAll('.lm-gauge')].map((one) => one.getAttribute('data-gauge'))).toEqual(['house', 'road', 'pitch']);
+    // moved by hand: the ground goes, the clue stays
+    const before = JSON.stringify(state.clues);
+    const tile = () => root.querySelector('.lm-ground image').getAttribute('transform');
+    const was = tile();
+    button(root, 'Move').click();
+    flushSync();
+    drag(field, field, [[100, 100], [140, 120], [180, 140]]);
+    expect(tile()).not.toBe(was);
+    expect(JSON.stringify(state.clues)).toBe(before);
+    const moved = tile();
+    button(root, 'Turn the ground right').click();
+    flushSync();
+    expect(tile()).not.toBe(moved);
+    // put away: the plan stretches again
+    button(root, 'Scale ground').click();
+    flushSync();
+    expect(root.querySelector('.lm-ground')).toBeNull();
+    expect(scaleOf(root).knee).toBeLessThan(100);
+  });
+
+  it('keeps the scale ground’s bar at the top, off the eye, a press on it never moving the plan', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const { root } = plan(state, { groundAt: { lat: 37.9687, lon: 37.5155 } });
+    button(root, 'Scale ground').click();
+    flushSync();
+    const bar = root.querySelector('.lm-ground-bar');
+    expect(bar.closest('.lm-plan-top')).not.toBeNull();
+    const framed = () => button(root, 'Frame what is drawn').getAttribute('aria-pressed');
+    expect(framed()).toBe('true');
+    press(bar, 'pointerdown', 120, 20);
+    press(bar, 'pointermove', 180, 60);
+    press(bar, 'pointerup', 180, 60);
+    expect(framed()).toBe('true');
+  });
+
+  it('offers no scale ground before there is a place to read it from', () => {
+    const { root } = plan(createLandmarksState({ api: fakeApi() }));
+    expect(button(root, 'Scale ground').disabled).toBe(true);
+  });
+
+  it('suggests May be missing for buildings drawn close, ticks it on a press, and puts the suggestion aside', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[4, 8], [10, 8], [10, 14], [4, 14]], kind: 'buildings', tidy: false });
+    const { root } = plan(state);
+    const line = () => root.querySelector('.lm-card-suggest');
+    expect(line().textContent).toContain('Buildings this close are often roadside cabins the map lacks.');
+    button(root, 'Tick May be missing').click();
+    flushSync();
+    expect(state.clues[0].mapped).toBe('maybe');
+    expect(line()).toBeNull();
+    // a tower clicked close: the pole tag, offered once, put aside on a press
+    state.addClue('tower', { click: { u: 0.5, v: 0.6 } });
+    state.updateClue(state.clues[1].id, { band: 'near' });
+    flushSync();
+    expect(line().textContent).toContain('A pole this close? The tag power=pole finds power poles.');
+    button(root, 'Put the suggestion aside').click();
+    flushSync();
+    expect(line()).toBeNull();
+    expect(state.clues[1].tag).toBeUndefined();
+  });
+
+  it('takes a building’s floors in plain sight and its height under More, a range or a number', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-10, 90], [10, 90], [10, 110], [-10, 110]], kind: 'buildings', tidy: false });
+    const { root } = plan(state);
+    // the floors in plain sight, beside the two boxes; the height under More
+    const floors = root.querySelector('[aria-label="Floors counted on the photo"]');
+    expect(floors.closest('.lm-card-more')).toBeNull();
+    expect(root.querySelector('[aria-label="Building height in metres"]')).toBeNull();
+    root.querySelector('.lm-card-icon[aria-expanded]').click();
+    flushSync();
+    floors.value = '3-4';
+    floors.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].floors).toEqual([3, 4]);
+    expect(floors.value).toBe('3–4');
+    const height = root.querySelector('[aria-label="Building height in metres"]');
+    height.value = 'tall';
+    height.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    // what does not read leaves it as it was
+    expect(state.clues[0].height_m).toBeUndefined();
+    expect(height.value).toBe('');
+    height.value = '12';
+    height.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].height_m).toEqual([12, 12]);
+    floors.value = '';
+    floors.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].floors).toBeUndefined();
+  });
+
+  it('shrinks the corners of a shape drawn with many close bends, so the bends show through', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    // a winding track a few hundred metres off, a bend every ten metres: its corners crowd on screen
+    const zig = Array.from({ length: 25 }, (_, i) => [i % 2 ? 4 : -4, 300 + i * 10]);
+    state.addDrawn({ how: 'plan', form: 'line', stroke: zig, kind: 'road', tidy: false });
+    const { root } = plan(state);
+    const corners = [...root.querySelectorAll('.lm-corner')];
+    expect(corners.length).toBeGreaterThan(6);
+    expect(corners.every((one) => one.classList.contains('small') && one.getAttribute('r') === '2.5')).toBe(true);
+    // a plain outline keeps its corners full size
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-20, 80], [20, 80], [20, 120], [-20, 120]], kind: 'buildings', tidy: false });
+    flushSync();
+    expect([...root.querySelectorAll('.lm-corner')].every((one) => one.getAttribute('r') === '4.5')).toBe(true);
+  });
+
   it('swaps with the photo when asked', () => {
     const onswap = vi.fn();
     const { root } = plan(createLandmarksState({ api: fakeApi() }), { onswap });

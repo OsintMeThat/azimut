@@ -23,6 +23,16 @@ export const metresPerPixel = (r, { k, knee }) => (knee + Math.max(0, r)) / k;
 /** The knee for a plan holding `reach` metres: a three-hundredth of it, between 2 and 50 m. */
 export const kneeFor = (reach) => Math.min(50, Math.max(2, reach / 300));
 
+/**
+ * A plan at true scale, `pxPerMetre` pixels a metre everywhere: the same `{ k, knee }` with a knee so far
+ * out that the stretch never bends, so every function here reads it as it reads the stretched one. The
+ * scale ground lays real imagery under it, whose sizes a stretched plan would lie about.
+ */
+export const LINEAR_KNEE = 1e12;
+export const linearScale = (pxPerMetre) => ({ k: Math.max(1e-9, pxPerMetre) * LINEAR_KNEE, knee: LINEAR_KNEE });
+/** Pixels a metre on a true-scale plan. */
+export const pxPerMetre = (scale) => scale.k / scale.knee;
+
 /** The scale that lays `reach` metres `px` pixels from the eye. */
 export function fitScale(reach, px) {
   const knee = kneeFor(reach);

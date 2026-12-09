@@ -29,8 +29,11 @@
   import SearchesMenu from './landmarks/SearchesMenu.svelte';
   import LandmarksMap from './landmarks/LandmarksMap.svelte';
   import LookCloser from './landmarks/LookCloser.svelte';
+  import ScriptEditor from './landmarks/ScriptEditor.svelte';
   import { createLandmarksState } from './landmarks/state.svelte.js';
   import { toolForKey } from '../lib/landmarks/draw.js';
+  import { areaMiddle } from '../lib/landmarks/scaleGround.js';
+  import { listenForPaste, pasteImage } from '../lib/clipboardPaste.js';
   import { api } from '../lib/api.js';
   import { touchesNothing } from '../lib/deleteImpact.js';
   import { RESTORABLE } from '../lib/trash.js';
@@ -168,6 +171,15 @@
     keep();
   }
 
+  /** Where the plan's scale ground is read from: the area's middle, else the case's last one, else the shared map's. */
+  const groundAt = $derived.by(() => {
+    const here = areaMiddle(lm.area);
+    if (here) return here;
+    const opening = lm.openingFor({ mapSync: prefs.mapSync, mapView: uiState.mapView });
+    if (opening?.area) return areaMiddle(opening.area);
+    return opening?.view ? { lat: opening.view.lat, lon: opening.view.lon } : null;
+  });
+
   // -- the photo ----------------------------------------------------------------------------
 
   let choosing = $state(false);
@@ -203,6 +215,33 @@
       if (!answer?.item?.path) throw new Error('The case did not keep the file.');
       takePicture({ path: answer.item.path, kind, title: answer.item.title || file.name });
       toast(answer.duplicate ? `Already in the case: ${file.name}` : `Added to the case: ${file.name}`);
+      reloadCase();
+    } catch (failure) {
+      toast(failure.message, 'danger');
+    }
+  }
+
+  /**
+   * A photo pasted (Ctrl+V) while Landmarks is on screen: filed in the case as a paste and read, with the
+   * address it came from when the clipboard says one (a Street View link is a sign the camera row reads).
+   */
+  $effect(() => {
+    if (uiState.tool !== 'landmarks') return;
+    return listenForPaste((payload) => {
+      if (payload.kind === 'image') void pastePicture(payload);
+    });
+  });
+  async function pastePicture({ file, sourceUrl = '' }) {
+    const title = 'Pasted photo';
+    if (!caseId) {
+      takePicture({ url: URL.createObjectURL(file), kind: 'image', title, source: sourceUrl });
+      return;
+    }
+    try {
+      const answer = await pasteImage(caseId, { file, title, sourceUrl });
+      if (!answer?.item?.path) throw new Error('The case did not keep the pasted photo.');
+      takePicture({ path: answer.item.path, kind: 'image', title: answer.item.title || title, source: sourceUrl });
+      toast(answer.duplicate ? 'Already in the case: the pasted photo' : 'Added to the case: the pasted photo');
       reloadCase();
     } catch (failure) {
       toast(failure.message, 'danger');
@@ -451,10 +490,13 @@
         {:else if lm.mode === 'pattern'}
           <PatternPanel search={lm} onchoose={() => (choosing = true)} />
         {:else}
-          <Plan search={lm} units={prefs.units} onswap={swap} {swapped} />
+          <Plan search={lm} units={prefs.units} onswap={swap} {swapped} {groundAt} />
         {/if}
       </div>
       </div>
+      {#if lm.scripting}
+        <ScriptEditor search={lm} />
+      {/if}
     </section>
     {#if !big}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -485,6 +527,7 @@
         coverage={lm.coverage}
         prepared={lm.prepared}
         features={lm.featureLayers}
+        script={lm.scriptResult}
         opening={lm.openingFor({ mapSync: prefs.mapSync, mapView: uiState.mapView })}
       />
       <button

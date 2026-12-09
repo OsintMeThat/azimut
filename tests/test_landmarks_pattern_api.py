@@ -123,7 +123,7 @@ def test_the_request_reaches_the_engine_as_said(client, engine, recorder, world,
 @pytest.mark.parametrize("change, said", [
     ({"items": []}, "at least 1"),
     ({"items": [{"id": f"i{n}", "kind": "road"} for n in range(31)]}, "30 at most"),
-    ({"items": [{"id": "a"}]}, "a kind or a tag"),
+    ({"items": [{"id": "a"}]}, "a kind, a tag, a filter or a query"),
     ({"items": [{"id": "a", "kind": "castle"}]}, "Kind must be one of"),
     ({"items": [{"id": "a", "tag": "religion=muslim", "kind": "road"}]}, "read as worship"),
     ({"items": [{"id": "a", "tag": "man_made=crane"}]}, "say the kind"),

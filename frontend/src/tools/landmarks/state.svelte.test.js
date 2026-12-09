@@ -74,8 +74,8 @@ describe('the area’s data', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(api.estimate).toHaveBeenCalledTimes(1);
     expect(state.estimate.megabytes).toBe(38);
-    // every kind while no clue names one
-    expect(api.estimate.mock.calls[0][1]).toHaveLength(8);
+    // nothing asked while no clue is drawn: every kind, read so on the app's side
+    expect(api.estimate.mock.calls[0][1]).toEqual({});
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
@@ -87,7 +87,9 @@ describe('the area’s data', () => {
     state.setArea(AREA);
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
     await state.prepare();
-    expect(api.prepare).toHaveBeenCalledWith(state.area, ['worship']);
+    // the clues themselves: the kinds, tags and reach are read off them on the app's side
+    // no lens ticked: the search tries lenses, the load reads as far as those tries lay the shapes
+    expect(api.prepare).toHaveBeenCalledWith(state.area, { clues: [clueJson(state.clues[0], state.fov)], laid_with: expect.objectContaining({ search_lens: true, search_height: false }) });
     expect(state.loading).toBe(true);
     expect(state.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -106,6 +108,7 @@ describe('the area’s data', () => {
         [48.1, 2.53],
       ],
       clues: [clueJson(state.clues[0], state.fov)],
+      laid_with: { fov_deg: Math.round(((state.fov.min + state.fov.max) / 2) * 100) / 100, projection: 'camera', eye_height_m: 1.6, eye: 'standing', search_lens: true, search_height: false },
     });
     expect(state.result.of).toBe(1);
   });
@@ -179,15 +182,15 @@ describe('the area’s data', () => {
   it('checks the area against the app’s own limits before asking anything', async () => {
     const api = fakeApi();
     const state = createLandmarksState({ api });
-    // 0.7° of longitude at 48° N: about 52 km across, and 0.6° north: 67 km
+    // 1.4° of longitude at 48° N: about 104 km across, and 1.2° north: 133 km
     state.setArea([
       { lat: 48, lon: 2 },
-      { lat: 48.6, lon: 2 },
-      { lat: 48.6, lon: 2.7 },
+      { lat: 49.2, lon: 2 },
+      { lat: 49.2, lon: 3.4 },
     ]);
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
     expect(state.areaOk).toBe(false);
-    expect(state.areaProblem).toBe('The area is too wide: keep it within 60 km either way');
+    expect(state.areaProblem).toBe('The area is too wide: keep it within 120 km either way');
     expect(api.estimate).not.toHaveBeenCalled();
     await state.prepare();
     expect(api.prepare).not.toHaveBeenCalled();
@@ -464,7 +467,7 @@ describe('searches the case keeps', () => {
     expect(state.name).toBe('Church row');
     expect(state.picture).toMatchObject({ path: 'media/v.mp4', kind: 'video', at: 4.25 });
     expect(state.aspect).toBeCloseTo(4 / 3, 3);
-    expect(state.lens).toEqual({ zoom: ['zoomed'], file: false });
+    expect(state.lens).toEqual({ zoom: ['zoomed'], file: false, read: null, search: false });
     expect(state.facing).toEqual(['n', 'sw']);
     expect(state.laid).toEqual({ lat: 48.11, lon: 2.51, heading: 200 });
     expect(state.clues).toHaveLength(1);
@@ -1191,6 +1194,16 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     state.updateClue('c2', { tag: 'man_made=water_tower' });
     await vi.advanceTimersByTimeAsync(0);
     expect(features).toHaveBeenLastCalledWith('p1', { tag: 'man_made=water_tower' });
+    // a filter and a script ask for theirs, the script in a body
+    state.updateClue('c2', { filter: '[man_made=mast]' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(features).toHaveBeenLastCalledWith('p1', { filter: '[man_made=mast]' });
+    state.updateClue('c2', { query: 'nwr[man_made=mast]({{bbox}});out;' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(features).toHaveBeenLastCalledWith('p1', { query: 'nwr[man_made=mast]({{bbox}});out;' });
+    expect(state.featureLayers.find((one) => one.query)).toMatchObject({ key: 'query:nwr[man_made=mast]({{bbox}});out;', data: { status: 'done' } });
+    state.updateClue('c2', { tag: 'man_made=water_tower' });
+    await vi.advanceTimersByTimeAsync(0);
     // the area moved: its loading is another, read afresh once loaded
     state.setArea(AREA.map((p) => ({ lat: p.lat + 0.001, lon: p.lon })));
     expect(state.featureLayers[0].data.status).toBe('waiting');
@@ -1396,5 +1409,157 @@ describe('a pattern search kept in the case', () => {
     expect(again.mode).toBe('pattern');
     expect(again.together).toEqual(state.together);
     expect(again.dirty).toBe(false);
+  });
+});
+
+describe('the camera, a pasted query, and what a thing is named by', () => {
+  const scored = async (state) => {
+    state.setArea(AREA);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    await state.prepare();
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
+  };
+
+  it('tries lenses while none is ticked, the drawn clues sent with the give the analyst set; told not to, every bearing loose', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.9, 0.95], [0.94, 0.7], [0.97, 0.6]], kind: 'road' });
+    await scored(state);
+    // no lens ticked: the search tries lenses, the clue sent with the analyst's own give
+    const first = api.score.mock.calls.at(-1)[0];
+    expect(first.laid_with).toMatchObject({ projection: 'camera', eye_height_m: 1.6, eye: 'standing', search_lens: true, search_height: false });
+    expect(first.laid_with.fov_deg).toBeCloseTo((state.fov.min + state.fov.max) / 2, 1);
+    expect(first.clues[0].give).toEqual(GIVE);
+    // the load is asked with the very camera the score is: one object for the three
+    expect(api.estimate.mock.calls.at(-1)[1].laid_with).toEqual(first.laid_with);
+    expect(api.prepare.mock.calls.at(-1)[1].laid_with).toEqual(first.laid_with);
+    // told not to try: nothing searched, the bearings loose, the area weighed again for that camera
+    const weighed = api.estimate.mock.calls.length;
+    state.setLens({ search: false });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    const loose = api.score.mock.calls.at(-1)[0];
+    expect(loose.laid_with).toMatchObject({ search_lens: false, search_height: false });
+    expect(loose.clues[0].give).not.toEqual(GIVE);
+    expect(api.estimate.mock.calls.length).toBeGreaterThan(weighed);
+    expect(api.estimate.mock.calls.at(-1)[1].laid_with).toEqual(loose.laid_with);
+    // a height unknown and the lenses tried again: both searched
+    state.setLens({ search: true });
+    state.setEye('unknown');
+    await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
+    expect(api.score.mock.calls.at(-1)[0].laid_with).toMatchObject({ search_lens: true, search_height: true });
+  });
+
+  it('stops a score running a script: every query stopped on the app’s side, its answer dropped', async () => {
+    let answer = null;
+    const api = fakeApi({ score: vi.fn(() => new Promise((resolve) => (answer = resolve))), cancelQueries: vi.fn(async () => ({ stopped: true })) });
+    const state = createLandmarksState({ api });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 }, query: 'nwr[man_made=mast]({{bbox}});out;' });
+    await scored(state);
+    expect(state.scoring).toBe(true);
+    expect(state.scoreRunsScripts).toBe(true);
+    await state.stopScoring();
+    expect(api.cancelQueries).toHaveBeenCalledTimes(1);
+    expect(state.scoring).toBe(false);
+    expect(state.scoreStopped).toBe(true);
+    answer({ of: 1, levels: [], spots: [], all_but_one: [] });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.result).toBeNull();
+  });
+
+  it('keeps an eye of unknown height through a save, the route taking a camera it knows', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.setEye('unknown');
+    const body = state.body();
+    expect(body.camera.eye).toBe('standing');
+    expect(body.lens.eye).toBe('unknown');
+    const again = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => ({ ...body, name: 'Kept' })) }) });
+    await again.open('c1', 'Kept');
+    expect(again.camera.eye).toBe('unknown');
+  });
+
+  it('takes what the search read as said, the lens about its degrees and the eye at its camera', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.useFitted({ fov_deg: 81.4, eye_height_m: 2.7 });
+    expect(state.lens).toEqual({ zoom: [], file: false, read: 81, search: false });
+    expect(state.camera).toMatchObject({ eye: 'vehicle', eye_height_m: 2.5 });
+    // its lens read as about those degrees, a little either way
+    expect(state.fov.min).toBeLessThan(81);
+    expect(state.fov.max).toBeGreaterThan(81);
+    state.undo();
+    expect(state.camera.eye).toBe('standing');
+  });
+
+  it('fills a pattern from a pasted query, its pairs kept, what it cannot read left out', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.setMode('pattern');
+    const taken = state.takeQuery({
+      things: [
+        { id: 'a', filter: '["amenity"="place_of_worship"]', kind: 'worship' },
+        { id: 'b', tag: 'man_made=water_tower', kind: 'tower' },
+        { id: 'c', filter: '["shop"]', kind: null },
+      ],
+      pairs: [{ a: 'a', b: 'b', within_m: 300 }],
+      skipped: [{ text: 'is_in', why: 'draw the area instead' }],
+    });
+    expect(taken.taken).toBe(2);
+    expect(taken.left).toEqual([{ text: 'is_in', why: 'draw the area instead' }, { text: '["shop"]', why: 'it reads as none of the eight kinds' }]);
+    expect(state.together.items.map((one) => [one.kind, one.filter ?? one.tag])).toEqual([
+      ['worship', '["amenity"="place_of_worship"]'],
+      ['tower', 'man_made=water_tower'],
+    ]);
+    expect(state.together.pairs).toEqual([{ a: state.together.items[0].id, b: state.together.items[1].id, within_m: 300 }]);
+    // from the ground, the things wait in the kind picker
+    const ground = createLandmarksState({ api: fakeApi() });
+    expect(ground.takeQuery({ things: [{ id: 'a', filter: '["amenity"="cafe"]', kind: 'buildings', label: 'Cafe' }] }).taken).toBe(1);
+    expect(ground.queryThings).toEqual([{ kind: 'buildings', filter: '["amenity"="cafe"]', label: 'Cafe' }]);
+  });
+
+  it('lets the script editor, its results and a pasted query’s things go with the search', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.openScript({ query: 'nwr[shop];', onuse: () => {} });
+    state.setScriptResult({ ok: true, elements: { type: 'FeatureCollection', features: [] }, style: [] });
+    state.takeQuery({ things: [{ id: 'a', filter: '[shop]', kind: 'buildings' }] });
+    expect(state.scripting).not.toBeNull();
+    expect(state.queryThings).toHaveLength(1);
+    state.clear();
+    expect(state.scripting).toBeNull();
+    expect(state.scriptResult).toBeNull();
+    expect(state.queryThings).toEqual([]);
+  });
+
+  it('takes Street View back whole on undo, its wide lens with its height', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.setEye('vehicle');
+    expect(state.lens.zoom).toEqual(['wide']);
+    state.undo();
+    expect(state.camera.eye).toBe('standing');
+    expect(state.lens).toEqual({ zoom: [], file: false, read: null, search: true });
+    // a lens ticked is an edit of its own too
+    state.setLens({ zoom: ['normal'] });
+    state.undo();
+    expect(state.lens.zoom).toEqual([]);
+  });
+
+  it('names a clue by a tag, a filter or a script, one at a time, and a building by its storeys', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const clue = state.addClue('buildings', { click: { u: 0.4, v: 0.6 }, filter: '[building][height>20]' });
+    expect(state.clues[0].filter).toBe('[building][height>20]');
+    state.updateClue(clue.id, { query: 'nwr[building]({{bbox}});out;' });
+    expect(state.clues[0]).toMatchObject({ query: 'nwr[building]({{bbox}});out;' });
+    expect(state.clues[0].filter).toBeUndefined();
+    state.updateClue(clue.id, { floors: [3, 4], height_m: [10, 14] });
+    const sent = state.body().clues[0];
+    expect(sent).toMatchObject({ query: 'nwr[building]({{bbox}});out;', floors: [3, 4], height_m: [10, 14] });
+    expect(sent.tag).toBeUndefined();
+    // a kind picked alone lets the script go; a building's storeys go with another kind
+    state.updateClue(clue.id, { kind: 'tower', tag: null });
+    expect(state.clues[0].query).toBeUndefined();
+    expect(state.clues[0].floors).toBeUndefined();
   });
 });

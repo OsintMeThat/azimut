@@ -137,7 +137,7 @@ def test_the_reader_keeps_what_falls_in_the_box(tmp_path):
     assert [n[0] for n in found.nodes] == [1, 3]
     mast = found.nodes[0]
     assert abs(mast[1] - MAST[0]) < 1e-7 and abs(mast[2] - MAST[1]) < 1e-7
-    assert ("name", "Tower One") not in mast[3] and ("man_made", "mast") in mast[3]
+    assert ("name", "Tower One") in mast[3] and ("man_made", "mast") in mast[3]  # names are kept for filters
     assert [w[0] for w in found.ways] == [100, 102, 103]  # the plain building is the stack's already
     fence = osmpbf.lay(found, found.ways[0][2])
     assert fence.shape == (5, 2)
@@ -182,11 +182,12 @@ def test_varints_are_read_as_protobuf_writes_them():
         osmpbf.varints(b"\x80\x80")
 
 
-def test_an_area_s_index_holds_every_tag_but_free_text(tmp_path):
+def test_an_area_s_index_holds_every_tag_but_free_text_names_included(tmp_path):
     path = little_world(tmp_path / "w.osm.pbf")
     found = pack.index_area([("testland", path)], BOX)
     assert len(found.holding("man_made=mast")) == 1 and len(found.holding("man_made=*")) == 2
-    assert len(found.holding("height=40")) == 1 and len(found.holding("name=Tower One")) == 0
+    assert len(found.holding("height=40")) == 1 and len(found.holding("name=Tower One")) == 1
+    assert len(found.holding("source=*")) == 0  # free text that says nothing a filter asks
     assert len(found.holding("barrier=fence")) == 1
     military = found.holding("landuse=military")
     assert found.kind[military[0]] == 1  # its ring is broken by the box: a line, not an area
@@ -624,7 +625,7 @@ def test_a_multipolygon_s_outer_ring_is_an_area(tmp_path):
     quarry = found.holding("landuse=quarry")
     assert len(quarry) == 1 and found.kind[quarry[0]] == 2
     assert len(found.points_of(int(quarry[0]))) == 5
-    assert len(found.holding("type=multipolygon")) == 0 and len(found.holding("name=*")) == 0
+    assert len(found.holding("type=multipolygon")) == 0 and quarry[0] in found.holding("name=Old pit")
     assert osmpbf.join_rings([np.array([1, 2, 3]), np.array([1, 4, 3])]) != []
     assert osmpbf.join_rings([np.array([1, 2]), np.array([3, 4])]) == []
 
@@ -663,7 +664,7 @@ def test_a_reading_that_fails_is_said_and_tried_again_on_the_next_press(area_and
     prepared, stack = area_and_list
     pack.start("testland/west")
     assert pack.wait_idle(10)
-    real = pack.index_area
+    real = pack.read_area
     calls = []
 
     def flaky(*args, **kwargs):
@@ -672,7 +673,7 @@ def test_a_reading_that_fails_is_said_and_tried_again_on_the_next_press(area_and
             raise OSError("the disk went away")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(pack, "index_area", flaky)
+    monkeypatch.setattr(pack, "read_area", flaky)
     assert pack.area_state(prepared)["state"] == "reading"
     assert pack.wait_idle(10)
     failed = pack.area_state(prepared)
@@ -703,7 +704,7 @@ def test_a_kept_reading_that_does_not_read_is_read_again(area_with_pack):
     prepared, stack = area_with_pack
     pack.area_state(prepared)
     assert pack.wait_idle(10)
-    saved = list(pack._index_dir().glob("*.npz"))
+    saved = [path for path in pack._index_dir().glob("*.npz") if not path.name.endswith(".osm.npz")]
     assert len(saved) == 1
     saved[0].write_bytes(saved[0].read_bytes()[:30])
     pack._indexes.clear()

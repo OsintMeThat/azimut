@@ -7,6 +7,7 @@
    * map; Map data says how much the area needs before anything is fetched, loads it on the press and
    * follows it; Results holds the answer, scored again a moment after any clue changes.
    */
+  import { lacksText, lostText, sourcesText } from '../../lib/landmarks/api.js';
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import Coach from './Coach.svelte';
@@ -16,7 +17,9 @@
   import { drawnText, frameWhere } from '../../lib/landmarks/draw.js';
   import { placesText, rarityOf, worthRows } from '../../lib/landmarks/coach.js';
   import { wideTop } from '../../lib/landmarks/explain.js';
-  import { forgetCounts, tagLabel } from '../../lib/landmarks/tags.js';
+  import { forgetCounts } from '../../lib/landmarks/tags.js';
+  import { cutNote } from '../../lib/landmarks/features.js';
+  import { itemName } from '../../lib/landmarks/named.js';
   import PackOffer from './PackOffer.svelte';
   import { radiusText } from '../../lib/landmarks/together.js';
 
@@ -49,6 +52,10 @@
   const estimate = $derived(search.estimate);
   const prepared = $derived(search.prepared);
   const unloaded = $derived(search.unloaded);
+  /** What the area loaded lacks for the clues as they are now, said when a load gives it. */
+  const lacking = $derived(lacksText(estimate?.lacks, (kind) => kindOf(kind)?.label?.toLowerCase() ?? kind, { pattern: patternMode }));
+  /** The press that loads only what is missing, said of a clue or of a pattern's thing. */
+  const loadMore = $derived(patternMode ? 'Load what the new thing needs' : 'Load what the new clue needs');
   const progress = $derived(prepared?.tiles > 0 ? Math.round((100 * (prepared.done ?? 0)) / prepared.tiles) : 0);
 
   const sizeText = (mb) => (!(mb > 0) ? 'nothing to fetch' : mb < 1 ? 'under 1 MB' : `${Math.round(mb)} MB`);
@@ -70,6 +77,10 @@
   /** What each clue tells once scored, by id: its share of the views it is found in, in words and tone. */
   const worth = $derived(new Map(search.result && !aboveMode ? worthRows(search.result, sent).map((row) => [row.id, row]) : []));
   const offCount = $derived(search.items.filter((one) => one.off).length);
+  /** What a clue's eye says when what it shows was cut short (a script at its limit), '' when not. */
+  const cutOf = (id) => cutNote(search.featureLayers.find((layer) => layer.ids.includes(id)));
+  /** Whether the lens and the eye's height are said, or left for the search to read. */
+  const cameraKnown = $derived(search.lensKnown && search.camera.eye !== 'unknown');
   /** A share in words, as its hover says it: a count of places, never a probability. */
   const viewsText = (told) => placesText(told.share);
   /** Whether the eight directions show: folded to one line ("Facing: any") until it is pressed. */
@@ -99,7 +110,7 @@
             {@const kind = kindOf(clue.kind)}
             {@const on = clue.id === search.focus}
             {@const told = worth.get(clue.id)}
-            {@const name = clue.tag ? tagLabel(clue.tag) : kind?.label}
+            {@const name = itemName(clue, kind?.label)}
             <li class="lm-clue" class:on class:off={clue.off} style:--kind={kind?.colour}>
               <input
                 type="checkbox"
@@ -132,12 +143,15 @@
                 title={search.eyes.includes(clue.id) ? 'Shown on the map: press to hide' : search.ready ? 'Show them all on the map, as the map data holds them' : 'Shown on the map once its data is loaded'}
                 onclick={() => search.toggleEye(clue.id)}><Icon name="eye" size={13} /></button
               >
+              {#if search.eyes.includes(clue.id) && cutOf(clue.id)}
+                <span class="lm-clue-cut" role="note" title={cutOf(clue.id)} aria-label={cutOf(clue.id)}>cut</span>
+              {/if}
             </li>
           {/each}
         </ul>
         {#if !aboveMode}
           <!-- while the top tier is too wide, the one hint stands beside the count in Results -->
-          <Coach result={search.result} clues={sent} stale={search.stale} pattern={patternMode} lensCost={search.lensCost} hint={!wideTop(search.result)} />
+          <Coach result={search.result} clues={sent} stale={search.stale} pattern={patternMode} cameraKnown={cameraKnown} hint={!wideTop(search.result)} />
         {/if}
       {/if}
       {#if search.picture && !aboveMode && !patternMode}
@@ -186,6 +200,15 @@
         </div>
       {:else if search.ready && !unloaded.length}
         <p class="lm-say">Loaded · {tilesText(prepared.tiles ?? 0)}</p>
+        {#if lostText(prepared)}<p class="lm-say quiet">{lostText(prepared)}</p>{/if}
+        {#if lacking}
+          <p class="lm-say">{lacking}</p>
+          <div class="lm-acts">
+            <button type="button" class="btn btn-sm" onclick={() => search.prepare()} title="Fetches only the tiles the area loaded does not hold">
+              <Icon name="download" size={13} />{loadMore}{estimate.lacks.megabytes > 0 ? ` · ${sizeText(estimate.lacks.megabytes)}` : ''}
+            </button>
+          </div>
+        {/if}
         {#if missingText(prepared.missing)}
           <p class="lm-say warn">Not reached: {missingText(prepared.missing)}.</p>
         {/if}
@@ -208,6 +231,8 @@
           <p class="lm-say bad">{estimate.reason || 'This area needs too much map data: draw a smaller one.'}</p>
         {:else if estimate}
           <p class="lm-say">{tilesText(estimate.tiles ?? 0)}{estimate.cached ? `, ${estimate.cached.toLocaleString('en-US')} already here` : ''}.</p>
+          {#if sourcesText(estimate.sources)}<p class="lm-say quiet lm-sources">{sourcesText(estimate.sources)}</p>{/if}
+          {#if lostText(estimate)}<p class="lm-say quiet">{lostText(estimate)}</p>{/if}
         {:else}
           <p class="lm-say quiet" role="status">Weighing the data…</p>
         {/if}
@@ -222,7 +247,7 @@
             disabled={!estimate || Boolean(estimate.error) || Boolean(estimate.too_big)}
             onclick={() => search.prepare()}
           >
-            <Icon name="download" size={13} />{search.failed ? 'Try again' : 'Load map data'}{estimate && !estimate.error && !estimate.too_big ? ` · ${sizeText(estimate.megabytes)}` : ''}
+            <Icon name="download" size={13} />{search.failed ? 'Try again' : lacking ? loadMore : 'Load map data'}{estimate && !estimate.error && !estimate.too_big ? ` · ${sizeText(lacking ? estimate.lacks.megabytes : estimate.megabytes)}` : ''}
           </button>
         </div>
         <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, kept for next time.</p>
@@ -238,7 +263,14 @@
     <li class="lm-step" class:done={resultDone}>
       <h3>
         <span class="lm-num">4</span>Results
-        {#if search.scoring}<span class="lm-busy" role="status">Scoring…</span>{/if}
+        {#if search.scoring}
+          <span class="lm-busy" role="status">Scoring…</span>
+          {#if search.scoreRunsScripts}
+            <button type="button" class="lm-stop" onclick={() => search.stopScoring()} title="Stop the scripts it runs, and the score with them">Stop</button>
+          {/if}
+        {:else if search.scoreStopped}
+          <span class="lm-busy">Stopped</span>
+        {/if}
       </h3>
       {#if !search.ready}
         <p class="lm-say">{search.result ? 'Scored on data no longer loaded: load it to score again.' : patternMode ? 'Load the map data to search for the things.' : 'Load the map data to score the clues.'}</p>
@@ -261,7 +293,9 @@
             {onlookcloser}
             weaker={search.weaker}
             onweaker={(on) => search.setWeaker(on)}
-            lensCost={search.lensCost}
+            onusefitted={(read) => search.useFitted(read)}
+            {cameraKnown}
+            searched={search.searched}
           />
         </div>
       {/if}
@@ -401,6 +435,24 @@
   .lm-clue-eye.on {
     color: var(--kind);
     background: color-mix(in srgb, var(--kind) 14%, transparent);
+  }
+  .lm-stop {
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-1);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .lm-clue-cut {
+    flex: none;
+    align-self: center;
+    color: var(--warn);
+    font-size: 10px;
+    cursor: help;
   }
   .lm-clue-eye:focus-visible {
     outline: none;

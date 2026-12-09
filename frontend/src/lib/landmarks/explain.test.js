@@ -437,4 +437,21 @@ describe('a result that says what the map holds against each place', () => {
     expect(checksLine(1)).toBe('Your check on the imagery is counted.');
     expect(checksLine(3)).toBe('Your 3 checks on the imagery are counted.');
   });
+
+  it('counts the places read only roughly in each line, so a rough count can be marked', () => {
+    const lines = levelLines({
+      of: 3,
+      levels: [
+        { against: 0, matched: 3, places: 40, unread: 12 },
+        { against: 0, matched: 2, places: 60 },
+        { against: 1, matched: 3, places: 9, unread: 2 },
+      ],
+    });
+    expect(lines.map((line) => [line.key, line.unread])).toEqual([
+      ['a0-best', 12],
+      ['a0-next', 0],
+      ['a1', 2],
+    ]);
+    expect(levelLines({ of: 2, levels: [{ matched: 2, places: 5, unread: 3 }] })[0].unread).toBe(3);
+  });
 });

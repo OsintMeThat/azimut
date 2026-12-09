@@ -5,6 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { caseState, uiState } from '../lib/state.svelte.js';
 import Landmarks from './Landmarks.svelte';
 import { createLandmarksState, ESTIMATE_MS, POLL_MS, RESCORE_MS } from './landmarks/state.svelte.js';
+import * as apiModule from '../lib/api.js';
 
 vi.mock('./landmarks/LandmarksMap.svelte', () => import('./detect/MapSurface.stub.svelte'));
 vi.mock('./landmarks/LookCloser.svelte', () => import('./landmarks/LookCloser.stub.svelte'));
@@ -115,6 +116,89 @@ describe('Landmarks', () => {
     await settle(POLL_MS);
     expect(steps(root)[2].classList.contains('done')).toBe(true);
     expect(steps(root)[2].textContent).toContain('Loaded · 12 tiles');
+  });
+
+  it('weighs each source and says what a big area read coarser leaves out', async () => {
+    const api = fakeApi({
+      estimate: vi.fn(async () => ({
+        tiles: 900, cached: 0, megabytes: 41, too_big: false, reason: null, detail_zoom: 12,
+        lost: { road: 'tracks and service roads', water: 'streams' },
+        sources: { openstreetmap: { label: 'OpenStreetMap', tiles: 600, cached: 0, megabytes: 30 }, worldcover: { label: 'ESA WorldCover', tiles: 4, cached: 4, megabytes: 0 }, overture: { label: 'Overture buildings', tiles: 296, cached: 0, megabytes: 11 } },
+      })),
+    });
+    const state = createLandmarksState({ api });
+    const shell = show(state);
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    expect(shell.querySelector('.lm-sources').textContent).toBe('OpenStreetMap 30 MB · Overture buildings 11 MB');
+    expect(steps(shell)[2].textContent).toContain('A big area, read coarser: tracks and service roads, streams are left out.');
+  });
+
+  it('offers to load only what a new clue needs once the area is loaded', async () => {
+    const lacks = { kinds: [], reach_m: 15000, tags: [], any: true, megabytes: 12 };
+    const api = fakeApi({ estimate: vi.fn(async (area, needs, prepared) => ({ tiles: 12, cached: 4, megabytes: 38, too_big: false, lacks: prepared ? lacks : null })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('tower', { click: { u: 0.4, v: 0.5 } });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(ESTIMATE_MS);
+    // the estimate names the area loaded, and the clues: what it lacks comes back
+    expect(api.estimate.mock.calls.at(-1)[2]).toBe('p1');
+    expect(api.estimate.mock.calls.at(-1)[1].clues).toHaveLength(1);
+    expect(steps(root)[2].textContent).toContain('The clues now need ground farther out, to 15 km.');
+    const more = button(root, 'Load what the new clue needs');
+    expect(more.textContent.trim()).toBe('Load what the new clue needs · 12 MB');
+    more.click();
+    await settle();
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('speaks of things, not clues, when a pattern needs more than what is loaded', async () => {
+    const lacks = { kinds: [], reach_m: 3000, tags: [], any: true, megabytes: 5 };
+    const api = fakeApi({ estimate: vi.fn(async (area, needs, prepared) => ({ tiles: 12, cached: 4, megabytes: 38, too_big: false, lacks: prepared ? lacks : null })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setMode('pattern');
+    state.addThing('worship');
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(ESTIMATE_MS);
+    expect(steps(root)[2].textContent).toContain('The things now need ground farther out, to 3 km.');
+    expect(button(root, 'Load what the new thing needs').textContent.trim()).toBe('Load what the new thing needs · 5 MB');
+  });
+
+  it('offers Stop while a score runs a script, and says a script’s eye was cut short', async () => {
+    const api = fakeApi({
+      score: vi.fn(() => new Promise(() => {})),
+      cancelQueries: vi.fn(async () => ({ stopped: true })),
+      features: vi.fn(async () => ({ type: 'FeatureCollection', features: [], count: 5000, truncated: true, note: 'Cut at 5,000 elements.' })),
+    });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.addClue('tower', { click: { u: 0.4, v: 0.5 }, query: 'nwr[man_made=mast]({{bbox}});out;' });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    const results = () => steps(root)[3];
+    expect(results().textContent).toContain('Scoring…');
+    button(results(), 'Stop').click();
+    await settle(1);
+    expect(api.cancelQueries).toHaveBeenCalledTimes(1);
+    expect(results().textContent).toContain('Stopped');
+    state.toggleEye(state.clues[0].id);
+    await settle(1);
+    const cut = root.querySelector('.lm-clue-cut');
+    expect(cut.textContent).toBe('cut');
+    expect(cut.getAttribute('title')).toBe('Cut at 5,000 elements.');
   });
 
   it('lights every step once a clue is scored over the loaded area, and shows the results', async () => {
@@ -310,15 +394,15 @@ describe('Landmarks', () => {
     state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
     state.setArea([
       { lat: 48, lon: 2 },
-      { lat: 48.6, lon: 2 },
-      { lat: 48.6, lon: 2.7 },
+      { lat: 49.2, lon: 2 },
+      { lat: 49.2, lon: 3.4 },
     ]);
     await settle(ESTIMATE_MS);
-    expect(steps(root)[1].textContent).toContain('The area is too wide: keep it within 60 km either way');
+    expect(steps(root)[1].textContent).toContain('The area is too wide: keep it within 120 km either way');
     expect(steps(root)[1].classList.contains('done')).toBe(false);
     const save = root.querySelector('[aria-label="Save the search"]');
     expect(save.disabled).toBe(true);
-    expect(save.getAttribute('title')).toBe('The area is too wide: keep it within 60 km either way');
+    expect(save.getAttribute('title')).toBe('The area is too wide: keep it within 120 km either way');
     expect(api.estimate).not.toHaveBeenCalled();
   });
 
@@ -455,6 +539,41 @@ describe('Landmarks', () => {
     facing.click();
     flushSync();
     expect(root.querySelector('.lm-facing').textContent.replace(/\s+/g, ' ').trim()).toBe('Facing: SW');
+  });
+
+  it('reads a photo pasted with Ctrl+V, filed in the case as a paste, Street View offered by the address it came from', async () => {
+    const post = vi.spyOn(apiModule.api, 'post').mockResolvedValue({ item: { path: 'media/pasted.png', title: 'Pasted photo' }, duplicate: false });
+    // the case read again after the paste: answered here, not by a server
+    const get = vi.spyOn(apiModule.api, 'get').mockImplementation(() => new Promise(() => {}));
+    const state = createLandmarksState({ api: fakeApi() });
+    show(state);
+    const file = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' });
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    paste.clipboardData = {
+      getData: (type) => (type === 'text/plain' ? 'https://www.google.com/maps/@37.9687,37.5155,3a,75y' : ''),
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+      files: [file],
+    };
+    window.dispatchEvent(paste);
+    await settle(1);
+    expect(post).toHaveBeenCalledWith('/api/cases/c1/media/paste', expect.any(FormData));
+    expect(state.picture).toMatchObject({ path: 'media/pasted.png', source: 'https://www.google.com/maps/@37.9687,37.5155,3a,75y' });
+    expect(state.streetLike).toBe('its name says so');
+    post.mockRestore();
+    get.mockRestore();
+  });
+
+  it('opens the script editor over the photo column, its results on the map', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    expect(root.querySelector('[aria-label="Overpass script"]')).toBeNull();
+    state.openScript({ onuse: () => {} });
+    flushSync();
+    const editor = root.querySelector('[aria-label="Overpass script"]');
+    expect(editor.closest('.lm-col.photo')).not.toBeNull();
+    root.querySelector('[aria-label="Close the script"]').click();
+    flushSync();
+    expect(root.querySelector('[aria-label="Overpass script"]')).toBeNull();
   });
 
   it('tells traced roads apart in the list by where each lies on the frame', () => {

@@ -14,9 +14,12 @@ kept in 17 bytes (its id, its place in 1e-7 degrees, whether it is inside the bo
 some 66 bytes a node at the peak with the ways and tags; past `nodes_most` of them the reading stops with
 `TooDense` rather than take the memory.
 
-**Relations.** A multipolygon's outer rings are read as areas carrying its tags (a military zone, a forest
-drawn as a relation), from member ways with a node in the box, joined end to end; a ring the box cuts is
-left out. Other relations (routes, boundaries) are left out: their members are ways, read as such.
+**Relations.** Every relation with a member in the box is kept whole (its members' types, ids and roles,
+those past the box included), and so is every relation holding one of those, however deep (a route master
+over its routes). A multipolygon's outer rings are also joined end to end from member ways with a node in
+the box and read as areas carrying its tags (a military zone, a forest drawn as a relation); a ring the box
+cuts is left out. Untagged ways with a node in the box are kept too (`members`): relations and an Overpass
+query's recursion (`osmarea.py`) need them.
 
 **Refused.** A block, a header or a decompressed body past the format's own limits, a compression the
 format allows but Geofabrik never uses (lzma, zstd), a file that ends in the middle of a block, and any
@@ -55,6 +58,8 @@ GRANULARITY_MAX = 10**7
 OFFSET_MAX = 10**13
 #: The member ways a multipolygon is joined from, at most: a larger one is left out.
 MEMBERS_MAX = 2000
+#: The relations a box keeps at most, past which `truncated` is said.
+RELATIONS_MAX = 100_000
 
 
 def _varint(buf: bytes, i: int) -> tuple[int, int]:
@@ -232,6 +237,10 @@ class Found:
     ways: list[tuple[int, Tags, np.ndarray]] = field(default_factory=list)
     rings: list[tuple[int, Tags, list[np.ndarray]]] = field(default_factory=list)
     members: dict[int, np.ndarray] = field(default_factory=dict)
+    #: Relations kept whole: (id, tags, member types 0 node 1 way 2 relation, member ids, member roles).
+    relations: list[Relation] = field(default_factory=list)
+    #: Relations whose only link to the box may be another relation, settled once the file is read.
+    pending: list[Relation] = field(default_factory=list)
     node_ids: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     node_lat: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
     node_lon: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
@@ -242,6 +251,10 @@ class Found:
     @property
     def things(self) -> int:
         return len(self.nodes) + len(self.ways) + len(self.rings)
+
+
+#: A relation as kept: id, tags, member types, member ids, member roles.
+Relation = tuple[int, Tags, np.ndarray, np.ndarray, list[str]]
 
 
 def _tags(strings: list[str], keys: list[int], values: list[int]) -> Tags:
@@ -281,8 +294,31 @@ def read(path: Path, box: Box, margin: float, *, keep: Callable[[Tags], Tags],
             raise PbfError("a block this reader cannot decode") from exc
     if inner is None:
         nodes.close(found)
-    found.members.clear()
+    _settle(found)
     return found
+
+
+def _settle(found: Found) -> None:
+    """The relations holding a kept relation, however deep, kept too; the others let go."""
+    kept = {relation[0] for relation in found.relations}
+    pending = found.pending
+    grew = True
+    while grew and pending:
+        grew = False
+        left = []
+        for relation in pending:
+            _ident, _tags_of, types, refs, _roles = relation
+            if any(int(ref) in kept for ref in refs[types == 2]):
+                if len(found.relations) >= RELATIONS_MAX:
+                    found.truncated = True
+                    break
+                found.relations.append(relation)
+                kept.add(relation[0])
+                grew = True
+            else:
+                left.append(relation)
+        pending = left
+    found.pending = []
 
 
 def _read_block(buf: bytes, nodes: _Nodes, inner: np.ndarray | None, keep: Callable[[Tags], Tags], found: Found,
@@ -545,26 +581,41 @@ def _relation_parts(buf: bytes, start: int, end: int) -> tuple[int, list[int], l
 
 def _relations(buf: bytes, relations: list[tuple[int, int]], block: _Block, keep: Callable[[Tags], Tags],
                found: Found, most: int) -> None:
-    """A group's multipolygons: their outer rings joined from the member ways kept, those that close."""
+    """A group's relations: kept whole when a member is in the box (or set aside when only a relation
+    member may be), and a multipolygon's outer rings joined from the member ways kept, those that close."""
     strings = block.strings
-    if "multipolygon" not in strings:
-        return
     by_id: dict[int, np.ndarray] | None = None
+    way_ids = np.zeros(0, dtype=np.int64)
+    kept = {relation[0] for relation in found.relations}
     for start, end in relations:
         ident, keys, values, roles, members, types = _relation_parts(buf, start, end)
-        tags = _tags(strings, keys, values)
-        if ("type", "multipolygon") not in tags or not (len(members) == len(roles) == len(types)):
-            continue
-        if len(members) > MEMBERS_MAX:
-            continue
-        kept = keep([(k, v) for k, v in tags if k != "type"])
-        if not kept:
+        if not (len(members) == len(roles) == len(types)):
             continue
         if by_id is None:
             by_id = {way: refs for way, _tags_of, refs in found.ways}
             by_id.update(found.members)
-        outer = [by_id.get(int(member)) for member, role, kind in zip(members, roles, types)
-                 if kind == 1 and role < len(strings) and strings[role] in ("outer", "")]
+            way_ids = np.array(sorted(by_id), dtype=np.int64)
+        kinds = np.asarray(types, dtype=np.uint8)
+        tags = keep(_tags(strings, keys, values))
+        names = [strings[role] if role < len(strings) else "" for role in roles]
+        record = (ident, tags, kinds, members.astype(np.int64), names)
+        touches = _sorted_has(found.node_ids, members[kinds == 0]) or _sorted_has(way_ids, members[kinds == 1]) \
+            or any(int(ref) in kept for ref in members[kinds == 2])
+        if touches:
+            if len(found.relations) >= RELATIONS_MAX:
+                found.truncated = True
+            else:
+                found.relations.append(record)
+                kept.add(ident)
+        elif (kinds == 2).any() and len(found.pending) < RELATIONS_MAX:
+            found.pending.append(record)
+        if ("type", "multipolygon") not in tags or len(members) > MEMBERS_MAX:
+            continue
+        ring_tags = [(k, v) for k, v in tags if k != "type"]
+        if not ring_tags:
+            continue
+        outer = [by_id.get(int(member)) for member, role, kind in zip(members, names, types)
+                 if kind == 1 and role in ("outer", "")]
         if not outer or any(part is None for part in outer):
             continue  # a member past the box: its outline is cut
         rings = join_rings([part for part in outer if part is not None])
@@ -572,7 +623,15 @@ def _relations(buf: bytes, relations: list[tuple[int, int]], block: _Block, keep
             if found.things >= most:
                 found.truncated = True
                 return
-            found.rings.append((ident, kept, rings))
+            found.rings.append((ident, ring_tags, rings))
+
+
+def _sorted_has(sorted_ids: np.ndarray, ids: np.ndarray) -> bool:
+    """Whether any of `ids` is in a sorted array."""
+    if not len(sorted_ids) or not len(ids):
+        return False
+    at = np.minimum(np.searchsorted(sorted_ids, ids), len(sorted_ids) - 1)
+    return bool((sorted_ids[at] == ids).any())
 
 
 def join_rings(parts: list[np.ndarray]) -> list[np.ndarray]:

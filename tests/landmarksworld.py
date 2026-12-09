@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from azimut.engine import mvt, peaks, tiles
-from azimut.engine.buildings import model, overture
+from azimut.engine.buildings import model
 from azimut.engine.landmarks import data
 
 AREA = [(13.600, 44.000), (13.600, 44.010), (13.610, 44.010), (13.610, 44.000)]
@@ -93,7 +93,7 @@ def openfreemap_tile(z: int, x: int, y: int) -> bytes:
     _box(landcover, FARM, key, {"class": "farmland", "subclass": "farmland"})
     if z == data.DETAIL_ZOOM:
         _box(buildings, HOUSE, key, {"render_height": 5})
-        _box(buildings, FAR_HOUSE, key, {"render_height": 5})
+        _box(buildings, FAR_HOUSE, key, {"render_height": 12, "render_min_height": 3})
         _point(poi, *MOSQUE, key, {"class": "place_of_worship", "subclass": "muslim"})
     return mvt.encode([roads, waterways, water, landcover, buildings, poi])
 
@@ -109,6 +109,10 @@ def broken_tile() -> bytes:
     return mvt._field(3, layer)
 
 
+#: The one Overture house whose height and floors are said: 9 m, 3 floors.
+TALL = (HOUSES[0], 9.0, 3.0)
+
+
 def overture_tile(z: int, x: int, y: int) -> list[model.Building]:
     west, south, east, north = model.tile_bounds(z, x, y)
     found = []
@@ -116,8 +120,18 @@ def overture_tile(z: int, x: int, y: int) -> list[model.Building]:
         s, w, n, e = box
         if south <= (s + n) / 2 < north and west <= (w + e) / 2 < east:
             ring = ((w, s), (e, s), (e, n), (w, n))
-            found.append(model.Building(rings=(ring,), height=None, kind="unknown", source="overture"))
+            height = TALL[1] if box == TALL[0] else None
+            found.append(model.Building(rings=(ring,), height=height, kind="unknown" if height is None
+                                        else "measured", source="overture"))
     return found
+
+
+def overture_rows(z: int, x: int, y: int) -> list[Any]:
+    """The same footprints as Landmarks reads them off Overture's archive: rings, height, starting level,
+    floors (NaN where not said)."""
+    nan = float("nan")
+    return [(b.rings, nan if b.height is None else b.height, nan if b.height is None else 0.0,
+             TALL[2] if b.height is not None else nan) for b in overture_tile(z, x, y)]
 
 
 def base_tile(z: int, x: int, y: int) -> bytes:
@@ -157,9 +171,9 @@ def serve(monkeypatch: Any, *, gate: threading.Event | None = None) -> Counter[s
         asked["osm"] += 1
         return openfreemap_tile(z, x, y), TEMPLATE
 
-    def buildings(z: int, x: int, y: int) -> list[model.Building]:
+    def buildings(z: int, x: int, y: int) -> list[Any]:
         asked["overture"] += 1
-        return overture_tile(z, x, y)
+        return overture_rows(z, x, y)
 
     def base(z: int, x: int, y: int) -> bytes:
         asked["base"] += 1
@@ -170,7 +184,7 @@ def serve(monkeypatch: Any, *, gate: threading.Event | None = None) -> Counter[s
         return worldcover_block(name, row, column)
 
     monkeypatch.setattr(peaks, "fetch_vector_tile", vector_tile)
-    monkeypatch.setattr(overture, "fetch_tile", buildings)
+    monkeypatch.setattr(data, "_overture_fetch", buildings)
     monkeypatch.setattr(data, "_base_fetch", base)
     monkeypatch.setattr(data, "_worldcover_fetch", worldcover)
     return asked
@@ -183,7 +197,7 @@ def offline(monkeypatch: Any) -> None:
         raise AssertionError("the network was asked")
 
     monkeypatch.setattr(peaks, "fetch_vector_tile", refuse)
-    monkeypatch.setattr(overture, "fetch_tile", refuse)
+    monkeypatch.setattr(data, "_overture_fetch", refuse)
     monkeypatch.setattr(data, "_base_fetch", refuse)
     monkeypatch.setattr(data, "_worldcover_fetch", refuse)
 

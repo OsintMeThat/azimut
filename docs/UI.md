@@ -4843,7 +4843,8 @@ where the hand began it. Strokes are drawn freehand or corner by corner and tidi
 (roads keep their bends and get a width, buildings are squared), unless Alt is
 held; a clue's card gives the stroke back as drawn. **The magnet** (M), a quiet
 toggle ringed only when on, snaps a stroke to the picture's edges, the first
-Ctrl+Z giving the stroke back. A road shows its surface and its two dashed edges
+Ctrl+Z giving the stroke back; a line drawn with bends (a zigzag, a winding track)
+is kept as drawn rather than straightened onto an edge. A road shows its surface and its two dashed edges
 in perspective; the horizon is a thin solid line labelled *horizon*. Two drawn lines of one kind
 meeting are a junction, marked T, Y or + on the plan; two joined end to end are
 one line bending.
@@ -4854,17 +4855,37 @@ field while everything is ahead) and the photo's cone drawn over rings at 10,
 taking about the same room, so the road under the feet and a tower a kilometre
 off read at once; bearings stay true, and a knob dragged says its distance in
 true metres. Corners drag, a shape moves whole, a knob pushes it farther or nearer,
-another turns it about the eye, and a soft halo shows how loosely it is held.
-Under it, **how the photo was taken**: the lens in Find's words (none ticked says
-what that costs in one line, *No lens: ±12° on each point. Most phones: ×1.*,
-the coach giving the same figure) and where the eye stood. The way the photo may
+another turns it about the eye, and a soft halo shows how loosely it is held;
+corners crowded on screen (a zigzag, a winding track) shrink so its bends show.
+**Scale ground** lays faint real imagery under the plan at true scale (the
+stretch let go while it shows, since it would lie about sizes), centred on the
+area's middle, moved by hand and turned anywhere as a reference that moves no
+clue, with gauges near the eye to size a drawing against: a car, a 10 by 10 m
+house, a 7 m road, a 100 m pitch, each switched on or off from a bar at the
+plan's top.
+Under it, **how the photo was taken**: the camera as the analyst knows it,
+**Phone** (1.6 m), **Street View** or a dashcam (2.5 m, a wide lens), **Roof**
+(8 m), **Drone** with its height typed, or **Unknown height**; then the lens in
+Find's words, the file's own, or the one the search read. With none ticked the
+search tries lenses, said in one line (*Lens unknown: the search tries 55°–100°, a
+phone's ×1 to ×0.5.*), the same for a height unknown; **Try lenses** pressed off
+leaves every bearing loose instead, and a lens ticked stops the tries. A picture
+named so, or as wide as a browser's view, is offered Street View with the rule
+said, never switched to it; Ctrl+V files a pasted photo in the case. What the search read, *Lens: about 75°, a phone's ×1 · Height: about 2.5 m*,
+is offered with **Use it** on each spot card with the search's own sentence (others
+may fit about as well there), and on the camera row while the best place stands
+alone; letting a read lens go tries lenses again. The way the photo may
 face folds to one line, **Facing: any**, opening the eight directions on a press. Then **the clue's card**:
 its number and kind, where it stands, and two boxes in plain sight, **I stand on
 it** for a line under the eye and **May be missing from the map** (a miss never
-counts against a place). A clicked clue says how far it stands: near, mid, far,
-**Any**, or a distance measured. **More** folds the rest: its middle's distance,
+counts against a place), with a building's **Floors** counted on the photo (3, or
+3–4) beside them. A clicked clue says how far it stands: near, mid, far,
+**Any**, or a distance measured. **More** folds the rest: a building's height if
+known, its middle's distance,
 a turn, how loosely it is held, a road's other edge, keep it as drawn, none that
-way.
+way. A card says what tends to go wrong in one line with its fix: buildings drawn
+within 20 m are often roadside cabins the map lacks (**Tick May be missing**), a
+tower clicked close by may be a power pole (**Use power=pole**).
 
 **The kinds and the tags.** The picker offers the eight kinds; **More precise…**
 (or a letter typed) searches OpenStreetMap's own words, grouped, each with how
@@ -4875,6 +4896,23 @@ the Map data step with its size first, read from the disk until the analyst
 presses to look, downloaded on its own press with Stop, then dated; a pack on
 this computer is removed with its size said, once confirmed. A pack landing or
 leaving reads the area's tags, what the map shows and the score again.
+**Filter** takes an Overpass tag filter as Overpass Turbo writes it
+(`[shop][name~"^BLA",i]`, a tag missing, `[building][height>20]`), checked as
+it is typed with how many the area holds, and **Paste an Overpass query** reads
+one as things: in a pattern they and their pairs replace what it held (Ctrl+Z
+brings it back), from the ground they wait at the top of the picker to be clicked
+where the photo shows them, and what it could not read is listed with why. **Script…** opens the script editor over the
+photo column: **Guided** builds a query from blocks (what each looks for, its tag
+clauses, inside the area or around another block's things, then one block shown,
+several together, or the first less the rest), the query it writes shown under
+them, what only a country pack answers (around, a number compared, one less the
+rest) marked so while none covers the area; **Free** is the query itself, highlighted, Turbo's `{{bbox}}`, `{{center}}`,
+`{{geocodeArea:}}` and `{{style:}}` a press away, its errors said by line and
+column as it is typed. **Run** (Ctrl+Enter) draws the results on the map in the query's style
+or Turbo's own, says what each statement gave and copies them as CSV or GeoJSON;
+**Use as a thing** makes the query a clue or a pattern's thing, read as the kind
+picked; such a thing opens its script again in Free, and closing the editor
+stops a run still going. All of it runs on this computer over the loaded area.
 
 **The list.** The Photo step lists every clue (or traced element, or thing of a
 pattern) with what it tells once scored: *rare* or *common* by a gauge, its share
@@ -4893,6 +4931,7 @@ height or the metres a pixel spans, the way the frame's top faced.
 **Pattern** lists things that stand together, each a kind or a tag, all within
 one radius dragged on a slider or said in words (*next to 50 m · near 300 m · in
 sight 1 km*), with pairs held nearer if wished, in metres or the same words. A
+thing may be an Overpass filter or a script too. A
 thing counted one by one (a minaret, a tower, a building) has a small **+** that
 asks for at least two, its count shown only then. A photo may stay beside it for
 reference, in a third of the column so the pairs stay in sight; with none, the
@@ -4901,10 +4940,15 @@ pair, found or not, and how far apart a pair stands.
 
 **The area and its data.** The area is drawn on the map corner by corner; with
 none yet, the map opens on the case's last area searched, else where the other
-map tabs look. Its size is said before anything is read, and **Load map data** names the megabytes
-first: OpenStreetMap through OpenFreeMap's tiles, Overture's buildings (traced by
+map tabs look. An area may reach 120 km either way. Its size is said before
+anything is read, and **Load map data** names the megabytes first, each source's
+under it: OpenStreetMap through OpenFreeMap's tiles, Overture's buildings (traced by
 machine where OpenStreetMap has none) and its towers and minarets, and ESA
-WorldCover's land cover. Tiles are kept under the workspace. **Thin map here**
+WorldCover's land cover. What is loaded follows the clues (their kinds, tags and
+how far they reach, read by the app), and a big area is read coarser, what that
+leaves out said (*A big area, read coarser: tracks, streams are left out.*). Once loaded,
+a new clue that needs more is offered **Load what the new clue needs · 12 MB**,
+which fetches only the tiles missing. Tiles are kept under the workspace. **Thin map here**
 tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
 
 **Results.** Each clue at each place is *found*, *against* (the map is trusted
@@ -4915,13 +4959,15 @@ junction drawn must match one on the map with its arms. A clue clicked at
 building traced on the photo counts as buildings standing where it is drawn;
 its outline's shape counts only when drawn on the plan or from above. Places rank by what contradicts
 them first, then by what they confirm, so a thing the map lacks never buries
-the true place: *14 places with nothing against · all 5 found*; equal places put
-first the one holding its clues closest, said under the spots. Counts, never a
+the true place: *14 places with nothing against · all 5 found*. Counts, never a
 probability. The heat draws the top tier alone (nothing against, the most found),
 the imagery showing round it; **Show weaker** in the legend brings the other tiers
 back. A top tier too wide to narrow anything (over 1,000 places, or a fifth of
-the area) says *These clues don't narrow it yet:* with the coach's one hint. A
-spot card lists each clue's state with its source, and copies its coordinates on
+the area) says *These clues don't narrow it yet:* with the coach's one hint, and
+a road drawn with bends that still tells little says its bends are too loose,
+pointing to the camera or a lens. More places tied at the best level than are
+shown are counted under the levels, with the rule that orders them; a level some
+of whose places were read only roughly is marked ≈, said once in the notes. A spot card lists each clue's state with its source, and copies its coordinates on
 a press; from above it heads by *Top faces 228° SW · 0.23 m/px*. Spots crowded on
 the map keep the better one's number, the others shrinking to dots that show
 theirs on hover. The sketch is

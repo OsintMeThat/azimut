@@ -6,7 +6,10 @@ tiles hold far more than the eight kinds lay on the grid. OpenFreeMap's OpenMapT
 `subclass`: the `poi` layer (OpenStreetMap's amenity, shop, tourism, historic, leisure, sport, office and
 barrier values, a place of worship's religion as its subclass, a pitch's sport as its), `transportation`
 (roads by class, rail and transit, a bridge, a ford, paved or unpaved), `waterway` (and whether it runs dry),
-`water`, `landuse`, `landcover`, `aeroway` and `mountain_peak`. Overture's base theme keeps OpenStreetMap's
+`water`, `landuse`, `landcover`, `aeroway` and `mountain_peak`. A point of interest's tags are read as
+OpenMapTiles files them (`omt_poi.py`): `shop=*` is every class a shop value lands in (grocery,
+clothing_store, alcohol_shop...), `shop=convenience` its own subclass, whatever group it sits in; every tag
+the poi layer holds is a tag here (`entries`, `get`), past those `CATALOGUE` labels. Overture's base theme keeps OpenStreetMap's
 infrastructure by class: pylons, masts, water towers, minarets, silos, substations, wind turbines, power
 lines, walls, pipelines (`data.BASE_THINGS`, `data.BASE_LINES`). `CATALOGUE` names each of these with a
 label, a group and the family `kind` it refines (or None), and how it is read off the tiles.
@@ -28,12 +31,13 @@ OpenStreetMap country pack (`pack.py`) when one is on the disk, read the same wa
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -44,6 +48,7 @@ from .. import mvt, tiles
 from ..buildings import model as buildings_model
 from . import data
 from . import grid as g
+from . import omt_poi
 
 Geometry = Literal["point", "line", "area"]
 
@@ -87,6 +92,10 @@ class Read:
     unless: tuple[tuple[str, frozenset[Any]], ...] = ()
     width: float | None = None
     far: bool = False
+    #: For a point of interest (`omt_poi.held`): the (class, subclass) pairs it stands as, None to read
+    #: `classes` and `subclasses` instead, and the classes it stands as whatever their subclass.
+    pairs: frozenset[tuple[str, str]] | None = None
+    free: frozenset[str] = frozenset()
 
     @property
     def overture(self) -> bool:
@@ -149,10 +158,14 @@ def _set(*values: Any) -> frozenset[Any]:
     return frozenset(values)
 
 
-def _poi(cls: str | Iterable[str] | None, sub: str | Iterable[Any] | None = None) -> Read:
-    classes = None if cls is None else _set(cls) if isinstance(cls, str) else frozenset(cls)
-    subs = None if sub is None else _set(sub) if isinstance(sub, str) else frozenset(sub)
-    return Read("poi", classes, subs)
+def _poi(tag: str) -> Read:
+    """A point of interest's tag read as OpenMapTiles files it (`omt_poi.held`): exactly that tag."""
+    key, _, value = tag.partition("=")
+    found = omt_poi.held(key, None if value == "*" else value)
+    if found is None:
+        raise ValueError(f"the tiles' points of interest hold no {tag}")
+    pairs, free = found
+    return Read("poi", pairs=pairs, free=free)
 
 
 #: Transportation's lines: tunnels are not seen.
@@ -185,21 +198,21 @@ def _infra(cls: str | Iterable[str], sub: str | None = None) -> Read:
 #: may type for it.
 CATALOGUE: tuple[Tag, ...] = (
     # -- religion
-    define("amenity=place_of_worship", "Place of worship", "Religion", "worship", "point", _poi("place_of_worship"),
+    define("amenity=place_of_worship", "Place of worship", "Religion", "worship", "point", _poi("amenity=place_of_worship"),
        syn=("temple", "shrine", "chapel")),
-    define("religion=muslim", "Mosque", "Religion", "worship", "point", _poi("place_of_worship", "muslim"),
+    define("religion=muslim", "Mosque", "Religion", "worship", "point", _poi("religion=muslim"),
        syn=("masjid", "islamic", "minaret"), osm=("amenity=place_of_worship", "religion=muslim")),
-    define("religion=christian", "Church", "Religion", "worship", "point", _poi("place_of_worship", "christian"),
+    define("religion=christian", "Church", "Religion", "worship", "point", _poi("religion=christian"),
        syn=("chapel", "cathedral", "christian"), osm=("amenity=place_of_worship", "religion=christian")),
-    define("religion=jewish", "Synagogue", "Religion", "worship", "point", _poi("place_of_worship", "jewish"),
+    define("religion=jewish", "Synagogue", "Religion", "worship", "point", _poi("religion=jewish"),
        syn=("jewish",), osm=("amenity=place_of_worship", "religion=jewish")),
-    define("religion=buddhist", "Buddhist temple", "Religion", "worship", "point", _poi("place_of_worship", "buddhist"),
+    define("religion=buddhist", "Buddhist temple", "Religion", "worship", "point", _poi("religion=buddhist"),
        syn=("pagoda", "stupa", "wat"), osm=("amenity=place_of_worship", "religion=buddhist")),
-    define("religion=hindu", "Hindu temple", "Religion", "worship", "point", _poi("place_of_worship", "hindu"),
+    define("religion=hindu", "Hindu temple", "Religion", "worship", "point", _poi("religion=hindu"),
        syn=("mandir",), osm=("amenity=place_of_worship", "religion=hindu")),
-    define("religion=sikh", "Gurdwara", "Religion", "worship", "point", _poi("place_of_worship", "sikh"),
+    define("religion=sikh", "Gurdwara", "Religion", "worship", "point", _poi("religion=sikh"),
        syn=("sikh temple",), osm=("amenity=place_of_worship", "religion=sikh")),
-    define("religion=shinto", "Shinto shrine", "Religion", "worship", "point", _poi("place_of_worship", "shinto"),
+    define("religion=shinto", "Shinto shrine", "Religion", "worship", "point", _poi("religion=shinto"),
        syn=("jinja", "torii"), osm=("amenity=place_of_worship", "religion=shinto")),
     define("tower:type=minaret", "Minaret", "Religion", "worship", "point", _infra("minaret"),
        syn=("mosque tower",), osm=("man_made=tower", "tower:type=minaret")),
@@ -233,7 +246,7 @@ CATALOGUE: tuple[Tag, ...] = (
     define("waterway=dam", "Dam", "Water", None, "area", _cover("dam", layer="landuse"),
        syn=("barrage", "weir")),
     define("waterway=dock", "Dock", "Water", "water", "area", Read("water", _set("dock")), syn=("harbour basin",)),
-    define("amenity=drinking_water", "Drinking water", "Water", None, "point", _poi("drinking_water"),
+    define("amenity=drinking_water", "Drinking water", "Water", None, "point", _poi("amenity=drinking_water"),
        syn=("tap", "well", "fountain", "water point"), mass=True),
     # -- transport
     define("highway=motorway", "Motorway", "Transport", "road", "line", _road("motorway", far=True),
@@ -287,18 +300,18 @@ CATALOGUE: tuple[Tag, ...] = (
        syn=("airport", "airbase", "air base"), article="an"),
     define("aeroway=helipad", "Helipad", "Transport", None, "area", Read("aeroway", _set("helipad", "heliport")),
        syn=("heliport", "helicopter pad"), reads_as="buildings"),
-    define("amenity=fuel", "Fuel station", "Transport", None, "point", _poi("fuel", "fuel"),
+    define("amenity=fuel", "Fuel station", "Transport", None, "point", _poi("amenity=fuel"),
        syn=("petrol station", "gas station", "filling station", "garage")),
-    define("amenity=bus_station", "Bus station", "Transport", None, "point", _poi("bus", "bus_station"),
+    define("amenity=bus_station", "Bus station", "Transport", None, "point", _poi("amenity=bus_station"),
        syn=("bus terminal", "coach station")),
-    define("highway=bus_stop", "Bus stop", "Transport", None, "point", _poi("bus", "bus_stop")),
-    define("railway=station", "Railway station", "Transport", None, "point", _poi("railway"),
-       syn=("train station", "halt")),
-    define("amenity=parking", "Car park", "Transport", None, "point", _poi("parking"), syn=("parking", "parking lot")),
-    define("barrier=toll_booth", "Toll booth", "Transport", None, "point", _poi("toll_booth"), syn=("toll",)),
-    define("barrier=border_control", "Border post", "Transport", None, "point", _poi("border_control"),
+    define("highway=bus_stop", "Bus stop", "Transport", None, "point", _poi("highway=bus_stop")),
+    define("railway=station", "Railway station", "Transport", None, "point", _poi("railway=station"),
+       syn=("train station",)),
+    define("amenity=parking", "Car park", "Transport", None, "point", _poi("amenity=parking"), syn=("parking", "parking lot")),
+    define("barrier=toll_booth", "Toll booth", "Transport", None, "point", _poi("barrier=toll_booth"), syn=("toll",)),
+    define("barrier=border_control", "Border post", "Transport", None, "point", _poi("barrier=border_control"),
        syn=("border control", "checkpoint", "customs")),
-    define("barrier=gate", "Gate", "Transport", None, "point", _poi("gate"), syn=("barrier", "entrance")),
+    define("barrier=gate", "Gate", "Transport", None, "point", _poi("barrier=gate"), syn=("barrier", "entrance")),
     # -- power and telecoms
     define("power=tower", "Power pylon", "Power and telecoms", "tower", "point", _infra("power_tower"),
        syn=("pylon", "transmission tower", "electricity pylon")),
@@ -326,7 +339,7 @@ CATALOGUE: tuple[Tag, ...] = (
     define("generator:source=solar", "Solar panels", "Power and telecoms", None, "point", _infra("generator", "solar"),
        syn=("photovoltaic", "pv panels"), osm=("power=generator", "generator:source=solar"), plural="Solar panels"),
     define("office=telecommunication", "Telecom office", "Power and telecoms", None, "point",
-       _poi("office", "telecommunication")),
+       _poi("office=telecommunication")),
     # -- buildings and structures
     define("man_made=water_tower", "Water tower", "Buildings and structures", "tower", "point", _infra("water_tower"),
        syn=("water tank on stilts", "elevated tank")),
@@ -398,11 +411,11 @@ CATALOGUE: tuple[Tag, ...] = (
     # -- leisure and sport
     define("leisure=pitch", "Sports pitch", "Leisure and sport", None, "area", _cover("pitch", layer="landuse"),
        syn=("pitch", "court", "sports ground", "playing field")),
-    define("sport=soccer", "Football pitch", "Leisure and sport", None, "point", _poi("pitch", "soccer"),
+    define("sport=soccer", "Football pitch", "Leisure and sport", None, "point", _poi("sport=soccer"),
        syn=("soccer field", "football ground"), osm=("leisure=pitch", "sport=soccer")),
-    define("sport=tennis", "Tennis court", "Leisure and sport", None, "point", _poi("pitch", "tennis"),
+    define("sport=tennis", "Tennis court", "Leisure and sport", None, "point", _poi("sport=tennis"),
        osm=("leisure=pitch", "sport=tennis")),
-    define("sport=basketball", "Basketball court", "Leisure and sport", None, "point", _poi("pitch", "basketball"),
+    define("sport=basketball", "Basketball court", "Leisure and sport", None, "point", _poi("sport=basketball"),
        osm=("leisure=pitch", "sport=basketball")),
     define("leisure=stadium", "Stadium", "Leisure and sport", None, "area", _cover("stadium", layer="landuse"),
        syn=("arena", "sports ground")),
@@ -414,78 +427,128 @@ CATALOGUE: tuple[Tag, ...] = (
        syn=("garden", "public garden"), osm=("leisure=park", "leisure=garden")),
     define("leisure=golf_course", "Golf course", "Leisure and sport", None, "area", _cover("grass", "golf_course"),
        syn=("golf",)),
-    define("leisure=sports_centre", "Sports centre", "Leisure and sport", None, "point", _poi("sports_centre"),
+    define("leisure=sports_centre", "Sports centre", "Leisure and sport", None, "point", _poi("leisure=sports_centre"),
        syn=("gym", "sports hall")),
     define("tourism=theme_park", "Theme park", "Leisure and sport", None, "area", _cover("theme_park", layer="landuse"),
        syn=("amusement park", "fairground")),
     define("tourism=zoo", "Zoo", "Leisure and sport", None, "area", _cover("zoo", layer="landuse"),
        syn=("animal park",)),
-    define("tourism=camp_site", "Campsite", "Leisure and sport", None, "point", _poi("campsite"),
-       syn=("camping", "caravan site")),
+    define("tourism=camp_site", "Campsite", "Leisure and sport", None, "point", _poi("tourism=camp_site"),
+       syn=("camping",)),
     # -- history and tourism
-    define("historic=monument", "Monument", "History and tourism", None, "point", _poi("monument"),
+    define("historic=monument", "Monument", "History and tourism", None, "point", _poi("historic=monument"),
        syn=("memorial", "statue", "obelisk")),
-    define("historic=castle", "Castle", "History and tourism", None, "point", _poi("castle", "castle"),
+    define("historic=castle", "Castle", "History and tourism", None, "point", _poi("historic=castle"),
        syn=("fort", "fortress", "citadel", "palace")),
-    define("historic=ruins", "Ruins", "History and tourism", None, "point", _poi("castle", "ruins"),
+    define("historic=ruins", "Ruins", "History and tourism", None, "point", _poi("historic=ruins"),
        syn=("ruin", "archaeological site"), plural="Ruins"),
     define("barrier=city_wall", "City wall", "History and tourism", None, "line", _infra("city_wall"),
        syn=("town wall", "rampart", "old wall")),
-    define("tourism=attraction", "Attraction", "History and tourism", None, "point", _poi("attraction", "attraction"),
+    define("tourism=attraction", "Attraction", "History and tourism", None, "point", _poi("tourism=attraction"),
        syn=("landmark", "sight"), article="an"),
-    define("tourism=viewpoint", "Viewpoint", "History and tourism", None, "point", _poi("attraction", "viewpoint"),
+    define("tourism=viewpoint", "Viewpoint", "History and tourism", None, "point", _poi("tourism=viewpoint"),
        syn=("lookout", "panorama")),
-    define("tourism=museum", "Museum", "History and tourism", None, "point", _poi("museum")),
-    define("tourism=artwork", "Artwork", "History and tourism", None, "point", _poi("art_gallery", "artwork"),
+    define("tourism=museum", "Museum", "History and tourism", None, "point", _poi("tourism=museum")),
+    define("tourism=artwork", "Artwork", "History and tourism", None, "point", _poi("tourism=artwork"),
        syn=("statue", "sculpture", "mural"), article="an"),
-    define("tourism=hotel", "Hotel or guest house", "History and tourism", None, "point", _poi("lodging"),
-       syn=("hotel", "motel", "hostel", "guest house", "inn", "lodge")),
+    define("tourism=hotel", "Hotel", "History and tourism", None, "point", _poi("tourism=hotel"),
+       syn=("inn", "lodge")),
     # -- shops and services
-    define("shop=*", "Shop", "Shops and services", None, "point", _poi("shop"), syn=("store",)),
+    define("shop=*", "Shop", "Shops and services", None, "point", _poi("shop=*"), syn=("store",)),
     define("shop=supermarket", "Supermarket", "Shops and services", None, "point",
-       _poi("grocery", ("supermarket", "department_store")), syn=("grocery", "department store", "hypermarket")),
-    define("amenity=marketplace", "Market", "Shops and services", None, "point", _poi("grocery", "marketplace"),
+       _poi("shop=supermarket"), syn=("grocery", "hypermarket")),
+    define("amenity=marketplace", "Market", "Shops and services", None, "point", _poi("amenity=marketplace"),
        syn=("souk", "bazaar", "market place")),
-    define("shop=bakery", "Bakery", "Shops and services", None, "point", _poi("bakery"), syn=("bread",)),
-    define("amenity=restaurant", "Restaurant", "Shops and services", None, "point", _poi("restaurant")),
-    define("amenity=cafe", "Café", "Shops and services", None, "point", _poi("cafe"), syn=("cafe", "coffee shop", "tea house")),
-    define("amenity=fast_food", "Fast food", "Shops and services", None, "point", _poi("fast_food"),
+    define("shop=bakery", "Bakery", "Shops and services", None, "point", _poi("shop=bakery"), syn=("bread",)),
+    define("amenity=restaurant", "Restaurant", "Shops and services", None, "point", _poi("amenity=restaurant")),
+    define("amenity=cafe", "Café", "Shops and services", None, "point", _poi("amenity=cafe"), syn=("cafe", "coffee shop", "tea house")),
+    define("amenity=fast_food", "Fast food", "Shops and services", None, "point", _poi("amenity=fast_food"),
        syn=("takeaway", "snack bar"), mass=True),
-    define("amenity=bank", "Bank", "Shops and services", None, "point", _poi("bank")),
-    define("amenity=atm", "ATM", "Shops and services", None, "point", _poi("atm"), syn=("cash machine",), article="an"),
-    define("amenity=pharmacy", "Pharmacy", "Shops and services", None, "point", _poi("pharmacy"),
+    define("amenity=bank", "Bank", "Shops and services", None, "point", _poi("amenity=bank")),
+    define("amenity=atm", "ATM", "Shops and services", None, "point", _poi("amenity=atm"), syn=("cash machine",), article="an"),
+    define("amenity=pharmacy", "Pharmacy", "Shops and services", None, "point", _poi("amenity=pharmacy"),
        syn=("chemist", "drugstore")),
-    define("amenity=post_office", "Post office", "Shops and services", None, "point", _poi("post", "post_office")),
-    define("shop=car", "Car dealer or garage", "Shops and services", None, "point", _poi("car"),
-       syn=("car repair", "car parts", "mechanic", "garage")),
-    define("shop=mobile_phone", "Phone shop", "Shops and services", None, "point", _poi("shop", "mobile_phone"),
+    define("amenity=post_office", "Post office", "Shops and services", None, "point", _poi("amenity=post_office")),
+    define("shop=car", "Car dealer", "Shops and services", None, "point", _poi("shop=car"),
+       syn=("car showroom",)),
+    define("shop=mobile_phone", "Phone shop", "Shops and services", None, "point", _poi("shop=mobile_phone"),
        syn=("mobile phone shop",)),
     # -- public services
-    define("amenity=hospital", "Hospital", "Public services", None, "point", _poi("hospital", "hospital"),
+    define("amenity=hospital", "Hospital", "Public services", None, "point", _poi("amenity=hospital"),
        syn=("medical centre",)),
-    define("amenity=clinic", "Clinic", "Public services", None, "point", _poi("hospital", ("clinic", "doctors")),
-       syn=("health centre", "doctor", "dispensary")),
-    define("amenity=school", "School", "Public services", None, "point", _poi("school"), syn=("kindergarten",)),
-    define("amenity=university", "University or college", "Public services", None, "point", _poi("college"),
-       syn=("college", "campus", "faculty")),
-    define("amenity=police", "Police station", "Public services", None, "point", _poi("police"), syn=("police",)),
-    define("amenity=fire_station", "Fire station", "Public services", None, "point", _poi("fire_station")),
-    define("amenity=townhall", "Town hall", "Public services", None, "point", _poi("town_hall", "townhall"),
+    define("amenity=clinic", "Clinic", "Public services", None, "point", _poi("amenity=clinic"),
+       syn=("health centre", "dispensary")),
+    define("amenity=school", "School", "Public services", None, "point", _poi("amenity=school")),
+    define("amenity=university", "University", "Public services", None, "point", _poi("amenity=university"),
+       syn=("campus", "faculty")),
+    define("amenity=police", "Police station", "Public services", None, "point", _poi("amenity=police"), syn=("police",)),
+    define("amenity=fire_station", "Fire station", "Public services", None, "point", _poi("amenity=fire_station")),
+    define("amenity=townhall", "Town hall", "Public services", None, "point", _poi("amenity=townhall"),
        syn=("city hall", "municipality")),
-    define("office=government", "Government office", "Public services", None, "point", _poi("office", "government"),
+    define("office=government", "Government office", "Public services", None, "point", _poi("office=government"),
        syn=("ministry", "administration")),
-    define("amenity=courthouse", "Courthouse", "Public services", None, "point", _poi("town_hall", "courthouse"),
+    define("amenity=courthouse", "Courthouse", "Public services", None, "point", _poi("amenity=courthouse"),
        syn=("court",)),
-    define("amenity=prison", "Prison", "Public services", None, "point", _poi("prison"), syn=("jail", "detention centre")),
-    define("amenity=library", "Library", "Public services", None, "point", _poi("library")),
+    define("amenity=prison", "Prison", "Public services", None, "point", _poi("amenity=prison"), syn=("jail", "detention centre")),
+    define("amenity=library", "Library", "Public services", None, "point", _poi("amenity=library")),
 )
 
 _BY_TAG: dict[str, Tag] = {entry.tag: entry for entry in CATALOGUE}
 
+#: How a point of interest's tag `CATALOGUE` does not label is named (`_poi_entry`): its group by key, what
+#: follows its value, and its `key=*` (a pack's dictionary names it first when it can).
+_POI_GROUPS = {"amenity": "Shops and services", "shop": "Shops and services", "office": "Shops and services",
+               "religion": "Religion", "sport": "Leisure and sport", "leisure": "Leisure and sport",
+               "tourism": "History and tourism", "historic": "History and tourism", "zoo": "History and tourism",
+               "information": "History and tourism", "highway": "Transport", "railway": "Transport",
+               "aerialway": "Transport", "barrier": "Transport", "waterway": "Water", "landuse": "Land",
+               "building": "Buildings and structures"}
+_POI_NOUNS = {"shop": "shop", "office": "office", "sport": "ground", "religion": "place of worship"}
+_POI_ANY = {"amenity": "Amenity", "office": "Office", "tourism": "Tourist place", "leisure": "Leisure place",
+            "historic": "Historic place", "sport": "Sports ground", "religion": "Place of worship",
+            "zoo": "Zoo enclosure"}
+
+
+@functools.cache
+def _poi_entry(tag: str) -> Tag | None:
+    """A tag the tiles' points of interest hold (`omt_poi`) and `CATALOGUE` does not label, named by a
+    pack's dictionary when it names it, else after its value; None for one they don't hold."""
+    from . import pack  # pack reads this module
+
+    key, _, value = tag.partition("=")
+    if not value or (value == "*" and key not in omt_poi.WHOLE_KEYS):
+        return None
+    try:
+        read = _poi(tag)
+    except ValueError:
+        return None
+    named = pack.entry(tag)
+    if named is not None:
+        label, group, synonyms, article = named.label, named.group, named.synonyms, named.article
+    else:
+        words = value.replace("_", " ")
+        noun = _POI_NOUNS.get(key)
+        label = _POI_ANY.get(key, key) if value == "*" else (words[:1].upper() + words[1:]
+                                                             + (f" {noun}" if noun else ""))
+        group, synonyms, article = _POI_GROUPS.get(key, "Other"), (), ""
+    worship = key == "religion"
+    return define(tag, label, group, "worship" if worship else None, "point", read, syn=synonyms, article=article,
+                  trusted=False if worship else None)
+
+
+@functools.cache
+def entries() -> tuple[Tag, ...]:
+    """Every tag the tiles carry: `CATALOGUE`'s, then each other tag their points of interest hold."""
+    extra = [f"{key}={value}" for key, values in omt_poi.MAPPING.items() for value in values]
+    extra += [f"{key}=*" for key in omt_poi.WHOLE_KEYS]
+    made = (_poi_entry(tag) for tag in dict.fromkeys(extra) if tag not in _BY_TAG)
+    return (*CATALOGUE, *(entry for entry in made if entry is not None))
+
 
 def get(tag: str) -> Tag | None:
-    """The tiles' tag named so, None for one they don't carry."""
-    return _BY_TAG.get(tag)
+    """The tiles' tag named so, None for one they don't carry: `CATALOGUE`'s, else one their points of
+    interest hold (`_poi_entry`: `shop=convenience`, `religion=druze`)."""
+    return _BY_TAG.get(tag) or _poi_entry(tag)
 
 
 def valid(tag: str) -> bool:
@@ -504,7 +567,7 @@ def catalogue() -> dict[str, Any]:
     in the groups' order."""
     from . import pack  # pack reads this module
 
-    listed = in_order([entry.json() for entry in (*CATALOGUE, *pack.DICTIONARY)])
+    listed = in_order([(get(entry.tag) or entry).json() for entry in (*CATALOGUE, *pack.DICTIONARY)])
     return {"groups": list(GROUPS), "tags": listed, "note": NOTE}
 
 
@@ -518,11 +581,23 @@ def described(tag: str) -> Tag | None:
     return get(tag) or pack.entry(tag)
 
 
+def named(name: str) -> bool:
+    """Whether a clue's name is a tag, a filter (`filters.py`) or a query (`qlrun.py`), rather than a kind."""
+    from . import filters, qlrun  # both read this module
+
+    return qlrun.is_query(name) or valid(name) or filters.is_filter(name)
+
+
 def phrases(name: str) -> tuple[str, str, str] | None:
-    """How a tag is named at the head of a sentence, after "No", and as one thing of a drawn outline; None
-    for a name that is not a tag. A tag no dictionary names is said as itself."""
+    """How a tag (or a filter, `filters.phrases`) is named at the head of a sentence, after "No", and as one
+    thing of a drawn outline; None for a name that is neither. A tag no dictionary names is said as itself;
+    a query (`qlrun.py`) as what it finds."""
+    from . import filters, qlrun  # both read this module
+
+    if qlrun.is_query(name):
+        return qlrun.phrases(name)
     if not valid(name):
-        return None
+        return filters.phrases(name) if filters.is_filter(name) else None
     entry = described(name)
     if entry is None:
         return f"Something tagged {name}", name, name
@@ -540,7 +615,15 @@ def lowered(text: str) -> str:
 
 
 def plural(name: str) -> str:
-    """A tag named as a whole: Water towers, Sand, man_made=crane."""
+    """A tag named as a whole: Water towers, Sand, man_made=crane; a filter, as `filters.plural` says it; a
+    query, as what it finds."""
+    from . import filters, qlrun  # both read this module
+
+    if qlrun.is_query(name):
+        return qlrun.PLURAL
+    if not valid(name):
+        if filters.is_filter(name):
+            return filters.plural(name)
     entry = described(name)
     return name if entry is None else entry.plural
 
@@ -562,6 +645,8 @@ def box_of(key: data.Key) -> data.Box:
 
 def holds(read: Read, properties: dict[str, mvt.Value]) -> bool:
     kind = properties.get("class")
+    if read.pairs is not None:
+        return kind in read.free or (kind, properties.get("subclass")) in read.pairs
     if read.layer == "transportation" and isinstance(kind, str):
         kind = kind.removesuffix("_construction")
     if read.classes is not None and kind not in read.classes:
@@ -609,25 +694,52 @@ class _Tally:
                 "km2": round(self.square_metres / 1e6, 2) if geometry == "area" else None}
 
 
-def _tally_tile(body: bytes, key: data.Key, tallies: dict[str, _Tally]) -> None:
-    """Count every tiles' tag in one OpenFreeMap tile of the detail ring."""
+def _poi_held(properties: dict[str, mvt.Value], listed: list[Tag],
+              cache: dict[tuple[Any, Any], list[Tag]]) -> list[Tag]:
+    """The tags a point of interest holds: `CATALOGUE`'s, and every other tag it may stand for
+    (`omt_poi.tags_of`, and their `key=*`), worked out once per class and subclass."""
+    pair = (properties.get("class"), properties.get("subclass"))
+    found = cache.get(pair)
+    if found is None:
+        cls, sub = pair
+        named = omt_poi.tags_of(cls, sub if isinstance(sub, str) else None) if isinstance(cls, str) else ()
+        tags = dict.fromkeys([f"{k}={v}" for k, v in named] + [f"{k}=*" for k, _v in named])
+        made = [entry for entry in (_poi_entry(tag) for tag in tags if tag not in _BY_TAG) if entry is not None]
+        found = [entry for entry in (*listed, *made) if holds(entry.read, properties)]  # type: ignore[arg-type]
+        cache[pair] = found
+    return found
+
+
+def _tally_tile(body: bytes, key: data.Key, tallies: dict[str, _Tally],
+                poi_cache: dict[tuple[Any, Any], list[Tag]] | None = None, box: data.Box | None = None) -> None:
+    """Count every tiles' tag in one OpenFreeMap tile of the detail ring: a point inside `box` (the ring's
+    box, as a query's `{{bbox}}` reads it), a line or an area by its piece in the tile."""
+    poi_cache = {} if poi_cache is None else poi_cache
     metres = tile_metres(key)
     groups: dict[tuple[str, Geometry], list[Tag]] = {}
     for entry in CATALOGUE:
         if entry.read is not None and not entry.read.overture:
             groups.setdefault((entry.read.layer, entry.geometry), []).append(entry)
-    for (layer, geometry), entries in groups.items():
+    groups.setdefault(("poi", "point"), [])
+    for (layer, geometry), listed in groups.items():
         for feature in decode(body, layer, geometry):
             properties = feature[-1]
-            held = [entry for entry in entries if holds(entry.read, properties)]  # type: ignore[arg-type]
+            if layer == "poi":
+                held = _poi_held(properties, listed, poi_cache)
+            else:
+                held = [entry for entry in listed if holds(entry.read, properties)]  # type: ignore[arg-type]
             if not held:
                 continue
             if geometry == "point":
                 fx, fy = feature[0], feature[1]
                 if not (0 <= fx < 1 and 0 <= fy < 1):
                     continue
+                if box is not None:
+                    lat, lon = tiles.unproject(key[1] + fx, key[2] + fy, key[0])
+                    if not inside(box, lat, lon):
+                        continue
                 for entry in held:
-                    tallies[entry.tag].count += 1
+                    tallies.setdefault(entry.tag, _Tally()).count += 1
             elif geometry == "line":
                 length = _length(feature[0]) * metres
                 if length <= 0:
@@ -695,7 +807,7 @@ class NotRead(Exception):
 
 
 def counts(prepared_id: str) -> dict[str, Any]:
-    """The tiles' tags an area holds, in the area and its detail ring round it (`data.DETAIL_MARGIN_M`), each
+    """The tiles' tags an area holds, in the area and its detail ring round it (`AreaTiles.detail_m`), each
     with how many (`count`; a line's length in `km`, an area's in `km2`), in the groups' order; `unread`
     names a source none of whose tiles are on the disk. Reads the disk only; kept per area. `NotRead` for an
     area not read."""
@@ -710,6 +822,7 @@ def counts(prepared_id: str) -> dict[str, Any]:
             return kept
         started = time.monotonic()
         tallies = {entry.tag: _Tally() for entry in CATALOGUE}
+        poi_cache: dict[tuple[Any, Any], list[Tag]] = {}
         osm_read = base_read = False
         for tile in tiles_of.osm:
             body = data.kept_openfreemap(tile)
@@ -717,7 +830,7 @@ def counts(prepared_id: str) -> dict[str, Any]:
                 continue
             osm_read = True
             try:
-                _tally_tile(body, tile, tallies)
+                _tally_tile(body, tile, tallies, poi_cache, tiles_of.detail_box)
             except ValueError:  # a tile that does not decode is one tile left out, as the stack leaves it
                 continue
         for tile in tiles_of.base:
@@ -726,7 +839,8 @@ def counts(prepared_id: str) -> dict[str, Any]:
                 base_read = True
                 _tally_base(found, tile, tiles_of.detail_box, tallies)
         order = {group: i for i, group in enumerate(GROUPS)}
-        present = sorted((entry for entry in CATALOGUE if tallies[entry.tag].count),
+        counted = (get(tag) for tag, tally in tallies.items() if tally.count)
+        present = sorted((entry for entry in counted if entry is not None),
                          key=lambda entry: (order[entry.group], entry.label))
         unread = [name for name, read, asked in (("OpenStreetMap's tiles", osm_read, tiles_of.osm),
                                                   ("Overture's infrastructure", base_read, tiles_of.base))
@@ -734,7 +848,7 @@ def counts(prepared_id: str) -> dict[str, Any]:
         result = {
             "groups": list(GROUPS),
             "tags": [{**entry.json(), **tallies[entry.tag].json(entry.geometry)} for entry in present],
-            "within_km": round(data.DETAIL_MARGIN_M / 1000, 1),
+            "within_km": round(tiles_of.detail_m / 1000, 1),
             "note": NOTE,
             "unread": unread,
             "took_s": round(time.monotonic() - started, 2),
@@ -791,8 +905,15 @@ def _width(read: Read, properties: dict[str, mvt.Value]) -> float:
     return 5.0
 
 
-def _lay(entry: Tag, tiles_of: data.AreaTiles) -> TagLayer:
-    """Read one tag off an area's kept tiles and lay it on its grid."""
+#: A feature's properties as a vector tile holds them; an Overture thing's class and the value telling it apart.
+Where = Callable[[dict[str, mvt.Value]], bool]
+WhereBase = Callable[[str, str], bool]
+
+
+def lay_entry(entry: Tag, tiles_of: data.AreaTiles, where: Where | None = None,
+         where_base: WhereBase | None = None) -> TagLayer:
+    """Read one tag off an area's kept tiles and lay it on its grid; a filter (`filters.py`) narrows the
+    features further by their properties (`where`), or Overture's by class (`where_base`)."""
     read = entry.read
     assert read is not None
     grid = tiles_of.grid
@@ -812,7 +933,7 @@ def _lay(entry: Tag, tiles_of: data.AreaTiles) -> TagLayer:
         np.maximum(presence[r0:r1, c0:c1], painter.share(canvas, rect, ss, far), out=presence[r0:r1, c0:c1])
 
     if read.overture:
-        ss = data.SUPERSAMPLE[data.DETAIL_ZOOM]
+        ss = data.supersample(data.BASE_ZOOM, grid.res_m)
         for key in tiles_of.base:
             found = data.kept_base(key)
             if found is None:
@@ -820,10 +941,11 @@ def _lay(entry: Tag, tiles_of: data.AreaTiles) -> TagLayer:
             seen = True
             if entry.geometry == "point":
                 points += [metres(lat, lon) for kept_class, sub, lat, lon in found["points"]
-                           if base_holds(read, kept_class, sub)]
+                           if base_holds(read, kept_class, sub) and (where_base is None or where_base(kept_class, sub))]
                 continue
             rect = painter.patch(box_of(key))
-            lines = [line for kept_class, sub, line in found["lines"] if base_holds(read, kept_class, sub)]
+            lines = [line for kept_class, sub, line in found["lines"]
+                     if base_holds(read, kept_class, sub) and (where_base is None or where_base(kept_class, sub))]
             if rect is None or not lines:
                 continue
             canvas = np.zeros(((rect[1] - rect[0]) * ss, (rect[3] - rect[2]) * ss), dtype=np.uint8)
@@ -842,7 +964,8 @@ def _lay(entry: Tag, tiles_of: data.AreaTiles) -> TagLayer:
             continue
         seen = True
         try:
-            features = [f for f in decode(body, read.layer, entry.geometry) if holds(read, f[-1])]
+            features = [f for f in decode(body, read.layer, entry.geometry)
+                        if holds(read, f[-1]) and (where is None or where(f[-1]))]
         except ValueError:
             continue
         if not features:
@@ -858,7 +981,7 @@ def _lay(entry: Tag, tiles_of: data.AreaTiles) -> TagLayer:
         rect = painter.patch(box_of(key))
         if rect is None:
             continue
-        ss = data.SUPERSAMPLE[z]
+        ss = data.supersample(z, grid.res_m)
         canvas = np.zeros(((rect[1] - rect[0]) * ss, (rect[3] - rect[2]) * ss), dtype=np.uint8)
         if entry.geometry == "line":
             strokes: dict[int, list[list[tuple[float, float]]]] = {}
@@ -888,10 +1011,16 @@ def layer(prepared_id: str, tag: str) -> TagLayer:
     """One tiles' tag over a read area (`get`), read once and kept while it is used. `NotRead` for an area
     not read, KeyError for a tag the tiles don't carry."""
     entry = _BY_TAG[tag]
+    return kept_layer(prepared_id, tag, lambda tiles_of: lay_entry(entry, tiles_of))
+
+
+def kept_layer(prepared_id: str, name: str, make: Callable[[data.AreaTiles], TagLayer]) -> TagLayer:
+    """A layer over a read area under a name (a tag, a filter and its kind), made once from its tiles and
+    kept while it is used, under `LAYER_BYTES`. `NotRead` for an area not read."""
     tiles_of = data.area_tiles(prepared_id)
     if tiles_of is None:
         raise NotRead(prepared_id)
-    key = (prepared_id, tiles_of.generation, tag)
+    key = (prepared_id, tiles_of.generation, name)
     with _lock:
         # what another reading of the area laid is let go: it is not what the stack shows any more
         for stale in [k for k in _layers if k[0] == prepared_id and k[1] != tiles_of.generation]:
@@ -900,7 +1029,7 @@ def layer(prepared_id: str, tag: str) -> TagLayer:
         if kept is not None:
             _layers.move_to_end(key)
             return kept
-        made = _lay(entry, tiles_of)
+        made = make(tiles_of)
         _keep(key, made)
         return made
 
@@ -924,12 +1053,14 @@ def forget() -> None:
 @dataclass(frozen=True)
 class View:
     """What a tagged clue is scored on: a stack holding its tag alone, under the kind it reads as, what is
-    said when the tag holds nothing here (`unread`, "" for the plain line), and which reading it is
-    (`version`: a pack read since gives another, so the score's cache reads it afresh)."""
+    said when the tag holds nothing here (`unread`, "" for the plain line), which reading it is (`version`:
+    a pack read since gives another, so the score's cache reads it afresh), and what is said of it even when
+    it holds things (`says`: a query cut at its caps)."""
 
     stack: g.MapStack
     unread: str = ""
     version: str = ""
+    says: str = ""
 
 
 def stack_of(stack: g.MapStack, entry: Tag, made: TagLayer) -> g.MapStack:
@@ -953,7 +1084,14 @@ def stack_of(stack: g.MapStack, entry: Tag, made: TagLayer) -> g.MapStack:
 
 def view(prepared_id: str, stack: g.MapStack, tag: str, kind: str) -> View:
     """What a clue naming `tag` as `kind` reads over a read area: the tiles' tag, else what a country pack
-    holds (`pack.view`). `NotRead` for an area not read."""
+    holds (`pack.view`); a filter's, as `filters.view` reads it; a query's, as `qlrun.view` runs it. `NotRead`
+    for an area not read."""
+    from . import filters, qlrun  # both read this module
+
+    if qlrun.is_query(tag):
+        return qlrun.view(prepared_id, stack, tag, kind)
+    if not valid(tag):
+        return filters.view(prepared_id, stack, tag, kind)
     entry = get(tag)
     if entry is not None:
         return View(stack_of(stack, entry, layer(prepared_id, tag)))

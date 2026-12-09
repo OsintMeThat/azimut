@@ -153,6 +153,46 @@ describe('a pattern', () => {
     expect(root.querySelector('[aria-label="Pair 1 within metres"]').value).toBe('50');
   });
 
+  it('opens the script editor to add a query as a thing, read as the kind picked', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.setMode('pattern');
+    const root = panel(state);
+    button(root, 'Script…').click();
+    flushSync();
+    expect(state.scripting).not.toBeNull();
+    state.scripting.onuse({ kind: 'tower', query: 'nwr["man_made"="water_tower"]({{bbox}});out;' });
+    flushSync();
+    expect(state.together.items).toEqual([expect.objectContaining({ kind: 'tower', query: 'nwr["man_made"="water_tower"]({{bbox}});out;' })]);
+    expect(root.querySelector('.lm-pattern-name').textContent).toBe('Script: nwr["man_made"="water_tow…');
+  });
+
+  it('opens a thing’s own script in the editor, and keeps the paste out of a thing’s picker', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.setMode('pattern');
+    state.addThing('tower', { query: 'nwr["man_made"="mast"]({{bbox}});out;' });
+    const root = panel(state);
+    root.querySelector('.lm-pattern-kind').click();
+    flushSync();
+    root.querySelector('.lm-picker-more').click();
+    flushSync();
+    [...root.querySelectorAll('[role="tab"]')].find((one) => one.textContent.trim() === 'Filter').click();
+    flushSync();
+    expect([...root.querySelectorAll('button')].some((one) => one.textContent.trim() === 'Paste an Overpass query…')).toBe(false);
+    button(root.querySelector('.lm-picker'), 'Script…').click();
+    flushSync();
+    expect(state.scripting).toMatchObject({ query: 'nwr["man_made"="mast"]({{bbox}});out;', kind: 'tower' });
+  });
+
+  it('opens a box for a query pasted from Overpass Turbo', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.setMode('pattern');
+    const root = panel(state);
+    expect(root.querySelector('.qp')).toBeNull();
+    button(root, 'Paste an Overpass query').click();
+    flushSync();
+    expect(root.querySelector('.qp textarea')).not.toBeNull();
+  });
+
   it('offers to add a photo for reference while there is none', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.setMode('pattern');

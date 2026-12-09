@@ -39,8 +39,9 @@
   import { canBeSure, isDrawn, kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
   import { drawnText, elementText, kindsFor, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
   import { HORIZON_NOTES, horizonAt as levelAt, horizonFromEdges, horizonFromLine, shapeOnPhoto, toGround, toPhoto } from '../../lib/landmarks/sketch/ground.js';
-  import { createTracer, magnetic, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
-  import { kindForTag, tagLabel } from '../../lib/landmarks/tags.js';
+  import { createTracer, magnetic, snapKeepsBends, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
+  import { kindForTag } from '../../lib/landmarks/tags.js';
+  import { itemName, namedOf } from '../../lib/landmarks/named.js';
   import { moveShape } from '../../lib/landmarks/sketch/edit.js';
   import { offsetLine, roadBand } from '../../lib/landmarks/sketch/line.js';
 
@@ -195,6 +196,11 @@
     if (!target || !magnetic(search.magnet, { altKey: alt })) return;
     traceNote = 'Snapping to the edges in the picture…';
     const said = await tracer.snapLine(target, points, { closed: form === 'polygon' });
+    // a line's bends are what it says: the magnet may not straighten them
+    if (said?.shape && form === 'line' && !snapKeepsBends(points, said.shape.points, search.aspect)) {
+      traceNote = 'Kept as drawn: the edges would straighten its bends.';
+      return;
+    }
     if (said?.shape && search.snapTo(id, said.shape.points, { from, part })) traceNote = said.says ?? 'Snapped to the picture: Ctrl+Z keeps your stroke.';
     else traceNote = said?.shape ? '' : (said?.says ?? '');
   }
@@ -734,21 +740,35 @@
   }
 
   /** A kind picked: the clue asked about takes it (and lets a tag it named go), or a new one is put where it was clicked. */
-  function picked(kind, tag = null) {
+  function picked(kind, named = {}) {
     const was = asking;
     asking = null;
     if (!was) return;
     if (was.change) {
-      search.updateClue(was.change, { kind, tag, ...(canBeSure(kind) ? {} : { sure: false }) });
+      search.updateClue(was.change, { kind, tag: null, ...named, ...(canBeSure(kind) ? {} : { sure: false }) });
       search.setFocus(was.change);
-    } else search.addClue(kind, { click: was.click, tag });
+    } else search.addClue(kind, { click: was.click, ...named });
     box?.focus?.({ preventScroll: true });
   }
 
-  /** An OpenStreetMap tag picked: the clue names it, under the kind it falls in. */
+  /** An OpenStreetMap tag, a filter or a script picked: the clue names it, under the kind it falls in. */
   function pickedTag(entry) {
     const clue = asking?.change ? clueById(asking.change) : null;
-    picked(kindForTag(entry, clue?.kind ?? null, clue?.form ?? clue?.shape?.kind ?? 'point'), entry.tag);
+    picked(kindForTag(entry, clue?.kind ?? null, clue?.form ?? clue?.shape?.kind ?? 'point'), namedOf(entry));
+  }
+
+  /** The script editor opened for the clue asked about, or the one clicked: Use as a thing names it by the query. */
+  function scriptFor() {
+    const was = asking;
+    asking = null;
+    if (!was) return;
+    const clue = was.change ? clueById(was.change) : null;
+    // a clue named by a script opens on it, in Free
+    search.openScript({
+      query: clue?.query ?? '',
+      kind: clue?.kind ?? null,
+      onuse: ({ kind, query }) => (was.change ? search.updateClue(was.change, { kind, query }) : search.addClue(kind, { click: was.click, query })),
+    });
   }
 
   /** The clue the picker asks about, and its form, for the tags its geometry takes. */
@@ -1154,7 +1174,7 @@
           }}
         >
           <KindGlyph kind={focused.clue.kind} size={13} />
-          <span>{focused.clue.tag ? tagLabel(focused.clue.tag) : focused.kind?.label}</span>
+          <span>{itemName(focused.clue, focused.kind?.label)}</span>
           <Icon name="chevronDown" size={10} />
         </button>
         <span class="lm-tag-where">{focused.clue.how === 'frame' ? elementText(focused.clue) : isDrawn(focused.clue) ? drawnText(focused.clue, view, units) : whereText(focused.clue, search.fov)}</span>
@@ -1269,6 +1289,9 @@
     onpick={(kind) => picked(kind)}
     onpicktag={pickedTag}
     onclose={() => (asking = null)}
+    search={aboveMode ? null : search}
+    fromQuery={aboveMode ? [] : search.queryThings}
+    onscript={aboveMode ? null : scriptFor}
   />
 {/if}
 {#if picture?.kind === 'video'}

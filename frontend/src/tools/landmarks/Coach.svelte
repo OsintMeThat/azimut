@@ -1,7 +1,7 @@
 <script>
   /**
    * The one hint that would tell more, under the clue list once a result is in (`lib/landmarks/coach.js`):
-   * a clue found nowhere first, then a lens to pick, then the clue found almost everywhere and what would
+   * a clue found nowhere first, then the clue found almost everywhere and what would
    * say more of it. Each clue's own share sits on its row in the list. Held back while the clues have
    * changed since they were scored.
    */
@@ -17,13 +17,13 @@
     stale = false,
     /** The clues are a pattern's things, listed rather than drawn. */
     pattern = false,
-    /** What no lens costs each point, degrees (0 for a lens): the camera row's figure. */
-    lensCost = 0,
+    /** Whether the lens and the eye's height are said: a line's loose bends are then not the camera's. */
+    cameraKnown = true,
     /** Whether the hint shows here: Results says it beside the count while the top tier is too wide. */
     hint: showHint = true,
   } = $props();
 
-  const hint = $derived(result && !stale && showHint ? coachHint(result, clues, { pattern, lensCost }) : null);
+  const hint = $derived(result && !stale && showHint ? coachHint(result, clues, { pattern, cameraKnown }) : null);
 </script>
 
 {#if result && !stale}

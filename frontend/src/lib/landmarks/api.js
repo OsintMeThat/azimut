@@ -23,7 +23,7 @@ export function areaPoints(area) {
 /** The area's limits (api/landmarks.py): its corners, its least ground, its widest reach either way. */
 export const AREA_CORNERS_MAX = 100;
 export const AREA_MIN_M2 = 1e4;
-export const AREA_SPAN_MAX_M = 60_000;
+export const AREA_SPAN_MAX_M = 120_000;
 const EARTH_M_PER_DEGREE = (Math.PI / 180) * 6_371_008.8;
 
 /** Why the routes would refuse an area, in plain words, or '' when they take it. */
@@ -53,17 +53,59 @@ export const FAILED = new Set(['failed']);
 export const STOPPED = new Set(['cancelled']);
 export const loadingEnded = (state) => LOADED.has(state) || FAILED.has(state) || STOPPED.has(state);
 
+/** Two significant figures: a distance moved a little reaches as far as it did. */
+const coarse = (n) => (Number.isFinite(n) && n > 0 ? Number(n.toPrecision(2)) : 0);
+
+/**
+ * What of the data's needs (`{ clues }`, `{ pattern }` or `{ kinds }`) moves what an area loads: each clue's
+ * kind, what it is named by, its band and how far it reaches (coarsely: its distance, or its drawing's
+ * farthest point), a pattern's things and its radius, or the kinds. A clue nudged weighs nothing again.
+ */
+export function needsSignature(needs = {}) {
+  if (needs.clues) {
+    // the camera they were laid with moves how far the map is read: a lens or a height let searched, or said
+    const camera = needs.laid_with
+      ? [needs.laid_with.search_lens, needs.laid_with.search_height, coarse(needs.laid_with.fov_deg), coarse(needs.laid_with.eye_height_m), needs.laid_with.eye]
+      : null;
+    const clues = needs.clues
+      .map((clue) => [
+        clue.kind,
+        clue.tag ?? clue.filter ?? clue.query ?? '',
+        clue.band ?? '',
+        coarse(clue.distance_m),
+        coarse(Math.max(0, ...(clue.shape?.points ?? []).map(([x, y]) => Math.hypot(x, y)))),
+      ])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    return camera ? { clues, camera } : clues;
+  }
+  if (needs.pattern) {
+    return {
+      items: needs.pattern.items.map((item) => [item.kind, item.tag ?? item.filter ?? item.query ?? '']).sort(),
+      radius: coarse(needs.pattern.radius_m),
+      pairs: (needs.pattern.pairs ?? []).map((pair) => coarse(pair.within_m ?? pair.beyond_m)),
+    };
+  }
+  return { kinds: [...(needs.kinds ?? [])].sort() };
+}
+
 /** The routes, over the app's fetch wrapper (or a stand-in in tests). */
 export function createLandmarksApi(api = http) {
   return {
-    /** How much an area's data weighs and how much is cached: `{ tiles, cached, megabytes, too_big, reason }`. No network. */
-    estimate: (area, kinds) => api.post('/api/landmarks/estimate', { area: areaJson(area), kinds }),
-    /** Starts loading an area's data: `{ id, state, tiles, done, megabytes, missing }`. */
-    prepare: (area, kinds) => api.post('/api/landmarks/prepare', { area: areaJson(area), kinds }),
+    /**
+     * How much an area's data weighs for what is asked of it (`needs`: the clues, a pattern, or kinds, the
+     * kinds, tags and reach read off them on the app's side), and how much is cached: `{ tiles, cached,
+     * megabytes, too_big, reason, sources, res_m, reach_m, detail_m, detail_zoom, lost, lacks }`, `lacks`
+     * what the area loaded as `prepared` lacks for them. No network.
+     */
+    estimate: (area, needs = {}, prepared = null) => api.post('/api/landmarks/estimate', { area: areaJson(area), ...needs, ...(prepared ? { prepared } : {}) }),
+    /** Starts loading an area's data for what is asked of it: `{ id, state, tiles, done, megabytes, missing }`, the same id when loaded already. */
+    prepare: (area, needs = {}) => api.post('/api/landmarks/prepare', { area: areaJson(area), ...needs }),
     /** How the loading goes. */
     status: (id) => api.get(`/api/landmarks/prepare/${encodeURIComponent(id)}`),
     /** Stops it. */
     cancel: (id) => api.post(`/api/landmarks/prepare/${encodeURIComponent(id)}/cancel`, {}),
+    /** Stops every Overpass query running, those inside a score or a pattern search included: `{ stopped }`. */
+    cancelQueries: () => api.post('/api/landmarks/overpass/cancel', { run: 'all' }),
     /** Scores the clues over a loaded area: the Result JSON. */
     score: (body) => api.post('/api/landmarks/score', body),
     /** Searches a frame seen from above over a loaded area (`{ prepared, area, pattern }`): the above Result, its `view` said. */
@@ -76,7 +118,11 @@ export function createLandmarksApi(api = http) {
      * Every feature of a kind (`{ kind }`) or a tag (`{ tag }`) the loaded area holds, as GeoJSON with how
      * many in all (`count`), whether only the first came (`truncated`) and their `source`. No network.
      */
-    features: (id, query) => api.get(`/api/landmarks/features/${encodeURIComponent(id)}?${new URLSearchParams(query)}`),
+    features: (id, query) =>
+      // a script outgrows a URL: it goes in a body, the same FeatureCollection back
+      query.query
+        ? api.post(`/api/landmarks/features/${encodeURIComponent(id)}`, { query: query.query })
+        : api.get(`/api/landmarks/features/${encodeURIComponent(id)}?${new URLSearchParams(query)}`),
     /** Where the map is thin, per tile: `{ tiles, says }`. */
     coverage: (id) => api.get(`/api/landmarks/coverage/${encodeURIComponent(id)}`),
     /** The searches a case keeps, newest first. */
@@ -102,4 +148,38 @@ export async function frameBlob(caseId, path, time, fetcher = (...args) => fetch
   });
   if (!response.ok) throw new Error('The app could not read this frame.');
   return response.blob();
+}
+
+// -- what an area's data weighs, in words -----------------------------------------------------------
+
+/** A weight as the Map data step says it: "12 MB", "under 1 MB". */
+export const megabytesText = (mb) => (!(mb > 0) ? '' : mb < 1 ? 'under 1 MB' : `${Math.round(mb)} MB`);
+
+/** Each source still to fetch with its weight: "OpenStreetMap 30 MB · ESA WorldCover 2 MB"; '' when nothing is. */
+export function sourcesText(sources) {
+  return Object.values(sources ?? {})
+    .filter((one) => one?.megabytes > 0 && one.label)
+    .sort((a, b) => b.megabytes - a.megabytes)
+    .map((one) => `${one.label} ${megabytesText(one.megabytes)}`)
+    .join(' · ');
+}
+
+/** What a big area read coarser leaves out, from `lost` (kind: words): "A big area, read coarser: tracks, streams are left out." */
+export function lostText(answer) {
+  const words = Object.values(answer?.lost ?? {}).filter((one) => typeof one === 'string' && one);
+  if (!words.length || !(answer?.detail_zoom < 14)) return '';
+  return `A big area, read coarser: ${words.join(', ')} ${words.length === 1 ? 'is' : 'are'} left out.`;
+}
+
+/**
+ * What the area loaded lacks for the clues as they are now, in words (`lacks`: kinds, a farther reach,
+ * Overture's towers), '' when it lacks nothing a load gives; a country pack is offered on its own.
+ */
+export function lacksText(lacks, kindLabel = (kind) => kind, { pattern = false } = {}) {
+  if (!lacks?.any) return '';
+  const parts = [];
+  if (lacks.kinds?.length) parts.push(lacks.kinds.map(kindLabel).join(', '));
+  if (lacks.reach_m > 0) parts.push(`ground farther out, to ${lacks.reach_m >= 1000 ? `${Math.round(lacks.reach_m / 100) / 10} km` : `${Math.round(lacks.reach_m)} m`}`);
+  if ((lacks.tags ?? []).some((one) => one.needs === 'overture_base')) parts.push('Overture’s towers and minarets');
+  return parts.length ? `The ${pattern ? 'things' : 'clues'} now need ${parts.join(', ')}.` : '';
 }

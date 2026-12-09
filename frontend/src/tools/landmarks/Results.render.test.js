@@ -392,8 +392,62 @@ describe('a result that says what the map holds against each place', () => {
     expect(writeText).toHaveBeenCalledWith(sub.querySelector('.sc-where').textContent);
   });
 
-  it('says how equal places are ordered, under the spots', () => {
+  it('says the places tied at the best level, and what the search read of the camera with its own sentence', () => {
+    const onusefitted = vi.fn();
+    const tied = { against: 0, matched: 5, places: 14, shown: 2, says: '14 places match all 5 with nothing against: the 2 the drawing fits best are shown.' };
+    const says = 'Read through a lens about 75° wide, the eye about 2.4 m up: others fit about as well here, this one a little better.';
+    const read = { ...V2, tied, dropped: ['worship', 'buildings'], spots: [{ ...V2.spots[0], fitted: { fov_deg: 74.6, eye_height_m: 2.4, says } }, V2.spots[1]] };
+    show({ result: read, selected: 's:0', onusefitted });
+    expect(document.querySelector('.lr-tied').textContent).toBe(tied.says);
+    // a big area's coarser read is said once, in Map data, not here
+    expect(document.querySelector('.lr-dropped')).toBeNull();
+    const line = document.querySelector('.sc-fitted');
+    expect(line.textContent).toContain("Lens: about 75°, a phone's ×1 · Height: about 2.4 m");
+    expect(line.querySelector('.sc-fitted-says').textContent).toBe(says);
+    [...line.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Use it').click();
+    expect(onusefitted).toHaveBeenCalledWith({ fov_deg: 75, eye_height_m: 2.4, says });
+  });
+
+  it('says a query cut at its limit beside the thin map, never leaving it unsaid', () => {
+    const cut = 'The script of the tower was cut at 5,000 elements: places past them were not searched.';
+    show({ result: { ...V2, said: [cut], thin: ['OpenStreetMap is thin here.'] } });
+    const notes = [...document.querySelectorAll('.lr-notes .lr-note')].map((one) => one.textContent);
+    expect(notes).toContain(cut);
+    expect(document.querySelector('.lr-said').textContent).toBe(cut);
+    unmount(live);
+    document.body.innerHTML = '';
     show({ result: V2 });
+    expect(document.querySelector('.lr-said')).toBeNull();
+  });
+
+  it('marks a level whose count is rough, and says the places read only roughly with the other notes', () => {
+    const unread = { places: 12, says: '12 places could rank as high as the best but were read only roughly: the search ran out of time.' };
+    const levels = [{ ...V2.levels[0], unread: 12 }, ...V2.levels.slice(1)];
+    show({ result: { ...V2, levels, unread } });
+    const rough = [...document.querySelectorAll('.lr-levels li')].map((li) => Boolean(li.querySelector('.lr-rough')));
+    expect(rough).toEqual([true, false, false, false]);
+    expect(document.querySelector('.lr-rough').getAttribute('aria-label')).toBe('12 of them read only roughly');
+    expect(document.querySelector('.lr-said').textContent).toBe(unread.says);
+    unmount(live);
+    document.body.innerHTML = '';
+    // the tied line says them already: no second note
+    const tied = { against: 0, matched: 5, places: 14, shown: 2, unread: 12, says: '14 places match all 5 with nothing against: the 2 the drawing fits best are shown; 12 of them read only roughly.' };
+    show({ result: { ...V2, levels, unread, tied } });
+    expect(document.querySelector('.lr-said')).toBeNull();
+    expect(text().match(/read only roughly/g)).toHaveLength(1);
+    unmount(live);
+    document.body.innerHTML = '';
+    show({ result: { ...V2, unread: null } });
+    expect(document.querySelector('.lr-rough')).toBeNull();
+    expect(document.querySelector('.lr-said')).toBeNull();
+  });
+
+  it('says how equal places are ordered, under the spots, only when places are tied', () => {
+    show({ result: V2 });
+    expect(text()).not.toContain('Equal places');
+    unmount(live);
+    document.body.innerHTML = '';
+    show({ result: { ...V2, tied: { against: 0, matched: 5, places: 14, shown: 2, says: '14 places match all 5.' } } });
     expect(text()).toContain('Equal places: the one holding its clues closest comes first.');
   });
 

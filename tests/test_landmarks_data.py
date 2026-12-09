@@ -10,7 +10,7 @@ import pytest
 
 import landmarksworld as world
 from azimut.engine import peaks
-from azimut.engine.buildings import model, overture
+from azimut.engine.buildings import model
 from azimut.engine.buildings import service as buildings_service
 from azimut.engine.landmarks import data
 from azimut.engine.landmarks import grid as g
@@ -120,7 +120,9 @@ def test_estimate_counts_the_tiles_and_what_the_disk_holds_without_the_network(s
     world.built()
     world.offline(monkeypatch)
     after = data.estimate(world.AREA, [])
-    assert after == {**before, "cached": before["tiles"], "megabytes": 0.0}
+    sources = {name: {**entry, "cached": entry["tiles"], "megabytes": 0.0} for name, entry in before["sources"].items()}
+    assert after == {**before, "cached": before["tiles"], "megabytes": 0.0, "sources": sources}
+    assert sum(entry["tiles"] for entry in before["sources"].values()) == before["tiles"]
 
 
 def test_the_kinds_asked_decide_the_sources_read(served, monkeypatch):
@@ -136,13 +138,13 @@ def test_the_kinds_asked_decide_the_sources_read(served, monkeypatch):
 
 
 def test_an_area_too_big_is_said_before_anything_is_read(served, monkeypatch):
-    monkeypatch.setattr(data, "MAX_CELLS", 1000)
+    monkeypatch.setattr(data, "STACK_BYTES", 1000)
     said = data.estimate(world.AREA, [])
     assert said["too_big"] is True and "too big" in said["reason"]
     with pytest.raises(ValueError, match="too big"):
         data.prepare(world.AREA, [])
-    monkeypatch.setattr(data, "MAX_CELLS", 10**9)
-    monkeypatch.setattr(data, "MAX_TILES", {**data.MAX_TILES, "osm": 2})
+    monkeypatch.setattr(data, "STACK_BYTES", 10**12)
+    monkeypatch.setattr(data, "MAX_TILES", {**data.MAX_TILES, "osm": 0})
     said = data.estimate(world.AREA, [])
     assert said["too_big"] is True and "tiles of OpenStreetMap" in said["reason"]
     assert sum(served.values()) == 0
@@ -171,7 +173,9 @@ def test_a_second_reading_comes_from_the_disk(served, monkeypatch):
 def test_progress_and_the_same_area_s_id(served):
     prepared, stack = world.built()
     said = data.status(prepared)
-    assert set(said) == {"id", "state", "tiles", "done", "megabytes", "missing", "reason"}
+    assert set(said) == {"id", "state", "tiles", "done", "megabytes", "missing", "reason", "kinds", "reach_m",
+                         "res_m", "detail_zoom", "lost"}
+    assert said["kinds"] == list(g.KINDS) and said["res_m"] == data.RES_M and said["lost"] == {}
     assert said["reason"] is None
     assert said["state"] == "done" and said["done"] == said["tiles"] > 0 and said["megabytes"] >= 0
     assert data._records[prepared].received > 0  # the bytes that came over the (made-up) network
@@ -202,7 +206,7 @@ def test_a_source_that_fails_is_said_and_the_rest_is_read(served, monkeypatch):
     def refuse(z, x, y):
         raise model.BuildingsUnavailable("Overture's buildings could not be read just now")
 
-    monkeypatch.setattr(overture, "fetch_tile", refuse)
+    monkeypatch.setattr(data, "_overture_fetch", refuse)
     prepared, stack = world.built()
     assert data.status(prepared)["state"] == "done"
     assert stack.missing == ["Overture buildings"] == data.status(prepared)["missing"]
@@ -344,10 +348,12 @@ def test_a_tile_horizon_kept_is_read_from_its_file_not_through_its_memory(served
     for key in data._plan(world.AREA, []).overture_keys:
         buildings_service._keep(buildings_service.OVERTURE, key, world.overture_tile(*key))
     buildings_service._decoded.clear()
-    monkeypatch.setattr(overture, "fetch_tile", _refuse)
+    monkeypatch.setattr(data, "_overture_fetch", _refuse)
     _id, stack = world.built()
     assert stack.missing == [] and len(stack.footprints) == len(world.HOUSES) + 1
     assert len(buildings_service._decoded) == 0
+    # Horizon keeps a height, never floors
+    assert np.nanmax(stack.footprint_height_m) == 9.0 and np.isnan(stack.footprint_floors).all()
 
 
 def test_the_buildings_sweep_leaves_an_area_s_overture_tiles(served, monkeypatch):

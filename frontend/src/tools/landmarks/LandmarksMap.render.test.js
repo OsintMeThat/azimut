@@ -366,6 +366,20 @@ describe('the result', () => {
     expect(heatPixels.mock.calls.at(-1)[2]).toEqual({ top: false });
   });
 
+  it('draws a script’s results over the eyes’ layers, in the query’s style or Turbo’s own', () => {
+    const point = { type: 'Feature', geometry: { type: 'Point', coordinates: [6.0, 45.0] }, properties: { type: 'node', id: 7, tags: { amenity: 'cafe' } } };
+    const props = showLive({ area: AREA, result: RESULT, clues: CLUES });
+    expect(held(FEATURES)).toEqual([]);
+    props.script = { elements: { type: 'FeatureCollection', features: [point] }, style: [{ selector: 'node[amenity=cafe]', color: '#ff0000' }] };
+    flushSync();
+    expect(held(FEATURES)).toHaveLength(1);
+    // the query's colour edges the point, as Turbo's MapCSS reads `color`
+    expect(held(FEATURES)[0]).toMatchObject({ kind: 'dot', at: { lat: 45, lon: 6 }, style: { stroke: '#ff0000' } });
+    props.script = null;
+    flushSync();
+    expect(held(FEATURES)).toEqual([]);
+  });
+
   it('puts the heat aside to read the imagery under it, and back', () => {
     show({ area: AREA, result: RESULT, clues: CLUES });
     const toggle = document.querySelector('button[aria-label="Heat"]');

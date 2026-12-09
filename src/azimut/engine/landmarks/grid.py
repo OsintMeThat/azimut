@@ -127,6 +127,10 @@ class Clue:
     on_eye: bool = False
     mapped: Mapped = "auto"
     tag: str | None = None
+    #: A building's storeys counted on the photo, and its height, each a (least, most) range when said: only
+    #: footprints whose storeys or height fit are found (`score._storeys_view`).
+    floors: tuple[int, int] | None = None
+    height_m: tuple[float, float] | None = None
 
     def span(self) -> tuple[float, float]:
         """The relative bearings the thing may stand at, degrees (start, end), clockwise from start."""
@@ -271,8 +275,16 @@ class MapStack:
     - `points[kind]`: (N, 2) metres east and north, for `POINT_KINDS`.
     - `footprints`: building outlines, each (N, 2) metres, for a drawn building shape.
     - `parcels`: field and farmland outlines, each (N, 2) metres, for a drawn field shape.
+    - `lines[kind]`: the centrelines of a line kind (road, rail, water) as the detail tiles draw them, each
+      (N, 2) metres, cut at the tiles' edges: where they meet, the map's junctions stand (`score._crossings`).
     - `credits`: the line each source asks for, in the order they were read.
     - `missing`: the sources that could not be read, said to the analyst (the search runs without them).
+    - `dropped`: the kinds a big area's coarser detail leaves out in its detail ring (`data.LOST_AT`), their
+      `known` 0 there.
+    - `footprint_height_m`, `footprint_min_height_m`, `footprint_floors`: float32, one each per footprint
+      (parallel to `footprints`): its height and the level it starts at, metres, and its floors; NaN where
+      the source does not say (Overture's `height`, `min_height`, `num_floors`; the tiles' `render_height`,
+      `render_min_height`, and no floors).
     """
 
     grid: Grid
@@ -282,5 +294,10 @@ class MapStack:
     points: dict[str, np.ndarray] = field(default_factory=dict)
     footprints: list[np.ndarray] = field(default_factory=list)
     parcels: list[np.ndarray] = field(default_factory=list)
+    lines: dict[str, list[np.ndarray]] = field(default_factory=dict)
     credits: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    dropped: frozenset[str] = field(default_factory=frozenset)
+    footprint_height_m: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
+    footprint_min_height_m: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
+    footprint_floors: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))

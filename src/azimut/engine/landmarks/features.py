@@ -27,7 +27,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from . import data, pack
+from . import data, filters, pack
 from . import grid as g
 from . import tags as t
 
@@ -106,15 +106,17 @@ def _distance(grid: g.Grid, lonlat: np.ndarray) -> float:
 
 
 def _from_tiles(tiles_of: data.AreaTiles, read: t.Read, geometry: t.Geometry,
-                properties: dict[str, Any]) -> Iterator[Thing]:
-    """A tiles' tag or a line kind's things, from the area's kept OpenFreeMap tiles."""
+                properties: dict[str, Any], keep: t.Where | None = None) -> Iterator[Thing]:
+    """A tiles' tag or a line kind's things, from the area's kept OpenFreeMap tiles; a filter's, those its
+    `keep` keeps."""
     rings = [(key, False) for key in tiles_of.osm] + ([(key, True) for key in tiles_of.far] if read.far else [])
     for key, far in rings:
         body = data.kept_openfreemap(key)
         if body is None:
             continue
         try:
-            found = [f for f in t.decode(body, read.layer, geometry) if t.holds(read, f[-1])]
+            found = [f for f in t.decode(body, read.layer, geometry)
+                     if t.holds(read, f[-1]) and (keep is None or keep(f[-1]))]
         except ValueError:
             continue
         tolerance = SIMPLIFY_M / t.tile_metres(key)
@@ -152,8 +154,12 @@ def _within(box: data.Box, lonlat: np.ndarray) -> bool:
 
 
 def _from_base(tiles_of: data.AreaTiles, read: t.Read, geometry: t.Geometry,
-               properties: dict[str, Any]) -> Iterator[Thing]:
-    """An Overture tag's things, from the area's kept base tiles."""
+               properties: dict[str, Any], where_base: t.WhereBase | None = None) -> Iterator[Thing]:
+    """An Overture tag's things, from the area's kept base tiles; a filter's, those its `where_base` keeps."""
+
+    def holds(kept_class: str, sub: str) -> bool:
+        return t.base_holds(read, kept_class, sub) and (where_base is None or where_base(kept_class, sub))
+
     seen: set[tuple[float, float]] = set()
     for key in tiles_of.base:
         found = data.kept_base(key)
@@ -161,14 +167,14 @@ def _from_base(tiles_of: data.AreaTiles, read: t.Read, geometry: t.Geometry,
             continue
         if geometry == "point":
             for kept_class, sub, lat, lon in found["points"]:
-                if t.base_holds(read, kept_class, sub) and (lat, lon) not in seen:
+                if holds(kept_class, sub) and (lat, lon) not in seen:
                     seen.add((lat, lon))
                     where = np.array([[lon, lat]])
                     yield _distance(tiles_of.grid, where), 1, _point(
                         where[0], {**properties, "class": kept_class, "name": None, "source": "Overture"})
             continue
         for kept_class, sub, line in found["lines"]:
-            if not t.base_holds(read, kept_class, sub):
+            if not holds(kept_class, sub):
                 continue
             pts = np.asarray(line, dtype=np.float64).reshape(-1, 2)[:, ::-1]
             where = _simplify(pts, SIMPLIFY_M / 111_000, False)
@@ -246,10 +252,37 @@ def _from_stack(stack: g.MapStack, kind: str, properties: dict[str, Any]) -> Ite
         yield float(np.hypot(*middle)), len(pts) + 1, footprint(pts, middle)
 
 
-def _from_pack(found: pack.AreaPack, tag: str, grid: g.Grid, properties: dict[str, Any]) -> Iterator[Thing]:
-    """A tag's things from the country pack read for the area."""
+def _from_query(stack: g.MapStack, given: list[dict[str, Any]], properties: dict[str, Any]) -> Iterator[Thing]:
+    """What a query gave (`qlrun.elements_of`), nearest first; a thing with no shape (a count made) is left
+    out."""
+    from . import qlrun  # it reads this module
+
+    def made(feature: dict[str, Any]) -> Callable[[], dict[str, Any]]:
+        return lambda: {**feature, "properties": {**feature["properties"], **properties}}
+
+    for feature in given:
+        middle = qlrun._center(feature["geometry"])
+        if middle is None:
+            continue
+        x, y = stack.grid.xy(np.array(middle[0]), np.array(middle[1]))
+        yield float(math.hypot(float(x), float(y))), qlrun._coordinate_count(feature["geometry"]), made(feature)
+
+
+def _from_footprints(stack: g.MapStack, rule: filters.Footprints, properties: dict[str, Any]) -> Iterator[Thing]:
+    """The building footprints a filter on heights keeps (`filters.footprints`), nearest first."""
+    def made(feature: dict[str, Any]) -> Callable[[], dict[str, Any]]:
+        return lambda: feature
+
+    for feature in rule.features(stack, properties):
+        ring = np.asarray(feature["geometry"]["coordinates"][0], dtype=np.float64)
+        x, y = stack.grid.xy(ring[:, 1], ring[:, 0])
+        yield float(np.hypot(np.mean(x), np.mean(y))), len(ring), made(feature)
+
+
+def _from_pack(found: pack.AreaPack, things: np.ndarray, grid: g.Grid, properties: dict[str, Any]) -> Iterator[Thing]:
+    """A tag's or a filter's things (`things`, by index) from the country pack read for the area."""
     said = {**properties, "class": None, "name": None, "source": t.PACK}
-    for i in found.holding(tag).tolist():
+    for i in things.tolist():
         where = found.points_of(i)[:, ::-1]
         kind = int(found.kind[i])
         if kind == 0:
@@ -284,25 +317,37 @@ def _collect(things: Iterator[Thing]) -> tuple[list[dict[str, Any]], int, bool]:
     return shown, count, len(shown) < count
 
 
-def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, tag: str | None = None) -> dict[str, Any]:
-    """The things of a kind, or holding a tag, over a read area, as a GeoJSON FeatureCollection with
-    `count` (all of them), `truncated`, and a `note` when there is nothing to show and why. `NotRead` for an
-    area not read; ValueError for a kind or tag Landmarks does not read."""
+def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, tag: str | None = None,
+             filter_text: str | None = None, query_text: str | None = None) -> dict[str, Any]:
+    """The things of a kind, holding a tag, matching a filter (`filters.py`) or given by an Overpass query
+    (`qlrun.py`) over a read area, as a GeoJSON FeatureCollection with `count` (all of them), `truncated`,
+    and a `note` when there is nothing to show and why. `NotRead` for an area not read; ValueError for a
+    kind, tag, filter or query Landmarks does not read."""
+    from . import qlrun  # it reads this module
+
     tiles_of = data.area_tiles(prepared_id)
     if tiles_of is None:
         raise t.NotRead(prepared_id)
-    if (kind is None) == (tag is None):
-        raise ValueError("ask for a kind or a tag")
+    if sum(asked is not None for asked in (kind, tag, filter_text, query_text)) != 1:
+        raise ValueError("ask for a kind, a tag, a filter or a query")
     if kind is not None and kind not in g.KINDS:
         raise ValueError(f"not a kind Landmarks reads: {kind}")
     if tag is not None and not t.valid(tag):
         raise ValueError("a tag is written key=value, or key=* for any value")
-    asked = f"kind:{kind}" if kind is not None else f"tag:{tag}"
-    # a tag only a country pack holds answers by the reading of the packs, and not at all while unread
+    filtered = filters.parse(filters.typed(filter_text)) if filter_text is not None else None
+    if filtered is not None and filtered.tag is not None:
+        tag, filtered = filtered.tag, None  # a filter that is one tag is read as the tag
+    script = qlrun.parse_for(prepared_id, query_text) if query_text is not None else None  # QLError: ValueError
+    plan, why = filters.tile_plan(filtered) if filtered is not None else (None, "")
+    asked = (f"kind:{kind}" if kind is not None else f"tag:{tag}" if tag is not None
+             else f"filter:{filtered.text}" if filtered is not None else f"query:{query_text}")
+    # a tag or a filter only a country pack holds answers by the reading of the packs, and not at all
+    # while unread; a query reads a pack whenever one is read
     entry = t.get(tag) if tag is not None else None
-    state = pack.area_state(prepared_id, retry=True) if tag is not None and entry is None else None
+    from_pack = (tag is not None and entry is None) or (filtered is not None and plan is None) or script is not None
+    state = pack.area_state(prepared_id, retry=True) if from_pack else None
     found = pack.area_pack(prepared_id) if state is not None and state["state"] == "ready" else None
-    settled = state is None or found is not None
+    settled = state is None or found is not None or (script is not None and state["state"] != "reading")
     key = (prepared_id, tiles_of.generation, asked, found.key if found is not None else "")
     if settled:
         with _lock:
@@ -311,6 +356,8 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
                 _kept.move_to_end(key)
                 return kept
     note = ""
+    queried: str | None = None  # where a query's things were read from
+    heights = False  # read from the building footprints (`filters.footprints`)
     things: Iterator[Thing] = iter(())
     if kind is not None:
         properties: dict[str, Any] = {"kind": kind, "tag": None, "class": None, "name": None}
@@ -322,6 +369,34 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
         if kind in g.POINT_KINDS or kind == "buildings":
             parts.append(_from_stack(stack, kind, properties))
         things = (thing for part in parts for thing in part)
+    elif filtered is not None:
+        properties = {"kind": None, "tag": None, "filter": filtered.text}
+        if plan is not None:
+            parts = [_from_base(tiles_of, group.entry.read, group.geometry, {**properties}, group.where_base)
+                     if group.overture else
+                     _from_tiles(tiles_of, group.entry.read, group.geometry, {**properties, "source": TILES},
+                                 group.where)
+                     for group in plan.groups if group.entry.read is not None]
+            things = (thing for part in parts for thing in part)
+        elif found is not None:
+            things = _from_pack(found, filters.select(found, filtered), tiles_of.grid, properties)
+        elif (rule := filters.footprints(filtered)) is not None and stack.footprints:
+            things = _from_footprints(stack, rule, properties)
+            heights = True
+        elif state is not None and state["state"] in ("reading", "failed"):
+            note = pack.unready(state, "ask again")
+        else:
+            note = filters.wanting(filtered, why, data.area_of(prepared_id))
+    elif script is not None:
+        osm = pack.area_osm(prepared_id) if found is not None else None
+        given: list[dict[str, Any]] = []
+        try:  # one query at a time, as the routes run them
+            given, queried, said = qlrun.elements_of(prepared_id, script, state or {"state": "none"}, osm,
+                                                     wait_s=qlrun.ONE_WAIT_S)
+            note = said if not given or qlrun.CUT_SAY in said else ""
+        except (qlrun.Refused, filters.FilterError) as exc:
+            note, settled = f"The query could not run here: {exc}", False
+        things = _from_query(stack, given, {"kind": None, "tag": None, "query": query_text, "source": queried})
     else:
         assert tag is not None
         properties = {"kind": None, "tag": tag}
@@ -331,16 +406,20 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
             else:
                 things = _from_tiles(tiles_of, entry.read, entry.geometry, {**properties, "source": TILES})
         elif found is not None:
-            things = _from_pack(found, tag, tiles_of.grid, properties)
+            things = _from_pack(found, found.holding(tag), tiles_of.grid, properties)
         elif state is not None and state["state"] in ("reading", "failed"):
             note = pack.unready(state, "ask again")
         else:
             note = pack.wanting(tag, data.area_of(prepared_id))
     shown, count, truncated = _collect(things)
+    truncated = truncated or qlrun.CUT_SAY in note  # a query cut at its own caps
     if not count and not note:
         note = "None on the map here."
-    result = {"type": "FeatureCollection", "features": shown, "kind": kind, "tag": tag, "count": count,
-              "truncated": truncated, "note": note}
+    result = {"type": "FeatureCollection", "features": shown, "kind": kind, "tag": tag,
+              "filter": filtered.text if filtered is not None else None, "query": query_text, "count": count,
+              "truncated": truncated, "note": note,
+              "source": queried if script is not None else filters.FOOTPRINT_SOURCE if heights
+              else t.PACK if from_pack else TILES if filtered is not None or tag is not None else None}
     if settled:  # a pack not read yet answers otherwise once it is
         with _lock:
             _kept[key] = result

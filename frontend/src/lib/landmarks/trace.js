@@ -15,6 +15,8 @@
  * pane can show. A picture only this browser reads (no case path) cannot be traced, and says so.
  */
 import { api as http } from '../api.js';
+import { lineShape } from './sketch/line.js';
+import { tidyOnPhoto } from './sketch/trace.js';
 
 /** The most points a stroke or a region takes (engine/landmarks/trace.py `STROKE_MAX`). */
 export const STROKE_MAX = 500;
@@ -29,6 +31,24 @@ const KEPT_MAX = 8;
 export const NOT_A_CASE_FILE = 'Only a picture in the case can be traced: add it to the case first.';
 
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
+
+/** Bends a line drawn on the photo must keep through the magnet: at least this many, as tidied. */
+const BENDS_WORTH = 2;
+
+/** The bends a line drawn on the photo holds, tidied in the photo's own proportions (sketch `lineShape`). */
+export function photoBends(points, aspect = 16 / 9) {
+  const tidied = tidyOnPhoto(points ?? [], aspect).map(([u, v]) => [u * aspect, v]);
+  return lineShape(tidied)?.bends?.length ?? 0;
+}
+
+/**
+ * Whether the magnet may lay a line on the picture's edges: not when the hand drew bends (a zigzag, a
+ * winding track) the snapped line would straighten, since the bends are what the line says.
+ */
+export function snapKeepsBends(raw, snapped, aspect = 16 / 9) {
+  const drawn = photoBends(raw, aspect);
+  return drawn < BENDS_WORTH || photoBends(snapped, aspect) * 2 > drawn;
+}
 
 /** Whether the magnet pulls this stroke: switched on, and Alt not held. */
 export const magnetic = (on, event) => Boolean(on) && !event?.altKey;

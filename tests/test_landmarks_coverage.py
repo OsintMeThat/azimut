@@ -147,3 +147,31 @@ def test_an_area_s_tiles_and_lines_from_its_reading(served):
     assert stack.known["road"][spot] < 0.5 < stack.known["water"][spot]
     with pytest.raises(KeyError):
         coverage.tiles("nope")
+
+
+def test_a_coarser_detail_ring_trusts_nothing_it_no_longer_holds():
+    shape = (4, 4)
+    reads = _reads(shape, detail=(0, 2, 0, 4))
+    covers = [_cover(50, 100, rect=(0, 2, 0, 4))]
+    at14 = coverage.known_layers(shape, g.KINDS, covers, reads)
+    at13 = coverage.known_layers(shape, g.KINDS, covers, reads, detail_zoom=13)
+    at12 = coverage.known_layers(shape, g.KINDS, covers, reads, detail_zoom=12)
+    assert at14["worship"][0].min() > 0 and at13["worship"].max() == 0 == at12["worship"].max()
+    # zoom 13 still holds the tracks; zoom 12 is trusted as the far ring, every kind
+    assert at13["road"][0].max() == at14["road"][0].max() > at12["road"][0].max()
+    assert at12["water"][0].max() <= 0.6 < at13["water"][0].min()
+    # Overture's buildings hold wherever they were read, whatever the zoom
+    assert at13["buildings"][0].min() >= 0.9 and at13["buildings"][3].max() == 0
+    marked = np.zeros(shape, dtype=bool)
+    marked[0, 0] = True
+    only = coverage.Reads(reads.osm, reads.worldcover, reads.base, reads.detail, overture=marked)
+    held = coverage.known_layers(shape, ["buildings"], covers, only, detail_zoom=13)["buildings"]
+    assert held[0, 0] >= 0.9 and held[0, 1] == 0
+
+
+def test_what_a_big_area_leaves_out_is_said_once():
+    lost = {"worship": "places of worship", "road": "tracks"}
+    assert coverage.say([], overture_asked=True, far_kinds=["worship", "tower"], far_km=4, lost=lost) == [
+        "Over an area this big, places of worship and tracks are not read.",
+        "Past 4 km from the area, towers are not read.",
+    ]

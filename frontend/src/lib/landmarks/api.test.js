@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { areaJson, areaPoints, areaProblem, createLandmarksApi, frameBlob, landmarksApi, loadingEnded } from './api.js';
+import { areaJson, areaPoints, areaProblem, createLandmarksApi, frameBlob, landmarksApi, loadingEnded, needsSignature } from './api.js';
 
 const AREA = [
   { lat: 48.1234567, lon: 2.5 },
@@ -32,20 +32,51 @@ describe('areas', () => {
   });
 });
 
+describe('what an area is loaded for', () => {
+  it('weighs again when a clue reaches farther, not when it is nudged', () => {
+    const tower = { id: 'c1', kind: 'tower', band: 'mid', distance_m: 812 };
+    const road = { id: 'c2', kind: 'road', shape: { kind: 'line', points: [[0, 20], [10, 400]] } };
+    const key = (clues) => JSON.stringify(needsSignature({ clues }));
+    expect(key([tower, road])).toBe(key([{ ...tower, distance_m: 806 }, road]));
+    expect(key([tower, road])).not.toBe(key([{ ...tower, distance_m: 4000 }, road]));
+    expect(key([tower, road])).not.toBe(key([tower, { ...road, tag: 'highway=track' }]));
+    expect(key([tower, road])).toBe(key([road, tower]));
+    const pattern = { items: [{ id: 'p1', kind: 'worship' }], radius_m: 500 };
+    expect(needsSignature({ pattern })).toEqual({ items: [['worship', '']], radius: 500, pairs: [] });
+    expect(needsSignature({ kinds: ['water', 'road'] })).toEqual({ kinds: ['road', 'water'] });
+    // the camera the clues were laid with moves the load: a search let try weighs it again
+    const said = { fov_deg: 66, eye_height_m: 1.6, eye: 'standing', projection: 'camera', search_lens: false, search_height: false };
+    expect(JSON.stringify(needsSignature({ clues: [tower], laid_with: said }))).not.toBe(JSON.stringify(needsSignature({ clues: [tower], laid_with: { ...said, search_lens: true } })));
+    expect(JSON.stringify(needsSignature({ clues: [tower], laid_with: said }))).toBe(JSON.stringify(needsSignature({ clues: [tower], laid_with: { ...said, fov_deg: 66.2 } })));
+  });
+});
+
 describe('the routes', () => {
-  it('estimate and load with the area and the kinds, follow and stop a loading by its id', async () => {
+  it('estimate and load with the area and what is asked of it, follow and stop a loading by its id', async () => {
     const http = { get: vi.fn(async () => ({})), post: vi.fn(async () => ({})), put: vi.fn(), del: vi.fn() };
     const api = createLandmarksApi(http);
-    await api.estimate(AREA, ['road']);
-    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/estimate', { area: areaJson(AREA), kinds: ['road'] });
-    await api.prepare(AREA, ['road', 'water']);
+    const clues = [{ id: 'c1', kind: 'road', band: 'far', bearing: 0, slack: 3 }];
+    await api.estimate(AREA, { clues });
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/estimate', { area: areaJson(AREA), clues });
+    // the area loaded already named: the estimate says what it lacks
+    await api.estimate(AREA, { clues }, 'p1');
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/estimate', { area: areaJson(AREA), clues, prepared: 'p1' });
+    await api.prepare(AREA, { kinds: ['road', 'water'] });
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/prepare', { area: areaJson(AREA), kinds: ['road', 'water'] });
     await api.status('p/1');
     expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/prepare/p%2F1');
     await api.cancel('p1');
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/prepare/p1/cancel', {});
+    // every query running, those inside a score included
+    await api.cancelQueries();
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/overpass/cancel', { run: 'all' });
     await api.score({ prepared: 'p1', area: [], clues: [] });
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/score', { prepared: 'p1', area: [], clues: [] });
+    // a script's eye: in a body, as a query outgrows a URL; a filter's in the query string
+    await api.features('p1', { query: 'nwr[shop]({{bbox}});out;' });
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/features/p1', { query: 'nwr[shop]({{bbox}});out;' });
+    await api.features('p1', { filter: '[shop]' });
+    expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/features/p1?filter=%5Bshop%5D');
     await api.coverage('p1');
     expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/coverage/p1');
   });
@@ -70,7 +101,7 @@ describe('the routes', () => {
   it('go through the app’s fetch wrapper by default', async () => {
     const fetch = vi.fn(async () => answer({ tiles: 4, cached: 0, megabytes: 12, too_big: false, reason: '' }));
     vi.stubGlobal('fetch', fetch);
-    const said = await landmarksApi.estimate(AREA, ['road']);
+    const said = await landmarksApi.estimate(AREA, { kinds: ['road'] });
     expect(said.megabytes).toBe(12);
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('/api/landmarks/estimate');
@@ -107,7 +138,7 @@ describe('the area’s limits', () => {
   it('takes what the routes take, and says the rest in plain words', () => {
     expect(areaProblem(square(5))).toBe('');
     expect(areaProblem(square(59))).toBe('');
-    expect(areaProblem(square(61))).toBe('The area is too wide: keep it within 60 km either way');
+    expect(areaProblem(square(121))).toBe('The area is too wide: keep it within 120 km either way');
     expect(areaProblem(square(0.11))).toBe('');
     expect(areaProblem(square(0.09))).toBe('The area is too small: draw one of a hectare at least');
     expect(areaProblem(square(5).slice(0, 2))).toBe('Draw at least three corners');
