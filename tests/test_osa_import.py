@@ -130,6 +130,19 @@ def test_the_scene_says_where_its_geolocations_come_from(client, offline):
     assert [t["role"] for t in card["time"]] == ["occurred", "observed"]
 
 
+def test_geo_proof_reads_their_geolocation_beside_the_scene_leads(client, offline):
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    scene = osa.scene_of(client, cid, path)
+    # what the point map reads, the scene geolocated or not
+    listed = client.get(f"/api/cases/{cid}/scenes/{scene['id']}/leads", params={"video": path}).json()
+    assert [lead["role"] for lead in listed["leads"]] == ["location", "camera", "landmark", "candidate"]
+    [card] = listed["osa"]
+    assert card["event"] == osa.EVENT and card["tool"] == "example"
+    assert {lead["osa"]["event"] for lead in listed["leads"]} == {card["event"]}
+
+
 def test_importing_the_same_document_again_changes_nothing(client, offline):
     cid = _case(client)
     path, digest = _photo(client, cid)
@@ -354,7 +367,7 @@ def test_a_package_files_its_footage_and_keeps_their_proof_picture_with_the_work
     client.put(f"/api/cases/{cid}/geolocating", json={"video": path, "draft": draft})
     card = client.get(f"/api/cases/{cid}/geolocating/gathered").json()["osa"][0]
     assert card["pictures"] == [{"at": 0, "path": kept, "credit": "© Them"}]
-    # nobody said whether their sources are graphic: the pill warns as on graphic ones
+    # nobody said whether their sources are graphic: the pill shows them, warning on "yes" only
     assert card["graphic"] == "unknown"
     assert client.get(f"/files/{cid}/{kept}").status_code == 200
 

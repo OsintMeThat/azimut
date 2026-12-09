@@ -376,13 +376,28 @@ def settle_leads(case: Case, paths: list[str]) -> None:
                 forget_leads(case, path, draft["id"])
 
 
-def draft_leads(case: Case, video: str, draft_id: str) -> list[dict[str, Any]]:
+def draft_leads(case: Case, video: str, draft_id: str) -> dict[str, Any]:
     """The leads a scene holds, taken up by a proof or not: what the proof's point map
-    offers to set its point on."""
+    offers to set its point on, with the geolocations imported onto it (``osa``, when it
+    has some), whose proof pictures the map shows beside their leads."""
     draft = _draft(case, video, draft_id)
     if draft is None:
         raise CaseError("that scene is no longer in its file's work")
-    return inspectwork.leads_of(draft)
+    answer: dict[str, Any] = {"leads": inspectwork.leads_of(draft)}
+    if cards := imported(case, video, draft):
+        answer["osa"] = cards
+    return answer
+
+
+def imported(case: Case, video: str, draft: dict[str, Any]) -> list[dict[str, Any]]:
+    """The geolocations imported onto a scene, as somebody else made them
+    (`engine/osaimport.py`), or none."""
+    if not inspectwork.clean_osa(draft.get("osa")):
+        return []
+    # imported here rather than at the top: the import reads this module's rules
+    from . import osaimport
+
+    return osaimport.cards(case, video, draft)
 
 
 # -- what the scene gathered, for its pill ----------------------------------------------
@@ -413,12 +428,8 @@ def gathered(case: Case) -> dict[str, Any]:
     video, draft_id = held["video"], held["id"]
     draft = _draft(case, video, draft_id) or {}
     answer: dict[str, Any] = {"geolocating": held, "leads": inspectwork.leads_of(draft)}
-    if inspectwork.clean_osa(draft.get("osa")):
-        # imported here rather than at the top: the import reads this module's rules
-        from . import osaimport
-
-        # the geolocations imported onto it, as somebody else made them (`engine/osaimport.py`)
-        answer["osa"] = osaimport.cards(case, video, draft)
+    if cards := imported(case, video, draft):
+        answer["osa"] = cards
     joins: list[str] = []
     if held.get("file_kind") == "image":
         frames: list[dict[str, Any]] = []
