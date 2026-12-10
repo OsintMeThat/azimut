@@ -3,8 +3,9 @@
 Status: **spec v0.3** (2026-09-13). Read in order: Done → Roadmap → Loose ideas.
 Implementation detail belongs in code and tests; see
 [IMAGERY_PROVIDERS.md](IMAGERY_PROVIDERS.md), [UI.md](UI.md),
-[ONTOLOGY.md](ONTOLOGY.md) and
-[STORAGE_AND_PERFORMANCE.md](STORAGE_AND_PERFORMANCE.md).
+[ONTOLOGY.md](ONTOLOGY.md),
+[STORAGE_AND_PERFORMANCE.md](STORAGE_AND_PERFORMANCE.md) and, for a program
+driving Azimut over its API, [PROGRAMS.md](PROGRAMS.md).
 
 ---
 
@@ -266,6 +267,8 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
 | **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
+| **OSA export** (0.3.5) | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
+| **OSA import** (0.3.5) | A `.osa.json` or `.osa.zip` dropped on Media, or an agent's single event, lands as leads to check on its file's scene, with their proof pictures; importing again updates and keeps the analyst's edits. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
@@ -615,7 +618,17 @@ stops making sense.
   always cookie-less. A sheet's link check refuses a literal loopback, private or
   link-local address on the first hop and on every redirect; a hostname that
   resolves to one is not looked up to find out, and what such a hop could learn is
-  "this port answered" and never a body. An imported workbook is bounded on its
+  "this port answered" and never a body. An OSA import is a stranger's file: its
+  package is bounded and read by digest, its pictures decoded from a short list of
+  formats under the pixel clamp, and a linked picture or footage is fetched only on
+  the analyst's press, every hop's host resolved and refused unless all its
+  addresses are on the internet (a host spelled as short numbers refused outright), the connection pinned to the address checked; where only a proxy resolves names,
+  such a fetch is refused, the address not being checkable from this machine. The
+  accepted risk is the footage Download handing that checked link to yt-dlp or
+  gallery-dl, which resolve it again, follow their own redirects and links found in
+  the page: the link is shown before the press, the answer never goes back to the
+  file's author, and the exposure is that of Media's Download of a pasted link. An
+  imported workbook is bounded on its
   compressed bytes and on the size its own directory declares once unzipped. An
   added map layer is the second untrusted archive and the first untrusted XML: a
   KML is parsed by `defusedxml`, which refuses an external entity and an expansion

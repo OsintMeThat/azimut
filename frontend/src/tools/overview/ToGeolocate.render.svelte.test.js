@@ -36,6 +36,8 @@ beforeEach(() => {
   uiState.tool = 'overview';
   uiState.inspectScene = null;
   uiState.geolocateRef = null;
+  // the case the To-do lists is the one open, as in the app
+  caseState.current = { id: 'c1' };
   queue = { files: [], geolocating: null };
   get.mockImplementation(async (url) => {
     if (url.endsWith('/scenes/queue')) return structuredClone(queue);

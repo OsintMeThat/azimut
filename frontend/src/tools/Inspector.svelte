@@ -1739,9 +1739,12 @@
    * Open a scene asked for from elsewhere (`uiState.inspectScene`): its file, a video
    * on screen at the scene's start, the Scenes tab open on its row, and with `proof`
    * its Make the proof. `slide` names a proof instead of a scene still to prove: Geo
-   * Proof's strip shows its slide where it happens.
+   * Proof's strip shows its slide where it happens. `time` stands a video there instead
+   * of at the scene's start: a frame another analyst's proof shows.
    */
-  async function openScene({ video, draft, proof = false, slide = null }) {
+  async function openScene({ video, draft, proof = false, slide = null, time = null }) {
+    // a file filed a moment ago elsewhere, an import's footage, may not be listed here yet
+    if (!mediaList.some((m) => m.path === video)) await refresh().catch(() => {});
     const target = mediaList.find((m) => m.path === video);
     if (!target) {
       toast('That file is no longer in the case', 'warn');
@@ -1763,7 +1766,8 @@
       return;
     }
     touchScene(scene.key);
-    goToScene(scene);
+    if (isVideo && Number.isFinite(time)) seekFrame(time);
+    else goToScene(scene);
     sceneFocus = { key: scene.key, n: (sceneFocus?.n ?? 0) + 1 };
     if (proof && !isAbandoned(scene)) makeProof(scene);
   }

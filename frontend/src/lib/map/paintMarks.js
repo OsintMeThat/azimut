@@ -35,7 +35,7 @@ export function resolvePaint(colour, root = globalThis.document?.documentElement
  * @param {object[]} [o.saved] the case's points the map draws (`casePoints`)
  * @param {number} [o.zoom] the map's zoom, which decides how tightly they are grouped
  * @param {boolean} [o.names] whether each place's name is written under it
- * @param {{n: number, lat: number, lon: number}[]} [o.leads] the scene's leads drawn
+ * @param {{n: number, lat: number, lon: number, theirs?: boolean}[]} [o.leads] the scene's leads drawn
  * @param {string} [o.leadColour] the scene's colour
  * @param {(at: {lat: number, lon: number}) => ({x: number, y: number}|null)} o.project
  *   where the screen shows a point, or null where it shows none
@@ -76,6 +76,6 @@ export function paintCaseMarks(ctx, { saved = [], zoom, names = false, leads = [
   const colour = resolvePaint(leadColour);
   for (const lead of leads) {
     const at = place(lead);
-    if (at) paintLeadDrop(ctx, at.x, at.y, { n: lead.n, colour, scale });
+    if (at) paintLeadDrop(ctx, at.x, at.y, { n: lead.n, colour, scale, hollow: !!lead.theirs });
   }
 }

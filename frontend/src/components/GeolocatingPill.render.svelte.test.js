@@ -21,7 +21,7 @@ vi.mock('../lib/api.js', () => {
 });
 
 const caseState = $state({ current: { id: 'c1' }, rev: 0 });
-const uiState = $state({ tool: 'satellite', inspectScene: null, geolocateRef: null });
+const uiState = $state({ tool: 'satellite', inspectScene: null, geolocateRef: null, openGathered: null });
 const toast = vi.fn();
 vi.mock('../lib/state.svelte.js', () => ({ caseState, uiState, toast, fmtCoords: (lat, lon) => `${lat}, ${lon}` }));
 
@@ -63,6 +63,7 @@ beforeEach(() => {
   caseState.current = { id: 'c1' };
   uiState.tool = 'satellite';
   uiState.inspectScene = null;
+  uiState.openGathered = null;
   toast.mockClear();
 });
 
@@ -294,6 +295,99 @@ describe('what the scene gathered, and the links', () => {
     target.querySelector('[data-testid="geolocating-count"]').click();
     await settle();
   }
+
+  const THEIRS = {
+    event: 'e1', title: 'Strike', tool: 'ubi', authors: [{ name: 'analyst_a' }], origin: '', confidence: 'certain',
+    time: [], text: 'The water tower matches.', links: [], graphic: 'unknown',
+    pictures: [{ at: 0, path: '.inspect/convoy.osa/0123456789abcdef.png' }, { at: 1, url: 'https://images.example/b.png' }],
+  };
+  const IMPORTED = { ...LEAD, role: 'landmark', label: 'Water tower', theirs: true };
+
+  async function openedWith(card, scene = { ...SCENE, leads: [IMPORTED] }) {
+    answers.set('GET /api/cases/c1/geolocating', { geolocating: scene });
+    answers.set('GET /api/cases/c1/geolocating/gathered', { ...GATHERED, geolocating: scene, leads: [IMPORTED], osa: [card] });
+    await show();
+    target.querySelector('[data-testid="geolocating-count"]').click();
+    await settle();
+    return panel().querySelector('[data-testid="their-geolocation"]');
+  }
+
+  it('shows their geolocation unfolded with their pictures in plain sight, and fetches a linked one on the press', async () => {
+    const theirs = await openedWith(THEIRS);
+    const list = panel();
+    // an imported lead says its role and its name, and is drawn outlined
+    expect(list.querySelector('.lead .role').textContent).toBe('landmark · Water tower');
+    expect(list.querySelector('.lead .num').classList.contains('hollow')).toBe(true);
+    expect(theirs.open).toBe(true);
+    expect(theirs.textContent).toContain('From ubi · analyst_a');
+    // nobody said whether their sources are graphic: their pictures show all the same
+    expect(theirs.querySelector('[data-testid="their-graphic"]')).toBeNull();
+    expect(theirs.querySelector('.tiles img').getAttribute('src')).toBe('/files/c1/.inspect/convoy.osa/0123456789abcdef.png');
+    // a press opens it full size
+    theirs.querySelector('button[title="Open their proof picture"]').click();
+    flushSync();
+    expect(document.querySelector('.viewer img').getAttribute('src')).toBe('/files/c1/.inspect/convoy.osa/0123456789abcdef.png');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    flushSync();
+    expect(document.querySelector('.viewer')).toBeNull();
+
+    // the one they only link is fetched on its press, never before
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([]);
+    answers.set('POST /api/cases/c1/scenes/sc_1/osa-pictures', { osa: [THEIRS] });
+    theirs.querySelector('button[title="Fetch their picture from its address"]').click();
+    await settle();
+    expect(calls).toContain('POST /api/cases/c1/scenes/sc_1/osa-pictures');
+  });
+
+  it('shows the pictures of sources said not to be graphic', async () => {
+    const theirs = await openedWith({ ...THEIRS, graphic: 'no' });
+    expect(theirs.querySelector('[data-testid="their-graphic"]')).toBeNull();
+    expect(theirs.querySelector('.tiles img')).not.toBeNull();
+  });
+
+  it('keeps the pictures of sources said to be graphic behind a press, under one line', async () => {
+    const theirs = await openedWith({ ...THEIRS, graphic: 'yes' });
+    expect(theirs.querySelector('[data-testid="their-graphic"]').textContent).toContain('Their sources show death, injury or remains.');
+    expect(theirs.querySelector('.tiles')).toBeNull();
+    [...theirs.querySelectorAll('button')].find((b) => b.textContent === 'Show their pictures').click();
+    flushSync();
+    expect(theirs.querySelector('[data-testid="their-graphic"]')).toBeNull();
+    expect(theirs.querySelector('.tiles img').getAttribute('src')).toBe('/files/c1/.inspect/convoy.osa/0123456789abcdef.png');
+  });
+
+  it('lists the seconds their proof shows as Inspect says them, each standing the video there, the list left open', async () => {
+    const theirs = await openedWith({ ...THEIRS, frames: [12.4, 75] });
+    const seconds = [...theirs.querySelectorAll('[data-testid="their-frames"] button')];
+    expect(seconds.map((b) => b.textContent)).toEqual(['0:12.400', '1:15.000']);
+    seconds[1].click();
+    flushSync();
+    expect(uiState.inspectScene).toEqual({ video: 'media/convoy.mp4', draft: 'sc_1', time: 75 });
+    expect(uiState.tool).toBe('inspect');
+    await settle();
+    expect(panel()).not.toBeNull();
+  });
+
+  it('lists no seconds when their file says none', async () => {
+    const theirs = await openedWith(THEIRS);
+    expect(theirs.querySelector('[data-testid="their-frames"]')).toBeNull();
+  });
+
+  it('opens its list when an import lands the analyst on the scene, and only that scene', async () => {
+    const scene = { ...SCENE, leads: [IMPORTED] };
+    answers.set('GET /api/cases/c1/geolocating', { geolocating: scene });
+    answers.set('GET /api/cases/c1/geolocating/gathered', { ...GATHERED, geolocating: scene, leads: [IMPORTED], osa: [THEIRS] });
+    await show();
+    uiState.openGathered = { video: 'media/convoy.mp4', draft: 'sc_other' };
+    flushSync();
+    expect(uiState.openGathered).toBeNull();
+    expect(panel()).toBeNull();
+
+    uiState.openGathered = { video: 'media/convoy.mp4', draft: 'sc_1' };
+    flushSync();
+    await settle();
+    expect(uiState.openGathered).toBeNull();
+    expect(panel().querySelector('[data-testid="their-geolocation"] .tiles img')).not.toBeNull();
+  });
 
   it('counts the scene’s leads beside what the map and the video gave it, only when it has some', async () => {
     answers.set('GET /api/cases/c1/geolocating', { geolocating: SCENE });

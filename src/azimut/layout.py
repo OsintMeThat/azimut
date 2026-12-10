@@ -594,6 +594,12 @@ def session_rel(name: str) -> str:
     return f"{INSPECT_DIR}/{name}.json"
 
 
+def session_osa_rel(name: str) -> str:
+    """The proof pictures of the geolocations imported onto a file's scenes, kept with
+    its work (`engine/osaimport.py`), each named by its own hash like a proof's asset."""
+    return f"{INSPECT_DIR}/{name}.osa"
+
+
 def legacy_session_rel(name: str) -> str:
     """A pre-0.3.1 session exactly as it was, kept by the merge that replaced it."""
     return f"{INSPECT_DIR}/.v1/{name}.json"

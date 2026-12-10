@@ -31,6 +31,7 @@
   import { foldTerms, foldText } from '../lib/textFold.js';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
+  import OsaExport from './OsaExport.svelte';
   import SearchInput from './SearchInput.svelte';
 
   let open = $state(false);
@@ -49,6 +50,8 @@
   let keepFlagged = $state(false);
   let bundleError = $state('');
   let bundleJobController = null;
+  // Export OSA for the whole case, beside its bundle export
+  let osaOpen = $state(false);
   let doctorTarget = $state(null);
   let doctorReport = $state(null);
   let doctorBusy = $state(false);
@@ -560,6 +563,14 @@
             </button>
             <button
               class="foot-btn icon"
+              title="Export OSA…"
+              aria-label="Export OSA…"
+              onclick={() => { open = false; osaOpen = true; }}
+            >
+              <Icon name="download" size={16} />
+            </button>
+            <button
+              class="foot-btn icon"
               title="Close case (one-shot mode)"
               aria-label="Close case (one-shot mode)"
               onclick={() => { closeCase(); open = false; }}
@@ -612,6 +623,11 @@
       </div>
     </form>
   </Modal>
+{/if}
+
+{#if osaOpen && caseState.current}
+  <OsaExport caseId={caseState.current.id} name={caseState.current.name ?? caseState.current.id}
+    onclose={() => (osaOpen = false)} />
 {/if}
 
 {#if bundleModal === 'export'}

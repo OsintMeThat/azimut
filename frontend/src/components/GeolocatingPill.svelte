@@ -11,7 +11,8 @@
    * back to the scene in Inspect, Make the proof opens Inspect's chooser on it, Open the
    * proof the proof that holds it, open in Geo Proof or saved (`openHeldProof`), and ✕
    * stops. Its counts open the list of what the scene gathered, leads included
-   * (`components/GatheredPanel.svelte`), and three small links go to Inspect on the
+   * (`components/GatheredPanel.svelte`), which an import also opens on the scene it
+   * lands the analyst on (`uiState.openGathered`), and three small links go to Inspect on the
    * scene, Satellite and Horizon. It sits in the top bar, clear of every map control
    * and capture button.
    */
@@ -78,9 +79,22 @@
 
   // The list of what it gathered, under the counts; closed when the scene ends.
   let listOpen = $state(false);
+  // what the list opens on: `theirs` when an import landed the analyst on the scene
+  let listFocus = $state('');
   let countButton = $state();
   $effect(() => {
     if (!held) listOpen = false;
+  });
+  // Asked open from elsewhere, an import landing the analyst on its scene: once that scene is held.
+  $effect(() => {
+    const asked = uiState.openGathered;
+    if (!asked || !held || !countButton) return;
+    untrack(() => {
+      uiState.openGathered = null;
+      if (asked.video !== held.video || asked.draft !== held.id) return;
+      listFocus = 'theirs';
+      listOpen = true;
+    });
   });
 
   function backToScene(proof = false) {
@@ -121,7 +135,10 @@
         class="geo-count"
         class:open={listOpen}
         bind:this={countButton}
-        onclick={() => (listOpen = !listOpen)}
+        onclick={() => {
+          listFocus = '';
+          listOpen = !listOpen;
+        }}
         aria-expanded={listOpen}
         aria-label={HELP.gathered}
         data-testid="geolocating-count"
@@ -164,6 +181,7 @@
       scene={held}
       {color}
       anchor={countButton}
+      focus={listFocus}
       onclose={() => (listOpen = false)}
     />
   {/if}

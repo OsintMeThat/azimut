@@ -202,6 +202,18 @@ describe('the marks painted onto a capture', () => {
     expect(ctx.calls).toContainEqual(['=font', '700 9.5px system-ui, sans-serif']);
   });
 
+  it('paints an imported lead not yet moved white, outlined and numbered in its scene’s colour', () => {
+    const ctx = recorder();
+    paintLeadDrop(ctx, 5, 5, { n: 3, colour: '#ff5252', hollow: true });
+    expect(ctx.calls).toContainEqual(['=fillStyle', '#fff']);
+    expect(ctx.calls).toContainEqual(['=strokeStyle', '#ff5252']);
+    expect(ctx.calls).toContainEqual(['=lineWidth', 2.5]);
+    // the number in the scene's colour, painted after the white body
+    const fills = ctx.calls.filter(([name]) => name === '=fillStyle').map(([, value]) => value);
+    expect(fills.at(-1)).toBe('#ff5252');
+    expect(ctx.calls).toContainEqual(['fillText', '3', 13, 16.5]);
+  });
+
   it('paints a file’s turned teardrop with its glyph and its count', () => {
     const ctx = recorder();
     paintTeardrop(ctx, 0, 0, { fill: '#e8a33d', ring: '#fff', ink: '#141414', glyph: 'M1 1', count: 2 });

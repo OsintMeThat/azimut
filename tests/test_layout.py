@@ -101,6 +101,8 @@ def _tool_relative(slug: int, media: int) -> dict[str, int]:
         "proof export": len(layout.proof_export_rel(longest_name)),
         "draft": len(layout.draft_rel(longest_name)),
         "inspect work": len(layout.session_rel(longest_name)),
+        # an imported geolocation's proof picture, named by its hash like a proof's asset
+        "inspect OSA picture": len(layout.session_osa_rel(longest_name)) + 1 + ASSET_NAME,
         "pre-0.3.1 session": len(layout.legacy_session_rel(longest_name)),
         "collage": len(layout.collage_rel(longest_name)),
         "collage preview": len(layout.collage_thumb_rel(longest_name)),

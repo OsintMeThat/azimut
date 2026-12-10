@@ -76,6 +76,19 @@ scene is abandoned or its proof states a checked place. The proof takes its poin
 capture, or from a lead: Geo Proof's point map (the pin beside Coordinates) draws the
 scene's leads and lists them on its right, a press putting the point on one
 (`GET /scenes/{draft}/leads`). The extension's pill lists the same and drops leads over other sites' maps.
+**Leads also come from another tool**, imported in OSA ([OSA.md](OSA.md)): a `.osa.json`
+or `.osa.zip` dropped on Media or picked with its Import opens **Import geolocations**
+(`components/OsaImportDialog.svelte`), one row per event with its footage and what it
+would do, Download or Attach where the footage is missing. Each event lands on its file's
+scene, whose row says "From ubi · analyst_a"; its leads say their role and name and are
+drawn outlined until the analyst moves one (the extension draws them as any lead). Import
+lands the analyst on what it brought: one event opens Inspect on its scene, geolocated,
+with the pill's list open on **Their geolocation**; several stay listed in the dialog, each
+with Open, beside what was left out and why. Their geolocation shows their reasoning,
+their proof pictures in plain sight, full size on a press and behind one more press only
+when their sources are said to be graphic, and the seconds of the video their proof shows,
+each standing Inspect there. Geo Proof's point map shows their picture beside each lead
+it came from.
 Every capture filed meanwhile, from any map tool or the extension, is gathered for it on
 the server (`engine/geolocate.py`), and every tab and the extension's panel follow the
 same scene. **Send to Geo Proof** then makes the proof of that scene, from Horizon's
@@ -1192,7 +1205,7 @@ remembered per workspace for the current session. Reloading restores the default
 The switcher creates, renames, opens and deletes cases. The menu leads with the
 list, since switching is what it is opened for: search on top, cases and scratch
 sessions in one scrolling list, and every action in a one-line footer — **New
-case** labelled, then import, open folder, export and close as icons, each with
+case** labelled, then import, open folder, export, Export OSA and close as icons, each with
 its tooltip. The Case Doctor shield sits with those case-level actions. A case
 whose database cannot be opened stays in the list with **Needs attention** and
 its own Doctor button, so repairing it does not require opening it first.
@@ -1201,6 +1214,14 @@ Five stacked verbs no longer push the list below the fold.
 starts a durable job, then downloads the `.azimut.zip` through the browser.
 Optional password protection downloads `.azimut.enc`; the dialog states once
 that a lost password cannot be recovered.
+
+**Export OSA**, beside it, saves the case's proofs as an OSA document other geolocation
+tools read (`<case>.osa.json`), or with **With files** a `.osa.zip` holding them, saying
+then that the files can carry metadata about who filmed. It is signed with Settings › Publishing ›
+On proofs › Your account handle; without one the dialog names that field, step by step,
+and opens Settings on it. A proof with no checked point or no file stays out, and the
+toast says how many. Geo Proof's ⋯ exports the proof open the same way.
+[OSA.md](OSA.md) is the mapping.
 
 **Import case** opens the browser's file picker for `.zip` and `.enc`, uploads
 the selected bundle for a pre-flight check, and shows its case name, size,
@@ -3125,7 +3146,8 @@ Branches read `English (native)` — `Russia (Россия)` — and search matc
 spelling. Proofs and posts keep the native name only.
 
 Saving a place or a capture resolves its country as part of the save, so the item
-appears already grouped. Offline it lands under Unlocated for a later Locate.
+appears already grouped. Offline it lands under Unlocated for a later Locate, as
+does a capture a program files with `locate=false`.
 
 Saving a proof turns the coordinates it carries into places, which is where a
 geolocation stops being text in a spec and joins the map (ONTOLOGY §3). A proof
@@ -4883,6 +4905,9 @@ beside the search narrows the list to one video or to the proofs on no video. A 
 photos reads as it always did. The list says it for every proof in one pass on the server
 (`GET /cases/{id}/proofs`, `engine/scenes.proof_slides`): about 140 ms for 300 proofs on
 three videos, 50 of them for the slides.
+
+**Export OSA…** is in the header's ⋯ once the proof open is saved: the proof as last saved,
+as one OSA event and its sources (see the case switcher).
 
 **Delete** is in the header's ⋯ once the proof open is saved, with **Show in Inspect** for
 a proof of a video, in a slide's menu, and on each row of the Open list. It asks one question everywhere,

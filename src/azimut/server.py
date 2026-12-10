@@ -21,6 +21,20 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
+#: What a program driving Azimut (its MCP server, an analyst's agent) may probe for,
+#: one short name per optional capability, answered sorted by ``/api/health``. Between
+#: releases `main` still reads the last version, so the version cannot say which
+#: routes this build has. A name is added with the code that provides it, and never
+#: removed while a released MCP server may read it. `tests/test_health_features.py`
+#: pins the list and finds each name in the app's own routes; docs/PROGRAMS.md says
+#: what each one offers.
+FEATURES = (
+    "capture-locate-option",
+    "osa-export",
+    "osa-import",
+    "tiles-no-climb",
+)
+
 #: The port this run serves on, set by `launcher.serve` before the app is built.
 #: Only used to name ourselves in the workspace lock, so another instance can
 #: say *which* Azimut has the folder rather than only that one does.
@@ -355,10 +369,11 @@ def create_app() -> FastAPI:
     from .api import (
         analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, fonts, horizon,
         horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
-        notecharts, noteinfographics, notemaps, notes, notes_archive, plates, postclips,
+        notecharts, noteinfographics, notemaps, notes, notes_archive, osaimports, plates, postclips,
         proofimports, proofs, publishing,
         proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
     )
+    from .api import osa as osa_api
     from .engine import sheets as sheet_engine
 
     app.include_router(cases.router)
@@ -394,6 +409,9 @@ def create_app() -> FastAPI:
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)
+    # OSA: a proof or the case as the exchange format other geolocation tools read.
+    app.include_router(osa_api.router)
+    app.include_router(osaimports.router)
     app.include_router(proposals.router)
     app.include_router(drafts.router)
     # `/post` in a note: the one road that reads a post from X or Bluesky, on a press.
@@ -435,8 +453,8 @@ def create_app() -> FastAPI:
     install_local_guard(app)
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "version": __version__, "features": sorted(FEATURES)}
 
     # Registered after every router, so it only catches an /api path nothing serves.
     # Without it the SPA fallback below answers 200 with index.html, and a tab left

@@ -4,6 +4,7 @@
   import Icon from '../../components/Icon.svelte';
   import SceneCounts from '../../components/SceneCounts.svelte';
   import SceneTimeEditor from '../../components/SceneTimeEditor.svelte';
+  import { fromLine } from '../../lib/osaImport.js';
   import { INSPECT_HELP } from '../../lib/inspectHelp.js';
   import {
     SCENE_LABEL_MAX, isAbandoned, isWholeVideo, mixedWhole, samePlaceChoices, sceneColorAt, scenePassage, sceneTime,
@@ -494,6 +495,7 @@
           <span class="row-main">
             <span class="row-title" dir="auto">{name || sceneWhen(sc)}</span>
             {#if name}<span class="row-when" data-testid="scene-when">{sceneWhen(sc)}</span>{/if}
+            {#if sc.imported?.length}<span class="row-when" dir="auto" data-testid="scene-from">{fromLine(sc.imported)}</span>{/if}
           </span>
           {#if mixed}
             <span class="mixed-mark" title={INSPECT_HELP.wholeMixed} data-testid="whole-mixed-mark">

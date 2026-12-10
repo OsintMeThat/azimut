@@ -88,8 +88,25 @@ export async function startGeolocating(caseId, video, draft) {
  */
 export async function geolocateScene(caseId, scene, { picture = null } = {}) {
   const held = await startGeolocating(caseId, scene.video, scene.id);
+  // another case opened while the server answered: its tools are not taken over
+  if (caseState.current?.id !== caseId) return held;
   uiState.geolocateRef = sceneRef(held, { kind: scene.file_kind, picture });
   uiState.tool = 'satellite';
+  return held;
+}
+
+/**
+ * Geolocate a scene and open it in Inspect rather than on the map, its pill's list of what
+ * it gathered open: where an import lands the analyst, on what it brought
+ * (`components/OsaImportDialog.svelte`). `time`, a second of the video, stands it there
+ * rather than at the scene's start.
+ */
+export async function geolocateInInspect(caseId, scene, { time = null } = {}) {
+  const held = await startGeolocating(caseId, scene.video, scene.id);
+  if (caseState.current?.id !== caseId) return held;
+  uiState.inspectScene = { video: scene.video, draft: scene.id, ...(Number.isFinite(time) ? { time } : {}) };
+  uiState.openGathered = { video: scene.video, draft: scene.id };
+  uiState.tool = 'inspect';
   return held;
 }
 

@@ -1117,6 +1117,30 @@ the point because the proof records `derived-from` it — the derivation closure
 placement reads, so a source that is merely named in the text and never downloaded is a
 proof with no material rather than an edge stated about a file the case does not hold.
 
+### A geolocation from another tool is a lead ✅
+
+An OSA event (`engine/osaimport.py`, [OSA.md](OSA.md)) is somebody else's conclusion, so
+it **files no place, no proof and no claim**. It lands on a scene to geolocate of the file
+that is its footage, as leads, which assert nothing, and the analyst proves the scene or
+abandons it the usual way. The scene is the one a mark from Media would answer
+(`geolocate.mark`'s rules): the scene at the event's moments (`azimut:moments`), a live
+one about the whole video, or a new one named after the event.
+
+- **A lead says what it is**, beside `{id, n, lat, lon}`: `role` (`location`, `camera`,
+  `landmark`, `candidate`), `label`, `radius_m`, and `osa: {event, key}`, the point of
+  the event it came from, keyed `role:name`, or `role#rank` among the unnamed, rather
+  than by position. The analyst's own leads carry none of it. Surfaces draw one still
+  where the import put it (`theirs`) hollow, and the place of a refuted event says so.
+- **The scene keeps the event word for word** (`scene["osa"]`, one record per event, a
+  `SCENE_STATE` key Inspect's saves keep): the event and the sources it cites, prefixed
+  fields included, its digest, and what the import last said (`said`) of its points, its
+  label and its moments, which is how a later import tells the analyst's edits apart.
+- **Their proof pictures are owned by the work**, in `.inspect/<work>.osa/`, named by
+  their own hash like a proof's assets: no media, no use of any file, going to the Trash,
+  coming back and travelling with the work. A scene deleted in Inspect takes the pictures
+  only it kept, and the work remembers its events (`osa_deleted`) so a re-import offers
+  them unticked.
+
 ### Lenses ✅
 
 The graph draws one reading at a time, and a reading is **a set of verbs and a set of

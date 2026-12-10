@@ -114,3 +114,9 @@ Written by `tests/seamscene.py`, which works each point out from the rule one at
 compared by `tests/test_collage_seams.py`, which also composes the pictures and reads the
 colours back. `frontend/src/lib/seams.test.js` checks the canvas hides the same parts of each
 piece. `AZIMUT_WRITE_GOLDEN=1` rewrites it, and only a change meant to move a seam should.
+
+## OSA schemas
+
+| File | What it is there to break |
+|---|---|
+| `osa-0.5.0/*.schema.json` | The JSON Schemas of OSA 0.5.0, copied unmodified from its tag. `tests/test_osa_export.py` validates every export against them, so a mapping that drifts from the format fails. Source, commit and licence (Apache 2.0, `osa-0.5.0/LICENSE`) are in `osa-0.5.0/README.md`. |
