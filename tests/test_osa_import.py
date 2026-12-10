@@ -10,6 +10,7 @@ own edits.
 from __future__ import annotations
 
 import base64
+import threading
 import copy
 import io
 import json
@@ -1282,8 +1283,8 @@ def test_an_event_whose_proof_was_deleted_with_its_scene_comes_back_only_when_ti
     assert deleted.json()["dropped"] == [draft]
     assert not kept.exists()
 
-    token, preview = osa.stage_file(client, cid, package).json().values()
-    [row] = preview["events"]
+    staged = osa.stage_file(client, cid, package).json()
+    token, [row] = staged["token"], staged["preview"]["events"]
     assert (row["ready"], row["ticked"], row["reason"]) == (True, False, "You deleted it")
     # pressed anyway, it lands again
     [again] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
@@ -1327,6 +1328,75 @@ def test_one_event_committed_by_two_programs_at_once_lands_once(client, offline)
     [scene] = osa.scenes_of(client, cid, path)
     assert [record["id"] for record in scene["osa"]] == [osa.EVENT]
     assert scene["leads"] == landed["leads"]
+
+
+def test_a_landing_held_mid_write_makes_the_other_wait_and_find_it_imported(client, offline, monkeypatch):
+    """The last look is taken under the case's lock with the write: a second landing on a
+    stale plan waits for the first to finish writing, then finds the event there."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    first, _ = osa.stage(client, cid, doc)
+    second, _ = osa.stage(client, cid, doc)
+    case = Case.open(cid)
+    document, draft, [stale] = osaimport._plan(case, second)
+    entered, release = threading.Event(), threading.Event()
+    real = osaimport._arrive
+
+    def held(scene, event, record):
+        real(scene, event, record)
+        entered.set()
+        release.wait(10)
+
+    monkeypatch.setattr(osaimport, "_arrive", held)
+    answers = {}
+    landing = threading.Thread(target=lambda: answers.update(first=osaimport.commit(case, first, [osa.EVENT])))
+    landing.start()
+    assert entered.wait(10)
+
+    def late():
+        try:
+            osaimport._land_new(case, second, draft, stale, document)
+        except CaseError as exc:
+            answers["second"] = str(exc)
+
+    other = threading.Thread(target=late)
+    other.start()
+    other.join(0.5)
+    assert other.is_alive()  # it waits on the lock the first holds while it writes
+    release.set()
+    landing.join(10)
+    other.join(10)
+    assert [one["outcome"] for one in answers["first"]["landed"]] == ["new"]
+    assert answers["second"] == "already imported"
+    [scene] = osa.scenes_of(client, cid, path)
+    assert [record["id"] for record in scene["osa"]] == [osa.EVENT]
+
+
+def test_of_two_updates_at_once_the_later_is_refused_rather_than_laid_over(client, offline):
+    """Two programs planned an update against the same record: the first lands, and the
+    second, older one is refused, so the record keeps the newer and its lead follows it."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([osa.event(updated_at="2026-12-01T00:00:00Z")], src))
+    newer = osa.document([osa.event(updated_at="2026-12-20T00:00:00Z", location={"lat": 40.0, "lng": 30.0})], src)
+    older = osa.document([osa.event(updated_at="2026-12-10T00:00:00Z", location={"lat": 41.0, "lng": 31.0})], src)
+    first, _ = osa.stage(client, cid, newer)
+    second, _ = osa.stage(client, cid, older)
+    case = Case.open(cid)
+    document, draft, [stale] = osaimport._plan(case, second)
+    assert stale.row["outcome"] == "update"
+    osa.commit(client, cid, first, [osa.EVENT])
+    with pytest.raises(CaseError, match="changed while it was landing"):
+        osaimport._land_update(case, second, draft, stale, document)
+    scene = osa.scene_of(client, cid, path)
+    assert scene["osa"][0]["updated_at"] == "2026-12-20T00:00:00Z"
+    lead = _leads(scene)["location"]
+    assert (lead["lat"], lead["lon"]) == (40.0, 30.0)
+    # sent again, it is planned against what is there: older than the record, left alone
+    _t, preview = osa.stage(client, cid, older)
+    assert preview["events"][0]["outcome"] != "update"
 
 
 # -- a case's own proof, brought back ---------------------------------------------------------

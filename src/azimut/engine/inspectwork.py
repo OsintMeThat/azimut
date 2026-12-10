@@ -647,7 +647,10 @@ def drop_osa_pictures(case: "Case", rel: str, names: set[str]) -> None:
     folder = osa_folder(case, rel)
     for name in names:
         if OSA_PICTURE_NAME.match(name):
-            (folder / name).unlink(missing_ok=True)
+            try:
+                (folder / name).unlink(missing_ok=True)
+            except OSError:
+                continue  # held open elsewhere, as Windows refuses: left unnamed, never a failed save
     try:
         folder.rmdir()
     except OSError:

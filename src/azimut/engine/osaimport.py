@@ -1156,6 +1156,29 @@ def _arrive(scene: dict[str, Any], event: Event, record: dict[str, Any]) -> None
     scene["osa"] = [*records, record]
 
 
+def _arrive_once(case: Case, scene: dict[str, Any], event: Event, record: dict[str, Any]) -> None:
+    """`_arrive`, unless the event landed somewhere since it was planned. Run inside the
+    scene's update, under the case's lock, so nothing lands between this look and the
+    write: two programs committing one event at once land it once, and the second hears
+    it was imported."""
+    if event.id in _records(case):
+        raise CaseError("already imported")
+    _arrive(scene, event, record)
+
+
+def _refresh_current(
+    scene: dict[str, Any], event: Event, before: dict[str, Any], record: dict[str, Any],
+    moments: list[inspectwork.Moment] | None, points: list[dict[str, Any]],
+) -> None:
+    """`_refresh`, unless another landing changed the event's record since this update was
+    planned: of two updates at once, the later is refused rather than laid over what it
+    did not see, and sending it again plans it against what is there."""
+    now = _record(scene, event.id) or {}
+    if (now.get("digest"), now.get("imported_at")) != (before.get("digest"), before.get("imported_at")):
+        raise CaseError("it changed while it was landing; send it again")
+    _refresh(scene, event, before, record, moments, points)
+
+
 def _said_places(record: dict[str, Any]) -> dict[str, tuple[float, float]]:
     """Where the import last said each point of an event was, by its key."""
     out: dict[str, tuple[float, float]] = {}
@@ -1285,12 +1308,7 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
     work it made. Footage it filed is a file of the case and stays: the reason says so."""
     path, kind, filed = _file_footage(case, token, draft, plan, document)
     try:
-        # from its last look to its landing under the case's lock: two programs committing
-        # one event at once land it once, and the second hears it was imported
-        with case.lock:
-            if plan.event is not None and plan.event.id in _records(case):
-                raise CaseError("already imported")
-            return _land_on(case, token, draft, plan, document, path, kind)
+        return _land_on(case, token, draft, plan, document, path, kind)
     except CaseError as exc:
         if filed:
             raise CaseError(f"{exc}; its footage stays in Media") from exc
@@ -1348,7 +1366,7 @@ def _land_on(
             record["made"] = True
             record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
             record["said"]["moments"] = [dict(m) for m in moments]
-        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record), bounded=True)
+        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive_once(case, s, event, record), bounded=True)
     except BaseException:
         if made:
             inspectwork.remove_scenes(case, {scene_id})
@@ -1383,7 +1401,7 @@ def _land_update(case: Case, token: str, draft: dict[str, Any], plan: Plan, docu
     record = _new_record(event, document, source, pictures, points)
     try:
         scene = inspectwork.update_scene(
-            case, path, scene_id, lambda s: _refresh(s, event, before, record, moments, points), bounded=True
+            case, path, scene_id, lambda s: _refresh_current(s, event, before, record, moments, points), bounded=True
         )
     except BaseException:
         inspectwork.drop_osa_pictures(case, rel, {p for p in pictures if p} - _still_kept(case, path))
