@@ -67,8 +67,9 @@ takes, with no download:
 1. `POST /api/cases/{case_id}/osa-imports` with a JSON body (`application/json` or
    any `+json` type): an OSA 0.5 or 0.6 document holding the event and the sources it cites, the footage named by the case
    file's SHA-256. It answers `{token, preview}`.
-2. If `preview.events[0].ready` and `ticked` are both true, `POST .../osa-imports/{token}/commit` with
-   `{"events": ["<event id>"]}`. The event lands as leads to check, never a proof.
+2. If `preview.events[0].ready` and `.ticked` are both true,
+   `POST .../osa-imports/{token}/commit` with `{"events": ["<event id>"]}`. The event
+   lands as leads to check, never a proof.
    Each item of `landed` names the `video` and `scene` it landed on, and `at`, the
    first second of that video whose frame the event's proof shows (`azimut:frames`),
    when it names one.

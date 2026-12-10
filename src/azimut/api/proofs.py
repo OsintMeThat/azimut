@@ -1144,6 +1144,7 @@ def delete_proof(case_id: str, name: str, scene: Literal["keep", "drop"] = "keep
         except Exception:
             inspectwork.put_back_scenes(case, taken)
             raise
+        inspectwork.drop_taken_pictures(case, taken)
         dropped = [s["id"] for _subject, gone in taken for s in gone]
     if video:
         # its scene went back to the work, or left it: the strip, Inspect and the queue read again

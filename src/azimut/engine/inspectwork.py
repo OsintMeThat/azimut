@@ -1058,7 +1058,9 @@ def remove_scenes(
 
     ``by_analyst`` remembers the events imported onto them as deleted (`OSA_DELETED`), as
     a save without the scene does, so sending one again offers it unticked rather than
-    bringing it back. An import undoing its own landing leaves that list alone."""
+    bringing it back; their pictures go once the delete went through
+    (`drop_taken_pictures`). An import undoing its own landing leaves that list alone, and
+    `put_back_scenes` does too: an event on a scene is never offered as deleted."""
     wanted = {i for i in ids if isinstance(i, str) and i}
     if not wanted:
         return []
@@ -1103,15 +1105,18 @@ def put_back_scenes(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]])
             back = [s for s in gone if s.get("id") not in held]
             if back:
                 merged = sorted(scenes + back, key=_stored_order)
-                written = {**previous, "scenes": merged, "updated_at": _now()}
-                # their imported events are on a scene again, so no longer deleted
-                returned = {record["id"] for scene in back for record in clean_osa(scene.get("osa"))}
-                left = [one for one in osa_deleted([previous]) if one not in returned]
-                if left:
-                    written[OSA_DELETED] = left
-                else:
-                    written.pop(OSA_DELETED, None)
-                _write(case.resolve_inside(rel), written)
+                _write(case.resolve_inside(rel), {**previous, "scenes": merged, "updated_at": _now()})
+
+
+def drop_taken_pictures(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    """Once a delete that took these scenes went through, the proof pictures only they
+    kept go, as a save without them drops them: `put_back_scenes` needs them until then."""
+    with case.lock:
+        for subject, gone in taken:
+            found = _settle(case, subject)
+            if found:
+                rel, spec = found
+                drop_osa_pictures(case, rel, osa_pictures(gone) - osa_pictures(spec.get("scenes")))
 
 
 def _same_time(a: Any, b: Any) -> bool:
