@@ -202,7 +202,8 @@ of a video already cut into passages.
 | everything else, prefixed fields included | kept on the scene word for word with the sources the event cites |
 
 A place its own authors marked `refuted` comes unticked and its lead says "ruled out". An
-event whose scene the analyst deleted comes unticked too, saying "You deleted it". One of
+event whose scene the analyst deleted, in Inspect or with its proof, comes unticked too,
+saying "You deleted it"; clearing a file's whole work starts it over. One of
 the case's own proofs, its export brought back (its id is computed from the case's OSA
 id, so a case that never exported has none), is outcome `own`, not ready, saying "Already
 a proof in this case", and lands nothing; another case's export lands as leads. Each
