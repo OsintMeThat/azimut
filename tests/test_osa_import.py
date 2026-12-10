@@ -1331,8 +1331,9 @@ def test_one_event_committed_by_two_programs_at_once_lands_once(client, offline)
 
 
 def test_a_landing_held_mid_write_makes_the_other_wait_and_find_it_imported(client, offline, monkeypatch):
-    """The last look is taken under the case's lock with the write: a second landing on a
-    stale plan waits for the first to finish writing, then finds the event there."""
+    """The case's lock is held from the last look to the write: a second landing on a stale
+    plan, arriving while the first has made its scene and not yet written the event, waits,
+    then finds the event there, and neither takes the other's scene away."""
     cid = _case(client)
     path, digest = _photo(client, cid)
     doc = osa.document([osa.event()], [osa.source(digest=digest)])
@@ -1341,14 +1342,14 @@ def test_a_landing_held_mid_write_makes_the_other_wait_and_find_it_imported(clie
     case = Case.open(cid)
     document, draft, [stale] = osaimport._plan(case, second)
     entered, release = threading.Event(), threading.Event()
-    real = osaimport._arrive
+    real = osaimport._write_pictures
 
-    def held(scene, event, record):
-        real(scene, event, record)
-        entered.set()
+    def held(case, rel, prepared):
+        entered.set()  # the first has made its scene and not yet written the event on it
         release.wait(10)
+        return real(case, rel, prepared)
 
-    monkeypatch.setattr(osaimport, "_arrive", held)
+    monkeypatch.setattr(osaimport, "_write_pictures", held)
     answers = {}
     landing = threading.Thread(target=lambda: answers.update(first=osaimport.commit(case, first, [osa.EVENT])))
     landing.start()

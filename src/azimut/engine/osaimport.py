@@ -1156,16 +1156,6 @@ def _arrive(scene: dict[str, Any], event: Event, record: dict[str, Any]) -> None
     scene["osa"] = [*records, record]
 
 
-def _arrive_once(case: Case, scene: dict[str, Any], event: Event, record: dict[str, Any]) -> None:
-    """`_arrive`, unless the event landed somewhere since it was planned. Run inside the
-    scene's update, under the case's lock, so nothing lands between this look and the
-    write: two programs committing one event at once land it once, and the second hears
-    it was imported."""
-    if event.id in _records(case):
-        raise CaseError("already imported")
-    _arrive(scene, event, record)
-
-
 def _refresh_current(
     scene: dict[str, Any], event: Event, before: dict[str, Any], record: dict[str, Any],
     moments: list[inspectwork.Moment] | None, points: list[dict[str, Any]],
@@ -1339,42 +1329,48 @@ def _land_on(
     event, footage = plan.event, plan.footage
     assert event is not None and footage is not None
     moments = [] if kind == "image" else _moments_on(event, footage.source)
-    landing = _landing(case, path, kind, moments, scenes_engine.proof_specs(case))
-    if landing.outcome not in (NEW, ADDED):
-        raise CaseError(landing.reason)
+    # Decoded before the case's lock, which the rest holds from the last look to the write:
+    # nothing else lands in between, so two programs landing one event at once land it
+    # once, the second hearing it was imported, and no rollback takes the other's scene.
     prepared = _prepare_pictures(case, token, draft, event, {})
-    made = landing.scene is None
-    created = inspectwork.work_rel(case, path) is None
-    if made:
-        time = inspectwork.scene_time(moments)
-        label = event.title[: inspectwork.MAX_SCENE_LABEL]
-        added = inspectwork.add_scenes(case, path, [{**time, "label": label}])
-        if not added:
-            raise CaseError("its file holds as many scenes as it can")
-        scene_id = added[0]
-    else:
-        assert landing.scene is not None
-        scene_id = landing.scene["id"]
-    written: list[str | None] = []
-    rel = inspectwork.work_rel(case, path)
-    try:
-        if rel is None:
-            raise CaseError("its file has no work to keep it in")
-        written = _write_pictures(case, rel, prepared)
-        record = _new_record(event, document, footage.source, written)
+    with case.lock:
+        if event.id in _records(case):
+            raise CaseError("already imported")
+        landing = _landing(case, path, kind, moments, scenes_engine.proof_specs(case))
+        if landing.outcome not in (NEW, ADDED):
+            raise CaseError(landing.reason)
+        made = landing.scene is None
+        created = inspectwork.work_rel(case, path) is None
         if made:
-            record["made"] = True
-            record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
-            record["said"]["moments"] = [dict(m) for m in moments]
-        scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive_once(case, s, event, record), bounded=True)
-    except BaseException:
-        if made:
-            inspectwork.remove_scenes(case, {scene_id})
-        if rel is not None:
-            inspectwork.drop_osa_pictures(case, rel, {p for p in written if p} - _still_kept(case, path))
-        if created:
-            _forget_empty_work(case, path)
-        raise
+            time = inspectwork.scene_time(moments)
+            label = event.title[: inspectwork.MAX_SCENE_LABEL]
+            added = inspectwork.add_scenes(case, path, [{**time, "label": label}])
+            if not added:
+                raise CaseError("its file holds as many scenes as it can")
+            scene_id = added[0]
+        else:
+            assert landing.scene is not None
+            scene_id = landing.scene["id"]
+        written: list[str | None] = []
+        rel = inspectwork.work_rel(case, path)
+        try:
+            if rel is None:
+                raise CaseError("its file has no work to keep it in")
+            written = _write_pictures(case, rel, prepared)
+            record = _new_record(event, document, footage.source, written)
+            if made:
+                record["made"] = True
+                record["said"]["label"] = event.title[: inspectwork.MAX_SCENE_LABEL]
+                record["said"]["moments"] = [dict(m) for m in moments]
+            scene = inspectwork.update_scene(case, path, scene_id, lambda s: _arrive(s, event, record), bounded=True)
+        except BaseException:
+            if made:
+                inspectwork.remove_scenes(case, {scene_id})
+            if rel is not None:
+                inspectwork.drop_osa_pictures(case, rel, {p for p in written if p} - _still_kept(case, path))
+            if created:
+                _forget_empty_work(case, path)
+            raise
     frames = _frames_on(event, footage.source) if kind == "video" else []
     return _landed(path, scene, event, NEW if made else ADDED, frames)
 

@@ -80,5 +80,6 @@ takes, with no download:
    deleted ("You deleted it"), or its own authors ruled the place out (`refuted`).
 
 Sending the same event id again updates its leads and keeps the analyst's edits. An id
-the import does not hold comes back in `left`, with its reason.
+the import does not hold comes back in `left`, with its reason. "It changed while it was
+landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.
