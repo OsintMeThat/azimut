@@ -67,15 +67,19 @@ takes, with no download:
 1. `POST /api/cases/{case_id}/osa-imports` with a JSON body (`application/json` or
    any `+json` type): an OSA 0.5 or 0.6 document holding the event and the sources it cites, the footage named by the case
    file's SHA-256. It answers `{token, preview}`.
-2. If `preview.events[0].ready` is true, `POST .../osa-imports/{token}/commit` with
-   `{"events": ["<event id>"]}`. The event lands as leads to check, never a proof.
+2. If `preview.events[0].ready` and `.ticked` are both true,
+   `POST .../osa-imports/{token}/commit` with `{"events": ["<event id>"]}`. The event
+   lands as leads to check, never a proof.
    Each item of `landed` names the `video` and `scene` it landed on, and `at`, the
    first second of that video whose frame the event's proof shows (`azimut:frames`),
    when it names one.
 3. Otherwise `DELETE .../osa-imports/{token}`; the preview's `reason` and `links` say
    what the analyst must add. An event that is one of the case's own proofs, exported
    and sent back, is outcome `own` with the reason "Already a proof in this case".
+   Ready but not ticked is the analyst's call, never a program's: the event's scene was
+   deleted ("You deleted it"), or its own authors ruled the place out (`refuted`).
 
 Sending the same event id again updates its leads and keeps the analyst's edits. An id
-the import does not hold comes back in `left`, with its reason.
+the import does not hold comes back in `left`, with its reason. "It changed while it was
+landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.

@@ -10,6 +10,7 @@ own edits.
 from __future__ import annotations
 
 import base64
+import threading
 import copy
 import io
 import json
@@ -1253,6 +1254,150 @@ def test_an_event_whose_scene_the_analyst_deleted_comes_back_only_when_ticked(cl
     [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
     assert landed["outcome"] == "new"
 
+
+
+def test_an_event_whose_proof_was_deleted_with_its_scene_comes_back_only_when_ticked(client, offline):
+    """Geo Proof's delete with its scene does what a save without the scene does: the work
+    remembers the event as deleted and lets go of the pictures only that scene kept, so a
+    program sending it again finds it offered unticked, landing only when pressed."""
+    cid = _case(client)
+    footage, picture = osa.png((200, 10, 10), (64, 48)), osa.png((10, 200, 10), (40, 30))
+    doc = osa.document([_picture_event(osa.sha(picture))], [osa.source(digest=osa.sha(footage), filename="1234.png")])
+    package = osa.package(doc, {f"{osa.sha(footage)}.png": footage, osa.sha(picture): picture})
+    token = osa.stage_file(client, cid, package).json()["token"]
+    [landed] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    path, draft = landed["video"], landed["scene"]
+    work = client.get(f"/api/cases/{cid}/inspect/work", params={"path": path}).json()["work"]
+    [name] = osa.scene_of(client, cid, path)["osa"][0]["pictures"]
+    kept = Case.open(cid).resolve_inside(f".inspect/{work['name']}.osa/{name}")
+    assert kept.is_file()
+    res = client.post(f"/api/cases/{cid}/proofs", json={
+        "title": "Taken up", "spec": {"panels": [{"id": "p0", "src": path, "natural": [64, 48]}],
+                                      "scene": {"video": path, "draft": draft}},
+        "png_base64": base64.b64encode(osa.png((10, 120, 60))).decode(),
+    })
+    assert res.status_code == 200, res.text
+
+    deleted = client.delete(f"/api/cases/{cid}/proofs/Taken up", params={"scene": "drop"})
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["dropped"] == [draft]
+    assert not kept.exists()
+
+    staged = osa.stage_file(client, cid, package).json()
+    token, [row] = staged["token"], staged["preview"]["events"]
+    assert (row["ready"], row["ticked"], row["reason"]) == (True, False, "You deleted it")
+    # pressed anyway, it lands again
+    [again] = osa.commit(client, cid, token, [osa.EVENT])["landed"]
+    assert again["outcome"] == "new"
+
+
+def test_scenes_a_failed_delete_puts_back_keep_their_events(client, offline):
+    """A delete that fails puts its scenes back as they were: their events are on a scene
+    again, so sending one finds it there, never "You deleted it"."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    draft = osa.scene_of(client, cid, path)["id"]
+    case = Case.open(cid)
+    taken = inspectwork.remove_scenes(case, {draft}, by_analyst=True)
+    inspectwork.put_back_scenes(case, taken)
+    assert [scene["id"] for scene in inspectwork.find_work(case, path)["spec"]["scenes"]] == [draft]
+
+    _t, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["outcome"], row["reason"]) == ("unchanged", "Already imported")
+
+
+def test_one_event_committed_by_two_programs_at_once_lands_once(client, offline):
+    """Two programs each staged the event and planned it new; the first lands it, and the
+    second, landing on the plan it made before, hears it was imported and adds nothing."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    first, _ = osa.stage(client, cid, doc)
+    second, _ = osa.stage(client, cid, doc)
+    case = Case.open(cid)
+    document, draft, plans = osaimport._plan(case, second)
+    [stale] = plans
+    assert stale.row["outcome"] == "new"
+    osa.commit(client, cid, first, [osa.EVENT])
+    [landed] = osa.scenes_of(client, cid, path)
+    with pytest.raises(CaseError, match="already imported"):
+        osaimport._land_new(case, second, draft, stale, document)
+    [scene] = osa.scenes_of(client, cid, path)
+    assert [record["id"] for record in scene["osa"]] == [osa.EVENT]
+    assert scene["leads"] == landed["leads"]
+
+
+def test_a_landing_held_mid_write_makes_the_other_wait_and_find_it_imported(client, offline, monkeypatch):
+    """The case's lock is held from the last look to the write: a second landing on a stale
+    plan, arriving while the first has made its scene and not yet written the event, waits,
+    then finds the event there, and neither takes the other's scene away."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    first, _ = osa.stage(client, cid, doc)
+    second, _ = osa.stage(client, cid, doc)
+    case = Case.open(cid)
+    document, draft, [stale] = osaimport._plan(case, second)
+    entered, release = threading.Event(), threading.Event()
+    real = osaimport._write_pictures
+
+    def held(case, rel, prepared):
+        entered.set()  # the first has made its scene and not yet written the event on it
+        release.wait(10)
+        return real(case, rel, prepared)
+
+    monkeypatch.setattr(osaimport, "_write_pictures", held)
+    answers = {}
+    landing = threading.Thread(target=lambda: answers.update(first=osaimport.commit(case, first, [osa.EVENT])))
+    landing.start()
+    assert entered.wait(10)
+
+    def late():
+        try:
+            osaimport._land_new(case, second, draft, stale, document)
+        except CaseError as exc:
+            answers["second"] = str(exc)
+
+    other = threading.Thread(target=late)
+    other.start()
+    other.join(0.5)
+    assert other.is_alive()  # it waits on the lock the first holds while it writes
+    release.set()
+    landing.join(10)
+    other.join(10)
+    assert [one["outcome"] for one in answers["first"]["landed"]] == ["new"]
+    assert answers["second"] == "already imported"
+    [scene] = osa.scenes_of(client, cid, path)
+    assert [record["id"] for record in scene["osa"]] == [osa.EVENT]
+
+
+def test_of_two_updates_at_once_the_later_is_refused_rather_than_laid_over(client, offline):
+    """Two programs planned an update against the same record: the first lands, and the
+    second, older one is refused, so the record keeps the newer and its lead follows it."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    src = [osa.source(digest=digest)]
+    osa.bring(client, cid, osa.document([osa.event(updated_at="2026-12-01T00:00:00Z")], src))
+    newer = osa.document([osa.event(updated_at="2026-12-20T00:00:00Z", location={"lat": 40.0, "lng": 30.0})], src)
+    older = osa.document([osa.event(updated_at="2026-12-10T00:00:00Z", location={"lat": 41.0, "lng": 31.0})], src)
+    first, _ = osa.stage(client, cid, newer)
+    second, _ = osa.stage(client, cid, older)
+    case = Case.open(cid)
+    document, draft, [stale] = osaimport._plan(case, second)
+    assert stale.row["outcome"] == "update"
+    osa.commit(client, cid, first, [osa.EVENT])
+    with pytest.raises(CaseError, match="changed while it was landing"):
+        osaimport._land_update(case, second, draft, stale, document)
+    scene = osa.scene_of(client, cid, path)
+    assert scene["osa"][0]["updated_at"] == "2026-12-20T00:00:00Z"
+    lead = _leads(scene)["location"]
+    assert (lead["lat"], lead["lon"]) == (40.0, 30.0)
+    # sent again, it is planned against what is there: older than the record, left alone
+    _t, preview = osa.stage(client, cid, older)
+    assert preview["events"][0]["outcome"] != "update"
 
 
 # -- a case's own proof, brought back ---------------------------------------------------------

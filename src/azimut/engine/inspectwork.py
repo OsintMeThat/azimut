@@ -647,7 +647,10 @@ def drop_osa_pictures(case: "Case", rel: str, names: set[str]) -> None:
     folder = osa_folder(case, rel)
     for name in names:
         if OSA_PICTURE_NAME.match(name):
-            (folder / name).unlink(missing_ok=True)
+            try:
+                (folder / name).unlink(missing_ok=True)
+            except OSError:
+                continue  # held open elsewhere, as Windows refuses: left unnamed, never a failed save
     try:
         folder.rmdir()
     except OSError:
@@ -1048,11 +1051,19 @@ def scene_ids(case: "Case") -> set[str]:
     }
 
 
-def remove_scenes(case: "Case", ids: set[str]) -> list[tuple[str, list[dict[str, Any]]]]:
+def remove_scenes(
+    case: "Case", ids: set[str], *, by_analyst: bool = False,
+) -> list[tuple[str, list[dict[str, Any]]]]:
     """Take these scenes to prove out of whichever file's work holds them, the rest of
     each work written back as it was read: a proof deleted with its scene (Geo Proof's
     delete, `api/proofs.delete_proof`). Answers with each file and the scenes taken from
-    it, as they were stored, for `put_back_scenes`."""
+    it, as they were stored, for `put_back_scenes`.
+
+    ``by_analyst`` remembers the events imported onto them as deleted (`OSA_DELETED`), as
+    a save without the scene does, so sending one again offers it unticked rather than
+    bringing it back; their pictures go once the delete went through
+    (`drop_taken_pictures`). An import undoing its own landing leaves that list alone, and
+    `put_back_scenes` does too: an event on a scene is never offered as deleted."""
     wanted = {i for i in ids if isinstance(i, str) and i}
     if not wanted:
         return []
@@ -1073,7 +1084,12 @@ def remove_scenes(case: "Case", ids: set[str]) -> list[tuple[str, list[dict[str,
             if not gone:
                 continue
             kept = [s for s in scenes if s.get("id") not in wanted]
-            _write(case.resolve_inside(rel), {**previous, "scenes": kept, "updated_at": _now()})
+            written = {**previous, "scenes": kept, "updated_at": _now()}
+            if by_analyst:
+                deleted = osa_deleted([previous]) + [record["id"] for scene in gone for record in clean_osa(scene.get("osa"))]
+                if deleted:
+                    written[OSA_DELETED] = list(dict.fromkeys(deleted))[-MAX_OSA_DELETED:]
+            _write(case.resolve_inside(rel), written)
             taken.append((subject, gone))
     return taken
 
@@ -1093,6 +1109,17 @@ def put_back_scenes(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]])
             if back:
                 merged = sorted(scenes + back, key=_stored_order)
                 _write(case.resolve_inside(rel), {**previous, "scenes": merged, "updated_at": _now()})
+
+
+def drop_taken_pictures(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    """Once a delete that took these scenes went through, the proof pictures only they
+    kept go, as a save without them drops them: `put_back_scenes` needs them until then."""
+    with case.lock:
+        for subject, gone in taken:
+            found = _settle(case, subject)
+            if found:
+                rel, spec = found
+                drop_osa_pictures(case, rel, osa_pictures(gone) - osa_pictures(spec.get("scenes")))
 
 
 def _same_time(a: Any, b: Any) -> bool:

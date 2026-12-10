@@ -1137,9 +1137,9 @@ one about the whole video, or a new one named after the event.
   label and its moments, which is how a later import tells the analyst's edits apart.
 - **Their proof pictures are owned by the work**, in `.inspect/<work>.osa/`, named by
   their own hash like a proof's assets: no media, no use of any file, going to the Trash,
-  coming back and travelling with the work. A scene deleted in Inspect takes the pictures
-  only it kept, and the work remembers its events (`osa_deleted`) so a re-import offers
-  them unticked.
+  coming back and travelling with the work. A scene deleted in Inspect, or with its
+  proof, takes the pictures only it kept, and the work remembers its events
+  (`osa_deleted`) so a re-import offers them unticked.
 
 ### Lenses ✅
 
