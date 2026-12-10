@@ -1285,7 +1285,12 @@ def _land_new(case: Case, token: str, draft: dict[str, Any], plan: Plan, documen
     work it made. Footage it filed is a file of the case and stays: the reason says so."""
     path, kind, filed = _file_footage(case, token, draft, plan, document)
     try:
-        return _land_on(case, token, draft, plan, document, path, kind)
+        # from its last look to its landing under the case's lock: two programs committing
+        # one event at once land it once, and the second hears it was imported
+        with case.lock:
+            if plan.event is not None and plan.event.id in _records(case):
+                raise CaseError("already imported")
+            return _land_on(case, token, draft, plan, document, path, kind)
     except CaseError as exc:
         if filed:
             raise CaseError(f"{exc}; its footage stays in Media") from exc

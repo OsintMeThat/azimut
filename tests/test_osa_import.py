@@ -1308,6 +1308,27 @@ def test_scenes_a_failed_delete_puts_back_keep_their_events(client, offline):
     assert (row["outcome"], row["reason"]) == ("unchanged", "Already imported")
 
 
+def test_one_event_committed_by_two_programs_at_once_lands_once(client, offline):
+    """Two programs each staged the event and planned it new; the first lands it, and the
+    second, landing on the plan it made before, hears it was imported and adds nothing."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    first, _ = osa.stage(client, cid, doc)
+    second, _ = osa.stage(client, cid, doc)
+    case = Case.open(cid)
+    document, draft, plans = osaimport._plan(case, second)
+    [stale] = plans
+    assert stale.row["outcome"] == "new"
+    osa.commit(client, cid, first, [osa.EVENT])
+    [landed] = osa.scenes_of(client, cid, path)
+    with pytest.raises(CaseError, match="already imported"):
+        osaimport._land_new(case, second, draft, stale, document)
+    [scene] = osa.scenes_of(client, cid, path)
+    assert [record["id"] for record in scene["osa"]] == [osa.EVENT]
+    assert scene["leads"] == landed["leads"]
+
+
 # -- a case's own proof, brought back ---------------------------------------------------------
 
 
