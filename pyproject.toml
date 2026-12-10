@@ -112,6 +112,9 @@ dev = [
     # Reads an exported note back, so the PDF tests assert what is on the page
     # rather than that bytes were written. Test-only: nothing ships it.
     "pypdf>=6,<7",
+    # Checks every OSA export against the format's own JSON Schemas, vendored in
+    # tests/fixtures/osa-0.5.0/. Test-only: the app writes OSA and never validates it.
+    "jsonschema>=4.23,<5",
     # Runs the suite across the machine's cores, which CI asks for with `-n auto`.
     # The tests were already isolated from each other — every one builds its case
     # under `tmp_path`, and nothing is scoped wider than a test — so the only

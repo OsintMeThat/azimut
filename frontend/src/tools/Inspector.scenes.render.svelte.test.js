@@ -1070,6 +1070,37 @@ describe('a picture', () => {
     expect(toast).toHaveBeenCalledWith('That scene is no longer in this picture', 'warn');
   });
 
+  it('stands a video on the second sent with the scene rather than at its start', async () => {
+    work(CLIP, [kept('sc_v', 2, 6, 'Bridge')]);
+    listed[CLIP] = { scenes: [row('sc_v', 2, 6, 'Bridge')] };
+    uiState.inspectScene = { video: CLIP, draft: 'sc_v', time: 4.2 };
+    await start();
+    await settle(10);
+    await settle(10);
+    expect(uiState.inspectScene).toBeNull();
+    // half a frame in, as every seek to a frame
+    expect(target.querySelector('video').currentTime).toBeCloseTo(4.22, 5);
+  });
+
+  it('reads the media again for a file filed a moment ago elsewhere, an import\'s footage', async () => {
+    const fresh = { path: 'media/new.png', kind: 'image', title: 'New', filename: 'new.png', entity_id: 'e_new', source: { type: 'upload' } };
+    work(fresh.path, [kept('sc_n', null, null, 'Depot')], 'image');
+    listed[fresh.path] = { scenes: [row('sc_n', null, null, 'Depot')] };
+    await start();
+    MEDIA.push(fresh);
+    try {
+      uiState.inspectScene = { video: fresh.path, draft: 'sc_n' };
+      await settle(10);
+      await settle(10);
+      expect(toast).not.toHaveBeenCalledWith('That file is no longer in the case', 'warn');
+      expect(get).toHaveBeenCalledWith(`/api/cases/case-a/inspect/work?path=${encodeURIComponent(fresh.path)}`);
+      expect(picked()).toContain('Scenes');
+      expect(rows()).toHaveLength(1);
+    } finally {
+      MEDIA.pop();
+    }
+  });
+
   it('shows the proof laying it out, and no second mark', async () => {
     work(ROOF, [kept('sc_m', null, null, 'Market')], 'image');
     listed[ROOF] = { scenes: [proofRow('p12', { title: 'Proof 12' })], taken: ['sc_m'] };

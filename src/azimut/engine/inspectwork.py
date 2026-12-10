@@ -89,9 +89,21 @@ _MARK_KEYS = ("id", "time", "label")
 _SCENE_KEYS = ("id", "start", "end", "label", "more")
 #: What a scene to prove holds that only the server writes (`engine/geolocate.py`): the
 #: captures gathered while it was being geolocated, the leads dropped for it on a map,
-#: and the word it was abandoned with. Inspect saves its scenes whole and never sends
-#: these, so a save keeps them.
-SCENE_STATE = ("captures", "leads", "abandoned")
+#: the word it was abandoned with, and the geolocations imported onto it
+#: (`engine/osaimport.py`). Inspect saves its scenes whole and never sends these, so a
+#: save keeps them.
+SCENE_STATE = ("captures", "leads", "abandoned", "osa")
+#: What an imported lead says it is: the place its authors concluded on, or one of the
+#: points their proof names (`engine/osaimport.py`). The analyst's own leads say nothing.
+LEAD_ROLES = ("location", "camera", "landmark", "candidate")
+#: The widest circle a lead may say its place lies in: half the Earth's circumference.
+MAX_LEAD_RADIUS = 20_000_000.0
+#: How many geolocations one scene may hold: the events imported onto it, joined ones included.
+MAX_SCENE_EVENTS = 50
+#: Where a work remembers the imported events whose scene the analyst deleted, so a
+#: re-import offers them unticked rather than bringing them back unasked, and how many.
+OSA_DELETED = "osa_deleted"
+MAX_OSA_DELETED = 500
 _PIECE_KEYS = ("id", "frameId", "save", "w", "h", "quad", "frameOps", "crop", "exclude")
 #: The areas painted on a piece that auto-stitch must not match on (Collage's brush):
 #: strokes of points normalised 0–1 in the picture the stitch receives (the piece as
@@ -320,9 +332,13 @@ def _seconds(value: Any) -> float | None:
     """A moment in the file, or None when it is not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    try:
+        seconds = float(value)
+    except OverflowError:  # an integer past any float is no moment
         return None
-    return float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
 
 
 def _scene_order(scene: dict[str, Any]) -> tuple[float, float]:
@@ -552,8 +568,17 @@ def save_work(case: "Case", subject: str, spec: dict[str, Any], guard: SceneGuar
         }
         if found and previous.get("merged_from"):
             written["merged_from"] = previous["merged_from"]
+        if found:
+            kept_ids = {scene["id"] for scene in scenes}
+            gone = [s for s in previous.get("scenes") or [] if isinstance(s, dict) and s.get("id") not in kept_ids]
+            deleted = osa_deleted([previous]) + [record["id"] for scene in gone for record in clean_osa(scene.get("osa"))]
+            if deleted:
+                written[OSA_DELETED] = list(dict.fromkeys(deleted))[-MAX_OSA_DELETED:]
         case.subdir(layout.INSPECT_DIR)
         _write(case.resolve_inside(rel), written)
+        if found:
+            # a scene the analyst deleted takes the pictures only its imports kept
+            drop_osa_pictures(case, rel, osa_pictures(previous.get("scenes")) - osa_pictures(scenes))
         filed = case.find_entity(attr="spec", value=rel)
         if filed is None:
             filed = case.add_entity(WORK_TYPE, title, attrs={"spec": rel}, by=PRODUCER)
@@ -585,6 +610,50 @@ def _instants(frames: Any) -> list[float]:
     )
 
 
+def osa_deleted(specs: Any) -> list[str]:
+    """The imported events whose scene the analyst deleted, as these works remember them."""
+    out: list[str] = []
+    for spec in specs:
+        listed = spec.get(OSA_DELETED) if isinstance(spec, dict) else None
+        out += [one for one in listed if isinstance(one, str) and 0 < len(one) <= 64] if isinstance(listed, list) else []
+    return list(dict.fromkeys(out))
+
+
+def osa_pictures(scenes: Any) -> set[str]:
+    """The proof pictures the geolocations imported onto these scenes keep, by file name
+    in the work's own folder (`layout.session_osa_rel`)."""
+    names: set[str] = set()
+    for scene in scenes or []:
+        records = scene.get("osa") if isinstance(scene, dict) else None
+        for record in records if isinstance(records, list) else []:
+            kept = record.get("pictures") if isinstance(record, dict) else None
+            names |= {name for name in kept if isinstance(name, str) and name} if isinstance(kept, list) else set()
+    return names
+
+
+#: What a kept proof picture is called: its own hash, cut, and the format it was kept in.
+OSA_PICTURE_NAME = re.compile(r"^[0-9a-f]{16}\.(?:png|jpg|webp)$")
+
+
+def osa_folder(case: "Case", rel: str) -> Path:
+    """Where a work keeps the proof pictures of the geolocations imported onto its scenes."""
+    return case.resolve_inside(layout.session_osa_rel(Path(rel).stem))
+
+
+def drop_osa_pictures(case: "Case", rel: str, names: set[str]) -> None:
+    """Delete these pictures from a work's folder, and the folder once it is empty."""
+    if not names:
+        return
+    folder = osa_folder(case, rel)
+    for name in names:
+        if OSA_PICTURE_NAME.match(name):
+            (folder / name).unlink(missing_ok=True)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass  # pictures still kept, or no folder at all
+
+
 def _keep_scene_state(scenes: list[dict[str, Any]], stored: Any) -> None:
     """Carry what the server keeps on each scene over a save that never sends it."""
     held = {s["id"]: s for s in stored or [] if isinstance(s, dict) and isinstance(s.get("id"), str)}
@@ -595,7 +664,7 @@ def _keep_scene_state(scenes: list[dict[str, Any]], stored: Any) -> None:
 
 
 def update_scene(
-    case: "Case", subject: str, scene_id: str, change: Callable[[dict[str, Any]], None]
+    case: "Case", subject: str, scene_id: str, change: Callable[[dict[str, Any]], None], *, bounded: bool = False
 ) -> dict[str, Any]:
     """Change one scene to prove in a file's work, and answer with it as written.
 
@@ -612,7 +681,12 @@ def update_scene(
         if target is None:
             raise CaseError("that scene is no longer in its file's work")
         change(target)
-        _write(case.resolve_inside(rel), {**previous, "scenes": scenes, "updated_at": _now()})
+        written = {**previous, "scenes": scenes, "updated_at": _now()}
+        # only what grows a work by a whole record is held to its bound: a lead dropped or a
+        # scene abandoned is never refused for what the imports beside it weigh
+        if bounded:
+            _check_size(written)
+        _write(case.resolve_inside(rel), written)
     return target
 
 
@@ -688,7 +762,12 @@ def clean_leads(value: Any) -> list[dict[str, Any]]:
 
     A lead is a spot the analyst dropped on a map while geolocating the scene: a
     candidate, which asserts nothing. ``n`` is the number it is drawn with, kept when
-    another is deleted so a lead never changes its name."""
+    another is deleted so a lead never changes its name.
+
+    A lead imported with a geolocation (`engine/osaimport.py`) also says what it is
+    (``role``, `LEAD_ROLES`), its name in their proof (``label``), how wide its place is
+    (``radius_m``) and which point of which event it came from (``osa``: ``event``,
+    ``key``), each kept only when it reads as one."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for one in value if isinstance(value, list) else []:
@@ -701,8 +780,70 @@ def clean_leads(value: Any) -> list[dict[str, Any]]:
         if isinstance(n, bool) or not isinstance(n, int) or n < 1 or lat is None or lon is None:
             continue
         seen.add(pid)
-        out.append({"id": pid, "n": n, "lat": lat, "lon": lon})
+        lead: dict[str, Any] = {"id": pid, "n": n, "lat": lat, "lon": lon}
+        lead.update(_imported_lead(one))
+        out.append(lead)
     return out[:MAX_LEADS]
+
+
+def _imported_lead(one: dict[str, Any]) -> dict[str, Any]:
+    """What an imported lead says about itself, as far as it reads."""
+    said: dict[str, Any] = {}
+    if one.get("role") in LEAD_ROLES:
+        said["role"] = one["role"]
+    label = one.get("label")
+    if isinstance(label, str) and label.strip():
+        said["label"] = label.strip()[:MAX_SCENE_LABEL]
+    radius = _coordinate(one.get("radius_m"), MAX_LEAD_RADIUS)
+    if radius is not None and radius > 0:
+        said["radius_m"] = radius
+    origin = one.get("osa")
+    if isinstance(origin, dict):
+        event, key = origin.get("event"), origin.get("key")
+        if isinstance(event, str) and 0 < len(event) <= 64 and isinstance(key, str) and 0 < len(key) <= 256:
+            said["osa"] = {"event": event, "key": key}
+    return said
+
+
+def leads_of(scene: dict[str, Any]) -> list[dict[str, Any]]:
+    """A scene's leads as every surface draws them: an imported one still where its
+    geolocation put it says so (``theirs``), drawn hollow until the analyst moves it, and
+    the place of an event its own authors ruled out says that (``refuted``)."""
+    leads = clean_leads(scene.get("leads"))
+    said: dict[tuple[str, str], tuple[Any, Any]] = {}
+    ruled_out: set[str] = set()
+    for record in clean_osa(scene.get("osa")):
+        points = (record.get("said") or {}).get("points") if isinstance(record.get("said"), dict) else None
+        for point in points if isinstance(points, list) else []:
+            if isinstance(point, dict):
+                said[(record["id"], str(point.get("key")))] = (point.get("lat"), point.get("lon"))
+        event = record.get("event")
+        location = event.get("location") if isinstance(event, dict) else None
+        if isinstance(location, dict) and location.get("confidence") == "refuted":
+            ruled_out.add(record["id"])
+    for lead in leads:
+        origin = lead.get("osa")
+        at = said.get((origin["event"], origin["key"])) if origin else None
+        if at is not None and _coordinate(at[0], 90) == lead["lat"] and _coordinate(at[1], 180) == lead["lon"]:
+            lead["theirs"] = True
+        # the place its own authors ruled out says so wherever the lead is named
+        if origin and origin["key"] == "location" and origin["event"] in ruled_out:
+            lead["refuted"] = True
+    return leads
+
+
+def clean_osa(value: Any) -> list[dict[str, Any]]:
+    """The geolocations imported onto a scene, as stored: one record per event, each
+    found by its ``id`` (`engine/osaimport.py`). Read as a list of objects with an id,
+    the first of each id kept; what each holds is the import's to read."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for record in value if isinstance(value, list) else []:
+        ident = record.get("id") if isinstance(record, dict) else None
+        if isinstance(ident, str) and 0 < len(ident) <= 64 and ident not in seen:
+            seen.add(ident)
+            out.append(record)
+    return out[:MAX_SCENE_EVENTS]
 
 
 def _joined_leads(target: Any, source: Any) -> list[dict[str, Any]]:
@@ -739,7 +880,22 @@ def _undo_record(value: Any, max_captures: int) -> dict[str, Any]:
         record["abandoned"] = {
             "reason": str(abandoned.get("reason") or "")[:MAX_SCENE_LABEL], "at": str(abandoned.get("at") or ""),
         }
+    imported = value.get("osa")
+    if imported is not None:
+        if not isinstance(imported, list):
+            raise CaseError("a scene's imported geolocations are a list")
+        if kept_records := clean_osa(imported):
+            record["osa"] = kept_records
     return record
+
+
+def _joined_osa(target: Any, source: Any, *, limit: bool = True) -> list[dict[str, Any]]:
+    """The geolocations imported onto two scenes joined, the ones joined into first."""
+    out: dict[str, dict[str, Any]] = {}
+    for record in [*clean_osa(target), *clean_osa(source)]:
+        out.setdefault(record["id"], record)
+    joined = list(out.values())
+    return joined[:MAX_SCENE_EVENTS] if limit else joined
 
 
 def _joined_label(theirs: Any, mine: Any) -> str:
@@ -776,6 +932,8 @@ def join_scenes(case: "Case", subject: str, scene_id: str, into: str, max_captur
             raise CaseError("that scene is no longer in its file's work")
         if source.get("abandoned") or target.get("abandoned"):
             raise CaseError("an abandoned scene is brought back before it is joined")
+        if len(_joined_osa(target.get("osa"), source.get("osa"), limit=False)) > MAX_SCENE_EVENTS:
+            raise CaseError("those two scenes hold more geolocations than one scene keeps")
         theirs, mine = scene_moments(target), scene_moments(source)
         if bool(theirs) != bool(mine):
             raise CaseError("a scene about the whole video already holds every moment")
@@ -795,6 +953,9 @@ def join_scenes(case: "Case", subject: str, scene_id: str, into: str, max_captur
         leads = _joined_leads(target.get("leads"), source.get("leads"))
         if leads:
             joined["leads"] = leads
+        imported = _joined_osa(target.get("osa"), source.get("osa"))
+        if imported:
+            joined["osa"] = imported
         scenes = [joined if s is target else s for s in scenes if s is not source]
         _write(case.resolve_inside(rel), {**previous, "scenes": sorted(scenes, key=_stored_order), "updated_at": _now()})
     return {"scene": joined, "kept": kept, "gone": gone}
@@ -829,6 +990,11 @@ def unjoin_scenes(case: "Case", subject: str, kept: Any, gone: Any, max_captures
         dropped = [p for p in clean_leads(joined.get("leads")) if p["id"] not in known]
         if dropped:
             held["leads"] = _joined_leads(held.get("leads"), dropped)
+        # a geolocation imported onto the joined scene since stays with it
+        imported = {r["id"] for r in [*clean_osa(held.get("osa")), *clean_osa(given.get("osa"))]}
+        arrived = [r for r in clean_osa(joined.get("osa")) if r["id"] not in imported]
+        if arrived:
+            held["osa"] = _joined_osa(held.get("osa"), arrived)
         scenes = [held if s is joined else s for s in scenes] + [given]
         _write(case.resolve_inside(rel), {**previous, "scenes": sorted(scenes, key=_stored_order), "updated_at": _now()})
     return {"scene": held, "gone": given}
@@ -1116,6 +1282,13 @@ def move_scenes(case: "Case", old: str, new: str) -> list[dict[str, Any]]:
             kept = {k: scene[k] for k in SCENE_STATE if k in scene}
             if kept:
                 update_scene(case, new, scene["id"], _merge_into(kept))
+        # the pictures their imports kept follow the records naming them
+        into = work_rel(case, new)
+        named = osa_pictures(moving)
+        if into is not None and named:
+            staying = osa_pictures([s for s in scenes if s not in moving])
+            _carry_osa_pictures(case, rel, into, named - staying)
+            _carry_osa_pictures(case, rel, into, named & staying, keep=True)
     return moving
 
 
@@ -1708,6 +1881,28 @@ def _repoint_links(case: "Case", old_id: str, new_id: str) -> None:
         case.remove_link(link["id"])
 
 
+def _carry_osa_pictures(case: "Case", rel: str, into: str, named: set[str], *, keep: bool = False) -> None:
+    """Carry the proof pictures one work kept, those ``named`` by the records now in the
+    other's scenes, into the other's folder; a picture already there is the same bytes,
+    since each is named by its own hash. ``keep`` copies, for a work whose own scenes still
+    name them; otherwise the rest go with the folder, no record naming them any more."""
+    folder = osa_folder(case, rel)
+    if not folder.is_dir():
+        return
+    target = osa_folder(case, into)
+    for name in named:
+        path = folder / name
+        if not OSA_PICTURE_NAME.match(name) or not path.is_file() or (target / name).exists():
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        if keep:
+            shutil.copy2(str(path), str(target / name))
+        else:
+            shutil.move(str(path), str(target / name))
+    if not keep:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _merge_subject(
     case: "Case",
     subject: str,
@@ -1778,6 +1973,8 @@ def _merge_subject(
             if "more" in time:
                 entry.update(time)
                 entry = {**_pick(entry, _SCENE_KEYS)}
+            # and what only the server writes on it, which a merge is no reason to lose
+            entry.update(_pick(scene, SCENE_STATE))
             scenes.append(entry)
             seen_scenes.add(scene["id"])
     merged_from = list(base.get("merged_from") or [])
@@ -1802,6 +1999,9 @@ def _merge_subject(
     }
     if merged_from:
         survivor["merged_from"] = merged_from
+    deleted = osa_deleted([base, *(spec for _r, spec in others)])
+    if deleted:
+        survivor[OSA_DELETED] = deleted[-MAX_OSA_DELETED:]
     _write(case.resolve_inside(rel), survivor)
 
     entity = entities.get(rel)
@@ -1829,6 +2029,7 @@ def _merge_subject(
         if other is not None and case.get_entity(other["id"]) is not None:
             _repoint_links(case, other["id"], entity["id"])
             case.remove_entity(other["id"])
+        _carry_osa_pictures(case, r, rel, osa_pictures(survivor["scenes"]))
         case.resolve_inside(r).unlink(missing_ok=True)
 
     # A name the app made up says nothing about the work; the file's own name does,

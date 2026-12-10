@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/media.schema.json",
+  "title": "Media",
+  "description": "A file, by reference. A source's media and a proof image share this shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*:": {}
+  },
+  "required": [
+    "sha256",
+    "mime"
+  ],
+  "properties": {
+    "sha256": {
+      "$ref": "common.schema.json#/$defs/sha256",
+      "description": "The SHA-256 digest of the file as the producer holds it. It identifies the file."
+    },
+    "original_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256",
+      "description": "The digest of the file before a platform re-encoded it. Two references name the same file when any of their digests match."
+    },
+    "mime": {
+      "description": "The media type of the file, such as video/mp4, image/jpeg or application/pdf. Its first part tells how to open the file.",
+      "type": "string",
+      "pattern": "^[a-z]+/[A-Za-z0-9][A-Za-z0-9.+_-]*$"
+    },
+    "filename": {
+      "description": "The original file name. It can lead back to the original post.",
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "$ref": "common.schema.json#/$defs/url",
+      "description": "A URL that serves exactly these bytes."
+    },
+    "credit": {
+      "description": "The credit line the file's rights holder asks for, such as \u00a9 Orbital Imagery. A reader shows it wherever it shows the file.",
+      "type": "string",
+      "minLength": 1
+    },
+    "license": {
+      "$ref": "common.schema.json#/$defs/license",
+      "description": "The licence of the file itself. Absent: nobody stated it, and a reader assumes no right to reuse the file. A rights statement URL says that someone checked: http://rightsstatements.org/vocab/InC/1.0/ for a file in copyright, http://rightsstatements.org/vocab/UND/1.0/ when the rights cannot be determined."
+    }
+  }
+}

@@ -56,6 +56,13 @@ Each record is read field by field, never by sweeping every path it holds. A rec
 also names what it **made**: Inspect work lists the frames it filed, a collage the
 picture it last exported. A sweep would call every extracted frame used, and frames
 are what a clean-up is mostly after.
+
+A geolocation imported in OSA onto a scene (`engine/osaimport.py`) names no case file:
+its event and sources are somebody else's record, by their ids, digests and addresses,
+and the footage it lands on is the work's own subject. Its proof pictures are neither
+a use nor an output: they are no media, and the work owns them in its own folder
+(`artifacts.KINDS`, `layout.session_osa_rel`), named there by file alone, so they go
+to the Trash, come back and travel with the work as a proof's assets do with the proof.
 """
 
 from __future__ import annotations

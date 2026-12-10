@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/case.schema.json",
+  "title": "Case",
+  "description": "An investigation dossier that groups events and collected sources.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*:": {}
+  },
+  "required": [
+    "id",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/id",
+      "description": "The case's identity. The tool that creates the case creates it once, and every tool keeps it. A tool with its own ids keeps a mapping."
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title",
+      "description": "The name of the case, of 1 to 255 characters."
+    },
+    "description": {
+      "description": "Markdown (CommonMark with GFM strikethrough, no HTML) that describes the scope, hypotheses or notes of the case.",
+      "type": "string",
+      "contentMediaType": "text/markdown"
+    },
+    "events": {
+      "description": "Events that belong to the case, by id. Absent when the case links no events.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/ref"
+      }
+    },
+    "sources": {
+      "description": "Collected sources that belong to the case, by id, including sources not yet cited by an event. Absent when the case holds no collected sources.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/ref"
+      }
+    },
+    "authors": {
+      "description": "Who answers for the case and gets the credit. Absent when no author identity is set yet.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/author"
+      }
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/instant",
+      "description": "When the case was created."
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/instant",
+      "description": "When the authors last changed the case."
+    },
+    "topics": {
+      "$ref": "common.schema.json#/$defs/topics",
+      "description": "Wikidata items the case belongs to, such as a conflict, a disaster or an election."
+    },
+    "tags": {
+      "$ref": "common.schema.json#/$defs/tags",
+      "description": "Free labels on the case."
+    },
+    "license": {
+      "$ref": "common.schema.json#/$defs/license",
+      "description": "The licence of the case's data, never of files. Absent: the document's."
+    },
+    "origin": {
+      "$ref": "common.schema.json#/$defs/origin",
+      "description": "Where the case was created. It never changes, even after several exchanges between tools."
+    }
+  }
+}

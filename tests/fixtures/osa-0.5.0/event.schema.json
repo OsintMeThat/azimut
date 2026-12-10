@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/event.schema.json",
+  "title": "Event",
+  "description": "A signed conclusion: where and when something happened, with what confidence, on which sources, and who states it.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*:": {}
+  },
+  "required": [
+    "id",
+    "title",
+    "location",
+    "sources",
+    "authors",
+    "updated_at"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/id",
+      "description": "The event's identity. The tool that creates the event creates it once, and every tool keeps it. A tool with its own ids keeps a mapping."
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title",
+      "description": "The name of the event, of 1 to 255 characters."
+    },
+    "location": {
+      "$ref": "location.schema.json",
+      "description": "The concluded place."
+    },
+    "time": {
+      "description": "One or more dated statements. Absent: the date is unknown.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/time"
+      }
+    },
+    "sources": {
+      "description": "One entry per cited source.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/cited_source"
+      }
+    },
+    "authors": {
+      "description": "Who answers for the geolocation and gets the credit.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "common.schema.json#/$defs/author"
+      }
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/instant",
+      "description": "When the authors last changed the event."
+    },
+    "proof": {
+      "$ref": "#/$defs/proof",
+      "description": "The reasoning that leads to the conclusion."
+    },
+    "topics": {
+      "$ref": "common.schema.json#/$defs/topics",
+      "description": "Wikidata items the event belongs to, such as a conflict, a disaster or an election."
+    },
+    "tags": {
+      "$ref": "common.schema.json#/$defs/tags",
+      "description": "Free labels on the event."
+    },
+    "license": {
+      "$ref": "common.schema.json#/$defs/license",
+      "description": "The licence of the event's data, never of files. Absent: the document's."
+    },
+    "origin": {
+      "$ref": "common.schema.json#/$defs/origin",
+      "description": "Where the event was created. It never changes, even after several exchanges between tools."
+    }
+  },
+  "$defs": {
+    "time": {
+      "title": "TimeStatement",
+      "description": "One dated statement about the event.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "description": "A date (2026, 2026-03, 2026-03-14), an RFC 3339 instant with offset (2026-03-14T08:30:00Z), or an interval of two dates or two instants (2026-03-14/2026-03-16). Either end of an interval can be .. for an open bound. A date can end with ~ for approximate, ? for uncertain or % for both. An instant takes no suffix. A date without a time reads in the local time of the place. The osa validator checks the grammar.",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "description": "occurred: when the event happened. observed: when a source shows it, such as a video capture or a satellite image. valid: when a state held, such as a building still intact.",
+          "type": "string",
+          "enum": [
+            "occurred",
+            "observed",
+            "valid"
+          ],
+          "default": "occurred"
+        },
+        "source": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "The id of the source that shows the event, in the document's sources. Required with the observed role."
+        },
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/confidence",
+          "description": "How sure the authors are of the statement."
+        }
+      },
+      "if": {
+        "properties": {
+          "role": {
+            "const": "observed"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "then": {
+        "required": [
+          "source"
+        ]
+      }
+    },
+    "cited_source": {
+      "title": "CitedSource",
+      "description": "A source the event cites, and the role it plays in this event.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "The id of the source, in the document's sources."
+        },
+        "role": {
+          "description": "direct: the source shows the act while it happens. indirect: it shows the direct consequences of the act, after the fact. context: anything else, such as an image from before or an article without footage. Absent: not assessed. One source can play a different role in another event.",
+          "type": "string",
+          "enum": [
+            "direct",
+            "indirect",
+            "context"
+          ]
+        }
+      }
+    },
+    "proof": {
+      "title": "Proof",
+      "description": "The reasoning that leads to the conclusion.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "properties": {
+        "text": {
+          "description": "Markdown (CommonMark with GFM strikethrough, no HTML) that explains the match and the weight of each source.",
+          "type": "string",
+          "contentMediaType": "text/markdown"
+        },
+        "media": {
+          "description": "The annotated matches, as one or more images.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "media.schema.json"
+          }
+        },
+        "points": {
+          "description": "Places the proof shows besides the conclusion.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      }
+    },
+    "point": {
+      "title": "ProofPoint",
+      "description": "One place a proof shows.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "lat",
+        "lng",
+        "role"
+      ],
+      "properties": {
+        "lat": {
+          "$ref": "location.schema.json#/$defs/lat",
+          "description": "The latitude of the point."
+        },
+        "lng": {
+          "$ref": "location.schema.json#/$defs/lng",
+          "description": "The longitude of the point."
+        },
+        "role": {
+          "description": "landmark: a feature used for the match. candidate: another place considered during the analysis. camera: where a source was filmed from.",
+          "type": "string",
+          "enum": [
+            "landmark",
+            "candidate",
+            "camera"
+          ]
+        },
+        "label": {
+          "description": "A short name for the point, such as the landmark it marks.",
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "The id of a source in the document's sources. Required with the camera role, where it names the source filmed from this point."
+        },
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/confidence",
+          "description": "How sure the authors are of the point."
+        }
+      },
+      "if": {
+        "properties": {
+          "role": {
+            "const": "camera"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "then": {
+        "required": [
+          "source"
+        ]
+      }
+    }
+  }
+}

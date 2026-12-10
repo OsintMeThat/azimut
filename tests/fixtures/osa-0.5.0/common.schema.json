@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-geolocation.org/osa/schemas/0.5.0/common.schema.json",
+  "title": "Common definitions",
+  "description": "Values that the document, cases, events and sources share.",
+  "$defs": {
+    "id": {
+      "title": "Id",
+      "description": "A lowercase UUID (RFC 9562), of any version. The tool that creates a record creates its id once, and every tool keeps it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "instant": {
+      "title": "Instant",
+      "description": "An RFC 3339 instant with seconds and an offset or Z.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+    },
+    "day": {
+      "title": "Day",
+      "description": "An RFC 3339 full date, such as 2026-03-14.",
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "url": {
+      "title": "Url",
+      "description": "An absolute http or https URL.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^\\s/?#]+[^\\s]*$"
+    },
+    "sha256": {
+      "title": "Sha256",
+      "description": "The lowercase hexadecimal SHA-256 digest of a file.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "tool": {
+      "title": "Tool",
+      "description": "The lowercase name of a tool. An extension field takes it as its prefix.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "title": {
+      "title": "Title",
+      "description": "A name of 1 to 255 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "topics": {
+      "title": "Topics",
+      "description": "Wikidata items a record belongs to, such as a conflict, a disaster or an election.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^Q[1-9][0-9]*$"
+      }
+    },
+    "tags": {
+      "title": "Tags",
+      "description": "Free labels.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "license": {
+      "title": "License",
+      "description": "An SPDX license identifier, such as CC-BY-4.0, or the http or https URL of the licence text.",
+      "type": "string",
+      "pattern": "^([A-Za-z0-9.+-]+|https?://[^\\s/?#]+[^\\s]*)$"
+    },
+    "confidence": {
+      "title": "Confidence",
+      "description": "How sure the authors are: certain, probable, possible, or refuted when they ruled the statement out.",
+      "type": "string",
+      "enum": [
+        "certain",
+        "probable",
+        "possible",
+        "refuted"
+      ]
+    },
+    "author": {
+      "title": "Author",
+      "description": "A person, a pseudonym or an organisation that answers for the record.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "The name of a person, a pseudonym or an organisation.",
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "$ref": "#/$defs/url",
+          "description": "An address that identifies the author."
+        }
+      }
+    },
+    "origin": {
+      "title": "Origin",
+      "description": "Where a record was created. It never changes, even after several exchanges between tools.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "tool"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/tool",
+          "description": "The lowercase name of the tool that created the record."
+        },
+        "url": {
+          "$ref": "#/$defs/url",
+          "description": "The record's URL in that tool."
+        }
+      }
+    },
+    "ref": {
+      "title": "Ref",
+      "description": "A reference to a record in the document, by its id.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:": {}
+      },
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "The id of the referenced record in the document."
+        }
+      }
+    }
+  }
+}

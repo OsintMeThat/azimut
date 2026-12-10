@@ -893,6 +893,97 @@ def test_tile_proxy_benches_google_on_a_persistent_403(client, monkeypatch):
     assert "google-satellite" not in ids
 
 
+def _upstream(monkeypatch, answer):
+    """Swap the tile proxy's pooled client for one answering ``answer(request)``, and
+    count what reaches it and what the meter is told it billed."""
+    import httpx
+
+    from azimut import config
+    from azimut.api import satellite
+
+    asked: list[str] = []
+    billed: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return answer(request)
+
+    record = config.record_usage
+    monkeypatch.setattr(
+        config, "record_usage", lambda meter, count=1, when=None: billed.append(meter) or record(meter, count, when)
+    )
+    monkeypatch.setattr(
+        satellite, "_tile_client", httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    return asked, billed
+
+
+def test_a_tile_asked_not_to_climb_names_its_gap_rather_than_buying_a_parent(client, monkeypatch):
+    """Google's tiles are billed and never cached, so a program stitching a view pays
+    the same parent again for every sibling the proxy magnifies it into. With
+    ``climb=false`` a missing tile is a 404 saying so, and nothing more is fetched."""
+    import httpx
+
+    from azimut.engine import google_tiles
+
+    client.put("/api/settings/keys", json={"google": "AIza.x"})
+    monkeypatch.setattr(
+        google_tiles, "resolve_template", lambda url, **kw: url.replace("{session}", "tok")
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "/2dtiles/15/" in request.url.path:  # the gap
+            return httpx.Response(404)
+        if "/2dtiles/16/" in request.url.path:  # a failure, not a gap
+            return httpx.Response(500, content=b"render failed")
+        return httpx.Response(200, content=_png_bytes(256, 256), headers={"content-type": "image/png"})
+
+    asked, billed = _upstream(monkeypatch, answer)
+    r = client.get("/api/tiles/google-satellite/15/16597/11278", params={"climb": "false"})
+    assert r.status_code == 404
+    assert r.headers[satellite_api.GAP_HEADER] == "missing"
+    assert len(asked) == 1  # the tile itself, and no parent
+    assert billed == []  # a 404 is not billed, and no parent was bought
+
+    # an upstream failure passes through as it always did: it is not a hole to remember
+    failed = client.get("/api/tiles/google-satellite/16/33194/22556", params={"climb": "false"})
+    assert failed.status_code == 500
+    assert satellite_api.GAP_HEADER not in failed.headers
+
+    # without the flag the proxy climbs as before, and bills the parent it bought
+    asked.clear()
+    r = client.get("/api/tiles/google-satellite/15/16597/11278")
+    assert r.status_code == 200
+    assert r.headers["X-Azimut-Overzoom"] == "1"
+    assert satellite_api.GAP_HEADER not in r.headers
+    assert len(asked) == 2
+    assert billed == ["google"]
+
+
+def test_a_tile_past_the_native_ceiling_asked_not_to_climb_fetches_nothing(client, monkeypatch):
+    """Sentinel-2's pixels stop at grid level 13. Past it the proxy magnifies the
+    native tile; asked not to climb, it answers the gap without asking upstream."""
+    import httpx
+
+    client.put("/api/settings/keys", json={"sentinelhub": "inst-uuid"})
+    asked, billed = _upstream(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, content=_png_bytes(512, 512), headers={"content-type": "image/png"}
+        ),
+    )
+    r = client.get("/api/tiles/sentinel2/15/16597/11278", params={"climb": "false"})
+    assert r.status_code == 404
+    assert r.headers[satellite_api.GAP_HEADER] == "beyond-native"
+    assert asked == [] and billed == []
+
+    r = client.get("/api/tiles/sentinel2/15/16597/11278")
+    assert r.status_code == 200
+    assert r.headers["X-Azimut-Overzoom"] == "2"
+    assert len(asked) == 1  # the native parent, once
+    assert billed == ["sentinelhub"]
+
+
 # --- Grid Search: several saved grids per case (spec §5) -------------------
 
 
@@ -1400,6 +1491,72 @@ def test_a_save_succeeds_when_the_lookup_fails(client, monkeypatch):
         "located": 2, "failed": 0, "remaining": 0, "throttled": False,
     }
     assert {r["geo"]["country"] for r in _index(client, cid)} == {"Ukraine"}
+
+
+def _file_at_one_point(client, route, locate):
+    """File one capture through ``route``, sending ``locate`` unless it is None."""
+    if route == "screenshot":
+        client.put("/api/settings/keys", json={"google_js": "AIza.js"})
+    cid = client.post("/api/cases", json={"name": "Sat"}).json()["id"]
+    sent = {} if locate is None else {"locate": locate}
+    if route == "capture":
+        r = client.post(
+            f"/api/cases/{cid}/satellite/capture",
+            json={"lat": 48.0159, "lon": 37.8029, "zoom": 16, "width": 512, "height": 512, **sent},
+        )
+    else:
+        form = {"lat": "48.0159", "lon": "37.8029", "zoom": "16"}
+        form.update(
+            {"provider": "google-js"} if route == "screenshot"
+            else {"provider": "esri-world-imagery", "pitch": "45"}
+        )
+        form.update({key: str(value).lower() for key, value in sent.items()})
+        r = client.post(
+            f"/api/cases/{cid}/satellite/{route}",
+            files={"image": ("view.png", _png_bytes(), "image/png")},
+            data=form,
+        )
+    assert r.status_code == 200, r.text
+    return cid
+
+
+def _counting_lookups(monkeypatch):
+    looked = []
+
+    def lookup(lat, lon, timeout=8, language=None):
+        looked.append((lat, lon))
+        return _UKRAINE(lat, lon)
+
+    monkeypatch.setattr(geo, "reverse_geocode", lookup)
+    return looked
+
+
+@pytest.mark.parametrize("route", ["capture", "screenshot", "oblique"])
+def test_a_capture_filed_with_locate_false_asks_nominatim_nothing(client, monkeypatch, route):
+    """A program filing hundreds of captures need not wait on the geocoder's pace for
+    each: the capture is born unlocated, and the Locate pass resolves it later."""
+    monkeypatch.setattr(tiles, "_default_fetch", _fake_tile)
+    looked = _counting_lookups(monkeypatch)
+    cid = _file_at_one_point(client, route, False)
+
+    assert looked == []
+    (row,) = _index(client, cid)
+    assert row["geo"] is None  # never looked up, so the Saved panel has it under Unlocated
+    assert client.post(f"/api/cases/{cid}/satellite/locate").json() == {
+        "located": 1, "failed": 0, "remaining": 0, "throttled": False,
+    }
+    assert _index(client, cid)[0]["geo"]["country"] == "Ukraine"
+
+
+@pytest.mark.parametrize("locate", [None, True])
+@pytest.mark.parametrize("route", ["capture", "screenshot", "oblique"])
+def test_a_capture_is_located_as_it_is_filed_by_default(client, monkeypatch, route, locate):
+    monkeypatch.setattr(tiles, "_default_fetch", _fake_tile)
+    looked = _counting_lookups(monkeypatch)
+    cid = _file_at_one_point(client, route, locate)
+
+    assert looked
+    assert _index(client, cid)[0]["geo"]["country"] == "Ukraine"
 
 
 def test_a_screenshot_without_coordinates_is_never_looked_up(client, monkeypatch):

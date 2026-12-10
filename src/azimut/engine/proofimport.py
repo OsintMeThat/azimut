@@ -106,6 +106,10 @@ MAX_PAGE_PIXELS = 64_000_000
 #: The formats a proof's assets folder keeps as they arrived (`api/proofs.ASSET_NAME`).
 #: Any other picture is re-encoded to PNG, which loses nothing.
 KEPT_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
+#: The only formats a published picture is decoded as: those kept, and the two a post
+#: carries that are re-encoded. A picture is somebody else's file, and Pillow would hand
+#: others to decoders of their own, an EPS to Ghostscript.
+PICTURE_FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "AVIF")
 
 #: The proof attribute naming the post its published picture came from. Mirrored off the
 #: spec on every save, so a second import of the same post and a sheet row building it
@@ -188,14 +192,24 @@ def sweep(case: Case) -> int:
     return dropped
 
 
-def open_import(case: Case) -> str:
+#: What a staging directory holds an import of. A post's, unless its manifest names
+#: another (`engine/osaimport.py` stages OSA documents the same way), so a token minted
+#: for one is never read as the other.
+KIND_POST = "post"
+
+
+def open_import(case: Case, kind: str = KIND_POST, **held: Any) -> str:
     """Mint a token and its directory. Sweeps first: an import that is starting
-    is the moment an abandoned one costs nothing to notice."""
+    is the moment an abandoned one costs nothing to notice. ``held`` is what another
+    kind of import keeps in its manifest from the start."""
     sweep(case)
     token = uuid.uuid4().hex[: layout.DOWNLOAD_ID_LENGTH]
     directory = staging_dir(case, token)
     ensure_dir(directory)
-    _write_draft(case, token, {"token": token, "opened_at": _now(), "slots": {}, "post": {}})
+    draft: dict[str, Any] = {"token": token, "opened_at": _now(), "slots": {}, "post": {}}
+    if kind != KIND_POST:
+        draft = {"token": token, "opened_at": _now(), "kind": kind, **held}
+    _write_draft(case, token, draft)
     return token
 
 
@@ -203,15 +217,20 @@ def _draft_path(case: Case, token: str) -> Path:
     return staging_dir(case, token) / MANIFEST
 
 
-def read_draft(case: Case, token: str) -> dict[str, Any]:
+def read_draft(case: Case, token: str, kind: str = KIND_POST) -> dict[str, Any]:
     path = _draft_path(case, token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise CaseError("this import is no longer open") from exc
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get("kind", KIND_POST) != kind:
         raise CaseError("this import is no longer open")
     return data
+
+
+def write_draft(case: Case, token: str, draft: dict[str, Any]) -> None:
+    """Keep what an import holds, for another kind of import staged here."""
+    _write_draft(case, token, draft)
 
 
 def _write_draft(case: Case, token: str, draft: dict[str, Any]) -> None:
@@ -715,7 +734,7 @@ def _edge(from_slot: str, type_: str, to_slot: str) -> dict[str, str]:
 def _opened(data: bytes) -> Image.Image:
     """A picture read upright, the way a browser draws it: a camera's orientation tag
     turns the pixels rather than being left for the next reader to notice."""
-    img = Image.open(io.BytesIO(data))
+    img = Image.open(io.BytesIO(data), formats=PICTURE_FORMATS)
     img.load()
     return ImageOps.exif_transpose(img) or img
 
@@ -737,7 +756,7 @@ def published_asset(data: bytes) -> tuple[str, bytes, tuple[int, int]]:
     AVIF, is re-encoded to PNG, which keeps every pixel. The size is the upright one,
     since that is what the composer lays the page out from.
     """
-    with Image.open(io.BytesIO(data)) as raw:
+    with Image.open(io.BytesIO(data), formats=PICTURE_FORMATS) as raw:
         suffix = KEPT_FORMATS.get(str(raw.format or ""))
     img = _opened(data)
     if suffix is None:
@@ -779,7 +798,7 @@ def published_png(pictures: list[bytes]) -> bytes:
     the page bare, since a published proof has no background of its own.
     """
     if len(pictures) == 1:
-        with Image.open(io.BytesIO(pictures[0])) as raw:
+        with Image.open(io.BytesIO(pictures[0]), formats=PICTURE_FORMATS) as raw:
             if raw.format == "PNG" and not _turned(raw):
                 return pictures[0]
         return _png(_opened(pictures[0]))

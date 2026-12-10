@@ -35,6 +35,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import FloatingMenu from '../components/FloatingMenu.svelte';
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
+  import OsaExport from '../components/OsaExport.svelte';
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
   import ProofToolbar from './proof/ProofToolbar.svelte';
   import ProofCanvas from './proof/ProofCanvas.svelte';
@@ -1247,21 +1248,29 @@
   let pointMap = $state(null);
 
   // The leads of the scene this proof takes up, for its point map: spots dropped on the
-  // map while it was geolocated, kept until the proof states its place (`engine/geolocate.py`).
-  let pointLeads = $state({ leads: [], color: null });
+  // map while it was geolocated, kept until the proof states its place (`engine/geolocate.py`),
+  // and the geolocations imported onto it, whose proof pictures stand beside their leads (`osa`).
+  const noLeads = () => ({ leads: [], color: null, osa: [] });
+  let pointLeads = $state(noLeads());
+  const readLeads = (caseId, video, draft) =>
+    api.get(`/api/cases/${caseId}/scenes/${encodeURIComponent(draft)}/leads?${new URLSearchParams({ video })}`);
   async function readPointLeads() {
     const c = caseState.current;
     const held = c && geolocating.caseId === c.id ? geolocating.scene : null;
-    pointLeads = { leads: [], color: null };
+    pointLeads = noLeads();
     if (!c) return;
     try {
       if (scene.draft && scene.star) {
-        const query = new URLSearchParams({ video: scene.star });
-        const { leads = [] } = await api.get(`/api/cases/${c.id}/scenes/${encodeURIComponent(scene.draft)}/leads?${query}`);
-        pointLeads = { leads, color: held?.id === scene.draft ? sceneColorAt(held.order) : null };
+        const { leads = [], osa = [] } = await readLeads(c.id, scene.star, scene.draft);
+        pointLeads = { leads, color: held?.id === scene.draft ? sceneColorAt(held.order) : null, osa };
       } else if (held?.file_kind === 'image' && proof.panels.some((panel) => panel.src === held.video)) {
         // a picture's proof states no scene: the picture it lays out is the one geolocated
-        pointLeads = { leads: held.leads ?? [], color: sceneColorAt(held.order) };
+        const leads = held.leads ?? [];
+        pointLeads = { leads, color: sceneColorAt(held.order), osa: [] };
+        if (leads.some((lead) => lead.osa)) {
+          const { osa = [] } = await readLeads(c.id, held.video, held.id);
+          pointLeads = { ...pointLeads, osa };
+        }
       }
     } catch {
       // no leads to offer is a map like any other
@@ -1271,7 +1280,7 @@
   // point would open the map narrowed beside leads that are not this proof's
   $effect(() => {
     if (pointMap || checking) untrack(readPointLeads);
-    else pointLeads = { leads: [], color: null };
+    else pointLeads = noLeads();
   });
   let newProofTemplateId = $state('');
   let newProofLoading = $state(false);
@@ -7410,6 +7419,8 @@
 
   // The header's ⋯ for the proof open, and the menu it holds.
   let proofMenu = $state(null);
+  // Export OSA, open from that menu: the saved proof as an event other tools read.
+  let osaOpen = $state(false);
 
   /** Show the proof open in Inspect, on its passage: what a slide's menu does. */
   function showInInspect() {
@@ -8095,10 +8106,19 @@
           <Icon name="inspect" size={14} /><span class="fm-grow">Show in Inspect</span></button>
         <div class="fm-sep"></div>
       {/if}
+      <button type="button" class="fm-item" title="Save it as an OSA document, the format other geolocation tools read"
+        onclick={() => { proofMenu = null; osaOpen = true; }}>
+        <Icon name="download" size={14} /><span class="fm-grow">Export OSA…</span></button>
+      <div class="fm-sep"></div>
       <button type="button" class="fm-item danger" title="Send it to the Trash, from where it can be restored"
         onclick={() => { proofMenu = null; askDelete({ name: savedName, title: openLabel(), video: sceneOwned }); }}>
         <Icon name="trash" size={14} /><span class="fm-grow">Delete…</span></button>
     </FloatingMenu>
+  {/if}
+
+  {#if osaOpen && savedName && caseState.current}
+    <OsaExport caseId={caseState.current.id} proof={savedName} name={savedName} stale={dirty}
+      onclose={() => (osaOpen = false)} />
   {/if}
 
   {#if kinWords}
@@ -8910,6 +8930,8 @@
     view={pointMap.view}
     leads={pointLeads.leads}
     leadColor={pointLeads.color}
+    theirs={pointLeads.osa}
+    caseId={caseState.current?.id ?? ''}
     onpick={(point) => movePoint(pointMap.row, point)}
     onclose={() => (pointMap = null)}
   />
@@ -8923,6 +8945,8 @@
       check={checkStep?.check}
       leads={pointLeads.leads}
       leadColor={pointLeads.color}
+      theirs={pointLeads.osa}
+      caseId={caseState.current?.id ?? ''}
       onpick={checkPick}
       onlater={checkStep?.later ? () => finishCheck(true) : null}
       onclose={() => (checking = null)}

@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from azimut import config
-from azimut.engine import figures, tiles
+from azimut.engine import figures, geo, tiles
 
 
 def _fake_tile(client, url):  # offline: every tile is a solid square
@@ -158,6 +158,28 @@ def test_every_panel_is_the_same_acquisition(client, monkeypatch):
         for capture in client.get(f"/api/cases/{cid}/satellite").json()
     }
     assert dates == {"2026-10-04"}
+
+
+def test_a_figure_filed_with_locate_false_asks_nominatim_nothing(client, monkeypatch):
+    """Every panel is a capture, and each is looked up as it is filed unless the
+    program filing them says not to: then they are born unlocated."""
+    monkeypatch.setattr(tiles, "_default_fetch", _fake_tile)
+    looked = []
+    monkeypatch.setattr(
+        geo, "reverse_geocode", lambda lat, lon, timeout=8, language=None: looked.append(lat)
+    )
+    cid = keyed(client)
+    assert build(client, cid, locate=False).status_code == 200
+    assert looked == []
+    panels = [
+        row for row in client.get(f"/api/cases/{cid}/satellite/index").json()
+        if row["kind"] == "capture"
+    ]
+    assert len(panels) == 2
+    assert all(row["geo"] is None for row in panels)
+
+    assert build(client, cid).status_code == 200
+    assert len(looked) == 2  # by default, one lookup per panel
 
 
 def test_a_figure_holds_each_layer_once(client, monkeypatch):

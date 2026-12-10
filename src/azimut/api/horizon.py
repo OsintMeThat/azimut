@@ -352,7 +352,7 @@ def tiles_imagery(
 
     def fetch(z: int, x: int, y: int) -> bytes:
         try:
-            answer = satellite_api.serve_tile(source, z, x, y)
+            answer = satellite_api.serve_tile(source, z, x, y, climb=True)
         except HTTPException:
             return b""
         return bytes(answer.body) if answer.status_code == 200 else b""
