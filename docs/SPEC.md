@@ -621,7 +621,7 @@ stops making sense.
   package is bounded and read by digest, its pictures decoded from a short list of
   formats under the pixel clamp, and a linked picture or footage is fetched only on
   the analyst's press, every hop's host resolved and refused unless all its
-  addresses are on the internet, the connection pinned to the address checked; where only a proxy resolves names,
+  addresses are on the internet (a host spelled as short numbers refused outright), the connection pinned to the address checked; where only a proxy resolves names,
   such a fetch is refused, the address not being checkable from this machine. The
   accepted risk is the footage Download handing that checked link to yt-dlp or
   gallery-dl, which resolve it again, follow their own redirects and links found in

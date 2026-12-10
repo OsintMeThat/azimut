@@ -1537,6 +1537,10 @@ FETCH_TIMEOUT = 20.0
 _NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 #: How a host's name becomes addresses: the system's resolver, which a test replaces.
 resolve: Callable[..., Any] = socket.getaddrinfo
+#: A host spelled as numbers alone (``127.1``, ``2130706433``, ``0x7f.1``, ``0177.0.0.1``).
+#: Resolvers disagree on some of these, macOS reading ``0177`` as 177 where Linux reads it
+#: as octal 127, so only an address written out whole is taken.
+_NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*\.?", re.IGNORECASE)
 
 
 def _global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -1557,7 +1561,8 @@ def public_addresses(url: str) -> list[str]:
     """The addresses an http or https URL's host is reached at, refused unless every one
     its name resolves to is on the internet: a document from elsewhere does not get to
     make the app read this machine or its network. A short or numeric spelling of an
-    address (``127.1``, ``2130706433``) resolves to what it spells, and is refused with it.
+    address (``127.1``, ``2130706433``, ``0177.0.0.1``) does not read, whatever it would
+    resolve to, since systems resolve some of them differently.
     Where only a proxy resolves names, the refusal says the address could not be checked
     from this machine rather than that it does not exist."""
     try:
@@ -1566,6 +1571,11 @@ def public_addresses(url: str) -> list[str]:
         raise CaseError("that address does not read") from exc
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise CaseError("that is not a web address")
+    if _NUMERIC_HOST.fullmatch(parts.hostname):
+        try:
+            ipaddress.IPv4Address(parts.hostname)
+        except ValueError as exc:
+            raise CaseError("that address does not read") from exc
     try:
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError as exc:

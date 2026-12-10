@@ -287,6 +287,9 @@ def test_the_case_holds_its_proofs_and_their_sources(client):
     _sign(client)
     cid, _photo = _harbour(client)
     _upload(client, cid, "unused.png", _png((90, 90, 90)))  # material of no proof stays out
+    # the link pass filing queues writes to the graph, and a slow machine ran it after the
+    # export, moving the case on past the document
+    assert workqueue.wait_until_idle(timeout=180)
     document = _export(client, cid)
     [case] = document["cases"]
     manifest = Case.open(cid).read()
@@ -428,6 +431,7 @@ def test_an_edit_in_details_moves_the_event_on(client):
     res = client.patch(f"/api/cases/{cid}/entities/{proof['id']}",
                        json={"attrs": {"when": "2026-03-15", "notes": "Edited in Details."}})
     assert res.status_code == 200, res.text
+    assert workqueue.wait_until_idle(timeout=180)  # nothing filed moves the case on after the export
     [event] = _export(client, cid, proof="Harbour strike")["events"]
     assert event["time"][0]["value"] == "2026-03-15"
     assert event["proof"]["text"] == "Edited in Details."

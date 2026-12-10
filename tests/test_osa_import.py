@@ -893,11 +893,15 @@ def test_a_fetch_connects_to_the_address_it_checked_and_keeps_the_name(monkeypat
     assert request.extensions["sni_hostname"] == "images.example"
 
 
-def test_a_redirect_to_this_machine_is_refused_before_it_is_followed(monkeypatch):
+@pytest.mark.parametrize(("location", "said"), [
+    ("http://127.0.0.1:8477/secret.png", "on this machine or its network"),
+    ("http://127.1:8477/secret.png", "does not read"),  # a short spelling reads on no system
+])
+def test_a_redirect_to_this_machine_is_refused_before_it_is_followed(monkeypatch, location, said):
     import httpx
     monkeypatch.setattr(osaimport, "resolve", _resolve)
-    transport, asked = _hops([httpx.Response(302, headers={"location": "http://127.1:8477/secret.png"})])
-    with pytest.raises(CaseError, match="on this machine or its network"):
+    transport, asked = _hops([httpx.Response(302, headers={"location": location})])
+    with pytest.raises(CaseError, match=said):
         osaimport.fetch_public("https://images.example/match.png", 100, transport=transport)
     assert len(asked) == 1  # the loopback was never asked
 
@@ -916,9 +920,9 @@ def test_a_fetch_refuses_a_picture_over_its_limit_and_too_many_redirects(monkeyp
 
 def test_footage_is_never_downloaded_from_this_machine_or_its_network(client, offline):
     cid = _case(client)
-    doc = osa.document([osa.event()], [osa.source(links=["http://127.1:8477/clip.mp4"])])
+    doc = osa.document([osa.event()], [osa.source(links=["http://127.0.0.1:8477/clip.mp4"])])
     token, _ = osa.stage(client, cid, doc)
-    res = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "http://127.1:8477/clip.mp4"})
+    res = client.post(f"/api/cases/{cid}/osa-imports/{token}/fetch", json={"source": osa.SOURCE, "url": "http://127.0.0.1:8477/clip.mp4"})
     assert res.status_code == 400 and "on this machine or its network" in res.json()["detail"]
 
 
@@ -1536,6 +1540,16 @@ def test_a_malformed_link_neither_breaks_the_pill_nor_refuses_the_document(clien
 def test_a_malformed_address_is_refused_by_the_address_check(offline):
     with pytest.raises(CaseError, match="does not read"):
         osaimport.public_addresses("http://[::1")
+
+
+@pytest.mark.parametrize("host", ["127.1", "2130706433", "0x7f000001", "0x7f.1", "0177.0.0.1", "0", "177.0.0.1."])
+def test_an_address_spelled_short_does_not_read_whatever_the_system_resolves_it_to(monkeypatch, host):
+    """macOS reads 0177.0.0.1 as 177.0.0.1 where Linux reads octal 127.0.0.1: a spelling
+    is refused before any resolver gets to say it is on the internet."""
+    monkeypatch.setattr(osaimport, "resolve", lambda h, port, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))])
+    with pytest.raises(CaseError, match="does not read"):
+        osaimport.public_addresses(f"http://{host}/x.png")
+    assert osaimport.public_addresses("http://93.184.216.34/x.png") == ["93.184.216.34"]
 
 
 def test_a_source_of_long_strings_is_judged_once_by_its_size(client, offline, monkeypatch):
