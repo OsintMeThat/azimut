@@ -1048,11 +1048,17 @@ def scene_ids(case: "Case") -> set[str]:
     }
 
 
-def remove_scenes(case: "Case", ids: set[str]) -> list[tuple[str, list[dict[str, Any]]]]:
+def remove_scenes(
+    case: "Case", ids: set[str], *, by_analyst: bool = False,
+) -> list[tuple[str, list[dict[str, Any]]]]:
     """Take these scenes to prove out of whichever file's work holds them, the rest of
     each work written back as it was read: a proof deleted with its scene (Geo Proof's
     delete, `api/proofs.delete_proof`). Answers with each file and the scenes taken from
-    it, as they were stored, for `put_back_scenes`."""
+    it, as they were stored, for `put_back_scenes`.
+
+    ``by_analyst`` remembers the events imported onto them as deleted (`OSA_DELETED`), as
+    a save without the scene does, so sending one again offers it unticked rather than
+    bringing it back. An import undoing its own landing leaves that list alone."""
     wanted = {i for i in ids if isinstance(i, str) and i}
     if not wanted:
         return []
@@ -1073,7 +1079,12 @@ def remove_scenes(case: "Case", ids: set[str]) -> list[tuple[str, list[dict[str,
             if not gone:
                 continue
             kept = [s for s in scenes if s.get("id") not in wanted]
-            _write(case.resolve_inside(rel), {**previous, "scenes": kept, "updated_at": _now()})
+            written = {**previous, "scenes": kept, "updated_at": _now()}
+            if by_analyst:
+                deleted = osa_deleted([previous]) + [record["id"] for scene in gone for record in clean_osa(scene.get("osa"))]
+                if deleted:
+                    written[OSA_DELETED] = list(dict.fromkeys(deleted))[-MAX_OSA_DELETED:]
+            _write(case.resolve_inside(rel), written)
             taken.append((subject, gone))
     return taken
 
@@ -1092,7 +1103,15 @@ def put_back_scenes(case: "Case", taken: list[tuple[str, list[dict[str, Any]]]])
             back = [s for s in gone if s.get("id") not in held]
             if back:
                 merged = sorted(scenes + back, key=_stored_order)
-                _write(case.resolve_inside(rel), {**previous, "scenes": merged, "updated_at": _now()})
+                written = {**previous, "scenes": merged, "updated_at": _now()}
+                # their imported events are on a scene again, so no longer deleted
+                returned = {record["id"] for scene in back for record in clean_osa(scene.get("osa"))}
+                left = [one for one in osa_deleted([previous]) if one not in returned]
+                if left:
+                    written[OSA_DELETED] = left
+                else:
+                    written.pop(OSA_DELETED, None)
+                _write(case.resolve_inside(rel), written)
 
 
 def _same_time(a: Any, b: Any) -> bool:

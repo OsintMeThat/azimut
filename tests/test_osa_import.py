@@ -1255,6 +1255,45 @@ def test_an_event_whose_scene_the_analyst_deleted_comes_back_only_when_ticked(cl
 
 
 
+def test_an_event_whose_proof_was_deleted_with_its_scene_comes_back_only_when_ticked(client, offline):
+    """Geo Proof's delete with its scene forgets the event as a save without the scene
+    does: a program sending it again finds it offered unticked, never landed unasked."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    doc = osa.document([osa.event()], [osa.source(digest=digest)])
+    osa.bring(client, cid, doc)
+    draft = osa.scene_of(client, cid, path)["id"]
+    res = client.post(f"/api/cases/{cid}/proofs", json={
+        "title": "Taken up", "spec": {"panels": [{"id": "p0", "src": path, "natural": [80, 60]}],
+                                      "scene": {"video": path, "draft": draft}},
+        "png_base64": base64.b64encode(osa.png((10, 120, 60))).decode(),
+    })
+    assert res.status_code == 200, res.text
+    deleted = client.delete(f"/api/cases/{cid}/proofs/Taken up", params={"scene": "drop"})
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["dropped"] == [draft]
+
+    _t, preview = osa.stage(client, cid, doc)
+    [row] = preview["events"]
+    assert (row["ready"], row["ticked"], row["reason"]) == (True, False, "You deleted it")
+
+
+def test_scenes_put_back_take_their_events_off_the_deleted_list(client, offline):
+    """A delete that fails puts its scenes back, and with them their events: none stays
+    remembered as deleted while its scene is there."""
+    cid = _case(client)
+    path, digest = _photo(client, cid)
+    osa.bring(client, cid, osa.document([osa.event()], [osa.source(digest=digest)]))
+    draft = osa.scene_of(client, cid, path)["id"]
+    case = Case.open(cid)
+    taken = inspectwork.remove_scenes(case, {draft}, by_analyst=True)
+    assert inspectwork.osa_deleted([inspectwork.find_work(case, path)["spec"]]) == [osa.EVENT]
+    inspectwork.put_back_scenes(case, taken)
+    spec = inspectwork.find_work(case, path)["spec"]
+    assert [scene["id"] for scene in spec["scenes"]] == [draft]
+    assert inspectwork.OSA_DELETED not in spec
+
+
 # -- a case's own proof, brought back ---------------------------------------------------------
 
 

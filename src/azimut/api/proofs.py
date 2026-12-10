@@ -1134,7 +1134,7 @@ def delete_proof(case_id: str, name: str, scene: Literal["keep", "drop"] = "keep
     drop = scene == "drop"
     with case.lock:
         video, cited = scene_engine.scenes_cited(case, rel)
-        taken = inspectwork.remove_scenes(case, cited) if drop else []
+        taken = inspectwork.remove_scenes(case, cited, by_analyst=True) if drop else []
         try:
             result = delete_by_path(case, rel, give_back=not drop)
             if not result["deleted"]:  # never filed as an entity: drop the files anyway
