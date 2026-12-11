@@ -564,10 +564,10 @@
     }
    ]
   },
-  "low": 0.026028352527587312,
+  "low": 0.005,
   "high": 0.0549798704410454,
   "source": "height",
-  "says": 1
+  "says": 2
  },
  {
   "name": "a typed range too wide",
@@ -753,6 +753,237 @@
   "high": 0.271607869813252,
   "source": "sizes",
   "says": 1
+ },
+ {
+  "name": "a pickup gives the scale alone",
+  "pattern": {
+   "frame": {
+    "width": 4000,
+    "height": 3000
+   },
+   "elements": [
+    {
+     "id": "r",
+     "kind": "road",
+     "shape": {
+      "kind": "line",
+      "points": [
+       [
+        0.1,
+        0.6
+       ],
+       [
+        0.5,
+        0.62
+       ],
+       [
+        0.9,
+        0.55
+       ]
+      ]
+     }
+    },
+    {
+     "id": "v",
+     "kind": "vehicle",
+     "shape": {
+      "kind": "polygon",
+      "points": [
+       [
+        0.484854,
+        0.383136
+       ],
+       [
+        0.522442,
+        0.396817
+       ],
+       [
+        0.515146,
+        0.416864
+       ],
+       [
+        0.477558,
+        0.403183
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "low": 0.023437100161138966,
+  "high": 0.03515565024170845,
+  "source": "sizes",
+  "says": 1
+ },
+ {
+  "name": "the height and no lens, a pickup narrowing it",
+  "pattern": {
+   "frame": {
+    "width": 1920,
+    "height": 1080
+   },
+   "height_m": [
+    200,
+    300
+   ],
+   "elements": [
+    {
+     "id": "r",
+     "kind": "road",
+     "shape": {
+      "kind": "line",
+      "points": [
+       [
+        0.1,
+        0.6
+       ],
+       [
+        0.5,
+        0.62
+       ],
+       [
+        0.9,
+        0.55
+       ]
+      ]
+     }
+    },
+    {
+     "id": "v",
+     "kind": "vehicle",
+     "shape": {
+      "kind": "polygon",
+      "points": [
+       [
+        0.494431,
+        0.388776
+       ],
+       [
+        0.512452,
+        0.401394
+       ],
+       [
+        0.505569,
+        0.411224
+       ],
+       [
+        0.487548,
+        0.398606
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "low": 0.07766373264115968,
+  "high": 0.14095967474370483,
+  "source": "height",
+  "says": 2
+ },
+ {
+  "name": "a height said wide with no lens, the zoomed end let go",
+  "pattern": {
+   "frame": {
+    "width": 4000,
+    "height": 3000
+   },
+   "height_m": [
+    100,
+    400
+   ],
+   "elements": [
+    {
+     "id": "r",
+     "kind": "road",
+     "shape": {
+      "kind": "line",
+      "points": [
+       [
+        0.1,
+        0.6
+       ],
+       [
+        0.5,
+        0.62
+       ],
+       [
+        0.9,
+        0.55
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "low": 0.011454139675217792,
+  "high": 0.18326623480348467,
+  "source": "height",
+  "says": 2
+ },
+ {
+  "name": "a vehicle and houses that disagree",
+  "pattern": {
+   "frame": {
+    "width": 4000,
+    "height": 3000
+   },
+   "elements": [
+    {
+     "id": "h0",
+     "kind": "buildings",
+     "shape": {
+      "kind": "polygon",
+      "points": [
+       [
+        0.2,
+        0.3
+       ],
+       [
+        0.21000000000000002,
+        0.3
+       ],
+       [
+        0.21000000000000002,
+        0.312
+       ],
+       [
+        0.2,
+        0.312
+       ]
+      ]
+     }
+    },
+    {
+     "id": "v",
+     "kind": "vehicle",
+     "shape": {
+      "kind": "polygon",
+      "points": [
+       [
+        0.5,
+        0.546667
+       ],
+       [
+        0.7,
+        0.546667
+       ],
+       [
+        0.7,
+        0.653333
+       ],
+       [
+        0.5,
+        0.653333
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "low": 0.022957488466614332,
+  "high": 0.09182995386645733,
+  "source": "sizes",
+  "says": 4
  },
  {
   "name": "nothing says a scale",

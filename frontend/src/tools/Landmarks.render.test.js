@@ -116,6 +116,22 @@ describe('Landmarks', () => {
     await settle(POLL_MS);
     expect(steps(root)[2].classList.contains('done')).toBe(true);
     expect(steps(root)[2].textContent).toContain('Loaded · 12 tiles');
+    expect(steps(root)[2].textContent).not.toContain('seen from space:');
+  });
+
+  it('says what the roads seen from space added once the area is loaded', async () => {
+    const seen = 'Roads seen from space: +412 km that OpenStreetMap lacks (Meta about 2020, Microsoft 2025).';
+    const api = fakeApi({ status: vi.fn(async () => ({ state: 'done', done: 12, seen })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    expect(steps(root)[2].textContent).toContain('with roads seen from space by Meta and Microsoft');
+    button(root, 'Load map data').click();
+    await settle();
+    await settle(POLL_MS);
+    expect(steps(root)[2].textContent).toContain('Loaded · 12 tiles');
+    expect(steps(root)[2].textContent).toContain(seen);
   });
 
   it('weighs each source and says what a big area read coarser leaves out', async () => {
@@ -518,6 +534,128 @@ describe('Landmarks', () => {
     expect(steps(root)[3].textContent).toContain('The search needs a scale');
     expect(steps(root)[3].textContent).not.toContain('Scoring the clues…');
     expect(api.above).not.toHaveBeenCalled();
+  });
+
+  it('keeps what is loaded usable when a new clue asks for a kind it lacks, the new clue waiting for its load', async () => {
+    const lacks = { kinds: ['buildings'], reach_m: 0, tags: [], any: true, megabytes: 132 };
+    const api = fakeApi({
+      estimate: vi.fn(async (area, needs, prepared) => ({ tiles: 402, cached: 270, megabytes: 132, too_big: false, lacks: prepared ? lacks : null })),
+      features: vi.fn(async () => ({ type: 'FeatureCollection', features: [], count: 12 })),
+    });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    for (const u of [0.3, 0.5]) state.addDrawn({ how: 'photo', form: 'line', stroke: [[u, 0.95], [u, 0.7]] });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    expect(api.score).toHaveBeenCalledTimes(1);
+    const road = state.clues[0].id;
+    state.toggleEye(road);
+    // a building traced: its kind is not loaded here
+    const house = state.addClue('buildings', { click: { u: 0.7, v: 0.55 } });
+    state.toggleEye(house.id);
+    await settle(ESTIMATE_MS);
+    await settle(RESCORE_MS);
+    expect(state.ready).toBe(true);
+    expect(state.complete).toBe(false);
+    expect(state.waiting).toEqual([house.id]);
+    // the results stand and are scored again, the engine saying the building's data is not here
+    expect(steps(root)[3].textContent).not.toContain('Scored on data no longer loaded');
+    expect(api.score).toHaveBeenCalledTimes(2);
+    expect(api.score.mock.calls.at(-1)[0].clues).toHaveLength(3);
+    expect(root.querySelector('.lm-result.stale')).toBeNull();
+    // the roads are still shown on the map; the building's eye says the load it waits for
+    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'road' });
+    expect(api.features).not.toHaveBeenCalledWith('p1', { kind: 'buildings' });
+    expect(state.featureLayers.map((layer) => layer.data.status)).toEqual(['done', 'lacking']);
+    expect(state.featureLayers[1].data.megabytes).toBe(132);
+    const rows = [...root.querySelectorAll('.lm-clue')];
+    expect(rows[2].querySelector('.lm-clue-share').textContent).toBe('not loaded');
+    expect(rows[2].querySelector('.lm-clue-eye').getAttribute('title')).toBe('Its map data is not loaded yet: 132 MB to load under Map data');
+    expect(steps(root)[2].textContent).toContain('Buildings not loaded here yet.');
+    expect(button(root, 'Load what the new clue needs').textContent.trim()).toBe('Load what the new clue needs · 132 MB');
+    // while it loads, what came in before is still read
+    api.status.mockImplementation(async () => ({ state: 'running', done: 300 }));
+    api.prepare.mockImplementation(async () => ({ id: 'p2', state: 'running', tiles: 402, done: 270 }));
+    button(root, 'Load what the new clue needs').click();
+    await settle(POLL_MS);
+    expect(state.loading).toBe(true);
+    expect(state.ready).toBe(true);
+    expect(state.loadedId).toBe('p1');
+    expect(steps(root)[3].textContent).not.toContain('Scored on data no longer loaded');
+    api.status.mockImplementation(async () => ({ state: 'done', done: 402 }));
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    expect(state.loadedId).toBe('p2');
+    expect(state.waiting).toEqual([]);
+    expect(api.score.mock.calls.at(-1)[0].prepared).toBe('p2');
+  });
+
+  it('names an element traced from above in the list as from the ground, a double click asking what it is', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setMode('above');
+    const track = state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.updateClue(track.id, { tag: 'highway=track' });
+    flushSync();
+    const row = root.querySelector('.lm-clue-row');
+    expect(row.querySelector('.lm-clue-name').textContent).toBe('Track');
+    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    const picker = root.querySelector('.lm-steps .lm-picker');
+    expect(picker.querySelector('.lm-picker-head').textContent).toBe('What is it?');
+    expect([...picker.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Road', 'Rail', 'Water']);
+    [...picker.querySelectorAll('.lm-kind')][1].click();
+    flushSync();
+    // a kind picked alone lets the tag go
+    expect(state.items[0]).toMatchObject({ kind: 'rail' });
+    expect(state.items[0].tag).toBeUndefined();
+  });
+
+  it('marks in the list a thing the app found on the frame, until it is touched', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addFound([{ kind: 'road', shape: { kind: 'line', points: [[0.1, 0.9], [0.9, 0.88]] } }]);
+    flushSync();
+    const marks = [...root.querySelectorAll('.lm-clue')].map((row) => row.querySelector('.lm-clue-found')?.textContent ?? '');
+    expect(marks).toEqual(['', 'found']);
+    expect(root.querySelector('.lm-clue-found').getAttribute('title')).toBe('Found by the app: check it, fix it or delete it');
+    state.updateClue(state.items[1].id, { width_m: 6 });
+    flushSync();
+    expect(root.querySelector('.lm-clue-found')).toBeNull();
+  });
+
+  it('offers Stop from above while an element named by a script is searched, and the country packs', async () => {
+    const api = fakeApi({ above: vi.fn(() => new Promise(() => {})), cancelQueries: vi.fn(async () => ({ stopped: true })) });
+    const state = createLandmarksState({ api });
+    const root = show(state);
+    state.setPicture({ path: 'media/a.jpg', kind: 'image', title: 'a.jpg' }, 'c1');
+    state.setSize({ width: 1000, height: 750 });
+    state.setMode('above');
+    state.setAbove({ height_m: [100, 120] });
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false, query: 'way[highway=track]({{bbox}});out geom;' });
+    state.setArea(AREA);
+    await settle(ESTIMATE_MS);
+    // the load is asked with the elements, their names read on the app's side
+    expect(api.estimate.mock.calls.at(-1)[1]).toMatchObject({ kinds: ['road'], elements: [{ id: 'e1', kind: 'road', query: 'way[highway=track]({{bbox}});out geom;' }] });
+    await state.prepare();
+    await settle(POLL_MS);
+    await settle(RESCORE_MS);
+    expect(api.above.mock.calls.at(-1)[0].pattern.elements[0].query).toContain('highway=track');
+    const results = () => steps(root)[3];
+    button(results(), 'Stop').click();
+    await settle(1);
+    expect(api.cancelQueries).toHaveBeenCalledTimes(1);
+    expect(results().textContent).toContain('Stopped');
+    // the packs are offered from above too, now that an element can name a tag
+    expect(button(steps(root)[2], 'Every OpenStreetMap tag')).toBeDefined();
   });
 
   it('folds the eight directions into one Facing line, opened on a press', () => {

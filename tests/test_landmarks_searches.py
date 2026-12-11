@@ -496,9 +496,13 @@ def test_a_search_too_big_to_keep_is_refused_before_it_is_read(client):
     for method, url in (("PUT", f"/api/cases/{cid}/landmarks/Old town"), ("POST", f"/api/cases/{cid}/landmarks")):
         refused = client.request(method, url, content=body, headers={"Content-Type": "application/json"})
         assert refused.status_code == 413, refused.text
-    # the largest search the fields allow still passes the limit
+    # the largest search the fields allow still passes the limit, every clue and traced element holding a query
+    from azimut.engine.landmarks import qlrun
+
+    query = ("node[amenity=place_of_worship];\n" * 300)[:qlrun.THING_TEXT_MAX]
     widest = _search(None, clues=[
         {"id": f"c{i}", "kind": "buildings", "bearing": -179.123456789, "slack": 44.123456789, "distance_m": 19999.123456789,
+         "query": query,
          "click": {"u": 0.123456789012, "v": 0.987654321098}, "how": "photo",
          "give": {"distance": 9.123456789, "angle": 44.123456789, "metres": 499.123456789}, "mapped": "surely",
          "trace": {"photo": [[-0.123456789012, 1.987654321098]] * 200, "edge": [[-0.123456789012, 1.987654321098]] * 200},
@@ -512,7 +516,8 @@ def test_a_search_too_big_to_keep_is_refused_before_it_is_read(client):
                              "scale": {"metres_per_px_min": 0.123456789, "metres_per_px_max": 9.123456789},
                              "turn": {"deg": -359.123456789, "give_deg": 179.123456789},
                              "elements": [{"id": f"{i:040d}", "kind": "water", "width": 0.123456789012,
-                                           "width_m": [0.5123456789, 199.123456789],
+                                           "width_m": [0.5123456789, 199.123456789], "query": query,
+                                           "mapped": "maybe",
                                            "shape": {"kind": "line", "points": [[-0.0412345678901, 1.0412345678901]] * 200}}
                                           for i in range(60)]},
         area=[[48.85 + i * 1e-6, 2.29 + (i % 2) * 0.01 + i * 1e-9] for i in range(100)], lens={"w": "x" * 3900},
@@ -521,6 +526,7 @@ def test_a_search_too_big_to_keep_is_refused_before_it_is_read(client):
             {"lat": -89.123456789012, "lon": -179.123456789012, "heading": -359.123456789, "matched": 30, "of": 30},
         ] * 100})
     assert len(json.dumps(widest)) < api.MAX_SEARCH_BODY_BYTES
+    assert len(json.dumps(widest["above"])) < api.ABOVE_MAX_CHARS
 
 
 def test_a_search_from_above_keeps_a_summary_of_more_elements_than_clues(client):

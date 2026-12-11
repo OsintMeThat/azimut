@@ -118,7 +118,7 @@ import numpy as np
 
 from .. import finder
 from ..buildings import osm as osm_buildings
-from . import explain, lines, shapes
+from . import explain, lines, mlroads, shapes
 from . import grid as g
 from . import tags as tag_views
 
@@ -756,17 +756,24 @@ def _maps(grid: g.Grid, eyes: _Eyes) -> tuple[np.ndarray, np.ndarray]:
     return mx.reshape(rows, REMAP_ROW), my.reshape(rows, REMAP_ROW)
 
 
-def _entry(stack: g.MapStack, eyes: _Eyes, kind: str, near: float, far: float) -> _Entry:
+def _as_mapped(stack: g.MapStack, kind: str) -> np.ndarray:
+    """A kind's layer as the map drew it, without the roads seen from space (`mlroads.py`): what may count
+    against a place, a nearer one in front or one said none that way. A detected road only ever finds."""
+    mapped = getattr(stack, "mapped", {}).get(kind)
+    return stack.presence[kind] if mapped is None else mapped
+
+
+def _entry(stack: g.MapStack, eyes: _Eyes, kind: str, near: float, far: float, mapped: bool = False) -> _Entry:
     scale = stack.grid.res_m**2 / THRESHOLDS[kind]
     plane = _plane(stack, eyes, far)
-    raster = _pooled(stack, stack.presence[kind], plane) * scale
+    raster = _pooled(stack, _as_mapped(stack, kind) if mapped else stack.presence[kind], plane) * scale
     with ThreadPoolExecutor(max_workers=1) as beside:
         before = None
         if near > FRONT_FROM_M:
             # the first thing along the ray: a bin with the kind nearer than the reach (past the ground under
-            # the camera, as the rays read it) shows that one instead
+            # the camera, as the rays read it) shows that one instead; a road only a detector saw hides none
             front = _plane(stack, eyes, near)
-            before = beside.submit(_binned, _pooled(stack, stack.presence[kind], front) * scale, front, eyes,
+            before = beside.submit(_binned, _pooled(stack, _as_mapped(stack, kind), front) * scale, front, eyes,
                                    FRONT_FROM_M, near)
         holds = _binned(raster, plane, eyes, near, far)
         shows = holds >= OPEN_SHARE
@@ -776,14 +783,16 @@ def _entry(stack: g.MapStack, eyes: _Eyes, kind: str, near: float, far: float) -
 
 
 def _wedges(stack: g.MapStack, eyes: _Eyes, kind: str, near: float, far: float,
-            cache: Cache) -> tuple[_Entry, Callable[[], np.ndarray]]:
+            cache: Cache, mapped: bool = False) -> tuple[_Entry, Callable[[], np.ndarray]]:
     """A raster kind read over a reach, as the cache keeps it: the entry without its `holds`, and how to get
-    them (kept apart, read again from the entry's raster if the cache let them go)."""
-    key = (eyes.key, kind, near, far)
+    them (kept apart, read again from the entry's raster if the cache let them go). `mapped` reads the kind
+    as the map drew it, without the roads seen from space (`_as_mapped`), for a clue said none that way."""
+    mapped = mapped and kind in getattr(stack, "mapped", {})
+    key: tuple[Any, ...] = (eyes.key, kind, near, far, *(("mapped",) if mapped else ()))
     made: dict[str, np.ndarray] = {}
 
     def make() -> _Entry:
-        entry = _entry(stack, eyes, kind, near, far)
+        entry = _entry(stack, eyes, kind, near, far, mapped)
         assert entry.holds is not None
         made["holds"] = entry.holds
         return replace(entry, holds=None)
@@ -814,7 +823,7 @@ def _rays(read: _Read, stack: g.MapStack, ex: np.ndarray, ey: np.ndarray, azimut
     assert read.entry is not None
     out = np.zeros(azimuths.shape, dtype=bool)
     plane = read.entry.plane
-    layer = stack.presence[read.clue.kind]
+    layer = _as_mapped(stack, read.clue.kind)
     sg = stack.grid
     scale = sg.res_m**2 / THRESHOLDS[read.clue.kind]
     front = np.arange(FRONT_FROM_M, read.near, sg.res_m / 2)
@@ -1326,7 +1335,8 @@ def _crossings(stack: g.MapStack, kind: str, corners: bool = False) -> _Crossing
     instead (`_line_crossings`): at the crossing itself, each kept apart from the next, its arms the ways
     the lines leave it."""
     if not corners and getattr(stack, "lines", {}).get(kind):
-        return _line_crossings(stack.lines[kind])
+        # the roads seen from space join the map's own, their ends laid on them (`conflate.py`): one graph
+        return _line_crossings([*stack.lines[kind], *getattr(stack, "detected", {}).get(kind, ())])
     layer = stack.presence.get(kind)
     sg = stack.grid
     empty = _Crossings(np.zeros(0), np.zeros(0), np.zeros((0, 1)))
@@ -2232,14 +2242,15 @@ def _read(stack: g.MapStack, eyes: _Eyes, clue: g.Clue, cache: Cache,
                 # a clicked clue's wedges are its coarse eye's, as every eye read them before the fine pass:
                 # the places checked closer read it ray by ray from where they stand (`_check`)
                 assert eyes.up is not None
-                wide, coarse_holds = _wedges(wide_stack, eyes.parent, kind, near, far, wide_cache)
+                wide, coarse_holds = _wedges(wide_stack, eyes.parent, kind, near, far, wide_cache,
+                                             mapped=not clue.seen)
                 up = eyes.up
                 entry = replace(wide, open=wide.open[:, up])
 
                 def get_holds() -> np.ndarray:
                     return coarse_holds()[:, up]
             else:
-                entry, get_holds = _wedges(stack, eyes, kind, near, far, cache)
+                entry, get_holds = _wedges(stack, eyes, kind, near, far, cache, mapped=not clue.seen)
     trusted = _trusted(stack, eyes, clue, trust_near, trust_far, cache, coarse)
     read = _Read(clue, start, end, near, far, lo, hi, entry, sight, trusted, things, outline, line, rules, told,
                  sketch, underfoot, grain)
@@ -3038,7 +3049,8 @@ def _origin(stack: g.MapStack, kind: str, x: float, y: float) -> str:
     if not (0 <= r < layer.shape[0] and 0 <= c < layer.shape[1]):
         return ""
     code = int(layer[r, c])
-    return g.ORIGINS[code] if 0 < code < len(g.ORIGINS) else ""
+    name = g.ORIGINS[code] if 0 < code < len(g.ORIGINS) else ""
+    return mlroads.SAID.get(name, name)
 
 
 def _off(a: np.ndarray | float, b: float) -> np.ndarray:

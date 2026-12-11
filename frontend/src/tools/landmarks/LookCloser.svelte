@@ -34,6 +34,7 @@
   import { along, kindColour } from '../../lib/landmarks/laid.js';
   import { facingLabel } from '../../lib/map/turnRing.js';
   import { nameOf } from '../../lib/landmarks/explain.js';
+  import { junctionShapes } from '../../lib/landmarks/aboveResults.js';
   import {
     ABOVE_QUESTION,
     aboveCards,
@@ -266,6 +267,8 @@
       out.push({ id: 'fitted', kind: 'polygon', points: fitted, style: { stroke: '#46c37b', strokeWidth: 2, strokeOpacity: 0.95, dash: [5, 4] }, tip: 'Where the frame fits the imagery best' });
     }
     const [lat, lon] = Array.isArray(spot.frame_centre) ? spot.frame_centre : [spot.lat, spot.lon];
+    // where the traced lines meet, found or missing at this place
+    out.push(...junctionShapes(spot, result?.junctions));
     out.push({ id: 'spot', kind: 'marker', at: { lat, lon }, className: 'closer-spot', html: `<span>${number}</span>`, size: [22, 22], tip: `Spot ${number}`, zIndex: 560 });
     return out;
   }

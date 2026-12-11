@@ -10,6 +10,7 @@ import {
   clueAngles,
   clueDirection,
   clueFromJson,
+  GROUND_KINDS,
   clueJson,
   clueMetres,
   fileLens,
@@ -35,13 +36,21 @@ import {
 } from './clues.js';
 import { photoOffset } from '../horizon/find.js';
 import { KIND_COLOURS } from './laid.js';
+import { cleanItem } from './together.js';
 import { zoomWithin } from '../horizon/hints.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 
 describe('the kinds', () => {
-  it('are the engine’s eight, each with a label, a colour and a glyph', () => {
-    expect(KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower']);
+  it('are the engine’s eight, each with a label, a colour and a glyph, and a vehicle traced from above only', () => {
+    expect(KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower', 'vehicle']);
+    expect(GROUND_KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower']);
+    expect(kindOf('vehicle')).toMatchObject({ label: 'Vehicle', title: 'A car, a pickup or a lorry: gives the scale only', above: true });
+    // never loaded, never a clue from the ground or a pattern's thing
+    expect(neededKinds([])).not.toContain('vehicle');
+    expect(neededKinds([{ kind: 'vehicle' }, { kind: 'road' }])).toEqual(['road']);
+    expect(clueFromJson({ id: 'c1', kind: 'vehicle', how: 'click', band: 'near', click: { u: 0.5, v: 0.6 } })).toBeNull();
+    expect(cleanItem({ kind: 'vehicle' }, [])).toBeNull();
     for (const kind of KINDS) {
       expect(kind.label).toBeTruthy();
       expect(kind.title).toBeTruthy();

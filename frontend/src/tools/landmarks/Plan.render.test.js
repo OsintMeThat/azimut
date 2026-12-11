@@ -562,6 +562,65 @@ describe('the card under the plan', () => {
     expect([...root.querySelectorAll('.lm-corner')].every((one) => one.getAttribute('r') === '4.5')).toBe(true);
   });
 
+  it('asks what a drawn clue is on a double click, the one the browser aims at the field included', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-20, 80], [20, 80], [20, 120], [-20, 120]], kind: 'buildings', tidy: false });
+    state.setFocus(null);
+    const { root, field } = plan(state);
+    const body = root.querySelector('.lm-shape-body');
+    press(body, 'pointerdown', 300, 60);
+    press(field, 'pointerup', 300, 60);
+    // captured by the field, the double click lands there: the press before it says on what
+    field.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 300, clientY: 60 }));
+    flushSync();
+    expect(state.focus).toBe(state.clues[0].id);
+    expect(root.querySelector('.lm-picker-head').textContent).toBe('What is it?');
+    // its kinds, then OpenStreetMap's tags, a filter and a script, as everywhere
+    expect(root.querySelector('.lm-picker-more')).not.toBeNull();
+    [...root.querySelectorAll('.lm-kind')].find((b) => b.textContent.trim() === 'Field').click();
+    flushSync();
+    expect(state.clues[0].kind).toBe('field');
+  });
+
+  it('adds a corner from the ghost between two and takes one away by a double click, each one edit', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[-20, 80], [20, 80], [20, 120], [-20, 120]], kind: 'buildings', tidy: false });
+    const { root, field } = plan(state);
+    const ghosts = [...root.querySelectorAll('.lm-ghost')];
+    // a ghost on each side long enough on screen to grab: the near ground stretched, the depth sides are short
+    expect(ghosts.map((g) => g.getAttribute('data-index'))).toEqual(['0', '2']);
+    const ghost = ghosts[0];
+    const [x, y] = [Number(ghost.getAttribute('cx')), Number(ghost.getAttribute('cy'))];
+    drag(ghost, field, [
+      [x, y],
+      [x, y + 4],
+      [x, y + 10],
+    ]);
+    const points = state.clues[0].shape.points;
+    expect(points).toHaveLength(5);
+    // between the first two corners, pulled nearer the eye
+    expect(points[1][1]).toBeLessThan(80);
+    state.undo();
+    expect(state.clues[0].shape.points).toHaveLength(4);
+    flushSync();
+    const corner = root.querySelector('.lm-corner[data-index="3"]');
+    press(corner, 'pointerdown', Number(corner.getAttribute('cx')), Number(corner.getAttribute('cy')));
+    press(field, 'pointerup', Number(corner.getAttribute('cx')), Number(corner.getAttribute('cy')));
+    field.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].shape.points).toEqual([
+      [-20, 80],
+      [20, 80],
+      [20, 120],
+    ]);
+    // an outline keeps three
+    const last = root.querySelector('.lm-corner[data-index="0"]');
+    last.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].shape.points).toHaveLength(3);
+    expect(root.querySelector('.lm-picker')).toBeNull();
+  });
+
   it('swaps with the photo when asked', () => {
     const onswap = vi.fn();
     const { root } = plan(createLandmarksState({ api: fakeApi() }), { onswap });

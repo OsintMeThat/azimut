@@ -1,9 +1,10 @@
 <script>
   /**
    * The side of Landmarks: four numbered steps, each lit once done. Photo lists the clues (or what was
-   * traced from above), each switched on or off by its box so the search runs with or without it, and
-   * once scored how much each tells with the one hint that would tell more (the coach); then which way
-   * the photo may face. Area says what was drawn on the
+   * traced from above), each switched on or off by its box so the search runs with or without it, a double
+   * click asking what it is (ItemPicker), one whose kind the loaded data lacks marked as waiting for its
+   * load, and once scored how much each tells with the one hint that would tell more (the coach); then
+   * which way the photo may face. Area says what was drawn on the
    * map; Map data says how much the area needs before anything is fetched, loads it on the press and
    * follows it; Results holds the answer, scored again a moment after any clue changes.
    */
@@ -21,6 +22,9 @@
   import { cutNote } from '../../lib/landmarks/features.js';
   import { itemName } from '../../lib/landmarks/named.js';
   import PackOffer from './PackOffer.svelte';
+  import ItemPicker from './ItemPicker.svelte';
+  import { lackingText } from '../../lib/landmarks/features.js';
+  import { SCALE_ONLY } from '../../lib/landmarks/above/pattern.js';
   import { radiusText } from '../../lib/landmarks/together.js';
 
   let {
@@ -40,11 +44,11 @@
   /** A pattern: things that stand together, no camera, no photo needed. */
   const patternMode = $derived(search.mode === 'pattern');
   const pictureDone = $derived((patternMode || Boolean(search.picture)) && search.items.length > 0);
-  /** What is traced from above, in a line: "2 roads · 5 buildings". */
+  /** What is traced from above, in a line: "2 roads · 1 building · 3 fields". */
   const tracedText = $derived.by(() => {
     const counts = new Map();
     for (const one of search.items) counts.set(one.kind, (counts.get(one.kind) ?? 0) + 1);
-    return [...counts].map(([kind, n]) => `${n} ${(kindOf(kind)?.label ?? kind).toLowerCase()}`).join(' · ');
+    return [...counts].map(([kind, n]) => `${n} ${TRACED[kind]?.[n === 1 ? 0 : 1] ?? (kindOf(kind)?.label ?? kind).toLowerCase()}`).join(' · ');
   });
   const areaDone = $derived(search.areaOk);
   const resultDone = $derived(Boolean(search.result) && !search.stale);
@@ -85,9 +89,39 @@
   const viewsText = (told) => placesText(told.share);
   /** Whether the eight directions show: folded to one line ("Facing: any") until it is pressed. */
   let facingOpen = $state(false);
+
+  /** The kinds traced from above, one and many, as the line counts them. */
+  const TRACED = {
+    road: ['road', 'roads'],
+    rail: ['railway', 'railways'],
+    water: ['water', 'water'],
+    buildings: ['building', 'buildings'],
+    field: ['field', 'fields'],
+    trees: ['wood', 'woods'],
+    vehicle: ['vehicle', 'vehicles'],
+  };
+
+  /** What a thing the app found on the frame says until the analyst touches it. */
+  const FOUND_TITLE = 'Found by the app: check it, fix it or delete it';
+
+  /** The ones whose kind the loaded data lacks: they wait for the next load. */
+  const waiting = $derived(new Set(search.waiting));
+  /** What waiting says, its weight once weighed. */
+  const waitingSay = $derived(lackingText({ megabytes: search.estimate?.lacks?.megabytes }));
+
+  /** The picker on a row double-clicked, under it: `{ id, x, y }`. */
+  let asking = $state(null);
+  let stepsWidth = $state(0);
+  let stepsHeight = $state(0);
+  function askRow(event, id) {
+    const bounds = event.currentTarget.closest('.lm-steps').getBoundingClientRect();
+    const own = event.currentTarget.getBoundingClientRect();
+    search.setFocus(id);
+    asking = { id, x: Math.max(0, own.left - bounds.left - 14), y: own.bottom - bounds.top + 60 };
+  }
 </script>
 
-<div class="lm-steps">
+<div class="lm-steps" bind:clientWidth={stepsWidth} bind:clientHeight={stepsHeight}>
   <ol>
     <li class="lm-step" class:done={pictureDone}>
       <h3><span class="lm-num">1</span>{patternMode ? 'Pattern' : 'Photo'}</h3>
@@ -119,12 +153,25 @@
                 aria-label="Search with {aboveMode ? 'element' : patternMode ? 'thing' : 'clue'} {index + 1}, {name}"
                 title={clue.off ? 'Left out of the search: tick it to search with it' : 'Untick it to search without it'}
               />
-              <button type="button" class="lm-clue-row" class:none={clue.seen === false} onclick={() => search.setFocus(clue.id)} aria-pressed={on}>
+              <button
+                type="button"
+                class="lm-clue-row"
+                class:none={clue.seen === false}
+                onclick={() => search.setFocus(clue.id)}
+                ondblclick={(event) => askRow(event, clue.id)}
+                aria-pressed={on}
+                title="Double-click to change what it is"
+              >
                 <span class="lm-clue-n">{index + 1}</span>
                 <span class="lm-clue-glyph"><KindGlyph kind={clue.kind} size={14} /></span>
                 <span class="lm-clue-name">{name}{clue.seen === false ? ', none' : ''}</span>
+                {#if clue.found}
+                  <span class="lm-clue-found" title={FOUND_TITLE}>found</span>
+                {/if}
                 {#if clue.off}
                   <span class="lm-clue-share quiet">off</span>
+                {:else if waiting.has(clue.id)}
+                  <span class="lm-clue-share quiet" title={waitingSay}>not loaded</span>
                 {:else if told?.share !== null && told?.share !== undefined}
                   {@const rarity = rarityOf(told.share)}
                   <span class="lm-clue-gauge {rarity}" title={viewsText(told)} aria-hidden="true"><i style:width="{Math.round(told.share * 100)}%"></i></span>
@@ -134,15 +181,24 @@
                 {/if}
                 {#if where(clue)}<span class="lm-clue-where">{where(clue)}</span>{/if}
               </button>
-              <button
-                type="button"
-                class="lm-clue-eye"
-                class:on={search.eyes.includes(clue.id)}
-                aria-pressed={search.eyes.includes(clue.id)}
-                aria-label="Show every {name} of the area on the map"
-                title={search.eyes.includes(clue.id) ? 'Shown on the map: press to hide' : search.ready ? 'Show them all on the map, as the map data holds them' : 'Shown on the map once its data is loaded'}
-                onclick={() => search.toggleEye(clue.id)}><Icon name="eye" size={13} /></button
-              >
+              <!-- a vehicle gives the scale alone: the map holds none to show -->
+              {#if !SCALE_ONLY.includes(clue.kind)}
+                <button
+                  type="button"
+                  class="lm-clue-eye"
+                  class:on={search.eyes.includes(clue.id)}
+                  aria-pressed={search.eyes.includes(clue.id)}
+                  aria-label="Show every {name} of the area on the map"
+                  title={waiting.has(clue.id)
+                    ? `Its map data is ${waitingSay}`
+                    : search.eyes.includes(clue.id)
+                      ? 'Shown on the map: press to hide'
+                      : search.ready
+                        ? 'Show them all on the map, as the map data holds them'
+                        : 'Shown on the map once its data is loaded'}
+                  onclick={() => search.toggleEye(clue.id)}><Icon name="eye" size={13} /></button
+                >
+              {/if}
               {#if search.eyes.includes(clue.id) && cutOf(clue.id)}
                 <span class="lm-clue-cut" role="note" title={cutOf(clue.id)} aria-label={cutOf(clue.id)}>cut</span>
               {/if}
@@ -200,6 +256,7 @@
         </div>
       {:else if search.ready && !unloaded.length}
         <p class="lm-say">Loaded · {tilesText(prepared.tiles ?? 0)}</p>
+        {#if prepared.seen}<p class="lm-say quiet">{prepared.seen}</p>{/if}
         {#if lostText(prepared)}<p class="lm-say quiet">{lostText(prepared)}</p>{/if}
         {#if lacking}
           <p class="lm-say">{lacking}</p>
@@ -250,9 +307,9 @@
             <Icon name="download" size={13} />{search.failed ? 'Try again' : lacking ? loadMore : 'Load map data'}{estimate && !estimate.error && !estimate.too_big ? ` · ${sizeText(lacking ? estimate.lacks.megabytes : estimate.megabytes)}` : ''}
           </button>
         </div>
-        <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, kept for next time.</p>
+        <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, with roads seen from space by Meta and Microsoft, kept for next time.</p>
       {/if}
-      {#if areaDone && !aboveMode}
+      {#if areaDone}
         <PackOffer area={search.area} tag={search.items.find((one) => one.tag)?.tag ?? null} onchanged={() => {
             forgetCounts();
             search.packChanged();
@@ -273,7 +330,15 @@
         {/if}
       </h3>
       {#if !search.ready}
-        <p class="lm-say">{search.result ? 'Scored on data no longer loaded: load it to score again.' : patternMode ? 'Load the map data to search for the things.' : 'Load the map data to score the clues.'}</p>
+        <p class="lm-say">
+          {search.loading && search.result
+            ? 'The map data is loading: the score follows once it is in.'
+            : search.result
+              ? 'Scored on data no longer loaded: load it to score again.'
+              : patternMode
+                ? 'Load the map data to search for the things.'
+                : 'Load the map data to score the clues.'}
+        </p>
       {:else if !search.items.length}
         <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : patternMode ? 'Add a thing to search for.' : 'Add a clue to score.'}</p>
       {:else if aboveMode && !search.aboveRead.scale}
@@ -301,10 +366,14 @@
       {/if}
     </li>
   </ol>
+  {#if asking}
+    <ItemPicker {search} id={asking?.id} x={asking.x} y={asking.y} width={stepsWidth} height={stepsHeight} onclose={() => (asking = null)} />
+  {/if}
 </div>
 
 <style>
   .lm-steps {
+    position: relative;
     padding: 14px;
     color: var(--text-1);
     font-size: var(--fs-sm);
@@ -446,6 +515,16 @@
     font: inherit;
     font-size: 11px;
     cursor: pointer;
+  }
+  /* found by the app, not yet touched by the analyst */
+  .lm-clue-found {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-3);
+    color: var(--text-2);
+    font-size: 10.5px;
+    line-height: 16px;
   }
   .lm-clue-cut {
     flex: none;

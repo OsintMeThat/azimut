@@ -15,7 +15,7 @@
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import Seg from './Seg.svelte';
-  import { KINDS } from '../../lib/landmarks/clues.js';
+  import { GROUND_KINDS } from '../../lib/landmarks/clues.js';
   import { copyText } from '../../lib/clipboard.js';
   import { QUERY_MAX } from '../../lib/landmarks/named.js';
   import { buildQuery, countLine, ELEMENTS, errorText, kindFromElements, newBlock, OPS, overpassApi, runNotes, setName, SHORTCUTS, tokens } from '../../lib/landmarks/overpass.js';
@@ -87,7 +87,7 @@
     running = id;
     failed = '';
     try {
-      const answer = await api.run(search.prepared.id, query, id);
+      const answer = await api.run(search.loadedId, query, id);
       if (closed || running !== id) return;
       ran = answer;
       search.setScriptResult(answer?.ok ? answer : null);
@@ -281,7 +281,7 @@
         <span>Read as</span>
         <select class="select" bind:value={kind} aria-label="The kind its results are read as">
           <option value={null} disabled>pick a kind</option>
-          {#each KINDS as one (one.id)}<option value={one.id}>{one.label}</option>{/each}
+          {#each GROUND_KINDS as one (one.id)}<option value={one.id}>{one.label}</option>{/each}
         </select>
       </label>
       <button type="button" class="btn btn-sm btn-primary" disabled={!canUse} onclick={use}>Use as a thing</button>

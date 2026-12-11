@@ -1,8 +1,8 @@
 /**
  * One camera for the map tabs of a window.
  *
- * Satellite, Compare and Detect each keep a map of their own, and each stays
- * mounted, hidden, while another tab shows. With the preference on (Settings →
+ * Satellite, Compare, Detect and Landmarks each keep a map of their own, and
+ * each stays mounted, hidden, while another tab shows. With the preference on (Settings →
  * General, on out of the box) they look at the same ground: a map writes the
  * window's camera each time it comes to rest, and a map tab that shows again
  * takes that camera before anything else happens on it.
@@ -40,7 +40,7 @@ import { headingUp } from './facade.js';
 import { readable, samePlace, sameView } from './link.js';
 
 /**
- * @param {string} tool this tab's id: 'satellite' | 'compare' | 'detect' | 'horizon'
+ * @param {string} tool this tab's id: 'satellite' | 'compare' | 'detect' | 'horizon' | 'landmarks'
  * @param {{ state: { tool: string, mapView: object | null }, enabled: () => boolean }} options
  *   `state` holds the window's camera (`uiState.mapView`) and which tab is on
  *   screen; `enabled` reads the preference.

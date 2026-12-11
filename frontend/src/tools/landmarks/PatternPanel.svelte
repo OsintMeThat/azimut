@@ -4,12 +4,14 @@
    * kinds or an OpenStreetMap tag (the picker's, More precise included), at least so many of a thing counted
    * one by one (a minaret, a tower, a building) once its "+" is pressed, the map
    * maybe lacking it; all stand within one radius, dragged on a slider or said in words (next to, near, in
-   * sight); pairs may be held nearer than the rest, in metres or in the same words. A press on a thing's name changes what it is; the list on the right switches each on or off and
-   * shows it on the map.
+   * sight); pairs may be held nearer than the rest, in metres or in the same words. A press on a thing's
+   * name, or a double click on its row, changes what it is (ItemPicker, as everywhere); the list on the right
+   * switches each on or off and shows it on the map.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import KindPicker from './KindPicker.svelte';
+  import ItemPicker from './ItemPicker.svelte';
   import QueryPaste from './QueryPaste.svelte';
   import { kindOf } from '../../lib/landmarks/clues.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
@@ -31,31 +33,22 @@
   const items = $derived(search.together.items);
   const nameOf = (item) => itemName(item, kindOf(item.kind)?.label ?? item.kind);
   const numberOf = (id) => items.findIndex((one) => one.id === id) + 1;
-  const asked = $derived(asking?.change ? (items.find((one) => one.id === asking.change) ?? null) : null);
-
   function ask(event, change = null) {
     const bounds = event.currentTarget.closest('.lm-pattern').getBoundingClientRect();
     const own = event.currentTarget.getBoundingClientRect();
     asking = { x: own.left - bounds.left - 14, y: own.bottom - bounds.top + 60, change };
   }
 
+  /** A thing added, of a kind or named by a tag. */
   function picked(kind, named = {}) {
     const was = asking;
     asking = null;
-    if (!was) return;
-    if (was.change) search.updateClue(was.change, { kind, tag: null, ...named });
-    else search.addThing(kind, named);
+    if (was && !was.change) search.addThing(kind, named);
   }
 
-  /** The script editor opened: Use as a thing adds the query to the pattern, or names the thing asked about by it. */
-  function script(change = null) {
-    const item = change ? items.find((one) => one.id === change) : null;
-    // a thing named by a script opens on it, in Free
-    search.openScript({
-      query: item?.query ?? '',
-      kind: item?.kind ?? null,
-      onuse: ({ kind, query }) => (change ? search.updateClue(change, { kind, query }) : search.addThing(kind, { query })),
-    });
+  /** The script editor opened: Use as a thing adds the query to the pattern. */
+  function script() {
+    search.openScript({ query: '', kind: null, onuse: ({ kind, query }) => search.addThing(kind, { query }) });
   }
   /** A query pasted from Overpass Turbo, open under the list. */
   let pasting = $state(false);
@@ -98,7 +91,19 @@
     <ol class="lm-pattern-items" aria-label="The things">
       {#each items as item, index (item.id)}
         {@const kind = kindOf(item.kind)}
-        <li class="lm-pattern-item" class:on={item.id === search.focus} class:off={item.off} style:--kind={kind?.colour}>
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <li
+          class="lm-pattern-item"
+          class:on={item.id === search.focus}
+          class:off={item.off}
+          style:--kind={kind?.colour}
+          ondblclick={(event) => {
+            // a double click on a field or a box is the field's own
+            if (event.target?.closest?.('input, select, label')) return;
+            const button = event.currentTarget.querySelector('.lm-pattern-kind');
+            if (button) ask({ currentTarget: button }, item.id);
+          }}
+        >
           <button type="button" class="lm-pattern-kind" onclick={(event) => ask(event, item.id)} title={namedTitle(item) ? `${namedTitle(item)}: change what it is` : 'Change what it is'} aria-label="Thing {index + 1}: {nameOf(item)}, change what it is">
             <span class="lm-pattern-n">{index + 1}</span>
             <KindGlyph kind={item.kind} size={14} />
@@ -175,25 +180,24 @@
     {/if}
   </div>
 
-  {#if asking}
+  {#if asking?.change}
+    <ItemPicker {search} id={asking?.change} x={asking.x} y={asking.y} {width} {height} onclose={() => (asking = null)} />
+  {:else if asking}
     <KindPicker
       bounded={false}
       x={asking.x}
       y={asking.y}
       {width}
       {height}
-      heading={asking.change ? 'What is it?' : 'What stands there?'}
-      current={asked?.kind ?? null}
-      currentTag={asked?.tag ?? null}
+      heading="What stands there?"
       tags
       form={null}
-      prepared={search.ready ? search.prepared.id : null}
+      prepared={search.loadedId}
       onpick={(kind) => picked(kind)}
-      onpicktag={(entry) => picked(kindForTag(entry, asked?.kind ?? null, 'point'), namedOf(entry))}
+      onpicktag={(entry) => picked(kindForTag(entry, null, 'point'), namedOf(entry))}
       onscript={() => {
-        const was = asking;
         asking = null;
-        if (was) script(was.change);
+        script();
       }}
       onclose={() => (asking = null)}
     />

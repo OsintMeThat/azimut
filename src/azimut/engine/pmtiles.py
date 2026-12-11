@@ -12,8 +12,11 @@ decoder the app does not ship, so an archive that uses either raises `ValueError
 rather than returning garbage.
 
 The reads go through one shared HTTP client with the app's User-Agent, a timeout,
-and a retry on the transient gateway statuses, as `peaks` and `tiles` do. A test
-or another source can pass its own `read` function instead.
+and a retry on the transient gateway statuses, as `peaks` and `tiles` do. Each answer
+is streamed: one longer than the range asked is refused, and a host (or a proxy) that
+ignores ranges and sends the whole file is read only up to the bytes asked, never past
+`WHOLE_READ_MAX`. A test or another source can pass its own `read` function instead,
+which is also where a caller caps what one read may ask (`mlroads`, Overture's base).
 """
 
 from __future__ import annotations
@@ -160,27 +163,64 @@ def _find(entries: list[Entry], ids: list[int], tile_id: int) -> Entry | None:
     return None
 
 
+#: A host (or a proxy) that ignores the byte range sends the whole file from its start. It is read through, and
+#: only the bytes asked are kept, while they end within this much of the file; past it the read is refused
+#: rather than a country-sized archive taken in.
+WHOLE_READ_MAX = 32 * 2**20
+#: A ranged answer is read this many bytes at a time, and refused once it outgrows the range asked.
+CHUNK = 64 * 1024
+TOO_LONG = "the archive sent more than the bytes asked"
+NO_RANGES = "the archive's host ignores byte ranges here, and the bytes asked lie too deep in the file"
+
+
 def _http_read(url: str, offset: int, length: int) -> bytes:
-    """Bytes `offset` to `offset + length` of a URL, asked again on a transient failure."""
+    """Bytes `offset` to `offset + length` of a URL, asked again on a transient failure. The answer is
+    streamed: a ranged one longer than asked is refused, and a host sending the whole file is read only up
+    to the bytes asked, within `WHOLE_READ_MAX`."""
     headers = {"Range": f"bytes={offset}-{offset + length - 1}"}
     for attempt in range(1, tiles.MAX_TILE_TRIES + 1):
         last = attempt == tiles.MAX_TILE_TRIES
         try:
-            response = _client().get(url, headers=headers)
+            with _client().stream("GET", url, headers=headers) as response:
+                status = response.status_code
+                if status == 206:
+                    return _streamed(response, 0, length, exact=True)
+                if status == 200:
+                    # the server ignored the Range header and sends the whole file
+                    if offset + length > WHOLE_READ_MAX:
+                        raise PMTilesUnavailable(NO_RANGES)
+                    return _streamed(response, offset, length, exact=False)
+                if status not in tiles.TRANSIENT_STATUSES or last:
+                    raise PMTilesUnavailable(f"the archive answered {status}")
         except httpx.HTTPError as exc:
             if last:
                 raise PMTilesUnavailable(tiles.upstream_failure(exc)) from exc
             continue
-        if response.status_code in tiles.TRANSIENT_STATUSES and not last:
-            time.sleep(tiles.RETRY_PAUSE)
-            continue
-        if response.status_code == 206:
-            return response.content
-        if response.status_code == 200:
-            # the server ignored the Range header and sent the whole file
-            return response.content[offset:offset + length]
-        raise PMTilesUnavailable(f"the archive answered {response.status_code}")
+        time.sleep(tiles.RETRY_PAUSE)
     raise AssertionError("unreachable")  # the loop returns or raises on its last turn
+
+
+def _streamed(response: httpx.Response, skip: int, length: int, exact: bool) -> bytes:
+    """`length` bytes of a streamed answer after its first `skip`, the rest left unread. With `exact`, an
+    answer longer than `length` (said, or sent) is refused before it is taken in."""
+    said = response.headers.get("Content-Length")
+    if exact and said is not None and said.isdigit() and int(said) > length:
+        raise PMTilesUnavailable(TOO_LONG)
+    out = bytearray()
+    passed = 0
+    for chunk in response.iter_bytes(CHUNK):
+        if exact:
+            out += chunk
+            if len(out) > length:
+                raise PMTilesUnavailable(TOO_LONG)
+            continue
+        start = max(skip - passed, 0)
+        passed += len(chunk)
+        if start < len(chunk):
+            out += chunk[start:start + length - len(out)]
+        if len(out) >= length:
+            break
+    return bytes(out)
 
 
 _client_lock = threading.Lock()

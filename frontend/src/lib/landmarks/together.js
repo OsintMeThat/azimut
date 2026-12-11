@@ -44,7 +44,7 @@ export function nextItemId(items) {
 
 /** A thing as the store keeps it, or null when it is none. */
 export function cleanItem(item, taken = []) {
-  if (!kindOf(item?.kind)) return null;
+  if (!kindOf(item?.kind) || kindOf(item.kind).above) return null;
   const id = /^[A-Za-z0-9_-]{1,40}$/.test(String(item.id ?? '')) && !taken.some((one) => one.id === item.id) ? String(item.id) : nextItemId(taken);
   const atLeast = Number(item.at_least);
   return {

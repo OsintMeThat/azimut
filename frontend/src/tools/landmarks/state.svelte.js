@@ -41,6 +41,7 @@ import {
   EYES,
   fittedFor,
   eyeFor,
+  foundElements,
   fromFile,
   fromFileText,
   kindsFor,
@@ -62,11 +63,15 @@ import { cleanFeatures, featureKey } from '../../lib/landmarks/features.js';
 import { asScored, cleanItem, cleanTogether, DEFAULT_TOGETHER, ITEMS_MAX, togetherRequest } from '../../lib/landmarks/together.js';
 import { needsSignature } from '../../lib/landmarks/api.js';
 import { namedOf, namingPatch } from '../../lib/landmarks/named.js';
-import { scaleRange, toRequest } from '../../lib/landmarks/above/pattern.js';
+import { SCALE_ONLY, scaleRange, toRequest } from '../../lib/landmarks/above/pattern.js';
+import { frameJunctions, joinedEnds, meetsOthers, nextWord, saidFor, withWord } from '../../lib/landmarks/above/junctions.js';
 import { fileUrl } from '../../lib/fileUrl.js';
 import { cleanFacing } from '../../lib/horizon/find.js';
 import { cleanZoom } from '../../lib/horizon/hints.js';
 import { fovFromFocal35 } from '../../lib/horizon/camera.js';
+
+/** The ways a clue or an element is named more closely than its kind, one at a time (`named.js`). */
+const NAMINGS = ['tag', 'filter', 'query'];
 
 /** How long after a change the clues are scored again. */
 export const RESCORE_MS = 400;
@@ -219,6 +224,8 @@ export function createLandmarksState({
   let estimating = $state(false);
   /** The loading asked: the route's answer, with the area (`key`) and the kinds it was asked for. */
   let prepared = $state.raw(null);
+  /** The last loading that came in: read on while another, for a new clue's kinds, is on its way or was stopped. */
+  let lastLoaded = $state.raw(null);
   let loadError = $state('');
   let result = $state.raw(null);
   let scoring = $state(false);
@@ -283,7 +290,8 @@ export function createLandmarksState({
   const areaKey = $derived(JSON.stringify(areaJson(area)));
   /** What is clicked and drawn now: the clues from the ground, the traced elements from above. */
   const items = $derived(mode === 'above' ? above.elements : mode === 'pattern' ? together.items : clues);
-  const kinds = $derived(neededKinds(items));
+  // everything in a frame from above said traced: its houses are read too, so those untraced count
+  const kinds = $derived(neededKinds(mode === 'above' && above.complete ? [...items, { kind: 'buildings' }] : items));
   /** The frame's size in pixels, as a search from above reads its scale. */
   const frame = $derived(size ? { width: size.width, height: size.height } : (keptFrame ?? { width: Math.round(1000 * aspect), height: 1000 }));
   /** The pattern a search from above keeps and lays flat (`lib/landmarks/above/pattern.js` reads it), every element in it. */
@@ -315,9 +323,18 @@ export function createLandmarksState({
   });
   const areaOk = $derived(area.length >= 3 && !areaProblem(area));
   const loading = $derived(Boolean(prepared) && !loadingEnded(prepared.state));
-  const ready = $derived(
-    Boolean(prepared) && LOADED.has(prepared.state) && prepared.key === areaKey && kinds.every((kind) => prepared.kinds.includes(kind))
+  /**
+   * The loading the search reads for this area: the one asked once it is in, else the last one in. What is
+   * loaded stays usable when a new clue asks for a kind it lacks: the score goes on, the engine saying the
+   * clue whose data is not here, until the analyst loads what it needs.
+   */
+  const loadedNow = $derived(
+    prepared && LOADED.has(prepared.state) && prepared.key === areaKey ? prepared : lastLoaded?.key === areaKey ? lastLoaded : null
   );
+  /** Whether the area's map data is loaded: the search can run, though a new clue's kind may lack. */
+  const ready = $derived(Boolean(loadedNow));
+  /** Whether it holds every kind the clues name. */
+  const complete = $derived(ready && kinds.every((kind) => loadedNow.kinds.includes(kind)));
   /** What a stroke on the photo is read through. */
   const view = $derived(viewOf({ camera, fov, aspect }));
   /**
@@ -361,15 +378,15 @@ export function createLandmarksState({
       ? null
       : mode === 'pattern'
         ? together.items.some((one) => !one.off)
-          ? { prepared: prepared.id, area: areaJson(area), ...togetherRequest(together), ...(checksSent.length ? { checks: checksSent } : {}) }
+          ? { prepared: loadedNow.id, area: areaJson(area), ...togetherRequest(together), ...(checksSent.length ? { checks: checksSent } : {}) }
           : null
       : mode === 'above'
         ? searched.elements.length && aboveRead.scale
-          ? { prepared: prepared.id, area: areaJson(area), pattern: toRequest(searched), ...(checksSent.length ? { checks: checksSent } : {}) }
+          ? { prepared: loadedNow.id, area: areaJson(area), pattern: toRequest(searched), ...(checksSent.length ? { checks: checksSent } : {}) }
           : null
         : sent.length
           ? {
-              prepared: prepared.id,
+              prepared: loadedNow.id,
               area: areaJson(area),
               clues: sent,
               laid_with: laidWith,
@@ -419,7 +436,8 @@ export function createLandmarksState({
   /** The elements traced from above edited as one: kept to go back to first. */
   function editAbove(elements) {
     record();
-    above = { ...above, elements };
+    // a word on lines that meet goes with a line that goes, so a line drawn later under its id inherits none
+    above = { ...above, elements, junctions: saidFor(above.junctions, elements) };
     touched();
   }
 
@@ -429,6 +447,17 @@ export function createLandmarksState({
     together = next;
     touched();
   }
+
+  /** A traced line with its ends laid onto the lines of its kind they stop within reach of. */
+  function withEndsJoined(element) {
+    if (!meetsOthers({ ...element, off: false })) return element;
+    const others = above.elements.filter((one) => one.id !== element.id);
+    const points = joinedEnds(element.trace.photo, element.kind, others, frame);
+    return points === element.trace.photo || JSON.stringify(points) === JSON.stringify(element.trace.photo) ? element : { ...element, trace: { photo: points } };
+  }
+
+  /** Where the lines traced from above meet, as the search will read them, with the analyst's word on each. */
+  const junctionsNow = $derived(mode === 'above' ? frameJunctions(above.elements, frame, above.junctions) : []);
 
   /** What is said of a frame seen from above changed, its traced elements kept as they are. */
   function sayAbove(patch) {
@@ -440,10 +469,29 @@ export function createLandmarksState({
     touched();
   }
 
-  /** An element's patch: a kind its form takes, a width on the frame (a share of its width) or on the ground. */
-  function patchedElement(element, patch) {
+  /**
+   * An element's patch: a kind its form takes (a tag read as a kind its form does not take leaves the kind
+   * as it was), what names it more closely (a tag, a filter or a query, the last said standing), whether the
+   * map may lack it, a width on the frame (a share of its width) or on the ground.
+   */
+  function patchedElement(element, said) {
+    const patch = namingPatch(said);
     const next = { ...element };
+    // any change the analyst makes says they looked at it: no longer the app's find (`{ found: false }` only that)
+    delete next.found;
     if (patch.kind && kindsFor(element.form).includes(patch.kind)) next.kind = patch.kind;
+    if (NAMINGS.some((key) => key in patch)) {
+      for (const key of NAMINGS) delete next[key];
+      Object.assign(next, namedOf(patch));
+    }
+    if ('mapped' in patch) {
+      if (patch.mapped === 'maybe') next.mapped = 'maybe';
+      else delete next.mapped;
+    }
+    // a vehicle gives the scale alone: named by nothing more, never missing from a map that does not hold it
+    if (SCALE_ONLY.includes(next.kind)) {
+      for (const key of [...NAMINGS, 'mapped']) delete next[key];
+    }
     if ('width' in patch) next.width = patch.width > 0 ? Math.min(WIDTH_SHARE_MAX, Number(patch.width)) : null;
     if ('width_m' in patch) next.width_m = Number(patch.width_m) > 0 ? Math.round(Number(patch.width_m) * 10) / 10 : null;
     if (next.kind !== element.kind && next.raw && next.smart) return redrawnElement(next, true, frame, above.view);
@@ -573,7 +621,11 @@ export function createLandmarksState({
         error = '';
       }
     } catch (failure) {
-      if (mine === scoreSeq && !again) error = failure?.message || 'The clues could not be scored';
+      // the data read before was let go for the load under way (the app keeps room for one more): the
+      // score follows once it is in, nothing said wrong meanwhile
+      if (lostToLoad(failure, body.prepared)) {
+        if (mine === scoreSeq) error = '';
+      } else if (mine === scoreSeq && !again) error = failure?.message || 'The clues could not be scored';
     } finally {
       inFlight = false;
       if (again) {
@@ -581,6 +633,16 @@ export function createLandmarksState({
         void score();
       } else if (mine === scoreSeq) scoring = false;
     }
+  }
+
+  /**
+   * Whether an answer says the loading it read is gone while another is under way (the app lets the one
+   * before go to make room, `409`): it is then no longer read, and what follows waits for the new one.
+   */
+  function lostToLoad(failure, id) {
+    if (failure?.status !== 409 || !loading) return false;
+    if (lastLoaded?.id === id) lastLoaded = null;
+    return true;
   }
 
   /**
@@ -613,7 +675,9 @@ export function createLandmarksState({
         ? { pattern: togetherRequest(together) }
         : {}
       : mode === 'above'
-        ? { kinds }
+        ? searched.elements.length
+          ? { kinds, elements: toRequest(searched).elements }
+          : { kinds }
         : sent.length
           ? { clues: sent, laid_with: laidWith }
           : {}
@@ -621,7 +685,7 @@ export function createLandmarksState({
   /** What of the needs moves the load: each clue's kind, name and how far it reaches, coarsely, so a drag does not weigh it again. */
   const needsKey = $derived(JSON.stringify(needsSignature(needs)));
   /** The area loaded for this area, whose id an estimate names to say what it lacks. */
-  const loadedHere = $derived(prepared && LOADED.has(prepared.state) && prepared.key === areaKey ? prepared.id : null);
+  const loadedHere = $derived(loadedNow?.id ?? null);
 
   function scheduleEstimate() {
     const key = `${areaKey}|${needsKey}|${loadedHere ?? ''}`;
@@ -651,7 +715,7 @@ export function createLandmarksState({
       estimate = answer;
       estimatedKey = key;
       // all of it is cached already: loading it fetches nothing, so it needs no press
-      if (!ready && !loading && answer?.tiles > 0 && answer.cached >= answer.tiles && !answer.too_big) void prepare();
+      if (!complete && !loading && answer?.tiles > 0 && answer.cached >= answer.tiles && !answer.too_big) void prepare();
     } catch (failure) {
       if (mine === estimateSeq) estimate = { error: failure?.message || 'The size could not be estimated' };
     } finally {
@@ -668,9 +732,11 @@ export function createLandmarksState({
     try {
       const answer = await api.prepare(area, needs);
       prepared = { ...answer, ...asked };
-      coverage = null;
-      // what the map showed was the area before's
-      featureData = new Map();
+      // what the map showed was the area before's; the same area's stays while more of it loads
+      if (lastLoaded?.key !== areaKey) {
+        coverage = null;
+        featureData = new Map();
+      }
       follow();
     } catch (failure) {
       loadError = failure?.message || 'The map data could not be loaded';
@@ -683,6 +749,7 @@ export function createLandmarksState({
     if (!prepared) return;
     if (loadingEnded(prepared.state)) {
       if (LOADED.has(prepared.state)) {
+        lastLoaded = prepared;
         if (coverageOn) void readCoverage();
         readFeatures();
         scheduleScore(0);
@@ -729,13 +796,13 @@ export function createLandmarksState({
 
   async function readCoverage() {
     if (!ready) return;
-    const id = prepared.id;
+    const id = loadedNow.id;
     if (coverage?.id === id) return;
     try {
       const answer = await api.coverage(id);
-      if (prepared?.id === id) coverage = { ...answer, id };
+      if (loadedNow?.id === id) coverage = { ...answer, id };
     } catch (failure) {
-      if (prepared?.id === id) loadError = failure?.message || 'Where the map is thin could not be read';
+      if (loadedNow?.id === id) loadError = failure?.message || 'Where the map is thin could not be read';
     }
   }
 
@@ -756,6 +823,8 @@ export function createLandmarksState({
   /** What a layer says while its features are on their way, and before the area's data is loaded. */
   const READING = Object.freeze({ status: 'reading' });
   const WAITING = Object.freeze({ status: 'waiting' });
+  /** What a layer of a kind the loaded data lacks says: the weight of the load that brings it, once weighed. */
+  const lackingNow = $derived(Object.freeze({ status: 'lacking', megabytes: Number(estimate?.lacks?.megabytes) > 0 ? Number(estimate.lacks.megabytes) : null }));
   /** How long an answer that is not final (a pack being read, a pack wanted) waits before it is asked again. */
   const FEATURES_AGAIN_MS = 4000;
 
@@ -765,7 +834,10 @@ export function createLandmarksState({
    */
   let shownLayers = [];
   const featureLayersNow = $derived.by(() => {
-    const next = eyeLayers.map((layer) => ({ ...layer, data: ready ? (featureData.get(`${prepared.id}|${layer.key}`) ?? READING) : WAITING }));
+    const next = eyeLayers.map((layer) => ({
+      ...layer,
+      data: !ready ? WAITING : !loadedNow.kinds.includes(layer.kind) ? lackingNow : (featureData.get(`${loadedNow.id}|${layer.key}`) ?? READING),
+    }));
     const same =
       next.length === shownLayers.length &&
       next.every((one, i) => one.key === shownLayers[i].key && one.data === shownLayers[i].data && one.ids.join() === shownLayers[i].ids.join());
@@ -788,8 +860,10 @@ export function createLandmarksState({
   /** Reads what the eyes ask for and the loaded area holds, each once per loading unless its answer was not final. */
   function readFeatures() {
     if (!ready || !api.features) return;
-    const id = prepared.id;
+    const id = loadedNow.id;
     for (const layer of eyeLayers) {
+      // a kind the loaded data lacks is said so, not read: its features come with the next load
+      if (!loadedNow.kinds.includes(layer.kind)) continue;
       const key = `${id}|${layer.key}`;
       const kept = featureData.get(key);
       if (kept && (kept.status !== 'done' || kept.final)) continue;
@@ -798,14 +872,16 @@ export function createLandmarksState({
       const query = layer.query ? { query: layer.query } : layer.filter ? { filter: layer.filter } : layer.tag ? { tag: layer.tag } : { kind: layer.kind };
       api.features(id, query).then(
         (answer) => {
-          if (prepared?.id !== id) return;
+          if (loadedNow?.id !== id) return;
           const read = cleanFeatures(answer);
           const final = finalAnswer(read);
           setFeatures(key, { status: 'done', ...read, final, at: Date.now() });
           if (!final) later(readFeatures, FEATURES_AGAIN_MS);
         },
         (failure) => {
-          if (prepared?.id === id) setFeatures(key, { status: 'failed', error: failure?.message || 'could not be read', features: [] });
+          // let go for the load under way: read again from the new one once it is in
+          if (lostToLoad(failure, id)) return;
+          if (loadedNow?.id === id) setFeatures(key, { status: 'failed', error: failure?.message || 'could not be read', features: [] });
         }
       );
     }
@@ -944,6 +1020,7 @@ export function createLandmarksState({
     estimate = null;
     estimating = false;
     prepared = null;
+    lastLoaded = null;
     loadError = '';
     result = null;
     scoring = false;
@@ -1161,16 +1238,29 @@ export function createLandmarksState({
     get loading() {
       return loading;
     },
+    /** Whether the area's map data is loaded, a new clue's kind perhaps not yet: the search runs on it. */
     get ready() {
       return ready;
+    },
+    /** Whether the loaded data holds every kind the clues name. */
+    get complete() {
+      return complete;
+    },
+    /** The loading the search reads, by id, or null: its counts are the tag picker's. */
+    get loadedId() {
+      return loadedNow?.id ?? null;
+    },
+    /** The clues, elements or things whose kind the loaded data lacks, by id: they wait for the next load. */
+    get waiting() {
+      // a vehicle is never loaded: it waits for nothing
+      return ready ? items.filter((one) => !SCALE_ONLY.includes(one.kind) && !loadedNow.kinds.includes(one.kind)).map((one) => one.id) : [];
     },
     get loadError() {
       return loadError;
     },
     /** The kinds the clues name that the data loaded for this area leaves out. */
     get unloaded() {
-      if (!prepared || !LOADED.has(prepared.state) || prepared.key !== areaKey) return [];
-      return kinds.filter((kind) => !prepared.kinds.includes(kind));
+      return ready ? kinds.filter((kind) => !loadedNow.kinds.includes(kind)) : [];
     },
     /** Whether the loading for this area was stopped, or failed. */
     get stopped() {
@@ -1237,7 +1327,7 @@ export function createLandmarksState({
     },
     /** What the map draws of where the map is thin: only while it is asked for. */
     get coverage() {
-      return coverageOn && ready && coverage?.id === prepared.id ? coverage : null;
+      return coverageOn && ready && coverage?.id === loadedNow.id ? coverage : null;
     },
     get name() {
       return name;
@@ -1248,17 +1338,20 @@ export function createLandmarksState({
     get list() {
       return list;
     },
-    /** The area of the case's newest search, where the map opens while this one has none. */
+    /** The area of the case's newest search, where the map lands while this one has none and no other map tab has looked anywhere. */
     get lastArea() {
       return lastArea;
     },
     /**
-     * Where the map opens while this search has no area: `{ area }`, the case's last one, else `{ view }`,
-     * the camera the other map tabs share while they share one (`mapSync`), else null.
+     * Where the plan's ground is read while this search has no area, in the order the map lands
+     * (`lib/map/sharedView.js` `ledElsewhere`): `{ view }`, where another map tab looks while they share one
+     * camera (`mapSync`), else `{ area }`, the case's last one, else this map's own shared camera, else null.
      */
     openingFor({ mapSync = false, mapView = null } = {}) {
+      const shared = mapSync && Number.isFinite(mapView?.lat) && Number.isFinite(mapView?.lon) ? { view: mapView } : null;
+      if (shared && mapView.by !== 'landmarks') return shared;
       if (lastArea.length >= 3) return { area: lastArea };
-      return mapSync && Number.isFinite(mapView?.lat) && Number.isFinite(mapView?.lon) ? { view: mapView } : null;
+      return shared;
     },
     /** Whether what is on screen differs from what the case keeps of it. */
     get dirty() {
@@ -1456,7 +1549,9 @@ export function createLandmarksState({
     addDrawn({ how, form, stroke, kind = null, tidy = true, tag = null, filter = null, query = null, tolerance = null }) {
       if (mode === 'above') {
         if (above.elements.length >= 60 || form === 'point' || !(stroke?.length >= 2)) return null;
-        const element = newElement(above.elements, { form, stroke, kind, tidy, frame, view: above.view });
+        const made = newElement(above.elements, { form, stroke, kind, tidy, frame, view: above.view, tag, filter, query });
+        // a line's end released near another line of its kind is laid onto it: a T drawn is a T read
+        const element = meetsOthers(made) ? { ...made, trace: { photo: joinedEnds(made.trace.photo, made.kind, above.elements, frame) } } : made;
         editAbove([...above.elements, element]);
         focus = element.id;
         return element;
@@ -1468,6 +1563,42 @@ export function createLandmarksState({
       edit([...clues, clue]);
       focus = clue.id;
       return clue;
+    },
+    /**
+     * What the app found on the frame from above (`POST /api/landmarks/trace` op `find`) added as elements
+     * marked found, in one edit an undo takes back; those still marked found from a reading before go
+     * (`replace`), the analyst's own and those they touched stay. Says how many were added.
+     */
+    addFound(found, { replace = true } = {}) {
+      if (mode !== 'above') return 0;
+      const next = foundElements(above.elements, found, { replace });
+      const added = next.filter((one) => one.found).length;
+      if (!added && next.length === above.elements.length) return 0;
+      editAbove(next);
+      return added;
+    },
+    /**
+     * Where the lines traced from above meet: `[{ id, kind, at, elements, state }]` (`above/junctions.js`),
+     * `at` in shares of the frame. Empty from the ground and in a pattern.
+     */
+    get junctions() {
+      return junctionsNow;
+    },
+    /** A junction pressed: lines read or said to meet only pass, and the other way round; one edit. */
+    sayJunction(id) {
+      const junction = junctionsNow.find((one) => one.id === id);
+      if (!junction || junction.elements.length < 2) return;
+      sayAbove({ junctions: withWord(above.junctions, junction, nextWord(junction.state)) });
+    },
+    /**
+     * A traced line's ends laid onto a line of its kind they were let go within reach of, as a drag ends:
+     * part of the drag's own edit.
+     */
+    joinEnds(id) {
+      const element = above.elements.find((one) => one.id === id);
+      if (mode !== 'above' || element?.form !== 'line') return;
+      const joined = withEndsJoined(element);
+      if (joined !== element) editAbove(above.elements.map((one) => (one.id === id ? joined : one)));
     },
     /** A clicked clue dragged on the photo. */
     moveClue(id, click) {
@@ -1526,7 +1657,7 @@ export function createLandmarksState({
       if (!(clue?.how === 'photo' || clue?.how === 'frame') || !(points?.length >= 2) || (from && clue.trace?.[part] !== from)) return false;
       if (part === 'edge' && !clue.trace?.edge) return false;
       const next = (list) => list.map((one) => (one.id === id ? snappedTo(one, points, part) : one));
-      if (mode === 'above') editAbove(next(above.elements));
+      if (mode === 'above') editAbove(next(above.elements).map((one) => (one.id === id ? withEndsJoined(one) : one)));
       else edit(next(clues));
       return true;
     },
@@ -1734,7 +1865,7 @@ export function createLandmarksState({
     },
     /** Whether the score asked runs a script (a clue or a thing named by a query): it may take a while, and can be stopped. */
     get scoreRunsScripts() {
-      const listed = scoreBody?.clues ?? scoreBody?.items ?? [];
+      const listed = scoreBody?.clues ?? scoreBody?.items ?? scoreBody?.pattern?.elements ?? [];
       return listed.some((one) => Boolean(one?.query));
     },
     score,
@@ -1781,7 +1912,8 @@ export function createLandmarksState({
       camera = cleanCamera(kept?.lens?.eye === 'unknown' ? { ...kept?.camera, eye: 'unknown' } : kept?.camera);
       checks = cleanChecks(kept?.checks);
       mode = ['above', 'pattern'].includes(kept?.mode) ? kept.mode : 'ground';
-      above = cleanAbove(kept?.above);
+      const keptAbove = cleanAbove(kept?.above);
+      above = { ...keptAbove, junctions: saidFor(keptAbove.junctions, keptAbove.elements) };
       together = cleanTogether(kept?.pattern);
       const sides = kept?.above?.frame;
       keptFrame = sides?.width > 0 && sides?.height > 0 ? { width: Math.round(sides.width), height: Math.round(sides.height) } : null;

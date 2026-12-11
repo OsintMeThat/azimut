@@ -35,7 +35,7 @@ from .. import layout
 from ..engine import artifacts as artifact_engine
 from ..engine import renames as rename_engine
 from ..engine import terrain
-from ..engine.landmarks import coverage, data, filters, grid, overpassql, pack, ql, qlrun, score, searches, tags
+from ..engine.landmarks import coverage, data, filters, grid, mlroads, overpassql, pack, ql, qlrun, score, searches, tags
 from ..engine.landmarks import features as feature_engine
 from ..engine.landmarks.score import Camera
 from ..workspace import Case, CaseError
@@ -85,13 +85,14 @@ HORIZON_GIVE = 0.003
 #: of one from above (`landmarks_above.ELEMENTS_MAX`). `SearchIn` holds each mode to its own.
 COUNT_MAX = 100
 #: A search from above keeps its pattern, as the frame pane writes it (characters of JSON): 60 traced
-#: elements of 200 points fit in about a third of it.
+#: elements of 200 points fit in about a third of it, each holding a query of its longest in all of it.
 ABOVE_MAX_CHARS = 1_000_000
 #: The words the lens is kept in, as the photo pane writes them (characters of JSON).
 LENS_MAX_CHARS = 4000
 #: A search's save, read by `server.BulkBodyLimit` before it is parsed: the widest search the
 #: fields allow (30 drawn clues of 200 points with their strokes, 200 checks, 100 corners, 100 places,
-#: a pattern from above of 60 elements of 200 points) is about two thirds of it.
+#: a pattern from above of 60 elements of 200 points) is about two thirds of it, and still fits with a
+#: query of its longest on every clue and element.
 MAX_SEARCH_BODY_BYTES = 2 << 20
 #: A prepared area's id, as `data.prepare` makes it: matched whole, never read as a path.
 PREPARED_ID = r"^[A-Za-z0-9_-]{1,64}$"
@@ -161,10 +162,10 @@ LOAD_TAGS_MAX = 60
 
 class LoadIn(AreaIn):
     """What an area's map data is read for: the area, and what the clues ask of it, given as the clues
-    themselves (`clues`, or a pattern's `pattern`: the kinds, tags and reach are then read off them by the
-    search's own rule) or said outright (`kinds`, `reach_m` in metres, `tags`), or both. No kinds and no
-    clues reads every kind. `prepared`, for an estimate, names the area loaded already, so it says what
-    that one lacks (`lacks`)."""
+    themselves (`clues`, a pattern's `pattern`, or a frame's traced `elements` from above: the kinds, tags and
+    reach are then read off them by the search's own rule) or said outright (`kinds`, `reach_m` in metres,
+    `tags`), or both. No kinds and no clues reads every kind. `prepared`, for an estimate, names the area
+    loaded already, so it says what that one lacks (`lacks`)."""
 
     kinds: Annotated[list[grid.Kind], AfterValidator(_once)] = Field(
         default_factory=list, max_length=len(grid.KINDS),
@@ -178,6 +179,10 @@ class LoadIn(AreaIn):
     #: lenses and heights it will try lay them (none: as far as any search tries).
     laid_with: LaidWithIn | None = None
     pattern: Annotated[dict[str, Any] | None, AfterValidator(lambda value: _together(value))] = None
+    #: A frame's traced elements, as the search from above takes them (`landmarks_above.ElementIn`): their
+    #: kinds, and the tags, filters and queries they are named by.
+    elements: Annotated[list[dict[str, Any]], AfterValidator(lambda value: _traced(value))] = Field(
+        default_factory=list, max_length=COUNT_MAX)
     prepared: str | None = Field(default=None, pattern=PREPARED_ID)
 
     def needs(self) -> dict[str, Any]:
@@ -191,6 +196,17 @@ class LoadIn(AreaIn):
             said["items"] = [ItemIn.model_validate(item).to_item() for item in self.pattern["items"]]
             said["pairs"] = [PairIn.model_validate(pair).to_pair() for pair in self.pattern["pairs"]]
             said["radius_m"] = self.pattern["radius_m"]
+        if self.elements:
+            from ..engine.landmarks.above import SCALE_ONLY
+            from .landmarks_above import ElementIn  # it reads this module
+
+            for element in (ElementIn.model_validate(one) for one in self.elements):
+                if element.off or element.kind in SCALE_ONLY:
+                    continue  # a vehicle gives the scale alone: nothing of it is read off the map
+                said["kinds"].append(element.kind)
+                named = element.named()
+                if named is not None:
+                    said["tags"].append(named)
         return said
 
 
@@ -645,6 +661,16 @@ def _pattern(value: Any) -> Any:
     return value
 
 
+def _traced(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A frame's traced elements a load is asked for, each read by the search from above's own model
+    (`landmarks_above.ElementIn`); kept as they came."""
+    from .landmarks_above import ElementIn  # it reads this module: imported when first asked
+
+    for one in value:
+        ElementIn.model_validate(one)
+    return value
+
+
 def _together(value: Any) -> Any:
     """A pattern as the pattern pane keeps it (`{items, radius_m, pairs}`, items switched off included),
     each part read by the pattern route's own models (`landmarks_pattern`); none while it is being made."""
@@ -933,6 +959,31 @@ def area_features(prepared: Prepared, kind: grid.Kind | None = None,
         raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+#: The most roads seen from space the map's layer draws, and their coordinates, the nearest the area's
+#: middle first: as the things of a kind are capped (`features.FEATURES_MAX`, `POINTS_MAX`).
+SEEN_MAX = feature_engine.FEATURES_MAX
+SEEN_POINTS_MAX = feature_engine.POINTS_MAX
+
+
+@router.get("/landmarks/seen/{prepared}")
+def area_seen(prepared: Prepared) -> dict[str, Any]:
+    """The roads seen from space that the map lacks over a loaded area (`engine/landmarks/mlroads`), as a
+    GeoJSON FeatureCollection the map draws dashed: each with who saw it (`origin`), the nearest first,
+    capped, with `count`, `truncated` and the `credits` to show."""
+    stack = _release(prepared)
+    if stack is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    lines = stack.detected.get("road", [])
+    origins = stack.detected_origin.get("road", [])
+    found = mlroads.geojson(stack.grid, lines, origins, stack.detected_track.get("road", [False] * len(lines)),
+                            SEEN_MAX, SEEN_POINTS_MAX)
+    used = {mlroads.META if origin == mlroads.BOTH else origin for origin in origins}
+    if mlroads.BOTH in origins:
+        used.add(mlroads.MICROSOFT)
+    found["credits"] = [mlroads.CREDITS[who] for who in (mlroads.META, mlroads.MICROSOFT) if who in used]
+    return found
 
 
 class QueryThingIn(BaseModel):

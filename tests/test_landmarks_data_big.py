@@ -50,7 +50,7 @@ def test_the_clues_say_the_kinds_and_the_reach_by_the_search_s_own_rule(served):
     said = data.estimate(world.AREA, clues=[clue])
     expected = score.reach_of([clue], scale=getattr(score, "SCALE_MOST", 1.0))
     assert said["reach_m"] == pytest.approx(min(max(expected, data.REACH_MIN_M), data.FAR_MARGIN_M))
-    assert set(said["sources"]) == {"openstreetmap", "worldcover"}
+    assert set(said["sources"]) == {"openstreetmap", "worldcover", "meta_roads"}
     items = [pattern.Item("a", "tower")]
     said = data.estimate(world.AREA, items=items, radius_m=250.0)
     assert said["reach_m"] == pytest.approx(max(pattern.reach_of(250.0), data.REACH_MIN_M))
@@ -61,7 +61,8 @@ def test_the_clues_say_the_kinds_and_the_reach_by_the_search_s_own_rule(served):
 
 def test_heavy_sources_are_read_only_for_the_clues_that_need_them(served):
     roads = data.estimate(world.AREA, ["road", "rail"])
-    assert set(roads["sources"]) == {"openstreetmap", "worldcover"}
+    assert set(roads["sources"]) == {"openstreetmap", "worldcover", "meta_roads"}
+    assert set(data.estimate(world.AREA, ["rail"])["sources"]) == {"openstreetmap", "worldcover"}
     built = data.estimate(world.AREA, ["road", "buildings"])
     assert built["sources"]["overture"]["megabytes"] > 0
     assert built["megabytes"] == pytest.approx(sum(s["megabytes"] for s in built["sources"].values()), abs=0.2)

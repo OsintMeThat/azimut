@@ -686,6 +686,32 @@ describe('a search from above', () => {
     expect(buttons('Lay the plan here')).toHaveLength(0);
   });
 
+  it('says on a spot which junctions of the trace the map has there, and what more holds against it', () => {
+    const lines = [{ id: 'e1', kind: 'road', shape: { kind: 'line', points: [[0.1, 0.5], [0.9, 0.5]] } }, { id: 'e4', kind: 'road', shape: { kind: 'line', points: [[0.5, 0.1], [0.5, 0.9]] } }];
+    const junctioned = {
+      ...ABOVE,
+      junctions: [{ id: 'e1+e4', kind: 'cross', at: [0.5, 0.5], elements: ['e1', 'e4'] }],
+      spots: [spot({ junctions: { found: 1, of: 1, each: [{ id: 'e1+e4', state: 'found' }] }, against_more: 1, untraced: { roads_m: 120, buildings: 3 } })],
+    };
+    show({ result: junctioned, clues: lines, selected: 's:0' });
+    expect(document.querySelector('.sc-head strong').textContent).toBe('Top faces 212° SW · 1.4 m/px (≈ 180 m high) · 2 of 2 found · 1 of 1 junction found');
+    const rows = [...document.querySelectorAll('.sc-body .sc-clues li')];
+    expect(rows.at(-1).querySelector('.sc-name').textContent).toBe('Crossroads of the first road and the second road');
+    expect(rows.at(-1).classList.contains('found')).toBe(true);
+    expect(document.querySelector('.sc-untraced').textContent).toBe('Untraced on the map here: 120 m of road, 3 buildings');
+  });
+
+  it('lists a vehicle traced at a spot as giving the scale, quietly', () => {
+    const withCar = [...ELEMENTS, { id: 'e4', kind: 'vehicle', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.52, 0.5], [0.52, 0.51]] } }];
+    show({ result: { ...ABOVE, says: ['The buildings and vehicles traced narrow it.'] }, clues: withCar, selected: 's:0' });
+    const row = [...document.querySelectorAll('.sc-body .sc-clues li')].at(-1);
+    expect(row.querySelector('.sc-name').textContent).toBe('The vehicle');
+    expect(row.querySelector('small').textContent).toBe('Gives the scale');
+    expect(row.querySelector('.sc-mark').getAttribute('aria-label')).toBe('Gives the scale');
+    expect(row.querySelector('.sc-mark').textContent.trim()).toBe('–');
+    expect(text()).toContain('The buildings and vehicles traced narrow it.');
+  });
+
   it('looks closer at the best spots, and at one, whatever the map can tell', () => {
     show({ result: ABOVE, clues: ELEMENTS, onlookcloser });
     document.querySelector('.lr-closer').click();

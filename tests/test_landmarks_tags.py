@@ -327,6 +327,31 @@ def test_the_map_shows_a_tag_s_things_with_their_names(served, monkeypatch):
     assert wanting["count"] == 0 and wanting["note"].startswith("Masts aren't in the map tiles")
 
 
+#: A track winding east-west across the area, 6 m either side of its line every 40 m (about 0.00036° apart).
+WINDING = [(13.6035 + (0.000054 if i % 2 else -0.000054), 44.0010 + 0.00036 * i) for i in range(20)]
+
+
+def test_the_map_shows_a_winding_road_as_the_tiles_hold_it(served, monkeypatch):
+    """A road bending every 40 m is drawn through its bends, not as one straight chord: only points within a
+    metre or so of a straight line between their neighbours are left out."""
+
+    def winding(z: int, x: int, y: int) -> bytes:
+        roads = mvt.Layer("transportation")
+        world._line(roads, WINDING, (z, x, y), {"class": "track"})
+        return mvt.encode([roads])
+
+    monkeypatch.setattr(peaks, "fetch_vector_tile", lambda z, x, y: (winding(z, x, y), world.TEMPLATE))
+    prepared, stack = world.built(("road",))
+    world.offline(monkeypatch)
+    roads = features.features(prepared, stack, kind="road")
+    assert roads["count"] >= 1 and not roads["truncated"]
+    drawn = [np.asarray(f["geometry"]["coordinates"]) for f in roads["features"]]
+    middle = [(lat, lon) for lat, lon in WINDING[1:-1]]
+    kept = sum(1 for lat, lon in middle
+               if any(np.hypot(line[:, 1] - lat, line[:, 0] - lon).min() < 0.00001 for line in drawn))
+    assert kept == len(middle), f"{kept} of {len(middle)} bends kept"
+
+
 def test_the_map_shows_the_nearest_first_under_its_caps(served, monkeypatch):
     prepared, stack = world.built()
     world.offline(monkeypatch)

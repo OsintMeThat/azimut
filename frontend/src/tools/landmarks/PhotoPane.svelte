@@ -11,8 +11,10 @@
    *
    * What is drawn here lands on the plan through the camera: the horizon (level when none is said) and
    * the eye's height, chosen under the plan with the lens. What is drawn on the plan shows here where it is
-   * in view, dashed. A clue is pressed to pick it and dragged to move it, its corners dragged one by one;
-   * Delete takes the one picked away and a double click changes its kind.
+   * in view, dashed. A clue is pressed to pick it and dragged to move it, its corners dragged one by one, a
+   * corner added by dragging the ghost between two and taken away by a double click on it; Delete takes the
+   * one picked away and a double click on it asks what it is (ItemPicker: its kind, a tag, a filter, a
+   * script), the same from above.
    *
    * A picture in the case is read by the app itself (lib/landmarks/trace.js, OpenCV on this machine): with
    * the magnet on, a stroke is laid on the edge it follows once drawn, an edit of its own that Ctrl+Z
@@ -22,7 +24,9 @@
    *
    * From above (`search.mode`), the frame is a map: its roads, rail and water are traced as lines, a
    * line's width dragged by its handle, its houses, fields and woods as outlines; the app may suggest
-   * light tracks, kept one by one. The switch between the two is the bar's (DrawBar).
+   * light tracks, kept one by one, or find everything at once (Find everything: the frame reader, a model
+   * downloaded on a press, else colour), each thing it found marked so until the analyst touches it. The
+   * switch between the two is the bar's (DrawBar).
    *
    * The wheel looks closer about the pointer and a drag moves the photo once closer, with no tool out
    * or with the middle button; 0 fits it again. A video is read at one moment, chosen with the slider
@@ -32,18 +36,21 @@
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import KindPicker from './KindPicker.svelte';
+  import ItemPicker from './ItemPicker.svelte';
   import Seg from './Seg.svelte';
   import { api } from '../../lib/api.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { frameBlob } from '../../lib/landmarks/api.js';
-  import { canBeSure, isDrawn, kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
-  import { drawnText, elementText, kindsFor, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
+  import { isDrawn, kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
+  import { drawnText, elementText, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
   import { HORIZON_NOTES, horizonAt as levelAt, horizonFromEdges, horizonFromLine, shapeOnPhoto, toGround, toPhoto } from '../../lib/landmarks/sketch/ground.js';
-  import { createTracer, magnetic, snapKeepsBends, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
+  import { acrossOf, createTracer, foundText, magnetic, offersReader, readerProgress, readerTitle, snapKeepsBends, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
   import { itemName, namedOf } from '../../lib/landmarks/named.js';
   import { moveShape } from '../../lib/landmarks/sketch/edit.js';
   import { offsetLine, roadBand } from '../../lib/landmarks/sketch/line.js';
+  import { junctionTitle } from '../../lib/landmarks/above/junctions.js';
+  import { CORNER_TITLE, crowded, doubleClickOn, GHOST_TITLE, ghostsOf, pressedOn, recentPress, withCorner, withoutCorner } from '../../lib/landmarks/corners.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -140,6 +147,96 @@
     suggested = said?.suggestions ?? [];
     traceNote = suggested.length ? `${suggested.length} track${suggested.length === 1 ? '' : 's'} seen: click one to keep it.` : (said?.says ?? 'No track seen here.');
   }
+
+  /** The frame reader as the last reading said it (`{ state, megabytes, progress, reason }`), and whether to offer it. */
+  let reader = $state.raw(null);
+  let offerReader = $state(false);
+  let finding = $state(false);
+  let readerTimer = null;
+  /** The pane closed: nothing answered after that touches the search. */
+  let closed = false;
+  /** Each wait on the reader's download, so one stopped or replaced lets its answer go. */
+  let watchSeq = 0;
+
+  /**
+   * Everything the frame shows, found by the app and added as traces marked found, in one edit. An answer
+   * for a frame no longer shown (another picture, moment or case, the mode left) is let go.
+   */
+  async function findEverything() {
+    if (!target || finding || closed) return;
+    const asked = target;
+    const key = JSON.stringify(asked);
+    finding = true;
+    traceNote = 'Reading the frame…';
+    const said = await tracer.find(asked, { acrossM: acrossOf(search.pattern) });
+    if (closed) return;
+    finding = false;
+    if (JSON.stringify(target) !== key || !aboveMode) {
+      traceNote = '';
+      return;
+    }
+    if (said?.reader) reader = said.reader;
+    if (!said || said.failed || !Array.isArray(said.found)) {
+      traceNote = said?.says ?? 'The frame could not be read.';
+      return;
+    }
+    offerReader = offersReader(said, reader);
+    traceNote = foundText(said, search.addFound(said.found));
+  }
+
+  /** The frame reader downloaded on a press, its progress said; once in, the frame is read again with it. */
+  async function getReader() {
+    offerReader = false;
+    const said = await tracer.reader.download();
+    if (closed) return;
+    if (said?.failed) {
+      traceNote = said.says;
+      offerReader = true;
+      return;
+    }
+    reader = said;
+    watchReader();
+  }
+
+  /** The reader's download stopped on a press: what came in is thrown away. */
+  async function stopReader() {
+    clearTimeout(readerTimer);
+    watchSeq += 1;
+    const said = await tracer.reader.stop();
+    if (closed) return;
+    reader = said?.failed ? null : said;
+    traceNote = 'Download stopped.';
+    offerReader = true;
+  }
+
+  /** Follows the download once a second until it is in (the frame is then read again), failed or stopped. */
+  function watchReader() {
+    clearTimeout(readerTimer);
+    if (closed) return;
+    const mine = ++watchSeq;
+    if (reader?.state === 'downloading') {
+      traceNote = readerProgress(reader);
+      readerTimer = setTimeout(async () => {
+        const now = await tracer.reader.get();
+        if (closed || mine !== watchSeq) return;
+        if (now?.failed) {
+          traceNote = `The download's progress could not be read: ${now.says}`;
+          return;
+        }
+        reader = now;
+        watchReader();
+      }, 1000);
+    } else if (reader?.state === 'kept') {
+      void findEverything();
+    } else if (reader?.state === 'failed') {
+      traceNote = reader.reason ?? 'The frame reader could not be downloaded.';
+      offerReader = true;
+    }
+  }
+  onDestroy(() => {
+    closed = true;
+    clearTimeout(readerTimer);
+  });
 
   /** A suggested track kept: a road of the frame, as the app saw it. */
   function keepTrack(index) {
@@ -489,8 +586,16 @@
     const p = toPhotoAt(at.x, at.y);
     asking = null;
     traceNote = '';
+    // what a double click is about: the browser may aim it at the pane holding the pointer
+    lastPress = clicking ? null : pressedOn(event.target);
     if (event.button === 1) {
       press = { pan: true, from: at, start: { ...pan }, moved: false };
+      return;
+    }
+    // a junction pressed: the two lines meet, or only pass
+    const junction = event.target?.closest?.('[data-junction]');
+    if (junction) {
+      search.sayJunction(junction.getAttribute('data-junction'));
       return;
     }
     const track = event.target?.closest?.('[data-suggest]');
@@ -499,6 +604,15 @@
       return;
     }
     const handle = event.target?.closest?.('[data-handle]');
+    if (handle?.getAttribute('data-handle') === 'ghost') {
+      // a corner put where the ghost stood, then dragged: one edit
+      const id = handle.getAttribute('data-clue');
+      const after = Number(handle.getAttribute('data-index'));
+      search.beginGesture();
+      if (addCornerAt(id, after, p)) press = { handle: 'corner', id, index: after + 1, from: at, start: horizon };
+      else search.endGesture();
+      return;
+    }
     if (handle) {
       search.beginGesture();
       press = { handle: handle.getAttribute('data-handle'), id: handle.getAttribute('data-clue'), index: Number(handle.getAttribute('data-index')), from: at, start: horizon };
@@ -642,6 +756,8 @@
     const at = local(event);
     const p = toPhotoAt(at.x, at.y);
     if (was.handle || was.drag || was.move || was.ground) {
+      // from above, a line's end let go near another line after a drag is laid onto it, part of the drag's edit
+      if (aboveMode && was.moved && (was.handle === 'corner' || was.move)) search.joinEnds(was.move ?? was.id);
       search.endGesture();
       return;
     }
@@ -733,46 +849,68 @@
       finishClicking(event.altKey);
       return;
     }
-    const marker = event.target?.closest?.('[data-clue]');
-    if (!marker) return;
+    const on = doubleClickOn(pressedOn(event.target) ?? recentPress(lastPress));
+    lastPress = null;
+    if (!on) return;
+    if (on.remove) return void removeCorner(on.remove, on.index);
     const at = local(event);
-    asking = { x: at.x, y: at.y, change: marker.getAttribute('data-clue') };
+    search.setFocus(on.ask);
+    asking = { x: at.x, y: at.y, change: on.ask };
   }
 
-  /** A kind picked: the clue asked about takes it (and lets a tag it named go), or a new one is put where it was clicked. */
+  /** What the last press landed on, for the double click that may follow it. */
+  let lastPress = null;
+
+  /** A corner put after the `after`th of a drawn clue, where the pointer is: on the photo, or on the ground for one set on the plan. */
+  function addCornerAt(id, after, p) {
+    const clue = clueById(id);
+    if (clue?.how === 'photo' || clue?.how === 'frame') {
+      search.retrace(id, withCorner(clue.trace.photo, after, [p.u, p.v]));
+      return true;
+    }
+    if (clue?.how === 'plan' && clue.shape) {
+      const ground = toGround(p, view);
+      if (ground.at !== 'ground') return false;
+      search.reshape(id, withCorner(clue.shape.points, after, ground.point));
+      return true;
+    }
+    return false;
+  }
+
+  /** A drawn clue's corner taken away, while it keeps its fewest. */
+  function removeCorner(id, index) {
+    const clue = clueById(id);
+    if (clue?.how === 'photo' || clue?.how === 'frame') {
+      const left = withoutCorner(clue.trace.photo, index, clue.form);
+      if (left) search.retrace(id, left);
+    } else if (clue?.how === 'plan' && clue.shape) {
+      const left = withoutCorner(clue.shape.points, index, clue.shape.kind);
+      if (left) search.reshape(id, left);
+    }
+  }
+
+  /** A kind picked where the photo was clicked: a new clue there, an OpenStreetMap tag, a filter or a query named with it. */
   function picked(kind, named = {}) {
     const was = asking;
     asking = null;
-    if (!was) return;
-    if (was.change) {
-      search.updateClue(was.change, { kind, tag: null, ...named, ...(canBeSure(kind) ? {} : { sure: false }) });
-      search.setFocus(was.change);
-    } else search.addClue(kind, { click: was.click, ...named });
+    if (!was?.click) return;
+    search.addClue(kind, { click: was.click, ...named });
     box?.focus?.({ preventScroll: true });
   }
 
-  /** An OpenStreetMap tag, a filter or a script picked: the clue names it, under the kind it falls in. */
-  function pickedTag(entry) {
-    const clue = asking?.change ? clueById(asking.change) : null;
-    picked(kindForTag(entry, clue?.kind ?? null, clue?.form ?? clue?.shape?.kind ?? 'point'), namedOf(entry));
-  }
-
-  /** The script editor opened for the clue asked about, or the one clicked: Use as a thing names it by the query. */
+  /** The script editor opened for the point clicked: Use as a thing puts a clue there named by the query. */
   function scriptFor() {
     const was = asking;
     asking = null;
-    if (!was) return;
-    const clue = was.change ? clueById(was.change) : null;
-    // a clue named by a script opens on it, in Free
-    search.openScript({
-      query: clue?.query ?? '',
-      kind: clue?.kind ?? null,
-      onuse: ({ kind, query }) => (was.change ? search.updateClue(was.change, { kind, query }) : search.addClue(kind, { click: was.click, query })),
-    });
+    if (!was?.click) return;
+    search.openScript({ query: '', kind: null, onuse: ({ kind, query }) => search.addClue(kind, { click: was.click, query }) });
   }
 
-  /** The clue the picker asks about, and its form, for the tags its geometry takes. */
-  const askedClue = $derived(asking?.change ? clueById(asking.change) : null);
+  /** The picker on a clue asked about closed: the photo takes the keys again. */
+  function askedDone() {
+    asking = null;
+    box?.focus?.({ preventScroll: true });
+  }
 
   function onKey(event) {
     if (event.target?.closest?.('input, select, textarea')) return;
@@ -816,15 +954,19 @@
     return { fill: band ? onPhoto(band) : [], edges };
   }
 
-  /** Corners of a trace shown as handles: a trace drawn by hand with many points has none, it moves whole. */
-  const CORNERS_MAX = 16;
-  /** Two corners closer than this on screen, pixels, are too tight to grab one by one: the shape moves whole. */
-  const CORNERS_APART = 14;
-  /** A trace's corners as handles, while they are few and far enough apart to grab one by one. */
-  function cornersOf(pts) {
-    if (pts.length > CORNERS_MAX || pts.length < 2) return [];
-    const tight = pts.slice(1).some((p, i) => Math.hypot(p.x - pts[i].x, p.y - pts[i].y) < CORNERS_APART);
-    return tight ? [] : pts.map((p, index) => ({ ...p, index }));
+  /**
+   * A trace's corners as handles, every one of them, crowded ones small so the shape shows through; and the
+   * ghosts between them a corner is added from. `pts` are its corners on screen, null for one out of sight.
+   */
+  const NO_HANDLES = Object.freeze({ corners: [], ghosts: [] });
+
+  /** From above: the junctions of the lines traced, where the photo shows them (`above/junctions.js`). */
+  const JUNCTION_MARK = { T: 'T', Y: 'Y', cross: '+' };
+  const junctionDots = $derived(aboveMode && rect ? search.junctions.map((one) => ({ ...one, ...toScreen({ u: one.at[0], v: one.at[1] }) })) : []);
+  function cornersOf(pts, closed) {
+    if (pts.filter(Boolean).length < 2) return { corners: [], ghosts: [] };
+    const small = crowded(pts);
+    return { corners: pts.map((p, index) => (p ? { ...p, index, small } : null)).filter(Boolean), ghosts: ghostsOf(pts, closed) };
   }
 
   /**
@@ -840,33 +982,34 @@
         // traced from above: the frame is the map, nothing is laid on the ground
         const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
         const label = startOf(pts, clue.form === 'polygon');
-        const corners = cornersOf(pts);
+        const handles = clue.id === search.focus ? cornersOf(pts, clue.form === 'polygon') : NO_HANDLES;
         const band = clue.form === 'line' && clue.width > 0 ? clue.width * rect.w : 0;
-        out.push({ ...one, form: clue.form, pts, edge: null, read: [], corners, label, from: 'photo', sky: false, band, widthAt: clue.form === 'line' ? widthHandle(pts, band) : null });
+        out.push({ ...one, form: clue.form, pts, edge: null, read: [], ...handles, label, from: 'photo', sky: false, band, widthAt: clue.form === 'line' ? widthHandle(pts, band) : null });
       } else if (clue.how === 'photo' && clue.trace?.photo) {
         const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
         const label = startOf(pts, clue.form === 'polygon');
         const shape = search.shapeOf(clue);
         const read = clue.id === search.focus ? onPhoto(shape) : [];
-        const corners = cornersOf(pts);
+        // a clicked clue drawn as a point has no corners to edit
+        const handles = clue.id === search.focus && clue.form !== 'point' ? cornersOf(pts, clue.form === 'polygon') : NO_HANDLES;
         const edge = clue.trace.edge?.map(([u, v]) => toScreen({ u, v })) ?? null;
-        out.push({ ...one, form: clue.form, pts, edge, read, corners, label, from: 'photo', sky: !shape, surface: surfaceOf(clue, shape) });
+        out.push({ ...one, form: clue.form, pts, edge, read, ...handles, label, from: 'photo', sky: !shape, surface: surfaceOf(clue, shape) });
       } else if (clue.how === 'plan' && clue.shape) {
         const form = clue.shape.kind;
         const runs = onPhoto(clue.shape);
         if (!runs.length) continue;
         if (form === 'point') {
           const at = runs[0].pts[0];
-          if (at.x >= rect.x && at.x <= rect.x + rect.w && at.y >= rect.y && at.y <= rect.y + rect.h) out.push({ ...one, form, pts: [at], runs: [], corners: [], label: at, from: 'plan' });
+          if (at.x >= rect.x && at.x <= rect.x + rect.w && at.y >= rect.y && at.y <= rect.y + rect.h) out.push({ ...one, form, pts: [at], runs: [], ...NO_HANDLES, label: at, from: 'plan' });
           continue;
         }
-        const corners = clue.shape.points
-          .map((point, index) => {
-            const q = toPhoto(point, view);
-            return q.visible && q.inFrame ? { ...toScreen(q), index } : null;
-          })
-          .filter(Boolean);
-        out.push({ ...one, form, runs, corners, label: corners[0] ?? runs[0].pts[0], from: 'plan', surface: surfaceOf(clue, clue.shape) });
+        // its corners where the photo sees them; a side with a corner out of sight has no ghost
+        const seen = clue.shape.points.map((point) => {
+          const q = toPhoto(point, view);
+          return q.visible && q.inFrame ? toScreen(q) : null;
+        });
+        const handles = clue.id === search.focus ? cornersOf(seen, form === 'polygon') : NO_HANDLES;
+        out.push({ ...one, form, runs, ...handles, label: seen.find(Boolean) ?? runs[0].pts[0], from: 'plan', surface: surfaceOf(clue, clue.shape) });
       }
     }
     return out;
@@ -916,7 +1059,30 @@
     }
     return one.label;
   });
-  const askingHeading = $derived(asking?.change ? 'What is it?' : 'What is here?');
+  /**
+   * Where the picked clue's tag stands beside its anchor: `{ flip, shift }`, left of it when flipped, and
+   * moved up or down by `shift` pixels. A line's tag goes the other way from where the line runs from its
+   * start, room allowing; where it must lie the way a level line runs, it moves off the line, so its first
+   * corners and the ghost between them stay in reach.
+   */
+  const TAG_OFF = 26;
+  const tagAt = $derived.by(() => {
+    if (!focusAt) return { flip: false, shift: 0 };
+    const roomLeft = focusAt.x > 220;
+    const roomRight = focusAt.x < width - 240;
+    const one = focused?.clue.how === 'click' ? null : drawn.find((item) => item.clue.id === focused?.clue.id);
+    const mid = one?.form === 'line' && one.pts?.length > 1 ? one.pts[Math.floor(one.pts.length / 2)] : null;
+    const [dx, dy] = mid ? [mid.x - focusAt.x, mid.y - focusAt.y] : [0, 0];
+    const flip = dx > 4 ? roomLeft || !roomRight : dx < -4 ? !roomRight && roomLeft : !roomRight && focusAt.x > width / 2;
+    // the tag lies the way the line runs, and the line runs level: off the line, the other way from its slope,
+    // clear of the tool's pill at the top and of the photo's foot
+    const over = mid && Math.abs(dx) >= Math.abs(dy) && (flip ? dx < 0 : dx > 0);
+    if (!over) return { flip, shift: 0 };
+    const up = focusAt.y - TAG_OFF > 80;
+    const down = focusAt.y + TAG_OFF < height - 30;
+    return { flip, shift: (dy >= 0 ? up || !down : !down && up) ? -TAG_OFF : TAG_OFF };
+  });
+
   const line = (pts) => pts.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
 
   const hint = $derived(
@@ -1097,6 +1263,14 @@
             </g>
           {/each}
         </g>
+        <!-- from above: where the traced lines meet, each pressed to say they meet or only pass -->
+        {#each junctionDots as dot (dot.id)}
+          <g class="lm-junction {dot.state}" class:pressable={dot.elements.length >= 2} data-junction={dot.elements.length >= 2 ? dot.id : null} transform="translate({fmt(dot.x)} {fmt(dot.y)})">
+            <circle r={dot.state === 'maybe' ? 5 : 7} />
+            {#if dot.state !== 'maybe'}<text text-anchor="middle" dy="3.3">{dot.state === 'pass' ? '×' : (JUNCTION_MARK[dot.kind] ?? '+')}</text>{/if}
+            <title>{junctionTitle(dot)}</title>
+          </g>
+        {/each}
         {#each suggested as track, index (index)}
           {@const pts = track.points.map(([u, v]) => toScreen({ u, v }))}
           <g class="lm-suggest">
@@ -1111,9 +1285,14 @@
             <text text-anchor="middle" dy="3.6">{one.n}</text>
           </g>
           {#if on}
+            {#each one.ghosts as ghost (ghost.after)}
+              <circle class="lm-ghost" data-handle="ghost" data-clue={one.clue.id} data-index={ghost.after} cx={ghost.x} cy={ghost.y} r="4" style:--kind={one.kind?.colour}>
+                <title>{GHOST_TITLE}</title>
+              </circle>
+            {/each}
             {#each one.corners as corner (corner.index)}
-              <circle class="lm-handle" data-handle="corner" data-clue={one.clue.id} data-index={corner.index} cx={corner.x} cy={corner.y} r="5" style:--kind={one.kind?.colour}>
-                <title>Drag this corner</title>
+              <circle class="lm-handle" class:small={corner.small} data-handle="corner" data-clue={one.clue.id} data-index={corner.index} cx={corner.x} cy={corner.y} r={corner.small ? 3 : 5} style:--kind={one.kind?.colour}>
+                <title>{CORNER_TITLE}</title>
               </circle>
             {/each}
             {#if one.widthAt}
@@ -1154,12 +1333,12 @@
     {/if}
 
     {#if focused && focusAt && !asking}
-      {@const flip = focusAt.x > width - 240 && focusAt.x > width / 2}
+      {@const flip = tagAt.flip}
       <div
         class="lm-tag"
         class:flip
         style:left="{focusAt.x}px"
-        style:top="{Math.min(height - 18, Math.max(18, focusAt.y))}px"
+        style:top="{Math.min(height - 18, Math.max(18, focusAt.y + tagAt.shift))}px"
         style:max-width="{Math.max(150, (flip ? focusAt.x : width - focusAt.x) - 30)}px"
         style:--kind={focused.kind?.colour}
       >
@@ -1208,7 +1387,7 @@
       {/if}
     {/each}
 
-    {#if hint || edgeNote || traceNote}
+    {#if hint || edgeNote || traceNote || aboveMode}
       <div class="lm-tool-hint" class:warn={Boolean(edgeNote)}>
         {#if toolIcon && !edgeNote && !traceNote}<span class="lm-tool-hint-icon"><Icon name={toolIcon} size={13} /></span>{/if}
         <span role="status">{edgeNote || traceNote || hint}</span>
@@ -1238,6 +1417,19 @@
           <button type="button" disabled={!target} title={target ? 'Show the light tracks the app sees on the frame' : 'Only a picture in the case can be read'} onclick={() => void suggestTracks()}
             ><Icon name="wand" size={12} />Suggest tracks</button
           >
+        {/if}
+        {#if aboveMode && !clicking}
+          <button
+            type="button"
+            disabled={!target || finding}
+            title={target ? 'Trace the roads, tracks, buildings, trees and water the app sees on the frame' : 'Only a picture in the case can be read'}
+            onclick={() => void findEverything()}><Icon name="wand" size={12} />Find everything</button
+          >
+          {#if offerReader && reader}
+            <button type="button" title={readerTitle(reader)} onclick={() => void getReader()}><Icon name="download" size={12} />Get the reader</button>
+          {:else if reader?.state === 'downloading'}
+            <button type="button" title="Stop the download: what came in is thrown away" onclick={() => void stopReader()}><Icon name="x" size={12} />Stop</button>
+          {/if}
         {/if}
         {#if tool === 'horizon' && !edgeNote}
           <button
@@ -1272,26 +1464,25 @@
   {/if}
 </div>
 <!-- the picker stands outside the photo, which clips what passes its edge, so it may run over the plan -->
-{#if picture && asking}
+{#if picture && asking?.change}
+  <ItemPicker {search} id={asking?.change} x={asking.x} y={asking.y} {width} {height} onclose={askedDone} />
+{:else if picture && asking}
   <KindPicker
     bounded={false}
     x={asking.x}
     y={asking.y}
     {width}
     {height}
-    heading={askingHeading}
-    current={askedClue?.kind ?? null}
-    currentTag={askedClue?.tag ?? null}
-    only={aboveMode && asking.change ? kindsFor(askedClue?.form ?? 'line') : null}
-    tags={!aboveMode}
-    form={askedClue ? (askedClue.form ?? askedClue.shape?.kind ?? 'point') : 'point'}
-    prepared={search.ready ? search.prepared.id : null}
+    heading="What is here?"
+    tags
+    form="point"
+    prepared={search.loadedId}
     onpick={(kind) => picked(kind)}
-    onpicktag={pickedTag}
+    onpicktag={(entry) => picked(kindForTag(entry, null, 'point'), namedOf(entry))}
     onclose={() => (asking = null)}
-    search={aboveMode ? null : search}
-    fromQuery={aboveMode ? [] : search.queryThings}
-    onscript={aboveMode ? null : scriptFor}
+    {search}
+    fromQuery={search.queryThings}
+    onscript={scriptFor}
   />
 {/if}
 {#if picture?.kind === 'video'}
@@ -1555,6 +1746,49 @@
   .lm-handle:hover {
     r: 7;
   }
+  .lm-handle.small:hover {
+    r: 5;
+  }
+  /* between two corners: dragged, it becomes one */
+  /* where traced lines meet: a T, a Y, a crossroads; one said to only pass struck through, one that may be faint */
+  .lm-junction circle {
+    fill: #0d1014;
+    stroke: #f4f1ea;
+    stroke-width: 1.5;
+  }
+  .lm-junction text {
+    fill: #f4f1ea;
+    font-size: 9.5px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  .lm-junction.pressable {
+    cursor: pointer;
+  }
+  .lm-junction.meet circle {
+    stroke: var(--accent);
+    stroke-width: 2.25;
+  }
+  .lm-junction.pass circle {
+    stroke-dasharray: 2 2;
+    opacity: 0.8;
+  }
+  .lm-junction.maybe circle {
+    fill: transparent;
+    stroke-dasharray: 2 2;
+    opacity: 0.85;
+  }
+  .lm-ghost {
+    fill: color-mix(in srgb, var(--kind, var(--accent)) 35%, #0b0d10);
+    stroke: #fff;
+    stroke-width: 1.25;
+    opacity: 0.75;
+    cursor: copy;
+    transition: opacity var(--motion-hover) var(--ease);
+  }
+  .lm-ghost:hover {
+    opacity: 1;
+  }
   .lm-width-arm {
     stroke: var(--kind);
     stroke-width: 1.25;
@@ -1635,6 +1869,13 @@
   }
   .lm-tag.flip {
     transform: translate(calc(-100% - 18px), -50%);
+  }
+  /* only its button takes a press: the words beside it let the stroke under them be grabbed */
+  .lm-tag {
+    pointer-events: none;
+  }
+  .lm-tag-kind {
+    pointer-events: auto;
   }
   .lm-tag-kind {
     display: inline-flex;

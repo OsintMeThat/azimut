@@ -10,6 +10,11 @@ import {
   aboveHeatAt,
   aboveHeatPixels,
   aboveTitle,
+  heightWords,
+  untracedLine,
+  junctionLines,
+  junctionShapes,
+  unmatchedLines,
   decodeAboveHeat,
   droppedLine,
   elementLines,
@@ -157,6 +162,21 @@ describe('a spot from above', () => {
     expect(aboveTitle({ found: 1, of: 2 })).toBe('1 of 2 found');
   });
 
+  it('gives the height as a range, with the lenses a typed height leaves, when the lens was not said', () => {
+    // never one height read off a lens nobody said: the heights the usual lenses give, and the lenses a typed height implies
+    const unsaid = { ...SPOT, metres_per_px: 0.14, height_m: null, height_range_m: [200, 300], lens_range_deg: [61.4, 84.6] };
+    expect(aboveTitle(unsaid)).toBe('Top faces 212° SW · 0.14 m/px (200–300 m high, lens 61–85°) · 2 of 3 found');
+    expect(heightWords({ height_range_m: [95, 140] })).toBe('95–140 m high');
+    expect(heightWords({ height_range_m: [1200, 1800] })).toBe('1.2–1.8 km high');
+    expect(heightWords({ height_range_m: [100, 150], lens_range_deg: [70, 70.2] })).toBe('100–150 m high, lens 70°');
+    expect(heightWords({ height_m: null, height_range_m: null })).toBe('');
+    expect(aboveTitle({ ...SPOT, height_m: null })).toBe('Top faces 212° SW · 1.4 m/px · 2 of 3 found');
+    // the junctions traced and found there, when some were traced
+    expect(aboveTitle({ ...SPOT, junctions: { found: 1, of: 2 } })).toBe('Top faces 212° SW · 1.4 m/px (≈ 180 m high) · 2 of 3 found · 1 of 2 junctions found');
+    expect(aboveTitle({ ...SPOT, junctions: { found: 1, of: 1 } })).toMatch(/1 of 1 junction found$/);
+    expect(aboveTitle({ ...SPOT, junctions: { found: 0, of: 0 } })).not.toMatch(/junction/);
+  });
+
   it('says a pixel in the analyst’s units', () => {
     expect([0.04, 0.35, 1.44, 12.6].map((m) => pixelWords(m))).toEqual(['4 cm', '0.35 m', '1.4 m', '13 m']);
     expect([0.1, 1.4, 5].map((m) => pixelWords(m, 'imperial'))).toEqual(['4 in', '4.6 ft', '16 ft']);
@@ -191,6 +211,89 @@ describe('a spot from above', () => {
     expect(lines[0].origin).toBe('OpenStreetMap');
     expect(lines[3].why).toBe('Not loaded for this area');
     expect(elementLines(SPOT, ELEMENTS, { dropped: ['e4'] })[3].why).toBe('Past the horizon: left out');
+  });
+
+  it('says a vehicle gives the scale, never that it was lost', () => {
+    const elements = [...ELEMENTS, { id: 'e5', kind: 'vehicle', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.52, 0.5], [0.52, 0.51]] } }];
+    expect(elementLines(SPOT, elements, { unloaded: ['vehicle'] }).at(-1)).toEqual({ id: 'e5', kind: 'vehicle', name: 'The vehicle', state: 'scale', ok: false, why: 'Gives the scale', origin: '' });
+  });
+
+  it('says an element named by a tag the area holds nothing of in the engine’s words', () => {
+    const unmatched = [{ id: 'e4', says: 'Masts aren’t in the map tiles: an OpenStreetMap country pack has them.' }];
+    expect(elementLines(SPOT, ELEMENTS, { unmatched })[3]).toMatchObject({ state: 'out', ok: false, why: unmatched[0].says });
+    expect(unmatchedLines([...unmatched, { id: 'e5', says: unmatched[0].says }, { id: 'e6' }])).toEqual([unmatched[0].says]);
+    expect(unmatchedLines(undefined)).toEqual([]);
+  });
+
+  it('says what is held against a spot past its elements: the map drawn untraced, a junction it lacks', () => {
+    expect(aboveAgainst({ ...SPOT, against: 0, against_more: 1, untraced: { roads_m: 120, buildings: 3 } }, ELEMENTS)).toBe('Against: what the map draws untraced');
+    expect(aboveAgainst({ ...SPOT, against_more: 1, untraced: { roads_m: 0, buildings: 0 }, junctions: { found: 0, of: 1, each: [{ id: 'a+b', state: 'missing' }] } }, ELEMENTS)).toBe(
+      'Against: the first building, a junction it lacks'
+    );
+    expect(aboveAgainst({ ...SPOT, against: 0, against_more: 0 }, ELEMENTS)).toBe('Nothing against');
+  });
+
+  it('says what the map draws there untraced when everything was traced and it counts against the spot', () => {
+    expect(untracedLine({ against_more: 2, untraced: { roads_m: 123, buildings: 14 } })).toBe('Untraced on the map here: 120 m of road, 14 buildings');
+    expect(untracedLine({ against_more: 1, untraced: { roads_m: 0, buildings: 1 } })).toBe('Untraced on the map here: 1 building');
+    expect(untracedLine({ against_more: 1, untraced: { roads_m: 1800, buildings: 0 } }, 'imperial')).toBe('Untraced on the map here: 1.1 mi of road');
+    // nothing more held against it: nothing said
+    expect(untracedLine({ against_more: 0, untraced: { roads_m: 40, buildings: 3 } })).toBe('');
+    expect(untracedLine({ against_more: 1, untraced: { roads_m: 0, buildings: 0 } })).toBe('');
+    expect(untracedLine({})).toBe('');
+  });
+
+  it('lists the junctions after the elements, found or missing, one missing against only when said to meet', () => {
+    const junctions = [
+      { id: 'e1+e3', kind: 'T', at: [0.5, 0.5], elements: ['e1', 'e3'] },
+      { id: 'e1+e4', kind: 'cross', at: [0.2, 0.5], elements: ['e1', 'e4'], said: true },
+      { id: 'e1+e5', kind: 'Y', at: [0.8, 0.5], elements: ['e1', 'e5'] },
+    ];
+    const elements = ['e1', 'e3', 'e4', 'e5'].map((id) => ({ id, kind: 'road' }));
+    const spot = { ...SPOT, junctions: { found: 1, of: 3, each: [{ id: 'e1+e3', state: 'found' }, { id: 'e1+e4', state: 'missing' }, { id: 'e1+e5', state: 'missing' }] } };
+    const lines = junctionLines(spot, junctions, elements);
+    expect(lines.map((line) => [line.name, line.state, line.ok])).toEqual([
+      ['T junction of the first road and the second road', 'found', true],
+      ['Crossroads of the first road and the third road', 'against', false],
+      ['Y junction of the first road and the fourth road', 'unknown', false],
+    ]);
+    expect(lines[1].why).toBe('The map has those lines here but they do not meet, and you said they do');
+    expect(lines[2].why).toBe('The map has no junction with those arms here');
+    expect(junctionLines({}, junctions, elements)[0].state).toBe('out');
+  });
+
+  it('keys two junctions a search names alike apart, in the list and on the map', () => {
+    const twice = [
+      { id: 'a+b', kind: 'cross', at: [0.3, 0.5], elements: ['a', 'b'] },
+      { id: 'a+b', kind: 'cross', at: [0.6, 0.5], elements: ['a', 'b'] },
+    ];
+    const ground = [[1000, 0, -500], [0, -750, 375], [0, 0, 1]];
+    expect(junctionLines({}, twice, []).map((line) => line.id)).toEqual(['junction:a+b', 'junction:a+b#2']);
+    expect(junctionShapes({ lat: 45, lon: 6, ground }, twice).map((dot) => dot.id)).toEqual(['junction-a+b', 'junction-a+b#2']);
+  });
+
+  it('marks the junctions at a spot on the map: found filled, missing hollow in the against colour', () => {
+    const ground = [[1000, 0, -500], [0, -750, 375], [0, 0, 1]];
+    const spot = { lat: 45, lon: 6, ground, junctions: { found: 1, of: 2, each: [{ id: 'a+b', state: 'found' }, { id: 'a+c', state: 'missing' }] } };
+    const junctions = [
+      { id: 'a+b', kind: 'T', at: [0.5, 0.5], elements: ['a', 'b'] },
+      { id: 'a+c', kind: 'cross', at: [0.6, 0.5], elements: ['a', 'c'] },
+    ];
+    const dots = junctionShapes(spot, junctions);
+    expect(dots.map((dot) => [dot.id, dot.kind, dot.style.fill])).toEqual([
+      ['junction-a+b', 'dot', '#74e08f'],
+      ['junction-a+c', 'dot', '#0b0d10'],
+    ]);
+    expect(dots[1].style.stroke).toBe('#ff6f61');
+    expect(dots[0].at.lat).toBeCloseTo(45, 6);
+    expect(dots[1].tip).toBe('Crossroads: the map has none here');
+    // laid with the layout
+    expect(layoutShapes(spot, [], junctions).shapes.map((shape) => shape.id)).toEqual(['junction-a+b', 'junction-a+c']);
+  });
+
+  it('takes the engine’s own sentence for an element when it says one, its source after it', () => {
+    const spot = { ...SPOT, elements: [{ id: 'e1', kind: 'road', state: 'found', off_m: 9, why: 'Lies on a road seen from space (Meta), not on the map.', origin: 'Meta' }, ...SPOT.elements.slice(1)] };
+    expect(elementLines(spot, ELEMENTS)[0]).toMatchObject({ why: 'Lies on a road seen from space (Meta), not on the map.', origin: 'Meta', ok: true });
   });
 
   it('takes the best found with nothing against for the spots’ tiers', () => {

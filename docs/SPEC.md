@@ -266,7 +266,7 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
 | **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
-| **Landmarks** (0.3.5) | A Map tab of its own. Draw what a photo shows (roads, buildings, fields, water, a minaret, a tower) on the photo or on a plan seen from above, behind the camera included, or trace a drone frame as a map; draw an area: the map ranks where the camera stood and which way it faced by what contradicts each place, then by what it confirms, so a thing the map lacks never buries the true place. Look closer checks the imagery where each clue should stand. The lens and eye height can be searched, buildings matched by storeys, and Overpass tags, filters and QL run locally. |
+| **Landmarks** (0.3.5) | A Map tab of its own. Draw what a photo shows (roads, buildings, fields, water, a minaret, a tower) on the photo or on a plan seen from above, behind the camera included, or trace a drone frame as a map; draw an area: the map ranks where the camera stood and which way it faced by what contradicts each place, then by what it confirms, so a thing the map lacks never buries the true place. Look closer checks the imagery where each clue should stand. The lens and eye height can be searched, buildings matched by storeys, and Overpass tags, filters and QL run locally. From above, roads seen from space (Meta's and Microsoft's, conflated against OSM as Rapid does) join the map, and Find everything reads the frame itself. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
@@ -333,7 +333,7 @@ stops making sense.
 - **Media in the analyst's half:** a button that looks for media beside `azimut/` and offers to bring them into the case, rather than waiting for them to be moved into `media/` by hand.
 - **Count a statement's independence by origin, not by wrapper:** three collages made from one video are three sources today, and are arguably one. The graph already answers this for a place; changing it for a statement changes a published number.
 - **Free-form montage editor:** consider only if it stays distinct from Geo Proof and the Collage tool.
-- **Fill Landmarks' thin map from space:** Meta and Microsoft's detected roads conflated against OSM as Rapid does, Meta's canopy heights, and a segmenter of our own on Sentinel-2 or imagery the analyst may read (never Esri or Bing tiles).
+- **Fill Landmarks' thin map further:** Meta's canopy heights, and a segmenter of our own on imagery the analyst may read (never Esri or Bing tiles).
 - **Highlight by category in Geo Proof:** paint or lasso an area by hand, one colour per category, with an outline, a light tint, a label and a legend; greying the rest is an option, off by default.
 - **Geographic playback:** step through dated case items on the map instead of showing one fixed Timeline window.
 - **Report, next:** the Azimut credit in the PDF's page footer, not only on its last line.
@@ -681,7 +681,15 @@ stops making sense.
   yes to their size. They are third-party binaries parsed locally (a zip, a
   shapefile, a PMTiles archive, a GeoTIFF), an accepted risk bounded by fixed hosts and readers
   that refuse what they do not know: zip members are written by their stem only,
-  never by their path. Landmarks reads an area's map data only on the analyst's press; an
+  never by their path. Landmarks reads an area's map data only on the analyst's press. Its
+  roads seen from space come with it, for a road clue: Meta's ML roads, range-read from one
+  PMTiles archive on `rapideditor.org` by the reader Overture's tiles use; like every map host, it
+  learns which area is read. Whether an app other than Rapid may read that hosting is not settled
+  (§10), an open risk of the prototype. Microsoft's road detections are read only from a country converted on the disk.
+  The frame reader Find everything uses from above (IGN's FLAIR land-cover network, Etalab 2.0,
+  98 MB) downloads once on a press from `huggingface.co`, over HTTPS and redirected only to Hugging
+  Face's own hosts, checked against a pinned SHA-256; its PyTorch checkpoint is read by an unpickler
+  that knows four names and refuses any other, written as ONNX and run by OpenCV, nothing else kept. An
   OpenStreetMap country pack comes from Geofabrik (`download.geofabrik.de`): its list and
   sizes are read on a press, each pack downloads on a press of its own with its size said
   first, is checked against Geofabrik's checksum, and is parsed locally by a reader that
@@ -801,3 +809,5 @@ stops making sense.
 - Déjà Vu community index: needs infrastructure and moderation; out of scope
   until v5.
 - Name/handle availability: GitHub org/repo `azimut`, x.com handle, domain.
+- Meta's ML roads: may an app other than Rapid range-read the archive `rapideditor.org` hosts? To ask
+  `osm@meta.com` before Landmarks ships.

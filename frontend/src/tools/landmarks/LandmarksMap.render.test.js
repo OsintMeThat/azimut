@@ -10,11 +10,29 @@ import { flushSync, mount, unmount } from 'svelte';
 
 vi.mock('../satellite/MapSurface.svelte', () => import('./MapSurface.stub.svelte'));
 vi.mock('../horizon/MapNavigation.svelte', () => import('../detect/MapSurface.stub.svelte'));
+// what draws the case's layers and saved work needs a real map
+vi.mock('../satellite/AddedLayersOverlay.svelte', () => import('./Overlay.stub.svelte'));
+vi.mock('../satellite/LayerGeometry.svelte', () => import('./Overlay.stub.svelte'));
+vi.mock('../satellite/SavedOverlay.svelte', () => import('./Overlay.stub.svelte'));
+vi.mock('../satellite/PersonalLayerPanel.svelte', () => import('./Overlay.stub.svelte'));
 
-const PROVIDERS = [{ id: 'esri-world-imagery', label: 'Esri World Imagery', imagery: true, max_zoom: 19, tile_size: 256, oversample: 1 }];
+const PROVIDERS = [
+  { id: 'esri-world-imagery', label: 'Esri World Imagery', imagery: true, max_zoom: 19, tile_size: 256, oversample: 1 },
+  { id: 'opentopomap', label: 'OpenTopoMap', imagery: false, max_zoom: 17, tile_size: 256, oversample: 1 },
+  { id: 'mapbox-satellite', label: 'Mapbox Satellite', imagery: true, max_zoom: 22, tile_size: 256, oversample: 1, needs_key: true },
+];
+/** The roads seen from space in the area loaded as `p1`. */
+const SEEN = {
+  type: 'FeatureCollection',
+  features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[6, 45], [6.01, 45.01]] }, properties: { origin: 'both' } }],
+  count: 1,
+  truncated: false,
+  credits: ['Road detections © Microsoft (ODbL)'],
+};
+const ANSWERS = { '/api/satellite/providers': PROVIDERS, '/api/settings': { usage: {}, month: '2026-12' }, '/api/landmarks/seen/p1': SEEN };
 vi.mock('../../lib/api.js', () => ({
   api: {
-    get: vi.fn(async (path) => (path === '/api/satellite/providers' ? PROVIDERS : path === '/api/settings' ? { usage: {}, month: '2026-12' } : {})),
+    get: vi.fn(async (path) => ANSWERS[path] ?? {}),
     post: vi.fn(async () => ({})),
     put: vi.fn(async () => ({})),
     patch: vi.fn(),
@@ -43,10 +61,14 @@ vi.mock('../../lib/landmarks/heat.js', async (original) => {
 
 const { stubMap } = await import('./MapSurface.stub.svelte');
 const { liveProps } = await import('./MapProps.fixture.svelte.js');
-const { uiState } = await import('../../lib/state.svelte.js');
+const { prefs, uiState } = await import('../../lib/state.svelte.js');
+const { api } = await import('../../lib/api.js');
 const { default: LandmarksMap } = await import('./LandmarksMap.svelte');
 const { STATE_COLOURS } = await import('../../lib/landmarks/laid.js');
 const { heatPixels, LOOKS } = await import('../../lib/landmarks/heat.js');
+
+/** Where the fake map looks: (45, 6) at z14 unless a test builds it elsewhere; a jump moves it. */
+let cameraAt = { lat: 45, lon: 6, zoom: 14, bearing: 0 };
 
 /** A flat map 10,000 pixels a degree, (45, 6) in the middle of an 800 × 600 frame, north up. */
 function fakeEngine() {
@@ -75,9 +97,11 @@ function fakeEngine() {
       handlers[name] = handler;
       return () => delete handlers[name];
     }),
-    camera: () => ({ lat: 45, lon: 6, zoom: 14, bearing: 0 }),
+    camera: () => ({ ...cameraAt }),
     getZoom: () => 14,
     setView: vi.fn(),
+    setCamera: vi.fn((next) => (cameraAt = { lat: next.lat, lon: next.lon, zoom: next.zoom, bearing: next.bearing ?? 0 })),
+    maxZoom: () => 19,
     fitBounds: vi.fn(),
     fitPoints: vi.fn(),
     resize: vi.fn(),
@@ -162,6 +186,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   surfaces.length = 0;
   uiState.tool = 'landmarks';
+  uiState.mapView = null;
+  uiState.mapPoint = null;
+  cameraAt = { lat: 45, lon: 6, zoom: 14, bearing: 0 };
+  prefs.mapSync = true;
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -251,31 +280,50 @@ describe('the area', () => {
     expect(onarea).not.toHaveBeenCalled();
   });
 
-  it('opens once with no area of its own: on the case’s last area, else where the other maps look, never the world', () => {
-    const props = showLive({ area: [], opening: { view: { lat: 13.1, lon: 43.8, zoom: 12 } } });
-    expect(engine.setView).toHaveBeenLastCalledWith({ lat: 13.1, lon: 43.8 }, 12);
-    // another map tab moving afterwards does not pull it about
-    engine.setView.mockClear();
-    props.opening = { view: { lat: 1, lon: 2, zoom: 9 } };
-    flushSync();
-    expect(engine.setView).not.toHaveBeenCalled();
-    // the case's last area, read a moment later, takes the place of the view, once
-    props.opening = { area: AREA };
+  it('lands once on the case’s last area while no other map tab has looked anywhere, never on the world', () => {
+    const props = showLive({ area: [] });
+    expect(engine.fitBounds).not.toHaveBeenCalled();
+    // the case's last area, read a moment later
+    props.lastArea = AREA;
     flushSync();
     expect(engine.fitBounds).toHaveBeenCalledTimes(1);
     const [box] = engine.fitBounds.mock.calls[0];
     expect([box.south, box.north].map((v) => Math.round(v * 100) / 100)).toEqual([44.99, 45.01]);
-    props.opening = { area: AREA.map((p) => ({ lat: p.lat + 1, lon: p.lon })) };
+    props.lastArea = AREA.map((p) => ({ lat: p.lat + 1, lon: p.lon }));
     flushSync();
     expect(engine.fitBounds).toHaveBeenCalledTimes(1);
   });
 
-  it('never opens elsewhere once the analyst has moved the map by hand', () => {
-    const props = showLive({ area: [], opening: null });
-    document.querySelector('.lm').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    props.opening = { area: AREA };
+  it('opens where the other map tabs look, turned as they are, the case’s last area giving way to it', () => {
+    uiState.mapView = { lat: 45, lon: 6, zoom: 12, bearing: 30, by: 'satellite' };
+    // the map is built on the view it is handed
+    cameraAt = { lat: 45, lon: 6, zoom: 12, bearing: 30 };
+    const props = showLive({ area: [] });
+    const stub = document.querySelector('.stub');
+    expect(JSON.parse(stub.dataset.view)).toEqual({ lat: 45, lon: 6, zoom: 12 });
+    expect(stub.dataset.bearing).toBe('30');
+    props.lastArea = AREA;
     flushSync();
     expect(engine.fitBounds).not.toHaveBeenCalled();
+    expect(engine.setCamera).not.toHaveBeenCalled();
+  });
+
+  it('never lands elsewhere once the analyst has moved the map by hand', () => {
+    const props = showLive({ area: [] });
+    document.querySelector('.lm').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    props.lastArea = AREA;
+    flushSync();
+    expect(engine.fitBounds).not.toHaveBeenCalled();
+  });
+
+  it('goes to the area on a press, wherever the map was left', () => {
+    show({ area: AREA });
+    engine.fitBounds.mockClear();
+    document.querySelector('button[aria-label="Go to the area"]').click();
+    flushSync();
+    expect(engine.fitBounds).toHaveBeenCalledTimes(1);
+    const [box] = engine.fitBounds.mock.calls[0];
+    expect([box.south, box.north, box.west, box.east].map((v) => Math.round(v * 100) / 100)).toEqual([44.99, 45.01, 5.99, 6.01]);
   });
 
   it('brings the map over an area that comes from elsewhere, once', () => {
@@ -341,6 +389,180 @@ describe('the area', () => {
     show({ area: AREA, prepared: { id: 'p1', state: 'running', tiles: 40, done: 12 } });
     expect(held(OUTLINE)[0].style.dash).toEqual([6, 4]);
     expect(text()).toContain('Loading the map data for this area');
+  });
+});
+
+describe('one camera with the other map tabs', () => {
+  const THERE = { lat: 13.1, lon: 43.8, zoom: 12, bearing: 30, by: 'satellite' };
+  const away = (tool) => {
+    uiState.tool = tool;
+    flushSync();
+  };
+
+  it('writes where it comes to rest, for the other tabs and for Coords & Sky', () => {
+    show({ area: AREA });
+    stubMap.settle({ lat: 45.01, lon: 6.02, zoom: 15, bearing: 10 });
+    expect(uiState.mapView).toEqual({ lat: 45.01, lon: 6.02, zoom: 15, bearing: 10, by: 'landmarks' });
+    expect(uiState.mapPoint).toEqual({ lat: 45.01, lon: 6.02, zoom: 15 });
+  });
+
+  it('takes where another tab left the window once it shows, in one move, and never moves while hidden', () => {
+    show({ area: AREA });
+    away('satellite');
+    uiState.mapView = THERE;
+    flushSync();
+    expect(engine.setCamera).not.toHaveBeenCalled();
+    away('landmarks');
+    expect(engine.setCamera).toHaveBeenCalledTimes(1);
+    expect(engine.setCamera).toHaveBeenCalledWith(THERE);
+    // back again with nothing moved since: it is already there
+    away('satellite');
+    away('landmarks');
+    expect(engine.setCamera).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the chain moving the window while it shows', () => {
+    show({ area: AREA });
+    uiState.mapView = { ...THERE, by: 'link' };
+    flushSync();
+    expect(engine.setCamera).toHaveBeenCalledWith({ ...THERE, by: 'link' });
+  });
+
+  it('keeps its own camera with the switch off in Settings', () => {
+    prefs.mapSync = false;
+    show({ area: AREA });
+    away('satellite');
+    uiState.mapView = THERE;
+    away('landmarks');
+    expect(engine.setCamera).not.toHaveBeenCalled();
+  });
+
+  it('goes to a search opened while another tab shows once it shows, rather than where that tab looks', () => {
+    const props = showLive({ area: AREA });
+    engine.fitBounds.mockClear();
+    away('satellite');
+    uiState.mapView = THERE;
+    props.area = AREA.map((p) => ({ lat: p.lat + 1, lon: p.lon + 2 }));
+    flushSync();
+    // a hidden map has no size to frame in
+    expect(engine.fitBounds).not.toHaveBeenCalled();
+    away('landmarks');
+    expect(engine.fitBounds).toHaveBeenCalledTimes(1);
+    expect(engine.setCamera).not.toHaveBeenCalled();
+    // where it comes to rest there is where the other tabs go
+    stubMap.settle({ lat: 46, lon: 8, zoom: 13, bearing: 0 });
+    expect(uiState.mapView.by).toBe('landmarks');
+  });
+});
+
+describe('the base map and the layers', () => {
+  /** The providers read, as the corner reads them once mounted. */
+  async function showRead(props) {
+    show(props);
+    await vi.waitFor(() => expect(document.querySelector('.chip .name')?.textContent).toBe('Esri World Imagery'));
+  }
+  const headings = () => [...document.querySelectorAll('.sub-head')].map((entry) => entry.textContent.replace(/\s+/g, ' ').trim());
+
+  it('offers every imagery provider the other map tabs do, one needing a key listed and locked', async () => {
+    await showRead({ area: AREA });
+    document.querySelector('.chip[aria-label="Imagery provider"]').click();
+    flushSync();
+    const options = [...document.querySelectorAll('[role="option"]')];
+    expect(options.map((option) => option.querySelector('.name').textContent)).toEqual(['Esri World Imagery', 'OpenTopoMap', 'Mapbox Satellite']);
+    expect(options[2].disabled).toBe(true);
+    expect(options[2].textContent).toContain('Needs a key');
+    options[1].click();
+    flushSync();
+    expect(document.querySelector('.stub').dataset.provider).toBe('opentopomap');
+  });
+
+  it('lists every layer the other map tabs offer under the same headings, and draws what is switched on', async () => {
+    await showRead({ area: AREA });
+    const trigger = document.querySelector('.layer-menu > button');
+    // borders on in a case that never said otherwise
+    expect(trigger.textContent.replace(/\s+/g, ' ').trim()).toBe('Layers 1');
+    trigger.click();
+    flushSync();
+    expect(headings()).toEqual(['Reference 1', 'Events 0', 'Case 0', 'My layers 0', 'Added layers 0']);
+    const eye = (label) => document.querySelector(`button.eye[aria-label="${label}"]`);
+    // a layer that needs a key stays listed, locked, with the way to get one
+    expect(eye('Active fires').disabled).toBe(true);
+    expect(JSON.parse(document.querySelector('.stub').dataset.overlays)).toEqual(['boundaries']);
+    eye('Roads').click();
+    flushSync();
+    expect(JSON.parse(document.querySelector('.stub').dataset.overlays)).toEqual(['boundaries', 'roads']);
+    expect([...document.querySelectorAll('button')].some((one) => one.textContent.trim() === 'New layer')).toBe(true);
+  });
+
+  it('closes the menu on Escape before anything else the key does', async () => {
+    await showRead({ area: [] });
+    stubMap.click({ lat: 45, lon: 6 });
+    document.querySelector('.layer-menu > button').click();
+    flushSync();
+    press('Escape');
+    expect(document.querySelector('.layer-menu .menu')).toBeNull();
+    // the corner put down is still there
+    expect(held(CORNERS)).toHaveLength(1);
+  });
+
+  it('leaves the map’s clicks to the area while it is drawn: the case’s layers go inert', () => {
+    show({ area: [] });
+    expect([...document.querySelectorAll('.overlay-stub')].map((one) => one.dataset.interactive)).toContain('false');
+    unmount(live);
+    live = null;
+    document.body.innerHTML = '';
+    show({ area: AREA });
+    expect([...document.querySelectorAll('.overlay-stub')].map((one) => one.dataset.interactive)).not.toContain('false');
+  });
+});
+
+describe('the roads seen from space', () => {
+  const asked = () => api.get.mock.calls.filter(([path]) => path.startsWith('/api/landmarks/seen/'));
+  const eye = () => document.querySelector('button.eye[aria-label="Roads seen from space"]');
+  const openMenu = () => {
+    document.querySelector('.layer-menu > button').click();
+    flushSync();
+  };
+
+  it('are read once the area’s data is in, never before, and drawn dashed under the eyes with their credits', async () => {
+    const props = showLive({ area: AREA, prepared: { id: 'p1', state: 'running', tiles: 4 } });
+    expect(asked()).toHaveLength(0);
+    props.prepared = { id: 'p1', state: 'done', tiles: 4 };
+    flushSync();
+    await vi.waitFor(() => expect(ids(FEATURES)).toEqual(['seen-0']));
+    expect(asked()).toHaveLength(1);
+    expect(held(FEATURES)[0].style).toMatchObject({ dash: [4, 3], strokeWidth: 2.4 });
+    expect(text()).toContain('Roads seen from space · 1 in the area · Road detections © Microsoft (ODbL)');
+    // their row in the Layers menu, on while the area holds some, off on a press
+    openMenu();
+    expect(eye().getAttribute('aria-pressed')).toBe('true');
+    eye().click();
+    flushSync();
+    expect(ids(FEATURES)).toEqual([]);
+    expect(text()).not.toContain('Roads seen from space · 1 in the area');
+  });
+
+  it('stay listed and locked before an area’s data is in, and draw nothing of another loading', async () => {
+    const props = showLive({ area: AREA });
+    openMenu();
+    expect(eye().disabled).toBe(true);
+    props.prepared = { id: 'p1', state: 'done', tiles: 4 };
+    flushSync();
+    await vi.waitFor(() => expect(eye().disabled).toBe(false));
+    // a new area loading: the old one's roads go
+    props.prepared = { id: 'p2', state: 'running', tiles: 9 };
+    flushSync();
+    expect(ids(FEATURES)).toEqual([]);
+    expect(eye().disabled).toBe(true);
+  });
+
+  it('stay drawn while more of the same area loads, read for the loading the search reads', async () => {
+    const props = showLive({ area: AREA, prepared: { id: 'p1', state: 'done', tiles: 4 }, loadedId: 'p1' });
+    await vi.waitFor(() => expect(ids(FEATURES)).toEqual(['seen-0']));
+    props.prepared = { id: 'p2', state: 'running', tiles: 9 };
+    flushSync();
+    expect(ids(FEATURES)).toEqual(['seen-0']);
+    expect(asked()).toHaveLength(1);
   });
 });
 
@@ -751,6 +973,18 @@ describe('a search from above', () => {
     expect(text()).toContain('Fits far behind the best · top faces 90° E · 1.2 m/px');
   });
 
+  it('brings the frame laid at a spot picked close, with as much again round it', () => {
+    show({ area: AREA, result: ABOVE, clues: ELEMENTS, selected: 's:1' });
+    const call = engine.fitBounds.mock.calls.find(([, options]) => options?.maxZoom === 19);
+    expect(call).toBeTruthy();
+    // the frame runs 45.0016–45.0084 by 5.9886–6.0014: half its size again on each side
+    expect(call[0].south).toBeCloseTo(44.9982, 4);
+    expect(call[0].north).toBeCloseTo(45.0118, 4);
+    expect(call[0].west).toBeCloseTo(5.9822, 4);
+    expect(call[0].east).toBeCloseTo(6.0078, 4);
+    expect(engine.setView).not.toHaveBeenCalled();
+  });
+
   it('marks the spots in their tiers, each with its turn', () => {
     show({ area: AREA, result: ABOVE, clues: ELEMENTS });
     const marks = held(SPOTS);
@@ -780,6 +1014,55 @@ describe('a search from above', () => {
     expect(moved.points[0].lat).toBeCloseTo(45.0, 6);
     // no fan: a frame from above faces no way of its own
     expect(ids(GHOST)).not.toContain('fan');
+  });
+
+  it('draws the map’s own roads under the frame at the spot picked, and the junctions found or missing there', async () => {
+    ANSWERS['/api/landmarks/features/p1?kind=road'] = {
+      type: 'FeatureCollection',
+      count: 2,
+      features: [
+        { type: 'Feature', geometry: { type: 'LineString', coordinates: [[5.98, 45.005], [5.995, 45.005], [6.01, 45.005]] }, properties: { source: 'OpenStreetMap' } },
+        { type: 'Feature', geometry: { type: 'LineString', coordinates: [[6.3, 45.3], [6.31, 45.31]] }, properties: { source: 'OpenStreetMap' } },
+      ],
+    };
+    const junctioned = {
+      ...ABOVE,
+      junctions: [{ id: 'e1+e3', kind: 'T', at: [0.5, 0.5], elements: ['e1', 'e3'] }],
+      spots: [spot({ junctions: { found: 0, of: 1, each: [{ id: 'e1+e3', state: 'missing' }] } }), ABOVE.spots[1]],
+    };
+    const props = showLive({ area: AREA, result: junctioned, clues: ELEMENTS, loadedId: 'p1' });
+    // the best spot drawn with its junction; no roads before a spot is picked
+    expect(ids(GHOST)).toContain('junction-e1+e3');
+    expect(ids(GHOST).some((id) => id.startsWith('near-road'))).toBe(false);
+    props.selected = 's:0';
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(api.get).toHaveBeenCalledWith('/api/landmarks/features/p1?kind=road');
+    const near = held(GHOST).filter((shape) => shape.id.startsWith('near-road'));
+    // the road across the frame, cut to it; the far one left out; under the frame and the layout
+    expect(near).toHaveLength(1);
+    expect(ids(GHOST).indexOf(near[0].id)).toBeLessThan(ids(GHOST).indexOf('frame'));
+    expect(held(GHOST).find((shape) => shape.id === 'junction-e1+e3').style.stroke).toBe(STATE_COLOURS.against);
+    props.selected = null;
+    flushSync();
+    expect(ids(GHOST).some((id) => id.startsWith('near-road'))).toBe(false);
+    expect(text()).not.toContain('some may be missing');
+    delete ANSWERS['/api/landmarks/features/p1?kind=road'];
+  });
+
+  it('says when the area held more roads than were read for the spot picked', async () => {
+    ANSWERS['/api/landmarks/features/p1?kind=road'] = {
+      type: 'FeatureCollection',
+      count: 40000,
+      truncated: true,
+      features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[5.98, 45.005], [6.01, 45.005]] }, properties: {} }],
+    };
+    const props = showLive({ area: AREA, result: ABOVE, clues: ELEMENTS, loadedId: 'p1' });
+    props.selected = 's:0';
+    flushSync();
+    await vi.waitFor(() => expect(text()).toContain('The map’s roads round the spot: the area holds more than are read, so some may be missing'));
+    delete ANSWERS['/api/landmarks/features/p1?kind=road'];
   });
 
   it('draws no camera for a frame straight down', () => {

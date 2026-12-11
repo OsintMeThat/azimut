@@ -44,17 +44,36 @@
    * goes out through `onlaid` once the hand lets go; the wedges follow the hand
    * meanwhile, drawn on a surface of their own that holds no handle.
    *
-   * The Layers button offers the base maps and the key-less reference layers,
-   * as Find's map does.
+   * Its corner offers what every map tab does: the imagery chip with every
+   * provider (those needing a key listed, locked) and the Layers menu with the
+   * same rows, the case's saved work and its own layers among them. A case opens
+   * again on the layers it was left on here.
+   *
+   * It shares the window's camera with the other map tabs (`lib/map/sharedView.js`):
+   * it writes where it comes to rest and takes where they left it when it shows.
+   * What it frames of its own goes first, the others following: a search opened,
+   * its area pressed, a place picked. With nothing of its own it opens where the
+   * other tabs look, and lands once on the case's last area only when no other
+   * map has looked anywhere. A hidden map never moves: a framing asked for then
+   * waits for the tab to show.
    */
   import { onMount, untrack } from 'svelte';
   import { createSurface } from '../../lib/map/surface.js';
   import { turnFromKey, turnFromPress } from '../../lib/map/gestures.js';
   import { bearingToward, facingLabel, knobAt, screenNorth } from '../../lib/map/turnRing.js';
-  import { layerInfo, LAYERS } from '../../lib/map/layerCatalog.js';
+  import { shareView } from '../../lib/map/sharedView.js';
+  import { createFireKey } from '../../lib/map/fireKey.svelte.js';
+  import { createLayerSet } from '../../lib/map/layerSet.svelte.js';
+  import { createMapLayerMemory } from '../../lib/map/layerMemory.js';
+  import { addedLayers } from '../../lib/map/addedLayersState.svelte.js';
+  import { personalLayers, personalPlaceDeletion } from '../../lib/map/personalLayers.svelte.js';
+  import { casePointRows, casePoints } from '../../lib/geoTree.js';
+  import { assignFolder } from '../../lib/filing.js';
+  import { RADAR_ID } from '../../lib/radar.js';
+  import { SENTINEL_ID } from '../../lib/sentinel.js';
   import { fanOf } from '../../lib/horizon/find.js';
   import { api } from '../../lib/api.js';
-  import { prefs, uiState } from '../../lib/state.svelte.js';
+  import { caseState, fmtCoords, prefs, reloadCase, toast, uiState } from '../../lib/state.svelte.js';
   import {
     aboveAgainst,
     aboveCellLine,
@@ -81,14 +100,25 @@
   } from '../../lib/landmarks/laid.js';
   import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
   import { crowded, nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
-  import { loadingEnded } from '../../lib/landmarks/api.js';
-  import { featureShapes, legendText } from '../../lib/landmarks/features.js';
+  import { createLandmarksApi, LOADED, loadingEnded } from '../../lib/landmarks/api.js';
+  import { cleanSeen, SEEN_COLOUR, seenLegend, seenShapes } from '../../lib/landmarks/seen.js';
+  import { cleanFeatures, featureShapes, legendText } from '../../lib/landmarks/features.js';
+  import { roadsUnder } from '../../lib/landmarks/above/roadsNear.js';
   import { styledShapes } from '../../lib/landmarks/overpass.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
   import { createImageryState, FALLBACK_PROVIDER } from '../satellite/state/imagery.svelte.js';
+  import { createSentinelState } from '../satellite/state/sentinel.svelte.js';
+  import { createWaybackState } from '../satellite/state/wayback.svelte.js';
+  import { createRadarState } from '../satellite/state/radar.svelte.js';
+  import { createSavedState } from '../satellite/state/saved.svelte.js';
   import MapSurface from '../satellite/MapSurface.svelte';
   import MapNavigation from '../horizon/MapNavigation.svelte';
-  import MapLayersPanel from '../horizon/MapLayersPanel.svelte';
+  import ImageryChip from '../satellite/ImageryChip.svelte';
+  import LayerMenu from '../../components/LayerMenu.svelte';
+  import AddedLayersOverlay from '../satellite/AddedLayersOverlay.svelte';
+  import LayerGeometry from '../satellite/LayerGeometry.svelte';
+  import SavedOverlay from '../satellite/SavedOverlay.svelte';
+  import PersonalLayerPanel from '../satellite/PersonalLayerPanel.svelte';
   import TurnGuide from '../../components/TurnGuide.svelte';
   import Icon from '../../components/Icon.svelte';
 
@@ -111,6 +141,8 @@
     coverage = null,
     /** The map data's loading, as `prepare` answers it, or null. */
     prepared = null,
+    /** The loading the search reads, by id, a new one perhaps still on its way: the roads under a spot picked are its. */
+    loadedId = null,
     /** The search is of a frame seen from above: `clues` are then the elements traced on it, `{ id, kind, shape }` in frame shares. */
     above = false,
     /** What the map data holds of the kinds and tags the eyes ask for (the store's `featureLayers`). */
@@ -122,10 +154,10 @@
     /** Whether the heat draws its weaker tiers: off, the top tier alone. */
     weaker = false,
     /**
-     * Where the map opens while it has no area, no plan and no answer of its own: `{ area }`, the case's
-     * last area searched, or `{ view }`, where the other map tabs look (`uiState.mapView`). Never the world.
+     * The case's last area searched, its corners: where the map lands once while it has nothing of its own
+     * and no other map tab has looked anywhere.
      */
-    opening = null,
+    lastArea = [],
   } = $props();
 
   /** The area's colour, Find's. */
@@ -136,14 +168,10 @@
   const CASING = '#0b0d10';
   /** How far from the plan's centre its turning knob sits, in pixels. */
   const RING = 46;
-  /** The key-less base maps, as Find's map offers them. */
-  const MAP_BASES = [
-    { id: 'esri-world-imagery', label: 'Satellite', title: 'Esri satellite imagery' },
-    { id: 'opentopomap', label: 'Topographic', title: 'OpenTopoMap: contour lines and summit names' },
-    { id: 'osm', label: 'Streets', title: 'OpenStreetMap' },
-  ];
-  /** The reference layers: borders, roads, railways and the rest, none of them asking for a key. */
-  const REFERENCE = LAYERS.filter((layer) => layer.group === 'reference' && !layer.keyed);
+  /** What a case that never said otherwise opens this map on. */
+  const LANDMARKS_LAYERS = ['boundaries'];
+  /** The closest a frame laid from above is brought: the imagery's own detail, magnified once at most. */
+  const FRAME_ZOOM_MAX = 19;
 
   const imagery = createImageryState({ api });
   let providerId = $state(FALLBACK_PROVIDER);
@@ -151,10 +179,7 @@
   let element = $state(null);
   let ready = $state(false);
   let refused = $state(false);
-  let bearing = $state(0);
   let layersOpen = $state(false);
-  let layersFolded = $state({});
-  let on = $state(['boundaries']);
   let rotating = $state(null);
 
   /** Plain corners out of whatever the area is held as: a map is never handed a reactive proxy. */
@@ -180,20 +205,27 @@
   const choice = $derived(picked(result, selected));
   const loading = $derived(Boolean(prepared && Number(prepared.tiles) > 0 && !loadingEnded(prepared.state)));
 
-  // -- where the map opens --------------------------------------------------------
+  // -- where the map opens, and one camera with the other map tabs --------------------
 
   const middleOf = (points) => ({ lat: points.reduce((s, p) => s + p.lat, 0) / points.length, lon: points.reduce((s, p) => s + p.lon, 0) / points.length });
 
-  /** Its area, else the plan laid, else the case's last area or where the other maps look, else where the app opens. */
+  /** The camera this window's map tabs share while Settings says so (`prefs.mapSync`). */
+  const share = shareView('landmarks', { state: uiState, enabled: () => prefs.mapSync });
+
+  /** Its area, else the plan laid, else where the other map tabs look, else the case's last area, else where the app opens. */
   function homeView() {
     if (corners.length) return { ...middleOf(corners), zoom: 11 };
     if (plan) return { lat: plan.lat, lon: plan.lon, zoom: 14 };
-    if (opening?.area?.length >= 3) return { ...middleOf(pointsOf(opening.area)), zoom: 11 };
-    if (Number.isFinite(opening?.view?.lat) && Number.isFinite(opening?.view?.lon)) return { lat: opening.view.lat, lon: opening.view.lon, zoom: Number(opening.view.zoom) || 11 };
+    const shared = share.opening();
+    if (shared) return { lat: shared.lat, lon: shared.lon, zoom: shared.zoom };
+    const last = pointsOf(lastArea);
+    if (last.length >= 3) return { ...middleOf(last), zoom: 11 };
     return { ...(prefs.homeView ?? { lat: 20, lon: 0, zoom: 2 }) };
   }
   const home = untrack(homeView);
   let view = $state(untrack(() => ({ ...home })));
+  /** Turned as the other tabs are when it opens where they look. */
+  let bearing = $state(untrack(() => (corners.length || plan ? 0 : Number(share.opening()?.bearing) || 0)));
 
   onMount(() => {
     imagery.loadProviders().catch(() => {
@@ -202,22 +234,117 @@
     imagery.refreshUsage?.();
   });
 
-  // -- the layers menu -------------------------------------------------------------
+  /** Where the map came to rest: what Coords & Sky reads, and where the window looks, hidden too when a glide outlasts a switch of tab. */
+  function onSettled(camera) {
+    uiState.mapPoint = { lat: camera.lat, lon: camera.lon, zoom: camera.zoom };
+    share.settled(camera, engine?.maxZoom?.());
+  }
 
-  const bases = $derived(MAP_BASES.filter((base) => imagery.find(base.id)));
-  const baseIsImagery = $derived(imagery.find(providerId)?.imagery ?? true);
-  const overlays = $derived(on.filter((id) => baseIsImagery || !layerInfo(id)?.imageryOnly));
-  const layerRows = $derived(
-    REFERENCE.map((layer) => ({
-      id: layer.id,
-      label: layer.label,
-      group: layer.group,
-      title: layer.imageryOnly && !baseIsImagery ? 'Only useful over satellite imagery' : layer.title,
-      on: on.includes(layer.id),
-      disabled: layer.imageryOnly && !baseIsImagery,
-      toggle: () => (on = on.includes(layer.id) ? on.filter((id) => id !== layer.id) : [...on, layer.id]),
-    }))
-  );
+  /** A framing of this map's own, waiting to run where the tab shows: a hidden map has no size to frame in. */
+  let asked = $state.raw(null);
+  /** Frame on screen: now if the tab shows, else once it does. Returning false gives way to the other tabs' camera. */
+  const frameWhenShown = (frame) => (asked = frame);
+  /** The window's camera as it stood when this map last framed its own: not news on the next run. */
+  let framedOver;
+
+  // the tab shows, or the window's camera moved while it does: a framing asked for goes first, else this map
+  // takes where the other tabs left it (or, with no camera yet, writes its own)
+  $effect(() => {
+    const shared = uiState.mapView;
+    const frame = asked;
+    if (uiState.tool !== 'landmarks' || !engine || !ready || !outline) return;
+    untrack(() => {
+      if (frame) {
+        asked = null;
+        if (frame() !== false) {
+          framedOver = shared;
+          return;
+        }
+      }
+      if (shared && shared === framedOver) return;
+      const next = share.pending(engine.camera());
+      if (next) engine.setCamera(next);
+    });
+  });
+
+  // -- the base map and the layers --------------------------------------------------
+
+  // the dated archives, each picture's day picked from its chip as in every map tab
+  const s2 = createSentinelState({ place: () => ({ lat: view.lat, lon: view.lon }), onBilled: () => imagery.refreshUsage(), notify: toast, api });
+  const wayback = createWaybackState({ api, place: () => view });
+  const s1 = createRadarState({ api, place: () => view, onBilled: () => imagery.refreshUsage() });
+  /** What the map shows: a billed picture steps aside for free imagery when paused, or zoomed out in eco mode. */
+  const picture = $derived(imagery.displayed(providerId, view.zoom, { ...s2.variant, release: wayback.release, pass: s1.shownPass }));
+
+  // a Sentinel-2 or radar picture shows the newest pass over the middle of the map: with no day, Sentinel Hub
+  // blends the whole archive pixel by pixel
+  let s2Timer = 0;
+  let s1Timer = 0;
+  $effect(() => {
+    if (!engine || picture.provider?.id !== SENTINEL_ID) return;
+    view.lat;
+    view.lon;
+    s2.maxcc;
+    clearTimeout(s2Timer);
+    s2Timer = setTimeout(() => s2.resolveLatest().catch(() => {}), s2.resolved ? 900 : 0);
+    return () => clearTimeout(s2Timer);
+  });
+  $effect(() => {
+    if (!engine || picture.provider?.id !== RADAR_ID) return;
+    view.lat;
+    view.lon;
+    clearTimeout(s1Timer);
+    s1Timer = setTimeout(() => s1.resolveLatest().catch(() => {}), s1.resolved ? 900 : 0);
+    return () => clearTimeout(s1Timer);
+  });
+
+  /** Whether the fire layer can be used, read from our own backend. */
+  const fireKey = createFireKey({ api });
+  $effect(() => {
+    if (uiState.tool === 'landmarks') void fireKey.load();
+  });
+  $effect(() => () => fireKey.destroy());
+
+  /** Every layer the other maps offer (`lib/map/layerSet`), as many as they offer. */
+  const mapLayers = createLayerSet({
+    fireKey,
+    initial: LANDMARKS_LAYERS,
+    imagery: () => imagery.find(providerId)?.imagery ?? true,
+    onsettings: () => {
+      uiState.settingsTab = 'imagery';
+      uiState.tool = 'settings';
+    },
+  });
+  // each case opens on the layers it was left on here (`lib/map/layerMemory`)
+  const switchMemory = createMapLayerMemory('landmarks', LANDMARKS_LAYERS);
+  let layersFor;
+  $effect(() => {
+    const id = caseState.current?.id ?? null;
+    if (id === layersFor) return;
+    layersFor = id;
+    mapLayers.restore(switchMemory.recall(id));
+  });
+  $effect(() => switchMemory.keep(layersFor, mapLayers.ids));
+
+  // the case's places and placed photos and videos, as the other maps draw them
+  const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
+  $effect(() => savedWork.load(caseState.current?.id ?? null));
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+  });
+  const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
+  // the catalogue's rows, then Landmarks' own: the roads seen from space in the area loaded
+  const layerRows = $derived([...mapLayers.rows(casePointRows(savedWork, { places: mapLayers.has('places') })), seenRow]);
+
+  /** The case's own layers, drawn on this map only while Landmarks is on screen. */
+  const myLayers = addedLayers.scope('landmarks');
+  $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
+
+  /** A saved place or file picked on the map: the map goes to it. */
+  function flyToSaved(row) {
+    if (row.lat == null || row.lon == null || !engine) return;
+    engine.setView({ lat: Number(row.lat), lon: Number(row.lon) }, Math.max(engine.getZoom(), Number(row.zoom) || 13));
+  }
 
   // -- the surfaces, made once in the order they stack ----------------------------
 
@@ -254,42 +381,39 @@
     };
   });
 
-  /** The map over the area once it is up, else over the plan, else over the spots, else where it opens. */
+  /** The map over the area once it is up, else over the plan, else over the spots, else on the case's last area. */
   function frameFirst() {
     knownArea = areaKey(corners);
-    if (corners.length >= 3) fitTo(corners);
-    else if (plan) engine.setView?.(plan, Math.max(engine.getZoom?.() ?? 14, 14));
-    else if (result?.spots?.length) engine.fitPoints?.(result.spots, { padding: 40, maxZoom: 15 });
-    else openOn(opening);
+    if (corners.length >= 3) frameWhenShown(() => fitTo(corners));
+    else if (plan) frameWhenShown(() => engine.setView?.(plan, Math.max(engine.getZoom?.() ?? 14, 14)));
+    else if (result?.spots?.length) frameWhenShown(() => engine.fitPoints?.(result.spots, { padding: 40, maxZoom: 15 }));
+    else land(pointsOf(lastArea));
   }
 
-  /** Where the map last opened while it had nothing of its own, so it opens there once. */
-  /** How the map opened while it had nothing of its own: '', 'view' or 'area'. */
-  let openedOn = '';
-  /** Whether the analyst has moved the map by hand: from then on, nothing opens it elsewhere. */
+  /** Whether the map has landed on the case's last area, which it does once. */
+  let landed = false;
+  /** Whether the analyst has moved the map by hand: from then on, nothing lands it elsewhere. */
   let handled = false;
   /**
-   * Opens the map once: on the case's last area, or else where the other maps look; an area read late may
-   * still take the place of a view, until the analyst moves the map.
+   * The case's last area, once, while this map has nothing of its own: unless another map tab, or the chain,
+   * left the window looking elsewhere, which is the ground in hand.
    */
-  function openOn(asked) {
-    if (!engine || handled || openedOn === 'area') return;
-    if (asked?.area?.length >= 3) {
-      openedOn = 'area';
-      fitTo(pointsOf(asked.area));
-    } else if (!openedOn && Number.isFinite(asked?.view?.lat) && Number.isFinite(asked?.view?.lon)) {
-      openedOn = 'view';
-      engine.setView?.({ lat: asked.view.lat, lon: asked.view.lon }, Number(asked.view.zoom) || engine.getZoom?.() || 11);
-    }
+  function land(points) {
+    if (landed || handled || points.length < 3) return;
+    frameWhenShown(() => {
+      if (landed || handled || corners.length >= 3 || plan || drawn.length || share.ledElsewhere()) return false;
+      landed = true;
+      fitTo(points);
+    });
   }
 
-  // the case's last area read, or the other maps moved, while this map has nothing of its own: it opens there
+  // the case's last area read while this map has nothing of its own: it lands there, as above
   $effect(() => {
-    const asked = opening;
+    const points = pointsOf(lastArea);
     if (!engine || !ready) return;
     untrack(() => {
-      if (corners.length >= 3 || plan || drawing && drawn.length) return;
-      openOn(asked);
+      if (corners.length >= 3 || plan || (drawing && drawn.length)) return;
+      land(points);
     });
   });
 
@@ -314,10 +438,32 @@
     return point.lat >= box.south && point.lat <= box.north && lon;
   }
 
-  /** Bring a point on screen when it is off it, the zoom kept unless it is far out. */
+  /** Bring a point on screen when it is off it, the zoom kept unless it is far out; once the tab shows, if it does not. */
   function bringIntoView(point) {
-    if (!engine || inView(point)) return;
+    if (!engine) return;
+    if (uiState.tool !== 'landmarks') return frameWhenShown(() => bringIntoView(point));
+    if (inView(point)) return;
     engine.setView?.(point, Math.max(engine.getZoom?.() ?? 13, 13));
+  }
+
+  /**
+   * From above, the frame laid at a place picked brought close, with as much again round it: a frame a few
+   * hundred metres across is a dot at the area's zoom, and the map's roads under it are what the place is
+   * judged by. False when the place has no frame.
+   */
+  function frameLaid(frame) {
+    const points = (Array.isArray(frame) ? frame : []).map(([lat, lon]) => ({ lat, lon })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+    if (!engine || points.length < 3) return false;
+    if (uiState.tool !== 'landmarks') {
+      frameWhenShown(() => frameLaid(frame));
+      return true;
+    }
+    const lats = points.map((p) => p.lat);
+    const lons = points.map((p) => p.lon);
+    const [south, north, west, east] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+    const [lat, lon] = [(north - south) / 2, (east - west) / 2];
+    engine.fitBounds?.({ south: south - lat, north: north + lat, west: west - lon, east: east + lon }, { maxZoom: FRAME_ZOOM_MAX });
+    return true;
   }
 
   // -- the heat -------------------------------------------------------------------
@@ -392,9 +538,62 @@
   $effect(() => {
     const list = featureLayers;
     const ran = script;
+    const roads = seenShown && seenHere ? seenHere.features : [];
     if (!featureSurface) return;
-    // a script's results lie over the eyes' layers, in the query's own style or Turbo's
-    untrack(() => featureSurface.set([...list.flatMap((layer) => featureShapes(layer)), ...(ran ? styledShapes(ran.elements, ran.style) : [])]));
+    // the roads seen from space lie under the eyes' layers, a script's results over them, in the query's own
+    // style or Turbo's
+    untrack(() =>
+      featureSurface.set([...seenShapes(roads), ...list.flatMap((layer) => featureShapes(layer)), ...(ran ? styledShapes(ran.elements, ran.style) : [])])
+    );
+  });
+
+  // -- the roads seen from space ---------------------------------------------------------
+
+  const landmarksApi = createLandmarksApi(api);
+  /** What the loaded area holds of them (`lib/landmarks/seen.js`), with the loading it was read for. */
+  let seen = $state.raw(null);
+  /** Their switch: null follows the default, on once the area holds some. */
+  let seenAsked = $state(null);
+  /** The answer for the area loaded now, or null while none is. */
+  /** The loading the roads are read for: the one the search reads, kept while another loads. */
+  const seenFrom = $derived(loadedId ?? (prepared && LOADED.has(prepared.state) ? prepared.id : null));
+  const seenHere = $derived(seen && seen.id === seenFrom ? seen : null);
+  const seenShown = $derived(Boolean(seenHere?.total) && (seenAsked ?? true));
+
+  // read once the area's data is in, and again once more of it is: never before, when the route has nothing
+  let seenFor = '';
+  $effect(() => {
+    const id = seenFrom;
+    // read again once more of it is in; while another loading runs, what was read for this one stands
+    const key = !id ? '' : prepared?.id === id && LOADED.has(prepared?.state) ? `${id}:${prepared.tiles ?? ''}` : seenFor.startsWith(`${id}:`) ? seenFor : `${id}:`;
+    if (!key || key === seenFor) return;
+    seenFor = key;
+    untrack(() => readSeen(id, key));
+  });
+
+  async function readSeen(id, key) {
+    let answer = null;
+    try {
+      answer = await landmarksApi.seen(id);
+    } catch {
+      // the area went before the answer came, or the route failed: none to draw
+    }
+    if (seenFor === key) seen = { id, ...cleanSeen(answer) };
+  }
+
+  const seenRow = $derived({
+    id: 'seen-roads',
+    group: 'reference',
+    label: 'Roads seen from space',
+    title: !seenHere
+      ? 'Load the area’s map data to show the roads Meta and Microsoft detected'
+      : seenHere.total
+        ? 'Roads Meta and Microsoft detected from imagery that OpenStreetMap lacks'
+        : 'Meta and Microsoft detected no road here that OpenStreetMap lacks',
+    detail: seenHere ? seenHere.total.toLocaleString('en-US') : '',
+    on: seenShown,
+    disabled: !seenHere?.total,
+    toggle: () => (seenAsked = !seenShown),
   });
 
   // -- the area ----------------------------------------------------------------------
@@ -474,7 +673,8 @@
     onarea(points);
   }
 
-  // an area from elsewhere (a search opened, a new one): the map comes over it once, a redraw under way let go
+  // an area from elsewhere (a search opened, a new one): the map comes over it once, a redraw under way let go;
+  // the other map tabs follow it there
   $effect(() => {
     const now = corners;
     if (!engine || !ready) return;
@@ -485,7 +685,7 @@
       if (now.length < 3 || dragged) return;
       drawn = [];
       redrawing = false;
-      fitTo(now);
+      frameWhenShown(() => (corners.length >= 3 ? fitTo(corners) : false));
     });
   });
 
@@ -522,6 +722,8 @@
   }
 
   function onclick(point) {
+    // a layer being edited holds the map's clicks
+    if (personalLayers.armed) return;
     if (drawing) drawn = [...drawn, { lat: point.lat, lon: point.lon }];
   }
 
@@ -618,9 +820,38 @@
     const pick = choice;
     const list = clueList;
     const view = aboveResult ? result.view : null;
+    const roads = pickedRoads;
+    const junctions = aboveResult ? (result.junctions ?? []) : [];
     if (!ghost || !ghostTags) return;
-    untrack(() => (view ? drawLayout(at, list, view) : drawGhost(at, pick, list)));
+    untrack(() => (view ? drawLayout(at, list, view, roads, junctions) : drawGhost(at, pick, list)));
   });
+
+  // -- from above: the map's own roads under the frame at the spot picked ----------------------------
+
+  /** The loaded area's roads, read once per loading on the first spot picked from above: `{ id, features }`. */
+  let nearRoads = $state.raw(null);
+  let nearAsked = '';
+  $effect(() => {
+    const id = aboveResult && choice ? loadedId : null;
+    if (!id || nearAsked === id) return;
+    nearAsked = id;
+    untrack(() => readNearRoads(id));
+  });
+
+  async function readNearRoads(id) {
+    let read = { features: [], truncated: false };
+    try {
+      read = cleanFeatures(await landmarksApi.features(id, { kind: 'road' }));
+    } catch {
+      // the area went before the answer came: none to draw
+    }
+    if (nearAsked === id) nearRoads = { id, features: read.features, truncated: read.truncated };
+  }
+
+  /** The map's roads under the frame at the spot picked and round it, gone once it is unpicked. */
+  const pickedRoads = $derived(aboveResult && choice && nearRoads?.id === loadedId ? roadsUnder(choice.place.frame, nearRoads.features) : []);
+  /** Whether the area held more roads than were read: some under the spot may be missing. */
+  const pickedRoadsCut = $derived(pickedRoads.length > 0 && Boolean(nearRoads?.truncated));
 
   /** A tag naming a thing on the map, with its state's mark, in its state's colour. */
   function tagMark({ id, at, state, label }) {
@@ -636,16 +867,19 @@
     };
   }
 
-  /** From above: the traced layout at the spot, the frame's footprint, and an oblique frame's camera. */
-  function drawLayout(at, list, view) {
+  /**
+   * From above: the traced layout at the spot with its junctions found or missing, the frame's footprint,
+   * an oblique frame's camera, and under them the map's own roads round a spot picked.
+   */
+  function drawLayout(at, list, view, roads = [], junctions = []) {
     if (!at) {
       ghost.set([]);
       ghostTags.set([]);
       return;
     }
     const frame = frameShapes(at.place, view);
-    const layout = layoutShapes(at.place, list);
-    ghost.set([...frame.shapes, ...layout.shapes]);
+    const layout = layoutShapes(at.place, list, junctions);
+    ghost.set([...roads, ...frame.shapes, ...layout.shapes]);
     ghostTags.set([...layout.tags, ...frame.tags].map(tagMark));
   }
 
@@ -704,14 +938,14 @@
     );
   }
 
-  // a place picked in the list comes on screen
+  // a place picked in the list comes on screen; from above, its frame laid there close enough to read
   let shownPick = null;
   $effect(() => {
     const pick = choice;
     const key = pick ? `${pick.list}:${pick.index}:${pick.place.lat}:${pick.place.lon}` : null;
     if (!engine || !ready || key === shownPick) return;
     shownPick = key;
-    if (pick) untrack(() => bringIntoView(pick.place));
+    if (pick) untrack(() => (aboveResult && frameLaid(pick.place.frame)) || bringIntoView(pick.place));
   });
 
   // -- the plan laid by hand --------------------------------------------------------
@@ -967,16 +1201,46 @@
       bind:refused
       bind:providerId
       {imagery}
-      {overlays}
+      {s2}
+      {wayback}
+      {s1}
+      overlays={mapLayers.overlays}
       {home}
       resetToHome={false}
       chrome={false}
       imperial={prefs.units === 'imperial'}
-      armed={drawing ? 'grid-drawing' : 'selecting'}
+      armed={drawing && !personalLayers.armed ? 'grid-drawing' : 'selecting'}
       controlsTop={60}
       {onclick}
+      onusage={() => imagery.refreshUsage()}
+      onviewsettled={onSettled}
     >
       <MapNavigation {engine} {view} {bearing} units={prefs.units === 'imperial' ? 'imperial' : 'metric'} active={false} listId="landmarks-suggestions" />
+      <!-- the case's own layers and saved work, as the other maps draw them, inert while the area is drawn -->
+      <LayerGeometry engine={ready ? engine : null} controller={personalLayers} active={uiState.tool === 'landmarks'} />
+      <AddedLayersOverlay
+        engine={ready ? engine : null}
+        caseId={caseState.current?.id ?? ''}
+        layers={uiState.tool === 'landmarks' ? myLayers.drawn : []}
+        drawing={addedLayers.drawing}
+        watch={myLayers.watch}
+        interactive={!personalLayers.armed && !drawing}
+        onedit={async (row, key) => { if (personalLayers.editor?.name !== row.name) await personalLayers.open(row); personalLayers.select(key); }}
+        onremovefeature={(row, key) => personalLayers.remove(key, row)}
+        ondeleteplace={personalPlaceDeletion.open}
+        oncopyfeature={(row, feature, anchor) => personalLayers.copy(row, feature, anchor)}
+      />
+      {#if savedItems.length && caseState.current && !personalLayers.armed}
+        <SavedOverlay
+          engine={ready ? engine : null}
+          items={savedItems}
+          caseId={caseState.current.id}
+          coords={(item) => fmtCoords(item.lat, item.lon)}
+          names={mapLayers.has('places-names')}
+          onopen={flyToSaved}
+          onrefresh={reloadCase}
+        />
+      {/if}
     </MapSurface>
   {/if}
 
@@ -1017,69 +1281,84 @@
     </div>
   {/if}
 
-  <div class="lm-tools">
-    {#if !drawing}
-      <button type="button" class="lm-tool" onclick={redraw} title="Draw the area again">
-        <Icon name="mapArea" size={13} /><span>Redraw</span>
-      </button>
-    {/if}
-    {#if plan}
-      <button type="button" class="lm-tool" onclick={() => onlaid(null)} title="Take the plan off the map">
-        <Icon name="x" size={13} /><span>Take the plan off</span>
-      </button>
-    {:else if clueList.length && !fromAbove}
-      <button type="button" class="lm-tool" onclick={layHere} title="Lay the clues on the map to move and turn them by hand">
-        <Icon name="viewCone" size={13} /><span>Lay the plan</span>
-      </button>
-    {/if}
-    {#if result?.spots?.length && (clueList.length || aboveResult) && !plan}
-      <button
-        type="button"
-        class="lm-tool square"
-        class:off={!ghostShown}
-        aria-pressed={ghostShown}
-        onclick={() => (ghostShown = !ghostShown)}
-        title={ghostShown
-          ? `Put away the ${aboveResult ? 'layout' : 'sketch'} laid at the spot`
-          : `Lay the ${aboveResult ? 'layout and the frame' : 'sketch'} at the spot picked, or the best one`}
-        aria-label={aboveResult ? 'Layout at the spot' : 'Sketch at the spot'}
-      >
-        <Icon name="ghost" size={14} />
-      </button>
-    {/if}
-    {#if decoded}
-      <button
-        type="button"
-        class="lm-tool square"
-        class:off={!heatShown}
-        aria-pressed={heatShown}
-        onclick={() => (heatShown = !heatShown)}
-        title={heatShown ? 'Hide the heat to read the imagery under it' : 'Show the heat again'}
-        aria-label="Heat"
-      >
-        <Icon name={heatShown ? 'eye' : 'eyeOff'} size={14} />
-      </button>
-    {/if}
-    {#if bases.length}
-      <button
-        type="button"
-        class="lm-tool square"
-        class:on={layersOpen}
-        aria-expanded={layersOpen}
-        aria-controls="lm-layers"
-        onclick={() => (layersOpen = !layersOpen)}
-        title="Base map and layers"
-        aria-label="Map layers"
-      >
-        <Icon name="layers" size={14} />
-      </button>
-    {/if}
-  </div>
-  {#if layersOpen}
-    <div class="lm-layers">
-      <MapLayersPanel id="lm-layers" {bases} bind:providerId rows={layerRows} bind:folded={layersFolded} />
+  <!-- the map's own choices, as every map tab offers them, then the tool's -->
+  <div class="lm-controls">
+    <div class="lm-choices">
+      <ImageryChip {imagery} bind:providerId {s2} {wayback} {s1} shown={picture} />
+      <LayerMenu
+        rows={layerRows}
+        added={myLayers.rows}
+        ontoggleadded={(layer) => myLayers.toggle(caseState.current?.id, layer)}
+        onmanage={() => (uiState.tool = 'satellite')}
+        oneditadded={(row) => {
+          layersOpen = false;
+          personalLayers.open(row);
+        }}
+        onnewpersonal={() => {
+          layersOpen = false;
+          personalLayers.newLayer();
+        }}
+        ondownloadadded={(row) => {
+          layersOpen = false;
+          personalLayers.download(row);
+        }}
+        buttonClass="lm-layers-chip"
+        align="right"
+        bind:open={layersOpen}
+      />
     </div>
-  {/if}
+    <div class="lm-tools">
+      {#if !drawing}
+        <button type="button" class="lm-tool" onclick={redraw} title="Draw the area again">
+          <Icon name="mapArea" size={13} /><span>Redraw</span>
+        </button>
+        <button type="button" class="lm-tool square" onclick={() => fitTo(corners)} title="Go to the area" aria-label="Go to the area">
+          <Icon name="centre" size={14} />
+        </button>
+      {/if}
+      {#if plan}
+        <button type="button" class="lm-tool" onclick={() => onlaid(null)} title="Take the plan off the map">
+          <Icon name="x" size={13} /><span>Take the plan off</span>
+        </button>
+      {:else if clueList.length && !fromAbove}
+        <button type="button" class="lm-tool" onclick={layHere} title="Lay the clues on the map to move and turn them by hand">
+          <Icon name="viewCone" size={13} /><span>Lay the plan</span>
+        </button>
+      {/if}
+      {#if result?.spots?.length && (clueList.length || aboveResult) && !plan}
+        <button
+          type="button"
+          class="lm-tool square"
+          class:off={!ghostShown}
+          aria-pressed={ghostShown}
+          onclick={() => (ghostShown = !ghostShown)}
+          title={ghostShown
+            ? `Put away the ${aboveResult ? 'layout' : 'sketch'} laid at the spot`
+            : `Lay the ${aboveResult ? 'layout and the frame' : 'sketch'} at the spot picked, or the best one`}
+          aria-label={aboveResult ? 'Layout at the spot' : 'Sketch at the spot'}
+        >
+          <Icon name="ghost" size={14} />
+        </button>
+      {/if}
+      {#if decoded}
+        <button
+          type="button"
+          class="lm-tool square"
+          class:off={!heatShown}
+          aria-pressed={heatShown}
+          onclick={() => (heatShown = !heatShown)}
+          title={heatShown ? 'Hide the heat to read the imagery under it' : 'Show the heat again'}
+          aria-label="Heat"
+        >
+          <Icon name={heatShown ? 'eye' : 'eyeOff'} size={14} />
+        </button>
+      {/if}
+    </div>
+  </div>
+  <!-- a layer of the case's edited, under the corner rather than behind it -->
+  <div class="lm-personal">
+    <PersonalLayerPanel tool="landmarks" scope={myLayers} {engine} onarm={cancelDrawing} />
+  </div>
 
   <div class="lm-foot">
     {#if drawing}
@@ -1103,6 +1382,13 @@
         <i style:background={layer.colour} aria-hidden="true"></i>{legendText(layer)}
       </p>
     {/each}
+    {#if pickedRoadsCut}
+      <p class="lm-note" role="status">The map’s roads round the spot: the area holds more than are read, so some may be missing</p>
+    {/if}
+    {#if seenShown}
+      <!-- the credits the detections ask for, beside them while they are drawn -->
+      <p class="lm-note lm-seen"><i style:border-color={SEEN_COLOUR} aria-hidden="true"></i>{seenLegend(seenHere)}</p>
+    {/if}
     {#if thinTiles.length}
       <p class="lm-note lm-thin" title={(coverage?.says ?? []).join(' ')}>
         <i style:background={THIN_COLOUR} aria-hidden="true"></i>Tinted where the map holds few of the buildings known
@@ -1112,13 +1398,14 @@
 </div>
 
 <style>
-  /* the surface fills a flex box, as it does in every map tool */
+  /* the surface fills a flex box, as it does in every map tool; its width is what the corner reads */
   .lm {
     position: relative;
     display: flex;
     width: 100%;
     height: 100%;
     overflow: hidden;
+    container-type: inline-size;
   }
   /* the plan's handles: over the marks, under the zoom buttons (580, engine.css) */
   .lm-ring {
@@ -1191,14 +1478,70 @@
     white-space: nowrap;
     pointer-events: none;
   }
-  /* the tool's own controls, top right as Find's Layers button */
-  .lm-tools {
+  /*
+   * The controls, top right: the map's choices, then the tool's own. Not `lm-corner`: the area's corner
+   * handles wear that class, and their dots would paint every span in here. Over the marks and the words
+   * (650), one under the place search (661), whose suggestions drop over it. A map too narrow to hold both
+   * beside the search takes the corner under it.
+   */
+  .lm-controls {
     position: absolute;
     top: 8px;
     right: 8px;
-    z-index: 700;
+    z-index: 655;
     display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     gap: 6px;
+    max-width: calc(100% - 16px);
+    pointer-events: none;
+  }
+  @container (max-width: 700px) {
+    .lm-controls {
+      top: 52px;
+    }
+  }
+  .lm-choices,
+  .lm-tools {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .lm-choices > :global(*),
+  .lm-tools > * {
+    pointer-events: auto;
+  }
+  /* the Layers chip as tall as the imagery chip beside it, in the tool's glass */
+  .lm-controls :global(.lm-layers-chip) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--radius-1);
+    background: rgba(24, 24, 24, 0.88);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 0 0 1px var(--border);
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .lm-controls :global(.lm-layers-chip:hover),
+  .lm-controls :global(.lm-layers-chip.active) {
+    color: var(--accent);
+  }
+  /* the layer editor's panel, under the corner's two rows */
+  .lm-personal {
+    position: absolute;
+    inset: 60px 0 0;
+    z-index: 656;
+    pointer-events: none;
+  }
+  .lm-personal > :global(*) {
+    pointer-events: auto;
   }
   .lm-tool {
     display: flex;
@@ -1223,21 +1566,12 @@
   .lm-tool:hover {
     color: var(--text-1);
   }
-  .lm-tool.on {
-    color: var(--accent);
-  }
   .lm-tool.off {
     color: var(--text-2);
   }
   .lm-tool:focus-visible {
     outline: none;
     box-shadow: inset 0 0 0 2px var(--accent);
-  }
-  .lm-layers {
-    position: absolute;
-    top: 42px;
-    right: 8px;
-    z-index: 700;
   }
   /* the words over the map, bottom left above the scale bar */
   .lm-foot {
@@ -1281,6 +1615,11 @@
     height: 10px;
     border-radius: 50%;
     box-shadow: 0 0 0 1.5px rgba(11, 13, 16, 0.8);
+  }
+  .lm-seen i {
+    flex: none;
+    width: 14px;
+    border-top: 2px dashed;
   }
   .lm-thin i {
     flex: none;

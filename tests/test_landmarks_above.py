@@ -341,6 +341,93 @@ def test_no_scale_is_said() -> None:
         above.scale_range(pattern, above.trace(pattern, above.camera(pattern)))
 
 
+def test_a_scale_said_is_never_left_closer_one_read_off_sizes_is() -> None:
+    """The passes closer try a scale read off the houses or the roads a little wider than its range, and
+    step past it; one the analyst typed or gave the height of, never."""
+    steps = np.array([0.2, 0.25, 0.3, 0.35, 0.45])
+    for source in ("typed", "height"):
+        said = above.Scale(0.25, 0.4, source)  # type: ignore[arg-type]
+        assert said.said and said.widened() == (0.25, 0.4)
+        assert said.held(steps).tolist() == [0.25, 0.3, 0.35, 0.4]
+    sizes = above.Scale(0.25, 0.4, "sizes")
+    assert not sizes.said
+    assert sizes.widened() == pytest.approx((0.25 / above.FINE_SCALE_SLACK, 0.4 * above.FINE_SCALE_SLACK))
+    assert sizes.held(steps) is steps
+
+
+@pytest.mark.parametrize("said", ["typed", "height"])
+def test_the_best_places_keep_to_the_scale_said(world: World, quick: None, said: str) -> None:
+    """The frame was taken at 0.25 m a pixel, and the analyst said 0.27 to 0.40 (as typed, or as a height
+    through the lens said): every place given stays within what was said, the slack the sizes get refused."""
+    centre = (JUNCTION[0] + 10.0, JUNCTION[1] - 5.0)
+    plain = _frame_pattern(centre, 50.0, 0.25)
+    lens = above.Lens(hfov_deg=70.0)
+    f = above.focal_px(lens, *FRAME)
+    assert f is not None
+    kw: dict[str, object] = ({"scale": (0.27, 0.40)} if said == "typed"
+                             else {"height_m": (0.27 * f, 0.40 * f), "lens": lens})
+    pattern = above.Pattern(*FRAME, plain.elements, **kw)  # type: ignore[arg-type]
+    result = above.search(world.stack, world.area, pattern)
+    assert result["scale"]["source"] == said
+    low, high = result["scale"]["metres_per_px"]
+    assert low == pytest.approx(0.27, abs=1e-4) and high == pytest.approx(0.40, abs=1e-4)
+    assert all(low - 1e-4 <= spot["metres_per_px"] <= high + 1e-4 for spot in result["spots"])
+    assert _near_centre(world, result["spots"][0], centre, 40.0)
+
+
+def _near_centre(world: World, spot: dict, at: tuple[float, float], within: float) -> bool:
+    return math.hypot(*np.subtract(metres(world, spot["frame_centre"]), at)) < within
+
+
+# -- how high the camera flew --------------------------------------------------------------------------
+
+
+def test_a_height_needs_the_lens_said() -> None:
+    """Straight down, 0.1 m a pixel across a frame 4000 pixels wide: one height through a lens said; through
+    the lenses left unsaid, the heights they give, within the height said, and the lenses that implies."""
+    said = above.camera(above.Pattern(*FRAME, (), lens=above.Lens(hfov_deg=70.0)))
+    assert above.heights(said, 0.1, None) == {"height_m": round(0.1 * said.f, 1), "height_range_m": None,
+                                              "lens_range_deg": None}
+    unsaid = above.camera(above.Pattern(*FRAME, ()))
+    assert not unsaid.lens_said
+    narrow, wide = (2000 / math.tan(math.radians(fov) / 2) for fov in above.HFOV_UNSAID)
+    alone = above.heights(unsaid, 0.1, None)
+    assert alone["height_m"] is None and alone["lens_range_deg"] is None
+    assert alone["height_range_m"] == [round(0.1 * wide, 1), round(0.1 * narrow, 1)]
+    within = above.heights(unsaid, 0.1, (250.0, 300.0))
+    assert within["height_range_m"] == [250.0, 300.0]
+    lens = [math.degrees(2 * math.atan(2000 / (h / 0.1))) for h in (300.0, 250.0)]
+    assert within["lens_range_deg"] == [round(lens[0], 1), round(lens[1], 1)]
+    assert above.HFOV_UNSAID[0] <= within["lens_range_deg"][0] <= within["lens_range_deg"][1] <= above.HFOV_UNSAID[1]
+    # a height said that overlaps the lenses' only in part is narrowed to it
+    part = above.heights(unsaid, 0.1, (100.0, 260.0))
+    assert part["height_range_m"] == [round(0.1 * wide, 1), 260.0]
+    assert part["lens_range_deg"][1] == pytest.approx(above.HFOV_UNSAID[1], abs=0.1)
+    # one no unsaid lens reconciles: the height said, and the lens it would take
+    apart = above.heights(unsaid, 0.1, (40.0, 60.0))
+    assert apart["height_range_m"] == [40.0, 60.0] and apart["lens_range_deg"][0] > above.HFOV_UNSAID[1]
+    # tilted, the scale at the frame's centre is read along the ray: the height is the cosine of it
+    tilted = above.camera(above.Pattern(*FRAME, (), view="oblique", tilt_deg=60.0))
+    assert above.heights(tilted, 0.1, None)["height_range_m"] == [round(0.1 * wide * 0.5, 1),
+                                                                  round(0.1 * narrow * 0.5, 1)]
+
+
+def test_a_place_says_the_heights_and_lenses_the_height_said_allows(world: World, quick: None) -> None:
+    """The owner's case: a height said, 400 to 510 m, and no lens. No place reads as one height through the
+    lens assumed; each says the heights within what was said and the lenses those take at its scale."""
+    centre = (JUNCTION[0] - 5.0, JUNCTION[1] + 10.0)
+    plain = _frame_pattern(centre, 140.0, 0.25)
+    pattern = above.Pattern(*FRAME, plain.elements, height_m=(400.0, 510.0))
+    result = above.search(world.stack, world.area, pattern)
+    assert result["spots"]
+    for spot in result["spots"]:
+        assert spot["height_m"] is None and "height_said" not in spot
+        low, high = spot["height_range_m"]
+        assert 400.0 - 0.05 <= low <= high <= 510.0 + 0.05
+        lens_low, lens_high = spot["lens_range_deg"]
+        assert above.HFOV_UNSAID[0] - 0.05 <= lens_low <= lens_high <= above.HFOV_UNSAID[1] + 0.05
+
+
 # -- the search -------------------------------------------------------------------------------------
 
 
@@ -535,7 +622,7 @@ def test_a_pose_from_high_up_is_read_by_look_closer(world: World, view: str, tur
     road = above.Element("r", "road", "line", ((0.1, 0.9), (0.9, 0.6)))
     pattern = above.Pattern(4000, 3000, (road,), view=view, tilt_deg=75.0 if view == "oblique" else None)
     laid = above.trace(pattern, above.camera(pattern))
-    spot = above._spot(world.stack, laid, above._Pose(100.0, -50.0, turn, k, 0.9, 1.0), [], True)
+    spot = above._spot(world.stack, laid, above._Pose(100.0, -50.0, turn, k, 0.9, 1.0), [], None)
     ground = np.array(spot["ground"])
     assert np.abs(ground).max() <= GROUND_MAX
     pose = PoseIn.model_validate({"lat": spot["lat"], "lon": spot["lon"], "ground": spot["ground"],

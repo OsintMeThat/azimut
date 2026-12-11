@@ -24,9 +24,16 @@ exported copy stays a finished file under `exports/` or the selected Views folde
     cache/water/             # where water lies, read for Find's mesh step
     cache/landmarks/         # Landmarks' map data by source and tile, bounded by size (1 GB);
                              #   osm-pack/ holds what a country pack holds round each area:
-                             #   its tagged things, and its whole map for Overpass queries
+                             #   its tagged things, and its whole map for Overpass queries;
+                             #   mlroads/ Meta's roads seen from space, a raw tile each
     cache/osm-packs/         # OpenStreetMap country packs (Geofabrik), a folder each, held
                              #   under 8 GB at opening, the oldest downloaded going first
+    cache/road-detections/   # Microsoft's roads seen from space, a converted country each
+                             #   (pack.json and zoom 12 tiles), never swept; nothing in the
+                             #   app writes it yet: a converter is still to ship
+    cache/frame-reader/      # the frame reader Landmarks' Find everything reads with: IGN's
+                             #   FLAIR model as ONNX (98 MB) and its .json, downloaded on a
+                             #   press, never swept; Settings › Storage removes it
     lock                     # held by the one Azimut using this workspace
     runtime/                 # updated scraper distributions
     scratch/                 # complete, promotable one-shot cases

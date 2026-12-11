@@ -2,11 +2,12 @@
 the roads of the area under a drawn road, the communication towers under a drawn mast.
 
 Read from what is on the disk (the area's tiles, a read country pack) or in memory (the stack), never the
-network. Lines come from the tiles as they are (simplified to `SIMPLIFY_M`, about one cell of the engine's
-grid). The kinds the engine holds as land cover (trees, fields, and water's lakes and wide rivers) are
-given as the engine sees them: the outlines of its own cells holding half a cell or more, OpenStreetMap's
-and ESA WorldCover's merged, so a field WorldCover alone saw shows too. Buildings are the stack's own
-footprints, places of worship and towers its points, each said with the source of its cell.
+network. Lines come from the tiles as they are, a winding road's bends kept (only points within `SIMPLIFY_M`
+of a straight line are left out, about what the tiles round to). The kinds the engine holds as land cover
+(trees, fields, and water's lakes and wide rivers) are given as the engine sees them: the outlines of its
+own cells holding half a cell or more, OpenStreetMap's and ESA WorldCover's merged, so a field WorldCover
+alone saw shows too. Buildings are the stack's own footprints, places of worship and towers its points,
+each said with the source of its cell.
 
 At most `FEATURES_MAX` things and `POINTS_MAX` coordinates (about 5 MB) are given, the nearest the
 area's middle first; past them `truncated` is said with the `count` of all. Things are measured as they are
@@ -27,13 +28,16 @@ from typing import Any
 import cv2
 import numpy as np
 
-from . import data, filters, pack
+from . import data, filters, mlroads, pack
 from . import grid as g
 from . import tags as t
 
 FEATURES_MAX = 20_000
 POINTS_MAX = 250_000
-SIMPLIFY_M = data.RES_M
+#: A line's points within this many metres of the straight line between their neighbours are left out:
+#: about what a detail tile rounds a point to (OpenFreeMap's zoom 14 holds 4096 steps a side), so what the
+#: eye draws follows the road as the tiles hold it. The caps above keep a dense area light.
+SIMPLIFY_M = 1.0
 #: A share of a cell from which the engine's cells are outlined.
 CELL_SHARE = 0.5
 KEPT = 6
@@ -41,7 +45,8 @@ KEPT = 6
 TILES = "OpenStreetMap tiles"
 CELLS = "OpenStreetMap and ESA WorldCover, as the engine's cells"
 SOURCES = {0: "", data.OSM: "OpenStreetMap tiles", data.OVERTURE: "Overture",
-           data.WORLDCOVER_ORIGIN: "ESA WorldCover"}
+           data.WORLDCOVER_ORIGIN: "ESA WorldCover", data.META_ORIGIN: "Meta, seen from space",
+           data.MICROSOFT_ORIGIN: "Microsoft, seen from space"}
 
 #: How each line kind is read off the tiles, as the stack reads it.
 _KIND_LINES: dict[str, t.Read] = {
@@ -252,6 +257,22 @@ def _from_stack(stack: g.MapStack, kind: str, properties: dict[str, Any]) -> Ite
         yield float(np.hypot(*middle)), len(pts) + 1, footprint(pts, middle)
 
 
+def _from_detected(stack: g.MapStack, kind: str, properties: dict[str, Any]) -> Iterator[Thing]:
+    """The roads seen from space that the map lacks (`mlroads.py`), each said by who saw it and marked
+    `seen`, so the map draws them apart (dashed)."""
+    grid = stack.grid
+    lines = getattr(stack, "detected", {}).get(kind, [])
+    origins = getattr(stack, "detected_origin", {}).get(kind, [])
+    tracks = getattr(stack, "detected_track", {}).get(kind, [])
+    for i, line in enumerate(lines):
+        pts = np.asarray(line, dtype=np.float64)
+        lat, lon = grid.latlon(pts[:, 0], pts[:, 1])
+        origin = origins[i] if i < len(origins) else ""
+        said = {**properties, "class": "track" if i < len(tracks) and tracks[i] else None, "seen": True,
+                "origin": origin, "source": mlroads.WHO.get(origin, origin)}
+        yield float(np.min(np.hypot(pts[:, 0], pts[:, 1]))), len(pts), _line(np.stack([lon, lat], axis=1), said)
+
+
 def _from_query(stack: g.MapStack, given: list[dict[str, Any]], properties: dict[str, Any]) -> Iterator[Thing]:
     """What a query gave (`qlrun.elements_of`), nearest first; a thing with no shape (a count made) is left
     out."""
@@ -364,6 +385,7 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
         parts: list[Iterator[Thing]] = []
         if kind in _KIND_LINES:
             parts.append(_from_tiles(tiles_of, _KIND_LINES[kind], "line", {**properties, "source": TILES}))
+            parts.append(_from_detected(stack, kind, properties))
         if kind in _CELL_KINDS:
             parts.append(_from_cells(stack, kind, properties))
         if kind in g.POINT_KINDS or kind == "buildings":

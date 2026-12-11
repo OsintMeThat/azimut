@@ -38,6 +38,7 @@ export const KIND_COLOURS = {
   field: '#e3c770',
   worship: '#ff7ad9',
   tower: '#ffb547',
+  vehicle: '#9d8cff',
 };
 
 /** Distance bands, metres from the eye, as the analyst picks them (grid.py `BANDS`). */

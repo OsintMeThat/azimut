@@ -8,7 +8,9 @@
    *
    * A clue clicked on the photo is a ray at its bearing, widened by what the lens leaves unsure, its band
    * a piece of ring along it; its dot slides along its own ray and snaps to the band it is let go in.
-   * A drawn clue is picked by a press and moved by a drag; its corners drag one by one; the handle past
+   * A drawn clue is picked by a press and moved by a drag; its corners drag one by one, a corner is added by
+   * dragging the ghost between two and taken away by a double click on it, and a double click on the clue
+   * asks what it is (ItemPicker), as on the photo; the handle past
    * its far side pushes it farther or nearer along its rays (its bearings stay), the one beside it turns
    * it about the eye, and the soft halo round it, how loosely it is held, drags wider or tighter by its
    * two small handles. The arrows do the same from the keyboard.
@@ -24,6 +26,7 @@
    */
   import Icon from '../../components/Icon.svelte';
   import KindPicker from './KindPicker.svelte';
+  import ItemPicker from './ItemPicker.svelte';
   import CameraRow from './CameraRow.svelte';
   import DrawClueBar from './DrawClueBar.svelte';
   import { alongRay, BANDS, bearingText, clueAngles, clueDirection, clueMetres, isDrawn, kindOf, pointAt, roughDistance, sideOf, snapped } from '../../lib/landmarks/clues.js';
@@ -34,6 +37,7 @@
   import { findJunctions, roadBand } from '../../lib/landmarks/sketch/line.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
   import { namedOf } from '../../lib/landmarks/named.js';
+  import { CORNER_ROOM, CORNER_TITLE, doubleClickOn, GHOST_ROOM, GHOST_TITLE, pressedOn, recentPress, sideMiddle, withCorner, withoutCorner } from '../../lib/landmarks/corners.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -48,8 +52,6 @@
 
   const RAD = Math.PI / 180;
   const CLICK_PX = 4;
-  /** Pixels two corners of the shape picked need between them to show full size. */
-  const CORNER_ROOM = 12;
   const CLOSE_PX = 10;
   /** The least and the most the plan frames, metres from the eye to its nearer edge, and what it frames empty. */
   const FRAME_MIN = 40;
@@ -310,6 +312,8 @@
     const here = local(event);
     const p = fromPx(here);
     asking = null;
+    // what a double click is about: the browser may aim it at the field holding the pointer
+    lastPress = clicking ? null : pressedOn(event.target);
     if (event.button === 1) {
       holdFrame();
       press = { pan: true, from: here, start: { ...pan }, moved: false };
@@ -322,6 +326,15 @@
       return;
     }
     const handle = event.target?.closest?.('[data-handle]');
+    if (handle && focused && handle.getAttribute('data-handle') === 'ghost') {
+      // a corner put where the ghost stood, then dragged: one edit
+      const after = Number(handle.getAttribute('data-index'));
+      search.beginGesture();
+      const points = withCorner(focused.points, after, p);
+      search.reshape(focused.clue.id, points);
+      press = { handle: 'corner', id: focused.clue.id, index: after + 1, from: here, origin: p, points, give: cleanGive(focused.clue.give), moved: false };
+      return;
+    }
     if (handle && focused) {
       const kind = handle.getAttribute('data-handle');
       search.beginGesture();
@@ -517,42 +530,46 @@
       finishClicking(event.altKey);
       return;
     }
-    const target = event.target?.closest?.('[data-clue]');
-    if (!target) return;
+    const on = doubleClickOn(pressedOn(event.target) ?? recentPress(lastPress));
+    lastPress = null;
+    if (!on) return;
+    const one = items.find((item) => item.clue.id === (on.remove ?? on.ask));
+    // a corner of the shape picked taken away, while it keeps its fewest; a drawn point's handle is the point itself
+    if (on.remove && one && !one.click && one.form !== 'point') {
+      const left = withoutCorner(one.points, on.index, one.form);
+      if (left) search.reshape(on.remove, left);
+      return;
+    }
     const here = local(event);
-    asking = { x: here.x, y: here.y + 30, change: target.getAttribute('data-clue') };
+    search.setFocus(on.remove ?? on.ask);
+    asking = { x: here.x, y: here.y + 30, change: on.remove ?? on.ask };
   }
 
-  /** A kind picked, or a tag with the kind it falls in: the clue asked about takes it, or a point is put where it was clicked. */
+  /** What the last press landed on, for the double click that may follow it. */
+  let lastPress = null;
+
+  /** A kind picked where the plan was clicked, or a tag with the kind it falls in: a point put there. */
   function picked(kind, named = {}) {
     const was = asking;
     asking = null;
-    if (!was) return;
-    if (was.change) search.updateClue(was.change, { kind, tag: null, ...named });
-    else if (was.at) search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, ...named });
+    if (!was?.at) return;
+    search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, ...named });
     field?.focus?.({ preventScroll: true });
   }
 
-  /** The script editor opened for the clue asked about, or the point clicked: Use as a thing names it by the query. */
+  /** The script editor opened for the point clicked: Use as a thing puts a point there named by the query. */
   function scriptFor() {
     const was = asking;
     asking = null;
-    if (!was) return;
-    const clue = was.change ? clueById(was.change) : null;
-    // a clue named by a script opens on it, in Free
-    search.openScript({
-      query: clue?.query ?? '',
-      kind: clue?.kind ?? null,
-      onuse: ({ kind, query }) => {
-        if (was.change) search.updateClue(was.change, { kind, query });
-        else if (was.at) search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, query });
-      },
-    });
+    if (!was?.at) return;
+    search.openScript({ query: '', kind: null, onuse: ({ kind, query }) => search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, query }) });
   }
 
-  /** The clue the picker asks about. */
-  const askedClue = $derived(asking?.change ? clueById(asking.change) : null);
-  const askedForm = $derived(askedClue ? (askedClue.form ?? askedClue.shape?.kind ?? 'point') : 'point');
+  /** The picker on a clue asked about closed: the plan takes the keys again. */
+  function askedDone() {
+    asking = null;
+    field?.focus?.({ preventScroll: true });
+  }
 
   /** The arrows push and turn the drawn clue picked; Shift goes five times as far. */
   function nudge(key, shift) {
@@ -774,11 +791,19 @@
             {#if focused.form !== 'point'}
               <!-- corners crowded on screen (a zigzag, a winding track) shrink, so the shape they hold shows through -->
               {@const crowded = pts.some((p, index) => index > 0 && Math.hypot(p.x - pts[index - 1].x, p.y - pts[index - 1].y) < CORNER_ROOM)}
+              {@const closed = focused.form === 'polygon'}
               {#each pts as p, index (index)}
-                <circle class="lm-corner" class:small={crowded} data-handle="corner" data-index={index} cx={p.x} cy={p.y} r={crowded ? 2.5 : 4.5}><title>Drag this corner</title></circle>
+                {@const q = pts[(index + 1) % pts.length]}
+                {#if (closed || index < pts.length - 1) && Math.hypot(q.x - p.x, q.y - p.y) >= GHOST_ROOM}
+                  {@const g = toPx(sideMiddle(focused.points, index))}
+                  <circle class="lm-ghost" data-handle="ghost" data-clue={focused.clue.id} data-index={index} cx={g.x} cy={g.y} r="4"><title>{GHOST_TITLE}</title></circle>
+                {/if}
+              {/each}
+              {#each pts as p, index (index)}
+                <circle class="lm-corner" class:small={crowded} data-handle="corner" data-clue={focused.clue.id} data-index={index} cx={p.x} cy={p.y} r={crowded ? 2.5 : 4.5}><title>{CORNER_TITLE}</title></circle>
               {/each}
             {:else if pts.length}
-              <circle class="lm-corner point" data-handle="corner" data-index="0" cx={pts[0].x} cy={pts[0].y} r="12.5"><title>Drag it where it stands</title></circle>
+              <circle class="lm-corner point" data-handle="corner" data-clue={focused.clue.id} data-index="0" cx={pts[0].x} cy={pts[0].y} r="12.5"><title>Drag it where it stands</title></circle>
             {/if}
             {#if handles}
               <g class="lm-knob" data-handle="push" transform="translate({fmt(handles.push.x)} {fmt(handles.push.y)}) rotate({fmt(handles.bc)})">
@@ -860,21 +885,21 @@
   <CameraRow {search} />
   <DrawClueBar {search} {units} onaskkind={askKind} />
 
-  {#if asking}
+  {#if asking?.change}
+    <ItemPicker {search} id={asking?.change} x={asking.x} y={asking.y} width={outerWidth} height={outerHeight} onclose={askedDone} />
+  {:else if asking}
     <KindPicker
       bounded={false}
       x={asking.x}
       y={asking.y}
       width={outerWidth}
       height={outerHeight}
-      heading={asking.change ? 'What is it?' : 'What stands here?'}
-      current={askedClue?.kind ?? null}
-      currentTag={askedClue?.tag ?? null}
+      heading="What stands here?"
       tags
-      form={askedForm}
-      prepared={search.ready ? search.prepared.id : null}
+      form="point"
+      prepared={search.loadedId}
       onpick={(kind) => picked(kind)}
-      onpicktag={(entry) => picked(kindForTag(entry, askedClue?.kind ?? null, askedForm), namedOf(entry))}
+      onpicktag={(entry) => picked(kindForTag(entry, null, 'point'), namedOf(entry))}
       onclose={() => (asking = null)}
       {search}
       fromQuery={search.queryThings}
@@ -1234,6 +1259,17 @@
   }
   .lm-corner.small {
     stroke-width: 1;
+  }
+  /* between two corners: dragged, it becomes one */
+  .lm-ghost {
+    fill: color-mix(in srgb, var(--kind) 35%, #0b0d10);
+    stroke: #fff;
+    stroke-width: 1.25;
+    opacity: 0.75;
+    cursor: copy;
+  }
+  .lm-ghost:hover {
+    opacity: 1;
   }
   .lm-corner.point {
     fill: transparent;

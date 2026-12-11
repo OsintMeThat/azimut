@@ -25,7 +25,7 @@ export const prefs = $state({
   coordFormat: 'dd', // 'dd' | 'dms' | 'mgrs'
   units: 'metric', // 'metric' | 'imperial'
   homeView: { lat: 43, lon: 25, zoom: 3 }, // where Satellite opens
-  mapSync: true, // Satellite, Compare, Detect and Horizon share one camera
+  mapSync: true, // Satellite, Compare, Detect, Horizon and Landmarks share one camera
   detectView: { collapsed: false, width: 380, basemap: 'esri-world-imagery' },
   captureScaleNorth: false, // burn a scale bar and a north arrow into captures
   captureLayers: false, // capture the map as drawn, its layers and marks credited
@@ -446,8 +446,8 @@ export const uiState = $state({
    */
   mapPoint: null, // { lat, lon, zoom }
   /**
-   * The window's camera, which Satellite, Compare, Detect and Horizon share
-   * while `prefs.mapSync` is on (`lib/map/sharedView.js`): `{ lat, lon, zoom,
+   * The window's camera, which Satellite, Compare, Detect, Horizon and Landmarks
+   * share while `prefs.mapSync` is on (`lib/map/sharedView.js`): `{ lat, lon, zoom,
    * bearing, by }`, where `by` is the tab that wrote it or 'link' for the
    * chain. Horizon writes its eye there, turned to its heading. Session-only. A case switch leaves it: a camera is not case state.
    */

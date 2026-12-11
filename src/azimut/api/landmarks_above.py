@@ -2,9 +2,12 @@
 (`engine/landmarks/above.py`).
 
 The analyst traces the frame's layout (roads, houses, fields) on the frame itself, in shares of its
-width and height, and the search lays it over the loaded area at every turn and scale. The area's map
-is the one `/landmarks/prepare` loaded, named by its id and the area it was loaded for, as a score
-names it. A DJI original's metadata (`/landmarks/above/meta`) can say the tilt, turn and height first.
+width and height, and the search lays it over the loaded area at every turn and scale. An element may be
+named more closely than its kind, by a tag, an Overpass filter or a query, as a ground clue is: it is then
+matched against what that names alone, read over the area as a score reads it (`tags.view`; a query is
+stopped by `/landmarks/overpass/cancel`, and one cut at its caps is said in `said`). The area's map is the
+one `/landmarks/prepare` loaded, named by its id and the area it was loaded for, as a score names it. A DJI
+original's metadata (`/landmarks/above/meta`) can say the tilt, turn and height first.
 
 Everything a request carries is bounded here: corners, elements, points, sizes, ranges.
 """
@@ -18,14 +21,18 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 from ..engine import media as media_engine
-from ..engine.landmarks import above, coverage, data
+from ..engine.landmarks import above, coverage, data, filters, qlrun, tags
+from ..engine.landmarks import grid as g
 from ..workspace import CaseError
 from .cases import get_case
-from .landmarks import PREPARED_ID, AreaIn, Checks, _release, _same_area, _SCORING
+from .landmarks import NOT_LOADED, PREPARED_ID, AreaIn, Checks, _release, _same_area, _SCORING, named_by
 
 router = APIRouter(prefix="/api", tags=["landmarks"])
 
 ELEMENTS_MAX = 60
+#: The most words on junctions a pattern carries: as many as the frontend keeps (lib/landmarks/above/junctions.js
+#: `SAID_MAX`), more than the elements since a meeting of three lines is said of each of its pairs.
+JUNCTIONS_MAX = 100
 POINTS_MAX = 200
 #: A frame's sides, pixels.
 FRAME_PX = (16, 20_000)
@@ -104,10 +111,11 @@ def _ordered(low: float, high: float, bounds: tuple[float, float], what: str) ->
 
 class ElementIn(BaseModel):
     """One thing traced on the frame: roads and rail are lines, buildings, fields and trees outlines,
-    water either."""
+    water either, and a vehicle an outline that gives the scale alone. Its kind gives its form; a tag, a
+    filter or a query (one of them, as a ground clue's) names what it is matched against more closely."""
 
     id: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
-    kind: Literal["road", "rail", "water", "buildings", "field", "trees"]
+    kind: Literal["road", "rail", "water", "buildings", "field", "trees", "vehicle"]
     shape: ShapeIn
     #: A line's width as traced, a share of the frame's width.
     width: float | None = Field(default=None, gt=0, le=WIDTH_SHARE_MAX, allow_inf_nan=False)
@@ -115,23 +123,44 @@ class ElementIn(BaseModel):
     width_m: Annotated[tuple[float, float] | None, BeforeValidator(_range)] = None
     #: Switched off by the analyst: kept with the search, left out of the search from above.
     off: bool = False
+    #: What it is more closely (`engine/landmarks/tags`): `key=value`, or `key=*` for any value.
+    tag: str | None = Field(default=None, max_length=200, pattern=tags.TAG_PATTERN)
+    #: Or an Overpass tag filter (`engine/landmarks/filters`).
+    filter: str | None = Field(default=None, min_length=1, max_length=filters.TEXT_MAX)
+    #: Or an Overpass query (`engine/landmarks/qlrun`), run over the loaded area.
+    query: str | None = Field(default=None, min_length=1, max_length=qlrun.THING_TEXT_MAX)
+    #: Whether a miss on the map may count against a place: auto (where the map is trusted), maybe (never).
+    mapped: Literal["auto", "maybe"] = "auto"
+
+    def named(self) -> str | None:
+        """What the engine matches it against more closely than its kind: its tag, its filter or its query
+        (`landmarks.named_by`)."""
+        return named_by(self.tag, self.filter, self.query)
 
     @model_validator(mode="after")
     def _fits(self) -> ElementIn:
         if self.kind in above.LINE_ONLY and self.shape.kind != "line":
             raise ValueError(f"a {self.kind} is traced as a line")
         if self.kind in above.AREA_ONLY and self.shape.kind != "polygon":
-            raise ValueError(f"{self.kind} are traced as an outline")
+            raise ValueError("a vehicle is traced as an outline" if self.kind in above.SCALE_ONLY
+                             else f"{self.kind} are traced as an outline")
         if (self.width is not None or self.width_m is not None) and self.shape.kind != "line":
             raise ValueError("only a line has a width")
         if self.width_m is not None:
             _ordered(*self.width_m, WIDTH_M, "a width")
+        named = self.named()
+        if named is not None and self.kind in above.SCALE_ONLY:
+            raise ValueError("a vehicle gives the scale alone: it is never looked for on the map, so it names nothing")
+        entry = tags.get(named) if named is not None else None
+        if entry is not None and self.shape.kind == "line" and entry.reads_as in g.POINT_KINDS:
+            raise ValueError(f"{named} {above.POINTS_ON_A_LINE}")
         return self
 
     def to_element(self) -> above.Element:
         return above.Element(
             self.id, self.kind, self.shape.kind, tuple((float(u), float(v)) for u, v in self.shape.points),
             self.width, None if self.width_m is None else (float(self.width_m[0]), float(self.width_m[1])),
+            named=self.named(), mapped=self.mapped,
         )
 
 
@@ -160,6 +189,14 @@ def _unique(elements: list[ElementIn]) -> list[ElementIn]:
     return elements
 
 
+class JunctionIn(BaseModel):
+    """Two traced lines (their ids) and whether they meet or only pass."""
+
+    a: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    b: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    said: Literal["meet", "pass"]
+
+
 class PatternIn(BaseModel):
     """The frame and what was traced on it (`engine/landmarks/above.Pattern`)."""
 
@@ -172,6 +209,10 @@ class PatternIn(BaseModel):
     scale: ScaleIn | None = None
     height_m: tuple[float, float] | None = None
     turn: TurnIn | None = None
+    #: Every road and house the frame shows is traced: what the map draws under it untraced counts against.
+    complete: bool = False
+    #: The analyst's word on pairs of traced lines: they meet, or they only pass (a bridge).
+    junctions: list[JunctionIn] = Field(default=[], max_length=JUNCTIONS_MAX)
 
     @model_validator(mode="after")
     def _sane(self) -> PatternIn:
@@ -195,6 +236,8 @@ class PatternIn(BaseModel):
             scale=None if self.scale is None else (self.scale.metres_per_px_min, self.scale.metres_per_px_max),
             height_m=None if self.height_m is None else (float(self.height_m[0]), float(self.height_m[1])),
             turn=None if self.turn is None else (self.turn.deg % 360.0, self.turn.give_deg),
+            complete=self.complete,
+            junctions=tuple((j.a, j.b, j.said) for j in self.junctions),
         )
 
 
@@ -242,22 +285,35 @@ def _let_go(prepared: str) -> None:
 def search_above(body: AboveIn) -> dict[str, Any]:
     """Where in the area the traced frame lies on the map, its turn and scale, and each traced thing
     found, against or unknown there; a place the analyst saw the frame lie at (or not) on the imagery
-    settled so. Synchronous, one heavy search at a time (shared with the score)."""
+    settled so. An element named more closely reads what its tag, filter or query holds here, as a score's
+    clue does (`unmatched` says one that holds nothing, `said` one whose query was cut). `tied` says when
+    places fit as well as the best, at least how many. Synchronous, one heavy search at a time (shared with
+    the score)."""
     _gone(body.prepared)
     stack = _release(body.prepared)
     if stack is None:
         _let_go(body.prepared)
-        raise HTTPException(status_code=409, detail="This area's map data is not loaded yet: load it first.")
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
     corners = body.corners()
     if not _same_area(corners, data.area_of(body.prepared)):
         raise HTTPException(status_code=409, detail="The area changed since its map data was loaded: load it again.")
+    try:
+        pattern = body.pattern.to_pattern()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     with _SCORING:
         try:
-            result = above.search(stack, corners, body.pattern.to_pattern(), cache=_cache(body.prepared),
-                                  checks=[check.to_check() for check in body.checks])
+            views = {(e.named, above.view_kind(e)): tags.view(body.prepared, stack, e.named, above.view_kind(e))
+                     for e in pattern.elements if e.named is not None}
+        except tags.NotRead as exc:
+            raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+        try:
+            result = above.search(stack, corners, pattern, cache=_cache(body.prepared),
+                                  checks=[check.to_check() for check in body.checks], views=views)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
+    result["said"] = sorted({view.says for view in views.values() if view.says})  # a query cut, say
     return result
 
 

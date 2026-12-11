@@ -171,7 +171,7 @@
     keep();
   }
 
-  /** Where the plan's scale ground is read from: the area's middle, else the case's last one, else the shared map's. */
+  /** Where the plan's scale ground is read from: the area's middle, else where the map lands (`openingFor`). */
   const groundAt = $derived.by(() => {
     const here = areaMiddle(lm.area);
     if (here) return here;
@@ -526,9 +526,10 @@
         onlaid={(value) => lm.setLaid(value)}
         coverage={lm.coverage}
         prepared={lm.prepared}
+        loadedId={lm.loadedId}
         features={lm.featureLayers}
         script={lm.scriptResult}
-        opening={lm.openingFor({ mapSync: prefs.mapSync, mapView: uiState.mapView })}
+        lastArea={lm.lastArea}
       />
       <button
         type="button"

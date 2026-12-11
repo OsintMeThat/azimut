@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFeatures, cutNote, featureKey, featureShapes, featuresName, legendText } from './features.js';
+import { cleanFeatures, cutNote, featureKey, featureShapes, featuresName, lackingText, legendText } from './features.js';
 
 const ANSWER = {
   type: 'FeatureCollection',
@@ -35,6 +35,10 @@ describe('what the map data holds of a kind', () => {
     expect(legendText(layer)).toBe('Roads · 1,240 in the area · first 3 shown · OpenStreetMap tiles, Overture');
     expect(legendText({ kind: 'tower', data: { status: 'reading' } })).toBe('Towers and masts · reading…');
     expect(legendText({ kind: 'tower', data: { status: 'waiting' } })).toBe('Towers and masts · load the map data to show them');
+    // a kind the loaded data lacks says the load that brings it, its weight once weighed
+    expect(legendText({ kind: 'buildings', data: { status: 'lacking', megabytes: 132.4 } })).toBe('Buildings · not loaded yet: 132 MB to load under Map data');
+    expect(legendText({ kind: 'buildings', data: { status: 'lacking', megabytes: null } })).toBe('Buildings · not loaded yet: load it under Map data');
+    expect(lackingText({ megabytes: 0.4 })).toBe('not loaded yet: under 1 MB to load under Map data');
     expect(legendText({ kind: 'water', data: { status: 'done', features: [], total: 0, note: 'Nothing of it in the map data here.' } })).toBe('Water · Nothing of it in the map data here.');
     expect(featuresName({ tag: 'man_made=water_tower' })).toBe('Water towers');
     // a script cut at its limit says so in its own words, in the legend and beside its clue's eye

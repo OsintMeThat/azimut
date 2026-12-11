@@ -9,6 +9,9 @@
  * - `horizon`: the horizon from the edges converging on it (a road's two sides), in the sketch's terms
  *   (`{ v, roll, give }`, sketch/ground.js), with the segments it was read from.
  * - `tracks`: seen from above, the centre lines of light tracks, as lines to accept.
+ * - `find`: seen from above, everything the frame shows (roads and tracks, water, buildings, trees, fields)
+ *   as the elements the search takes (`{ found: [{ kind, shape, width? }], by, counts, reader }`), read by
+ *   the frame reader when it is on this machine (`reader`, downloaded on a press), else by colour.
  *
  * Points are `[u, v]` shares of the frame (v down), as the photo pane draws them. Every answer is
  * `{ shape, suggestions?, says? }`: `shape` null when the app found nothing, and `says` why in a line the
@@ -48,6 +51,69 @@ export function photoBends(points, aspect = 16 / 9) {
 export function snapKeepsBends(raw, snapped, aspect = 16 / 9) {
   const drawn = photoBends(raw, aspect);
   return drawn < BENDS_WORTH || photoBends(snapped, aspect) * 2 > drawn;
+}
+
+// -- everything a frame from above shows ------------------------------------------------------------------
+
+/** A drone's usual lens when none is said, degrees across (engine/landmarks/above.py `DEFAULT_HFOV_DEG`). */
+const DRONE_HFOV = 70;
+
+/**
+ * What a frame seen straight down measures across on the ground, metres, from what the analyst said of
+ * the search from above (`{ view, scale, height_m, lens, frame }`): its metres per pixel, or the drone's
+ * height and its lens (a drone's usual when unsaid). Null when nothing is said, or the frame is oblique.
+ */
+export function acrossOf(pattern) {
+  const width = Number(pattern?.frame?.width);
+  if (!(width > 0) || (pattern?.view ?? 'nadir') !== 'nadir') return null;
+  const scale = pattern.scale;
+  if (scale?.metres_per_px_min > 0 && scale?.metres_per_px_max > 0) return Math.sqrt(scale.metres_per_px_min * scale.metres_per_px_max) * width;
+  const [low, high] = Array.isArray(pattern.height_m) ? pattern.height_m.map(Number) : [];
+  if (!(low > 0 && high > 0)) return null;
+  const lens = pattern.lens ?? {};
+  const across = lens.hfov_deg > 0 ? lens.hfov_deg : lens.focal35_mm > 0 ? (2 * Math.atan(18 / lens.focal35_mm) * 180) / Math.PI : DRONE_HFOV;
+  return 2 * Math.sqrt(low * high) * Math.tan((across * Math.PI) / 360);
+}
+
+/** What each thing found is called, one and many (engine/landmarks/frameread.py `CAPS`). */
+const FOUND_WORDS = {
+  paved: ['road', 'roads'],
+  track: ['track', 'tracks'],
+  building: ['building', 'buildings'],
+  water: ['water', 'waters'],
+  trees: ['wood', 'woods'],
+  field: ['field', 'fields'],
+};
+
+/** What a reading found, in a line: "Found 2 roads, 1 track and 6 buildings: keep, fix or delete each." */
+export function foundText(said, added = null) {
+  const counts = said?.counts ?? {};
+  const parts = Object.entries(FOUND_WORDS)
+    .filter(([what]) => counts[what] > 0)
+    .map(([what, [one, many]]) => `${counts[what]} ${counts[what] === 1 ? one : many}`);
+  const total = Object.values(counts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  if (!parts.length) return said?.says ?? 'Nothing clear enough to trace was found.';
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  const room = added !== null && added < total ? ` Only ${added} fit beside your own traces.` : '';
+  const how = said?.reader_failed
+    ? ' The frame reader failed on this frame, so it was read by colour.'
+    : said?.by === 'colour'
+      ? ' By colour only: the frame reader also finds buildings, tracks and water.'
+      : '';
+  return `Found ${list}: keep, fix or delete each.${room}${how}`;
+}
+
+/** The frame reader as the pane offers it: what it is, where it comes from, and that it is free. */
+export const readerTitle = (reader) =>
+  `Downloads IGN's land-cover model once from Hugging Face, ${reader?.megabytes ?? 98} MB, free (Etalab licence). It reads buildings and water too.`;
+
+/** Whether a press should offer the reader: read by colour, and the reader neither here nor on its way. */
+export const offersReader = (said, reader) => said?.by === 'colour' && ['none', 'failed'].includes(reader?.state);
+
+/** A download under way, in a line: "Downloading the frame reader… 45%". */
+export function readerProgress(reader) {
+  const { bytes = 0, total = 0 } = reader?.progress ?? {};
+  return total > 0 ? `Downloading the frame reader… ${Math.min(100, Math.round((bytes / total) * 100))}%` : 'Downloading the frame reader…';
 }
 
 /** Whether the magnet pulls this stroke: switched on, and Alt not held. */
@@ -172,6 +238,20 @@ export function createTracer({ api = http, wait = WAIT_MS } = {}) {
     horizon: (target, where) => once(target, { op: 'horizon', ...area(where) }),
     /** Light tracks' centre lines seen from above, in a box or a region when one is given. */
     tracks: (target, where) => once(target, { op: 'tracks', ...area(where) }),
+    /**
+     * Everything the frame shows seen from above, `acrossM` what it measures across on the ground when
+     * known. Asked afresh each time: the reader may have come in between.
+     */
+    find(target, { acrossM = null } = {}) {
+      const across = Number(acrossM);
+      return ask(target, { op: 'find', ...(Number.isFinite(across) && across > 0 && across <= 100000 ? { across_m: across } : {}) });
+    },
+    /** The frame reader: how it stands (`get`), downloaded on a press (`download`), stopped (`stop`). */
+    reader: {
+      get: () => api.get('/api/landmarks/reader').catch(failed),
+      download: () => api.post('/api/landmarks/reader', {}).catch(failed),
+      stop: () => api.post('/api/landmarks/reader/cancel', {}).catch(failed),
+    },
     /** Stops what waits to be asked (the pane closing): each resolves null. */
     cancel() {
       for (const { timer, resolve } of pending.values()) {

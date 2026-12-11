@@ -26,7 +26,8 @@ const RAD = Math.PI / 180;
 /**
  * The eight things a clue can be, in the picker's order: what is linear, then what covers ground, then
  * what stands alone. Each has a colour, the same on the photo, the plan and the map (lib/landmarks/laid.js),
- * and a glyph (24×24 strokes).
+ * and a glyph (24×24 strokes). A vehicle comes after them, traced from above only (`above`): its size
+ * gives the scale, and the map is never asked for one.
  */
 export const KINDS = [
   {
@@ -85,7 +86,18 @@ export const KINDS = [
     colour: '#ffb547',
     glyph: 'M12 2.5 7 21.5M12 2.5l5 19M5.5 7h13M9.5 7l2.5 3.5L14.5 7M8.6 13h6.8M7.7 17.5h8.6',
   },
+  {
+    id: 'vehicle',
+    label: 'Vehicle',
+    title: 'A car, a pickup or a lorry: gives the scale only',
+    colour: '#9d8cff',
+    glyph: 'M3 16h2M9 16h6M19 16h2M21 16v-3l-3-1-2.5-4h-7L6 12l-3 1v3M6 12h12M12 8v4M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+    above: true,
+  },
 ];
+
+/** The kinds a clue from the ground or a pattern's thing can be: the eight, the map holding each. */
+export const GROUND_KINDS = KINDS.filter((kind) => !kind.above);
 
 const BY_ID = new Map(KINDS.map((kind) => [kind.id, kind]));
 
@@ -348,8 +360,9 @@ export function newClue(clues, kind, { click = null, side = null } = {}) {
 /** The kinds the clues name, in the picker's order; every kind while there is none yet. */
 export function neededKinds(clues) {
   const named = new Set(clues.map((clue) => clue.kind));
-  const kinds = KINDS.filter((kind) => named.has(kind.id)).map((kind) => kind.id);
-  return kinds.length ? kinds : KINDS.map((kind) => kind.id);
+  // a vehicle is never looked for on the map: nothing of it is loaded
+  const kinds = GROUND_KINDS.filter((kind) => named.has(kind.id)).map((kind) => kind.id);
+  return kinds.length ? kinds : GROUND_KINDS.map((kind) => kind.id);
 }
 
 /**
@@ -387,7 +400,7 @@ export function clueJson(clue, fov) {
  * clicks only, and reads here whole.
  */
 export function clueFromJson(json) {
-  if (!json || !kindOf(json.kind) || isDrawn(json)) return null;
+  if (!json || !kindOf(json.kind) || kindOf(json.kind).above || isDrawn(json)) return null;
   const side = sideOf(json.side) ? json.side : null;
   if (!side && !(json.click && Number.isFinite(json.click.u))) return null;
   const distance = Number(json.distance_m);

@@ -24,7 +24,8 @@ def test_the_clues_say_what_an_area_is_read_for(served):
     near = {"id": "c1", "kind": "road", "bearing": 5, "band": "near"}
     off = {"id": "c2", "kind": "buildings", "bearing": 5, "band": "far", "off": True}
     said = served.post("/api/landmarks/estimate", json={"area": AREA, "clues": [near, off]}).json()
-    assert said["reach_m"] < 2_000 and set(said["sources"]) == {"openstreetmap", "worldcover"}
+    # a road clue reads the roads seen from space too; the buildings clue switched off asks nothing
+    assert said["reach_m"] < 2_000 and set(said["sources"]) == {"openstreetmap", "worldcover", "meta_roads"}
     assert said["lacks"] is None and said["lost"] == {} and said["res_m"] == data.RES_M
     pattern = {"items": [{"id": "a", "kind": "tower"}], "radius_m": 300}
     said = served.post("/api/landmarks/estimate", json={"area": AREA, "pattern": pattern}).json()

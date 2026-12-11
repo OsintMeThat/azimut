@@ -1,5 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanBox, cleanPoint, cleanStroke, createTracer, magnetic, NOT_A_CASE_FILE, STROKE_MAX, TOLERANCE, traceTarget, WAIT_MS } from './trace.js';
+import {
+  acrossOf,
+  cleanBox,
+  cleanPoint,
+  cleanStroke,
+  createTracer,
+  foundText,
+  magnetic,
+  NOT_A_CASE_FILE,
+  offersReader,
+  readerProgress,
+  readerTitle,
+  STROKE_MAX,
+  TOLERANCE,
+  traceTarget,
+  WAIT_MS,
+} from './trace.js';
 
 const TARGET = { case: 'c1', picture: 'media/road.jpg' };
 
@@ -33,8 +49,8 @@ describe('what the route is sent', () => {
     expect(cleanBox([0, 0, 1])).toBeNull();
   });
 
-  it('offers the five ops the route answers, and nothing the tools do not call', () => {
-    expect(Object.keys(createTracer({ api: stand() })).sort()).toEqual(['cancel', 'cut', 'horizon', 'snapLine', 'tracks', 'wand']);
+  it('offers the six ops the route answers and the reader, and nothing the tools do not call', () => {
+    expect(Object.keys(createTracer({ api: stand() })).sort()).toEqual(['cancel', 'cut', 'find', 'horizon', 'reader', 'snapLine', 'tracks', 'wand']);
   });
 
   it('lets Alt draw without the magnet', () => {
@@ -135,5 +151,70 @@ describe('the horizon and tracks', () => {
     expect(await tracer.tracks(TARGET)).toEqual({ shape: null, suggestions: [] });
     expect(await tracer.horizon(null)).toEqual({ shape: null, says: NOT_A_CASE_FILE });
     expect(http.post).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('everything a frame from above shows', () => {
+  it('asks afresh each time, with what the frame measures across only when it is a sane width', async () => {
+    const http = stand({ shape: null, found: [], by: 'colour', counts: {} });
+    const tracer = createTracer({ api: http });
+    await tracer.find(TARGET);
+    await tracer.find(TARGET);
+    await tracer.find(TARGET, { acrossM: 240 });
+    await tracer.find(TARGET, { acrossM: Number.NaN });
+    await tracer.find(TARGET, { acrossM: 1e9 });
+    expect(http.post.mock.calls.map(([path, body]) => [path, body])).toEqual([
+      ['/api/landmarks/trace', { ...TARGET, op: 'find' }],
+      ['/api/landmarks/trace', { ...TARGET, op: 'find' }],
+      ['/api/landmarks/trace', { ...TARGET, op: 'find', across_m: 240 }],
+      ['/api/landmarks/trace', { ...TARGET, op: 'find' }],
+      ['/api/landmarks/trace', { ...TARGET, op: 'find' }],
+    ]);
+    expect(await tracer.find(null)).toEqual({ shape: null, says: NOT_A_CASE_FILE });
+  });
+
+  it('reads, downloads and stops the frame reader on its own route, and says a failure rather than throwing', async () => {
+    const http = { get: vi.fn(async () => ({ state: 'none' })), post: vi.fn(async () => ({ state: 'downloading' })) };
+    const tracer = createTracer({ api: http });
+    expect(await tracer.reader.get()).toEqual({ state: 'none' });
+    expect(await tracer.reader.download()).toEqual({ state: 'downloading' });
+    await tracer.reader.stop();
+    expect(http.get).toHaveBeenCalledWith('/api/landmarks/reader');
+    expect(http.post.mock.calls.map(([path]) => path)).toEqual(['/api/landmarks/reader', '/api/landmarks/reader/cancel']);
+    const down = createTracer({ api: { post: vi.fn(async () => Promise.reject(new Error('The reader is downloading already.'))) } });
+    expect(await down.reader.download()).toMatchObject({ failed: true, says: 'The reader is downloading already.' });
+  });
+
+  it('reads the ground width from a typed scale, or the height and the lens, straight down only', () => {
+    const frame = { width: 1280, height: 720 };
+    expect(acrossOf({ frame, scale: { metres_per_px_min: 0.1, metres_per_px_max: 0.4 } })).toBeCloseTo(256);
+    expect(acrossOf({ frame, height_m: [100, 100], lens: { hfov_deg: 90 } })).toBeCloseTo(200);
+    expect(acrossOf({ frame, height_m: [100, 100] })).toBeCloseTo(2 * 100 * Math.tan((35 * Math.PI) / 180));
+    expect(acrossOf({ frame, height_m: [100, 100], lens: { focal35_mm: 18 } })).toBeCloseTo(200);
+    expect(acrossOf({ frame, view: 'oblique', height_m: [100, 100] })).toBeNull();
+    expect(acrossOf({ frame })).toBeNull();
+    expect(acrossOf({ frame: null, height_m: [100, 100] })).toBeNull();
+  });
+
+  it('says what was found in a line, what did not fit, and that colour reads no buildings', () => {
+    expect(foundText({ by: 'model', counts: { paved: 2, track: 1, building: 6, water: 0, trees: 1, field: 0 } }, 10)).toBe(
+      'Found 2 roads, 1 track, 6 buildings and 1 wood: keep, fix or delete each.'
+    );
+    expect(foundText({ by: 'model', counts: { building: 30 } }, 12)).toBe('Found 30 buildings: keep, fix or delete each. Only 12 fit beside your own traces.');
+    expect(foundText({ by: 'colour', counts: { paved: 1 } }, 1)).toBe('Found 1 road: keep, fix or delete each. By colour only: the frame reader also finds buildings, tracks and water.');
+    expect(foundText({ by: 'colour', counts: {}, says: 'Nothing clear enough to trace was found.' })).toBe('Nothing clear enough to trace was found.');
+    expect(foundText({ by: 'colour', reader_failed: true, counts: { trees: 2 } }, 2)).toBe(
+      'Found 2 woods: keep, fix or delete each. The frame reader failed on this frame, so it was read by colour.'
+    );
+  });
+
+  it('offers the reader after a reading by colour while it is neither here nor coming, and says its download', () => {
+    expect(offersReader({ by: 'colour' }, { state: 'none' })).toBe(true);
+    expect(offersReader({ by: 'colour' }, { state: 'failed' })).toBe(true);
+    expect(offersReader({ by: 'colour' }, { state: 'downloading' })).toBe(false);
+    expect(offersReader({ by: 'model' }, { state: 'kept' })).toBe(false);
+    expect(readerProgress({ progress: { bytes: 45, total: 100 } })).toBe('Downloading the frame reader… 45%');
+    expect(readerProgress({})).toBe('Downloading the frame reader…');
+    expect(readerTitle({ megabytes: 98 })).toContain('Hugging Face, 98 MB, free');
   });
 });

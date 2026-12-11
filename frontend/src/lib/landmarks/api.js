@@ -57,9 +57,10 @@ export const loadingEnded = (state) => LOADED.has(state) || FAILED.has(state) ||
 const coarse = (n) => (Number.isFinite(n) && n > 0 ? Number(n.toPrecision(2)) : 0);
 
 /**
- * What of the data's needs (`{ clues }`, `{ pattern }` or `{ kinds }`) moves what an area loads: each clue's
- * kind, what it is named by, its band and how far it reaches (coarsely: its distance, or its drawing's
- * farthest point), a pattern's things and its radius, or the kinds. A clue nudged weighs nothing again.
+ * What of the data's needs (`{ clues }`, `{ pattern }`, `{ kinds, elements }` or `{ kinds }`) moves what an
+ * area loads: each clue's kind, what it is named by, its band and how far it reaches (coarsely: its
+ * distance, or its drawing's farthest point), a pattern's things and its radius, the kinds and names of the
+ * elements traced from above, or the kinds. A clue nudged weighs nothing again.
  */
 export function needsSignature(needs = {}) {
   if (needs.clues) {
@@ -85,6 +86,10 @@ export function needsSignature(needs = {}) {
       pairs: (needs.pattern.pairs ?? []).map((pair) => coarse(pair.within_m ?? pair.beyond_m)),
     };
   }
+  // from above, the elements traced: their kinds and what names them, never where they lie
+  if (needs.elements) {
+    return { kinds: [...(needs.kinds ?? [])].sort(), elements: needs.elements.map((one) => [one.kind, one.tag ?? one.filter ?? one.query ?? '']).sort() };
+  }
   return { kinds: [...(needs.kinds ?? [])].sort() };
 }
 
@@ -92,8 +97,9 @@ export function needsSignature(needs = {}) {
 export function createLandmarksApi(api = http) {
   return {
     /**
-     * How much an area's data weighs for what is asked of it (`needs`: the clues, a pattern, or kinds, the
-     * kinds, tags and reach read off them on the app's side), and how much is cached: `{ tiles, cached,
+     * How much an area's data weighs for what is asked of it (`needs`: the clues, a pattern, or kinds with
+     * the elements traced from above, the kinds, tags and reach read off them on the app's side), and how
+     * much is cached: `{ tiles, cached,
      * megabytes, too_big, reason, sources, res_m, reach_m, detail_m, detail_zoom, lost, lacks }`, `lacks`
      * what the area loaded as `prepared` lacks for them. No network.
      */
@@ -125,6 +131,12 @@ export function createLandmarksApi(api = http) {
         : api.get(`/api/landmarks/features/${encodeURIComponent(id)}?${new URLSearchParams(query)}`),
     /** Where the map is thin, per tile: `{ tiles, says }`. */
     coverage: (id) => api.get(`/api/landmarks/coverage/${encodeURIComponent(id)}`),
+    /**
+     * The roads Meta and Microsoft detected that OpenStreetMap lacks, in the loaded area: GeoJSON lines with
+     * their `origin`, the nearest the middle first, `{ count, truncated, credits }`. 409 before the area is
+     * loaded. No network.
+     */
+    seen: (id) => api.get(`/api/landmarks/seen/${encodeURIComponent(id)}`),
     /** The searches a case keeps, newest first. */
     list: (caseId) => api.get(base(caseId)),
     read: (caseId, name) => api.get(`${base(caseId)}/${encodeURIComponent(name)}`),

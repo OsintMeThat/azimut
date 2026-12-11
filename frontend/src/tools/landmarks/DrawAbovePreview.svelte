@@ -3,23 +3,32 @@
    * From above, the plan's place: the traced layout laid flat, live, as the search will read it
    * (`lib/landmarks/above/`): straight down the frame as it is, oblique its far side opened out by the
    * tilt. No eye and no rings: the layout seen from straight above, its scale bar saying the metres the
-   * search will try, a north arrow when the turn is known. A press on a traced thing picks it.
+   * search will try, a north arrow when the turn is known. A press on a traced thing picks it and a drag
+   * moves it; picked, its corners drag one by one, a corner is added by dragging the ghost between two and
+   * taken away by a double click on it, and a double click on the thing asks what it is (ItemPicker), as on
+   * the photo. What is moved here is laid back on the frame through the camera (`unrectify`).
    *
    * Under it, what is said of the frame: how the camera looked (straight down, or oblique with its tilt
-   * or the horizon drawn) and where the scale comes from. What the analyst may know besides folds under
+   * or the horizon drawn), whether everything in it is traced (then what the map draws there untraced
+   * counts against a place), and where the scale comes from. What the analyst may know besides folds under
    * **If you know it**, every field optional: the lens, the drone's height or a scale typed, the way the
-   * frame's top faced; it stays open while one holds a value. Then the thing picked: its kind, its width
-   * on the ground for a line, kept as drawn, delete.
+   * frame's top faced; it stays open while one holds a value, its foot saying what gives the scale. Then
+   * the thing picked: its kind or what names it more closely, its width on the ground for a line, whether
+   * the map may lack it, kept as drawn, delete.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
-  import KindPicker from './KindPicker.svelte';
+  import ItemPicker from './ItemPicker.svelte';
   import Seg from './Seg.svelte';
   import { kindOf } from '../../lib/landmarks/clues.js';
-  import { elementJson, elementText, kindsFor, VIEWS } from '../../lib/landmarks/draw.js';
-  import { fitPreview, widthRho } from '../../lib/landmarks/above/pattern.js';
-  import { groundQuad } from '../../lib/landmarks/above/rectify.js';
+  import { elementJson, elementText, VIEWS } from '../../lib/landmarks/draw.js';
+  import { fitPreview, SCALE_ONLY, widthRho } from '../../lib/landmarks/above/pattern.js';
+  import { groundQuad, rectify, unrectify } from '../../lib/landmarks/above/rectify.js';
   import { rangeText } from '../../lib/landmarks/sketch/edit.js';
+  import { itemName, namedTitle } from '../../lib/landmarks/named.js';
+  import { lackingText } from '../../lib/landmarks/features.js';
+  import { junctionTitle } from '../../lib/landmarks/above/junctions.js';
+  import { CORNER_TITLE, crowded, doubleClickOn, GHOST_TITLE, ghostsOf, pressedOn, recentPress, withCorner, withoutCorner } from '../../lib/landmarks/corners.js';
 
   let {
     /** The search (state.svelte.js). */
@@ -38,7 +47,9 @@
 
   const read = $derived(search.aboveRead);
   const above = $derived(search.above);
-  const fit = $derived(read.laid && width > 0 && height > 0 ? fitPreview(read.laid, { width, height }, 34) : null);
+  /** The fit held while a corner or a thing is dragged, so the layout does not reframe under the hand. */
+  let heldFit = $state.raw(null);
+  const fit = $derived(heldFit ?? (read.laid && width > 0 && height > 0 ? fitPreview(read.laid, { width, height }, 34) : null));
   const toPx = ([x, y]) => ({ x: fit.x0 + x * fit.scale, y: fit.y0 - y * fit.scale });
   const path = (pts) => pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   /** The frame's footprint on the ground, faint. */
@@ -57,6 +68,35 @@
   const bar = $derived(read.scale && fit ? rangeText((BAR_PX / fit.scale) * read.scale.low, (BAR_PX / fit.scale) * read.scale.high, units) : '');
 
   const picked = $derived(search.items.find((one) => one.id === search.focus) ?? null);
+  const pickedName = $derived(picked ? itemName(picked, kindOf(picked.kind)?.label) : '');
+
+  /** A pixel of the field back on the ground, in the layout's own units. */
+  const fromPx = ({ x, y }) => [(x - fit.x0) / fit.scale, (fit.y0 - y) / fit.scale];
+  /** A point of the field back on the frame, `[u, v]`, or null where no ray of the frame reaches. */
+  const toFrame = (at) => (read.cam && fit ? unrectify(read.cam, fromPx(at)) : null);
+
+  /** Where the traced lines meet, laid flat as the layout is (`above/junctions.js`). */
+  const JUNCTION_MARK = { T: 'T', Y: 'Y', cross: '+' };
+  const junctionDots = $derived.by(() => {
+    if (!read.cam || !fit) return [];
+    return search.junctions
+      .map((one) => {
+        const flat = rectify(read.cam, one.at);
+        return flat && Number.isFinite(flat[0]) && Number.isFinite(flat[1]) ? { ...one, ...toPx(flat) } : null;
+      })
+      .filter(Boolean);
+  });
+
+  /** The picked thing's corners on the field, every one of them (null past the horizon's cut), and its ghosts. */
+  const handles = $derived.by(() => {
+    if (!picked || !read.cam || !fit) return { corners: [], ghosts: [] };
+    const pts = picked.trace.photo.map((uv) => {
+      const flat = rectify(read.cam, uv);
+      return flat && Number.isFinite(flat[0]) && Number.isFinite(flat[1]) ? toPx(flat) : null;
+    });
+    const small = crowded(pts);
+    return { corners: pts.map((p, index) => (p ? { ...p, index, small } : null)).filter(Boolean), ghosts: ghostsOf(pts, picked.form === 'polygon') };
+  });
 
   /** Whether what the analyst may know shows: asked, or something is said there. */
   let knowing = $state(false);
@@ -85,18 +125,162 @@
   function askKind(event) {
     const bounds = event.currentTarget.closest('.ap').getBoundingClientRect();
     const own = event.currentTarget.getBoundingClientRect();
-    asking = { x: own.left - bounds.left - 14, y: own.top - bounds.top - 72 };
+    asking = { x: own.left - bounds.left - 14, y: own.top - bounds.top - 72, id: picked?.id };
   }
 
-  function onPick(event) {
-    const hit = event.target?.closest?.('[data-element]');
-    search.setFocus(hit ? hit.getAttribute('data-element') : null);
+  // -- pressed, dragged and double-clicked on the field -------------------------------------------
+
+  const CLICK_PX = 4;
+  let field = $state();
+  /** The press under way: a corner (`corner`, its index), a thing moved whole (`move`), or the blank field. */
+  let press = null;
+  /** What the last press landed on, for the double click that may follow it: the browser may aim it at the field. */
+  let lastPress = null;
+
+  function local(event) {
+    const bounds = field.getBoundingClientRect();
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   }
+  const elementById = (id) => search.items.find((one) => one.id === id) ?? null;
+
+  function onPointerDown(event) {
+    if (event.button > 0 || event.target?.closest?.('button, input')) return;
+    const at = local(event);
+    asking = null;
+    lastPress = pressedOn(event.target, { attr: 'data-element' });
+    field.focus?.({ preventScroll: true });
+    // a junction pressed: the two lines meet, or only pass
+    const junction = event.target?.closest?.('[data-junction]');
+    if (junction) {
+      search.sayJunction(junction.getAttribute('data-junction'));
+      return;
+    }
+    field.setPointerCapture?.(event.pointerId);
+    const handle = event.target?.closest?.('[data-handle]');
+    const hit = event.target?.closest?.('[data-element]');
+    if (handle && picked && fit) {
+      const id = picked.id;
+      let index = Number(handle.getAttribute('data-index'));
+      search.beginGesture();
+      heldFit = fit;
+      if (handle.getAttribute('data-handle') === 'ghost') {
+        // a corner put where the ghost stood, then dragged: one edit
+        const uv = toFrame(at);
+        if (!uv) {
+          search.endGesture();
+          heldFit = null;
+          return;
+        }
+        search.retrace(id, withCorner(picked.trace.photo, index, uv));
+        index += 1;
+      }
+      press = { corner: id, index, from: at, moved: false };
+      return;
+    }
+    if (hit) {
+      const id = hit.getAttribute('data-element');
+      search.setFocus(id);
+      const element = elementById(id);
+      const origin = toFrame(at);
+      if (element && origin) {
+        search.beginGesture();
+        heldFit = fit;
+        press = { move: id, from: at, origin, trace: element.trace.photo, moved: false };
+      } else press = { pick: id, from: at, moved: false };
+      return;
+    }
+    press = { blank: true, from: at, moved: false };
+  }
+
+  function onPointerMove(event) {
+    if (!press) return;
+    const at = local(event);
+    if (!press.moved && Math.hypot(at.x - press.from.x, at.y - press.from.y) < CLICK_PX) return;
+    press.moved = true;
+    if (press.corner) {
+      const uv = toFrame(at);
+      const element = elementById(press.corner);
+      if (uv && element) search.retrace(press.corner, element.trace.photo.map((point, i) => (i === press.index ? uv : point)));
+    } else if (press.move) {
+      const uv = toFrame(at);
+      if (!uv) return;
+      const [du, dv] = [uv[0] - press.origin[0], uv[1] - press.origin[1]];
+      search.retrace(press.move, press.trace.map(([u, v]) => [u + du, v + dv]));
+    }
+  }
+
+  function endPress() {
+    const was = press;
+    press = null;
+    heldFit = null;
+    if (was?.corner || was?.move) {
+      // a line's end let go near another line of its kind is laid onto it, part of the drag's edit
+      if (was.moved) search.joinEnds(was.corner ?? was.move);
+      search.endGesture();
+    }
+    return was;
+  }
+
+  function onPointerUp() {
+    const was = endPress();
+    if (was?.blank && !was.moved) search.setFocus(null);
+  }
+
+  function onDoubleClick(event) {
+    const on = doubleClickOn(pressedOn(event.target, { attr: 'data-element' }) ?? recentPress(lastPress));
+    lastPress = null;
+    if (!on) return;
+    if (on.remove) {
+      const element = elementById(on.remove);
+      const left = element ? withoutCorner(element.trace.photo, on.index, element.form) : null;
+      if (left) search.retrace(on.remove, left);
+      return;
+    }
+    const at = local(event);
+    const box = field.closest('.ap').getBoundingClientRect();
+    const own = field.getBoundingClientRect();
+    search.setFocus(on.ask);
+    asking = { x: at.x + own.left - box.left, y: at.y + own.top - box.top, id: on.ask };
+  }
+
+  function onKey(event) {
+    if (event.target?.closest?.('input, select, textarea')) return;
+    if ((event.key === 'Delete' || event.key === 'Backspace') && picked) {
+      event.preventDefault();
+      search.removeClue(picked.id);
+    }
+  }
+
+  /** What gives the scale the search tries, in the know box's foot: what was typed, or what was traced. */
+  const scaleFrom = $derived.by(() => {
+    const from = read.error ? [] : (read.scale?.from ?? []);
+    if (from.includes('typed')) return 'the scale typed is the one searched';
+    // what was typed, then what was traced: the sizes traced may narrow a height typed with no lens
+    const typed = from.includes('height') ? (read.cam?.lensSaid ? 'the height and the lens typed' : 'the height typed') : '';
+    const sized = [from.includes('houses') ? 'the houses' : '', from.includes('widths') ? 'the lines’ widths' : '', from.includes('vehicles') ? 'the vehicles' : ''].filter(Boolean);
+    const traced = sized.length ? `${sized.length > 1 ? `${sized.slice(0, -1).join(', ')} and ${sized.at(-1)}` : sized[0]} traced` : '';
+    const said = [typed, traced].filter(Boolean);
+    if (!said.length) return '';
+    // the height alone is one thing; anything else said is several
+    return `${said.join(' and ')} ${said.length === 1 && typed === 'the height typed' ? 'gives' : 'give'} the scale`;
+  });
 </script>
 
 <div class="ap dark-surface" role="group" aria-label="The layout seen from straight above" bind:clientWidth={outerWidth} bind:clientHeight={outerHeight}>
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="ap-field" bind:clientWidth={width} bind:clientHeight={height} onclick={onPick}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
+  <div
+    bind:this={field}
+    class="ap-field"
+    tabindex="0"
+    bind:clientWidth={width}
+    bind:clientHeight={height}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointercancel={onPointerUp}
+    ondblclick={onDoubleClick}
+    onkeydown={onKey}
+  >
     {#if fit && width > 0}
       <svg {width} {height} aria-hidden="true">
         {#if quad}<polygon class="ap-quad" points={path(quad)} />{/if}
@@ -121,6 +305,23 @@
             {/if}
           </g>
         {/each}
+        {#each junctionDots as dot (dot.id)}
+          <g class="ap-junction {dot.state}" class:pressable={dot.elements.length >= 2} data-junction={dot.elements.length >= 2 ? dot.id : null} transform="translate({dot.x.toFixed(1)} {dot.y.toFixed(1)})">
+            <circle r={dot.state === 'maybe' ? 4.5 : 6.5} />
+            {#if dot.state !== 'maybe'}<text text-anchor="middle" dy="3.2">{dot.state === 'pass' ? '×' : (JUNCTION_MARK[dot.kind] ?? '+')}</text>{/if}
+            <title>{junctionTitle(dot)}</title>
+          </g>
+        {/each}
+        {#if picked}
+          <g class="ap-handles" style:--kind={kindOf(picked.kind)?.colour}>
+            {#each handles.ghosts as ghost (ghost.after)}
+              <circle class="ap-ghost" data-handle="ghost" data-element={picked.id} data-index={ghost.after} cx={ghost.x} cy={ghost.y} r="4"><title>{GHOST_TITLE}</title></circle>
+            {/each}
+            {#each handles.corners as corner (corner.index)}
+              <circle class="ap-corner" class:small={corner.small} data-handle="corner" data-element={picked.id} data-index={corner.index} cx={corner.x} cy={corner.y} r={corner.small ? 2.5 : 4.5}><title>{CORNER_TITLE}</title></circle>
+            {/each}
+          </g>
+        {/if}
       </svg>
     {/if}
 
@@ -185,6 +386,10 @@
           </label>
         {/if}
       {/if}
+      <label class="ap-check" title="Roads and houses the map draws in the frame that you did not trace count against a place">
+        <input type="checkbox" checked={above.complete} onchange={(event) => search.setAbove({ complete: event.currentTarget.checked })} />
+        <span>Everything in the frame is traced</span>
+      </label>
       <span class="ap-gap"></span>
       <button type="button" class="ap-know" class:on={knowOpen} aria-expanded={knowOpen} disabled={known} onclick={() => (knowing = !knowing)} title={known ? 'Open while something is said there' : 'The lens, the height, the scale or the way it faced, if you know them'}>
         If you know it<Icon name={knowOpen ? 'chevronUp' : 'chevronDown'} size={11} />
@@ -228,7 +433,7 @@
           <input class="input mono" type="number" min="0" max="359" step="1" placeholder="any" value={above.turn?.deg ?? ''} onchange={(event) => setTurn('deg', event.currentTarget.value)} aria-label="Facing in degrees" />°
           {#if above.turn}±<input class="input mono" type="number" min="0" max="180" step="1" value={above.turn.give_deg} onchange={(event) => setTurn('give_deg', event.currentTarget.value)} aria-label="Facing give in degrees" />°{/if}
         </span>
-        <p class="ap-quiet ap-know-say">All optional: the houses traced give the scale.</p>
+        <p class="ap-quiet ap-know-say">{scaleFrom ? `All optional: ${scaleFrom}.` : 'One of these, or a house traced, gives the scale.'}</p>
       </div>
     {/if}
   </div>
@@ -236,16 +441,31 @@
   {#if picked}
     {@const kind = kindOf(picked.kind)}
     <div class="ap-picked" class:off={picked.off} style:--kind={kind?.colour}>
-      <button type="button" class="ap-who" onclick={askKind} title="Change what it is" aria-label="Element {index.get(picked.id)}: {kind?.label}, change what it is">
+      <button
+        type="button"
+        class="ap-who"
+        onclick={askKind}
+        title={namedTitle(picked) ? `${namedTitle(picked)}: change what it is` : 'Change what it is'}
+        aria-label="Element {index.get(picked.id)}: {pickedName}, change what it is"
+      >
         <span class="ap-n">{index.get(picked.id)}</span>
         <KindGlyph kind={picked.kind} size={14} />
-        <span class="ap-who-name">{kind?.label}</span>
+        <span class="ap-who-name">{pickedName}</span>
         <Icon name="chevronDown" size={11} />
       </button>
+      {#if picked.found}
+        <button type="button" class="ap-found" title="Found by the app: press to keep it as yours" onclick={() => search.updateClue(picked.id, { found: false })}>Found · Keep</button>
+      {/if}
       <span class="ap-where">{elementText(picked)}</span>
       {#if picked.form === 'line'}
         <label class="ap-in" title="What it measures across on the ground, if known">
           <input class="input mono" type="number" min="0.5" max="200" step="0.5" placeholder="?" value={picked.width_m ?? ''} onchange={(event) => search.updateClue(picked.id, { width_m: number(event.currentTarget.value) })} aria-label="Width on the ground in metres" />m wide
+        </label>
+      {/if}
+      {#if !SCALE_ONLY.includes(picked.kind)}
+        <label class="ap-check" title="A miss on the map never counts against a place">
+          <input type="checkbox" checked={picked.mapped === 'maybe'} onchange={(event) => search.updateClue(picked.id, { mapped: event.currentTarget.checked ? 'maybe' : 'auto' })} />
+          <span>May be missing from the map</span>
         </label>
       {/if}
       {#if picked.raw}
@@ -256,25 +476,16 @@
       {/if}
       <span class="ap-gap"></span>
       <button type="button" class="ap-x" onclick={() => search.removeClue(picked.id)} title="Delete it (Delete)" aria-label="Delete element {index.get(picked.id)}"><Icon name="trash" size={13} /></button>
+      {#if picked.off}
+        <p class="ap-picked-note">Switched off: it stays drawn and is left out of the search.</p>
+      {:else if search.waiting.includes(picked.id)}
+        <p class="ap-picked-note">{kind?.label ?? 'Its kind'} {lackingText({ megabytes: search.estimate?.lacks?.megabytes })}.</p>
+      {/if}
     </div>
   {/if}
 
-  {#if asking && picked}
-    <KindPicker
-      bounded={false}
-      x={asking.x}
-      y={asking.y}
-      width={outerWidth}
-      height={outerHeight}
-      heading="What is it?"
-      current={picked.kind}
-      only={kindsFor(picked.form)}
-      onpick={(kind) => {
-        asking = null;
-        search.updateClue(picked.id, { kind });
-      }}
-      onclose={() => (asking = null)}
-    />
+  {#if asking?.id}
+    <ItemPicker {search} id={asking?.id} x={asking.x} y={asking.y} width={outerWidth} height={outerHeight} onclose={() => (asking = null)} />
   {/if}
 </div>
 
@@ -591,6 +802,75 @@
   }
   .ap-where {
     color: var(--text-2);
+  }
+  .ap-found {
+    height: 22px;
+    padding: 0 9px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg-2);
+    color: var(--text-2);
+    font: inherit;
+    cursor: pointer;
+  }
+  .ap-found:hover {
+    border-style: solid;
+    color: var(--text-1);
+  }
+  .ap-picked-note {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--text-3);
+  }
+  .ap-field:focus {
+    outline: none;
+  }
+  /* where traced lines meet, as on the photo */
+  .ap-junction circle {
+    fill: #0d1014;
+    stroke: #f4f1ea;
+    stroke-width: 1.5;
+  }
+  .ap-junction text {
+    fill: #f4f1ea;
+    font-size: 9px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  .ap-junction.pressable {
+    cursor: pointer;
+  }
+  .ap-junction.meet circle {
+    stroke: var(--accent);
+    stroke-width: 2.25;
+  }
+  .ap-junction.pass circle {
+    stroke-dasharray: 2 2;
+    opacity: 0.8;
+  }
+  .ap-junction.maybe circle {
+    fill: transparent;
+    stroke-dasharray: 2 2;
+  }
+  /* the picked thing's corners and the ghosts between them, as on the photo */
+  .ap-corner {
+    fill: #fff;
+    stroke: var(--kind);
+    stroke-width: 2;
+    cursor: grab;
+  }
+  .ap-corner.small {
+    stroke-width: 1;
+  }
+  .ap-ghost {
+    fill: color-mix(in srgb, var(--kind) 35%, #0d1014);
+    stroke: #fff;
+    stroke-width: 1.25;
+    opacity: 0.75;
+    cursor: copy;
+  }
+  .ap-ghost:hover {
+    opacity: 1;
   }
   .ap-check {
     display: inline-flex;

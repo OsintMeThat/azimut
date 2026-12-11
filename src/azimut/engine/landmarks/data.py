@@ -45,6 +45,10 @@ names. Buildings, places of worship and towers are not read there (zoom 12 holds
 - ESA WorldCover 2021 v200, 10 m, over the whole grid: trees (and mangroves), cropland as field, built-up
   land for `coverage`, permanent water. Its COGs are deflated, unpredicted bytes, which `cog.py` reads;
   each 1,024 px block is kept for good (the dataset is frozen), a file the bucket lacks (open sea) as such.
+- Roads seen from space (`mlroads.py`), for a road clue: Meta's ML roads at zoom 14 over the detail ring
+  (each raw tile kept `TTL_DAYS["meta"]`), and Microsoft's road detections for a country converted on the
+  disk. Once every tile is in, they are read against OpenStreetMap's centrelines (`conflate.py`), and what
+  the map lacks is drawn under it on the road layer, `known` left alone (`MapStack.detected`, `mapped`).
 
 A source that cannot be read goes in `missing` and the search runs without it; `GIVE_UP_AFTER` failures in
 a row stop asking it, and a tile that does not decode is one tile missing. Tiles are read `PARALLEL` at a
@@ -85,7 +89,7 @@ from ..buildings import model as buildings_model
 from ..buildings import osm as osm_buildings
 from ..buildings import overture
 from ..buildings import service as buildings_service
-from . import coverage
+from . import coverage, mlroads
 from . import grid as g
 
 logger = logging.getLogger(__name__)
@@ -101,6 +105,8 @@ RES_MAX_M = 200.0
 STACK_BYTES = 450_000_000
 _CELL_BYTES_KIND = 9
 _CELL_BYTES_LAYING = 33
+#: The road layer as the map drew it, kept beside the one the roads seen from space joined (`MapStack.mapped`).
+_CELL_BYTES_MAPPED = 4
 #: What the stacks kept in memory may take together, with the one being laid.
 KEPT_BYTES = 800_000_000
 DETAIL_ZOOM = 14
@@ -182,13 +188,16 @@ FIELD_SKIPPED = frozenset({"orchard", "plant_nursery"})
 #: What a tile is said to weigh before it is read, MB: the middle of a village's and a city's. Overture's
 #: is lighter than Horizon's (a city's middle, `overture.TILE_BYTES`): an area's tiles are mostly outside
 #: the city, and Taiz's busiest tile weighs 0.7 MB.
-TILE_MB = {"osm": 0.2, "osm-far": 0.3, "overture": 1.0, "base": 0.5, "worldcover": 0.15}
+TILE_MB = {"osm": 0.2, "osm-far": 0.3, "overture": 1.0, "base": 0.5, "worldcover": 0.15, "meta": 0.01,
+           "microsoft": 0.0}
 #: The most tiles one area reads from each source.
-MAX_TILES = {"osm": 900, "osm-far": 600, "overture": 600, "base": 700, "worldcover": 600}
+MAX_TILES = {"osm": 900, "osm-far": 600, "overture": 600, "base": 700, "worldcover": 600, "meta": 900,
+             "microsoft": 400}
 #: The sources as `estimate` names them, each with what it is read from.
 SOURCE_NAMES = {"osm": "openstreetmap", "osm-far": "openstreetmap", "overture": "overture",
-                "base": "overture_base", "worldcover": "worldcover"}
-TTL_DAYS = {"osm": 30, "overture": 30, "base": 30, "worldcover": 3650}
+                "base": "overture_base", "worldcover": "worldcover", "meta": "meta_roads",
+                "microsoft": "microsoft_roads"}
+TTL_DAYS = {"osm": 30, "overture": 30, "base": 30, "worldcover": 3650, "meta": mlroads.TTL_DAYS}
 #: What Landmarks' tiles may take on disk (`sweep`): the last few big areas, a few hundred MB each.
 CACHE_BUDGET = 1 << 30
 PARALLEL = 4
@@ -206,16 +215,20 @@ MAX_PARCELS = 100_000
 MAX_LINE_POINTS = 2_000_000
 
 OSM, OVERTURE, WORLDCOVER_ORIGIN = (g.ORIGINS.index(name) for name in ("OpenStreetMap", "Overture", "ESA WorldCover"))
+META_ORIGIN, MICROSOFT_ORIGIN = g.ORIGINS.index(mlroads.META), g.ORIGINS.index(mlroads.MICROSOFT)
 CREDITS = {
     "osm": "OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors",
     "overture": overture.CREDIT,
     "worldcover": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) "
                   "processed by ESA WorldCover consortium",
+    "meta": mlroads.CREDITS[mlroads.META],
+    "microsoft": mlroads.CREDITS[mlroads.MICROSOFT],
 }
 LABELS = {"osm": "OpenStreetMap", "osm-far": "OpenStreetMap", "overture": "Overture buildings",
-          "base": "Overture towers and minarets", "worldcover": "ESA WorldCover"}
+          "base": "Overture towers and minarets", "worldcover": "ESA WorldCover",
+          "meta": "Meta's roads seen from space", "microsoft": "Microsoft's roads seen from space"}
 # the order sources are read in, at the same distance
-SOURCES = ("osm", "overture", "base", "worldcover", "osm-far")
+SOURCES = ("osm", "overture", "base", "worldcover", "osm-far", "meta", "microsoft")
 _SHIFT = 3  # cv2 draws in eighths of a pixel
 _FIX = 1 << _SHIFT
 
@@ -264,6 +277,8 @@ class _Plan:
     detail_zoom: int = DETAIL_ZOOM
     sources: frozenset[str] = frozenset()
     tags: tuple[str, ...] = ()
+    #: A source the area is read without, whole or in part, as the analyst is told (`_Build.missing`).
+    unread: tuple[str, ...] = ()
 
     @property
     def lost(self) -> dict[str, str]:
@@ -276,7 +291,8 @@ class _Plan:
     @property
     def nbytes(self) -> int:
         """What the stack takes once laid."""
-        return self.grid.width * self.grid.height * (_CELL_BYTES_KIND * (len(self.kinds) + 1))
+        mapped = _CELL_BYTES_MAPPED if "road" in self.kinds else 0
+        return self.grid.width * self.grid.height * (_CELL_BYTES_KIND * (len(self.kinds) + 1) + mapped)
 
 
 def _kinds(kinds: Sequence[str]) -> tuple[str, ...]:
@@ -323,6 +339,11 @@ def _sources(kinds: tuple[str, ...], tags: Sequence[str] = ()) -> frozenset[str]
     heaviest tiles, only for a buildings clue; its base theme for worship, towers or a tag it holds."""
     asked = set(kinds)
     sources = {"osm", "osm-far", "worldcover"}
+    if "road" in asked:
+        # the roads detectors saw from space, where OpenStreetMap lacks them (`mlroads.py`)
+        sources.add("meta")
+        if mlroads.microsoft_packs():
+            sources.add("microsoft")
     if "buildings" in asked:
         sources.add("overture")
     if asked & {"worship", "tower"} or any(_tag_needs(tag) == "base" for tag in tags):
@@ -344,7 +365,7 @@ def _res(area: tuple[tuple[float, float], ...], kinds: tuple[str, ...], margin: 
     None past `RES_MAX_M`."""
     probe = g.Grid.around(area, RES_M, margin)
     ground = probe.width * probe.height * RES_M**2
-    per_cell = _CELL_BYTES_KIND * len(kinds) + _CELL_BYTES_LAYING
+    per_cell = _CELL_BYTES_KIND * len(kinds) + _CELL_BYTES_LAYING + (_CELL_BYTES_MAPPED if "road" in kinds else 0)
     res = max(RES_M, math.ceil(math.sqrt(ground * per_cell / STACK_BYTES) / RES_STEP_M) * RES_STEP_M)
     while res <= RES_MAX_M:
         grid = g.Grid.around(area, res, margin)
@@ -478,9 +499,17 @@ def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str], reach_m: float 
              "overture": (overture_box, DETAIL_ZOOM), "base": (detail_box, BASE_ZOOM)}
     if reach <= detail_m or zoom == FAR_ZOOM:
         del boxes["osm-far"]  # the clues look no farther than the detail ring, or it is read at zoom 12
+    if "meta" in sources and _count(detail_box, mlroads.ZOOM) <= MAX_TILES["meta"]:
+        boxes["meta"] = (detail_box, mlroads.ZOOM)
+    elif "meta" in sources:
+        plan.unread += (f"{LABELS['meta']} (the area is too big for them)",)
     counts = {source: _count(*boxes[source]) for source in boxes if source in sources}
     blocks = _worldcover_blocks(far_box)
     counts["worldcover"] = len(blocks)
+    detected = mlroads.microsoft_keys(detail_box) if "microsoft" in sources else []
+    if len(detected) > MAX_TILES["microsoft"]:
+        detected = detected[:MAX_TILES["microsoft"]]
+        plan.unread += (f"{LABELS['microsoft']} (part of the area)",)
     plan.tiles = sum(counts.values())
     for source, count in counts.items():
         if count > MAX_TILES[source]:
@@ -504,6 +533,8 @@ def _plan(area: Sequence[Sequence[float]], kinds: Sequence[str], reach_m: float 
             jobs.append(_Job(source, key, _distance(grid, _tile_box(key))))
     for name, row, column, block in blocks:
         jobs.append(_Job("worldcover", (name, row, column), _distance(grid, block)))
+    for key in detected:
+        jobs.append(_Job("microsoft", key, _distance(grid, _tile_box(key))))
     jobs.sort(key=lambda job: (job.distance, SOURCES.index(job.source)))
     plan.jobs = jobs
     plan.tiles = len(jobs)
@@ -548,6 +579,11 @@ def _base_path(key: Key) -> Path:
     towers and minarets alone, and is swept like any old file)."""
     z, x, y = key
     return cache_dir() / "overture-infrastructure" / str(z) / str(x) / f"{y}.json.gz"
+
+
+def _meta_path(key: Key) -> Path:
+    z, x, y = key
+    return cache_dir() / "mlroads" / str(z) / str(x) / f"{y}.pbf.gz"
 
 
 def _block_path(name: str, row: int, column: int) -> Path:
@@ -615,6 +651,10 @@ def _cached(job: _Job) -> bool:
             _horizon_overture(job.key), buildings_service.TTL_DAYS[buildings_service.OVERTURE])
     if job.source == "base":
         return _fresh(_base_path(job.key), TTL_DAYS["base"])
+    if job.source == "meta":
+        return _fresh(_meta_path(job.key), TTL_DAYS["meta"])
+    if job.source == "microsoft":
+        return True  # a country converted on the disk, never fetched
     name, row, column = job.key
     return _absent_path(name).exists() or _fresh(_block_path(name, row, column), TTL_DAYS["worldcover"])
 
@@ -688,6 +728,24 @@ def _read_openfreemap(key: Key, reading: _Reading) -> bytes | None:
     reading.count(len(body or b""))
     _write(path, gzip.compress(body, 6) if body else b"")
     return body
+
+
+def _read_meta(key: Key, reading: _Reading) -> tuple[list[tuple[np.ndarray, bool]], bool]:
+    """Meta's roads in one tile and whether it held more (`mlroads.meta_roads`), its raw tile from the disk
+    or the archive; a tile the archive lacks is kept empty."""
+    path = _meta_path(key)
+    if _fresh(path, TTL_DAYS["meta"]):
+        try:
+            kept = path.read_bytes()
+            return mlroads.meta_roads(gzip.decompress(kept), key) if kept else ([], False)
+        except _UNREADABLE:
+            _drop(path)
+    if reading.disk_only:
+        raise _NotKept()
+    body = mlroads.fetch_meta(*key)
+    reading.count(len(body or b""))
+    _write(path, gzip.compress(body, 6) if body else b"")
+    return mlroads.meta_roads(body, key) if body else ([], False)
 
 
 #: A footprint as read: its rings of (lon, lat), its height, the level it starts at and its floors (NaN where
@@ -1023,6 +1081,10 @@ def _read_job(job: _Job, reading: _Reading) -> _Got:
             return _Got(job, _read_overture(job.key, reading))
         if job.source == "base":
             return _Got(job, _read_base(job.key, reading))
+        if job.source == "meta":
+            return _Got(job, _read_meta(job.key, reading))
+        if job.source == "microsoft":
+            return _Got(job, mlroads.read_microsoft(job.key))
         return _Got(job, _read_worldcover(job.key, reading))
     except _NotKept:
         return _Got(job, error="not on the disk", not_kept=True)
@@ -1147,6 +1209,13 @@ class _Build(Painter):
         self.parcels: list[np.ndarray] = []
         self.lines: dict[str, list[np.ndarray]] = {}
         self.line_points = 0
+        # the roads detectors saw from space, laid once the map's own are all in (`mlroads.lay`)
+        self.meta_roads: list[tuple[np.ndarray, bool]] = []
+        self.meta_cut = 0  # Meta's tiles holding more roads than one gives
+        self.microsoft_roads: dict[tuple[str, int], np.ndarray] = {}
+        self.seen = mlroads.Laid()
+        # a window's: the roads its area kept, laid again rather than read and conflated again
+        self.premade: mlroads.Laid | None = None
         self.credits: list[str] = []
         self.ok: Counter[str] = Counter()
         self.failed: Counter[str] = Counter()
@@ -1400,6 +1469,13 @@ class _Build(Painter):
                     self._overture(job.key, got.value)
                 elif job.source == "base":
                     self._base(job.key, got.value)
+                elif job.source == "meta":
+                    roads, cut = got.value
+                    self.meta_roads.extend(roads)
+                    self.meta_cut += cut
+                elif job.source == "microsoft":
+                    for country, ident, lonlat in got.value:  # a road filed under two tiles is one
+                        self.microsoft_roads.setdefault((country, ident), lonlat)
                 else:
                     self._worldcover(job.key, got.value)
             except MemoryError:
@@ -1425,7 +1501,8 @@ class _Build(Painter):
         self.streak[label] = 0
         self.ok[label] += 1
         credit = "osm" if job.source == "osm-far" else "overture" if job.source == "base" else job.source
-        if CREDITS[credit] not in self.credits and (job.source != "worldcover" or got.value is not None):
+        if CREDITS[credit] not in self.credits and (job.source != "worldcover" or got.value is not None) \
+                and (job.source != "meta" or bool(got.value[0])) and (job.source != "microsoft" or bool(got.value)):
             self.credits.append(CREDITS[credit])
         self._progress(1)
 
@@ -1435,7 +1512,11 @@ class _Build(Painter):
         if self.dense:
             part[LABELS["base"]] = True
         said = [f"{label} (part of the area)" if some else label for label, some in part.items()]
-        return said + [f"{label} (not on the disk)" for label in self.not_kept]
+        if self.meta_cut:
+            said.append(f"{LABELS['meta']} (part of the area: too many in a tile)")
+        if self.seen.capped:
+            said.append("Roads seen from space (part of the area: too many to keep)")
+        return said + [f"{label} (not on the disk)" for label in self.not_kept] + list(self.plan.unread)
 
     def run(self, pool: ThreadPoolExecutor | None, reading: _Reading) -> g.MapStack:
         """Read every tile, `WINDOW` ahead of the one being laid, in the plan's order; then finish. With no
@@ -1517,6 +1598,23 @@ class _Build(Painter):
                     self.tall.append(said)
         tall = np.array(self.tall, dtype=np.float32).reshape(-1, 3)
 
+        mapped: dict[str, np.ndarray] = {}
+        codes = {mlroads.META: META_ORIGIN, mlroads.MICROSOFT: MICROSOFT_ORIGIN}
+        if "road" in self.kinds and self.premade is not None and self.premade.lines:
+            drawn = self.presence["road"].copy()
+            self.seen = mlroads.repaint(grid, self.presence["road"], self.origin["road"], self.premade, codes)
+            if self.seen.lines:
+                mapped["road"] = drawn
+        elif "road" in self.kinds and (self.meta_roads or self.microsoft_roads):
+            # read against the map's centrelines, or its road cells where it kept none (too dense)
+            drawn = self.presence["road"].copy()
+            osm_lines = self.lines.get("road", []) if self.line_points < MAX_LINE_POINTS else None
+            self.seen = mlroads.lay(grid, self.presence["road"], self.origin["road"], osm_lines, self.meta_roads,
+                                    self.microsoft_roads, codes)
+            self.meta_roads, self.microsoft_roads = [], {}
+            if self.seen.lines:
+                mapped["road"] = drawn
+        seen = self.seen
         reads = coverage.Reads(osm=self.osm_read, worldcover=worldcover, base=self.base_read, detail=self.detail,
                                overture=self.overture_cells)
         known = coverage.known_layers(shape, self.plan.kinds, list(self.covers.values()), reads,
@@ -1527,7 +1625,7 @@ class _Build(Painter):
         for kind in g.KINDS:
             if kind not in self.kinds:
                 presence[kind], known[kind], origin[kind] = zeros, zeros, nothing
-        for layers in (presence, known, origin):
+        for layers in (presence, known, origin, mapped):
             for array in layers.values():
                 array.setflags(write=False)
         return g.MapStack(
@@ -1537,6 +1635,10 @@ class _Build(Painter):
             dropped=frozenset(self.plan.lost),
             footprint_height_m=tall[:, 0].copy(), footprint_min_height_m=tall[:, 1].copy(),
             footprint_floors=tall[:, 2].copy(),
+            detected={"road": seen.lines} if seen.lines else {},
+            detected_origin={"road": seen.origins} if seen.lines else {},
+            detected_track={"road": seen.tracks} if seen.lines else {},
+            mapped=mapped,
         )
 
 
@@ -1573,6 +1675,7 @@ class _Record:
     stack: g.MapStack | None = None
     covers: list[coverage.TileCover] = field(default_factory=list)
     says: list[str] = field(default_factory=list)
+    seen: str = ""  # what the roads seen from space added (`mlroads.said`)
     generation: int = 0
     cancel: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
@@ -1731,7 +1834,7 @@ def prepare(area: Sequence[tuple[float, float]], kinds: Sequence[str] = (), reac
         record.plan = plan
         record.generation += 1
         record.state, record.done, record.received, record.missing, record.reason = "running", 0, 0, [], None
-        record.stack, record.covers, record.says = None, [], []
+        record.stack, record.covers, record.says, record.seen = None, [], [], ""
         record.cancel = threading.Event()
         record.thread = threading.Thread(
             target=_run, args=(record, record.generation, record.cancel), name="landmarks-data", daemon=True,
@@ -1803,6 +1906,7 @@ def _lay(record: _Record, generation: int, cancel: threading.Event) -> None:
         if record.generation != generation or cancel.is_set():
             return
         record.covers, record.says, record.missing = list(build.covers.values()), says, stack.missing
+        record.seen = mlroads.said(build.seen)
         if build.read_anything():
             record.state, record.stack = "done", stack
         else:
@@ -1860,7 +1964,7 @@ def status(prepared_id: str) -> dict[str, Any]:
             "id": record.id, "state": record.state, "tiles": len(plan.jobs), "done": record.done,
             "megabytes": round(record.received / 1e6, 1), "missing": list(record.missing),
             "reason": record.reason, "kinds": list(plan.kinds), "reach_m": plan.reach_m,
-            "res_m": plan.grid.res_m, "detail_zoom": plan.detail_zoom, "lost": plan.lost,
+            "res_m": plan.grid.res_m, "detail_zoom": plan.detail_zoom, "lost": plan.lost, "seen": record.seen,
         }
 
 
@@ -1953,6 +2057,7 @@ def window(prepared_id: str, box: Box, res_m: float = RES_M) -> g.MapStack | Non
         if record is None or record.state != "done":
             return None
         plan, generation, says = record.plan, record.generation, list(record.says)
+        parent = record.stack
     key = (prepared_id, generation, tuple(round(v, 7) for v in box), round(float(res_m), 3))
     with _lock:
         kept = _windows.get(key)
@@ -1974,15 +2079,22 @@ def window(prepared_id: str, box: Box, res_m: float = RES_M) -> g.MapStack | Non
     grid = g.Grid(base.lat0, base.lon0, float(res_m), x0, y0, width, height)
     bounds = grid.bounds()
     jobs = [job for job in plan.jobs if _meets(_job_box(job), bounds)]
+    if parent is not None:
+        # the roads seen from space its area kept are laid again: read and conflated once per area
+        jobs = [job for job in jobs if job.source not in ("meta", "microsoft")]
     sub = _Plan(plan.area, plan.kinds, grid, plan.detail_box, jobs, plan.overture_keys, tiles=len(jobs),
                 reach_m=plan.reach_m, detail_m=plan.detail_m, detail_zoom=plan.detail_zoom, sources=plan.sources,
                 tags=plan.tags)
     build = _Build(sub, None, 0, threading.Event())
+    if parent is not None:
+        build.premade = mlroads.Laid(lines=parent.detected.get("road", []),
+                                     origins=parent.detected_origin.get("road", []),
+                                     tracks=parent.detected_track.get("road", []))
     laid = build.run(None, _Reading(lambda _size: None, disk_only=True))
     if build.not_kept:
         return None
     coverage.remember(laid, says)
-    size = sum(a.nbytes for layers in (laid.presence, laid.known, laid.origin)
+    size = sum(a.nbytes for layers in (laid.presence, laid.known, laid.origin, laid.mapped)
                for a in {id(a): a for a in layers.values()}.values())
     with _lock:
         _windows[key] = (laid, size)

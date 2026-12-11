@@ -17,6 +17,7 @@
   import { FLOORS_MOST, HEIGHT_MOST_M, itemName, namedTitle, rangeText, readRange } from '../../lib/landmarks/named.js';
   import { clueSuggestion } from '../../lib/landmarks/coach.js';
   import { readCounts } from '../../lib/landmarks/tags.js';
+  import { lackingText } from '../../lib/landmarks/features.js';
   import { pushShape, turnShape } from '../../lib/landmarks/sketch/edit.js';
   import { HORIZON_NOTES, horizonFromEdges } from '../../lib/landmarks/sketch/ground.js';
 
@@ -92,13 +93,15 @@
       ? ''
       : clue.off
         ? 'Switched off: it stays drawn and is left out of the search.'
-        : drawn && clue.how === 'photo' && !shape
-          ? 'Nothing of it stands on the ground: it is left out of the search and the save.'
-          : edgeNote
-            ? edgeNote
-            : clue.how === 'photo' && !search.camera.horizon
-              ? 'Read as from a level camera: set the horizon (H) to read it truer.'
-              : ''
+        : search.waiting?.includes(clue.id)
+          ? `${kind?.label ?? 'Its kind'} ${lackingText({ megabytes: search.estimate?.lacks?.megabytes })}.`
+          : drawn && clue.how === 'photo' && !shape
+            ? 'Nothing of it stands on the ground: it is left out of the search and the save.'
+            : edgeNote
+              ? edgeNote
+              : clue.how === 'photo' && !search.camera.horizon
+                ? 'Read as from a level camera: set the horizon (H) to read it truer.'
+                : ''
   );
   const warn = $derived(Boolean(clue) && !clue.off && ((drawn && clue.how === 'photo' && !shape) || Boolean(edgeNote)));
 
@@ -110,7 +113,7 @@
   // asked only while the pole tag would be offered: no other clue reads the area's tags for it
   const wantsPack = $derived(search.ready && clueSuggestion(clue, { nearest })?.id === 'pole');
   $effect(() => {
-    const id = wantsPack ? search.prepared.id : null;
+    const id = wantsPack ? search.loadedId : null;
     packHere = null;
     if (!id) return;
     let live = true;

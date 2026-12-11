@@ -20,7 +20,7 @@
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
   import { againstLine, againstOf, clueLines, holdLines, isPatternSpot, pairLines, spotTitle } from '../../lib/landmarks/explain.js';
   import { copyText } from '../../lib/clipboard.js';
-  import { aboveAgainst, aboveTitle, elementLines } from '../../lib/landmarks/aboveResults.js';
+  import { aboveAgainst, aboveTitle, elementLines, junctionLines, untracedLine } from '../../lib/landmarks/aboveResults.js';
   import { fittedEyeText, fittedFor, fittedLensText } from '../../lib/landmarks/draw.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
   import { levelLook, LOOKS, tierLook } from '../../lib/landmarks/heat.js';
@@ -47,20 +47,29 @@
     action,
     /** A spot of a search from above: `clues` are then the elements traced on the frame. */
     above = false,
-    /** From above: the elements left out past the horizon, by id, and the kinds not loaded. */
+    /** From above: the elements left out past the horizon, by id, the kinds not loaded, and the named elements holding nothing here (`{ id, says }`). */
     dropped = [],
     unloaded = [],
+    unmatched = [],
+    /** From above: where the traced lines meet (`result.junctions`), each said found or missing at the spot. */
+    junctions = [],
   } = $props();
 
   /** How each state is said to a screen reader, and its mark. */
-  const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read' };
+  const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read', scale: 'Gives the scale' };
 
   /** A pattern's place: things within a distance, no camera to lay a plan from. */
   const pattern = $derived(isPatternSpot(spot));
   const lines = $derived(
-    on ? (above ? elementLines(spot, clues, { units: prefs.units, dropped, unloaded }) : [...clueLines(spot, clues, prefs.units), ...pairLines(spot, clues, prefs.units)]) : []
+    on
+      ? above
+        ? [...elementLines(spot, clues, { units: prefs.units, dropped, unloaded, unmatched }), ...junctionLines(spot, junctions, clues)]
+        : [...clueLines(spot, clues, prefs.units), ...pairLines(spot, clues, prefs.units)]
+      : []
   );
   const holds = $derived(on && !above ? holdLines(spot, rank, clues) : []);
+  /** From above with everything traced: what the map draws there that nothing traced holds, against it. */
+  const untraced = $derived(on && above ? untracedLine(spot, prefs.units) : '');
   const title = $derived(above ? aboveTitle(spot, prefs.units) : spotTitle(spot));
   /** What the search read of the camera here, in words. */
   const fitted = $derived(above ? null : fittedFor(spot.fitted, searched));
@@ -104,7 +113,7 @@
               {#if line.state === 'checked'}<Icon name="eye" size={12} />{:else if line.ok}<Icon name="check" size={12} />{:else if line.state === 'against'}<Icon
                   name="x"
                   size={12}
-                />{:else if line.state === 'out'}–{:else}?{/if}
+                />{:else if line.state === 'out' || line.state === 'scale'}–{:else}?{/if}
             </span>
             {#if line.pair}
               <span class="sc-pair" aria-hidden="true"><Icon name="link" size={11} /></span>
@@ -127,6 +136,7 @@
           {#if fitted.says}<small class="sc-fitted-says">{fitted.says}</small>{/if}
         </p>
       {/if}
+      {#if untraced}<p class="sc-untraced">{untraced}</p>{/if}
       {#if holds.length}
         <ul class="sc-holds" aria-label="What holds it">
           {#each holds as hold (hold)}<li dir="auto">{hold}</li>{/each}
@@ -259,6 +269,11 @@
     padding: 2px 8px 10px 38px;
   }
   .sc-clues,
+  .sc-untraced {
+    margin: 0;
+    color: var(--warn);
+    font-size: var(--fs-xs);
+  }
   .sc-holds {
     display: grid;
     gap: 4px;

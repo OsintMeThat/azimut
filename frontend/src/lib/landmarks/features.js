@@ -8,11 +8,13 @@
  * eye is turned on, kept per loading and per kind or tag.
  *
  * On the map they lie in the clue's colour, thin, under the ghost and the spots: lines as lines, points as
- * small dots, areas as a light fill with their outline.
+ * small dots, areas as a light fill with their outline. A road seen from space that the map lacks
+ * (`properties.seen`) is dashed in the colour of its own (`seen.js`).
  */
 import { kindOf } from './clues.js';
 import { tagLabel } from './tags.js';
 import { shortText } from './named.js';
+import { seenStroke } from './seen.js';
 
 /** What a clue's eye asks for: its script, its filter or its tag when it names one, else its kind. */
 export const featureKey = (clue) =>
@@ -55,12 +57,22 @@ export function cleanFeatures(answer) {
   };
 }
 
+/**
+ * What a layer of a kind the loaded data lacks says, beside its clue's eye and in the legend: the load
+ * that brings it, its weight once weighed. "not loaded yet: 132 MB to load under Map data".
+ */
+export function lackingText(data) {
+  const weight = Number(data?.megabytes) > 0 ? (data.megabytes < 1 ? 'under 1 MB' : `${Math.round(data.megabytes)} MB`) : '';
+  return weight ? `not loaded yet: ${weight} to load under Map data` : 'not loaded yet: load it under Map data';
+}
+
 /** The legend's line for one layer: "Roads · 1,240 in the area · OpenStreetMap", truncation said. */
 export function legendText(layer) {
   const name = featuresName(layer);
   if (!layer.data || layer.data.status === 'reading') return `${name} · reading…`;
   if (layer.data.status === 'failed') return `${name} · ${layer.data.error || 'could not be read'}`;
   if (layer.data.status === 'waiting') return `${name} · load the map data to show them`;
+  if (layer.data.status === 'lacking') return `${name} · ${lackingText(layer.data)}`;
   const { total, features, truncated, source, note } = layer.data;
   if (total === 0 && note) return `${name} · ${note}`;
   const count = total === 0 ? 'none in the area' : `${total.toLocaleString('en-US')} in the area`;
@@ -95,7 +107,11 @@ export function featureShapes(layer) {
       id,
       kind: 'geojson',
       geometry: feature.geometry,
-      style: area ? { stroke: colour, strokeWidth: 1, strokeOpacity: 0.85, fill: colour, fillOpacity: 0.12 } : { stroke: colour, strokeWidth: 1.6, strokeOpacity: 0.9 },
+      style: area
+        ? { stroke: colour, strokeWidth: 1, strokeOpacity: 0.85, fill: colour, fillOpacity: 0.12 }
+        : feature.properties?.seen
+          ? seenStroke(feature.properties.origin)
+          : { stroke: colour, strokeWidth: 1.6, strokeOpacity: 0.9 },
       interactive: false,
     });
   });

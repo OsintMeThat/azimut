@@ -134,7 +134,7 @@
     <div class="row-label">
       <span>Share one view</span>
       <span class="row-hint">
-        Satellite, Compare, Detect and Horizon show the same place. Horizon's eye
+        Satellite, Compare, Detect, Horizon and Landmarks show the same place. Horizon's eye
         moves only when you place it, and a Detect review stays where it is.
       </span>
     </div>

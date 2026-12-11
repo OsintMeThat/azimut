@@ -163,6 +163,26 @@ describe('the Layers menu', () => {
     expect(heading(target, 'Reference').getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('reaches no lower than the box that clips it, so its last rows can be scrolled to', () => {
+    // a map 569 px tall that cuts off what runs past it, the menu dropped 44 px down it
+    const map = document.createElement('div');
+    map.style.overflowY = 'hidden';
+    map.getBoundingClientRect = () => ({ top: 131, bottom: 700, left: 0, right: 500, width: 500, height: 569 });
+    document.body.append(map);
+    const target = document.createElement('div');
+    map.append(target);
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return this.classList.contains('menu') ? { top: 175, bottom: 815, left: 200, right: 500, width: 300, height: 640 } : { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    });
+    window.happyDOM.setInnerHeight(800);
+    live = mount(LayerMenu, { target, props: { rows: [row('Borders', 'reference')] } });
+    flushSync();
+    target.querySelector('.layer-menu > button').click();
+    flushSync();
+    expect(target.querySelector('.menu').style.maxHeight).toBe(`${700 - 175 - 8}px`);
+    box.mockRestore();
+  });
+
   it('closes on Escape and on a press outside, and stays open for a press inside', () => {
     const target = show(LayerMenu, { rows: [row('Borders', 'reference')] });
     const trigger = target.querySelector('.layer-menu > button');

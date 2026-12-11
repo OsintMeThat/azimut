@@ -7,15 +7,16 @@
  * (`heat.turn`, halved) and scale (`heat.scale`, an index into `scales`). Then its best spots, each
  * traced element found, against or unknown there. The heat reads in levels of fit against the best place
  * here, never a probability. A spot reads by its turn, the metres a pixel spans and the height that
- * gives, and how many elements it finds. Its layout is laid back on the map through the spot's `ground`
+ * gives (or the heights and lenses it may be, when the lens was not said), and how many elements it finds. Its layout is laid back on the map through the spot's `ground`
  * matrix (`above/pattern.js` `layAt`), each element in its kind's colour and marked by its state, with
  * the frame's footprint and, for an oblique frame, the camera.
  */
-import { layAt } from './above/pattern.js';
+import { layAt, SCALE_ONLY } from './above/pattern.js';
 import { bytesOf, heatGrid, LOOKS, lookBytes, OUTSIDE, paintCells } from './heat.js';
 import { againstLine, capital, distanceWords, stateOf } from './explain.js';
 import { kindColour, shapeMiddle, STATE_COLOURS } from './laid.js';
 import { facingLabel } from '../map/turnRing.js';
+import { rangeText } from './sketch/edit.js';
 
 /** Whether a result is a search from above: its frame was seen straight down or tilted. */
 export const isAbove = (result) => result?.view === 'nadir' || result?.view === 'oblique';
@@ -147,6 +148,7 @@ const NOUNS = {
   field: 'field',
   worship: 'place of worship',
   tower: 'tower',
+  vehicle: 'vehicle',
 };
 /** What the map holds of an area kind, for a share of an outline on it. */
 const HELD = { buildings: 'footprints', field: 'fields', trees: 'trees', water: 'water' };
@@ -189,42 +191,178 @@ export function elementWhy(said, kind, units = 'metric') {
 }
 
 /**
- * A spot's elements one by one, in the order traced: `{ id, kind, name, state, ok, why, origin }`. An
- * element the spot says nothing of was not read (`state` "out"): past the horizon (`dropped`) or of a
- * kind not loaded (`unloaded`), said so.
+ * A spot's elements one by one, in the order traced: `{ id, kind, name, state, ok, why, origin }`. A
+ * vehicle only gives the scale (`state` "scale"). An
+ * element the spot says nothing of was not read (`state` "out"): past the horizon (`dropped`), of a kind
+ * not loaded (`unloaded`), or named by a tag, a filter or a query that holds nothing here (`unmatched`,
+ * `{ id, says }`, in the engine's words), said so.
  */
-export function elementLines(spot, elements = [], { units = 'metric', dropped = [], unloaded = [] } = {}) {
+export function elementLines(spot, elements = [], { units = 'metric', dropped = [], unloaded = [], unmatched = [] } = {}) {
   const said = new Map((spot?.elements ?? []).map((one) => [one.id, one]));
   const list = (elements ?? []).length ? elements : (spot?.elements ?? []);
   return list.map(({ id, kind }) => {
     const one = said.get(id);
     const name = capital(elementName(id, list));
     if (!one) {
-      const why = (dropped ?? []).includes(id) ? 'Past the horizon: left out' : (unloaded ?? []).includes(kind) ? 'Not loaded for this area' : 'Not read';
+      // a vehicle is traced for its size alone: never looked for on the map
+      if (SCALE_ONLY.includes(kind)) return { id, kind, name, state: 'scale', ok: false, why: 'Gives the scale', origin: '' };
+      const named = (unmatched ?? []).find((left) => left?.id === id && typeof left.says === 'string' && left.says.trim());
+      const why = (dropped ?? []).includes(id)
+        ? 'Past the horizon: left out'
+        : named
+          ? named.says.trim()
+          : (unloaded ?? []).includes(kind)
+            ? 'Not loaded for this area'
+            : 'Not read';
       return { id, kind, name, state: 'out', ok: false, why, origin: '' };
     }
     const state = stateOf(one);
     const origin = typeof one.origin === 'string' ? one.origin.trim() : '';
-    return { id, kind: one.kind ?? kind, name, state, ok: state === 'found' || state === 'checked', why: elementWhy(one, one.kind ?? kind, units), origin };
+    // the engine's own sentence when it says one (a traced line read against the map's roads), else read here
+    const own = typeof one.why === 'string' && one.why.trim() ? one.why.trim() : '';
+    return { id, kind: one.kind ?? kind, name, state, ok: state === 'found' || state === 'checked', why: own || elementWhy(one, one.kind ?? kind, units), origin };
   });
 }
 
-/** What the map holds against a spot from above: "Nothing against", "Against: the second building". */
+/**
+ * What the map holds against a spot from above: "Nothing against", "Against: the second building", and
+ * what is held against it past its elements (`against_more`): what the map draws there untraced, with
+ * everything said traced, and a junction said to meet that the map lacks there.
+ */
 export function aboveAgainst(spot, elements = []) {
-  return againstLine(spot, elements, { said: spot?.elements, name: (id) => elementName(id, elements) });
+  const line = againstLine(spot, elements, { said: spot?.elements, name: (id) => elementName(id, elements) });
+  if (!(Number(spot?.against_more) > 0)) return line;
+  const untraced = spot.untraced && (Number(spot.untraced.roads_m) >= 1 || Number(spot.untraced.buildings) > 0);
+  const missed = (spot.junctions?.each ?? []).some((one) => one?.state === 'missing');
+  const more = [untraced ? 'what the map draws untraced' : '', missed && !untraced ? 'a junction it lacks' : ''].filter(Boolean);
+  const said = more.length ? more.join(', ') : 'more than what was traced';
+  return Number(spot?.against) > 0 ? `${line}, ${said}` : `Against: ${said}`;
+}
+
+/** A pair of positive numbers, low first, or null. */
+function pairOf(value) {
+  const [a, b] = Array.isArray(value) ? value.map(Number) : [];
+  return a > 0 && b > 0 ? [Math.min(a, b), Math.max(a, b)] : null;
+}
+
+/**
+ * How high the camera stood at a spot, as its heading says it: one height when the lens was said ("≈ 120 m
+ * high"), else the heights the lenses tried give at its scale, with the lenses a typed height leaves
+ * ("200–300 m high, lens 61–85°"); '' when the spot says neither.
+ */
+export function heightWords(spot, units = 'metric') {
+  if (Number(spot?.height_m) > 0) return `≈ ${distanceWords(spot.height_m, units)} high`;
+  const heights = pairOf(spot?.height_range_m);
+  if (!heights) return '';
+  const lens = pairOf(spot?.lens_range_deg);
+  const degrees = lens ? (Math.round(lens[0]) === Math.round(lens[1]) ? `${Math.round(lens[0])}°` : `${Math.round(lens[0])}–${Math.round(lens[1])}°`) : '';
+  return `${rangeText(heights[0], heights[1], units)} high${degrees ? `, lens ${degrees}` : ''}`;
 }
 
 /**
  * A spot's heading line, in the ground's words where it can: "Top faces 212° SW · 1.4 m/px (≈ 180 m high)
- * · 9 of 10 found", as a spot from the ground says "Facing 212° SW · 9 of 10 found".
+ * · 9 of 10 found · 1 of 2 junctions found", as a spot from the ground says "Facing 212° SW · 9 of 10 found". A
+ * lens not said gives a height only as a range.
  */
 export function aboveTitle(spot, units = 'metric') {
   const parts = [];
   if (Number.isFinite(spot?.turn)) parts.push(`Top faces ${facingLabel(Math.round(spot.turn) % 360)}`);
   const pixel = pixelWords(spot?.metres_per_px, units);
-  if (pixel) parts.push(`${pixel}/px${Number(spot?.height_m) > 0 ? ` (≈ ${distanceWords(spot.height_m, units)} high)` : ''}`);
+  const high = heightWords(spot, units);
+  if (pixel) parts.push(`${pixel}/px${high ? ` (${high})` : ''}`);
   parts.push(`${spot?.found ?? 0} of ${spot?.of ?? 0} found`);
+  // the traced junctions the map has there too, when some were traced
+  const junctions = spot?.junctions;
+  if (Number(junctions?.of) > 0) parts.push(`${Math.round(Number(junctions.found) || 0)} of ${Math.round(junctions.of)} ${junctions.of === 1 ? 'junction' : 'junctions'} found`);
   return parts.join(' · ');
+}
+
+/**
+ * What the map draws under the frame at a spot that nothing traced holds, when everything in the frame was
+ * said traced and it counts against the spot (`against_more`): "Untraced on the map here: 120 m of road,
+ * 14 buildings"; '' when nothing more is held against it.
+ */
+export function untracedLine(spot, units = 'metric') {
+  const untraced = spot?.untraced;
+  if (!(Number(spot?.against_more) > 0) || !untraced) return '';
+  const metres = Number(untraced.roads_m);
+  const houses = Math.round(Number(untraced.buildings) || 0);
+  const parts = [metres >= 1 ? `${distanceWords(metres, units)} of road` : '', houses > 0 ? `${houses.toLocaleString('en-US')} ${houses === 1 ? 'building' : 'buildings'}` : ''].filter(Boolean);
+  return parts.length ? `Untraced on the map here: ${parts.join(', ')}` : '';
+}
+
+/** A junction named as a kind of meeting. */
+const JUNCTION_WORDS = { T: 'T junction', Y: 'Y junction', cross: 'crossroads' };
+
+/**
+ * A spot's junctions one by one, after its elements: `{ id, kind, name, state, ok, why, origin }` as an
+ * element's line, `name` the meeting and the lines meeting there ("T junction of the road and the second
+ * road"). One the map lacks there counts against the spot only when the analyst said the lines meet.
+ */
+export function junctionLines(spot, junctions = [], elements = []) {
+  const each = new Map((spot?.junctions?.each ?? []).filter((one) => one?.id).map((one) => [one.id, one.state]));
+  const keys = uniqueKeys();
+  return (junctions ?? [])
+    .filter((one) => one?.id && Array.isArray(one.elements))
+    .map((one) => {
+      const names = one.elements.map((id) => elementName(id, elements));
+      const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? 'the lines');
+      const said = each.get(one.id);
+      const state = said === 'found' ? 'found' : said === 'missing' ? (one.said ? 'against' : 'unknown') : 'out';
+      const why =
+        state === 'found'
+          ? 'The map has a junction with those arms here'
+          : state === 'against'
+            ? 'The map has those lines here but they do not meet, and you said they do'
+            : state === 'unknown'
+              ? 'The map has no junction with those arms here'
+              : 'Not read here';
+      const kind = elements.find((element) => element?.id === one.elements[0])?.kind ?? 'road';
+      return { id: keys(`junction:${one.id}`), kind, name: capital(`${JUNCTION_WORDS[one.kind] ?? 'junction'} of ${joined}`), state, ok: state === 'found', why, origin: '' };
+    });
+}
+
+/**
+ * Keys made unique as they are asked: a second `k` is `k#2`. A search names its junctions itself, and a list
+ * or the map keys each, so two of one name never break them.
+ */
+function uniqueKeys() {
+  const seen = new Map();
+  return (key) => {
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    return n === 1 ? key : `${key}#${n}`;
+  };
+}
+
+/** The junctions laid at a spot as dots on the map: found filled, missing hollow in the against colour. */
+export function junctionShapes(spot, junctions = []) {
+  if (!Array.isArray(spot?.ground)) return [];
+  const each = new Map((spot?.junctions?.each ?? []).filter((one) => one?.id).map((one) => [one.id, one.state]));
+  const keys = uniqueKeys();
+  const out = [];
+  for (const one of junctions ?? []) {
+    if (!one?.id || !Array.isArray(one.at)) continue;
+    const at = layAt(spot, one.at);
+    if (!at) continue;
+    const state = each.get(one.id);
+    const found = state === 'found';
+    const colour = found ? STATE_COLOURS.found : state === 'missing' ? STATE_COLOURS.against : STATE_COLOURS.plain;
+    out.push({
+      id: keys(`junction-${one.id}`),
+      kind: 'dot',
+      at,
+      style: { stroke: found ? CASING : colour, strokeWidth: found ? 1.5 : 2.5, strokeOpacity: 1, fill: found ? colour : CASING, fillOpacity: found ? 1 : 0.55, radius: 6 },
+      tip: `${capital(JUNCTION_WORDS[one.kind] ?? 'junction')}: ${found ? 'found on the map here' : state === 'missing' ? 'the map has none here' : 'not read here'}`,
+      interactive: false,
+    });
+  }
+  return out;
+}
+
+/** What a named element holding nothing here says, each once: "Masts aren't in the map tiles: …". */
+export function unmatchedLines(unmatched) {
+  return [...new Set((unmatched ?? []).map((one) => (typeof one?.says === 'string' ? one.says.trim() : '')).filter(Boolean))];
 }
 
 /** The most elements found at a spot with nothing against it, for the spots' tiers (0 for none). */
@@ -287,9 +425,10 @@ function runs(points) {
 /**
  * The traced layout laid at a spot as surface shapes: each element where the spot's `ground` puts it, in
  * its kind's colour, against it haloed in the against colour, unknown dashed, one the spot did not read
- * faint. `{ shapes, tags }`, `tags` `{ id, at, state, label }` to name each with its state.
+ * faint, and the trace's junctions found or missing there. `{ shapes, tags }`, `tags` `{ id, at, state,
+ * label }` to name each with its state.
  */
-export function layoutShapes(spot, elements = []) {
+export function layoutShapes(spot, elements = [], junctions = []) {
   if (!Array.isArray(spot?.ground) || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon)) return { shapes: [], tags: [] };
   const said = new Map((spot.elements ?? []).map((one) => [one.id, one]));
   const list = (elements ?? []).length ? elements : (spot.elements ?? []);
@@ -332,6 +471,8 @@ export function layoutShapes(spot, elements = []) {
     }
     if (pieces.length) tags.push({ id: element.id, at: shapeMiddle(pieces[0]), state, label: elementName(element.id, list).replace(/^the /, '') });
   }
+  // where the traced lines meet, found or missing at this spot, over the lines
+  shapes.push(...junctionShapes(spot, junctions));
   return { shapes, tags };
 }
 

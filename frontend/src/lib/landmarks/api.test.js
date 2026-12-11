@@ -44,6 +44,12 @@ describe('what an area is loaded for', () => {
     const pattern = { items: [{ id: 'p1', kind: 'worship' }], radius_m: 500 };
     expect(needsSignature({ pattern })).toEqual({ items: [['worship', '']], radius: 500, pairs: [] });
     expect(needsSignature({ kinds: ['water', 'road'] })).toEqual({ kinds: ['road', 'water'] });
+    // from above: the kinds and what names each element, never where it lies on the frame
+    const track = { id: 'e1', kind: 'road', tag: 'highway=track', shape: { kind: 'line', points: [[0, 0], [1, 1]] } };
+    const elements = (list) => JSON.stringify(needsSignature({ kinds: ['road'], elements: list }));
+    expect(elements([track])).toBe(elements([{ ...track, shape: { kind: 'line', points: [[0.2, 0], [1, 0.9]] } }]));
+    expect(elements([track])).not.toBe(elements([{ ...track, tag: 'highway=path' }]));
+    expect(needsSignature({ kinds: ['road'], elements: [track] })).toEqual({ kinds: ['road'], elements: [['road', 'highway=track']] });
     // the camera the clues were laid with moves the load: a search let try weighs it again
     const said = { fov_deg: 66, eye_height_m: 1.6, eye: 'standing', projection: 'camera', search_lens: false, search_height: false };
     expect(JSON.stringify(needsSignature({ clues: [tower], laid_with: said }))).not.toBe(JSON.stringify(needsSignature({ clues: [tower], laid_with: { ...said, search_lens: true } })));

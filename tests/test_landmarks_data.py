@@ -174,7 +174,8 @@ def test_progress_and_the_same_area_s_id(served):
     prepared, stack = world.built()
     said = data.status(prepared)
     assert set(said) == {"id", "state", "tiles", "done", "megabytes", "missing", "reason", "kinds", "reach_m",
-                         "res_m", "detail_zoom", "lost"}
+                         "res_m", "detail_zoom", "lost", "seen"}
+    assert said["seen"] == ""  # Meta's archive holds no road here
     assert said["kinds"] == list(g.KINDS) and said["res_m"] == data.RES_M and said["lost"] == {}
     assert said["reason"] is None
     assert said["state"] == "done" and said["done"] == said["tiles"] > 0 and said["megabytes"] >= 0

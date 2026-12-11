@@ -18,7 +18,8 @@ import { simplifyLine, simplifyRing } from './sketch/plane.js';
 import { KIND_FOR_FORM, readStroke, smartShape } from './sketch/stroke.js';
 import { traceToPlan } from './sketch/trace.js';
 import { namedOf, storeysOf } from './named.js';
-import { shapeFor } from './above/pattern.js';
+import { SCALE_ONLY, shapeFor } from './above/pattern.js';
+import { cleanSaid } from './above/junctions.js';
 
 const RAD = Math.PI / 180;
 
@@ -221,7 +222,7 @@ export const withEdge = (clue, stroke) => ({ ...clue, trace: { ...clue.trace, ed
 export function snappedTo(clue, points, part = 'photo') {
   if (part === 'edge') return { ...clue, trace: { ...clue.trace, edge: lightTrace(points, 'line', false) } };
   const light = lightTrace(points, clue.form, clue.smart);
-  return { ...clue, raw: points.map(([u, v]) => [u, v]), trace: { ...clue.trace, photo: clue.how === 'frame' ? onFrame(light) : light } };
+  return { ...unfound(clue), raw: points.map(([u, v]) => [u, v]), trace: { ...clue.trace, photo: clue.how === 'frame' ? onFrame(light) : light } };
 }
 
 /** Whether a clue can take a road's other edge: a road drawn on the photo, as a line. */
@@ -390,8 +391,8 @@ export function ringText(metres) {
  */
 
 /** The kinds traced from above, and those an element of a form may be (roads and rail lines, buildings,
- * fields and trees outlines, water either). */
-export const ABOVE_KINDS = ['road', 'rail', 'water', 'buildings', 'field', 'trees'];
+ * fields and trees outlines, water either, a vehicle an outline traced for its size alone). */
+export const ABOVE_KINDS = ['road', 'rail', 'water', 'buildings', 'field', 'trees', 'vehicle'];
 export const kindsFor = (form) => ABOVE_KINDS.filter((kind) => shapeFor(kind, form === 'polygon') === form);
 
 /** How the camera looked down. */
@@ -404,7 +405,7 @@ export const VIEWS = [
 export const DEFAULT_TILT = 30;
 
 /** Nothing said yet: straight down, no lens, height, scale or turn, nothing traced. */
-export const DEFAULT_ABOVE = Object.freeze({ view: 'nadir', tilt_deg: null, horizon: null, lens: null, height_m: null, scale: null, turn: null, elements: [] });
+export const DEFAULT_ABOVE = Object.freeze({ view: 'nadir', tilt_deg: null, horizon: null, lens: null, height_m: null, scale: null, turn: null, complete: false, junctions: [], elements: [] });
 
 /** Where a traced point may stand, a hair past the frame (api/landmarks_above.py `UV_SPAN`), and a line's widest width, a share of the frame's. */
 const UV_SPAN = [-0.05, 1.05];
@@ -430,11 +431,15 @@ export function nextElementId(elements) {
   return `e${most + 1}`;
 }
 
-/** A new element traced on the frame: a line taken for a road, an outline for buildings, unless a kind fits. */
-export function newElement(elements, { form, stroke, kind = null, tidy = true, frame = null, view = 'nadir' }) {
+/**
+ * A new element traced on the frame: a line taken for a road, an outline for buildings, unless a kind fits;
+ * an OpenStreetMap tag, a filter or a query said with it names it more closely (`named.js`).
+ */
+export function newElement(elements, { form, stroke, kind = null, tidy = true, frame = null, view = 'nadir', tag = null, filter = null, query = null }) {
   const said = kind && kindsFor(form).includes(kind) ? kind : form === 'polygon' ? 'buildings' : 'road';
   const smart = Boolean(tidy);
   return {
+    ...namedOf({ tag, filter, query }),
     id: nextElementId(elements),
     kind: said,
     how: 'frame',
@@ -449,18 +454,69 @@ export function newElement(elements, { form, stroke, kind = null, tidy = true, f
 
 /** An element made again from its raw stroke, tidied or as drawn. */
 export const redrawnElement = (element, tidy, frame, view) =>
-  element.raw ? { ...element, smart: tidy, trace: { photo: framePoints(element.raw, element.form, element.kind, tidy, frame, view) } } : element;
+  element.raw ? { ...unfound(element), smart: tidy, trace: { photo: framePoints(element.raw, element.form, element.kind, tidy, frame, view) } } : element;
 
 /** An element's trace edited on the frame, held on it. */
-export const retraced = (element, points) => ({ ...element, trace: { photo: onFrame(points) }, raw: null });
+export const retraced = (element, points) => ({ ...unfound(element), trace: { photo: onFrame(points) }, raw: null });
 
-/** An element as the route takes it (`api/landmarks_above.py` `ElementIn`). */
+/** The most elements a search from above takes (api/landmarks_above.py `ELEMENTS_MAX`). */
+export const ELEMENTS_MAX = 60;
+
+/** An element no longer marked as found by the app: the analyst touched it. */
+export function unfound(element) {
+  if (!element?.found) return element;
+  const next = { ...element };
+  delete next.found;
+  return next;
+}
+
+/**
+ * What the app found on the frame (`POST /api/landmarks/trace` op `find`: `{ kind, shape, width? }`) added
+ * as elements marked `found`, numbered on from those there, as drawn by the app. With `replace`, the ones
+ * still marked found go first: the analyst's own, and those they touched, stay. `ELEMENTS_MAX` is held.
+ */
+export function foundElements(elements, found, { replace = true } = {}) {
+  const out = replace ? elements.filter((one) => !one.found) : [...elements];
+  for (const one of Array.isArray(found) ? found : []) {
+    if (out.length >= ELEMENTS_MAX) break;
+    const form = one?.shape?.kind === 'polygon' ? 'polygon' : one?.shape?.kind === 'line' ? 'line' : null;
+    if (!form || !kindsFor(form).includes(one.kind) || !Array.isArray(one.shape.points)) continue;
+    const points = one.shape.points.filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    if (points.length < (form === 'polygon' ? 3 : 2)) continue;
+    const element = { ...newElement(out, { form, stroke: points, kind: one.kind, tidy: false }), found: true };
+    if (form === 'line' && one.width > 0) element.width = Math.min(WIDTH_SHARE_MAX, Number(one.width));
+    out.push(element);
+  }
+  return out;
+}
+
+/**
+ * An element as the route takes it (`api/landmarks_above.py` `ElementIn`): what names it more closely and
+ * that the map may lack it ride only when said, so an element that says neither reads as it always did.
+ */
 export function elementJson(element) {
-  const out = { id: element.id, kind: element.kind, shape: { kind: element.form, points: element.trace.photo.map(([u, v]) => [u, v]) } };
+  // a vehicle is named by its kind alone: the route refuses a tag on one
+  const named = SCALE_ONLY.includes(element.kind) ? {} : namedOf(element);
+  const out = { id: element.id, kind: element.kind, shape: { kind: element.form, points: element.trace.photo.map(([u, v]) => [u, v]) }, ...named };
   if (element.form === 'line' && element.width > 0) out.width = Math.round(Math.min(WIDTH_SHARE_MAX, element.width) * 1e4) / 1e4;
   if (element.form === 'line' && element.width_m > 0) out.width_m = element.width_m;
+  if (element.mapped === 'maybe') out.mapped = 'maybe';
   if (element.off) out.off = true;
+  // kept with a saved search, so a reload still says it; the search itself never reads it (pattern.js toRequest)
+  if (element.found) out.found = true;
   return out;
+}
+
+/**
+ * The kind an element of a form takes for a kind said (one a tag reads as, say): that kind when the form
+ * takes it, else the one it had, else the form's own. A tag read as a tower names an outline still traced
+ * as buildings.
+ */
+export function aboveKind(kind, form, current = null) {
+  const fits = kindsFor(form);
+  if (fits.includes(kind)) return kind;
+  if (fits.includes(current)) return current;
+  return form === 'polygon' ? 'buildings' : 'road';
 }
 
 const finite = (value) => (value === null || value === undefined || value === '' ? null : Number.isFinite(Number(value)) ? Number(value) : null);
@@ -498,7 +554,10 @@ export function cleanAbove(json) {
       width_m: form === 'line' && widthM > 0 ? Math.round(widthM * 10) / 10 : null,
       raw: null,
       smart: false,
+      ...namedOf(one),
+      ...(one.mapped === 'maybe' ? { mapped: 'maybe' } : {}),
       ...(one.off === true ? { off: true } : {}),
+      ...(one.found === true ? { found: true } : {}),
     });
   }
   const horizon = hv !== null ? { v: Math.min(0.5, Math.max(-3, hv)), roll: Math.min(45, Math.max(-45, finite(json.horizon.roll) ?? 0)) } : null;
@@ -511,6 +570,10 @@ export function cleanAbove(json) {
     height_m: pair(json?.height_m),
     scale: scale ? { metres_per_px_min: scale[0], metres_per_px_max: scale[1] } : null,
     turn: turn !== null ? { deg: ((turn % 360) + 360) % 360, give_deg: Math.min(180, Math.max(0, finite(json.turn.give_deg) ?? 10)) } : null,
+    // every road and house the frame shows is traced: what the map draws there untraced counts against a place
+    complete: json?.complete === true,
+    // the analyst's word on where two lines meet or only pass (`above/junctions.js`)
+    junctions: cleanSaid(json?.junctions),
     elements: elements.slice(0, 60),
   };
 }

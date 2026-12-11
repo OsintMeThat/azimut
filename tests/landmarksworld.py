@@ -2,7 +2,8 @@
 
 A few features are placed by hand in degrees, and every source's reader is replaced by one that draws
 them into the tile it is asked for: OpenFreeMap's vector tiles, Overture's buildings and base theme, and
-ESA WorldCover's blocks. `serve` counts what each source was asked, so a test can say nothing was.
+ESA WorldCover's blocks. Meta's archive of roads seen from space holds none here (tests/test_landmarks_mlroads.py
+serves its own). `serve` counts what each source was asked, so a test can say nothing was.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import numpy as np
 
 from azimut.engine import mvt, peaks, tiles
 from azimut.engine.buildings import model
-from azimut.engine.landmarks import data
+from azimut.engine.landmarks import data, mlroads
 
 AREA = [(13.600, 44.000), (13.600, 44.010), (13.610, 44.010), (13.610, 44.000)]
 # margins small enough for a test to lay the whole stack in a moment
@@ -183,10 +184,15 @@ def serve(monkeypatch: Any, *, gate: threading.Event | None = None) -> Counter[s
         asked["worldcover"] += 1
         return worldcover_block(name, row, column)
 
+    def meta(z: int, x: int, y: int) -> bytes | None:
+        asked["meta"] += 1
+        return None
+
     monkeypatch.setattr(peaks, "fetch_vector_tile", vector_tile)
     monkeypatch.setattr(data, "_overture_fetch", buildings)
     monkeypatch.setattr(data, "_base_fetch", base)
     monkeypatch.setattr(data, "_worldcover_fetch", worldcover)
+    monkeypatch.setattr(mlroads, "fetch_meta", meta)
     return asked
 
 
@@ -200,6 +206,7 @@ def offline(monkeypatch: Any) -> None:
     monkeypatch.setattr(data, "_overture_fetch", refuse)
     monkeypatch.setattr(data, "_base_fetch", refuse)
     monkeypatch.setattr(data, "_worldcover_fetch", refuse)
+    monkeypatch.setattr(mlroads, "fetch_meta", refuse)
 
 
 def cell(stack: Any, lat: float, lon: float) -> tuple[int, int]:

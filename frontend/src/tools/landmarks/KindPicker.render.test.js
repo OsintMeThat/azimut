@@ -46,6 +46,8 @@ describe('the kind picker', () => {
   it('offers the eight kinds, a number key picking one, and no tags unless asked', () => {
     const { root, onpick } = picker();
     expect(root.querySelectorAll('.lm-kind')).toHaveLength(8);
+    // a vehicle only where it is asked for: an outline traced from above
+    expect(root.textContent).not.toContain('Vehicle');
     expect(root.querySelector('.lm-picker-more')).toBeNull();
     root.querySelector('.lm-picker').dispatchEvent(new KeyboardEvent('keydown', { key: '8', bubbles: true }));
     expect(onpick).toHaveBeenCalledWith('tower');

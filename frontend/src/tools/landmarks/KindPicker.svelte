@@ -16,7 +16,7 @@
   import { onMount, tick } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
-  import { KINDS } from '../../lib/landmarks/clues.js';
+  import { GROUND_KINDS, KINDS } from '../../lib/landmarks/clues.js';
   import { countText, GEOMETRY_OF, groupTags, humanTag, rareness, readCatalogue, readCounts, ROWS_MAX, searchTags } from '../../lib/landmarks/tags.js';
   import { cleanTag } from '../../lib/landmarks/draw.js';
   import { overpassApi } from '../../lib/landmarks/overpass.js';
@@ -106,7 +106,8 @@
 
   const W = 268;
   const WIDE = 300;
-  const offered = $derived(only ? KINDS.filter((kind) => only.includes(kind.id)) : KINDS);
+  // a vehicle is offered only where it is asked for: traced from above
+  const offered = $derived(only ? KINDS.filter((kind) => only.includes(kind.id)) : GROUND_KINDS);
   let box = $state();
   let boxHeight = $state(128);
   let precise = $state(false);

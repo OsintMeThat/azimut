@@ -49,7 +49,7 @@
   } from '../../lib/landmarks/explain.js';
   import { clearBestOf, THIN_COLOUR } from '../../lib/landmarks/heat.js';
   import { coachHint } from '../../lib/landmarks/coach.js';
-  import { aboveClearBest, decodeAboveHeat, droppedLine, fitLines, isAbove, scaleLine, unloadedKindsLine } from '../../lib/landmarks/aboveResults.js';
+  import { aboveClearBest, decodeAboveHeat, droppedLine, fitLines, isAbove, scaleLine, unloadedKindsLine, unmatchedLines } from '../../lib/landmarks/aboveResults.js';
   import { leadAction, leadOrOpen, nearKey, readKey, spotKey } from '../../lib/landmarks/spots.js';
 
   /** The most spots Look closer opens at once, the best first. */
@@ -88,7 +88,10 @@
   const levels = $derived(fromAbove ? fitLines(decodeAboveHeat(result.heat)) : levelLines(result));
   const twoKinds = $derived(tiered(result));
   const clearBest = $derived(fromAbove ? aboveClearBest(result.spots) : clearBestOf(result?.levels));
-  /** From above: its scale, what it says, the elements past the horizon and the kinds not loaded, quietly. */
+  /**
+   * From above: its scale, what it says, the elements past the horizon, the kinds not loaded and the
+   * elements whose tag, filter or query holds nothing here, quietly.
+   */
   const aboveNotes = $derived(
     fromAbove
       ? [
@@ -96,6 +99,7 @@
           ...(result.says ?? []).filter((line) => typeof line === 'string').map((line) => line.trim()),
           droppedLine(result.dropped, clues),
           unloadedKindsLine(result.unloaded),
+          ...unmatchedLines(result.unmatched),
         ].filter(Boolean)
       : []
   );
@@ -209,6 +213,8 @@
             above={fromAbove}
             dropped={fromAbove ? (result.dropped ?? []) : []}
             unloaded={fromAbove ? (result.unloaded ?? []) : []}
+            unmatched={fromAbove ? (result.unmatched ?? []) : []}
+            junctions={fromAbove ? (result.junctions ?? []) : []}
           />
         {/each}
       </ol>

@@ -262,6 +262,11 @@ def frame_of(path: Path, time: float | None = None) -> Frame:
     return frame
 
 
+def frame_once(path: Path, time: float | None = None) -> Frame:
+    """A frame decoded for one use and not kept: the LRU keeps the moments the analyst traces on."""
+    return frame_from(_decode(path, None if time is None else round(float(time), 3)))
+
+
 def frames_kept() -> int:
     with _frames_lock:
         return len(_frames)
@@ -320,6 +325,11 @@ def _segment_lines(frame: Frame, segments: np.ndarray) -> list[dict[str, Any]]:
 
 
 _busy = threading.BoundedSemaphore(BUSY_MAX)
+
+
+def busy() -> threading.BoundedSemaphore:
+    """The ops running at once, `BUSY_MAX` at most: a reading of the whole frame takes its place among them."""
+    return _busy
 
 
 def run(

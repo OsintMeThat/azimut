@@ -21,6 +21,7 @@ function show({ query = '', onuse = vi.fn(), api = fakeApi() } = {}) {
     scripting: { query, kind: null, onuse },
     ready: true,
     prepared: { id: 'p1' },
+    loadedId: 'p1',
     setScriptResult: vi.fn(),
     closeScript: vi.fn(),
   };
@@ -134,6 +135,8 @@ describe('the script editor', () => {
     expect(writeText).toHaveBeenCalledWith('@id\n7');
     // its points read as towers, until another kind is picked
     expect(root.querySelector('[aria-label="The kind its results are read as"]').value).toBe('tower');
+    // a vehicle is no kind a script's results are read as
+    expect([...root.querySelectorAll('[aria-label="The kind its results are read as"] option')].map((one) => one.textContent)).not.toContain('Vehicle');
     button(root, 'Use as a thing').click();
     expect(onuse).toHaveBeenCalledWith({ kind: 'tower', query: 'nwr["man_made"="water_tower"]({{bbox}});\nout center;' });
     expect(search.closeScript).toHaveBeenCalled();
@@ -153,7 +156,7 @@ describe('the script editor', () => {
     document.body.innerHTML = '';
     const target = document.createElement('div');
     document.body.append(target);
-    live = mount(ScriptEditor, { target, props: { search: { ...search, ready: false, prepared: null }, api: fakeApi(), waitMs: 10 } });
+    live = mount(ScriptEditor, { target, props: { search: { ...search, ready: false, prepared: null, loadedId: null }, api: fakeApi(), waitMs: 10 } });
     flushSync();
     expect(target.querySelector('.se-load').textContent).toBe('Runs on this computer over the loaded area: load the map data first (step 3, Map data).');
     expect(button(target, 'Run').disabled).toBe(true);

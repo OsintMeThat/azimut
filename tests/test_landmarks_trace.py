@@ -465,7 +465,7 @@ def test_the_route_and_the_engine_name_the_same_ops():
 
     from azimut.api import landmarks_trace as route
 
-    assert set(get_args(route.Op)) == set(trace.OPS) == set(route.READS)
+    assert set(get_args(route.Op)) == set(trace.OPS) | {"find"} == set(route.READS)
     with pytest.raises(ValueError):
         trace.run(building_frame(), "erase")
 

@@ -299,7 +299,7 @@ describe('the photo pane', () => {
     click(box, 320, 480);
     await landed();
     expect(state.items[0]).toMatchObject({ how: 'frame', form: 'polygon' });
-    expect([...root.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Water', 'Buildings', 'Trees', 'Field']);
+    expect([...root.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Water', 'Buildings', 'Trees', 'Field', 'Vehicle']);
     kindButton(root, 'Field').click();
     flushSync();
     expect(state.items[0].kind).toBe('field');
@@ -487,6 +487,163 @@ describe('the photo pane', () => {
     expect(state.items[0]).toMatchObject({ kind: 'road', how: 'frame' });
     expect(state.items[0].trace.photo).toEqual(tracks[1].points);
     expect(root.querySelectorAll('.lm-suggest')).toHaveLength(1);
+  });
+
+  it('finds everything the frame shows in one press, marked found, a second press replacing what is still unchecked', async () => {
+    const found = [
+      { what: 'paved', kind: 'road', shape: { kind: 'line', points: [[0.1, 0.2], [0.9, 0.25]] }, width: 0.04 },
+      { what: 'building', kind: 'buildings', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.6, 0.5], [0.6, 0.6], [0.5, 0.6]] } },
+      { what: 'trees', kind: 'trees', shape: { kind: 'polygon', points: [[0.1, 0.6], [0.3, 0.6], [0.2, 0.8]] } },
+    ];
+    const answer = { shape: null, found, by: 'model', counts: { paved: 1, track: 0, building: 1, water: 0, trees: 1, field: 0 }, reader: { state: 'kept', megabytes: 98 } };
+    const tracer = fakeTracer({ find: vi.fn(async () => answer) });
+    const state = withPhoto();
+    state.setMode('above');
+    const { root } = pane(state, { tracer });
+    const findButton = () => [...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === 'Find everything');
+    findButton().click();
+    await landed();
+    expect(tracer.find).toHaveBeenCalledWith({ case: 'c1', picture: 'media/street.jpg' }, { acrossM: null });
+    expect(state.items.map((one) => [one.id, one.kind, one.form, one.found])).toEqual([
+      ['e1', 'road', 'line', true],
+      ['e2', 'buildings', 'polygon', true],
+      ['e3', 'trees', 'polygon', true],
+    ]);
+    expect(state.items[0].width).toBe(0.04);
+    expect(root.querySelector('.lm-tool-hint').textContent).toContain('Found 1 road, 1 building and 1 wood: keep, fix or delete each.');
+    expect([...root.querySelectorAll('.lm-tool-hint button')].some((b) => b.textContent === 'Get the reader')).toBe(false);
+    // the analyst touches one: it is theirs now, and a second reading leaves it
+    state.updateClue('e2', { kind: 'buildings' });
+    expect(state.items.find((one) => one.id === 'e2').found).toBeUndefined();
+    findButton().click();
+    await landed();
+    expect(state.items.map((one) => [one.id, Boolean(one.found)])).toEqual([
+      ['e2', false],
+      ['e3', true],
+      ['e4', true],
+      ['e5', true],
+    ]);
+    state.undo();
+    expect(state.items).toHaveLength(3);
+  });
+
+  it('offers the frame reader after a reading by colour, downloads it on a press and reads the frame again with it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const byColour = { shape: null, found: [], by: 'colour', counts: {}, says: 'Nothing clear enough to trace was found.', reader: { state: 'none', megabytes: 98 } };
+    const byModel = { shape: null, found: [{ kind: 'buildings', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.6, 0.5], [0.6, 0.6]] } }], by: 'model', counts: { building: 1 }, reader: { state: 'kept', megabytes: 98 } };
+    const find = vi.fn(async () => (find.mock.calls.length > 1 ? byModel : byColour));
+    const reader = {
+      download: vi.fn(async () => ({ state: 'downloading', megabytes: 98, progress: { bytes: 10, total: 100 } })),
+      get: vi.fn(async () => ({ state: 'kept', megabytes: 98 })),
+      stop: vi.fn(),
+    };
+    const tracer = fakeTracer({ find, reader });
+    const state = withPhoto();
+    state.setMode('above');
+    const { root } = pane(state, { tracer });
+    const button = (label) => [...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === label);
+    button('Find everything').click();
+    await landed();
+    expect(root.querySelector('.lm-tool-hint').textContent).toContain('Nothing clear enough to trace was found.');
+    expect(button('Get the reader').title).toContain('Hugging Face, 98 MB, free');
+    button('Get the reader').click();
+    await landed();
+    expect(reader.download).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.lm-tool-hint').textContent).toContain('Downloading the frame reader… 10%');
+    expect(button('Stop').title).toBe('Stop the download: what came in is thrown away');
+    await vi.advanceTimersByTimeAsync(1100);
+    await landed();
+    expect(find).toHaveBeenCalledTimes(2);
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ kind: 'buildings', found: true });
+    vi.useRealTimers();
+  });
+
+  it('lets an answer go when the frame changed while it was read', async () => {
+    let answer;
+    const find = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    const state = withPhoto();
+    state.setMode('above');
+    const { root } = pane(state, { tracer: fakeTracer({ find }) });
+    [...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === 'Find everything').click();
+    await landed();
+    state.setPicture({ path: 'media/other.jpg', kind: 'image', title: 'other.jpg' }, 'c1');
+    flushSync();
+    answer({ shape: null, found: [{ kind: 'buildings', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.6, 0.5], [0.6, 0.6]] } }], by: 'model', counts: { building: 1 }, reader: { state: 'kept' } });
+    await landed();
+    expect(state.items).toHaveLength(0);
+    expect(root.querySelector('.lm-tool-hint')?.textContent ?? '').not.toContain('Found');
+    expect([...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === 'Find everything').disabled).toBe(false);
+  });
+
+  it('follows the download no further once the pane closes, nor when its progress cannot be read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const byColour = { shape: null, found: [], by: 'colour', counts: {}, says: 'Nothing clear enough to trace was found.', reader: { state: 'none', megabytes: 98 } };
+    const download = vi.fn(async () => ({ state: 'downloading', megabytes: 98, progress: { bytes: 1, total: 100 } }));
+    // the progress cannot be read: said once, not asked again every second
+    const failing = { download, get: vi.fn(async () => ({ shape: null, says: 'Azimut is not running.', failed: true })), stop: vi.fn() };
+    const find = vi.fn(async () => byColour);
+    const state = withPhoto();
+    state.setMode('above');
+    const first = pane(state, { tracer: fakeTracer({ find, reader: failing }) });
+    const button = (root, label) => [...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === label);
+    button(first.root, 'Find everything').click();
+    await landed();
+    button(first.root, 'Get the reader').click();
+    await landed();
+    await vi.advanceTimersByTimeAsync(3500);
+    await landed();
+    expect(failing.get).toHaveBeenCalledTimes(1);
+    expect(first.root.querySelector('.lm-tool-hint').textContent).toContain("The download's progress could not be read: Azimut is not running.");
+    // closed while a progress read is on its way: once in, nothing reads the frame from the closed pane
+    let progress;
+    const slow = { download, get: vi.fn(() => new Promise((resolve) => (progress = resolve))), stop: vi.fn() };
+    const second = pane(state, { tracer: fakeTracer({ find, reader: slow }) });
+    button(second.root, 'Find everything').click();
+    await landed();
+    button(second.root, 'Get the reader').click();
+    await landed();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(slow.get).toHaveBeenCalledTimes(1);
+    const { component, target } = live.pop();
+    unmount(component);
+    target.remove();
+    progress({ state: 'kept', megabytes: 98 });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find).toHaveBeenCalledTimes(2);
+    expect(slow.get).toHaveBeenCalledTimes(1);
+    expect(state.items).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it('stops the reader\'s download on a press and offers it again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answer = { shape: null, found: [], by: 'colour', counts: {}, says: 'Nothing clear enough to trace was found.', reader: { state: 'none', megabytes: 98 } };
+    const reader = {
+      download: vi.fn(async () => ({ state: 'downloading', megabytes: 98, progress: { bytes: 5, total: 100 } })),
+      get: vi.fn(async () => ({ state: 'downloading', megabytes: 98, progress: { bytes: 6, total: 100 } })),
+      stop: vi.fn(async () => ({ state: 'none', megabytes: 98 })),
+    };
+    const tracer = fakeTracer({ find: vi.fn(async () => answer), reader });
+    const state = withPhoto();
+    state.setMode('above');
+    const { root } = pane(state, { tracer });
+    const button = (label) => [...root.querySelectorAll('.lm-tool-hint button')].find((b) => b.textContent === label);
+    button('Find everything').click();
+    await landed();
+    button('Get the reader').click();
+    await landed();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(reader.get).toHaveBeenCalledTimes(1);
+    button('Stop').click();
+    await landed();
+    expect(reader.stop).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(reader.get).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.lm-tool-hint').textContent).toContain('Download stopped.');
+    expect(button('Get the reader')).toBeTruthy();
+    expect(button('Stop')).toBeUndefined();
+    vi.useRealTimers();
   });
 
   it('keeps a stroke as drawn with Alt held', () => {
@@ -726,7 +883,7 @@ describe('what the photo shows of each clue', () => {
     expect(root.querySelectorAll('.lm-road-edge')).toHaveLength(2);
   });
 
-  it('asks OpenStreetMap’s tags of a point from the ground, and none from above', () => {
+  it('asks OpenStreetMap’s tags of a point from the ground, and of a traced element from above too', () => {
     const state = withPhoto();
     state.setTool('point');
     const { root, box } = pane(state);
@@ -736,8 +893,163 @@ describe('what the photo shows of each clue', () => {
     state.setMode('above');
     state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
     flushSync();
-    root.querySelector('.lm-photo').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 400, clientY: 300 }));
+    const line = root.querySelector('.lm-drawn-hit');
+    click(line, 400, 300);
+    line.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 400, clientY: 300 }));
     flushSync();
+    // its form's kinds, and the same More precise… as from the ground: tags, a filter, a script
+    expect([...root.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Road', 'Rail', 'Water']);
+    expect(root.querySelector('.lm-picker-more')).not.toBeNull();
+  });
+
+  it('takes the double click the browser aims at the pane holding the pointer for the thing pressed', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.setFocus(null);
+    const { root, box } = pane(state);
+    // the press lands on the line; the double click, captured, on the pane itself
+    click(root.querySelector('.lm-drawn-hit'), 400, 300);
+    click(root.querySelector('.lm-drawn-hit'), 400, 300);
+    box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 400, clientY: 300 }));
+    flushSync();
+    expect(state.focus).toBe('e1');
+    expect(root.querySelector('.lm-picker-head').textContent).toBe('What is it?');
+    kindButton(root, 'Rail').click();
+    flushSync();
+    expect(state.items[0].kind).toBe('rail');
+    // a double click on nothing asks nothing
+    click(box, 100, 100);
+    box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 100, clientY: 100 }));
+    flushSync();
+    expect(root.querySelector('.lm-picker')).toBeNull();
+  });
+
+  it('shows every corner of a long trace picked, small when crowded, with ghosts to add one and a double click to take one away', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    // a zigzag track, drawn by hand: thirty corners about ten pixels apart
+    const track = Array.from({ length: 30 }, (_, i) => [0.1 + i * 0.012, 0.5 + (i % 2) * 0.01]);
+    state.addDrawn({ how: 'frame', form: 'line', stroke: track, tidy: false });
+    const { root, box } = pane(state);
+    const corners = () => [...root.querySelectorAll('[data-handle="corner"]')];
+    const count = state.items[0].trace.photo.length;
+    expect(count).toBeGreaterThan(16);
+    expect(corners()).toHaveLength(count);
+    expect(corners()[0].classList.contains('small')).toBe(true);
+    // a corner taken away by a double click, one edit
+    const third = root.querySelector('[data-handle="corner"][data-index="2"]');
+    press(third, 'pointerdown', Number(third.getAttribute('cx')), Number(third.getAttribute('cy')));
+    press(box, 'pointerup', Number(third.getAttribute('cx')), Number(third.getAttribute('cy')));
+    third.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    expect(state.items[0].trace.photo).toHaveLength(count - 1);
+    expect(root.querySelector('.lm-picker')).toBeNull();
+    state.undo();
+    expect(state.items[0].trace.photo).toHaveLength(count);
+  });
+
+  it('dots where traced roads meet, a press saying they only pass, and joins an end let go near a road', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.5, 0.1], [0.5, 0.9]], tidy: false });
+    state.setFocus(null);
+    const { root, box } = pane(state);
+    const dot = () => root.querySelector('.lm-junction');
+    expect(dot().getAttribute('data-junction')).toBe('e1+e2');
+    expect(dot().getAttribute('transform')).toBe('translate(400.0 300.0)');
+    expect(dot().textContent).toContain('+');
+    expect(dot().querySelector('title').textContent).toBe('A crossroads: the map must have one here · press if they only pass');
+    press(dot(), 'pointerdown', 400, 300);
+    press(box, 'pointerup', 400, 300);
+    expect(dot().classList.contains('pass')).toBe(true);
+    expect(dot().textContent).toContain('×');
+    // a third road drawn to stop just short of the first: its end is laid on it, a T
+    drag(box, [
+      [160, 120],
+      [160, 200],
+      [160, 290],
+    ]);
+    expect(state.items[2].trace.photo.at(-1)[1]).toBeCloseTo(0.5, 3);
+    expect(state.junctions.map((one) => [one.id, one.kind])).toEqual([
+      ['e1+e2', 'cross'],
+      ['e1+e3', 'T'],
+    ]);
+  });
+
+  it('joins a line’s end to another only after a drag, never on a plain click', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    const side = state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.4, 0.1], [0.4, 0.3]], tidy: false });
+    // its end set 10 px short of the road, as a trace kept from before
+    state.retrace(side.id, [[0.4, 0.1], [0.4, 0.5 - 10 / 600]]);
+    const { root, box } = pane(state);
+    const before = state.items[1].trace.photo.map((p) => [...p]);
+    const hit = [...root.querySelectorAll('.lm-drawn-hit')].find((one) => one.getAttribute('data-clue') === side.id);
+    press(hit, 'pointerdown', 320, 100);
+    press(box, 'pointerup', 320, 100);
+    expect(state.items[1].trace.photo).toEqual(before);
+    // dragged a little and let go: its end is laid on the road
+    press(hit, 'pointerdown', 320, 100);
+    press(box, 'pointermove', 322, 106);
+    press(box, 'pointerup', 322, 106);
+    expect(state.items[1].trace.photo.at(-1)[1]).toBeCloseTo(0.5, 3);
+  });
+
+  it('dots both crossings of a road crossed twice by a winding one', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.2, 0.2], [0.3, 0.8], [0.5, 0.2]], tidy: false });
+    const { root } = pane(state);
+    expect([...root.querySelectorAll('.lm-junction')].map((dot) => dot.getAttribute('data-junction'))).toEqual(['e1+e2', 'e1+e2#2']);
+  });
+
+  it('keeps the picked line’s tag off its first corners: the other way when there is room, else off the line', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    // a level road from the left edge: no room left of its start, so the tag moves above the line
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    const { root } = pane(state);
+    const tag = () => root.querySelector('.lm-tag');
+    expect(tag().classList.contains('flip')).toBe(false);
+    expect(tag().style.top).toBe('274px');
+    // one starting mid-frame and running right: its tag stands left of the start, on the line's level
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.5, 0.3], [0.95, 0.3]], tidy: false });
+    flushSync();
+    expect(tag().classList.contains('flip')).toBe(true);
+    expect(tag().style.top).toBe('180px');
+    // one along the top, under the tool's pill: the tag goes under the line instead
+    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.06], [0.9, 0.07]], tidy: false });
+    flushSync();
+    expect(tag().classList.contains('flip')).toBe(false);
+    expect(tag().style.top).toBe('62px');
+  });
+
+  it('adds a corner by dragging the ghost between two, one edit, on a ground clue as from above', () => {
+    const state = withPhoto();
+    state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.2, 0.9], [0.8, 0.9]], tidy: false });
+    const { root, box } = pane(state);
+    const ghost = root.querySelector('[data-handle="ghost"]');
+    expect(ghost.getAttribute('data-index')).toBe('0');
+    expect(ghost.querySelector('title').textContent).toBe('Drag to add a corner here');
+    const [x, y] = [Number(ghost.getAttribute('cx')), Number(ghost.getAttribute('cy'))];
+    press(ghost, 'pointerdown', x, y);
+    press(box, 'pointermove', x, y - 60);
+    press(box, 'pointerup', x, y - 60);
+    expect(state.clues[0].trace.photo).toEqual([
+      [0.2, 0.9],
+      [0.5, 0.8],
+      [0.8, 0.9],
+    ]);
+    state.undo();
+    expect(state.clues[0].trace.photo).toHaveLength(2);
+    // a line keeps two corners: a double click on one of them takes nothing away
+    const first = root.querySelector('[data-handle="corner"][data-index="0"]');
+    first.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    expect(state.clues[0].trace.photo).toHaveLength(2);
   });
 });
-

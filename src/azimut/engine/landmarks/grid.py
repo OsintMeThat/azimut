@@ -258,8 +258,9 @@ def from_local(lat0: float, lon0: float, x: np.ndarray, y: np.ndarray) -> tuple[
     return lat0 + np.asarray(y) / k, lon0 + np.asarray(x) / (k * math.cos(math.radians(lat0)))
 
 
-#: Where a feature on the map came from, as `MapStack.origin` codes it (0 is nothing there).
-ORIGINS: tuple[str, ...] = ("", "OpenStreetMap", "Overture", "ESA WorldCover")
+#: Where a feature on the map came from, as `MapStack.origin` codes it (0 is nothing there). "Meta" and
+#: "Microsoft" are roads their detectors saw from space and OpenStreetMap lacks (`mlroads.py`).
+ORIGINS: tuple[str, ...] = ("", "OpenStreetMap", "Overture", "ESA WorldCover", "Meta", "Microsoft")
 
 
 @dataclass
@@ -285,6 +286,12 @@ class MapStack:
       (parallel to `footprints`): its height and the level it starts at, metres, and its floors; NaN where
       the source does not say (Overture's `height`, `min_height`, `num_floors`; the tiles' `render_height`,
       `render_min_height`, and no floors).
+    - `detected[kind]`: the roads Meta's and Microsoft's detectors saw that OpenStreetMap lacks (key "road"),
+      each (N, 2) float32 metres like `lines`, ends laid on the mapped roads they meet (`conflate.py`);
+      `detected_origin[kind]` says who saw each ("Meta", "Microsoft" or "both"), `detected_track[kind]`
+      whether Meta calls it a track. They are drawn in `presence` too, under what OpenStreetMap draws.
+    - `mapped[kind]`: the kind's `presence` as the map drew it, before the detected roads joined it; only
+      for a kind they joined. Read where a thing would count against a place.
     """
 
     grid: Grid
@@ -301,3 +308,7 @@ class MapStack:
     footprint_height_m: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
     footprint_min_height_m: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
     footprint_floors: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
+    detected: dict[str, list[np.ndarray]] = field(default_factory=dict)
+    detected_origin: dict[str, list[str]] = field(default_factory=dict)
+    detected_track: dict[str, list[bool]] = field(default_factory=dict)
+    mapped: dict[str, np.ndarray] = field(default_factory=dict)

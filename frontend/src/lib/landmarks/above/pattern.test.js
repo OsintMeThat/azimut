@@ -20,6 +20,23 @@ describe("the scale, as the engine's scale_range says it (pattern.cases.json)", 
   }
 });
 
+describe('what gives the scale', () => {
+  it('says it: typed, the height, or the houses, the lines’ widths and the vehicles traced', () => {
+    const frame = { width: 1000, height: 750 };
+    const house = { id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0.2, 0.2], [0.3, 0.2], [0.3, 0.3], [0.2, 0.3]] } };
+    const road = { id: 'r', kind: 'road', width: 0.01, shape: { kind: 'line', points: [[0, 0.5], [1, 0.5]] } };
+    expect(scaleRange({ frame, elements: [house] }).from).toEqual(['houses']);
+    expect(scaleRange({ frame, elements: [road] }).from).toEqual(['widths']);
+    expect(scaleRange({ frame, elements: [house, road] }).from).toEqual(['houses', 'widths']);
+    // a height with no lens spans every lens, zoomed ones too: the buildings traced narrow it, as any building
+    expect(scaleRange({ frame, elements: [house], height_m: [200, 300] }).from).toEqual(['height', 'houses']);
+    expect(scaleRange({ frame, elements: [house], height_m: [200, 300], lens: { hfov_deg: 70 } }).from).toEqual(['height']);
+    const pickup = { id: 'v', kind: 'vehicle', shape: { kind: 'polygon', points: [[0.5, 0.5], [0.55, 0.5], [0.55, 0.52], [0.5, 0.52]] } };
+    expect(scaleRange({ frame, elements: [road, pickup] }).from).toEqual(['widths', 'vehicles']);
+    expect(scaleRange({ frame, elements: [], scale: { metres_per_px_min: 0.1, metres_per_px_max: 0.2 } }).from).toEqual(['typed']);
+  });
+});
+
 describe('the request', () => {
   it('keeps what the engine reads and leaves the rest', () => {
     const pattern = {
@@ -46,6 +63,11 @@ describe('the request', () => {
         { id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] } },
       ],
     });
+    // what names an element and that the map may lack it ride when said
+    const named = toRequest({ frame: { width: 10, height: 10 }, elements: [{ id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] }, tag: 'building=mosque', mapped: 'maybe', label: 'x' }] });
+    expect(toRequest({ frame: { width: 10, height: 10 }, elements: [], complete: true }).complete).toBe(true);
+    expect(toRequest({ frame: { width: 10, height: 10 }, elements: [], complete: false })).not.toHaveProperty('complete');
+    expect(named.elements[0]).toEqual({ id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] }, tag: 'building=mosque', mapped: 'maybe' });
     expect(toRequest({ frame: { width: 10, height: 10 }, tilt_deg: 30, elements: [] })).toEqual({
       view: 'nadir', frame: { width: 10, height: 10 }, elements: [],
     });

@@ -61,7 +61,7 @@ def recorder(monkeypatch):
 
     calls = Calls()
 
-    def search(stack, area, pattern, cache=None, checks=()):
+    def search(stack, area, pattern, cache=None, checks=(), views=None):
         calls.append(pattern)
         calls.checks = list(checks)
         return {"of": len(pattern.elements), "spots": [], "thin": []}

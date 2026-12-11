@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aboveKind,
   cleanAbove,
+  ELEMENTS_MAX,
+  foundElements,
+  redrawnElement,
+  retraced,
+  snappedTo,
+  unfound,
   cleanCamera,
   DEFAULT_ABOVE,
   elementJson,
@@ -249,10 +256,72 @@ describe('the plan’s marks', () => {
   });
 });
 
+describe('what the app found from above', () => {
+  const road = { kind: 'road', shape: { kind: 'line', points: [[0.1, 0.2], [0.9, 0.3]] }, width: 0.03 };
+  const house = { kind: 'buildings', shape: { kind: 'polygon', points: [[0.4, 0.4], [0.5, 0.4], [0.5, 0.5], [0.4, 0.5]] } };
+
+  it('adds each as an element marked found, numbered on from the analyst\'s own, as the app drew it', () => {
+    const mine = newElement([], { form: 'line', stroke: [[0.2, 0.2], [0.3, 0.9]] });
+    const out = foundElements([mine], [road, house]);
+    expect(out.map((one) => [one.id, one.kind, one.form, one.found ?? false])).toEqual([
+      ['e1', 'road', 'line', false],
+      ['e2', 'road', 'line', true],
+      ['e3', 'buildings', 'polygon', true],
+    ]);
+    expect(out[1]).toMatchObject({ how: 'frame', smart: false, width: 0.03 });
+    expect(out[1].trace.photo).toEqual(road.shape.points);
+    expect(out[2].width).toBeNull();
+  });
+
+  it('replaces what is still marked found, keeps what the analyst drew or touched, and holds the 60', () => {
+    const first = foundElements([], [road, house]);
+    const touched = [unfound(first[0]), first[1]];
+    expect(foundElements(touched, [house]).map((one) => [one.id, Boolean(one.found)])).toEqual([
+      ['e1', false],
+      ['e2', true],
+    ]);
+    expect(foundElements(touched, [house], { replace: false })).toHaveLength(3);
+    const many = Array.from({ length: 80 }, () => house);
+    expect(foundElements(touched, many)).toHaveLength(ELEMENTS_MAX);
+  });
+
+  it('leaves out what is not a shape the search takes', () => {
+    const odd = [
+      { kind: 'road', shape: { kind: 'polygon', points: house.shape.points } },
+      { kind: 'tower', shape: { kind: 'line', points: road.shape.points } },
+      { kind: 'trees', shape: { kind: 'polygon', points: [[0.1, 0.1], [Number.NaN, 0.2], [0.3, 0.3]] } },
+      { kind: 'water', shape: { kind: 'line', points: [[0.1, 0.1]] } },
+      null,
+    ];
+    expect(foundElements([], odd)).toEqual([]);
+    expect(foundElements([], null)).toEqual([]);
+  });
+
+  it('is no longer the app\'s once the analyst edits it, and says so in a save but never to the search', () => {
+    const [line, outline] = foundElements([], [road, house]);
+    expect(retraced(line, [[0.1, 0.1], [0.5, 0.5]]).found).toBeUndefined();
+    expect(snappedTo(line, [[0.1, 0.1], [0.5, 0.5]]).found).toBeUndefined();
+    expect(redrawnElement(outline, true, { width: 1000, height: 1000 }, 'nadir').found).toBeUndefined();
+    expect(unfound(unfound(line))).toEqual(unfound(line));
+    expect(elementJson(line).found).toBe(true);
+    expect(elementJson(unfound(line)).found).toBeUndefined();
+    const back = cleanAbove({ elements: [elementJson(line), elementJson(unfound(outline))] }).elements;
+    expect(back.map((one) => one.found ?? false)).toEqual([true, false]);
+  });
+});
+
 describe('from above', () => {
   it('traces roads and rail as lines, buildings, fields and trees as outlines, water as either', () => {
     expect(kindsFor('line')).toEqual(['road', 'rail', 'water']);
-    expect(kindsFor('polygon')).toEqual(['water', 'buildings', 'field', 'trees']);
+    expect(kindsFor('polygon')).toEqual(['water', 'buildings', 'field', 'trees', 'vehicle']);
+  });
+
+  it('sends a vehicle traced for its size alone, named by nothing more than its kind', () => {
+    const car = newElement([], { form: 'polygon', stroke: [[0.5, 0.5], [0.52, 0.5], [0.52, 0.51], [0.5, 0.51]], kind: 'vehicle', tidy: false });
+    expect(car).toMatchObject({ kind: 'vehicle', form: 'polygon' });
+    expect(elementJson({ ...car, tag: 'highway=track', mapped: 'maybe' })).not.toHaveProperty('tag');
+    // a line is never a vehicle
+    expect(newElement([], { form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], kind: 'vehicle' }).kind).toBe('road');
   });
 
   it('keeps a stroke on the frame as an element, a building squared straight down', () => {
@@ -265,6 +334,29 @@ describe('from above', () => {
     expect(road).toMatchObject({ id: 'e2', kind: 'road', form: 'line' });
     expect(elementJson({ ...road, width: 0.02, width_m: 6 })).toEqual({ id: 'e2', kind: 'road', shape: { kind: 'line', points: road.trace.photo }, width: 0.02, width_m: 6 });
     expect(elementJson(house)).not.toHaveProperty('width');
+  });
+
+  it('names an element by a tag, a filter or a query and says the map may lack it, each only when said', () => {
+    const track = newElement([], { form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false, tag: 'highway=track' });
+    expect(track).toMatchObject({ kind: 'road', tag: 'highway=track' });
+    expect(elementJson({ ...track, mapped: 'maybe' })).toMatchObject({ kind: 'road', tag: 'highway=track', mapped: 'maybe' });
+    // one naming at most, the strongest said; a bad tag is none
+    expect(elementJson({ ...track, filter: '[highway=track][surface=sand]' })).toMatchObject({ filter: '[highway=track][surface=sand]' });
+    expect(elementJson({ ...track, filter: '[highway=track]' })).not.toHaveProperty('tag');
+    expect(elementJson({ ...track, tag: 'not a tag' })).not.toHaveProperty('tag');
+    expect(elementJson({ ...track, tag: null })).not.toHaveProperty('mapped');
+    // kept and read back as said
+    const back = cleanAbove({ elements: [elementJson({ ...track, query: 'way[highway=track]({{bbox}});out geom;', mapped: 'maybe' })] });
+    expect(back.elements[0]).toMatchObject({ kind: 'road', query: 'way[highway=track]({{bbox}});out geom;', mapped: 'maybe' });
+    expect(back.elements[0]).not.toHaveProperty('tag');
+  });
+
+  it('gives an element the kind its form takes for a kind a tag reads as', () => {
+    expect(aboveKind('water', 'line', 'road')).toBe('water');
+    expect(aboveKind('worship', 'polygon', 'field')).toBe('field');
+    expect(aboveKind('tower', 'polygon', null)).toBe('buildings');
+    expect(aboveKind('buildings', 'line', 'rail')).toBe('rail');
+    expect(aboveKind(null, 'line')).toBe('road');
   });
 
   it('reads what a search kept of a frame from above, leaving out what the route would refuse', () => {
@@ -291,6 +383,9 @@ describe('from above', () => {
     expect(above.elements[0].width).toBe(0.5);
     expect(above.elements[0].width_m).toBeCloseTo(5.9, 1);
     expect(cleanAbove(null)).toEqual(DEFAULT_ABOVE);
+    // everything in the frame traced is kept only as said
+    expect(cleanAbove({ complete: true }).complete).toBe(true);
+    expect(cleanAbove({ complete: 'yes' }).complete).toBe(false);
   });
 
   it('takes what a drone’s file says, and says it in a line', () => {
