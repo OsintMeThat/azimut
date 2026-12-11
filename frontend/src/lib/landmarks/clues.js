@@ -27,7 +27,8 @@ const RAD = Math.PI / 180;
  * The eight things a clue can be, in the picker's order: what is linear, then what covers ground, then
  * what stands alone. Each has a colour, the same on the photo, the plan and the map (lib/landmarks/laid.js),
  * and a glyph (24×24 strokes). A vehicle comes after them, traced from above only (`above`): its size
- * gives the scale, and the map is never asked for one.
+ * gives the scale, and the map is never asked for one. Nothing here comes last, traced from above only: an
+ * outline where the frame shows no building, no road, or neither, never a thing to find.
  */
 export const KINDS = [
   {
@@ -94,7 +95,24 @@ export const KINDS = [
     glyph: 'M3 16h2M9 16h6M19 16h2M21 16v-3l-3-1-2.5-4h-7L6 12l-3 1v3M6 12h12M12 8v4M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
     above: true,
   },
+  {
+    id: 'empty',
+    label: 'Nothing here',
+    title: 'A patch the frame shows empty: no building, no road, or neither',
+    colour: '#c9ced6',
+    glyph: 'M4 4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M4 7V4M8 16l8-8M8 11l3-3M13 16l3-3',
+    above: true,
+  },
 ];
+
+/** What an outline traced from above as empty (`empty`) rules out, its `none`: the map kinds each reads. */
+export const NONE_OF = [
+  { id: 'buildings', label: 'No building here', short: 'No building', title: 'No building stands in it', what: 'building', kinds: ['buildings'] },
+  { id: 'roads', label: 'No road here', short: 'No road', title: 'No road or track crosses it', what: 'road', kinds: ['road'] },
+  { id: 'both', label: 'Nothing here', short: 'Neither', title: 'No building and no road', what: 'building or road', kinds: ['buildings', 'road'] },
+];
+/** What an empty outline rules out, by its `none` (no building when unsaid). */
+export const noneOf = (id) => NONE_OF.find((one) => one.id === id) ?? NONE_OF[0];
 
 /** The kinds a clue from the ground or a pattern's thing can be: the eight, the map holding each. */
 export const GROUND_KINDS = KINDS.filter((kind) => !kind.above);
@@ -360,7 +378,7 @@ export function newClue(clues, kind, { click = null, side = null } = {}) {
 /** The kinds the clues name, in the picker's order; every kind while there is none yet. */
 export function neededKinds(clues) {
   const named = new Set(clues.map((clue) => clue.kind));
-  // a vehicle is never looked for on the map: nothing of it is loaded
+  // a vehicle is never looked for on the map, and an empty outline only rules out: nothing of either is loaded here
   const kinds = GROUND_KINDS.filter((kind) => named.has(kind.id)).map((kind) => kind.id);
   return kinds.length ? kinds : GROUND_KINDS.map((kind) => kind.id);
 }

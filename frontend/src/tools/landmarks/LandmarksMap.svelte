@@ -28,7 +28,9 @@
    * the traced layout where the spot's ground matrix puts it, each element in
    * its kind's colour and marked by its state, the frame's footprint with its
    * top edge whole, and for an oblique frame the camera and its line of sight
-   * (`lib/landmarks/aboveResults.js`). It has no plan to lay by hand.
+   * (`lib/landmarks/aboveResults.js`). It has no plan to lay by hand. A click on
+   * its heat reads the frame there (`hereKey`, the store reads it) and lays the
+   * layout where it fits best within a cell, as a spot picked is laid.
    *
    * The coverage layer tints the tiles where the map is thin, so a miss there is
    * read for what it is.
@@ -99,7 +101,7 @@
     viewHalf,
   } from '../../lib/landmarks/laid.js';
   import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
-  import { crowded, nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
+  import { crowded, hereKey, nearKey, picked, readKey, spotKey } from '../../lib/landmarks/spots.js';
   import { createLandmarksApi, LOADED, loadingEnded, viewParam } from '../../lib/landmarks/api.js';
   import { cleanSeen, SEEN_COLOUR, seenLegend, seenShapes } from '../../lib/landmarks/seen.js';
   import { cleanFeatures, featureShapes, layersLegend, legendText } from '../../lib/landmarks/features.js';
@@ -206,7 +208,9 @@
       : null
   );
   const aboveResult = $derived(isAbove(result));
-  const decoded = $derived(result?.heat ? (aboveResult ? decodeAboveHeat(result.heat) : decodeHeat(result.heat)) : null);
+  /** The heat, read off the result once: a spot read where the analyst clicked comes with the same heat. */
+  const heatOf = $derived(result?.heat ?? null);
+  const decoded = $derived(heatOf ? (aboveResult ? decodeAboveHeat(heatOf) : decodeHeat(heatOf)) : null);
   const of = $derived(Number(result?.of) || 0);
   const choice = $derived(picked(result, selected));
   const loading = $derived(Boolean(prepared && Number(prepared.tiles) > 0 && !loadingEnded(prepared.state)));
@@ -507,7 +511,11 @@
       under = said;
     });
   });
-  const reading = $derived(under ? (aboveResult ? aboveCellLine(under, prefs.units) : cellLine(under, of)) : '');
+  /** From above, a click on the heat reads the frame there: while the heat is shown, the area drawn. */
+  const readsHere = $derived(aboveResult && heatShown && Boolean(decoded) && !drawing);
+  const reading = $derived(under ? (aboveResult ? `${aboveCellLine(under, prefs.units)}${readsHere ? ' · click to lay the layout here' : ''}` : cellLine(under, of)) : '');
+  /** A click on the heat being read: what the corner says until its answer stands as the spot picked. */
+  const readingHere = $derived(readKey(selected)?.list === 'here' && !choice);
 
   // -- the coverage ---------------------------------------------------------------
 
@@ -765,7 +773,12 @@
   function onclick(point) {
     // a layer being edited holds the map's clicks
     if (personalLayers.armed) return;
-    if (drawing) drawn = [...drawn, { lat: point.lat, lon: point.lon }];
+    if (drawing) {
+      drawn = [...drawn, { lat: point.lat, lon: point.lon }];
+      return;
+    }
+    // from above, a click on the heat lays the layout there (a spot's mark answers its own click)
+    if (readsHere && aboveHeatAt(decoded, point, result?.scales)) onselect(hereKey(point.lat, point.lon));
   }
 
   // -- the spots ---------------------------------------------------------------------
@@ -852,6 +865,8 @@
   const ghostAt = $derived.by(() => {
     if (plan || !ghostShown) return null;
     if (choice) return choice;
+    // a click on the heat being read: nothing laid until it is
+    if (readingHere) return null;
     const best = result?.spots?.[0];
     return best && Number.isFinite(best.lat) && Number.isFinite(best.lon) ? { list: 'spots', index: 0, place: best } : null;
   });
@@ -1231,7 +1246,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="lm" class:drawing onpointerleave={() => (under = null)} onpointerdowncapture={() => (handled = true)} onwheelcapture={() => (handled = true)}>
+<div class="lm" class:drawing class:reads={readsHere && Boolean(under)} onpointerleave={() => (under = null)} onpointerdowncapture={() => (handled = true)} onwheelcapture={() => (handled = true)}>
   {#if view}
     <MapSurface
       bind:engine
@@ -1417,6 +1432,9 @@
     {/if}
     {#if reading}
       <p class="lm-note mono" aria-live="off">{reading}</p>
+    {/if}
+    {#if readingHere}
+      <p class="lm-note" role="status">{result?.here_error ? `Could not read there: ${result.here_error}` : 'Reading where you clicked…'}</p>
     {/if}
     {#each featureLayers.filter((layer) => layer.ids?.length) as layer (layer.key)}
       <p class="lm-note lm-shown" role="status">
@@ -1632,6 +1650,10 @@
     pointer-events: none;
   }
   .lm-hint,
+  /* over the heat from above, a click reads the frame there */
+  .lm.reads :global(canvas) {
+    cursor: crosshair;
+  }
   .lm-note {
     display: flex;
     align-items: center;

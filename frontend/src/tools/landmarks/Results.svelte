@@ -19,7 +19,8 @@
    * as levels of fit against the best place here, its spots by turn, scale and
    * the elements traced; what it says of its scale, the elements past the
    * horizon and the kinds not loaded follow the levels, quietly. Look closer
-   * drapes the frame on the imagery, at the best spots or at one.
+   * drapes the frame on the imagery, at the best spots or at one. A click on the
+   * map's heat reads the frame there (`result.here`), its card first, open.
    *
    * Under the levels, quietly, the clues that line up from most places and so
    * tell little here, when no coach says it. The levels' swatches are the heat's
@@ -194,6 +195,29 @@
         </button>
       {/if}
     </div>
+    {#if fromAbove && result.here}
+      <!-- the frame read where the analyst clicked on the heat: its press lets it go -->
+      <ol class="lr-spots lr-here" aria-label="Read where you clicked">
+        <SpotCard
+          spot={result.here}
+          rank={0}
+          here
+          {clues}
+          {clearBest}
+          on={picked?.list === 'here'}
+          onselect={() => onselect(null)}
+          onlead={() => onlead(result.here)}
+          {onlookcloser}
+          {searched}
+          {action}
+          above
+          dropped={result.dropped ?? []}
+          unloaded={result.unloaded ?? []}
+          unmatched={result.unmatched ?? []}
+          junctions={result.junctions ?? []}
+        />
+      </ol>
+    {/if}
     {#if result.spots?.length}
       <ol class="lr-spots">
         {#each result.spots as spot, index (index)}
@@ -456,6 +480,11 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  /* the frame read where the analyst clicked, apart from the spots the search gave */
+  .lr-here {
+    margin-bottom: 6px;
+    border-left: 2px solid var(--accent);
   }
   .lr-group {
     display: grid;

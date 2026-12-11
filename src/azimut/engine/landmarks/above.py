@@ -82,6 +82,17 @@ lies there) or no; a check naming `FRAME_CLUE` within `score.CHECK_M` of a place
 its frame centre) settles it: yes ranks it first, every element checked; no puts it last, every element
 against. A yes where no place was read is read there first, at every turn (`FORCED_MAX` at most).
 
+**Read here.** A click on the heat names a place of the pattern's centre: `read_at` reads the frame there
+as a yes is read, at every turn and scale the search allows, its centre kept within `HERE_CELLS` of the
+heat's cells of the click, on the search's own cells and fields, and answers one spot shaped as the
+search's.
+
+**Nothing here.** An outline traced where the frame shows no building, no road, or neither (`EMPTY`, its
+`none`) is no thing to find: it gives no scale and no junction, is never found, and never moves the
+pattern's centre. At each place read closer, what the map holds inside it counts against the place as
+what everything said traced leaves untraced does (above_match `Matcher.zones`): past a little slack, one
+thing against; holding nothing, a small plus where the map is trusted. A spot says what each holds (`empty`).
+
 **Measured** on the owner's workstation, two threads (/tmp scripts, not the suite): a 16 by 16 km area
 (256 km²) at 25 m with 220 roads and 6,400 footprints, a village of 3 roads, 10 houses and a field over a
 scale range of 2.3: 22 s, 0.3 GB on top of the map, the frame's centre found within 2 m. Over a real
@@ -129,8 +140,15 @@ How = Literal["line", "buildings", "area", "point"]
 #: Kinds traced only as lines, and only as outlines; water is either. A vehicle is traced as an outline
 #: for its size alone: it gives the scale and is never looked for on the map (`SCALE_ONLY`).
 LINE_ONLY = frozenset({"road", "rail"})
-AREA_ONLY = frozenset({"buildings", "field", "trees", "vehicle"})
+AREA_ONLY = frozenset({"buildings", "field", "trees", "vehicle", "empty"})
 SCALE_ONLY = frozenset({"vehicle"})
+#: An outline traced where the frame shows nothing (`Element.none`: no building, no road, or neither). It is no
+#: thing to find: it gives no scale and no junction, is never found, and only what the map holds inside it
+#: is read, against a place (above_match.Matcher, as `Pattern.complete` reads the frame).
+EMPTY = "empty"
+#: What an empty outline rules out, and the map kinds each reads.
+NONE_OF = above_match.EMPTY_KINDS
+EMPTY_ALONE = "A Nothing here outline only rules places out: trace something the map holds too, a road or a house."
 #: The kind a named water outline's naming is read as when it says none of its own (a filter, a query, a
 #: pack's tag): an area kind, so its lakes are filled rather than outlined (`view_kind`).
 AREA_PROXY = "field"
@@ -233,6 +251,9 @@ KNOWN_HIGH = 0.7
 #: there, at every turn, for FORCED_MAX checks at most.
 FRAME_CLUE = "frame"
 FORCED_MAX = 5
+#: A reading where the analyst clicked on the heat (`read_at`), read as a yes there is, keeps its pattern
+#: centre within this many of the heat's cells of the point clicked.
+HERE_CELLS = 1.0
 #: Places given, at least this far apart (and SPOT_SHARE of the pattern's radius), this many at most; this
 #: many or more at the best level are said a tie (`_tied`).
 SPOTS_MAX = 20
@@ -338,7 +359,8 @@ class Element:
     ground as said (low, high). Both feed the scale (`scale_range`), never the search itself. `named` is
     what it is more closely than its kind (a tag, a filter's or a query's name, as `api.landmarks.named_by`
     gives it): it is matched against only what that names (`Reading`). `mapped` "maybe": the map may lack
-    it, so a miss never counts against a place.
+    it, so a miss never counts against a place. `none`, for an `EMPTY` outline, what the frame shows none of
+    there (`NONE_OF`).
     """
 
     id: str
@@ -349,6 +371,7 @@ class Element:
     width_m: tuple[float, float] | None = None
     named: str | None = None
     mapped: Literal["auto", "maybe"] = "auto"
+    none: Literal["buildings", "roads", "both"] = "buildings"
 
 
 @dataclass(frozen=True)
@@ -1271,11 +1294,13 @@ class _Pose:
     evidence: float = 0.0
     junctions: tuple[int, int] = (0, 0)
     #: With `Pattern.complete`, what the map draws under the frame untraced (road metres, footprints); how
-    #: many things the closer read holds against the place beyond its elements (that, and junctions the
-    #: analyst said that the map lacks there); each traced junction found here or not.
+    #: many things the closer read holds against the place beyond its elements (that, junctions the analyst
+    #: said that the map lacks there, and empty outlines holding things); each traced junction found here or
+    #: not; what each empty outline holds here.
     untraced: tuple[float, int] = (0.0, 0)
     against_more: int = 0
     met: list[bool] = field(default_factory=list)
+    empty: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -1818,6 +1843,66 @@ def _heat(stack: g.MapStack, anchors: _Anchors, best: _Best) -> dict[str, Any]:
     }
 
 
+@dataclass
+class _Ready:
+    """A pattern made ready to read over a map (`_ready`): its things laid flat and what each reads, the
+    empty outlines apart, the scales searched, what is said of them, and what is left out unread."""
+
+    traced: Traced
+    reads: list[Reading]
+    scale: Scale
+    says: list[str]
+    unloaded: list[str]
+    unmatched: list[dict[str, Any]]
+    #: Each empty outline: its id, its ring in ρ about the pattern's centre, and what it rules out.
+    zones: list[tuple[str, np.ndarray, str]] = field(default_factory=list)
+
+
+def _ready(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, views: Views) -> _Ready:
+    """What a search and a reading at a place share: the camera, the scale, the things the map is searched
+    for laid flat (vehicles give the scale alone, empty outlines are read apart), what each reads, and the
+    kinds not loaded or namings holding nothing, said and left out. ValueError as `search` says."""
+    if len(area) < 3:
+        raise ValueError("an area needs three corners at least")
+    cam = camera(pattern)
+    scale = scale_range(pattern, trace(pattern, cam))
+    # a vehicle gives the scale alone and an empty outline rules out only: the map is searched for the rest
+    mapped = tuple(e for e in pattern.elements if e.kind not in SCALE_ONLY and e.kind != EMPTY)
+    if not mapped:
+        raise ValueError(EMPTY_ALONE if any(e.kind == EMPTY for e in pattern.elements) else VEHICLE_ALONE)
+    full = trace(replace(pattern, elements=mapped), cam)
+    says = list(scale.says)
+    if not cam.lens_said and pattern.view == "oblique":
+        says.append(f"No lens was said: the frame is laid flat as through a {DEFAULT_HFOV_DEG:g}° lens.")
+    reads = [reading(stack, e, views) for e in full.elements]
+    # a kind the map data was not loaded for, or a naming that holds nothing here, tells nothing: said, left out
+    unloaded = sorted({e.kind for e in full.elements if e.named is None and not _loaded(stack, e.kind)})
+    unmatched = [{"id": e.id, "says": _unmatched_says(e, views)}
+                 for e, read in zip(full.elements, reads) if e.named is not None and not _holds(read)]
+    out = {line["id"] for line in unmatched}
+    kept = [i for i, e in enumerate(full.elements)
+            if e.id not in out and (e.named is not None or e.kind not in unloaded)]
+    if not kept:
+        if unmatched and not unloaded:
+            raise ValueError(unmatched[0]["says"])
+        raise ValueError("The map data was not loaded for anything traced: load it for these kinds.")
+    dropped = list(full.dropped)
+    zones: list[tuple[str, np.ndarray, str]] = []
+    empties = tuple(e for e in pattern.elements if e.kind == EMPTY)
+    if empties:
+        try:
+            laid = trace(replace(pattern, elements=empties), cam)
+        except ValueError:  # every one past the horizon
+            dropped += [e.id for e in empties]
+        else:
+            dropped += laid.dropped
+            zones = [(e.id, np.asarray(parts[0], dtype=np.float64) - full.anchor, e.none)
+                     for e, parts in zip(laid.elements, laid.pieces)]
+    traced = Traced(cam, [full.elements[i] for i in kept], [full.pieces[i] for i in kept], full.anchor,
+                    full.radius, dropped)
+    return _Ready(traced, [reads[i] for i in kept], scale, says, unloaded, unmatched, zones)
+
+
 def search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, *,
            cache: Cache | None = None, checks: Sequence[g.Check] = (), views: Views | None = None) -> dict[str, Any]:
     """Where in `area` the traced pattern lies on the map, at which turn and scale.
@@ -1829,39 +1914,35 @@ def search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Patt
     the ground, a tilt past the limit, nothing traced the map holds, a naming no view was read for).
     """
     started = time.monotonic()
-    if len(area) < 3:
-        raise ValueError("an area needs three corners at least")
-    cam = camera(pattern)
-    scale = scale_range(pattern, trace(pattern, cam))
-    # a vehicle gives the scale alone: the map is searched for the rest
-    mapped = tuple(e for e in pattern.elements if e.kind not in SCALE_ONLY)
-    if not mapped:
-        raise ValueError(VEHICLE_ALONE)
-    full = trace(replace(pattern, elements=mapped), cam)
-    says = list(scale.says)
-    if not cam.lens_said and pattern.view == "oblique":
-        says.append(f"No lens was said: the frame is laid flat as through a {DEFAULT_HFOV_DEG:g}° lens.")
-    reads = [reading(stack, e, views or {}) for e in full.elements]
-    # a kind the map data was not loaded for, or a naming that holds nothing here, tells nothing: said, left out
-    unloaded = sorted({e.kind for e in full.elements if e.named is None and not _loaded(stack, e.kind)})
-    unmatched = [{"id": e.id, "says": _unmatched_says(e, views or {})}
-                 for e, read in zip(full.elements, reads) if e.named is not None and not _holds(read)]
-    out = {line["id"] for line in unmatched}
-    kept = [i for i, e in enumerate(full.elements)
-            if e.id not in out and (e.named is not None or e.kind not in unloaded)]
-    if not kept:
-        if unmatched and not unloaded:
-            raise ValueError(unmatched[0]["says"])
-        raise ValueError("The map data was not loaded for anything traced: load it for these kinds.")
-    traced = Traced(cam, [full.elements[i] for i in kept], [full.pieces[i] for i in kept], full.anchor,
-                    full.radius, full.dropped)
+    ready = _ready(stack, area, pattern, views or {})
     cache = cache if cache is not None else Cache(CACHE_BYTES)
     with cache.lock:
         cache.bind(stack)
-        result = _search(stack, area, pattern, traced, [reads[i] for i in kept], scale, says, unloaded, cache,
-                         started, [check for check in checks if check.clue == FRAME_CLUE])
-    result["unmatched"] = unmatched
+        result = _search(stack, area, pattern, ready, cache, started,
+                         [check for check in checks if check.clue == FRAME_CLUE])
+    result["unmatched"] = ready.unmatched
     return result
+
+
+def read_at(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, lat: float, lon: float, *,
+            cache: Cache | None = None, checks: Sequence[g.Check] = (), views: Views | None = None) -> dict[str, Any]:
+    """The traced pattern read where the analyst clicked on the heat: the best pose whose pattern centre (a
+    heat cell's place, as the heat reads it) lies within about a heat cell of (`lat`, `lon`), at every turn
+    and scale the search allows, as `_forced` reads a place the imagery confirmed. One spot shaped as the
+    search's, `here` the point clicked; a frame check within `score.CHECK_M` settles it as the search
+    would. Read on the search's own cells and fields (the cache keeps them), so a place the search gave
+    reads alike. Raises ValueError for a point outside the area, or a pattern the search refuses."""
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        raise ValueError("The place clicked is not a place.")
+    if len(area) >= 3 and not finder.inside([(float(a), float(o)) for a, o in area], np.array([lat]),
+                                            np.array([lon]))[0]:
+        raise ValueError("The place clicked lies outside the area searched.")
+    ready = _ready(stack, area, pattern, views or {})
+    cache = cache if cache is not None else Cache(CACHE_BYTES)
+    with cache.lock:
+        cache.bind(stack)
+        return _read_at(stack, area, pattern, ready, cache, lat, lon,
+                        [check for check in checks if check.clue == FRAME_CLUE])
 
 
 def _tied(checked: Sequence[tuple[_Pose, list[dict[str, Any]]]], open_: Sequence[int], xs: np.ndarray,
@@ -1899,14 +1980,14 @@ def _unmatched_says(element: Element, views: Views) -> str:
     return explain.unloaded(element.named or element.kind)
 
 
-def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, traced: Traced,
-            reads: list[Reading], scale: Scale, says: list[str], unloaded: list[str], cache: Cache, started: float,
-            checks: Sequence[g.Check]) -> dict[str, Any]:
+def _lattice(stack: g.MapStack, corners: tuple[tuple[float, float], ...], traced: Traced, scale: Scale,
+             cache: Cache) -> _Anchors:
+    """The places of the pattern's centre a search tries, on cells pooled or split as the pattern's size
+    asks (`RADIUS_CELLS_MAX`, `SPLIT_MAX`), pooled further past `ANCHORS_MAX`: the heat's cells."""
     base = stack.grid.res_m
     target = traced.radius * scale.high / RADIUS_CELLS_MAX
     factor = max(1, round(target / base))
     split = 1 if target >= base else max(1, min(SPLIT_MAX, int(base // max(target, 1e-9))))
-    corners = tuple((float(a), float(o)) for a, o in area)
     anchors = cache.get(("above-anchors", corners, factor, split), lambda: _anchors(stack, corners, factor, split))
     while int(anchors.inside.sum()) > ANCHORS_MAX:
         if split > 1:
@@ -1914,20 +1995,119 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
         else:
             factor *= 2
         anchors = cache.get(("above-anchors", corners, factor, split), lambda: _anchors(stack, corners, factor, split))
+    return anchors
 
-    def outlines(read: Reading) -> tuple[np.ndarray, np.ndarray]:
-        """The footprints a reading's buildings are drawn from, found by their boxes: the area's, or what a
-        naming holds."""
-        name = ("above-footprints",) if read.stack is stack else ("above-footprints", read.key)
-        return cache.get(name, lambda: _footprint_index(read.stack))
 
-    def centrelines(read: Reading) -> LineIndex | None:
-        """The centrelines a line reading's fine field is drawn from: the area's own kind's, when the map kept
-        them (a naming's are read on its cells)."""
+@dataclass
+class _Readers:
+    """What the fine fields of one map are drawn from, kept in the search's cache: the footprints a reading's
+    buildings are drawn from, and the centrelines a line reading's field is drawn from."""
+
+    stack: g.MapStack
+    cache: Cache
+
+    def outlines(self, read: Reading) -> tuple[np.ndarray, np.ndarray]:
+        """The footprints found by their boxes: the area's, or what a naming holds."""
+        name = ("above-footprints",) if read.stack is self.stack else ("above-footprints", read.key)
+        return self.cache.get(name, lambda: _footprint_index(read.stack))
+
+    def centrelines(self, read: Reading) -> LineIndex | None:
+        """The area's own kind's centrelines, when the map kept them (a naming's are read on its cells)."""
+        stack = self.stack
         if read.stack is not stack or not stack.lines.get(read.kind):
             return None
-        return cache.get(("above-lines", read.kind), lambda: _line_index(stack.lines[read.kind]))
+        return self.cache.get(("above-lines", read.kind), lambda: _line_index(stack.lines[read.kind]))
 
+
+def _fine(stack: g.MapStack, win: _Window, traced: Traced, scale: Scale, reads: Sequence[Reading],
+          cache: Cache) -> _Fields:
+    """The fine fields over the whole search (its window and as far round it as a pattern reaches), kept in
+    the cache: a reading at one place reads the search's own."""
+    res = win.res
+    by_key = {read.key: read for read in reads}
+    readers = _Readers(stack, cache)
+    reach_m = traced.radius * scale.widened()[1] + res + 2 * LINE_TAU_M
+    box = (win.x0 - reach_m, win.top - win.height * res - reach_m, win.x0 + win.width * res + reach_m,
+           win.top + reach_m)
+    return cache.get(("above-fields", tuple(sorted(by_key)), *(round(v, 3) for v in box)),
+                     lambda: _fields(stack, by_key, box, readers.outlines, readers.centrelines))
+
+
+def _matcher(stack: g.MapStack, ready: _Ready, pattern: Pattern, cache: Cache) -> above_match.Matcher:
+    """The closer read on the map's own lines (above_match): the plain lines read there (named ones on their
+    cells), each element's weight, everything said traced, the junctions said, and the empty outlines."""
+    traced, reads = ready.traced, ready.reads
+    plain = {i: reads[i].trusted for i, e in enumerate(traced.elements)
+             if e.shape == "line" and e.named is None and reads[i].stack is stack}
+    weights = {i: WEIGHTS[_mode(e)] for i, e in enumerate(traced.elements)}
+    return above_match.Matcher(stack, traced, cache, ready.scale.widened(), plain, weights, pattern.complete,
+                               pattern.junctions, ready.zones)
+
+
+def _judged(matcher: above_match.Matcher, pose: _Pose, elements: list[dict[str, Any]]) -> None:
+    """A place's closer read kept on its pose: its evidence, junctions, what is held against it past its
+    elements, and what each empty outline holds there."""
+    worth = matcher.judge(pose, elements, KNOWN_HIGH)
+    pose.evidence, pose.junctions = worth.evidence, worth.junctions
+    pose.untraced, pose.against_more, pose.met, pose.empty = worth.untraced, worth.against, worth.each, worth.empty
+
+
+def _dress(spot: dict[str, Any], pose: _Pose, junctions: Sequence[dict[str, Any]], pattern: Pattern,
+           zones: Sequence[tuple[str, np.ndarray, str]]) -> None:
+    """A spot's closer read, as the answer says it: its evidence, each traced junction found or missing,
+    what is held against it past its elements, what the map draws untraced (everything said traced), and
+    what each empty outline holds (`{ id, state, buildings, roads_m }`)."""
+    spot["evidence"] = round(pose.evidence, 3)
+    spot["junctions"] = {"found": pose.junctions[0], "of": pose.junctions[1],
+                         "each": [{"id": j["id"], "state": "found" if met else "missing"}
+                                  for j, met in zip(junctions, pose.met)]}
+    spot["against_more"] = pose.against_more
+    if pattern.complete:
+        spot["untraced"] = {"roads_m": round(pose.untraced[0]), "buildings": pose.untraced[1]}
+    if zones:
+        spot["empty"] = [dict(zone) for zone in pose.empty]
+        if pose.verdict:
+            # the analyst looked at the imagery here: that settles every outline as it settles every element
+            for zone in spot["empty"]:
+                zone["state"] = "checked" if pose.verdict > 0 else "against"
+
+
+def _read_at(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, ready: _Ready, cache: Cache,
+             lat: float, lon: float, checks: Sequence[g.Check]) -> dict[str, Any]:
+    traced, scale = ready.traced, ready.scale
+    corners = tuple((float(a), float(o)) for a, o in area)
+    win = _lattice(stack, corners, traced, scale, cache).win
+    res = win.res
+    fields = _fine(stack, win, traced, scale, ready.reads, cache)
+    samples = _samples(traced, ready.reads)
+    x, y = (float(v) for v in stack.grid.xy(np.array(lat), np.array(lon)))
+    pose = _forced(samples, fields, x, y, res, scale, pattern)
+    matcher = _matcher(stack, ready, pattern, cache)
+    held = (pose.x, pose.y, pose.turn, pose.k)
+    matcher.refine(pose)
+    if math.hypot(pose.x - x, pose.y - y) > HERE_CELLS * res:
+        # the map's lines pulled it off the cell clicked: it is read where it was asked
+        pose.x, pose.y, pose.turn, pose.k = held
+    elements = _states(traced, samples, pose, fields)
+    _judged(matcher, pose, elements)
+    checked = [(pose, elements)]
+    # only the analyst's looks at this place: one elsewhere is the search's to read, not this reading's
+    near = [check for check in checks
+            if _gap(traced, pose, *(float(v) for v in stack.grid.xy(np.array(check.lat), np.array(check.lon))))
+            <= CHECK_M]
+    _settle(stack, traced, samples, fields, checked, near, pattern, res, scale, [])
+    spot = _spot(stack, traced, pose, elements, pattern.height_m)
+    _dress(spot, pose, matcher.junctions(), pattern, ready.zones)
+    spot["here"] = {"lat": round(float(lat), 7), "lon": round(float(lon), 7)}
+    return spot
+
+
+def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pattern, ready: _Ready, cache: Cache,
+            started: float, checks: Sequence[g.Check]) -> dict[str, Any]:
+    traced, reads, scale, says = ready.traced, ready.reads, ready.scale, ready.says
+    corners = tuple((float(a), float(o)) for a, o in area)
+    anchors = _lattice(stack, corners, traced, scale, cache)
+    readers = _Readers(stack, cache)
     win = anchors.win
     res = win.res
     tau = max(COARSE_TAU_M, 1.5 * res)
@@ -1937,13 +2117,13 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     big = win.grown(pad)
     by_key = {read.key: read for read in reads}
     keys = sorted(by_key)
-    span = (factor, split, big.col0, big.row0, big.width, big.height)
+    span = (win.factor, win.split, big.col0, big.row0, big.width, big.height)
     layers: dict[str, np.ndarray] = {}
     known: dict[str, np.ndarray] = {}
     for key in keys:
         read = by_key[key]
         layers[key] = cache.get(("above-layer", key, *span, tau),
-                                lambda: _layer(read, big, tau, lambda: outlines(read)))
+                                lambda: _layer(read, big, tau, lambda: readers.outlines(read)))
         known[key] = cache.get(("above-known", key, *span), lambda: _trust(read, big))
     turns = _turns(pattern, TURN_STEP_DEG)
     best = _Best.empty(out_shape)
@@ -1966,11 +2146,7 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     order = order[np.isfinite(flat_score[order])][:SHORTLIST * 50]
     radius_low = traced.radius * scale.low
     picked = _spread(flat_x, flat_y, flat_turn, order, max(1.5 * res, PEAK_SHARE * radius_low), SHORTLIST)
-    reach_m = traced.radius * scale.widened()[1] + res + 2 * LINE_TAU_M
-    box = (win.x0 - reach_m, win.top - win.height * res - reach_m, win.x0 + win.width * res + reach_m,
-           win.top + reach_m)
-    fields = cache.get(("above-fields", tuple(keys), *(round(v, 3) for v in box)),
-                       lambda: _fields(stack, by_key, box, outlines, centrelines))
+    fields = _fine(stack, win, traced, scale, reads, cache)
     samples = _samples(traced, reads)
     checked: list[tuple[_Pose, list[dict[str, Any]]]] = []
     firsts = []
@@ -1985,11 +2161,7 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     by_fit = sorted(range(len(firsts)), key=lambda j: -firsts[j].score)[:CLOSER]
     by_odds = sorted(range(len(firsts)), key=lambda j: -firsts[j].odds)[:CLOSER // 2]
     # the plain lines are read again on the map's own centrelines (above_match): named ones on their cells
-    plain = {i: reads[i].trusted for i, e in enumerate(traced.elements)
-             if e.shape == "line" and e.named is None and reads[i].stack is stack}
-    weights = {i: WEIGHTS[_mode(e)] for i, e in enumerate(traced.elements)}
-    matcher = above_match.Matcher(stack, traced, cache, scale.widened(), plain, weights, pattern.complete,
-                                  pattern.junctions)
+    matcher = _matcher(stack, ready, pattern, cache)
     looks = [(firsts[j], starts[j]) for j in dict.fromkeys(by_fit + by_odds)]
     seeded = above_match.seeds(matcher.trace, matcher.nets,
                                np.stack(stack.grid.xy(*np.array(corners).T), axis=1), scale.widened())
@@ -2009,9 +2181,7 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
         pose = _closer(samples, fields, look, res, scale)
         matcher.refine(pose, start)
         elements = _states(traced, samples, pose, fields)
-        worth = matcher.judge(pose, elements, KNOWN_HIGH)
-        pose.evidence, pose.junctions = worth.evidence, worth.junctions
-        pose.untraced, pose.against_more, pose.met = worth.untraced, worth.against, worth.each
+        _judged(matcher, pose, elements)
         checked.append((pose, elements))
 
     used = _settle(stack, traced, samples, fields, checked, checks, pattern, res, scale, says)
@@ -2036,14 +2206,7 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     spots = [_spot(stack, traced, checked[i][0], checked[i][1], pattern.height_m) for i in best_spots]
     junctions = matcher.junctions()
     for spot, i in zip(spots, best_spots):
-        pose = checked[i][0]
-        spot["evidence"] = round(pose.evidence, 3)
-        spot["junctions"] = {"found": pose.junctions[0], "of": pose.junctions[1],
-                             "each": [{"id": j["id"], "state": "found" if met else "missing"}
-                                      for j, met in zip(junctions, pose.met)]}
-        spot["against_more"] = pose.against_more
-        if pattern.complete:
-            spot["untraced"] = {"roads_m": round(pose.untraced[0]), "buildings": pose.untraced[1]}
+        _dress(spot, checked[i][0], junctions, pattern, ready.zones)
     levels: dict[tuple[int, int], int] = {}
     for i in best_spots:
         states = [e["state"] for e in checked[i][1]]
@@ -2068,7 +2231,7 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
         "spots": spots,
         "junctions": junctions,
         "dropped": list(traced.dropped),
-        "unloaded": unloaded,
+        "unloaded": ready.unloaded,
         "checks_used": used,
         "thin": [],  # the API fills it from the map's coverage (coverage.thin_lines)
         "credits": list(stack.credits),

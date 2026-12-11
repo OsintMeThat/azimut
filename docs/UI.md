@@ -4968,7 +4968,12 @@ press on a dot says the two only pass (a bridge, ×) and another that they meet;
 is one edit, and the search reads every junction the map must have there.
 **Everything in the frame is traced**, ticked beside the view, makes the roads and
 houses the map draws in the frame but nothing traced holds count against a place,
-its houses then loaded too.
+its houses then loaded too. **Nothing here**, a kind of outline, says so of one patch:
+no building, no road, or neither, picked on its card (*No building · No road ·
+Neither*). It is hatched on the frame, the layout and the map, never a thing to find:
+it gives no scale, and what the map holds inside it counts against a place, a shed or
+a footprint at its edge aside, while a patch the map leaves clear says a little for
+it. Its eye shows the buildings or roads it rules out.
 
 **Pattern** lists things that stand together, each a kind or a tag, all within
 one radius dragged on a slider or said in words (*next to 50 m · near 300 m · in
@@ -4996,7 +5001,7 @@ leaves out said (*A big area, read coarser: tracks, streams are left out.*). Onc
 a new clue that needs more is offered **Load what the new clue needs · 12 MB**,
 which fetches only the tiles missing. Tiles are kept under the workspace. **Thin map here**
 tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
-Under it, **Layers** lists every kind the map may hold, whatever the photo shows (roads,
+The right column's **Layers** tab, beside **Search**, lists every kind the map may hold, whatever the photo shows (roads,
 railways, water, buildings, trees, fields, places of worship, towers and masts, and the
 roads seen from space), a press on a row showing or hiding it in its colour with its
 count, and **All** showing them together. A kind not loaded comes with the next load
@@ -5031,7 +5036,11 @@ usual lenses give and, a height typed, the lenses it leaves (*200–300 m high, 
 61–85°*), then how many traced junctions the map has there (*1 of 2 junctions
 found*). Open, it lists each junction found or missing after the elements, and with
 everything traced, what the map draws there untraced (*Untraced on the map here:
-120 m of road, 14 buildings*). Picking a spot from above draws the map's own roads
+120 m of road, 14 buildings*), and each patch traced empty, clear or what the map
+holds there (*The map has 3 buildings here*). A click on the heat from above lays the
+layout where it fits best within a cell of the click, read as a spot: its card comes
+first, open, *Read where you clicked*, and goes when another spot is picked or the
+card is pressed. Picking a spot from above draws the map's own roads
 under the laid frame and a little round it, OpenStreetMap's solid and those seen from
 space dashed (said when the area holds more than are read), with the junctions found
 filled and those missing hollow, gone once the spot is let go; Look closer marks the junctions too. An element named by a tag, a

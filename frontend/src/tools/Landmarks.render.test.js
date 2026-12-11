@@ -757,6 +757,31 @@ describe('Landmarks', () => {
     expect(column.classList.contains('swapped')).toBe(false);
   });
 
+  it('keeps the search and the map’s layers in two tabs, the one left open coming back in this browser', () => {
+    localStorage.removeItem('azimut.landmarks.layout');
+    const state = createLandmarksState({ api: fakeApi() });
+    const root = show(state);
+    const tab = (name) => [...root.querySelectorAll('[role="tab"]')].find((one) => one.textContent.trim() === name);
+    const body = (name) => tab(name).closest('aside').querySelector(name === 'Search' ? '.lm-tab-body:not(.lm-layers-tab)' : '.lm-layers-tab');
+    expect([...root.querySelectorAll('[role="tab"]')].map((one) => [one.textContent.trim(), one.getAttribute('aria-selected')])).toEqual([
+      ['Search', 'true'],
+      ['Layers', 'false'],
+    ]);
+    expect(body('Search').hidden).toBe(false);
+    expect(body('Layers').hidden).toBe(true);
+    tab('Layers').click();
+    flushSync();
+    expect(tab('Layers').getAttribute('aria-selected')).toBe('true');
+    expect(body('Search').hidden).toBe(true);
+    // every kind the map may hold, the photo's or not, with the roads seen from space
+    expect(body('Layers').querySelectorAll('button.lm-layer')).toHaveLength(9);
+    expect(body('Layers').textContent).toContain('Draw the area to load what the map holds there.');
+    expect(JSON.parse(localStorage.getItem('azimut.landmarks.layout')).tab).toBe('layers');
+    tab('Search').click();
+    flushSync();
+    expect(body('Search').hidden).toBe(false);
+  });
+
   it('opens Look closer from the results, its answers going to the search, and shuts it', async () => {
     const spot = { lat: 48.11, lon: 2.51, heading: 30, matched: 1, of: 1, against: 0, clues: [{ id: 'c1', state: 'unknown' }], holds: [] };
     const api = fakeApi({ score: vi.fn(async () => ({ of: 1, levels: [{ matched: 1, against: 0, places: 3 }], spots: [spot], all_but_one: [] })) });

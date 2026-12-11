@@ -14,15 +14,16 @@
    * **If you know it**, every field optional: the lens, the drone's height or a scale typed, the way the
    * frame's top faced; it stays open while one holds a value, its foot saying what gives the scale. Then
    * the thing picked: its kind or what names it more closely, its width on the ground for a line, whether
-   * the map may lack it, kept as drawn, delete.
+   * the map may lack it, kept as drawn, delete. An outline traced as empty (Nothing here) is hatched, never a
+   * thing, and says what it rules out: no building, no road, or neither.
    */
   import Icon from '../../components/Icon.svelte';
   import KindGlyph from './KindGlyph.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import Seg from './Seg.svelte';
-  import { kindOf } from '../../lib/landmarks/clues.js';
+  import { kindOf, NONE_OF, noneOf } from '../../lib/landmarks/clues.js';
   import { elementJson, elementText, VIEWS } from '../../lib/landmarks/draw.js';
-  import { fitPreview, SCALE_ONLY, widthRho } from '../../lib/landmarks/above/pattern.js';
+  import { EMPTY, fitPreview, UNSOUGHT, widthRho } from '../../lib/landmarks/above/pattern.js';
   import { groundQuad, rectify, unrectify } from '../../lib/landmarks/above/rectify.js';
   import { rangeText } from '../../lib/landmarks/sketch/edit.js';
   import { itemName, namedTitle } from '../../lib/landmarks/named.js';
@@ -41,6 +42,8 @@
 
   let width = $state(0);
   let height = $state(0);
+  /** The hatching an empty outline is filled with, its own on the page. */
+  const hatch = `aph${Math.random().toString(36).slice(2, 8)}`;
   let outerWidth = $state(0);
   let outerHeight = $state(0);
   let asking = $state(null);
@@ -283,13 +286,16 @@
   >
     {#if fit && width > 0}
       <svg {width} {height} aria-hidden="true">
+        <defs>
+          <pattern id={hatch} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="ap-hatch" x1="0" y1="0" x2="0" y2="7" /></pattern>
+        </defs>
         {#if quad}<polygon class="ap-quad" points={path(quad)} />{/if}
         {#each shown as one (one.id)}
           {@const on = one.id === search.focus}
-          <g class="ap-el" class:on class:off={one.off} style:--kind={one.colour}>
+          <g class="ap-el" class:on class:off={one.off} class:empty={one.kind === EMPTY} style:--kind={one.colour}>
             {#each one.pieces as piece, i (i)}
               {#if one.shape === 'polygon'}
-                <polygon class="ap-shape fill" data-element={one.id} points={path(piece)} />
+                <polygon class="ap-shape fill" data-element={one.id} points={path(piece)} style:fill={one.kind === EMPTY ? `url(#${hatch})` : null} />
               {:else}
                 {#if one.band > 2}<polyline class="ap-band" points={path(piece)} stroke-width={one.band} />{/if}
                 <polyline class="ap-shape" points={path(piece)} />
@@ -462,7 +468,9 @@
           <input class="input mono" type="number" min="0.5" max="200" step="0.5" placeholder="?" value={picked.width_m ?? ''} onchange={(event) => search.updateClue(picked.id, { width_m: number(event.currentTarget.value) })} aria-label="Width on the ground in metres" />m wide
         </label>
       {/if}
-      {#if !SCALE_ONLY.includes(picked.kind)}
+      {#if picked.kind === EMPTY}
+        <Seg label="What is not there" size="sm" options={NONE_OF} on={(id) => noneOf(picked.none).id === id} onpick={(id) => search.updateClue(picked.id, { none: id })} />
+      {:else if !UNSOUGHT.includes(picked.kind)}
         <label class="ap-check" title="A miss on the map never counts against a place">
           <input type="checkbox" checked={picked.mapped === 'maybe'} onchange={(event) => search.updateClue(picked.id, { mapped: event.currentTarget.checked ? 'maybe' : 'auto' })} />
           <span>May be missing from the map</span>
@@ -530,6 +538,14 @@
   }
   .ap-el:not(.on) .ap-shape {
     opacity: 0.75;
+  }
+  /* nothing here: a hatched patch, dashed, never read as a thing */
+  .ap-el.empty .ap-shape {
+    stroke-dasharray: 5 4;
+  }
+  .ap-hatch {
+    stroke: rgba(201, 206, 214, 0.55);
+    stroke-width: 1.5;
   }
   /* switched off: left out of the search, faint */
   .ap-el.off {

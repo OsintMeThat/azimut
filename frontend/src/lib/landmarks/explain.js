@@ -33,6 +33,7 @@ export const KIND_NOUNS = {
   worship: 'place of worship',
   tower: 'tower',
   vehicle: 'vehicle',
+  empty: 'empty patch',
 };
 
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];

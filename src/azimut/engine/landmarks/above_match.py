@@ -29,6 +29,9 @@ on cells, and keeps the best places. Each is then read here closer, the way an a
   lines found in a street grid are worth little and in open country much.
 - **Everything traced** (`Matcher.complete`, the analyst's word): what the map draws under the frame that
   nothing traced holds counts against a place.
+- **Nothing here** (`Matcher.zones`, outlines the analyst traced where the frame shows no building, no road,
+  or neither): what the map holds inside one counts against a place, read as everything traced is, with a
+  little slack at its edges; one that holds nothing adds a little, as far as the map is trusted there.
 
 What a place is worth (`evidence`): each element's strength (a line's; an outline's or an area's fit as the
 cells read it), each line weighed by the square root of its length, each junction found `JUNCTION_WEIGHT`,
@@ -93,6 +96,26 @@ UNTRACED_GAP_SHARE = 0.03
 BUILDING_GAP_M = 8.0
 UNTRACED_ROAD_SHARE = 0.25
 UNTRACED_BUILDINGS = 3
+#: An outline the analyst traced where the frame shows nothing (no building, no road, or neither) is read as
+#: everything traced is: what the map holds inside it, its offset taken off, counts against a place. A
+#: footprint counts whose middle lies inside it farther than EMPTY_EDGE_M from its edge and that covers
+#: EMPTY_AREA_M2 at least (a hand's slip at the edge, a shed, a stray machine-traced square say nothing); road
+#: farther than EMPTY_ROAD_EDGE_M inside (a road beside the outline, the map's few metres off, says nothing),
+#: seen from space at DETECTED_WEIGHT, read every EMPTY_ROAD_STEP_M. EMPTY_BUILDINGS footprints, or road as
+#: long as EMPTY_ROAD_SHARE of the outline's breadth (EMPTY_ROAD_MIN_M at least), are one thing against the
+#: place, less lessening its evidence a little as untraced things do. An outline holding nothing adds
+#: EMPTY_CLEAR times how far the map is trusted to hold what it rules out there (coverage.py's `known`, the
+#: least of its kinds): absence is weak evidence, and none where the map is thin.
+EMPTY_EDGE_M = 2.0
+EMPTY_AREA_M2 = 30.0
+EMPTY_ROAD_EDGE_M = 4.0
+EMPTY_ROAD_STEP_M = 2.0
+EMPTY_BUILDINGS = 2
+EMPTY_ROAD_SHARE = 0.25
+EMPTY_ROAD_MIN_M = 10.0
+EMPTY_CLEAR = 0.05
+#: What each answer an empty outline may give rules out: the map kinds it reads.
+EMPTY_KINDS = {"buildings": ("buildings",), "roads": ("road",), "both": ("buildings", "road")}
 #: A junction's weight, an element's being above.WEIGHTS (a line 1).
 JUNCTION_WEIGHT = 0.5
 #: Two traced lines meet within this share of the frame's width (lines.find_junctions' reach): an end that
@@ -748,15 +771,20 @@ class Worth:
     against: int = 0
     #: Each traced junction found here or not (parallel to `Matcher.junctions`).
     each: list[bool] = field(default_factory=list)
+    #: What each empty outline holds here: `{ id, state, buildings, roads_m }`, state "against", "clear" (the
+    #: map trusted there holds none of it) or "unknown" (it holds too little to count, or the map is thin).
+    empty: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
 class Middles:
-    """Points filed by squares `PIECE_M` wide (the footprints' middles), to find those in a box."""
+    """Points filed by squares `PIECE_M` wide (the footprints' middles), to find those in a box, and each
+    footprint's area (m²)."""
 
     xy: np.ndarray
     keys: np.ndarray
     order: np.ndarray
+    area: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
     def near(self, west: float, south: float, east: float, north: float) -> np.ndarray:
         c0, c1 = math.floor(west / PIECE_M), math.floor(east / PIECE_M)
@@ -770,17 +798,23 @@ class Middles:
         return np.concatenate(found) if found else np.zeros(0, np.int64)
 
 
+def _ring_area(ring: np.ndarray) -> float:
+    x, y = ring[:, 0], ring[:, 1]
+    return abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))) / 2 if len(ring) >= 3 else 0.0
+
+
 def middles(footprints: Sequence[np.ndarray]) -> Middles:
-    """The footprints' middles (the mean of each outline's points), filed."""
-    xy = np.array([np.asarray(f, dtype=np.float64).reshape(-1, 2).mean(axis=0) if len(f) else (np.inf, np.inf)
-                   for f in footprints]).reshape(-1, 2)
+    """The footprints' middles (the mean of each outline's points) and areas, filed."""
+    rings = [np.asarray(f, dtype=np.float64).reshape(-1, 2) for f in footprints]
+    xy = np.array([ring.mean(axis=0) if len(ring) else (np.inf, np.inf) for ring in rings]).reshape(-1, 2)
+    area = np.array([_ring_area(ring) for ring in rings], dtype=np.float64)
     good = np.isfinite(xy).all(axis=1)
     safe = np.where(good[:, None], xy, 0.0)
     keys = ((np.floor(safe[:, 0] / PIECE_M).astype(np.int64) + _SHIFT) * _STRIDE
             + np.floor(safe[:, 1] / PIECE_M).astype(np.int64) + _SHIFT)
     keys[~good] = np.iinfo(np.int64).max
     order = np.argsort(keys, kind="stable")
-    return Middles(xy, keys[order], order)
+    return Middles(xy, keys[order], order, area)
 
 
 def _inside(pts: np.ndarray, ring: np.ndarray) -> np.ndarray:
@@ -915,26 +949,31 @@ class Matcher:
     `traced` is above.Traced, `cache` its Cache, `scale` the metres per ρ a place may take (low, high),
     `lines` the line elements read here (their index) and whether a miss of each may count against a place
     (False for one the analyst says the map may lack): a line named more closely (a tag, a filter) is read
-    on what its naming holds, by the cells alone. `weights` is each element's weight (above.WEIGHTS)."""
+    on what its naming holds, by the cells alone. `weights` is each element's weight (above.WEIGHTS).
+    `zones` are the outlines traced where the frame shows nothing: each its id, its ring in ρ about the
+    pattern's centre, and what it rules out (`EMPTY_KINDS`)."""
 
     def __init__(self, stack: g.MapStack, traced: Any, cache: Any, scale: tuple[float, float],
                  lines: dict[int, bool], weights: dict[int, float], complete: bool = False,
-                 said: Sequence[tuple[str, str, str]] = ()) -> None:
+                 said: Sequence[tuple[str, str, str]] = (),
+                 zones: Sequence[tuple[str, np.ndarray, str]] = ()) -> None:
         self.stack = stack
         self.scale = scale
         self.trusted = dict(lines)
         self.weights = dict(weights)
         self.complete = complete
+        self.zones = [(ident, np.asarray(ring, dtype=np.float64), none) for ident, ring, none in zones]
         self.quad = np.asarray(traced.camera.ground_quad()[0], dtype=np.float64) - traced.anchor
         # the traced outlines (ρ about the pattern's centre), for what the frame holds untraced
         self.outlines = [np.asarray(parts[0], dtype=np.float64) - traced.anchor
                          for e, parts in zip(traced.elements, traced.pieces) if e.shape == "polygon" and len(parts)]
         self.road = None
         self.homes = None
-        if complete:
+        ruled = {kind for _ident, _ring, none in self.zones for kind in EMPTY_KINDS.get(none, ())}
+        if complete or "road" in ruled:
             self.road = cache.get(("above-network", "road"), lambda: network(stack, "road"))
-            if stack.footprints:
-                self.homes = cache.get(("above-middles",), lambda: middles(stack.footprints))
+        if (complete or "buildings" in ruled) and stack.footprints:
+            self.homes = cache.get(("above-middles",), lambda: middles(stack.footprints))
         self.nets: dict[str, Network] = {}
         for kind in sorted({traced.elements[i].kind for i in lines}):
             net = cache.get(("above-network", kind), lambda kind=kind: network(stack, kind))
@@ -990,6 +1029,8 @@ class Matcher:
                 worth_.against += 1
         if self.complete:
             self._untraced(pose, place, worth_)
+        if self.zones:
+            self._empty(pose, place, worth_, known_high)
         return worth_
 
     def best(self, poses: Sequence[Any], most: int) -> list[Any]:
@@ -1077,3 +1118,80 @@ class Matcher:
         worth.untraced = (roads, homes)
         worth.against += int(roads >= UNTRACED_ROAD_SHARE * width) + int(homes >= UNTRACED_BUILDINGS)
         worth.evidence -= 0.5 * min(1.0, roads / max(width, 1.0)) + 0.5 * min(1.0, homes / 10)
+
+    def _empty(self, pose: Any, place: Place, worth: Worth, known_high: float) -> None:
+        """What the map holds at a place inside each outline traced where the frame shows nothing, the frame's
+        offset taken off (the lines found here, as their junctions are): footprints by their middles, road by
+        its length, each past its slack. Past its share an outline is one thing against the place, less
+        lessening its evidence as untraced things do; one holding nothing adds a little where the map is
+        trusted to hold what it rules out, and is clear where it is trusted past `known_high`."""
+        x, y, turn, k = pose.x, pose.y, pose.turn, pose.k
+        shifts = [fit.offset for fit in place.lines.values() if fit.share >= FOUND_SHARE]
+        shift = np.mean(np.array(shifts), axis=0) if shifts else np.zeros(2)
+        for ident, ring_rho, none in self.zones:
+            kinds = EMPTY_KINDS.get(none, ("buildings",))
+            ring = _laid(ring_rho, x, y, turn, k) + shift
+            lo, hi = ring.min(axis=0), ring.max(axis=0)
+            breadth = math.sqrt(max(_ring_area(ring), 1.0))
+            homes = self._homes_in(ring, lo, hi) if "buildings" in kinds else 0
+            roads = self._road_in(ring, lo, hi) if "road" in kinds else 0.0
+            against = homes >= EMPTY_BUILDINGS or roads >= max(EMPTY_ROAD_MIN_M, EMPTY_ROAD_SHARE * breadth)
+            inner = np.vstack([ring, ring.mean(axis=0)[None]])
+            trusted = min(_known(self.stack, kind, inner) for kind in kinds)
+            if against:
+                state = "against"
+                worth.against += 1
+            else:
+                state = "clear" if homes == 0 and roads < 1.0 and trusted >= known_high else "unknown"
+            worth.evidence -= 0.5 * min(1.0, roads / breadth) + 0.5 * min(1.0, homes / 10)
+            if homes == 0 and roads < 1.0:
+                worth.evidence += EMPTY_CLEAR * trusted
+            worth.empty.append({"id": ident, "state": state, "buildings": homes, "roads_m": round(roads, 1)})
+
+    def _homes_in(self, ring: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> int:
+        """The footprints an outline holds: their middles inside it past EMPTY_EDGE_M, EMPTY_AREA_M2 or more."""
+        if self.homes is None:
+            return 0
+        near = self.homes.near(float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
+        if not len(near):
+            return 0
+        near = near[self.homes.area[near] >= EMPTY_AREA_M2] if len(self.homes.area) else near
+        mid = self.homes.xy[near]
+        held = _inside(mid, ring) & (_edge_gaps(mid, ring) > EMPTY_EDGE_M)
+        return int(held.sum())
+
+    def _road_in(self, ring: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> float:
+        """The metres of road an outline holds past EMPTY_ROAD_EDGE_M inside its edge, seen from space at
+        DETECTED_WEIGHT."""
+        if self.road is None:
+            return 0.0
+        pieces = self.road.near(float(lo[0]) - PIECE_M, float(lo[1]) - PIECE_M, float(hi[0]) + PIECE_M,
+                                float(hi[1]) + PIECE_M)
+        if not len(pieces):
+            return 0.0
+        a, b = self.road.a[pieces], self.road.b[pieces]
+        length = np.hypot(*(b - a).T)
+        count = np.maximum(1, np.ceil(length / EMPTY_ROAD_STEP_M)).astype(np.int64)
+        which = np.repeat(np.arange(len(pieces)), count)
+        t = (np.arange(len(which)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[which]
+        pts = a[which] + t[:, None] * (b - a)[which]
+        held = _inside(pts, ring) & (_edge_gaps(pts, ring) > EMPTY_ROAD_EDGE_M)
+        weight = np.where(self.road.source[pieces] > 0, DETECTED_WEIGHT, 1.0)
+        return float(((length / count) * weight)[which][held].sum())
+
+
+def _edge_gaps(points: np.ndarray, ring: np.ndarray) -> np.ndarray:
+    """How far each point stands from a closed ring's edge (metres)."""
+    if not len(points):
+        return np.zeros(0)
+    a = ring
+    b = np.roll(ring, -1, axis=0)
+    ab = b - a
+    span = np.maximum((ab**2).sum(axis=1), 1e-12)
+    out = np.full(len(points), np.inf)
+    for start in range(0, len(points), 512):
+        p = points[start:start + 512]
+        t = np.clip((((p[:, None, :] - a[None]) * ab[None]).sum(axis=2)) / span[None], 0.0, 1.0)
+        d = a[None] + t[..., None] * ab[None] - p[:, None, :]
+        out[start:start + 512] = np.hypot(d[..., 0], d[..., 1]).min(axis=1)
+    return out

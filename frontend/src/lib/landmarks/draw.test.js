@@ -313,7 +313,7 @@ describe('what the app found from above', () => {
 describe('from above', () => {
   it('traces roads and rail as lines, buildings, fields and trees as outlines, water as either', () => {
     expect(kindsFor('line')).toEqual(['road', 'rail', 'water']);
-    expect(kindsFor('polygon')).toEqual(['water', 'buildings', 'field', 'trees', 'vehicle']);
+    expect(kindsFor('polygon')).toEqual(['water', 'buildings', 'field', 'trees', 'vehicle', 'empty']);
   });
 
   it('sends a vehicle traced for its size alone, named by nothing more than its kind', () => {
@@ -322,6 +322,21 @@ describe('from above', () => {
     expect(elementJson({ ...car, tag: 'highway=track', mapped: 'maybe' })).not.toHaveProperty('tag');
     // a line is never a vehicle
     expect(newElement([], { form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], kind: 'vehicle' }).kind).toBe('road');
+  });
+
+  it('sends a patch traced empty with what it rules out, named by nothing more, and keeps it so', () => {
+    const patch = newElement([], { form: 'polygon', stroke: [[0.5, 0.5], [0.7, 0.5], [0.7, 0.7], [0.5, 0.7]], kind: 'empty', tidy: false });
+    expect(patch).toMatchObject({ kind: 'empty', form: 'polygon' });
+    // no building when unsaid; a tag and a "may be missing" mean nothing on it
+    const sent = elementJson({ ...patch, tag: 'building=yes', mapped: 'maybe' });
+    expect(sent).toEqual({ id: 'e1', kind: 'empty', shape: { kind: 'polygon', points: patch.trace.photo }, none: 'buildings' });
+    expect(elementJson({ ...patch, none: 'roads' }).none).toBe('roads');
+    // kept and read back; a word it does not know rules out buildings
+    const back = cleanAbove({ elements: [{ ...elementJson(patch), none: 'both' }, { ...elementJson(patch), id: 'e2', none: 'trees', tag: 'x=y' }] }).elements;
+    expect(back.map((one) => [one.kind, one.none, one.tag])).toEqual([['empty', 'both', undefined], ['empty', 'buildings', undefined]]);
+    // a line is never empty, and another kind says nothing of it
+    expect(newElement([], { form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], kind: 'empty' }).kind).toBe('road');
+    expect(cleanAbove({ elements: [{ id: 'h', kind: 'buildings', none: 'roads', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] } }] }).elements[0]).not.toHaveProperty('none');
   });
 
   it('keeps a stroke on the frame as an element, a building squared straight down', () => {

@@ -301,6 +301,34 @@ describe('the layout from above', () => {
     expect(root.querySelector('.ap-picked-note').textContent).toBe('Switched off: it stays drawn and is left out of the search.');
   });
 
+  it('hatches a patch traced empty, its card saying what it rules out in place of whether the map may lack it', () => {
+    const state = traced();
+    state.updateClue('e4', { kind: 'empty' });
+    state.setFocus('e4');
+    const root = preview(state);
+    const patch = [...root.querySelectorAll('.ap-el')].find((el) => el.querySelector('[data-element="e4"]'));
+    expect(patch.classList.contains('empty')).toBe(true);
+    expect(patch.querySelector('polygon').getAttribute('style')).toMatch(/fill: url\(#aph[a-z0-9]+\)/);
+    expect(root.querySelector('pattern[id^="aph"]')).not.toBeNull();
+    // the houses stay filled as things
+    expect([...root.querySelectorAll('.ap-el')].filter((el) => el.classList.contains('empty'))).toHaveLength(1);
+    expect(root.querySelector('.ap-who-name').textContent).toBe('No building here');
+    expect([...root.querySelectorAll('.ap-check')].some((label) => label.textContent.includes('May be missing from the map'))).toBe(false);
+    const choices = root.querySelector('[aria-label="What is not there"]');
+    expect([...choices.querySelectorAll('button')].map((one) => [one.textContent.trim(), one.getAttribute('aria-pressed')])).toEqual([
+      ['No building', 'true'],
+      ['No road', 'false'],
+      ['Neither', 'false'],
+    ]);
+    button(choices, 'No road here').click();
+    flushSync();
+    expect(state.items[3].none).toBe('roads');
+    expect(root.querySelector('.ap-who-name').textContent).toBe('No road here');
+    expect(state.pattern.elements[3]).toMatchObject({ kind: 'empty', none: 'roads' });
+    // an empty patch gives no scale: the first house alone gives it
+    expect(state.aboveRead.scale.from).toEqual(['houses']);
+  });
+
   it('marks a thing the app found until it is kept, a press on the mark keeping it as the analyst’s', () => {
     const state = traced();
     state.addFound([{ kind: 'road', shape: { kind: 'line', points: [[0.1, 0.9], [0.9, 0.88]] } }]);

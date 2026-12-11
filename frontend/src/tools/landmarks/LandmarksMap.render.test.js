@@ -1126,6 +1126,64 @@ describe('a search from above', () => {
     expect(held(TAGS)).toEqual([]);
   });
 
+  it('reads the frame where the heat is clicked, and lays it there once read, a spot picked after letting it go', () => {
+    const props = showLive({ area: AREA, result: ABOVE, clues: ELEMENTS });
+    engine.handlers['pointer-move']({ lat: 45.009, lon: 5.991 });
+    flushSync();
+    expect(text()).toContain('Fits about as well as the best · top faces 212° SW · 1.8 m/px · click to lay the layout here');
+    expect(document.querySelector('.lm.reads')).not.toBeNull();
+    stubMap.click({ lat: 45.009, lon: 5.991 });
+    expect(onselect).toHaveBeenCalledWith('h:45.0090000,5.9910000');
+    // picked at once by the store: nothing laid while it is read, and said so
+    props.selected = 'h:45.0090000,5.9910000';
+    flushSync();
+    expect(held(GHOST)).toEqual([]);
+    expect(text()).toContain('Reading where you clicked…');
+    // its answer stands as the spot picked: the layout and the frame laid there, brought close
+    engine.fitBounds.mockClear();
+    props.result = { ...ABOVE, here: spot({ lat: 45.008, lon: 5.992, here: { lat: 45.009, lon: 5.991 } }) };
+    flushSync();
+    expect(text()).not.toContain('Reading where you clicked');
+    expect(ids(GHOST)).toEqual(expect.arrayContaining(['frame', 'l-e1', 'l-e2']));
+    expect(held(GHOST).find((shape) => shape.id === 'l-e1').points[0].lat).toBeCloseTo(45.008, 6);
+    expect(engine.fitBounds.mock.calls.some(([, options]) => options?.maxZoom === 19)).toBe(true);
+    // no listed spot is lit for it
+    expect(held(SPOTS).some((mark) => mark.className.includes(' on'))).toBe(false);
+    // a spot picked from the list replaces it
+    props.result = ABOVE;
+    props.selected = 's:1';
+    flushSync();
+    expect(held(GHOST).find((shape) => shape.id === 'l-e1').points[0].lat).toBeCloseTo(45.0, 6);
+  });
+
+  it('says why a click could not be read', () => {
+    show({ area: AREA, result: { ...ABOVE, here_error: 'The place clicked lies outside the area searched.' }, clues: ELEMENTS, selected: 'h:45.0090000,5.9910000' });
+    expect(text()).toContain('Could not read there: The place clicked lies outside the area searched.');
+  });
+
+  it('reads nothing off the heat outside the area, with the heat put aside, or while the area is drawn again', () => {
+    show({ area: AREA, result: ABOVE, clues: ELEMENTS });
+    stubMap.click({ lat: 44.991, lon: 5.991 });
+    stubMap.click({ lat: 46, lon: 7 });
+    expect(onselect).not.toHaveBeenCalled();
+    document.querySelector('button[aria-label="Heat"]').click();
+    flushSync();
+    stubMap.click({ lat: 45.009, lon: 5.991 });
+    expect(onselect).not.toHaveBeenCalled();
+    document.querySelector('button[aria-label="Heat"]').click();
+    flushSync();
+    document.querySelector('button[title="Draw the area again"]').click();
+    flushSync();
+    stubMap.click({ lat: 45.009, lon: 5.991 });
+    expect(onselect).not.toHaveBeenCalled();
+    // a result from the ground has no heat to read so
+    unmount(live);
+    live = null;
+    show({ area: AREA, result: RESULT, clues: CLUES });
+    stubMap.click({ lat: 45.009, lon: 5.991 });
+    expect(onselect).not.toHaveBeenCalled();
+  });
+
   it('offers no plan before a result when the search is from above', () => {
     show({ area: AREA, clues: ELEMENTS, above: true });
     expect(button('Lay the plan')).toBeUndefined();

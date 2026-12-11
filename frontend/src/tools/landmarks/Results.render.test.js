@@ -725,6 +725,40 @@ describe('a search from above', () => {
     expect(onlookcloser).toHaveBeenLastCalledWith([ABOVE.spots[0]]);
   });
 
+  it('opens the frame read where the heat was clicked first, apart from the spots, and lets it go on a press', () => {
+    const here = spot({ lat: 45.15, turn: 200, here: { lat: 45.1501, lon: 6.5679 } });
+    show({ result: { ...ABOVE, here }, clues: ELEMENTS, selected: 'h:45.1501000,6.5679000', onlookcloser });
+    const card = document.querySelector('.lr-here .sc');
+    expect(card.classList.contains('on')).toBe(true);
+    expect(card.querySelector('.sc-here').textContent).toBe('Read where you clicked');
+    expect(card.querySelector('.sc-head strong').textContent).toBe('Top faces 200° S · 1.4 m/px (≈ 180 m high) · 2 of 2 found');
+    expect(card.querySelectorAll('.sc-clues li')).toHaveLength(3);
+    // no spot of the list is open with it
+    expect(document.querySelectorAll('.lr-spots:not(.lr-here) .sc.on')).toHaveLength(0);
+    [...card.querySelectorAll('.sc-acts .btn')].find((one) => one.textContent.trim() === 'Look closer').click();
+    expect(onlookcloser).toHaveBeenLastCalledWith([here]);
+    card.querySelector('.sc-head').click();
+    expect(onselect).toHaveBeenLastCalledWith(null);
+  });
+
+  it('says what the map holds in a patch traced empty, clear or against, never found', () => {
+    const patched = [...ELEMENTS.slice(0, 2), { id: 'z1', kind: 'empty', none: 'buildings', shape: { kind: 'polygon', points: [[0.7, 0.7], [0.9, 0.7], [0.9, 0.9]] } }];
+    const result = {
+      ...ABOVE,
+      unloaded: [],
+      spots: [spot({ empty: [{ id: 'z1', state: 'clear', buildings: 0, roads_m: 0 }] }), spot({ lat: 45.3, empty: [{ id: 'z1', state: 'against', buildings: 3, roads_m: 0 }], against_more: 1 })],
+    };
+    show({ result, clues: patched, selected: 's:0' });
+    const row = [...document.querySelectorAll('.sc-body .sc-clues li')].at(-1);
+    expect(row.querySelector('.sc-name').textContent).toBe('The empty patch');
+    expect(row.classList.contains('clear')).toBe(true);
+    expect(row.querySelector('.sc-mark').getAttribute('aria-label')).toBe('Clear on the map');
+    expect(row.querySelector('small').textContent).toBe('No building on the map here');
+    // the heading counts what was found of the things traced, the patch apart
+    expect(document.querySelector('.sc-head strong').textContent).toContain('2 of 2 found');
+    expect([...document.querySelectorAll('.sc-against')].map((one) => one.textContent)).toEqual(['Nothing against', 'Against: the empty patch']);
+  });
+
   it('says so when no place fits the layout', () => {
     show({ result: { ...ABOVE, spots: [] }, clues: ELEMENTS });
     expect(text()).toContain('No place fits the layout: check the scale, or widen the area.');

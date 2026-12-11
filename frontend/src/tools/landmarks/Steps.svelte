@@ -22,7 +22,6 @@
   import { cutNote } from '../../lib/landmarks/features.js';
   import { itemName } from '../../lib/landmarks/named.js';
   import PackOffer from './PackOffer.svelte';
-  import MapLayers from './MapLayers.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import { lackingText } from '../../lib/landmarks/features.js';
   import { SCALE_ONLY } from '../../lib/landmarks/above/pattern.js';
@@ -110,6 +109,7 @@
     field: ['field', 'fields'],
     trees: ['wood', 'woods'],
     vehicle: ['vehicle', 'vehicles'],
+    empty: ['empty patch', 'empty patches'],
   };
 
   /** What a thing the app found on the frame says until the analyst touches it. */
@@ -199,7 +199,7 @@
                   class="lm-clue-eye"
                   class:on={search.eyes.includes(clue.id)}
                   aria-pressed={search.eyes.includes(clue.id)}
-                  aria-label="Show every {name} of the area on the map"
+                  aria-label={clue.kind === 'empty' ? 'Show on the map what it rules out' : `Show every ${name} of the area on the map`}
                   title={waiting.has(clue.id)
                     ? `Its map data is ${waitingSay}`
                     : search.eyes.includes(clue.id)
@@ -321,7 +321,6 @@
         <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, with roads seen from space by Meta and Microsoft, kept for next time.</p>
       {/if}
       {#if areaDone}
-        <MapLayers {search} />
         <PackOffer area={search.area} tag={search.items.find((one) => one.tag)?.tag ?? null} onchanged={() => {
             forgetCounts();
             search.packChanged();

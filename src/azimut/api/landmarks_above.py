@@ -7,7 +7,8 @@ named more closely than its kind, by a tag, an Overpass filter or a query, as a 
 matched against what that names alone, read over the area as a score reads it (`tags.view`; a query is
 stopped by `/landmarks/overpass/cancel`, and one cut at its caps is said in `said`). The area's map is the
 one `/landmarks/prepare` loaded, named by its id and the area it was loaded for, as a score names it. A DJI
-original's metadata (`/landmarks/above/meta`) can say the tilt, turn and height first.
+original's metadata (`/landmarks/above/meta`) can say the tilt, turn and height first. A click on the
+results' heat reads the frame at that one place (`/landmarks/above/at`), as one spot.
 
 Everything a request carries is bounded here: corners, elements, points, sizes, ranges.
 """
@@ -17,9 +18,11 @@ from __future__ import annotations
 import threading
 from typing import Annotated, Any, Literal
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
+from ..engine import finder, terrain
 from ..engine import media as media_engine
 from ..engine.landmarks import above, coverage, data, filters, qlrun, tags
 from ..engine.landmarks import grid as g
@@ -111,11 +114,12 @@ def _ordered(low: float, high: float, bounds: tuple[float, float], what: str) ->
 
 class ElementIn(BaseModel):
     """One thing traced on the frame: roads and rail are lines, buildings, fields and trees outlines,
-    water either, and a vehicle an outline that gives the scale alone. Its kind gives its form; a tag, a
-    filter or a query (one of them, as a ground clue's) names what it is matched against more closely."""
+    water either, a vehicle an outline that gives the scale alone, and an empty one (`above.EMPTY`) an
+    outline where the frame shows no building, no road, or neither (`none`). Its kind gives its form; a tag,
+    a filter or a query (one of them, as a ground clue's) names what it is matched against more closely."""
 
     id: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
-    kind: Literal["road", "rail", "water", "buildings", "field", "trees", "vehicle"]
+    kind: Literal["road", "rail", "water", "buildings", "field", "trees", "vehicle", "empty"]
     shape: ShapeIn
     #: A line's width as traced, a share of the frame's width.
     width: float | None = Field(default=None, gt=0, le=WIDTH_SHARE_MAX, allow_inf_nan=False)
@@ -131,6 +135,8 @@ class ElementIn(BaseModel):
     query: str | None = Field(default=None, min_length=1, max_length=qlrun.THING_TEXT_MAX)
     #: Whether a miss on the map may count against a place: auto (where the map is trusted), maybe (never).
     mapped: Literal["auto", "maybe"] = "auto"
+    #: What an empty outline rules out: buildings, roads, or both. Said of an empty outline only.
+    none: Literal["buildings", "roads", "both"] | None = None
 
     def named(self) -> str | None:
         """What the engine matches it against more closely than its kind: its tag, its filter or its query
@@ -143,7 +149,10 @@ class ElementIn(BaseModel):
             raise ValueError(f"a {self.kind} is traced as a line")
         if self.kind in above.AREA_ONLY and self.shape.kind != "polygon":
             raise ValueError("a vehicle is traced as an outline" if self.kind in above.SCALE_ONLY
+                             else "nothing here is traced as an outline" if self.kind == above.EMPTY
                              else f"{self.kind} are traced as an outline")
+        if self.none is not None and self.kind != above.EMPTY:
+            raise ValueError("only an empty outline says what is not there")
         if (self.width is not None or self.width_m is not None) and self.shape.kind != "line":
             raise ValueError("only a line has a width")
         if self.width_m is not None:
@@ -151,6 +160,8 @@ class ElementIn(BaseModel):
         named = self.named()
         if named is not None and self.kind in above.SCALE_ONLY:
             raise ValueError("a vehicle gives the scale alone: it is never looked for on the map, so it names nothing")
+        if named is not None and self.kind == above.EMPTY:
+            raise ValueError("an empty outline rules out buildings or roads: it names nothing")
         entry = tags.get(named) if named is not None else None
         if entry is not None and self.shape.kind == "line" and entry.reads_as in g.POINT_KINDS:
             raise ValueError(f"{named} {above.POINTS_ON_A_LINE}")
@@ -160,8 +171,16 @@ class ElementIn(BaseModel):
         return above.Element(
             self.id, self.kind, self.shape.kind, tuple((float(u), float(v)) for u, v in self.shape.points),
             self.width, None if self.width_m is None else (float(self.width_m[0]), float(self.width_m[1])),
-            named=self.named(), mapped=self.mapped,
+            named=self.named(), mapped=self.mapped, none=self.none or "buildings",
         )
+
+    def kinds_read(self) -> list[str]:
+        """The map kinds a load reads for it: its own, what an empty outline rules out, none for a vehicle."""
+        if self.kind in above.SCALE_ONLY:
+            return []
+        if self.kind == above.EMPTY:
+            return list(above.NONE_OF[self.none or "buildings"])
+        return [self.kind]
 
 
 class ScaleIn(BaseModel):
@@ -281,14 +300,9 @@ def _let_go(prepared: str) -> None:
             _held = None
 
 
-@router.post("/landmarks/above")
-def search_above(body: AboveIn) -> dict[str, Any]:
-    """Where in the area the traced frame lies on the map, its turn and scale, and each traced thing
-    found, against or unknown there; a place the analyst saw the frame lie at (or not) on the imagery
-    settled so. An element named more closely reads what its tag, filter or query holds here, as a score's
-    clue does (`unmatched` says one that holds nothing, `said` one whose query was cut). `tied` says when
-    places fit as well as the best, at least how many. Synchronous, one heavy search at a time (shared with
-    the score)."""
+def _opened(body: AboveIn) -> tuple[Any, list[tuple[float, float]], above.Pattern]:
+    """The loaded map a search from above reads, its area's corners and the pattern: 409 when the area's
+    map is not loaded or was loaded for another area, 422 for a pattern the search cannot read."""
     _gone(body.prepared)
     stack = _release(body.prepared)
     if stack is None:
@@ -301,12 +315,29 @@ def search_above(body: AboveIn) -> dict[str, Any]:
         pattern = body.pattern.to_pattern()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return stack, corners, pattern
+
+
+def _views(prepared: str, stack: Any, pattern: above.Pattern) -> above.Views:
+    """What each element named more closely reads over the area (`tags.view`): 409 when it cannot be read."""
+    try:
+        return {(e.named, above.view_kind(e)): tags.view(prepared, stack, e.named, above.view_kind(e))
+                for e in pattern.elements if e.named is not None}
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+
+
+@router.post("/landmarks/above")
+def search_above(body: AboveIn) -> dict[str, Any]:
+    """Where in the area the traced frame lies on the map, its turn and scale, and each traced thing
+    found, against or unknown there; a place the analyst saw the frame lie at (or not) on the imagery
+    settled so. An element named more closely reads what its tag, filter or query holds here, as a score's
+    clue does (`unmatched` says one that holds nothing, `said` one whose query was cut). `tied` says when
+    places fit as well as the best, at least how many. Synchronous, one heavy search at a time (shared with
+    the score)."""
+    stack, corners, pattern = _opened(body)
     with _SCORING:
-        try:
-            views = {(e.named, above.view_kind(e)): tags.view(body.prepared, stack, e.named, above.view_kind(e))
-                     for e in pattern.elements if e.named is not None}
-        except tags.NotRead as exc:
-            raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+        views = _views(body.prepared, stack, pattern)
         try:
             result = above.search(stack, corners, pattern, cache=_cache(body.prepared),
                                   checks=[check.to_check() for check in body.checks], views=views)
@@ -315,6 +346,32 @@ def search_above(body: AboveIn) -> dict[str, Any]:
     result["thin"] = coverage.thin_lines(stack)
     result["said"] = sorted({view.says for view in views.values() if view.says})  # a query cut, say
     return result
+
+
+class AboveAtIn(AboveIn):
+    """A search from above read at one place: the search's own body, and the point the analyst clicked on
+    its heat, inside the area."""
+
+    lat: float = Field(ge=-terrain.MAX_LAT, le=terrain.MAX_LAT, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+@router.post("/landmarks/above/at")
+def read_above_at(body: AboveAtIn) -> dict[str, Any]:
+    """The traced frame read where the analyst clicked on the heat (`above.read_at`): one spot shaped as
+    the search's, its pattern centre within about a heat cell of the point, at the best turn and scale
+    there, `here` the point clicked. 422 for a point outside the area, 409 as the search says. Bounded as
+    the search is: one heavy read at a time, on the search's own cells and fields (the held cache)."""
+    stack, corners, pattern = _opened(body)
+    if not finder.inside(corners, np.array([body.lat]), np.array([body.lon]))[0]:
+        raise HTTPException(status_code=422, detail="The place clicked lies outside the area searched.")
+    with _SCORING:
+        views = _views(body.prepared, stack, pattern)
+        try:
+            return above.read_at(stack, corners, pattern, body.lat, body.lon, cache=_cache(body.prepared),
+                                 checks=[check.to_check() for check in body.checks], views=views)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/landmarks/above/meta")

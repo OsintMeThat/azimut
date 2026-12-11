@@ -9,7 +9,7 @@ const caseState = { current: null };
 const toast = vi.fn();
 vi.mock('../state.svelte.js', () => ({ caseState, toast: (...args) => toast(...args) }));
 
-const { LOOK_ZOOM, crowded, leadAction, leadOrOpen, leadsOpen, nearKey, picked, readKey, spotKey } = await import('./spots.js');
+const { LOOK_ZOOM, crowded, hereKey, leadAction, leadOrOpen, leadsOpen, nearKey, picked, readKey, spotKey } = await import('./spots.js');
 
 beforeEach(() => {
   geolocating.caseId = null;
@@ -37,6 +37,19 @@ describe('the selection’s key', () => {
     expect(picked(result, 'n:0').place.missing).toBe('c1');
     expect(picked(result, 's:4')).toBeNull();
     expect(picked(null, 's:0')).toBeNull();
+  });
+
+  it('names a click on the heat by where it landed, picking the place read there once it is', () => {
+    const key = hereKey(13.1712345678, -43.8);
+    expect(key).toBe('h:13.1712346,-43.8000000');
+    expect(readKey(key)).toEqual({ list: 'here', index: 0, at: { lat: 13.1712346, lon: -43.8 } });
+    expect(readKey('h:95.0000000,1.0000000')).toBeNull();
+    expect(readKey('h:1,2,3')).toBeNull();
+    const place = { lat: 13.17, lon: -43.81, here: { lat: 13.1712346, lon: -43.8 } };
+    // not read yet, then read there; a place read at another click picks nothing
+    expect(picked({ spots: [] }, key)).toBeNull();
+    expect(picked({ spots: [], here: place }, key)).toEqual({ list: 'here', index: 0, at: { lat: 13.1712346, lon: -43.8 }, place });
+    expect(picked({ spots: [], here: place }, hereKey(13.2, -43.8))).toBeNull();
   });
 });
 

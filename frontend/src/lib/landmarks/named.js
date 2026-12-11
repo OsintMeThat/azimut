@@ -5,6 +5,7 @@
  * area). Whichever is said last stands: naming one lets the other two go.
  */
 import { tagLabel } from './tags.js';
+import { noneOf } from './clues.js';
 
 /** An OpenStreetMap tag as a clue may name it, `key=value` or `key=*` (engine/landmarks/tags.py), or null. */
 export const TAG_PATTERN = /^[A-Za-z0-9_:.-]{1,64}=(\*|[^\x00-\x1f=]{1,128})$/;
@@ -77,8 +78,9 @@ export function shortText(text, most = 34) {
   return flat.length > most ? `${flat.slice(0, most - 1)}…` : flat;
 }
 
-/** How a row names an item: its tag's label, its filter or script shortened, else its kind's label. */
+/** How a row names an item: its tag's label, its filter or script shortened, an empty outline what it rules out, else its kind's label. */
 export function itemName(item, kindLabel = '') {
+  if (item?.kind === 'empty') return noneOf(item.none).label;
   const named = namedOf(item);
   if (named.query) return `Script: ${shortText(named.query, 26)}`;
   if (named.filter) return shortText(named.filter);

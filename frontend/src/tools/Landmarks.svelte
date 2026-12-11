@@ -26,6 +26,7 @@
   import DrawAbovePreview from './landmarks/DrawAbovePreview.svelte';
   import PatternPanel from './landmarks/PatternPanel.svelte';
   import Steps from './landmarks/Steps.svelte';
+  import MapLayers from './landmarks/MapLayers.svelte';
   import SearchesMenu from './landmarks/SearchesMenu.svelte';
   import LandmarksMap from './landmarks/LandmarksMap.svelte';
   import LookCloser from './landmarks/LookCloser.svelte';
@@ -78,6 +79,11 @@
   const PATTERN_SPLIT = 0.3;
   /** Pixels kept under a wide photo fitted to its column, before the line between it and the plan. */
   const FOOT_PX = 14;
+  /** The right column's two tabs, as Satellite's panel has its own: the search, and the map's layers. */
+  const PANEL_TABS = [
+    ['search', 'Search'],
+    ['layers', 'Layers'],
+  ];
   const clamp = (value, low, high, otherwise) => (Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : otherwise);
   function remembered() {
     try {
@@ -87,12 +93,15 @@
         split: clamp(kept?.split, 0.2, 0.8, 0.52),
         folded: Boolean(kept?.folded),
         swapped: Boolean(kept?.swapped),
+        tab: PANEL_TABS.some(([id]) => id === kept?.tab) ? kept.tab : 'search',
       };
     } catch {
-      return { share: 0.44, split: 0.52, folded: false, swapped: false };
+      return { share: 0.44, split: 0.52, folded: false, swapped: false, tab: 'search' };
     }
   }
   const start = remembered();
+  /** The right column's tab: the search's steps, or what the map data holds as layers. */
+  let panelTab = $state(start.tab);
   let share = $state(start.share);
   let split = $state(start.split);
   /** The line between photo and list in a pattern, dragged apart from the one over the plan. */
@@ -127,7 +136,7 @@
 
   function keep() {
     try {
-      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, folded, swapped }));
+      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, folded, swapped, tab: panelTab }));
     } catch {
       // the layout comes back as it starts, which is all a refused storage costs
     }
@@ -546,7 +555,29 @@
     </section>
     {#if !folded}
       <aside class="lm-col steps" aria-label="Steps">
-        <Steps search={lm} units={prefs.units} onlay={(value) => lm.setLaid(value)} onlookcloser={lookCloser} />
+        <div class="lm-tabs" role="tablist" aria-label="Landmarks panel">
+          {#each PANEL_TABS as [id, label] (id)}
+            <button
+              type="button"
+              class="lm-tab"
+              class:on={panelTab === id}
+              role="tab"
+              aria-selected={panelTab === id}
+              onclick={() => {
+                panelTab = id;
+                keep();
+              }}>{label}</button
+            >
+          {/each}
+        </div>
+        <!-- both stay mounted, so a tab comes back as it was left -->
+        <div class="lm-tab-body" hidden={panelTab !== 'search'}>
+          <Steps search={lm} units={prefs.units} onlay={(value) => lm.setLaid(value)} onlookcloser={lookCloser} />
+        </div>
+        <div class="lm-tab-body lm-layers-tab" hidden={panelTab !== 'layers'}>
+          {#if !lm.areaOk}<p class="lm-tab-say">Draw the area to load what the map holds there.</p>{/if}
+          <MapLayers search={lm} />
+        </div>
       </aside>
     {/if}
   </div>
@@ -762,6 +793,56 @@
     overflow-y: auto;
     border-left: 1px solid var(--border);
     background: var(--bg-1);
+  }
+  /* the search and the layers, one pair as Satellite's panel has it */
+  .lm-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    gap: 3px;
+    margin: 10px 14px 0;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--bg-0);
+  }
+  .lm-tab {
+    flex: 1;
+    padding: 5px 10px;
+    border: none;
+    border-radius: var(--r-md);
+    background: none;
+    color: var(--text-3);
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+    transition:
+      background var(--motion-hover) var(--ease),
+      color var(--motion-hover) var(--ease);
+  }
+  .lm-tab:hover:not(.on) {
+    color: var(--text-1);
+    background: var(--bg-3);
+  }
+  .lm-tab.on {
+    background: var(--bg-3);
+    color: var(--text-1);
+    box-shadow: var(--shadow-1);
+  }
+  .lm-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .lm-layers-tab {
+    padding: 4px 14px 14px;
+  }
+  .lm-tab-say {
+    margin: 10px 0 0;
+    color: var(--text-3);
+    font-size: var(--fs-sm);
   }
   .lm-vsplit {
     flex: 0 0 6px;

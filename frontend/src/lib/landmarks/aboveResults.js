@@ -9,9 +9,13 @@
  * here, never a probability. A spot reads by its turn, the metres a pixel spans and the height that
  * gives (or the heights and lenses it may be, when the lens was not said), and how many elements it finds. Its layout is laid back on the map through the spot's `ground`
  * matrix (`above/pattern.js` `layAt`), each element in its kind's colour and marked by its state, with
- * the frame's footprint and, for an oblique frame, the camera.
+ * the frame's footprint and, for an oblique frame, the camera. An outline traced where the frame shows
+ * nothing (`EMPTY`) is no thing found: a spot says what the map holds in it (`spot.empty`), clear or
+ * against, and it is laid hatched.
  */
-import { layAt, SCALE_ONLY } from './above/pattern.js';
+import { EMPTY, layAt, SCALE_ONLY } from './above/pattern.js';
+import { noneOf } from './clues.js';
+import { fromLocal, local } from '../horizon/find.js';
 import { bytesOf, heatGrid, LOOKS, lookBytes, OUTSIDE, paintCells } from './heat.js';
 import { againstLine, capital, distanceWords, stateOf } from './explain.js';
 import { kindColour, shapeMiddle, STATE_COLOURS } from './laid.js';
@@ -149,6 +153,7 @@ const NOUNS = {
   worship: 'place of worship',
   tower: 'tower',
   vehicle: 'vehicle',
+  empty: 'empty patch',
 };
 /** What the map holds of an area kind, for a share of an outline on it. */
 const HELD = { buildings: 'footprints', field: 'fields', trees: 'trees', water: 'water' };
@@ -190,19 +195,45 @@ export function elementWhy(said, kind, units = 'metric') {
   return state === 'found' ? 'Found there' : state === 'against' ? 'The map holds none there' : 'Not on the map here';
 }
 
+/** What the map holds in an empty patch at a spot, in words: "3 buildings", "40 m of road"; '' for nothing. */
+export function heldWords(zone, units = 'metric') {
+  const homes = Math.round(Number(zone?.buildings) || 0);
+  const metres = Number(zone?.roads_m) || 0;
+  return [homes > 0 ? `${homes.toLocaleString('en-US')} ${homes === 1 ? 'building' : 'buildings'}` : '', metres >= 1 ? `${nearWords(metres, units)} of road` : '']
+    .filter(Boolean)
+    .join(' and ');
+}
+
+/** Why an empty patch is what it is at a spot, from what the map holds in it (`spot.empty`'s) and what it rules out. */
+export function emptyWhy(zone, none, units = 'metric') {
+  const what = noneOf(none).what;
+  const held = heldWords(zone, units);
+  if (zone?.state === 'checked') return 'Checked on the imagery';
+  if (zone?.state === 'against') return held ? `The map has ${held} here` : 'Ruled out on the imagery';
+  if (zone?.state === 'clear') return `No ${what} on the map here`;
+  return held ? `The map has ${held} here: too little to count against` : `No ${what} on the map, which is thin here: tells little`;
+}
+
 /**
  * A spot's elements one by one, in the order traced: `{ id, kind, name, state, ok, why, origin }`. A
- * vehicle only gives the scale (`state` "scale"). An
+ * vehicle only gives the scale (`state` "scale"); an empty patch is clear, against or unknown by what the
+ * map holds in it (`spot.empty`). An
  * element the spot says nothing of was not read (`state` "out"): past the horizon (`dropped`), of a kind
  * not loaded (`unloaded`), or named by a tag, a filter or a query that holds nothing here (`unmatched`,
  * `{ id, says }`, in the engine's words), said so.
  */
 export function elementLines(spot, elements = [], { units = 'metric', dropped = [], unloaded = [], unmatched = [] } = {}) {
   const said = new Map((spot?.elements ?? []).map((one) => [one.id, one]));
+  const zones = new Map((spot?.empty ?? []).filter((one) => one?.id).map((one) => [one.id, one]));
   const list = (elements ?? []).length ? elements : (spot?.elements ?? []);
-  return list.map(({ id, kind }) => {
+  return list.map(({ id, kind, none }) => {
     const one = said.get(id);
     const name = capital(elementName(id, list));
+    const zone = kind === EMPTY ? zones.get(id) : null;
+    if (zone) {
+      const state = ['clear', 'against', 'checked'].includes(zone.state) ? zone.state : 'unknown';
+      return { id, kind, name, state, ok: state === 'clear' || state === 'checked', why: emptyWhy(zone, none, units), origin: '' };
+    }
     if (!one) {
       // a vehicle is traced for its size alone: never looked for on the map
       if (SCALE_ONLY.includes(kind)) return { id, kind, name, state: 'scale', ok: false, why: 'Gives the scale', origin: '' };
@@ -234,7 +265,9 @@ export function aboveAgainst(spot, elements = []) {
   if (!(Number(spot?.against_more) > 0)) return line;
   const untraced = spot.untraced && (Number(spot.untraced.roads_m) >= 1 || Number(spot.untraced.buildings) > 0);
   const missed = (spot.junctions?.each ?? []).some((one) => one?.state === 'missing');
-  const more = [untraced ? 'what the map draws untraced' : '', missed && !untraced ? 'a junction it lacks' : ''].filter(Boolean);
+  // an empty patch the map fills, by name
+  const filled = (spot.empty ?? []).filter((one) => one?.state === 'against' && heldWords(one)).map((one) => elementName(one.id, elements));
+  const more = [untraced ? 'what the map draws untraced' : '', missed && !untraced && !filled.length ? 'a junction it lacks' : '', ...filled].filter(Boolean);
   const said = more.length ? more.join(', ') : 'more than what was traced';
   return Number(spot?.against) > 0 ? `${line}, ${said}` : `Against: ${said}`;
 }
@@ -431,12 +464,19 @@ function runs(points) {
 export function layoutShapes(spot, elements = [], junctions = []) {
   if (!Array.isArray(spot?.ground) || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon)) return { shapes: [], tags: [] };
   const said = new Map((spot.elements ?? []).map((one) => [one.id, one]));
+  const zones = new Map((spot.empty ?? []).filter((one) => one?.id).map((one) => [one.id, one]));
   const list = (elements ?? []).length ? elements : (spot.elements ?? []);
   const shapes = [];
   const tags = [];
   for (const element of list) {
     const uv = (element?.shape?.points ?? []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
     if (!uv.length) continue;
+    if (element.kind === EMPTY) {
+      const laidOut = emptyShapes(spot, element, zones.get(element.id), list);
+      shapes.push(...laidOut.shapes);
+      if (laidOut.tag) tags.push(laidOut.tag);
+      continue;
+    }
     const state = said.has(element.id) ? stateOf(said.get(element.id)) : 'plain';
     const colour = kindColour(element.kind);
     const width = element.kind === 'road' ? 2.5 : 2;
@@ -474,6 +514,58 @@ export function layoutShapes(spot, elements = [], junctions = []) {
   // where the traced lines meet, found or missing at this spot, over the lines
   shapes.push(...junctionShapes(spot, junctions));
   return { shapes, tags };
+}
+
+/** The state an empty patch's tag is coloured and marked in: clear as found, never said found. */
+const ZONE_TAG = { clear: 'found', against: 'against', checked: 'checked', unknown: 'unknown' };
+
+/**
+ * An empty patch laid at a spot: its outline dashed and hatched (in the against colour when the map fills it,
+ * haloed so), never filled as a thing, and its tag saying what the map holds there: "clear", "holds 3
+ * buildings". `{ shapes, tag }`.
+ */
+function emptyShapes(spot, element, zone, list) {
+  const ring = element.shape.points.map((point) => layAt(spot, point)).filter(Boolean);
+  if (ring.length < 3) return { shapes: [], tag: null };
+  const state = zone ? (ZONE_TAG[zone.state] ?? 'unknown') : 'plain';
+  const colour = state === 'against' ? STATE_COLOURS.against : kindColour(EMPTY);
+  const halo = state === 'against' ? { stroke: STATE_COLOURS.against, strokeWidth: 7, strokeOpacity: 0.45 } : { stroke: CASING, strokeWidth: 4, strokeOpacity: 0.35 };
+  const shapes = [
+    { id: `l-case-${element.id}`, kind: 'polygon', points: ring, style: halo, interactive: false },
+    { id: `l-${element.id}`, kind: 'polygon', points: ring, style: { stroke: colour, strokeWidth: 2, strokeOpacity: 0.9, dash: [6, 4], fill: colour, fillOpacity: state === 'against' ? 0.1 : 0 }, interactive: false },
+    ...hatchLines(ring).map((points, index) => ({ id: `l-hatch-${element.id}-${index}`, kind: 'line', points, style: { stroke: colour, strokeWidth: 1.25, strokeOpacity: 0.65 }, interactive: false })),
+  ];
+  const held = heldWords(zone);
+  const label = !zone ? elementName(element.id, list).replace(/^the /, '') : zone.state === 'clear' ? 'clear' : held ? `holds ${held}` : zone.state === 'checked' ? 'checked' : 'empty patch';
+  return { shapes, tag: { id: element.id, at: shapeMiddle({ kind: 'polygon', points: ring }), state, label } };
+}
+
+/** Lines hatching an outline (`{ lat, lon }` corners), `count` of them across it at 45°: each `[from, to]` where it lies inside. */
+export function hatchLines(ring, count = 6) {
+  if (!Array.isArray(ring) || ring.length < 3) return [];
+  const origin = ring[0];
+  // turned 45°: each line holds w = (y - x) / √2, and runs along u = (x + y) / √2
+  const turned = ring.map((point) => {
+    const { x, y } = local(origin, point);
+    return { u: (x + y) / Math.SQRT2, w: (y - x) / Math.SQRT2 };
+  });
+  const ws = turned.map((p) => p.w);
+  const [low, high] = [Math.min(...ws), Math.max(...ws)];
+  const step = (high - low) / (count + 1);
+  if (!(step > 0)) return [];
+  const back = (u, w) => fromLocal(origin, { x: (u - w) / Math.SQRT2, y: (u + w) / Math.SQRT2 });
+  const out = [];
+  for (let k = 1; k <= count; k += 1) {
+    const w = low + k * step;
+    const cuts = [];
+    for (let i = 0; i < turned.length; i += 1) {
+      const [a, b] = [turned[i], turned[(i + 1) % turned.length]];
+      if (a.w > w !== b.w > w) cuts.push(a.u + ((w - a.w) / (b.w - a.w)) * (b.u - a.u));
+    }
+    cuts.sort((p, q) => p - q);
+    for (let j = 0; j + 1 < cuts.length; j += 2) out.push([back(cuts[j], w), back(cuts[j + 1], w)]);
+  }
+  return out;
 }
 
 /** A `[lat, lon]` pair as a point, or null. */

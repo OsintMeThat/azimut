@@ -66,6 +66,9 @@ describe('the request', () => {
     // what names an element and that the map may lack it ride when said
     const named = toRequest({ frame: { width: 10, height: 10 }, elements: [{ id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] }, tag: 'building=mosque', mapped: 'maybe', label: 'x' }] });
     expect(toRequest({ frame: { width: 10, height: 10 }, elements: [], complete: true }).complete).toBe(true);
+    // a patch traced empty says what it rules out, no building unless said
+    const patch = { id: 'z', kind: 'empty', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] } };
+    expect(toRequest({ frame: { width: 10, height: 10 }, elements: [patch, { ...patch, id: 'y', none: 'roads' }] }).elements.map((one) => one.none)).toEqual(['buildings', 'roads']);
     expect(toRequest({ frame: { width: 10, height: 10 }, elements: [], complete: false })).not.toHaveProperty('complete');
     expect(named.elements[0]).toEqual({ id: 'h', kind: 'buildings', shape: { kind: 'polygon', points: [[0, 0], [1, 0], [1, 1]] }, tag: 'building=mosque', mapped: 'maybe' });
     expect(toRequest({ frame: { width: 10, height: 10 }, tilt_deg: 30, elements: [] })).toEqual({

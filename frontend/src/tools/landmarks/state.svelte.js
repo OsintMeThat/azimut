@@ -26,7 +26,7 @@
  * file may say much of it first (`aboveMeta`).
  */
 import { areaJson, areaPoints, areaProblem, cleanView, FAILED, landmarksApi, LOADED, loadingEnded, STOPPED, viewParam } from '../../lib/landmarks/api.js';
-import { canBeSure, fileLens, followDot, fovRange, GROUND_KINDS, isDrawn, kindOf, MAX_CLUES, neededKinds, newClue, READ_LENS } from '../../lib/landmarks/clues.js';
+import { canBeSure, fileLens, followDot, fovRange, GROUND_KINDS, isDrawn, kindOf, MAX_CLUES, neededKinds, newClue, noneOf, READ_LENS } from '../../lib/landmarks/clues.js';
 import {
   aboveJson,
   cleanAbove,
@@ -63,7 +63,8 @@ import { cleanFeatures, featureKey } from '../../lib/landmarks/features.js';
 import { asScored, cleanItem, cleanTogether, DEFAULT_TOGETHER, ITEMS_MAX, togetherRequest } from '../../lib/landmarks/together.js';
 import { needsSignature } from '../../lib/landmarks/api.js';
 import { namedOf, namingPatch } from '../../lib/landmarks/named.js';
-import { SCALE_ONLY, scaleRange, toRequest } from '../../lib/landmarks/above/pattern.js';
+import { cleanNone, EMPTY, SCALE_ONLY, scaleRange, toRequest, UNSOUGHT } from '../../lib/landmarks/above/pattern.js';
+import { readKey } from '../../lib/landmarks/spots.js';
 import { frameJunctions, joinedEnds, meetsOthers, nextWord, saidFor, withWord } from '../../lib/landmarks/above/junctions.js';
 import { fileUrl } from '../../lib/fileUrl.js';
 import { cleanFacing } from '../../lib/horizon/find.js';
@@ -185,6 +186,13 @@ function pictureJson(picture) {
 /** What a picture is told apart by: its path in the case, or the address of a file read in this browser. */
 const pictureKey = (picture) => picture?.path ?? picture?.url ?? null;
 
+/**
+ * The kinds an item is read as on the map, each `{ kind }`: its own, an empty outline's what it rules out, none
+ * for a vehicle (it gives the scale alone).
+ */
+const kindsOfItem = (one) =>
+  one.kind === EMPTY ? noneOf(one.none).kinds.map((kind) => ({ kind })) : SCALE_ONLY.includes(one.kind) ? [] : [one];
+
 export function createLandmarksState({
   api = landmarksApi,
   later = setTimeout,
@@ -232,6 +240,17 @@ export function createLandmarksState({
   let error = $state('');
   /** What the map and the results light together (theirs to say what). */
   let selected = $state.raw(null);
+  /**
+   * From above, the frame read where the analyst clicked on the heat (`readHere`): `{ key, of, spot, error }`,
+   * `of` the result it was read on, `spot` null while it is read. It stands while its key is the one picked.
+   */
+  let here = $state.raw(null);
+  let hereSeq = 0;
+  const hereNow = $derived(here && result && here.of === result && selected === here.key ? here : null);
+  /** The result on show, with the place read where the analyst clicked (`here`), or why it could not be (`here_error`). */
+  const shownResult = $derived(
+    hereNow?.spot ? { ...result, here: hereNow.spot } : hereNow?.error ? { ...result, here_error: hereNow.error } : result
+  );
   /** The plan laid by hand on the map, `{ lat, lon, heading }`. */
   let laid = $state.raw(null);
   let coverageOn = $state(false);
@@ -300,8 +319,9 @@ export function createLandmarksState({
   const areaKey = $derived(JSON.stringify(areaJson(area)));
   /** What is clicked and drawn now: the clues from the ground, the traced elements from above. */
   const items = $derived(mode === 'above' ? above.elements : mode === 'pattern' ? together.items : clues);
-  // everything in a frame from above said traced: its houses are read too, so those untraced count
-  const kinds = $derived(neededKinds(mode === 'above' && above.complete ? [...items, { kind: 'buildings' }] : items));
+  // everything in a frame from above said traced: its houses are read too, so those untraced count; an empty
+  // outline reads what it rules out
+  const kinds = $derived(neededKinds(mode === 'above' ? [...items.flatMap(kindsOfItem), ...(above.complete ? [{ kind: 'buildings' }] : [])] : items));
   /** The kinds the layers show that the search does not read: loaded beside it, never searched. */
   const shownOnly = $derived(layerKinds.filter((kind) => !kinds.includes(kind)));
   /** The frame's size in pixels, as a search from above reads its scale. */
@@ -500,10 +520,14 @@ export function createLandmarksState({
       if (patch.mapped === 'maybe') next.mapped = 'maybe';
       else delete next.mapped;
     }
-    // a vehicle gives the scale alone: named by nothing more, never missing from a map that does not hold it
-    if (SCALE_ONLY.includes(next.kind)) {
+    // a vehicle gives the scale alone and an empty outline rules out: named by nothing more, never missing
+    // from a map that does not hold it
+    if (UNSOUGHT.includes(next.kind)) {
       for (const key of [...NAMINGS, 'mapped']) delete next[key];
     }
+    // what an empty outline rules out: no building until said otherwise; another kind says nothing of it
+    if (next.kind === EMPTY) next.none = cleanNone('none' in patch ? patch.none : next.none);
+    else delete next.none;
     if ('width' in patch) next.width = patch.width > 0 ? Math.min(WIDTH_SHARE_MAX, Number(patch.width)) : null;
     if ('width_m' in patch) next.width_m = Number(patch.width_m) > 0 ? Math.round(Number(patch.width_m) * 10) / 10 : null;
     if (next.kind !== element.kind && next.raw && next.smart) return redrawnElement(next, true, frame, above.view);
@@ -671,6 +695,33 @@ export function createLandmarksState({
       await api.cancelQueries?.();
     } catch {
       // nothing ran on the app's side, or it stopped already: the answer is dropped all the same
+    }
+  }
+
+  /**
+   * The frame read from above where the analyst clicked on the heat, on the body the result on show was asked
+   * with: picked at once, its answer standing as the picked spot. A newer click, another pick or a new result
+   * drops it, and an answer that comes after.
+   */
+  async function readHere(key, at) {
+    let body = null;
+    try {
+      body = scoredKey ? JSON.parse(scoredKey) : null;
+    } catch {
+      body = null;
+    }
+    if (!result || !body?.pattern || !api.aboveAt) return;
+    const of = result;
+    const mine = ++hereSeq;
+    here = { key, of, spot: null, error: '' };
+    selected = key;
+    try {
+      const spot = await api.aboveAt({ ...body, lat: at.lat, lon: at.lon });
+      if (mine !== hereSeq || result !== of) return;
+      here = spot && typeof spot === 'object' && Array.isArray(spot.ground) ? { key, of, spot, error: '' } : { key, of, spot: null, error: 'Nothing could be read there' };
+    } catch (failure) {
+      if (mine !== hereSeq || result !== of) return;
+      here = { key, of, spot: null, error: failure?.message || 'Nothing could be read there' };
     }
   }
 
@@ -848,9 +899,12 @@ export function createLandmarksState({
     const out = new Map();
     for (const one of items) {
       if (!eyes.includes(one.id)) continue;
-      const key = featureKey(one);
-      if (out.has(key)) out.get(key).ids.push(one.id);
-      else out.set(key, { key, kind: one.kind, tag: one.tag ?? null, filter: one.filter ?? null, query: one.query ?? null, ids: [one.id] });
+      // an empty outline's eye shows what it rules out, the area's buildings or roads
+      for (const looked of one.kind === EMPTY ? kindsOfItem(one) : [one]) {
+        const key = featureKey(looked);
+        if (out.has(key)) out.get(key).ids.push(one.id);
+        else out.set(key, { key, kind: looked.kind, tag: looked.tag ?? null, filter: looked.filter ?? null, query: looked.query ?? null, ids: [one.id] });
+      }
     }
     // the kinds the Map data layers show, each once, a clue's eye on the same kind sharing it
     for (const kind of layerKinds) {
@@ -1319,8 +1373,8 @@ export function createLandmarksState({
     },
     /** The clues, elements or things whose kind the loaded data lacks, by id: they wait for the next load. */
     get waiting() {
-      // a vehicle is never loaded: it waits for nothing
-      return ready ? items.filter((one) => !SCALE_ONLY.includes(one.kind) && !loadedNow.kinds.includes(one.kind)).map((one) => one.id) : [];
+      // a vehicle is never loaded: it waits for nothing; an empty outline waits for what it rules out
+      return ready ? items.filter((one) => kindsOfItem(one).some(({ kind }) => !loadedNow.kinds.includes(kind))).map((one) => one.id) : [];
     },
     get loadError() {
       return loadError;
@@ -1336,8 +1390,9 @@ export function createLandmarksState({
     get failed() {
       return Boolean(prepared) && FAILED.has(prepared.state) && prepared.key === areaKey;
     },
+    /** The answer on show; from above, with the frame read where the analyst clicked (`here`) while it is picked. */
     get result() {
-      return result;
+      return shownResult;
     },
     get scoring() {
       return scoring;
@@ -1350,7 +1405,8 @@ export function createLandmarksState({
       return error;
     },
     get selected() {
-      return selected;
+      // a click read on a result no longer on show picks nothing
+      return readKey(selected)?.list === 'here' && !hereNow ? null : selected;
     },
     get laid() {
       return laid;
@@ -1957,7 +2013,12 @@ export function createLandmarksState({
       area = areaPoints(points);
       touched({ areaMoved: before !== areaKey });
     },
+    /** A spot or a place picked, by its key (`lib/landmarks/spots.js`); a click on the heat from above (`hereKey`) is read there. */
     select(value) {
+      const read = readKey(value);
+      if (read?.list === 'here') return void readHere(value, read.at);
+      hereSeq += 1;
+      here = null;
       selected = value ?? null;
     },
     setLaid(value) {

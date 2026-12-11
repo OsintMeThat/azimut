@@ -81,7 +81,7 @@ describe('the picker on a thing drawn', () => {
   it('keeps an outline’s kind when the tag reads as one its form does not take', async () => {
     const state = fromAbove();
     const { root } = picker(state, 'e2');
-    expect(kinds(root)).toEqual(['Water', 'Buildings', 'Trees', 'Field', 'Vehicle']);
+    expect(kinds(root)).toEqual(['Water', 'Buildings', 'Trees', 'Field', 'Vehicle', 'Nothing here']);
     root.querySelector('.lm-picker-more').click();
     await landed();
     row(root, 'Mosque').click();

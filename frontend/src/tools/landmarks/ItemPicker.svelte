@@ -10,7 +10,7 @@
   import KindPicker from './KindPicker.svelte';
   import { kindForTag } from '../../lib/landmarks/tags.js';
   import { aboveKind, kindsFor } from '../../lib/landmarks/draw.js';
-  import { SCALE_ONLY } from '../../lib/landmarks/above/pattern.js';
+  import { UNSOUGHT } from '../../lib/landmarks/above/pattern.js';
   import { namedOf } from '../../lib/landmarks/named.js';
 
   let {
@@ -37,10 +37,10 @@
   /** The tags a clue or an element can name are those of its geometry; a pattern's thing may be of any. */
   const form = $derived(pattern ? null : (item?.form ?? item?.shape?.kind ?? 'point'));
   const only = $derived(above ? kindsFor(form) : null);
-  /** A vehicle gives the scale alone: it is named by nothing more than its kind (the route refuses it). */
-  const scaleOnly = $derived(above && SCALE_ONLY.includes(item?.kind));
+  /** A vehicle gives the scale alone and an empty outline rules out: named by nothing more than its kind (the route refuses it). */
+  const unsought = $derived(above && UNSOUGHT.includes(item?.kind));
   /** A pasted query's things, offered first: from above only those its form takes. */
-  const fromQuery = $derived(pattern || scaleOnly ? [] : above ? search.queryThings.filter((thing) => only.includes(thing.kind) && !SCALE_ONLY.includes(thing.kind)) : search.queryThings);
+  const fromQuery = $derived(pattern || unsought ? [] : above ? search.queryThings.filter((thing) => only.includes(thing.kind) && !UNSOUGHT.includes(thing.kind)) : search.queryThings);
 
   /** The kind a pick gives it: from above, one its form takes. */
   const kindFor = (kind) => (above ? aboveKind(kind, form, item?.kind) : kind);
@@ -78,7 +78,7 @@
     current={item.kind}
     currentTag={item.tag ?? null}
     {only}
-    tags={!scaleOnly}
+    tags={!unsought}
     {form}
     prepared={search.loadedId}
     {read}
@@ -86,8 +86,8 @@
     onpick={(kind) => take({ kind, tag: null })}
     onpicktag={(entry) => take({ kind: kindFor(kindForTag(entry, item?.kind ?? null, form ?? 'point')), ...namedOf(entry) })}
     {onclose}
-    search={pattern || scaleOnly ? null : search}
+    search={pattern || unsought ? null : search}
     {fromQuery}
-    onscript={scaleOnly ? null : script}
+    onscript={unsought ? null : script}
   />
 {/if}

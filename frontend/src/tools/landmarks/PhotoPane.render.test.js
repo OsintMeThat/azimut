@@ -299,7 +299,7 @@ describe('the photo pane', () => {
     click(box, 320, 480);
     await landed();
     expect(state.items[0]).toMatchObject({ how: 'frame', form: 'polygon' });
-    expect([...root.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Water', 'Buildings', 'Trees', 'Field', 'Vehicle']);
+    expect([...root.querySelectorAll('.lm-kind')].map((b) => b.textContent.trim())).toEqual(['Water', 'Buildings', 'Trees', 'Field', 'Vehicle', 'Nothing here']);
     kindButton(root, 'Field').click();
     flushSync();
     expect(state.items[0].kind).toBe('field');
@@ -385,6 +385,23 @@ describe('the photo pane', () => {
     expect(state.items[0]).toMatchObject({ id: 'e1', how: 'frame', kind: 'road', form: 'line' });
     expect(state.clues).toHaveLength(0);
     expect(root.querySelector('.lm-tag').textContent).toContain('a line, traced from above');
+  });
+
+  it('hatches a patch traced empty on the frame, never filled as a thing', () => {
+    const state = withPhoto();
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.1, 0.1], [0.3, 0.1], [0.3, 0.3], [0.1, 0.3]], tidy: false });
+    const patch = state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], tidy: false });
+    state.updateClue(patch.id, { kind: 'empty' });
+    const { root } = pane(state);
+    const [house, empty] = root.querySelectorAll('.lm-drawn');
+    expect(house.classList.contains('empty')).toBe(false);
+    expect(house.querySelector('.lm-drawn-shape').getAttribute('style') ?? '').not.toContain('url(');
+    expect(empty.classList.contains('empty')).toBe(true);
+    const fill = empty.querySelector('.lm-drawn-shape').getAttribute('style');
+    const id = /url\(#([^)]+)\)/.exec(fill)?.[1];
+    expect(id).toMatch(/-hatch$/);
+    expect(root.querySelector(`pattern[id="${id}"]`)).not.toBeNull();
   });
 
   it('edits an element traced from above on the frame: its corners and the whole of it', () => {

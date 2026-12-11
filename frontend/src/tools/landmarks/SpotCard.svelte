@@ -15,6 +15,8 @@
    *
    * What the search read of the camera there (`spot.fitted`: the lens, the eye's height) is said in a line
    * with Use it, which takes it as said.
+   *
+   * A spot read where the analyst clicked on the heat (`here`) wears a crosshair for its rank and says so.
    */
   import Icon from '../../components/Icon.svelte';
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
@@ -53,10 +55,12 @@
     unmatched = [],
     /** From above: where the traced lines meet (`result.junctions`), each said found or missing at the spot. */
     junctions = [],
+    /** Read where the analyst clicked on the heat, not one of the spots the search gave. */
+    here = false,
   } = $props();
 
   /** How each state is said to a screen reader, and its mark. */
-  const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read', scale: 'Gives the scale' };
+  const SAID = { found: 'Found', checked: 'Checked on the imagery', against: 'Against', unknown: 'Not on the map here', out: 'Not read', scale: 'Gives the scale', clear: 'Clear on the map' };
 
   /** A pattern's place: things within a distance, no camera to lay a plan from. */
   const pattern = $derived(isPatternSpot(spot));
@@ -91,13 +95,14 @@
     type="button"
     class="sc-head"
     aria-expanded={on}
-    title={on ? 'Its clues are open below' : 'Show this spot and why it stands out'}
+    title={here ? 'Press to let it go' : on ? 'Its clues are open below' : 'Show this spot and why it stands out'}
     onclick={() => onselect()}
   >
-    <span class="sc-rank" style:--badge={badge}>{rank}</span>
+    <span class="sc-rank" style:--badge={badge}>{#if here}<Icon name="crosshair" size={12} />{:else}{rank}{/if}</span>
     <span class="sc-text">
       <strong>{title}</strong>
       <small class="sc-sub">
+        {#if here}<span class="sc-here">Read where you clicked</span>{/if}
         {#if against}<span class="sc-against" class:clear={!spot.against} dir="auto">{against}</span>{/if}
         <span class="mono sc-where">{fmtCoords(spot.lat, spot.lon)}</span>
       </small>
@@ -260,6 +265,9 @@
   .sc-against {
     color: var(--danger);
   }
+  .sc-here {
+    color: var(--accent);
+  }
   .sc-against.clear {
     color: var(--text-2);
   }
@@ -296,7 +304,8 @@
     text-align: center;
   }
   .sc-clues li.found .sc-mark,
-  .sc-clues li.checked .sc-mark {
+  .sc-clues li.checked .sc-mark,
+  .sc-clues li.clear .sc-mark {
     color: var(--ok);
   }
   .sc-clues li.against .sc-mark {

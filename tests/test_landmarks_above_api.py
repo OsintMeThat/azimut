@@ -250,3 +250,95 @@ def test_a_picture_that_says_nothing_or_is_not_there(client):
     assert missing.status_code == 404
     outside = client.get("/api/landmarks/above/meta", params={"case": case_id, "picture": "../../etc/passwd"})
     assert outside.status_code in (403, 404)
+
+
+# -- read where the analyst clicked on the heat --------------------------------------------------------
+
+
+def _here(world: World, pattern: above.Pattern, centre: tuple[float, float], turn: float, k: float) -> list[float]:
+    """Where a frame centred on `centre` lays the pattern's centre, the place a heat cell names."""
+    anchor = above.trace(pattern, above.camera(pattern)).anchor
+    x, y = above.g.to_world(anchor[None] * k, turn)[0] + centre
+    lat, lon = world.grid.latlon(x, y)
+    return [float(lat), float(lon)]
+
+
+def test_a_click_on_the_heat_is_read_through_the_route(client, engine, world):
+    centre = (JUNCTION[0] + 25.0, JUNCTION[1] - 15.0)
+    pattern = _frame_pattern(centre, 128.0, 0.27)
+    lat, lon = _here(world, pattern, centre, 128.0, 0.27)
+    answer = client.post("/api/landmarks/above/at", json=_body(world, pattern) | {"lat": lat, "lon": lon})
+    assert answer.status_code == 200, answer.text
+    spot = answer.json()
+    assert spot["here"] == {"lat": round(lat, 7), "lon": round(lon, 7)}
+    assert {"lat", "lon", "turn", "metres_per_px", "frame", "frame_uv", "ground", "elements", "found", "of",
+            "against", "against_more", "junctions", "evidence"} <= set(spot)
+    x, y = metres(world, spot["frame_centre"])
+    assert math.hypot(x - centre[0], y - centre[1]) < 25
+    assert abs((spot["turn"] - 128.0 + 180) % 360 - 180) <= 3
+    assert api._held is not None and api._held[0] == "p1"  # read on the search's own cache
+
+
+def test_a_click_off_the_area_or_not_a_number_is_refused(client, engine, world, monkeypatch):
+    asked = []
+    monkeypatch.setattr(api.above, "read_at", lambda *a, **k: asked.append(a) or {})
+    body = _body(world, _frame_pattern(JUNCTION, 10.0, 0.25))
+    outside = client.post("/api/landmarks/above/at", json=body | {"lat": 13.5, "lon": 43.8})
+    assert outside.status_code == 422 and "outside the area" in outside.text
+    for lat in (95.0, None):
+        assert client.post("/api/landmarks/above/at", json=body | {"lat": lat, "lon": 43.8}).status_code == 422
+    assert client.post("/api/landmarks/above/at", json=body).status_code == 422  # no place
+    import json as json_
+
+    said = json_.dumps(body | {"lat": 13.17, "lon": 43.8}).replace("13.17,", "NaN,", 1)
+    refused = client.post("/api/landmarks/above/at", content=said, headers={"Content-Type": "application/json"})
+    assert refused.status_code == 422
+    assert client.post("/api/landmarks/above/at", json=body | {"lat": 13.17, "lon": 43.8, "prepared": "p9"}).status_code == 409
+    assert asked == []
+
+
+def test_an_empty_outline_reaches_the_engine_and_loads_what_it_rules_out(client, engine, recorder, world):
+    from azimut.api.landmarks import LoadIn
+
+    outline = {"kind": "polygon", "points": [[0.5, 0.5], [0.6, 0.5], [0.6, 0.6], [0.5, 0.6]]}
+    body = _body(world, _frame_pattern(JUNCTION, 10.0, 0.25))
+    body["pattern"]["elements"].append({"id": "z", "kind": "empty", "shape": outline, "none": "roads"})
+    assert client.post("/api/landmarks/above", json=body).status_code == 200
+    (got,) = recorder
+    zone = next(e for e in got.elements if e.id == "z")
+    assert zone.kind == above.EMPTY and zone.none == "roads"
+    # said nothing, it rules out buildings
+    plain = above.Element("z", "empty", "polygon", ())
+    assert plain.none == "buildings"
+    road = {"id": "r", "kind": "road", "shape": {"kind": "line", "points": [[0.1, 0.5], [0.9, 0.5]]}}
+    for none, kinds in (("buildings", ["road", "buildings"]), ("roads", ["road", "road"]),
+                        ("both", ["road", "buildings", "road"])):
+        asked = LoadIn.model_validate({"area": body["area"],
+                                       "elements": [road, {"id": "z", "kind": "empty", "shape": outline, "none": none}]})
+        assert asked.needs()["kinds"] == kinds
+
+
+@pytest.mark.parametrize(("element", "said"), [
+    ({"id": "z", "kind": "empty", "shape": {"kind": "line", "points": [[0.1, 0.1], [0.2, 0.1]]}},
+     "nothing here is traced as an outline"),
+    ({"id": "z", "kind": "empty", "shape": {"kind": "polygon", "points": [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]},
+      "tag": "building=yes"}, "names nothing"),
+    ({"id": "z", "kind": "buildings", "shape": {"kind": "polygon", "points": [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]},
+      "none": "roads"}, "only an empty outline"),
+    ({"id": "z", "kind": "empty", "shape": {"kind": "polygon", "points": [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]},
+      "none": "trees"}, "must be one of"),
+])
+def test_the_edge_refuses_an_empty_outline_out_of_its_shape(client, engine, recorder, world, element, said):
+    body = _body(world, _frame_pattern(JUNCTION, 10.0, 0.25))
+    body["pattern"]["elements"].append(element)
+    refused = client.post("/api/landmarks/above", json=body)
+    assert refused.status_code == 422 and said in refused.text
+    assert recorder == []
+
+
+def test_an_empty_outline_alone_is_said(client, engine, world):
+    body = _body(world, _frame_pattern(JUNCTION, 10.0, 0.25), scale={"metres_per_px_min": 0.2, "metres_per_px_max": 0.3})
+    body["pattern"]["elements"] = [{"id": "z", "kind": "empty",
+                                    "shape": {"kind": "polygon", "points": [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]]}}]
+    answer = client.post("/api/landmarks/above", json=body)
+    assert answer.status_code == 422 and "only rules places out" in answer.json()["detail"]

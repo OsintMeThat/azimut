@@ -198,13 +198,14 @@ class LoadIn(AreaIn):
             said["pairs"] = [PairIn.model_validate(pair).to_pair() for pair in self.pattern["pairs"]]
             said["radius_m"] = self.pattern["radius_m"]
         if self.elements:
-            from ..engine.landmarks.above import SCALE_ONLY
             from .landmarks_above import ElementIn  # it reads this module
 
             for element in (ElementIn.model_validate(one) for one in self.elements):
-                if element.off or element.kind in SCALE_ONLY:
-                    continue  # a vehicle gives the scale alone: nothing of it is read off the map
-                said["kinds"].append(element.kind)
+                if element.off:
+                    continue
+                # a vehicle gives the scale alone: nothing of it is read off the map; an empty outline reads
+                # what it rules out
+                said["kinds"].extend(element.kinds_read())
                 named = element.named()
                 if named is not None:
                     said["tags"].append(named)

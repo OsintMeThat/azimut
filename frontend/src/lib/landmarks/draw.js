@@ -18,7 +18,7 @@ import { simplifyLine, simplifyRing } from './sketch/plane.js';
 import { KIND_FOR_FORM, readStroke, smartShape } from './sketch/stroke.js';
 import { traceToPlan } from './sketch/trace.js';
 import { namedOf, storeysOf } from './named.js';
-import { SCALE_ONLY, shapeFor } from './above/pattern.js';
+import { cleanNone, EMPTY, UNSOUGHT, shapeFor } from './above/pattern.js';
 import { cleanSaid } from './above/junctions.js';
 
 const RAD = Math.PI / 180;
@@ -391,8 +391,9 @@ export function ringText(metres) {
  */
 
 /** The kinds traced from above, and those an element of a form may be (roads and rail lines, buildings,
- * fields and trees outlines, water either, a vehicle an outline traced for its size alone). */
-export const ABOVE_KINDS = ['road', 'rail', 'water', 'buildings', 'field', 'trees', 'vehicle'];
+ * fields and trees outlines, water either, a vehicle an outline traced for its size alone, an empty one where
+ * the frame shows nothing). */
+export const ABOVE_KINDS = ['road', 'rail', 'water', 'buildings', 'field', 'trees', 'vehicle', 'empty'];
 export const kindsFor = (form) => ABOVE_KINDS.filter((kind) => shapeFor(kind, form === 'polygon') === form);
 
 /** How the camera looked down. */
@@ -495,12 +496,13 @@ export function foundElements(elements, found, { replace = true } = {}) {
  * that the map may lack it ride only when said, so an element that says neither reads as it always did.
  */
 export function elementJson(element) {
-  // a vehicle is named by its kind alone: the route refuses a tag on one
-  const named = SCALE_ONLY.includes(element.kind) ? {} : namedOf(element);
+  // a vehicle and an empty outline are named by their kind alone: the route refuses a tag on either
+  const named = UNSOUGHT.includes(element.kind) ? {} : namedOf(element);
   const out = { id: element.id, kind: element.kind, shape: { kind: element.form, points: element.trace.photo.map(([u, v]) => [u, v]) }, ...named };
   if (element.form === 'line' && element.width > 0) out.width = Math.round(Math.min(WIDTH_SHARE_MAX, element.width) * 1e4) / 1e4;
   if (element.form === 'line' && element.width_m > 0) out.width_m = element.width_m;
-  if (element.mapped === 'maybe') out.mapped = 'maybe';
+  if (element.mapped === 'maybe' && element.kind !== EMPTY) out.mapped = 'maybe';
+  if (element.kind === EMPTY) out.none = cleanNone(element.none);
   if (element.off) out.off = true;
   // kept with a saved search, so a reload still says it; the search itself never reads it (pattern.js toRequest)
   if (element.found) out.found = true;
@@ -554,8 +556,9 @@ export function cleanAbove(json) {
       width_m: form === 'line' && widthM > 0 ? Math.round(widthM * 10) / 10 : null,
       raw: null,
       smart: false,
-      ...namedOf(one),
-      ...(one.mapped === 'maybe' ? { mapped: 'maybe' } : {}),
+      // an empty outline rules out buildings or roads, and names nothing (a search kept before it read the same)
+      ...(one.kind === EMPTY ? { none: cleanNone(one.none) } : namedOf(one)),
+      ...(one.mapped === 'maybe' && one.kind !== EMPTY ? { mapped: 'maybe' } : {}),
       ...(one.off === true ? { off: true } : {}),
       ...(one.found === true ? { found: true } : {}),
     });

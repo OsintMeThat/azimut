@@ -28,10 +28,20 @@ export const LENS_RATIO_MAX = 16;
 export const FINE_SCALE_SLACK = 1.1;
 /** A single width said on the ground is held this much either way (api/landmarks_above.py). */
 export const WIDTH_GIVE = 1.25;
-/** Kinds traced only as lines, and only as outlines; water is either. A vehicle is an outline traced for its size alone: never looked for on the map. */
+/**
+ * Kinds traced only as lines, and only as outlines; water is either. A vehicle is an outline traced for its
+ * size alone: never looked for on the map. An empty outline (`EMPTY`) is where the frame shows no building, no
+ * road, or neither (its `none`): never a thing to find, it only rules places out (engine/landmarks/above.py).
+ */
 export const LINE_ONLY = ['road', 'rail'];
-export const AREA_ONLY = ['buildings', 'field', 'trees', 'vehicle'];
+export const AREA_ONLY = ['buildings', 'field', 'trees', 'vehicle', 'empty'];
 export const SCALE_ONLY = ['vehicle'];
+export const EMPTY = 'empty';
+/** Kinds never looked for on the map as things, so named by nothing more than their kind: a vehicle, an empty outline. */
+export const UNSOUGHT = [...SCALE_ONLY, EMPTY];
+const NONE_IDS = ['buildings', 'roads', 'both'];
+/** What an empty outline rules out, as kept: no building when unsaid. */
+export const cleanNone = (none) => (NONE_IDS.includes(none) ? none : 'buildings');
 
 const RAD = Math.PI / 180;
 
@@ -232,6 +242,7 @@ export function toRequest(pattern) {
       if (e.shape.kind === 'line' && e.width > 0) element.width = e.width;
       if (e.shape.kind === 'line' && e.width_m != null) element.width_m = e.width_m;
       if (e.mapped === 'maybe') element.mapped = 'maybe';
+      if (e.kind === EMPTY) element.none = cleanNone(e.none);
       return element;
     }),
   };

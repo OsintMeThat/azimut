@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECK_SAME_M, createLandmarksState, FRAME_CHECK, ESTIMATE_MS, NAME_PREFIX, POLL_MS, POLL_TRIES, RESCORE_MS, summaryOf, summaryText, UNDO_DEPTH } from './state.svelte.js';
 import { clueJson } from '../../lib/landmarks/clues.js';
 import { GIVE } from '../../lib/landmarks/draw.js';
+import { hereKey } from '../../lib/landmarks/spots.js';
 
 const AREA = [
   { lat: 48.1, lon: 2.5 },
@@ -1007,6 +1008,82 @@ describe('from above', () => {
     expect(summaryOf(state.result)).toEqual({ of: 4, best: 4, spots: [{ lat: 48.11, lon: 2.51, heading: 30, matched: 4, of: 4, against: 0 }] });
   });
 
+  /** A store searched from above: two roads, a height said, the answer in. */
+  async function searchedAbove(over = {}) {
+    const answer = () => ({ view: 'nadir', of: 2, levels: [], spots: [{ lat: 48.11, lon: 2.51, turn: 30, found: 2, against: 0, of: 2 }] });
+    const api = fakeApi({ above: vi.fn(async () => answer()), ...over });
+    const { state } = await loaded(api);
+    state.setSize({ width: 1000, height: 750 });
+    state.setMode('above');
+    for (const road of ROADS) state.addDrawn({ how: 'frame', form: 'line', stroke: road, tidy: false });
+    state.setAbove({ height_m: [80, 120] });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    return { state, api };
+  }
+  const GROUND = [[1000, 0, -500], [0, -750, 375], [0, 0, 1]];
+  const readThere = (lat, lon) => ({ lat: lat - 0.0001, lon, turn: 31, found: 2, against: 0, of: 2, ground: GROUND, here: { lat, lon } });
+
+  it('reads the frame where the heat is clicked, on the body searched, its answer the spot picked until another is', async () => {
+    const reading = held();
+    const { state, api } = await searchedAbove({ aboveAt: vi.fn(() => reading.promise) });
+    const searched = api.above.mock.lastCall[0];
+    const key = hereKey(48.1121, 2.5122);
+    state.select(key);
+    expect(api.aboveAt).toHaveBeenCalledWith({ ...searched, lat: 48.1121, lon: 2.5122 });
+    // picked at once, nothing to show yet
+    expect(state.selected).toBe(key);
+    expect(state.result.here).toBeUndefined();
+    reading.land(readThere(48.1121, 2.5122));
+    await flush();
+    expect(state.result.here).toEqual(readThere(48.1121, 2.5122));
+    expect(state.result.spots).toHaveLength(1);
+    // a spot picked from the list lets it go
+    state.select('s:0');
+    expect(state.selected).toBe('s:0');
+    expect(state.result.here).toBeUndefined();
+  });
+
+  it('drops a click read late: another click came after it, or the result changed under it', async () => {
+    const [first, second, third] = [held(), held(), held()];
+    const aboveAt = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+    const { state, api } = await searchedAbove({ aboveAt });
+    state.select(hereKey(48.111, 2.511));
+    state.select(hereKey(48.112, 2.512));
+    first.land(readThere(48.111, 2.511));
+    await flush();
+    expect(state.result.here).toBeUndefined();
+    second.land(readThere(48.112, 2.512));
+    await flush();
+    expect(state.result.here.here).toEqual({ lat: 48.112, lon: 2.512 });
+    // the search changes: what was read on the result before picks nothing, and an answer on its way is dropped
+    state.select(hereKey(48.113, 2.513));
+    state.setAbove({ height_m: [90, 130] });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.above).toHaveBeenCalledTimes(2);
+    third.land(readThere(48.113, 2.513));
+    await flush();
+    expect(state.result.here).toBeUndefined();
+    expect(state.selected).toBeNull();
+  });
+
+  it('says why a click could not be read, and reads nothing from the ground', async () => {
+    const aboveAt = vi.fn(async () => {
+      throw new Error('The place clicked lies outside the area searched.');
+    });
+    const { state } = await searchedAbove({ aboveAt });
+    state.select(hereKey(48.2, 2.5));
+    await flush();
+    expect(state.result.here_error).toBe('The place clicked lies outside the area searched.');
+    state.select(null);
+    expect(state.result.here_error).toBeUndefined();
+    // a result from the ground has no heat to read a frame on
+    const ground = await loaded(fakeApi({ aboveAt: vi.fn() }));
+    ground.state.addClue('tower', { click: { u: 0.5, v: 0.3 } });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    ground.state.select(hereKey(48.11, 2.51));
+    expect(ground.api.aboveAt).not.toHaveBeenCalled();
+  });
+
   it('sends the looks at the frame laid at a place with the search from above, and none of them from the ground', async () => {
     const api = fakeApi({ above: vi.fn(async () => ({ view: 'nadir', of: 2, levels: [], spots: [] })) });
     const { state } = await loaded(api);
@@ -1192,6 +1269,46 @@ describe('from above', () => {
     expect(state.waiting).toEqual([]);
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
     expect(api.estimate.mock.lastCall[1].kinds).toEqual(['road']);
+  });
+
+  it('traces a patch as empty, ruling out buildings, roads or both, loading what it rules out and showing it on its eye', async () => {
+    const api = fakeApi({ above: vi.fn(async () => ({ view: 'nadir', of: 1, levels: [], spots: [] })) });
+    const state = createLandmarksState({ api });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.setSize({ width: 1000, height: 750 });
+    state.setMode('above');
+    state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.2, 0.2], [0.3, 0.2], [0.3, 0.3], [0.2, 0.3]], tidy: false });
+    // the area loaded for the house alone
+    state.setArea(AREA);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    await state.prepare();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(state.prepared.kinds).toEqual(['buildings']);
+    const patch = state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.6, 0.6], [0.8, 0.6], [0.8, 0.8], [0.6, 0.8]], tidy: false });
+    state.updateClue(patch.id, { kind: 'empty', tag: 'building=yes', mapped: 'maybe' });
+    // no building unless said; named by nothing more, never "may be missing"
+    expect(state.items[1]).toMatchObject({ kind: 'empty', none: 'buildings' });
+    expect(state.items[1]).not.toHaveProperty('tag');
+    expect(state.items[1]).not.toHaveProperty('mapped');
+    expect(state.kinds).toEqual(['buildings']);
+    expect(state.waiting).toEqual([]);
+    state.updateClue(patch.id, { none: 'roads' });
+    expect(state.items[1].none).toBe('roads');
+    expect(state.kinds).toEqual(['road', 'buildings']);
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.above.mock.lastCall[0].pattern.elements[1]).toMatchObject({ id: patch.id, kind: 'empty', none: 'roads' });
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    expect(api.estimate.mock.lastCall[1].kinds).toEqual(['road', 'buildings']);
+    // what the area loaded lacks (roads): the patch waits for it
+    expect(state.waiting).toEqual([patch.id]);
+    // its eye shows the roads it rules out
+    state.toggleEye(patch.id);
+    expect(state.featureLayers.map((layer) => [layer.kind, layer.ids])).toEqual([['road', [patch.id]]]);
+    // back to buildings, the patch says nothing of what it ruled out
+    state.updateClue(patch.id, { kind: 'buildings' });
+    expect(state.items[1]).not.toHaveProperty('none');
+    state.undo();
+    expect(state.items[1]).toMatchObject({ kind: 'empty', none: 'roads' });
   });
 
   it('loads the houses too once everything in the frame is said traced', () => {

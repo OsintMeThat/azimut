@@ -23,6 +23,8 @@ import {
   kindOf,
   neededKinds,
   newClue,
+  NONE_OF,
+  noneOf,
   nextClueId,
   pointAt,
   RAY_FLOOR,
@@ -42,13 +44,18 @@ import { zoomWithin } from '../horizon/hints.js';
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 
 describe('the kinds', () => {
-  it('are the engine’s eight, each with a label, a colour and a glyph, and a vehicle traced from above only', () => {
-    expect(KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower', 'vehicle']);
+  it('are the engine’s eight, each with a label, a colour and a glyph, and a vehicle and nothing here traced from above only', () => {
+    expect(KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower', 'vehicle', 'empty']);
     expect(GROUND_KINDS.map((kind) => kind.id)).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower']);
     expect(kindOf('vehicle')).toMatchObject({ label: 'Vehicle', title: 'A car, a pickup or a lorry: gives the scale only', above: true });
     // never loaded, never a clue from the ground or a pattern's thing
     expect(neededKinds([])).not.toContain('vehicle');
     expect(neededKinds([{ kind: 'vehicle' }, { kind: 'road' }])).toEqual(['road']);
+    expect(kindOf('empty')).toMatchObject({ label: 'Nothing here', above: true });
+    expect(neededKinds([{ kind: 'empty' }, { kind: 'road' }])).toEqual(['road']);
+    // an empty outline rules out buildings unless it says roads, or both
+    expect([noneOf('buildings'), noneOf('roads'), noneOf('both'), noneOf(undefined)].map((one) => one.kinds)).toEqual([['buildings'], ['road'], ['buildings', 'road'], ['buildings']]);
+    expect(NONE_OF.map((one) => one.label)).toEqual(['No building here', 'No road here', 'Nothing here']);
     expect(clueFromJson({ id: 'c1', kind: 'vehicle', how: 'click', band: 'near', click: { u: 0.5, v: 0.6 } })).toBeNull();
     expect(cleanItem({ kind: 'vehicle' }, [])).toBeNull();
     for (const kind of KINDS) {

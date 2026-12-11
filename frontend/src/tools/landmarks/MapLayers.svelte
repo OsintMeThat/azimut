@@ -47,7 +47,7 @@
 
 <div class="lm-layers" role="group" aria-label="Map layers">
   <div class="lm-layers-head">
-    <span>Layers</span>
+    <span>On the map</span>
     <button
       type="button"
       class="lm-layers-all"
@@ -96,7 +96,7 @@
 
 <style>
   .lm-layers {
-    margin-top: 10px;
+    margin-top: 12px;
   }
   .lm-layers-head {
     display: flex;

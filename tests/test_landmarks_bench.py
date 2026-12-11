@@ -92,3 +92,32 @@ def test_the_truth_is_judged_by_where_its_frame_falls(bench) -> None:
     got = bench.judge(stack, result, frame)
     assert got["rank"] == 2 and got["ties_above"] == 1 and got["err_m"] < 1.0
     assert math.isclose(got["scale_err"], 0.05, abs_tol=1e-3)
+
+
+def test_a_patch_traced_empty_holds_nothing_on_the_ground(bench) -> None:
+    stack, roads = _stack(), _roads(bench)
+    # a house beside the road, in the frame
+    stack.footprints.append(np.array([[-40.0, 30.0], [-28.0, 30.0], [-28.0, 40.0], [-40.0, 40.0]]))
+    frame = bench.Frame("x-roads0-nadir", "roads", np.array([0.0, 100.0]), 30.0, "nadir", 0.2, site="x")
+    cam = bench.camera_for(above, frame)
+    uv = np.array([[0.2, 0.3], [0.7, 0.6]])
+    assert np.allclose(bench._to_frame(cam, frame, bench._to_ground(cam, frame, uv)), uv)
+    patches = bench.empty_patches(above, cam, frame, roads, stack, np.random.default_rng(2))
+    assert patches and len(patches) <= bench.EMPTY_MOST
+    homes = np.concatenate([np.asarray(f) for f in stack.footprints])
+    lines = np.concatenate([bench._sampled(r.points, 4.0) for r in roads])
+    for patch in patches:
+        assert patch.kind == "empty" and patch.shape == "polygon"
+        ring = bench._to_ground(cam, frame, np.asarray(patch.points))
+        assert not above.above_match._inside(homes, ring).any()
+        if patch.none == "both":
+            assert not above.above_match._inside(lines, ring).any()
+    # traced with the frame's roads when asked, never otherwise
+    with_patches = bench.trace(above, cam, frame, roads, stack, np.random.default_rng(1), houses=0,
+                               empty=np.random.default_rng(5))
+    plain = bench.trace(above, cam, frame, roads, stack, np.random.default_rng(1), houses=0)
+    assert any(e.kind == "empty" for e in with_patches) and not any(e.kind == "empty" for e in plain)
+    # the rest traced alike: an -empty variant differs from its base by its patches alone
+    assert [e for e in with_patches if e.kind != "empty"] == plain
+    assert [bench.base_variant(v) for v in ("empty", "thin50-empty", "decoy-empty", "decoy")] == \
+        ["clean", "thin50", "decoy", "decoy"]

@@ -20,9 +20,12 @@ import {
   elementLines,
   elementName,
   elementWhy,
+  emptyWhy,
   fitLines,
   fitTier,
   frameShapes,
+  hatchLines,
+  heldWords,
   isAbove,
   layoutShapes,
   pixelWords,
@@ -394,5 +397,86 @@ describe('the layout on the map', () => {
     ]);
     expect(oblique.tags).toEqual([{ id: 'camera', at: { lat: 44.993, lon: 6 }, state: 'camera', label: 'camera' }]);
     expect(frameShapes({ frame: [[1, 2]] }, 'nadir').shapes).toEqual([]);
+  });
+});
+
+describe('a patch traced empty', () => {
+  const PATCHES = [
+    ...ELEMENTS,
+    { id: 'z1', kind: 'empty', none: 'buildings', shape: { kind: 'polygon', points: [[0.75, 0.6], [0.95, 0.6], [0.95, 0.9], [0.75, 0.9]] } },
+    { id: 'z2', kind: 'empty', none: 'both', shape: { kind: 'polygon', points: [[0.05, 0.05], [0.25, 0.05], [0.25, 0.25], [0.05, 0.25]] } },
+  ];
+  const spot = (empty, extra = {}) => ({ ...SPOT, empty, against_more: empty.filter((one) => one.state === 'against').length, ...extra });
+  const byId = (shapes, id) => shapes.find((shape) => shape.id === id);
+
+  it('says what the map holds in it, clear, too little or against, never found', () => {
+    const lines = elementLines(
+      spot([
+        { id: 'z1', state: 'clear', buildings: 0, roads_m: 0 },
+        { id: 'z2', state: 'against', buildings: 3, roads_m: 42.4 },
+      ]),
+      PATCHES
+    );
+    expect(lines.slice(-2).map((line) => [line.name, line.state, line.ok, line.why])).toEqual([
+      ['The first empty patch', 'clear', true, 'No building on the map here'],
+      ['The second empty patch', 'against', false, 'The map has 3 buildings and 40 m of road here'],
+    ]);
+    expect(emptyWhy({ state: 'unknown', buildings: 1, roads_m: 0 }, 'buildings')).toBe('The map has 1 building here: too little to count against');
+    expect(emptyWhy({ state: 'unknown', buildings: 0, roads_m: 0 }, 'roads')).toBe('No road on the map, which is thin here: tells little');
+    expect(emptyWhy({ state: 'against', buildings: 0, roads_m: 0 }, 'roads')).toBe('Ruled out on the imagery');
+    expect(heldWords({ buildings: 0, roads_m: 30 }, 'imperial')).toBe('98 ft of road');
+    // one the spot did not read (past the horizon) is said so
+    expect(elementLines(spot([]), PATCHES, { dropped: ['z1'] }).at(-2)).toMatchObject({ state: 'out', why: 'Past the horizon: left out' });
+  });
+
+  it('names a patch the map fills among what holds against the spot', () => {
+    const filled = spot([{ id: 'z1', state: 'against', buildings: 2, roads_m: 0 }], { against: 0 });
+    expect(aboveAgainst(filled, PATCHES)).toBe('Against: the first empty patch');
+    expect(aboveAgainst(spot([{ id: 'z1', state: 'against', buildings: 2, roads_m: 0 }]), PATCHES)).toBe('Against: the first building, the first empty patch');
+    expect(aboveAgainst(spot([{ id: 'z1', state: 'clear', buildings: 0, roads_m: 0 }], { against: 0 }), PATCHES)).toBe('Nothing against');
+  });
+
+  it('lays it dashed and hatched, never filled as a thing, its tag saying clear or what it holds', () => {
+    const { shapes, tags } = layoutShapes(
+      spot([
+        { id: 'z1', state: 'clear', buildings: 0, roads_m: 0 },
+        { id: 'z2', state: 'against', buildings: 3, roads_m: 0 },
+      ]),
+      PATCHES
+    );
+    const clear = byId(shapes, 'l-z1');
+    expect(clear).toMatchObject({ kind: 'polygon', style: { stroke: KIND_COLOURS.empty, dash: [6, 4], fillOpacity: 0 } });
+    expect(shapes.filter((shape) => shape.id.startsWith('l-hatch-z1-'))).toHaveLength(6);
+    expect(byId(shapes, 'l-z2').style.stroke).toBe(STATE_COLOURS.against);
+    expect(byId(shapes, 'l-case-z2').style.stroke).toBe(STATE_COLOURS.against);
+    expect(byId(shapes, 'l-hatch-z2-0').style.stroke).toBe(STATE_COLOURS.against);
+    expect(tags.slice(-2).map((tag) => [tag.id, tag.state, tag.label])).toEqual([
+      ['z1', 'found', 'clear'],
+      ['z2', 'against', 'holds 3 buildings'],
+    ]);
+    // a spot that says nothing of it lays it plain
+    expect(layoutShapes(SPOT, PATCHES).tags.at(-1)).toMatchObject({ id: 'z2', state: 'plain', label: 'second empty patch' });
+  });
+
+  it('hatches an outline with lines inside it, cut at its edges', () => {
+    const square = [
+      { lat: 45, lon: 6 },
+      { lat: 45, lon: 6.001 },
+      { lat: 45.001, lon: 6.001 },
+      { lat: 45.001, lon: 6 },
+    ];
+    const lines = hatchLines(square, 4);
+    expect(lines).toHaveLength(4);
+    for (const [a, b] of lines) {
+      for (const point of [a, b]) {
+        expect(point.lat).toBeGreaterThanOrEqual(45 - 1e-9);
+        expect(point.lat).toBeLessThanOrEqual(45.001 + 1e-9);
+        expect(point.lon).toBeGreaterThanOrEqual(6 - 1e-9);
+        expect(point.lon).toBeLessThanOrEqual(6.001 + 1e-9);
+      }
+      // at 45° on the ground
+      close(Math.abs(azimuthTo(a, b) % 90), 45, 0.5);
+    }
+    expect(hatchLines(square.slice(0, 2))).toEqual([]);
   });
 });

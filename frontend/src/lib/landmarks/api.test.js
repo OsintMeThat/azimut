@@ -80,6 +80,9 @@ describe('the routes', () => {
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/overpass/cancel', { run: 'all' });
     await api.score({ prepared: 'p1', area: [], clues: [] });
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/score', { prepared: 'p1', area: [], clues: [] });
+    // a click on the heat from above is read with the search's own body
+    await api.aboveAt({ prepared: 'p1', area: [], pattern: {}, lat: 13.17, lon: 43.8 });
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/above/at', { prepared: 'p1', area: [], pattern: {}, lat: 13.17, lon: 43.8 });
     // a script's eye: in a body, as a query outgrows a URL; a filter's in the query string
     await api.features('p1', { query: 'nwr[shop]({{bbox}});out;' });
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/features/p1', { query: 'nwr[shop]({{bbox}});out;' });

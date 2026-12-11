@@ -136,6 +136,8 @@ export function createLandmarksApi(api = http) {
     score: (body) => api.post('/api/landmarks/score', body),
     /** Searches a frame seen from above over a loaded area (`{ prepared, area, pattern }`): the above Result, its `view` said. */
     above: (body) => api.post('/api/landmarks/above', body),
+    /** Reads the frame from above where the analyst clicked on the heat (the search's body and `{ lat, lon }`): one spot, `here` the point. */
+    aboveAt: (body) => api.post('/api/landmarks/above/at', body),
     /** Searches a loaded area for things that stand together (`{ prepared, area, items, radius_m, pairs? }`): a Result as a score's. */
     pattern: (body) => api.post('/api/landmarks/pattern', body),
     /** What a case picture's file says for a search from above (a drone's original): `{ suggest, … }`, `{}` when nothing. No network. */

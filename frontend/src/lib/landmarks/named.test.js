@@ -18,6 +18,8 @@ describe('what a thing is named by', () => {
 
   it('names a row by its tag, its filter or its script, shortened', () => {
     expect(itemName({ kind: 'tower' }, 'Tower')).toBe('Tower');
+    // a patch traced empty by what it rules out
+    expect([itemName({ kind: 'empty' }, 'Nothing here'), itemName({ kind: 'empty', none: 'roads' }), itemName({ kind: 'empty', none: 'both' })]).toEqual(['No building here', 'No road here', 'Nothing here']);
     expect(itemName({ filter: '[building][height>20]' }, 'Buildings')).toBe('[building][height>20]');
     expect(itemName({ query: '[out:json];\nnwr["amenity"="place_of_worship"]({{bbox}});\nout center;' })).toBe('Script: nwr["amenity"="place_of_w…');
     expect(shortText('a'.repeat(40), 10)).toBe('aaaaaaaaa…');

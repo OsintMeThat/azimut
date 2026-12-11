@@ -4,8 +4,10 @@ A drone frame is made from the map itself at a real place: its roads (and, in a 
 traced as an analyst would, by hand. The map is then made as poor as it is where the owner works: it
 lacks a share of the tracks and minor roads the frame shows (`thin`), its roads stand a few metres off
 (`offset`), only a third of the frame is traced (`partial`), the roads are traced with a wrong width
-(`widths`), the search covers a big area (`big`). Each case says where the truth ranks, how many places
-tie above it, how long the search took and how much memory it took at its peak.
+(`widths`), the search covers a big area (`big`). The `-empty` variants trace too a patch or two of the
+frame where the ground holds no building (and no road, when it holds none either) as Nothing here. Each case
+says where the truth ranks, how many places tie above it, how long the search took and how much memory it
+took at its peak.
 
 Offline by default: the map is read from the tile cache under `--home` (an AZIMUT_HOME of its own,
 never the analyst's workspace), the network refused. `--fetch` lets the app's own readers fill it
@@ -320,11 +322,76 @@ def _hand(uv: np.ndarray, rng: np.random.Generator, jitter: float, wobble: float
     return uv + (rng.normal(0, jitter, (n, 2)) + slow) * aspect
 
 
+def _to_ground(cam: Any, frame: Frame, uv: np.ndarray) -> np.ndarray:
+    """Frame shares back to metres on the ground (`_to_frame` undone)."""
+    x, y = (cam.rectify(np.asarray(uv, dtype=np.float64).reshape(-1, 2)) * frame.k).T
+    t = math.radians(frame.turn)
+    return frame.centre + np.stack([x * math.cos(t) + y * math.sin(t), -x * math.sin(t) + y * math.cos(t)], axis=1)
+
+
+#: A patch traced empty stands this far (metres) from every building and road the ground holds, its sides
+#: these shares of the frame's width, at most EMPTY_MOST of them.
+EMPTY_CLEAR_M = 8.0
+EMPTY_SIDES = (0.22, 0.16, 0.11)
+EMPTY_MOST = 2
+
+
+def empty_patches(above: Any, cam: Any, frame: Frame, roads: list[Road], stack: Any,
+                  rng: np.random.Generator) -> list[Any]:
+    """Patches of the frame where the ground holds no building (and, where it holds no road either, neither),
+    as an analyst traces Nothing here: squares of the frame, the largest first, kept apart, a little off."""
+    reach = 2.5 * frame.k * FRAME[0]
+    homes = [np.asarray(f, dtype=np.float64).reshape(-1, 2) for f in stack.footprints]
+    homes = [h for h in homes if len(h) and np.hypot(*(h.mean(axis=0) - frame.centre)) < reach]
+    home_pts = np.concatenate(homes) if homes else np.zeros((0, 2))
+    lines = [_sampled(r.points, 4.0) for r in roads if np.hypot(*(r.points - frame.centre).T).min() < reach]
+    road_pts = np.concatenate(lines) if lines else np.zeros((0, 2))
+    aspect = FRAME[0] / FRAME[1]
+    out: list[Any] = []
+    taken: list[tuple[float, float, float]] = []
+    for side in EMPTY_SIDES:
+        half_u, half_v = side / 2, side * aspect / 2
+        spots = [(u, v) for u in np.arange(0.12, 0.89, 0.04) for v in np.arange(0.12, 0.89, 0.04)
+                 if half_u <= u <= 1 - half_u and half_v <= v <= 1 - half_v]
+        rng.shuffle(spots)
+        for u, v in spots:
+            if len(out) >= EMPTY_MOST:
+                return out
+            if any(abs(u - tu) < (half_u + th) and abs(v - tv) < (half_v + th * aspect) for tu, tv, th in taken):
+                continue
+            uv = np.array([[u - half_u, v - half_v], [u + half_u, v - half_v], [u + half_u, v + half_v],
+                           [u - half_u, v + half_v]])
+            ring = _to_ground(cam, frame, uv)
+            if not np.isfinite(ring).all():
+                continue
+
+            def near(points: np.ndarray) -> bool:
+                if not len(points):
+                    return False
+                lo, hi = ring.min(axis=0) - EMPTY_CLEAR_M, ring.max(axis=0) + EMPTY_CLEAR_M
+                some = points[((points >= lo) & (points <= hi)).all(axis=1)]
+                if not len(some):
+                    return False
+                inside = above.above_match._inside(some, ring)
+                return bool(inside.any() or (above.above_match._edge_gaps(some, ring) <= EMPTY_CLEAR_M).any())
+
+            if near(home_pts):
+                continue
+            none = "buildings" if near(road_pts) else "both"
+            traced = uv + rng.normal(0, 0.004, uv.shape)
+            out.append(above.Element(id=f"z{len(out)}", kind="empty", shape="polygon",
+                                     points=tuple(map(tuple, traced)), none=none))
+            taken.append((u, v, half_u))
+    return out
+
+
 def trace(above: Any, cam: Any, frame: Frame, roads: list[Road], stack: Any, rng: np.random.Generator, *,
           hand: tuple[float, float] = (0.003, 0.008), third: bool = False, width_wrong: float | None = None,
-          houses: int | None = None, everything: bool = False) -> list[Any]:
+          houses: int | None = None, everything: bool = False,
+          empty: np.random.Generator | None = None) -> list[Any]:
     """The frame's roads (and houses) as an analyst traces them, from the whole map (the ground shows what
-    the map lacks too)."""
+    the map lacks too); with `empty` (its own randomness, so the rest is traced alike), a patch or two where
+    the ground holds nothing (`empty_patches`)."""
     def ok(uv: np.ndarray) -> np.ndarray:
         return np.isfinite(uv).all(axis=1) & (uv >= -0.01).all(axis=1) & (uv <= 1.01).all(axis=1)
 
@@ -400,6 +467,8 @@ def trace(above: Any, cam: Any, frame: Frame, roads: list[Road], stack: Any, rng
                 continue
             out.append(above.Element(id=f"h{taken}", kind="buildings", shape="polygon", points=tuple(map(tuple, uv))))
             taken += 1
+    if empty is not None and getattr(above, "EMPTY", None):
+        out += empty_patches(above, cam, frame, roads, stack, empty)
     return out
 
 
@@ -431,6 +500,8 @@ class Case:
     #: The frame was taken zoomed in, this many degrees wide, from as high as that makes it; its height said,
     #: its lens not (straight down frames only: the ground they show is the same).
     zoom_deg: float | None = None
+    #: A patch or two traced where the ground holds nothing (Nothing here), where the engine has it.
+    empty: bool = False
     notes: list[str] = field(default_factory=list)
 
 
@@ -466,7 +537,16 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "big-thin50": {"thin": 0.5, "area": "big"},
     "big-reality": {"thin": 0.5, "offset": 10.0, "third": True, "area": "big"},
     "big-ground-seen": {"ground": True, "detected": True, "area": "big"},
+    # a patch or two of the frame traced as holding nothing, where the ground holds nothing
+    "empty": {"empty": True},
+    "thin50-empty": {"thin": 0.5, "empty": True},
+    "decoy-empty": {"area": "decoy", "empty": True},
 }
+#: An `-empty` variant is its base variant's case, traced alike over the same area, its patches added.
+def base_variant(variant: str) -> str:
+    return "clean" if variant == "empty" else variant.removesuffix("-empty")
+
+
 #: The V2 set: undegraded, each frame with its roads and houses, its houses alone, its roads and four houses.
 V2_VARIANTS: dict[str, dict[str, Any]] = {"roads+houses": {}, "houses": {"roads": False}, "roads+4": {"houses": 4}}
 
@@ -552,7 +632,8 @@ def judge(stack: Any, result: dict[str, Any], frame: Frame) -> dict[str, Any]:
             "err_m": round(math.hypot(float(x) - frame.centre[0], float(y) - frame.centre[1]), 1),
             "turn_err": round(abs((spot["turn"] - frame.turn + 180.0) % 360.0 - 180.0), 1),
             "scale_err": round(spot["metres_per_px"] / frame.k - 1, 3),
-            "truth": {k: spot.get(k) for k in ("found", "against", "unknown", "of", "score")},
+            "truth": {k: spot.get(k) for k in ("found", "against", "unknown", "of", "score", "against_more")},
+            "truth_empty": [zone.get("state") for zone in spot.get("empty", [])],
             "ties_above": sum(1 for s in spots[:truth] if (s["against"], s["found"]) == level),
         })
     return out
@@ -642,7 +723,8 @@ def run_case(above: Any, g: Any, stack: Any, area: list[tuple[float, float]], ca
     pattern = above.Pattern(FRAME[0], FRAME[1], tuple(elements), view=frame.view,
                             tilt_deg=frame.tilt if frame.view == "oblique" else None, lens=lens, **kw)
     row: dict[str, Any] = {"case": case.name, "frame": frame.name, "kind": frame.kind, "view": frame.view,
-                           "elements": len(elements), "area": case.area}
+                           "elements": len(elements), "area": case.area,
+                           "empty": [e.none for e in elements if e.kind == "empty"]}
     started = time.monotonic()
     seen = Stages(above) if stages else None
     try:
@@ -778,12 +860,15 @@ def main(argv: list[str] | None = None) -> int:
                 spec = dict(variants[variant])
                 roads_traced = spec.pop("roads", True)
                 case = Case(name, frame, **spec)
-                case_rng = np.random.default_rng([args.seed, zlib.crc32(name.encode())])
+                # an -empty variant is traced and searched as its base, its patches added
+                same = f"{frame.name}/{base_variant(variant)}"
+                case_rng = np.random.default_rng([args.seed, zlib.crc32(same.encode())])
+                empty_rng = np.random.default_rng([args.seed, zlib.crc32(name.encode()), 7]) if case.empty else None
                 cam = camera_for(above, frame)
                 shown = roads + [Road("track", line) for line, _ in seen] if case.ground else roads
                 elements = trace(above, cam, frame, shown if roads_traced else [], stack, case_rng,
                                  third=case.third, width_wrong=case.widths, houses=case.houses,
-                                 everything=case.complete)
+                                 everything=case.complete, empty=empty_rng)
                 height = frame.k * cam.f * math.cos(cam.tilt)
                 key = (case.thin, case.offset, case.detected, case.ground)
                 if key not in made:

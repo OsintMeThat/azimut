@@ -1176,6 +1176,8 @@
       <svg class="lm-marks" {width} {height} aria-hidden="true">
         <defs>
           <clipPath id="{uid}-clip"><rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} /></clipPath>
+          <!-- an outline traced as empty (Nothing here) is hatched: never read as a thing -->
+          <pattern id="{uid}-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="lm-hatch" x1="0" y1="0" x2="0" y2="8" /></pattern>
         </defs>
 
         <!-- the horizon: a thin solid line named at its right end, apart from the dashed road edges;
@@ -1221,7 +1223,7 @@
         <g clip-path="url(#{uid}-clip)">
           {#each drawn as one (one.clue.id)}
             {@const on = one.clue.id === search.focus}
-            <g class="lm-drawn" class:on class:off={one.clue.off} class:plan={one.from === 'plan'} class:sky={one.sky} style:--kind={one.kind?.colour}>
+            <g class="lm-drawn" class:on class:off={one.clue.off} class:plan={one.from === 'plan'} class:sky={one.sky} class:empty={one.clue.kind === 'empty'} style:--kind={one.kind?.colour}>
               {#each one.surface?.fill ?? [] as piece, index (index)}
                 <polygon class="lm-road-surface" points={line(piece.pts)} />
               {/each}
@@ -1241,7 +1243,7 @@
               {:else if one.from === 'photo'}
                 {#if one.form === 'polygon'}
                   <polygon class="lm-drawn-under" points={line(one.pts)} />
-                  <polygon class="lm-drawn-shape fill" data-clue={one.clue.id} points={line(one.pts)} />
+                  <polygon class="lm-drawn-shape fill" data-clue={one.clue.id} points={line(one.pts)} style:fill={one.clue.kind === 'empty' ? `url(#${uid}-hatch)` : null} />
                 {:else}
                   {#if one.band > 2}
                     <polyline class="lm-band" points={line(one.pts)} stroke-width={one.band} />
@@ -1687,6 +1689,13 @@
   }
   .lm-drawn.off .lm-drawn-shape {
     stroke-dasharray: 5 5;
+  }
+  .lm-drawn.empty .lm-drawn-shape {
+    stroke-dasharray: 6 4;
+  }
+  .lm-hatch {
+    stroke: rgba(201, 206, 214, 0.6);
+    stroke-width: 1.5;
   }
   .lm-drawn-hit {
     fill: none;
