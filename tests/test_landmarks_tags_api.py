@@ -142,6 +142,29 @@ def test_the_map_shows_a_kind_or_a_tag(client, loaded):
     assert client.get("/api/landmarks/features/nowhere", params={"kind": "road"}).status_code == 409
 
 
+def test_the_map_shows_what_meets_its_view_whole_the_nearest_its_middle_first(client, loaded, monkeypatch):
+    url = f"/api/landmarks/features/{loaded}"
+    whole = client.get(url, params={"kind": "road"}).json()
+    assert "in_view" not in whole and whole["count"] >= 2
+    # the whole area in view: every road meeting it, counted apart from those the far ring holds round it
+    seen = client.get(url, params={"kind": "road", "view": "13.6,44.0,13.61,44.01"}).json()
+    assert 0 < seen["in_view"] == len(seen["features"]) <= seen["count"] == whole["count"]
+    assert seen["view"] == [13.6, 44.0, 13.61, 44.01] and not seen["truncated"]
+    # far off the area: nothing to draw, all of them still counted
+    away = client.get(url, params={"kind": "road", "view": "10.0,40.0,10.01,40.01"}).json()
+    assert away["features"] == [] and away["in_view"] == 0 and away["count"] == whole["count"]
+    assert not away["truncated"]
+    # more in view than may be drawn: the nearest the view's middle, cut and said
+    features.forget()
+    monkeypatch.setattr(features, "FEATURES_MAX", 1)
+    cut = client.get(url, params={"kind": "road", "view": "13.6,44.0,13.61,44.01"}).json()
+    assert len(cut["features"]) == 1 and cut["truncated"] and cut["in_view"] == seen["in_view"]
+    for view in ("13.6,44.0,13.61", "13.61,44.0,13.6,44.01", "91,0,92,1", "13.6,44.01,13.61,44.0", "a,b,c,d"):
+        assert client.get(url, params={"kind": "road", "view": view}).status_code == 422, view
+    query = client.post(url, json={"query": "way[highway];", "view": "13.61,44.0,13.6,44.01"})
+    assert query.status_code == 422
+
+
 def test_the_pack_routes_read_nothing_unasked_and_refuse_at_the_edge(client, monkeypatch):
     pack.forget()
 

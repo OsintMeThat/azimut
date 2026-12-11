@@ -20,11 +20,16 @@ export function cleanSeen(answer) {
     (one) => /^(Multi)?LineString$/.test(one?.geometry?.type ?? '') && Array.isArray(one.geometry.coordinates)
   );
   const count = Number(answer?.count);
+  const viewed = Number(answer?.in_view);
+  // read for the part of the area the map shows: cut only where more meet it than came
+  const inView = Number.isFinite(viewed) && viewed >= features.length ? Math.round(viewed) : null;
+  const most = inView ?? count;
   const credits = Array.isArray(answer?.credits) ? answer.credits.filter((one) => typeof one === 'string' && one) : [];
   return {
     features,
     total: Number.isFinite(count) && count >= features.length ? Math.round(count) : features.length,
-    truncated: Boolean(answer?.truncated) || (Number.isFinite(count) && count > features.length),
+    inView,
+    truncated: Boolean(answer?.truncated) || (Number.isFinite(most) && most > features.length),
     credits,
   };
 }
@@ -41,8 +46,18 @@ export function seenShapes(features) {
 }
 
 /** The legend's line: "Roads seen from space · 1,240 in the area · first 20,000 shown · Road detections © Microsoft (ODbL)". */
-export function seenLegend({ total, features, truncated, credits }) {
+export function seenLegend({ total, inView = null, features, truncated, credits }) {
   const count = `${total.toLocaleString('en-US')} in the area`;
-  const cut = truncated ? `first ${features.length.toLocaleString('en-US')} shown` : '';
+  const shown = features.length.toLocaleString('en-US');
+  const cut =
+    inView === null
+      ? truncated
+        ? `first ${shown} shown`
+        : ''
+      : inView === 0
+        ? 'none in view'
+        : truncated
+          ? `the ${shown} nearest the middle of ${inView.toLocaleString('en-US')} in view: zoom in for all`
+          : `${inView.toLocaleString('en-US')} in view`;
   return ['Roads seen from space', count, cut, credits.join('; ')].filter(Boolean).join(' · ');
 }

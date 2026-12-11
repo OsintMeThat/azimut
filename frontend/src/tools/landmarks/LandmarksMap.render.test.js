@@ -516,6 +516,23 @@ describe('the base map and the layers', () => {
   });
 });
 
+describe('the map data on show', () => {
+  it('names a clue’s eye on a line of its own, and folds the Map data layers into one line of who drew them and what is cut', () => {
+    const done = (over) => ({ status: 'done', features: [], inView: null, truncated: false, note: '', ...over });
+    show({
+      area: AREA,
+      features: [
+        { key: 'kind:road', kind: 'road', ids: ['c1'], data: done({ total: 3, source: 'OpenStreetMap tiles' }) },
+        { key: 'kind:buildings', kind: 'buildings', ids: [], data: done({ total: 900, inView: 30, truncated: true, source: 'Overture, OpenStreetMap tiles' }) },
+        { key: 'kind:trees', kind: 'trees', ids: [], data: done({ total: 12, source: 'OpenStreetMap and ESA WorldCover, as the engine’s cells' }) },
+      ],
+    });
+    expect(text()).toContain('Roads · 3 in the area · OpenStreetMap tiles');
+    expect(text()).toContain('Layers · OpenStreetMap, Overture, ESA WorldCover · zoom in to see all the buildings');
+    expect(text()).not.toContain('Buildings · 900 in the area');
+  });
+});
+
 describe('the roads seen from space', () => {
   const asked = () => api.get.mock.calls.filter(([path]) => path.startsWith('/api/landmarks/seen/'));
   const eye = () => document.querySelector('button.eye[aria-label="Roads seen from space"]');
@@ -525,7 +542,8 @@ describe('the roads seen from space', () => {
   };
 
   it('are read once the area’s data is in, never before, and drawn dashed under the eyes with their credits', async () => {
-    const props = showLive({ area: AREA, prepared: { id: 'p1', state: 'running', tiles: 4 } });
+    const onseen = vi.fn((on) => (props.seenOn = on));
+    const props = showLive({ area: AREA, prepared: { id: 'p1', state: 'running', tiles: 4 }, onseen });
     expect(asked()).toHaveLength(0);
     props.prepared = { id: 'p1', state: 'done', tiles: 4 };
     flushSync();
@@ -533,13 +551,37 @@ describe('the roads seen from space', () => {
     expect(asked()).toHaveLength(1);
     expect(held(FEATURES)[0].style).toMatchObject({ dash: [4, 3], strokeWidth: 2.4 });
     expect(text()).toContain('Roads seen from space · 1 in the area · Road detections © Microsoft (ODbL)');
-    // their row in the Layers menu, on while the area holds some, off on a press
+    // their row in the Layers menu, on while the area holds some, off on a press: the switch is the store's
     openMenu();
     expect(eye().getAttribute('aria-pressed')).toBe('true');
     eye().click();
     flushSync();
+    expect(onseen).toHaveBeenLastCalledWith(false);
     expect(ids(FEATURES)).toEqual([]);
     expect(text()).not.toContain('Roads seen from space · 1 in the area');
+  });
+
+  it('tell the store where the map looks each time it settles, and, too many to draw at once, are read for that view', async () => {
+    const VIEW = '44.97,5.96,45.03,6.04';
+    api.get.mockImplementation(async (path) =>
+      path === '/api/landmarks/seen/p1'
+        ? { ...SEEN, count: 900, truncated: true }
+        : path === `/api/landmarks/seen/p1?view=${VIEW}`
+          ? { ...SEEN, count: 900, in_view: 1, truncated: false }
+          : (ANSWERS[path] ?? {})
+    );
+    try {
+      const onview = vi.fn();
+      showLive({ area: AREA, prepared: { id: 'p1', state: 'done', tiles: 4 }, onview });
+      await vi.waitFor(() => expect(onview).toHaveBeenCalledWith({ south: 44.97, north: 45.03, west: 5.96, east: 6.04 }));
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith(`/api/landmarks/seen/p1?view=${VIEW}`));
+      await vi.waitFor(() => expect(text()).toContain('Roads seen from space · 900 in the area · 1 in view'));
+      const calls = onview.mock.calls.length;
+      engine.handlers['view-settled']();
+      expect(onview).toHaveBeenCalledTimes(calls + 1);
+    } finally {
+      api.get.mockImplementation(async (path) => ANSWERS[path] ?? {});
+    }
   });
 
   it('stay listed and locked before an area’s data is in, and draw nothing of another loading', async () => {

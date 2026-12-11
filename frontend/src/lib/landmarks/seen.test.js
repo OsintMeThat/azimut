@@ -21,7 +21,12 @@ describe('roads seen from space', () => {
     const read = cleanSeen(ANSWER);
     expect(read.features).toHaveLength(2);
     expect(read).toMatchObject({ total: 31250, truncated: true, credits: ['Roads detected by Meta from Maxar imagery (MIT)', 'Road detections © Microsoft (ODbL)'] });
-    expect(cleanSeen(null)).toEqual({ features: [], total: 0, truncated: false, credits: [] });
+    expect(cleanSeen(null)).toEqual({ features: [], total: 0, inView: null, truncated: false, credits: [] });
+    // read for the part of the area the map shows: cut only where more meet it than came
+    const viewed = cleanSeen({ ...ANSWER, in_view: 2, truncated: false });
+    expect(viewed).toMatchObject({ total: 31250, inView: 2, truncated: false });
+    expect(seenLegend({ ...viewed, credits: [] })).toBe('Roads seen from space · 31,250 in the area · 2 in view');
+    expect(seenLegend({ ...cleanSeen({ ...ANSWER, in_view: 0, features: [], truncated: false }), credits: [] })).toBe('Roads seen from space · 31,250 in the area · none in view');
   });
 
   it('are drawn dashed in a colour of their own, bolder where both detectors saw them, and claim no click', () => {

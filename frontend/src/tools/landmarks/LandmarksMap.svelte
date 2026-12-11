@@ -100,9 +100,9 @@
   } from '../../lib/landmarks/laid.js';
   import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
   import { crowded, nearKey, picked, spotKey } from '../../lib/landmarks/spots.js';
-  import { createLandmarksApi, LOADED, loadingEnded } from '../../lib/landmarks/api.js';
+  import { createLandmarksApi, LOADED, loadingEnded, viewParam } from '../../lib/landmarks/api.js';
   import { cleanSeen, SEEN_COLOUR, seenLegend, seenShapes } from '../../lib/landmarks/seen.js';
-  import { cleanFeatures, featureShapes, legendText } from '../../lib/landmarks/features.js';
+  import { cleanFeatures, featureShapes, layersLegend, legendText } from '../../lib/landmarks/features.js';
   import { roadsUnder } from '../../lib/landmarks/above/roadsNear.js';
   import { styledShapes } from '../../lib/landmarks/overpass.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
@@ -158,6 +158,12 @@
      * and no other map tab has looked anywhere.
      */
     lastArea = [],
+    /** Whether the roads seen from space are asked on the map (the store's `seenOn`): null follows the default, on once the area holds some. */
+    seenOn = null,
+    /** Called with the switch the Layers menu turned the roads seen from space to. */
+    onseen = null,
+    /** Called with the part of the area the map shows, `{ south, west, north, east }`, each time it settles. */
+    onview = null,
   } = $props();
 
   /** The area's colour, Find's. */
@@ -534,6 +540,8 @@
 
   /** The layers the eyes ask for, each in its clue's colour. */
   const featureLayers = $derived((features ?? []).map((layer) => ({ ...layer, colour: kindColour(layer.kind) })));
+  /** Those shown from the Map data list alone, no clue's eye on them: folded into one legend line. */
+  const listedLayers = $derived(featureLayers.filter((layer) => !layer.ids?.length));
 
   $effect(() => {
     const list = featureLayers;
@@ -550,15 +558,15 @@
   // -- the roads seen from space ---------------------------------------------------------
 
   const landmarksApi = createLandmarksApi(api);
+  /** How long the map rests on a view before the roads too many to draw at once are read for it. */
+  const SEEN_VIEW_MS = 300;
   /** What the loaded area holds of them (`lib/landmarks/seen.js`), with the loading it was read for. */
   let seen = $state.raw(null);
-  /** Their switch: null follows the default, on once the area holds some. */
-  let seenAsked = $state(null);
-  /** The answer for the area loaded now, or null while none is. */
   /** The loading the roads are read for: the one the search reads, kept while another loads. */
   const seenFrom = $derived(loadedId ?? (prepared && LOADED.has(prepared.state) ? prepared.id : null));
+  /** The answer for the area loaded now, or null while none is. */
   const seenHere = $derived(seen && seen.id === seenFrom ? seen : null);
-  const seenShown = $derived(Boolean(seenHere?.total) && (seenAsked ?? true));
+  const seenShown = $derived(Boolean(seenHere?.total) && (seenOn ?? true));
 
   // read once the area's data is in, and again once more of it is: never before, when the route has nothing
   let seenFor = '';
@@ -571,15 +579,48 @@
     untrack(() => readSeen(id, key));
   });
 
-  async function readSeen(id, key) {
+  /** Each read, numbered: only the last one asked is kept, a view read late never covering a newer one. */
+  let seenAsks = 0;
+  async function readSeen(id, key, view = null) {
+    const mine = ++seenAsks;
     let answer = null;
     try {
-      answer = await landmarksApi.seen(id);
+      answer = await landmarksApi.seen(id, view);
     } catch {
-      // the area went before the answer came, or the route failed: none to draw
+      // the area went before the answer came, or the route failed: what was drawn stays for a view, none else
+      if (view) return;
     }
-    if (seenFor === key) seen = { id, ...cleanSeen(answer) };
+    if (seenFor !== key || mine !== seenAsks) return;
+    const read = cleanSeen(answer);
+    // too many to draw over the whole area: read for what the map shows from then on
+    seen = { id, ...read, dense: Boolean(view) || read.truncated, view: view ? viewParam(view) : null };
   }
+
+  /** The part of the area the map shows, once it settles. */
+  let viewBox = $state.raw(null);
+  $effect(() => {
+    if (!engine || !ready) return;
+    const read = () => {
+      const box = engine.viewBounds?.();
+      if (!box) return;
+      viewBox = box;
+      onview?.(box);
+    };
+    untrack(read);
+    return engine.on('view-settled', read);
+  });
+
+  // the roads too many to draw at once follow the view, a moment after the map rests
+  $effect(() => {
+    const here = seenHere;
+    const box = viewBox;
+    if (!seenShown || !here?.dense || !box) return;
+    const at = viewParam(box);
+    if (!at || at === here.view) return;
+    const key = seenFor;
+    const timer = setTimeout(() => readSeen(here.id, key, box), SEEN_VIEW_MS);
+    return () => clearTimeout(timer);
+  });
 
   const seenRow = $derived({
     id: 'seen-roads',
@@ -593,7 +634,7 @@
     detail: seenHere ? seenHere.total.toLocaleString('en-US') : '',
     on: seenShown,
     disabled: !seenHere?.total,
-    toggle: () => (seenAsked = !seenShown),
+    toggle: () => onseen?.(!seenShown),
   });
 
   // -- the area ----------------------------------------------------------------------
@@ -1377,11 +1418,15 @@
     {#if reading}
       <p class="lm-note mono" aria-live="off">{reading}</p>
     {/if}
-    {#each featureLayers as layer (layer.key)}
+    {#each featureLayers.filter((layer) => layer.ids?.length) as layer (layer.key)}
       <p class="lm-note lm-shown" role="status">
         <i style:background={layer.colour} aria-hidden="true"></i>{legendText(layer)}
       </p>
     {/each}
+    {#if listedLayers.length}
+      <!-- the layers shown from the Map data list: their rows say each one; here, who drew them and what is cut -->
+      <p class="lm-note lm-shown" role="status">{layersLegend(listedLayers)}</p>
+    {/if}
     {#if pickedRoadsCut}
       <p class="lm-note" role="status">The map’s roads round the spot: the area holds more than are read, so some may be missing</p>
     {/if}

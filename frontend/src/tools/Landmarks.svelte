@@ -530,6 +530,9 @@
         features={lm.featureLayers}
         script={lm.scriptResult}
         lastArea={lm.lastArea}
+        seenOn={lm.seenOn}
+        onseen={(on) => lm.setSeen(on)}
+        onview={(box) => lm.setMapView(box)}
       />
       <button
         type="button"

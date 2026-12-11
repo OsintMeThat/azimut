@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { areaJson, areaPoints, areaProblem, createLandmarksApi, frameBlob, landmarksApi, loadingEnded, needsSignature } from './api.js';
+import { areaJson, areaPoints, areaProblem, cleanView, createLandmarksApi, frameBlob, landmarksApi, loadingEnded, needsSignature, viewParam } from './api.js';
 
 const AREA = [
   { lat: 48.1234567, lon: 2.5 },
@@ -44,6 +44,8 @@ describe('what an area is loaded for', () => {
     const pattern = { items: [{ id: 'p1', kind: 'worship' }], radius_m: 500 };
     expect(needsSignature({ pattern })).toEqual({ items: [['worship', '']], radius: 500, pairs: [] });
     expect(needsSignature({ kinds: ['water', 'road'] })).toEqual({ kinds: ['road', 'water'] });
+    // the kinds the layers show beside the clues or a pattern's things move the load as well
+    expect(needsSignature({ pattern, kinds: ['trees'] })).toEqual({ items: [['worship', '']], radius: 500, pairs: [], shown: ['trees'] });
     // from above: the kinds and what names each element, never where it lies on the frame
     const track = { id: 'e1', kind: 'road', tag: 'highway=track', shape: { kind: 'line', points: [[0, 0], [1, 1]] } };
     const elements = (list) => JSON.stringify(needsSignature({ kinds: ['road'], elements: list }));
@@ -85,6 +87,25 @@ describe('the routes', () => {
     expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/features/p1?filter=%5Bshop%5D');
     await api.coverage('p1');
     expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/coverage/p1');
+    // the part of the area the map shows, for a kind too many to draw at once and for the roads seen from space
+    const view = { south: 13.5, west: 44.0, north: 13.5123456789, east: 44.02 };
+    await api.features('p1', { kind: 'buildings' }, view);
+    expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/features/p1?kind=buildings&view=13.5%2C44%2C13.512346%2C44.02');
+    await api.features('p1', { query: 'nwr[shop];out;' }, view);
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/features/p1', { query: 'nwr[shop];out;', view: '13.5,44,13.512346,44.02' });
+    await api.seen('p1', view);
+    expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/seen/p1?view=13.5,44,13.512346,44.02');
+    // a view that is no box is left out of the ask
+    await api.seen('p1', { south: 1, west: 2, north: 1, east: 3 });
+    expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/seen/p1');
+  });
+
+  it('read the map’s view as a box on the earth, or none', () => {
+    expect(cleanView({ south: -95, west: -200, north: 10, east: 20 })).toEqual({ south: -90, west: -180, north: 10, east: 20 });
+    expect(cleanView({ south: 10, west: 0, north: 5, east: 1 })).toBeNull();
+    expect(cleanView({ south: 1, west: 0, north: 2 })).toBeNull();
+    expect(viewParam(null)).toBeNull();
+    expect(viewParam({ south: 1.0000004, west: 2, north: 3, east: 4 })).toBe('1,2,3,4');
   });
 
   it('keep, read and delete a case’s searches by name', async () => {

@@ -1429,7 +1429,7 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     state.toggleEye('c1');
     expect(state.eyes).toEqual(['c1']);
     await vi.advanceTimersByTimeAsync(0);
-    expect(features).toHaveBeenCalledWith('p1', { kind: 'tower' });
+    expect(features).toHaveBeenCalledWith('p1', { kind: 'tower' }, null);
     expect(state.featureLayers[0]).toMatchObject({ key: 'kind:tower', kind: 'tower', data: { status: 'done', total: 3, truncated: true, source: 'OpenStreetMap' } });
     // a second clue of the same kind shares the layer; asked again, nothing is read again
     state.addClue('tower', { click: { u: 0.6, v: 0.4 } });
@@ -1440,14 +1440,14 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     // a tag asks for its own
     state.updateClue('c2', { tag: 'man_made=water_tower' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(features).toHaveBeenLastCalledWith('p1', { tag: 'man_made=water_tower' });
+    expect(features).toHaveBeenLastCalledWith('p1', { tag: 'man_made=water_tower' }, null);
     // a filter and a script ask for theirs, the script in a body
     state.updateClue('c2', { filter: '[man_made=mast]' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(features).toHaveBeenLastCalledWith('p1', { filter: '[man_made=mast]' });
+    expect(features).toHaveBeenLastCalledWith('p1', { filter: '[man_made=mast]' }, null);
     state.updateClue('c2', { query: 'nwr[man_made=mast]({{bbox}});out;' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(features).toHaveBeenLastCalledWith('p1', { query: 'nwr[man_made=mast]({{bbox}});out;' });
+    expect(features).toHaveBeenLastCalledWith('p1', { query: 'nwr[man_made=mast]({{bbox}});out;' }, null);
     expect(state.featureLayers.find((one) => one.query)).toMatchObject({ key: 'query:nwr[man_made=mast]({{bbox}});out;', data: { status: 'done' } });
     state.updateClue('c2', { tag: 'man_made=water_tower' });
     await vi.advanceTimersByTimeAsync(0);
@@ -1458,10 +1458,90 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     api.prepare.mockResolvedValueOnce({ id: 'p2', state: 'running', tiles: 4, done: 0, megabytes: 38, missing: [] });
     await state.prepare();
     await vi.advanceTimersByTimeAsync(POLL_MS);
-    expect(features).toHaveBeenCalledWith('p2', { kind: 'tower' });
+    expect(features).toHaveBeenCalledWith('p2', { kind: 'tower' }, null);
     state.toggleEye('c1');
     state.toggleEye('c2');
     expect(state.featureLayers).toEqual([]);
+  });
+
+  it('shows any kind the map may hold from the Map data layers, a kind too many to draw at once read where the map looks', async () => {
+    const VIEW = { south: 48.1, west: 2.5, north: 48.12, east: 2.52 };
+    const point = (lon) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, 48.11] } });
+    const features = vi.fn(async (id, query, view) =>
+      view ? { type: 'FeatureCollection', features: [point(2.51), point(2.512)], count: 900, in_view: 2, truncated: false } : { type: 'FeatureCollection', features: [point(2.6)], count: 900, truncated: true }
+    );
+    const { state } = await loaded(fakeApi({ features }));
+    // no clue names houses: the layer shows them all the same
+    state.toggleLayer('buildings');
+    state.toggleLayer('lamp');
+    expect(state.layerKinds).toEqual(['buildings']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(features).toHaveBeenCalledWith('p1', { kind: 'buildings' }, null);
+    expect(state.featureLayers).toMatchObject([{ key: 'kind:buildings', ids: [], data: { total: 900, truncated: true } }]);
+    // too many for the whole area: read for the view the map settles on, a moment after
+    state.setMapView(VIEW);
+    expect(features).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(features).toHaveBeenLastCalledWith('p1', { kind: 'buildings' }, VIEW);
+    expect(state.featureLayers[0].data).toMatchObject({ total: 900, inView: 2, truncated: false });
+    expect(state.featureLayers[0].data.features).toHaveLength(2);
+    // the same view is not read again; another one is, what is drawn staying until it comes
+    state.setMapView({ ...VIEW });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(features).toHaveBeenCalledTimes(2);
+    const slow = held();
+    features.mockImplementationOnce(() => slow.promise);
+    state.setMapView({ ...VIEW, north: 48.13 });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(features).toHaveBeenCalledTimes(3);
+    expect(state.featureLayers[0].data.features).toHaveLength(2);
+    slow.land({ type: 'FeatureCollection', features: [point(2.51)], count: 900, in_view: 1, truncated: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.featureLayers[0].data).toMatchObject({ inView: 1 });
+    // everything at once, the roads seen from space with it, and nothing
+    state.showAllLayers(true);
+    expect(state.layerKinds).toEqual(['road', 'rail', 'water', 'buildings', 'trees', 'field', 'worship', 'tower']);
+    expect(state.seenOn).toBe(true);
+    state.showAllLayers(false);
+    expect([state.layerKinds, state.seenOn, state.featureLayers]).toEqual([[], false, []]);
+  });
+
+  it('weighs a layer’s kind the loaded data lacks for the next load, never for the search', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 } });
+    state.setArea(AREA);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    await state.prepare();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(state.complete).toBe(true);
+    state.toggleLayer('trees');
+    expect(state.layersLacking).toEqual(['trees']);
+    expect(state.featureLayers[0]).toMatchObject({ key: 'kind:trees', data: { status: 'lacking' } });
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    expect(api.estimate.mock.calls.at(-1)[1]).toMatchObject({ kinds: ['trees'] });
+    // the search still reads the tower alone, and is not held back by the layer
+    expect(state.complete).toBe(true);
+    // the search answered on the first loading
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.score).toHaveBeenCalledTimes(1);
+    expect(state.result).toBeTruthy();
+    api.prepare.mockResolvedValueOnce({ id: 'p2', state: 'running', tiles: 6, done: 0, megabytes: 12, missing: [] });
+    await state.prepare();
+    expect(api.prepare.mock.calls.at(-1)[1]).toMatchObject({ kinds: ['trees'], clues: [expect.objectContaining({ kind: 'tower' })] });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(state.loadedId).toBe('p2');
+    expect(state.layersLacking).toEqual([]);
+    // a load that only brought the layer's trees leaves the answer standing: nothing is searched again
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.score).toHaveBeenCalledTimes(1);
+    expect(state.stale).toBe(false);
+    // a change to the search is searched on the new loading
+    state.updateClue('c1', { band: 'far' });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.score).toHaveBeenCalledTimes(2);
+    expect(api.score.mock.calls.at(-1)[0].prepared).toBe('p2');
   });
 });
 

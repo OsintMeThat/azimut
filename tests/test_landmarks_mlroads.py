@@ -408,5 +408,11 @@ def test_the_map_s_layer_gives_the_roads_seen_from_space_with_their_credits(clie
         assert [round(lat, 3) for _lon, lat in feature["geometry"]["coordinates"][:1]] == [13.604]
         assert body["credits"] == [mlroads.CREDITS[mlroads.META]]
         assert set(body) == {"type", "features", "count", "truncated", "credits"}
+        # the part of the area the map shows: the road meeting it, or none far off, counted all the same
+        here = client.get(f"/api/landmarks/seen/{prepared}", params={"view": "13.6,44.0,13.61,44.01"}).json()
+        assert here["in_view"] == 1 and len(here["features"]) == 1 and here["count"] == 1
+        away = client.get(f"/api/landmarks/seen/{prepared}", params={"view": "10.0,40.0,10.01,40.01"}).json()
+        assert away["in_view"] == 0 and away["features"] == [] and away["count"] == 1 and not away["truncated"]
+        assert client.get(f"/api/landmarks/seen/{prepared}", params={"view": "1,2,3"}).status_code == 422
     finally:
         data.forget()

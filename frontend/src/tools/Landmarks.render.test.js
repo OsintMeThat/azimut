@@ -335,7 +335,7 @@ describe('Landmarks', () => {
     await settle(ESTIMATE_MS);
     await state.prepare();
     await settle(POLL_MS);
-    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'tower' });
+    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'tower' }, null);
   });
 
   it('saves with Ctrl+S while it is on screen, and leaves the keys to the tool in front', async () => {
@@ -568,8 +568,8 @@ describe('Landmarks', () => {
     expect(api.score.mock.calls.at(-1)[0].clues).toHaveLength(3);
     expect(root.querySelector('.lm-result.stale')).toBeNull();
     // the roads are still shown on the map; the building's eye says the load it waits for
-    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'road' });
-    expect(api.features).not.toHaveBeenCalledWith('p1', { kind: 'buildings' });
+    expect(api.features).toHaveBeenCalledWith('p1', { kind: 'road' }, null);
+    expect(api.features.mock.calls.some(([, query]) => query.kind === 'buildings')).toBe(false);
     expect(state.featureLayers.map((layer) => layer.data.status)).toEqual(['done', 'lacking']);
     expect(state.featureLayers[1].data.megabytes).toBe(132);
     const rows = [...root.querySelectorAll('.lm-clue')];

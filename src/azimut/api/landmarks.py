@@ -27,6 +27,7 @@ from collections import OrderedDict
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from fastapi import Path as PathParam
 import numpy as np
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator, model_validator
@@ -904,6 +905,26 @@ def tag_catalogue() -> dict[str, Any]:
 
 #: A filter as a query carries it.
 FilterQuery = Annotated[str | None, Query(alias="filter", min_length=1, max_length=filters.TEXT_MAX)]
+#: The part of the area the map shows, `south,west,north,east` in degrees: a kind too many to draw over the
+#: whole area is drawn whole there.
+VIEW_PATTERN = r"^-?\d{1,3}(\.\d{1,12})?(,-?\d{1,3}(\.\d{1,12})?){3}$"
+ViewQuery = Annotated[str | None, Query(max_length=120, pattern=VIEW_PATTERN)]
+
+
+def _geojson(found: dict[str, Any]) -> JSONResponse:
+    """A FeatureCollection sent as it is: plain lists and numbers already, so FastAPI's encoder, which walks
+    each of twenty thousand outlines again, is left out."""
+    return JSONResponse(found)
+
+
+def _view(view: str | None) -> feature_engine.View | None:
+    """A view read off the query, 422 when it is no box on the earth."""
+    if view is None:
+        return None
+    south, west, north, east = (float(part) for part in view.split(","))
+    if not feature_engine.valid_view((south, west, north, east)):
+        raise HTTPException(status_code=422, detail="A view is south, west, north, east, south of north and west of east.")
+    return south, west, north, east
 
 
 @router.get("/landmarks/tags/{prepared}")
@@ -944,17 +965,19 @@ def area_tags(prepared: Prepared, filter_text: FilterQuery = None) -> dict[str, 
 @router.get("/landmarks/features/{prepared}")
 def area_features(prepared: Prepared, kind: grid.Kind | None = None,
                   tag: Annotated[str | None, Query(max_length=200, pattern=tags.TAG_PATTERN)] = None,
-                  filter_text: FilterQuery = None) -> dict[str, Any]:
+                  filter_text: FilterQuery = None, view: ViewQuery = None) -> JSONResponse:
     """The things of a kind, holding a tag, or matching a `filter`, in a loaded area, as a GeoJSON
     FeatureCollection the map draws (`engine/landmarks/features`): read from the disk alone, the nearest
-    first, capped, with `count`, `truncated`, `source` and a `note` when there is nothing to show."""
+    first, capped, with `count`, `truncated`, `source` and a `note` when there is nothing to show; only
+    those meeting the `view` the map shows when one is given, with `in_view`."""
     if sum(asked is not None for asked in (kind, tag, filter_text)) != 1:
         raise HTTPException(status_code=422, detail="Ask for a kind, a tag or a filter.")
+    box = _view(view)
     stack = _release(prepared)
     if stack is None:
         raise HTTPException(status_code=409, detail=NOT_LOADED)
     try:
-        return feature_engine.features(prepared, stack, kind=kind, tag=tag, filter_text=filter_text)
+        return _geojson(feature_engine.features(prepared, stack, kind=kind, tag=tag, filter_text=filter_text, view=box))
     except tags.NotRead as exc:
         raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
     except ValueError as exc:
@@ -968,39 +991,43 @@ SEEN_POINTS_MAX = feature_engine.POINTS_MAX
 
 
 @router.get("/landmarks/seen/{prepared}")
-def area_seen(prepared: Prepared) -> dict[str, Any]:
+def area_seen(prepared: Prepared, view: ViewQuery = None) -> JSONResponse:
     """The roads seen from space that the map lacks over a loaded area (`engine/landmarks/mlroads`), as a
     GeoJSON FeatureCollection the map draws dashed: each with who saw it (`origin`), the nearest first,
-    capped, with `count`, `truncated` and the `credits` to show."""
+    capped, with `count`, `truncated` and the `credits` to show; only those meeting the `view` the map
+    shows when one is given, with `in_view`."""
+    box = _view(view)
     stack = _release(prepared)
     if stack is None:
         raise HTTPException(status_code=409, detail=NOT_LOADED)
     lines = stack.detected.get("road", [])
     origins = stack.detected_origin.get("road", [])
+    order = None if box is None else feature_engine.Near(stack.grid, box).lines
     found = mlroads.geojson(stack.grid, lines, origins, stack.detected_track.get("road", [False] * len(lines)),
-                            SEEN_MAX, SEEN_POINTS_MAX)
+                            SEEN_MAX, SEEN_POINTS_MAX, order)
     used = {mlroads.META if origin == mlroads.BOTH else origin for origin in origins}
     if mlroads.BOTH in origins:
         used.add(mlroads.MICROSOFT)
     found["credits"] = [mlroads.CREDITS[who] for who in (mlroads.META, mlroads.MICROSOFT) if who in used]
-    return found
+    return _geojson(found)
 
 
 class QueryThingIn(BaseModel):
     """A clue's or a Pattern item's query, for its eye on the map: in a body, since a query outgrows a URL."""
 
     query: str = Field(min_length=1, max_length=qlrun.THING_TEXT_MAX)
+    view: str | None = Field(default=None, max_length=120, pattern=VIEW_PATTERN)
 
 
 @router.post("/landmarks/features/{prepared}")
-def area_query_features(prepared: Prepared, body: QueryThingIn) -> dict[str, Any]:
+def area_query_features(prepared: Prepared, body: QueryThingIn) -> JSONResponse:
     """What a query thing gives in a loaded area, as the GeoJSON FeatureCollection `GET` gives for a filter
     (`query` set, `source` where it was read from, `note` when nothing shows and why), capped and kept alike."""
     stack = _release(prepared)
     if stack is None:
         raise HTTPException(status_code=409, detail=NOT_LOADED)
     try:
-        return feature_engine.features(prepared, stack, query_text=body.query)
+        return _geojson(feature_engine.features(prepared, stack, query_text=body.query, view=_view(body.view)))
     except tags.NotRead as exc:
         raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
     except ValueError as exc:

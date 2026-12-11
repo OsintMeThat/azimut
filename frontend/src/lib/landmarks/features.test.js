@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFeatures, cutNote, featureKey, featureShapes, featuresName, lackingText, legendText } from './features.js';
+import { cleanFeatures, cutNote, featureKey, featureShapes, featuresName, lackingText, layersLegend, legendText } from './features.js';
 
 const ANSWER = {
   type: 'FeatureCollection',
@@ -46,6 +46,26 @@ describe('what the map data holds of a kind', () => {
     expect(legendText(cut)).toContain('Cut at 5,000 elements.');
     expect(cutNote(cut)).toBe('Cut at 5,000 elements.');
     expect(cutNote({ data: { status: 'done', ...cleanFeatures({ ...ANSWER, truncated: false, count: 3, note: 'x' }) } })).toBe('');
+  });
+
+  it('says what of a kind too many to draw at once is in view, and cuts it only where more meet the view than came', () => {
+    const three = ANSWER.features.slice(0, 3);
+    const viewed = cleanFeatures({ features: three, count: 130987, in_view: 3, truncated: false });
+    expect(viewed).toMatchObject({ total: 130987, inView: 3, truncated: false });
+    expect(legendText({ kind: 'buildings', data: { status: 'done', ...viewed } })).toBe('Buildings · 130,987 in the area · 3 in view · OpenStreetMap tiles, Overture');
+    const crowded = cleanFeatures({ features: three, count: 130987, in_view: 48000, truncated: true });
+    expect(legendText({ kind: 'buildings', data: { status: 'done', ...crowded } })).toBe('Buildings · 130,987 in the area · the 3 nearest the middle of 48,000 in view: zoom in for all · OpenStreetMap tiles, Overture');
+    const none = cleanFeatures({ features: [], count: 130987, in_view: 0, truncated: false });
+    expect(legendText({ kind: 'buildings', data: { status: 'done', ...none } })).toBe('Buildings · 130,987 in the area · none in view');
+    expect(cleanFeatures(ANSWER).inView).toBeNull();
+  });
+
+  it('folds the layers of the Map data list into one line: who drew them, once each, what is read, what is cut', () => {
+    const done = (kind, source, truncated = false) => ({ kind, data: { status: 'done', features: [], total: 1, inView: null, truncated, source } });
+    expect(layersLegend([done('road', 'OpenStreetMap tiles, Seen from space by Meta, about 2020'), done('buildings', 'Overture, OpenStreetMap tiles', true), { kind: 'trees', data: { status: 'reading' } }])).toBe(
+      'Layers · OpenStreetMap, Overture, Meta · reading… · zoom in to see all the buildings'
+    );
+    expect(layersLegend([done('field', 'OpenStreetMap and ESA WorldCover, as the engine’s cells')])).toBe('Layers · OpenStreetMap, ESA WorldCover');
   });
 
   it('is drawn thin in the clue’s colour: lines, small dots, areas lightly filled', () => {

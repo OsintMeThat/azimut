@@ -364,6 +364,26 @@ def test_the_map_shows_the_nearest_first_under_its_caps(served, monkeypatch):
         features.features(prepared, stack, kind="road", tag="religion=muslim")
 
 
+def test_the_map_shows_every_house_meeting_its_view_and_none_beyond(served, monkeypatch):
+    """Houses are many: those meeting the part of the area the map shows are given, each one, nearest the
+    view's middle first, and those off it only counted."""
+    prepared, stack = world.built()
+    world.offline(monkeypatch)
+    houses = features.features(prepared, stack, kind="buildings")
+    south, west, north, east = world.HOUSE
+    near = (south - 0.0003, west - 0.0003, north + 0.0003, east + 0.0003)
+    here = features.features(prepared, stack, kind="buildings", view=near)
+    assert here["count"] == houses["count"] >= 1
+    assert 1 <= here["in_view"] == len(here["features"]) and not here["truncated"]
+    away = features.features(prepared, stack, kind="buildings", view=(10.0, 40.0, 10.01, 40.01))
+    assert away["features"] == [] and away["in_view"] == 0 and away["count"] == houses["count"]
+    # the middles are read once and kept for the next view
+    assert features._middles(stack) is features._middles(stack)
+    for bad in ((13.61, 44.0, 13.6, 44.01), (13.6, 44.0, 13.61, float("nan")), (91.0, 0.0, 92.0, 1.0)):
+        with pytest.raises(ValueError):
+            features.features(prepared, stack, kind="buildings", view=bad)
+
+
 def test_an_old_infrastructure_cache_is_read_again(served, monkeypatch):
     """The base cache before tags held towers alone: its folder is not this one, so the next load reads anew."""
     plan = data._plan(world.AREA, [])

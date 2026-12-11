@@ -39,7 +39,7 @@ import json
 import logging
 import math
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -437,14 +437,18 @@ def said(laid: Laid) -> str:
 
 
 def geojson(grid: g.Grid, lines: Sequence[np.ndarray], origins: Sequence[str], tracks: Sequence[bool],
-            most: int, points_most: int) -> dict[str, Any]:
+            most: int, points_most: int,
+            order: Callable[[Sequence[np.ndarray]], list[int]] | None = None) -> dict[str, Any]:
     """The kept roads as a GeoJSON FeatureCollection, the nearest the area's middle first, `most` of them and
     `points_most` coordinates at most (`truncated` past either), each with who saw it and whether it is a
-    track."""
-    order = sorted(range(len(lines)), key=lambda i: float(np.min(np.hypot(*np.asarray(lines[i], dtype=np.float64).T))))
+    track. `order` gives the lines to show instead, nearest first, by index (those meeting the map's view,
+    `features.Near.lines`), `in_view` then counting them."""
+    viewed = order is not None
+    chosen = order(lines) if order is not None else sorted(
+        range(len(lines)), key=lambda i: float(np.min(np.hypot(*np.asarray(lines[i], dtype=np.float64).T))))
     features = []
     points = 0
-    for i in order[:most]:
+    for i in chosen[:most]:
         pts = np.asarray(lines[i], dtype=np.float64)
         if points + len(pts) > points_most:
             break
@@ -454,4 +458,4 @@ def geojson(grid: g.Grid, lines: Sequence[np.ndarray], origins: Sequence[str], t
         features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": coords},
                          "properties": {"origin": origins[i], "track": bool(tracks[i])}})
     return {"type": "FeatureCollection", "features": features, "count": len(lines),
-            "truncated": len(features) < len(lines)}
+            "truncated": len(features) < len(chosen), **({"in_view": len(chosen)} if viewed else {})}

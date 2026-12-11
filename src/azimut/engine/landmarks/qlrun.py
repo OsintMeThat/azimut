@@ -1686,8 +1686,10 @@ def run_tiles(prepared_id: str, script: ql.Script, plans: list[tuple[Any, Plan]]
         for group in plan.groups if isinstance(plan, filters.TilePlan) else ():
             if group.entry.read is None:
                 continue
-            found = features._from_base(tiles_of, group.entry.read, group.geometry, dict(properties), group.where_base) \
-                if group.overture else features._from_tiles(tiles_of, group.entry.read, group.geometry,
+            near = features.Near(tiles_of.grid)
+            found = features._from_base(tiles_of, near, group.entry.read, group.geometry, dict(properties),
+                                        group.where_base) \
+                if group.overture else features._from_tiles(tiles_of, near, group.entry.read, group.geometry,
                                                             {**properties, "source": features.TILES}, group.where)
             for _distance, _size, make in found:
                 budget.tick()

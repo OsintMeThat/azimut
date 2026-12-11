@@ -25,8 +25,8 @@
  * and the area is searched for it (`POST /api/landmarks/above`) in place of the clues. A drone's own
  * file may say much of it first (`aboveMeta`).
  */
-import { areaJson, areaPoints, areaProblem, FAILED, landmarksApi, LOADED, loadingEnded, STOPPED } from '../../lib/landmarks/api.js';
-import { canBeSure, fileLens, followDot, fovRange, isDrawn, kindOf, MAX_CLUES, neededKinds, newClue, READ_LENS } from '../../lib/landmarks/clues.js';
+import { areaJson, areaPoints, areaProblem, cleanView, FAILED, landmarksApi, LOADED, loadingEnded, STOPPED, viewParam } from '../../lib/landmarks/api.js';
+import { canBeSure, fileLens, followDot, fovRange, GROUND_KINDS, isDrawn, kindOf, MAX_CLUES, neededKinds, newClue, READ_LENS } from '../../lib/landmarks/clues.js';
 import {
   aboveJson,
   cleanAbove,
@@ -277,6 +277,16 @@ export function createLandmarksState({
   let eyes = $state.raw([]);
   /** What the map data holds of each kind or tag asked, by `${prepared}|${key}`: `{ status, …cleanFeatures }`. */
   let featureData = $state.raw(new Map());
+  /**
+   * The kinds the Map data layers show on the map, whatever the photo holds (the eyes under Map data): loaded
+   * with the map data, never searched. For this sitting only, not saved.
+   */
+  let layerKinds = $state.raw([]);
+  /** The roads seen from space on the map: null follows the default, on once the area holds some. */
+  let seenOn = $state(null);
+  /** The part of the area the map shows, `{ south, west, north, east }`: a kind too many to draw at once follows it. */
+  let mapView = $state.raw(null);
+  let viewTimer = null;
   /** Edits that can be taken back, and edits taken back that can be done again: `{ clues, camera }`. */
   let past = $state.raw([]);
   let future = $state.raw([]);
@@ -292,6 +302,8 @@ export function createLandmarksState({
   const items = $derived(mode === 'above' ? above.elements : mode === 'pattern' ? together.items : clues);
   // everything in a frame from above said traced: its houses are read too, so those untraced count
   const kinds = $derived(neededKinds(mode === 'above' && above.complete ? [...items, { kind: 'buildings' }] : items));
+  /** The kinds the layers show that the search does not read: loaded beside it, never searched. */
+  const shownOnly = $derived(layerKinds.filter((kind) => !kinds.includes(kind)));
   /** The frame's size in pixels, as a search from above reads its scale. */
   const frame = $derived(size ? { width: size.width, height: size.height } : (keptFrame ?? { width: Math.round(1000 * aspect), height: 1000 }));
   /** The pattern a search from above keeps and lays flat (`lib/landmarks/above/pattern.js` reads it), every element in it. */
@@ -670,18 +682,27 @@ export function createLandmarksState({
    * above, the kinds traced. Nothing asked reads every kind.
    */
   const needs = $derived(
-    mode === 'pattern'
-      ? together.items.some((one) => !one.off)
-        ? { pattern: togetherRequest(together) }
-        : {}
-      : mode === 'above'
-        ? searched.elements.length
-          ? { kinds, elements: toRequest(searched).elements }
-          : { kinds }
-        : sent.length
-          ? { clues: sent, laid_with: laidWith }
+    withShown(
+      mode === 'pattern'
+        ? together.items.some((one) => !one.off)
+          ? { pattern: togetherRequest(together) }
           : {}
+        : mode === 'above'
+          ? searched.elements.length
+            ? { kinds, elements: toRequest(searched).elements }
+            : { kinds }
+          : sent.length
+            ? { clues: sent, laid_with: laidWith }
+            : {}
+    )
   );
+  /** What is read with the kinds the layers show beside it: a load asked for nothing reads every kind already. */
+  function withShown(asked) {
+    if (!shownOnly.length || !Object.keys(asked).length) return asked;
+    return { ...asked, kinds: [...new Set([...(asked.kinds ?? []), ...shownOnly])] };
+  }
+  /** Whether the data loaded holds the kinds the clues name and those the layers show. */
+  const loadedAll = $derived(complete && shownOnly.every((kind) => loadedNow.kinds.includes(kind)));
   /** What of the needs moves the load: each clue's kind, name and how far it reaches, coarsely, so a drag does not weigh it again. */
   const needsKey = $derived(JSON.stringify(needsSignature(needs)));
   /** The area loaded for this area, whose id an estimate names to say what it lacks. */
@@ -715,7 +736,7 @@ export function createLandmarksState({
       estimate = answer;
       estimatedKey = key;
       // all of it is cached already: loading it fetches nothing, so it needs no press
-      if (!complete && !loading && answer?.tiles > 0 && answer.cached >= answer.tiles && !answer.too_big) void prepare();
+      if (!loadedAll && !loading && answer?.tiles > 0 && answer.cached >= answer.tiles && !answer.too_big) void prepare();
     } catch (failure) {
       if (mine === estimateSeq) estimate = { error: failure?.message || 'The size could not be estimated' };
     } finally {
@@ -726,7 +747,7 @@ export function createLandmarksState({
   /** Loads the area's data for the kinds the clues name: the press. */
   async function prepare() {
     if (!areaOk || loading) return;
-    const asked = { key: areaKey, kinds: [...kinds] };
+    const asked = { key: areaKey, kinds: [...new Set([...kinds, ...shownOnly])] };
     loadError = '';
     pollMisses = 0;
     try {
@@ -749,6 +770,7 @@ export function createLandmarksState({
     if (!prepared) return;
     if (loadingEnded(prepared.state)) {
       if (LOADED.has(prepared.state)) {
+        carryScore(lastLoaded, prepared);
         lastLoaded = prepared;
         if (coverageOn) void readCoverage();
         readFeatures();
@@ -778,6 +800,19 @@ export function createLandmarksState({
         }
       }
     }, POLL_MS * 2 ** pollMisses);
+  }
+
+  /**
+   * A load that only brought more to show (the layers' kinds) over the same area: the answer on show was read
+   * from data holding every kind the search reads, so it stands for the new loading rather than being
+   * searched again.
+   */
+  function carryScore(before, now) {
+    if (!result || !scoredKey || !before || before.key !== now.key || before.id === now.id) return;
+    if (!kinds.every((kind) => before.kinds.includes(kind) && now.kinds.includes(kind))) return;
+    const scored = JSON.parse(scoredKey);
+    if (scored?.prepared !== before.id) return;
+    scoredKey = JSON.stringify({ ...scored, prepared: now.id });
   }
 
   /** Stops a loading: what came in stays cached. */
@@ -817,6 +852,11 @@ export function createLandmarksState({
       if (out.has(key)) out.get(key).ids.push(one.id);
       else out.set(key, { key, kind: one.kind, tag: one.tag ?? null, filter: one.filter ?? null, query: one.query ?? null, ids: [one.id] });
     }
+    // the kinds the Map data layers show, each once, a clue's eye on the same kind sharing it
+    for (const kind of layerKinds) {
+      const key = `kind:${kind}`;
+      if (!out.has(key)) out.set(key, { key, kind, tag: null, filter: null, query: null, ids: [] });
+    }
     return [...out.values()];
   });
 
@@ -827,6 +867,8 @@ export function createLandmarksState({
   const lackingNow = $derived(Object.freeze({ status: 'lacking', megabytes: Number(estimate?.lacks?.megabytes) > 0 ? Number(estimate.lacks.megabytes) : null }));
   /** How long an answer that is not final (a pack being read, a pack wanted) waits before it is asked again. */
   const FEATURES_AGAIN_MS = 4000;
+  /** How long the map rests on a view before what it shows of a dense kind is read for it. */
+  const VIEW_MS = 300;
 
   /**
    * The layers the map shows: the eyes' kinds and tags with what is read of each. Built afresh only when one
@@ -857,31 +899,56 @@ export function createLandmarksState({
    */
   const finalAnswer = (read) => read.total > 0 || !read.note || /^None on the map here/i.test(read.note);
 
-  /** Reads what the eyes ask for and the loaded area holds, each once per loading unless its answer was not final. */
+  /**
+   * Reads what the eyes ask for and the loaded area holds, each once per loading unless its answer was not
+   * final. A kind too many to draw over the whole area at once (its first answer cut) is dense: from then on
+   * it is read for the part of the area the map shows, again each time the map settles elsewhere, what was
+   * drawn staying until the new answer comes.
+   */
   function readFeatures() {
     if (!ready || !api.features) return;
     const id = loadedNow.id;
+    const here = mapView ? viewParam(mapView) : null;
     for (const layer of eyeLayers) {
       // a kind the loaded data lacks is said so, not read: its features come with the next load
       if (!loadedNow.kinds.includes(layer.kind)) continue;
       const key = `${id}|${layer.key}`;
       const kept = featureData.get(key);
-      if (kept && (kept.status !== 'done' || kept.final)) continue;
-      if (kept && Date.now() - kept.at < FEATURES_AGAIN_MS) continue;
-      if (!kept) setFeatures(key, READING);
+      const dense = kept?.status === 'done' && kept.dense;
+      if (dense) {
+        if (!here || kept.view === here || kept.asking === here) continue;
+        setFeatures(key, { ...kept, asking: here });
+      } else {
+        if (kept && (kept.status !== 'done' || kept.final)) continue;
+        if (kept && Date.now() - kept.at < FEATURES_AGAIN_MS) continue;
+        if (!kept) setFeatures(key, READING);
+      }
+      const asked = dense ? here : null;
       const query = layer.query ? { query: layer.query } : layer.filter ? { filter: layer.filter } : layer.tag ? { tag: layer.tag } : { kind: layer.kind };
-      api.features(id, query).then(
+      api.features(id, query, asked ? mapView : null).then(
         (answer) => {
           if (loadedNow?.id !== id) return;
+          // the map moved on while this view was read: the next answer stands
+          if (asked && featureData.get(key)?.asking !== asked) return;
           const read = cleanFeatures(answer);
           const final = finalAnswer(read);
-          setFeatures(key, { status: 'done', ...read, final, at: Date.now() });
+          const nowDense = Boolean(asked) || read.truncated;
+          setFeatures(key, { status: 'done', ...read, final, at: Date.now(), dense: nowDense, view: asked, asking: null });
           if (!final) later(readFeatures, FEATURES_AGAIN_MS);
+          // cut over the whole area: read again for what the map shows
+          else if (nowDense && !asked && mapView) readFeatures();
         },
         (failure) => {
           // let go for the load under way: read again from the new one once it is in
           if (lostToLoad(failure, id)) return;
-          if (loadedNow?.id === id) setFeatures(key, { status: 'failed', error: failure?.message || 'could not be read', features: [] });
+          if (loadedNow?.id !== id) return;
+          // a view that failed leaves what was drawn, to be asked again with the next move
+          if (asked) {
+            const now = featureData.get(key);
+            if (now?.asking === asked) setFeatures(key, { ...now, asking: null });
+            return;
+          }
+          setFeatures(key, { status: 'failed', error: failure?.message || 'could not be read', features: [] });
         }
       );
     }
@@ -1315,6 +1382,54 @@ export function createLandmarksState({
       if (!items.some((one) => one.id === id)) return;
       eyes = eyes.includes(id) ? eyes.filter((one) => one !== id) : [...eyes, id];
       readFeatures();
+    },
+    /** The kinds the data loaded for this area holds, none before it is loaded. */
+    get loadedKinds() {
+      return ready ? loadedNow.kinds : [];
+    },
+    /** The kinds the Map data layers show on the map, whatever the photo holds. */
+    get layerKinds() {
+      return layerKinds;
+    },
+    /** The kinds the layers show that the data loaded lacks: they come with the next load. */
+    get layersLacking() {
+      return ready ? shownOnly.filter((kind) => !loadedNow.kinds.includes(kind)) : [];
+    },
+    /** Shows a kind on the map from the Map data layers, or stops: a kind not loaded is weighed for the next load. */
+    toggleLayer(kind) {
+      if (!GROUND_KINDS.some((one) => one.id === kind)) return;
+      layerKinds = layerKinds.includes(kind) ? layerKinds.filter((one) => one !== kind) : [...layerKinds, kind];
+      scheduleEstimate();
+      readFeatures();
+    },
+    /** Every layer on, the roads seen from space with them, or every one off. */
+    showAllLayers(on) {
+      layerKinds = on ? GROUND_KINDS.map((one) => one.id) : [];
+      seenOn = Boolean(on);
+      scheduleEstimate();
+      readFeatures();
+    },
+    /** Whether the roads seen from space are asked on the map: null follows the default. */
+    get seenOn() {
+      return seenOn;
+    },
+    setSeen(on) {
+      seenOn = Boolean(on);
+    },
+    /** The part of the area the map shows, `{ south, west, north, east }`, or null before the map settles. */
+    get mapView() {
+      return mapView;
+    },
+    /** The map settled on another view: the kinds too many to draw at once are read for it, a moment after. */
+    setMapView(bounds) {
+      const next = cleanView(bounds);
+      if (!next || (mapView && viewParam(next) === viewParam(mapView))) return;
+      mapView = next;
+      if (viewTimer) cancel(viewTimer);
+      viewTimer = later(() => {
+        viewTimer = null;
+        readFeatures();
+      }, VIEW_MS);
     },
     get weaker() {
       return weaker;
@@ -1944,8 +2059,8 @@ export function createLandmarksState({
     },
     clear,
     dispose() {
-      for (const timer of [scoreTimer, estimateTimer, pollTimer]) if (timer) cancel(timer);
-      scoreTimer = estimateTimer = pollTimer = null;
+      for (const timer of [scoreTimer, estimateTimer, pollTimer, viewTimer]) if (timer) cancel(timer);
+      scoreTimer = estimateTimer = pollTimer = viewTimer = null;
     },
   };
 }

@@ -4996,6 +4996,14 @@ leaves out said (*A big area, read coarser: tracks, streams are left out.*). Onc
 a new clue that needs more is offered **Load what the new clue needs · 12 MB**,
 which fetches only the tiles missing. Tiles are kept under the workspace. **Thin map here**
 tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
+Under it, **Layers** lists every kind the map may hold, whatever the photo shows (roads,
+railways, water, buildings, trees, fields, places of worship, towers and masts, and the
+roads seen from space), a press on a row showing or hiding it in its colour with its
+count, and **All** showing them together. A kind not loaded comes with the next load
+(**Load what the layers show · 22 MB**), which searches nothing again. A kind too many to
+draw at once (a city's buildings) is drawn where the map looks, its row saying how many
+are in view (*3,757 in view*), and read again each time the map settles; on the map
+the layers share one line of who drew them.
 
 **Results.** Each clue at each place is *found*, *against* (the map is trusted
 there and says no) or *not on the map here*. A drawn line counts by its shape:

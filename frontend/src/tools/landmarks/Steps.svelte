@@ -22,6 +22,7 @@
   import { cutNote } from '../../lib/landmarks/features.js';
   import { itemName } from '../../lib/landmarks/named.js';
   import PackOffer from './PackOffer.svelte';
+  import MapLayers from './MapLayers.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import { lackingText } from '../../lib/landmarks/features.js';
   import { SCALE_ONLY } from '../../lib/landmarks/above/pattern.js';
@@ -56,10 +57,20 @@
   const estimate = $derived(search.estimate);
   const prepared = $derived(search.prepared);
   const unloaded = $derived(search.unloaded);
-  /** What the area loaded lacks for the clues as they are now, said when a load gives it. */
-  const lacking = $derived(lacksText(estimate?.lacks, (kind) => kindOf(kind)?.label?.toLowerCase() ?? kind, { pattern: patternMode }));
-  /** The press that loads only what is missing, said of a clue or of a pattern's thing. */
-  const loadMore = $derived(patternMode ? 'Load what the new thing needs' : 'Load what the new clue needs');
+  /** Whether what the area loaded lacks is only what the layers show: said of the layers, never of the clues. */
+  const layersOnly = $derived.by(() => {
+    const lacks = estimate?.lacks;
+    const kinds = lacks?.kinds ?? [];
+    return Boolean(lacks?.any) && kinds.length > 0 && kinds.every((kind) => search.layersLacking.includes(kind)) && !(lacks.reach_m > 0) && !(lacks.tags ?? []).length;
+  });
+  /** What the area loaded lacks for the clues as they are now, or for the layers, said when a load gives it. */
+  const lacking = $derived(
+    layersOnly
+      ? `The layers show ${estimate.lacks.kinds.map((kind) => kindOf(kind)?.label?.toLowerCase() ?? kind).join(', ')}, not loaded yet.`
+      : lacksText(estimate?.lacks, (kind) => kindOf(kind)?.label?.toLowerCase() ?? kind, { pattern: patternMode })
+  );
+  /** The press that loads only what is missing, said of a clue, of a pattern's thing or of the layers. */
+  const loadMore = $derived(layersOnly ? 'Load what the layers show' : patternMode ? 'Load what the new thing needs' : 'Load what the new clue needs');
   const progress = $derived(prepared?.tiles > 0 ? Math.round((100 * (prepared.done ?? 0)) / prepared.tiles) : 0);
 
   const sizeText = (mb) => (!(mb > 0) ? 'nothing to fetch' : mb < 1 ? 'under 1 MB' : `${Math.round(mb)} MB`);
@@ -310,6 +321,7 @@
         <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, with roads seen from space by Meta and Microsoft, kept for next time.</p>
       {/if}
       {#if areaDone}
+        <MapLayers {search} />
         <PackOffer area={search.area} tag={search.items.find((one) => one.tag)?.tag ?? null} onchanged={() => {
             forgetCounts();
             search.packChanged();
