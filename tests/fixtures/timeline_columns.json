@@ -1,0 +1,61 @@
+{
+ "_about": "Timelines whose start, end and words columns the engine (notes_chart_timeline.timeline_columns) and the editor (chartFormText.timelineColumns) must read alike.",
+ "cases": [
+  {
+   "name": "a French end column with one filled cell",
+   "block": "kind: timeline\ntitle: After\ncolour by: Type\n| Date | Date de fin | Ce qui se passe | Type |\n| --- | --- | --- | --- |\n| 2009-06-05 | 2019-06 | Domain renewed every year | Fishing |\n| 2011 |  | Investigation closed | Justice |\n| 2011-12-21 |  | Newspaper: still not found | Justice |\n| 2014-01 |  | Sentenced in absentia | Justice |",
+   "when": "Date",
+   "until": "Date de fin",
+   "what": "Ce qui se passe"
+  },
+  {
+   "name": "an English Until",
+   "block": "kind: timeline\n| Day | What | Until |\n| --- | --- | --- |\n| 5 Oct 2026 | Offensive opens | |\n| 11 Oct 2026 | Stalled on the north edge | 2 Nov 2026 |\n| 2 Nov 2026 | Houthi gains to the north-east | 13 Nov 2026 |",
+   "when": "Day",
+   "until": "Until",
+   "what": "What"
+  },
+  {
+   "name": "no end column",
+   "block": "kind: timeline\n| Day | What | Kind |\n| --- | --- | --- |\n| 10 Sep 2026 | The Houthis take Mocha | Press |\n| 5 Oct 2026 | Offensive opens | Claim |",
+   "when": "Day",
+   "until": "",
+   "what": "What"
+  },
+  {
+   "name": "an end named for one with a row still ongoing",
+   "block": "kind: timeline\n| Day | What | Until |\n| --- | --- | --- |\n| 5 Oct 2026 | Siege | ongoing |\n| 9 Oct 2026 | Talks | 12 Oct 2026 |",
+   "when": "Day",
+   "until": "Until",
+   "what": "What"
+  },
+  {
+   "name": "a header named for an end picks between two columns of days",
+   "block": "kind: timeline\n| Date | Publié le | Jusqu'au | Quoi |\n| --- | --- | --- | --- |\n| 2026-10-05 | 2026-10-06 | 2026-10-09 | Siège |\n| 2026-10-12 | 2026-10-12 |  | Trêve |",
+   "when": "Date",
+   "until": "Jusqu'au",
+   "what": "Quoi"
+  },
+  {
+   "name": "the words are the fullest column and never one of a single day",
+   "block": "kind: timeline\n| Day | Seen | Notes | What |\n| --- | --- | --- | --- |\n| 5 Oct 2026 | 7 Oct 2026 | | Offensive opens |\n| 9 Oct 2026 | | cleared? | The strait announced cleared |\n| 12 Oct 2026 | | | Counter-attack |",
+   "when": "Day",
+   "until": "Seen",
+   "what": "What"
+  },
+  {
+   "name": "a column numbering the rows is never the words",
+   "block": "kind: timeline\n| Réf | Day | What |\n| --- | --- | --- |\n| A1 | 5 Oct 2026 | Opens |\n| A2 | 9 Oct 2026 | Cleared |",
+   "when": "Day",
+   "until": "",
+   "what": "What"
+  },
+  {
+   "name": "what by names is read and never taken for the end",
+   "block": "kind: timeline\nby: Seen\n| Day | Seen |\n| --- | --- |\n| 5 Oct 2026 | 7 Oct 2026 |\n| 9 Oct 2026 | |",
+   "when": "Day",
+   "until": "",
+   "what": "Seen"
+  }
+ ]
+}

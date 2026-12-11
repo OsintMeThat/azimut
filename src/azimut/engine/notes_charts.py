@@ -200,8 +200,9 @@ MINIMUM_NOTE = re.compile(
 TITLE_FLOOR = re.compile(r"\bat least\b|\bminimum\b|≥|>=|\bor more\b|\bno fewer than\b", re.I)
 #: A row whose first cell says it is a total, which a chart would count twice.
 TOTAL_ROW = re.compile(r"^(?:sub)?totals?\b", re.I)
-#: A column that numbers the rows, which is never what a chart counts.
-ROW_NUMBER = re.compile(r"^(?:#|n[o°º]?\.?|nr\.?|id|ref\.?|row)$", re.I)
+#: A column that numbers the rows, which is never what a chart counts, in English, French,
+#: German or Spanish.
+ROW_NUMBER = re.compile(r"^(?:#|n[o°º]?\.?|nr\.?|num[ée]ro|nummer|n[úu]mero|id|r[ée]f\.?|row)$", re.I)
 #: A column of shares, never summed on its own: percentages, confidences, ratios, rates.
 SHARE_HEADER = re.compile(r"%|\bper ?cent|\bpct\b|\bshare\b|\bratio\b|\brates?\b|\bconf(?:idence)?\b|"
                           r"\bprobability\b|\blikelihood\b|\bodds\b|\bproportion\b", re.I)
@@ -1234,8 +1235,8 @@ def reads_as_share(table: Table, column: int) -> bool:
 def _count_column(block: ChartBlock, table: Table, rows: list[list[str]], said: str,
                   warn: Callable[..., None]) -> int | None:
     """What a chart counts: the column its ``count`` names, or its rows. With no ``count``
-    line it sums its one column of amounts and says which; a column of shares is never
-    summed on its own (`reads_as_share`), and the rows are counted, said too."""
+    line it sums its one column of amounts and says which; with several, or a column of
+    shares alone (`reads_as_share`, never summed on its own), it counts the rows and says so."""
     if block.count == ROWS:
         return None
     if block.count:
@@ -1251,7 +1252,11 @@ def _count_column(block: ChartBlock, table: Table, rows: list[list[str]], said: 
         warn(f'{said} sums "{header}", its one column of amounts, as no count is written.',
              fix=(("count", table.headers[amounts[0]]),))
         return amounts[0]
-    if numeric and not amounts:
+    if len(amounts) > 1:
+        # a share whose header no regex knows ("Taux") reads as a second amount: say it, never guess
+        warn(f"{said} counts its rows, as {len(amounts)} columns hold amounts: write the one it sums as its count.",
+             fix=(("count", table.headers[amounts[0]]),))
+    elif numeric and not amounts:
         header = _cut(table.headers[numeric[0]], 40)
         warn(f'{said} counts its rows: "{header}" reads as a share, which is never summed on its own.',
              fix=(("count", ROWS),))

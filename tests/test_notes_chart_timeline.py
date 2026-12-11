@@ -10,8 +10,10 @@ its ten-event version took nine lanes and over a thousand pixels at the page's w
 from __future__ import annotations
 
 import io
+import json
 import re
 from datetime import date
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -384,3 +386,79 @@ def test_the_across_layout_draws_a_dot_for_each_event_of_the_same_day():
     assert len(days) == 3 and len({round(day, 1) for day in days}) == 3
     circles = [mark for mark in _flat(chart.marks) if isinstance(mark, nc.Circle)]
     assert len({round(circle.cx, 1) for circle in circles}) == 3
+
+
+# -- which column is which, whatever the headers' language ---------------------------------------------
+
+AFTER = """title: After
+colour by: Type
+| Date | Date de fin | Ce qui se passe | Type |
+| --- | --- | --- | --- |
+| 2009-06-05 | 2019-06 | Domain renewed every year | Fishing |
+| 2011 |  | Investigation closed | Justice |
+| 2011-12-21 |  | Newspaper: still not found | Justice |
+| 2014-01 |  | Sentenced in absentia | Justice |"""
+
+
+def _columns(rows: str) -> tuple[str | None, str | None, str | None]:
+    reading = nc.read(nc.parse_block(f"kind: timeline\n{rows}"))
+    headers = reading.table.headers
+    return tuple(headers[index] if index is not None else None for index in timeline.timeline_columns(reading))
+
+
+def test_an_end_column_is_told_by_its_days_whatever_its_header_and_one_filled_cell_is_enough():
+    assert _columns(AFTER) == ("Date", "Date de fin", "Ce qui se passe")
+    reading = nc.read(nc.parse_block(f"kind: timeline\n{AFTER}"))
+    events, unread, _ = timeline.events_of(reading, nc.theme_for("report"))
+    assert unread == 0 and [event.what for event in events] == [
+        "Domain renewed every year", "Investigation closed", "Newspaper: still not found", "Sentenced in absentia"]
+    first = events[0]
+    assert first.period and first.start.day == date(2009, 6, 5)
+    assert first.end is not None and (first.end.day, first.end.precision) == (date(2019, 6, 1), "month")
+    assert not any(event.period for event in events[1:])
+    # the whole note: the period drawn, the words on every event, and nothing said of them
+    chart = _chart("layout: list\n", rows=AFTER + "\nsource: court records")
+    said = " ".join(text.text for text in _texts(chart))
+    assert "Domain renewed every year" in said and "Sentenced in absentia" in said
+    assert not [check.message for check in chart.checks if "words" in check.message]
+    assert nc.column_roles(reading) == ["start", "until", "event", "colour"]
+
+
+def test_an_english_until_keeps_its_periods():
+    reading = nc.read(nc.parse_block(f"kind: timeline\n{WHEN}"))
+    periods = [event for event in timeline.events_of(reading, nc.theme_for("report"))[0] if event.period]
+    assert [(event.start.day, event.end.day) for event in periods if event.end is not None] == [
+        (date(2026, 10, 11), date(2026, 11, 2)), (date(2026, 11, 2), date(2026, 11, 13))]
+
+
+COLUMN_CASES = json.loads((Path(__file__).parent / "fixtures" / "timeline_columns.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", COLUMN_CASES["cases"], ids=[case["name"] for case in COLUMN_CASES["cases"]])
+def test_each_timeline_reads_its_columns_as_the_editor_does(case):
+    # chartFormText.test.js reads the same tables through timelineColumns() and expects the same
+    found = _columns(case["block"].removeprefix("kind: timeline\n"))
+    assert found == (case["when"], case["until"] or None, case["what"] or None)
+
+
+@pytest.mark.parametrize("header, named", [
+    ("Until", True), ("End", True), ("End date", True), ("end_date", True), ("Date to", True), ("Till", True),
+    ("Date de fin", True), ("Fin", True), ("Jusqu'au", True), ("Bis", True), ("Ende", True), ("Hasta", True),
+    ("Weekend", False), ("Calendar", False), ("Photo", False), ("Spending", False), ("Final", False),
+    ("Endpoint", False), ("Date", False), ("Ce qui se passe", False),
+])
+def test_an_end_is_named_by_a_whole_word_in_four_languages(header, named):
+    assert bool(timeline.END_HEADER.search(header)) is named
+
+
+def test_a_timeline_whose_events_have_no_words_says_so():
+    rows = "source: x\n| Day | What |\n| --- | --- |\n| 5 Oct 2026 | |\n| 9 Oct 2026 | |\n| 12 Oct 2026 | Talks |"
+    chart = _chart(rows=rows)
+    assert [check.message for check in chart.checks if "words" in check.message] == [
+        'A chart has no words on 2 of its 3 events: write what happened in "What".']
+    bare = _chart('title: Days\n', rows="source: x\n| Day |\n| --- |\n| 5 Oct 2026 |\n| 9 Oct 2026 |")
+    assert [check.message for check in bare.checks if "words" in check.message] == [
+        'The chart "Days" has no words on its events: write what happened in a column of its own.']
+    # half of them bare is still a timeline that reads
+    half = _chart(rows="source: x\n| Day | What |\n| --- | --- |\n| 5 Oct 2026 | |\n| 9 Oct 2026 | Talks |")
+    assert not [check.message for check in half.checks if "words" in check.message]

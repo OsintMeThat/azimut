@@ -881,6 +881,22 @@ def test_the_one_column_of_amounts_is_summed_and_the_check_says_which():
     assert not any("sums" in check.message for check in written.checks)
 
 
+@pytest.mark.parametrize("second", ["Wounded", "Taux"])
+def test_two_columns_of_amounts_count_the_rows_and_say_which_to_sum(second):
+    # a share whose header no regex knows ("Taux") is a second amount: never a silent count of rows
+    reading = nc.read(_block(f"kind: bars\n| Pays | Morts | {second} |\n| --- | --- | --- |\n| A | 10 | 0.5 |\n"
+                             "| B | 20 | 0.25 |"))
+    assert reading.count is None and reading.total == 2
+    said = [check for check in reading.checks if "counts its rows" in check.message]
+    assert [check.message for check in said] == [
+        "A chart counts its rows, as 2 columns hold amounts: write the one it sums as its count."]
+    assert said[0].fix == (("count", "Morts"),)
+    for count in ("Morts", "rows"):
+        written = nc.read(_block(f"kind: bars\ncount: {count}\n| Pays | Morts | {second} |\n| --- | --- | --- |\n"
+                                 "| A | 10 | 0.5 |"))
+        assert not any("counts its rows" in check.message for check in written.checks)
+
+
 def test_a_share_named_in_count_is_summed_as_written():
     reading = nc.read(_block("kind: bars\ncount: Conf.\nby: Identification\n" + REGISTER_ROWS))
     assert reading.count == 3 and reading.total == 210

@@ -59,7 +59,8 @@ EACH = "each"
 ROWS = nc.ROWS
 #: The kinds whose columns are their own reading: always typed, never a sheet's.
 TYPED = ("key figures",)
-UNTIL = re.compile(r"\b(?:until|end|to|till)\b", re.I)
+#: A column named for where a timeline's periods end, in the languages its chart reads.
+UNTIL = notes_chart_timeline.END_HEADER
 #: Settings that name values of the data, kept only for the values it holds.
 VALUE_PAIRS = ("icons", "flags")
 

@@ -8929,7 +8929,7 @@ the kind it is drawn as.
 is one real picture of the case a row, lined up by group: every vehicle seen, one frame each. Its
 table holds the picture (`[[media:e_…|label]]`, or the id alone; `picture:` names the column when
 the first column of pictures is not it), a label (`#7`; `label:`, else a column named `#`, `No.`,
-`ID`, `Label` or `Name`) and the words after it (`words:`, else the first column no other setting
+`ID`, `Ref`, `Label` or `Name`, or the same in French, German or Spanish) and the words after it (`words:`, else the first column no other setting
 reads; `words: none` shows none). `by:` groups the rows, each group with its name, its count and its
 flag (`flags:` as silhouette rows read it, or `flag:` a column). `colour by:` draws a thin bar under
 each picture, with the legend and the grades' ramp. `order`, `only`, `sort` and `last` (after a
@@ -8963,7 +8963,11 @@ picture, chip or id, is a use of its media (`engine/uses.py`, *shows it in a pic
 the Media library's Unused filter and every delete's preview.
 
 **A timeline** (`kind: timeline`, or `chronology`, `sequence`; `engine/notes_chart_timeline.py`) is
-rows of *Day · What · Until*, a row with an *Until* day a period. `layout:` lays it four ways:
+rows of *Day · What · Until*, a row with an *Until* day a period. The *Until* column is the other
+column of days, one filled cell being enough, whatever its header says; a header named for an end
+(*Until*, *Date de fin*, *Bis*, *Hasta*) picks between two. The words are the column `by:` names,
+else the fullest that holds no days, numbers or row numbers, and the check says when most events
+have none. `layout:` lays it four ways:
 - **across**: one line of days, each point's label beside its day, the labels taking turns above and
   below the line. A label keeps a comfortable width even when the next day is close: it takes the
   lowest lane where it meets no label and no stem, or reaches a free place in its lane by a bent
@@ -9127,7 +9131,8 @@ the source changes again. A view that cannot write draws the fresh rows and writ
 What the check says shows under the chart, each fix one press (*Add “at least” to the title*).
 With no `count:` line a chart sums its one column of amounts and the check names it, one
 press writing it; a column read as shares (a `%`, a confidence, a ratio, a rate, by its header
-or its cells) is never summed on its own, so the rows are counted and the check says why.
+or its cells) is never summed on its own, so the rows are counted and the check says why. With
+several columns of amounts the rows are counted too, and the check offers the first to sum.
 A picture of fixed size (X, 4:5, 1:1) is filled: pictograms as large as it lets them be,
 silhouette rows in two columns when a wide frame cannot hold them in one, a segmented bar
 thicker, a waffle's legend under it in a tall frame, circles and a pie in the middle.

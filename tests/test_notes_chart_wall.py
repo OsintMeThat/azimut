@@ -129,6 +129,14 @@ def test_its_columns_are_the_pictures_the_label_and_the_words_left(frames):
     assert wall.columns(unwritten).words is None and unwritten.by is None
 
 
+@pytest.mark.parametrize("label", ["Name", "Nom", "Réf", "Numéro", "Libellé", "Bezeichnung", "Etiqueta"])
+def test_a_label_named_in_another_language_keeps_the_words_column_drawn(frames, label):
+    reading = nc.read(_wall(SIX, GROUPED, head=f"| Picture | {label} | State | Model | Grade |"), pictures=frames)
+    found = wall.columns(reading)
+    assert (found.picture, found.label, found.words) == (0, 1, 2)
+    assert nc.column_roles(reading)[:3] == ["picture", "label", "words"]
+
+
 # -- the layout ---------------------------------------------------------------------------------
 
 

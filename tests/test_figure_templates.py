@@ -430,3 +430,9 @@ def test_every_kind_of_template_travels_with_the_backup(client, kind):
     config.save_templates(dict(config.DEFAULT_TEMPLATES))
     client.post("/api/settings/import", json={"templates": bundle["templates"]})
     assert [one["id"] for one in config.load_templates()[kind]] == ["t1"]
+
+
+def test_a_timeline_template_tells_its_end_in_french_and_never_takes_it_for_the_words():
+    block = nc.parse_block("kind: timeline\n| Date | Date de fin | Ce qui se passe |\n| --- | --- | --- |")
+    assert [(role.column, role.role) for role in ft.chart_roles(block)] == [
+        ("Date", "when"), ("Date de fin", "until"), ("Ce qui se passe", "what")]
