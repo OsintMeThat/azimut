@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from azimut.engine import terrain
-from azimut.engine.landmarks import above
+from azimut.engine.landmarks import above, above_match
 from azimut.engine.landmarks import grid as g
 
 K = math.radians(1) * terrain.EARTH_RADIUS
@@ -531,6 +531,8 @@ def test_a_yes_where_no_place_was_read_is_read_there(world: World, decoy_run,
     decoy = next(s for s in result["spots"] if _near(world, s, DECOY_CENTRE, 60))
     monkeypatch.setattr(above, "SHORTLIST", 2)
     monkeypatch.setattr(above, "CLOSER", 1)
+    # the frame's houses laid on the map's would find it on their own: none laid here
+    monkeypatch.setattr(above_match, "SEED_BUILDINGS", 0)
     alone = above.search(world.stack, world.area, pattern)
     assert not any(_near(world, s, DECOY_CENTRE, 60) for s in alone["spots"])
     got = above.search(world.stack, world.area, pattern, checks=[g.Check(decoy["lat"], decoy["lon"], "frame", "yes")])
@@ -538,6 +540,53 @@ def test_a_yes_where_no_place_was_read_is_read_there(world: World, decoy_run,
     assert best["verdict"] == "yes" and _near(world, best, DECOY_CENTRE, 40)
     assert turn_off(best["turn"], 75.0) <= 3.0
     assert got["checks_used"] == 1
+
+
+def _long(x: float, y: float, length: float, width: float, along: float) -> np.ndarray:
+    """A long building, its length toward `along` degrees counter-clockwise from east."""
+    c, s = math.cos(math.radians(along)), math.sin(math.radians(along))
+    corners = np.array([[-length / 2, -width / 2], [length / 2, -width / 2], [length / 2, width / 2],
+                        [-length / 2, width / 2]])
+    return corners @ np.array([[c, -s], [s, c]]).T + (x, y)
+
+
+def _row(at: tuple[float, float], along: float, apart: float) -> list[np.ndarray]:
+    """Three long buildings side by side, `apart` metres between their middles."""
+    side = np.array([-math.sin(math.radians(along)), math.cos(math.radians(along))])
+    return [_long(*(np.asarray(at) + i * apart * side), 60.0, 14.0, along) for i in range(3)]
+
+
+def test_a_frame_of_buildings_alone_is_found_by_their_shapes() -> None:
+    """A frame showing no road, only a row of three long buildings and a fourth beside it, over a map of
+    small houses in clusters (where any outline laid small stands near some wall) and a look-alike row whose
+    fourth building is turned the other way. Laid by its largest building on the map's of its shape, each
+    building judged on the one footprint under it, the frame is found first, its four buildings found."""
+    world = World(seed=11)
+    world.noise(roads=0)
+    truth, decoy = (-900.0, 700.0), (1100.0, -900.0)
+    for ring in _row(truth, 30.0, 24.0) + [_long(truth[0] + 80.0, truth[1] - 55.0, 90.0, 12.0, 25.0)]:
+        world.outline("buildings", ring)
+    for ring in _row(decoy, 30.0, 24.0) + [_long(decoy[0] + 80.0, decoy[1] - 55.0, 90.0, 12.0, 115.0)]:
+        world.outline("buildings", ring)
+    world.done()
+    cam = above.Camera(*FRAME, 2800.0)
+    centre, turn, k = (truth[0] + 30.0, truth[1] - 25.0), 50.0, 0.065
+    rng = np.random.default_rng(3)
+    rings = _row(truth, 30.0, 24.0) + [_long(truth[0] + 80.0, truth[1] - 55.0, 90.0, 12.0, 25.0)]
+    elements = []
+    for i, ring in enumerate(rings, 1):
+        uv = to_frame(cam, centre, turn, k, ring + rng.normal(0, 1.0, ring.shape))  # a hand's outline
+        elements.append(above.Element(f"b{i}", "buildings", "polygon", tuple(map(tuple, uv))))
+    pattern = above.Pattern(*FRAME, tuple(elements), scale=(k * 0.5, k * 1.6))  # type: ignore[arg-type]
+    result = above.search(world.stack, world.area, pattern)
+    best = result["spots"][0]
+    assert math.hypot(*np.subtract(metres(world, best["frame_centre"]), centre)) < 15.0, best
+    assert (best["found"], best["against"]) == (4, 0)
+    assert all(e.get("alike", 0) >= above_match.HOUSE_FOUND for e in best["elements"])
+    assert any("buildings of the shape" in line for line in result["says"])
+    # the look-alike row, its fourth building turned away: that one is held against it
+    look_alike = [s for s in result["spots"] if _near(world, s, (decoy[0] + 30.0, decoy[1] - 25.0), 40)]
+    assert all(s["against"] >= 1 for s in look_alike)
 
 
 def test_oblique_frame_rectified_then_found(world: World) -> None:

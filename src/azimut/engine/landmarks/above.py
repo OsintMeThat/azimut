@@ -2044,6 +2044,33 @@ def _matcher(stack: g.MapStack, ready: _Ready, pattern: Pattern, cache: Cache) -
                                pattern.junctions, ready.zones)
 
 
+def _house_rings(traced: Traced) -> list[np.ndarray]:
+    """The buildings traced by their outline alone, rings in ρ about the pattern's centre."""
+    return [parts[0] - traced.anchor for element, parts in zip(traced.elements, traced.pieces)
+            if element.kind == "buildings" and element.shape == "polygon" and not element.named and parts
+            and len(parts[0]) >= 3]
+
+
+def _house_boxes(stack: g.MapStack, traced: Traced,
+                 cache: Cache) -> tuple[np.ndarray, np.ndarray, above_match.Middles]:
+    """The traced buildings' least boxes (ρ), the map's footprints' (metres) and their middles filed, the
+    map's read once per map."""
+    boxes = cache.get(("above-rects",), lambda: above_match.rects(stack.footprints))
+    homes = cache.get(("above-middles",), lambda: above_match.middles(stack.footprints))
+    return above_match.rects(_house_rings(traced)), boxes, homes
+
+
+def _building_seeds(stack: g.MapStack, traced: Traced, cache: Cache, area_m: np.ndarray,
+                    scale: Scale) -> above_match.Seeds:
+    """Places laid by the frame's buildings on the map's footprints of their shape (above_match.SEED_BUILDINGS):
+    none for a frame that traces no building, or a map that holds none."""
+    rings = _house_rings(traced)
+    if not rings or not stack.footprints:
+        return above_match.Seeds(np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0))
+    boxes = cache.get(("above-rects",), lambda: above_match.rects(stack.footprints))
+    return above_match.building_seeds(rings, boxes, area_m, scale.widened())
+
+
 def _judged(matcher: above_match.Matcher, pose: _Pose, elements: list[dict[str, Any]]) -> None:
     """A place's closer read kept on its pose: its evidence, junctions, what is held against it past its
     elements, and what each empty outline holds there."""
@@ -2163,8 +2190,8 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     # the plain lines are read again on the map's own centrelines (above_match): named ones on their cells
     matcher = _matcher(stack, ready, pattern, cache)
     looks = [(firsts[j], starts[j]) for j in dict.fromkeys(by_fit + by_odds)]
-    seeded = above_match.seeds(matcher.trace, matcher.nets,
-                               np.stack(stack.grid.xy(*np.array(corners).T), axis=1), scale.widened())
+    area_m = np.stack(stack.grid.xy(*np.array(corners).T), axis=1)
+    seeded = above_match.seeds(matcher.trace, matcher.nets, area_m, scale.widened())
     if len(seeded.x):
         got = _try(samples.thinned(FIRST_POINTS), fields, seeded.x, seeded.y, seeded.turn, seeded.k, loose=True,
                    k_ref=math.sqrt(scale.low * scale.high))
@@ -2177,6 +2204,16 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
                  else "along the map's roads, the frame's longest line laid on them")
         says.append(f"Also tried {where}: {seeded.tried:,} places"
                     + (f", {len(seeded.x):,} of them read." if seeded.tried > len(seeded.x) else "."))
+    # the frame's buildings laid on the map's of their shape, told apart by how each building lies on one
+    housed = _building_seeds(stack, traced, cache, area_m, scale)
+    if len(housed.x):
+        score = above_match.alike_boxes(housed, *_house_boxes(stack, traced, cache))
+        best_houses = _spread(housed.x, housed.y, housed.turn, np.argsort(-score, kind="stable")[:SEEDS_LOOKED * 20],
+                              max(1.5 * res, PEAK_SHARE * radius_low), SEEDS_CLOSER)
+        looks += [(pose, pose) for pose in (_Pose(float(housed.x[i]), float(housed.y[i]), float(housed.turn[i]),
+                                                  float(housed.k[i]), float(score[i]), 0.0) for i in best_houses)]
+        says.append(f"Also tried on the map's buildings of the shape of the frame's largest: {housed.tried:,} places"
+                    + (f", {len(housed.x):,} of them read." if housed.tried > len(housed.x) else "."))
     for look, start in looks:
         pose = _closer(samples, fields, look, res, scale)
         matcher.refine(pose, start)

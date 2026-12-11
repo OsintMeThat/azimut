@@ -189,6 +189,12 @@ export function elementWhy(said, kind, units = 'metric') {
     if (state === 'found') return `On the map’s ${noun}, ${nearWords(said.off_m, units)} off on average`;
     return `${nearWords(said.off_m, units)} from the map’s ${noun} on average`;
   }
+  // a building is judged on the one footprint under it as itself: how alike the two are
+  if (said && Number.isFinite(said.alike)) {
+    const alike = Math.round(Math.min(1, Math.max(0, said.alike)) * 100);
+    if (state === 'found') return `On one of the map’s buildings, ${alike}% alike`;
+    return alike > 0 ? `No building of its shape on the map here, the nearest ${alike}% alike` : 'No building of its shape on the map here';
+  }
   if (said && Number.isFinite(said.covered)) {
     return `${Math.round(Math.min(1, Math.max(0, said.covered)) * 100)}% of it on the map’s ${HELD[kind] ?? noun}`;
   }

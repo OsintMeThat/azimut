@@ -148,6 +148,29 @@ DIRECTION_BINS = 18
 #: Each at SEED_SCALES scales across the range; SEEDS_MAX at most, spread evenly, said when cut.
 SEED_SCALES = 5
 SEEDS_MAX = 300_000
+#: A frame that traces buildings is also laid by them: its largest buildings (SEED_BUILDINGS of them, the
+#: second finding the place where the map lacks the first) each on every footprint of the map of its shape,
+#: its length over its width within SHAPE_RATIO of the footprint's either way (a hand's outline and one
+#: traced by machine differ that much), the scale their sizes give within the search's. Both ways along the
+#: footprint, and a quarter turned too for an outline about square (under SQUARE long for its width).
+SEED_BUILDINGS = 2
+SHAPE_RATIO = 1.7
+SQUARE = 1.3
+#: How the seeds laid by buildings are told apart (`alike_boxes`): each traced building on a footprint whose
+#: middle stands within BOX_REACH of its length of where it falls (BOX_NEAR_M at least), turned within
+#: BOX_TURN_DEG, as long and as wide within BOX_LENGTH and BOX_WIDTH times (a hand's width is rougher).
+BOX_REACH = 0.35
+BOX_NEAR_M = 6.0
+BOX_TURN_DEG = 20.0
+BOX_LENGTH = 1.5
+BOX_WIDTH = 1.8
+#: A traced building is found where one footprint of the map lies under it as itself: their shared area over
+#: their joined area (IoU) HOUSE_FOUND at least, HOUSE_FULL counting in full. A long building laid over a row
+#: of small houses shares a fifth of its area with each, and is not found; one the map splits in two, or
+#: draws joined to its neighbour, still shares half. Read on a grid HOUSE_CELLS across.
+HOUSE_FOUND = 0.3
+HOUSE_FULL = 0.6
+HOUSE_CELLS = 96
 #: The map's lines are cut into pieces this long at most, filed by squares as wide.
 PIECE_M = 32.0
 #: Where each piece came from: the map itself, or a detector (`MapStack.detected_origin`).
@@ -844,7 +867,8 @@ def _gaps(points: np.ndarray, near: np.ndarray) -> np.ndarray:
 @dataclass
 class Seeds:
     """Places laid from the trace's geometry (the pattern's centre in metres, the turn in degrees, metres
-    per ρ), how they were laid ("junctions", "lines" or ""), and how many there were before SEEDS_MAX."""
+    per ρ), how they were laid ("junctions", "lines", "buildings" or ""), and how many there were before
+    SEEDS_MAX."""
 
     x: np.ndarray
     y: np.ndarray
@@ -941,6 +965,129 @@ def seeds(trace: Trace, nets: dict[str, Network], area: np.ndarray, scale: tuple
     return Seeds(x, y, t % 360.0, k, how, tried)
 
 
+def overlap(ring: np.ndarray, others: Sequence[np.ndarray], within: np.ndarray | None = None) -> np.ndarray:
+    """Each of `others` laid on `ring` (all in metres): their shared area over their joined area (IoU), each
+    pair read on a grid HOUSE_CELLS across the two; with `within` (the frame's footprint), only what lies in
+    it, so a building the frame's edge cuts is held to the part of it the frame shows."""
+    out = np.zeros(len(others))
+    clip = within is not None and len(within) >= 3
+    for j, other in enumerate(others):
+        both = np.concatenate([ring, other])
+        lo, hi = both.min(axis=0), both.max(axis=0)
+        step = max(float((hi - lo).max()) / HOUSE_CELLS, 1e-6)
+        size = (int(math.ceil((hi[1] - lo[1]) / step)) + 2, int(math.ceil((hi[0] - lo[0]) / step)) + 2)
+
+        def mask(points: np.ndarray, lo: np.ndarray = lo, step: float = step,
+                 size: tuple[int, int] = size) -> np.ndarray:
+            canvas = np.zeros(size, np.uint8)
+            cv2.fillPoly(canvas, [np.round((points - lo) / step * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+            return canvas.astype(bool)
+
+        own, theirs = mask(ring), mask(other)
+        if clip:
+            assert within is not None
+            seen = mask(within)
+            own, theirs = own & seen, theirs & seen
+        joined_area = np.count_nonzero(own | theirs)
+        out[j] = np.count_nonzero(own & theirs) / joined_area if joined_area else 0.0
+    return out
+
+
+def rects(outlines: Sequence[np.ndarray]) -> np.ndarray:
+    """Each outline's least box, one row each: its centre x and y, its length and width (length the longer),
+    and the length's direction in degrees counter-clockwise from the x axis, 0 to 180. A row of NaN for an
+    outline of fewer than three points."""
+    out = np.full((len(outlines), 5), np.nan)
+    for i, ring in enumerate(outlines):
+        pts = np.asarray(ring, dtype=np.float32).reshape(-1, 2)
+        if len(pts) < 3 or not np.isfinite(pts).all():
+            continue
+        box = cv2.boxPoints(cv2.minAreaRect(pts))
+        first, second = box[1] - box[0], box[2] - box[1]
+        long, short = (first, second) if np.hypot(*first) >= np.hypot(*second) else (second, first)
+        centre = box.mean(axis=0)
+        out[i] = (centre[0], centre[1], np.hypot(*long), np.hypot(*short),
+                  math.degrees(math.atan2(float(long[1]), float(long[0]))) % 180.0)
+    return out
+
+
+def building_seeds(outlines: Sequence[np.ndarray], footprints: np.ndarray, area: np.ndarray,
+                   scale: tuple[float, float], most: int = SEEDS_MAX) -> Seeds:
+    """Places laid by the traced buildings (`outlines`, rings in ρ about the pattern's centre) on the map's
+    footprints of their shape (`footprints`, their `rects` in metres): see SEED_BUILDINGS. `area` the
+    search's polygon in metres, `scale` the metres per ρ a place may take."""
+    traced = rects(outlines)
+    traced = traced[np.isfinite(traced).all(axis=1) & (traced[:, 3] > 0)]
+    maps = footprints[np.isfinite(footprints).all(axis=1) & (footprints[:, 3] > 0)] if len(footprints) else footprints
+    if not len(traced) or not len(maps):
+        return Seeds(np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0))
+    lo, hi = scale
+    xs, ys, ts, kk = [], [], [], []
+    for cx, cy, length, width, along in traced[np.argsort(-traced[:, 2] * traced[:, 3])][:SEED_BUILDINGS]:
+        # the scale the sizes give, and the shape: as long for its width, within SHAPE_RATIO either way
+        k = np.sqrt(maps[:, 2] * maps[:, 3] / (length * width))
+        alike = np.abs(np.log((maps[:, 2] / maps[:, 3]) / (length / width))) <= math.log(SHAPE_RATIO)
+        fit = maps[alike & (k >= lo) & (k <= hi)]
+        k = k[alike & (k >= lo) & (k <= hi)]
+        if not len(fit):
+            continue
+        # the traced length laid along the footprint's, both ways; an outline about square a quarter turned too
+        quarter = length / width < SQUARE
+        for extra in (0.0, 180.0) + ((90.0, 270.0) if quarter else ()):
+            turn = (along - fit[:, 4] + extra) % 360.0
+            x, y = _laid_at(fit[:, :2], np.array([cx, cy]), turn, k)
+            xs.append(x)
+            ys.append(y)
+            ts.append(turn)
+            kk.append(k)
+    if not xs:
+        return Seeds(np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0))
+    x, y, t, k = (np.concatenate(v) for v in (xs, ys, ts, kk))
+    keep = _inside(np.stack([x, y], axis=1), area)
+    x, y, t, k = x[keep], y[keep], t[keep], k[keep]
+    tried = len(x)
+    if tried > most:
+        pick = np.round(np.linspace(0, tried - 1, most)).astype(np.int64)
+        x, y, t, k = x[pick], y[pick], t[pick], k[pick]
+    return Seeds(x, y, t, k, "buildings", tried)
+
+
+def alike_boxes(seeds: Seeds, houses: np.ndarray, footprints: np.ndarray, homes: Middles) -> np.ndarray:
+    """How well each seed lays the traced buildings (`houses`, their `rects` in ρ about the pattern's centre)
+    on the map's (`footprints`, their `rects` in metres, `homes` their middles filed), 0 to 1: each building
+    on the footprint nearest where it falls that stands there as itself, its middle within BOX_REACH of its
+    length (BOX_NEAR_M at least), its direction within BOX_TURN_DEG (any for one about square), its length
+    and width within BOX_LENGTH and BOX_WIDTH times; the buildings' mean. A seed is read closer by this rather
+    than by how near its outlines' points stand to the map's (`above._try`): in a dense town every point stands
+    near some wall, and a row of long buildings laid small over its houses would fit as well as the place."""
+    out = np.zeros(len(seeds.x))
+    if not len(houses) or not len(seeds.x):
+        return out
+    t = np.radians(seeds.turn)
+    c, s = np.cos(t), np.sin(t)
+    for cx, cy, length, width, along in houses:
+        x = seeds.x + seeds.k * (cx * c + cy * s)
+        y = seeds.y + seeds.k * (-cx * s + cy * c)
+        lengths, widths = length * seeds.k, width * seeds.k
+        heading = (along - seeds.turn) % 180.0
+        square = length / max(width, 1e-9) < SQUARE
+        for j in range(len(x)):
+            reach = max(BOX_NEAR_M, BOX_REACH * lengths[j])
+            near = homes.near(x[j] - reach, y[j] - reach, x[j] + reach, y[j] + reach)
+            if not len(near):
+                continue
+            box = footprints[near]
+            box = box[np.isfinite(box).all(axis=1) & (box[:, 3] > 0)]
+            if not len(box):
+                continue
+            off = np.hypot(box[:, 0] - x[j], box[:, 1] - y[j]) / reach
+            turned = 0.0 if square else np.abs((box[:, 4] - heading[j] + 90.0) % 180.0 - 90.0) / BOX_TURN_DEG
+            sized = np.maximum(np.abs(np.log(box[:, 2] / lengths[j])) / math.log(BOX_LENGTH),
+                               np.abs(np.log(box[:, 3] / widths[j])) / math.log(BOX_WIDTH))
+            out[j] += float(np.clip(1.0 - np.maximum(np.maximum(off, turned), sized), 0.0, 1.0).max())
+    return out / len(houses)
+
+
 class Matcher:
     """The closer read of one search from above: the map's lines of each kind traced (read once per map,
     kept in the search's cache), the trace read once, and each place the search keeps moved to where its
@@ -969,10 +1116,16 @@ class Matcher:
                          for e, parts in zip(traced.elements, traced.pieces) if e.shape == "polygon" and len(parts)]
         self.road = None
         self.homes = None
+        # the buildings traced by their outline alone (named ones are read on what their naming holds), each
+        # judged on the one footprint of the map that lies under it as itself (`_houses`)
+        self.houses = {i: np.asarray(parts[0], dtype=np.float64) - traced.anchor
+                       for i, (e, parts) in enumerate(zip(traced.elements, traced.pieces))
+                       if e.kind == "buildings" and e.shape == "polygon" and not e.named and parts
+                       and len(parts[0]) >= 3}
         ruled = {kind for _ident, _ring, none in self.zones for kind in EMPTY_KINDS.get(none, ())}
         if complete or "road" in ruled:
             self.road = cache.get(("above-network", "road"), lambda: network(stack, "road"))
-        if (complete or "buildings" in ruled) and stack.footprints:
+        if (complete or "buildings" in ruled or self.houses) and stack.footprints:
             self.homes = cache.get(("above-middles",), lambda: middles(stack.footprints))
         self.nets: dict[str, Network] = {}
         for kind in sorted({traced.elements[i].kind for i in lines}):
@@ -1027,11 +1180,57 @@ class Matcher:
         for found, said, (_at, _arms, members, _kind) in zip(place.junctions, self.trace.said, self.trace.junctions):
             if said and not found and all(states[m]["state"] == "found" for m in members):
                 worth_.against += 1
+        if self.houses and self.homes is not None:
+            self._houses(pose, states, worth, known_high)
+            worth_.evidence = evidence(weighed, worth, met)
         if self.complete:
             self._untraced(pose, place, worth_)
         if self.zones:
             self._empty(pose, place, worth_, known_high)
         return worth_
+
+    def _houses(self, pose: Any, states: list[dict[str, Any]], worth: dict[int, float], known_high: float) -> None:
+        """Each traced building's state at a place, rewritten from the one footprint lying under it as itself
+        (HOUSE_FOUND): found, or against where the map is trusted to hold its buildings (one the analyst says
+        the map may lack is never against), unknown otherwise; its fit, and the share it has with that
+        footprint (`alike`)."""
+        assert self.homes is not None
+        t = math.radians(pose.turn)
+        c, s = math.cos(t), math.sin(t)
+        known = self.stack.known.get("buildings")
+
+        def lay(ring: np.ndarray) -> np.ndarray:
+            return np.stack([pose.x + pose.k * (ring[:, 0] * c + ring[:, 1] * s),
+                             pose.y + pose.k * (-ring[:, 0] * s + ring[:, 1] * c)], axis=1)
+
+        frame = lay(self.quad) if len(self.quad) >= 3 and np.isfinite(self.quad).all() else None
+        for i, ring in self.houses.items():
+            if i >= len(states):
+                continue
+            laid = lay(ring)
+            lo, hi = laid.min(axis=0), laid.max(axis=0)
+            grow = max(float((hi - lo).max()) / 2, PIECE_M / 2)
+            near = self.homes.near(float(lo[0] - grow), float(lo[1] - grow), float(hi[0] + grow), float(hi[1] + grow))
+            footprints = [np.asarray(self.stack.footprints[int(j)], dtype=np.float64).reshape(-1, 2) for j in near]
+            alike = float(overlap(laid, [f for f in footprints if len(f) >= 3], frame).max(initial=0.0))
+            if alike >= HOUSE_FOUND:
+                state = "found"
+            else:
+                trust = 0.0
+                if known is not None:
+                    col, row = self.stack.grid.cell(laid[:, 0], laid[:, 1])
+                    rows = np.clip(np.floor(row).astype(np.int64), 0, known.shape[0] - 1)
+                    cols = np.clip(np.floor(col).astype(np.int64), 0, known.shape[1] - 1)
+                    trust = float(np.mean(known[rows, cols]))
+                maybe = getattr(self.traced.elements[i], "mapped", "auto") == "maybe"
+                state = "against" if trust >= known_high and not maybe else "unknown"
+            fit = min(1.0, alike / HOUSE_FULL)
+            states[i].update(state=state, fit=round(fit, 2), alike=round(alike, 2),
+                             why=("Lies on a building of the map of its shape." if state == "found"
+                                  else "The map holds no building of this shape here."))
+            if state != "found":
+                states[i]["origin"] = ""
+            worth[i] = fit
 
     def best(self, poses: Sequence[Any], most: int) -> list[Any]:
         """Of places read roughly, the `most` whose lines sit best on the map's, weighed by how likely each

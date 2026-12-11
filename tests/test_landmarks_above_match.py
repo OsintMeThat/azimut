@@ -619,6 +619,64 @@ def test_seeds_lay_the_trace_on_the_maps_junctions_and_lines() -> None:
     assert len(few.x) == 10 and few.tried == len(lines.x)
 
 
+def _box(cx: float, cy: float, length: float, width: float, along: float) -> np.ndarray:
+    c, s = math.cos(math.radians(along)), math.sin(math.radians(along))
+    corners = np.array([[-length / 2, -width / 2], [length / 2, -width / 2], [length / 2, width / 2],
+                        [-length / 2, width / 2]])
+    return corners @ np.array([[c, -s], [s, c]]).T + (cx, cy)
+
+
+def test_a_buildings_least_box_says_its_middle_size_and_direction() -> None:
+    got = am.rects([_box(10.0, -4.0, 40.0, 10.0, 30.0), _box(0.0, 0.0, 12.0, 12.0, 0.0), np.zeros((2, 2))])
+    assert np.allclose(got[0], [10.0, -4.0, 40.0, 10.0, 30.0], atol=0.05)
+    assert np.allclose(got[1, :4], [0.0, 0.0, 12.0, 12.0], atol=0.05)
+    assert np.isnan(got[2]).all()
+
+
+def test_overlap_reads_the_shared_area_and_holds_a_cut_building_to_the_frame() -> None:
+    house = _box(0.0, 0.0, 20.0, 10.0, 0.0)
+    half_off = _box(10.0, 0.0, 20.0, 10.0, 0.0)
+    got = am.overlap(house, [house, half_off, _box(200.0, 0.0, 20.0, 10.0, 0.0)])
+    assert got[0] > 0.95 and abs(got[1] - 1 / 3) < 0.05 and got[2] == 0.0
+    # the frame's edge cuts a long building: its half the frame shows, traced, is it
+    long = _box(0.0, 0.0, 80.0, 10.0, 0.0)
+    shown = _box(-20.0, 0.0, 40.0, 10.0, 0.0)
+    frame = _box(-50.0, 0.0, 100.0, 100.0, 0.0)
+    assert am.overlap(shown, [long])[0] < 0.55
+    assert am.overlap(shown, [long], frame)[0] > 0.95
+
+
+def test_a_traced_building_is_laid_on_the_maps_of_its_shape() -> None:
+    area = np.array([[-2000.0, -2000.0], [2000.0, -2000.0], [2000.0, 2000.0], [-2000.0, 2000.0]])
+    traced = [_box(5.0, -3.0, 40.0, 10.0, 30.0)]
+    # the map's: one of its shape twice as large, one square, one too large for the scales allowed
+    maps = am.rects([_box(500.0, 200.0, 80.0, 20.0, 120.0), _box(-300.0, 0.0, 40.0, 40.0, 0.0),
+                     _box(0.0, 900.0, 800.0, 200.0, 0.0)])
+    seeds = am.building_seeds(traced, maps, area, (1.5, 3.0))
+    assert seeds.how == "buildings" and len(seeds.x) == 2  # both ways along the one footprint of its shape
+    assert np.allclose(seeds.k, 2.0, atol=0.01)
+    assert sorted(np.round(seeds.turn) % 360) == [90.0, 270.0]
+    # each lays the traced building's middle on the footprint's
+    t = np.radians(seeds.turn)
+    mx = seeds.x + seeds.k * (5.0 * np.cos(t) - 3.0 * np.sin(t))
+    my = seeds.y + seeds.k * (-5.0 * np.sin(t) - 3.0 * np.cos(t))
+    assert np.allclose(mx, 500.0, atol=0.1) and np.allclose(my, 200.0, atol=0.1)
+    assert not len(am.building_seeds(traced, maps, area, (5.0, 9.0)).x)
+
+
+def test_seeds_by_buildings_are_told_apart_by_how_each_building_lies_on_one() -> None:
+    """Two long buildings side by side, laid at the place (twice as large) or laid small over a cluster of
+    houses: the place lays each on one footprint as itself, the houses lay them on none."""
+    houses = am.rects([_box(0.0, 0.0, 30.0, 7.0, 0.0), _box(0.0, 12.0, 30.0, 7.0, 0.0)])
+    town = [_box(x, y, 10.0, 8.0, 0.0) for x in np.arange(-400.0, -300.0, 12.0) for y in np.arange(0.0, 60.0, 12.0)]
+    footprints = [_box(100.0, 100.0, 60.0, 14.0, 0.0), _box(100.0, 124.0, 60.0, 14.0, 0.0), *town]
+    boxes = am.rects(footprints)
+    homes = am.middles(footprints)
+    seeds = am.Seeds(np.array([100.0, -350.0]), np.array([100.0, 20.0]), np.array([0.0, 0.0]), np.array([2.0, 0.8]))
+    got = am.alike_boxes(seeds, houses, boxes, homes)
+    assert got[0] > 0.9 and got[1] < 0.2
+
+
 def test_lines_meeting_twice_have_junctions_named_apart() -> None:
     """A winding track crossing a road four times: four junctions of the same two lines, each its own id
     (the front keys them), in the order they come along the road, and each place's states in that order."""

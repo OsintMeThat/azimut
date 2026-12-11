@@ -200,6 +200,10 @@ describe('a spot from above', () => {
     expect(elementWhy({ state: 'against', off_m: null }, 'rail')).toBe('No railway on the map near it');
     expect(elementWhy(SPOT.elements[1], 'buildings')).toBe('12% of it on the map’s footprints');
     expect(elementWhy({ state: 'found', covered: 0.7 }, 'field')).toBe('70% of it on the map’s fields');
+    // a building judged on the one footprint under it as itself
+    expect(elementWhy({ state: 'found', covered: 0.9, alike: 0.72 }, 'buildings')).toBe('On one of the map’s buildings, 72% alike');
+    expect(elementWhy({ state: 'against', covered: 0.8, alike: 0.21 }, 'buildings')).toBe('No building of its shape on the map here, the nearest 21% alike');
+    expect(elementWhy({ state: 'unknown', alike: 0 }, 'buildings')).toBe('No building of its shape on the map here');
     expect(elementWhy({ state: 'found', off_m: 2.6 }, 'road', 'imperial')).toBe('On the map’s road, 9 ft off on average');
   });
 

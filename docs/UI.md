@@ -5043,7 +5043,11 @@ them first, then by what they confirm, so a thing the map lacks never buries
 the true place: *14 places with nothing against · all 5 found*. From above, places with
 as little against rank by how unlikely their fit is by chance: a road that fits in open
 country says more than one in a street grid, a junction found more than two roads
-passing. Counts, never a
+passing. A building traced from above is found only on one of the map's buildings of its
+shape and size (*On one of the map's buildings, 72% alike*), so a long building laid over a
+row of houses is not; a building the frame's edge cuts is held to the part the frame shows.
+A frame of buildings alone is laid by its largest on each of the map's buildings of its
+shape (*Also tried on the map's buildings of the shape of the frame's largest*). Counts, never a
 probability. The heat draws the top tier alone (nothing against, the most found),
 the imagery showing round it; **Show weaker** in the legend brings the other tiers
 back. A top tier too wide to narrow anything (over 1,000 places, or a fifth of
