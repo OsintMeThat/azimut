@@ -646,6 +646,20 @@ def test_overlap_reads_the_shared_area_and_holds_a_cut_building_to_the_frame() -
     assert am.overlap(shown, [long], frame)[0] > 0.95
 
 
+def test_a_building_the_frames_edge_cuts_is_held_to_what_the_frame_shows() -> None:
+    """The frame shows half of a long building, traced so: alike to the map's whole one where the frame's
+    edge is read, and to an uncut one as it is."""
+    frame = _box(-50.0, 0.0, 100.0, 100.0, 0.0)  # its right edge at x = 0
+    shown = _box(-20.0, 0.0, 40.0, 10.0, 0.0)
+    long = _box(0.0, 0.0, 80.0, 10.0, 0.0)  # runs out of the frame, east of it
+    assert am.alike_in_frame(shown, [long], frame) > 0.95
+    assert am.alike_in_frame(shown, [long], None) < 0.55
+    # a building wholly in the frame is read whole: a smaller one is not taken for it
+    small = _box(-30.0, 0.0, 20.0, 10.0, 0.0)
+    assert am.alike_in_frame(shown, [small], frame) < 0.55
+    assert am.alike_in_frame(shown, [], frame) == 0.0
+
+
 def test_a_traced_building_is_laid_on_the_maps_of_its_shape() -> None:
     area = np.array([[-2000.0, -2000.0], [2000.0, -2000.0], [2000.0, 2000.0], [-2000.0, 2000.0]])
     traced = [_box(5.0, -3.0, 40.0, 10.0, 30.0)]

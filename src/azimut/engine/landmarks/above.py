@@ -217,6 +217,9 @@ CLOSER = 80
 #: read closer beside the shortlist: what cells too coarse for a small frame miss.
 SEEDS_LOOKED = 400
 SEEDS_CLOSER = 40
+#: The places laid by the frame's buildings read closer when its lines were laid too (SEEDS_CLOSER when the
+#: frame traces buildings alone): the lines' seeds find most places, the buildings' the rest.
+HOUSES_CLOSER = 10
 TURN_APART_DEG = 15.0
 #: Closer, the pattern is read as points: LINE_SAMPLES along each line, an outline's inner points drawn
 #: INNER_SHARE of the way in from its corners and sides (and a grid), POSE_CHUNK poses at a time.
@@ -2208,8 +2211,10 @@ def _search(stack: g.MapStack, area: Sequence[tuple[float, float]], pattern: Pat
     housed = _building_seeds(stack, traced, cache, area_m, scale)
     if len(housed.x):
         score = above_match.alike_boxes(housed, *_house_boxes(stack, traced, cache))
+        # a frame of buildings alone is read on them: with lines laid too, a few more places are enough
         best_houses = _spread(housed.x, housed.y, housed.turn, np.argsort(-score, kind="stable")[:SEEDS_LOOKED * 20],
-                              max(1.5 * res, PEAK_SHARE * radius_low), SEEDS_CLOSER)
+                              max(1.5 * res, PEAK_SHARE * radius_low),
+                              SEEDS_CLOSER if not len(seeded.x) else HOUSES_CLOSER)
         looks += [(pose, pose) for pose in (_Pose(float(housed.x[i]), float(housed.y[i]), float(housed.turn[i]),
                                                   float(housed.k[i]), float(score[i]), 0.0) for i in best_houses)]
         says.append(f"Also tried on the map's buildings of the shape of the frame's largest: {housed.tried:,} places"

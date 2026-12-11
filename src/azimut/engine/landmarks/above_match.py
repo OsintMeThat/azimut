@@ -802,12 +802,14 @@ class Worth:
 @dataclass
 class Middles:
     """Points filed by squares `PIECE_M` wide (the footprints' middles), to find those in a box, and each
-    footprint's area (m²)."""
+    footprint's area (m²) and box (its least and greatest x and y, `low` and `high`)."""
 
     xy: np.ndarray
     keys: np.ndarray
     order: np.ndarray
     area: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    low: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    high: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
 
     def near(self, west: float, south: float, east: float, north: float) -> np.ndarray:
         c0, c1 = math.floor(west / PIECE_M), math.floor(east / PIECE_M)
@@ -826,18 +828,41 @@ def _ring_area(ring: np.ndarray) -> float:
     return abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))) / 2 if len(ring) >= 3 else 0.0
 
 
+def _middles_and_areas(rings: Sequence[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Each ring's middle (the mean of its points; inf for an empty one), area (shoelace; 0 under three
+    points) and box (least and greatest x and y; inf and -inf for an empty one), read for every ring at once:
+    a city's hundred thousand footprints are a few arrays."""
+    counts = np.array([len(ring) for ring in rings], dtype=np.int64)
+    xy = np.full((len(rings), 2), np.inf)
+    area = np.zeros(len(rings))
+    low, high = np.full((len(rings), 2), np.inf), np.full((len(rings), 2), -np.inf)
+    have = counts > 0
+    if not have.any():
+        return xy, area, low, high
+    pts = np.concatenate([ring for ring in rings if len(ring)])
+    starts = np.concatenate([[0], np.cumsum(counts[have])[:-1]])
+    xy[have] = np.add.reduceat(pts, starts, axis=0) / counts[have][:, None]
+    nxt = np.arange(1, len(pts) + 1)
+    nxt[np.cumsum(counts[have]) - 1] = starts  # each ring's last point joins its first
+    cross = pts[:, 0] * pts[nxt, 1] - pts[:, 1] * pts[nxt, 0]
+    area[have] = np.abs(np.add.reduceat(cross, starts)) / 2
+    area[counts < 3] = 0.0
+    low[have] = np.minimum.reduceat(pts, starts, axis=0)
+    high[have] = np.maximum.reduceat(pts, starts, axis=0)
+    return xy, area, low, high
+
+
 def middles(footprints: Sequence[np.ndarray]) -> Middles:
     """The footprints' middles (the mean of each outline's points) and areas, filed."""
     rings = [np.asarray(f, dtype=np.float64).reshape(-1, 2) for f in footprints]
-    xy = np.array([ring.mean(axis=0) if len(ring) else (np.inf, np.inf) for ring in rings]).reshape(-1, 2)
-    area = np.array([_ring_area(ring) for ring in rings], dtype=np.float64)
+    xy, area, low, high = _middles_and_areas(rings)
     good = np.isfinite(xy).all(axis=1)
     safe = np.where(good[:, None], xy, 0.0)
     keys = ((np.floor(safe[:, 0] / PIECE_M).astype(np.int64) + _SHIFT) * _STRIDE
             + np.floor(safe[:, 1] / PIECE_M).astype(np.int64) + _SHIFT)
     keys[~good] = np.iinfo(np.int64).max
     order = np.argsort(keys, kind="stable")
-    return Middles(xy, keys[order], order, area)
+    return Middles(xy, keys[order], order, area, low, high)
 
 
 def _inside(pts: np.ndarray, ring: np.ndarray) -> np.ndarray:
@@ -993,21 +1018,50 @@ def overlap(ring: np.ndarray, others: Sequence[np.ndarray], within: np.ndarray |
     return out
 
 
+def alike_in_frame(laid: np.ndarray, footprints: Sequence[np.ndarray], frame: np.ndarray | None) -> float:
+    """How alike a traced building laid on the ground (`laid`, metres) is to the most alike of the map's
+    `footprints` (`overlap`), each held to the part the frame (`frame`, its footprint on the ground) shows
+    where the frame's edge cuts it: the traced building lies in the frame, the map's may run out of it."""
+    if not len(footprints):
+        return 0.0
+    cut = frame is not None and any(not _inside(f, frame).all() for f in footprints)
+    return float(overlap(laid, footprints, frame if cut else None).max(initial=0.0))
+
+
 def rects(outlines: Sequence[np.ndarray]) -> np.ndarray:
-    """Each outline's least box, one row each: its centre x and y, its length and width (length the longer),
-    and the length's direction in degrees counter-clockwise from the x axis, 0 to 180. A row of NaN for an
-    outline of fewer than three points."""
-    out = np.full((len(outlines), 5), np.nan)
-    for i, ring in enumerate(outlines):
-        pts = np.asarray(ring, dtype=np.float32).reshape(-1, 2)
-        if len(pts) < 3 or not np.isfinite(pts).all():
-            continue
-        box = cv2.boxPoints(cv2.minAreaRect(pts))
-        first, second = box[1] - box[0], box[2] - box[1]
-        long, short = (first, second) if np.hypot(*first) >= np.hypot(*second) else (second, first)
-        centre = box.mean(axis=0)
-        out[i] = (centre[0], centre[1], np.hypot(*long), np.hypot(*short),
-                  math.degrees(math.atan2(float(long[1]), float(long[0]))) % 180.0)
+    """Each outline's box along its own long axis, one row each: its centre x and y, its length and width
+    (length the longer), and the length's direction in degrees counter-clockwise from the x axis, 0 to 180.
+    The axis is the outline's points' principal one, which a rectangle's is; every outline is read at once,
+    a city's hundred thousand footprints a few arrays. A row of NaN for an outline of fewer than three points."""
+    rings = [np.asarray(ring, dtype=np.float64).reshape(-1, 2) for ring in outlines]
+    counts = np.array([len(ring) for ring in rings], dtype=np.int64)
+    out = np.full((len(rings), 5), np.nan)
+    have = (counts >= 3) & np.array([bool(np.isfinite(ring).all()) for ring in rings], dtype=bool)
+    if not have.any():
+        return out
+    pts = np.concatenate([ring for ring, ok in zip(rings, have) if ok])
+    sizes = counts[have]
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+    owner = np.repeat(np.arange(len(sizes)), sizes)
+    mean = np.add.reduceat(pts, starts, axis=0) / sizes[:, None]
+    d = pts - mean[owner]
+    sxx = np.add.reduceat(d[:, 0] ** 2, starts)
+    syy = np.add.reduceat(d[:, 1] ** 2, starts)
+    sxy = np.add.reduceat(d[:, 0] * d[:, 1], starts)
+    angle = 0.5 * np.arctan2(2 * sxy, sxx - syy)
+    c, s = np.cos(angle)[owner], np.sin(angle)[owner]
+    u = d[:, 0] * c + d[:, 1] * s
+    v = -d[:, 0] * s + d[:, 1] * c
+    u_lo, u_hi = np.minimum.reduceat(u, starts), np.maximum.reduceat(u, starts)
+    v_lo, v_hi = np.minimum.reduceat(v, starts), np.maximum.reduceat(v, starts)
+    along, across = u_hi - u_lo, v_hi - v_lo
+    um, vm = (u_hi + u_lo) / 2, (v_hi + v_lo) / 2
+    ca, sa = np.cos(angle), np.sin(angle)
+    centre = mean + np.stack([um * ca - vm * sa, um * sa + vm * ca], axis=1)
+    longer = along >= across
+    length, width = np.where(longer, along, across), np.where(longer, across, along)
+    heading = np.degrees(np.where(longer, angle, angle + math.pi / 2)) % 180.0
+    out[have] = np.stack([centre[:, 0], centre[:, 1], length, width, heading], axis=1)
     return out
 
 
@@ -1052,16 +1106,18 @@ def building_seeds(outlines: Sequence[np.ndarray], footprints: np.ndarray, area:
     return Seeds(x, y, t, k, "buildings", tried)
 
 
-def alike_boxes(seeds: Seeds, houses: np.ndarray, footprints: np.ndarray, homes: Middles) -> np.ndarray:
+def alike_boxes(seeds: Seeds, houses: np.ndarray, footprints: np.ndarray, homes: Middles,
+                chunk: int = 20_000) -> np.ndarray:
     """How well each seed lays the traced buildings (`houses`, their `rects` in ρ about the pattern's centre)
     on the map's (`footprints`, their `rects` in metres, `homes` their middles filed), 0 to 1: each building
     on the footprint nearest where it falls that stands there as itself, its middle within BOX_REACH of its
-    length (BOX_NEAR_M at least), its direction within BOX_TURN_DEG (any for one about square), its length
-    and width within BOX_LENGTH and BOX_WIDTH times; the buildings' mean. A seed is read closer by this rather
-    than by how near its outlines' points stand to the map's (`above._try`): in a dense town every point stands
-    near some wall, and a row of long buildings laid small over its houses would fit as well as the place."""
+    length (BOX_NEAR_M at least, a filing square at most), its direction within BOX_TURN_DEG (any for one
+    about square), its length and width within BOX_LENGTH and BOX_WIDTH times; the buildings' mean. A seed is
+    read closer by this rather than by how near its outlines' points stand to the map's (`above._try`): in a
+    dense town every point stands near some wall, and a row of long buildings laid small over its houses
+    would fit as well as the place. Read `chunk` buildings laid at a time, every footprint near each at once."""
     out = np.zeros(len(seeds.x))
-    if not len(houses) or not len(seeds.x):
+    if not len(houses) or not len(seeds.x) or not len(footprints):
         return out
     t = np.radians(seeds.turn)
     c, s = np.cos(t), np.sin(t)
@@ -1070,22 +1126,49 @@ def alike_boxes(seeds: Seeds, houses: np.ndarray, footprints: np.ndarray, homes:
         y = seeds.y + seeds.k * (-cx * s + cy * c)
         lengths, widths = length * seeds.k, width * seeds.k
         heading = (along - seeds.turn) % 180.0
+        reach = np.clip(BOX_REACH * lengths, BOX_NEAR_M, PIECE_M)
         square = length / max(width, 1e-9) < SQUARE
-        for j in range(len(x)):
-            reach = max(BOX_NEAR_M, BOX_REACH * lengths[j])
-            near = homes.near(x[j] - reach, y[j] - reach, x[j] + reach, y[j] + reach)
-            if not len(near):
+        for at in range(0, len(x), chunk):
+            part = slice(at, at + chunk)
+            q, f = _near_pairs(homes, x[part], y[part])
+            if not len(q):
                 continue
-            box = footprints[near]
-            box = box[np.isfinite(box).all(axis=1) & (box[:, 3] > 0)]
-            if not len(box):
-                continue
-            off = np.hypot(box[:, 0] - x[j], box[:, 1] - y[j]) / reach
-            turned = 0.0 if square else np.abs((box[:, 4] - heading[j] + 90.0) % 180.0 - 90.0) / BOX_TURN_DEG
-            sized = np.maximum(np.abs(np.log(box[:, 2] / lengths[j])) / math.log(BOX_LENGTH),
-                               np.abs(np.log(box[:, 3] / widths[j])) / math.log(BOX_WIDTH))
-            out[j] += float(np.clip(1.0 - np.maximum(np.maximum(off, turned), sized), 0.0, 1.0).max())
+            box = footprints[f]
+            j = q + at
+            off = np.hypot(box[:, 0] - x[j], box[:, 1] - y[j]) / reach[j]
+            turned = (np.zeros(len(q)) if square
+                      else np.abs((box[:, 4] - heading[j] + 90.0) % 180.0 - 90.0) / BOX_TURN_DEG)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                sized = np.maximum(np.abs(np.log(box[:, 2] / lengths[j])) / math.log(BOX_LENGTH),
+                                   np.abs(np.log(box[:, 3] / widths[j])) / math.log(BOX_WIDTH))
+            score = np.clip(1.0 - np.maximum(np.maximum(off, turned), sized), 0.0, 1.0)
+            score[~np.isfinite(score)] = 0.0
+            best = np.zeros(len(x[part]))
+            np.maximum.at(best, q, score)
+            out[part] += best
     return out / len(houses)
+
+
+def _near_pairs(homes: Middles, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each point with every footprint filed in its square or one beside it: (point index, footprint index)
+    pairs, read for every point at once."""
+    cols = np.floor(x / PIECE_M).astype(np.int64)
+    rows = np.floor(y / PIECE_M).astype(np.int64)
+    points, found = [], []
+    for dc in (-1, 0, 1):
+        for dr in (-1, 0, 1):
+            key = (cols + dc + _SHIFT) * _STRIDE + rows + dr + _SHIFT
+            lo = np.searchsorted(homes.keys, key, "left")
+            count = np.searchsorted(homes.keys, key, "right") - lo
+            total = int(count.sum())
+            if not total:
+                continue
+            first = np.repeat(np.cumsum(count) - count, count)
+            points.append(np.repeat(np.arange(len(x)), count))
+            found.append(homes.order[np.repeat(lo, count) + np.arange(total) - first])
+    if not points:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    return np.concatenate(points), np.concatenate(found)
 
 
 class Matcher:
@@ -1211,8 +1294,11 @@ class Matcher:
             lo, hi = laid.min(axis=0), laid.max(axis=0)
             grow = max(float((hi - lo).max()) / 2, PIECE_M / 2)
             near = self.homes.near(float(lo[0] - grow), float(lo[1] - grow), float(hi[0] + grow), float(hi[1] + grow))
-            footprints = [np.asarray(self.stack.footprints[int(j)], dtype=np.float64).reshape(-1, 2) for j in near]
-            alike = float(overlap(laid, [f for f in footprints if len(f) >= 3], frame).max(initial=0.0))
+            # only those whose box meets the building laid can share any of it
+            near = near[(self.homes.low[near] <= hi).all(axis=1) & (self.homes.high[near] >= lo).all(axis=1)]
+            footprints = [f for f in (np.asarray(self.stack.footprints[int(j)], dtype=np.float64).reshape(-1, 2)
+                                      for j in near) if len(f) >= 3]
+            alike = alike_in_frame(laid, footprints, frame)
             if alike >= HOUSE_FOUND:
                 state = "found"
             else:
