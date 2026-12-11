@@ -279,6 +279,14 @@ describe('a timeline’s kinds, layout and labels', () => {
     expect(model.rows[1].until).toBe('');
   });
 
+  it('never takes a by naming a column of days for the words, as the engine does not', () => {
+    const block = '::: chart\nkind: timeline\nby: Publié le\n| Date | Publié le | Quoi |\n| --- | --- | --- |\n'
+      + '| 2026-10-05 | 2026-10-06 | Siège |\n| 2026-10-12 | 2026-10-13 | Trêve |\n:::';
+    const chart = readChart(block);
+    expect(timelineColumns(chart.table, chart)).toMatchObject({ when: 'Date', until: 'Publié le', what: 'Quoi' });
+    expect(readForm(block).model.heads).toMatchObject({ when: 'Date', until: 'Publié le', what: 'Quoi' });
+  });
+
   it('offers to colour by the columns that are neither its days nor its words, and says the layout drawn', () => {
     const table = readChart(BLOCK).table;
     expect(timelineColumns(table, readChart(BLOCK))).toEqual({ when: 'Day', what: 'What', until: '', colours: ['Kind'] });

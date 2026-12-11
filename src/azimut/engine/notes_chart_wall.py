@@ -8,8 +8,8 @@
 - ``picture``: the column holding a picture of the case, a ``[[media:e_…|label]]`` chip or
   its id alone. Left out, the first column whose cells hold one.
 - ``label``: the column naming each frame (``#7``). Left out, a column named ``#``,
-  ``No.``, ``ID``, ``Ref``, ``Label`` or ``Name``, or the same in French, German or Spanish
-  (``Nom``, ``Réf``, ``Bezeichnung``, ``Etiqueta``).
+  ``No.``, ``ID``, ``Ref``, ``Label`` or ``Name``, or a common French, German or Spanish word
+  for them (``Nom``, ``Réf``, ``Bezeichnung``, ``Etiqueta``).
 - ``words``: the words after the label (its state). Left out, the first column no other
   setting reads; ``words: none`` shows none.
 - ``by``: the groups, each with its name, its count and its flag (``flags: Streit Cougar
@@ -78,7 +78,7 @@ PICTURE_ID = re.compile(r"^e_[0-9A-Za-z]{4,40}$")
 PICTURE_HEADER = re.compile(r"\b(?:pictures?|photos?|photographs?|images?|frames?|stills?|thumbnails?|screenshots?)\b",
                             re.I)
 LABEL_HEADER = re.compile(r"^(?:#|n[o°º]?\.?|nr\.?|num[ée]ro|nummer|n[úu]mero|id|r[ée]f\.?|label|name|nom|"
-                          r"libell[ée]|[ée]tiquette|bezeichnung|etiqueta)$", re.I)
+                          r"libell[ée]|[ée]tiquette|bezeichnung|etikett|etiqueta)$", re.I)
 NONE_WORDS = ("none", "no", "nothing", "")
 #: The settings a wall reads beyond the common ones.
 KEYS = ("picture", "label", "words", "shape", "flag", "flags", "story")

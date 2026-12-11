@@ -384,6 +384,14 @@ class _Part:
 
 
 _PLACEHOLDER = re.compile(r"(?:[-–—‒?]+|n/?a)", re.I)
+
+
+def blank_cell(cell: str) -> bool:
+    """Whether a cell says nothing: empty, or a dash, a ``?`` or ``n/a`` standing for unknown
+    (`cellRead.blankCell`)."""
+    plain = plain_cell(cell)
+    return not plain or bool(_PLACEHOLDER.fullmatch(plain))
+
 _FLOOR = re.compile(r"^(?:≥|>=|⩾|>|at least|no (?:fewer|less) than|more than|over|min(?:imum)?\.?(?=\s|\d|\Z))\s*",
                     re.I)
 _CEILING = re.compile(r"^(?:≤|<=|⩽|<|up to|at most|no more than|fewer than|less than|under|"

@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Callable
 
+from .cellread import blank_cell
+
 if TYPE_CHECKING:
     from .notes_chart_kinds import Day
     from .notes_charts import Box, ChartTheme, Check, Mark, Paint, Plot, Reading, Table, Text
@@ -116,19 +118,31 @@ END_HEADER = re.compile(r"(?<![^\W_])(?:until|till|thru|through|to|end(?:s|ed|in
                         r"(?![^\W_])", re.I)
 
 
+def _cells(rows: list[list[str]], column: int) -> list[str]:
+    """A column's cells that say something: a dash, a ``?`` or ``n/a`` says nothing."""
+    return [row[column] for row in rows if column < len(row) and not blank_cell(row[column])]
+
+
 def only_days(rows: list[list[str]], column: int) -> bool:
     """Whether a column holds a day and nothing else, one filled cell being enough."""
-    cells = [row[column] for row in rows if column < len(row) and row[column]]
+    cells = _cells(rows, column)
     return bool(cells) and all(kinds.read_day(cell) is not None for cell in cells)
+
+
+def _years_only(rows: list[list[str]], column: int) -> bool:
+    """Whether every day a column holds is a bare year, which a column of numbers holds too."""
+    return all(found is None or found.precision == "year" for found in map(kinds.read_day, _cells(rows, column)))
 
 
 def timeline_columns(reading: "Reading") -> tuple[int | None, int | None, int | None]:
     """The columns of a timeline's rows: its first day, the day a period runs until, and its words.
 
     The end is another column of days, or one holding only days even when a single row has
-    one, whatever its header is called; a header named for an end (`END_HEADER`) picks among
-    several. The words are the column ``by`` names, else the fullest column that holds no
-    days, no numbers, no row numbers and no colour."""
+    one, whatever its header is called, unless they are bare years (a count may read as one)
+    or the column numbers the rows; a header named for an end (`END_HEADER`) picks among
+    several. The words are the column ``by`` names, else the first column at least half
+    filled, or with none the fullest, that holds no days, no numbers, no row numbers and no
+    colour."""
     table = reading.table
     if table is None:
         return None, None, None
@@ -143,23 +157,22 @@ def timeline_columns(reading: "Reading") -> tuple[int | None, int | None, int | 
             what = found
     until = None
     if start is not None:
+        # the columns a setting names are never the end: the words, and a colour written
+        named = {start, what, reading.colour if reading.block.colour_by else None}
         # an end named for one still holds periods when some of its rows say "ongoing"
-        ends = [index for index in range(len(headers)) if index not in (start, what)
-                and (index in days or only_days(rows, index)
+        ends = [index for index in range(len(headers)) if index not in named
+                and not nc.ROW_NUMBER.match(headers[index])
+                and (index in days or (only_days(rows, index) and not _years_only(rows, index))
                      or (END_HEADER.search(headers[index])
-                         and any(index < len(row) and kinds.read_day(row[index]) is not None for row in rows)))]
+                         and any(kinds.read_day(cell) is not None for cell in _cells(rows, index))))]
         until = next((index for index in ends if END_HEADER.search(headers[index])), ends[0] if ends else None)
     if what is None:
         words = [index for index in range(len(headers)) if index not in days and index != until
                  and not only_days(rows, index) and not nc._numeric(rows, index)
                  and not nc.ROW_NUMBER.match(headers[index]) and index != reading.colour]
-        # the fullest, the first of those as full
-        what = max(words, key=lambda index: (_filled(rows, index), -index), default=None)
+        what = next((index for index in words if len(_cells(rows, index)) * 2 >= len(rows)),
+                    max(words, key=lambda index: (len(_cells(rows, index)), -index), default=None))
     return start, until, what
-
-
-def _filled(rows: list[list[str]], column: int) -> int:
-    return sum(1 for row in rows if column < len(row) and row[column])
 
 
 def events_of(reading: "Reading", theme: "ChartTheme") -> tuple[list[Event], int, bool]:
@@ -904,11 +917,12 @@ def check_timeline(reading: "Reading") -> list["Check"]:
     elif reading.table is not None:
         rows = reading.table.rows
         dated = [index for index in reading.rows if kinds.read_day(rows[index][start]) is not None]
-        bare = sum(1 for index in dated if what is None or not rows[index][what])
+        bare = sum(1 for index in dated if what is None or blank_cell(rows[index][what]))
         if bare * 2 > len(dated):
-            said = (f'has no words on {bare} of its {len(dated)} events: write what happened in '
-                    f'"{nc._cut(reading.table.headers[what], 30)}".' if what is not None else
-                    "has no words on its events: write what happened in a column of its own.")
+            header = nc._cut(reading.table.headers[what], 30) if what is not None else ""
+            column = f'"{header}"' if header else f"column {what + 1}" if what is not None else ""
+            said = (f"has no words on {bare} of its {len(dated)} events: write what happened in {column}."
+                    if column else "has no words on its events: write what happened in a column of its own.")
             out.append(kinds._check(reading, said, "by", "missing"))
     written = (reading.block.extra.get("layout") or "").strip()
     if written and written.casefold() not in LAYOUTS:

@@ -294,10 +294,18 @@ export function dayColumns(headers, rows) {
  */
 export const END_HEADER = /(?<![\p{L}\p{N}])(?:until|till|thru|through|to|end(?:s|ed|ing)?|fin|jusque?|bis|ende|hasta)(?![\p{L}\p{N}])/iu;
 
+/** A column's cells that say something (`blankCell`), as `notes_chart_timeline._cells` keeps them. */
+export const sayingCells = (rows, column) => rows.map((row) => row[column] ?? '').filter((cell) => !blankCell(cell));
+
 /** Whether a column holds a day and nothing else, one filled cell being enough (`notes_chart_timeline.only_days`). */
 export function onlyDays(rows, column) {
-  const cells = filledCells(rows, column);
+  const cells = sayingCells(rows, column);
   return cells.length > 0 && cells.every((cell) => readDay(cell) !== null);
+}
+
+/** Whether every day a column holds is a bare year, which a column of numbers holds too (`notes_chart_timeline._years_only`). */
+export function yearsOnly(rows, column) {
+  return sayingCells(rows, column).every((cell) => (readDay(cell)?.precision ?? 'year') === 'year');
 }
 
 // -- a number -------------------------------------------------------------------------

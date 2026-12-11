@@ -56,6 +56,48 @@
    "when": "Day",
    "until": "",
    "what": "Seen"
+  },
+  {
+   "name": "words with one blank cell stay the words beside a full column of sources",
+   "block": "kind: timeline\n| Date | What | Source |\n| --- | --- | --- |\n| 2026-10-05 | Offensive opens | [[source:s_abc12345|Reuters]] |\n| 2026-10-07 |  | [[source:s_abc12345|Reuters]] |\n| 2026-10-09 | Talks | [AP](https://apnews.com/x) |",
+   "when": "Date",
+   "until": "",
+   "what": "What"
+  },
+  {
+   "name": "a count holding one year-like number is no end",
+   "block": "kind: timeline\n| Date | Event | Displaced |\n| --- | --- | --- |\n| 1990-06-05 | Flood | 2000 |\n| 2011-01-01 | Talks |  |",
+   "when": "Date",
+   "until": "",
+   "what": "Event"
+  },
+  {
+   "name": "a column numbering the rows is never the end",
+   "block": "kind: timeline\n| Date | Event | Ref |\n| --- | --- | --- |\n| 1990-06-05 | Flood | 2010-05 |\n| 2011-01-01 | Talks |  |",
+   "when": "Date",
+   "until": "",
+   "what": "Event"
+  },
+  {
+   "name": "dashes say nothing, so an unnamed end is still told by its one day",
+   "block": "kind: timeline\n| Date | Levée | Ce qui se passe |\n| --- | --- | --- |\n| 2026-10-05 | 2026-10-09 | Blocus |\n| 2026-10-12 | — | Trêve |\n| 2026-10-14 | — | Frappe |",
+   "when": "Date",
+   "until": "Levée",
+   "what": "Ce qui se passe"
+  },
+  {
+   "name": "a colour written is never the end",
+   "block": "kind: timeline\ncolour by: Fin\n| Date | Quoi | Fin |\n| --- | --- | --- |\n| 2026-10-05 | Blocus | 2026-10-09 |\n| 2026-10-12 | Trêve | |",
+   "when": "Date",
+   "until": "",
+   "what": "Quoi"
+  },
+  {
+   "name": "a column of counts said at least is numbers, never the words",
+   "block": "kind: timeline\n| Date | Killed | What |\n| --- | --- | --- |\n| 2026-10-05 | at least 12 | Strike on the port |\n| 2026-10-09 | 12 | Second strike |",
+   "when": "Date",
+   "until": "",
+   "what": "What"
   }
  ]
 }

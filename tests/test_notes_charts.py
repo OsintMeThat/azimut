@@ -890,11 +890,19 @@ def test_two_columns_of_amounts_count_the_rows_and_say_which_to_sum(second):
     said = [check for check in reading.checks if "counts its rows" in check.message]
     assert [check.message for check in said] == [
         "A chart counts its rows, as 2 columns hold amounts: write the one it sums as its count."]
-    assert said[0].fix == (("count", "Morts"),)
+    # which of the two is the count, nothing in the table says: no one press guesses it
+    assert said[0].fix == ()
     for count in ("Morts", "rows"):
         written = nc.read(_block(f"kind: bars\ncount: {count}\n| Pays | Morts | {second} |\n| --- | --- | --- |\n"
                                  "| A | 10 | 0.5 |"))
         assert not any("counts its rows" in check.message for check in written.checks)
+
+
+@pytest.mark.parametrize("table", ["| Year | Killed |\n| --- | --- |\n| 2019 | 10 |\n| 2020 | 20 |",
+                                   "| Rank | Country | Killed |\n| --- | --- | --- |\n| 1 | A | 10 |\n| 2 | B | 20 |"])
+def test_beside_a_year_or_a_rank_the_one_press_sums_the_amount(table):
+    check = next(check for check in nc.read(_block(f"kind: bars\n{table}")).checks if "counts its rows" in check.message)
+    assert check.fix == (("count", "Killed"),)
 
 
 def test_a_share_named_in_count_is_summed_as_written():

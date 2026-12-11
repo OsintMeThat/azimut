@@ -49,6 +49,14 @@ describe('the columns proposed', () => {
     expect(suggestChoice(table, meta)).toMatchObject({ place: 'Where', start: 'When', end: 'Until', colour: 'Side' });
   });
 
+  it('proposes the end of a column named for one in French, and never a word that only holds one', () => {
+    const roles = (names) => ({ roles: Object.fromEntries(names.map((name) => [name, { kind: 'when' }])) });
+    const table = (names) => ({ columns: ['id', ...names], rows: [['r1', ...names.map(() => '2026-09-03')]] });
+    expect(suggestChoice(table(['Date', 'Date de fin']), roles(['Date', 'Date de fin']))).toMatchObject({ start: 'Date', end: 'Date de fin' });
+    expect(suggestChoice(table(['Weekend', 'Date']), roles(['Weekend', 'Date']))).toMatchObject({ start: 'Weekend', end: '' });
+    expect(suggestChoice(table(['Seen', 'Last seen']), roles(['Seen', 'Last seen']))).toMatchObject({ start: 'Seen', end: 'Last seen' });
+  });
+
   it('falls back on a column named for places, and proposes nothing it cannot find', () => {
     const table = { columns: ['id', 'Notes', 'Location'], rows: [['r1', 'one', 'Kherson'], ['r2', 'two', 'Odesa']] };
     expect(suggestChoice(table, {}).place).toBe('Location');

@@ -424,6 +424,14 @@ def test_an_end_column_is_told_by_its_days_whatever_its_header_and_one_filled_ce
     assert nc.column_roles(reading) == ["start", "until", "event", "colour"]
 
 
+def test_a_start_of_bare_years_keeps_the_rows_with_no_end():
+    rows = "source: x\n| Année | Fin | Quoi |\n| --- | --- | --- |\n| 2009 | 2019-06 | A |\n| 2011 | | B |\n| 2014 | | C |"
+    reading = nc.read(nc.parse_block(f"kind: timeline\n{rows}"))
+    assert reading.by == 0 and len(reading.rows) == 3 and not reading.left_out
+    events = timeline.events_of(reading, nc.theme_for("report"))[0]
+    assert [event.what for event in events] == ["A", "B", "C"] and events[0].period
+
+
 def test_an_english_until_keeps_its_periods():
     reading = nc.read(nc.parse_block(f"kind: timeline\n{WHEN}"))
     periods = [event for event in timeline.events_of(reading, nc.theme_for("report"))[0] if event.period]
@@ -459,6 +467,10 @@ def test_a_timeline_whose_events_have_no_words_says_so():
     bare = _chart('title: Days\n', rows="source: x\n| Day |\n| --- |\n| 5 Oct 2026 |\n| 9 Oct 2026 |")
     assert [check.message for check in bare.checks if "words" in check.message] == [
         'The chart "Days" has no words on its events: write what happened in a column of its own.']
+    # a dash is no words, and a column with no name is said by its place
+    dashed = _chart(rows="source: x\n| Day | |\n| --- | --- |\n| 5 Oct 2026 | — |\n| 9 Oct 2026 | |")
+    assert [check.message for check in dashed.checks if "words" in check.message] == [
+        "A chart has no words on 2 of its 2 events: write what happened in column 2."]
     # half of them bare is still a timeline that reads
     half = _chart(rows="source: x\n| Day | What |\n| --- | --- |\n| 5 Oct 2026 | |\n| 9 Oct 2026 | Talks |")
     assert not [check.message for check in half.checks if "words" in check.message]

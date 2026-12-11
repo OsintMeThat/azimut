@@ -9,6 +9,7 @@
  * values. Everything is a proposal the dialog shows and the analyst corrects.
  */
 import { api } from './api.js';
+import { END_HEADER } from './cellRead.js';
 import { keyIndex } from './sheet.js';
 import { detectRole, parseNumber } from './sheetRoles.js';
 
@@ -21,7 +22,9 @@ const LAT = /^(lat|latitude|y)$/i;
 const LON = /^(lon|lng|long|longitude|x)$/i;
 const PLACE_WORDS = /place|location|position|where|site|coord|mgrs|grid|town|city|village/i;
 const COLOUR_WORDS = /grade|confidence|status|state|side|faction|type|kind|category|class|unit/i;
-const END_WORDS = /end|until|till|to\b|last|stop|gone|left/i;
+/** A column of days named for where something ends: a timeline's words (`END_HEADER`), or a last sighting. */
+const LAST_WORDS = /(?<![\p{L}\p{N}])(?:last|stop(?:ped)?|gone|left)(?![\p{L}\p{N}])/iu;
+const namedEnd = (name) => END_HEADER.test(name) || LAST_WORDS.test(name);
 
 /** How each way of reading a place is said, by the `how` `engine/sheetmap.py` gives a point. */
 export const HOW_WORDS = {
@@ -72,8 +75,8 @@ export function suggestChoice(table, meta = {}) {
   if (!place) place = usable.find((name) => PLACE_WORDS.test(name)) ?? usable.find((name) => linked(meta, name)) ?? '';
   const taken = new Set([place, lon]);
   const whens = usable.filter((name) => !taken.has(name) && role(name) === 'when');
-  const start = whens.find((name) => !END_WORDS.test(name)) ?? whens[0] ?? '';
-  const end = whens.find((name) => name !== start && END_WORDS.test(name)) ?? '';
+  const start = whens.find((name) => !namedEnd(name)) ?? whens[0] ?? '';
+  const end = whens.find((name) => name !== start && namedEnd(name)) ?? '';
   const sets = usable.filter((name) => !taken.has(name) && ['state', 'choice', 'boolean'].includes(role(name)));
   const distinct = (name) => new Set(cells(table, name).filter(Boolean).map((cell) => cell.toLowerCase())).size;
   const colour = sets.find((name) => COLOUR_WORDS.test(name))
