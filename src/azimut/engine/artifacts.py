@@ -172,6 +172,8 @@ KINDS: dict[str, Kind] = {
     "map-plate": Kind(path_attr="spec", companions=(Named(layout.map_plate_thumb_rel),)),
     # A search keeps its question and every point it scored in its one file.
     "horizon-find": Kind(path_attr="spec"),
+    # A Landmarks search: its clues, area and best places in one file; the photo is media.
+    "landmark-search": Kind(path_attr="spec"),
     "analysis-zones": Kind(path_attr="spec"),
     "analysis-area": Kind(path_attr="spec"),
     "analysis-follow-up": Kind(path_attr="spec"),

@@ -89,3 +89,46 @@ test('with the switch off in Settings, each map tab keeps its own camera', async
   await mapsReady(page, 3);
   await expect(page.locator('.camera-readout')).toHaveText('z16.0');
 });
+
+/** The longitude Satellite's readout shows. */
+async function readLon(page) {
+  const text = await readout(page).textContent();
+  return Number(text.match(/-?\d+\.\d+,\s*(-?\d+\.\d+)/)[1]);
+}
+
+/** A sideways drag across a map, `dx` pixels, from its middle. */
+async function dragAcross(page, map, dx) {
+  const box = await map.boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + dx, y, { steps: 10 });
+  await page.mouse.up();
+}
+
+test('Landmarks opens where Satellite was, Satellite follows a pan made there, and Landmarks follows Satellite back', async ({ page }) => {
+  await openSatellite(page);
+  await page.route('**/api/cases/*/landmarks', (route) => route.fulfill({ json: [] }));
+
+  await openTab(page, 'Landmarks');
+  await mapsReady(page, 2);
+  const landmarks = page.locator('.lm-col.map .map[data-map-ready="true"]');
+  // about 3 km at z13, west to east: had Landmarks opened on its own home view, Satellite would go to Paris at z16
+  await dragAcross(page, landmarks, -240);
+  await openTab(page, 'Satellite');
+  await expect(readout(page)).not.toContainText('30.523');
+  await expect(readout(page)).toContainText('z13');
+  await expect(readout(page)).toContainText('50.4');
+  const first = await readLon(page);
+
+  // Satellite moves on, the same way again
+  await dragAcross(page, page.locator('.map').first(), -240);
+  await expect.poll(() => readLon(page)).toBeGreaterThan(first + 0.02);
+  const second = await readLon(page);
+
+  // Landmarks takes that camera as it shows: a nudge there leaves Satellite by it, not back where Landmarks was
+  await openTab(page, 'Landmarks');
+  await dragAcross(page, landmarks, -30);
+  await openTab(page, 'Satellite');
+  await expect.poll(async () => Math.abs((await readLon(page)) - second)).toBeLessThan(0.015);
+});

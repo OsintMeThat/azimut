@@ -14,7 +14,9 @@ headers. The geometry is encoded with numpy, a whole feature at a time.
 
 The app also reads one shape from someone else's tiles: the points of one
 layer (`read_points`), which is how Horizon takes its summit names from a map
-tile without decoding the roads and buildings around them.
+tile without decoding the roads and buildings around them. Its polygons
+(`read_polygons`) and lines (`read_lines`) are read the same way, one layer at a
+time: buildings and water, and the roads and streams Landmarks lays on its grid.
 """
 
 from __future__ import annotations
@@ -469,4 +471,93 @@ def read_polygons(tile: bytes, name: str) -> list[Polygon]:
             return []
         return _layer_polygons(layer)
     except IndexError as exc:
+        raise ValueError("a tile cut short") from exc
+
+
+# -- reading lines -------------------------------------------------------------
+
+_LINESTRING = 2
+
+Line = tuple[list[tuple[float, float]], dict[str, Value]]
+
+
+def _line_parts(commands: list[int]) -> list[list[tuple[int, int]]]:
+    """The lines of one LineString or MultiLineString feature, in tile units.
+
+    MoveTo starts a line and LineTo extends it; the cursor carries over from one
+    line to the next. A line has no ClosePath, so one is refused with the rest.
+    """
+    parts: list[list[tuple[int, int]]] = []
+    part: list[tuple[int, int]] | None = None
+    x = y = i = 0
+    end = len(commands)
+    while i < end:
+        command, count = commands[i] & 7, commands[i] >> 3
+        i += 1
+        if command not in (_MOVE_TO, _LINE_TO) or i + 2 * count > end:
+            raise ValueError("a line geometry cut short, or with a command a line does not use")
+        for _ in range(count):
+            x += (commands[i] >> 1) ^ -(commands[i] & 1)
+            y += (commands[i + 1] >> 1) ^ -(commands[i + 1] & 1)
+            i += 2
+            if command == _MOVE_TO:
+                part = [(x, y)]
+                parts.append(part)
+            elif part is None:
+                raise ValueError("a LineTo before any MoveTo")
+            else:
+                part.append((x, y))
+    return parts
+
+
+def _layer_lines(layer: memoryview) -> list[Line]:
+    keys: list[str] = []
+    values: list[Value | None] = []
+    features: list[memoryview] = []
+    extent = EXTENT
+    for number, _wire, value in _read_fields(layer):
+        if number == 2 and isinstance(value, memoryview):
+            features.append(value)
+        elif number == 3 and isinstance(value, memoryview):
+            keys.append(bytes(value).decode("utf-8", "replace"))
+        elif number == 4 and isinstance(value, memoryview):
+            values.append(_read_value(value))
+        elif number == 5 and isinstance(value, int) and value > 0:
+            extent = value
+    found: list[Line] = []
+    for feature in features:
+        tags: list[int] = []
+        kind = 0
+        commands: list[int] = []
+        for number, _wire, value in _read_fields(feature):
+            if number == 3 and isinstance(value, int):
+                kind = value
+            elif number == 2 and isinstance(value, memoryview):
+                tags = _read_packed(value)
+            elif number == 4 and isinstance(value, memoryview):
+                commands = _read_packed(value)
+        if kind != _LINESTRING:
+            continue
+        properties = _properties(tags, keys, values)
+        for part in _line_parts(commands):
+            if len(part) >= 2:
+                found.append(([(px / extent, py / extent) for px, py in part], properties))
+    return found
+
+
+def read_lines(tile: bytes, name: str) -> list[Line]:
+    """The lines of one layer of a tile, each ``(points, properties)``.
+
+    A MultiLineString feature gives one entry per line, all with the feature's
+    properties, and a line of a single point is dropped. Points are fractions of
+    the tile from its top-left corner, so a stretch in the tile's buffer falls
+    below 0 or past 1. Only the named layer is decoded, and a gzipped tile is
+    opened first. Raises `ValueError` on a tile that is not one.
+    """
+    try:
+        layer = _named_layer(tile, name)
+        if layer is None:
+            return []
+        return _layer_lines(layer)
+    except (IndexError, struct.error) as exc:
         raise ValueError("a tile cut short") from exc

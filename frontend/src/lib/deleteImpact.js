@@ -11,7 +11,7 @@ import { api } from './api.js';
 
 /** The tools whose saved work is deleted by name (`api/impact.py`, `Tool`). */
 export const NAMED_TOOLS = new Set([
-  'collage', 'plate', 'draft', 'comparison', 'find', 'inspect', 'areas', 'zones', 'followups', 'runs',
+  'collage', 'plate', 'draft', 'comparison', 'find', 'landmarks', 'inspect', 'areas', 'zones', 'followups', 'runs',
 ]);
 
 /** The body of one preview request: only what was named, de-duplicated. */

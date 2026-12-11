@@ -66,6 +66,8 @@ HORIZON_FINDS_DIR = "finds"
 ANALYSIS_DIR = ".analysis"
 #: Saved Grid Search state.
 SEARCH_DIR = ".search"
+#: Landmarks searches: the photo's clues, the area and what the search found there.
+LANDMARKS_DIR = ".landmarks"
 #: Posts from X or Bluesky kept for a note to draw: each one's words and who posted it,
 #: beside a folder holding its profile picture and its videos' stills.
 SOCIAL_POSTS_DIR = ".posts"
@@ -106,6 +108,7 @@ CASE_SUBDIRS = (
     LAYERS_DIR,
     MAPPLATE_DIR,
     SOCIAL_POSTS_DIR,
+    LANDMARKS_DIR,
 )
 
 #: Deleted artifacts wait here, hidden at the case root. Outside `CASE_SUBDIRS`
@@ -648,6 +651,11 @@ def horizon_work_rel() -> str:
     (`slugify` strips it), so the views listed beside it never read it as one.
     """
     return f"{HORIZON_DIR}/.work.json"
+
+
+def landmark_search_rel(name: str) -> str:
+    """A Landmarks search: the photo's clues, the area and what the search found there."""
+    return f"{LANDMARKS_DIR}/{name}.json"
 
 
 def analysis_rel(kind: str, ident: str) -> str:

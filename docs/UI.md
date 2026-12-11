@@ -23,7 +23,7 @@ in `frontend/src/lib/workspaces.js` and appear as tabs, never as new rail entrie
 | **Case** (rail, under the stages) | Timeline, Board, Graph, Sheet | v5: Orchestrator |
 | **Sources** | Media Library, Files, Reverse Search | Channel Monitor, Evidence Locker |
 | **Examine** | Inspect, Collage | Edit Provenance, OCR, Image Compare, Hints, Sky Clock, audio |
-| **Map** | Satellite, Compare, Detect, Horizon, Coords & Sky | Event layers, Ground Imagery, OSM Query, Map Board |
+| **Map** | Satellite, Compare, Detect, Horizon, Landmarks, Coords & Sky | Event layers, Ground Imagery, OSM Query, Map Board |
 | **Compose** | Geo Proof, Post, Map plate, Notebook | Report Builder, GIF maker |
 
 **Support is the ♥ Tip button in the top bar, before Go to, and is not a workspace.**
@@ -3810,7 +3810,7 @@ Detect a point asked for this way wins over the case's landing frame. Changing
 tab, from this menu or any other way, leaves full screen. Leaving it, however it
 is left, keeps the ground and zoom the map reached.
 
-**The map tabs share one camera.** Satellite, Compare and Detect look at the same
+**The map tabs share one camera.** Satellite, Compare, Detect and Landmarks look at the same
 ground: a map leaves the window's camera where it comes to rest, even when its glide
 ends after you switched tab, and a map tab that shows takes it in one move, turn
 included. A hidden map never moves, so it loads no tiles and asks Copernicus nothing
@@ -3819,6 +3819,9 @@ A map whose imagery stops short of the shared zoom lands at its own ceiling and
 leaves the deeper zoom standing for the tab that has it. Detect follows while a
 result is under review, keeping its candidate and imagery. A saved comparison
 follows like the rest, and moving it leaves it saved; Save keeps the new view.
+Landmarks goes where it is asked to (a search opened, **Go to the area**, a place
+picked) and the other tabs follow it there. It lands on the case's last area only
+when no other map has looked anywhere.
 Horizon shares where it stands: once its eye and its look rest, the other maps
 look from the eye, turned to its heading, at the zoom they had, and Coords & Sky
 reads the eye. Satellite draws that eye with a dashed cone. The eye itself never
@@ -3830,7 +3833,7 @@ Switching case leaves the camera where it is, since a view is not case state.
 Settings → General → Map tabs turns it off, and each tab keeps its own camera again.
 
 **Every map offers the same layers.** Satellite works them in its panel. Compare,
-Detect and Horizon's small map list them in a **Layers** menu with the Map's own
+Detect, Landmarks and Horizon's small map list them in a **Layers** menu with the Map's own
 rows, an eye each (open in the accent while the layer is drawn, crossed out while it
 is not), under headings that fold: Reference, Events, Case, then the
 Map's own two, My layers (drawn in the case, listed once there is one) and Added
@@ -4832,6 +4835,256 @@ A routine updates one SAT layer, with a category per effective pass date; a one-
 run has its own layer. Re-exporting a date replaces its category. Older dates are
 lighter and newer dates darker on a blue ramp. Features carry the name, description,
 pass date, detector, area and run id. Exported layers survive deletion of their runs.
+
+## Landmarks
+
+Landmarks searches an area for where a photo or a video frame was taken, from the
+things it shows rather than from its skyline: roads, water, buildings, trees,
+fields, a place of worship, a tower or a pylon. It is a Map tab of its own, after
+Horizon, and works where Find has no relief to read: plains, deserts, towns,
+coasts, and frames a drone took looking down.
+
+Three columns, as in Find, each enlargeable and remembered: the photo over its
+plan (the two swap, or sit side by side in a wide column), the map, and the
+numbered steps (**Photo**, **Area**, **Map data**, **Results**), each lit once
+done. The header holds the search's name, the photo read (pressed to read
+another), **New**, **Save** (Ctrl+S) and **Open**, whose cards list the case's
+saved searches.
+
+**Three ways of reading.** One bar sits over the photo and its plan:
+**Ground · Above · Pattern**, then the tools, the magnet, undo and redo. The
+tools keep their words (Point, Line, Outline, Horizon) while the column is wide
+enough, icons below that. *From the ground* reads things at
+directions and distances from an eye; *From above* reads the frame as a map with
+an unknown place, turn and scale, and the switch is ringed when a drone original
+says its pitch, heading and height; *Pattern* needs no camera at all.
+
+**Drawing.** Point, Line, Outline and Horizon (P, L, O, H; Esc drops the tool)
+draw on the photo and on the plan alike; what the tool out does is said in one
+pill at the photo's top, with its options (by hand, by colour, by box; Find it).
+A line is taken for a road, an outline for buildings; the kind picker changes
+either. Each stroke is drawn in its kind's colour over a dark casing, numbered
+where the hand began it. **Editing is the same everywhere**, on the photo, the
+plan, the layout from above and the list: a double click on a clue asks what it
+is (its kind, an OpenStreetMap tag, a filter or a script), and once it is picked
+every corner shows, crowded ones small, a corner drags, the ghost between two
+drags out a new one, and a double click on a corner takes it away while the shape
+keeps two (a line) or three (an outline). Each is one edit Ctrl+Z takes back. Strokes are drawn freehand or corner by corner and tidied as they end
+(roads keep their bends and get a width, buildings are squared), unless Alt is
+held; a clue's card gives the stroke back as drawn. **The magnet** (M), a quiet
+toggle ringed only when on, snaps a stroke to the picture's edges, the first
+Ctrl+Z giving the stroke back; a line drawn with bends (a zigzag, a winding track)
+is kept as drawn rather than straightened onto an edge. A road shows its surface and its two dashed edges
+in perspective; the horizon is a thin solid line labelled *horizon*. Two drawn lines of one kind
+meeting are a junction, marked T, Y or + on the plan; two joined end to end are
+one line bending.
+
+**Find everything** (from above) traces the frame's roads and tracks, buildings,
+woods, fields and water at once, each numbered like a hand trace and marked
+*found* until the analyst edits it or presses Keep; a second press replaces only
+what is still marked. It reads with the frame reader, IGN's land-cover model
+downloaded once on a press (*Get the reader*, 98 MB from Hugging Face, free),
+else by colour, which finds roads and woods only and says so; Settings › Storage
+shows its size and removes it. On a video, what stays put on the screen while
+the ground moves (a logo, a caption) is left out.
+
+**The plan** is the ground seen from above, the eye in the middle (low in the
+field while everything is ahead) and the photo's cone drawn over rings at 10,
+30, 100, 300 m, 1 and 3 km. Its near ground is stretched, each tenfold farther
+taking about the same room, so the road under the feet and a tower a kilometre
+off read at once; bearings stay true, and a knob dragged says its distance in
+true metres. Corners drag, a shape moves whole, a knob pushes it farther or nearer,
+another turns it about the eye, and a soft halo shows how loosely it is held;
+corners crowded on screen (a zigzag, a winding track) shrink so its bends show.
+**Scale ground** lays faint real imagery under the plan at true scale (the
+stretch let go while it shows, since it would lie about sizes), centred on the
+area's middle, moved by hand and turned anywhere as a reference that moves no
+clue, with gauges near the eye to size a drawing against: a car, a 10 by 10 m
+house, a 7 m road, a 100 m pitch, each switched on or off from a bar at the
+plan's top.
+Under it, **how the photo was taken**: the camera as the analyst knows it,
+**Phone** (1.6 m), **Street View** or a dashcam (2.5 m, a wide lens), **Roof**
+(8 m), **Drone** with its height typed, or **Unknown height**; then the lens in
+Find's words, the file's own, or the one the search read. With none ticked the
+search tries lenses, said in one line (*Lens unknown: the search tries 55°–100°, a
+phone's ×1 to ×0.5.*), the same for a height unknown; **Try lenses** pressed off
+leaves every bearing loose instead, and a lens ticked stops the tries. A picture
+named so, or as wide as a browser's view, is offered Street View with the rule
+said, never switched to it; Ctrl+V files a pasted photo in the case. What the search read, *Lens: about 75°, a phone's ×1 · Height: about 2.5 m*,
+is offered with **Use it** on each spot card with the search's own sentence (others
+may fit about as well there), and on the camera row while the best place stands
+alone; letting a read lens go tries lenses again. The way the photo may
+face folds to one line, **Facing: any**, opening the eight directions on a press. Then **the clue's card**:
+its number and kind, where it stands, and two boxes in plain sight, **I stand on
+it** for a line under the eye and **May be missing from the map** (a miss never
+counts against a place), with a building's **Floors** counted on the photo (3, or
+3–4) beside them. A clicked clue says how far it stands: near, mid, far,
+**Any**, or a distance measured. **More** folds the rest: a building's height if
+known, its middle's distance,
+a turn, how loosely it is held, a road's other edge, keep it as drawn, none that
+way. A card says what tends to go wrong in one line with its fix: buildings drawn
+within 20 m are often roadside cabins the map lacks (**Tick May be missing**), a
+tower clicked close by may be a power pole (**Use power=pole**).
+
+**The kinds and the tags.** The picker offers the eight kinds; **More precise…**
+(or a letter typed) searches OpenStreetMap's own words, grouped, each with how
+many the loaded area holds ("Water tower · 3 here"): a few tell the most and are
+marked, none mapped is dimmed, and any `key=value` may be typed. Tags the map tiles
+leave out come from an **OpenStreetMap country pack** (Geofabrik), offered in
+the Map data step with its size first, read from the disk until the analyst
+presses to look, downloaded on its own press with Stop, then dated; a pack on
+this computer is removed with its size said, once confirmed. A pack landing or
+leaving reads the area's tags, what the map shows and the score again.
+**Filter** takes an Overpass tag filter as Overpass Turbo writes it
+(`[shop][name~"^BLA",i]`, a tag missing, `[building][height>20]`), checked as
+it is typed with how many the area holds, and **Paste an Overpass query** reads
+one as things: in a pattern they and their pairs replace what it held (Ctrl+Z
+brings it back), from the ground they wait at the top of the picker to be clicked
+where the photo shows them, and what it could not read is listed with why. **Script…** opens the script editor over the
+photo column: **Guided** builds a query from blocks (what each looks for, its tag
+clauses, inside the area or around another block's things, then one block shown,
+several together, or the first less the rest), the query it writes shown under
+them, what only a country pack answers (around, a number compared, one less the
+rest) marked so while none covers the area; **Free** is the query itself, highlighted, Turbo's `{{bbox}}`, `{{center}}`,
+`{{geocodeArea:}}` and `{{style:}}` a press away, its errors said by line and
+column as it is typed. **Run** (Ctrl+Enter) draws the results on the map in the query's style
+or Turbo's own, says what each statement gave and copies them as CSV or GeoJSON;
+**Use as a thing** makes the query a clue or a pattern's thing, read as the kind
+picked; such a thing opens its script again in Free, and closing the editor
+stops a run still going. All of it runs on this computer over the loaded area.
+
+**The list.** The Photo step lists every clue (or traced element, or thing of a
+pattern), named by its tag, filter or script when it has one, a double click
+asking what it is, with what it tells once scored: *rare* or *common* by a gauge, its share
+of places on hover (*Found in 11% of places*), and the one hint that would tell
+more (*Rare clues narrow it most.*). A traced element says where it lies on the
+frame (*top right to middle*, *in the bottom left*), so three roads read apart. Each row has a box, **searched with it or not**, the
+row and its strokes fading when off while the score follows at once, and an
+**eye** that shows every road, tower or tag of its kind in the area on the map,
+thin in its colour, named with its count and source in the map's corner. A clue
+whose kind the loaded data lacks reads **not loaded**, its eye and card saying the
+load it waits for (*Buildings not loaded yet: 132 MB to load under Map data*);
+what is loaded stays in use meanwhile, the other clues drawn and scored.
+
+**From above**, the plan's place holds the layout laid flat with its scale bar,
+then how the camera looked (straight down or oblique with its tilt) and
+**If you know it**, folded and every field optional: the lens, the drone's
+height or the metres a pixel spans, the way the frame's top faced. Its foot says
+what gives the scale (*All optional: the height typed gives the scale.*), or
+that one of them or a house traced is needed. A thing traced is pressed, dragged
+and edited on the layout as on the frame, laid back on the frame through the
+camera. Its card holds its kind or what names it, its width on the ground for a
+line, **May be missing from the map**, keep it as drawn and delete; Delete takes
+it away. Each kind sets how a thing is traced (roads and rail as lines,
+buildings, fields and woods as outlines, water either, a **Vehicle** as an outline
+whose length gives the scale alone, never looked for on the map and named by nothing
+more, a spot listing it as giving the scale), and **More precise…**
+names it as from the ground: an OpenStreetMap tag of its geometry, a filter, a
+pasted query's things or a script, the Stop press offered while a script runs and
+the country packs in the Map data step. A tag read as another kind (a mosque on a
+building's outline) names it, the kind kept. **Where the traced roads meet** a dot
+stands on the frame and the layout, live: T, Y or + where an end stops within reach of
+another line of its kind or two cross, a faint ring where an end nearly reaches one.
+An end let go within reach of a road is laid onto it, so a T drawn is a T read. A
+press on a dot says the two only pass (a bridge, ×) and another that they meet; each
+is one edit, and the search reads every junction the map must have there.
+**Everything in the frame is traced**, ticked beside the view, makes the roads and
+houses the map draws in the frame but nothing traced holds count against a place,
+its houses then loaded too. **Nothing here**, a kind of outline, says so of one patch:
+no building, no road, or neither, picked on its card (*No building · No road ·
+Neither*). It is hatched on the frame, the layout and the map, never a thing to find:
+it gives no scale, and what the map holds inside it counts against a place, a shed or
+a footprint at its edge aside, while a patch the map leaves clear says a little for
+it. Its eye shows the buildings or roads it rules out.
+
+**Pattern** lists things that stand together, each a kind or a tag, all within
+one radius dragged on a slider or said in words (*next to 50 m · near 300 m · in
+sight 1 km*), with pairs held nearer if wished, in metres or the same words. A
+thing may be an Overpass filter or a script too. A
+thing counted one by one (a minaret, a tower, a building) has a small **+** that
+asks for at least two, its count shown only then. A photo may stay beside it for
+reference, in a third of the column so the pairs stay in sight; with none, the
+list takes the column. A place's card says each thing and each
+pair, found or not, and how far apart a pair stands.
+
+**The area and its data.** The area is drawn on the map corner by corner; with
+none yet, the map opens where the other map tabs look, else on the case's last area
+searched; **Go to the area** brings it back once drawn. Its corner offers the imagery
+chip and the **Layers** menu every map tab has, plus **Roads seen from space**: the
+roads Meta and Microsoft detected from imagery that OpenStreetMap lacks, dashed in
+magenta and credited in the map's corner, on once the loaded area holds some. A road
+clue's eye dashes them the same way. An area may reach 120 km either way. Its size is said before
+anything is read, and **Load map data** names the megabytes first, each source's
+under it: OpenStreetMap through OpenFreeMap's tiles, Overture's buildings (traced by
+machine where OpenStreetMap has none) and its towers and minarets, and ESA
+WorldCover's land cover. What is loaded follows the clues (their kinds, tags and
+how far they reach, read by the app), and a big area is read coarser, what that
+leaves out said (*A big area, read coarser: tracks, streams are left out.*). Once loaded,
+a new clue that needs more is offered **Load what the new clue needs · 12 MB**,
+which fetches only the tiles missing. Tiles are kept under the workspace. **Thin map here**
+tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
+The right column's **Layers** tab, beside **Search**, lists every kind the map may hold, whatever the photo shows (roads,
+railways, water, buildings, trees, fields, places of worship, towers and masts, and the
+roads seen from space), a press on a row showing or hiding it in its colour with its
+count, and **All** showing them together. A kind not loaded comes with the next load
+(**Load what the layers show · 22 MB**), which searches nothing again. A kind too many to
+draw at once (a city's buildings) is drawn where the map looks, its row saying how many
+are in view (*3,757 in view*), and read again each time the map settles; on the map
+the layers share one line of who drew them.
+
+**Results.** Each clue at each place is *found*, *against* (the map is trusted
+there and says no) or *not on the map here*. A drawn line counts by its shape:
+the map's road must run the drawn way, each bend must hold on its own, and a
+junction drawn must match one on the map with its arms. A clue clicked at
+**Any** distance is the first of its kind along its ray, from 30 m to 15 km. A
+building traced on the photo counts as buildings standing where it is drawn;
+its outline's shape counts only when drawn on the plan or from above. Places rank by what contradicts
+them first, then by what they confirm, so a thing the map lacks never buries
+the true place: *14 places with nothing against · all 5 found*. From above, places with
+as little against rank by how unlikely their fit is by chance: a road that fits in open
+country says more than one in a street grid, a junction found more than two roads
+passing. Counts, never a
+probability. The heat draws the top tier alone (nothing against, the most found),
+the imagery showing round it; **Show weaker** in the legend brings the other tiers
+back. A top tier too wide to narrow anything (over 1,000 places, or a fifth of
+the area) says *These clues don't narrow it yet:* with the coach's one hint, and
+a road drawn with bends that still tells little says its bends are too loose,
+pointing to the camera or a lens. More places tied at the best level than are
+shown are counted under the levels, with the rule that orders them; a level some
+of whose places were read only roughly is marked ≈, said once in the notes. A spot card lists each clue's state with its source, and copies its coordinates on
+a press; from above it heads by *Top faces 228° SW · 0.23 m/px*, with the
+height that gives when the lens is said (*≈ 120 m high*), else the heights the
+usual lenses give and, a height typed, the lenses it leaves (*200–300 m high, lens
+61–85°*), then how many traced junctions the map has there (*1 of 2 junctions
+found*). Open, it lists each junction found or missing after the elements, and with
+everything traced, what the map draws there untraced (*Untraced on the map here:
+120 m of road, 14 buildings*), and each patch traced empty, clear or what the map
+holds there (*The map has 3 buildings here*). A click on the heat from above lays the
+layout where it fits best within a cell of the click, read as a spot: its card comes
+first, open, *Read where you clicked*, and goes when another spot is picked or the
+card is pressed. Picking a spot from above draws the map's own roads
+under the laid frame and a little round it, OpenStreetMap's solid and those seen from
+space dashed (said when the area holds more than are read), with the junctions found
+filled and those missing hollow, gone once the spot is let go; Look closer marks the junctions too. An element named by a tag, a
+filter or a script that holds nothing in the area is left out, said in the engine's
+words. Spots crowded on
+the map keep the better one's number, the others shrinking to dots that show
+theirs on hover. The sketch is
+laid on the imagery at the picked spot as a ghost, each clue in its state's
+colour.
+
+**Look closer** opens, for the best spots or any one, the imagery exactly where
+each clue should stand, outlined, one card after another: those the map cannot
+tell first, then those it holds against, then those it found, since the map can
+be wrong either way; for a pattern, each thing where the map has
+it, or a disk of the radius round the place for one not found:
+Y yes, N no, → skip. Each answer counts in the next score. From above, the card
+is the frame itself laid on the imagery at the candidate's pose, with an opacity
+slider and a blink, and an optional check that matches the two pictures.
+
+**Lay the plan** puts the plan on the map at a spot or anywhere, turned by a
+ring and moved by its centre, over the imagery. A spot goes to the scene as a
+lead while one is geolocated, else opens in Satellite.
 
 ## Geo Proof
 

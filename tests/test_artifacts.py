@@ -196,7 +196,10 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
         for rel in artifacts.owned(case, entity)
         if bundles.classify_case_entry(rel) == "bundled"
     }
-    assert {full.map_plate, full.horizon_view, full.horizon_find, full.editable_layer, full.note_edition} <= carried
+    assert {
+        full.map_plate, full.horizon_view, full.horizon_find, full.landmark_search, full.editable_layer,
+        full.note_edition,
+    } <= carried
     # the proof pictures of an imported geolocation travel with the work keeping them
     osa_folder = full.osa_picture.rsplit("/", 1)[0]
     assert osa_folder in carried

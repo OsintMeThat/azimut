@@ -610,6 +610,9 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
     # Where a photo was searched for over an area of the map, and the places that fit it.
     EntityType("horizon-find", "Horizon search", DOCUMENT, "search", ANNEX,
                hint="an area searched for where a photo was taken, and the places that fit"),
+    # The things a photo shows, where each stands from the camera, and the places that hold them.
+    EntityType("landmark-search", "Landmarks search", DOCUMENT, "viewCone", ANNEX,
+               hint="the landmarks a photo shows, an area, and the places where the map has them"),
     EntityType("analysis-zones", "Area group", DOCUMENT, "polygon", ANNEX,
                hint="an ordered group of case areas used in Detect"),
     EntityType("analysis-area", "Area", DOCUMENT, "mapArea", ANNEX,

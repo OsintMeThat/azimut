@@ -107,6 +107,8 @@ class BulkBodyLimit:
         ("POST", ("map-plates", "export", "pictures"), "mapplates", "MAX_PICTURES_BODY_BYTES"),
         ("POST", ("map-plates", "*", "figure"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
+        ("POST", ("landmarks",), "landmarks", "MAX_SEARCH_BODY_BYTES"),
+        ("PUT", ("landmarks", "*"), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
         ("POST", ("compare", "sequence"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("compare", "sessions", "*", "preview"), "compare", "MAX_GIF_BODY_BYTES"),
@@ -368,7 +370,8 @@ def create_app() -> FastAPI:
 
     from .api import (
         analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, fonts, horizon,
-        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
+        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, landmarks, mapplates,
+        maplayers, media,
         notecharts, noteinfographics, notemaps, notes, notes_archive, osaimports, plates, postclips,
         proofimports, proofs, publishing,
         proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
@@ -406,6 +409,20 @@ def create_app() -> FastAPI:
     app.include_router(horizon_views.router)
     app.include_router(horizon_finds.router)
     app.include_router(horizon_work.router)
+    # Map data for an area loads only on the analyst's press (`/landmarks/prepare`).
+    app.include_router(landmarks.router)
+    from .api import landmarks_closer  # where each clue should stand, for the analyst's eye
+
+    app.include_router(landmarks_closer.router)
+    from .api import landmarks_above  # a frame seen from above, found on the map as a map
+
+    app.include_router(landmarks_above.router)
+    from .api import landmarks_trace  # tracing assist from a case picture's own edges, on a stroke
+
+    app.include_router(landmarks_trace.router)
+    from .api import landmarks_pattern  # places ranked by the things round them, no camera
+
+    app.include_router(landmarks_pattern.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)

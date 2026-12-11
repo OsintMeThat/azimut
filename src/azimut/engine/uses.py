@@ -22,9 +22,9 @@ Past the chain:
 **Outside the graph**, where a tool names a file or an entity in its own record:
 
 - a plate's picture or video, a collage's pieces, the photo laid over a Horizon view
-  or on Horizon's bench, the photo a Horizon search is for, the video a proof states
-  its scene in and the clip cut from it for its post, the captures a scene to
-  geolocate gathered: by media path;
+  or on Horizon's bench, the photo a Horizon search is for, the picture a Landmarks
+  search reads, the video a proof states its scene in and the clip cut from it for its
+  post, the captures a scene to geolocate gathered: by media path;
 - a personal layer's marker following an entity or showing one in its card, the sheet a
   layer is made from, a sheet's link, vocabulary word or attached file: by entity id;
 - a note's map (`::: map`, `engine/notes_maps.py`): the layers and the plate it draws
@@ -79,6 +79,7 @@ from ..workspace import CaseError
 from . import horizon_finds, horizon_views, inspectwork, mapplates, maplayers, notecharts, notelinks, notes_charts
 from . import notes_infographic, notes_maps, sheets, socialposts
 from . import links as link_engine
+from .landmarks import searches as landmark_searches
 from . import urltitles
 
 if TYPE_CHECKING:
@@ -145,6 +146,13 @@ def _bench(data: dict[str, Any]) -> Iterator[Lean]:
 
 def _find(data: dict[str, Any]) -> Iterator[Lean]:
     yield from _photo(data.get("ask"), "searches where it was taken")
+
+
+def _landmarks(data: dict[str, Any]) -> Iterator[Lean]:
+    picture = data.get("picture")
+    path = picture.get("path") if isinstance(picture, dict) else None
+    if isinstance(path, str) and path:
+        yield Lean(path, "reads the landmarks it shows")
 
 
 def _layer(data: dict[str, Any]) -> Iterator[Lean]:
@@ -224,6 +232,7 @@ _FOLDERS: tuple[tuple[str, str, Callable[[dict[str, Any]], Iterator[Lean]], str]
     (layout.INSPECT_DIR, "*.json", _work, inspectwork.WORK_TYPE),
     (layout.HORIZON_DIR, "*.json", _view, horizon_views.TYPE),
     (f"{layout.HORIZON_DIR}/{layout.HORIZON_FINDS_DIR}", "*.json", _find, horizon_finds.TYPE),
+    (layout.LANDMARKS_DIR, "*.json", _landmarks, landmark_searches.TYPE),
     (layout.LAYERS_DIR, "*.json", _layer, maplayers.ENTITY_TYPE),
     (f"proofs/{layout.META_DIR}", "*.json", _proof, "proof"),
     (layout.ANALYSIS_DIR, "followups-*.json", _routine, "analysis-follow-up"),

@@ -28,7 +28,7 @@ RENAME_CUT_SHORT = "rename-cut-short"
 _RENAMED = {
     "proof": "Proof", "post": "Post", "collage": "Collage", "compare-session": "Comparison",
     "horizon-view": "Horizon view", "map-plate": "Map plate", "inspect-session": "Inspect work",
-    "sheet": "Sheet",
+    "sheet": "Sheet", "landmark-search": "Landmarks search",
 }
 
 

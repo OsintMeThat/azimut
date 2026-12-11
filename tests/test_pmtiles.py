@@ -337,20 +337,36 @@ def test_metadata_that_is_not_an_object_is_a_value_error():
 # -- the network ---------------------------------------------------------------
 
 class _Response:
-    def __init__(self, status_code: int, content: bytes = b"") -> None:
+    """A streamed answer: its body handed out in chunks, counting how much of it was read."""
+
+    def __init__(self, status_code: int, content: bytes = b"", headers: dict | None = None) -> None:
         self.status_code = status_code
         self.content = content
+        self.headers = headers or {}
+        self.read = 0
+
+    def iter_bytes(self, size: int = 65536):
+        for at in range(0, len(self.content), size):
+            chunk = self.content[at:at + size]
+            self.read += len(chunk)
+            yield chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 class _Client:
-    """A stand-in for the shared httpx client: answers each GET from a script."""
+    """A stand-in for the shared httpx client: answers each streamed GET from a script."""
 
     def __init__(self, answers: list) -> None:
         self.answers = answers
         self.requests: list[dict] = []
 
-    def get(self, url, headers=None):
-        self.requests.append({"url": url, "headers": headers})
+    def stream(self, method, url, headers=None):
+        self.requests.append({"method": method, "url": url, "headers": headers})
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -376,6 +392,30 @@ def test_a_server_that_ignores_range_is_sliced(monkeypatch):
     client = _Client([_Response(200, data)])
     _use_client(monkeypatch, client)
     assert Archive(URL).header["version"] == 3
+
+
+def test_a_whole_file_sent_for_a_range_is_read_only_up_to_the_bytes_asked(monkeypatch):
+    answer = _Response(200, bytes(range(256)) * 4096)  # 1 MB sent whole
+    _use_client(monkeypatch, _Client([answer]))
+    assert pmtiles._http_read(URL, 1000, 10) == (bytes(range(256)) * 4096)[1000:1010]
+    assert answer.read <= pmtiles.CHUNK  # the rest left unread
+
+
+def test_a_whole_file_is_not_read_for_bytes_deep_inside_it(monkeypatch):
+    answer = _Response(200, b"x" * 1000)
+    _use_client(monkeypatch, _Client([answer]))
+    with pytest.raises(PMTilesUnavailable, match="ignores byte ranges"):
+        pmtiles._http_read(URL, pmtiles.WHOLE_READ_MAX, 10)
+    assert answer.read == 0
+
+
+@pytest.mark.parametrize("headers", [{"Content-Length": "5000"}, {}])
+def test_a_ranged_answer_longer_than_asked_is_refused(monkeypatch, headers):
+    answer = _Response(206, b"x" * 5000, headers)
+    _use_client(monkeypatch, _Client([answer]))
+    with pytest.raises(PMTilesUnavailable, match="more than the bytes asked"):
+        pmtiles._http_read(URL, 0, 100)
+    assert answer.read <= pmtiles.CHUNK
 
 
 def test_a_transient_status_is_asked_again(monkeypatch):

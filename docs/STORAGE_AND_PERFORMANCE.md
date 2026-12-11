@@ -22,6 +22,18 @@ exported copy stays a finished file under `exports/` or the selected Views folde
     cache/buildings/         # Horizon's buildings, by source and area
     cache/turns/             # skylines a Find swept, bounded by size
     cache/water/             # where water lies, read for Find's mesh step
+    cache/landmarks/         # Landmarks' map data by source and tile, bounded by size (1 GB);
+                             #   osm-pack/ holds what a country pack holds round each area:
+                             #   its tagged things, and its whole map for Overpass queries;
+                             #   mlroads/ Meta's roads seen from space, a raw tile each
+    cache/osm-packs/         # OpenStreetMap country packs (Geofabrik), a folder each, held
+                             #   under 8 GB at opening, the oldest downloaded going first
+    cache/road-detections/   # Microsoft's roads seen from space, a converted country each
+                             #   (pack.json and zoom 12 tiles), never swept; nothing in the
+                             #   app writes it yet: a converter is still to ship
+    cache/frame-reader/      # the frame reader Landmarks' Find everything reads with: IGN's
+                             #   FLAIR model as ONNX (98 MB) and its .json, downloaded on a
+                             #   press, never swept; Settings › Storage removes it
     lock                     # held by the one Azimut using this workspace
     runtime/                 # updated scraper distributions
     scratch/                 # complete, promotable one-shot cases
@@ -127,6 +139,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
       .cache/     #   parsed GeoJSON, rebuilt from the snapshot
     .mapplates/   # map plates: the layout round the case's maps, and its preview
     .posts/       # posts from X or Bluesky a note draws: words, author, when; profile picture and video stills
+    .landmarks/   # Landmarks searches: the photo's clues, the area, the best places found
     .trash/       # deleted artifacts grouped by delete action, in numbered slots
 ```
 
@@ -154,7 +167,7 @@ the link-pass mark and the id an OSA export gives the case ([OSA.md](OSA.md)). I
 case without opening its database. `case.db` is the source of truth for mutable
 structured state (entities, links, folders, jobs). The files under `media/`,
 `proofs/`, `sheets/`, `.drafts/`, `.inspect/`, `.collages/`, `.compare/`, `.horizon/`, `.analysis/`,
-`.layers/`, `.mapplates/` and `notes/` are the source of truth for their own content.
+`.layers/`, `.mapplates/`, `.landmarks/` and `notes/` are the source of truth for their own content.
 
 App-wide preferences stay outside cases under `<workspace>/.azimut/settings/`:
 `settings.json`, `templates.json`, `signature.png` (the logo), `logo-original.png` (the logo as picked, while it is framed), `site-logo.png` (the website's own logo), `report-signature.png`, the icon library in `icons/` and

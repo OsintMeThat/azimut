@@ -349,7 +349,7 @@
   let reversePrefill = $state(true);
   let supportHeartbeat = $state(true); // the heart on Tip, in the top bar, beats now and then
   let updateOnStart = $state(true); // pop a notice on load when a release is out
-  let mapSync = $state(true); // Satellite, Compare, Detect and Horizon share one camera
+  let mapSync = $state(true); // Satellite, Compare, Detect, Horizon and Landmarks share one camera
   let radarLayer = $state('');
   // a card of the Imagery tab asked for from elsewhere, opened and scrolled to
   let focusCard = $state('');

@@ -13,13 +13,13 @@ import {
 
 const ALL_TOOLS = [
   'overview',
-  'board', 'graph', 'timeline', 'sheet', 'media', 'files', 'reverse', 'inspect', 'satellite', 'compare', 'detect', 'coordinates', 'proof', 'post', 'notebook',
+  'board', 'graph', 'timeline', 'sheet', 'media', 'files', 'reverse', 'inspect', 'satellite', 'compare', 'detect', 'landmarks', 'coordinates', 'proof', 'post', 'notebook',
   'settings',
 ];
 
 describe('workspaceOf', () => {
   it('maps every tool to exactly one workspace', () => {
-    for (const tool of ['overview', 'board', 'graph', 'timeline', 'sheet', 'media', 'files', 'reverse', 'inspect', 'satellite', 'compare', 'detect', 'coordinates', 'proof', 'post', 'notebook']) {
+    for (const tool of ['overview', 'board', 'graph', 'timeline', 'sheet', 'media', 'files', 'reverse', 'inspect', 'satellite', 'compare', 'detect', 'landmarks', 'coordinates', 'proof', 'post', 'notebook']) {
       const owners = ALL_WORKSPACES.filter((w) => w.tools.includes(tool));
       expect(owners).toHaveLength(1);
       expect(workspaceOf(tool)).toBe(owners[0]);
@@ -58,6 +58,13 @@ describe('workspaceOf', () => {
     expect(workspaceOf('satellite').id).toBe('map');
     expect(workspaceOf('compare').id).toBe('map');
     expect(workspaceOf('coordinates').id).toBe('map');
+  });
+
+  it('puts Landmarks in the map, right after Horizon', () => {
+    const map = WORKSPACES.find((w) => w.id === 'map');
+    expect(map.tools.indexOf('landmarks')).toBe(map.tools.indexOf('horizon') + 1);
+    expect(TOOL_LABELS.landmarks).toBe('Landmarks');
+    expect(toolFromHash('#map/landmarks', ALL_TOOLS)).toBe('landmarks');
   });
 
   it('groups proof and post under compose', () => {
