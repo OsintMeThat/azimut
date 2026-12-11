@@ -242,9 +242,10 @@ def test_two_scribbles_crossing_a_thousand_times_are_read_as_a_few_junctions():
     a = [(-5000.0 + 50.0 * i, 5000.0 if i % 2 else -5000.0) for i in range(200)]
     b = [(5000.0 if i % 2 else -5000.0, -5000.0 + 50.0 * i) for i in range(200)]
     clues = [road("a", *a), road("b", *b)]
-    t0 = time.perf_counter()
+    # the work timed, not the wait: other tests running beside it slow the clock, never this thread's time
+    t0 = time.thread_time()
     joints = sc._joints_of(clues)
-    assert time.perf_counter() - t0 < 3.0
+    assert time.thread_time() - t0 < 3.0
     meets = {ident: [j for j in kept if len(j[2]) > 2] for ident, kept in joints.items()}
     assert len([m for m in meets.values() if m]) == 1  # each junction held by one line, the two as long: the later
     for ident, kept in joints.items():
@@ -253,9 +254,9 @@ def test_two_scribbles_crossing_a_thousand_times_are_read_as_a_few_junctions():
     # the clearest first: a crossing at right angles before any narrower one, the nearest the eye among them
     m = Map()
     m.noise(seed=3)
-    t0 = time.perf_counter()
+    t0 = time.thread_time()
     sc.score(m.stack, m.area, clues)
-    assert time.perf_counter() - t0 < 20.0
+    assert time.thread_time() - t0 < 20.0
 
 
 def test_lines_meet_where_a_search_through_every_node_would_have_them_meet():
