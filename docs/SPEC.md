@@ -337,6 +337,7 @@ stops making sense.
 - **Count a statement's independence by origin, not by wrapper:** three collages made from one video are three sources today, and are arguably one. The graph already answers this for a place; changing it for a statement changes a published number.
 - **Free-form montage editor:** consider only if it stays distinct from Geo Proof and the Collage tool.
 - **Fill Landmarks' thin map further:** Meta's canopy heights, and a segmenter of our own on imagery the analyst may read (never Esri or Bing tiles).
+- **Visicom for Ukraine:** its Data API (addresses in every town and village, streets, places) and its tiles, with the analyst's own key, where Ukraine is mapped far better than in OpenStreetMap; its terms on keeping results and on automated use to read first.
 - **Highlight by category in Geo Proof:** paint or lasso an area by hand, one colour per category, with an outline, a light tint, a label and a legend; greying the rest is an option, off by default.
 - **Geographic playback:** step through dated case items on the map instead of showing one fixed Timeline window.
 - **Report, next:** the Azimut credit in the PDF's page footer, not only on its last line.
