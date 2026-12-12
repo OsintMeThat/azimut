@@ -660,3 +660,24 @@ def test_a_storeys_test_reads_the_footprints_of_the_area(tiled):
     assert qlrun.FOOTPRINTS_SAY in ran["says"]
     assert ql.number_clause(ql.parse('node(if: 3 <= number(t["k"]));out;').body[0].filters[0].expr) == \
         filters.Clause("ge", "k", "3")
+
+
+def test_a_querys_points_under_an_area_kind_are_small_things_of_it_and_no_line() -> None:
+    """An address node or a café drawn as a node, a query's point read as buildings, is a house there: a
+    square POINT_AREA_M wide, an outline the pattern counts; read as roads it is nothing, as a tower a point."""
+    from azimut.engine.landmarks import grid as g
+
+    area = [(13.60, 44.00), (13.60, 44.01), (13.61, 44.01), (13.61, 44.00)]
+    grid = g.Grid.around(area, 12.5, margin_m=200.0)
+    lat, lon = grid.latlon(np.array([100.0, -150.0]), np.array([50.0, 80.0]))
+    points = [{"type": "Point", "coordinates": [float(lon[0]), float(lat[0])]},
+              {"type": "MultiPoint", "coordinates": [[float(lon[1]), float(lat[1])]]}]
+    houses = qlrun.lay(points, grid, "buildings", data.OSM)
+    assert len(houses.outlines) == 2
+    middles = np.array([o.mean(axis=0) for o in houses.outlines])
+    assert np.allclose(sorted(middles[:, 0]), [-150.0, 100.0], atol=0.5)
+    sides = [float(np.ptp(o[:, 0])) for o in houses.outlines]
+    assert np.allclose(sides, qlrun.POINT_AREA_M, atol=0.5)
+    assert houses.presence is not None and houses.presence.max() > 0
+    assert not qlrun.lay(points, grid, "road", data.OSM).outlines
+    assert len(qlrun.lay(points, grid, "tower", data.OSM).points) == 2

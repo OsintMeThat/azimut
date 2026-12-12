@@ -1555,9 +1555,9 @@ def _flat(geometry: dict[str, Any] | None) -> list[list[float]]:
     coords = geometry["coordinates"]
     if geometry["type"] == "Point":
         return [coords]
-    if geometry["type"] == "LineString":
+    if geometry["type"] in ("LineString", "MultiPoint"):
         return coords
-    if geometry["type"] == "Polygon":
+    if geometry["type"] in ("Polygon", "MultiLineString"):
         return [point for ring in coords for point in ring]
     return [point for polygon in coords for ring in polygon for point in ring]
 
@@ -2062,9 +2062,15 @@ def elements_of(prepared_id: str, script: ql.Script, state: dict[str, Any], osm:
     return result.elements, t.PACK if osm is not None else t.TILES, " ".join(told)
 
 
+#: A point a query gives under a kind read as areas (an address node, a café drawn as a node) stands for a
+#: thing of that kind there: laid as a square this wide about it, an outline like any other.
+POINT_AREA_M = 8.0
+
+
 def lay(geometries: Sequence[dict[str, Any] | None], grid: g.Grid, kind: str, origin: int) -> t.TagLayer:
     """GeoJSON geometries laid on a grid as a tag of `kind` reads them: points (any shape by its middle),
-    lines (an area by its outline) or areas (filled; their outlines kept)."""
+    lines (an area by its outline) or areas (filled; their outlines kept, a point a square POINT_AREA_M
+    wide about it)."""
     if kind in g.POINT_KINDS:
         points = []
         for geometry in geometries:
@@ -2083,18 +2089,32 @@ def lay(geometries: Sequence[dict[str, Any] | None], grid: g.Grid, kind: str, or
     thickness = max(1, round(pack.LINE_WIDTH_M / (grid.res_m / ss)))
     outlines: list[np.ndarray] = []
     for geometry in geometries:
-        for shape in _shapes(geometry):
-            rows = np.asarray(shape[1], dtype=np.float64)  # (lon, lat)
+        for form, coordinates in _shapes(geometry):
+            rows = np.asarray(coordinates, dtype=np.float64).reshape(-1, 2)  # (lon, lat)
+            if form == "point":
+                if lines or not len(rows):
+                    continue  # a point is no line
+                form, rows = "polygon", _square(rows[0], grid)
             if len(rows) < 2:
                 continue
             pixels, metres = painter.on_patch(rows[:, 1], rows[:, 0], rect, ss)
-            if shape[0] == "polygon" and not lines:
+            if form == "polygon" and not lines:
                 cv2.fillPoly(canvas, [pixels], 255, cv2.LINE_8, painter.shift)
                 if len(outlines) < t.OUTLINES_MAX and len(metres) >= 3:
                     outlines.append(metres.astype(np.float32))
             elif lines:
                 cv2.polylines(canvas, [pixels], False, 255, thickness, cv2.LINE_8, painter.shift)
     return t.TagLayer(np.zeros((0, 2)), painter.share(canvas, rect, ss, False), outlines, origin, True)
+
+
+def _square(at: np.ndarray, grid: g.Grid) -> np.ndarray:
+    """A square POINT_AREA_M wide about a point (lon, lat), its corners as (lon, lat) rows."""
+    x, y = grid.xy(np.array(at[1]), np.array(at[0]))
+    half = POINT_AREA_M / 2
+    xs = float(x) + np.array([-half, half, half, -half])
+    ys = float(y) + np.array([-half, -half, half, half])
+    lat, lon = grid.latlon(xs, ys)
+    return np.stack([lon, lat], axis=1)
 
 
 def _shapes(geometry: dict[str, Any] | None) -> Iterator[tuple[str, list[list[float]]]]:
@@ -2104,6 +2124,11 @@ def _shapes(geometry: dict[str, Any] | None) -> Iterator[tuple[str, list[list[fl
     if kind == "GeometryCollection":
         for part in geometry["geometries"]:
             yield from _shapes(part)
+    elif kind == "Point":
+        yield "point", [geometry["coordinates"]]
+    elif kind == "MultiPoint":
+        for point in geometry["coordinates"]:
+            yield "point", [point]
     elif kind == "LineString":
         yield "line", geometry["coordinates"]
     elif kind == "Polygon":
