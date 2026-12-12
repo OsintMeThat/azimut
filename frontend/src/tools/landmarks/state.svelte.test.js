@@ -1950,15 +1950,18 @@ describe('the camera, a pasted query, and what a thing is named by', () => {
         { id: 'a', filter: '["amenity"="place_of_worship"]', kind: 'worship' },
         { id: 'b', tag: 'man_made=water_tower', kind: 'tower' },
         { id: 'c', filter: '["shop"]', kind: null },
+        // a house number read on the photo: a building, read as a script
+        { id: 'd', filter: '["addr:housenumber"~"^7 ?bis$",i]', kind: null },
       ],
       pairs: [{ a: 'a', b: 'b', within_m: 300 }],
       skipped: [{ text: 'is_in', why: 'draw the area instead' }],
     });
-    expect(taken.taken).toBe(2);
-    expect(taken.left).toEqual([{ text: 'is_in', why: 'draw the area instead' }, { text: '["shop"]', why: 'it reads as none of the eight kinds' }]);
-    expect(state.together.items.map((one) => [one.kind, one.filter ?? one.tag])).toEqual([
+    expect(taken.taken).toBe(3);
+    expect(taken.left).toEqual([{ text: 'is_in', why: 'draw the area instead' }, { text: '["shop"]', why: 'it reads as none of the eight kinds: run it with Script…' }]);
+    expect(state.together.items.map((one) => [one.kind, one.filter ?? one.tag ?? one.query])).toEqual([
       ['worship', '["amenity"="place_of_worship"]'],
       ['tower', 'man_made=water_tower'],
+      ['buildings', 'nwr["addr:housenumber"~"^7 ?bis$",i]({{bbox}});\nout center;'],
     ]);
     expect(state.together.pairs).toEqual([{ a: state.together.items[0].id, b: state.together.items[1].id, within_m: 300 }]);
     // from the ground, the things wait in the kind picker

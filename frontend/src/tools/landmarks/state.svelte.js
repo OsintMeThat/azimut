@@ -193,6 +193,11 @@ const pictureKey = (picture) => picture?.path ?? picture?.url ?? null;
 const kindsOfItem = (one) =>
   one.kind === EMPTY ? noneOf(one.none).kinds.map((kind) => ({ kind })) : SCALE_ONLY.includes(one.kind) ? [] : [one];
 
+/** A pasted filter on an address (`addr:housenumber`, `addr:street`...): read as a building's script. */
+const ADDRESS = /["']?addr:/;
+/** The script a pasted filter on an address is read with: every node, way and relation it names in the area. */
+const addressQuery = (filter) => `nwr${filter}({{bbox}});\nout center;`;
+
 export function createLandmarksState({
   api = landmarksApi,
   later = setTimeout,
@@ -1636,8 +1641,10 @@ export function createLandmarksState({
       const left = (Array.isArray(parsed?.skipped) ? parsed.skipped : []).map((one) => ({ text: String(one?.text ?? ''), why: String(one?.why ?? '') }));
       const usable = [];
       for (const thing of things) {
-        if (!kindOf(thing?.kind)) left.push({ text: thing?.filter ?? thing?.tag ?? '', why: 'it reads as none of the eight kinds' });
-        else usable.push(thing);
+        if (kindOf(thing?.kind)) usable.push(thing);
+        // an address stands on a house: read as a script, which reads the addresses a filter's index leaves out
+        else if (ADDRESS.test(thing?.filter ?? '')) usable.push({ ...thing, kind: 'buildings', tag: null, filter: null, query: addressQuery(thing.filter) });
+        else left.push({ text: thing?.filter ?? thing?.tag ?? '', why: 'it reads as none of the eight kinds: run it with Script…' });
       }
       if (mode !== 'pattern') {
         queryThings = usable.slice(0, ITEMS_MAX).map((thing) => ({ kind: thing.kind, ...namedOf(thing), label: String(thing.label || thing.name || '') }));
