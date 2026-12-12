@@ -184,4 +184,6 @@ def search_pattern(body: PatternIn) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     result["thin"] = coverage.thin_lines(stack)
     result["said"] = sorted({view.says for view in views.values() if view.says})  # a query item cut, say
+    # a country pack still read for the area: the screen searches again once it is in
+    result["reading"] = any(view.version == "reading" for view in views.values())
     return result

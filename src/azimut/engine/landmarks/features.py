@@ -490,7 +490,7 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
             things = _from_footprints(stack, near, rule, properties)
             heights = True
         elif state is not None and state["state"] in ("reading", "failed"):
-            note = pack.unready(state, "ask again")
+            note = pack.unready(state, "what it holds comes")
         else:
             note = filters.wanting(filtered, why, data.area_of(prepared_id))
     elif script is not None:
@@ -514,7 +514,7 @@ def features(prepared_id: str, stack: g.MapStack, *, kind: str | None = None, ta
         elif found is not None:
             things = _from_pack(found, found.holding(tag), near, properties)
         elif state is not None and state["state"] in ("reading", "failed"):
-            note = pack.unready(state, "ask again")
+            note = pack.unready(state, "what it holds comes")
         else:
             note = pack.wanting(tag, data.area_of(prepared_id))
     shown, count, in_view = _collect(things)

@@ -803,6 +803,24 @@ describe('undo and redo', () => {
     expect(api.score).toHaveBeenCalledTimes(3);
     expect(api.score.mock.calls[2][0].clues[0].band).toBe('mid');
   });
+
+  it('search again on their own while a country pack is read for the area, and stop once it is in', async () => {
+    const reading = vi.fn(async () => ({ ...RESULT(), reading: true }));
+    const { state, api } = await loaded(fakeApi({ score: reading }));
+    state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=mast' });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    expect(api.score).toHaveBeenCalledTimes(1);
+    // the pack still read: the same search is made again a moment after, nothing touched
+    await vi.advanceTimersByTimeAsync(4010);
+    expect(api.score).toHaveBeenCalledTimes(2);
+    expect(api.score.mock.calls[1][0]).toEqual(api.score.mock.calls[0][0]);
+    // read: no more
+    reading.mockImplementation(async () => ({ ...RESULT(), reading: false }));
+    await vi.advanceTimersByTimeAsync(4010);
+    expect(api.score).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(api.score).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('looks at the imagery', () => {
@@ -1783,7 +1801,7 @@ describe('what the map shows of a kind, kept calm', () => {
 
   it('asks again a little later for what a pack was still being read for, and keeps what is final', async () => {
     let calls = 0;
-    const features = vi.fn(async () => (++calls === 1 ? { type: 'FeatureCollection', features: [], count: 0, note: 'The country pack is being read for this area: ask again in a moment.' } : ROADS));
+    const features = vi.fn(async () => (++calls === 1 ? { type: 'FeatureCollection', features: [], count: 0, note: 'The country pack is being read for this area: what it holds comes in a moment.' } : ROADS));
     const { state } = await loaded(fakeApi({ features }));
     state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=mast' });
     state.toggleEye('c1');

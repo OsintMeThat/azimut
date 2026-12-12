@@ -452,6 +452,21 @@ def test_a_kept_pack_is_read_for_the_area_and_merged_into_its_tags(area_with_pac
     assert pack.area_state(prepared)["state"] == "ready"
 
 
+def test_a_score_made_while_the_pack_is_read_says_so_and_finds_it_once_read(client, area_with_pack):
+    """The screen searches again while a pack is read for the area (`reading`): what it holds comes then."""
+    prepared, _stack = area_with_pack
+    assert pack.area_state(prepared, start_reading=False)["state"] == "unread"
+    clue = {"id": "c1", "kind": "tower", "bearing": 0, "slack": 4, "band": "near", "tag": "man_made=mast"}
+    body = {"prepared": prepared, "area": [list(corner) for corner in world.AREA], "clues": [clue]}
+    first = client.post("/api/landmarks/score", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["reading"] is True
+    assert pack.wait_idle()
+    then = client.post("/api/landmarks/score", json=body).json()
+    assert then["reading"] is False
+    assert then["spots"] and then["spots"][0]["clues"][0]["why"].startswith("A mast")
+
+
 def test_a_tagged_clue_reads_a_pack_s_mast(area_with_pack):
     prepared, stack = area_with_pack
     pack.area_state(prepared)

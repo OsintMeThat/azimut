@@ -660,6 +660,14 @@ export function createLandmarksState({
         result = answer;
         scoredKey = key;
         error = '';
+        // a country pack still read for the area: what it holds comes in a moment, searched then
+        if (answer?.reading) {
+          later(() => {
+            if (result !== answer || scoredKey !== key) return;
+            scoredKey = '';
+            scheduleScore(0);
+          }, READING_AGAIN_MS);
+        }
       }
     } catch (failure) {
       // the data read before was let go for the load under way (the app keeps room for one more): the
@@ -926,6 +934,8 @@ export function createLandmarksState({
   const lackingNow = $derived(Object.freeze({ status: 'lacking', megabytes: Number(estimate?.lacks?.megabytes) > 0 ? Number(estimate.lacks.megabytes) : null }));
   /** How long an answer that is not final (a pack being read, a pack wanted) waits before it is asked again. */
   const FEATURES_AGAIN_MS = 4000;
+  /** How long a search made while a country pack is read for the area waits before it is made again. */
+  const READING_AGAIN_MS = 4000;
   /** How long the map rests on a view before what it shows of a dense kind is read for it. */
   const VIEW_MS = 300;
 

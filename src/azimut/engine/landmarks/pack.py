@@ -1379,7 +1379,7 @@ def view(prepared_id: str, stack: g.MapStack, tag: str, kind: str, *, shown: t.T
     if state["state"] == "none":
         return t.View(t.stack_of(stack, shown, nothing), wanted, "none")
     if state["state"] != "ready":
-        return t.View(t.stack_of(stack, shown, nothing), unready(state, "score again"), state["state"])
+        return t.View(t.stack_of(stack, shown, nothing), unready(state, "what it holds comes"), state["state"])
     pack = area_pack(prepared_id)
     if pack is None:
         return t.View(t.stack_of(stack, shown, nothing), wanted, "none")

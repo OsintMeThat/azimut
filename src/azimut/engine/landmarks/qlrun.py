@@ -2039,7 +2039,7 @@ def elements_of(prepared_id: str, script: ql.Script, state: dict[str, Any], osm:
 
     plans, why = tile_plan(script) if osm is None else (None, "")
     if osm is None and plans is None:
-        said = (pack.unready(state, "ask again") if state["state"] in ("reading", "failed")
+        said = (pack.unready(state, "what it holds comes") if state["state"] in ("reading", "failed")
                 else needs_said(data.area_of(prepared_id), why))
         return [], None, said
     budget = Budget(min(script.settings.timeout or TIMEOUT_DEFAULT, TIMEOUT_MAX))
