@@ -1313,10 +1313,28 @@ with a sample line drawn in it, its face count and a remove that asks first
 (`azimut-own-<slug>`), so it never shadows a shipped or installed face. The tab
 says once that a font's licence must allow publishing pictures set in it.
 
+Settings → Plugins lists the plugins on this computer, none out of the box: each with its
+name, version, description, a `pip` tag when pip installed it, an **On** switch and, for
+one installed from a file, a remove that asks first and says what it saved stays. Only a
+plugin signed by a key Azimut trusts runs. A plugin that cannot load says why under its
+name (*Not loaded:* not signed, a file changed since it was signed, a manifest it cannot
+read, an API this Azimut lacks, an import or a `register` that raised), as does a UI whose
+`mount` threw (*Did not start:*), and one replaced after its Python ran says *Restart
+Azimut to load this version.* **Install a plugin…** picks a `.zip`, then asks once: *A
+plugin runs code on this computer. Azimut installs only plugins signed by its
+maintainer.* An id already installed asks again before replacing it. The switch loads or stops a plugin at
+once, the server's routes and the tab's UI together (`plugins.py`,
+`lib/plugins/host.svelte.js`). A plugin's UI sits in a layer above every tool and under
+the dialogs, carried into a tool that takes the full screen, made for the first plugin
+mounted and gone with the last, so nothing of it shows while none is on. A UI that has not
+started within 10 s counts as one that did not start, and keys typed into a plugin's own
+field never reach the app's shortcuts (`lib/keyTarget.js`). Opening another workspace
+shows that workspace's plugins. [PROGRAMS.md](PROGRAMS.md#plugins) holds the contract.
+
 The Settings backup carries portable settings, API keys, templates, the icon
 library, the font library, the logo and the report signature with its name, role and organisation. Templates, icons and fonts are added to those already here,
-one of the same id replaced. It leaves absolute export paths, the workspace pointer and download
-sessions on the machine that created them, and the UI tells the analyst to keep
+one of the same id replaced. It leaves absolute export paths, the workspace pointer, download
+sessions and the plugins with their switches on the machine that created them, and the UI tells the analyst to keep
 the downloaded backup private.
 
 ## Connections

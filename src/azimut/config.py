@@ -14,6 +14,8 @@ asks the question — every path is built from :func:`workspace_root`.
         ├── cache/terrain/
         ├── cache/peaks/, buildings/, turns/, water/
         ├── lock              # held by the one Azimut using this workspace
+        ├── plugin-data/<id>/ # what each plugin keeps, its secrets 0600 (plugins.py)
+        ├── plugins/<id>/     # plugins installed from a file, one folder each
         ├── runtime/          # newer scrapers fetched at runtime
         ├── scratch/          # one-shot sessions, promotable to cases
         └── settings/
@@ -288,6 +290,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # - {"source": "file", "file": "cookies.txt"} — an export kept in settings,
     #   the fallback where reading the browser can't work (Chromium on Windows).
     "download_cookies": {"source": "none"},
+    # The plugins this machine loads, by id (plugins.py). A plugin found and not
+    # named here is listed in Settings › Plugins and never run. Never exported: which
+    # code runs is this computer's own choice, so a restored backup switches none on.
+    "plugins_enabled": [],
     # Where each kind of export lands (engine/exportdir.py), as an absolute path
     # the analyst browsed to: {"notes": "", "media": "", "proofs": ""}. An empty
     # entry means the case's own `exports/` folder, which is the default and the
@@ -510,6 +516,24 @@ def extension_dir() -> Path:
     "copy the path" instead of asking anyone to navigate here.
     """
     return internal_dir() / "extension"
+
+
+def plugins_dir() -> Path:
+    """Plugins installed from a file, one folder each, named by its id (plugins.py).
+
+    In the workspace rather than beside the program, for the reason the runtime
+    scrapers are: the frozen binary's own folder may be read-only.
+    """
+    return internal_dir() / "plugins"
+
+
+def plugin_data_dir() -> Path:
+    """What each plugin keeps for itself, one folder per id, its secrets among it.
+
+    Apart from ``plugins_dir()`` so replacing or removing a plugin leaves what it
+    saved, and outside ``settings/`` so the settings backup never carries it.
+    """
+    return internal_dir() / "plugin-data"
 
 
 def settings_dir() -> Path:

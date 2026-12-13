@@ -785,7 +785,9 @@ def export_settings() -> Response:
 
     Deliberately absent: export destinations (absolute paths chosen on this
     machine), how much the 3D views draw (this machine's graphics card), the
-    half-written Copernicus layer in the picker,
+    half-written Copernicus layer in the picker, the plugins and which of them are
+    switched on (which code runs is this computer's own choice, and a plugin's
+    secrets stay in its own folder),
     ``cookies.txt`` (a live login session), ``publishing.json`` (the WordPress
     application password, the GitHub token and the Cloudflare API token: live
     credentials stay on the machine that made them, while the site's address, the
@@ -804,6 +806,8 @@ def export_settings() -> Response:
     portable_settings.pop("sentinel_draft_layer", None)
     # How much the 3D views draw answers this computer's graphics card, not the next one's.
     portable_settings.pop("quality_3d", None)
+    # Which plugins run is this computer's choice: a restored backup switches none on.
+    portable_settings.pop("plugins_enabled", None)
     # A machine that never paired has no token to carry, and an empty one would
     # unpair the machine this backup is restored on.
     if not portable_settings.get("ingest_token"):

@@ -1536,6 +1536,12 @@ def open_workspace() -> None:
     threading.Thread(target=buildings_service.sweep, name="buildings-cache-sweep", daemon=True).start()
     threading.Thread(target=landmarks_data.sweep, name="landmarks-cache-sweep", daemon=True).start()
     threading.Thread(target=landmarks_pack.sweep, name="landmarks-pack-sweep", daemon=True).start()
+    # Last: the plugins this workspace switches on, the last one's stopped. Every open
+    # comes through here (startup, a lock let go, Take it anyway, Use this folder, the
+    # default folder, a move), so a workspace never runs another's plugins.
+    from . import plugins
+
+    plugins.workspace_opened()
 
 
 def _one_work_per_file(case: Case) -> None:

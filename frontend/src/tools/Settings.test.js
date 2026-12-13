@@ -115,6 +115,7 @@ describe('Settings sections', () => {
       ['system', 'SystemTab'],
       ['icons', 'IconsTab'],
       ['fonts', 'FontsTab'],
+      ['plugins', 'PluginsTab'],
     ]) {
       expect(shell).toContain(`import ${component} from './settings/${component}.svelte'`);
       expect(shell).toContain(`{#if tab === '${id}'}`);

@@ -306,6 +306,33 @@ button does not apply to it: Firefox reads Azimut's own update manifest and
 replaces the add-on itself. Full instructions in
 [extension/README.md](extension/README.md).
 
+### Plugins (optional)
+
+A plugin adds to Azimut on your computer: routes of its own, and a panel over the
+tools. None comes with Azimut, none runs until you switch it on, and one with a file
+changed since it was signed is refused with the reason.
+
+To install one, open **Settings → Plugins**, press **Install a plugin…**, pick its
+`.zip` and confirm: a plugin runs code on this computer with Azimut's own rights, and
+Azimut installs only plugins signed by its maintainer. It is on once installed, and its
+switch stops it at once. This works the same in the binaries and with `pip install`: the
+plugin lands in the workspace under `.azimut/plugins/<id>/` and keeps what it saves under
+`.azimut/plugin-data/<id>/`. The settings backup carries neither.
+
+For developers: a plugin is a folder holding `plugin.json`, or a pip package declaring an
+`azimut.plugins` entry point. [docs/PROGRAMS.md](docs/PROGRAMS.md#plugins) holds the
+contract, and `tests/fixtures/plugins/hello/` is a working example. Sign it after every
+change with the plugin key, made once and kept off the repository like the release key:
+
+```bash
+uv run python scripts/sign_plugin.py new-key                 # once; prints the public line
+uv run python scripts/sign_plugin.py sign path/to/hello --zip  # writes plugin.sig, packs hello-0.1.0.zip
+```
+
+The public line goes in `TRUSTED_KEYS` (`src/azimut/pluginsign.py`); a key not listed
+there signs nothing Azimut runs. Azimut is AGPL, so a fork can drop the check: the
+signature protects users and marks official plugins, and is not DRM.
+
 ## Building & releasing
 
 The Svelte frontend builds into `src/azimut/static/` (git-ignored) and is

@@ -16,7 +16,7 @@ from azimut import server
 
 #: Every announced feature, sorted, as `/api/health` answers it. Never drop a name a
 #: released MCP server may read.
-PINNED = ["capture-locate-option", "osa-export", "osa-import", "tiles-no-climb"]
+PINNED = ["capture-locate-option", "osa-export", "osa-import", "plugins", "tiles-no-climb"]
 
 Spec = dict[str, Any]
 
@@ -52,6 +52,9 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
     and "head" in spec["paths"]["/api/cases/{case_id}/osa/package"],
     "osa-import": lambda spec: "post" in spec["paths"]["/api/cases/{case_id}/osa-imports"]
     and "post" in spec["paths"]["/api/cases/{case_id}/osa-imports/{token}/commit"],
+    "plugins": lambda spec: "get" in spec["paths"]["/api/plugins"]
+    and "post" in spec["paths"]["/api/plugins/install"]
+    and "post" in spec["paths"]["/api/plugins/{plugin_id}/enable"],
     "tiles-no-climb": lambda spec: "climb" in _query(spec, TILE),
 }
 

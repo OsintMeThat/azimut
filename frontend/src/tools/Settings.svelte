@@ -36,6 +36,7 @@
   import FigureTemplateEditor from './settings/FigureTemplateEditor.svelte';
   import IconsTab from './settings/IconsTab.svelte';
   import FontsTab from './settings/FontsTab.svelte';
+  import PluginsTab from './settings/PluginsTab.svelte';
   import { iconLibrary } from '../lib/iconLibrary.svelte.js';
   import { fontLibrary } from '../lib/fontLibrary.svelte.js';
 
@@ -49,6 +50,7 @@
     { id: 'icons', label: 'Icons', icon: 'star' },
     { id: 'fonts', label: 'Fonts', icon: 'text' },
     { id: 'extension', label: 'Capture extension', icon: 'crop' },
+    { id: 'plugins', label: 'Plugins', icon: 'plug' },
     { id: 'storage', label: 'Storage', icon: 'folder' },
     { id: 'system', label: 'System', icon: 'compass' },
   ];
@@ -1069,6 +1071,10 @@
 
       {#if tab === 'fonts'}
         <FontsTab />
+      {/if}
+
+      {#if tab === 'plugins'}
+        <PluginsTab />
       {/if}
     </div>
   </div>

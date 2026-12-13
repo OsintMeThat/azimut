@@ -149,7 +149,7 @@ export const PAGES = {
     lead: 'What applies to every case on this computer. General sets how points, units and the map tabs read.',
     shot: 'settings',
     marks: [
-      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, Fonts, the extension, Storage and System. A dot means something to install or update.' },
+      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, Fonts, the extension, Plugins, Storage and System. A dot means something to install or update.' },
       { anchor: 'settings.appearance', title: 'Accent colour', text: 'The colour of the selection, the main buttons and the tabs, among eleven. The logo and exports keep their own.' },
       { anchor: 'settings.coordinates', title: 'Coordinates', text: 'How every tool writes a point, in decimal, in degrees or as MGRS. The case keeps decimal.' },
       { anchor: 'settings.units', title: 'Measurements', text: 'Metric or imperial, for the rulers and the readouts.' },
@@ -348,6 +348,15 @@ export const PAGES = {
       { anchor: 'settings.fonts-library', title: 'Your fonts', text: 'Each family is written in its own letters, and listed under Your fonts in every proof’s font menu.' },
     ],
     tips: [{ title: 'On another computer', text: 'The settings backup carries your fonts. A proof whose font is missing shows in the system font until you import it again.' }],
+  },
+  'settings-plugins': {
+    lead: 'What a plugin adds to Azimut on this computer. None comes with it.',
+    shot: 'settings-plugins',
+    marks: [
+      { anchor: 'settings.plugins-install', title: 'Install a plugin', text: 'Pick its .zip, then confirm. It is on once installed.' },
+      { anchor: 'settings.plugins-list', title: 'Your plugins', text: 'Each with its version and a switch, which loads it or stops it at once.' },
+    ],
+    tips: [{ title: 'Not in the backup', text: 'The settings backup carries no plugin. Install each one again on the other computer.' }],
   },
   'settings-storage': {
     lead: 'Where the cases live, where exports go, and the backup that moves Azimut to another computer.',
@@ -4362,6 +4371,7 @@ export const SETTINGS_TABS = [
   { id: 'settings-templates', label: 'Templates' },
   { id: 'settings-icons', label: 'Icons' },
   { id: 'settings-fonts', label: 'Fonts' },
+  { id: 'settings-plugins', label: 'Plugins' },
   { id: 'settings-storage', label: 'Storage' },
   { id: 'settings-system', label: 'System' },
 ];

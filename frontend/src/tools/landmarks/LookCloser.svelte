@@ -35,6 +35,7 @@
   import { facingLabel } from '../../lib/map/turnRing.js';
   import { nameOf } from '../../lib/landmarks/explain.js';
   import { junctionShapes } from '../../lib/landmarks/aboveResults.js';
+  import { keyTarget } from '../../lib/keyTarget.js';
   import {
     ABOVE_QUESTION,
     aboveCards,
@@ -221,7 +222,8 @@
   }
 
   function onkey(event) {
-    if (typing(event.target)) return;
+    // the field itself, inside a plugin's shadow root too (lib/keyTarget.js)
+    if (typing(keyTarget(event))) return;
     const action = keyAction(event);
     if (!action || !cards.length) return;
     event.preventDefault();

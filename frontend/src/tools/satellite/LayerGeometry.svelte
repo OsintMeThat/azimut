@@ -28,6 +28,7 @@
   import { layerIconUrl, readyPicture } from '../../lib/map/ownIcons.js';
   import { bearingToward, facingLabel, knobAt, screenNorth } from '../../lib/map/turnRing.js';
   import { perFrame } from '../../lib/map/perFrame.js';
+  import { keyTarget } from '../../lib/keyTarget.js';
 
   /**
    * `bar`: whether this map carries the tool bar, false on the second of two side-by-side maps.
@@ -337,15 +338,17 @@
   $effect(() => {
     if (!active || !controller.editor) return;
     const key = (event) => {
+      // the element typed into, inside a plugin's shadow root too (lib/keyTarget.js)
+      const at = keyTarget(event);
       // Enter saves a shape being drawn even from the layer's search field, with the style palette open or
       // a reference window beside the map: none has anything of its own to do with it, and a shape left
       // unsaved is work lost
       const finishing = event.key === 'Enter' && !event.repeat && controller.sketch && controller.complete
-        && !event.target?.closest?.('textarea, select, [contenteditable="true"], [role="alertdialog"], [role="dialog"]')
-        && (!event.target?.closest?.('input') || event.target.closest('.find'))
+        && !at?.closest?.('textarea, select, [contenteditable="true"], [role="alertdialog"], [role="dialog"]')
+        && (!at?.closest?.('input') || at.closest('.find'))
         && !overlayHoldsKeys();
       if (finishing) { event.preventDefault(); event.stopImmediatePropagation(); controller.saveGeometry(); return; }
-      if (event.defaultPrevented || event.repeat || event.target?.closest?.('input, textarea, select, .float-menu, [role="alertdialog"], [role="dialog"], [contenteditable="true"]')
+      if (event.defaultPrevented || event.repeat || at?.closest?.('input, textarea, select, .float-menu, [role="alertdialog"], [role="dialog"], [contenteditable="true"]')
         || overlayHoldsKeys() || document.querySelector('.float-menu')) return;
       const ctrl = event.ctrlKey || event.metaKey;
       const undoKey = ctrl && !event.shiftKey && event.key.toLowerCase() === 'z';
@@ -358,9 +361,9 @@
       else if (event.key === 'Escape' && controller.armed) controller.stop();
       else if (event.key === 'Escape' && controller.selection?.length) controller.select(null);
       else if (event.key === 'Enter' && controller.sketch && controller.complete) controller.saveGeometry();
-      else if (event.key === 'Backspace' && controller.sketch && !controller.sketch.key && !event.target?.closest?.('.vertex')) controller.undoVertex();
+      else if (event.key === 'Backspace' && controller.sketch && !controller.sketch.key && !at?.closest?.('.vertex')) controller.undoVertex();
       else if ((event.key === 'Delete' || event.key === 'Backspace') && !controller.armed && controller.selection?.length
-        && !event.target?.closest?.('.vertex, .turn-knob') && (pressedOnMap || event.target === document.body)) controller.removeSelection();
+        && !at?.closest?.('.vertex, .turn-knob') && (pressedOnMap || at === document.body)) controller.removeSelection();
       else return;
       event.preventDefault(); event.stopImmediatePropagation();
     };
@@ -372,7 +375,7 @@
   $effect(() => {
     if (!editing) return;
     const paste = (event) => {
-      if (event.target?.closest?.('input, textarea, [contenteditable="true"]') || middleClickPaste() || overlayHoldsKeys()) return;
+      if (keyTarget(event)?.closest?.('input, textarea, [contenteditable="true"]') || middleClickPaste() || overlayHoldsKeys()) return;
       const text = event.clipboardData?.getData('text/plain') ?? '';
       if (!text.trim()) return;
       event.preventDefault();

@@ -73,6 +73,7 @@
   import { noteDock, setDockOpen } from './lib/notes/noteDock.svelte.js';
   import { readStatus, stoppedBecause } from './lib/workspace.js';
   import { analysisSearch, leaveAnalysisView } from './lib/analysisSearch.svelte.js';
+  import { syncPlugins } from './lib/plugins/host.svelte.js';
 
   /** The rail's stages and the tabs the pictured guide frames on their own (lib/guide.js). */
   const RAIL_GUIDES = { collect: 'rail.collect', map: 'rail.map', compose: 'rail.compose' };
@@ -398,6 +399,9 @@
       announceRestart();
       // the box's download follows the check it rides on (lib/selfUpdateState.svelte.js)
       checkForUpdatesOnStart().then(prepareIfTicked);
+      // The plugins switched on, mounted over the tools once the case is read. A tab
+      // holding one map is part of a session whose main tab already has them.
+      if (!solo) syncPlugins();
     });
 
   // Live nudges from our own backend (SSE, same-origin — still local-first):

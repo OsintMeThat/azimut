@@ -1,0 +1,18 @@
+{
+  "width": 1376,
+  "height": 856,
+  "anchors": {
+    "settings.plugins-install": {
+      "x": 186,
+      "y": 56.2,
+      "w": 604,
+      "h": 105.3
+    },
+    "settings.plugins-list": {
+      "x": 186,
+      "y": 161.5,
+      "w": 604,
+      "h": 147.2
+    }
+  }
+}

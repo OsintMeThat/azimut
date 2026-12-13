@@ -1033,3 +1033,20 @@ svg[id^='azimut-mermaid-'] .label {
 .c-green { --mark: var(--anno-4); --row-tint: rgba(105, 240, 174, 0.1); }
 .c-blue { --mark: var(--anno-2); --row-tint: rgba(64, 196, 255, 0.1); }
 .c-grey { --mark: var(--text-3); --row-tint: rgba(160, 160, 160, 0.08); }
+
+/* Plugins (lib/plugins/host.svelte.js): one layer over every tool, under the dialogs
+   (Modal 900, ConfirmDialog 950) and the top bar. The tools' own high layers (the map
+   rail at 1100, floating windows at 1120, the search at 1150) live inside their map's
+   isolated stacking context (MapSurface's .map-wrap, Compare's stage), so 850 is above
+   them; a tool's real full screen carries the layer in with it. It lets the pointer
+   through to the tool beneath, and whatever a plugin puts in its root takes it. Made for
+   the first plugin mounted and gone with the last, so without one there is nothing here. */
+.azimut-plugin-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 850;
+  pointer-events: none;
+}
+.azimut-plugin-root > * {
+  pointer-events: auto;
+}

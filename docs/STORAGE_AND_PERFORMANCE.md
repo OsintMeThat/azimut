@@ -35,6 +35,8 @@ exported copy stays a finished file under `exports/` or the selected Views folde
                              #   FLAIR model as ONNX (98 MB) and its .json, downloaded on a
                              #   press, never swept; Settings › Storage removes it
     lock                     # held by the one Azimut using this workspace
+    plugin-data/<id>/        # what each plugin keeps, its secrets 0600; kept on a remove
+    plugins/<id>/            # plugins installed from a zip (Settings › Plugins)
     runtime/                 # updated scraper distributions
     scratch/                 # complete, promotable one-shot cases
     settings/                # preferences, templates, icons, branding and cookies

@@ -83,3 +83,141 @@ Sending the same event id again updates its leads and keeps the analyst's edits.
 the import does not hold comes back in `left`, with its reason. "It changed while it was
 landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.
+
+## Plugins
+
+`plugins`. A plugin is a module Azimut loads once it is installed and switched on: its
+own routes, and a UI mounted over the tools. None comes with Azimut, nothing of one runs
+until its id is in the `plugins_enabled` setting, and only a plugin signed by a key
+Azimut trusts runs at all. The plugin API is versioned (`api_versions` below); this page
+is version 1.
+
+### What a plugin is
+
+A folder holding `plugin.json`:
+
+```json
+{"id": "hello", "name": "Hello", "version": "0.1.0", "api": 1,
+ "description": "Says hello.", "python": "hello_plugin", "ui": "ui/hello.js"}
+```
+
+| Key | |
+|---|---|
+| `id` | 2 to 40 lowercase letters, digits or dashes, starting with a letter. The folder is named after it. |
+| `name`, `version` | One line of 80 characters at most, and a version such as `1.0.0`. |
+| `api` | The plugin API it was written for. Any other is listed with the reason and never loaded. |
+| `description` | Optional, 300 characters at most. |
+| `python` | Optional. A module in the folder, `hello_plugin.py` or a package `hello_plugin/`, imported under that name. A name already taken (Azimut's, a library's, another plugin's) is refused. |
+| `ui` | Optional. A prebuilt ES module in the folder, written with `/`. |
+
+Keys this list does not name are left for later versions. Folders live in the workspace
+at `.azimut/plugins/<id>/`, and pip packages declare an `azimut.plugins` entry point
+named by the id, whose value is a top-level package holding `register(host)` and a
+`PLUGIN` dict of the same keys bar `python` (or a `plugin.json` beside its
+`__init__.py`). That dict is read from the source, never by importing the package, so
+it is written out in full. A pip plugin's files, its UI among them, are its package's
+folder, found by `importlib.util.find_spec`. The binaries see folder plugins only, and
+their Python can import only what the binary bundled, which is what Azimut itself
+imports. A plugin's own Python runs from its signed `.py` files only: a library it needs
+beyond that is pure Python, travels inside its module's package (`hello_plugin/_vendor/…`)
+and is imported relatively. A compiled extension is not loaded, and package data cannot
+be read (`importlib.resources`, `get_data`): what the Python needs lives in `.py` files,
+and what the UI needs is served from the folder.
+
+### The signature
+
+A plugin carries `plugin-files.json`, every file of its folder (pip: its package's) by
+its path with its SHA-256 and size, with the plugin's id and version, and `plugin.sig`,
+the Ed25519 signature of those bytes in base64, as the release manifests are signed.
+Azimut trusts the keys in `src/azimut/pluginsign.py` `TRUSTED_KEYS` and no other.
+
+- Refused, with the reason in the list and in Settings › Plugins: no signature, a
+  signature from a key it does not trust, a signed list for another id or version, and a
+  file added, removed or changed since signing. `__pycache__` folders and `.DS_Store`,
+  `Thumbs.db` and `desktop.ini` are left out on both sides.
+- Checked at the install, before the plugin takes any place; in the list, by names and
+  sizes; byte for byte at every load, a plugin switched off and on again included; and
+  each time a file's bytes are served, so one edited after loading stops the plugin.
+- The manifest that decides what loads is read again from the bytes that were checked.
+  The Python runs from those bytes too, never from the disk again nor from a `.pyc`, and
+  a submodule the list does not name cannot be imported.
+- Names are held to what all three systems take, at signing and at install alike: no
+  character or name Windows reserves (`CON`, `COM1`, `COM¹`, `CONIN$`…), none ending in a
+  dot or a space, none in decomposed Unicode, no two paths that differ only in case.
+
+`scripts/sign_plugin.py` makes the key once (`new-key`, a passphrase-sealed file kept off
+the repository like the release key), prints its public line for `TRUSTED_KEYS`
+(`public-key`), and signs a plugin after every change (`sign PLUGIN_DIR`, with `--zip`
+to pack it as the file Settings › Plugins installs). There is no unsigned mode. Azimut
+is AGPL, so a fork can drop the check: the signature keeps a plugin nobody vouched for
+off a user's machine and marks the official ones, and is not DRM.
+
+### The Python host
+
+`register(host)` runs when the plugin loads, and receives:
+
+| | |
+|---|---|
+| `host.router` | A FastAPI `APIRouter`. Its routes answer at `/api/plugins/<id>/…`, inside the app, behind the same Host/Origin and `Sec-Fetch-Site` guards as every route. |
+| `host.data_dir` | `.azimut/plugin-data/<id>/`, owner-only, created on first use. Kept when the plugin is replaced or removed. |
+| `host.read_secret(name)`, `host.write_secret(name, value)` | A key or a token in a 0600 file of the data folder, never in the settings or the backup. A name is 1 to 64 letters, digits, `-` or `_`; a value 64 KB at most. `None` reads as no secret, and writing `None` deletes it. |
+| `host.on_stop(fn)` | `fn()` runs each time the plugin stops: switched off, removed, replaced, left out of a workspace opened since, refused for a file changed, and when Azimut quits. The place to end the processes and threads it started, and the streams it holds open. On a Ctrl-C and on Install and restart it runs before Azimut waits for open responses, so a feed it ends there lets Azimut stop; the stops get 5 s, then Azimut stops without them. It may run more than once in a run, since a plugin switched on again is not registered again: start lazily, stop here. An error it raises is logged. |
+| `host.id`, `host.api_version`, `host.app_version` | |
+
+Nothing else of Azimut's Python is a contract. `register` runs in a worker thread, never
+on the server's event loop. A plugin whose import or `register` raises is listed with the
+error, and the app runs on.
+
+### The UI host
+
+The tab imports the `ui` module from `/plugins/<id>/<version>/<ui>` and calls its
+`mount(host)` (it may return a promise), then `unmount(host)`, if it exports one, when
+the plugin is switched off or removed. Its own relative imports resolve under the same
+version, so a new version never runs beside modules the browser kept of the last. `host`
+is frozen (`frontend/src/lib/plugins/host.svelte.js`):
+
+| | |
+|---|---|
+| `host.root` | An element of its own, in a layer above every tool and under the dialogs, carried into a tool that takes the full screen and back. The layer lets the pointer through; what the plugin puts in its root takes it. A shadow root attached to it keeps the plugin's styles to itself. |
+| `host.api` | `{get, post, put, del}`: the app's own fetch wrapper, for the app's routes and the plugin's. Each answers the parsed JSON, or throws an `Error` carrying the server's reason and `status`. |
+| `host.context()` | `{caseId, caseName, workspace, tool, mapView}`: the open case or nulls, the rail's workspace (`collect`, `examine`, `map`, `compose`, `case`, `home`, null in Settings), the tool on screen, and the map tabs' shared camera `{lat, lon, zoom, bearing}`, null until a map has looked anywhere. |
+| `host.on(event, fn)` | `'tool'`, `'case'` or `'map'`: `fn(context)` on each change after it is called. Answers the function that stops it. |
+| `host.go(tool)` | Opens a tool by its id (`satellite`, `notebook`, `settings`…), as the app's own navigation does, so Back returns. `false` for an unknown id. |
+| `host.map.show({lat, lon, zoom, bearing})` | Moves the map tabs' shared camera: a map tab on screen follows at once, the others when they show. Zoom defaults to the camera's own, bearing to north. |
+| `host.toast(text, kind)` | `kind` is `info` (the default), `ok`, `warn` or `danger`. |
+| `host.id`, `host.apiVersion` | |
+
+A `mount` that throws, or whose import and mount have not settled within 10 s, is caught:
+the plugin's root goes, and a toast and Settings › Plugins say why. An `unmount` that
+throws or never settles is let go after 10 s too. A key or a paste typed into one of the
+plugin's fields, inside a shadow root too, stays with it: the app's shortcuts never take
+it.
+
+### Routes
+
+| Route | |
+|---|---|
+| `GET /api/plugins` | `{api_versions, plugins}`; each plugin `{id, name, version, api, description, source, enabled, loaded, error, restart, ui}`. `source` is `folder` or `pip`; `error` says why it is not loaded, a signature refused among them; `restart` that it was replaced after its Python ran and loads at the next start; `ui` is its module's address while it is loaded, else null. |
+| `POST /api/plugins/install` | Multipart: `file` (a signed plugin's zip, 50 MB at most), `replace` and `enable` (`true` or `false`, both false by default). Answers the list and `installed`, the id. 409 when that id is installed and `replace` is false, 413 past the size, 422 for anything else refused, an unsigned plugin among them. |
+| `POST /api/plugins/{id}/enable`, `.../disable` | Loads or stops it at once, and answers the list. Enabling one whose manifest, API or signature is refused answers 422; one whose import or `register` raises is switched on and listed with the error. |
+| `DELETE /api/plugins/{id}` | Deletes a folder plugin and switches it off; its data folder stays. One installed with pip answers 422. |
+| `GET /plugins/{id}/{version}/{path}` | A file of a loaded plugin's folder as it was signed, under the version loaded, `Cache-Control: no-cache`, its type from its extension, and its signed SHA-256 as its `ETag`: `If-None-Match` with it answers 304 while the file is unchanged. Another version, hidden files, files its signature does not list and anything outside the folder answer 404, and a file changed since signing stops the plugin. |
+
+A plugin's own routes take any path under `/api/plugins/<id>/` but a `POST` to
+`enable` or `disable`, which Azimut answers. A zip holds the plugin's folder, or its files with
+`plugin.json` at the top. It is refused whole for an absolute path, a path climbing out
+of the folder, a link, encryption, a name one of the three systems cannot hold, a
+member damaged or packed in a way `zipfile` cannot read, or more than 200 MB unpacked;
+`__MACOSX/`, `__pycache__/`, `.DS_Store`, `Thumbs.db` and `desktop.ini` are left out. A
+replacement is unpacked beside the installed copy and swapped in by renaming; a swap the
+disk refuses (Windows holding a file) changes nothing, and the installed copy serves on.
+
+Switching on and off takes effect while Azimut runs. Python cannot unload a module, so a
+plugin switched off and on again comes back as it was, and one replaced or removed after
+its Python ran waits for a restart (`restart`), as does one signed again in place.
+
+A workspace runs its own plugins. Opening another (Use this folder, the default folder,
+Take it anyway, a lock let go) stops the plugins it does not switch on and loads those it
+does; a plugin whose Python ran in the last one wakes, unregistered, when the new
+workspace holds the same files, and waits for a restart otherwise. A move carries a
+running plugin on without stopping it.

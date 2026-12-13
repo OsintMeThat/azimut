@@ -1773,6 +1773,7 @@ export const STAGES = [
     ['settings-templates', 'Templates', 'settings.note-templates'],
     ['settings-icons', 'Icons', 'settings.icons-library'],
     ['settings-fonts', 'Fonts', 'settings.fonts-library'],
+    ['settings-plugins', 'Plugins', 'settings.plugins-list'],
     ['settings-storage', 'Storage', 'settings.backup'],
     ['settings-system', 'System', 'settings.downloaders'],
   ].map(([shot, section, last]) => ({

@@ -402,18 +402,19 @@ async function run() {
         if (!outside) await page.setViewportSize(stage.window ?? DEFAULT_WINDOW);
         if (stage.from) await pause(300);
         await stage.run({ page, go, demo, ext, passes });
+        // The case sidebar is a second column the tool pages do not explain. A picture
+        // taken from another keeps it as it was: pressing the toggle would close the
+        // menu that picture is about. Set before a stage is merely staged too, so a
+        // picture taken alone starts from what a whole run leaves it.
+        const sidebar = page.locator('aside[data-guide="start.sidebar"]');
+        if (!outside && !stage.from && (await sidebar.isVisible()) !== Boolean(stage.sidebar)) {
+          await page.locator('.topbar button[title^="Toggle case sidebar"]').click();
+        }
         // a picture named on the command line is written; the ones it starts from are
         // staged for it and keep the pictures they have
         if (wanted.length && !wanted.includes(stage.shot)) {
           say(`${stage.shot}  staged`);
           continue;
-        }
-        // The case sidebar is a second column the tool pages do not explain. A picture
-        // taken from another keeps it as it was: pressing the toggle would close the
-        // menu that picture is about.
-        const sidebar = page.locator('aside[data-guide="start.sidebar"]');
-        if (!outside && !stage.from && (await sidebar.isVisible()) !== Boolean(stage.sidebar)) {
-          await page.locator('.topbar button[title^="Toggle case sidebar"]').click();
         }
         await settle(shooter, clip, stage.settle ?? (stage.map ? 5000 : 800));
         await shooter.mouse.move(1, 1);

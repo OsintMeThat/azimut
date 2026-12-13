@@ -165,3 +165,12 @@ describe('a capture the extension filed', () => {
     expect(source).toContain('filedToast(lead, [entity], { fallback, timeout: also.length ? 8000 : 5000, also });');
   });
 });
+
+describe('plugins', () => {
+  it('mounts the ones switched on once the session is read, never in a tab holding one map', () => {
+    const start = source.slice(source.indexOf('initSession(startupCaseId)'), source.indexOf('startEvents();'));
+    expect(start).toContain('if (!solo) syncPlugins();');
+    expect(start.indexOf('.finally(')).toBeLessThan(start.indexOf('syncPlugins()'));
+    expect(source).toContain("import { syncPlugins } from './lib/plugins/host.svelte.js';");
+  });
+});

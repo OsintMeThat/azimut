@@ -12,6 +12,7 @@
     useDefaultFolder,
     useFolder,
   } from '../lib/workspace.js';
+  import { syncPlugins } from '../lib/plugins/host.svelte.js';
 
   let { onchange } = $props();
 
@@ -48,6 +49,8 @@
             stop();
             verdict = null;
             path = '';
+            // the workspace opened runs its own plugins: the page shows theirs
+            syncPlugins();
             onchange?.(status);
           }
         },
@@ -97,6 +100,8 @@
     status = next;
     verdict = null;
     path = '';
+    // the workspace opened runs its own plugins: the page shows theirs
+    syncPlugins();
     onchange?.(next);
   }
 </script>

@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, config, errors
@@ -32,6 +33,7 @@ FEATURES = (
     "capture-locate-option",
     "osa-export",
     "osa-import",
+    "plugins",
     "tiles-no-climb",
 )
 
@@ -56,8 +58,9 @@ LOCAL_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 #: or name of this machine.
 FOREIGN_SITES = frozenset({"cross-site", "same-site"})
 #: What a foreign page may not reach. The SPA itself stays open to a link, and
-#: the ingest island answers only to its pairing token.
-FENCED_PREFIXES = ("/api/", "/files/")
+#: the ingest island answers only to its pairing token. A plugin's files are the
+#: analyst's, so no other site loads them either.
+FENCED_PREFIXES = ("/api/", "/files/", "/plugins/")
 UNFENCED_PREFIXES = ("/api/ingest/",)
 #: Who may frame the app's page: itself, and a browser extension's own page, which
 #: is how the extension's notes panel shows a note beside any site. A web page may
@@ -131,6 +134,8 @@ class BulkBodyLimit:
     #: `/api/`. A template's preview carries a whole note and its diagrams.
     APP_ROUTES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
         ("POST", ("templates", "note", "preview"), "templates", "MAX_PREVIEW_BODY_BYTES"),
+        # a plugin's zip, refused by size before the form is parsed and spooled
+        ("POST", ("plugins", "install"), "plugins", "MAX_INSTALL_BODY_BYTES"),
     )
 
     def __init__(self, app: ASGIApp) -> None:
@@ -326,7 +331,11 @@ def install_availability_guard(app: FastAPI) -> None:
                     {"detail": "the workspace is being moved", "workspace": "moving"},
                     status_code=503,
                 )
-            if (busy := open_workspace_if_free()) is not None:
+            # Opening runs the migrations and starts the plugins switched on, whose code
+            # must not hold up the event loop: off it, in a worker, once and only while
+            # the workspace is not held yet. Held, the answer is a fact in memory.
+            busy = None if workspacelock.held() else await run_in_threadpool(open_workspace_if_free)
+            if busy is not None:
                 return JSONResponse(
                     {"detail": workspacelock.describe(busy), "workspace": "locked"},
                     status_code=503,
@@ -355,6 +364,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
+        # Each plugin's on_stop first, so a process one started ends with Azimut.
+        from . import plugins
+
+        await run_in_threadpool(plugins.stop_all)
         # Give the workspace back on the way out. The OS would drop the lock
         # when the process dies anyway; releasing it here clears the payload, so
         # the next run has nothing to judge the staleness of, and closes the
@@ -442,6 +455,15 @@ def create_app() -> FastAPI:
     app.include_router(templates.router)
     app.include_router(icons.router)
     app.include_router(fonts.router)
+    # Plugins: the list and what Settings does with them, then each loaded plugin's own
+    # routes under its id, mounted here so every guard below stands in front of them,
+    # and its folder at /plugins/<id>/ for the tab to import its UI from.
+    from . import plugins as plugin_registry
+    from .api import plugins as plugins_api
+
+    app.include_router(plugins_api.router)
+    app.mount("/api/plugins", plugin_registry.REGISTRY.routes)
+    app.include_router(plugins_api.files_router)
     # A sheet's CSV that the filesystem would not take. Handled once for the app rather
     # than at each of the ten routes that write one: the failure is the same wherever it
     # happens — a spreadsheet holding the file open on Windows, a read-only folder — and

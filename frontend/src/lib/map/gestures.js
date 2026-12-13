@@ -16,6 +16,7 @@
  * pulled past the edge behave.
  */
 import { beyondGuide, keyTurn, pivotPanOffset, sweepDelta, turnBearing } from '../turn.js';
+import { keyTarget } from '../keyTarget.js';
 
 /** px the pointer may wander and a middle press still be a click. */
 const CLICK_SLOP = 4;
@@ -224,7 +225,7 @@ export function keyTilt(event, pitch) {
  */
 export function tiltFromKey(engine, event) {
   if (!engine || event.defaultPrevented) return false;
-  if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
+  if (keyTarget(event)?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
   const to = keyTilt(event, engine.camera().pitch ?? 0);
   if (to == null) return false;
   event.preventDefault();
@@ -242,7 +243,7 @@ export function tiltFromKey(engine, event) {
  */
 export function turnFromKey(engine, event) {
   if (!engine || event.defaultPrevented) return false;
-  if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
+  if (keyTarget(event)?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
   const turn = keyTurn(event, engine.camera().bearing);
   if (!turn) return false;
   event.preventDefault();
@@ -271,7 +272,8 @@ export function watchHand(wrap, onMap) {
     if (onMap(event.target)) count += 1;
   };
   const keyed = (event) => {
-    if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    // the field itself, inside a plugin's shadow root too (lib/keyTarget.js)
+    if (keyTarget(event)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     if (keyTilt(event, 0) != null || keyTurn(event, 0)) count += 1;
   };
   wrap.addEventListener('pointerdown', touched, true);

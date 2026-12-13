@@ -64,6 +64,8 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:8477',
       '/files': 'http://127.0.0.1:8477',
+      // a loaded plugin's files, /plugins/<id>/<version>/… (src/azimut/api/plugins.py)
+      '/plugins': 'http://127.0.0.1:8477',
     },
   },
 });

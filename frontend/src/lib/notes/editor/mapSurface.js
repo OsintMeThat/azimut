@@ -20,6 +20,7 @@
  */
 import { button } from './gridMenu.js';
 import { FRAME, mercX, mercY, unmercX, unmercY } from './mapText.js';
+import { keyTarget } from '../../keyTarget.js';
 import {
   DEEPEST, LEAST, MOST, between, clampView, fitScale, isWhole, panBy, rulerOf, toFrame, wheelFactor, wholeView, windowOf, zoomAbout,
 } from './mapView.js';
@@ -582,8 +583,10 @@ export function mapSurface(stage, described, {
   const MOVES = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
   function moveKeys(event) {
     if (!stage.isConnected || !navigating || event.ctrlKey || event.metaKey || event.altKey) return;
-    const ours = stage.contains(event.target);
-    const writing = typing(event.target) && !ours;
+    // the element typed into, inside a plugin's shadow root too (lib/keyTarget.js)
+    const at = keyTarget(event);
+    const ours = stage.contains(at);
+    const writing = typing(at) && !ours;
     if (event.key === ' ' && !writing && (ours || hovered)) {
       if (!space) {
         space = true;
