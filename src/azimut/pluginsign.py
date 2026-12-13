@@ -52,7 +52,9 @@ KIND = "azimut-plugin-files"
 #: bytes, as ``scripts/sign_plugin.py public-key`` prints them, one line each with its
 #: id and the day it was made, as `releasesign.TRUSTED_KEYS` writes them. Empty, every
 #: plugin is refused, said in Settings › Plugins. The maintainer's plugin key goes here.
-TRUSTED_KEYS: tuple[str, ...] = ()
+TRUSTED_KEYS: tuple[str, ...] = (
+    "diCG4DpzfMEgu3leWFc7X9ch2F9ZDvipSZWGGZVbEXg=",  # id bdafd917, made 2026-12-13
+)
 
 #: Left out on both sides: what pip writes on install and what file managers drop.
 IGNORED_DIRS = frozenset({"__pycache__"})
