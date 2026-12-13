@@ -1249,6 +1249,7 @@
 <div class="lm" class:drawing class:reads={readsHere && Boolean(under)} onpointerleave={() => (under = null)} onpointerdowncapture={() => (handled = true)} onwheelcapture={() => (handled = true)}>
   {#if view}
     <MapSurface
+      pluginMarks
       bind:engine
       bind:element
       bind:view

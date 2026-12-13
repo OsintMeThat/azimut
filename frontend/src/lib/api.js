@@ -38,8 +38,9 @@ class ApiError extends Error {
 }
 
 async function request(method, path, body, opts = {}) {
-  const { bytes = false, ...fetchOptions } = opts;
-  const init = { method, headers: {} };
+  const { bytes = false, headers = {}, ...fetchOptions } = opts;
+  // a caller's headers join the body's own rather than replace them
+  const init = { method, headers: { ...headers } };
   if (body instanceof FormData) {
     init.body = body;
   } else if (body !== undefined) {
@@ -48,7 +49,7 @@ async function request(method, path, body, opts = {}) {
   }
   let res;
   try {
-    res = await fetch(path, { ...init, ...fetchOptions });
+    res = await fetch(path, { ...fetchOptions, ...init });
   } catch (error) {
     // A cancelled request is the caller's own doing and says nothing to anyone.
     if (error?.name === 'AbortError') throw error;
@@ -80,8 +81,8 @@ export const api = {
   // a body that is not JSON (a PDF drawn for a preview): its bytes and the headers beside them
   postBytes: (path, body, opts) => request('POST', path, body, { ...opts, bytes: true }),
   put: (path, body, opts) => request('PUT', path, body, opts),
-  patch: (path, body) => request('PATCH', path, body),
-  del: (path) => request('DELETE', path),
+  patch: (path, body, opts) => request('PATCH', path, body, opts),
+  del: (path, opts) => request('DELETE', path, undefined, opts),
 };
 
 export { ApiError };

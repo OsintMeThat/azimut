@@ -1,6 +1,21 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { anyOverlayOpen, closeTopOverlay, isTopOverlay, joinOverlays, overlayHoldsKeys } from './overlayStack.js';
+import { anyOverlayOpen, closeTopOverlay, closeUnderPlugins, isTopOverlay, joinOverlays, overlayHoldsKeys } from './overlayStack.js';
+
+describe('what was opened for a plugin', () => {
+  it('is closed before the plugin moves the app, and nothing else is', () => {
+    const closes = { mine: vi.fn(), plugins: vi.fn() };
+    const leaveMine = joinOverlays({}, closes.mine);
+    const leavePlugins = joinOverlays({}, closes.plugins, { under: true });
+    closeUnderPlugins();
+    expect(closes.plugins).toHaveBeenCalledTimes(1);
+    expect(closes.mine).not.toHaveBeenCalled();
+    leavePlugins();
+    closeUnderPlugins();
+    expect(closes.plugins).toHaveBeenCalledTimes(1);
+    leaveMine();
+  });
+});
 
 describe('the overlay on top', () => {
   it('is the last one opened, and the only one a key press reaches', () => {

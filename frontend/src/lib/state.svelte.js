@@ -374,6 +374,11 @@ export const uiState = $state({
    */
   reverseTarget: null,
   focusMedia: null, // media path to highlight & scroll to in the Media Library
+  // A file to open in the Media Library's viewer: { path, at?, item?, forPlugin? }, a video
+  // or a sound stood paused at `at` seconds, `item` its row for a file the list has not
+  // loaded, `forPlugin` to keep it under the plugins' panels (a plugin's `host.show`,
+  // lib/plugins/show.js). Consumed once, session-only.
+  viewMedia: null,
   openInspect: null, // name of a file's Inspect work, reopened on that file
   openCollage: null, // collage name to reopen in the Collage tool
   openCompare: null, // compare-session name to reopen in the Compare tool
@@ -729,6 +734,31 @@ export async function reloadCase() {
   caseState.rev++;
 }
 
+/** How long the nudges about the open case are gathered into one read of it, and the
+ *  longest a steady stream of them holds that read back. */
+export const RELOAD_GATHER_MS = 250;
+export const RELOAD_WAIT_MS = 1000;
+let reloadTimer = 0;
+let reloadAsked = 0;
+
+/**
+ * Read the open case again once the nudges about it stop coming (`saved`, `changed`,
+ * lib/events.js): a program dropping twenty leads, or a write whose route says so and
+ * whose program says so too, reads it once. A stream that never pauses is still read
+ * every `RELOAD_WAIT_MS`.
+ */
+export function reloadCaseSoon() {
+  const now = Date.now();
+  if (!reloadTimer) reloadAsked = now;
+  clearTimeout(reloadTimer);
+  const wait = Math.max(0, Math.min(RELOAD_GATHER_MS, reloadAsked + RELOAD_WAIT_MS - now));
+  reloadTimer = setTimeout(() => {
+    reloadTimer = 0;
+    // a case that cannot be read now is read at the next nudge
+    reloadCase().catch(() => {});
+  }, wait);
+}
+
 /** Create a case and open it. Answers null when it is not the one now open: the analyst kept
  *  theirs, or another case was chosen while it was being made. */
 export async function createCase(name) {
@@ -801,6 +831,7 @@ function clearCaseHandoffs() {
   uiState.openGathered = null;
   uiState.reverseTarget = null;
   uiState.focusMedia = null;
+  uiState.viewMedia = null;
   uiState.focusCapture = null;
   uiState.openInspect = null;
   uiState.openCollage = null;

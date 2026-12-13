@@ -15,6 +15,12 @@ export function keyTarget(event) {
   return path[0] ?? event?.target ?? null;
 }
 
+/** Whether the event started in a plugin's corner of the page, inside its shadow root too. */
+export function fromPlugin(event) {
+  const path = typeof event?.composedPath === 'function' ? event.composedPath() : [];
+  return path.some((node) => node?.classList?.contains('azimut-plugin-root'));
+}
+
 /** Input types a key is not typed into: a slider, a box or a button keeps the app's keys. */
 const NOT_TYPED = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'color', 'file']);
 

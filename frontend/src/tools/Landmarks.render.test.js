@@ -80,6 +80,19 @@ afterEach(() => {
 });
 
 describe('Landmarks', () => {
+  it('lists its searches again when the case is read again, and keeps the setup on screen', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    show(state);
+    state.setArea(AREA);
+    await settle();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    caseState.rev += 1;
+    await settle();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(state.area).toEqual(AREA);
+  });
+
   it('lays out the photo and its plan, the map and four steps, each waiting for what comes before', () => {
     const root = show(createLandmarksState({ api: fakeApi() }));
     expect(root.querySelector('.tool-header h2').textContent).toBe('Landmarks');

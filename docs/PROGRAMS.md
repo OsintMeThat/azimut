@@ -5,6 +5,19 @@ too: the official MCP server, an analyst's own agent. This page lists what such 
 program can ask for beyond what the tab does. Each option is sent only by a
 program; without it a route answers as it always has.
 
+What a program writes shows in the open tabs without a reload. A request with no
+`Origin` and no `Sec-Fetch-Site`, which a browser page always sends on a write, is a
+program's. Each one answered 2xx under `/api/cases/{case_id}/` puts `changed` on the
+event bus (`server.ProgramWrites`, `api/events.py`), and a tab showing that case reads
+it again, once for a burst. A POST that only reads (one ending in `render-preview`,
+`suggest`, `overview`, `analyze`, `preview`, `check`, `reveal`, `parse`, `counts`,
+`delete-impact`, `metadata`, `missing`, `describe`, `kinds`, `rows`, `steps`,
+`auto-stitch` or `panorama-frames`) says nothing, apart from a comparison's `preview`
+and a Horizon search's `check`, which write. Nor does one that answers
+a question about the case (`entities/redirects`, `catalog/events`, `scenes/ties`, a
+sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions. A download (`POST .../media/download`)
+says so again when its job has filed the file.
+
 ## Features in `/api/health`
 
 `GET /api/health` answers `features` beside `status` and `version`: a sorted list
@@ -181,11 +194,59 @@ is frozen (`frontend/src/lib/plugins/host.svelte.js`):
 | `host.root` | An element of its own, in a layer above every tool and under the dialogs, carried into a tool that takes the full screen and back. The layer lets the pointer through; what the plugin puts in its root takes it. A shadow root attached to it keeps the plugin's styles to itself. |
 | `host.api` | `{get, post, put, del}`: the app's own fetch wrapper, for the app's routes and the plugin's. Each answers the parsed JSON, or throws an `Error` carrying the server's reason and `status`. |
 | `host.context()` | `{caseId, caseName, workspace, tool, mapView}`: the open case or nulls, the rail's workspace (`collect`, `examine`, `map`, `compose`, `case`, `home`, null in Settings), the tool on screen, and the map tabs' shared camera `{lat, lon, zoom, bearing}`, null until a map has looked anywhere. |
-| `host.on(event, fn)` | `'tool'`, `'case'` or `'map'`: `fn(context)` on each change after it is called. Answers the function that stops it. |
+| `host.on(event, fn)` | `'tool'`, `'case'` or `'map'`: `fn(context)` on each change after it is called. `'user'`: `fn({...context, input})` when the analyst presses, types, scrolls or turns the wheel anywhere outside the plugin's root, `input` being `press`, `type`, `scroll` or `wheel`, once a second at most. A move the host makes for the plugin is never one, nor a scroll within 1.5 s of it. Answers the function that stops it; throws for an event it does not know. |
 | `host.go(tool)` | Opens a tool by its id (`satellite`, `notebook`, `settings`…), as the app's own navigation does, so Back returns. `false` for an unknown id. |
+| `host.show(target)` | Puts a tool on screen in a given state, as the app's own navigation does, so Back returns. Answers a promise of `{shown, reason?}` and never throws. The targets are below. |
 | `host.map.show({lat, lon, zoom, bearing})` | Moves the map tabs' shared camera: a map tab on screen follows at once, the others when they show. Zoom defaults to the camera's own, bearing to north. |
+| `host.map.mark(mark)` | Lays a mark on every map tab (Satellite, Compare, Detect, Horizon's map, Landmarks) until the plugin takes it off or stops: `{id, kind, lat, lon, label}` for a `point` or a `ring`, `{id, kind: 'box', bbox: [south, west, north, east], label}` for a box. The same `id` moves it. A point and a ring keep their size at every zoom, a box covers its ground. Marks take no press, are never saved, are left out of every capture and picture taken of the map, and go when another case opens. `false` for a mark that is none, or past 200. |
+| `host.map.unmark(id)` | Takes that mark off, or all of the plugin's with no `id`. `true` when one went. |
+| `host.anchors()` | `[{anchor, tool, label}]`: the controls the guide names on each tool, by their `data-guide`, `tool` null for those every tool shows (the top bar, the rail) and `settings` for a section of Settings. |
+| `host.spotlight({anchor, text})` | Opens the anchor's tool, as `go` does, then rings the control with `text` beside it, as the guide's "Show me in the app" does. Answers a promise of `{shown, reason?}` once the control is lit or given up on (3 s). The ring goes at a press, at Escape or after 8 s; `host.spotlight(null)` puts it out. An anchor the list does not name is looked for on the screen as it is. |
 | `host.toast(text, kind)` | `kind` is `info` (the default), `ok`, `warn` or `danger`. |
 | `host.id`, `host.apiVersion` | |
+
+`show`, `map.mark`, `map.unmark`, `anchors`, `spotlight` and the `user` event are
+optional in API 1: a plugin checks that one is there before it calls it
+(`typeof host.show === 'function'`), and tries `host.on('user', fn)` in a `try`. Once the
+plugin is switched off, `show` and `spotlight` answer `{shown: false, reason}` and
+`map.mark` answers `false`. A write sent through `host.api` carries
+`X-Azimut-Plugin: <id>`, so the tab reads the case again as for a program's write.
+
+`host.show` reads each item through the API before anything moves, and answers
+`{shown: false, reason}` for a view it does not know, an item that is not there, or no
+case open. A tool holding unsaved work asks the analyst first, as it does for any way in.
+While a dialog of the analyst's is open, `show` and `spotlight` refuse and `go` answers `false`.
+
+| Target | |
+|---|---|
+| `{view: 'media', path, at}` | The case file at `path` (as `GET /api/cases/{case_id}/media` lists it) in the Media viewer, highlighted in the list. A video or a sound stands paused at `at` seconds. Back closes the viewer, then leaves Media. Opened this way the viewer lies under the plugins' panels, and a key pressed in one stays with it; a `go`, a `spotlight` or a `show` of another view closes it. One the analyst opened covers the panels, as do the app's dialogs. |
+| `{view: 'inspect', path, at}` | The picture or the video in Inspect, which is its own tool (Examine › Inspect), a video at `at` seconds. |
+| `{view: 'satellite', lat, lon, zoom, source, date}` | Satellite there. `source` is an `id` of `GET /api/satellite/providers`. `date` is read with `esri-wayback` only: a `release` number of `GET /api/satellite/wayback/releases`, or a day (`2023-12-31`), which shows the last release published by then. Another source with a date is refused: a Sentinel day spends Copernicus quota, so the analyst picks it on the map. A billed source draws on its allowance as it does when picked there. |
+| `{view: 'landmarks', search}` | A search the case keeps, by its `name` in `GET /api/cases/{case_id}/landmarks`, opened as its menu opens it: its heat and its spots are worked out again for its area. |
+| `{view: 'sun', lat, lon, when}` | Satellite's Sun and moon at that point. `when` is a day (`2024-05-01`), a local time there (`2024-05-01T06:30`), or an instant with its offset (`…T03:30Z`), read on the point's own clock. |
+| `{view: 'proof', name}` | A proof in Geo Proof, by its `name` in `GET /api/cases/{case_id}/proofs`. |
+| `{view: 'geolocate', lead}` | A lead of the scene being geolocated, by its `id` (`GET …/geolocating/gathered` lists them under `leads`, `POST …/geolocating/leads` answers `lead.id`): Satellite on it, the scene's video open in its reference window. |
+| `{view: 'geolocate', place}` | A place of the case, by its entity `id` (`POST …/satellite/place` answers it, `GET …/satellite/index` lists it): Satellite on it, at its zoom and its turn. |
+
+### What shows live
+
+A plugin's Python writes through the same API as a program, and the tab shows each of
+these without a reload. Other work a job finishes later (a clip, proofs built from a
+sheet, a Detect run) says `changed` when it is asked for, not when it lands. A note open
+in an editor is not read again: the analyst's next words are saved over it. Every one answers 2xx and puts `changed` on the bus as above;
+the ones that also nudge a surface of their own say which.
+
+| Write | Body | Shows |
+|---|---|---|
+| `POST /api/cases/{case_id}/scenes/mark` | `{path, label?, start?, end?}`: a picture, a video whole, or a moment of one (`start`, and `end` for a passage) | The To-do's To geolocate, and Inspect's Scenes tab when it has that file open (`scenes`). |
+| `PUT /api/cases/{case_id}/geolocating` | `{video, draft}`: the scene's file and its `id` | The pill over the tools; map captures filed from then on join the scene (`geolocating`). `DELETE` stops. |
+| `POST /api/cases/{case_id}/geolocating/leads` | `{lat, lon}` | The lead on Satellite in the scene's colour, numbered, and the pill's count (`geolocating`). `PATCH …/leads/{id}` with `{lat, lon}` moves one, `DELETE …/leads/{id}` takes one off. 409 while no scene is being geolocated. |
+| `POST /api/cases/{case_id}/satellite/place` | `{lat, lon, zoom?, bearing?, title?, notes?, folder?}` | The place on every map's Places layer, in the case sidebar and on the Board (`saved`). Answers the entity. |
+| `POST /api/cases/{case_id}/satellite/capture` | `{lat, lon, zoom, width?, height?, provider?, bearing?, marker_style?, locate?}` | The capture in Media and in Satellite's Saved panel, joined to the scene being geolocated (`saved`, `geolocating`). |
+| `POST /api/cases/{case_id}/inspect/save-frames` | `{items: [{path, time?, ops?, label?}], folder?, notes?}` | The frames in Media. |
+| `PUT /api/cases/{case_id}/inspect/work` | `{path, spec}` | The file's work in Inspect's list and the case sidebar. A work the analyst has open in Inspect is theirs: Inspect's next save writes over it. Scenes go through `scenes/mark` instead, which Inspect takes in. |
+| `POST /api/cases/{case_id}/entities` | `{type, label, attrs}` | The entity in the case sidebar, the Board and the Graph; a `place` on the maps too (`saved`). |
+| `POST /api/cases/{case_id}/media/upload`, `…/media/download` | multipart `file`; `{url}` | The file in Media, a download once its job has filed it. |
 
 A `mount` that throws, or whose import and mount have not settled within 10 s, is caught:
 the plugin's root goes, and a toast and Settings › Plugins say why. An `unmount` that

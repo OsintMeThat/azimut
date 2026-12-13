@@ -1198,6 +1198,8 @@ export async function installAppFixture(page, options = {}) {
         ? route.fulfill({ contentType: 'image/svg+xml', body: SITE_LOGO_SVG })
         : route.fulfill({ status: 404, body: '' });
     }
+    // Read as the app starts: no plugin, unless a spec routes its own (plugin-host.spec.js).
+    if (path === '/api/plugins') return json(route, { api_versions: [1], plugins: [] });
     if (path === '/api/settings') return json(route, fixtureSettings);
     // Settings › Website reads its WordPress site, its GitHub Pages site and whether a Cloudflare API token is kept
     // from this machine: none set here

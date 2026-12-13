@@ -29,6 +29,9 @@ decide whether the nudge is about the thing it is holding:
 ``scenes``        a file's scenes to prove changed: an Inspect save that moved them, a
                   proof's time stated or a proof saved (``video``, null for a proof
                   saved), a scene marked, abandoned or restored
+``changed``       a program wrote to the case through the API: the MCP server, a
+                  plugin, an analyst's agent (`server.ProgramWrites`). The tab reads
+                  the case again, once for a burst
 
 The first three are the ones the analyst cannot see happening, so the app says so
 out loud when they arrive; the rest are quiet and only refresh what they name. The
@@ -100,14 +103,53 @@ def end_streams() -> None:
             _put_end(q)
 
 
+def _put(q: asyncio.Queue, event: dict[str, Any]) -> None:
+    try:
+        q.put_nowait(event)
+    except asyncio.QueueFull:
+        pass  # a saturated listener misses a nudge, nothing more
+
+
+def _on_loop(loop: asyncio.AbstractEventLoop) -> bool:
+    try:
+        return asyncio.get_running_loop() is loop
+    except RuntimeError:
+        return False
+
+
 def publish(event: dict[str, Any]) -> None:
     """Fan an event out to every listener. Non-blocking by design: called from
-    request handlers that must never wait on a slow consumer."""
+    request handlers that must never wait on a slow consumer. From another thread (a
+    route run in the thread pool, a job) it is handed to the stream's own loop, which
+    a queue needs to wake its reader at once rather than at the next ping."""
     for q in list(_subscribers):
+        loop = _loops.get(q)
+        if loop is None or loop.is_closed() or _on_loop(loop):
+            _put(q, event)
+            continue
         try:
-            q.put_nowait(event)
-        except asyncio.QueueFull:
-            pass  # a saturated listener misses a nudge, nothing more
+            loop.call_soon_threadsafe(_put, q, event)
+        except RuntimeError:
+            pass  # the loop closed meanwhile: its stream is gone with it
+
+
+#: What a plugin's panel adds to the writes it sends through its host
+#: (`lib/plugins/host.svelte.js`).
+PLUGIN_HEADER = "x-azimut-plugin"
+
+
+def from_program(header_names: Any) -> bool:
+    """Whether a request came from a program rather than from a page of the app: it
+    carries neither ``Origin`` nor ``Sec-Fetch-Site``, which a browser sends on every
+    write a page makes, or it is a plugin's panel saying so. Takes the request's header
+    names, in lower case."""
+    names = set(header_names)
+    return PLUGIN_HEADER in names or not ({"origin", "sec-fetch-site"} & names)
+
+
+def program_changed(case_id: str) -> None:
+    """A program changed this case: every tab showing it reads it again."""
+    publish({"type": "changed", "case_id": case_id})
 
 
 # How long the stream waits for an event before emitting a keepalive comment.

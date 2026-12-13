@@ -355,20 +355,43 @@
   // ←/→ walk the filtered list (components/MediaViewer.svelte) ---
   const viewable = (item) => VIEWABLE_KINDS.has(item.kind);
   let viewedPath = $state(null);
+  // A file opened from elsewhere (`uiState.viewMedia`) with its own row, for one this list
+  // has not loaded (a page further on, a filter, filed a moment ago), and where it starts.
+  let handedItem = $state(null);
+  let viewedStart = $state(null); // { key, time }
+  let viewedForPlugin = $state(false); // under the plugins' panels, which read it
   const viewedItem = $derived(viewedPath ? (filteredItems.find((i) => i.path === viewedPath) ?? null) : null);
-  const viewerItems = $derived(
-    filteredItems.filter(viewable).map((i) => ({
-      key: i.path,
-      path: i.path,
-      kind: i.kind,
-      name: i.title ?? i.filename,
-      poster: i.thumb_state === 'ready' ? i.thumbnail : null,
-    })),
-  );
+  const viewerRow = (i) => ({
+    key: i.path,
+    path: i.path,
+    kind: i.kind,
+    name: i.title ?? i.filename,
+    poster: i.thumb_state === 'ready' ? i.thumbnail : null,
+  });
+  const viewerItems = $derived.by(() => {
+    const rows = filteredItems.filter(viewable).map(viewerRow);
+    if (handedItem && handedItem.path === viewedPath && !rows.some((row) => row.key === viewedPath)) rows.push(viewerRow(handedItem));
+    return rows;
+  });
 
   function openViewer(item) {
-    if (viewable(item)) viewedPath = item.path;
+    if (!viewable(item)) return;
+    viewedForPlugin = false;
+    viewedPath = item.path;
   }
+
+  // A file to look at, asked for from elsewhere (a plugin's `host.show`): highlighted in
+  // the list as the sidebar's focus does it, and open in the viewer, a video at its moment.
+  $effect(() => {
+    const asked = uiState.viewMedia;
+    if (!asked?.path) return;
+    uiState.viewMedia = null;
+    uiState.focusMedia = asked.path;
+    handedItem = asked.item?.path === asked.path ? asked.item : null;
+    viewedStart = Number.isFinite(asked.at) ? { key: asked.path, time: asked.at } : null;
+    viewedForPlugin = Boolean(asked.forPlugin);
+    viewedPath = asked.path;
+  });
 
   // The two menus only need the Escape; the viewer hears its own keys.
   function onMediaKey(e) {
@@ -1714,8 +1737,18 @@
   caseId={caseState.current?.id}
   items={viewerItems}
   current={viewedPath}
-  onmove={(path) => (viewedPath = path)}
-  onclose={() => (viewedPath = null)}
+  start={viewedStart}
+  underPlugins={viewedForPlugin}
+  onmove={(path) => {
+    viewedStart = null;
+    viewedPath = path;
+  }}
+  onclose={() => {
+    viewedPath = null;
+    viewedStart = null;
+    viewedForPlugin = false;
+    handedItem = null;
+  }}
 />
 
 <!-- delete confirm: the file waits in the case trash with the entity -->

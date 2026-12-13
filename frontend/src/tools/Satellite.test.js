@@ -142,6 +142,12 @@ describe('Satellite saved work', () => {
     expect(source).toContain("savedWork.query = ''");
     expect(source).toContain('revealSavedId = row.id');
   });
+
+  it('shows the Wayback release a place is handed with, and leaves the release alone when none is', () => {
+    expect(source).toContain(
+      "if (target.provider === WAYBACK_ID && 'release' in target) untrack(() => wb.pick(target.release ?? null));"
+    );
+  });
 });
 
 describe('Capture extension settings handoff', () => {

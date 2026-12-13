@@ -1331,6 +1331,23 @@ started within 10 s counts as one that did not start, and keys typed into a plug
 field never reach the app's shortcuts (`lib/keyTarget.js`). Opening another workspace
 shows that workspace's plugins. [PROGRAMS.md](PROGRAMS.md#plugins) holds the contract.
 
+A plugin can move the app the way its own navigation does, so Back returns: open a file
+in the Media viewer or in Inspect at a moment, the map at a place and a Wayback release,
+Sun and moon at a time, a Landmarks search, a proof, a lead or a place
+(`lib/plugins/show.js`). It never presses anything, and a tool holding unsaved work asks
+first, as it does for any way in. A file it opens in the Media viewer lies under its
+panel (`.viewer.under-plugins`), so the two are read together, and goes when another tool
+comes on screen, as any file in the viewer does. It can lay points, rings and boxes on the map tabs for
+as long as it runs, the size of a button at every zoom, never saved and left out of a
+screen capture (`lib/plugins/marks.js`), and light a control with the guide's ring, its
+tool opened first (`lib/plugins/spotlight.js`).
+
+What a program writes through the API shows without a reload: the MCP server's, a
+plugin's or an agent's write to a case has every tab showing that case read it again,
+once for a burst (`server.ProgramWrites`, `changed` in `api/events.py`). Landmarks lists
+its searches again then too, and Inspect reads its file list again for a file handed to
+it that it does not know yet.
+
 The Settings backup carries portable settings, API keys, templates, the icon
 library, the font library, the logo and the report signature with its name, role and organisation. Templates, icons and fonts are added to those already here,
 one of the same id replaced. It leaves absolute export paths, the workspace pointer, download

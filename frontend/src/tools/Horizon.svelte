@@ -2271,6 +2271,7 @@
   <div class="hz-map" bind:this={mapBox} inert={mode === 'find'} data-guide="horizon.map">
     {#if mapView}
       <MapSurface
+        pluginMarks
         bind:this={surface}
         bind:engine
         bind:view={mapView}

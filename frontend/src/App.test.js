@@ -173,4 +173,12 @@ describe('plugins', () => {
     expect(start.indexOf('.finally(')).toBeLessThan(start.indexOf('syncPlugins()'));
     expect(source).toContain("import { syncPlugins } from './lib/plugins/host.svelte.js';");
   });
+
+  it('reads the open case again for what one, or any program, wrote to it, and for no other case', () => {
+    for (const nudge of ['saved', 'changed']) {
+      const from = source.indexOf(`onEvent('${nudge}'`);
+      expect(from).toBeGreaterThan(-1);
+      expect(source.slice(from, source.indexOf('});', from))).toContain('if (caseState.current?.id === ev.case_id) reloadCaseSoon();');
+    }
+  });
 });

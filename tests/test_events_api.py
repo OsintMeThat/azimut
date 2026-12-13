@@ -331,3 +331,232 @@ def test_deleting_something_no_map_draws_says_nothing(client):
         assert q.empty()
     finally:
         events.unsubscribe(q)
+
+
+# --- and what a program writes ----------------------------------------------------
+
+
+class _AsProgram:
+    """The fixture's client speaks as the app's tab (Sec-Fetch-Site); a program sends
+    neither that nor an Origin."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def __enter__(self):
+        self.kept = self.client.headers.pop("sec-fetch-site")
+        return self.client
+
+    def __exit__(self, *exc):
+        self.client.headers["sec-fetch-site"] = self.kept
+
+
+def _place(client, cid, **headers):
+    return client.post(
+        f"/api/cases/{cid}/satellite/place",
+        json={"lat": 48.85, "lon": 2.29, "zoom": 17, "bearing": 0},
+        headers=headers or None,
+    )
+
+
+def test_a_program_writing_to_a_case_tells_the_tabs_to_read_it_again(client):
+    cid = client.post("/api/cases", json={"name": "Programs"}).json()["id"]
+    q = events.subscribe()
+    try:
+        _drain(q)
+        with _AsProgram(client):
+            assert _place(client, cid).status_code == 200
+        # the route's own nudge for the maps, then the program's, once its answer went out
+        assert _drain(q) == [{"type": "saved", "case_id": cid}, {"type": "changed", "case_id": cid}]
+    finally:
+        events.unsubscribe(q)
+
+
+def test_the_tabs_own_writes_say_nothing_more(client):
+    cid = client.post("/api/cases", json={"name": "Tab"}).json()["id"]
+    q = events.subscribe()
+    try:
+        _drain(q)
+        _place(client, cid)
+        # a browser page sends an Origin on a write, whether or not it sends Sec-Fetch-Site
+        with _AsProgram(client):
+            _place(client, cid, origin="http://127.0.0.1")
+        assert [e["type"] for e in _drain(q)] == ["saved", "saved"]
+    finally:
+        events.unsubscribe(q)
+
+
+def test_a_plugins_panel_counts_as_a_program(client):
+    cid = client.post("/api/cases", json={"name": "Panel"}).json()["id"]
+    q = events.subscribe()
+    try:
+        _drain(q)
+        _place(client, cid, **{"x-azimut-plugin": "scout"})
+        assert {"type": "changed", "case_id": cid} in _drain(q)
+    finally:
+        events.unsubscribe(q)
+
+
+def test_a_refused_write_a_read_and_a_reading_post_say_nothing(client):
+    cid = client.post("/api/cases", json={"name": "Quiet"}).json()["id"]
+    q = events.subscribe()
+    try:
+        _drain(q)
+        with _AsProgram(client):
+            client.get(f"/api/cases/{cid}/satellite/index")
+            assert client.delete(f"/api/cases/{cid}/entities/nope").status_code >= 400
+            client.post(f"/api/cases/{cid}/delete-impact", json={"paths": []})
+        assert [e for e in _drain(q) if e["type"] == "changed"] == []
+    finally:
+        events.unsubscribe(q)
+
+
+def test_which_requests_are_a_programs_write():
+    from azimut.server import ProgramWrites
+
+    def scope(method, path, *headers):
+        return {"type": "http", "method": method, "path": path, "headers": [(h, b"x") for h in headers]}
+
+    named = ProgramWrites.case_written
+    assert named(scope("PUT", "/api/cases/c1/inspect/work")) == "c1"
+    assert named(scope("DELETE", "/api/cases/c1/geolocating/leads/ld1")) == "c1"
+    assert named(scope("POST", "/api/cases/c1/satellite/place", b"x-azimut-plugin", b"origin")) == "c1"
+    # a page's own, a read, a route outside a case, a case itself, a reading POST
+    assert named(scope("POST", "/api/cases/c1/satellite/place", b"origin")) is None
+    assert named(scope("POST", "/api/cases/c1/satellite/place", b"sec-fetch-site")) is None
+    assert named(scope("GET", "/api/cases/c1/media")) is None
+    assert named(scope("POST", "/api/plugins/scout/ask")) is None
+    assert named(scope("DELETE", "/api/cases/c1")) is None
+    assert named(scope("POST", "/api/cases/c1/inspect/render-preview")) is None
+    assert named(scope("POST", "/api/cases/c1/sheets/s1/promote/preview")) is None
+    assert named({"type": "websocket", "path": "/api/cases/c1/x"}) is None
+    # a comparison's preview files a picture, a search's check is kept with it, and a
+    # proof or a search may be called by one of those words
+    assert named(scope("POST", "/api/cases/c1/compare/sessions/Quay/preview")) == "c1"
+    assert named(scope("POST", "/api/cases/c1/horizon/finds/Quay/check")) == "c1"
+    assert named(scope("DELETE", "/api/cases/c1/proofs/preview")) == "c1"
+    # a note's pieces may file a chart's picture
+    assert named(scope("POST", "/api/cases/c1/notes/n1/pieces")) == "c1"
+    assert named(scope("POST", "/api/cases/c1/sheets/s1/points")) is None
+    assert named(scope("PUT", "/api/cases/c1/landmarks/overview")) == "c1"
+
+
+def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
+    # a new route ending in one of these words is listed here once it is known to write
+    # nothing, or ProgramWrites learns that it does
+    from azimut.server import ProgramWrites
+
+    silent = set()
+    for path, methods in client.app.openapi()["paths"].items():
+        parts = path.strip("/").split("/")
+        if len(parts) > 3 and parts[:2] == ["api", "cases"]:
+            silent |= {"/".join(parts[3:]) for method in methods if ProgramWrites.only_reads(method.upper(), parts)}
+    assert silent == {
+        "bundle/reveal",
+        "catalog/events",
+        "entities/redirects",
+        "notes/figure",
+        "notes/infographic",
+        "notes/pdf/diagrams",
+        "notes/{note_id}/editions/compare",
+        "scenes/ties",
+        "sheets/{sheet_id}/media",
+        "sheets/{sheet_id}/pictures",
+        "sheets/{sheet_id}/points",
+        "delete-impact",
+        "entities/missing",
+        "inspect/analyze",
+        "inspect/auto-stitch",
+        "inspect/overview",
+        "inspect/panorama-frames",
+        "inspect/render-preview",
+        "inspect/suggest",
+        "media/export/reveal",
+        "media/metadata",
+        "media/reveal",
+        "notes/figure/counts",
+        "notes/figure/kinds",
+        "notes/figure/rows",
+        "notes/html/preview",
+        "notes/maps/describe",
+        "notes/maps/steps",
+        "notes/pdf/check",
+        "notes/pdf/reveal",
+        "notes/preview",
+        "notes/{note_id}/editions/check",
+        "notes/{note_id}/editions/reveal",
+        "notes/{note_id}/github/check",
+        "plates/reveal",
+        "proof-imports/{token}/preview",
+        "proofs/export/reveal",
+        "reveal",
+        "sheets/csv/reveal",
+        "sheets/parse",
+        "sheets/{sheet_id}/links/check",
+        "sheets/{sheet_id}/map/preview",
+        "sheets/{sheet_id}/promote/preview",
+        "sheets/{sheet_id}/proofs/preview",
+        "social-posts/describe",
+    }
+
+
+def test_a_nudge_from_another_thread_wakes_the_stream_at_once():
+    # a job's thread, or a route run in the pool: the stream's loop is asleep in its wait
+    import threading
+    import time
+
+    async def scenario():
+        q = events.subscribe()
+        try:
+            getter = asyncio.ensure_future(q.get())
+            await asyncio.sleep(0)
+            began = time.monotonic()
+
+            def later():
+                time.sleep(0.1)  # the loop is asleep in its wait by then
+                events.publish({"type": "changed", "case_id": "c1"})
+
+            threading.Thread(target=later).start()
+            assert await asyncio.wait_for(getter, timeout=3) == {"type": "changed", "case_id": "c1"}
+            assert time.monotonic() - began < 1
+        finally:
+            events.unsubscribe(q)
+
+    asyncio.run(scenario())
+
+
+def test_which_callers_are_programs():
+    assert events.from_program([]) is True
+    assert events.from_program(["content-type", "user-agent"]) is True
+    assert events.from_program(["origin"]) is False
+    assert events.from_program(["sec-fetch-site", "origin"]) is False
+    assert events.from_program(["sec-fetch-site", "x-azimut-plugin"]) is True
+
+
+def test_a_programs_download_says_so_again_when_it_lands(client, monkeypatch):
+    import time
+
+    from azimut.api import media as media_api
+
+    cid = client.post("/api/cases", json={"name": "Downloads"}).json()["id"]
+    monkeypatch.setattr(media_api.media_engine, "fetch_url", lambda case, url, **kw: {"items": []})
+
+    def finish(job_id):
+        for _ in range(200):
+            if client.get(f"/api/jobs/{job_id}").json()["status"] != "running":
+                return
+            time.sleep(0.01)
+
+    q = events.subscribe()
+    try:
+        _drain(q)
+        job = client.post(f"/api/cases/{cid}/media/download", json={"url": "https://example.org/v"}).json()
+        finish(job["job_id"])
+        assert [e for e in _drain(q) if e["type"] == "changed"] == []
+        with _AsProgram(client):
+            job = client.post(f"/api/cases/{cid}/media/download", json={"url": "https://example.org/v"}).json()
+            finish(job["job_id"])
+        # once as it was asked, once as it landed
+        assert _drain(q) == [{"type": "changed", "case_id": cid}] * 2
+    finally:
+        events.unsubscribe(q)

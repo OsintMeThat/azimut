@@ -774,6 +774,7 @@
     </div>
       {#if home}
         <MapSurface
+          pluginMarks
           bind:engine
           bind:element
           bind:view

@@ -10,11 +10,32 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { keyTarget, takesTyping } from './keyTarget.js';
+import { fromPlugin, keyTarget, takesTyping } from './keyTarget.js';
 import { tiltFromKey, turnFromKey, watchHand } from './map/gestures.js';
 
 afterEach(() => {
   document.body.innerHTML = '';
+});
+
+describe('a key pressed in a plugin', () => {
+  it('is told by the corner the host gave it, from inside its shadow root too', () => {
+    const root = document.createElement('div');
+    root.className = 'azimut-plugin-root';
+    const inside = document.createElement('div');
+    root.append(inside);
+    const beside = document.createElement('button');
+    document.body.append(root, beside);
+    inside.attachShadow({ mode: 'open' }).innerHTML = '<button>Send</button>';
+    const heard = [];
+    const hear = (event) => heard.push(fromPlugin(event));
+    window.addEventListener('keydown', hear);
+    for (const node of [inside.shadowRoot.querySelector('button'), root, beside]) {
+      node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+    }
+    window.removeEventListener('keydown', hear);
+    expect(heard).toEqual([true, true, false]);
+    expect(fromPlugin(null)).toBe(false);
+  });
 });
 
 /** An input inside a shadow root, as a plugin draws one. */

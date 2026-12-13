@@ -5,6 +5,7 @@
     initSession,
     caseState,
     reloadCase,
+    reloadCaseSoon,
     toast,
     updateState,
     updatesState,
@@ -440,7 +441,12 @@
   // the three above — the analyst did this themselves, just not here — and the
   // reload is what puts it on the map and in the Saved panel.
   onEvent('saved', (ev) => {
-    if (caseState.current?.id === ev.case_id) reloadCase();
+    if (caseState.current?.id === ev.case_id) reloadCaseSoon();
+  });
+  // A program wrote to the case through the API: the MCP server, a plugin, an analyst's
+  // agent (server.ProgramWrites). What it filed shows without a reload, read once for a burst.
+  onEvent('changed', (ev) => {
+    if (caseState.current?.id === ev.case_id) reloadCaseSoon();
   });
   // Make the proof, pressed on the extension's map panel: this tab is brought to the
   // front and opens Inspect's chooser on the scene; a map window leaves it to the main tab.

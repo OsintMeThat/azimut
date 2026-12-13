@@ -18,8 +18,14 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../api.js', () => ({ api: mocks.api }));
 
-const { pluginsState, syncPlugins, pluginContext, PLUGIN_API_VERSION, PLUGIN_TIMEOUT_MS } = await import('./host.svelte.js');
+const {
+  pluginsState, syncPlugins, pluginContext, PLUGIN_API_VERSION, PLUGIN_TIMEOUT_MS, USER_EVERY_MS, HOST_QUIET_MS,
+} = await import('./host.svelte.js');
 const { caseState, prefs, uiState } = await import('../state.svelte.js');
+const { holdPluginMarks } = await import('./marks.js');
+const { pointing, stopPointing } = await import('../showInApp.svelte.js');
+const { joinOverlays } = await import('../overlayStack.js');
+const { installBackButton, showTool } = await import('../backButton.js');
 
 /** A plugin as `GET /api/plugins` lists it. */
 const listed = (id, extra = {}) => ({
@@ -99,8 +105,11 @@ describe('mounting', () => {
     expect(Object.isFrozen(host)).toBe(true);
     expect(Object.isFrozen(host.api)).toBe(true);
     expect(Object.isFrozen(host.map)).toBe(true);
-    expect(Object.keys(host).sort()).toEqual(['api', 'apiVersion', 'context', 'go', 'id', 'map', 'on', 'root', 'toast']);
+    expect(Object.keys(host).sort()).toEqual([
+      'anchors', 'api', 'apiVersion', 'context', 'go', 'id', 'map', 'on', 'root', 'show', 'spotlight', 'toast',
+    ]);
     expect(Object.keys(host.api).sort()).toEqual(['del', 'get', 'post', 'put']);
+    expect(Object.keys(host.map).sort()).toEqual(['mark', 'show', 'unmark']);
   });
 
   it('mounts a plugin once, however many reads overlap', async () => {
@@ -209,10 +218,16 @@ describe('what a plugin reads and does', () => {
     await host.api.post('/api/plugins/hello/ask', { text: 'where?' });
     await host.api.put('/api/plugins/hello/secret', { value: 'k' });
     await host.api.del('/api/plugins/hello/thing');
+    // a write says which plugin sent it, so the app reads the case again (server.ProgramWrites)
+    const signed = { headers: { 'X-Azimut-Plugin': 'hello' } };
     expect(mocks.api.get).toHaveBeenCalledWith('/api/plugins/hello/greet', undefined);
-    expect(mocks.api.post).toHaveBeenCalledWith('/api/plugins/hello/ask', { text: 'where?' }, undefined);
-    expect(mocks.api.put).toHaveBeenCalledWith('/api/plugins/hello/secret', { value: 'k' }, undefined);
-    expect(mocks.api.del).toHaveBeenCalledWith('/api/plugins/hello/thing');
+    expect(mocks.api.post).toHaveBeenCalledWith('/api/plugins/hello/ask', { text: 'where?' }, signed);
+    expect(mocks.api.put).toHaveBeenCalledWith('/api/plugins/hello/secret', { value: 'k' }, signed);
+    expect(mocks.api.del).toHaveBeenCalledWith('/api/plugins/hello/thing', signed);
+    await host.api.post('/api/cases/c1/geolocating/leads', { lat: 1, lon: 2 }, { keepalive: true, headers: { 'X-Mine': '1' } });
+    expect(mocks.api.post).toHaveBeenLastCalledWith('/api/cases/c1/geolocating/leads', { lat: 1, lon: 2 }, {
+      keepalive: true, headers: { 'X-Mine': '1', 'X-Azimut-Plugin': 'hello' },
+    });
   });
 
   it('says a toast, of a kind the app has', async () => {
@@ -386,5 +401,322 @@ describe('keys typed into a plugin field', () => {
       window.removeEventListener('paste', shortcut);
     }
     expect(heard).toEqual(['k']);
+  });
+});
+
+/** A plugin mounted for the tests below, and its host. */
+async function mountedHost(id = 'hello') {
+  const plugin = fakePlugin();
+  await syncPlugins({ listing: listing(listed(id)), importModule: async () => plugin.module });
+  return plugin.seen.hosts[0];
+}
+
+describe('what a plugin can count on', () => {
+  it('finds every function after the first set by asking for it, and an event by trying it', async () => {
+    const host = await mountedHost();
+    // what a plugin written for an older host checks before it calls
+    for (const name of ['show', 'anchors', 'spotlight']) expect(typeof host[name]).toBe('function');
+    for (const name of ['mark', 'unmark']) expect(typeof host.map[name]).toBe('function');
+    expect(() => host.on('user', () => {})).not.toThrow();
+    expect(() => host.on('hover', () => {})).toThrow(/no event "hover", only tool, case, map, user/);
+    // and it cannot add one of its own, or swap one
+    expect(() => { host.show = () => {}; }).toThrow(TypeError);
+    expect(() => { host.map.mark = () => {}; }).toThrow(TypeError);
+  });
+
+  it('moves nothing and marks nothing once it is switched off, whatever it still runs', async () => {
+    const host = await mountedHost();
+    await syncPlugins({ listing: listing() });
+    const off = { shown: false, reason: 'the plugin is switched off' };
+    await expect(host.show({ view: 'satellite', lat: 1, lon: 2 })).resolves.toEqual(off);
+    await expect(host.spotlight({ anchor: 'sat.search', text: 'Here' })).resolves.toEqual(off);
+    expect(host.map.mark({ id: 'late', kind: 'point', lat: 1, lon: 2 })).toBe(false);
+    expect(uiState.tool).toBe('overview');
+    // nor does its mark come back with the plugin
+    const map = { set: vi.fn(), visible: vi.fn(), destroy: vi.fn() };
+    const held = holdPluginMarks({}, { make: () => map });
+    const again = await mountedHost();
+    expect(map.set).not.toHaveBeenCalled();
+    expect(again.map.mark({ id: 'now', kind: 'point', lat: 1, lon: 2 })).toBe(true);
+    held.release();
+  });
+});
+
+describe('show', () => {
+  let uninstall;
+  beforeEach(() => {
+    caseState.current = { id: 'c1', name: 'Port watch' };
+    // no tool is mounted here to take a handoff up
+    uiState.openProof = null;
+    history.replaceState({ azimut: 1, case: 'c1' }, '', '#overview');
+    uninstall = installBackButton(['overview', 'media', 'inspect', 'satellite', 'landmarks', 'proof']);
+  });
+  afterEach(() => uninstall());
+
+  it('opens a proof as the app does, and Back returns to where the analyst was', async () => {
+    const host = await mountedHost();
+    mocks.api.get.mockImplementation(async (path) => {
+      if (path === '/api/cases/c1/proofs/harbour-crane') return { title: 'Harbour crane' };
+      throw Object.assign(new Error('not found'), { status: 404 });
+    });
+    expect(await host.show({ view: 'proof', name: 'harbour-crane' })).toEqual({ shown: true });
+    expect(uiState.openProof).toBe('harbour-crane');
+    expect(uiState.tool).toBe('proof');
+    // App.svelte writes the switch as an entry (lib/backButton.js)
+    showTool(uiState.tool);
+    expect(location.hash).toBe('#proof');
+    const state = { azimut: 1, case: 'c1' };
+    history.replaceState(state, '', '#overview');
+    window.dispatchEvent(new PopStateEvent('popstate', { state }));
+    expect(uiState.tool).toBe('overview');
+  });
+
+  it('moves nothing for a view it does not know or an item that is not there', async () => {
+    const host = await mountedHost();
+    mocks.api.get.mockRejectedValue(Object.assign(new Error('proof not found'), { status: 404 }));
+    expect(await host.show({ view: 'timeline' })).toEqual({
+      shown: false, reason: 'no view timeline; there are media, inspect, satellite, landmarks, sun, proof, geolocate',
+    });
+    expect(await host.show({ view: 'proof', name: 'gone' })).toEqual({ shown: false, reason: 'no proof named gone in this case' });
+    expect(await host.show(null)).toMatchObject({ shown: false });
+    caseState.current = null;
+    expect(await host.show({ view: 'proof', name: 'gone' })).toEqual({ shown: false, reason: 'no case is open' });
+    expect(uiState.tool).toBe('overview');
+    expect(uiState.openProof).toBeNull();
+  });
+
+  it('answers a failure the server gave, and never throws', async () => {
+    const host = await mountedHost();
+    mocks.api.get.mockRejectedValue(new Error('Azimut is not running'));
+    await expect(host.show({ view: 'landmarks', search: 'Quay' })).resolves.toEqual({ shown: false, reason: 'Azimut is not running' });
+  });
+});
+
+describe('a file opened for a plugin', () => {
+  it('is closed by go and by a spotlight, which it would cover, and the analyst\'s own is not', async () => {
+    const host = await mountedHost();
+    const shown = vi.fn();
+    const theirs = vi.fn();
+    const leave = [joinOverlays({}, shown, { under: true })];
+    host.go('media');
+    expect(shown).toHaveBeenCalledTimes(1);
+    void host.spotlight({ anchor: 'start.goto' });
+    expect(shown).toHaveBeenCalledTimes(2);
+    expect(host.go('nowhere')).toBe(false);
+    expect(shown).toHaveBeenCalledTimes(2);
+    // with a dialog of the analyst's over it, nothing is closed and nothing moves
+    leave.push(joinOverlays({}, theirs));
+    expect(host.go('media')).toBe(false);
+    expect(shown).toHaveBeenCalledTimes(2);
+    expect(theirs).not.toHaveBeenCalled();
+    leave.forEach((out) => out());
+    await host.spotlight(null);
+  });
+});
+
+describe('a dialog the analyst has open', () => {
+  it('holds the app where it is until it closes', async () => {
+    const scout = fakePlugin();
+    await syncPlugins({ listing: listing(listed('scout')), importModule: async () => scout.module });
+    const [host] = scout.seen.hosts;
+    const leave = joinOverlays({});
+    expect(host.go('media')).toBe(false);
+    const refused = { shown: false, reason: 'a dialog is open over the app' };
+    expect(await host.show({ view: 'satellite', lat: 1, lon: 2 })).toEqual(refused);
+    expect(await host.spotlight({ anchor: 'sat.search' })).toEqual(refused);
+    expect(uiState.tool).toBe('overview');
+    leave();
+    expect(await host.show({ view: 'satellite', lat: 1, lon: 2 })).toEqual({ shown: true });
+  });
+});
+
+describe('marks on the maps', () => {
+  function fakeSurface() {
+    const drawn = { sets: [], destroyed: false, visible: true };
+    return {
+      drawn,
+      surface: {
+        set: (shapes) => drawn.sets.push(shapes.map((shape) => shape.id)),
+        visible: (on) => (drawn.visible = on),
+        destroy: () => (drawn.destroyed = true),
+      },
+    };
+  }
+  const lastSet = (drawn) => drawn.sets.at(-1);
+
+  it('draws on every map tab, redraws one opened later, and goes with the plugin', async () => {
+    const satellite = fakeSurface();
+    const held = holdPluginMarks({}, { make: () => satellite.surface });
+    const host = await mountedHost();
+    expect(host.map.mark({ id: 'quay', kind: 'point', lat: 12.6, lon: 43.3, label: 'Quay' })).toBe(true);
+    expect(host.map.mark({ id: 2, kind: 'box', bbox: [12.5, 43.2, 12.7, 43.4] })).toBe(true);
+    expect(lastSet(satellite.drawn)).toEqual(['hello:quay', 'hello:2']);
+    // a map tab mounted now, Compare say, draws them at once
+    const compare = fakeSurface();
+    const later = holdPluginMarks({}, { make: () => compare.surface });
+    expect(lastSet(compare.drawn)).toEqual(['hello:quay', 'hello:2']);
+    // the same id moves the mark, unmark(id) takes one off
+    host.map.mark({ id: 'quay', kind: 'ring', lat: 12.61, lon: 43.31 });
+    expect(host.map.unmark(2)).toBe(true);
+    expect(host.map.unmark('nowhere')).toBe(false);
+    expect(lastSet(compare.drawn)).toEqual(['hello:quay']);
+    // switched off: its marks leave every map
+    await syncPlugins({ listing: listing() });
+    expect(lastSet(satellite.drawn)).toEqual([]);
+    expect(lastSet(compare.drawn)).toEqual([]);
+    held.release();
+    later.release();
+    expect(satellite.drawn.destroyed && compare.drawn.destroyed).toBe(true);
+  });
+
+  it('takes all of its own with unmark(), and leaves another plugin\'s', async () => {
+    const map = fakeSurface();
+    const held = holdPluginMarks({}, { make: () => map.surface });
+    const one = fakePlugin();
+    const two = fakePlugin();
+    await syncPlugins({
+      listing: listing(listed('one'), listed('two')),
+      importModule: async (url) => (url.includes('/one/') ? one.module : two.module),
+    });
+    const [first] = one.seen.hosts;
+    const [second] = two.seen.hosts;
+    first.map.mark({ id: 'a', kind: 'point', lat: 1, lon: 2 });
+    first.map.mark({ id: 'b', kind: 'point', lat: 1, lon: 3 });
+    second.map.mark({ id: 'a', kind: 'ring', lat: 1, lon: 4 });
+    expect(first.map.unmark()).toBe(true);
+    expect(lastSet(map.drawn)).toEqual(['two:a']);
+    expect(first.map.unmark()).toBe(false);
+    held.release();
+  });
+
+  it('goes when another case opens, and stays when the case is renamed', async () => {
+    caseState.current = { id: 'a', name: 'Quay' };
+    const scout = fakePlugin();
+    await syncPlugins({ listing: listing(listed('scout')), importModule: async () => scout.module });
+    const [host] = scout.seen.hosts;
+    host.map.mark({ id: 'p', kind: 'point', lat: 1, lon: 2 });
+    caseState.current = { id: 'a', name: 'The quay' };
+    flushSync();
+    expect(host.map.unmark('p')).toBe(true);
+    host.map.mark({ id: 'p', kind: 'point', lat: 1, lon: 2 });
+    caseState.current = { id: 'b', name: 'Bridge' };
+    flushSync();
+    expect(host.map.unmark('p')).toBe(false);
+  });
+
+  it('refuses a mark that is none', async () => {
+    const host = await mountedHost();
+    for (const wrong of [
+      null, { kind: 'point', lat: 1, lon: 2 }, { id: 'x', kind: 'arrow', lat: 1, lon: 2 },
+      { id: 'x', kind: 'point', lat: 95, lon: 2 }, { id: 'x', kind: 'box', bbox: [3, 2, 1, 4] },
+      { id: 'x', kind: 'box', bbox: [1, 2, 3] },
+    ]) expect(host.map.mark(wrong)).toBe(false);
+  });
+});
+
+describe('spotlight', () => {
+  afterEach(() => {
+    stopPointing();
+    vi.useRealTimers();
+  });
+
+  /** A control as the guide anchors it, drawn on screen. */
+  function control(anchor) {
+    const element = document.createElement('button');
+    element.dataset.guide = anchor;
+    element.getBoundingClientRect = () => ({ left: 20, top: 20, right: 80, bottom: 44, width: 60, height: 24, x: 20, y: 20 });
+    document.body.append(element);
+    return element;
+  }
+
+  it('lists the controls the guide names, by tool', async () => {
+    const host = await mountedHost();
+    const anchors = host.anchors();
+    expect(anchors).toContainEqual({ anchor: 'sat.search', tool: 'satellite', label: expect.any(String) });
+    expect(anchors).toContainEqual({ anchor: 'start.goto', tool: null, label: expect.any(String) });
+    // one anchor on two tools is listed on each
+    expect(anchors.filter((row) => row.anchor === 'map.layers').map((row) => row.tool)).toEqual(['compare', 'detect']);
+    // the plugin's copy is its own
+    anchors[0].anchor = 'changed';
+    expect(host.anchors()[0].anchor).not.toBe('changed');
+  });
+
+  it('opens the anchor\'s tool, rings the control with the plugin\'s words, and puts it out', async () => {
+    const host = await mountedHost();
+    const lit = control('sat.search');
+    const answer = await host.spotlight({ anchor: 'sat.search', text: 'Type the town here' });
+    expect(answer).toEqual({ shown: true });
+    expect(uiState.tool).toBe('satellite');
+    expect(pointing.at).toEqual({ element: lit, label: 'Type the town here' });
+    expect(await host.spotlight(null)).toEqual({ shown: false });
+    expect(pointing.at).toBeNull();
+  });
+
+  it('says why when the control is not on screen', async () => {
+    vi.useFakeTimers();
+    const host = await mountedHost();
+    const asked = host.spotlight({ anchor: 'compare.notes', text: 'Notes' });
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(await asked).toEqual({ shown: false, reason: 'compare.notes is not on screen: a panel or a tab it is in may be closed' });
+    expect(await host.spotlight({ text: 'nothing' })).toEqual({ shown: false, reason: 'an anchor, as host.anchors() lists them' });
+  });
+});
+
+describe('the analyst\'s hand', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const press = (target = document.body) => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+
+  it('is told on a press, a key, a wheel or a scroll outside the plugin, once a second at most', async () => {
+    const host = await mountedHost();
+    const heard = [];
+    host.on('user', (context) => heard.push(context.input));
+    const outside = document.createElement('div');
+    document.body.append(outside);
+    press(outside);
+    press(outside);
+    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    expect(heard).toEqual(['press']);
+    vi.advanceTimersByTime(USER_EVERY_MS);
+    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    vi.advanceTimersByTime(USER_EVERY_MS);
+    outside.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    vi.advanceTimersByTime(USER_EVERY_MS + HOST_QUIET_MS);
+    outside.dispatchEvent(new Event('scroll'));
+    expect(heard).toEqual(['press', 'type', 'wheel', 'scroll']);
+  });
+
+  it('is not told what happens in the plugin\'s own root', async () => {
+    const host = await mountedHost();
+    const heard = vi.fn();
+    host.on('user', heard);
+    const shadow = host.root.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<input class="ask">';
+    press(host.root);
+    shadow.querySelector('.ask').dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true, composed: true }));
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it('is not told the moves the host makes, nor the scroll they bring', async () => {
+    const host = await mountedHost();
+    const heard = vi.fn();
+    host.on('user', heard);
+    host.go('media');
+    host.map.show({ lat: 1, lon: 2 });
+    document.body.dispatchEvent(new Event('scroll'));
+    expect(heard).not.toHaveBeenCalled();
+    // and the context it hears is the app's, with what the hand did
+    press();
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ tool: 'media', input: 'press' }));
+  });
+
+  it('stops being told once its plugin is gone', async () => {
+    const host = await mountedHost();
+    const heard = vi.fn();
+    host.on('user', heard);
+    await syncPlugins({ listing: listing() });
+    press();
+    expect(heard).not.toHaveBeenCalled();
   });
 });

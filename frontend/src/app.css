@@ -1040,7 +1040,8 @@ svg[id^='azimut-mermaid-'] .label {
    isolated stacking context (MapSurface's .map-wrap, Compare's stage), so 850 is above
    them; a tool's real full screen carries the layer in with it. It lets the pointer
    through to the tool beneath, and whatever a plugin puts in its root takes it. Made for
-   the first plugin mounted and gone with the last, so without one there is nothing here. */
+   the first plugin mounted and gone with the last, so without one there is nothing here.
+   A file one opens in the Media viewer lies under it, at 845 (MediaViewer.svelte). */
 .azimut-plugin-layer {
   position: fixed;
   inset: 0;

@@ -423,6 +423,7 @@ describe('case request ownership', () => {
       inspectPath: 'media/a.jpg',
       reverseTarget: { path: 'media/a.jpg', kind: 'image', label: 'a.jpg' },
       focusMedia: 'media/a.jpg',
+      viewMedia: { path: 'media/a.mp4', at: 3 },
       focusCapture: 'media/crop.png',
       openInspect: 'session-a',
       openCollage: 'collage-a',
@@ -581,6 +582,28 @@ describe('case request ownership', () => {
 
     expect(state.caseState.current).toEqual({ id: 'case-a', name: 'Newest' });
     expect(state.caseState.rev).toBe(1);
+  });
+
+  it('reads the case once for a burst of nudges, and still reads it under a steady stream', async () => {
+    vi.useFakeTimers();
+    try {
+      api.get.mockResolvedValue({ id: 'case-a', name: 'Case A' });
+      state.caseState.current = { id: 'case-a', name: 'Case A' };
+      api.get.mockClear();
+      for (let n = 0; n < 5; n += 1) state.reloadCaseSoon();
+      await vi.advanceTimersByTimeAsync(state.RELOAD_GATHER_MS);
+      expect(api.get).toHaveBeenCalledTimes(1);
+      // a nudge every 200 ms never pauses long enough, and is read every second anyway
+      api.get.mockClear();
+      for (let n = 0; n < 10; n += 1) {
+        state.reloadCaseSoon();
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(api.get).toHaveBeenCalledTimes(2);
+      expect(api.get).toHaveBeenCalledWith('/api/cases/case-a');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens an explicitly named detached-map case instead of the shared last case', async () => {

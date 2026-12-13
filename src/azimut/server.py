@@ -217,6 +217,94 @@ class BulkBodyLimit:
         await self.app(scope, replay, send)
 
 
+class ProgramWrites:
+    """A program's write to a case says so on the event bus (`api/events.py` ``changed``).
+
+    The tab refreshes what its own writes touch, and a few writes say what they changed
+    for the other surfaces (``saved``, ``scenes``, ``geolocating``). A program writing
+    through the API, the official MCP server, a plugin's Python or an analyst's agent,
+    is heard by neither: what it filed waited for a reload. So a write that no page of
+    this app sent is told to every tab, which reads that case again.
+
+    A program is a request with no ``Origin`` and no ``Sec-Fetch-Site``, which every
+    browser sends on a write from a page, or one carrying ``X-Azimut-Plugin``, which a
+    plugin's panel sends through its host (`lib/plugins/host.svelte.js`). Only a write
+    answered 2xx under ``/api/cases/{case_id}/`` counts, and not one that only reads
+    (`READS`): a program reading frames one by one must not have every tab read its
+    case again for each of them.
+    """
+
+    METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    #: The last segment of a POST that changes nothing in the case: a render, a preview,
+    #: a check, a reading. The other methods end in a name the analyst chose.
+    READS = frozenset({
+        "render-preview", "suggest", "overview", "analyze", "preview", "check",
+        "reveal", "parse", "counts", "delete-impact", "metadata", "missing",
+        "describe", "kinds", "rows", "steps", "auto-stitch", "panorama-frames",
+    })
+    #: Where the same words write: a comparison's preview files its picture, and a
+    #: Horizon search's check is kept with it.
+    WRITE_ANYWAY = frozenset({"compare", "horizon"})
+    #: Reading POSTs whose last word is too common to be told by it alone, as the path
+    #: after the case, ``*`` standing for an id.
+    READ_PATHS = (
+        ("entities", "redirects"), ("catalog", "events"), ("scenes", "ties"),
+        ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
+        ("notes", "figure"), ("notes", "infographic"),
+        ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
+    )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    @classmethod
+    def only_reads(cls, method: str, parts: list[str]) -> bool:
+        """Whether a write method at `/api/cases/{case_id}/…`, split, changes nothing."""
+        if method != "POST":
+            return False
+        tail = parts[3:]
+        if any(
+            len(tail) == len(read) and all(want in ("*", have) for want, have in zip(read, tail))
+            for read in cls.READ_PATHS
+        ):
+            return True
+        return parts[-1] in cls.READS and parts[3] not in cls.WRITE_ANYWAY
+
+    @classmethod
+    def case_written(cls, scope: Scope) -> str | None:
+        """The case a program's write names, or None when this is not one."""
+        from .api import events
+
+        if scope["type"] != "http" or scope.get("method") not in cls.METHODS:
+            return None
+        parts = str(scope.get("path", "")).strip("/").split("/")
+        if len(parts) < 4 or parts[:2] != ["api", "cases"] or not parts[2]:
+            return None
+        if cls.only_reads(scope["method"], parts):
+            return None
+        names = (bytes(name).decode("latin-1").lower() for name, _ in scope.get("headers", []))
+        return parts[2] if events.from_program(names) else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        case_id = self.case_written(scope)
+        if case_id is None:
+            await self.app(scope, receive, send)
+            return
+        status = 0
+
+        async def sending(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])
+            await send(message)
+
+        await self.app(scope, receive, sending)
+        if 200 <= status < 300:
+            from .api import events
+
+            events.program_changed(case_id)
+
+
 def _hostname(value: str) -> str:
     """The bare host of a Host or Origin header — no scheme, path or port."""
     host = value.strip().lower()
@@ -488,6 +576,8 @@ def create_app() -> FastAPI:
     install_availability_guard(app)
     # Bound picture-carrying JSON before FastAPI/Pydantic materialises it.
     app.add_middleware(BulkBodyLimit)
+    # A program's write to a case tells the open tabs to read it again.
+    app.add_middleware(ProgramWrites)
     # last, so it wraps everything: refuse non-loopback Host / cross-origin web
     install_local_guard(app)
 

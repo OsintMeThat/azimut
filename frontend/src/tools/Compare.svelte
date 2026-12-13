@@ -2967,6 +2967,7 @@
       <div class="surface-shell primary" oncontextmenu={(event) => onOverlayMenu('a', event)}
         onpointermove={(event) => trackPointer('a', event)} onpointerleave={() => (pointer = null)}>
         <MapSurface
+          pluginMarks
           bind:this={a.surface}
           bind:engine={a.engine}
           bind:element={a.element}
@@ -3069,6 +3070,7 @@
         onpointerleave={() => (pointer = null)}
       >
         <MapSurface
+          pluginMarks
           bind:this={b.surface}
           bind:engine={b.engine}
           bind:element={b.element}

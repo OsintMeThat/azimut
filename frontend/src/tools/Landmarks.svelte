@@ -49,10 +49,12 @@
 
   const caseId = $derived(caseState.current?.id ?? null);
 
-  // a case opened or left: the setup on screen belonged to the one before
+  // a case opened or left: the setup on screen belonged to the one before; and a case read
+  // again (a search kept from another window or by a program) lists its searches again
   let shownCase;
   $effect(() => {
     const id = caseId;
+    caseState.rev;
     untrack(() => {
       if (shownCase !== undefined && shownCase !== id) lm.clear();
       shownCase = id;

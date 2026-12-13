@@ -31,13 +31,33 @@
  *                     { lat, lon, zoom, bearing } or null while no map has looked anywhere.
  *   host.on(event, fn) 'tool' | 'case' | 'map': fn(context) on each change, never on the
  *                     state it found. Answers the function that stops listening.
+ *   host.on('user', fn)  the analyst pressed, typed, scrolled or turned the wheel anywhere
+ *                     outside the plugin's root: fn({ ...context, input }), `input` being
+ *                     'press', 'type', 'scroll' or 'wheel', once a second at most. A move
+ *                     the host makes (show, go, map.show, spotlight) is never one.
  *   host.go(tool)     opens a tool by its id ('satellite', 'notebook', 'settings', …), as
  *                     the app's own navigation does, so Back returns. False for an unknown id.
+ *   host.show(target) puts a tool on screen in a given state (lib/plugins/show.js): a file
+ *                     in the Media viewer or in Inspect, the map at a place and a date, a
+ *                     Landmarks search, Sun and moon, a proof, a lead or a place. Answers
+ *                     { shown, reason? } and never throws.
  *   host.map.show({ lat, lon, zoom, bearing })
  *                     moves the map tabs' shared camera there; a map tab on screen follows
  *                     at once and the others when they show. Zoom defaults to the camera's
  *                     own, bearing to north. False for a point that is none.
+ *   host.map.mark({ id, kind, lat, lon, bbox, label }), host.map.unmark(id?)
+ *                     a point, a ring or a box on every map tab while the plugin lives,
+ *                     never saved (lib/plugins/marks.js); unmark() takes all of its own.
+ *   host.anchors()    [{ anchor, tool, label }]: the controls the guide names, by tool.
+ *   host.spotlight({ anchor, text }) lights one with the guide's ring, its tool opened
+ *                     first (lib/plugins/spotlight.js); null puts it out. { shown, reason? }.
  *   host.toast(text, kind)  a toast, kind 'info' (the default), 'ok', 'warn' or 'danger'.
+ *
+ * `show`, `map.mark`, `map.unmark`, `anchors`, `spotlight` and the 'user' event are optional
+ * to a plugin, which checks that one is there (`typeof host.show === 'function'`);
+ * `host.on` throws for an event it lacks. A write sent through `host.api` says which
+ * plugin sent it (`X-Azimut-Plugin`), so the app reads the case again as it does for a
+ * program's write (server.ProgramWrites).
  *
  * A key or a paste typed into a field of the plugin's (a shadow root's included) stays
  * with it: the app's own shortcuts never take a letter typed there.
@@ -53,12 +73,20 @@ import { caseState, prefs, toast, uiState } from '../state.svelte.js';
 import { TOOL_LABELS, workspaceOf } from '../workspaces.js';
 import { portal } from '../fullscreen.js';
 import { keyTarget, takesTyping } from '../keyTarget.js';
+import { closeUnderPlugins, dialogOpen } from '../overlayStack.js';
+import { dropMarksOf, markFor, unmarkFor } from './marks.js';
+import { showTarget } from './show.js';
+import { pluginAnchors, spotlight } from './spotlight.js';
 
 export const PLUGIN_API_VERSION = 1;
 /** How long a plugin's UI may take to import and mount, or to unmount, before it is
  *  taken for failed: one that never settles must not hold the others back. */
 export const PLUGIN_TIMEOUT_MS = 10_000;
-export const PLUGIN_EVENTS = Object.freeze(['tool', 'case', 'map']);
+export const PLUGIN_EVENTS = Object.freeze(['tool', 'case', 'map', 'user']);
+/** The analyst's hand is told to a plugin once in this long at most (`host.on('user')`). */
+export const USER_EVERY_MS = 1000;
+/** A scroll this soon after a move the host made is the move's, not the analyst's. */
+export const HOST_QUIET_MS = 1500;
 const TOAST_KINDS = new Set(['info', 'ok', 'warn', 'danger']);
 
 /**
@@ -67,7 +95,8 @@ const TOAST_KINDS = new Set(['info', 'ok', 'warn', 'danger']);
  */
 export const pluginsState = $state({ list: [], failed: {} });
 
-/** id → { id, url, module, root, host, listeners } for each plugin mounted in this tab. */
+/** id → { id, url, module, root, host, listeners, userAt } for each plugin mounted in this
+ *  tab, `userAt` when it was last told of the analyst's hand. */
 const mounted = new Map();
 /** id → the UI address that did not start, tried again only once another is served. */
 const refused = new Map();
@@ -77,12 +106,22 @@ let layerPortal = null;
 let stopWatching = null;
 let queue = Promise.resolve();
 
-const HOST_API = Object.freeze({
-  get: (path, opts) => api.get(path, opts),
-  post: (path, body, opts) => api.post(path, body, opts),
-  put: (path, body, opts) => api.put(path, body, opts),
-  del: (path) => api.del(path),
-});
+/** The app's fetch wrapper, its writes signed with the plugin's id (server.ProgramWrites). */
+function hostApi(id) {
+  const signed = (opts) => ({ ...opts, headers: { ...opts?.headers, 'X-Azimut-Plugin': id } });
+  return Object.freeze({
+    get: (path, opts) => api.get(path, opts),
+    post: (path, body, opts) => api.post(path, body, signed(opts)),
+    put: (path, body, opts) => api.put(path, body, signed(opts)),
+    del: (path, opts) => api.del(path, signed(opts)),
+  });
+}
+
+/** When the host last moved the app for a plugin: a scroll that follows is not the analyst's. */
+let hostMovedAt = -Infinity;
+function hostMoved() {
+  hostMovedAt = Date.now();
+}
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 
@@ -101,7 +140,9 @@ export function pluginContext() {
 }
 
 function go(tool) {
-  if (typeof tool !== 'string' || !Object.hasOwn(TOOL_LABELS, tool)) return false;
+  if (typeof tool !== 'string' || !Object.hasOwn(TOOL_LABELS, tool) || dialogOpen()) return false;
+  hostMoved();
+  closeUnderPlugins();
   uiState.tool = tool;
   return true;
 }
@@ -110,6 +151,7 @@ function showOnMap({ lat, lon, zoom, bearing } = {}) {
   if (!finite(lat) || !finite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return false;
   const shared = uiState.mapView?.zoom;
   const level = finite(zoom) ? Math.min(22, Math.max(1, zoom)) : finite(shared) ? shared : 15;
+  hostMoved();
   uiState.mapView = { lat, lon, zoom: level, bearing: finite(bearing) ? bearing : 0, by: 'plugin' };
   // With each map tab on its own camera (Settings › General), Satellite still goes there.
   if (!prefs.mapSync) uiState.gotoCoords = { lat, lon, zoom: level };
@@ -140,10 +182,55 @@ function emit(event) {
   }
 }
 
+/** What the analyst's hand does, by the event that says so. */
+const USER_INPUTS = [
+  ['pointerdown', 'press'],
+  ['keydown', 'type'],
+  ['wheel', 'wheel'],
+  ['scroll', 'scroll'],
+];
+
+/**
+ * The analyst's hand anywhere in the page, told to each plugin listening outside its own
+ * root, once a second at most. Heard on the way down, before a field keeps its keys.
+ */
+function heardHand(event) {
+  const input = USER_INPUTS.find(([type]) => type === event.type)?.[1];
+  if (!input) return;
+  const now = Date.now();
+  // a page scrolled to what the host showed or lit, as it settles
+  if (input === 'scroll' && now - hostMovedAt < HOST_QUIET_MS) return;
+  let path = null;
+  let context = null;
+  for (const entry of mounted.values()) {
+    if (!entry.listeners.user.size || now - entry.userAt < USER_EVERY_MS) continue;
+    path ??= event.composedPath?.() ?? [];
+    if (path.includes(entry.root) || entry.root?.contains(event.target)) continue;
+    entry.userAt = now;
+    context ??= { ...pluginContext(), input };
+    for (const fn of [...entry.listeners.user]) {
+      try {
+        fn({ ...context });
+      } catch (error) {
+        console.error(`Plugin ${entry.id}: its user listener failed`, error);
+      }
+    }
+  }
+}
+
+function listenToHand() {
+  const options = { capture: true, passive: true };
+  for (const [type] of USER_INPUTS) window.addEventListener(type, heardHand, options);
+  return () => {
+    for (const [type] of USER_INPUTS) window.removeEventListener(type, heardHand, options);
+  };
+}
+
 /** One watcher for every plugin, while at least one is mounted. */
 function watch() {
   if (stopWatching) return;
-  stopWatching = $effect.root(() => {
+  const stopHand = listenToHand();
+  const stopEffects = $effect.root(() => {
     const caseKey = () => `${caseState.current?.id ?? ''}\u0000${caseState.current?.name ?? ''}`;
     const mapKey = () => {
       const view = uiState.mapView;
@@ -159,11 +246,20 @@ function watch() {
       $effect(() => {
         const now = read();
         if (now === last) return;
+        const another = event === 'case' && now.split('\u0000')[0] !== last.split('\u0000')[0];
         last = now;
-        untrack(() => emit(event));
+        untrack(() => {
+          // what was pointed at in a case says nothing about the next one
+          if (another) for (const id of mounted.keys()) dropMarksOf(id);
+          emit(event);
+        });
       });
     }
   });
+  stopWatching = () => {
+    stopHand();
+    stopEffects();
+  };
 }
 
 function ensureLayer() {
@@ -199,15 +295,25 @@ function within(work, ms, what) {
 }
 
 function makeHost(entry) {
+  // what a plugin still runs once it is switched off neither moves the app nor marks a map
+  const live = () => mounted.get(entry.id) === entry;
+  const stopped = async () => ({ shown: false, reason: 'the plugin is switched off' });
   return Object.freeze({
     id: entry.id,
     apiVersion: PLUGIN_API_VERSION,
     root: entry.root,
-    api: HOST_API,
+    api: hostApi(entry.id),
     context: pluginContext,
     on: (event, fn) => listen(entry, event, fn),
     go,
-    map: Object.freeze({ show: showOnMap }),
+    show: (target) => (live() ? showTarget(target, { moved: hostMoved }) : stopped()),
+    map: Object.freeze({
+      show: showOnMap,
+      mark: (mark) => live() && markFor(entry.id, mark),
+      unmark: (id) => live() && unmarkFor(entry.id, id),
+    }),
+    anchors: pluginAnchors,
+    spotlight: (ask) => (live() ? spotlight(ask, { moved: hostMoved }) : stopped()),
     toast: say,
   });
 }
@@ -215,7 +321,8 @@ function makeHost(entry) {
 const importByUrl = (url) => import(/* @vite-ignore */ url);
 
 async function mountPlugin(plugin, importModule, timeout) {
-  const entry = { id: plugin.id, url: plugin.ui, module: null, root: null, host: null, listeners: { tool: new Set(), case: new Set(), map: new Set() } };
+  const listeners = Object.fromEntries(PLUGIN_EVENTS.map((event) => [event, new Set()]));
+  const entry = { id: plugin.id, url: plugin.ui, module: null, root: null, host: null, listeners, userAt: -Infinity };
   try {
     const module = await within(() => importModule(plugin.ui), timeout, 'load');
     if (typeof module?.mount !== 'function') throw new Error('its UI exports no mount(host)');
@@ -235,6 +342,7 @@ async function mountPlugin(plugin, importModule, timeout) {
     mounted.delete(plugin.id);
     refused.set(plugin.id, plugin.ui);
     for (const listeners of Object.values(entry.listeners)) listeners.clear();
+    dropMarksOf(plugin.id);
     entry.root?.remove();
     // a mount still under way is told to give up, without waiting on it
     if (entry.host) within(() => entry.module.unmount?.(entry.host), timeout, 'stop').catch(() => {});
@@ -256,6 +364,7 @@ async function unmountPlugin(id, timeout) {
     console.error(`Plugin ${id} did not stop cleanly`, error);
   }
   for (const listeners of Object.values(entry.listeners)) listeners.clear();
+  dropMarksOf(id);
   entry.root.remove();
   settleLayer();
 }

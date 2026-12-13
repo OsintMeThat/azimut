@@ -1981,7 +1981,8 @@
   });
 
   // fly to coordinates handed off from the sidebar (place entity click) —
-  // match the capture's own zoom/bearing, like clicking its card
+  // match the capture's own zoom/bearing, like clicking its card. A Wayback
+  // basemap handed with a `release` shows that one (a plugin's `host.show`).
   $effect(() => {
     const target = uiState.gotoCoords;
     if (mapReady && target && Number.isFinite(target.lat) && Number.isFinite(target.lon)) {
@@ -1989,6 +1990,7 @@
       uiState.gotoCoords = null;
       if (target.provider && imagery.find(target.provider)) {
         providerId = target.provider;
+        if (target.provider === WAYBACK_ID && 'release' in target) untrack(() => wb.pick(target.release ?? null));
       }
       const zoom = Number.isFinite(target.zoom) ? target.zoom : Math.max(engine.getZoom(), 16);
       engine.setView(target, zoom);
@@ -2821,6 +2823,7 @@
     {@render refColumn('left')}
     {#if homeReady}
       <MapSurface
+        pluginMarks
         bind:this={surface}
         bind:engine
         bind:element={mapEl}
