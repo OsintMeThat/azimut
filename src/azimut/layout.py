@@ -90,6 +90,10 @@ DATA_DIR = ".data"
 #: Media Library. The database records their paths and the entity owns them.
 ENTITY_IMAGES_DIR = "entity-images"
 
+#: What each plugin keeps of its own in a case (`plugins.PluginHost.case_dir`): `.plugins/<plugin id>/`,
+#: made on its first ask, never at a case's birth. It lives and dies with the case, and stays out of bundles.
+PLUGINS_DIR = ".plugins"
+
 #: Content directories, in birth order. The trash is deliberately not one of
 #: them — see `TRASH_DIR`.
 CASE_SUBDIRS = (
@@ -729,6 +733,11 @@ def content_dirs(root: Path) -> tuple[Path, ...]:
     return tuple(dirs)
 
 
+def plugins_dir(root: Path) -> Path:
+    """Where the plugins keep their own folders in a case (`PLUGINS_DIR`)."""
+    return tool_root(root) / PLUGINS_DIR
+
+
 def hidden_dirs(root: Path) -> tuple[Path, ...]:
     """The directories a leading dot is supposed to keep out of the way.
 
@@ -743,7 +752,7 @@ def hidden_dirs(root: Path) -> tuple[Path, ...]:
     again by itself.
     """
     dirs = [path for path in content_dirs(root) if path.name.startswith(".")]
-    return (data_dir(root), trash(root), *dirs)
+    return (data_dir(root), trash(root), plugins_dir(root), *dirs)
 
 
 def unwrapped_manifest(root: Path) -> Path:

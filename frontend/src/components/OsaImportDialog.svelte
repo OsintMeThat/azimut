@@ -25,6 +25,7 @@
     fetchOsaFootage,
     footageWords,
     outcomeWords,
+    sourceOf,
     stageOsa,
   } from '../lib/osaImport.js';
   import { geolocateInInspect, readSceneQueue } from '../lib/geolocating.svelte.js';
@@ -188,7 +189,11 @@
     const tool = [doc.producer?.tool, doc.producer?.version].filter(Boolean).join(' ');
     return [doc.name || file?.name, tool, `${doc.events} event${doc.events === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   });
-  const who = (row) => [row.tool ? `From ${row.tool}` : '', row.authors?.[0] ?? ''].filter(Boolean).join(' · ');
+  const who = (row) => {
+    if (!row.tool) return row.authors?.[0] ?? '';
+    const said = sourceOf(row.tool, row.authors ?? []);
+    return [`From ${said.tool}`, said.authors[0] ?? ''].filter(Boolean).join(' · ');
+  };
   const titleOf = (event) => rows.find((row) => row.id === event)?.title || 'Untitled';
   const leadCount = (item) => `${item.leads?.length ?? 0} lead${item.leads?.length === 1 ? '' : 's'}`;
   const brings = (row) =>

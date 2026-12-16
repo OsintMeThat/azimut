@@ -533,7 +533,8 @@ class Case(CaseStore):
         trash = layout.trash(path)
         if trash.is_dir() and any(trash.iterdir()):
             return True
-        for directory in layout.content_dirs(path):
+        # a plugin's scripts, outputs and memory of the case are work too, kept by the plugin for the analyst
+        for directory in (*layout.content_dirs(path), layout.plugins_dir(path)):
             if not directory.is_dir():
                 continue
             for candidate in directory.rglob("*"):

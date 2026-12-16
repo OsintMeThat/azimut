@@ -109,6 +109,9 @@ IMPORTABLE_ROOTS = BUNDLED_ROOTS | {"case.db", "exports", "inspect", "search"}
 DB_COMPANIONS = ("-journal", "-wal", "-shm")
 NOT_BUNDLED = {
     layout.TRASH_DIR: "deleted artifacts do not travel",
+    # Scripts a plugin wrote for itself, its outputs and its memory of the case: carried, they would run on
+    # whatever machine imports the bundle. An option to carry them may come; not by default.
+    layout.PLUGINS_DIR: "a plugin's working folder, which may hold its scripts, stays on this machine",
     "media/.thumbs": "content-addressed thumbnails are rebuilt",
     "media/.dl": "in-progress downloads belong to this machine",
     # The snapshot beside it is what the case holds; this is one parse away from

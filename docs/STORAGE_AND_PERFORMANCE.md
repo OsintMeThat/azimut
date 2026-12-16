@@ -25,7 +25,9 @@ exported copy stays a finished file under `exports/` or the selected Views folde
     cache/landmarks/         # Landmarks' map data by source and tile, bounded by size (1 GB);
                              #   osm-pack/ holds what a country pack holds round each area:
                              #   its tagged things, and its whole map for Overpass queries;
-                             #   mlroads/ Meta's roads seen from space, a raw tile each
+                             #   mlroads/ Meta's roads seen from space, a raw tile each;
+                             #   roads/ a country pack's road book for the road sweep, and
+                             #   worldcover-overview/ WorldCover read at about 37 m for it
     cache/osm-packs/         # OpenStreetMap country packs (Geofabrik), a folder each, held
                              #   under 8 GB at opening, the oldest downloaded going first
     cache/road-detections/   # Microsoft's roads seen from space, a converted country each
@@ -142,6 +144,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
     .mapplates/   # map plates: the layout round the case's maps, and its preview
     .posts/       # posts from X or Bluesky a note draws: words, author, when; profile picture and video stills
     .landmarks/   # Landmarks searches: the photo's clues, the area, the best places found
+    .plugins/     # each plugin's own folder, made on its first ask: never in a bundle, gone with the case
     .trash/       # deleted artifacts grouped by delete action, in numbered slots
 ```
 

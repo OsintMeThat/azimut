@@ -21,6 +21,10 @@ the box and read as areas carrying its tags (a military zone, a forest drawn as 
 cuts is left out. Untagged ways with a node in the box are kept too (`members`): relations and an Overpass
 query's recursion (`osmarea.py`) need them.
 
+**A whole file, a block at a time.** `Blocks` lists where each block lies and reads one at will, for a
+reading that wants the ways before the nodes they name (`roadbook.py`): the file lists the nodes first, so
+the ways are found without opening them.
+
 **Refused.** A block, a header or a decompressed body past the format's own limits, a compression the
 format allows but Geofabrik never uses (lzma, zstd), a file that ends in the middle of a block, and any
 block that does not decode are refused as `PbfError`, never another error.
@@ -33,6 +37,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -147,24 +152,10 @@ def blobs(path: Path, progress: Callable[[int], None] | None = None) -> Iterator
     with path.open("rb") as handle:
         done = 0
         while True:
-            head = handle.read(4)
-            if not head:
+            said = _blob_header(handle)
+            if said is None:
                 return
-            if len(head) < 4:
-                raise PbfError("the file ends inside a block")
-            (size,) = struct.unpack(">I", head)
-            if not 0 < size <= HEADER_MAX:
-                raise PbfError("a block header past the format's size")
-            header = handle.read(size)
-            kind = ""
-            datasize = -1
-            for number, value, end in _fields(header):
-                if number == 1 and end >= 0:
-                    kind = header[value:end].decode("utf-8", "replace")
-                elif number == 3 and end < 0:
-                    datasize = value
-            if not 0 < datasize <= BLOB_MAX:
-                raise PbfError("a block past the format's size")
+            kind, size, datasize = said
             body = handle.read(datasize)
             if len(body) < datasize:
                 raise PbfError("the file ends inside a block")
@@ -172,6 +163,115 @@ def blobs(path: Path, progress: Callable[[int], None] | None = None) -> Iterator
             if progress is not None:
                 progress(done)
             yield kind, _unpack(body)
+
+
+def _blob_header(handle: BinaryIO) -> tuple[str, int, int] | None:
+    """The next block's kind, its header's size and its body's, the file left at the body; None at its end."""
+    head = handle.read(4)
+    if not head:
+        return None
+    if len(head) < 4:
+        raise PbfError("the file ends inside a block")
+    (size,) = struct.unpack(">I", head)
+    if not 0 < size <= HEADER_MAX:
+        raise PbfError("a block header past the format's size")
+    header = handle.read(size)
+    kind = ""
+    datasize = -1
+    for number, value, end in _fields(header):
+        if number == 1 and end >= 0:
+            kind = header[value:end].decode("utf-8", "replace")
+        elif number == 3 and end < 0:
+            datasize = value
+    if not 0 < datasize <= BLOB_MAX:
+        raise PbfError("a block past the format's size")
+    return kind, size, datasize
+
+
+#: What a block holds, in the order the file lists them.
+NODES, WAYS, RELATIONS = 0, 1, 2
+
+
+class Blocks:
+    """A file's data blocks by where they lie, each read at will. `first` says where the ways and the
+    relations start: the file is sorted by type (Geofabrik's are, and say so), so both are found by halving,
+    a dozen blocks opened. One that does not say it is sorted has every block opened once to check."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.places: list[tuple[int, int]] = []
+        size = path.stat().st_size
+        header: tuple[int, int] | None = None
+        with path.open("rb") as handle:
+            while (said := _blob_header(handle)) is not None:
+                kind, _size, datasize = said
+                at = handle.tell()
+                if at + datasize > size:
+                    raise PbfError("the file ends inside a block")
+                if kind == "OSMHeader":
+                    header = (at, datasize)
+                elif kind == "OSMData":
+                    self.places.append((at, datasize))
+                handle.seek(datasize, 1)
+        if header is None:
+            raise PbfError("a file with no header block")
+        with path.open("rb") as handle:
+            buf = _body(handle, header)
+            _check_header(buf)
+            features = {buf[value:end] for number, value, end in _fields(buf) if number == 5 and end >= 0}
+            self._held: dict[int, int] = {}
+            if b"Sort.Type_then_ID" not in features:
+                held = [self._kind(handle, i) for i in range(len(self.places))]
+                if held != sorted(held):
+                    raise PbfError("a file whose nodes, ways and relations are not in order")
+            self.first = {kind: self._halve(handle, kind) for kind in (WAYS, RELATIONS)}
+
+    def _kind(self, handle: BinaryIO, i: int) -> int:
+        """What a block holds first: its nodes, ways or relations."""
+        if i not in self._held:
+            buf = _body(handle, self.places[i])
+            self._held[i] = NODES
+            for number, value, end in _fields(buf):
+                if number == 2 and end >= 0:
+                    inside = next((n for n, _value, _end in _fields(buf, value, end)), 1)
+                    self._held[i] = {3: WAYS, 4: RELATIONS}.get(inside, NODES)
+                    break
+        return self._held[i]
+
+    def _halve(self, handle: BinaryIO, kind: int) -> int:
+        low, high = 0, len(self.places)
+        while low < high:
+            middle = (low + high) // 2
+            if self._kind(handle, middle) >= kind:
+                high = middle
+            else:
+                low = middle + 1
+        return low
+
+    def span(self, kind: int) -> range:
+        """The blocks holding nodes, ways or relations."""
+        ways, relations = self.first[WAYS], self.first[RELATIONS]
+        return {NODES: range(0, ways), WAYS: range(ways, relations),
+                RELATIONS: range(relations, len(self.places))}[kind]
+
+    def bytes_of(self, kind: int) -> int:
+        """What those blocks weigh in the file: how long reading them takes, beside the others."""
+        return sum(self.places[i][1] for i in self.span(kind))
+
+    def read(self, kind: int) -> Iterator[tuple[int, bytes]]:
+        """Each block holding a kind, decompressed, with its weight in the file."""
+        with self.path.open("rb") as handle:
+            for i in self.span(kind):
+                yield self.places[i][1], _body(handle, self.places[i])
+
+
+def _body(handle: BinaryIO, place: tuple[int, int]) -> bytes:
+    at, size = place
+    handle.seek(at)
+    body = handle.read(size)
+    if len(body) < size:
+        raise PbfError("the file ends inside a block")
+    return _unpack(body)
 
 
 def _unpack(blob: bytes) -> bytes:
@@ -359,6 +459,55 @@ def _check_header(buf: bytes) -> None:
                 raise PbfError(f"a file needing {feature}, which this reader does not take")
 
 
+def plain_node(buf: bytes, start: int, end: int, block: _Block) -> tuple[int, float, float, list[int], list[int]]:
+    """A node written on its own: its id, its (lat, lon) and the indexes of its tags' keys and values."""
+    ident = lat_raw = lon_raw = 0
+    keys: list[int] = []
+    values: list[int] = []
+    for number, value, stop in _fields(buf, start, end):
+        if number == 1 and stop < 0:
+            ident = (value >> 1) ^ -(value & 1)
+        elif number == 8 and stop < 0:
+            lat_raw = (value >> 1) ^ -(value & 1)
+        elif number == 9 and stop < 0:
+            lon_raw = (value >> 1) ^ -(value & 1)
+        elif number == 2 and stop >= 0:
+            keys = _small(buf, value, stop)
+        elif number == 3 and stop >= 0:
+            values = _small(buf, value, stop)
+    lat = (block.lat_offset + block.granularity * lat_raw) * 1e-9
+    lon = (block.lon_offset + block.granularity * lon_raw) * 1e-9
+    return ident, lat, lon, keys, values
+
+
+def dense_parts(buf: bytes, start: int, end: int) -> dict[int, tuple[int, int]]:
+    """Where a dense group's columns lie: 1 the ids, 8 and 9 the places, 10 the tags."""
+    return {number: (value, stop) for number, value, stop in _fields(buf, start, end) if stop >= 0}
+
+
+def dense_ids(buf: bytes, parts: dict[int, tuple[int, int]]) -> np.ndarray:
+    return np.cumsum(zigzag(varints(buf[slice(*parts[1])])))
+
+
+def dense_places(buf: bytes, parts: dict[int, tuple[int, int]], block: _Block,
+                 count: int) -> tuple[np.ndarray, np.ndarray]:
+    """The (lat, lon) of a dense group's nodes, degrees."""
+    lat = (block.lat_offset + block.granularity * np.cumsum(zigzag(varints(buf[slice(*parts.get(8, (0, 0)))])))) * 1e-9
+    lon = (block.lon_offset + block.granularity * np.cumsum(zigzag(varints(buf[slice(*parts.get(9, (0, 0)))])))) * 1e-9
+    if not (count == len(lat) == len(lon)):
+        raise PbfError("dense nodes whose columns differ in length")
+    return lat, lon
+
+
+def dense_tags(buf: bytes, parts: dict[int, tuple[int, int]], count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A dense group's tags as one run of key and value indexes, and where each node's start and stop in it."""
+    pairs = varints(buf[slice(*parts[10])]).astype(np.int64)
+    stops = np.flatnonzero(pairs == 0)  # each node's list ends with a 0
+    if len(stops) != count:
+        raise PbfError("dense nodes whose tags do not line up")
+    return pairs, np.concatenate([[0], stops[:-1] + 1]), stops
+
+
 class _Nodes:
     """The nodes of the widened box as the file goes by, a block at a time: ids, places in 1e-7 degrees and
     whether each is inside the box itself, capped at `most`."""
@@ -388,25 +537,15 @@ class _Nodes:
 
     def dense(self, buf: bytes, start: int, end: int, block: _Block, keep: Callable[[Tags], Tags], found: Found,
               most: int) -> None:
-        parts: dict[int, tuple[int, int]] = {}
-        for number, value, stop in _fields(buf, start, end):
-            if stop >= 0:
-                parts[number] = (value, stop)
+        parts = dense_parts(buf, start, end)
         if 1 not in parts:
             return
-        node = np.cumsum(zigzag(varints(buf[slice(*parts[1])])))
-        lat = (block.lat_offset + block.granularity * np.cumsum(zigzag(varints(buf[slice(*parts.get(8, (0, 0)))])))) * 1e-9
-        lon = (block.lon_offset + block.granularity * np.cumsum(zigzag(varints(buf[slice(*parts.get(9, (0, 0)))])))) * 1e-9
-        if not (len(node) == len(lat) == len(lon)):
-            raise PbfError("dense nodes whose columns differ in length")
+        node = dense_ids(buf, parts)
+        lat, lon = dense_places(buf, parts, block, len(node))
         box_in = self._keep(node, lat, lon)
         if not box_in.any() or 10 not in parts:
             return
-        pairs = varints(buf[slice(*parts[10])]).astype(np.int64)
-        stops = np.flatnonzero(pairs == 0)  # each node's list ends with a 0
-        if len(stops) != len(node):
-            raise PbfError("dense nodes whose tags do not line up")
-        begins = np.concatenate([[0], stops[:-1] + 1])
+        pairs, begins, stops = dense_tags(buf, parts, len(node))
         strings = block.strings
         for i in np.flatnonzero(box_in & (stops > begins)):
             if found.things >= most:
@@ -419,22 +558,7 @@ class _Nodes:
 
     def plain(self, buf: bytes, start: int, end: int, block: _Block, keep: Callable[[Tags], Tags], found: Found,
               most: int) -> None:
-        ident = lat_raw = lon_raw = 0
-        keys: list[int] = []
-        values: list[int] = []
-        for number, value, stop in _fields(buf, start, end):
-            if number == 1 and stop < 0:
-                ident = (value >> 1) ^ -(value & 1)
-            elif number == 8 and stop < 0:
-                lat_raw = (value >> 1) ^ -(value & 1)
-            elif number == 9 and stop < 0:
-                lon_raw = (value >> 1) ^ -(value & 1)
-            elif number == 2 and stop >= 0:
-                keys = _small(buf, value, stop)
-            elif number == 3 and stop >= 0:
-                values = _small(buf, value, stop)
-        lat = (block.lat_offset + block.granularity * lat_raw) * 1e-9
-        lon = (block.lon_offset + block.granularity * lon_raw) * 1e-9
+        ident, lat, lon, keys, values = plain_node(buf, start, end, block)
         inside = self._keep(np.array([ident], dtype=np.int64), np.array([lat]), np.array([lon]))
         if not inside[0] or not keys:
             return
@@ -509,6 +633,21 @@ def _way_parts(buf: bytes, start: int, end: int) -> tuple[int, int, int, int, in
     return ident, ks, ke, vs, ve, rs, re_
 
 
+def references(buf: bytes, spans: list[tuple[int, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The node ids several ways list, decoded at once: the ids one way after the other, where each way's
+    start among them, and how many it has. `spans` holds where each way's packed references lie, none empty."""
+    joined = b"".join(buf[start:end] for start, end in spans)
+    deltas = zigzag(varints(joined))
+    # each way's references run from one of its bytes ending a number to the next way's
+    ends_at = np.cumsum([end - start for start, end in spans])
+    last = np.flatnonzero(np.frombuffer(joined, dtype=np.uint8) < 0x80)
+    counts = np.diff(np.concatenate([[0], np.searchsorted(last, ends_at - 1, side="right")]))
+    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    running = np.cumsum(deltas)
+    before = np.where(starts > 0, running[np.maximum(starts - 1, 0)], 0)
+    return running - np.repeat(before, counts), starts, counts
+
+
 def _ways(buf: bytes, ways: list[tuple[int, int]], block: _Block, inner: np.ndarray,
           keep: Callable[[Tags], Tags], found: Found, most: int, refs_most: int) -> None:
     """A group's ways: their node references decoded at once, and those with a node inside the box kept, the
@@ -519,16 +658,7 @@ def _ways(buf: bytes, ways: list[tuple[int, int]], block: _Block, inner: np.ndar
     referring = [part for part in parts if part[6] > part[5]]
     if not referring:
         return
-    joined = b"".join(buf[part[5]:part[6]] for part in referring)
-    deltas = zigzag(varints(joined))
-    # each way's references run from one of its bytes ending a number to the next way's
-    ends_at = np.cumsum([part[6] - part[5] for part in referring])
-    last = np.flatnonzero(np.frombuffer(joined, dtype=np.uint8) < 0x80)
-    counts = np.diff(np.concatenate([[0], np.searchsorted(last, ends_at - 1, side="right")]))
-    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
-    running = np.cumsum(deltas)
-    before = np.where(starts > 0, running[np.maximum(starts - 1, 0)], 0)
-    nodes = running - np.repeat(before, counts)
+    nodes, starts, counts = references(buf, [(part[5], part[6]) for part in referring])
     at = np.minimum(np.searchsorted(inner, nodes), len(inner) - 1)
     hit = inner[at] == nodes
     some = np.zeros(len(referring), dtype=bool)

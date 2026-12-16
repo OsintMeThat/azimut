@@ -1537,12 +1537,13 @@ def _lane_run(job: tuple[list[Job], str]) -> list[dict[str, Any]]:
     return _warm_run(jobs, stage, _LANE["trace"], _LANE["plan"], _LANE["sampler"])
 
 
-def _lanes(lanes: int, plan: Plan, trace: Trace) -> ProcessPoolExecutor:
-    """Processes for a search, started the way every system can (spawn), told where tiles come from."""
+def _lanes(lanes: int, plan: Plan, trace: Trace, fetch: Any = None) -> ProcessPoolExecutor:
+    """Processes for a search, started the way every system can (spawn), told where tiles come from: `fetch`, or
+    the source this process reads."""
     import multiprocessing
     import pickle
 
-    fetch: Any = terrain.tile
+    fetch = fetch or terrain.tile
     try:
         pickle.dumps(fetch)
     except Exception:  # a source only this process knows: the processes read the usual one

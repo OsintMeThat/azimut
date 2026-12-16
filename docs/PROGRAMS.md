@@ -15,7 +15,9 @@ it again, once for a burst. A POST that only reads (one ending in `render-previe
 `auto-stitch` or `panorama-frames`) says nothing, apart from a comparison's `preview`
 and a Horizon search's `check`, which write. Nor does one that answers
 a question about the case (`entities/redirects`, `catalog/events`, `scenes/ties`, a
-sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions. A download (`POST .../media/download`)
+sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions,
+or only computes (`horizon/finds/try`, `horizon/finds/rank` with its `estimate` and its
+`cancel`, `inspect/measure-scene`). A download (`POST .../media/download`)
 says so again when its job has filed the file.
 
 ## Features in `/api/health`
@@ -97,6 +99,172 @@ the import does not hold comes back in `left`, with its reason. "It changed whil
 landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.
 
+## Geolocating a video
+
+Four routes a program drives to find where a video was filmed. They rank and measure;
+none says a place is found, and none returns a probability. A thing absent from the map
+(a pole nobody tagged, a house nobody drew) never rules a place out: it is said
+`unknown`. Nothing is kept in the case, so none of them puts `changed` on the bus.
+
+The usual chain: sweep a province for road pieces like the scene's, rank the best by the
+skyline, measure the scene's things from the video, and hold that layout against the
+ground at the best place.
+
+A sweep, a rank and a measure share one gate: while one runs, another answers 409
+naming it. A sweep and a rank are jobs held in memory: an app restart loses them, and
+their id then answers 404.
+
+### Road sweep
+
+`road-sweep`. Every road OpenStreetMap draws in a large area, cut into pieces 100 m
+apart, each read against a scene.
+
+- `POST /api/landmarks/sweep/estimate` and `POST /api/landmarks/sweep` take
+  `{area: [[lat, lon], …], scene, limit?: 1..300 (50), download?}`.
+- The estimate answers from the disk alone, unless `check: true` asks it to read
+  Geofabrik's list and the size of every pack the area may need first. It names the
+  packs on the disk (`read` once their road book is made) and those to download
+  (`packs_to_download`), what a download would bring (`download_mb`, `hosts`), about how
+  long (`seconds`, the reading of packs and things, the chunks and `limit` counted), and
+  `refused` with the reason when the sweep cannot run as asked. Once every pack is read,
+  the terrain and WorldCover are counted only where the sweep reads them, by the roads.
+- `download` says what the sweep may fetch: `false`, nothing; `true`, the terrain,
+  WorldCover and Overture but no pack; `{packs: [...]}`, those too and the packs the
+  estimate named, the choice made again first and refused if it changed;
+  `{max_mb}`, the packs the area needs while they weigh that much at most.
+- The packs chosen cover only ground no pack on the disk covers: single countries and
+  their regions before an extract spanning several (Alps, DACH), then the deepest first,
+  then the smallest, 3 GiB each at most. No choice is made while a size Geofabrik should
+  give is missing: the estimate says which (`packs_unknown_size`). A pack is read once
+  into a road book under `cache/landmarks/roads/`, inside Landmarks' cache budget, and
+  the book goes when its pack is removed or replaced.
+- `POST /api/landmarks/sweep` answers `{id, status}`. `GET /api/landmarks/sweep/{id}`
+  answers `{id, status, progress, message?}`, `status` being `running`, `done`, `failed`
+  or `cancelled`, and once done `candidates`, `ties` and `coverage`. `POST .../{id}/cancel`
+  stops it at its next chunk.
+- `scene`, every field optional, one at least: `road: {surface: paved|unpaved|any,
+  shape: straight|bends|winding|any, length_m: 50..2000 (300)}`, `relief: {kind:
+  flat|rolling|hills|mountains|any, on: ridge|slope|valley|any}`, `buildings: {min, max,
+  within_m (150)}`, `trees: none|some|dense|any`, `water: {within_m (200)}`,
+  `things: [{tag, within_m}]`, a tag as Landmarks names it with a value
+  (`man_made=mast`; a key alone, `building=*`, is refused), 10 at most, read under one
+  budget for them all.
+- A candidate is `{lat, lon, road_bearing_deg, road, score, for, against, unknown,
+  road_class, elevation_m?, relief_m?}`, 1 km apart at least. `road` is the piece, 13
+  points at most. Places come as Landmarks ranks them: the fewest things against first,
+  then the most for; an unknown never lowers a place nor breaks a tie against it. `score`
+  says that order: the share of what was asked that fits (a near fit counted half) less
+  two for each thing against. `ties` counts the places read that score as well as the
+  first: a scene that says little leaves thousands.
+- `coverage` names the packs and their date, the km of road inside the area and the
+  places read, the packs still lacking, the terrain tiles and WorldCover blocks not on
+  the disk, whether Overture was read, each tag's things and whether its reading was
+  `cut`, and in `thin` each chunk where data was missing or buildings thinly mapped.
+
+| Asked | Read from | Counts against a place |
+|---|---|---|
+| surface | the road's `surface` or `tracktype`, else its class | when the map says it |
+| shape | the piece's length over its chord, its turns a 100 m | when the map draws it finely |
+| relief | Copernicus GLO-30 within 1.5 km: flat < 25 m, rolling < 100, hills < 400 | yes |
+| on | the ground within 400 m: ridge in its top quarter, valley in its bottom one, slope between | yes, but flat ground (under 8 m of rise) is unknown |
+| trees | ESA WorldCover 2021 within 150 m, at about 37 m (none < 10%, dense ≥ 50%) | yes |
+| buildings | OpenStreetMap, then Overture at the best places | only more than `max`; none mapped is unknown |
+| water, things | OpenStreetMap | never |
+
+The area is measured as it is swept: a ring crossing itself counts both its lobes. It is
+120,000 km² and 700 km across at the most.
+
+Measured on one machine, the downloads done before (a download brings about 1.1 MB a
+1,000 km² past the packs): 9,580 km² of Senegalese farmland in 5 s; 9,472 km² of forested
+hills by Grenoble (56,600 km of road, 597,000 places) in 6 s, and in 65 s at `limit` 300
+with two tags read and 722 Overture tiles counted; 46,500 km² of Mauritanian desert in
+7 s; 114,600 km² of Senegal and Gambia (130,200 km of road, 1.36 million places) in 37 s.
+The sweep held under 500 MB. Reading a 535 MB pack (Rhône-Alpes) into its road book took
+105 s under 450 MB, and three of its tags 16 s under 80 MB.
+
+What it can't tell: roads nobody mapped are not swept; a track drawn with a few nodes
+reads straighter than it is; the relief and the trees are read round the piece, not
+along the camera's view; a sweep ranks pieces of road, never the eye's height or heading.
+
+### Skyline rank
+
+`skyline-rank`. The places given, ranked by how much of a traced skyline the relief
+seen from each explains, as Horizon's Find scores its best places.
+
+- `POST /api/cases/{case_id}/horizon/finds/rank` takes what `.../finds/try` takes, with
+  `points: [[lat, lon], …]` (200 at most) in place of `at`, `around_m` (up to 2,000) to
+  also try six spots on a ring that far about each, `speed` as a search's, and
+  `download`.
+- It reads the terrain from the disk, and fetches the tiles it lacks only with
+  `download: true`. Without it, a place needing a tile the disk lacks is `unread`, and
+  says so. A level finer than the planet's never read is read as absent, as a 404 is.
+  `POST .../finds/rank/estimate` says which tiles a rank reads, how many are on the
+  disk, what fetching the rest weighs (`download_mb`, `hosts`), the heights it tries and
+  about how long it takes.
+- A drone's range (`who: {mode: "drone", low, high}`, 1 to 3,000 m over the ground) is
+  tried at heights 1.6 times apart at most, three at least and eight at most (`heights`
+  in the answer): what the relief shows under the eye goes by the height over the
+  distance, so 50 to 80 m changes it as much as 250 to 400 m.
+- It runs in at most four processes and half the machine's cores, unless `speed` is
+  `fastest`. With a sun said, the places stand within 300 km of each other: the sun is
+  read at their middle.
+- It answers `{id, status}`. `GET .../finds/rank/{id}` answers as the sweep does, and once
+  done `places` best first, each `{lat, lon, index, explained, heading_deg, hfov_deg,
+  tilt_deg, roll_deg, height_m, verdict, gap_deg, relief_m, ground_m, moved_m?}`,
+  `unread`, each place no eye could be read at with why, and `heights`.
+  `POST .../rank/{id}/cancel` stops it between two places.
+
+What it can't tell: `explained` is a share of the trace, not a probability; a skyline's
+best is flat, so a spot a few hundred metres off may explain a little more; relief at 30 m
+draws no near ridge finely; a flat skyline explains as well anywhere.
+
+### Positions measured from a video
+
+`measure-scene`. `POST /api/cases/{case_id}/inspect/measure-scene` takes `{path, things:
+[{name, seen: [{time, u, v}, …]}], lens?: {hfov_deg?, model?: pinhole|fisheye}, mask?:
+[[u0, v0, u1, v1], …]}`, `u` and `v` shares of the frame a player shows at `time`. Each
+thing is clicked at two moments at least, 12 moments in all. The frames are matched, the camera's motion
+solved and adjusted in one bundle adjustment, and the things laid out from above: `x`
+to the right, `y` ahead of the camera at its first moment, `z` over the ground, in the
+camera's height over the ground at that moment.
+
+It answers `{ok, reason?, things: [{name, x, y, z, spread, parallax_deg, click_px}],
+plane, reprojection_px, parallax_deg, lens_used, cameras, moments, points, stable_share,
+by_lens?, warnings}`. `spread` is one standard deviation in that unit. With no model
+said, both are tried and both given in `by_lens`, a warning saying when they disagree or
+place different moments or things; with no width said, it is fitted. Text burnt into
+the picture is left out, and the `mask` boxes are never read. Moments are read between
+two named ones that share too few points. It runs while the request waits, seconds to
+about 20 with neither the lens nor its width said, and answers 409 while another heavy
+job runs.
+
+`ok: false` says why: too few points matching, a camera that only turned or barely moved,
+a flat ground seen from two moments (two motions fit it), an answer that does not
+reproject, or one that moves, or loses a moment or a thing, when half the points are
+left out. A frame ffmpeg cannot read or one that takes too long answers 422.
+
+What it can't tell: where the scene is, its scale, or which way north lies; a thing
+seen from close moments has a long spread along the view; a lens not said is weakly told.
+
+### Held-out check in metres
+
+`fit-check`. `POST /api/geo/fit-check` takes `{pairs: [{name, scene: [x, y], ground: [lat,
+lon], use?: fit|check}], mirror?}`, 60 pairs at most. The scene's turn, scale and place are
+fitted on the `fit` pairs and the `check` ones predicted. With no `use` said each pair is
+held out in turn, and the side of the layout standing farthest from the rest as a group
+(`side`).
+
+It answers `{ok, reason?, held_out, fit: {scale, turn_deg, mirrored, residuals: [{name,
+m}]}, checked: [{name, m, predicted}], median_m, worst_m, side?, swaps: [{a, b, median_m,
+worst_m}], warnings}`. `swaps` runs the same test with two ground points exchanged, best
+first: a pairing that carries the place gets far worse exchanged. `turn_deg` is the
+bearing the scene's `y` runs along. `mirror` tries the scene flipped left to right too.
+Three fit pairs and one to check at least, not all on one line, within 50 km of each other.
+
+What it can't tell: with three or four pairs a wrong place can predict well; the
+warnings say when the misses are large beside the gap between neighbouring things, or
+when exchanging two things does as well.
+
 ## Plugins
 
 `plugins`. A plugin is a module Azimut loads once it is installed and switched on: its
@@ -116,7 +284,7 @@ A folder holding `plugin.json`:
 
 | Key | |
 |---|---|
-| `id` | 2 to 40 lowercase letters, digits or dashes, starting with a letter. The folder is named after it. |
+| `id` | 2 to 40 lowercase letters, digits or dashes, starting with a letter, and no name Windows reserves (`con`, `nul`, `com1`…). The folder is named after it. |
 | `name`, `version` | One line of 80 characters at most, and a version such as `1.0.0`. |
 | `api` | The plugin API it was written for. Any other is listed with the reason and never loaded. |
 | `description` | Optional, 300 characters at most. |
@@ -174,6 +342,7 @@ off a user's machine and marks the official ones, and is not DRM.
 | `host.router` | A FastAPI `APIRouter`. Its routes answer at `/api/plugins/<id>/…`, inside the app, behind the same Host/Origin and `Sec-Fetch-Site` guards as every route. |
 | `host.data_dir` | `.azimut/plugin-data/<id>/`, owner-only, created on first use. Kept when the plugin is replaced or removed. |
 | `host.read_secret(name)`, `host.write_secret(name, value)` | A key or a token in a 0600 file of the data folder, never in the settings or the backup. A name is 1 to 64 letters, digits, `-` or `_`; a value 64 KB at most. `None` reads as no secret, and writing `None` deletes it. |
+| `host.case_dir(case_id)` | `<case>/azimut/.plugins/<id>/`, created on first ask and hidden as the case's other dot-folders: the plugin's scripts, outputs and memory of that case. It goes with the case when the case is deleted, and stays when its entities are deleted or its Trash emptied; a scratch case holding one is never cleared away. No bundle or export carries it, since it may hold scripts. `ValueError` for a case that is not there, or a folder a link would take out of the case. |
 | `host.on_stop(fn)` | `fn()` runs each time the plugin stops: switched off, removed, replaced, left out of a workspace opened since, refused for a file changed, and when Azimut quits. The place to end the processes and threads it started, and the streams it holds open. On a Ctrl-C and on Install and restart it runs before Azimut waits for open responses, so a feed it ends there lets Azimut stop; the stops get 5 s, then Azimut stops without them. It may run more than once in a run, since a plugin switched on again is not registered again: start lazily, stop here. An error it raises is logged. |
 | `host.id`, `host.api_version`, `host.app_version` | |
 

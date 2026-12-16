@@ -80,7 +80,7 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from starlette.routing import BaseRoute, Mount, Router
 
-from . import __version__, config, pluginsign
+from . import __version__, config, layout, pluginsign
 from .engine import dirswap
 
 logger = logging.getLogger(__name__)
@@ -122,6 +122,14 @@ WINDOWS_RESERVED = re.compile(
     r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)(\..*)?$",
     re.IGNORECASE,
 )
+
+
+def valid_id(plugin_id: object) -> bool:
+    """Whether this is a plugin id: 2 to 40 lowercase letters, digits or dashes, starting with a letter, and no
+    name Windows reserves (`con`, `nul`, `com1`...), which no folder there can take."""
+    return isinstance(plugin_id, str) and bool(ID_PATTERN.match(plugin_id)) and not WINDOWS_RESERVED.match(plugin_id)
+
+
 #: What a zip that is damaged, or packed in a way `zipfile` cannot read, raises on a
 #: read: a CRC that fails, a broken deflate or LZMA stream, a method or an encryption
 #: it lacks, a member cut short.
@@ -214,6 +222,8 @@ def parse_manifest(raw: Any, *, pip: bool = False) -> Manifest:
         raise PluginError(
             "its id must be 2 to 40 lowercase letters, digits or dashes, starting with a letter"
         )
+    if not valid_id(plugin_id):
+        raise PluginError(f"its id {plugin_id!r} is a name Windows reserves, which no folder there can take")
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip() or len(name) > NAME_MAX or "\n" in name:
         raise PluginError(f"its name must be one line of {NAME_MAX} characters at most")
@@ -395,7 +405,7 @@ def _folder_plugins() -> list[Found]:
     return [
         _read_folder(entry)
         for entry in entries
-        if ID_PATTERN.match(entry.name) and entry.is_dir()
+        if valid_id(entry.name) and entry.is_dir()
     ]
 
 
@@ -413,7 +423,7 @@ def _pip_plugins() -> list[Found]:
         return []
     found = []
     for point in points:
-        if not ID_PATTERN.match(point.name):
+        if not valid_id(point.name):
             logger.warning("plugin entry point %r is not a plugin id, skipped", point.name)
             continue
         item = Found(id=point.name, source="pip", module=point.module)
@@ -464,6 +474,8 @@ class PluginHost:
       in a file readable by this user alone (0600) in ``data_dir``, never in the
       settings nor the backup. ``None`` reads as no secret, and writing ``None``
       deletes it.
+    - ``case_dir(case_id)``: a folder of the plugin's own inside a case, created on first ask: it lives and dies
+      with the case, and no bundle carries it.
     - ``on_stop(fn)``: ``fn()`` is called each time the plugin stops (`on_stop`).
     - ``id``, ``api_version``, ``app_version``.
 
@@ -501,6 +513,25 @@ class PluginHost:
         for directory in (path.parent, path):
             _owner_only(directory, 0o700)
         return path
+
+    def case_dir(self, case_id: str) -> Path:
+        """``<case>/azimut/.plugins/<id>/``, created on first ask: the plugin's scripts, outputs and memory of one
+        case. It goes with the case when the case is deleted, no bundle or export carries it, and deleting the
+        case's entities leaves it. ``ValueError`` for a case that is not there, or a folder that would lie
+        outside the case (a link pointing away)."""
+        from .workspace import Case, CaseError, ensure_dir
+
+        if not isinstance(case_id, str):
+            raise ValueError("a case id is a string")
+        try:
+            case = Case.locate(case_id)
+            folder = case.resolve_inside(layout.PLUGINS_DIR)
+            path = case.resolve_inside(f"{layout.PLUGINS_DIR}/{self.id}")
+        except CaseError as exc:
+            raise ValueError(f"no folder for this plugin in case {case_id!r}: {exc}") from exc
+        if path.parent != folder or folder != layout.plugins_dir(case.path).resolve():
+            raise ValueError("a plugin's folder stays inside the case")
+        return ensure_dir(path)
 
     def _secret_path(self, name: str) -> Path:
         if not isinstance(name, str) or not SECRET_NAME.match(name):
@@ -951,7 +982,7 @@ def enabled_ids() -> list[str]:
     raw = config.load_settings().get("plugins_enabled")
     if not isinstance(raw, list):
         return []
-    return [item for item in raw if isinstance(item, str) and ID_PATTERN.match(item)]
+    return [item for item in raw if valid_id(item)]
 
 
 def _set_enabled(plugin_id: str, on: bool) -> None:

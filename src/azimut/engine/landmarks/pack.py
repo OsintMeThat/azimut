@@ -706,6 +706,9 @@ def _download(job: _Download, region: Region) -> None:
             "outline": [[np.round(ring, 5).tolist() for ring in polygon] for polygon in region.polygons],
         }), "utf-8")
         dirswap.swap_in(staging, _folder(job.ident))
+        from . import roadbook  # it reads this module
+
+        roadbook.forget(job.ident, keep_md5=checksum)  # what the sweep read of the copy replaced
         with _lock:
             job.state = "done"
     except InterruptedError:
@@ -766,6 +769,9 @@ def remove(pack_id: str) -> dict[str, Any]:
     if folder.is_dir():
         freed = sum(f.stat().st_size for f in folder.iterdir() if f.is_file())
         dirswap.discard(folder)
+    from . import roadbook  # it reads this module
+
+    roadbook.forget(pack_id)
     return {**pack_state(pack_id), "freed_mb": round(freed / 1e6, 1) if meta else 0.0}
 
 

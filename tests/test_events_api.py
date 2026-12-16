@@ -439,6 +439,12 @@ def test_which_requests_are_a_programs_write():
     assert named(scope("POST", "/api/cases/c1/notes/n1/pieces")) == "c1"
     assert named(scope("POST", "/api/cases/c1/sheets/s1/points")) is None
     assert named(scope("PUT", "/api/cases/c1/landmarks/overview")) == "c1"
+    # the computing routes a program drives keep nothing in the case; a search named "rank" still writes
+    assert named(scope("POST", "/api/cases/c1/horizon/finds/try")) is None
+    assert named(scope("POST", "/api/cases/c1/horizon/finds/rank")) is None
+    assert named(scope("POST", "/api/cases/c1/horizon/finds/rank/0123456789ab/cancel")) is None
+    assert named(scope("POST", "/api/cases/c1/horizon/finds/rank/cancel")) == "c1"
+    assert named(scope("POST", "/api/cases/c1/inspect/measure-scene")) is None
 
 
 def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
@@ -455,6 +461,10 @@ def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
         "bundle/reveal",
         "catalog/events",
         "entities/redirects",
+        "horizon/finds/rank",
+        "horizon/finds/rank/estimate",
+        "horizon/finds/rank/{rank}/cancel",
+        "horizon/finds/try",
         "notes/figure",
         "notes/infographic",
         "notes/pdf/diagrams",
@@ -467,6 +477,7 @@ def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
         "entities/missing",
         "inspect/analyze",
         "inspect/auto-stitch",
+        "inspect/measure-scene",
         "inspect/overview",
         "inspect/panorama-frames",
         "inspect/render-preview",

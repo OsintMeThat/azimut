@@ -221,6 +221,14 @@ NO_FILES: dict[str, str] = {
 }
 
 
+#: Folders of a case that no entity owns, and what becomes of them. Deleting every entity leaves them; their
+#: owner empties them, and they go with the case when it is deleted. The bundle leaves each out
+#: (`bundles.NOT_BUNDLED`).
+UNOWNED: dict[str, str] = {
+    layout.PLUGINS_DIR: "a plugin's own folder in the case (`PluginHost.case_dir`): its scripts, outputs and memory",
+}
+
+
 def declares(type_: str) -> bool:
     """Whether this entity type has decided what it owns on disk."""
     return type_ in KINDS or type_ in NO_FILES

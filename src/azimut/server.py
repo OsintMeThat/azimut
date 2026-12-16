@@ -31,9 +31,13 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: what each one offers.
 FEATURES = (
     "capture-locate-option",
+    "fit-check",
+    "measure-scene",
     "osa-export",
     "osa-import",
     "plugins",
+    "road-sweep",
+    "skyline-rank",
     "tiles-no-climb",
 )
 
@@ -252,6 +256,10 @@ class ProgramWrites:
         ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
         ("notes", "figure"), ("notes", "infographic"),
         ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
+        # computing only, nothing kept in the case (docs/PROGRAMS.md)
+        ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
+        ("horizon", "finds", "rank", "*", "cancel"),
+        ("inspect", "measure-scene"),
     )
 
     def __init__(self, app: ASGIApp) -> None:
@@ -524,6 +532,12 @@ def create_app() -> FastAPI:
     from .api import landmarks_pattern  # places ranked by the things round them, no camera
 
     app.include_router(landmarks_pattern.router)
+    from .api import landmarks_sweep  # every road of a province read against a scene, on a program's ask
+
+    app.include_router(landmarks_sweep.router)
+    from .api import fitcheck  # a measured layout held against the ground, in metres
+
+    app.include_router(fitcheck.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)

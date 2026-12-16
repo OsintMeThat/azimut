@@ -1342,6 +1342,22 @@ def test_a_point_already_on_the_map_stays_when_saved_unchecked(client):
     assert [lk["to"] for lk in _depicts(cid)] == [place["id"]]
 
 
+def test_an_unchecked_point_on_a_place_filed_by_something_else_states_nothing(client, sat_tiles):
+    """A draft saved unchecked (a program's, the composer's "Later") at a place a pin filed: stating that place
+    joined the picture and the capture to it as confirmed, so a guess read as the analyst's geolocation."""
+    cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
+    pin = client.post(f"/api/cases/{cid}/entities", json={
+        "type": "place", "label": "Viewpoint", "attrs": {"lat": 50.4501, "lon": 30.5234}}).json()
+    cap = _sat(client, cid, 50.4501, 30.5234)
+    _save(client, cid, "Draft", _with_coords(None, {"lat": 50.4501, "lon": 30.5234, "proposed": True}, cap["path"]))
+    assert _depicts(cid) == []
+    assert [p["id"] for p in _places(cid)] == [(pin.get("entity") or pin)["id"]]
+
+    # checked, the same answer is the conclusion, on the place standing there
+    _save(client, cid, "Draft", _with_coords(None, {"lat": 50.4501, "lon": 30.5234}, cap["path"]))
+    assert {lk["to"] for lk in _depicts(cid)} == {(pin.get("entity") or pin)["id"]}
+
+
 def test_an_unchecked_point_reopens_unchecked(client):
     cid = client.post("/api/cases", json={"name": "Proofs"}).json()["id"]
     spec = _points(("64.1466, -21.9426", "", False), ("64.1502, -21.9350", "", False))

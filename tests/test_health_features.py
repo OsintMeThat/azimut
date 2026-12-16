@@ -16,7 +16,7 @@ from azimut import server
 
 #: Every announced feature, sorted, as `/api/health` answers it. Never drop a name a
 #: released MCP server may read.
-PINNED = ["capture-locate-option", "osa-export", "osa-import", "plugins", "tiles-no-climb"]
+PINNED = ["capture-locate-option", "fit-check", "measure-scene", "osa-export", "osa-import", "plugins", "road-sweep", "skyline-rank", "tiles-no-climb"]
 
 Spec = dict[str, Any]
 
@@ -48,6 +48,8 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
         "locate" in _body(spec, f"/api/cases/{{case_id}}/satellite/{route}")
         for route in CAPTURE_ROUTES
     ),
+    "fit-check": lambda spec: {"pairs", "mirror"} <= _body(spec, "/api/geo/fit-check"),
+    "measure-scene": lambda spec: {"path", "things", "lens", "mask"} <= _body(spec, "/api/cases/{case_id}/inspect/measure-scene"),
     "osa-export": lambda spec: {"proof", "author"} <= _query(spec, "/api/cases/{case_id}/osa")
     and "head" in spec["paths"]["/api/cases/{case_id}/osa/package"],
     "osa-import": lambda spec: "post" in spec["paths"]["/api/cases/{case_id}/osa-imports"]
@@ -55,6 +57,13 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
     "plugins": lambda spec: "get" in spec["paths"]["/api/plugins"]
     and "post" in spec["paths"]["/api/plugins/install"]
     and "post" in spec["paths"]["/api/plugins/{plugin_id}/enable"],
+    "road-sweep": lambda spec: {"area", "scene", "limit", "download"} <= _body(spec, "/api/landmarks/sweep")
+    and {"area", "scene"} <= _body(spec, "/api/landmarks/sweep/estimate")
+    and "get" in spec["paths"]["/api/landmarks/sweep/{sweep_id}"]
+    and "post" in spec["paths"]["/api/landmarks/sweep/{sweep_id}/cancel"],
+    "skyline-rank": lambda spec: {"points", "around_m", "trace", "who"} <= _body(spec, "/api/cases/{case_id}/horizon/finds/rank")
+    and "get" in spec["paths"]["/api/cases/{case_id}/horizon/finds/rank/{rank}"]
+    and "post" in spec["paths"]["/api/cases/{case_id}/horizon/finds/rank/{rank}/cancel"],
     "tiles-no-climb": lambda spec: "climb" in _query(spec, TILE),
 }
 

@@ -5274,7 +5274,7 @@ about. Typing the row or using the map checks it. **Save and To post walk every
 unchecked point through the map first**, one at a time: *Use this point* keeps or
 moves it and goes on to the next. *Later*, offered by Save only, saves the proof and
 keeps those points off the case map, where they would read as conclusions; a place
-already there stays. To post has no *Later*, since the post publishes the point.
+the proof already stated stays. To post has no *Later*, since the post publishes the point.
 **A save says what the proof just joined**, in one line under the header: *On the same
 site as 2 other geolocations · @BashaReport posted 3 other files here*, with **See in the
 graph**. It is read from the points and the addresses (`GET /entities/{id}/kin`), so it

@@ -2,6 +2,8 @@
 
 import threading
 
+import pytest
+
 from jobwait import WAIT
 from azimut import jobs
 
@@ -42,3 +44,52 @@ def test_get_reports_completion(monkeypatch):
         threading.Event().wait(0.01)
     assert job["status"] == "done"
     assert job["result"] == {"answer": 42}
+
+
+def test_one_heavy_job_at_a_time_asked_at_once_from_many_threads():
+    import threading
+    import time
+
+    release = threading.Event()
+    started: list[str] = []
+    refused: list[str] = []
+    barrier = threading.Barrier(8)
+
+    def work(set_progress, stopping):
+        release.wait(5)
+        return {"ok": True}
+
+    def ask(n: int) -> None:
+        barrier.wait()
+        try:
+            started.append(jobs.start_heavy("test-heavy", f"job {n}", work))
+        except jobs.Busy as exc:
+            refused.append(str(exc))
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(started) == 1 and len(refused) == 7
+    assert all(reason.endswith("is running: wait for it, or stop it.") for reason in refused)
+    with pytest.raises(jobs.Busy):
+        with jobs.heavy("a measure"):
+            pass
+    release.set()
+    deadline = time.monotonic() + 5
+    while jobs.get(started[0])["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    # given back once it ended, and after a failure too
+    with jobs.heavy("a measure"):
+        pass
+
+    def failing(set_progress, stopping):
+        raise ValueError("no")
+
+    failed = jobs.start_heavy("test-heavy", "a failing job", failing)
+    while jobs.get(failed)["status"] == "running":
+        time.sleep(0.01)
+    assert jobs.told(failed, "test-heavy")["status"] == "failed"
+    with jobs.heavy("a measure"):
+        pass

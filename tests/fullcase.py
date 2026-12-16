@@ -195,6 +195,11 @@ def build_full_case(
     case_id = client.post("/api/cases", json={"name": name}).json()["id"]
     full = FullCase(case_id=case_id)
 
+    # A plugin's own folder in the case: no entity owns it, and the bundle leaves it behind.
+    from azimut import plugins
+
+    (plugins.PluginHost("scout").case_dir(case_id) / "memory.md").write_text("Seen: a ridge.\n", encoding="utf-8")
+
     # Checklists are manifest metadata, with no graph entity or owned files.
     response = client.put(f"/api/cases/{case_id}/todos", json={
         "revision": 0,

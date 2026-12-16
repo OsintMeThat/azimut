@@ -874,3 +874,15 @@ def test_a_pip_plugin_must_be_a_package(client, tmp_path, monkeypatch):
     assert entry(client, "lone")["error"] == (
         "its module lone_module must be a package, a folder with __init__.py"
     )
+
+
+@pytest.mark.parametrize("plugin_id", ["con", "nul", "aux", "prn", "com1", "com0", "lpt9"])
+def test_an_id_windows_reserves_is_refused_at_install_and_at_load(plugin_id, tmp_workspace):
+    with pytest.raises(plugins.PluginError, match="Windows reserves"):
+        plugins.parse_manifest({"id": plugin_id, "name": "Reserved", "version": "1.0.0", "api": 1})
+    assert not plugins.valid_id(plugin_id)
+    assert plugins.valid_id("console") and plugins.valid_id("com-tools") and plugins.valid_id("lpt10")
+    from azimut import config
+
+    config.update_settings(lambda settings: settings.update(plugins_enabled=[plugin_id, "scout"]))
+    assert plugins.enabled_ids() == ["scout"]

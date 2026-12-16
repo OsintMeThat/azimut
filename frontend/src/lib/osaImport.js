@@ -84,14 +84,25 @@ export function fetchOsaPicture(caseId, scene, event, at, { post = api.post } = 
   });
 }
 
+/**
+ * The tool and the authors a geolocation names, the tool's name said once: an author named
+ * as its tool is (Scout signing for the tool `scout`) stands for it, in its own casing.
+ * `nameOf` reads an author's name.
+ */
+export function sourceOf(tool, authors = [], nameOf = (author) => author) {
+  const same = authors.find((author) => tool && String(nameOf(author) ?? '').trim().toLowerCase() === tool.toLowerCase());
+  if (!same) return { tool: tool || 'another tool', authors };
+  return { tool: String(nameOf(same)).trim(), authors: authors.filter((author) => author !== same) };
+}
+
 /** Who an imported geolocation comes from, as a scene row says it: "From ubi · analyst_a". */
 export function fromLine(imported) {
   const first = (imported ?? [])[0];
   if (!first) return '';
-  const authors = first.authors ?? [];
+  const { tool, authors } = sourceOf(first.tool, first.authors ?? []);
   const who = authors.length ? ` · ${authors[0]}${authors.length > 1 ? ` +${authors.length - 1}` : ''}` : '';
   const more = imported.length > 1 ? ` · ${imported.length} geolocations` : '';
-  return `From ${first.tool || 'another tool'}${who}${more}`;
+  return `From ${tool}${who}${more}`;
 }
 
 const ROLE_WORDS = { location: 'location', camera: 'camera', landmark: 'landmark', candidate: 'candidate' };

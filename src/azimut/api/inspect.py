@@ -7,19 +7,25 @@ the Proof Composer picker with zero extra plumbing). Long scans run as jobs.
 
 from __future__ import annotations
 
+import subprocess
 from typing import Annotated, Any, Literal
+
+import cv2
+import numpy as np
 
 from fastapi import APIRouter, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .. import jobs
+from .. import errors, jobs
 from .. import layout
 from ..engine import artifacts as artifact_engine
 from ..engine import geolocate
 from ..engine import inspect as inspect_engine
 from ..engine import inspectwork
+from ..engine import media as media_engine
 from ..engine import panorama as panorama_engine
+from ..engine import scenemeasure
 from ..engine import scenes as scenes_engine
 from ..workspace import CaseError
 from . import events
@@ -421,6 +427,96 @@ def panorama_frames(case_id: str, body: PanoramaFramesIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class SeenIn(BaseModel):
+    """Where a thing shows at a moment: `u` and `v` its place as shares of the frame's width and height."""
+
+    time: float = Field(ge=0, le=1e6, allow_inf_nan=False)
+    u: float = Field(ge=0, le=1, allow_inf_nan=False)
+    v: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class ThingIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    seen: list[SeenIn] = Field(min_length=2, max_length=scenemeasure.MOMENTS_MAX)
+
+    @model_validator(mode="after")
+    def _two_moments(self) -> ThingIn:
+        times = [round(one.time, 3) for one in self.seen]
+        if len(set(times)) != len(times):
+            raise ValueError(f"{self.name} is clicked twice at one moment")
+        return self
+
+
+class LensIn(BaseModel):
+    hfov_deg: float | None = Field(default=None, ge=scenemeasure.HFOV_RANGE[0], le=scenemeasure.HFOV_RANGE[1],
+                                   allow_inf_nan=False)
+    model: Literal["pinhole", "fisheye"] | None = None
+
+
+Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+
+class MeasureSceneIn(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    things: list[ThingIn] = Field(min_length=1, max_length=30)
+    lens: LensIn | None = None
+    #: Boxes never read, as shares of the frame: u0, v0, u1, v1 (burnt-in text, a logo).
+    mask: list[tuple[Share, Share, Share, Share]] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _bounded(self) -> MeasureSceneIn:
+        if len({thing.name for thing in self.things}) != len(self.things):
+            raise ValueError("two things share a name")
+        times = {round(one.time, 3) for thing in self.things for one in thing.seen}
+        if len(times) > scenemeasure.MOMENTS_MAX:
+            raise ValueError(f"name {scenemeasure.MOMENTS_MAX} moments at the most")
+        return self
+
+
+@router.post("/cases/{case_id}/inspect/measure-scene")
+def measure_scene(case_id: str, body: MeasureSceneIn) -> dict[str, Any]:
+    """Where the things clicked in a video stand, laid out from above in a unit of the scene's own
+    (`engine/scenemeasure.py`): `{ok, reason?, things, plane, reprojection_px, parallax_deg, lens_used, warnings}`.
+    Reads the video, keeps nothing. It shares the heavy gate with a sweep and a rank: 409 while one runs."""
+    case = get_case(case_id)
+    try:
+        path = case.resolve_inside(body.path)
+    except CaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if media_engine.media_kind(path.name) != "video" or not path.is_file():
+        raise HTTPException(status_code=422, detail="This is not a video of the case.")
+    if not media_engine.ffmpeg_available():
+        raise HTTPException(status_code=503, detail="ffmpeg is needed to read the video's frames.")
+    duration = float(inspect_engine.probe(case, body.path).get("duration") or 0)
+    late = [one.time for thing in body.things for one in thing.seen if duration and one.time > duration]
+    if late:
+        raise HTTPException(status_code=422, detail=f"The video ends at {duration:.2f} s, before {max(late):.2f} s.")
+    things = [(thing.name, [(one.time, one.u, one.v) for one in thing.seen]) for thing in body.things]
+    lens = body.lens or LensIn()
+    shown: dict[float, float] = {}
+
+    def frame(time: float) -> Any:
+        # the frame a player shows at that time, where the clicks were made: ffmpeg's seek alone gives the next
+        # one, and none at all inside an mp4's last frame
+        if time not in shown:
+            snapped = inspect_engine.frame_time_at(path, time)
+            shown[time] = time if snapped is None else snapped
+        return np.asarray(inspect_engine.extract_frame(path, shown[time]).convert("L"))
+
+    try:
+        with jobs.heavy("a scene measured from a video"):
+            first = frame(min(one.time for thing in body.things for one in thing.seen))
+            size = (int(first.shape[1]), int(first.shape[0]))
+            return scenemeasure.measure(frame, size, things, lens.model, lens.hfov_deg, body.mask)
+    except jobs.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=422, detail="Reading a frame of the video took too long.") from exc
+    except (RuntimeError, ValueError, OSError, cv2.error, np.linalg.LinAlgError) as exc:
+        # ffmpeg failing on a frame, or a frame the geometry cannot read: said, never a 500
+        raise HTTPException(status_code=422, detail=f"The scene could not be measured: {errors.explain(exc)}.") from exc
 
 
 @router.post("/cases/{case_id}/inspect/enhance-video")
