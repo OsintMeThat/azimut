@@ -27,6 +27,8 @@ Past the chain:
   post, the captures a scene to geolocate gathered: by media path;
 - a personal layer's marker following an entity or showing one in its card, the sheet a
   layer is made from, a sheet's link, vocabulary word or attached file: by entity id;
+- a library's shelves: each note shelved by hand, by entity id. A shelf following a folder
+  names none of the folder's notes, which stand on it because of where they were written;
 - a note's map (`::: map`, `engine/notes_maps.py`): the layers and the plate it draws
   by their records (the layer its card draws in among them), the ground and the
   close-ups under it and the proof a step of its own opens by entity id. Its period of
@@ -80,6 +82,7 @@ from . import horizon_finds, horizon_views, inspectwork, mapplates, maplayers, n
 from . import notes_infographic, notes_maps, sheets, socialposts
 from . import links as link_engine
 from .landmarks import searches as landmark_searches
+from . import libraries
 from . import urltitles
 
 if TYPE_CHECKING:
@@ -153,6 +156,12 @@ def _landmarks(data: dict[str, Any]) -> Iterator[Lean]:
     path = picture.get("path") if isinstance(picture, dict) else None
     if isinstance(path, str) and path:
         yield Lean(path, "reads the landmarks it shows")
+
+
+def _library(data: dict[str, Any]) -> Iterator[Lean]:
+    title = str(data.get("title") or libraries.FALLBACK)
+    for note_id in libraries.shelved(data):
+        yield Lean(note_id, f"shelves it in {title}")
 
 
 def _layer(data: dict[str, Any]) -> Iterator[Lean]:
@@ -233,6 +242,7 @@ _FOLDERS: tuple[tuple[str, str, Callable[[dict[str, Any]], Iterator[Lean]], str]
     (layout.HORIZON_DIR, "*.json", _view, horizon_views.TYPE),
     (f"{layout.HORIZON_DIR}/{layout.HORIZON_FINDS_DIR}", "*.json", _find, horizon_finds.TYPE),
     (layout.LANDMARKS_DIR, "*.json", _landmarks, landmark_searches.TYPE),
+    (layout.LIBRARIES_DIR, "*.json", _library, libraries.TYPE),
     (layout.LAYERS_DIR, "*.json", _layer, maplayers.ENTITY_TYPE),
     (f"proofs/{layout.META_DIR}", "*.json", _proof, "proof"),
     (layout.ANALYSIS_DIR, "followups-*.json", _routine, "analysis-follow-up"),

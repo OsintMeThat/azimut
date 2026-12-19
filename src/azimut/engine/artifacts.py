@@ -174,6 +174,8 @@ KINDS: dict[str, Kind] = {
     "horizon-find": Kind(path_attr="spec"),
     # A Landmarks search: its clues, area and best places in one file; the photo is media.
     "landmark-search": Kind(path_attr="spec"),
+    # Shelves of notes in a reading order: one file, naming the notes by id.
+    "library": Kind(path_attr="spec"),
     "analysis-zones": Kind(path_attr="spec"),
     "analysis-area": Kind(path_attr="spec"),
     "analysis-follow-up": Kind(path_attr="spec"),

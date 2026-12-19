@@ -104,6 +104,9 @@ class BulkBodyLimit:
         ("PUT", ("notes", "*"), "notes", "MAX_NOTE_BODY_BYTES"),
         # and the one that reads a note unsaved, for Post
         ("POST", ("notes", "*", "pieces"), "notes", "MAX_NOTE_BODY_BYTES"),
+        # a library, saved whole on each change made while arranging it
+        ("POST", ("libraries",), "libraries", "MAX_LIBRARY_BODY_BYTES"),
+        ("PUT", ("libraries", "*"), "libraries", "MAX_LIBRARY_BODY_BYTES"),
         # and the one that sends it to WordPress, with the diagrams the browser drew
         ("POST", ("notes", "*", "wordpress"), "notes", "MAX_PDF_BODY_BYTES"),
         # and the one that publishes its web folder to GitHub Pages
@@ -498,6 +501,9 @@ def create_app() -> FastAPI:
     app.include_router(notes.router)
     # Archive every link: the one note road that reaches the Internet Archive.
     app.include_router(notes_archive.router)
+    from .api import libraries  # the analyst's own orders to read the notes in, shelf by shelf
+
+    app.include_router(libraries.router)
     app.include_router(notes.fonts_router)
     app.include_router(plates.router)
     app.include_router(mapplates.router)

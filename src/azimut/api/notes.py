@@ -165,6 +165,8 @@ MAX_NOTE_BODY_BYTES = 8 * 1024 * 1024
 #: past any real case and still a bound on one request.
 MAX_READ_NOTES = 2000
 MAX_READ_BYTES = 512 * 1024
+#: How many records one row of the notes index says a note names, for the Read view's Cited by.
+MAX_INDEX_CITES = 1000
 MAX_SEARCH_RESULTS = 50
 
 #: A preview carries one unsaved note and the diagrams drawn for it: the note as a
@@ -357,6 +359,8 @@ class _Listed(NamedTuple):
     folder: str
     file: Path
     look: notelook.NoteLook | None
+    #: When the note was filed, "" for the case notes, which are born with the case.
+    created: str = ""
 
 
 def _notes_on_disk(case: Case) -> Iterator[_Listed]:
@@ -377,7 +381,8 @@ def _notes_on_disk(case: Case) -> Iterator[_Listed]:
             read += 1
             folder = str((entity.get("attrs") or {}).get("folder") or "")
             look = notelook.stored(case, str(entity["id"]), entity=entity)
-            yield _Listed(str(entity["id"]), str(entity.get("label") or "Note"), folder, file, look)
+            created = str((entity.get("provenance") or {}).get("at") or "")
+            yield _Listed(str(entity["id"]), str(entity.get("label") or "Note"), folder, file, look, created)
             if read >= MAX_READ_NOTES:
                 return
         cursor = page.get("next_cursor")
@@ -410,11 +415,14 @@ def notes_index(case_id: str) -> dict[str, Any]:
 
     Case notes come first and are always there, written or not. Each row carries
     what the card shows: the first words, how many words, the tasks left, what it
-    cites, and when its file last changed.
+    cites, and when its file last changed. The Read view takes the rest: when the note
+    was filed (a library's notes to file are those filed after it was made), its
+    headings for the contents and Go to, and the records it names, among them the
+    notes, which give each note what cites it.
     """
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, look in _notes_on_disk(case):
+    for note_id, title, folder, file, look, created in _notes_on_disk(case):
         text = _read_head(file)
         tasks = notetext.tasks(text)
         items.append({
@@ -422,6 +430,9 @@ def notes_index(case_id: str) -> dict[str, Any]:
             "title": title,
             "folder": folder,
             "updated_at": _modified(file),
+            "created_at": created or None,
+            "headings": notetext.headings(text),
+            "cites": notetext.mentioned_ids(text)[:MAX_INDEX_CITES],
             "excerpt": notetext.excerpt(text, title),
             "words": notetext.word_count(text),
             "tasks": {"open": sum(not task.done for task in tasks), "done": sum(task.done for task in tasks)},
@@ -467,7 +478,7 @@ def search_notes(case_id: str, q: str = "", limit: int = 20) -> dict[str, Any]:
     bound = max(1, min(limit, MAX_SEARCH_RESULTS))
     items: list[dict[str, Any]] = []
     total = 0
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         text = _read_head(file)
         hit = notetext.find(f"{title}\n{text}", q)
         if hit is None:
@@ -486,7 +497,7 @@ def note_citations(case_id: str, entity_id: str) -> dict[str, Any]:
     """The notes that name ``entity_id``, with the lines they name it in."""
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         if note_id == entity_id:
             continue
         lines = notetext.citations(_read_head(file), entity_id)
@@ -612,7 +623,7 @@ def note_tasks(case_id: str) -> dict[str, Any]:
     """The tasks still open in the case's notes, note by note."""
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         tasks = notetext.tasks(_read_head(file))
         open_tasks = [task for task in tasks if not task.done]
         if open_tasks:

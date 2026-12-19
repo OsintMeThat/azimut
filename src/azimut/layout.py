@@ -68,6 +68,8 @@ ANALYSIS_DIR = ".analysis"
 SEARCH_DIR = ".search"
 #: Landmarks searches: the photo's clues, the area and what the search found there.
 LANDMARKS_DIR = ".landmarks"
+#: Libraries: the analyst's own arrangements of the notes, shelf by shelf (`engine/libraries.py`).
+LIBRARIES_DIR = ".libraries"
 #: Posts from X or Bluesky kept for a note to draw: each one's words and who posted it,
 #: beside a folder holding its profile picture and its videos' stills.
 SOCIAL_POSTS_DIR = ".posts"
@@ -113,6 +115,7 @@ CASE_SUBDIRS = (
     MAPPLATE_DIR,
     SOCIAL_POSTS_DIR,
     LANDMARKS_DIR,
+    LIBRARIES_DIR,
 )
 
 #: Deleted artifacts wait here, hidden at the case root. Outside `CASE_SUBDIRS`
@@ -660,6 +663,11 @@ def horizon_work_rel() -> str:
 def landmark_search_rel(name: str) -> str:
     """A Landmarks search: the photo's clues, the area and what the search found there."""
     return f"{LANDMARKS_DIR}/{name}.json"
+
+
+def library_rel(stem: str) -> str:
+    """A library: its shelves and the notes on them, under a stem drawn once (`engine/libraries.py`)."""
+    return f"{LIBRARIES_DIR}/{stem}.json"
 
 
 def analysis_rel(kind: str, ident: str) -> str:
