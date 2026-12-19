@@ -88,6 +88,7 @@ class FullCase:
     horizon_find: str = ""  # a search for where the photo was taken, run to its end
     horizon_work: str = ""  # the work on Horizon's bench, kept so a reload brings it back
     landmark_search: str = ""  # a Landmarks search: the photo's clues, its area, the best places
+    library: str = ""  # a library: the note shelved by hand, and a shelf following its folder
     map_plate: str = ""  # a page laid out round a map of the case
     map_plate_thumb: str = ""  # its preview, which travels with it
     map_plate_figure: str = ""  # a page of it filed in the case for a note: media that names its plate
@@ -623,6 +624,18 @@ def build_full_case(
               "author": "Guest Writer", "author_image": photo_entity["id"]},
     )
     assert look.status_code == 200, look.text
+    # a library shelving the note by hand, and a shelf following the note's folder
+    library = client.post(
+        f"/api/cases/{case_id}/libraries",
+        json={"title": "For the team", "description": "What the team reads first.", "shelves": [
+            {"id": "start", "name": "Start here", "notes": [full.note_id]},
+            {"id": "sources", "name": "Sources", "colour": "#3fb6a8", "follows": "Sources/Telegram"},
+        ]},
+    )
+    assert library.status_code == 200, library.text
+    from azimut.workspace import Case
+
+    full.library = Case.open(case_id).get_entity(library.json()["id"])["attrs"]["spec"]
     case_look = client.put(f"/api/cases/{case_id}/notes/case/look", json={"style": "journal"})
     assert case_look.status_code == 200, case_look.text
     # a public HTML edition of it: the note keeps the text it printed, for What changed

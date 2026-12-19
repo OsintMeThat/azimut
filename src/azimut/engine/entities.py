@@ -614,7 +614,7 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
     EntityType("landmark-search", "Landmarks search", DOCUMENT, "viewCone", ANNEX,
                hint="the landmarks a photo shows, an area, and the places where the map has them"),
     # The analyst's own order to read the notes in: shelves of notes, never the notes themselves.
-    EntityType("library", "Library", DOCUMENT, "note", ANNEX,
+    EntityType("library", "Library", DOCUMENT, "library", ANNEX,
                hint="the case's notes on shelves, in the order they are read"),
     EntityType("analysis-zones", "Area group", DOCUMENT, "polygon", ANNEX,
                hint="an ordered group of case areas used in Detect"),

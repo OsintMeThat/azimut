@@ -203,7 +203,7 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
     }
     assert {
         full.map_plate, full.horizon_view, full.horizon_find, full.landmark_search, full.editable_layer,
-        full.note_edition,
+        full.note_edition, full.library,
     } <= carried
     # the proof pictures of an imported geolocation travel with the work keeping them
     osa_folder = full.osa_picture.rsplit("/", 1)[0]
