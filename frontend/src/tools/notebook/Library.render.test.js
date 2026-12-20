@@ -184,3 +184,26 @@ describe('the cards', () => {
     expect(onread).toHaveBeenCalled();
   });
 });
+
+describe('find in the note open', () => {
+  it('says which place shows of how many, steps with Enter and Shift+Enter, and closes on Escape', async () => {
+    const { default: FindBar } = await import('./FindBar.svelte');
+    const onnext = vi.fn();
+    const onprev = vi.fn();
+    const onclose = vi.fn();
+    const shown = put(FindBar, { query: 'harbour', count: 12, at: 2, onnext, onprev, onclose });
+    expect(shown.querySelector('.said').textContent).toBe('3 of 12');
+    const field = shown.querySelector('input');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect([onnext.mock.calls.length, onprev.mock.calls.length, onclose.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+
+  it('says None when the words are nowhere', async () => {
+    const { default: FindBar } = await import('./FindBar.svelte');
+    const shown = put(FindBar, { query: 'nowhere', count: 0, at: -1 });
+    expect(shown.querySelector('.said').textContent).toBe('None');
+    expect(shown.querySelector('[aria-label="Next match"]').disabled).toBe(true);
+  });
+});

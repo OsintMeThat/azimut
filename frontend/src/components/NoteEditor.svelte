@@ -88,6 +88,7 @@
   import Modal from './Modal.svelte';
   import SearchInput from './SearchInput.svelte';
   import { openInsertMenu } from '../lib/notes/liveMarkdown.js';
+  import { findIn } from '../lib/notes/find.js';
 
   let {
     doc,
@@ -372,6 +373,14 @@
   const api_ = {
     insert: (text, options) => arrive(text, options),
     jump: (line, options) => view && jumpToLine(view, line, options),
+    /** Every place the words stand in the note, accents and case aside (`lib/notes/find.js`): Ctrl+F. */
+    findAll: (words) => (view ? findIn(view.state.doc.toString(), words) : []),
+    /** A stretch selected and brought to the middle of the view, as a search shows what it found. */
+    reveal: (from, to) => {
+      if (!view) return;
+      const end = view.state.doc.length;
+      view.dispatch({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) }, effects: EditorView.scrollIntoView(Math.min(from, end), { y: 'center' }) });
+    },
     /** The line at the top of what shows, counted from 0, `below` pixels down: where Read opens the page. */
     topLine: (below = 0) => {
       if (!view) return 0;

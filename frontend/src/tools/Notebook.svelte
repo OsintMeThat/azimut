@@ -53,7 +53,7 @@
    * public edition, or of the stretch selected in it (`lib/notes/toPost.js`); nothing is
    * posted from here.
    */
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { fetchAllEntities } from '../lib/catalog.js';
   import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
@@ -98,6 +98,8 @@
   import NewLibraryDialog from './notebook/NewLibraryDialog.svelte';
   import ReadAside from './notebook/ReadAside.svelte';
   import ReadPage from './notebook/ReadPage.svelte';
+  import FindBar from './notebook/FindBar.svelte';
+  import { step } from '../lib/notes/find.js';
   import {
     FOLDERS, citedBy, clone, findShelf, folderPaths, foldersLibrary, headingsOf, newShelfId, notesByFolder, readingOrder, shelfIds,
     toFile, walk,
@@ -425,6 +427,85 @@
     const lib = library?.id;
     if (!id || !lib || !readMode || libraryPlace.last?.[lib] === id) return;
     untrack(() => keep({ last: { ...(libraryPlace.last ?? {}), [lib]: id } }));
+  });
+
+  // -- find in the note open (Ctrl+F), written or read ------------------------------
+
+  let finding = $state(false);
+  let findQuery = $state('');
+  let findBar = $state(null);
+  /** Write: the places found in the text. Read: how many the page holds. Which one shows. */
+  let findPlaces = $state([]);
+  let findCount = $state(0);
+  let findAt = $state(-1);
+  /** Read: the page's next answer is to a new search, which shows its first place. */
+  let findFresh = false;
+  const findTotal = $derived(readMode ? findCount : findPlaces.length);
+
+  function openFind() {
+    finding = true;
+    void tick().then(() => findBar?.focus());
+  }
+
+  function closeFind() {
+    finding = false;
+    findPlaces = [];
+    findCount = 0;
+    findAt = -1;
+    if (!readMode) editor?.focus();
+  }
+
+  function findStep(back = false) {
+    if (readMode) {
+      if (!findCount) return;
+      readView?.find(findQuery, { back });
+      findAt = step(findCount, findAt, back);
+      return;
+    }
+    findAt = step(findPlaces.length, findAt, back);
+    const place = findPlaces[findAt];
+    if (place) editor?.reveal(place.from, place.to);
+  }
+
+  // the words looked for again as they are typed, in the text written or the page read
+  $effect(() => {
+    if (!finding || !opened) return;
+    const words = findQuery.trim();
+    const reading = readMode;
+    void doc?.text;
+    untrack(() => {
+      findAt = -1;
+      if (reading) {
+        findPlaces = [];
+        findCount = 0;
+        if (words) { findFresh = true; readView?.find(words, { restart: true }); }
+        return;
+      }
+      findPlaces = words && editor ? editor.findAll(words) : [];
+      if (findPlaces.length) findStep(false);
+    });
+  });
+
+  function heardFound(count) {
+    findCount = count;
+    if (findFresh || !count) findAt = count ? 0 : -1;
+    findFresh = false;
+  }
+
+  function findKey(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'f') return;
+    if (uiState.tool !== 'notebook' || !opened || !doc || template) return;
+    event.preventDefault();
+    openFind();
+  }
+  $effect(() => {
+    window.addEventListener('keydown', findKey, true);
+    return () => window.removeEventListener('keydown', findKey, true);
+  });
+  // a note opened or the space crossed: the search starts over there
+  $effect(() => {
+    void openId; void readMode;
+    untrack(() => { if (finding) { findPlaces = []; findCount = 0; findAt = -1; } });
   });
 
   // a line asked for while reading (a search hit, Go to) opens the page there
@@ -1322,9 +1403,13 @@
         {#if doc.loaded && look}
           <ReadPage bind:this={readView} {caseId} note={openId} title={titles.get(openId) ?? noteEntity?.label ?? 'Note'} text={doc.text} {look}
             line={readGo} onat={(line) => (readAt = line)} onnote={(id) => readNote(id)}
-            online={(line) => { readAt = line; setRead(false); }} />
+            online={(line) => { readAt = line; setRead(false); }} onfind={openFind} onfound={heardFound} />
         {:else}
           <div class="read-wait"><p>{doc.error ? `Could not open this note: ${doc.error}` : 'Opening the note…'}</p></div>
+        {/if}
+        {#if finding}
+          <FindBar bind:this={findBar} bind:query={findQuery} count={findTotal} at={findAt} onnext={() => findStep(false)}
+            onprev={() => findStep(true)} onclose={closeFind} />
         {/if}
         <ReadAside shelf={noteShelf} position={noteShelfIds.indexOf(openId) + 1} of={noteShelfIds.length} {headings} {activeLine} {titles}
           previous={orderAt > 0 ? order[orderAt - 1] : null} next={orderAt >= 0 && orderAt < order.length - 1 ? order[orderAt + 1] : null}
@@ -1377,6 +1462,10 @@
           <Icon name="more" size={15} /></button>
       </header>
       <div class="body" class:split={pageMode || builder}>
+        {#if finding}
+          <FindBar bind:this={findBar} bind:query={findQuery} count={findTotal} at={findAt} onnext={() => findStep(false)}
+            onprev={() => findStep(true)} onclose={closeFind} />
+        {/if}
         <div class="writing">
           {#key doc}
             <NoteEditor {doc} {caseId} entities={graphEntities} redirects={referenceRedirects} where="notebook" notes={rows}
@@ -1753,7 +1842,7 @@
   .status.error { color: var(--danger); }
   .spacer { flex: 1; }
   .notebook { --read-serif: Charter, 'Bitstream Charter', 'Iowan Old Style', 'Source Serif 4', 'Source Serif Pro', 'Noto Serif', Georgia, serif; }
-  .body { flex: 1; min-height: 0; display: flex; flex-direction: row; }
+  .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: row; }
   .home-bar :global(.status) { margin-left: 4px; }
   .read-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; color: var(--text-1); }
   .read-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

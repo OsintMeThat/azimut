@@ -238,3 +238,22 @@ def test_headings_are_said_as_read_and_bounded():
     assert found[0] == {"level": 1, "line": 0, "text": "A bold name"}
     assert len(found) == notetext.MAX_HEADINGS
     assert notetext.headings("#### Too deep\n#nospace\n") == []
+
+
+def test_titles_order_as_the_notebook_orders_them():
+    titles = ["10. Pêche", "9. Vins", "02. Qui est qui", "Écarts", "ecarts B", "1. Identité"]
+    assert sorted(titles, key=libraries.title_key) == ["1. Identité", "02. Qui est qui", "9. Vins", "10. Pêche", "Écarts", "ecarts B"]
+
+
+def test_a_page_read_in_the_app_links_the_notes_it_cites_and_only_when_asked(client):
+    cid = _case(client)
+    cited = _note(client, cid, "Identity")
+    text = f"# Lead\n\nSee [[entity:{cited}|the identity sheet]].\n"
+    note = _note(client, cid, "Lead", content=text)
+    asked = {"note": note, "title": "Lead", "text": text, "look": None, "diagrams": {}, "edition": "internal"}
+    plain = client.post(f"/api/cases/{cid}/notes/html/preview", json=asked)
+    assert plain.status_code == 200, plain.text
+    assert "#azimut-note=" not in plain.text
+    linked = client.post(f"/api/cases/{cid}/notes/html/preview", json={**asked, "note_links": True})
+    assert f'href="#azimut-note={cited}"' in linked.text
+    assert "the identity sheet</a>" in linked.text

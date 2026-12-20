@@ -40,9 +40,17 @@
       + `for(var i=0;i<all.length;i++){var n=Number(all[i].getAttribute('data-line'));if(n<=want&&!still(all[i]))hit=all[i];else if(n>want)break;}`
       + `back=null;held=false;if(hit){window.scrollTo({top:Math.max(0,hit.getBoundingClientRect().top+scrollY-12),behavior:'instant'});}`
       + `else window.scrollTo({top:0,behavior:'instant'});mark();parent.postMessage({azimutPage:Math.round(scrollY),azimutAt:read()},'*');});`
+      // Ctrl+F in the page opens the app's search; a search is the browser's own find, from where it is
+      + `addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='f'||e.key==='F')){e.preventDefault();`
+      + `parent.postMessage({azimutFindOpen:true},'*');}},true);`
+      + `addEventListener('message',function(e){if(e.source!==parent||!e.data||!e.data.azimutFind)return;var q=String(e.data.azimutFind.q||'').slice(0,200);`
+      + `var n=0;if(q){var hay=(document.body.innerText||'').toLowerCase(),w=q.toLowerCase(),i=hay.indexOf(w);while(i>=0&&n<5000){n++;i=hay.indexOf(w,i+w.length);}}`
+      + `if(e.data.azimutFind.restart){var s=getSelection();if(s)s.removeAllRanges();}`
+      + `var hit=n&&window.find?window.find(q,false,!!e.data.azimutFind.back,true,false,false,false):false;`
+      + `parent.postMessage({azimutFound:{count:n,hit:!!hit}},'*');});`
       // a link to another note of the case is followed in the app, never as an address
-      + `addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[data-note]'):null;`
-      + `if(!a)return;e.preventDefault();parent.postMessage({azimutNote:String(a.getAttribute('data-note')).slice(0,64)},'*');});`
+      + `addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href^="#azimut-note="]'):null;`
+      + `if(!a)return;e.preventDefault();parent.postMessage({azimutNote:String(a.getAttribute('href')).slice(13,77)},'*');});`
       // a double-click says the note's line the element comes from, and the word it took, as a TeX viewer does
       + `addEventListener('dblclick',function(e){var n=e.target&&e.target.closest?e.target.closest('[data-line]'):null;if(!n)return;`
       + `var w=String(getSelection?getSelection():'').trim().slice(0,80);`
@@ -88,7 +96,9 @@
    */
   import { onDestroy, untrack } from 'svelte';
 
-  let { html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null, onshown = null } = $props();
+  let {
+    html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null, onshown = null, onfind = null, onfound = null,
+  } = $props();
 
   let frames = $state([{ doc: '', ticket: 0 }, { doc: '', ticket: 0 }]);
   let shown = $state(0);
@@ -121,6 +131,11 @@
     shown = index;
     onshown?.();
     if (wanted !== null) goLine(wanted);
+  }
+
+  /** Find the words in the page shown, the next place (or the one before, `back`); `restart` starts from its top. */
+  export function find(words, { back = false, restart = false } = {}) {
+    elements[shown]?.contentWindow?.postMessage({ azimutFind: { q: String(words ?? '').slice(0, 200), back, restart } }, '*');
   }
 
   /** The page shown read from the block drawn from this line of the note (or the last one before it). */
@@ -167,6 +182,9 @@
       online?.(line, typeof event.data.azimutWord === 'string' ? event.data.azimutWord.slice(0, 80) : '');
       return;
     }
+    if (event.data?.azimutFindOpen === true) { onfind?.(); return; }
+    const found = event.data?.azimutFound;
+    if (found && typeof found === 'object') { onfound?.(Math.max(0, Math.min(5000, Number(found.count) || 0))); return; }
     if (typeof event.data?.azimutNote === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(event.data.azimutNote)) {
       onnote?.(event.data.azimutNote);
       return;

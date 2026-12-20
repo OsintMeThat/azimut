@@ -22,7 +22,7 @@ function serve(routes) {
   });
 }
 
-const HANDOFFS = ['viewMedia', 'focusMedia', 'inspectPath', 'gotoCoords', 'skyAt', 'openLandmarks', 'openProof', 'geolocateRef'];
+const HANDOFFS = ['viewMedia', 'focusMedia', 'inspectPath', 'gotoCoords', 'skyAt', 'openLandmarks', 'openProof', 'geolocateRef', 'openNotebook'];
 
 beforeEach(() => {
   caseState.current = { id: 'c1', name: 'Port watch' };
@@ -203,5 +203,31 @@ describe('geolocate', () => {
 });
 
 it('names every view it shows', () => {
-  expect(SHOW_VIEWS).toEqual(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate']);
+  expect(SHOW_VIEWS).toEqual(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library']);
+});
+
+describe('the Notebook', () => {
+  it('opens a note read as its page at a line, or written, as the app opens one', async () => {
+    const { reading } = await import('../notes/libraries.svelte.js');
+    serve({ '/api/cases/c1/notes/e_1': { text: '# Lead' }, '/api/cases/c1/notes/case': { text: '' } });
+    expect(await showTarget({ view: 'note', note: 'e_1', line: 12, read: true })).toEqual({ shown: true });
+    expect(uiState.openNotebook).toEqual({ noteId: 'e_1', line: 12 });
+    expect(uiState.tool).toBe('notebook');
+    expect(reading.read).toBe(true);
+    expect(await showTarget({ view: 'note', note: 'case', read: false })).toEqual({ shown: true });
+    expect(uiState.openNotebook).toEqual({ noteId: null });
+    expect(reading.read).toBe(false);
+    expect(await showTarget({ view: 'note', note: 'gone' })).toEqual({ shown: false, reason: 'no note gone in this case' });
+    expect(await showTarget({ view: 'note', note: 'e_1', line: -1 })).toEqual({ shown: false, reason: "line counts the note's lines from 0" });
+  });
+
+  it('opens a library on its cover, read, or Folders', async () => {
+    const { reading } = await import('../notes/libraries.svelte.js');
+    serve({ '/api/cases/c1/libraries': { items: [{ id: 'e_lib', title: 'For the lawyer' }] } });
+    expect(await showTarget({ view: 'library', library: 'e_lib' })).toEqual({ shown: true });
+    expect(uiState.openNotebook).toEqual({ library: 'e_lib' });
+    expect(reading.read).toBe(true);
+    expect(await showTarget({ view: 'library', library: 'folders' })).toEqual({ shown: true });
+    expect(await showTarget({ view: 'library', library: 'e_none' })).toEqual({ shown: false, reason: 'no library e_none in this case' });
+  });
 });

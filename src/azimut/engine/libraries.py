@@ -27,7 +27,9 @@ shows nothing and comes back with the note if the Trash gives it back.
 from __future__ import annotations
 
 import json
+import re
 import secrets
+import unicodedata
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -184,6 +186,16 @@ def shelved(record: dict[str, Any]) -> Iterator[str]:
             if isinstance(note_id, str) and note_id not in seen:
                 seen.add(note_id)
                 yield note_id
+
+
+_DIGITS = re.compile(r"(\d+)")
+
+
+def title_key(title: str) -> tuple[tuple[int, int | str], ...]:
+    """How the Notebook orders titles (`Intl.Collator`, numeric, base): accents and case left
+    out, a run of digits read as its number, so "10. Fishing" comes after "9. Wines"."""
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", str(title)) if not unicodedata.combining(ch)).casefold()
+    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in _DIGITS.split(folded) if part)
 
 
 def reading_order(case: "Case", record: dict[str, Any], folders: dict[str, list[str]]) -> list[tuple[str, str]]:

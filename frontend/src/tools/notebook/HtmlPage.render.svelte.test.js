@@ -147,7 +147,7 @@ describe('the page read in a library', () => {
     const doc = frame.getAttribute('srcdoc');
     expect(doc).toContain('azimutAt');
     expect(doc).toContain('azimutGoLine');
-    expect(doc).toContain("closest('a[data-note]')");
+    expect(doc).toContain('a[href^="#azimut-note="]');
   });
 
   it('hears from its own frame only: the line at the top, and a note link with a sane id', () => {

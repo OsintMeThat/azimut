@@ -275,9 +275,12 @@ class CheckIn(EditionSelection):
 
 class HtmlPreviewIn(NotePreviewIn):
     """The Page pane's HTML: the note unsaved, its diagrams as SVG text, and whether
-    its points of view are rounded as the export would round them."""
+    its points of view are rounded as the export would round them. ``note_links`` is the
+    Notebook's Read: a mention of another note becomes a link the app follows
+    (`#azimut-note=<id>`), never an address."""
 
     round_pov: bool = False
+    note_links: bool = False
 
 
 class HtmlExportIn(EditionSelection):
@@ -1194,6 +1197,12 @@ def _svg_diagrams(drawn: dict[str, str]) -> dict[str, str]:
     return drawn
 
 
+def _app_note_link(note_id: str) -> str:
+    """Where a mention of a note points in a page read in the app: an anchor the page's frame
+    hands up to the Notebook (`HtmlPage.svelte`), which opens the note."""
+    return f"#azimut-note={note_id}"
+
+
 @router.post("/{case_id}/notes/html/preview")
 def preview_html(case_id: str, body: HtmlPreviewIn) -> Response:
     """The HTML a note would export as, from the text in the editor, written nowhere.
@@ -1214,6 +1223,7 @@ def preview_html(case_id: str, body: HtmlPreviewIn) -> Response:
         rendered = html_engine.render(
             case, title=title, text=body.text, look=look, note_id=body.note, resolve=_resolver(case),
             public=body.edition == notes_markdown.PUBLIC, diagrams=diagrams, light=True, round_pov=body.round_pov,
+            note_href=_app_note_link if body.note_links else None,
         )
     except html_engine.NotesHtmlError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

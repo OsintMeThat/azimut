@@ -37,7 +37,7 @@
 
   let {
     caseId, note, title = '', text = '', look = null, line = null,
-    onat = () => {}, onnote = () => {}, online = () => {},
+    onat = () => {}, onnote = () => {}, online = () => {}, onfind = () => {}, onfound = () => {},
   } = $props();
 
   let html = $state('');
@@ -64,7 +64,7 @@
   let lastText = null;
   let lastNote = null;
   $effect(() => {
-    const request = { caseId, note, title, text, look, edition: 'internal' };
+    const request = { caseId, note, title, text, look, edition: 'internal', noteLinks: true };
     untrack(() => {
       const key = `${caseId}\n${note}`;
       const lookKey = JSON.stringify(look ?? null);
@@ -89,6 +89,11 @@
     if (view && ask && Number.isInteger(ask.line)) untrack(() => view.goLine(ask.line));
   });
 
+  /** Find words in the page (`HtmlPage.find`). */
+  export function find(words, options) {
+    view?.find(words, options);
+  }
+
   /** Read the page from the block drawn from this line of the note. */
   export function goLine(at) {
     view?.goLine(at);
@@ -98,7 +103,7 @@
 <div class="read-page">
   {#if html}
     <HtmlPage bind:this={view} {html} label="The note, as it reads" {onat} {onnote} online={(at) => online(at)}
-      onshown={() => (ready = true)} />
+      onshown={() => (ready = true)} {onfind} {onfound} />
   {/if}
   {#if !ready || error}
     <div class="veil" role="status">

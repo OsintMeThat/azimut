@@ -28,6 +28,13 @@
  *   { view: 'geolocate', lead }       a lead of the scene being geolocated: the map on
  *                                     it, the scene's reference window open
  *   { view: 'geolocate', place }      a place of the case by its entity id: the map on it
+ *   { view: 'note', note, line?, read? }
+ *                                     a note of the Notebook by its id (`case` for the case
+ *                                     notes) at a line counted from 0, read as its page
+ *                                     (`read: true`) or to write in (`read: false`); with no
+ *                                     `read`, the way the Notebook is set
+ *   { view: 'library', library }      the Notebook read on a library's cover, by its id as
+ *                                     `/api/cases/{case}/libraries` lists it, or `folders`
  */
 import { api } from '../api.js';
 import { VIEWABLE_KINDS } from '../fileViewer.js';
@@ -39,8 +46,9 @@ import { caseState, uiState } from '../state.svelte.js';
 import { zonedFields } from '../timeline.js';
 import { WAYBACK_ID } from '../wayback.js';
 import { holdSeek } from '../../tools/inspect/handoff.js';
+import { setReading } from '../notes/libraries.svelte.js';
 
-export const SHOW_VIEWS = Object.freeze(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate']);
+export const SHOW_VIEWS = Object.freeze(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library']);
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const onEarth = (lat, lon) => finite(lat) && finite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
@@ -224,6 +232,42 @@ async function showGeolocate(target) {
   return () => openEntity(entity, true);
 }
 
+async function showNote(target) {
+  const caseId = openCase();
+  if (!caseId) return no('no case is open');
+  const note = text(target.note);
+  if (!note) return no('a note is named by its id, or case for the case notes');
+  const line = target.line ?? null;
+  if (line !== null && !(Number.isInteger(line) && line >= 0)) return no('line counts the note\'s lines from 0');
+  if (target.read !== undefined && typeof target.read !== 'boolean') return no('read is true (its page) or false (to write in)');
+  if (!(await found(`${base(caseId)}/notes/${encodeURIComponent(note)}`))) return no(`no note ${note} in this case`);
+  if (caseState.current?.id !== caseId) return no('another case was opened meanwhile');
+  // as the app's own Open of a note (`navigate.openNotebook`), the Notebook read or written first
+  return () => {
+    if (typeof target.read === 'boolean') setReading({ read: target.read });
+    const noteId = note === 'case' ? null : note;
+    uiState.openNotebook = line === null ? { noteId } : { noteId, line };
+    uiState.tool = 'notebook';
+  };
+}
+
+async function showLibrary(target) {
+  const caseId = openCase();
+  if (!caseId) return no('no case is open');
+  const library = text(target.library);
+  if (!library) return no('a library is named by its id as /api/cases/{case}/libraries lists it, or folders');
+  if (library !== 'folders') {
+    const listed = await api.get(`${base(caseId)}/libraries`);
+    if (!(listed?.items ?? []).some((item) => item.id === library)) return no(`no library ${library} in this case`);
+  }
+  if (caseState.current?.id !== caseId) return no('another case was opened meanwhile');
+  return () => {
+    setReading({ read: true });
+    uiState.openNotebook = { library };
+    uiState.tool = 'notebook';
+  };
+}
+
 const SHOWERS = {
   media: (target) => showMedia(target, 'media'),
   inspect: (target) => showMedia(target, 'inspect'),
@@ -232,6 +276,8 @@ const SHOWERS = {
   sun: showSun,
   proof: showProof,
   geolocate: showGeolocate,
+  note: showNote,
+  library: showLibrary,
 };
 
 /**

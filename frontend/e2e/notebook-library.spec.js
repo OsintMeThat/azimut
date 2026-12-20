@@ -105,6 +105,13 @@ test('the cards cross to Read, a note reads as its page in its library, and Writ
   // Write, then Read again
   await browser.getByRole('button', { name: 'Write', exact: true }).click();
   await expect(browser.locator('.cm-content')).toContainText('The family.');
+  // Ctrl+F finds through the whole text, accents and case aside
+  await browser.locator('.cm-content').click();
+  await browser.keyboard.press('Control+f');
+  await browser.locator('.find-bar input').fill('FAMILY');
+  await expect(browser.locator('.find-bar .said')).toHaveText('1 of 1');
+  await browser.keyboard.press('Escape');
+  await expect(browser.locator('.find-bar')).toHaveCount(0);
   await browser.locator('[data-guide="notebook.read"]').click();
   await expect(browser.frameLocator('.read-page iframe.shown').locator('p')).toHaveText('The family.');
   expect(state.outside).toEqual([]);

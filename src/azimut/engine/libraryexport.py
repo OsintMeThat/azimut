@@ -225,7 +225,7 @@ class Report:
 def folder_notes(case: "Case") -> dict[str, list[str]]:
     """Each folder's notes, in the order the Notebook lists them (by title), for a shelf that
     follows one (`libraries.reading_order`): the notes filed in that folder itself."""
-    found: dict[str, list[tuple[str, str, str]]] = {}
+    found: dict[str, list[tuple[Any, str]]] = {}
     cursor: str | None = None
     read = 0
     while read < MAX_PAGES:
@@ -235,11 +235,11 @@ def folder_notes(case: "Case") -> dict[str, list[str]]:
             folder = str((entity.get("attrs") or {}).get("folder") or "").strip("/")
             if folder:
                 label = str(entity.get("label") or "Note")
-                found.setdefault(folder, []).append((label.casefold(), label, str(entity["id"])))
+                found.setdefault(folder, []).append((libraries.title_key(label), str(entity["id"])))
         cursor = page.get("next_cursor")
         if not cursor:
             break
-    return {folder: [note_id for *_, note_id in sorted(items)] for folder, items in found.items()}
+    return {folder: [note_id for _, note_id in sorted(items)] for folder, items in found.items()}
 
 
 def plan(case: "Case", record: Mapping[str, Any], title: str, options: Options) -> Plan:

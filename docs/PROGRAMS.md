@@ -414,6 +414,8 @@ While a dialog of the analyst's is open, `show` and `spotlight` refuse and `go` 
 | `{view: 'proof', name}` | A proof in Geo Proof, by its `name` in `GET /api/cases/{case_id}/proofs`. |
 | `{view: 'geolocate', lead}` | A lead of the scene being geolocated, by its `id` (`GET …/geolocating/gathered` lists them under `leads`, `POST …/geolocating/leads` answers `lead.id`): Satellite on it, the scene's video open in its reference window. |
 | `{view: 'geolocate', place}` | A place of the case, by its entity `id` (`POST …/satellite/place` answers it, `GET …/satellite/index` lists it): Satellite on it, at its zoom and its turn. |
+| `{view: 'note', note, line?, read?}` | A note of the Notebook, by its `id` (`GET …/notes/index` lists them; `case` for the case notes), at a `line` counted from 0: read as its page with `read: true`, to write in with `read: false`, the way the Notebook is set with neither. |
+| `{view: 'library', library}` | The Notebook read on a library's cover, by its `id` (`GET …/libraries` lists them), or `folders`, the one the case's folders make. |
 
 ### What shows live
 
