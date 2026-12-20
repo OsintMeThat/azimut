@@ -257,3 +257,35 @@ def test_a_page_read_in_the_app_links_the_notes_it_cites_and_only_when_asked(cli
     linked = client.post(f"/api/cases/{cid}/notes/html/preview", json={**asked, "note_links": True})
     assert f'href="#azimut-note={cited}"' in linked.text
     assert "the identity sheet</a>" in linked.text
+
+
+def test_a_library_read_saves_back_unchanged_and_a_stale_revision_is_refused(client):
+    cid = _case(client)
+    note = _note(client, cid, "Synthesis", folder="Sheets")
+    made = _library(client, cid, description="For the team.", shelves=[
+        {"id": "s1", "name": "Start", "notes": [note], "shelves": [{"id": "s2", "name": "Inside", "follows": "Sheets"}]},
+    ])
+    assert made["revision"] == 1
+    [read] = client.get(f"/api/cases/{cid}/libraries").json()["items"]
+    # what the list gives is what a save takes: nothing on it is computed
+    back = client.put(f"/api/cases/{cid}/libraries/{read['id']}", json=read)
+    assert back.status_code == 200, back.text
+    same = {key: value for key, value in back.json().items() if key not in ("updated_at", "revision")}
+    assert same == {key: value for key, value in read.items() if key not in ("updated_at", "revision")}
+    assert back.json()["revision"] == 2
+    # a save naming the revision read goes through once, then is refused, the library kept
+    assert client.put(f"/api/cases/{cid}/libraries/{read['id']}", json={**read, "revision": 2}).status_code == 200
+    stale = client.put(f"/api/cases/{cid}/libraries/{read['id']}", json={**read, "title": "Over", "revision": 2})
+    assert stale.status_code == 409, stale.text
+    assert client.get(f"/api/cases/{cid}/libraries").json()["items"][0]["title"] == read["title"]
+
+
+def test_a_library_made_by_a_program_goes_to_the_trash_through_the_entities_delete(client):
+    cid = _case(client)
+    made = _library(client, cid, title="Made by a program")
+    gone = client.post(f"/api/cases/{cid}/entities/delete", json={"ids": [made["id"]]})
+    assert gone.status_code == 200, gone.text
+    assert client.get(f"/api/cases/{cid}/libraries").json()["items"] == []
+    [group] = client.get(f"/api/cases/{cid}/trash").json()["groups"]
+    assert client.post(f"/api/cases/{cid}/trash/{group['id']}/restore").status_code == 200
+    assert [item["title"] for item in client.get(f"/api/cases/{cid}/libraries").json()["items"]] == ["Made by a program"]

@@ -101,6 +101,16 @@ the import does not hold comes back in `left`, with its reason. "It changed whil
 landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.
 
+## Saving a library
+
+`GET /api/cases/{case_id}/libraries` lists every library whole, and each item saves back
+unchanged through `PUT …/libraries/{library_id}`: nothing on it is computed on read. Each
+carries a `revision`, one more at each save. A `PUT` naming the `revision` it read is refused
+with 409 once another save came in between, so a program putting back what it changed
+overwrites nothing the analyst arranged since; a `PUT` naming none, as the Notebook's own
+saves do, writes over whatever is there. A library is an ordinary entity: one a program made
+goes to the Trash through `POST …/entities/delete` like any other.
+
 ## Exporting a library
 
 A library (`engine/libraries.py`) exported for reading: a zip of web pages a reader

@@ -97,6 +97,9 @@ class LibraryIn(BaseModel):
     #: Notes written since the library was made and kept out of it on purpose.
     left_out: list[EntityId] = Field(default_factory=list)
     shelves: list[ShelfIn] = Field(default_factory=list)
+    #: The revision the writer read: a save over a newer one is refused (409). The Notebook
+    #: sends none, a program putting a library back sends the one it read.
+    revision: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _bounded(self) -> "LibraryIn":
@@ -169,6 +172,8 @@ def save_library(case_id: str, library_id: str, body: LibraryIn) -> dict[str, An
     case = get_case(case_id)
     with case.lock:
         rel = _spec(case, library_id)
+        if body.revision is not None and (libraries.read(case, rel) or {}).get("revision", 0) != body.revision:
+            raise HTTPException(status_code=409, detail="This library changed since it was read. Read it again before saving.")
         _, record, entity = libraries.save(case, rel, body.fields())
     return libraries.view(entity, record)
 

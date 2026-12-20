@@ -13,6 +13,10 @@ answer for it as for any saved work (`engine/artifacts.py`, `engine/uses.py`). T
 is drawn once at random and never follows the title, so renaming a library rewrites its
 record and its label and moves nothing.
 
+**Its revision** counts its saves. A save that names the revision it read is refused once
+another save came in between, so a program putting back what it changed overwrites nothing
+the analyst did since; the Notebook's own saves name none.
+
 **What a library remembers.** Its title and a line on who it is for, the edition it is
 read and exported in (`internal` or `public`), its shelves, and the notes left out of it
 on purpose (`left_out`). A note written after the library was made, on none of its
@@ -82,6 +86,7 @@ def read(case: "Case", rel: str) -> dict[str, Any] | None:
     saved.setdefault("edition", "internal")
     saved.setdefault("left_out", [])
     saved.setdefault("shelves", [])
+    saved.setdefault("revision", 0)
     return saved
 
 
@@ -108,6 +113,8 @@ def save(case: "Case", rel: str | None, fields: dict[str, Any]) -> tuple[str, di
         "edition": fields.get("edition") if fields.get("edition") in EDITIONS else "internal",
         "created_at": (before or {}).get("created_at") or stamp,
         "updated_at": stamp,
+        # each save one more: a program that read revision 4 writes over revision 4 only
+        "revision": int((before or {}).get("revision") or 0) + 1,
         "app_version": __version__,
         "left_out": list(fields.get("left_out") or []),
         "shelves": list(fields.get("shelves") or []),
@@ -150,6 +157,7 @@ def view(entity: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         "edition": record.get("edition", "internal"),
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),
+        "revision": record.get("revision", 0),
         "left_out": record.get("left_out", []),
         "shelves": record.get("shelves", []),
     }
