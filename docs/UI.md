@@ -7899,7 +7899,55 @@ as a file.
 
 ## Notebook
 
-**The home.** The Notebook opens on the case's notes as cards, the way Map plate
+**Read or Write.** The Notebook is read or written, one press apart, the choice kept
+in the browser (`lib/notes/libraries.svelte.js`). Written, it is the home of cards and
+the notes to write in, below; the home's **Read** and a note's **Read** cross over.
+Read, it opens on a library's cover, and a note shows as the page its HTML export
+writes (`notes/html/preview`, the internal edition, lighter pictures; `ReadPage.svelte`)
+with its library's shelves beside it (`LibraryTree.svelte`), the note open marked and
+the shelves above it opened. On its right (`ReadAside.svelte`), where it stands on its
+shelf with Previous and Next, its contents with the heading being read marked, and the
+notes that cite it; the header steps to the note before and after too, and the right
+column gives way first when the Notebook is narrow. **Write** in a note read opens the
+editor at the line read at the top of the page, a double-click on a passage at its
+line; **Read** in a note written opens its page at the line written. A link to another
+note in a page read opens that note.
+
+**Libraries** (`engine/libraries.py`, `lib/notes/libraries.js`). A library is the
+analyst's own order to read the case's notes in: shelves, each holding notes by hand or
+following a folder (a note written there later lands on it on its own), shelves inside
+shelves, four deep. A case keeps as many as wanted, each a `library` entity the Trash and
+a bundle carry (`.libraries/<stem>.json`); a note may stand on several shelves and in
+several libraries, and a library never moves or changes one. The menu at the top of the
+cover (`LibraryMenu.svelte`) lists them after **Folders**, the one the case's folders
+make, drawn and never kept; it duplicates, renames and deletes them (a second press
+confirms, the Trash gives one back), and **New library** starts one empty, from the
+folders, or as a copy of the one open (`NewLibraryDialog.svelte`).
+
+The cover (`LibraryCover.svelte`) says who the library is for and what it holds (its
+shelves, notes, words, reading time, pictures and edition), offers **Start reading**
+and **Resume** (the note last read in it), then lays its shelves out as cards: a strip
+of the pictures their notes show, their notes in order with a reading time each, the
+shelves inside folded under them until **Show all**. Titles a shelf's notes share up to
+": " are listed without that start. Notes written since the library was made, on none
+of its shelves, wait in **To file**, by folder (*New folder* when all of one is new),
+until shelved or put aside with **Leave out** (`left_out`).
+
+**Arrange** opens the case's notes on the right: a filter, the folders as a tree, a dot
+on a note already shelved in the shelf's colour. A note or a whole folder is dragged onto
+a shelf, onto **New shelf**, or between two notes; a folder becomes a shelf that follows
+it, its inner folders shelves inside. Ctrl puts a note on a second shelf rather than
+moving it; a shelf is dragged before or after another. A shelf's ⋯ renames it, colours
+it, adds a shelf inside, moves it before or after its neighbour, stops it following its
+folder (it keeps the notes it has) or deletes it; Alt with the arrow keys moves a note up
+or down its shelf, and a note's × takes it off, with Undo. The title and the line on who
+it is for change in place. Nothing in the case's folders moves; each change is saved a
+moment after it is made, and the bar says Saved. Folders is read, not arranged: **Make a
+library from them** starts one with a shelf per folder. Deleting a note says the library
+shelving it by hand; the shelf keeps the id, which shows nothing unless the note comes
+back.
+
+**The home.** Written, the Notebook opens on the case's notes as cards, the way Map plate
 opens on its plates. **Case notes**, the case's own page (`notes.md`), comes first
 and is always there. Each filed note's card says its folder, its first words, when
 it changed, its word count, the tasks left and how many records it cites; a folder

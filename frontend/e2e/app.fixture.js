@@ -2266,6 +2266,8 @@ export async function installAppFixture(page, options = {}) {
           .map((entity) => card(entity.id, entity.label, entity.attrs?.folder ?? ''))],
       });
     }
+    // the case's libraries: none until a spec makes one, so the Notebook reads it in Folders
+    if (path === `/api/cases/${CASE_ID}/libraries` && request.method() === 'GET') return json(route, { items: [] });
     // how a note prints, kept beside it: the plain look until a spec says otherwise
     if (/^\/api\/cases\/[^/]+\/notes\/[\w-]+\/look$/.test(path)) {
       return json(route, { look: request.method() === 'PUT' ? request.postDataJSON() : {} });
