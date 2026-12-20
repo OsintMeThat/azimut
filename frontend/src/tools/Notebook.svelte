@@ -59,6 +59,7 @@
   import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
   import { onBackForward, settlePlace } from '../lib/backButton.js';
   import { buildHash, readSolo, splitHash } from '../lib/hash.js';
+  import { holdScreen } from '../lib/fullscreen.js';
   import {
     caseState, uiState, toast, reloadCase, templatesState, saveTemplate, loadTemplates,
   } from '../lib/state.svelte.js';
@@ -310,6 +311,27 @@
   let readAt = $state(-1);
   let readGo = $state(null);
   let readView = $state(null);
+  /** The reading's own box, which takes the whole screen, and whether it holds it (`holdScreen`). */
+  let readSpace = $state(null);
+  let readFull = $state(false);
+  let readHold = null;
+  let readHeld = null;
+
+  function readScreen(on) {
+    if (!readSpace) return Promise.resolve();
+    if (readHeld !== readSpace) {
+      readHold?.destroy();
+      readHold = holdScreen(readSpace, (full) => { readFull = full; }, { covered: 'covering' });
+      readHeld = readSpace;
+    }
+    return readHold.toggle(on ?? !readFull);
+  }
+  // leaving Read, or the note, gives the screen back
+  $effect(() => {
+    if (readMode && opened) return;
+    untrack(() => { if (readFull) void readHold?.toggle(false); });
+  });
+  onDestroy(() => readHold?.destroy());
 
   const folders = $derived(notesByFolder(rows));
   const paths = $derived(folderPaths(rows));
@@ -1274,8 +1296,9 @@
         {/if}
       </div>
     {:else if opened && doc && readMode}
+      <div class="read-space" bind:this={readSpace}>
       <header class="tool-header">
-        <BackButton label={library.title} title="Back to the library" onclick={() => home()} guide="notebook.home" />
+        {#if !readFull}<BackButton label={library.title} title="Back to the library" onclick={() => home()} guide="notebook.home" />{/if}
         <span class="read-title" title={titles.get(openId) ?? ''}><Icon name="note" size={14} /><span>{titles.get(openId) ?? noteEntity?.label ?? 'Note'}</span></span>
         <div class="spacer"></div>
         <button type="button" class="btn btn-ghost btn-sm" disabled={orderAt <= 0} aria-label="Previous note"
@@ -1285,8 +1308,13 @@
           title={orderAt >= 0 && orderAt < order.length - 1 ? `Next: ${titles.get(order[orderAt + 1].id) ?? ''}` : 'The last note of the library'}
           onclick={() => orderAt >= 0 && orderAt < order.length - 1 && openFromTree(order[orderAt + 1].id, order[orderAt + 1].shelf.id)}>
           <Icon name="chevronRight" size={15} /></button>
-        <button type="button" class="btn btn-sm" title="Write in this note, where you are reading" data-guide="notebook.write-here"
-          onclick={() => setRead(false)}><Icon name="edit" size={14} /> Write</button>
+        <button type="button" class="btn btn-ghost btn-sm" aria-pressed={readFull} data-guide="notebook.read-full"
+          title={readFull ? 'Leave the whole screen (Esc)' : 'Read on the whole screen'} aria-label={readFull ? 'Leave the whole screen' : 'Whole screen'}
+          onclick={() => void readScreen()}><Icon name={readFull ? 'minimize' : 'maximize'} size={15} /></button>
+        {#if !readFull}
+          <button type="button" class="btn btn-sm" title="Write in this note, where you are reading" data-guide="notebook.write-here"
+            onclick={() => setRead(false)}><Icon name="edit" size={14} /> Write</button>
+        {/if}
       </header>
       <div class="body">
         <LibraryTree {library} {folders} {titles} {known} note={openId} shelf={noteShelf?.id ?? null} toFile={filing.length}
@@ -1301,6 +1329,7 @@
         <ReadAside shelf={noteShelf} position={noteShelfIds.indexOf(openId) + 1} of={noteShelfIds.length} {headings} {activeLine} {titles}
           previous={orderAt > 0 ? order[orderAt - 1] : null} next={orderAt >= 0 && orderAt < order.length - 1 ? order[orderAt + 1] : null}
           cited={citing.get(openId) ?? []} onopen={(id, shelfId) => openFromTree(id, shelfId)} onjump={(line) => readView?.goLine(line)} />
+      </div>
       </div>
     {:else if opened && doc}
       <header class="tool-header">
@@ -1730,6 +1759,9 @@
   .read-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .read-title :global(svg) { flex: none; color: var(--text-3); }
   .read-wait { flex: 1; display: grid; place-items: center; color: var(--text-3); font-size: var(--fs-sm); }
+  .read-space { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-0); }
+  /* where the browser will not give the whole screen, the reading covers the window */
+  .read-space:global(.covering) { position: fixed; inset: 0; z-index: 900; }
   /* short of room, the page keeps its width: the panel beside it goes first, the tree narrows */
   @container notebook (max-width: 1100px) { .body :global(.read-aside) { display: none; } }
   @container notebook (max-width: 820px) { .body :global(.library-tree) { flex-basis: 210px; } }

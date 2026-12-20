@@ -88,7 +88,7 @@
    */
   import { onDestroy, untrack } from 'svelte';
 
-  let { html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null } = $props();
+  let { html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null, onshown = null } = $props();
 
   let frames = $state([{ doc: '', ticket: 0 }, { doc: '', ticket: 0 }]);
   let shown = $state(0);
@@ -108,7 +108,7 @@
       const other = 1 - shown;
       const doc = keptScroll(next, top);
       frames[other] = { doc, ticket };
-      if (done[other] === doc) shown = other;
+      if (done[other] === doc) { shown = other; onshown?.(); }
     });
   });
 
@@ -119,6 +119,7 @@
     done[index] = frames[index].doc;
     if (!frames[index].doc || frames[index].ticket !== ticket) return;
     shown = index;
+    onshown?.();
     if (wanted !== null) goLine(wanted);
   }
 
