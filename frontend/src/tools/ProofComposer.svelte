@@ -172,6 +172,8 @@
   import { neighbour, resumeAt, slideAfterDelete, slideStyle, slideTiles, switchPlan } from '../lib/proofSlides.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
   import { addMark, newAzimutMark } from '../lib/proofMark.js';
+  import { watermarkNodes, watermarkPlace } from '../lib/proofWatermark.js';
+  import WatermarkList from '../components/WatermarkList.svelte';
   import { PROOF_TEMPLATE_HELP } from '../lib/proofTemplateHelp.js';
   import MarkShowChoice from '../components/MarkShowChoice.svelte';
   import { onEvent } from '../lib/events.js';
@@ -259,6 +261,7 @@
     signature: null, // null → unsigned; else { anchor, dx, dy, scale, opacity }
     signatureText: null, // null → none; else a Settings-handle slot over the panels
     azimutMark: null, // null → none; else the Azimut mark beside the signature (lib/proofMark.js)
+    watermarks: [], // words or the logo over the page, as many as wanted (lib/proofWatermark.js)
     palette: [...ANNO_COLORS], // ordered drawing colours, most preferred first
   });
 
@@ -1431,6 +1434,7 @@
     proof.signature = style.signature;
     proof.signatureText = style.signatureText;
     proof.azimutMark = style.azimutMark;
+    proof.watermarks = style.watermarks ?? [];
     // The colour in hand is not part of the document, so a step back keeps it.
     // Only a step across a template, which changes the palette, takes its first
     // colour the way applying the template did.
@@ -1949,6 +1953,7 @@
       proof.signature,
       proof.signatureText,
       proof.azimutMark,
+      proof.watermarks,
       pictureId(sigImg), // the logo lands async — redraw once it does
       prefs.signatureHandle, // Settings can change the rendered handle live
     ]);
@@ -2118,6 +2123,7 @@
     proof.signature = null;
     proof.signatureText = null;
     proof.azimutMark = null;
+    proof.watermarks = [];
     proof.palette = [...ANNO_COLORS];
     color = proof.palette[0];
     savedName = null;
@@ -4457,6 +4463,22 @@
     // the Azimut mark, when asked, beside the logo and the handle (lib/proofMark.js)
     if (!published) {
       addMark(Konva, docLayer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+    }
+
+    // The watermarks, over everything the page prints (lib/proofWatermark.js). A repeated
+    // one lets every press through; one laid once is dragged into place like the logo.
+    if (!published) {
+      for (const { mark, node } of watermarkNodes(Konva, proof.watermarks, { width, height, face: proofFace(), logo: sigImg })) {
+        if (!mark.tile) {
+          node.on('pointerdown', () => node.draggable(tool === 'select' && !spacePan));
+          node.on('dragend', () => {
+            const at = watermarkPlace(node.x(), node.y(), width, height);
+            proof.watermarks = proof.watermarks.map((one) => (one.id === mark.id ? { ...one, ...at } : one));
+            dirty = true;
+          });
+        }
+        docLayer.add(node);
+      }
     }
 
     docLayer.batchDraw();
@@ -7487,6 +7509,7 @@
     proof.signature = style.signature;
     proof.signatureText = style.signatureText;
     proof.azimutMark = style.azimutMark;
+    proof.watermarks = style.watermarks ?? [];
     proof.palette = style.palette;
     color = proof.palette[0];
     // Every picture asked for at once, then laid in the spec's order: a slide opens in
@@ -8898,6 +8921,19 @@
                 onchange={(show) => { proof.azimutMark = { ...proof.azimutMark, show }; dirty = true; }}
               />
             {/if}
+          </div>
+
+          <div class="meta-field" data-guide="proof.watermarks">
+            <div class="meta-head">
+              <Icon name="shield" size={13} />
+              <span>Watermarks</span>
+            </div>
+            <WatermarkList
+              watermarks={proof.watermarks}
+              handle={prefs.signatureHandle ?? ''}
+              logoReady={!!sigImg}
+              onchange={(next) => { proof.watermarks = next; dirty = true; }}
+            />
           </div>
           {/if}
         </div>

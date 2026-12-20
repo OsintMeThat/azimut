@@ -108,9 +108,38 @@ class ProofAzimutMark(CanonicalModel):
     size: Annotated[FiniteFloat, Field(ge=12, le=300)] = 28
 
 
+#: How many watermarks a style holds (frontend `lib/proofWatermark.js` WATERMARK_MAX).
+WATERMARK_MAX = 50
+
+
+class ProofWatermark(CanonicalModel):
+    """Words or the analyst's logo over the proof, repeated across it or laid once.
+
+    The bounds are the frontend's (`lib/proofWatermark.js`); `x` and `y` place the
+    centre of one laid once, as a share of the page.
+    """
+
+    id: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
+    kind: Literal["text", "logo"] = "text"
+    text: str = Field(default="", max_length=80)
+    color: Color = "#ffffff"
+    opacity: Annotated[FiniteFloat, Field(ge=0.05, le=1)] = 0.25
+    size: Annotated[FiniteFloat, Field(ge=10, le=400)] = 48
+    angle: Annotated[FiniteFloat, Field(ge=-90, le=90)] = -30
+    tile: StrictBool = True
+    spacing: Annotated[FiniteFloat, Field(ge=0.3, le=6)] = 2
+    x: Ratio = 0.5
+    y: Ratio = 0.5
+
+    @field_validator("color")
+    @classmethod
+    def normalize_color(cls, color: str) -> str:
+        return color.lower()
+
+
 #: Keys a style stored before them never had. Unset, the template says nothing about
 #: them, and they stay unwritten, so a style saved again reads back as it was written.
-UNSTATED_WHEN_NONE = ("sceneBadge", "footerCredits", "azimutMark")
+UNSTATED_WHEN_NONE = ("sceneBadge", "footerCredits", "azimutMark", "watermarks")
 
 
 class ProofTemplateData(CanonicalModel):
@@ -147,6 +176,9 @@ class ProofTemplateData(CanonicalModel):
     footerCredits: StrictBool | None = None
     # The Azimut mark beside the signature. None draws none.
     azimutMark: ProofAzimutMark | None = None
+    # The watermarks over the page. None leaves each proof its own; a list, empty
+    # included, is what the style lays on a proof.
+    watermarks: list[ProofWatermark] | None = Field(default=None, max_length=WATERMARK_MAX)
     palette: list[Color] = Field(
         default_factory=lambda: [
             "#ff5252",

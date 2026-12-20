@@ -5233,8 +5233,8 @@ document its size — moving an overlay never resizes the export.
 date, the facts filled once), **Scene** (only for a proof built on a video), **Layout**
 (panels, overlays, annotations and elements, where composing happens) and **Style**
 (the house style, then **Text**, with the font, bold, Caption new panels, the caption
-and legend sizes and Scene time on the picture, **Footer**, and **Signature**, with
-**Logo**, the account handle and the **Azimut mark**). A new proof opens on Layout, since it starts with
+and legend sizes and Scene time on the picture, **Footer**, **Signature**, with
+**Logo**, the account handle and the **Azimut mark**, and **Watermarks**). A new proof opens on Layout, since it starts with
 panels; one made with Inspect's Make the proof opens on Proof, its facts still to fill;
 any other opens on the tab in use, Proof at first, which lasts the session and is never
 saved. A ▶ pressed on the canvas shows Scene. Each tab scrolls on its own and keeps its
@@ -5548,8 +5548,8 @@ video, from its Scenes tab or the pill, saves the slide open rather than asking,
 new slide keeps its look too.
 
 **+ New scene** saves the slide on screen and starts one of the same video in its look:
-the house style, the text and footer switches, the signature and the palette, never its
-panels, marks, legend words or facts. It opens on the Scene tab, the player after the
+the house style, the text and footer switches, the signature, the watermarks and the palette,
+never its panels, marks, legend words or facts. It opens on the Scene tab, the player after the
 last passage proved, for **Add this frame**.
 
 **Export the slides** copies every proved slide's saved picture into one new folder of
@@ -6047,7 +6047,7 @@ handle are slots, filled from Settings → Publishing when there is one.
 
 **The editor puts the page first.** On the left is the sample proof in the template's
 look, redrawn as each setting moves; on the right are the settings, in the groups of the
-Style tab: **Page**, **Text**, **Footer**, **Signature** and **Drawing colours**, each
+Style tab: **Page**, **Text**, **Footer**, **Signature**, **Watermarks** and **Drawing colours**, each
 saying what it does on hover. The sample is Half Dome photographed from Glacier Point in
 1901 and the USGS orthoimagery of the same ground, both public domain, with the marks a
 geolocation carries. The template is laid on it by `applyProofStyle`, the function New
@@ -6055,7 +6055,8 @@ proof uses, and the page is measured by the composer's own layout, footer and si
 code, so what it shows is what a proof gets. Only the Azimut mark is drawn by the very
 same code as the composer (`lib/proofMark.js`): the rest of `lib/proofPage.js` is a still
 copy of `rebuild`'s drawing, which the composer's canvas cannot lend without its editing.
-A logo or a handle is dragged into place on the page and resized from its corners.
+A logo or a handle is dragged into place on the page and resized from its corners, and a
+watermark laid once is dragged into place.
 **Legend** above the page shows the sample with a legend or without, since a legend's
 words are each proof's own and a template holds only its size. Pictures load the first
 time a template is shown.
@@ -6089,6 +6090,18 @@ picture. It takes no press, and a proof saved without it writes no key and draws
 The export draws it with the canvas's own code, so the saved picture, and the PDF a note
 prints it in, carry it as the page shows it.
 The footer's *Composed with Azimut* line is separate and stays as it is.
+
+**Watermarks** have a group of their own in the template's and the proof's Style, under
+Signature (`components/WatermarkList.svelte`, `lib/proofWatermark.js`). **Add watermark**
+adds one, up to 50 a proof, each in a row that opens on its settings. One is words, starting
+from the Settings handle or *DRAFT*, or the logo from Settings → Publishing, with its size,
+opacity, angle and, for words, colour. **Repeat** fills the page in staggered rows, with
+**Spacing** between copies, so a crop cannot take it off, and takes no press. **Once** lays
+it at a point of the page, dragged into place with the select tool and kept as a share of
+the page, so it stays put when the page grows. They are drawn last, over the pictures, the
+marks and the signature, into the layer the export reads, and never on a published
+picture. A template that never stated them leaves a proof its own; one that states a list,
+an empty one included, lays it on. A proof without any writes no key.
 
 ## Post
 

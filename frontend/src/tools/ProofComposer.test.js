@@ -1790,6 +1790,21 @@ describe('Proof Composer — the default template and the Azimut mark', () => {
     expect(redraw.slice(0, redraw.indexOf('requestRebuild'))).toContain('proof.azimutMark,');
     expect(source).toContain('<span>Azimut mark</span>');
   });
+
+  it('reads, resets and draws the watermarks over everything, and never on a published picture', () => {
+    expect(bodyOfFn('resetDoc')).toContain('proof.watermarks = [];');
+    expect(bodyOfFn('openProof')).toContain('proof.watermarks = style.watermarks ?? [];');
+    expect(bodyOfFn('applySnapshot')).toContain('proof.watermarks = style.watermarks ?? [];');
+    const rebuild = bodyOfFn('rebuild');
+    const drawn = rebuild.indexOf('watermarkNodes(Konva, proof.watermarks');
+    // last, after the mark, behind a guard of its own that a published picture never passes
+    const mark = rebuild.indexOf('addMark(Konva, docLayer, proof,');
+    expect(drawn).toBeGreaterThan(mark);
+    expect(rebuild.lastIndexOf('if (!published) {', drawn)).toBeGreaterThan(mark);
+    const redraw = source.slice(source.indexOf('Rebuild only when published document'));
+    expect(redraw.slice(0, redraw.indexOf('requestRebuild'))).toContain('proof.watermarks,');
+    expect(source).toContain('<span>Watermarks</span>');
+  });
 });
 
 describe('Proof Composer — deleting a saved proof', () => {

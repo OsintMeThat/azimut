@@ -6,7 +6,7 @@
  * `legendLines`, `signatureBox`, `signaturePairPositions`) and the same Azimut mark
  * (`proofMark.addMark`), in the same order: the ground, the pictures back to front
  * with their marks and scene time, the captions, the legend, the footer, then the
- * logo, the handle and the mark. What it leaves out is what a template never
+ * logo, the handle, the mark and the watermarks. What it leaves out is what a template never
  * holds: overlays, callouts, zoom insets, free marks.
  */
 import {
@@ -18,6 +18,7 @@ import { creditLines } from './creditLines.js';
 import { fontStack } from './proofFonts.js';
 import { surfaceImageSize } from './proofSurface.js';
 import { addMark } from './proofMark.js';
+import { watermarkNodes } from './proofWatermark.js';
 
 /** The ink a sample mark is drawn with, in page pixels like the composer's. */
 const INK = 5;
@@ -206,5 +207,8 @@ export function drawPage(Konva, layer, proof, { logo = null, handle = '', coordF
     layer.add(handleNode);
   }
   addMark(Konva, layer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
-  return { width, height, logo: logoNode, handle: handleNode, logoNatural: natural };
+  // the watermarks, over everything else, as the composer lays them (lib/proofWatermark.js)
+  const watermarks = watermarkNodes(Konva, proof.watermarks, { width, height, face, logo });
+  for (const { node } of watermarks) layer.add(node);
+  return { width, height, logo: logoNode, handle: handleNode, logoNatural: natural, watermarks };
 }

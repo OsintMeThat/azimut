@@ -2,7 +2,7 @@
   /**
    * Editor for one proof template, a proof's house style: the sample proof drawn in
    * it on the left, the settings on the right in the groups of Geo Proof's Style tab
-   * (Page, Text, Footer, Signature, Colours). Content-free: it never holds panels,
+   * (Page, Text, Footer, Signature, Watermarks, Colours). Content-free: it never holds panels,
    * marks, a legend's words or coordinates.
    *
    * `data` is the template's style (bindable); the parent owns save and delete.
@@ -11,7 +11,7 @@
    * A template opened here and saved untouched writes back what it held, the keys
    * this editor does not show included (a dragged logo's offsets, a handle's
    * opacity). `sceneBadge` and `footerCredits` stay null, which says nothing, until
-   * their switch is pressed.
+   * their switch is pressed, and `watermarks` until one is added or removed.
    */
   import { untrack } from 'svelte';
   import {
@@ -26,6 +26,7 @@
   import Icon from './Icon.svelte';
   import ProofStylePreview from './ProofStylePreview.svelte';
   import MarkShowChoice from './MarkShowChoice.svelte';
+  import WatermarkList from './WatermarkList.svelte';
 
   let { data = $bindable(), sampleLegend = null } = $props();
   // Fill what an older template never stated, keeping what it did.
@@ -97,6 +98,7 @@
   // not. A start says which; another template shows one if it captions its pictures.
   let showLegend = $state(untrack(() => sampleLegend ?? data.captionsEnabled !== false));
   let logoMissing = $state(false);
+  let logoReady = $state(false);
   const handleSet = $derived(Boolean(prefs.signatureHandle?.trim()));
 
   // The font menu lists the analyst's own families after the shipped faces.
@@ -116,7 +118,7 @@
       </label>
     </div>
     <div class="pte-canvas">
-      <ProofStylePreview bind:style={data} legend={showLegend} interactive bind:logoMissing />
+      <ProofStylePreview bind:style={data} legend={showLegend} interactive bind:logoMissing bind:logoReady />
     </div>
   </div>
 
@@ -357,6 +359,16 @@
           </div>
         </div>
       {/if}
+    </section>
+
+    <section class="pte-group" aria-labelledby="pte-watermarks">
+      <h4 id="pte-watermarks"><Icon name="shield" size={13} /> Watermarks</h4>
+      <WatermarkList
+        watermarks={data.watermarks ?? []}
+        handle={prefs.signatureHandle ?? ''}
+        {logoReady}
+        onchange={(next) => (data.watermarks = next)}
+      />
     </section>
 
     <section class="pte-group" aria-labelledby="pte-colours">

@@ -13,6 +13,7 @@ import {
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 import { isPageMark } from './pageMarks.js';
 import { proofFontId } from './proofFonts.js';
+import { normalizeWatermarks } from './proofWatermark.js';
 import { normaliseAttribution } from './copernicusCredit.js';
 
 export const PANEL_H = 720;
@@ -1499,6 +1500,8 @@ export function toSpec(proof) {
     ...(proof.sceneBadge === true ? { sceneBadge: true } : {}),
     // The Azimut mark beside the signature, written only when on for the same reason.
     ...(normalizeAzimutMark(proof.azimutMark) ? { azimutMark: normalizeAzimutMark(proof.azimutMark) } : {}),
+    // The watermarks over the page (lib/proofWatermark.js), written only when there are some.
+    ...(normalizeWatermarks(proof.watermarks).length ? { watermarks: normalizeWatermarks(proof.watermarks) } : {}),
     // The addresses the proof states, empty → traced from the panels instead. Named
     // for the plural like the multi-parent key of a media's own origin (`sources`,
     // beside `from`), because it draws the same distinction: one of them, or several.
@@ -1623,6 +1626,7 @@ export function templateFromProof(proof) {
     sceneBadge: proof.sceneBadge === true,
     footerCredits: proof.footerCredits === true,
     azimutMark: normalizeAzimutMark(proof.azimutMark),
+    watermarks: normalizeWatermarks(proof.watermarks),
     palette: normalizePreferredColors(proof.palette),
   });
 }
@@ -1673,6 +1677,9 @@ export function normalizeProofStyle(style = {}) {
     sceneBadge: typeof source.sceneBadge === 'boolean' ? source.sceneBadge : null,
     footerCredits: typeof source.footerCredits === 'boolean' ? source.footerCredits : null,
     azimutMark: normalizeAzimutMark(source.azimutMark),
+    // A style from before watermarks says nothing about them, and null keeps it so:
+    // the proof it is laid on keeps its own. A list, empty included, is what it says.
+    watermarks: Array.isArray(source.watermarks) ? normalizeWatermarks(source.watermarks) : null,
     palette: normalizePreferredColors(source.palette),
   };
 }
@@ -1719,6 +1726,7 @@ export function applyProofStyle(proof, style, available = {}) {
     : null;
   // The rest of the signature: what a style says about signing, it says whole.
   proof.azimutMark = normalized.azimutMark;
+  if (normalized.watermarks !== null) proof.watermarks = normalized.watermarks;
   if ('palette' in source) proof.palette = normalized.palette;
   return proof;
 }

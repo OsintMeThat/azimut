@@ -46,7 +46,7 @@ function open(record) {
 const payload = (data) => JSON.parse(JSON.stringify({ ...data, signatureText: textSignatureStyle(data.signatureText) }));
 /** Without the keys a server writes nothing for when they are null. */
 const stated = (data) => Object.fromEntries(Object.entries(data).filter(([key, value]) => !(
-  ['sceneBadge', 'footerCredits', 'azimutMark'].includes(key) && value === null)));
+  ['sceneBadge', 'footerCredits', 'azimutMark', 'watermarks'].includes(key) && value === null)));
 
 afterEach(() => {
   if (app) unmount(app);
@@ -128,7 +128,34 @@ describe('the sample the template is drawn on', () => {
     open(PLAIN);
     expect(target.querySelector('.pte-canvas .psp')).not.toBeNull();
     expect([...target.querySelectorAll('.pte-group h4')].map((h) => h.textContent.trim()))
-      .toEqual(['Page', 'Text', 'Footer', 'Signature', 'Drawing colours']);
+      .toEqual(['Page', 'Text', 'Footer', 'Signature', 'Watermarks', 'Drawing colours']);
+  });
+});
+
+describe('the watermarks of a template', () => {
+  const button = (words) => [...target.querySelectorAll('.wml button')].find((node) => node.textContent.trim() === words);
+  const press = (words) => { button(words).click(); flushSync(); };
+
+  it('says nothing about them until one is added, then states the list, an emptied one included', () => {
+    const data = open(PLAIN);
+    expect(data.watermarks).toBeNull();
+    press('Add watermark');
+    expect(data.watermarks).toHaveLength(1);
+    expect(data.watermarks[0]).toMatchObject({ kind: 'text', tile: true });
+    // the new one opens on its settings, and Once lays it where it is dragged
+    press('Once');
+    expect(data.watermarks[0].tile).toBe(false);
+    expect(target.querySelector('.wml').textContent).toContain('Drag it on the proof to place it.');
+    target.querySelector('.wml-remove').click();
+    flushSync();
+    expect(data.watermarks).toEqual([]);
+  });
+
+  it('adds as many as asked, each its own', () => {
+    const data = open(PLAIN);
+    for (let i = 0; i < 4; i++) press('Add watermark');
+    expect(data.watermarks).toHaveLength(4);
+    expect(new Set(data.watermarks.map((mark) => mark.id)).size).toBe(4);
   });
 });
 

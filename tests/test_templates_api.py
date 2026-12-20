@@ -332,6 +332,50 @@ def test_unreadable_scene_keys_and_marks_are_refused(client, data):
     assert client.post("/api/templates/proof", json={"name": "Bad", "data": data}).status_code == 422
 
 
+def test_a_style_carries_its_watermarks_and_says_nothing_of_them_until_told(client):
+    older = client.post("/api/templates/proof", json={"name": "Before", "data": {"bg": "#101418"}}).json()
+    assert "watermarks" not in older["data"]
+    unset = client.post("/api/templates/proof", json={"name": "Unset", "data": {"watermarks": None}}).json()
+    assert "watermarks" not in unset["data"]
+
+    marks = [
+        {"id": "w1", "kind": "text", "text": "@desk", "color": "#FFAA00", "tile": True},
+        {"id": "w2", "kind": "logo", "tile": False, "x": 0.8, "y": 0.9, "angle": 0},
+    ]
+    saved = client.post("/api/templates/proof", json={"name": "Marked", "data": {"watermarks": marks}}).json()
+    first, second = saved["data"]["watermarks"]
+    assert first == {
+        "id": "w1", "kind": "text", "text": "@desk", "color": "#ffaa00", "opacity": 0.25, "size": 48.0,
+        "angle": -30.0, "tile": True, "spacing": 2.0, "x": 0.5, "y": 0.5,
+    }
+    assert second["kind"] == "logo" and second["tile"] is False and (second["x"], second["y"]) == (0.8, 0.9)
+    # an emptied list is a statement too: the style takes the proof's off
+    cleared = client.post("/api/templates/proof", json={"name": "None", "data": {"watermarks": []}}).json()
+    assert cleared["data"]["watermarks"] == []
+
+
+@pytest.mark.parametrize(
+    "watermarks",
+    [
+        True,
+        [{"kind": "stamp"}],
+        [{"text": "x" * 81}],
+        [{"opacity": 0}],
+        [{"size": 2000}],
+        [{"angle": 180}],
+        [{"spacing": 0}],
+        [{"x": 1.5}],
+        [{"tile": "yes"}],
+        [{"color": "red"}],
+        [{"id": "../x"}],
+        [{}] * 51,
+    ],
+)
+def test_unreadable_watermarks_are_refused(client, watermarks):
+    data = {"watermarks": watermarks}
+    assert client.post("/api/templates/proof", json={"name": "Bad", "data": data}).status_code == 422
+
+
 # -- post templates: a kind, a reply variant, and the ones from before --------------
 
 POST_FIXTURE = Path(__file__).parent / "fixtures" / "post-templates-0.3.3.json"

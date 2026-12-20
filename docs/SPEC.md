@@ -196,6 +196,7 @@ proof for publication.
 | ✅ **Inspect & Collage** | Autosaves work per file, captures the frame on screen, straightens collages by a level line, and reverse-searches a zone drawn over a picture or a frame. |
 | ✅ **Panorama from a pan** | Plays the video in a rail under the Collage canvas, picks a pan's frames between A and B, stitches them with seams halfway between frames, and trims the empty edges. |
 | ✅ **Your own fonts** | Imports TrueType and OpenType fonts once in Settings › Fonts, carried by the settings backup, and sets proofs and their templates in them. |
+| ✅ **Proof watermarks** | Lays words or the analyst's logo over a proof, as many as wanted, repeated across the page or placed once, carried by templates and new slides. |
 | ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
 | ✅ **Dates & Timeline** | Shares date entry and clock selection, draws temporal precision explicitly and adds cited events from any tool. |
 | ✅ **Subjects & case analysis** | Corrects and merges subjects, indexes their events, searches across scripts and reviews proposed account and site connections. |
