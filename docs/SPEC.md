@@ -209,6 +209,7 @@ proof for publication.
 | ✅ **Tools into the note** | While a note is pinned, each tool's Add puts what it shows into it in one press (a map view, a proof, a frame, a table, a plate page), filed, credited and undoable. |
 | ✅ **Note to Post** | To Post sends a note's public edition, or the passage selected, to Post as the pieces of a Free post thread; internal passages never leave, and what stays out is said once. |
 | ✅ **HTML report** | Writes a note as one self-contained page readable offline (swipes, clips, zoomable pictures, sources on hover, the edition's hash), as an article or a story. |
+| ✅ **Notebook libraries** | Reads the notes as pages from shelves the analyst arranges by dragging, several libraries a case, new notes waiting in To file, Ctrl+F in a note, and a library out as an offline website in a zip. |
 | ✅ **Report on the web** | Writes a note as a folder ready to host, with its link card and the GitHub Pages steps, publishes it to the analyst's own GitHub Pages in one press, or sends it to WordPress as a draft. |
 | ✅ **Your website** | Every publish to GitHub Pages keeps the analyst's site: article cards, lists, feed and sitemap, a way back on each page; only files Azimut made are ever written. |
 | ✅ **Website settings** | Sets the site in one tab (title, credit, GitHub Pages and WordPress, reader counts, Update the site, a Legal notice), and the publish dialog picks category and kind. |

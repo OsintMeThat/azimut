@@ -99,6 +99,7 @@
   import ReadAside from './notebook/ReadAside.svelte';
   import ReadPage from './notebook/ReadPage.svelte';
   import FindBar from './notebook/FindBar.svelte';
+  import LibraryExport from './notebook/LibraryExport.svelte';
   import { step } from '../lib/notes/find.js';
   import {
     FOLDERS, citedBy, clone, findShelf, folderPaths, foldersLibrary, headingsOf, newShelfId, notesByFolder, readingOrder, shelfIds,
@@ -565,8 +566,12 @@
     }
   }
 
-  function exportLibrary() {
-    toast('The library export comes with the next step of this feature.', 'info', 4000);
+  /** The library open, out as a website in a zip (`LibraryExport.svelte`); Folders is never kept, so never exported. */
+  let exportingLibrary = $state(false);
+  function openLibraryExport() {
+    if (library.builtIn) return;
+    arranging = false;
+    exportingLibrary = true;
   }
 
   // -- one note ------------------------------------------------------------------
@@ -1499,13 +1504,18 @@
       </header>
       <LibraryCover {caseId} {library} {rows} {folders} {paths} {known} {titles} toFile={filing} last={libraryPlace.last?.[library.id] ?? null}
         {arranging} saveError={libraryState.saveError} onopen={readNote} onchange={changeShelves} onarrange={(on) => (arranging = on)}
-        onexport={exportLibrary} onfromfolders={() => (newLibrary = { start: 'folders', busy: false })} />
+        onexport={openLibraryExport} onfromfolders={() => (newLibrary = { start: 'folders', busy: false })} />
     {:else}
       <NotesHome {caseId} {rows} loading={rowsLoading} templates={templatesState.note} bind:selected
         onopen={(id, options) => show(id, options)} onnew={newNote} onstart={startFrom} onread={() => setRead(true)}
         onmenu={(row, anchor) => (menu = { row, anchor })} onexport={exportSome} onreport={makeReport} />
     {/if}
   </section>
+
+  {#if exportingLibrary && !library.builtIn}
+    <LibraryExport {caseId} {library} onclose={() => (exportingLibrary = false)}
+      onedition={(edition) => changeLibrary(caseId, { ...library, edition })} />
+  {/if}
 
   {#if newLibrary}
     <NewLibraryDialog copyOf={library.builtIn ? null : library} start={newLibrary.start} busy={newLibrary.busy}
