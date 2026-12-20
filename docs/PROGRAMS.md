@@ -111,6 +111,12 @@ overwrites nothing the analyst arranged since; a `PUT` naming none, as the Noteb
 saves do, writes over whatever is there. A library is an ordinary entity: one a program made
 goes to the Trash through `POST …/entities/delete` like any other.
 
+`GET …/notes/index` gives what a program needs to arrange one: each note's `folder`, its
+`created_at` (a note made after the library's own `created_at` and on none of its shelves
+waits in To file), `headings` (`[{level, line, text}]`, the first three levels, 120 at most,
+`line` counted from 0 as `host.show` takes it), `cites` (the ids of the notes it names) and
+`cover` (the case thumbnail its shelf shows, or "").
+
 ## Exporting a library
 
 A library (`engine/libraries.py`) exported for reading: a zip of web pages a reader

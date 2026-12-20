@@ -7911,7 +7911,10 @@ notes that cite it; the header steps to the note before and after too, and the r
 column gives way first when the Notebook is narrow. **Write** in a note read opens the
 editor at the line read at the top of the page, a double-click on a passage at its
 line; **Read** in a note written opens its page at the line written. A link to another
-note in a page read opens that note.
+note in a page read opens that note, a link out a new tab. The page read takes the whole
+screen with its shelves and its column (Esc gives it back). Ctrl+F finds words in the note
+open, read or written, accents and case left out: the bar says how many places hold them,
+Enter and Shift+Enter step between them (`FindBar.svelte`).
 
 **Libraries** (`engine/libraries.py`, `lib/notes/libraries.js`). A library is the
 analyst's own order to read the case's notes in: shelves, each holding notes by hand or
@@ -7929,7 +7932,7 @@ shelves, notes, words, reading time, pictures and edition), offers **Start readi
 and **Resume** (the note last read in it), then lays its shelves out as cards: a strip
 of the pictures their notes show, their notes in order with a reading time each, the
 shelves inside folded under them until **Show all**. Titles a shelf's notes share up to
-": " are listed without that start. Notes written since the library was made, on none
+": " or " - " are listed without that start. Notes written since the library was made, on none
 of its shelves, wait in **To file**, by folder (*New folder* when all of one is new),
 until shelved or put aside with **Leave out** (`left_out`).
 
@@ -7940,12 +7943,26 @@ it, its inner folders shelves inside. Ctrl puts a note on a second shelf rather 
 moving it; a shelf is dragged before or after another. A shelf's ⋯ renames it, colours
 it, adds a shelf inside, moves it before or after its neighbour, stops it following its
 folder (it keeps the notes it has) or deletes it; Alt with the arrow keys moves a note up
-or down its shelf, and a note's × takes it off, with Undo. The title and the line on who
-it is for change in place. Nothing in the case's folders moves; each change is saved a
-moment after it is made, and the bar says Saved. Folders is read, not arranged: **Make a
-library from them** starts one with a shelf per folder. Deleting a note says the library
+or down its shelf, and a note's × takes it off, with Undo. Without a drag, a press on a
+note of the drawer or of To file, or a row's move button, lists every shelf to put it on,
+and a folder's + or To file's **Make a shelf** does the same for a folder. A folder nested
+past four levels, or past a library's 300 shelves, puts its notes on the shelf above. The
+title and the line on who it is for change in place. Nothing in the case's folders moves;
+each change is saved a moment after it is made, and the bar says Saved, or Not saved and
+why, the change kept to save again. Folders is read, not arranged: **Make a library from
+them** starts one with a shelf per folder. Deleting a note says the library
 shelving it by hand; the shelf keeps the id, which shows nothing unless the note comes
 back.
+
+**Export** on a library's cover writes it as a website in a zip, for someone without
+Azimut: unzipped, index.html opens from the disk with no internet (`LibraryExport.svelte`,
+`engine/libraryexport.py`). The dialog checks first, laying every page out as the export
+will, and says the pages, the pictures, the zip's weight at screen or full size, the
+internal passages and what a page warns about. It picks the edition, whether the notes
+cited from outside the library stay their words or become an appendix, and the picture
+size. The zip has a cover with the shelves in reading order and a search through every
+page, then one page per note with Previous and Next. It is a new file in the notes'
+export folder each time; closing the dialog stops it.
 
 **The home.** Written, the Notebook opens on the case's notes as cards, the way Map plate
 opens on its plates. **Case notes**, the case's own page (`notes.md`), comes first
