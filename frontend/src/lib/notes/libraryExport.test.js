@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('../api.js', () => ({ api: { get: mocks.get, post: mocks.post } }));
 vi.mock('../notesExport.js', () => ({ asSvg: (svg) => svg, drawDiagrams: vi.fn(async (fences) => Object.fromEntries(fences.map((one) => [one.key, `<svg>${one.source}</svg>`]))) }));
 
-const { checkLibrary, exportLibrary, follow, stopJob, weight } = await import('./libraryExport.js');
+const { checkLibrary, exportLibrary, follow, settleJob, stopJob, weight } = await import('./libraryExport.js');
 
 afterEach(() => vi.clearAllMocks());
 const now = () => Promise.resolve();
@@ -46,5 +46,17 @@ describe('a library exported', () => {
 
   it('says a weight as a person would', () => {
     expect([weight(828_000), weight(48_300_000), weight(1_240_000_000), weight(0)]).toEqual(['828 KB', '48 MB', '1.2 GB', '1 KB']);
+  });
+});
+
+describe('a job let go', () => {
+  it('is stopped, then waited for until the server no longer holds it', async () => {
+    mocks.post.mockResolvedValue({ status: 'running' });
+    mocks.get.mockResolvedValueOnce({ status: 'running' }).mockResolvedValueOnce({ status: 'cancelled' });
+    await settleJob('c1', 'e_lib', 'j4', { wait: now });
+    expect(mocks.post).toHaveBeenCalledWith('/api/cases/c1/libraries/e_lib/export/j4/cancel');
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    await settleJob('c1', 'e_lib', '', { wait: now });
+    expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 });

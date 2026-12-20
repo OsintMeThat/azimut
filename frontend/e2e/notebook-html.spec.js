@@ -262,7 +262,7 @@ test('the Page pane shows the note as its HTML page, and the export dialog write
   const frame = page.frameLocator('.html-page iframe:not([inert])');
   await expect(frame.locator('html')).toHaveClass(/az-js/);
   await expect(frame.locator('h1.az-title')).toHaveText('Ambush on the Wadi Sahm road');
-  await expect(page.locator('.html-page iframe').first()).toHaveAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+  await expect(page.locator('.html-page iframe').first()).toHaveAttribute('sandbox', 'allow-scripts allow-popups');
   expect(await page.evaluate(() => localStorage.getItem('azimut:note-page-format'))).toBe('html');
 
   // a Contents entry goes to its part inside the frame: the frame keeps the report, never a blank page

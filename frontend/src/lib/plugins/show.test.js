@@ -209,7 +209,7 @@ it('names every view it shows', () => {
 describe('the Notebook', () => {
   it('opens a note read as its page at a line, or written, as the app opens one', async () => {
     const { reading } = await import('../notes/libraries.svelte.js');
-    serve({ '/api/cases/c1/notes/e_1': { text: '# Lead' }, '/api/cases/c1/notes/case': { text: '' } });
+    serve({ '/api/cases/c1/notes/e_1': { text: '# Lead' }, '/api/cases/c1/notes': { text: '' } });
     expect(await showTarget({ view: 'note', note: 'e_1', line: 12, read: true })).toEqual({ shown: true });
     expect(uiState.openNotebook).toEqual({ noteId: 'e_1', line: 12 });
     expect(uiState.tool).toBe('notebook');

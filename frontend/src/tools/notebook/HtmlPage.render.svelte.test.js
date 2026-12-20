@@ -235,3 +235,43 @@ describe('a page past what a srcdoc holds', () => {
     revoke.mockRestore();
   });
 });
+
+describe('a link out of the page', () => {
+  it('is opened by the app with no way back, the frame letting no window leave its sandbox', () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    target = document.createElement('div');
+    document.body.append(target);
+    app = mount(HtmlPage, { target, props: { html: '<!doctype html><html><body><a href="https://example.org/a">a</a></body></html>' } });
+    flushSync();
+    const frames = [...target.querySelectorAll('iframe')];
+    expect(frames[0].getAttribute('sandbox')).toBe('allow-scripts allow-popups');
+    frames[1].dispatchEvent(new Event('load'));
+    flushSync();
+    const say = (data) => window.dispatchEvent(new MessageEvent('message', { data, source: frames[1].contentWindow }));
+    say({ azimutOpen: 'https://example.org/a' });
+    expect(opened).toHaveBeenCalledWith('https://example.org/a', '_blank', 'noopener,noreferrer');
+    say({ azimutOpen: 'javascript:alert(1)' });
+    say({ azimutOpen: 'blob:http://127.0.0.1/x' });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(keptScroll('<!doctype html><html><body></body></html>', 0)).toContain('azimutOpen');
+    opened.mockRestore();
+  });
+
+  it('finds in the page with accents and case aside, the place asked and the count said back', () => {
+    const onfound = vi.fn();
+    target = document.createElement('div');
+    document.body.append(target);
+    app = mount(HtmlPage, { target, props: { html: '<!doctype html><html><body><p>État</p></body></html>', onfound } });
+    flushSync();
+    const frames = [...target.querySelectorAll('iframe')];
+    frames[1].dispatchEvent(new Event('load'));
+    flushSync();
+    const sent = vi.spyOn(frames[1].contentWindow, 'postMessage');
+    app.find('etat', { index: 3 });
+    expect(sent).toHaveBeenCalledWith({ azimutFind: { q: 'etat', index: 3 } }, '*');
+    window.dispatchEvent(new MessageEvent('message', { data: { azimutFound: { count: 4, at: 3 } }, source: frames[1].contentWindow }));
+    expect(onfound).toHaveBeenCalledWith(4, 3);
+    const doc = keptScroll('<!doctype html><html><body></body></html>', 0);
+    expect(doc).toContain("normalize('NFD')");
+  });
+});

@@ -439,8 +439,6 @@
   let findPlaces = $state([]);
   let findCount = $state(0);
   let findAt = $state(-1);
-  /** Read: the page's next answer is to a new search, which shows its first place. */
-  let findFresh = false;
   const findTotal = $derived(readMode ? findCount : findPlaces.length);
 
   function openFind() {
@@ -458,9 +456,8 @@
 
   function findStep(back = false) {
     if (readMode) {
-      if (!findCount) return;
-      readView?.find(findQuery, { back });
-      findAt = step(findCount, findAt, back);
+      // the page says how many and which it shows (`heardFound`)
+      if (findCount) readView?.find(findQuery, { index: step(findCount, findAt, back) });
       return;
     }
     findAt = step(findPlaces.length, findAt, back);
@@ -468,18 +465,18 @@
     if (place) editor?.reveal(place.from, place.to);
   }
 
-  // the words looked for again as they are typed, in the text written or the page read
+  // words typed, a note opened or the space crossed: the search starts over, its first place shown
   $effect(() => {
     if (!finding || !opened) return;
     const words = findQuery.trim();
     const reading = readMode;
-    void doc?.text;
+    void openId;
     untrack(() => {
       findAt = -1;
+      findCount = 0;
       if (reading) {
         findPlaces = [];
-        findCount = 0;
-        if (words) { findFresh = true; readView?.find(words, { restart: true }); }
+        if (words) readView?.find(words, { index: 0 });
         return;
       }
       findPlaces = words && editor ? editor.findAll(words) : [];
@@ -487,10 +484,20 @@
     });
   });
 
-  function heardFound(count) {
+  // the note written as the bar stays open: the places counted again, the caret left where it is typed
+  $effect(() => {
+    void doc?.text;
+    if (!finding || readMode || !editor) return;
+    untrack(() => {
+      const words = findQuery.trim();
+      findPlaces = words ? editor.findAll(words) : [];
+      if (findAt >= findPlaces.length) findAt = findPlaces.length - 1;
+    });
+  });
+
+  function heardFound(count, at) {
     findCount = count;
-    if (findFresh || !count) findAt = count ? 0 : -1;
-    findFresh = false;
+    findAt = at;
   }
 
   function findKey(event) {
@@ -503,12 +510,6 @@
     window.addEventListener('keydown', findKey, true);
     return () => window.removeEventListener('keydown', findKey, true);
   });
-  // a note opened or the space crossed: the search starts over there
-  $effect(() => {
-    void openId; void readMode;
-    untrack(() => { if (finding) { findPlaces = []; findCount = 0; findAt = -1; } });
-  });
-
   // a line asked for while reading (a search hit, Go to) opens the page there
   $effect(() => {
     if (!readMode || pendingLine === null || !doc?.loaded) return;
@@ -637,7 +638,7 @@
       if (caseChanged && doc && doc.caseId !== id) home({ navigate: false });
       if (!request) return;
       // a library asked for from elsewhere (Files, Details): its cover
-      if (request.library) { pickLibrary(request.library); return; }
+      if (request.library) { setRead(true); pickLibrary(request.library); return; }
       // the home asked for from elsewhere (Notes in the sidebar) while a note is open
       if (request.home) { if (opened) home({ navigate: !caseChanged }); return; }
       const wanted = request.noteId ?? null;
@@ -1408,7 +1409,8 @@
         {#if doc.loaded && look}
           <ReadPage bind:this={readView} {caseId} note={openId} title={titles.get(openId) ?? noteEntity?.label ?? 'Note'} text={doc.text} {look}
             line={readGo} onat={(line) => (readAt = line)} onnote={(id) => readNote(id)}
-            online={(line) => { readAt = line; setRead(false); }} onfind={openFind} onfound={heardFound} />
+            online={(line) => { readAt = line; setRead(false); }} onfind={openFind} onfound={heardFound}
+            onshown={() => { if (finding && findQuery.trim()) readView?.find(findQuery.trim(), { index: 0 }); }} />
         {:else}
           <div class="read-wait"><p>{doc.error ? `Could not open this note: ${doc.error}` : 'Opening the note…'}</p></div>
         {/if}

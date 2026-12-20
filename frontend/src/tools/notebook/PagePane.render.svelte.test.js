@@ -474,7 +474,8 @@ describe('PDF or HTML', () => {
     expect(target.querySelector('.sheet')).toBeNull();
     expect(target.querySelector('.picture')).toBeNull();
     const [first, second] = frames();
-    expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox');
+    // a window it opens stays in its sandbox: links out are opened by the app (`HtmlPage.svelte`)
+    expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
     expect(first.getAttribute('sandbox')).not.toContain('allow-same-origin');
     expect(docOf(second)).toContain('<p>Seen at the quay.</p>');
     // the app's own lines say where the page was read to, before the page closes

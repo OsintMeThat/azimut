@@ -48,6 +48,25 @@ export function stopJob(caseId, libraryId, jobId) {
   return api.post(`${root(caseId, libraryId)}/${jobId}/cancel`).catch(() => null);
 }
 
+/**
+ * Stop a job and wait until the server let it go: it holds the one heavy job's place until its
+ * page in hand is done, and a check or an export asked for meanwhile would be refused (409).
+ */
+export async function settleJob(caseId, libraryId, jobId, { wait = pause, tries = 120 } = {}) {
+  if (!jobId) return;
+  await stopJob(caseId, libraryId, jobId);
+  for (let tried = 0; tried < tries; tried++) {
+    let state = null;
+    try {
+      state = await api.get(`${root(caseId, libraryId)}/${jobId}`);
+    } catch {
+      return;
+    }
+    if (state?.status !== 'running') return;
+    await wait(POLL_MS);
+  }
+}
+
 /** Bytes said as a person would: "820 KB", "48 MB", "1.2 GB". */
 export function weight(bytes) {
   const value = Number(bytes) || 0;

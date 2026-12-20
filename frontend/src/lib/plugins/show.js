@@ -47,6 +47,7 @@ import { zonedFields } from '../timeline.js';
 import { WAYBACK_ID } from '../wayback.js';
 import { holdSeek } from '../../tools/inspect/handoff.js';
 import { setReading } from '../notes/libraries.svelte.js';
+import { noteEndpoint } from '../notes/noteDoc.svelte.js';
 
 export const SHOW_VIEWS = Object.freeze(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library']);
 
@@ -240,7 +241,8 @@ async function showNote(target) {
   const line = target.line ?? null;
   if (line !== null && !(Number.isInteger(line) && line >= 0)) return no('line counts the note\'s lines from 0');
   if (target.read !== undefined && typeof target.read !== 'boolean') return no('read is true (its page) or false (to write in)');
-  if (!(await found(`${base(caseId)}/notes/${encodeURIComponent(note)}`))) return no(`no note ${note} in this case`);
+  // the case notes are read at /notes, the others at /notes/{id}
+  if (!(await found(noteEndpoint(encodeURIComponent(caseId), note === 'case' ? null : encodeURIComponent(note))))) return no(`no note ${note} in this case`);
   if (caseState.current?.id !== caseId) return no('another case was opened meanwhile');
   // as the app's own Open of a note (`navigate.openNotebook`), the Notebook read or written first
   return () => {

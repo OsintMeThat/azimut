@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 
-const mocks = vi.hoisted(() => ({ check: vi.fn(), export: vi.fn(), stop: vi.fn(async () => null) }));
+const mocks = vi.hoisted(() => ({ check: vi.fn(), export: vi.fn(), stop: vi.fn(async () => null), settle: vi.fn(async () => {}) }));
 vi.mock('../../lib/notes/libraryExport.js', async (original) => ({
-  ...(await original()), checkLibrary: mocks.check, exportLibrary: mocks.export, stopJob: mocks.stop,
+  ...(await original()), checkLibrary: mocks.check, exportLibrary: mocks.export, stopJob: mocks.stop, settleJob: mocks.settle,
 }));
 vi.mock('../../lib/notesExport.js', () => ({ revealExports: vi.fn(async () => ({})) }));
 
@@ -14,7 +14,7 @@ const LIBRARY = { id: 'e_lib', title: 'For the lawyer', edition: 'internal', she
 const CHECKED = {
   status: 'done', pages: 11, appendix: 2, pictures: { count: 26, screen: 7e6, full: 31e6 }, internal: 3,
   zip_bytes: { screen: 8e6, full: 33e6 }, warnings: { total: 1, notes: [{ note: 'n1', title: 'Synthesis', warnings: [{ text: 'A picture has no credit' }] }] },
-  diagrams: [{ key: 'k1', source: 'graph TB' }], left_out: [],
+  diagrams: [{ key: 'k1', source: 'graph TB' }], left_out: 0,
 };
 
 let app;
@@ -43,6 +43,7 @@ describe('a library exported', () => {
     const shown = document.querySelector('.library-export');
     expect(shown.querySelector('.sum').textContent.replace(/\s+/g, ' ')).toContain('11 pages · 26 pictures · about 8 MB');
     expect(shown.textContent).toContain('3 internal passages kept, in a marked box.');
+    expect(shown.textContent).not.toContain('could not be laid out');
     [...shown.querySelectorAll('button')].find((one) => one.textContent === 'Full size').click();
     flushSync();
     expect(shown.querySelector('.sum').textContent).toContain('about 33 MB');
@@ -80,5 +81,16 @@ describe('a library exported', () => {
     const shown = document.querySelector('.library-export');
     expect(shown.textContent).toContain('A road sweep is running');
     expect([...shown.querySelectorAll('button')].some((one) => one.textContent === 'Check again')).toBe(true);
+  });
+});
+
+describe('notes that could not be laid out', () => {
+  it('are said by their count, the list of warnings saying why', async () => {
+    mocks.check.mockResolvedValue({ ...CHECKED, left_out: 2 });
+    target = document.createElement('div');
+    document.body.append(target);
+    app = mount(LibraryExport, { target, props: { caseId: 'c1', library: LIBRARY } });
+    await settle();
+    expect(document.querySelector('.library-export').textContent).toContain('2 notes could not be laid out');
   });
 });

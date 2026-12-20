@@ -40,15 +40,26 @@
       + `for(var i=0;i<all.length;i++){var n=Number(all[i].getAttribute('data-line'));if(n<=want&&!still(all[i]))hit=all[i];else if(n>want)break;}`
       + `back=null;held=false;if(hit){window.scrollTo({top:Math.max(0,hit.getBoundingClientRect().top+scrollY-12),behavior:'instant'});}`
       + `else window.scrollTo({top:0,behavior:'instant'});mark();parent.postMessage({azimutPage:Math.round(scrollY),azimutAt:read()},'*');});`
-      // Ctrl+F in the page opens the app's search where the app has one (`find`), else stays the browser's;
-      // a search is the browser's own find, from where it is
+      // Ctrl+F in the page opens the app's search where the app has one (`find`), else stays the browser's
       + (find ? `addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='f'||e.key==='F')){e.preventDefault();`
         + `parent.postMessage({azimutFindOpen:true},'*');}},true);` : '')
+      // the app's search: the words through the page's shown text, accents and case aside, each
+      // character folded on its own as lib/notes/find.js folds the note; the place asked selected and in view
+      + `var fq=null,fh=[];function fold(s){var o='';for(var i=0;i<s.length;i++){var c=s[i],f=c.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();`
+      + `o+=f.length===1?f:(c.toLowerCase().length===1?c.toLowerCase():c);}return o;}`
+      + `function hunt(q){fh=[];var w=fold(q);if(!w)return;var tw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n;`
+      + `while((n=tw.nextNode())&&fh.length<5000){var p=n.parentElement;if(!p||p.closest('script,style,noscript')||!p.getClientRects().length)continue;`
+      + `var t=fold(n.data),i=t.indexOf(w);while(i>=0&&fh.length<5000){fh.push([n,i,w.length]);i=t.indexOf(w,i+w.length);}}}`
       + `addEventListener('message',function(e){if(e.source!==parent||!e.data||!e.data.azimutFind)return;var q=String(e.data.azimutFind.q||'').slice(0,200);`
-      + `var n=0;if(q){var hay=(document.body.innerText||'').toLowerCase(),w=q.toLowerCase(),i=hay.indexOf(w);while(i>=0&&n<5000){n++;i=hay.indexOf(w,i+w.length);}}`
-      + `if(e.data.azimutFind.restart){var s=getSelection();if(s)s.removeAllRanges();}`
-      + `var hit=n&&window.find?window.find(q,false,!!e.data.azimutFind.back,true,false,false,false):false;`
-      + `parent.postMessage({azimutFound:{count:n,hit:!!hit}},'*');});`
+      + `if(q!==fq){fq=q;hunt(q);}var k=Math.round(Number(e.data.azimutFind.index)||0),at=fh.length?((k%fh.length)+fh.length)%fh.length:-1;`
+      + `var s=getSelection();if(s)s.removeAllRanges();if(at>=0&&s){var h=fh[at],r=document.createRange();r.setStart(h[0],h[1]);r.setEnd(h[0],h[1]+h[2]);s.addRange(r);`
+      + `var b=h[0].parentElement;if(b)b.scrollIntoView({block:'center'});}`
+      + `parent.postMessage({azimutFound:{count:fh.length,at:at}},'*');});`
+      // a link out opens in its own tab through the app, which gives it no way back to this page:
+      // the frame lets no window of its own leave its sandbox
+      + `addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;`
+      + `if(!a||!/^https?:/i.test(a.href)||a.getAttribute('href').charAt(0)==='#')return;e.preventDefault();`
+      + `parent.postMessage({azimutOpen:String(a.href).slice(0,4000)},'*');});`
       // a link to another note of the case is followed in the app, never as an address
       + `addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href^="#azimut-note="]'):null;`
       + `if(!a)return;e.preventDefault();parent.postMessage({azimutNote:String(a.getAttribute('href')).slice(13,77)},'*');});`
@@ -140,9 +151,9 @@
     if (wanted !== null) goLine(wanted);
   }
 
-  /** Find the words in the page shown, the next place (or the one before, `back`); `restart` starts from its top. */
-  export function find(words, { back = false, restart = false } = {}) {
-    elements[shown]?.contentWindow?.postMessage({ azimutFind: { q: String(words ?? '').slice(0, 200), back, restart } }, '*');
+  /** Find the words in the page shown and show the place `index` of them (counted round); `onfound` hears how many and which. */
+  export function find(words, { index = 0 } = {}) {
+    elements[shown]?.contentWindow?.postMessage({ azimutFind: { q: String(words ?? '').slice(0, 200), index } }, '*');
   }
 
   /** The page shown read from the block drawn from this line of the note (or the last one before it). */
@@ -191,7 +202,17 @@
     }
     if (event.data?.azimutFindOpen === true) { onfind?.(); return; }
     const found = event.data?.azimutFound;
-    if (found && typeof found === 'object') { onfound?.(Math.max(0, Math.min(5000, Number(found.count) || 0))); return; }
+    if (found && typeof found === 'object') {
+      const count = Math.max(0, Math.min(5000, Number(found.count) || 0));
+      const at = Number.isInteger(found.at) && found.at < count ? found.at : -1;
+      onfound?.(count, at);
+      return;
+    }
+    // a link out, opened here with no way back to the page or the app
+    if (typeof event.data?.azimutOpen === 'string') {
+      if (/^https?:\/\//i.test(event.data.azimutOpen)) window.open(event.data.azimutOpen, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (typeof event.data?.azimutNote === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(event.data.azimutNote)) {
       onnote?.(event.data.azimutNote);
       return;
@@ -223,7 +244,7 @@
 <div class="html-page">
   {#each frames as frame, index (index)}
     <iframe bind:this={elements[index]} class:shown={shown === index} title={label} aria-hidden={shown !== index}
-      inert={shown !== index} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"
+      inert={shown !== index} sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"
       src={frame.url || undefined} onload={() => loaded(index)}></iframe>
   {/each}
 </div>

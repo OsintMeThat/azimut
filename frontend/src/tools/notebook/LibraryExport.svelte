@@ -13,7 +13,7 @@
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import Modal from '../../components/Modal.svelte';
-  import { checkLibrary, exportLibrary, stopJob, weight } from '../../lib/notes/libraryExport.js';
+  import { checkLibrary, exportLibrary, settleJob, stopJob, weight } from '../../lib/notes/libraryExport.js';
   import { revealExports } from '../../lib/notesExport.js';
 
   let { caseId, library, onclose = () => {}, onedition = () => {} } = $props();
@@ -30,18 +30,27 @@
   let job = '';
   let turn = 0;
   let closed = false;
+  /** The job stopped last, until the server let it go: the next one waits for it. */
+  let settling = Promise.resolve();
+
+  function letGo() {
+    const stopping = job;
+    job = '';
+    settling = settling.then(() => settleJob(caseId, library.id, stopping));
+    return settling;
+  }
 
   const stopped = (mine) => () => closed || mine !== turn;
 
   async function runCheck() {
     const mine = ++turn;
-    void stopJob(caseId, library.id, job);
-    job = '';
     phase = 'checking';
     check = null;
     progress = null;
     error = '';
     try {
+      await letGo();
+      if (mine !== turn || closed) return;
       const end = await checkLibrary(caseId, library.id, { edition, outside, pictures }, {
         onjob: (id) => { if (mine === turn) job = id; },
         onprogress: (said) => { if (mine === turn) progress = said; },
@@ -73,6 +82,8 @@
     error = '';
     if (edition !== library.edition) onedition(edition);
     try {
+      await settling;
+      if (mine !== turn || closed) return;
       const end = await exportLibrary(caseId, library.id, { edition, outside, pictures }, check.diagrams ?? [], {
         onjob: (id) => { if (mine === turn) job = id; },
         onprogress: (said) => { if (mine === turn) progress = said; },
@@ -92,8 +103,7 @@
 
   function stop() {
     turn += 1;
-    void stopJob(caseId, library.id, job);
-    job = '';
+    void letGo();
     phase = check ? 'ready' : 'failed';
     if (!check) error = 'Stopped.';
   }
@@ -155,8 +165,8 @@
       <p class="sum"><Icon name="download" size={14} />
         <span><b>{check.pages}</b> page{check.pages === 1 ? '' : 's'}{check.appendix && outside === 'annex' ? ` and ${check.appendix} in the appendix` : ''}
           · <b>{check.pictures?.count ?? 0}</b> picture{check.pictures?.count === 1 ? '' : 's'} · about <b>{weight(zip)}</b></span></p>
-      {#if check.left_out?.length}
-        <p class="warn"><Icon name="alert" size={13} /> Left out, as their page could not be made: {check.left_out.map((one) => one.title ?? one).join(', ')}</p>
+      {#if check.left_out}
+        <p class="warn"><Icon name="alert" size={13} /> {check.left_out} note{check.left_out === 1 ? '' : 's'} could not be laid out: {check.left_out === 1 ? 'its page says' : 'their pages say'} so, and the list below says why.</p>
       {/if}
       {#if check.warnings?.total}
         <button type="button" class="link" aria-expanded={showWarnings} onclick={() => (showWarnings = !showWarnings)}>

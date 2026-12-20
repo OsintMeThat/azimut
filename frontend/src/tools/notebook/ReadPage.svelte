@@ -37,7 +37,7 @@
 
   let {
     caseId, note, title = '', text = '', look = null, line = null,
-    onat = () => {}, onnote = () => {}, online = () => {}, onfind = () => {}, onfound = () => {},
+    onat = () => {}, onnote = () => {}, online = () => {}, onfind = () => {}, onfound = () => {}, onshown = () => {},
   } = $props();
 
   let html = $state('');
@@ -103,7 +103,7 @@
 <div class="read-page">
   {#if html}
     <HtmlPage bind:this={view} {html} label="The note, as it reads" {onat} {onnote} online={(at) => online(at)}
-      onshown={() => (ready = true)} {onfind} {onfound} />
+      onshown={() => { ready = true; onshown(); }} {onfind} {onfound} />
   {/if}
   {#if !ready || error}
     <div class="veil" role="status">
