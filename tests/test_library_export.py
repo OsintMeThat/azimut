@@ -276,6 +276,15 @@ def test_the_search_reads_each_page_s_own_words_and_not_the_bar(shelved):
     assert not any("Search the library" in page["x"] or "Previous" in page["x"] for page in index)
 
 
+def test_a_large_library_gives_each_page_a_share_of_the_search(shelved, monkeypatch):
+    monkeypatch.setattr(libraryexport, "MAX_SEARCH_TOTAL", 300)
+    monkeypatch.setattr(libraryexport, "MIN_SEARCH_CHARS", 40)
+    _, files, _, _ = _export(shelved["case"], shelved["record"], shelved["title"])
+    script = files["For the lawyer/notes/assets/search.js"].decode("utf-8")
+    index = json.loads(script[len("window.azLibrarySearch="):-2])
+    assert all(len(page["x"]) <= 100 for page in index) and all(page["x"] for page in index)
+
+
 def test_names_hold_on_every_system():
     taken: set[str] = set()
     assert libraryexport.page_name("Côte d'Ivoire — résumé", taken) == "cote-d-ivoire-resume.html"

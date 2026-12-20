@@ -106,8 +106,11 @@ MAX_PAGES = 2000
 #: How long a page's name and the folder's are, in characters.
 MAX_PAGE_NAME = 60
 MAX_FOLDER_NAME = 60
-#: How many characters of one page the search reads.
+#: How many characters of one page the search reads, and of every page together: a library of
+#: hundreds of pages gives each its share, never under `MIN_SEARCH_CHARS`.
 MAX_SEARCH_CHARS = 100_000
+MAX_SEARCH_TOTAL = 20_000_000
+MIN_SEARCH_CHARS = 2_000
 #: How long a note's line on the cover is.
 MAX_DESCRIPTION = 200
 #: How many warnings the check says of one note, and the export of the whole library.
@@ -475,6 +478,7 @@ def _lay_out(case: "Case", made: Plan, options: Options, store: _Store, *, earli
     index: list[dict[str, str]] = []
     diagrams = dict(options.diagrams)
     total = len(made.entries)
+    share = max(MIN_SEARCH_CHARS, min(MAX_SEARCH_CHARS, MAX_SEARCH_TOTAL // max(1, total)))
     for number, entry in enumerate(made.entries):
         if stopping is not None and stopping():
             raise Stopped()
@@ -515,7 +519,7 @@ def _lay_out(case: "Case", made: Plan, options: Options, store: _Store, *, earli
         report.notes.append(_noted(entry, _warnings(rendered, options.public)))
         store.out.add(entry.href, rendered.html)
         index.append({"h": entry.href, "t": entry.title, "w": _where(made, entry),
-                      "x": _cut(_words(rendered.html.decode("utf-8"), bar), MAX_SEARCH_CHARS)})
+                      "x": _cut(_words(rendered.html.decode("utf-8"), bar), share)})
     if progress is not None:
         progress({"done": total, "total": total, "stage": "Writing the cover"})
     store.out.add(f"{ASSETS_DIR}/{SEARCH}", _search_script(index))
