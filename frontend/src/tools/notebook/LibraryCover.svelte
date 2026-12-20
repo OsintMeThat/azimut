@@ -18,7 +18,7 @@
   import { foldText } from '../../lib/textFold.js';
   import {
     COLOURS, MAX_DEPTH, MAX_SHELVES, childFolders, clone, deepIds, duration, findShelf, fitShelves, folderShelf, foldedSaid, isInside, leaf,
-    minutes, moveShelf, newShelfId, nextColour, putOn, readingOrder, shelfCount, shelfIds, shelfTitles, takeOff,
+    minutes, moveShelf, newShelfId, nextColour, putOn, readingOrder, shelfCount, shelfIds, shelfTitles, takeOff, walk,
   } from '../../lib/notes/libraries.js';
 
   let {
@@ -176,10 +176,14 @@
     drag = null;
     if (!hit || !what) return;
     event.preventDefault();
-    const copy = event.ctrlKey || event.metaKey;
+    land(what, hit, event.ctrlKey || event.metaKey);
+  }
+
+  /** A note, a folder or a shelf put where a drop or the Put menu says; returns the shelf it landed on, or ''. */
+  function land(what, hit, copy = false) {
     if (what.kind === 'shelf') {
       edit((next) => moveShelf(next, what.id, hit.shelf, hit.after) || false);
-      return;
+      return '';
     }
     if (what.kind === 'folder') {
       let folded = -1;
@@ -192,10 +196,10 @@
         folded = fitShelves(made, folders, { depth: parent ? parent.depth + 1 : 0, room });
         (parent ? parent.shelf.shelves : next.shelves).push(...made);
       });
-      if (folded < 0) return;
+      if (folded < 0) return '';
       const said = `${leaf(what.path)} is a shelf now. Notes written in that folder land on it.`;
       toast(folded ? `${said} ${foldedSaid(folded)}` : said, 'info', folded ? 7000 : 3200);
-      return;
+      return leaf(what.path);
     }
     const title = titles.get(what.id) ?? 'The note';
     const elsewhere = onShelf.get(what.id);
@@ -221,6 +225,49 @@
       const also = elsewhere && elsewhere.name !== landed ? ` It is also on ${elsewhere.name}.` : '';
       toast(`${title} is on ${landed}.${also}`, 'info', 3200);
     }
+    return landed;
+  }
+
+  // -- the Put menu: what a drag does, from the keyboard ---------------------------------------
+
+  let putMenu = $state(null); // { what: { kind: 'note' | 'folder', id, path, from }, anchor, open }
+
+  function openPut(event, what, open = false) {
+    if (!arranging || built) return;
+    event.preventDefault();
+    event.stopPropagation();
+    putMenu = putMenu?.anchor === event.currentTarget ? null : { what, anchor: event.currentTarget, open };
+  }
+
+  function putInto(shelfId) {
+    const { what, anchor } = putMenu;
+    putMenu = null;
+    const landed = land(what, shelfId ? { kind: 'into', shelf: shelfId } : { kind: 'new' });
+    if (landed && what.from) toast(`${titles.get(what.id) ?? 'The note'} is on ${landed} now.`, 'info', 3200);
+    if (anchor?.isConnected) anchor.focus();
+  }
+
+  /** Every shelf, its depth with it, for the Put menu. */
+  const everyShelf = $derived.by(() => {
+    const out = [];
+    walk(library?.shelves, (shelf, depth) => out.push({ shelf, depth }));
+    return out;
+  });
+
+  /** A menu's items take the keys: the first one focused, the arrows, Home and End move between them. */
+  function menuKeys(node) {
+    const items = () => [...node.querySelectorAll('[role="menuitem"]')];
+    const timer = setTimeout(() => items()[0]?.focus(), 0);
+    const key = (event) => {
+      const all = items();
+      const at = all.indexOf(document.activeElement);
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key];
+      if (to === undefined || !all.length) return;
+      event.preventDefault();
+      all[(to + all.length) % all.length].focus();
+    };
+    node.addEventListener('keydown', key);
+    return { destroy: () => { clearTimeout(timer); node.removeEventListener('keydown', key); } };
   }
 
   /** Arrow keys instead of a drag: a note up or down its shelf. */
@@ -266,7 +313,9 @@
       onkeydown={(event) => rowKeys(event, shelf.id, id)}>{said}</button>
     <span class="row-time">{minutes(rows.find((one) => one.id === id)?.words)} min</span>
     {#if arranging && !built}
-      <button type="button" class="row-off" title="Off the shelf, still in the case" aria-label={`Take ${titles.get(id)} off ${shelf.name}`}
+      <button type="button" class="row-off" title="Put on another shelf" aria-label={`Put ${titles.get(id)} on another shelf`} aria-haspopup="menu"
+        onclick={(event) => openPut(event, { kind: 'note', id, from: shelf.id })}><Icon name="move" size={12} /></button>
+      <button type="button" class="row-off off" title="Off the shelf, still in the case" aria-label={`Take ${titles.get(id)} off ${shelf.name}`}
         onclick={() => edit((next) => { const hit = findShelf(next, shelf.id); if (hit) takeOff(hit.shelf, id, folders); }, 'Off the shelf. It stays in the case.', true)}>
         <Icon name="x" size={12} /></button>
     {/if}
@@ -356,12 +405,16 @@
   {/each}
   {#each childFolders(paths, path) as folder (folder)}
     <div class="folder">
-      <button type="button" class="folder-head" draggable="true" title="Drag the folder to make a shelf that follows it"
-        aria-expanded={Boolean(openFolders[folder])} ondragstart={(event) => dragStart(event, { kind: 'folder', path: folder })}
-        onclick={() => (openFolders[folder] = !openFolders[folder])}>
-        <Icon name={openFolders[folder] ? 'chevronDown' : 'chevronRight'} size={12} /><Icon name="folder" size={14} />
-        <span>{leaf(folder)}</span><span class="count">{deepFolderCount(folder)}</span>
-      </button>
+      <div class="folder-line">
+        <button type="button" class="folder-head" draggable="true" title="Drag the folder to make a shelf that follows it"
+          aria-expanded={Boolean(openFolders[folder])} ondragstart={(event) => dragStart(event, { kind: 'folder', path: folder })}
+          onclick={() => (openFolders[folder] = !openFolders[folder])}>
+          <Icon name={openFolders[folder] ? 'chevronDown' : 'chevronRight'} size={12} /><Icon name="folder" size={14} />
+          <span>{leaf(folder)}</span><span class="count">{deepFolderCount(folder)}</span>
+        </button>
+        <button type="button" class="folder-put" title="Make a shelf that follows it" aria-label={`Make a shelf that follows ${leaf(folder)}`}
+          aria-haspopup="menu" onclick={(event) => openPut(event, { kind: 'folder', path: folder })}><Icon name="plus" size={12} /></button>
+      </div>
       {#if openFolders[folder]}<div class="folder-body">{@render folderNode(folder, depth + 1)}</div>{/if}
     </div>
   {/each}
@@ -369,11 +422,12 @@
 
 {#snippet drawerNote(one, withFolder)}
   {@const on = onShelf.get(one.id)}
-  <div class="drawer-note" draggable="true" role="listitem" title={one.title} ondragstart={(event) => dragStart(event, { kind: 'note', id: one.id })}>
+  <button type="button" class="drawer-note" draggable="true" title={`${one.title}: drag it onto a shelf, or press to pick one`} aria-haspopup="menu"
+    ondragstart={(event) => dragStart(event, { kind: 'note', id: one.id })} onclick={(event) => openPut(event, { kind: 'note', id: one.id })}>
     <Icon name="note" size={13} /><span class="drawer-title">{one.title}</span>
     {#if withFolder}<small>{leaf(one.folder) || 'Top level'}</small>{/if}
     {#if on}<i class="dot" style:--c={on.colour} title={`On ${on.name}`}></i>{/if}
-  </div>
+  </button>
 {/snippet}
 
 <div class="cover-wrap" class:arranging>
@@ -440,7 +494,7 @@
           <Icon name="inbox" size={15} /><b>To file</b><span class="pill">{toFile.length}</span>
           <span class="said">new since {new Date(library.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, on no shelf</span>
           <span class="spacer"></span>
-          {#if arranging}<span class="said">Drag them onto a shelf, or leave them out.</span>
+          {#if arranging}<span class="said">Drag them onto a shelf or press one, or leave them out.</span>
           {:else}<button type="button" class="btn btn-sm" onclick={() => onarrange(true)}><Icon name="grid" size={13} /> Arrange</button>{/if}
         </header>
         {#each toFileGroups.slice(0, arranging || showAllToFile ? toFileGroups.length : 3) as [folder, ids] (folder)}
@@ -451,13 +505,17 @@
               <Icon name="folder" size={13} /><span class="group-name">{folder || 'Top level'}</span><span class="count">{ids.length}</span>
               {#if whole}<span class="tag">New folder</span>{/if}
               <span class="spacer"></span>
+              {#if arranging && folder}
+                <button type="button" class="link" aria-haspopup="menu" onclick={(event) => openPut(event, { kind: 'folder', path: folder })}>Make a shelf</button>
+              {/if}
               <button type="button" class="link" title="They stay in the case, out of this library"
                 onclick={() => edit((next) => { next.left_out = [...new Set([...(next.left_out ?? []), ...ids])]; }, 'Left out of this library. They stay in the case.', true)}>Leave out</button>
             </div>
             <div class="chips">
               {#each ids as id (id)}
-                <button type="button" class="chip" draggable={arranging ? 'true' : 'false'} title={titles.get(id)}
-                  ondragstart={(event) => dragStart(event, { kind: 'note', id })} onclick={() => onopen(id, null)}>{titles.get(id)}</button>
+                <button type="button" class="chip" draggable={arranging ? 'true' : 'false'} title={titles.get(id)} aria-haspopup={arranging ? 'menu' : undefined}
+                  ondragstart={(event) => dragStart(event, { kind: 'note', id })}
+                  onclick={(event) => (arranging ? openPut(event, { kind: 'note', id }, true) : onopen(id, null))}>{titles.get(id)}</button>
               {/each}
             </div>
           </div>
@@ -483,9 +541,9 @@
   {#if arranging && !built}
     <aside class="drawer" aria-label="Case notes">
       <p class="drawer-head"><b>Case notes</b><span class="count">{rows.filter((one) => one.id !== 'case').length}</span></p>
-      <p class="drawer-said">Drag a note, or a whole folder, onto a shelf. Your folders stay as they are.</p>
+      <p class="drawer-said">Drag a note, or a whole folder, onto a shelf, or press it to pick one. Your folders stay as they are.</p>
       <label class="filter"><Icon name="search" size={13} /><input bind:value={filter} placeholder="Filter the notes" aria-label="Filter the notes" /></label>
-      <div class="drawer-list" role="list">
+      <div class="drawer-list">
         {#if drawerHits}
           {#each drawerHits as one (one.id)}{@render drawerNote(one, true)}{:else}<p class="said">No note.</p>{/each}
         {:else}
@@ -501,6 +559,7 @@
   {#if hit}
     {@const at = hit.list.indexOf(hit.shelf)}
     <FloatingMenu anchor={shelfMenu.anchor} align="end" width={250} label="Shelf actions" onclose={() => (shelfMenu = null)}>
+      <div use:menuKeys>
       <button type="button" class="menu-item" role="menuitem" onclick={() => { const id = shelfMenu.id; shelfMenu = null; startRename(id, hit.shelf.name); }}>
         <Icon name="edit" size={14} /> Rename</button>
       <div class="swatches" role="group" aria-label="Colour">
@@ -530,8 +589,32 @@
       <button type="button" class="menu-item danger" role="menuitem"
         onclick={() => { const id = shelfMenu.id; const name = shelfName(id); shelfMenu = null; edit((next) => { const one = findShelf(next, id); if (!one) return false; one.list.splice(one.list.indexOf(one.shelf), 1); }, `${name} deleted. Its notes stay in the case.`, true); }}>
         <Icon name="trash" size={14} /> Delete the shelf</button>
+      </div>
     </FloatingMenu>
   {/if}
+{/if}
+
+{#if putMenu}
+  {@const what = putMenu.what}
+  {@const room = what.kind === 'folder' ? MAX_DEPTH - 1 : MAX_DEPTH}
+  <FloatingMenu anchor={putMenu.anchor} width={260} label={what.kind === 'folder' ? 'Make a shelf' : 'Put on a shelf'} onclose={() => (putMenu = null)}>
+    <div use:menuKeys>
+      {#if putMenu.open}
+        <button type="button" class="menu-item" role="menuitem" onclick={() => { const id = what.id; putMenu = null; onopen(id, null); }}>
+          <Icon name="book" size={14} /> Read it</button>
+        <div class="sep" role="presentation"></div>
+      {/if}
+      <p class="menu-head">{what.kind === 'folder' ? `A shelf following ${leaf(what.path)}, inside` : what.from ? 'Move it to' : 'Put it on'}</p>
+      {#each everyShelf as { shelf, depth } (shelf.id)}
+        {#if shelf.id !== what.from && depth < room}
+          <button type="button" class="menu-item" role="menuitem" style:padding-left={`${10 + depth * 14}px`} onclick={() => putInto(shelf.id)}>
+            <i class="dot" style:--c={shelf.colour}></i><span class="menu-name">{shelf.name}</span></button>
+        {/if}
+      {/each}
+      <button type="button" class="menu-item" role="menuitem" onclick={() => putInto(null)}>
+        <Icon name="plus" size={14} /> {what.kind === 'folder' ? 'Its own shelf' : 'A new shelf'}</button>
+    </div>
+  </FloatingMenu>
 {/if}
 
 <style>
@@ -622,7 +705,8 @@
   .row-time { flex: none; color: var(--text-3); font-size: var(--fs-xs); }
   .row-off { flex: none; display: inline-flex; padding: 3px; border: none; border-radius: var(--r-sm); background: none; color: var(--text-3); cursor: pointer; opacity: 0; }
   .row:hover .row-off, .row:focus-within .row-off { opacity: 1; }
-  .row-off:hover { color: var(--danger); }
+  .row-off:hover { color: var(--text-1); }
+  .row-off.off:hover { color: var(--danger); }
   .inner { margin-top: 4px; border-top: 1px solid var(--border); }
   .inner .inner { margin-left: 12px; border-top: none; }
   .inner-head { display: flex; align-items: center; gap: 7px; padding: 6px 8px; color: var(--text-2); font-size: var(--fs-xs); }
@@ -666,7 +750,15 @@
   .folder-head span:first-of-type { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .folder-head:hover, .drawer-note:hover { background: var(--bg-2); }
   .folder-body { padding-left: 14px; }
-  .drawer-note { display: flex; align-items: center; gap: 7px; padding: 4px 6px 4px 8px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--fs-xs); cursor: grab; }
+  .drawer-note {
+    display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 6px 4px 8px; border: none; border-radius: var(--r-md); background: none;
+    color: var(--text-2); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: grab;
+  }
+  .folder-line { display: flex; align-items: center; }
+  .folder-line .folder-head { flex: 1; min-width: 0; }
+  .folder-put { flex: none; display: inline-flex; padding: 4px; border: none; border-radius: var(--r-sm); background: none; color: var(--text-3); cursor: pointer; opacity: 0; }
+  .folder-line:hover .folder-put, .folder-put:focus-visible { opacity: 1; }
+  .folder-put:hover { color: var(--text-1); background: var(--bg-2); }
   .drawer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .drawer-note small { max-width: 110px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
@@ -677,6 +769,8 @@
   }
   .menu-item:hover { background: var(--bg-3); }
   .menu-item.danger { color: var(--danger); }
+  .menu-head { margin: 4px 10px 2px; color: var(--text-3); font-size: var(--fs-xs); }
+  .menu-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .swatches { display: flex; gap: 6px; padding: 6px 10px 8px; }
   .swatch { width: 20px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: var(--c); cursor: pointer; }
   .swatch.on { border-color: var(--text-1); }

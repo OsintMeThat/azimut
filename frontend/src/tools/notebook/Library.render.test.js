@@ -98,8 +98,63 @@ describe('a library\'s cover', () => {
     const onchange = vi.fn();
     const shown = cover({ onchange, arranging: true });
     expect(shown.querySelector('.drawer').textContent).toContain('Case notes');
-    shown.querySelector('.row-off').click();
+    shown.querySelector('.row-off.off').click();
     expect(onchange.mock.calls[0][0].shelves[0].notes).toEqual([]);
+  });
+
+  it('puts a note on a shelf from the keyboard: a drawer note pressed lists the shelves, the first one focused', async () => {
+    const onchange = vi.fn();
+    const shown = cover({ onchange, arranging: true });
+    [...shown.querySelectorAll('.drawer .folder-head')].find((one) => one.textContent.includes('Team')).click();
+    flushSync();
+    [...shown.querySelectorAll('.drawer-note')].find((one) => one.textContent.includes('Discord 21-12')).click();
+    flushSync();
+    const menu = document.querySelector('.float-menu');
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    expect(items.map((one) => one.textContent.trim())).toEqual(['Read first', 'The sheets', 'Leads', 'A new shelf']);
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(document.activeElement).toBe(items[0]);
+    menu.firstElementChild.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(document.activeElement).toBe(items[3]);
+    items[2].click();
+    flushSync();
+    expect(onchange.mock.calls[0][0].shelves[1].shelves[0].notes).toEqual(['r1', 'r2', 'new']);
+    expect(document.querySelector('.float-menu')).toBeNull();
+  });
+
+  it('moves a note to another shelf from its row, and makes a folder a shelf from To file', () => {
+    const onchange = vi.fn();
+    const shown = cover({ onchange, arranging: true });
+    shown.querySelector('.row-off:not(.off)').click();
+    flushSync();
+    const items = [...document.querySelectorAll('.float-menu [role="menuitem"]')];
+    expect(items.map((one) => one.textContent.trim())).toEqual(['The sheets', 'Leads', 'A new shelf']);
+    items[0].click();
+    flushSync();
+    const moved = onchange.mock.calls[0][0];
+    expect(moved.shelves[0].notes).toEqual([]);
+    expect(moved.shelves[1].notes).toContain('syn');
+    [...shown.querySelectorAll('.to-file button')].find((one) => one.textContent === 'Make a shelf').click();
+    flushSync();
+    [...document.querySelectorAll('.float-menu [role="menuitem"]')].find((one) => one.textContent.includes('Its own shelf')).click();
+    flushSync();
+    expect(onchange.mock.calls[1][0].shelves.at(-1)).toMatchObject({ name: 'Team', follows: 'Team' });
+  });
+
+  it('opens a note to file on its press, and offers to read it first while arranged', () => {
+    const onopen = vi.fn();
+    const shown = cover({ onopen });
+    shown.querySelector('.to-file .chip').click();
+    expect(onopen).toHaveBeenCalledWith('new', null);
+    unmount(app);
+    target.remove();
+    const arranged = cover({ onopen, arranging: true });
+    arranged.querySelector('.to-file .chip').click();
+    flushSync();
+    const items = [...document.querySelectorAll('.float-menu [role="menuitem"]')];
+    expect(items[0].textContent.trim()).toBe('Read it');
+    items[0].click();
+    expect(onopen).toHaveBeenCalledTimes(2);
   });
 
   it('makes a new shelf on its press and asks its name at once', async () => {
