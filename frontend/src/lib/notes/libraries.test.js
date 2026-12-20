@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CASE_NOTES, FOLDERS, body, childFolders, citedBy, clone, deepIds, findShelf, folderPaths, folderShelf, foldersLibrary,
+  CASE_NOTES, FOLDERS, body, childFolders, citedBy, clone, deepIds, findShelf, fitShelves, folderPaths, folderShelf, foldersLibrary,
   headingsOf, isInside, titleKey, byNoteTitle, moveShelf, notesByFolder, placed, putOn, readingOrder, shelfIds, shelfPath, shelfTitles, takeOff,
   toFile,
 } from './libraries.js';
@@ -115,6 +115,50 @@ describe('a library arranged', () => {
     const shelf = folderShelf('Leads', '#3fb6a8', folderPaths(ROWS));
     expect(shelf.follows).toBe('Leads');
     expect(shelf.shelves.map((inner) => [inner.name, inner.follows])).toEqual([['Research', 'Leads/Research']]);
+  });
+
+  it('folds folders nested past four levels onto the fourth shelf, every note kept', () => {
+    const rows = [
+      { id: 'a', title: 'A', folder: 'One' },
+      { id: 'b', title: 'B', folder: 'One/Two/Three/Four' },
+      { id: 'c', title: 'C', folder: 'One/Two/Three/Four/Five' },
+      { id: 'd', title: 'D', folder: 'One/Two/Three/Four/Five/Six' },
+    ];
+    const byFolder = notesByFolder(rows);
+    const shelves = [folderShelf('One', '#3fb6a8', folderPaths(rows))];
+    expect(fitShelves(shelves, byFolder)).toBe(2);
+    const four = findShelf({ shelves }, shelves[0].shelves[0].shelves[0].shelves[0].id);
+    expect(four.depth).toBe(3);
+    expect(four.shelf.shelves).toEqual([]);
+    expect(four.shelf.follows).toBe('One/Two/Three/Four');
+    expect(shelfIds(four.shelf, byFolder)).toEqual(['b', 'c', 'd']);
+    expect(readingOrder({ shelves }, byFolder).map((one) => one.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(body({ shelves }).shelves).toHaveLength(1);
+  });
+
+  it('folds the shelves past the room left, shallow ones kept first, under a shelf already deep', () => {
+    const rows = [
+      { id: 'x', title: 'X', folder: 'Top/In 1' },
+      { id: 'y', title: 'Y', folder: 'Top/In 2' },
+      { id: 'z', title: 'Z', folder: 'Top/In 2/Deeper' },
+      { id: 'w', title: 'W', folder: 'Top' },
+    ];
+    const byFolder = notesByFolder(rows);
+    const shelves = [folderShelf('Top', '#3fb6a8', folderPaths(rows))];
+    shelves[0].hidden = ['w'];
+    expect(fitShelves(shelves, byFolder, { room: 2 })).toBe(2);
+    expect(shelves[0].shelves.map((one) => one.name)).toEqual(['In 1']);
+    expect(shelfIds(shelves[0], byFolder)).toEqual(['y', 'z']);
+    // a folder dropped three levels down keeps one level of its own
+    const deep = [folderShelf('Top', '#3fb6a8', folderPaths(rows))];
+    expect(fitShelves(deep, byFolder, { depth: 3 })).toBe(3);
+    expect(deep[0].shelves).toEqual([]);
+    expect(shelfIds(deep[0], byFolder)).toEqual(['w', 'x', 'y', 'z']);
+    // the room left at the top: the shelves past it fold into the last one kept
+    const top = [folderShelf('Top/In 1', '#3fb6a8', folderPaths(rows)), folderShelf('Top/In 2', '#3fb6a8', folderPaths(rows))];
+    expect(fitShelves(top, byFolder, { room: 1 })).toBe(2);
+    expect(top.map((one) => one.name)).toEqual(['In 1']);
+    expect(shelfIds(top[0], byFolder)).toEqual(['x', 'y', 'z']);
   });
 
   it('saves what the server keeps, nothing drawn', () => {

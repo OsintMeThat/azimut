@@ -102,7 +102,7 @@
   import LibraryExport from './notebook/LibraryExport.svelte';
   import { step } from '../lib/notes/find.js';
   import {
-    FOLDERS, citedBy, clone, findShelf, folderPaths, foldersLibrary, headingsOf, newShelfId, notesByFolder, readingOrder, shelfIds,
+    FOLDERS, citedBy, clone, findShelf, fitShelves, folderPaths, foldersLibrary, foldedSaid, headingsOf, newShelfId, notesByFolder, readingOrder, shelfIds,
     toFile, walk,
   } from '../lib/notes/libraries.js';
   import {
@@ -527,6 +527,7 @@
     newLibrary = { ...newLibrary, busy: true };
     const reid = (shelves) => { const copy = clone({ shelves }).shelves; walk(copy, (shelf) => { shelf.id = newShelfId(); }); return copy; };
     const shelves = start === 'folders' ? reid(folderLibrary.shelves) : start === 'copy' && !library.builtIn ? reid(library.shelves) : [];
+    const folded = start === 'folders' ? fitShelves(shelves, folders) : 0;
     try {
       const made = await createLibrary(caseId, {
         title: name, description: start === 'copy' ? library.description ?? '' : '',
@@ -535,6 +536,7 @@
       newLibrary = null;
       pickLibrary(made.id);
       arranging = true;
+      if (folded) toast(foldedSaid(folded), 'info', 6000);
     } catch (error) {
       newLibrary = { ...newLibrary, busy: false };
       toast(`Library not made: ${error.message}`, 'danger');

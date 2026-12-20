@@ -176,6 +176,59 @@ export function folderShelf(path, colour, paths, name = '') {
 }
 
 /**
+ * Shelves cut to what a library holds: `MAX_DEPTH` levels counted from `depth`, and `room`
+ * shelves, the shallow ones kept first. A shelf that does not fit is folded into the one it
+ * stands in, its notes put there by hand after that shelf's own, so no note is lost (a shelf
+ * left over at the top folds into the last one kept). Changes the shelves in place and returns
+ * how many were folded.
+ */
+export function fitShelves(shelves, folders, { depth = 0, room = MAX_SHELVES } = {}) {
+  const kept = new Set();
+  let level = (shelves ?? []).map((shelf) => ({ shelf, depth }));
+  let left = room;
+  while (level.length) {
+    const next = [];
+    for (const { shelf, depth: at } of level) {
+      if (left <= 0 || at >= MAX_DEPTH) continue;
+      kept.add(shelf);
+      left -= 1;
+      for (const inner of shelf.shelves ?? []) next.push({ shelf: inner, depth: at + 1 });
+    }
+    level = next;
+  }
+  let folded = 0;
+  const fold = (into, gone) => {
+    const ids = shelfIds(into, folders);
+    for (const shelf of gone) {
+      walk([shelf], () => { folded += 1; });
+      for (const id of deepIds(shelf, folders)) if (!ids.includes(id)) ids.push(id);
+    }
+    into.notes = ids;
+    into.hidden = (into.hidden ?? []).filter((id) => !ids.includes(id));
+  };
+  walk(shelves, (shelf) => {
+    if (!kept.has(shelf)) return;
+    const gone = (shelf.shelves ?? []).filter((inner) => !kept.has(inner));
+    if (!gone.length) return;
+    shelf.shelves = shelf.shelves.filter((inner) => kept.has(inner));
+    fold(shelf, gone);
+  });
+  const top = (shelves ?? []).filter((shelf) => kept.has(shelf));
+  const over = (shelves ?? []).filter((shelf) => !kept.has(shelf));
+  if (over.length && top.length) {
+    fold(top[top.length - 1], over);
+    shelves.splice(0, shelves.length, ...top);
+  }
+  return folded;
+}
+
+/** What a toast says of the shelves `fitShelves` folded. */
+export function foldedSaid(count) {
+  const one = count === 1;
+  return `${count} inner folder${one ? '' : 's'} went onto the shelf above as notes: a library nests four deep and holds ${MAX_SHELVES} shelves.`;
+}
+
+/**
  * Folders, the library the case's own folders make: the case notes and the unfiled
  * notes first, then a shelf per folder, folders inside as shelves inside.
  */

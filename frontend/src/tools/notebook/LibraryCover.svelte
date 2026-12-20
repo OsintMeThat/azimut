@@ -17,7 +17,7 @@
   import { toast } from '../../lib/state.svelte.js';
   import { foldText } from '../../lib/textFold.js';
   import {
-    COLOURS, MAX_DEPTH, MAX_SHELVES, childFolders, clone, deepIds, depthBelow, duration, findShelf, folderShelf, isInside, leaf,
+    COLOURS, MAX_DEPTH, MAX_SHELVES, childFolders, clone, deepIds, duration, findShelf, fitShelves, folderShelf, foldedSaid, isInside, leaf,
     minutes, moveShelf, newShelfId, nextColour, putOn, readingOrder, shelfCount, shelfIds, shelfTitles, takeOff,
   } from '../../lib/notes/libraries.js';
 
@@ -92,8 +92,12 @@
     });
   }
 
+  function cannotHold(parent) {
+    return parent ? 'Shelves nest four deep at most' : `A library holds ${MAX_SHELVES} shelves at most`;
+  }
+
   function newShelf(inside = null) {
-    if (shelfCount(library) >= MAX_SHELVES) { toast(`A library holds ${MAX_SHELVES} shelves at most`, 'warn'); return; }
+    if (shelfCount(library) >= MAX_SHELVES) { toast(cannotHold(null), 'warn'); return; }
     const id = newShelfId();
     edit((next) => {
       const parent = inside ? findShelf(next, inside) : null;
@@ -178,16 +182,19 @@
       return;
     }
     if (what.kind === 'folder') {
+      let folded = -1;
       edit((next) => {
-        if (hit.kind === 'new') next.shelves.push(folderShelf(what.path, nextColour(next), paths));
-        else {
-          const parent = findShelf(next, hit.shelf);
-          if (!parent) return false;
-          const made = folderShelf(what.path, parent.shelf.colour, paths);
-          if (parent.depth + 1 + depthBelow(made) >= MAX_DEPTH) { toast('Shelves nest four deep at most', 'warn'); return false; }
-          parent.shelf.shelves.push(made);
-        }
-      }, `${leaf(what.path)} is a shelf now. Notes written in that folder land on it.`);
+        const room = MAX_SHELVES - shelfCount(next);
+        const parent = hit.kind === 'new' ? null : findShelf(next, hit.shelf);
+        if (hit.kind !== 'new' && !parent) return false;
+        if (room <= 0 || (parent && parent.depth + 1 >= MAX_DEPTH)) { toast(cannotHold(parent), 'warn'); return false; }
+        const made = [folderShelf(what.path, parent?.shelf.colour ?? nextColour(next), paths)];
+        folded = fitShelves(made, folders, { depth: parent ? parent.depth + 1 : 0, room });
+        (parent ? parent.shelf.shelves : next.shelves).push(...made);
+      });
+      if (folded < 0) return;
+      const said = `${leaf(what.path)} is a shelf now. Notes written in that folder land on it.`;
+      toast(folded ? `${said} ${foldedSaid(folded)}` : said, 'info', folded ? 7000 : 3200);
       return;
     }
     const title = titles.get(what.id) ?? 'The note';
