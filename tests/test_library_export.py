@@ -630,3 +630,14 @@ def test_an_export_opens_from_the_disk_in_firefox_and_chromium(tmp_workspace, tm
     assert ran.returncode == 0 and [one["browser"] for one in results] == ["firefox", "chromium"], (
         ran.stdout + ran.stderr)
     assert all(one["ok"] and one["pictures"] >= 10 for one in results), results
+
+
+def test_the_case_notes_on_a_shelf_go_out_as_a_page_of_their_own(tmp_workspace):
+    case = Case.create("Case notes out")
+    case.write_notes("# Running notes\n\nThe day's leads.\n")
+    lead = case.create_note("Lead", "", "# Lead\n\nA safe in Belgium.\n")
+    record, title = _library(case, [_shelf("top", "Top", notes=["case", lead["id"]])])
+    _, files, made, _ = _export(case, record, title)
+    assert [(entry.note_id, entry.title) for entry in made.entries] == [("case", "Case notes"), (lead["id"], "Lead")]
+    page = _page(files, "For the lawyer", made.entries[0].href.split("/", 1)[1])
+    assert "leads." in page and "Case notes" in page

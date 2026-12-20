@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CASE_NOTES, FOLDERS, body, childFolders, citedBy, clone, deepIds, findShelf, folderPaths, folderShelf, foldersLibrary,
-  headingsOf, isInside, moveShelf, notesByFolder, placed, putOn, readingOrder, shelfIds, shelfPath, shelfTitles, takeOff,
+  headingsOf, isInside, titleKey, byNoteTitle, moveShelf, notesByFolder, placed, putOn, readingOrder, shelfIds, shelfPath, shelfTitles, takeOff,
   toFile,
 } from './libraries.js';
 
@@ -140,5 +140,16 @@ describe('a note read', () => {
     expect(shelfTitles(['Lead - one', 'Lead - two'])).toEqual(['one', 'two']);
     expect(shelfTitles(['Alone: here'])).toEqual(['Alone: here']);
     expect(shelfTitles(['Identity', 'Identity papers'])).toEqual(['Identity', 'Identity papers']);
+  });
+});
+
+describe('the order of a folder\'s notes', () => {
+  it('leaves accents, case and punctuation out, reads numbers as numbers, and goes by id between titles alike', () => {
+    const rows = ['10. Pêche', '9. Vins', '« Laci » et « Laci bácsi »', 'Écarts', 'ecarts B', 'Note', 'Note', '1. Identité']
+      .map((title, index) => ({ id: `e_${String.fromCharCode(106 - index)}`, title }));
+    expect([...rows].sort(byNoteTitle).map((row) => `${row.title}#${row.id}`)).toEqual([
+      '1. Identité#e_c', '9. Vins#e_i', '10. Pêche#e_j', 'Écarts#e_g', 'ecarts B#e_f', '« Laci » et « Laci bácsi »#e_h', 'Note#e_d', 'Note#e_e',
+    ]);
+    expect(titleKey('« Le port », 2 ')).toEqual([[1, 'le port '], [0, 2]]);
   });
 });

@@ -26,6 +26,29 @@ export const MAX_DESCRIPTION = 500;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export const byTitle = (a, b) => collator.compare(a, b);
 
+/**
+ * How a folder's notes are ordered, here and in a library's export (`engine/libraries.title_key`),
+ * so the two read them in one order: accents, case and punctuation left out, a run of digits
+ * read as its number ("10. Fishing" after "9. Wines", "« Le port »" with the P).
+ */
+export function titleKey(title) {
+  const folded = String(title ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/u).filter(Boolean).join(' ');
+  return folded.split(/(\d+)/).filter(Boolean).map((part) => (/^\d+$/.test(part) ? [0, Number(part)] : [1, part]));
+}
+
+function compareKeys(a, b) {
+  for (let at = 0; at < Math.min(a.length, b.length); at++) {
+    if (a[at][0] !== b[at][0]) return a[at][0] - b[at][0];
+    if (a[at][1] < b[at][1]) return -1;
+    if (a[at][1] > b[at][1]) return 1;
+  }
+  return a.length - b.length;
+}
+
+/** Two notes in the order of their titles (`titleKey`), two titles alike by id. */
+export const byNoteTitle = (a, b) => compareKeys(titleKey(a.title), titleKey(b.title)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 export function leaf(path) {
   return String(path ?? '').split('/').pop();
 }
@@ -40,7 +63,7 @@ export function notesByFolder(rows) {
     folders.get(folder).push(row);
   }
   const ids = new Map();
-  for (const [folder, list] of folders) ids.set(folder, list.sort((a, b) => byTitle(a.title, b.title)).map((row) => row.id));
+  for (const [folder, list] of folders) ids.set(folder, list.sort(byNoteTitle).map((row) => row.id));
   return ids;
 }
 
@@ -162,7 +185,7 @@ export function foldersLibrary(rows) {
   const shelves = [];
   if ((rows ?? []).some((row) => row.id === CASE_NOTES) || top.length) {
     shelves.push({ id: 'top', name: 'Top level', colour: COLOURS[0], follows: null, hidden: [], shelves: [],
-      notes: [CASE_NOTES, ...top.sort((a, b) => byTitle(a.title, b.title)).map((row) => row.id)] });
+      notes: [CASE_NOTES, ...top.sort(byNoteTitle).map((row) => row.id)] });
   }
   childFolders(paths, '').forEach((path, index) => {
     const shelf = folderShelf(path, COLOURS[(index + 1) % COLOURS.length], paths);

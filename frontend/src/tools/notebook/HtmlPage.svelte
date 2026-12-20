@@ -10,7 +10,7 @@
    * send it back to a scroll it read before (`{ azimutScroll }`), kept through the
    * resize still under way.
    */
-  export function keptScroll(html, top) {
+  export function keptScroll(html, top, { find = false } = {}) {
     const y = Math.max(0, Math.round(Number(top) || 0));
     const script = `<script>(function(){var y=${y};function go(){if(y)window.scrollTo({top:y,behavior:'instant'});}`
       + `if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();`
@@ -40,9 +40,10 @@
       + `for(var i=0;i<all.length;i++){var n=Number(all[i].getAttribute('data-line'));if(n<=want&&!still(all[i]))hit=all[i];else if(n>want)break;}`
       + `back=null;held=false;if(hit){window.scrollTo({top:Math.max(0,hit.getBoundingClientRect().top+scrollY-12),behavior:'instant'});}`
       + `else window.scrollTo({top:0,behavior:'instant'});mark();parent.postMessage({azimutPage:Math.round(scrollY),azimutAt:read()},'*');});`
-      // Ctrl+F in the page opens the app's search; a search is the browser's own find, from where it is
-      + `addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='f'||e.key==='F')){e.preventDefault();`
-      + `parent.postMessage({azimutFindOpen:true},'*');}},true);`
+      // Ctrl+F in the page opens the app's search where the app has one (`find`), else stays the browser's;
+      // a search is the browser's own find, from where it is
+      + (find ? `addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='f'||e.key==='F')){e.preventDefault();`
+        + `parent.postMessage({azimutFindOpen:true},'*');}},true);` : '')
       + `addEventListener('message',function(e){if(e.source!==parent||!e.data||!e.data.azimutFind)return;var q=String(e.data.azimutFind.q||'').slice(0,200);`
       + `var n=0;if(q){var hay=(document.body.innerText||'').toLowerCase(),w=q.toLowerCase(),i=hay.indexOf(w);while(i>=0&&n<5000){n++;i=hay.indexOf(w,i+w.length);}}`
       + `if(e.data.azimutFind.restart){var s=getSelection();if(s)s.removeAllRanges();}`
@@ -118,7 +119,7 @@
     untrack(() => {
       ticket += 1;
       const other = 1 - shown;
-      const doc = keptScroll(next, top);
+      const doc = keptScroll(next, top, { find: Boolean(onfind) });
       const was = frames[other];
       // the same page the hidden frame holds keeps its address, so it does not load again
       const url = was.doc === doc && was.url ? was.url : URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));

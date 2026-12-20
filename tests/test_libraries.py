@@ -243,6 +243,9 @@ def test_headings_are_said_as_read_and_bounded():
 def test_titles_order_as_the_notebook_orders_them():
     titles = ["10. Pêche", "9. Vins", "02. Qui est qui", "Écarts", "ecarts B", "1. Identité"]
     assert sorted(titles, key=libraries.title_key) == ["1. Identité", "02. Qui est qui", "9. Vins", "10. Pêche", "Écarts", "ecarts B"]
+    # punctuation left out, as the Notebook leaves it, so both read one order
+    assert sorted(["Note", "« Laci » et « Laci bácsi »", "Écarts"], key=libraries.title_key) == ["Écarts", "« Laci » et « Laci bácsi »", "Note"]
+    assert libraries.title_key("« Le port », 2 ") == ((1, "le port "), (0, 2))
 
 
 def test_a_page_read_in_the_app_links_the_notes_it_cites_and_only_when_asked(client):
@@ -289,3 +292,11 @@ def test_a_library_made_by_a_program_goes_to_the_trash_through_the_entities_dele
     [group] = client.get(f"/api/cases/{cid}/trash").json()["groups"]
     assert client.post(f"/api/cases/{cid}/trash/{group['id']}/restore").status_code == 200
     assert [item["title"] for item in client.get(f"/api/cases/{cid}/libraries").json()["items"]] == ["Made by a program"]
+
+
+def test_the_case_notes_stand_on_a_shelf_and_are_read_in_order(client):
+    cid = _case(client)
+    client.put(f"/api/cases/{cid}/notes", json={"text": "# Running notes\n"})
+    note = _note(client, cid, "Synthesis")
+    record = {"shelves": [{"id": "top", "name": "Top", "notes": ["case", note]}]}
+    assert libraries.reading_order(Case.open(cid), record, {}) == [("case", "top"), (note, "top")]

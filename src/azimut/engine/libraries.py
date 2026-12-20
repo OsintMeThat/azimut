@@ -197,12 +197,17 @@ def shelved(record: dict[str, Any]) -> Iterator[str]:
 
 
 _DIGITS = re.compile(r"(\d+)")
+_MARKS = re.compile(r"[^\w\s]|_")
+#: The case notes, the case's own page: on a shelf like any note, though no entity files them.
+CASE_NOTES = "case"
 
 
 def title_key(title: str) -> tuple[tuple[int, int | str], ...]:
-    """How the Notebook orders titles (`Intl.Collator`, numeric, base): accents and case left
-    out, a run of digits read as its number, so "10. Fishing" comes after "9. Wines"."""
-    folded = "".join(ch for ch in unicodedata.normalize("NFKD", str(title)) if not unicodedata.combining(ch)).casefold()
+    """How the Notebook orders the notes of a folder (`lib/notes/libraries.js`, `titleKey`):
+    accents, case and punctuation left out, a run of digits read as its number, so "10. Fishing"
+    comes after "9. Wines" and "« Le port »" stands with the P. Two titles alike go by id."""
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", str(title)) if not unicodedata.combining(ch)).lower()
+    folded = " ".join(_MARKS.sub("", folded).split())
     return tuple((0, int(part)) if part.isdigit() else (1, part) for part in _DIGITS.split(folded) if part)
 
 
@@ -223,7 +228,7 @@ def reading_order(case: "Case", record: dict[str, Any], folders: dict[str, list[
         if isinstance(follows, str) and follows:
             own += [item for item in folders.get(follows, []) if item not in hidden and item not in own]
         for note_id in own:
-            if note_id not in seen and case.get_entity(note_id) is not None:
+            if note_id not in seen and (note_id == CASE_NOTES or case.get_entity(note_id) is not None):
                 seen.add(note_id)
                 order.append((note_id, str(shelf.get("id") or "")))
     return order

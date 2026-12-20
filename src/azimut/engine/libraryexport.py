@@ -246,7 +246,7 @@ def plan(case: "Case", record: Mapping[str, Any], title: str, options: Options) 
     """The pages an export of a library writes, in reading order, the appendix after them when
     ``options.outside`` is `annex`, each named. Reads the notes' text for what they cite."""
     order = [(note_id, shelf) for note_id, shelf in libraries.reading_order(case, dict(record), folder_notes(case))
-             if (case.get_entity(note_id) or {}).get("type") == "note"]
+             if note_id == libraries.CASE_NOTES or (case.get_entity(note_id) or {}).get("type") == "note"]
     if len(order) > MAX_PAGES:
         raise LibraryExportError(f"A library exports {MAX_PAGES} notes at most; this one holds {len(order)}.")
     shelved = {note_id for note_id, _ in order}
@@ -268,7 +268,8 @@ def plan(case: "Case", record: Mapping[str, Any], title: str, options: Options) 
     names: set[str] = set()
     entries: list[Entry] = []
     for note_id, shelf in [*order, *((note_id, "") for note_id in cited)]:
-        label = str((case.get_entity(note_id) or {}).get("label") or "Note")
+        # the case notes have no entity: their page is titled as the Notebook titles them
+        label = "Case notes" if note_id == libraries.CASE_NOTES else str((case.get_entity(note_id) or {}).get("label") or "Note")
         entries.append(Entry(note_id, label, shelf, f"{NOTES_DIR}/{page_name(label, names)}",
                              appendix=note_id not in shelved))
     return Plan(title=title, description=str(record.get("description") or ""),
@@ -511,11 +512,12 @@ def _lay_out(case: "Case", made: Plan, options: Options, store: _Store, *, earli
         failed = "the note is no longer in the case"
         if found is not None:
             title, text = found
-            look = notelook.stored(case, entry.note_id)
-            folder = _PageFolder(csp=web_engine.folder_csp(), head=_page_head, bar=bar,
-                                 side=SIDES.get(options.pictures, SCREEN_SIDE), whole_fonts=True, store=store,
-                                 author_face=_face(case, look, store))
             try:
+                # its look and its author's picture too: one note that cannot be laid out costs only its page
+                look = notelook.stored(case, entry.note_id)
+                folder = _PageFolder(csp=web_engine.folder_csp(), head=_page_head, bar=bar,
+                                     side=SIDES.get(options.pictures, SCREEN_SIDE), whole_fonts=True, store=store,
+                                     author_face=_face(case, look, store))
                 rendered = html_engine.render(
                     case, title=title, text=text, look=look, note_id=entry.note_id,
                     resolve=resolve, public=options.public, diagrams=diagrams,

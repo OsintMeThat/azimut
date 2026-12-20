@@ -176,6 +176,9 @@ describe('the page read in a library', () => {
     expect(doc).toContain('azimutAt');
     expect(doc).toContain('azimutGoLine');
     expect(doc).toContain('a[href^="#azimut-note="]');
+    // Ctrl+F stays the browser's in a page whose holder has no search of its own (the Page pane)
+    expect(doc).not.toContain('azimutFindOpen');
+    expect(keptScroll('<!doctype html><html><body></body></html>', 0, { find: true })).toContain('azimutFindOpen');
   });
 
   it('hears from its own frame only: the line at the top, and a note link with a sane id', () => {
