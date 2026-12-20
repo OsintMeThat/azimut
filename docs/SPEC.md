@@ -747,7 +747,12 @@ stops making sense.
   (https, no credentials, no `?` or `#`, 300 characters) before it is printed in the
   head; the folder is written beside the notes, swapped in by renames, and nothing is
   sent anywhere from the app. Once published it is public, which the app and the folder's
-  how-to both say. A page holding a map is the one page whose policy reaches past the
+  how-to both say. A library exported for reading (`engine/libraryexport.py`) is such pages
+  sharing one folder, zipped, under the same policy, with no live map and nothing counted, its
+  search's words a script of its own since a page read from the disk fetches nothing; its pages
+  link to one another by names drawn from the notes' titles, never a record's id. Accepted risk
+  (2026-12-20): opened from the disk, `'self'` covers every local file the browser lets a page
+  read, not the folder alone; the pages name only their own files and nothing reaches the network. A page holding a map is the one page whose policy reaches past the
   folder, to OpenFreeMap's one host (`tiles.openfreemap.org`, `connect-src` and `img-src`)
   for its live map's style (its dark one for a map whose base is dark), tiles, glyphs and
   sprites: the readers' browsers reach it when

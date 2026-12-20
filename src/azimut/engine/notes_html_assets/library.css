@@ -1,0 +1,109 @@
+/* A library exported for reading (engine/libraryexport.py): the bar over each page, the way on
+   at its end, and the cover. Its classes are its own (azlib-), so the reader's stay as they are. */
+
+.azlib-bar, .azlib-end, body.azlib {
+  --azlib-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --azlib-ink: #1f2023; --azlib-muted: #62676f; --azlib-rule: #dedad3; --azlib-paper: #faf8f4; --azlib-tint: #f1ede6;
+}
+
+/* -- the bar over a page --------------------------------------------------------------------- */
+.azlib-bar {
+  position: relative; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem;
+  padding: .5rem 1rem; background: #f4f2ee; border-bottom: 1px solid var(--azlib-rule); color: var(--azlib-ink);
+  font: 500 .875rem/1.3 var(--azlib-ui); text-align: start;
+}
+.azlib-bar a { color: inherit; text-decoration: none; }
+.azlib-bar a:hover { color: #1f4e79; }
+.azlib-bar a:focus-visible, .azlib-search:focus-visible, .azlib-end a:focus-visible, .azlib-hit:focus-visible {
+  outline: 2px solid #1f4e79; outline-offset: 2px;
+}
+.azlib-home { font-weight: 650; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.azlib-home::before { content: "\2190\00a0"; color: var(--azlib-muted); }
+.azlib-where { flex: 1 1 10rem; min-width: 0; color: var(--azlib-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.azlib-steps { display: inline-flex; align-items: center; gap: .5rem; }
+.azlib-steps > a, .azlib-steps > [aria-disabled] { padding: .22rem .6rem; border: 1px solid #d3cdc3; border-radius: 999px; background: #fff; }
+.azlib-steps > [aria-disabled] { opacity: .4; }
+.azlib-at { color: var(--azlib-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* -- the search ------------------------------------------------------------------------------ */
+.azlib-find { position: relative; flex: 0 1 16rem; min-width: 10rem; }
+.azlib-search {
+  box-sizing: border-box; width: 100%; margin: 0; padding: .38rem .65rem; border: 1px solid #cfc9bf; border-radius: 7px;
+  background: #fff; color: var(--azlib-ink); font: 400 .875rem/1.3 var(--azlib-ui);
+}
+.azlib-results {
+  position: absolute; z-index: 2147483000; top: calc(100% + .35rem); right: 0; box-sizing: border-box;
+  width: min(32rem, 92vw); max-height: min(70vh, 34rem); overflow: auto; padding: .35rem;
+  background: #fff; border: 1px solid #d6d1c8; border-radius: 9px; box-shadow: 0 16px 40px -14px rgba(0, 0, 0, .35);
+  font: 400 .875rem/1.4 var(--azlib-ui); text-align: start;
+}
+.azlib-results[hidden] { display: none; }
+.azlib-hit { display: block; padding: .5rem .6rem; border-radius: 6px; color: var(--azlib-ink); text-decoration: none; }
+.azlib-hit:hover, .azlib-hit[aria-selected="true"] { background: var(--azlib-tint); }
+.azlib-hit b { display: block; font-weight: 650; }
+.azlib-hit small { display: block; margin-top: .05rem; color: var(--azlib-muted); font-size: .75rem; }
+.azlib-hit span { display: block; margin-top: .2rem; color: #3b3f45; font-size: .8125rem; }
+.azlib-hit mark { background: #f6d58e; color: inherit; border-radius: 2px; padding: 0 .05em; }
+.azlib-none { margin: 0; padding: .6rem; color: var(--azlib-muted); }
+
+/* -- the way on at the end of a page ---------------------------------------------------------- */
+.azlib-end {
+  display: flex; gap: 1rem; box-sizing: border-box; max-width: 62rem; margin: 2.5rem auto 3rem; padding: 0 1rem;
+  font: 500 .9375rem/1.35 var(--azlib-ui);
+}
+.azlib-end > * { flex: 1 1 0; min-width: 0; }
+.azlib-end a {
+  display: block; padding: .85rem 1rem; border: 1px solid var(--azlib-rule); border-radius: 10px; background: #fff;
+  color: var(--azlib-ink); text-decoration: none;
+}
+.azlib-end a:hover { border-color: #b9b2a6; }
+.azlib-end small { display: block; margin-bottom: .2rem; color: var(--azlib-muted); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+.azlib-end .azlib-next { text-align: end; }
+
+/* a map page fills the window: the bar stands over it, the map starts under it (`azlib-paged`, set by
+   library.js on a page laid out as one, not on a note asking for one that holds no map) */
+html.azlib-paged .azlib-bar { position: fixed; inset: 0 0 auto; height: 2.75rem; box-sizing: border-box; flex-wrap: nowrap; }
+html.azlib-paged.az-js .az-mappage { top: 2.75rem; }
+
+@media (max-width: 40rem) {
+  .azlib-where { display: none; }
+  .azlib-find { flex: 1 1 100%; }
+  html.azlib-paged .azlib-find { display: none; }
+}
+
+@media print {
+  .azlib-bar, .azlib-end, .azlib-find { display: none; }
+}
+
+/* -- the cover --------------------------------------------------------------------------------- */
+body.azlib { margin: 0; background: var(--azlib-paper); color: var(--azlib-ink); font: 400 1rem/1.55 var(--azlib-ui); }
+.azlib-cover, .azlib-shelves, .azlib-gone { box-sizing: border-box; max-width: 46rem; margin: 0 auto; padding: 0 1.25rem; }
+.azlib-cover { padding-top: clamp(2.5rem, 8vh, 5rem); padding-bottom: 1rem; }
+.azlib-kicker { margin: 0; color: #8a6a2f; font: 650 .75rem/1 var(--azlib-ui); letter-spacing: .16em; text-transform: uppercase; }
+.azlib-cover h1 {
+  margin: .7rem 0 .8rem; font: 700 clamp(2rem, 1.2rem + 3vw, 3.2rem)/1.1 ui-serif, Georgia, Cambria, "Times New Roman", serif;
+  letter-spacing: -.01em; text-wrap: balance;
+}
+.azlib-about { margin: 0 0 1rem; color: #3b3f45; font-size: 1.125rem; }
+.azlib-facts, .azlib-edition { margin: .25rem 0; color: var(--azlib-muted); font-size: .875rem; }
+.azlib-edition[data-edition="internal"] { color: #9a3b1f; font-weight: 600; }
+.azlib-cover-find { margin-top: 1.5rem; }
+.azlib-cover-find .azlib-find { max-width: 30rem; }
+.azlib-cover-find .azlib-search { padding: .6rem .85rem; font-size: 1rem; border-radius: 9px; }
+.azlib-cover-find .azlib-results { left: 0; right: auto; }
+.azlib-shelves { padding-bottom: 5rem; }
+.azlib-shelf { --azlib-colour: #e8a33d; margin: 2.4rem 0 0; padding-left: 1rem; border-left: 4px solid var(--azlib-colour); }
+.azlib-shelf .azlib-shelf { margin-top: 1.5rem; border-left-width: 3px; }
+.azlib-shelf :is(h2, h3, h4, h5, h6) { margin: 0; font-weight: 650; line-height: 1.25; }
+.azlib-shelf h2 { font-size: 1.35rem; }
+.azlib-shelf h3 { font-size: 1.1rem; }
+.azlib-shelf :is(h4, h5, h6) { font-size: 1rem; }
+.azlib-notes { margin: .7rem 0 0; padding-left: 1.75rem; }
+.azlib-notes li { margin: .55rem 0; padding-left: .2rem; }
+.azlib-notes li::marker { color: #9a958c; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.azlib-notes a { color: var(--azlib-ink); font-weight: 600; text-decoration: none; border-bottom: 1px solid rgba(31, 32, 35, .22); }
+.azlib-notes a:hover { color: #1f4e79; border-bottom-color: currentColor; }
+.azlib-notes p { margin: .15rem 0 0; color: #555a62; font-size: .9375rem; }
+.azlib-appendix { --azlib-colour: #9a958c; }
+.azlib-why { margin: .3rem 0 0; color: var(--azlib-muted); font-size: .875rem; }
+.azlib-gone { padding-top: 4rem; }

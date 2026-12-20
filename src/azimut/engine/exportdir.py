@@ -23,12 +23,13 @@ install exports to.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import string
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 from .. import config, layout
 
@@ -343,4 +344,41 @@ def write_out(data: bytes, folder: Path, filename: str) -> Path:
         handle.close()
         _discard_failed(target)
         raise ExportDirError(f"could not write to that folder: {exc}") from exc
+    return target
+
+
+#: What a file being streamed out is called until it is whole (`write_stream`): a dotted `.tmp`
+#: name, which a bundle and a case's emptiness check read as a write still under way.
+PART_PREFIX = ".azimut-"
+PART_SUFFIX = ".tmp"
+
+
+def write_stream(folder: Path, fill: Callable[[BinaryIO], str]) -> Path:
+    """Write an export too large to hold in memory, streamed into ``folder``.
+
+    ``fill`` writes it into a file beside its name and answers that name, known only once
+    it is written. The file takes it, reserved as `write_out` reserves one, only once whole:
+    a name never holds half an export, and one that fails or is stopped (``fill`` raising)
+    leaves nothing behind.
+    """
+    part = folder / f"{PART_PREFIX}{secrets.token_hex(8)}{PART_SUFFIX}"
+    try:
+        handle = part.open("xb")
+    except OSError as exc:
+        raise ExportDirError(f"could not write to that folder: {exc}") from exc
+    target: Path | None = None
+    try:
+        with handle:
+            filename = fill(handle)
+        target, reserved = _reserve_path(folder, filename)
+        reserved.close()
+        # over the empty file just reserved: a file, which every system lets a rename replace
+        os.replace(part, target)
+    except BaseException as exc:
+        _discard_failed(part)
+        if target is not None:
+            _discard_failed(target)
+        if isinstance(exc, OSError):
+            raise ExportDirError(f"could not write to that folder: {exc}") from exc
+        raise
     return target
