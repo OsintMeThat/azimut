@@ -100,7 +100,9 @@
     html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null, onshown = null, onfind = null, onfound = null,
   } = $props();
 
-  let frames = $state([{ doc: '', ticket: 0 }, { doc: '', ticket: 0 }]);
+  // each frame's page and the `blob:` address it is read from: Chrome draws nothing of a
+  // `srcdoc` past about 2 MB, which a note with its pictures reaches
+  let frames = $state([{ doc: '', url: '', ticket: 0 }, { doc: '', url: '', ticket: 0 }]);
   let shown = $state(0);
   let ticket = 0;
   let top = 0;
@@ -117,7 +119,11 @@
       ticket += 1;
       const other = 1 - shown;
       const doc = keptScroll(next, top);
-      frames[other] = { doc, ticket };
+      const was = frames[other];
+      // the same page the hidden frame holds keeps its address, so it does not load again
+      const url = was.doc === doc && was.url ? was.url : URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
+      frames[other] = { doc, url, ticket };
+      if (was.url && was.url !== url) URL.revokeObjectURL(was.url);
       if (done[other] === doc) { shown = other; onshown?.(); }
     });
   });
@@ -209,6 +215,7 @@
     clearTimeout(focusCheck);
     window.removeEventListener('message', heard);
     window.removeEventListener('blur', left);
+    for (const frame of frames) if (frame.url) URL.revokeObjectURL(frame.url);
   });
 </script>
 
@@ -216,7 +223,7 @@
   {#each frames as frame, index (index)}
     <iframe bind:this={elements[index]} class:shown={shown === index} title={label} aria-hidden={shown !== index}
       inert={shown !== index} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"
-      srcdoc={frame.doc} onload={() => loaded(index)}></iframe>
+      src={frame.url || undefined} onload={() => loaded(index)}></iframe>
   {/each}
 </div>
 

@@ -1,7 +1,36 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import HtmlPage, { pressFrame } from './HtmlPage.svelte';
+import HtmlPage, { keptScroll, pressFrame } from './HtmlPage.svelte';
+
+// The pages are read from blob: addresses (Chrome draws nothing of a srcdoc past about 2 MB):
+// each Blob keeps its words here, and each address names its Blob, so a test reads a frame's page.
+const pageAt = new Map();
+let pageCount = 0;
+class WordsBlob extends Blob {
+  constructor(parts = [], options) {
+    super(parts, options);
+    this.words = parts.join('');
+  }
+}
+vi.stubGlobal('Blob', WordsBlob);
+URL.createObjectURL = (blob) => {
+  const url = `blob:test/${pageCount++}`;
+  pageAt.set(url, blob?.words ?? '');
+  return url;
+};
+URL.revokeObjectURL = () => {};
+const docOf = (frame) => pageAt.get(frame.getAttribute('src')) ?? '';
+// happy-dom loads no page into a frame: each frame gets a window of its own to be told and heard from
+const frameWindows = new WeakMap();
+Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+  configurable: true,
+  get() {
+    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage: () => {} });
+    return frameWindows.get(this);
+  },
+});
+
 
 let app;
 let target;
@@ -81,7 +110,7 @@ describe('the page drawn again', () => {
     props.html = '<!doctype html><html><body><p>One</p></body></html>';
     flushSync();
     expect(shown()).toBe(1);
-    expect(frames[1].getAttribute('srcdoc')).toContain('<p>One</p>');
+    expect(docOf(frames[1])).toContain('<p>One</p>');
   });
 });
 
@@ -96,7 +125,7 @@ describe('a double-click inside the HTML page', () => {
     frames[1].dispatchEvent(new Event('load'));
     flushSync();
     // the page's own script says it from the frame on screen
-    expect(frames[1].getAttribute('srcdoc')).toContain("addEventListener('dblclick'");
+    expect(docOf(frames[1])).toContain("addEventListener('dblclick'");
     const say = (frame, data) => window.dispatchEvent(new MessageEvent('message', { data, source: frame.contentWindow }));
     say(frames[1], { azimutLine: 4, azimutWord: 'held' });
     expect(online).toHaveBeenCalledWith(4, 'held');
@@ -117,7 +146,7 @@ describe('a right-click inside the HTML page', () => {
     const frames = [...target.querySelectorAll('iframe')];
     frames[1].dispatchEvent(new Event('load'));
     flushSync();
-    expect(frames[1].getAttribute('srcdoc')).toContain("addEventListener('contextmenu'");
+    expect(docOf(frames[1])).toContain("addEventListener('contextmenu'");
     frames[1].getBoundingClientRect = () => ({ left: 300, top: 100, width: 600, height: 800 });
     Object.defineProperty(frames[1], 'offsetWidth', { value: 600 });
     const say = (data) => window.dispatchEvent(new MessageEvent('message', { data, source: frames[1].contentWindow }));
@@ -136,15 +165,14 @@ describe('the page read in a library', () => {
     app = mount(HtmlPage, { target, props: { html: '<!doctype html><html><body><p data-line="3">Hi</p></body></html>', ...props } });
     flushSync();
     // the page goes to the frame behind, shown once it has loaded
-    const drawn = [...target.querySelectorAll('iframe')].find((frame) => frame.getAttribute('srcdoc'));
+    const drawn = [...target.querySelectorAll('iframe')].find((frame) => frame.getAttribute('src'));
     drawn.dispatchEvent(new Event('load'));
     flushSync();
     return target.querySelector('iframe.shown');
   }
 
   it('carries a script that says the line read at the top, goes to a line asked, and hands up a note link', () => {
-    const frame = page({});
-    const doc = frame.getAttribute('srcdoc');
+    const doc = keptScroll('<!doctype html><html><body><p>Hi</p></body></html>', 0);
     expect(doc).toContain('azimutAt');
     expect(doc).toContain('azimutGoLine');
     expect(doc).toContain('a[href^="#azimut-note="]');
@@ -169,5 +197,38 @@ describe('the page read in a library', () => {
     const sent = vi.spyOn(frame.contentWindow, 'postMessage');
     app.goLine(7);
     expect(sent).toHaveBeenCalledWith({ azimutGoLine: 7 }, '*');
+  });
+});
+
+describe('a page past what a srcdoc holds', () => {
+  it('is read from a blob: address, the old one let go once replaced', () => {
+    const made = [];
+    const freed = [];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { made.push(`blob:x/${made.length}`); return made.at(-1); });
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => freed.push(url));
+    target = document.createElement('div');
+    document.body.append(target);
+    const props = $state({ html: `<!doctype html><html><body><p>${'x'.repeat(3_000_000)}</p></body></html>` });
+    app = mount(HtmlPage, { target, props });
+    flushSync();
+    const frames = [...target.querySelectorAll('iframe')];
+    expect(frames[1].getAttribute('src')).toBe('blob:x/0');
+    expect(frames[1].hasAttribute('srcdoc')).toBe(false);
+    frames[1].dispatchEvent(new Event('load'));
+    flushSync();
+    props.html = '<!doctype html><html><body><p>Two</p></body></html>';
+    flushSync();
+    expect(frames[0].getAttribute('src')).toBe('blob:x/1');
+    frames[0].dispatchEvent(new Event('load'));
+    flushSync();
+    props.html = '<!doctype html><html><body><p>Three</p></body></html>';
+    flushSync();
+    // the hidden frame's old page let go as the new one comes in its place
+    expect(freed).toEqual(['blob:x/0']);
+    unmount(app);
+    app = null;
+    expect(freed).toEqual(['blob:x/0', 'blob:x/1', 'blob:x/2']);
+    create.mockRestore();
+    revoke.mockRestore();
   });
 });
