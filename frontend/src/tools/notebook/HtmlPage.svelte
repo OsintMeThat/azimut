@@ -28,8 +28,21 @@
       + `addEventListener('resize',function(){keep();requestAnimationFrame(keep);hold();});`
       + `addEventListener('message',function(e){if(e.source!==parent||!e.data||typeof e.data.azimutScroll!=='number')return;`
       + `back=Math.max(0,e.data.azimutScroll);keep();hold();});`
+      // the note's line of the block read at the top, for a reader that opens the text there
+      + `function read(){var all=document.querySelectorAll('[data-line]'),at=line();for(var i=0;i<all.length;i++){`
+      + `var r=all[i].getBoundingClientRect();if(r.height&&r.bottom>at&&!still(all[i]))return Number(all[i].getAttribute('data-line'));}return -1;}`
       + `addEventListener('scroll',function(){clearTimeout(t);t=setTimeout(function(){if(!held)mark();`
-      + `parent.postMessage({azimutPage:Math.round(scrollY)},'*');},80);},{passive:true});`
+      + `parent.postMessage({azimutPage:Math.round(scrollY),azimutAt:read()},'*');},80);},{passive:true});`
+      + `addEventListener('load',function(){parent.postMessage({azimutAt:read()},'*');});`
+      // asked to a line of the note: the last block drawn from a line at or before it, at the top
+      + `addEventListener('message',function(e){if(e.source!==parent||!e.data||typeof e.data.azimutGoLine!=='number')return;`
+      + `var want=e.data.azimutGoLine,all=document.querySelectorAll('[data-line]'),hit=null;`
+      + `for(var i=0;i<all.length;i++){var n=Number(all[i].getAttribute('data-line'));if(n<=want&&!still(all[i]))hit=all[i];else if(n>want)break;}`
+      + `back=null;held=false;if(hit){window.scrollTo({top:Math.max(0,hit.getBoundingClientRect().top+scrollY-12),behavior:'instant'});}`
+      + `else window.scrollTo({top:0,behavior:'instant'});mark();parent.postMessage({azimutPage:Math.round(scrollY),azimutAt:read()},'*');});`
+      // a link to another note of the case is followed in the app, never as an address
+      + `addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[data-note]'):null;`
+      + `if(!a)return;e.preventDefault();parent.postMessage({azimutNote:String(a.getAttribute('data-note')).slice(0,64)},'*');});`
       // a double-click says the note's line the element comes from, and the word it took, as a TeX viewer does
       + `addEventListener('dblclick',function(e){var n=e.target&&e.target.closest?e.target.closest('[data-line]'):null;if(!n)return;`
       + `var w=String(getSelection?getSelection():'').trim().slice(0,80);`
@@ -75,7 +88,7 @@
    */
   import { onDestroy, untrack } from 'svelte';
 
-  let { html = '', label = 'The HTML page', online = null, onmenu = null } = $props();
+  let { html = '', label = 'The HTML page', online = null, onmenu = null, onat = null, onnote = null } = $props();
 
   let frames = $state([{ doc: '', ticket: 0 }, { doc: '', ticket: 0 }]);
   let shown = $state(0);
@@ -99,10 +112,23 @@
     });
   });
 
+  /** The line asked for before the page was there, sent once it is. */
+  let wanted = null;
+
   function loaded(index) {
     done[index] = frames[index].doc;
     if (!frames[index].doc || frames[index].ticket !== ticket) return;
     shown = index;
+    if (wanted !== null) goLine(wanted);
+  }
+
+  /** The page shown read from the block drawn from this line of the note (or the last one before it). */
+  export function goLine(line) {
+    const at = Math.max(0, Math.round(Number(line) || 0));
+    const frame = elements[shown];
+    if (!frame?.contentWindow || done[shown] !== frames[shown].doc || !frames[shown].doc) { wanted = at; return; }
+    wanted = null;
+    frame.contentWindow.postMessage({ azimutGoLine: at }, '*');
   }
 
   /** How far down the page shown is read, in pixels. */
@@ -140,8 +166,14 @@
       online?.(line, typeof event.data.azimutWord === 'string' ? event.data.azimutWord.slice(0, 80) : '');
       return;
     }
+    if (typeof event.data?.azimutNote === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(event.data.azimutNote)) {
+      onnote?.(event.data.azimutNote);
+      return;
+    }
     const y = Number(event.data?.azimutPage);
     if (Number.isFinite(y) && y >= 0) top = y;
+    const at = Number(event.data?.azimutAt);
+    if (Number.isInteger(at)) onat?.(at);
   }
   // The window loses the focus to a frame of this page: read once it has moved.
   let focusCheck = 0;

@@ -80,6 +80,7 @@ export const LOOK_HELP = {
   slotLogo: 'Put a logo here in place of words',
   slotLogoClear: 'Take the logo out of this place',
   bandWords: 'Filled in when the PDF is made: {title} {date} {page} {pages} {name} {role} {organisation}',
+  read: 'The note as it reads, in its library, shelf by shelf',
   write: 'The note alone',
   page_pane: 'The PDF beside the note, drawn as you type',
   page_in_place: 'The PDF of the note, in place of its text',

@@ -207,6 +207,29 @@ def test_the_notes_index_says_when_each_note_was_filed_its_headings_and_what_it_
     assert [(item["level"], item["text"]) for item in row["headings"]] == [(1, "Synthesis"), (2, "The flight"), (3, "Day one")]
     assert row["cites"] == [cited]
     assert rows["case"]["created_at"] is None
+    assert row["cover"] == ""
+
+
+def test_the_notes_index_gives_a_note_the_small_picture_of_its_first_picture(client):
+    import io
+
+    from PIL import Image
+
+    cid = _case(client)
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (90, 110, 130)).save(buf, "PNG")
+    upload = client.post(f"/api/cases/{cid}/media/upload", files={"file": ("street.png", io.BytesIO(buf.getvalue()), "image/png")})
+    assert upload.status_code == 200, upload.text
+    item = upload.json()["item"]
+    media_id = Case.open(cid).find_entity(attr="path", value=item["path"])["id"]
+    note = _note(client, cid, "Street", content=f"# Street\n\n[[media:e_missing|gone]]\n\n[[media:{media_id}|street]]\n")
+    from jobwait import WAIT
+
+    from azimut.engine import workqueue
+
+    assert workqueue.wait_until_idle(timeout=WAIT)
+    row = next(row for row in client.get(f"/api/cases/{cid}/notes/index").json()["items"] if row["id"] == note)
+    assert row["cover"].startswith("media/") and row["cover"].endswith(".jpg")
 
 
 def test_headings_are_said_as_read_and_bounded():

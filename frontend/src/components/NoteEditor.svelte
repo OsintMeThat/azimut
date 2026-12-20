@@ -372,6 +372,12 @@
   const api_ = {
     insert: (text, options) => arrive(text, options),
     jump: (line, options) => view && jumpToLine(view, line, options),
+    /** The line at the top of what shows, counted from 0, `below` pixels down: where Read opens the page. */
+    topLine: (below = 0) => {
+      if (!view) return 0;
+      const block = view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop + below));
+      return view.state.doc.lineAt(Math.min(block.from, view.state.doc.length)).number - 1;
+    },
     /** Size, place or caption a picture from the Page pane: its line there, what it shows, `{ width }`, `{ align }` or `{ caption }`. */
     resize: (line, ref, changes) => Boolean(view && !readOnly && resizePicture(view, line, ref, changes)),
     focus: () => view?.focus(),

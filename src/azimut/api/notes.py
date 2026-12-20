@@ -167,6 +167,8 @@ MAX_READ_NOTES = 2000
 MAX_READ_BYTES = 512 * 1024
 #: How many records one row of the notes index says a note names, for the Read view's Cited by.
 MAX_INDEX_CITES = 1000
+#: How many of a note's pictures are tried for the one its library shelf shows.
+COVER_TRIES = 4
 MAX_SEARCH_RESULTS = 50
 
 #: A preview carries one unsaved note and the diagrams drawn for it: the note as a
@@ -433,6 +435,7 @@ def notes_index(case_id: str) -> dict[str, Any]:
             "created_at": created or None,
             "headings": notetext.headings(text),
             "cites": notetext.mentioned_ids(text)[:MAX_INDEX_CITES],
+            "cover": _cover(case, text),
             "excerpt": notetext.excerpt(text, title),
             "words": notetext.word_count(text),
             "tasks": {"open": sum(not task.done for task in tasks), "done": sum(task.done for task in tasks)},
@@ -444,6 +447,24 @@ def notes_index(case_id: str) -> dict[str, Any]:
             **({"map": _web_map_row(case, note_id, text)} if look is not None and look.web == "map" else {}),
         })
     return {"items": items}
+
+
+def _cover(case: Case, text: str) -> str:
+    """The small picture of the first picture a note shows, for a library's covers; "" for none.
+    The first few pictures are tried, the case's own thumbnail of each, never the file itself."""
+    from ..engine import thumbnails
+
+    for media_id in pdf_engine.embedded_entity_ids(text)[:COVER_TRIES]:
+        attrs = (case.get_entity(media_id) or {}).get("attrs") or {}
+        path = thumbnails.thumb_relpath(str(attrs.get("sha256") or ""), str(attrs.get("kind") or "image"))
+        if not path:
+            continue
+        try:
+            if case.resolve_inside(path).is_file():
+                return path
+        except CaseError:
+            continue
+    return ""
 
 
 def _web_map_row(case: Case, note_id: str, text: str) -> dict[str, str]:

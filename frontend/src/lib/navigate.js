@@ -62,6 +62,7 @@ export const ENTITY_TOOL = {
   'horizon-view': 'horizon',
   'horizon-find': 'horizon',
   'landmark-search': 'landmarks',
+  library: 'notebook',
   'map-plate': 'plate',
   'analysis-zones': 'detect',
   'analysis-area': 'detect',
@@ -163,6 +164,11 @@ export function openEntity(entity, resolved = false) {
       uiState.openBoardEntity = entity.id;
       uiState.tool = 'board';
     });
+  }
+  if (entity.type === 'library') {
+    uiState.openNotebook = { library: entity.id };
+    uiState.tool = 'notebook';
+    return;
   }
   if (entity.type === 'note') {
     uiState.openNotebook = { noteId: entity.id };

@@ -44,6 +44,8 @@
     onmenu,
     onexport = () => {},
     onreport = () => {},
+    /** Read the notes instead: the case's libraries (`LibraryCover.svelte`). */
+    onread = null,
   } = $props();
   // the example case's own notes are the templates filled: no link to where it already is
   const inExample = $derived(caseState.current?.name === EXAMPLE_NAME);
@@ -223,7 +225,13 @@
         <h3>Notes</h3>
         <p>The case's writing: leads, write-ups and a log, citing what the case holds.</p>
       </div>
-      <button class="btn btn-primary" onclick={() => onnew()} data-guide="notebook.new"><Icon name="plus" size={15} /> New note</button>
+      <div class="start-acts">
+        {#if onread}
+          <button class="btn" title="The notes on shelves, read as pages" data-guide="notebook.read-home" onclick={() => onread()}>
+            <Icon name="library" size={15} /> Read</button>
+        {/if}
+        <button class="btn btn-primary" onclick={() => onnew()} data-guide="notebook.new"><Icon name="plus" size={15} /> New note</button>
+      </div>
     </div>
     <p class="hint">In a note, type @ to cite a place, a person or a file, and / for headings, tasks, pictures, diagrams and chapters.</p>
 
@@ -351,6 +359,7 @@
 </div>
 
 <style>
+  .start-acts { display: flex; gap: 8px; flex: none; }
   .start { flex: 1; min-height: 0; overflow: auto; }
   .start-col { max-width: 920px; margin: 0 auto; padding: 28px 20px 40px; }
   .start-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }

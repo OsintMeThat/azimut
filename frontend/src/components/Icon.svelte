@@ -104,6 +104,8 @@
     bookmark: 'M6.5 3.5h11a1 1 0 0 1 1 1V20.5L12 16.4l-6.5 4.1V4.5a1 1 0 0 1 1-1Z',
     // a book or a report a note cites: an open book, its spine down the middle
     book: 'M3 5.5c3-1.2 6-1 9 1 3-2 6-2.2 9-1v13c-3-1.2-6-1-9 1-3-2-6-2.2-9-1v-13ZM12 6.5v13',
+    // what waits to be filed: a tray
+    inbox: 'M4 13l2.6-7a1 1 0 0 1 .9-.6h9a1 1 0 0 1 .9.6L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5Zm0 0h4.5l1 2.5h5l1-2.5H20',
     // a library of notes: two spines standing and one leaning on them
     library: 'M4 4.5h4v15H4v-15ZM10 4.5h4v15h-4v-15ZM15.6 5.6l3.6-.9 3.3 14.4-3.6.9-3.3-14.4Z',
     leaf: 'M6 21c0-6 2-13 14-15 0 0 1 13-9 14-2.5.3-4-.5-5 1Zm0 0c1.5-5 4-9 9-11',

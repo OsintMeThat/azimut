@@ -31,6 +31,7 @@ export const FILE_BACKED = new Set([
   'horizon-view',
   'horizon-find',
   'landmark-search',
+  'library',
   'map-plate',
   'analysis-zones',
   'analysis-area',
