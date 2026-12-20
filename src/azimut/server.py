@@ -265,7 +265,7 @@ class ProgramWrites:
         ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
         ("horizon", "finds", "rank", "*", "cancel"),
         ("inspect", "measure-scene"),
-        # a library's export for reading writes its zip outside the case and keeps nothing in it
+        # a library's export for reading writes its zip as an export, never case state
         ("libraries", "*", "export"), ("libraries", "*", "export", "*", "cancel"),
     )
 

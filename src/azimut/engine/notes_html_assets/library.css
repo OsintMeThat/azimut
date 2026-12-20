@@ -60,14 +60,15 @@
 .azlib-end small { display: block; margin-bottom: .2rem; color: var(--azlib-muted); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
 .azlib-end .azlib-next { text-align: end; }
 
-/* a map page fills the window: the bar stands over it, the map starts under it */
-html[data-web="map"] .azlib-bar { position: fixed; inset: 0 0 auto; height: 2.75rem; box-sizing: border-box; flex-wrap: nowrap; }
-html[data-web="map"].az-js .az-mappage { top: 2.75rem; }
+/* a map page fills the window: the bar stands over it, the map starts under it (`azlib-paged`, set by
+   library.js on a page laid out as one, not on a note asking for one that holds no map) */
+html.azlib-paged .azlib-bar { position: fixed; inset: 0 0 auto; height: 2.75rem; box-sizing: border-box; flex-wrap: nowrap; }
+html.azlib-paged.az-js .az-mappage { top: 2.75rem; }
 
 @media (max-width: 40rem) {
   .azlib-where { display: none; }
   .azlib-find { flex: 1 1 100%; }
-  html[data-web="map"] .azlib-find { display: none; }
+  html.azlib-paged .azlib-find { display: none; }
 }
 
 @media print {

@@ -347,9 +347,10 @@ def write_out(data: bytes, folder: Path, filename: str) -> Path:
     return target
 
 
-#: What a file being streamed out is called until it is whole (`write_stream`).
+#: What a file being streamed out is called until it is whole (`write_stream`): a dotted `.tmp`
+#: name, which a bundle and a case's emptiness check read as a write still under way.
 PART_PREFIX = ".azimut-"
-PART_SUFFIX = ".part"
+PART_SUFFIX = ".tmp"
 
 
 def write_stream(folder: Path, fill: Callable[[BinaryIO], str]) -> Path:

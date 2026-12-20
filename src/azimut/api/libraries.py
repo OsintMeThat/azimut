@@ -18,8 +18,9 @@ time (`jobs.start_heavy`), followed by polling and stopped by `cancel`:
 - `GET .../libraries/{id}/export/{job_id}` answers `{id, what, status, progress, message?}`:
   `status` is `running`, `done`, `failed` or `cancelled`, `progress` `{done, total, stage}`,
   `message` why it failed. Once `done`, a check adds `edition`, `outside`, `pages`, `appendix`,
-  `pictures {count, screen, full}` (bytes), `clip_bytes`, `internal`, `pov`,
-  `zip_bytes {screen, full}`, `left_out` (notes whose page could not be made), `warnings {total, notes: [{note, title, appendix, count,
+  `appendix_notes [{note, title}]` (what `annex` adds), `left_out` (notes whose page could not
+  be made), `pictures {count, screen, full}` (bytes), `clip_bytes`, `internal`, `pov`,
+  `zip_bytes {screen, full}`, `warnings {total, notes: [{note, title, appendix, count,
   warnings: [{text, line, kind}], more}]}`, `diagrams [{key, source}]` and `diagrams_more`;
   an export adds `file`, `folder`, `path`, `bytes`, `pages`, `appendix`, `left_out`, `edition`
   and `warnings` (one line each).
@@ -27,8 +28,8 @@ time (`jobs.start_heavy`), followed by polling and stopped by `cancel`:
   its state; a stopped export leaves no file.
 
 Starting either answers 409 while another heavy job runs, 404 for a library the case does not
-hold, 422 for diagrams past their bounds. A job's id answers 404 after a restart. Nothing is
-kept in the case: no edition is recorded on the notes.
+hold, 422 for diagrams past their bounds. A job's id answers 404 after a restart. The zip is an
+export, not case state, and no edition is recorded on the notes.
 """
 
 from __future__ import annotations
@@ -271,7 +272,9 @@ def check_export(case_id: str, library_id: str, body: ExportCheckIn) -> dict[str
         except libraryexport.Stopped:
             return {}
         drawn = said.pop("diagrams")
-        return {**said, "diagrams": drawn[:MAX_EXPORT_DIAGRAMS], "diagrams_more": max(0, len(drawn) - MAX_EXPORT_DIAGRAMS)}
+        annexed = [{"note": entry.note_id, "title": entry.title} for entry in made.entries if entry.appendix]
+        return {**said, "appendix_notes": annexed, "diagrams": drawn[:MAX_EXPORT_DIAGRAMS],
+                "diagrams_more": max(0, len(drawn) - MAX_EXPORT_DIAGRAMS)}
 
     return _start(CHECK_JOB, "check", case_id, library_id, work)
 
@@ -303,6 +306,10 @@ def start_export(case_id: str, library_id: str, body: ExportIn) -> dict[str, Any
         try:
             path = exportdir.write_stream(destination, fill)
         except libraryexport.Stopped:
+            return {}
+        if stopping():
+            # stopped while its last files went in: a stopped export leaves no file
+            path.unlink(missing_ok=True)
             return {}
         report = found[0]
         written = [entry for entry in made.entries if entry.made]

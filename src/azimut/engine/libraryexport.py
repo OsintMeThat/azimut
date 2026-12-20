@@ -38,13 +38,18 @@ name beside it); one outside it stays its words.
 
 **Notes cited from outside the library** (`outside`): `text` leaves them their words; `annex`
 exports them too, as pages listed after the shelves on the cover under Appendix, in the order
-the library first cites them. One level only: a note only an appendix page cites stays words.
+the library first cites them, read from what each page prints (`_cites`). One level only: a note
+only an appendix page cites stays words, and so does one the analyst left out of the library
+or took off a shelf.
 
 **The public edition** keeps every guarantee of the single export: each page is laid out from
 the public edition, a note still holding an internal passage is refused and left out (its page
-says only that it is not in this export), and nothing in the zip names a record: a page is named
-after its note's title, its words in the search are the public page's, its pictures are encoded
-again without their metadata.
+says only that it is not in this export, and the cover leaves it off), and nothing in the zip
+names a record: a page is named after its note's title, its words in the search are the public
+page's, its pictures are encoded again without their metadata. A refused note's title still
+names its page and stands on its neighbours' Previous and Next, which are written before it is
+laid out. A note that cannot be laid out for any other reason is left out the same way, and
+the export goes on.
 
 **Pictures** are `screen` (at most `SCREEN_SIDE` pixels on their long side) or `full` (the
 report's own, `notes_html.PICTURE_SIDE`). Faces go whole (`Folder.whole_fonts`), one file of
@@ -67,6 +72,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import re
 import unicodedata
 import zipfile
@@ -79,7 +85,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Iterable, Mapping
 
 from PIL import Image, UnidentifiedImageError
 
-from .. import layout
+from .. import errors, layout
 from . import libraries, notelinks, notelook, notes_style
 from . import notes_html as html_engine
 from . import notes_markdown as md
@@ -87,6 +93,8 @@ from . import notes_web as web_engine
 
 if TYPE_CHECKING:
     from ..workspace import Case
+
+logger = logging.getLogger(__name__)
 
 #: The picture choices, by the long side a picture is encoded at.
 SCREEN_SIDE = 1600
@@ -103,9 +111,11 @@ FRAME_FILES = ("library.css", "library.js")
 SEARCH = "search.js"
 #: How many pages one export holds at most, the appendix included: the notes the Notebook reads.
 MAX_PAGES = 2000
-#: How long a page's name and the folder's are, in characters.
+#: How long a page's name, the folder's and the zip's are, in characters: unzipped on Windows,
+#: the zip's name, the folder's and a picture's under `notes/assets` stay well inside 260.
 MAX_PAGE_NAME = 60
-MAX_FOLDER_NAME = 60
+MAX_FOLDER_NAME = 40
+MAX_ZIP_TITLE = 50
 #: How many characters of one page the search reads, and of every page together: a library of
 #: hundreds of pages gives each its share, never under `MIN_SEARCH_CHARS`.
 MAX_SEARCH_CHARS = 100_000
@@ -242,12 +252,18 @@ def plan(case: "Case", record: Mapping[str, Any], title: str, options: Options) 
     shelved = {note_id for note_id, _ in order}
     cited: list[str] = []
     if options.outside == "annex":
+        # a note the analyst left out of the library, or took off a shelf, stays words
+        kept_out = {str(item) for item in record.get("left_out") or []}
+        for held, _ in libraries.walk(record.get("shelves")):
+            kept_out.update(str(item) for item in held.get("hidden") or [])
         resolve = md.case_resolver(case)
+        seen = set(shelved) | kept_out
         for note_id, _ in order:
             for named in _cites(case, note_id, resolve, options.public):
-                if named not in shelved and named not in cited:
-                    cited.append(named)
-        cited = [note_id for note_id in cited if (case.get_entity(note_id) or {}).get("type") == "note"]
+                if named not in seen:
+                    seen.add(named)
+                    if (case.get_entity(named) or {}).get("type") == "note":
+                        cited.append(named)
         cited = cited[:max(0, MAX_PAGES - len(order))]
     names: set[str] = set()
     entries: list[Entry] = []
@@ -260,12 +276,15 @@ def plan(case: "Case", record: Mapping[str, Any], title: str, options: Options) 
 
 
 def _cites(case: "Case", note_id: str, resolve: md.Resolve, public: bool) -> list[str]:
-    """The records a note's page mentions, its chapters in place and, in the public edition, its
-    internal passages out: what the page prints is what it links from."""
+    """The records a note's page mentions, read as the page is printed (`notes_html.render`): the
+    sections its look writes itself emptied, its chapters in place and, in the public edition, its
+    internal passages out. What the page prints is what it links from."""
     found = md.read_note(case, note_id)
     if found is None:
         return []
     title, text = found
+    look = notelook.stored(case, note_id) or notelook.DEFAULT
+    text = md.sections_cut(text, look, look.profile())
     printed = md.printed_source(md.expand(title, text, resolve=resolve, note_id=note_id, public=public))
     return notelinks.mentions(printed)
 
@@ -311,7 +330,7 @@ def folder_name(title: str) -> str:
 def zip_name(title: str, edition: str, day: datetime) -> str:
     """`<library> - <edition> - <day>.zip`, the edition named only when there was one to choose."""
     tail = f" - {edition} - {day.date().isoformat()}.zip" if edition else f" - {day.date().isoformat()}.zip"
-    room = max(1, layout.MAX_MEDIA_NAME - len(tail) - len(" (999)"))
+    room = max(1, min(MAX_ZIP_TITLE, layout.MAX_MEDIA_NAME - len(tail) - len(" (999)")))
     return f"{layout.slugify(title, libraries.FALLBACK, limit=room)}{tail}"
 
 
@@ -457,6 +476,8 @@ def export(case: "Case", made: Plan, options: Options, stream: BinaryIO, *, earl
         store = _Store(out)
         report = _lay_out(case, made, options, store, earlier=earlier, check=False, progress=progress,
                           stopping=stopping, stage="Writing the pages")
+        if stopping is not None and stopping():
+            raise Stopped()
         if not any(entry.made for entry in made.entries):
             raise LibraryExportError("; ".join(report.said[:5]) or "This library holds no note to export.")
         _finish(made, options, store, report, day=when)
@@ -488,19 +509,24 @@ def _lay_out(case: "Case", made: Plan, options: Options, store: _Store, *, earli
         found = md.read_note(case, entry.note_id)
         rendered: html_engine.RenderedHtml | None = None
         failed = "the note is no longer in the case"
-        folder = _PageFolder(csp=web_engine.folder_csp(), head=_page_head, bar=bar,
-                             side=SIDES.get(options.pictures, SCREEN_SIDE), whole_fonts=True, store=store)
         if found is not None:
             title, text = found
+            look = notelook.stored(case, entry.note_id)
+            folder = _PageFolder(csp=web_engine.folder_csp(), head=_page_head, bar=bar,
+                                 side=SIDES.get(options.pictures, SCREEN_SIDE), whole_fonts=True, store=store,
+                                 author_face=_face(case, look, store))
             try:
                 rendered = html_engine.render(
-                    case, title=title, text=text, look=notelook.stored(case, entry.note_id), note_id=entry.note_id,
+                    case, title=title, text=text, look=look, note_id=entry.note_id,
                     resolve=resolve, public=options.public, diagrams=diagrams,
                     round_pov=options.round_pov, earlier=earlier(entry.note_id), check=check, folder=folder,
                     note_href=pages.get,
                 )
             except html_engine.NotesHtmlError as exc:
                 failed = str(exc)
+            except Exception as exc:  # one note that cannot be laid out never costs the others theirs
+                logger.warning("library export: note %s could not be laid out", entry.note_id, exc_info=True)
+                failed = f"the page could not be made: {errors.explain(exc)}"
         if rendered is None:
             report.said.append(f"{entry.title}: {failed}")
             report.notes.append(_noted(entry, [{"text": failed[:MAX_WARNING_CHARS], "line": None, "kind": md.OTHER}]))
@@ -526,6 +552,18 @@ def _lay_out(case: "Case", made: Plan, options: Options, store: _Store, *, earli
     for name in FRAME_FILES:
         store.out.add(f"{ASSETS_DIR}/{name}", (_ASSETS / name).read_bytes())
     return report
+
+
+def _face(case: "Case", look: notelook.NoteLook | None, store: _Store) -> str:
+    """A guest author's picture by their name, a file the pages share (`notes_html.author_face`); ""
+    for none."""
+    if look is None or not look.author_image:
+        return ""
+    made = html_engine.author_face(case, look.author_image)
+    if made is None:
+        return ""
+    name, data = made
+    return store.put(data, "author", Path(name).suffix)
 
 
 def _noted(entry: Entry, warnings: list[dict[str, Any]]) -> dict[str, Any]:

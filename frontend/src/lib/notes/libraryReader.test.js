@@ -33,7 +33,7 @@ async function page(body, { web = '' } = {}) {
   const asked = [];
   window.document.head.appendChild = (node) => {
     asked.push(node.getAttribute('src'));
-    window.azLibrarySearch = PAGES;
+    window.azLibrarySearch = window.pages || PAGES;
     setTimeout(() => node.onload());
     return node;
   };
@@ -82,8 +82,10 @@ describe('the search', () => {
     expect(doc.querySelector('.azlib-results').hidden).toBe(false);
   });
 
-  it('says when nothing is found, chooses with the arrows and hides on Escape', async () => {
+  it('says when nothing is found, chooses with the arrows, opens the one chosen on Enter and hides on Escape', async () => {
     const { doc } = await page(`<header data-root="">${FIND}</header>`);
+    const opened = [];
+    window.location.assign = (address) => opened.push(address);
     const input = doc.querySelector('.azlib-search');
     await type(input, 'nowhere at all');
     expect(doc.querySelector('.azlib-none').textContent).toBe('Nothing found.');
@@ -92,8 +94,19 @@ describe('the search', () => {
     key(input, 'ArrowDown');
     expect([...doc.querySelectorAll('.azlib-hit')].map((hit) => hit.getAttribute('aria-selected')))
       .toEqual(['false', 'true', 'false']);
+    key(input, 'Enter');
+    await window.happyDOM.waitUntilComplete();
+    expect(opened.map((address) => address.split('/').pop())).toEqual(['ambush.html']);
     key(input, 'Escape');
     expect(doc.querySelector('.azlib-results').hidden).toBe(true);
+  });
+
+  it('marks the word found where folding changes a text\'s length, Hangul spelled out', async () => {
+    const { doc } = await page(`<header data-root="">${FIND}</header>`);
+    window.pages = [{ h: 'notes/ko.html', t: '보고서', w: '', x: `${'가나다라마바사 '.repeat(30)}항구 근처에서 검색어를 찾았다.` }];
+    const input = doc.querySelector('.azlib-search');
+    await type(input, '검색어');
+    expect(doc.querySelector('.azlib-hit mark').textContent).toBe('검색어');
   });
 });
 
@@ -113,8 +126,14 @@ describe('the way on', () => {
     expect(steps.map((step) => step.tagName)).toEqual(['SPAN', 'A']);
   });
 
-  it('leaves alone a map page, which the map fills, and the page of a note left out', async () => {
-    expect((await page(bar(PREV, NEXT), { web: 'map' })).doc.querySelector('.azlib-end')).toBeNull();
+  it('leaves alone a map page, whose bar stands over its map, and the page of a note left out', async () => {
+    const mapped = await page(`${bar(PREV, NEXT)}<div class="az-mappage"></div>`, { web: 'map' });
+    expect(mapped.doc.querySelector('.azlib-end')).toBeNull();
+    expect(mapped.doc.documentElement.classList.contains('azlib-paged')).toBe(true);
+    // a note asking to be a map page that holds no map reads as an article
+    const article = await page(bar(PREV, NEXT), { web: 'map' });
+    expect(article.doc.querySelector('.azlib-end')).not.toBeNull();
+    expect(article.doc.documentElement.classList.contains('azlib-paged')).toBe(false);
     const gone = await page(`${bar(PREV, NEXT)}<main class="azlib-gone"><p>This note is not in this export.</p></main>`);
     expect(gone.doc.querySelector('.azlib-end')).toBeNull();
   });

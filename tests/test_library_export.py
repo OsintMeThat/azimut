@@ -173,6 +173,10 @@ def test_a_mention_of_a_note_opens_where_the_caller_says_and_nowhere_else(shelve
     asked: list[str] = []
     addresses = {shelved["ambush"]: f"#azimut-note={shelved['ambush']}", shelved["method"]: "javascript:alert(1)",
                  shelved["plain"]: "https://example.org/x"}
+    for unsafe in ("/etc/x.html", "\\\\host\\share", "/\\host/x", "//host/x", "a b.html"):
+        alone = f"[[entity:{shelved['ambush']}|the ambush]]\n"
+        drawn = html_engine.render(case, title="Links", text=alone, public=True, note_href=lambda _, bad=unsafe: bad)
+        assert 'class="az-ref az-note"' not in drawn.html.decode("utf-8"), unsafe
 
     def where(note: str) -> str | None:
         asked.append(note)
@@ -189,6 +193,77 @@ def test_a_mention_of_a_note_opens_where_the_caller_says_and_nowhere_else(shelve
     # without it, a public page names none of them
     bare = html_engine.render(case, title="Links", text=text, public=True).html.decode("utf-8")
     assert not [ident for ident in (shelved["ambush"], shelved["method"], picture) if ident in bare]
+
+
+def test_the_appendix_holds_only_what_a_printed_page_links_to_and_nothing_kept_out(tmp_workspace):
+    case = Case.create("Appendix")
+    cited = case.create_note("Cited", "", "Words.\n")["id"]
+    in_sources = case.create_note("Only in the sources", "", "Words.\n")["id"]
+    kept_out = case.create_note("Kept out", "", "Words.\n")["id"]
+    off_shelf = case.create_note("Off the shelf", "Leads", "Words.\n")["id"]
+    lead = case.create_note("Lead", "Leads", f"See [[entity:{cited}|this]], [[entity:{kept_out}|that]] and "
+                                             f"[[entity:{off_shelf}|the other]].\n\n## Sources\n\n"
+                                             f"- [[entity:{in_sources}|a source note]]\n")["id"]
+    _, record, entity = libraries.save(case, None, {
+        "title": "Leads", "left_out": [kept_out],
+        "shelves": [_shelf("s1", "Leads", follows="Leads", hidden=[off_shelf])]})
+    annexed = libraryexport.Options(outside="annex")
+    titles = [entry.title for entry in libraryexport.plan(case, record, entity["label"], annexed).entries]
+    assert titles == ["Lead", "Cited", "Only in the sources"]
+    # a look that writes its own list of sources leaves the note's own out, and what only it cites
+    notelook.save(case, lead, notelook.NoteLook(style="report", sources_list="generated"))
+    titles = [entry.title for entry in libraryexport.plan(case, record, entity["label"], annexed).entries]
+    assert titles == ["Lead", "Cited"]
+
+
+def test_one_note_that_cannot_be_laid_out_costs_only_its_own_page(shelved, monkeypatch):
+    case, record, title = shelved["case"], shelved["record"], shelved["title"]
+    render = html_engine.render
+
+    def breaking(*args, **kwargs):
+        if kwargs.get("note_id") == shelved["ambush"]:
+            raise ValueError("a picture's header is broken")
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(html_engine, "render", breaking)
+    _, files, made, report = _export(case, record, title)
+    assert [entry.made for entry in made.entries] == [False, True, True]
+    assert report.said == ["Ambush on the road: the page could not be made: a picture's header is broken"]
+    assert libraryexport.NOT_EXPORTED in _page(files, "For the lawyer", "ambush-on-the-road.html")
+
+
+def test_a_stop_asked_while_the_last_page_was_laid_out_still_stops(shelved):
+    case, record, title = shelved["case"], shelved["record"], shelved["title"]
+    chosen = libraryexport.Options()
+    made = libraryexport.plan(case, record, title, chosen)
+    asked = []
+
+    def stopping() -> bool:
+        asked.append(1)
+        return len(asked) > len(made.entries)
+
+    with pytest.raises(libraryexport.Stopped):
+        libraryexport.export(case, made, chosen, io.BytesIO(), earlier=lambda _: [], stopping=stopping)
+
+
+def test_a_whole_face_is_the_same_bytes_each_time_it_is_made(monkeypatch):
+    face = html_engine.FAMILY_FILES[next(iter(html_engine.FAMILY_FILES))][(400, "normal")]
+    first = html_engine._whole_face(face)
+    monkeypatch.setattr(html_engine, "_FONTS", type(html_engine._FONTS)())
+    time.sleep(1.1)
+    assert first and html_engine._whole_face(face) == first
+
+
+def test_a_guest_author_s_picture_is_a_file_the_pages_share(tmp_workspace):
+    case = Case.create("Guest")
+    face = _picture(case, "Guest face", (300, 300), colour="#a05030")
+    note = case.create_note("By a guest", "", "Their words.\n")["id"]
+    notelook.save(case, note, notelook.NoteLook(style="report", author="A guest", author_image=face))
+    record, title = _library(case, [_shelf("s1", "All", notes=[note])], title="Guests")
+    _, files, _, _ = _export(case, record, title)
+    shown = re.search(r'<img class="az-face" src="(assets/[0-9a-f]{8}-author\.(?:jpg|png))"',
+                      _page(files, "Guests", "by-a-guest.html"))
+    assert shown and f"Guests/notes/{shown.group(1)}" in files
 
 
 def test_the_public_edition_leaves_internal_passages_out_and_names_no_record(shelved):
@@ -439,6 +514,7 @@ def test_the_routes_check_then_write_the_zip_into_the_notes_folder(client, route
     assert checked["status"] == "done" and checked["what"] == "check", checked
     # the library's own edition when none is asked
     assert checked["edition"] == "public" and checked["pages"] == 2 and checked["appendix"] == 1
+    assert [note["title"] for note in checked["appendix_notes"]] == ["Method"]
     assert checked["progress"] == {"done": 3, "total": 3, "stage": "Writing the cover"}
     assert [diagram["key"] for diagram in checked["diagrams"]] == [md.diagram_key(DIAGRAM)]
     assert checked["diagrams_more"] == 0

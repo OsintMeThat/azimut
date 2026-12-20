@@ -52,6 +52,25 @@
     return hits.slice(0, MAX_HITS);
   }
 
+  /**
+   * Where a place in a page's folded words is in its words as written. Folding keeps a Latin text's
+   * length; one it changes (Hangul, which it spells out, or a text written decomposed) is read once,
+   * letter by letter, the first time one of its places is asked.
+   */
+  function written(page, at) {
+    const text = page.x || '';
+    if (page.words.length === text.length) return at;
+    if (!page.places) {
+      page.places = [];
+      let index = 0;
+      for (const char of text) {
+        for (let left = fold(char).length; left > 0; left -= 1) page.places.push(index);
+        index += char.length;
+      }
+    }
+    return page.places[at] ?? text.length;
+  }
+
   /** The words round the first one found, each word asked marked. */
   function snippet(page, words, into) {
     const first = Math.min(...words.map((word) => page.words.indexOf(word)).filter((at) => at >= 0));
@@ -60,7 +79,7 @@
       into.textContent = text.slice(0, SNIPPET);
       return;
     }
-    const start = Math.max(0, first - 50);
+    const start = Math.max(0, written(page, first) - 50);
     const piece = (start ? '…' : '') + text.slice(start, start + SNIPPET) + (start + SNIPPET < text.length ? '…' : '');
     const folded = Array.from(piece, (char) => fold(char));
     const flat = folded.join('');
@@ -142,8 +161,10 @@
       hits.forEach((hit, index) => hit.setAttribute('aria-selected', String(index === chosen)));
       hits[chosen].scrollIntoView({ block: 'nearest' });
     };
+    let shown = null;
     const run = () => load(root).then(() => {
       chosen = -1;
+      shown = input.value;
       show(box, find(input.value), root, input.value);
     });
     input.addEventListener('focus', () => { load(root); });
@@ -158,11 +179,13 @@
       else if (event.key === 'Enter') {
         event.preventDefault();
         clearTimeout(timer);
-        run().then(() => {
-          const hits = box.querySelectorAll('.azlib-hit');
-          const hit = hits[Math.max(0, chosen)];
-          if (hit) window.location.href = hit.href;
-        });
+        // the hit chosen with the arrows, among those shown for these words; else the first found
+        const open = () => {
+          const hit = box.querySelectorAll('.azlib-hit')[Math.max(0, chosen)];
+          if (hit) window.location.assign(hit.href);
+        };
+        if (shown === input.value && !box.hidden) open();
+        else run().then(open);
       }
     });
     doc.addEventListener('click', (event) => {
@@ -170,10 +193,15 @@
     });
   }
 
-  /** At the end of a page, the pages before and after it in reading order, by their titles. */
+  /** At the end of a page, the pages before and after it in reading order, by their titles; none on a
+   * map page, which the map fills, whose bar then stands over it. */
   function wayOn() {
     const bar = doc.querySelector('.azlib-bar');
-    if (!bar || doc.querySelector('.azlib-gone') || doc.documentElement.dataset.web === 'map') return;
+    if (!bar || doc.querySelector('.azlib-gone')) return;
+    if (doc.querySelector('.az-mappage')) {
+      doc.documentElement.classList.add('azlib-paged');
+      return;
+    }
     const steps = [['prev', 'Previous'], ['next', 'Next']].map(([kind, said]) => {
       const link = bar.querySelector(`a.azlib-${kind}`);
       if (!link) return doc.createElement('span');

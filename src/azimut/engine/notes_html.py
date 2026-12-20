@@ -1857,8 +1857,8 @@ class _Page:
 
     def _note_link(self, entity_id: str) -> str:
         """Where a mention of a note opens, as the caller's `note_href` says: a relative address only
-        (no scheme, no host), so nothing but what it wrote reaches the page; "" for a record that is
-        no note, or one it keeps as words."""
+        (no scheme, no host, no leading slash or backslash), so nothing but what it wrote reaches the
+        page; "" for a record that is no note, or one it keeps as words."""
         if self.note_href is None or self.case is None:
             return ""
         if entity_id not in self._is_note:
@@ -1870,7 +1870,8 @@ class _Page:
             parts = urlsplit(href)
         except ValueError:
             return ""
-        if parts.scheme or parts.netloc or href.startswith("//") or any(ord(char) < 33 for char in href):
+        if (parts.scheme or parts.netloc or href.startswith("/") or "\\" in href
+                or any(ord(char) < 33 for char in href)):
             return ""
         return href
 
@@ -3417,7 +3418,8 @@ def _whole_face(filename: str) -> bytes | None:
             _FONTS.move_to_end(key)
             return _FONTS[key]
     try:
-        font = TTFont(str(pdffonts.FONT_DIR / filename))
+        # its own date kept, so the same face is the same bytes every time: stored once in a library
+        font = TTFont(str(pdffonts.FONT_DIR / filename), recalcTimestamp=False)
         font.flavor = "woff"
         buffer = BytesIO()
         font.save(buffer)
