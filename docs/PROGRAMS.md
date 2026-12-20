@@ -17,8 +17,10 @@ and a Horizon search's `check`, which write. Nor does one that answers
 a question about the case (`entities/redirects`, `catalog/events`, `scenes/ties`, a
 sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions,
 or only computes (`horizon/finds/try`, `horizon/finds/rank` with its `estimate` and its
-`cancel`, `inspect/measure-scene`). A download (`POST .../media/download`)
-says so again when its job has filed the file.
+`cancel`, `inspect/measure-scene`), nor a library's export for reading
+(`libraries/{library_id}/export`, its `check` and its `cancel`), which writes its zip
+outside the case. A download (`POST .../media/download`) says so again when its job has
+filed the file.
 
 ## Features in `/api/health`
 
@@ -98,6 +100,22 @@ Sending the same event id again updates its leads and keeps the analyst's edits.
 the import does not hold comes back in `left`, with its reason. "It changed while it was
 landing; send it again" means another landing of that event went first: stage it again.
 [OSA.md](OSA.md) holds the whole import.
+
+## Exporting a library
+
+A library (`engine/libraries.py`) exported for reading: a zip of web pages a reader
+opens offline from the disk, written into the notes' export folder, a new file each time
+(`engine/libraryexport.py`). Both the check and the export are jobs held in memory, one
+heavy job at a time: while a road sweep, a skyline rank, a scene measure or another
+library job runs, starting one answers 409 naming it, and after a restart a job's id
+answers 404. Nothing is kept in the case, and no note records an edition.
+
+| Route | |
+|---|---|
+| `POST /api/cases/{case_id}/libraries/{library_id}/export/check` | `{edition?, outside, pictures, round_pov?}`: `edition` `internal` or `public` (the library's own when left out), `outside` `text` (the default: notes the library cites stay their words) or `annex` (they are pages of an appendix), `pictures` `screen` (the default, 1600 px at most) or `full` (2400 px). Answers `{id, status: "running", what: "check"}`. |
+| `POST /api/cases/{case_id}/libraries/{library_id}/export` | The same and `diagrams`, `{key: svg}` for each fence the check named (200 at most, 24 MB together, a 32 MB body). Answers `{id, status: "running", what: "export"}`. |
+| `GET /api/cases/{case_id}/libraries/{library_id}/export/{job_id}` | `{id, what, status, progress: {done, total, stage}, message?}`, `status` `running`, `done`, `failed` or `cancelled`. A check done adds `pages`, `appendix`, `left_out`, `pictures {count, screen, full}`, `clip_bytes`, `internal`, `pov`, `zip_bytes {screen, full}`, `warnings {total, notes}`, `diagrams [{key, source}]` and `diagrams_more`; an export done adds `file`, `folder`, `path`, `bytes`, `pages`, `appendix`, `left_out`, `edition` and `warnings`. |
+| `POST .../export/{job_id}/cancel` | Stops it between two pages and answers its state; a stopped export leaves no file. |
 
 ## Geolocating a video
 

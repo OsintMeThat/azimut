@@ -156,6 +156,13 @@ def _links(text: str) -> Iterator[tuple[str, str]]:
                         yield "address", address
 
 
+def mentions(text: str) -> list[str]:
+    """The records a note's text mentions (`[[entity:…]]`), in order and each once, read as the
+    print reads them: one in a code block is none. A library's export reads which notes a page
+    links to so (`engine/libraryexport.py`)."""
+    return list(dict.fromkeys(value for kind, value in _links(text) if kind == "entity"))
+
+
 def linked_maps(case: "Case", text: str) -> list[str]:
     """The ids of the web maps a note's text links to, in order and each once: the maps it
     mentions (`[[entity:<map note>|…]]`) and those whose published address it links to.

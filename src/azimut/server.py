@@ -107,6 +107,8 @@ class BulkBodyLimit:
         # a library, saved whole on each change made while arranging it
         ("POST", ("libraries",), "libraries", "MAX_LIBRARY_BODY_BYTES"),
         ("PUT", ("libraries", "*"), "libraries", "MAX_LIBRARY_BODY_BYTES"),
+        # and its export for reading, with the diagrams the browser drew for every page
+        ("POST", ("libraries", "*", "export"), "libraries", "MAX_EXPORT_BODY_BYTES"),
         # and the one that sends it to WordPress, with the diagrams the browser drew
         ("POST", ("notes", "*", "wordpress"), "notes", "MAX_PDF_BODY_BYTES"),
         # and the one that publishes its web folder to GitHub Pages
@@ -263,6 +265,8 @@ class ProgramWrites:
         ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
         ("horizon", "finds", "rank", "*", "cancel"),
         ("inspect", "measure-scene"),
+        # a library's export for reading writes its zip outside the case and keeps nothing in it
+        ("libraries", "*", "export"), ("libraries", "*", "export", "*", "cancel"),
     )
 
     def __init__(self, app: ASGIApp) -> None:
