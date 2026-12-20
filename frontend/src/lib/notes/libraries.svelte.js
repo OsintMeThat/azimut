@@ -4,8 +4,13 @@
  *
  * Every library of the case is read at once: they are shelves and note ids, small. A change
  * made while arranging shows at once and is saved whole a moment later, one save at a time
- * per library, the last state winning, so a run of drops is one or two writes. A save that
- * fails says so and keeps the library as it is on screen, to be saved by the next change.
+ * per library, the last state winning, so a run of drops is one or two writes.
+ *
+ * What is on screen is never lost to the server: each changed library is kept, with the case
+ * it belongs to, until a save of that very state is answered. A save that fails keeps it, says
+ * so, and the next change or the next read saves it again; a read of the case keeps what waits
+ * to be saved, and a read answered after a save (an older revision) never brings back what the
+ * save replaced. A case switched while a save runs still saves its library to its own case.
  */
 import { api } from '../api.js';
 import { body } from './libraries.js';
@@ -15,16 +20,21 @@ export const libraryState = $state({
   items: [],
   loaded: false,
   error: '',
-  /** Ids of the libraries with a save under way or waiting. */
+  /** Ids of the libraries changed and not yet saved, or being saved. */
   saving: [],
   /** The last save that failed, said by the cover, or ''. */
   saveError: '',
 });
 
-const SAVE_DELAY = 450;
+export const SAVE_DELAY = 450;
+/** By library id: the state to save and its case, until a save of it is answered. */
+const unsaved = new Map();
 const timers = new Map();
-const running = new Map();
-const waiting = new Map();
+const running = new Set();
+
+function said() {
+  libraryState.saving = [...new Set([...unsaved.keys(), ...running])];
+}
 
 export async function loadLibraries(caseId) {
   if (!caseId) return;
@@ -36,11 +46,17 @@ export async function loadLibraries(caseId) {
   try {
     const result = await api.get(`/api/cases/${caseId}/libraries`);
     if (libraryState.caseId !== caseId) return;
-    // a library being saved keeps what is on screen: the answer would undo the last drops
-    const pending = new Set(libraryState.saving);
-    const kept = new Map(libraryState.items.map((item) => [item.id, item]));
-    libraryState.items = (result.items ?? []).map((item) => (pending.has(item.id) && kept.has(item.id) ? kept.get(item.id) : item));
+    const shown = new Map(libraryState.items.map((item) => [item.id, item]));
+    libraryState.items = (result.items ?? []).map((item) => {
+      const waits = unsaved.get(item.id);
+      if (waits?.caseId === caseId) return waits.library;
+      // a read answered after a save holds an older revision: what is shown is newer
+      const mine = shown.get(item.id);
+      return mine && Number(mine.revision ?? 0) > Number(item.revision ?? 0) ? mine : item;
+    });
     libraryState.error = '';
+    // what a failed save left is saved again with this read
+    for (const [id, waits] of unsaved) if (waits.caseId === caseId && !timers.has(id) && !running.has(id)) void save(id);
   } catch (error) {
     if (libraryState.caseId === caseId) libraryState.error = error.message;
   } finally {
@@ -62,13 +78,16 @@ export async function createLibrary(caseId, library) {
 /** Show a library as changed now, and save it whole a moment later. */
 export function changeLibrary(caseId, library) {
   if (!library?.id || library.builtIn) return;
-  const at = libraryState.items.findIndex((item) => item.id === library.id);
   const next = { ...library, updated_at: new Date().toISOString() };
-  if (at >= 0) libraryState.items[at] = next;
-  else libraryState.items = [next, ...libraryState.items];
-  if (!libraryState.saving.includes(library.id)) libraryState.saving = [...libraryState.saving, library.id];
+  if (libraryState.caseId === caseId) {
+    const at = libraryState.items.findIndex((item) => item.id === library.id);
+    if (at >= 0) libraryState.items[at] = next;
+    else libraryState.items = [next, ...libraryState.items];
+  }
+  unsaved.set(library.id, { caseId, library: next });
+  said();
   clearTimeout(timers.get(library.id));
-  timers.set(library.id, setTimeout(() => { timers.delete(library.id); void save(caseId, library.id); }, SAVE_DELAY));
+  timers.set(library.id, setTimeout(() => { timers.delete(library.id); void save(library.id); }, SAVE_DELAY));
 }
 
 /** Save now whatever waits (leaving the Notebook, switching case). */
@@ -76,47 +95,48 @@ export function flushLibraries() {
   for (const [id, timer] of timers) {
     clearTimeout(timer);
     timers.delete(id);
-    void save(libraryState.caseId, id);
+    void save(id);
   }
 }
 
-async function save(caseId, id) {
-  if (running.has(id)) { waiting.set(id, caseId); return; }
-  const library = libraryById(id);
-  if (!library || libraryState.caseId !== caseId) { done(id); return; }
-  const task = api.put(`/api/cases/${caseId}/libraries/${id}`, body(library))
-    .then((saved) => {
-      libraryState.saveError = '';
-      // what the server said of it, unless it changed again meanwhile
-      if (!waiting.has(id) && !timers.has(id) && libraryState.caseId === caseId) {
+async function save(id) {
+  if (running.has(id)) return; // its end saves what changed meanwhile
+  const waits = unsaved.get(id);
+  if (!waits) { said(); return; }
+  running.add(id);
+  said();
+  try {
+    const saved = await api.put(`/api/cases/${waits.caseId}/libraries/${id}`, body(waits.library));
+    libraryState.saveError = '';
+    // saved as it is shown, unless it changed again meanwhile
+    if (unsaved.get(id) === waits) {
+      unsaved.delete(id);
+      if (libraryState.caseId === waits.caseId) {
         const at = libraryState.items.findIndex((item) => item.id === id);
         if (at >= 0) libraryState.items[at] = saved;
       }
-    })
-    .catch((error) => { libraryState.saveError = `${library.title}: ${error.message}`; })
-    .finally(() => {
-      running.delete(id);
-      if (waiting.has(id)) {
-        const next = waiting.get(id);
-        waiting.delete(id);
-        void save(next, id);
-      } else if (!timers.has(id)) done(id);
-    });
-  running.set(id, task);
-  await task;
-}
-
-function done(id) {
-  libraryState.saving = libraryState.saving.filter((one) => one !== id);
+    }
+  } catch (error) {
+    libraryState.saveError = `${waits.library.title}: ${error.message}`;
+    running.delete(id);
+    said();
+    return;
+  } finally {
+    running.delete(id);
+  }
+  // a change made while it was saved: saved in its turn, unless its own wait is still running
+  if (unsaved.has(id) && !timers.has(id)) void save(id);
+  said();
 }
 
 /** Delete a library to the Trash; returns what the delete answered, for the Undo toast. */
 export async function deleteLibrary(caseId, id) {
   clearTimeout(timers.get(id));
   timers.delete(id);
+  unsaved.delete(id);
   const result = await api.del(`/api/cases/${caseId}/libraries/${id}`);
   if (libraryState.caseId === caseId) libraryState.items = libraryState.items.filter((item) => item.id !== id);
-  done(id);
+  said();
   return result;
 }
 
@@ -141,15 +161,13 @@ function keepJson(key, value) {
 }
 
 /**
- * The library a case opens on (`folders` until one is chosen), whether its home is the
- * Notebook's cards rather than that library's cover, and the note last read in each library.
+ * The library a case opens on (`folders` until one is chosen), and the note last read in each library.
  */
 export function readPlace(caseId) {
   const all = readJson(CURRENT, {});
   const kept = all[caseId] ?? {};
   return {
     library: typeof kept.library === 'string' ? kept.library : 'folders',
-    cards: kept.cards === true,
     last: kept.last && typeof kept.last === 'object' ? kept.last : {},
   };
 }
