@@ -128,3 +128,46 @@ describe('a right-click inside the HTML page', () => {
     expect(onmenu.mock.calls[1][0]).toMatchObject({ line: -1, href: '', words: '' });
   });
 });
+
+describe('the page read in a library', () => {
+  function page(props) {
+    target = document.createElement('div');
+    document.body.append(target);
+    app = mount(HtmlPage, { target, props: { html: '<!doctype html><html><body><p data-line="3">Hi</p></body></html>', ...props } });
+    flushSync();
+    // the page goes to the frame behind, shown once it has loaded
+    const drawn = [...target.querySelectorAll('iframe')].find((frame) => frame.getAttribute('srcdoc'));
+    drawn.dispatchEvent(new Event('load'));
+    flushSync();
+    return target.querySelector('iframe.shown');
+  }
+
+  it('carries a script that says the line read at the top, goes to a line asked, and hands up a note link', () => {
+    const frame = page({});
+    const doc = frame.getAttribute('srcdoc');
+    expect(doc).toContain('azimutAt');
+    expect(doc).toContain('azimutGoLine');
+    expect(doc).toContain("closest('a[data-note]')");
+  });
+
+  it('hears from its own frame only: the line at the top, and a note link with a sane id', () => {
+    const onat = vi.fn();
+    const onnote = vi.fn();
+    const frame = page({ onat, onnote });
+    const say = (data, source = frame.contentWindow) => window.dispatchEvent(new MessageEvent('message', { data, source }));
+    say({ azimutPage: 120, azimutAt: 14 });
+    expect(onat).toHaveBeenCalledWith(14);
+    say({ azimutNote: 'e_0123456789' });
+    expect(onnote).toHaveBeenCalledWith('e_0123456789');
+    say({ azimutNote: '../x' });
+    say({ azimutNote: 'e_other' }, window);
+    expect(onnote).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the line asked to the frame shown, once it is loaded', () => {
+    const frame = page({});
+    const sent = vi.spyOn(frame.contentWindow, 'postMessage');
+    app.goLine(7);
+    expect(sent).toHaveBeenCalledWith({ azimutGoLine: 7 }, '*');
+  });
+});
