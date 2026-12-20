@@ -194,6 +194,13 @@ describe('the order of a folder\'s notes', () => {
     expect([...rows].sort(byNoteTitle).map((row) => `${row.title}#${row.id}`)).toEqual([
       '1. Identité#e_c', '9. Vins#e_i', '10. Pêche#e_j', 'Écarts#e_g', 'ecarts B#e_f', '« Laci » et « Laci bácsi »#e_h', 'Note#e_d', 'Note#e_e',
     ]);
-    expect(titleKey('« Le port », 2 ')).toEqual([[1, 'le port '], [0, 2]]);
+    expect(titleKey('« Le port », 2 ')).toEqual([[1, 'le port '], [0, 1, '2']]);
+    // a number too long for a JavaScript one still orders exactly, and only 0-9 is a number,
+    // as on the server (`tests/test_libraries.py` reads the same titles)
+    const long = ['Call 12345678901234567891', 'Call 012345678901234567890', 'Call 9', 'Page ٣', 'Page 3']
+      .map((title, index) => ({ id: `e_${index}`, title }));
+    expect([...long].sort(byNoteTitle).map((row) => row.title)).toEqual([
+      'Call 9', 'Call 012345678901234567890', 'Call 12345678901234567891', 'Page 3', 'Page ٣',
+    ]);
   });
 });

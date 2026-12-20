@@ -245,7 +245,13 @@ def test_titles_order_as_the_notebook_orders_them():
     assert sorted(titles, key=libraries.title_key) == ["1. Identité", "02. Qui est qui", "9. Vins", "10. Pêche", "Écarts", "ecarts B"]
     # punctuation left out, as the Notebook leaves it, so both read one order
     assert sorted(["Note", "« Laci » et « Laci bácsi »", "Écarts"], key=libraries.title_key) == ["Écarts", "« Laci » et « Laci bácsi »", "Note"]
-    assert libraries.title_key("« Le port », 2 ") == ((1, "le port "), (0, 2))
+    assert libraries.title_key("« Le port », 2 ") == ((1, "le port "), (0, 1, "2"))
+    # a number too long for a JavaScript one still orders exactly, and only 0-9 is a number,
+    # as in the browser (`frontend/src/lib/notes/libraries.test.js` reads the same titles)
+    long = ["Call 12345678901234567891", "Call 012345678901234567890", "Call 9", "Page ٣", "Page 3"]
+    assert sorted(long, key=libraries.title_key) == [
+        "Call 9", "Call 012345678901234567890", "Call 12345678901234567891", "Page 3", "Page ٣",
+    ]
 
 
 def test_a_page_read_in_the_app_links_the_notes_it_cites_and_only_when_asked(client):

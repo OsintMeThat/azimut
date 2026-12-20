@@ -34,14 +34,20 @@ export const byTitle = (a, b) => collator.compare(a, b);
 export function titleKey(title) {
   const folded = String(title ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/u).filter(Boolean).join(' ');
-  return folded.split(/(\d+)/).filter(Boolean).map((part) => (/^\d+$/.test(part) ? [0, Number(part)] : [1, part]));
+  // a number kept as its digits after its length, as `engine/libraries.title_key` does: a long one is never rounded
+  return folded.split(/([0-9]+)/).filter(Boolean).map((part) => {
+    if (!/^[0-9]+$/.test(part)) return [1, part];
+    const number = part.replace(/^0+/, '') || '0';
+    return [0, number.length, number];
+  });
 }
 
 function compareKeys(a, b) {
   for (let at = 0; at < Math.min(a.length, b.length); at++) {
-    if (a[at][0] !== b[at][0]) return a[at][0] - b[at][0];
-    if (a[at][1] < b[at][1]) return -1;
-    if (a[at][1] > b[at][1]) return 1;
+    for (let part = 0; part < Math.min(a[at].length, b[at].length); part++) {
+      if (a[at][part] < b[at][part]) return -1;
+      if (a[at][part] > b[at][part]) return 1;
+    }
   }
   return a.length - b.length;
 }

@@ -196,19 +196,31 @@ def shelved(record: dict[str, Any]) -> Iterator[str]:
                 yield note_id
 
 
-_DIGITS = re.compile(r"(\d+)")
+_DIGITS = re.compile(r"([0-9]+)")
 _MARKS = re.compile(r"[^\w\s]|_")
 #: The case notes, the case's own page: on a shelf like any note, though no entity files them.
 CASE_NOTES = "case"
 
 
-def title_key(title: str) -> tuple[tuple[int, int | str], ...]:
+def title_key(title: str) -> tuple[tuple[int, int, str] | tuple[int, str], ...]:
     """How the Notebook orders the notes of a folder (`lib/notes/libraries.js`, `titleKey`):
-    accents, case and punctuation left out, a run of digits read as its number, so "10. Fishing"
-    comes after "9. Wines" and "« Le port »" stands with the P. Two titles alike go by id."""
+    accents, case and punctuation left out, a run of digits 0-9 read as its number, so "10. Fishing"
+    comes after "9. Wines" and "« Le port »" stands with the P. Two titles alike go by id.
+
+    A number is kept as its digits, without leading zeros and after its length, so a long one
+    orders as exactly here as in the browser, where a JavaScript number would round it."""
     folded = "".join(ch for ch in unicodedata.normalize("NFKD", str(title)) if not unicodedata.combining(ch)).lower()
     folded = " ".join(_MARKS.sub("", folded).split())
-    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in _DIGITS.split(folded) if part)
+    key: list[tuple[int, int, str] | tuple[int, str]] = []
+    for part in _DIGITS.split(folded):
+        if not part:
+            continue
+        if _DIGITS.fullmatch(part):
+            number = part.lstrip("0") or "0"
+            key.append((0, len(number), number))
+        else:
+            key.append((1, part))
+    return tuple(key)
 
 
 def reading_order(case: "Case", record: dict[str, Any], folders: dict[str, list[str]]) -> list[tuple[str, str]]:
