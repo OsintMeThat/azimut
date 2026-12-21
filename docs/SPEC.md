@@ -268,7 +268,6 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 | Tool | What it does |
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
-| **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
 | **Plugins** (0.3.5) | Loads a signed plugin installed from a zip in Settings › Plugins, or with pip, once it is switched on: routes of its own and a panel over the tools that opens a tool on an item, marks the maps, files a 3D view and lights a control, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)). What it or any program writes shows without a reload. |
 | **Geolocation tools for programs** (0.3.5) | Four routes a program or a plugin drives, nothing kept in the case: a road sweep over a province, a skyline rank of places given, positions measured from a video's own motion, and a held-out check in metres. They rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
 | **OSA export** (0.3.5) | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
@@ -368,7 +367,7 @@ stops making sense.
 - **Sun and moon on the globe:** the bodies in the 3D view's sky at the hour the Sun & moon panel is on, and the relief lit from where the sun stands then.
 - **The sky over the area, not the tile:** Detect's pass list and its newest pass judged by the cloud over the drawn area (one small SCL read per pass) rather than the 110 km tile's figure.
 - **A mark of authorship on Proof and Plate exports:** a faint pattern in the pixels, drawn from a key kept on the analyst's machine, that survives a screenshot or a light retouch and that only that key can find. A signed hash beside the file would say the export is untouched.
-- **A Claude chat in the tab:** the analyst's own Claude Code, signed in on their plan, run headless with Azimut's MCP tools only (no files, shell or web), so the chat knows the open case and tab and its proposals show at once. Built on the 0.3.5 MCP server, and waits on the §10 question.
+- **A Claude chat in the tab:** the analyst's own Claude Code, signed in on their plan, run headless with Azimut's MCP tools only (no files, shell or web), so the chat knows the open case and tab and its proposals show at once. Waits on the §10 question.
 
 ## 8. Explicit non-goals
 
