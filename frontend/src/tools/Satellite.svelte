@@ -52,6 +52,7 @@
   import { lookFrom, openComparison, openEntity, openHorizonView, openMapAt } from '../lib/navigate.js';
   import { headingUp } from '../lib/map/facade.js';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { seatViewCapture, until } from '../lib/plugins/capture.js';
   import { measureOffer, pointOffer, viewOffer } from './satellite/mapNote.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { extensionVersion, mapLinkRelay, onActivated } from '../lib/extBridge.js';
@@ -192,7 +193,7 @@
   // A tilted camera the address or a saved capture asked for, held until the
   // relief is there to lean over: `{ lat, lon, zoom, bearing, pitch }`, where
   // what is left out stays as the map has it.
-  let pendingCamera = $state(null);
+  let pendingCamera = $state.raw(null);
   // The ground height at the point the readout names, from the relief drawn.
   let groundHeight = $state(null);
   // Middle-drag rotates the map around the grabbed point.
@@ -1159,6 +1160,9 @@
     if (openingView?.bearing) setBearing(openingView.bearing);
   });
 
+  /** The camera `leanTo` last set, as it was handed over: one dropped for the hand's is not. */
+  let landedCamera = null;
+
   /** Switch the relief on and set this camera over it once it is there (`pendingCamera`). */
   function leanTo(camera) {
     reliefOn = true;
@@ -1189,6 +1193,7 @@
         // with it, the eye stands exactly where it stood (`facade.js` setCamera)
         elevation: wanted.elevation,
       });
+      landedCamera = wanted;
       pendingCamera = null;
     });
   });
@@ -2673,6 +2678,34 @@
     );
   });
   onDestroy(() => withdrawNote('satellite'));
+
+  /**
+   * A tilted view a plugin asked for (`lib/plugins/capture.js`): the imagery it names,
+   * the relief on and the camera set over it in one jump, as an address with a tilt sets
+   * it, then filed as the tilted Capture files it. A hand that moves the map meanwhile
+   * wins, and nothing is filed.
+   */
+  async function viewForPlugin({ lat, lon, zoom, bearing, pitch, provider, width, height }) {
+    const shown = () => uiState.tool === 'satellite' && mapReady && mapEl?.getBoundingClientRect().width > 0;
+    if (!(await until(shown, 10_000))) throw new Error('The map did not open');
+    if (provider) {
+      if (!(await until(() => imagery.providers.length > 0, 10_000))) throw new Error('The imagery sources did not load');
+      if (!imagery.find(provider)) throw new Error(`No imagery source is called ${provider}`);
+      providerId = provider;
+    }
+    if (capture.widget || capture.blocked) throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
+    const asked = { lat, lon, zoom, bearing, pitch };
+    leanTo(asked);
+    if (!(await until(() => !pendingCamera, 30_000))) {
+      pendingCamera = null;
+      throw new Error('The relief did not come up');
+    }
+    // set, then still over the ground's own height with its tiles in, and no hand on it since
+    const still = landedCamera === asked && (await surface.settledUntouched());
+    if (!still || !reliefOn) throw new Error('The map was moved meanwhile, so nothing was filed');
+    return capture.fileView({ width, height });
+  }
+  onDestroy(seatViewCapture(viewForPlugin));
 
   // -- into the note pinned beside ----------------------------------------------
   // The view (filed as a capture, once for the same view), the point, and the

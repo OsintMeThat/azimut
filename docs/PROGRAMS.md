@@ -403,16 +403,17 @@ is frozen (`frontend/src/lib/plugins/host.svelte.js`):
 | `host.map.show({lat, lon, zoom, bearing})` | Moves the map tabs' shared camera: a map tab on screen follows at once, the others when they show. Zoom defaults to the camera's own, bearing to north. |
 | `host.map.mark(mark)` | Lays a mark on every map tab (Satellite, Compare, Detect, Horizon's map, Landmarks) until the plugin takes it off or stops: `{id, kind, lat, lon, label}` for a `point` or a `ring`, `{id, kind: 'box', bbox: [south, west, north, east], label}` for a box. The same `id` moves it. A point and a ring keep their size at every zoom, a box covers its ground. Marks take no press, are never saved, are left out of every capture and picture taken of the map, and go when another case opens. `false` for a mark that is none, or past 200. |
 | `host.map.unmark(id)` | Takes that mark off, or all of the plugin's with no `id`. `true` when one went. |
+| `host.map.capture(view)` | Files a 3D view in the open case, as Satellite's Capture does over the relief: `{lat, lon, zoom, bearing, pitch, provider?, width?, height?, caseId?}`, `pitch` 1 to 85 and `bearing` as `map.show` takes it. It opens Satellite, switches its relief on, sets the camera there in one jump, waits for the map to load and files the imagery on its relief alone, framed on the middle (1200 × 675 or as much as the map shows). Answers a promise of `{filed: true, path, entity, reused}` or `{filed: false, reason}`, and never throws. Nothing is filed when another case is open than `caseId`, under a dialog of the analyst's, or once the analyst moves the map meanwhile. |
 | `host.anchors()` | `[{anchor, tool, label}]`: the controls the guide names on each tool, by their `data-guide`, `tool` null for those every tool shows (the top bar, the rail) and `settings` for a section of Settings. |
 | `host.spotlight({anchor, text})` | Opens the anchor's tool, as `go` does, then rings the control with `text` beside it, as the guide's "Show me in the app" does. Answers a promise of `{shown, reason?}` once the control is lit or given up on (3 s). The ring goes at a press, at Escape or after 8 s; `host.spotlight(null)` puts it out. An anchor the list does not name is looked for on the screen as it is. |
 | `host.toast(text, kind)` | `kind` is `info` (the default), `ok`, `warn` or `danger`. |
 | `host.id`, `host.apiVersion` | |
 
-`show`, `map.mark`, `map.unmark`, `anchors`, `spotlight` and the `user` event are
-optional in API 1: a plugin checks that one is there before it calls it
+`show`, `map.mark`, `map.unmark`, `map.capture`, `anchors`, `spotlight` and the `user`
+event are optional in API 1: a plugin checks that one is there before it calls it
 (`typeof host.show === 'function'`), and tries `host.on('user', fn)` in a `try`. Once the
-plugin is switched off, `show` and `spotlight` answer `{shown: false, reason}` and
-`map.mark` answers `false`. A write sent through `host.api` carries
+plugin is switched off, `show` and `spotlight` answer `{shown: false, reason}`,
+`map.capture` answers `{filed: false, reason}` and `map.mark` answers `false`. A write sent through `host.api` carries
 `X-Azimut-Plugin: <id>`, so the tab reads the case again as for a program's write.
 
 `host.show` reads each item through the API before anything moves, and answers

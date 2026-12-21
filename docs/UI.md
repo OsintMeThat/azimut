@@ -1340,7 +1340,10 @@ panel (`.viewer.under-plugins`), so the two are read together, and goes when ano
 comes on screen, as any file in the viewer does. It can lay points, rings and boxes on the map tabs for
 as long as it runs, the size of a button at every zoom, never saved and left out of a
 screen capture (`lib/plugins/marks.js`), and light a control with the guide's ring, its
-tool opened first (`lib/plugins/spotlight.js`).
+tool opened first (`lib/plugins/spotlight.js`). It can also file a 3D view: Satellite
+opens with its relief on, the camera set where the plugin asked, and the imagery on its
+relief is filed as the tilted Capture files it, never in another case than the one named
+and not at all once the analyst moves the map meanwhile (`lib/plugins/capture.js`).
 
 What a program writes through the API shows without a reload: the MCP server's, a
 plugin's or an agent's write to a case has every tab showing that case read it again,

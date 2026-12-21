@@ -594,6 +594,36 @@ export function createCaptureState({
     }
   }
 
+  /**
+   * The tilted view on screen filed as the tilted Capture files it, for a plugin
+   * (`lib/plugins/capture.js`): framed on its middle at `width`×`height` CSS pixels, or
+   * as much of that as the map shows, the imagery on its relief alone and no pin. A map
+   * still loading is waited for again, `tries` times in all. Resolves Azimut's answer;
+   * throws what stopped it.
+   */
+  async function fileView({ width = 1200, height = 675, tries = 3 } = {}) {
+    if (busy) throw new Error('A capture is already running. Try again in a moment');
+    if (widget || blocked) throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
+    if (!(tilt() > 0)) throw new Error('The map is not tilted');
+    const box = element().getBoundingClientRect();
+    const fit = Math.min(1, box.width / width, box.height / height);
+    const w = Math.floor(width * fit);
+    const h = Math.floor(height * fit);
+    const rect = { x: (box.width - w) / 2, y: (box.height - h) / 2, w, h };
+    busy = true;
+    try {
+      for (let left = tries; ; left -= 1) {
+        try {
+          return await renderAndFile(engine().camera(), rect);
+        } catch (e) {
+          if (!e.loading || left <= 1) throw e;
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
   /** The centred button: the chosen preset, framed on the map centre. */
   function takeCentered() {
     const [w, h] = size;
@@ -757,6 +787,7 @@ export function createCaptureState({
     toggleSelect,
 
     takeForNote,
+    fileView,
 
     /** Put the marquee away because another map mode took the left button.
      *  Unlike `toggleSelect`, this claims nothing back: the mode arming is the

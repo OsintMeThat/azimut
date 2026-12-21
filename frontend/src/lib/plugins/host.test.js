@@ -109,7 +109,7 @@ describe('mounting', () => {
       'anchors', 'api', 'apiVersion', 'context', 'go', 'id', 'map', 'on', 'root', 'show', 'spotlight', 'toast',
     ]);
     expect(Object.keys(host.api).sort()).toEqual(['del', 'get', 'post', 'put']);
-    expect(Object.keys(host.map).sort()).toEqual(['mark', 'show', 'unmark']);
+    expect(Object.keys(host.map).sort()).toEqual(['capture', 'mark', 'show', 'unmark']);
   });
 
   it('mounts a plugin once, however many reads overlap', async () => {
@@ -416,7 +416,7 @@ describe('what a plugin can count on', () => {
     const host = await mountedHost();
     // what a plugin written for an older host checks before it calls
     for (const name of ['show', 'anchors', 'spotlight']) expect(typeof host[name]).toBe('function');
-    for (const name of ['mark', 'unmark']) expect(typeof host.map[name]).toBe('function');
+    for (const name of ['mark', 'unmark', 'capture']) expect(typeof host.map[name]).toBe('function');
     expect(() => host.on('user', () => {})).not.toThrow();
     expect(() => host.on('hover', () => {})).toThrow(/no event "hover", only tool, case, map, user/);
     // and it cannot add one of its own, or swap one
@@ -431,6 +431,8 @@ describe('what a plugin can count on', () => {
     await expect(host.show({ view: 'satellite', lat: 1, lon: 2 })).resolves.toEqual(off);
     await expect(host.spotlight({ anchor: 'sat.search', text: 'Here' })).resolves.toEqual(off);
     expect(host.map.mark({ id: 'late', kind: 'point', lat: 1, lon: 2 })).toBe(false);
+    const view = { lat: 1, lon: 2, zoom: 16, bearing: 0, pitch: 60 };
+    await expect(host.map.capture(view)).resolves.toEqual({ filed: false, reason: 'the plugin is switched off' });
     expect(uiState.tool).toBe('overview');
     // nor does its mark come back with the plugin
     const map = { set: vi.fn(), visible: vi.fn(), destroy: vi.fn() };

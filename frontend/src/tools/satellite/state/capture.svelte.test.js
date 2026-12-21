@@ -573,6 +573,59 @@ describe('a view tilted over the relief', () => {
   });
 });
 
+describe('a tilted view a plugin asked for', () => {
+  let made;
+  let snaps;
+  function drawing(completes = [true]) {
+    made = { width: 0, height: 0, drawn: [], getContext: () => ({ drawImage: (...args) => made.drawn.push(args) }), toBlob: (done) => done(new Blob(['png'])) };
+    const real = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag) => (tag === 'canvas' ? made : real(tag)));
+    snaps = 0;
+    engine.snapshot = async () => ({ canvas: { width: 3200, height: 1800 }, complete: completes[Math.min(snaps++, completes.length - 1)] });
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('files the imagery on its relief alone, framed on the middle, with no pin and no layers', async () => {
+    drawing();
+    prefs.captureLayers = true;
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 60, layered: () => ({ ids: ['places'], paint: vi.fn() }) });
+    expect(await capture.fileView({ width: 1000, height: 500 })).toEqual({ path: 'media/sat_9.png', entity: { id: 'e9' } });
+    const [path, form] = api.post.mock.calls[0];
+    expect(path).toBe('/api/cases/case-1/satellite/oblique');
+    expect(form.get('pitch')).toBe('60');
+    expect(form.get('layers')).toBe(null);
+    expect([made.width, made.height]).toEqual([2000, 1000]);
+    expect(made.drawn).toHaveLength(1);
+    expect(made.drawn[0].slice(1, 3)).toEqual([600, 400]);
+    expect(capture.busy).toBe(false);
+  });
+
+  it('shrinks a frame wider than the map, and waits again for a map still loading', async () => {
+    drawing([false, true]);
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 45 });
+    await capture.fileView({ width: 2400, height: 900 });
+    expect(snaps).toBe(2);
+    expect([made.width, made.height]).toEqual([3200, 1200]);
+  });
+
+  it('refuses a flat map, a widget basemap, a map that never settles and a capture under way', async () => {
+    drawing([false]);
+    await expect(store({ tilt: () => 0 }).fileView()).rejects.toThrow('The map is not tilted');
+    basemap = WIDGET;
+    await expect(store({ tilt: () => 60 }).fileView()).rejects.toThrow('cannot be captured in 3D');
+    basemap = TILES;
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ tries: 2 })).rejects.toThrow('still loading');
+    expect(snaps).toBe(2);
+    expect(api.post).not.toHaveBeenCalled();
+    engine.snapshot = () => new Promise(() => {});
+    void capture.fileView();
+    await expect(capture.fileView()).rejects.toThrow('already running');
+  });
+});
+
 describe('a tilted view over billed imagery', () => {
   afterEach(() => vi.restoreAllMocks());
 

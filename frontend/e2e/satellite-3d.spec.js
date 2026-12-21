@@ -830,3 +830,91 @@ test('a tilt the hand gives while the 3D switch still waits to lean is the one k
   await page.waitForTimeout(3000);
   await expect(tilt(page)).toHaveText(leant);
 });
+
+/** A plugin in the tab that hands the test its host, as a loaded one's module is mounted. */
+async function withPluginHost(page) {
+  await page.route('**/api/plugins', (route) =>
+    route.fulfill({ json: { api_versions: [1], plugins: [{
+      id: 'chat', name: 'Chat', version: '0.1.0', api: 1, description: '', source: 'folder',
+      enabled: true, loaded: true, error: null, restart: false, ui: '/plugins/chat/0.1.0/ui/chat.js',
+    }] } })
+  );
+  await page.route('**/plugins/chat/0.1.0/ui/chat.js*', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: 'export function mount(host) { window.pluginHost = host; }' })
+  );
+}
+const HERE = { lat: 46.6, lon: 7.9, zoom: 14.5, bearing: 270, pitch: 65, provider: 'esri-world-imagery', caseId: CASE_ID };
+const capture = (page, view) => page.evaluate((asked) => window.pluginHost.map.capture(asked), view);
+
+test('a plugin files a tilted view: Satellite opens on it, leans once its ground is known, and files it', async ({ page }) => {
+  // reading the drawn picture waits for every tile, slow on a software renderer
+  test.slow();
+  const filed = [];
+  await installAppFixture(page);
+  await serveRelief(page);
+  await withPluginHost(page);
+  // the ground's height comes late, as from the network: the eye is placed again once it is in
+  await page.route('**/api/terrain/elevation*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({ json: { elevation: 200 } });
+  });
+  await page.route('**/api/cases/*/satellite/oblique', (route) => {
+    filed.push(route.request().postDataBuffer().toString('latin1'));
+    return route.fulfill({ json: { path: 'media/tilted.png', title: 'Tilted', provider: 'esri-world-imagery', entity: { id: 'e-3d' } } });
+  });
+  await page.goto('/#overview');
+  await expect.poll(() => page.evaluate(() => Boolean(window.pluginHost))).toBe(true);
+
+  expect(await capture(page, HERE)).toEqual({ filed: true, path: 'media/tilted.png', entity: 'e-3d', reused: false });
+  await expect(page).toHaveURL(/#satellite/);
+  await expect(tilt(page)).toHaveText(/Tilt 65°/);
+  expect(filed).toHaveLength(1);
+  const field = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(filed[0])?.[1];
+  expect([field('pitch'), field('bearing'), field('zoom'), field('provider')]).toEqual(['65', '270', '14.5', 'esri-world-imagery']);
+  expect([Number(field('lat')), Number(field('lon'))]).toEqual([expect.closeTo(46.6, 4), expect.closeTo(7.9, 4)]);
+  // the eye stood over the ground's own height, never a guess at sea level
+  expect(Number(field('elevation'))).toBe(200);
+  expect(field('layers')).toBeUndefined();
+
+  // again from there, with the relief already up, somewhere else
+  expect(await capture(page, { ...HERE, lat: 46.7, bearing: 30, pitch: 40 })).toMatchObject({ filed: true });
+  expect(filed).toHaveLength(2);
+  const second = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(filed[1])?.[1];
+  expect([second('pitch'), second('bearing')]).toEqual(['40', '30']);
+  expect(Number(second('lat'))).toBeCloseTo(46.7, 4);
+});
+
+test('a plugin files nothing once the hand has moved the map, or from a source it cannot draw', async ({ page }) => {
+  test.slow();
+  let filed = 0;
+  await installAppFixture(page);
+  await serveRelief(page);
+  await withPluginHost(page);
+  await page.route('**/api/cases/*/satellite/oblique', (route) => {
+    filed += 1;
+    return route.fulfill({ json: { path: 'media/tilted.png', entity: { id: 'e-3d' } } });
+  });
+  await page.goto('/#satellite');
+  await awaitMapReady(page);
+  await expect.poll(() => page.evaluate(() => Boolean(window.pluginHost))).toBe(true);
+  expect(await capture(page, { ...HERE, provider: 'nowhere' })).toEqual({ filed: false, reason: 'No imagery source is called nowhere' });
+  expect(await capture(page, { ...HERE, caseId: 'another' })).toEqual({ filed: false, reason: 'another case is open' });
+
+  // the relief held back, so the view still waits when the analyst drags the map
+  let open;
+  const held = new Promise((resolve) => (open = resolve));
+  await page.route('**/api/terrain/batch*', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const asked = capture(page, HERE);
+  await expect(page.locator('.globe')).toHaveCount(1, LEANS);
+  const box = await page.locator('.map').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 5 });
+  await page.mouse.up();
+  open();
+  expect(await asked).toEqual({ filed: false, reason: 'The map was moved meanwhile, so nothing was filed' });
+  expect(filed).toBe(0);
+});

@@ -48,12 +48,16 @@
  *   host.map.mark({ id, kind, lat, lon, bbox, label }), host.map.unmark(id?)
  *                     a point, a ring or a box on every map tab while the plugin lives,
  *                     never saved (lib/plugins/marks.js); unmark() takes all of its own.
+ *   host.map.capture({ lat, lon, zoom, bearing, pitch, provider?, width?, height?, caseId? })
+ *                     opens Satellite, sets its camera over the relief there and files
+ *                     the tilted view in the open case, as its Capture does (lib/plugins/
+ *                     capture.js). Answers { filed, path?, entity?, reason? }, never throws.
  *   host.anchors()    [{ anchor, tool, label }]: the controls the guide names, by tool.
  *   host.spotlight({ anchor, text }) lights one with the guide's ring, its tool opened
  *                     first (lib/plugins/spotlight.js); null puts it out. { shown, reason? }.
  *   host.toast(text, kind)  a toast, kind 'info' (the default), 'ok', 'warn' or 'danger'.
  *
- * `show`, `map.mark`, `map.unmark`, `anchors`, `spotlight` and the 'user' event are optional
+ * `show`, `map.mark`, `map.unmark`, `map.capture`, `anchors`, `spotlight` and the 'user' event are optional
  * to a plugin, which checks that one is there (`typeof host.show === 'function'`);
  * `host.on` throws for an event it lacks. A write sent through `host.api` says which
  * plugin sent it (`X-Azimut-Plugin`), so the app reads the case again as it does for a
@@ -74,6 +78,7 @@ import { TOOL_LABELS, workspaceOf } from '../workspaces.js';
 import { portal } from '../fullscreen.js';
 import { keyTarget, takesTyping } from '../keyTarget.js';
 import { closeUnderPlugins, dialogOpen } from '../overlayStack.js';
+import { captureView } from './capture.js';
 import { dropMarksOf, markFor, unmarkFor } from './marks.js';
 import { showTarget } from './show.js';
 import { pluginAnchors, spotlight } from './spotlight.js';
@@ -311,6 +316,7 @@ function makeHost(entry) {
       show: showOnMap,
       mark: (mark) => live() && markFor(entry.id, mark),
       unmark: (id) => live() && unmarkFor(entry.id, id),
+      capture: async (ask) => (live() ? captureView(ask, { moved: hostMoved }) : { filed: false, reason: 'the plugin is switched off' }),
     }),
     anchors: pluginAnchors,
     spotlight: (ask) => (live() ? spotlight(ask, { moved: hostMoved }) : stopped()),
