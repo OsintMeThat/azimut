@@ -229,6 +229,17 @@ describe('the libraries of a case', () => {
     [...menu.querySelectorAll('button')].find((one) => one.textContent === 'Delete it').click();
     expect(ondelete).toHaveBeenCalledWith(LIBRARY);
   });
+
+  it('counts shelves and notes in good English, and dates a save as the rest of the app does', () => {
+    const one = { ...LIBRARY, id: 'one', name: 'One of each', shelves: LIBRARY.shelves.slice(0, 1), updated_at: '2026-07-14T12:00:00Z' };
+    const shown = put(LibraryMenu, { libraries: [LIBRARY, one], current: 'one', countOf: (library) => (library.id === 'one' ? 1 : 5) });
+    shown.querySelector('.switch').click();
+    flushSync();
+    const said = [...document.body.querySelectorAll('.row')].map((row) => row.textContent);
+    expect(said[0]).toContain('2 shelves · 5 notes');
+    expect(said[1]).toContain('1 shelf · 1 note · ');
+    expect(said[1]).toContain('saved 14 Jul');
+  });
 });
 
 describe('the cards', () => {

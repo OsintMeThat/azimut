@@ -457,10 +457,10 @@
         {/if}
         <p class="stats">
           <span><b>{(library?.shelves ?? []).length}</b> shel{(library?.shelves ?? []).length === 1 ? 'f' : 'ves'}</span>
-          <span><b>{order.length}</b> notes</span>
+          <span><b>{order.length}</b> note{order.length === 1 ? '' : 's'}</span>
           <span><b>{words >= 1000 ? `${Math.round(words / 1000)}k` : words}</b> words</span>
           <span>about <b>{duration(words)}</b> of reading</span>
-          {#if pictures}<span><b>{pictures}</b> pictures</span>{/if}
+          {#if pictures}<span><b>{pictures}</b> picture{pictures === 1 ? '' : 's'}</span>{/if}
           {#if !built}<span class="edition" class:public={library.edition === 'public'}><Icon name="lock" size={11} /> {library.edition === 'public' ? 'Public' : 'Internal'} edition</span>{/if}
         </p>
         <div class="actions">
@@ -492,7 +492,7 @@
       <section class="to-file" aria-label="To file">
         <header>
           <Icon name="inbox" size={15} /><b>To file</b><span class="pill">{toFile.length}</span>
-          <span class="said">new since {new Date(library.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, on no shelf</span>
+          <span class="said">new since {new Date(library.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, on no shelf</span>
           <span class="spacer"></span>
           {#if arranging}<span class="said">Drag them onto a shelf or press one, or leave them out.</span>
           {:else}<button type="button" class="btn btn-sm" onclick={() => onarrange(true)}><Icon name="grid" size={13} /> Arrange</button>{/if}

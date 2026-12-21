@@ -29,13 +29,14 @@
   function saved(when) {
     if (!when) return '';
     const day = new Date(when);
-    return Number.isNaN(day.getTime()) ? '' : `saved ${day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+    return Number.isNaN(day.getTime()) ? '' : `saved ${day.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
   }
 
   function said(one) {
     if (one.builtIn) return 'Your folders, as they are';
     const shelves = (one.shelves ?? []).length;
-    const parts = [`${shelves} shelf${shelves === 1 ? '' : 'ves'}`, `${countOf(one)} notes`, one.edition === 'public' ? 'public' : 'internal', saved(one.updated_at)];
+    const notes = countOf(one);
+    const parts = [`${shelves} ${shelves === 1 ? 'shelf' : 'shelves'}`, `${notes} note${notes === 1 ? '' : 's'}`, one.edition === 'public' ? 'public' : 'internal', saved(one.updated_at)];
     return parts.filter(Boolean).join(' · ');
   }
 
