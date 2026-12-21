@@ -411,6 +411,7 @@
 <div class="tool lm">
   <header class="tool-header lm-head">
     <h2>Landmarks</h2>
+    <span class="badge info lm-beta" title="Still being tuned: check a place on the imagery before trusting it">Beta</span>
     {#if caseId}
       <input
         class="input title-input"
@@ -679,6 +680,12 @@
   .lm-head h2 {
     margin: 0;
     white-space: nowrap;
+  }
+  .lm-beta {
+    flex: none;
+    padding: 0 6px;
+    font-size: 10.5px;
+    line-height: 16px;
   }
   /* the photo read, pressed to read another */
   .lm-file {

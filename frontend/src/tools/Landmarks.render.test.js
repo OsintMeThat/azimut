@@ -96,6 +96,8 @@ describe('Landmarks', () => {
   it('lays out the photo and its plan, the map and four steps, each waiting for what comes before', () => {
     const root = show(createLandmarksState({ api: fakeApi() }));
     expect(root.querySelector('.tool-header h2').textContent).toBe('Landmarks');
+    // said beside the title, whatever the search holds
+    expect(root.querySelector('.tool-header h2 + .badge').textContent).toBe('Beta');
     // the app names a first save past the names taken, the Trash's too
     expect(root.querySelector('.title-input').getAttribute('placeholder')).toBe('Name (optional)');
     expect(root.querySelector('[aria-label="The photo and its plan"] .lm-photo')).not.toBeNull();

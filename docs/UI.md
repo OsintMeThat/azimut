@@ -4880,7 +4880,8 @@ Landmarks searches an area for where a photo or a video frame was taken, from th
 things it shows rather than from its skyline: roads, water, buildings, trees,
 fields, a place of worship, a tower or a pylon. It is a Map tab of its own, after
 Horizon, and works where Find has no relief to read: plains, deserts, towns,
-coasts, and frames a drone took looking down.
+coasts, and frames a drone took looking down. Its title carries a **Beta** pill while
+its search is still being tuned.
 
 Three columns, as in Find, each enlargeable and remembered: the photo over its
 plan (the two swap, or sit side by side in a wide column), the map, and the
