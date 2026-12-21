@@ -1,4 +1,98 @@
 {
+  "0.3.5": {
+    "draft": true,
+    "pages": [
+      {
+        "title": "Landmarks",
+        "badge": "In beta",
+        "text": "Draw the ground a photo shows as seen from above, rough distances are fine, and the map ranks where it fits best.",
+        "reel": [
+          {
+            "shot": "landmarks",
+            "ring": "landmarks.plan",
+            "label": "Seen from above, in metres",
+            "above": true,
+            "light": 0.5,
+            "from": [0.3, 0.5, 1],
+            "to": [0.2, 0.66, 1.6],
+            "seconds": 3.4,
+            "chip": "Draw what the photo shows"
+          },
+          { "shot": "landmarks", "from": [0.5, 0.5, 1.1], "to": [0.54, 0.5, 1.45], "seconds": 3, "chip": "Draw the area to search" },
+          {
+            "shot": "landmarks",
+            "ring": "landmarks.steps",
+            "label": "The steps",
+            "light": 0.4,
+            "from": [0.7, 0.4, 1.15],
+            "to": [0.84, 0.36, 1.5],
+            "seconds": 2.8,
+            "chip": "Load the map data, then search"
+          }
+        ]
+      },
+      {
+        "title": "Read your case as a library",
+        "text": "Put notes and folders on shelves and read each note as the page it prints. The library exports as a website in a zip, read offline.",
+        "reel": [
+          { "shot": "notebook-read", "from": [0.5, 0.35, 1], "to": [0.3, 0.4, 1.25], "seconds": 3.4, "chip": "Notebook › Read" },
+          {
+            "shot": "notebook-arrange",
+            "ring": "notebook.drawer",
+            "label": "Drag a note or a folder",
+            "light": 0.5,
+            "from": [0.5, 0.5, 1],
+            "to": [0.74, 0.36, 1.35],
+            "seconds": 3.2,
+            "chip": "Arrange"
+          },
+          {
+            "shot": "notebook-read",
+            "ring": "notebook.library-export",
+            "label": "Export",
+            "light": 0.4,
+            "from": [0.42, 0.36, 1.1],
+            "to": [0.32, 0.3, 1.5],
+            "seconds": 2.6,
+            "chip": "A website that opens offline"
+          }
+        ]
+      },
+      {
+        "title": "Watermarks on your proofs",
+        "text": "Your words or your logo over a proof. Repeat fills the page, so a crop cannot take them off.",
+        "reel": [
+          {
+            "shot": "proof-watermarks",
+            "ring": "proof.watermarks",
+            "label": "Words or a logo",
+            "above": true,
+            "light": 0.5,
+            "from": [0.6, 0.5, 1],
+            "to": [0.8, 0.72, 1.45],
+            "seconds": 3.2,
+            "chip": "Geo Proof › Style"
+          },
+          { "shot": "proof-watermarks", "from": [0.45, 0.52, 1.1], "to": [0.4, 0.53, 1.5], "seconds": 3, "chip": "Over the pictures, saved with them" }
+        ]
+      },
+      {
+        "title": "And also",
+        "update": {
+          "icon": "swap",
+          "text": "Geolocations travel between tools.",
+          "more": "Export OSA… saves a proof or a case. A file dropped on Media brings leads in to check."
+        },
+        "tiles": [
+          { "icon": "search", "name": "Notebook", "text": "Ctrl+F in a note" },
+          { "icon": "plug", "name": "Settings", "text": "Signed plugins" },
+          { "icon": "shield", "name": "Media", "text": "Safer downloads" }
+        ],
+        "kofi": true,
+        "help": "The guide now shows Landmarks, the library and watermarks."
+      }
+    ]
+  },
   "0.3.4": {
     "pages": [
       {

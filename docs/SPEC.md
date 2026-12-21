@@ -254,6 +254,11 @@ proof for publication.
 | ✅ **Post** | Geo Report renamed: saves itself, keeps drafts, ready and posted posts, makes five kinds of post and video threads in four orders, previews them as X or Bluesky shows them. |
 | ✅ **Motion and accent colour** | Menus, dialogs, toasts, tabs and the rail move briefly and quietly (never a map, a globe or a timeline), and Settings › General picks one of eleven accent colours for the interface. |
 | ✅ **One-click update** | Download new versions automatically, in the pop-up or Settings, fetches each signed release, checks and tries it; Install and restart swaps it in, the old one kept. |
+| ✅ **Landmarks** | A Map tab, in beta, that ranks where in an area the ground a photo shows lies best, drawn as seen from above, traced on a drone frame or listed as a pattern. |
+| ✅ **OSA export** | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
+| ✅ **OSA import** | An OSA file dropped on Media, or an agent's single event, lands as leads to check on its footage's scene, with their proof pictures; importing again keeps the analyst's edits. |
+| ✅ **Plugins** | Loads a signed plugin from a zip in Settings › Plugins, or with pip, once it is switched on, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)); what it or any program writes shows without a reload. |
+| ✅ **Geolocation tools for programs** | A road sweep over a province, a skyline rank, positions measured from a video's own motion and a held-out check in metres; they rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
 
 ---
 
@@ -268,11 +273,6 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 | Tool | What it does |
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
-| **Plugins** (0.3.5) | Loads a signed plugin installed from a zip in Settings › Plugins, or with pip, once it is switched on: routes of its own and a panel over the tools that opens a tool on an item, marks the maps, files a 3D view and lights a control, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)). What it or any program writes shows without a reload. |
-| **Geolocation tools for programs** (0.3.5) | Four routes a program or a plugin drives, nothing kept in the case: a road sweep over a province, a skyline rank of places given, positions measured from a video's own motion, and a held-out check in metres. They rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
-| **OSA export** (0.3.5) | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
-| **OSA import** (0.3.5) | A `.osa.json` or `.osa.zip` dropped on Media, or an agent's single event, lands as leads to check on its file's scene, with their proof pictures; importing again updates and keeps the analyst's edits. |
-| **Landmarks** (0.3.5, beta) | A Map tab of its own. Draw the ground a photo shows as if seen from above, on a sheet in metres, distances rough (roads, buildings, fields, water, a minaret, a tower, behind the camera included), or trace a drone frame as the map it is, or list what stands together; draw an area: the map ranks where the whole plan lies best with the simplest distortion, which way the photo faced and how the plan was off. Look closer checks the imagery where each thing should stand, and Overpass tags, filters and QL run locally. From above, roads seen from space (Meta's and Microsoft's, conflated against OSM as Rapid does) join the map, Find everything reads the frame itself, a patch traced as Nothing here rules places out, and a click on the heat lays the frame there. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
