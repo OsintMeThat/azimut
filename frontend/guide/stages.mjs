@@ -6889,4 +6889,45 @@ const FIND_STAGES = [
   },
 ];
 
-STAGES.push(...FIND_STAGES);
+/**
+ * Landmarks on the channel photo: the bridge's road, the water and the quay's buildings marked,
+ * and the area drawn round the port. Taken last, since the search it opens is kept in the case.
+ */
+const LANDMARKS_STAGE = {
+  shot: 'landmarks',
+  window: TALL,
+  map: true,
+  settle: 12_000,
+  crop: 'full',
+  async run({ go, page, demo }) {
+    const clue = (id, kind, u, v, band) => ({ id, kind, bearing: (u - 0.5) * 30, slack: 2, band, click: { u, v } });
+    const search = {
+      title: 'Main Channel',
+      picture: { path: demo.photo, kind: 'image', title: 'bridge_channel' },
+      lens: { fov: { min: 25, max: 35 } },
+      camera: { eye_height_m: 30, eye: 'roof' },
+      clues: [
+        clue('c1', 'road', 0.3, 0.355, 'mid'),
+        clue('c2', 'water', 0.56, 0.72, 'near'),
+        clue('c3', 'buildings', 0.17, 0.73, 'near'),
+      ],
+      area: [[33.735, -118.292], [33.755, -118.292], [33.755, -118.262], [33.735, -118.262]],
+    };
+    await go('landmarks');
+    await page.evaluate(async ([caseId, body]) => {
+      const kept = await fetch(`/api/cases/${caseId}/landmarks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!kept.ok) throw new Error(await kept.text());
+    }, [demo.caseId, search]);
+    await go('landmarks');
+    await seen(page, '[aria-label="Open a search"]').click();
+    await page.getByText('Main Channel', { exact: true }).filter({ visible: true }).last().click();
+    await page.locator('.lm-clue').first().waitFor();
+    await pickImagery(page, 'USGS Imagery');
+  },
+};
+
+STAGES.push(...FIND_STAGES, LANDMARKS_STAGE);

@@ -971,6 +971,20 @@ export const PAGES = {
       { title: 'Explains is not a probability', text: 'In Find, Explains 80% says how much of the trace a place fits, not how likely it is.' },
     ],
   },
+  landmarks: {
+    lead: 'Ranks the places in an area that hold what your photo shows. In beta, so check each one on the imagery.',
+    shot: 'landmarks',
+    marks: [
+      { anchor: 'landmarks.photo', title: 'The photo', text: 'Mark the roads, water, buildings or towers it shows, even those on one side or behind.' },
+      { anchor: 'landmarks.plan', title: 'The plan', text: 'The same things seen from above, with the camera in the middle. Drag one to say how far it stands.' },
+      { anchor: 'landmarks.map', title: 'The area', text: 'Click its corners, as small as your other clues allow. The likeliest places then show as heat.' },
+      { anchor: 'landmarks.steps', title: 'The steps', text: 'What is marked, the area, its map data to load, then the places found, best first.' },
+    ],
+    tips: [
+      { title: 'Seen from above', text: 'Above, over the photo, reads a drone frame as a map: trace its roads and buildings.' },
+      { title: 'The map can be wrong', text: 'It lacks some buildings and tracks. Tick May be missing from the map on a thing you are sure of.' },
+    ],
+  },
   coordinates: {
     lead: 'Reads any coordinate in every notation, and the sun and moon over it on a date.',
     shot: 'coordinates',

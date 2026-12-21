@@ -473,7 +473,7 @@
         bind:clientWidth={columnWidth}
         bind:clientHeight={columnHeight}
       >
-      <div class="lm-photo-slot">
+      <div class="lm-photo-slot" data-guide="landmarks.photo">
         <PhotoPane search={lm} {caseId} units={prefs.units} onchoose={() => (choosing = true)} />
         <button
           type="button"
@@ -496,7 +496,7 @@
         onpointerdown={onSplitDown}
         onkeydown={(event) => stepKey(event, 'split')}
       ></div>
-      <div class="lm-plan-slot">
+      <div class="lm-plan-slot" data-guide="landmarks.plan">
         {#if lm.mode === 'above'}
           <DrawAbovePreview search={lm} units={prefs.units} onswap={swap} {swapped} />
         {:else if lm.mode === 'pattern'}
@@ -523,7 +523,7 @@
         onkeydown={(event) => stepKey(event, 'share')}
       ></div>
     {/if}
-    <section class="lm-col map" class:hidden={big === 'photo'} class:big={big === 'map'} aria-label="The map and the area">
+    <section class="lm-col map" class:hidden={big === 'photo'} class:big={big === 'map'} aria-label="The map and the area" data-guide="landmarks.map">
       <LandmarksMap
         area={lm.area}
         onarea={(points) => lm.setArea(points)}
@@ -557,7 +557,7 @@
       </button>
     </section>
     {#if !folded}
-      <aside class="lm-col steps" aria-label="Steps">
+      <aside class="lm-col steps" aria-label="Steps" data-guide="landmarks.steps">
         <div class="lm-tabs" role="tablist" aria-label="Landmarks panel">
           {#each PANEL_TABS as [id, label] (id)}
             <button

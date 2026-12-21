@@ -44,7 +44,7 @@ could recognise, metadata stripped, and a line here.
 
 | Where it shows | What it is | Credit |
 |---|---|---|
-| Satellite, Detect, Horizon's ground, the proof's capture, the Map plate's imagery, named and credited as USGS where the app offers Esri's World Imagery | USGS The National Map orthoimagery | Public domain |
+| Satellite, Detect, Landmarks, Horizon's ground, the proof's capture, the Map plate's imagery, named and credited as USGS where the app offers Esri's World Imagery | USGS The National Map orthoimagery | Public domain |
 | Create your analyzer: the Al Udeid Air Base passes of July to November 2026 | Copernicus Sentinel-2, read through Sentinel Hub | Contains modified Copernicus Sentinel data 2026. Free and open under the Copernicus data policy |
 | Compare and the Map plate's before and after: the Port of Los Angeles passes of 19 May 2017 and 24 October 2026 | Copernicus Sentinel-2, read through Sentinel Hub | Contains modified Copernicus Sentinel data 2017 and 2026. Free and open under the Copernicus data policy |
 | The capture extension's pictures, the analyzer library's map | OpenStreetMap tiles | © OpenStreetMap contributors, ODbL |
