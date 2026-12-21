@@ -29,6 +29,7 @@ export const prefs = $state({
   detectView: { collapsed: false, width: 380, basemap: 'esri-world-imagery' },
   captureScaleNorth: false, // burn a scale bar and a north arrow into captures
   captureLayers: false, // capture the map as drawn, its layers and marks credited
+  landmarksMetaRoads: true, // Landmarks adds the roads Meta saw from space
   postMention: '@GeoConfirmed', // handle a fresh post draft is addressed to
   postMentionBluesky: null, // the one a fresh Bluesky post is addressed to; null = not chosen (lib/post.js defaultMention)
   postTarget: 'x', // social composer a fresh post draft starts with
@@ -138,6 +139,7 @@ export function applyPrefs(s) {
   if (s.detect_view) prefs.detectView = s.detect_view;
   if (s.capture_scale_north !== undefined) prefs.captureScaleNorth = s.capture_scale_north;
   if (s.capture_layers !== undefined) prefs.captureLayers = s.capture_layers;
+  if (s.landmarks_meta_roads !== undefined) prefs.landmarksMetaRoads = s.landmarks_meta_roads;
   if (s.post_mention !== undefined) prefs.postMention = s.post_mention; // '' = none
   if (s.post_mention_bluesky !== undefined) prefs.postMentionBluesky = s.post_mention_bluesky; // null = not chosen
   if (s.post_target !== undefined) prefs.postTarget = s.post_target;

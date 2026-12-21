@@ -81,6 +81,35 @@ afterEach(() => {
 });
 
 describe('Landmarks', () => {
+  it('switches Meta’s roads off and on for every area, the setting kept before the area is weighed again', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    const put = vi.spyOn(apiModule.api, 'put').mockImplementation(async (path, body) => body);
+    try {
+      const root = show(state);
+      state.setArea(AREA);
+      await settle(ESTIMATE_MS);
+      const roads = () => button(root, 'Meta');
+      expect(roads().getAttribute('aria-pressed')).toBe('true');
+      expect(roads().title).toContain('rapideditor.org');
+      expect(api.estimate).toHaveBeenCalledTimes(1);
+      roads().click();
+      await settle();
+      expect(put).toHaveBeenCalledWith('/api/settings/prefs', { landmarks_meta_roads: false });
+      await settle(ESTIMATE_MS);
+      expect([roads().getAttribute('aria-pressed'), api.estimate.mock.calls.length]).toEqual(['false', 2]);
+      put.mockRejectedValueOnce(new Error('disk full'));
+      roads().click();
+      await settle(ESTIMATE_MS);
+      expect([roads().getAttribute('aria-pressed'), api.estimate.mock.calls.length]).toEqual(['false', 2]); // not kept: nothing changed
+      roads().click();
+      await settle();
+      expect(roads().getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      put.mockRestore();
+    }
+  });
+
   it('lists its searches again when the case is read again, and keeps the setup on screen', async () => {
     const api = fakeApi();
     const state = createLandmarksState({ api });
@@ -142,7 +171,7 @@ describe('Landmarks', () => {
     const root = show(state);
     state.setArea(AREA);
     await settle(ESTIMATE_MS);
-    expect(steps(root)[2].textContent).toContain('with roads seen from space by Meta and Microsoft');
+    expect(button(root, 'Meta').getAttribute('aria-pressed')).toBe('true');
     button(root, 'Load map data').click();
     await settle();
     await settle(POLL_MS);

@@ -1294,6 +1294,21 @@ export function createLandmarksState({
       readFeatures();
       scheduleScore(0);
     },
+    /**
+     * Meta's roads were switched on or off: the area is weighed again, and loaded with no press when all it
+     * needs is on the disk, as it is once they are off. The answer on show stays, stale, until then.
+     */
+    metaRoadsChanged() {
+      if (loading) void stopLoading();
+      prepared = null;
+      lastLoaded = null;
+      coverage = null;
+      featureData = new Map();
+      loadError = '';
+      estimate = null;
+      estimatedKey = '';
+      touched();
+    },
     /** The map shows every feature of a clue's kind or tag in the area, or stops showing it. */
     toggleEye(id) {
       if (!items.some((one) => one.id === id)) return;

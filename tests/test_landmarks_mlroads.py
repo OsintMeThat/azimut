@@ -195,6 +195,27 @@ def test_the_track_the_map_lacks_joins_the_roads_and_the_copy_goes(served, monke
     assert said.startswith("Roads seen from space: +") and "km that OpenStreetMap lacks (Meta about 2020)" in said
 
 
+def test_switched_off_metas_roads_are_neither_asked_nor_searched_and_an_area_read_with_them_is_not_reused(served, monkeypatch, client):
+    asked = serve_meta(monkeypatch)
+    assert client.get("/api/settings").json()["landmarks_meta_roads"] is True
+    before, _ = world.built(("road",))
+    assert asked
+    asked.clear()
+    assert client.put("/api/settings/prefs", json={"landmarks_meta_roads": False}).json()["landmarks_meta_roads"] is False
+    said = data.estimate(world.AREA, ("road",))
+    assert "meta_roads" not in said["sources"] and said["cached"] == said["tiles"]  # the rest is on the disk already
+    without, stack = world.built(("road",))
+    assert without != before and not asked and not stack.detected.get("road")
+    assert mlroads.CREDITS[mlroads.META] not in stack.credits and data.status(without)["seen"] == ""
+    off = {kinds: data._plan(world.AREA, kinds) for kinds in (("road",), ("water",))}
+    client.put("/api/settings/prefs", json={"landmarks_meta_roads": True})
+    on = data._plan(world.AREA, ("road", "water"))
+    assert not data._covers(on, off[("road",)])
+    assert data._covers(on, off[("water",)])  # with no road clue, an area read with them is as good as any
+    again, stack = world.built(("road",))
+    assert again == before and stack.detected["road"]
+
+
 def test_a_detected_road_never_changes_how_far_the_map_is_trusted(served, monkeypatch):
     _, plain = world.built(("road",))
     data.forget()

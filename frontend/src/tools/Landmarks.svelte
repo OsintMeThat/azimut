@@ -38,7 +38,7 @@
   import { api } from '../lib/api.js';
   import { touchesNothing } from '../lib/deleteImpact.js';
   import { RESTORABLE } from '../lib/trash.js';
-  import { caseState, prefs, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { applyPrefs, caseState, prefs, reloadCase, toast, uiState } from '../lib/state.svelte.js';
 
   let {
     /** The search's state, made here unless a test hands one in. */
@@ -355,6 +355,21 @@
     }
   }
 
+  let switchingRoads = false;
+  /** Meta's roads on or off, for every area: kept first, since the app reads the setting to say what to load. */
+  async function switchMetaRoads(on) {
+    if (switchingRoads) return;
+    switchingRoads = true;
+    try {
+      applyPrefs(await api.put('/api/settings/prefs', { landmarks_meta_roads: on }));
+      lm.metaRoadsChanged();
+    } catch (failure) {
+      toast(failure.message || 'That choice could not be saved', 'danger');
+    } finally {
+      switchingRoads = false;
+    }
+  }
+
   /** Whether a key belongs to something else: a field typed in, the map, a dialog, the picker. */
   const elsewhere = (event) => Boolean(event.target?.closest?.('input, select, textarea, [contenteditable="true"], .lm-col.map, [role="dialog"], .lm-picker'));
 
@@ -581,7 +596,8 @@
         </div>
         <!-- both stay mounted, so a tab comes back as it was left -->
         <div class="lm-tab-body" hidden={panelTab !== 'search'}>
-          <Steps search={lm} units={prefs.units} onlay={(value) => lm.setLaid(value)} onlookcloser={lookCloser} />
+          <Steps search={lm} units={prefs.units} onlay={(value) => lm.setLaid(value)} onlookcloser={lookCloser}
+            metaRoads={prefs.landmarksMetaRoads} onmetaroads={switchMetaRoads} />
         </div>
         <div class="lm-tab-body lm-layers-tab" hidden={panelTab !== 'layers'}>
           {#if !lm.areaOk}<p class="lm-tab-say">Draw the area to load what the map holds there.</p>{/if}

@@ -36,6 +36,9 @@
     onlay = () => {},
     /** Asked to look closer at places, `(spots, ids?)`: Results offers it. */
     onlookcloser = null,
+    /** Whether Meta's roads join the map data, and the ask to change it. */
+    metaRoads = true,
+    onmetaroads = null,
   } = $props();
 
   /** What the coach and the results number and name: every clue in the list's order, or the traced elements. */
@@ -286,6 +289,7 @@
             title="Tints the tiles where the map holds little"
             onclick={() => search.setCoverage(!search.coverageOn)}>Thin map here</button
           >
+          {@render metaSwitch()}
         </div>
       {:else}
         {#if unloaded.length}
@@ -316,7 +320,8 @@
             <Icon name="download" size={13} />{search.failed ? 'Try again' : lacking ? loadMore : 'Load map data'}{estimate && !estimate.error && !estimate.too_big ? ` · ${sizeText(lacking ? estimate.lacks.megabytes : estimate.megabytes)}` : ''}
           </button>
         </div>
-        <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, with roads seen from space by Meta and Microsoft, kept for next time.</p>
+        <div class="lm-pills">{@render metaSwitch()}</div>
+        <p class="lm-say quiet">Roads, water, buildings and land cover from OpenStreetMap, Overture and ESA WorldCover, kept for next time.</p>
       {/if}
       {#if areaDone}
         <PackOffer area={search.area} tag={search.items.find((one) => one.tag)?.tag ?? null} onchanged={() => {
@@ -389,6 +394,17 @@
     <ItemPicker {search} id={asking?.id} x={asking.x} y={asking.y} width={stepsWidth} height={stepsHeight} onclose={() => (asking = null)} />
   {/if}
 </div>
+
+{#snippet metaSwitch()}
+  <button
+    type="button"
+    class:on={metaRoads}
+    aria-pressed={metaRoads}
+    disabled={!onmetaroads}
+    title="Adds the roads Meta saw from space, about 2020, that OpenStreetMap lacks, read from rapideditor.org"
+    onclick={() => onmetaroads?.(!metaRoads)}>Meta's roads</button
+  >
+{/snippet}
 
 <style>
   .lm-steps {

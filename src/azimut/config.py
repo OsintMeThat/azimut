@@ -131,6 +131,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # and the case's marks, each source credited on it (the capture menu's tick).
     # Off by default: a capture is the imagery alone unless asked otherwise.
     "capture_layers": False,
+    # Whether Landmarks adds, for a road clue, the roads Meta saw from space and
+    # OpenStreetMap lacks (engine/landmarks/mlroads.py), read from rapideditor.org.
+    # Off, nothing is asked of that host and an area is searched without them.
+    "landmarks_meta_roads": True,
     # Where the Satellite tab opens before anything points it somewhere else
     # (a case artifact, a "go to coords" handoff). {"lat", "lon", "zoom"}.
     "home_view": {"lat": 43.0, "lon": 25.0, "zoom": 3},

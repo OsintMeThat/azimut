@@ -5046,7 +5046,10 @@ how far they reach, read by the app), and a big area is read coarser, what that
 leaves out said (*A big area, read coarser: tracks, streams are left out.*). Once loaded,
 a new clue that needs more is offered **Load what the new clue needs · 12 MB**,
 which fetches only the tiles missing. Tiles are kept under the workspace. **Thin map here**
-tints the tiles where OpenStreetMap holds few of the buildings Overture sees.
+tints the tiles where OpenStreetMap holds few of the buildings Overture sees. **Meta's roads**,
+on until pressed and kept for every area, adds the roads Meta saw from space to a road clue's
+data; off, `rapideditor.org` is asked nothing and an area read with them is read again
+without.
 The right column's **Layers** tab, beside **Search**, lists every kind the map may hold, whatever the photo shows (roads,
 railways, water, buildings, trees, fields, places of worship, towers and masts, and the
 roads seen from space), a press on a row showing or hiding it in its colour with its

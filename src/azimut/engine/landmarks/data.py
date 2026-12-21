@@ -45,7 +45,8 @@ names. Buildings, places of worship and towers are not read there (zoom 12 holds
 - ESA WorldCover 2021 v200, 10 m, over the whole grid: trees (and mangroves), cropland as field, built-up
   land for `coverage`, permanent water. Its COGs are deflated, unpredicted bytes, which `cog.py` reads;
   each 1,024 px block is kept for good (the dataset is frozen), a file the bucket lacks (open sea) as such.
-- Roads seen from space (`mlroads.py`), for a road clue: Meta's ML roads at zoom 14 over the detail ring
+- Roads seen from space (`mlroads.py`), for a road clue: Meta's ML roads, unless the analyst switched them
+  off (`landmarks_meta_roads`), at zoom 14 over the detail ring
   (each raw tile kept `TTL_DAYS["meta"]`), and Microsoft's road detections for a country converted on the
   disk. Once every tile is in, they are read against OpenStreetMap's centrelines (`conflate.py`), and what
   the map lacks is drawn under it on the road layer, `known` left alone (`MapStack.detected`, `mapped`).
@@ -341,7 +342,8 @@ def _sources(kinds: tuple[str, ...], tags: Sequence[str] = ()) -> frozenset[str]
     sources = {"osm", "osm-far", "worldcover"}
     if "road" in asked:
         # the roads detectors saw from space, where OpenStreetMap lacks them (`mlroads.py`)
-        sources.add("meta")
+        if config.load_settings().get("landmarks_meta_roads", True):
+            sources.add("meta")
         if mlroads.microsoft_packs():
             sources.add("microsoft")
     if "buildings" in asked:
@@ -1736,7 +1738,10 @@ def _costs(plan: _Plan) -> tuple[int, float, dict[str, dict[str, Any]]]:
 
 
 def _covers(loaded: _Plan, wanted: _Plan) -> bool:
-    """Whether an area read for `loaded` holds everything `wanted` asks."""
+    """Whether an area read for `loaded` holds everything `wanted` asks, and none of Meta's roads when a
+    road clue asks for an area without them."""
+    if "road" in wanted.kinds and "meta" in loaded.sources and "meta" not in wanted.sources:
+        return False
     return (set(wanted.kinds) <= set(loaded.kinds) and wanted.reach_m <= loaded.reach_m + 1e-6
             and wanted.sources <= loaded.sources and _area_key(loaded)[0] == _area_key(wanted)[0])
 

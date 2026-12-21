@@ -87,6 +87,32 @@ describe('the area’s data', () => {
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
+  it('is weighed again when Meta’s roads are switched, and loaded with no press when all of it is here', async () => {
+    const { state, api } = await loaded();
+    expect(state.ready).toBe(true);
+    api.estimate.mockResolvedValue({ tiles: 6, cached: 4, megabytes: 1, too_big: false });
+    state.metaRoadsChanged();
+    expect(state.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    expect(state.estimate.megabytes).toBe(1); // more to fetch: the analyst's press
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+    api.estimate.mockResolvedValue({ tiles: 4, cached: 4, megabytes: 0, too_big: false });
+    api.prepare.mockResolvedValue({ id: 'p2', state: 'done', tiles: 4, done: 4 });
+    state.metaRoadsChanged();
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect([state.ready, state.loadedId]).toEqual([true, 'p2']);
+  });
+
+  it('stops a loading under way when Meta’s roads are switched', async () => {
+    const api = fakeApi({ status: vi.fn(async () => ({ state: 'running', done: 1 })) });
+    const { state } = await loaded(api);
+    expect(state.loading).toBe(true);
+    state.metaRoadsChanged();
+    expect(api.cancel).toHaveBeenCalledWith('p1');
+    expect(state.prepared).toBeNull();
+  });
+
   it('is loaded by the press, followed until it is in, then waits for the plan to be searched', async () => {
     const api = fakeApi({ status: vi.fn().mockResolvedValueOnce({ state: 'running', done: 2 }).mockResolvedValue({ state: 'done', done: 4 }) });
     const state = createLandmarksState({ api });

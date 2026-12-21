@@ -709,7 +709,8 @@ stops making sense.
   roads seen from space come with it, for a road clue: Meta's ML roads, range-read from one
   PMTiles archive on `rapideditor.org` by the reader Overture's tiles use; like every map host, it
   learns which area is read. Whether an app other than Rapid may read that hosting is not settled
-  (§10), an open risk of the prototype. Microsoft's road detections are read only from a country converted on the disk.
+  (§10), an accepted risk (owner's choice, 2026-12-21): **Meta's roads** in the Map data step is on
+  by default and, off, asks that host nothing. Microsoft's road detections are read only from a country converted on the disk.
   The frame reader Find everything uses from above (IGN's FLAIR land-cover network, Etalab 2.0,
   98 MB) downloads once on a press from `huggingface.co`, over HTTPS and redirected only to Hugging
   Face's own hosts, checked against a pinned SHA-256; its PyTorch checkpoint is read by an unpickler
