@@ -409,7 +409,7 @@ def source(client, owner, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("adding a KMZ with its icons inside reached the network")
 
-    monkeypatch.setattr(maplayers.httpx, "stream", refuse)
+    monkeypatch.setattr(maplayers.reach.Trail, "client", refuse)
     response = client.post(f"/api/cases/{owner}/map-layers/upload",
                            files={"file": ("dressed.kmz", io.BytesIO(dressed_kmz()), "application/octet-stream")},
                            data={"title": "Dressed map", "icons": "true"})

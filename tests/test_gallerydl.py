@@ -217,3 +217,55 @@ def test_the_app_never_imports_gallery_dl():
     assert offenders == ["src/azimut/engine/gallerydl.py: import gallery_dl"]
     source = (ROOT / "src" / "azimut" / "engine" / "gallerydl.py").read_text(encoding="utf-8")
     assert source.index("import gallery_dl\n") > source.index("def run_frozen")
+
+
+def test_a_link_on_the_internet_is_not_led_to_this_computer(tmp_workspace, tmp_path, monkeypatch):
+    """The real gallery-dl reads a link on the internet, a server here standing in as the proxy
+    it goes through; that link redirects to this computer, where the same server would answer."""
+    asked: list[str] = []
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            asked.append(self.path)
+            if self.path == "http://far.example/led.png":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_address[1]}/secret.png")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(png_bytes())
+
+        def log_message(self, *args):  # noqa: ANN002
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{server.server_address[1]}"
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, here)
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "127.0.0.1,localhost")
+    quick = ["-R", "0"]
+    try:
+        (tmp_path / "a").mkdir()
+        path, _ = gallerydl.download("http://far.example/photo.png", 1, tmp_path / "a", quick)
+        assert path.read_bytes() == png_bytes()  # the internet through the machine's proxy, as before
+        (tmp_path / "b").mkdir()
+        with pytest.raises(gallerydl.GalleryError):
+            gallerydl.download("http://far.example/led.png", 1, tmp_path / "b", quick)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked[-1] == "http://far.example/led.png" and not any("secret" in one for one in asked)
+    assert not (tmp_path / "b" / "media").exists()
+
+
+def test_the_fence_is_only_for_a_link_on_the_internet(monkeypatch):
+    monkeypatch.setattr(gallerydl.reach.urllib.request, "getproxies", lambda: {"http": "http://proxy.example"})
+    fence = gallerydl._fenced(["-j", "https://far.example/a.png"])
+    assert fence[0] == "-o" and fence[1].startswith("extractor.proxy=") and '"http://localhost"' in fence[1]
+    assert gallerydl._fenced(["-j", "mastodon:https://far.example/@who/12"]) == fence
+    assert gallerydl._fenced(["-j", "http://192.168.1.20/a.png"]) == []
+    assert gallerydl._fenced(["--version"]) == [] and gallerydl._fenced([]) == []

@@ -68,6 +68,7 @@ from xml.etree.ElementTree import Element
 
 from .. import layout
 from ..workspace import write_text_atomic
+from . import reach
 from .tiles import USER_AGENT
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -1396,13 +1397,10 @@ def _zipped_icon(archive: zipfile.ZipFile, href: str) -> bytes:
 def _fetch_icon(href: str) -> bytes:
     """One image off the web, bounded, and never a reason to refuse the layer."""
     try:
-        with httpx.stream(
-            "GET",
-            href,
-            timeout=ICON_TIMEOUT,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as response:
+        with (
+            reach.Trail(href).client(timeout=ICON_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
+            client.stream("GET", href) as response,
+        ):
             response.raise_for_status()
             declared = response.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > MAX_ICON_BYTES:
@@ -1415,7 +1413,7 @@ def _fetch_icon(href: str) -> bytes:
                     return b""
                 chunks.append(chunk)
             return b"".join(chunks)
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, reach.LocalAddress, ValueError):
         return b""
 
 
@@ -2390,17 +2388,14 @@ def download(
     """One bounded request: a GET, or a POST of `body` as JSON.
 
     The size is checked against the declared length before a byte is read and
-    again as the bytes arrive, since a server is free to lie about either.
+    again as the bytes arrive, since a server is free to lie about either. A source on
+    the internet is not followed onto this computer or its network (`reach.py`).
     """
     try:
-        with httpx.stream(
-            "GET" if body is None else "POST",
-            address,
-            json=body,
-            timeout=FETCH_TIMEOUT,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as response:
+        with (
+            reach.Trail(address).client(timeout=FETCH_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
+            client.stream("GET" if body is None else "POST", address, json=body) as response,
+        ):
             response.raise_for_status()
             declared = response.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > limit:
@@ -2419,6 +2414,8 @@ def download(
             return b"".join(chunks), name
     except httpx.HTTPStatusError as exc:
         raise LayerFetchError(_status_reason(exc, address)) from exc
+    except reach.LocalAddress as exc:
+        raise LayerFetchError(str(exc)) from exc
     except httpx.HTTPError as exc:
         raise LayerFetchError(f"could not reach that source: {exc}") from exc
 

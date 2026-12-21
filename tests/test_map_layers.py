@@ -603,7 +603,7 @@ def no_network(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("this route reached the network")
 
-    monkeypatch.setattr(maplayers.httpx, "stream", refuse)
+    monkeypatch.setattr(maplayers.reach.Trail, "client", refuse)
 
 
 def test_adding_and_drawing_a_local_file_never_reaches_the_network(

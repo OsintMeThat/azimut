@@ -616,24 +616,30 @@ stops making sense.
   documents; every other action in the workflows is pinned by tag or by commit),
   the CLA workflow's write token on `pull_request_target` (it never checks out the
   pull request's code, and its one action is pinned by commit),
-  tile/media URL fetches (SSRF
-  only matters if the localhost assumption breaks), and a download that fails
+  tile URL fetches (SSRF
+  only matters if the localhost assumption breaks, and what a tile server answers is only
+  ever read as a picture), and a download that fails
   saying only that the content is unavailable being retried with the stored
   browser session, so a merely deleted post gets the analyst's cookies — kept
   because a hundred-row press cannot stop on a question and the first attempt is
   always cookie-less. A sheet's link check refuses a literal loopback, private or
   link-local address on the first hop and on every redirect; a hostname that
   resolves to one is not looked up to find out, and what such a hop could learn is
-  "this port answered" and never a body. An OSA import is a stranger's file: its
+  "this port answered" and never a body. A media download, a followed layer and a layer's
+  icon given on the internet are never led to this computer or its network (`engine/reach.py`):
+  each redirect and each address yt-dlp opens is looked at, its name resolved unless a proxy
+  resolves it, while an address the analyst gave on their own network is followed as it is.
+  gallery-dl runs as its own program, so it is only kept off this computer's names, and a page
+  or a JSON answer it brings back is never filed. Accepted risk: a name that changes its
+  address between the look and the download, and what ffmpeg reads by itself of a stream. An OSA import is a stranger's file: its
   package is bounded and read by digest, its pictures decoded from a short list of
   formats under the pixel clamp, and a linked picture or footage is fetched only on
   the analyst's press, every hop's host resolved and refused unless all its
   addresses are on the internet (a host spelled as short numbers refused outright), the connection pinned to the address checked; where only a proxy resolves names,
   such a fetch is refused, the address not being checkable from this machine. The
-  accepted risk is the footage Download handing that checked link to yt-dlp or
-  gallery-dl, which resolve it again, follow their own redirects and links found in
-  the page: the link is shown before the press, the answer never goes back to the
-  file's author, and the exposure is that of Media's Download of a pasted link. An
+  footage Download hands that checked link to yt-dlp or gallery-dl, held as Media's Download
+  of a pasted link is: the link is shown before the press, and the answer never goes back to
+  the file's author. An
   imported workbook is bounded on its
   compressed bytes and on the size its own directory declares once unzipped. An
   added map layer is the second untrusted archive and the first untrusted XML: a
