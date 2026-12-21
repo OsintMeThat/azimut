@@ -422,6 +422,7 @@ export const PAGES = {
       { title: 'Paste a screenshot', text: 'Ctrl+V files the picture on the clipboard, with a title and an origin if you have them.' },
       { title: 'Working files stay apart', text: 'Frames and collages made in the case are held back by a switch, so the grid shows what was collected.' },
       { title: 'What nothing uses', text: 'Unused lists the files nothing in the case uses, and every delete says first what it touches.' },
+      { title: 'Geolocations from another tool', text: 'Import, or a drop here, takes a file in OSA (.osa.json, .osa.zip). Each point joins its footage as a lead for you to check.' },
       { title: 'Catch up an older import', text: 'The ⋮ menu holds Regenerate missing thumbnails and Read file metadata.' },
     ],
   },
@@ -1013,7 +1014,19 @@ export const PAGES = {
       { anchor: 'proof.canvas', title: 'The page', text: 'A mark dragged into the margin stays put, and an arrow between two pictures follows both.' },
       { anchor: 'proof.coords', title: 'The point', text: 'Filled from a satellite panel or typed. Each place can be named, the eye makes one the camera, and the layers icon files it on one of your layers.' },
       { anchor: 'proof.meta', title: 'Source, description, date', text: 'Several sources, a description, and a date read on a clock, at the point or in UTC.' },
-      { anchor: 'proof.tabs', title: 'Tabs', text: 'Proof holds the facts, Layout the pictures and their marks, Style the look. A proof on a video adds Scene.' },
+      {
+        anchor: 'proof.tabs',
+        title: 'Tabs',
+        text: 'Proof holds the facts, Layout the pictures and their marks, Style the look. A proof on a video adds Scene.',
+        opens: {
+          shot: 'proof-watermarks',
+          lead: 'Style sets the page, its text, your signature and the watermarks.',
+          marks: [
+            { anchor: 'proof.watermarks', title: 'Watermarks', text: 'Words or your logo, as many as you want. Repeat fills the page, so a crop cannot take them off.' },
+            { anchor: 'proof.canvas', title: 'On the page', text: 'Drawn over the pictures and the marks, and saved with them. One laid Once is dragged into place.' },
+          ],
+        },
+      },
       { anchor: 'proof.save', title: 'Save proof', text: 'Saves the PNG with its spec, so it reopens and edits.' },
       { anchor: 'proof.to-post', title: 'To Post', text: 'Carries the proof into Post, its thread written from it.' },
     ],
@@ -1028,6 +1041,7 @@ export const PAGES = {
       { title: 'Right-click the page', text: 'Brings forward, sends back, duplicates or deletes the mark under the cursor.' },
       { title: 'A proof from a video', text: 'Its Scene tab plays the passages the place shows in, and Add this frame makes the frame on screen a panel.' },
       { title: 'One slide per scene', text: 'Under a video’s proof, + New scene starts the next place, and Post as a thread sends them together.' },
+      { title: 'Hand it to another tool', text: 'Export OSA…, in ⋯, saves the proof in an open format other geolocation tools read. The case menu does the same for every proof.' },
       { title: 'Back to the proofs', text: '‹ Proofs opens New proof, a search, the last proofs saved and the scenes still to prove.' },
     ],
   },
@@ -1137,6 +1151,35 @@ export const PAGES = {
     shot: 'notebook',
     marks: [
       { anchor: 'notebook.new', title: 'New note', text: 'What to start from, in groups with what is made for the web first, and a folder. A title is optional.' },
+      {
+        anchor: 'notebook.read-home',
+        title: 'Read',
+        text: 'The notes as pages to read, on shelves you arrange.',
+        opens: {
+          shot: 'notebook-read',
+          lead: 'A library is your own order to read the case in. It moves and changes no note.',
+          marks: [
+            { anchor: 'notebook.libraries', title: 'Libraries', text: 'Folders is always there, one shelf per folder. New library starts one of your own, as many as you want.' },
+            { anchor: 'notebook.shelves', title: 'Shelves', text: 'Each lists its notes in order. Press one to read it as the page it prints, its shelves beside it.' },
+            {
+              anchor: 'notebook.arrange',
+              title: 'Arrange',
+              text: 'Puts notes and whole folders on the shelves.',
+              opens: {
+                shot: 'notebook-arrange',
+                lead: 'Drag a note or a folder onto a shelf. Each change is saved.',
+                marks: [
+                  { anchor: 'notebook.drawer', title: 'Case notes', text: 'Every note by folder, with a dot on those already on a shelf. Pressing one lists the shelves, with no dragging.' },
+                  { anchor: 'notebook.new-shelf', title: 'New shelf', text: 'Drop a folder here and the shelf follows it: its next notes land there on their own.' },
+                  { anchor: 'notebook.to-file', title: 'To file', text: 'Notes written since wait here until you shelve them or leave them out.' },
+                ],
+              },
+            },
+            { anchor: 'notebook.library-export', title: 'Export', text: 'The whole library as a website in a zip, read offline. Its window says how many passages are internal first.' },
+            { anchor: 'notebook.write-home', title: 'Write', text: 'Back to the notes to write in. From a note read, it opens on the same line.' },
+          ],
+        },
+      },
       { anchor: 'notebook.search', title: 'Find words', text: 'Looks inside every note, and opens the one you pick at the line.' },
       { anchor: 'notebook.case', title: 'Case notes', text: 'The case’s own page, always there. A log of the work fits it.' },
       {
@@ -1159,6 +1202,7 @@ export const PAGES = {
       { anchor: 'notebook.ready', title: 'Start from', text: 'A blank note, a period’s geolocations, a web map, a web article, reports, briefs and a log, each shown by its first page.' },
     ],
     tips: [
+      { title: 'Find in a note', text: 'Ctrl+F marks every place the words stand, in a note written or read.' },
       { title: 'Cited in Details', text: 'A place a note cites lists the note and the sentence in its Details, and in the Graph.' },
       { title: 'Tasks', text: 'A to-do written in a note shows in the case’s To-do, where it can be ticked.' },
       { title: 'Without Markdown', text: 'Select words for a bar that sets bold, a heading, a link, a footnote or Internal. / or the + of an empty line opens everything else.' },
@@ -4662,6 +4706,7 @@ export const KEYMAP = [
     keys: [
       { combo: 'Ctrl+K / ⌘K', does: 'on words, links them or cites the case item at the address' },
       { combo: 'Ctrl+B, Ctrl+I, Ctrl+E', does: 'sets bold, italic or code on the words, or takes it off' },
+      { combo: 'Ctrl+F', does: 'finds words in the note, written or read' },
       { combo: '/', does: 'opens the insert menu, as the + of an empty line does' },
       { combo: 'Ctrl+/', does: 'opens the menu of the block under the cursor, as its handle in the margin does' },
       { combo: 'Alt+↑ / ↓', does: 'moves the block under the cursor up or down' },

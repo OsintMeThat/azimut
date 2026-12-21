@@ -476,7 +476,7 @@
           {:else}
             <button type="button" class="btn" class:on={arranging} onclick={() => onarrange(!arranging)} data-guide="notebook.arrange">
               <Icon name={arranging ? 'check' : 'grid'} size={14} /> {arranging ? 'Done' : 'Arrange'}</button>
-            <button type="button" class="btn" title="The whole library as a website in a zip" onclick={() => onexport()}><Icon name="download" size={14} /> Export</button>
+            <button type="button" class="btn" title="The whole library as a website in a zip" data-guide="notebook.library-export" onclick={() => onexport()}><Icon name="download" size={14} /> Export</button>
           {/if}
         </div>
       </div>
@@ -489,7 +489,7 @@
     {/if}
 
     {#if toFile.length}
-      <section class="to-file" aria-label="To file">
+      <section class="to-file" aria-label="To file" data-guide="notebook.to-file">
         <header>
           <Icon name="inbox" size={15} /><b>To file</b><span class="pill">{toFile.length}</span>
           <span class="said">new since {new Date(library.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, on no shelf</span>
@@ -526,10 +526,10 @@
       </section>
     {/if}
 
-    <section class="shelves">
+    <section class="shelves" data-guide="notebook.shelves">
       {#each library?.shelves ?? [] as shelf, index (shelf.id)}{@render card(shelf, index)}{/each}
       {#if arranging && !built}
-        <button type="button" class="new-shelf" class:mark-into={mark('new') === 'into'} data-drop="new" onclick={() => newShelf()}>
+        <button type="button" class="new-shelf" class:mark-into={mark('new') === 'into'} data-drop="new" data-guide="notebook.new-shelf" onclick={() => newShelf()}>
           <Icon name="plus" size={20} /><span>New shelf</span><small>or drop a note or a folder here</small></button>
       {/if}
       {#if !library?.shelves?.length && !arranging}
@@ -539,7 +539,7 @@
   </div>
 
   {#if arranging && !built}
-    <aside class="drawer" aria-label="Case notes">
+    <aside class="drawer" aria-label="Case notes" data-guide="notebook.drawer">
       <p class="drawer-head"><b>Case notes</b><span class="count">{rows.filter((one) => one.id !== 'case').length}</span></p>
       <p class="drawer-said">Drag a note, or a whole folder, onto a shelf, or press it to pick one. Your folders stay as they are.</p>
       <label class="filter"><Icon name="search" size={13} /><input bind:value={filter} placeholder="Filter the notes" aria-label="Filter the notes" /></label>

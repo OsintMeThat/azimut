@@ -1503,7 +1503,7 @@
           <span class="status">{#if libraryState.saving.length}Saving…{:else if libraryState.saveError}<Icon name="alert" size={12} /> Not saved{:else}<Icon name="check" size={12} /> Saved{/if}</span>
         {/if}
         <div class="spacer"></div>
-        <button type="button" class="btn btn-sm" title="The notes to write in, as cards" data-guide="notebook.write" onclick={() => setRead(false)}>
+        <button type="button" class="btn btn-sm" title="The notes to write in, as cards" data-guide="notebook.write-home" onclick={() => setRead(false)}>
           <Icon name="edit" size={14} /> Write</button>
       </header>
       <LibraryCover {caseId} {library} {rows} {folders} {paths} {known} {titles} toFile={filing} last={libraryPlace.last?.[library.id] ?? null}
