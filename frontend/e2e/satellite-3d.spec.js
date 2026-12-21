@@ -845,6 +845,11 @@ async function withPluginHost(page) {
 }
 const HERE = { lat: 46.6, lon: 7.9, zoom: 14.5, bearing: 270, pitch: 65, provider: 'esri-world-imagery', caseId: CASE_ID };
 const capture = (page, view) => page.evaluate((asked) => window.pluginHost.map.capture(asked), view);
+/** Asked for with the plugin's last word, and how often it was asked. */
+const captureBefore = (page, view, word) => page.evaluate(
+  ([asked, said]) => window.pluginHost.map.capture(asked, {
+    before: async () => { window.asked = (window.asked ?? 0) + 1; return said; },
+  }), [view, word]);
 
 test('a plugin files a tilted view: Satellite opens on it, leans once its ground is known, and files it', async ({ page }) => {
   // reading the drawn picture waits for every tile, slow on a software renderer
@@ -882,6 +887,13 @@ test('a plugin files a tilted view: Satellite opens on it, leans once its ground
   const second = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(filed[1])?.[1];
   expect([second('pitch'), second('bearing')]).toEqual(['40', '30']);
   expect(Number(second('lat'))).toBeCloseTo(46.7, 4);
+
+  // the plugin gave up while the map loaded: its last word files nothing
+  expect(await captureBefore(page, { ...HERE, lat: 46.65 }, false)).toEqual({ filed: false, reason: 'It was called off meanwhile, so nothing was filed' });
+  expect(await page.evaluate(() => window.asked)).toBe(1);
+  expect(filed).toHaveLength(2);
+  expect(await captureBefore(page, { ...HERE, lat: 46.65 }, true)).toMatchObject({ filed: true });
+  expect(filed).toHaveLength(3);
 });
 
 test('a plugin files nothing once the hand has moved the map, or from a source it cannot draw', async ({ page }) => {

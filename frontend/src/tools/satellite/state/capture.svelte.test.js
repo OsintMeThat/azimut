@@ -590,7 +590,7 @@ describe('a tilted view a plugin asked for', () => {
     prefs.captureLayers = true;
     api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
     const capture = store({ tilt: () => 60, layered: () => ({ ids: ['places'], paint: vi.fn() }) });
-    expect(await capture.fileView({ width: 1000, height: 500 })).toEqual({ path: 'media/sat_9.png', entity: { id: 'e9' } });
+    expect(await capture.fileView({ caseId: 'case-1', width: 1000, height: 500 })).toEqual({ path: 'media/sat_9.png', entity: { id: 'e9' } });
     const [path, form] = api.post.mock.calls[0];
     expect(path).toBe('/api/cases/case-1/satellite/oblique');
     expect(form.get('pitch')).toBe('60');
@@ -605,9 +605,48 @@ describe('a tilted view a plugin asked for', () => {
     drawing([false, true]);
     api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
     const capture = store({ tilt: () => 45 });
-    await capture.fileView({ width: 2400, height: 900 });
+    await capture.fileView({ caseId: 'case-1', width: 2400, height: 900 });
     expect(snaps).toBe(2);
     expect([made.width, made.height]).toEqual([3200, 1200]);
+  });
+
+  it('goes to the case it was asked for, whichever is open by then', async () => {
+    drawing();
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const ensureCase = vi.fn(async () => ({ id: 'other-case' }));
+    await store({ tilt: () => 60, ensureCase }).fileView({ caseId: 'asked-case' });
+    expect(api.post.mock.calls[0][0]).toBe('/api/cases/asked-case/satellite/oblique');
+    expect(ensureCase).not.toHaveBeenCalled();
+  });
+
+  it('files nothing once the view is no longer the one asked for, on a later try or as it is filed', async () => {
+    // moved while the map still loaded: the second try draws nothing
+    drawing([false, true]);
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ caseId: 'c', refused: () => (snaps ? 'moved' : null) })).rejects.toThrow('moved');
+    expect(snaps).toBe(1);
+    // moved while the picture was drawn: it is not filed
+    drawing();
+    const asks = [null, 'moved'];
+    await expect(capture.fileView({ caseId: 'c', refused: () => asks.shift() })).rejects.toThrow('moved');
+    expect(snaps).toBe(1);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(capture.busy).toBe(false);
+  });
+
+  it('asks the plugin last, and files only on a yes', async () => {
+    drawing();
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ caseId: 'c', before: async () => false })).rejects.toThrow('called off');
+    expect(api.post).not.toHaveBeenCalled();
+    const before = vi.fn(async () => {
+      expect(made.drawn).toHaveLength(2);
+      return true;
+    });
+    await capture.fileView({ caseId: 'c', before });
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a flat map, a widget basemap, a map that never settles and a capture under way', async () => {

@@ -48,10 +48,11 @@
  *   host.map.mark({ id, kind, lat, lon, bbox, label }), host.map.unmark(id?)
  *                     a point, a ring or a box on every map tab while the plugin lives,
  *                     never saved (lib/plugins/marks.js); unmark() takes all of its own.
- *   host.map.capture({ lat, lon, zoom, bearing, pitch, provider?, width?, height?, caseId? })
+ *   host.map.capture({ lat, lon, zoom, bearing, pitch, provider?, width?, height?, caseId? }, { before? })
  *                     opens Satellite, sets its camera over the relief there and files
  *                     the tilted view in the open case, as its Capture does (lib/plugins/
- *                     capture.js). Answers { filed, path?, entity?, reason? }, never throws.
+ *                     capture.js), unless `before()`, asked last, answers anything but
+ *                     true. Answers { filed, path?, entity?, reason? }, never throws.
  *   host.anchors()    [{ anchor, tool, label }]: the controls the guide names, by tool.
  *   host.spotlight({ anchor, text }) lights one with the guide's ring, its tool opened
  *                     first (lib/plugins/spotlight.js); null puts it out. { shown, reason? }.
@@ -316,7 +317,13 @@ function makeHost(entry) {
       show: showOnMap,
       mark: (mark) => live() && markFor(entry.id, mark),
       unmark: (id) => live() && unmarkFor(entry.id, id),
-      capture: async (ask) => (live() ? captureView(ask, { moved: hostMoved }) : { filed: false, reason: 'the plugin is switched off' }),
+      capture: async (ask, { before } = {}) => {
+        const off = { filed: false, reason: 'the plugin is switched off' };
+        if (!live()) return off;
+        // switched off while the map loaded, it files nothing either
+        const last = async () => live() && (typeof before === 'function' ? (await before()) === true : true);
+        return captureView(ask, { moved: hostMoved, before: last });
+      },
     }),
     anchors: pluginAnchors,
     spotlight: (ask) => (live() ? spotlight(ask, { moved: hostMoved }) : stopped()),

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() } }));
 
-const { captureView, checkedView, seatViewCapture, until, VIEW_LIMITS } = await import('./capture.js');
+const { captureView, checkedView, sameView, seatViewCapture, until, VIEW_LIMITS } = await import('./capture.js');
 const { caseState, uiState } = await import('../state.svelte.js');
 const { joinOverlays } = await import('../overlayStack.js');
 
@@ -59,7 +59,15 @@ describe('the view filed', () => {
     expect(answer).toEqual({ filed: true, path: 'media/sat_1.png', entity: 'e1', reused: false });
     expect(uiState.tool).toBe('satellite');
     expect(moved).toHaveBeenCalledTimes(1);
-    expect(seat).toHaveBeenCalledWith({ ...VIEW, width: 1200, height: 675 });
+    expect(seat).toHaveBeenCalledWith({ ...VIEW, width: 1200, height: 675, before: null });
+  });
+
+  it('hands on the case it checked and the plugin\'s last word', async () => {
+    const seat = vi.fn(async () => ({ path: 'media/sat_1.png', entity: { id: 'e1' } }));
+    unseat = seatViewCapture(seat);
+    const before = async () => true;
+    await captureView({ ...VIEW, caseId: undefined }, { before });
+    expect(seat.mock.calls[0][0]).toMatchObject({ caseId: 'c1', before });
   });
 
   it('waits for Satellite to seat its capture as it opens', async () => {
@@ -101,6 +109,20 @@ describe('the view filed', () => {
     unseat = seatViewCapture(async () => ({ path: 'media/sat_5.png', entity: { id: 'e5' } }));
     first();
     expect(await captureView(VIEW, { wait: 50 })).toMatchObject({ filed: true, entity: 'e5' });
+  });
+});
+
+describe('the camera still the one asked for', () => {
+  it('takes what the engine rounds, across the date line and north too', () => {
+    expect(sameView(VIEW, { ...VIEW, lat: 12.58001, zoom: 16.52, pitch: 61 })).toBe(true);
+    expect(sameView({ ...VIEW, lon: 180, bearing: 0 }, { ...VIEW, lon: -180, bearing: 359.5 })).toBe(true);
+  });
+
+  it('refuses a map moved, turned, leant or zoomed, however little that is in degrees', () => {
+    // about 60 metres at zoom 16.5, a quarter of the frame
+    for (const moved of [{ lat: 12.5806 }, { lon: 43.3306 }, { bearing: 280 }, { pitch: 50 }, { zoom: 15 }]) {
+      expect(sameView(VIEW, { ...VIEW, ...moved }), JSON.stringify(moved)).toBe(false);
+    }
   });
 });
 

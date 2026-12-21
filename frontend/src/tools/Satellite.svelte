@@ -52,7 +52,7 @@
   import { lookFrom, openComparison, openEntity, openHorizonView, openMapAt } from '../lib/navigate.js';
   import { headingUp } from '../lib/map/facade.js';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
-  import { seatViewCapture, until } from '../lib/plugins/capture.js';
+  import { sameView, seatViewCapture, until } from '../lib/plugins/capture.js';
   import { measureOffer, pointOffer, viewOffer } from './satellite/mapNote.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { extensionVersion, mapLinkRelay, onActivated } from '../lib/extBridge.js';
@@ -2683,11 +2683,13 @@
    * A tilted view a plugin asked for (`lib/plugins/capture.js`): the imagery it names,
    * the relief on and the camera set over it in one jump, as an address with a tilt sets
    * it, then filed as the tilted Capture files it. A hand that moves the map meanwhile
-   * wins, and nothing is filed.
+   * wins, and nothing is filed, as when anything else moves it or another case opens.
    */
-  async function viewForPlugin({ lat, lon, zoom, bearing, pitch, provider, width, height }) {
+  async function viewForPlugin({ lat, lon, zoom, bearing, pitch, provider, width, height, caseId, before }) {
+    const MOVED = 'The map was moved meanwhile, so nothing was filed';
     const shown = () => uiState.tool === 'satellite' && mapReady && mapEl?.getBoundingClientRect().width > 0;
     if (!(await until(shown, 10_000))) throw new Error('The map did not open');
+    const was = { providerId, reliefOn };
     if (provider) {
       if (!(await until(() => imagery.providers.length > 0, 10_000))) throw new Error('The imagery sources did not load');
       if (!imagery.find(provider)) throw new Error(`No imagery source is called ${provider}`);
@@ -2696,14 +2698,28 @@
     if (capture.widget || capture.blocked) throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
     const asked = { lat, lon, zoom, bearing, pitch };
     leanTo(asked);
-    if (!(await until(() => !pendingCamera, 30_000))) {
-      pendingCamera = null;
-      throw new Error('The relief did not come up');
+    const landed = await until(() => !pendingCamera, 30_000);
+    if (landedCamera !== asked) {
+      // never set there: the map goes back to the imagery and the relief it had
+      if (pendingCamera === asked) pendingCamera = null;
+      if (provider && providerId === provider) providerId = was.providerId;
+      reliefOn = was.reliefOn;
+      throw new Error(landed ? MOVED : 'The relief did not come up');
     }
-    // set, then still over the ground's own height with its tiles in, and no hand on it since
-    const still = landedCamera === asked && (await surface.settledUntouched());
-    if (!still || !reliefOn) throw new Error('The map was moved meanwhile, so nothing was filed');
-    return capture.fileView({ width, height });
+    // set, then still over the ground's own height with its tiles in, and no hand on it
+    // since. A tab in the background draws nothing, so the wait has an end
+    const settled = await Promise.race([
+      surface.settledUntouched(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 60_000)),
+    ]);
+    if (settled === null) throw new Error('The map did not finish loading');
+    if (!settled) throw new Error(MOVED);
+    const refused = () => {
+      if ((caseState.current?.id ?? null) !== caseId) return 'another case is open';
+      const here = engine ? { ...engine.camera(), zoom: engine.exactZoom() } : null;
+      return here && reliefOn && sameView(asked, here) ? null : MOVED;
+    };
+    return capture.fileView({ caseId, width, height, refused, before });
   }
   onDestroy(seatViewCapture(viewForPlugin));
 

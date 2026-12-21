@@ -6,7 +6,8 @@
  * for, opens Satellite as the app's navigation does, waits for that seat and hands it the
  * camera. The picture is the map's own drawing, filed with the provenance Satellite
  * records for every tilted capture, in the case that is open: a plugin names the case it
- * means, so a capture never lands in another.
+ * means, so a capture never lands in another. A plugin that may give up meanwhile hands a
+ * `before`, asked once the picture is drawn: anything but true files nothing.
  */
 import { caseState, uiState } from '../state.svelte.js';
 import { closeUnderPlugins, dialogOpen } from '../overlayStack.js';
@@ -38,6 +39,25 @@ export function seatViewCapture(fn) {
 }
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+
+/** How far a camera may stand from the one asked for and still be it: pixels, zoom, degrees. */
+const SAME = { px: 20, zoom: 0.25, deg: 1.5 };
+
+/**
+ * Whether the map's camera is still the one asked for. What moves a map without a hand on
+ * it (a place opened, a search, another plugin) shows nowhere else.
+ */
+export function sameView(asked, now) {
+  const degrees = (SAME.px * 360) / (512 * 2 ** asked.zoom);
+  const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  return (
+    Math.abs(asked.lat - now.lat) <= degrees &&
+    turn(asked.lon, now.lon) <= degrees &&
+    Math.abs(asked.zoom - now.zoom) <= SAME.zoom &&
+    turn(asked.bearing, now.bearing) <= SAME.deg &&
+    Math.abs(asked.pitch - now.pitch) <= SAME.deg
+  );
+}
 
 /** `test()` true within `ms`, checked every `every` ms. */
 export async function until(test, ms, every = 100) {
@@ -72,9 +92,10 @@ export function checkedView(ask) {
 
 /**
  * File a tilted view of the map for a plugin: `{ filed: true, path, entity, reused }`, or
- * `{ filed: false, reason }`. Never throws. `moved` tells the host it moved the app.
+ * `{ filed: false, reason }`. Never throws. `moved` tells the host it moved the app;
+ * `before` is the plugin's last word, asked just before the picture is filed.
  */
-export async function captureView(ask, { moved = () => {}, wait = SEAT_WAIT_MS } = {}) {
+export async function captureView(ask, { moved = () => {}, wait = SEAT_WAIT_MS, before = null } = {}) {
   const { view, reason } = checkedView(ask);
   if (!view) return { filed: false, reason };
   const open = caseState.current?.id ?? null;
@@ -87,7 +108,7 @@ export async function captureView(ask, { moved = () => {}, wait = SEAT_WAIT_MS }
   if (!(await until(() => seat !== null, wait))) return { filed: false, reason: 'the map did not open' };
   if ((caseState.current?.id ?? null) !== open) return { filed: false, reason: 'another case is open' };
   try {
-    const answer = await seat(view);
+    const answer = await seat({ ...view, caseId: open, before });
     const entity = answer?.entity?.id;
     if (typeof answer?.path !== 'string' || typeof entity !== 'string') {
       return { filed: false, reason: 'the capture was filed, but could not be found' };
