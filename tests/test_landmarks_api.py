@@ -288,6 +288,35 @@ def test_drawn_clues_and_checks_reach_the_engine_as_its_own(client, engine):
     assert call["checks"] == [grid.Check(48.86, 2.30, "d2", "yes"), grid.Check(48.861, 2.301, "c1", "no")]
 
 
+def test_a_plan_is_searched_whole_by_its_own_engine(client, engine, monkeypatch):
+    """The plan's clues, switched on, reach planned.py with the facing and the checks; the score is not asked."""
+    asked: list[dict] = []
+
+    def search(stack, area, clues, **more):
+        asked.append({"stack": stack, "area": area, "clues": clues, **more})
+        return {"plan": True, "of": len(clues), "spots": []}
+
+    monkeypatch.setattr(api.planned, "search", search)
+    ident = _loaded(client, engine)
+    body = {"prepared": ident, "area": AREA, "clues": [drawn(), drawn(id="d2", off=True)], "facing": ["n", "n"],
+            "checks": [{"lat": 48.86, "lon": 2.30, "clue": "d1", "verdict": "yes"}]}
+    answer = client.post("/api/landmarks/plan", json=body)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"plan": True, "of": 1, "spots": [], "said": [], "reading": False,
+                             "thin": ["OpenStreetMap has 25% of the buildings Overture holds here."]}
+    [call] = asked
+    assert call["stack"] is engine.data.stacks[ident] and call["area"] == CORNERS and call["facing"] == ["n"]
+    assert [one.id for one in call["clues"]] == ["d1"] and call["checks"] == [grid.Check(48.86, 2.30, "d1", "yes")]
+    assert engine.score.calls == []
+    # refused as a score is: an area not loaded, one changed since, words the engine gives
+    assert client.post("/api/landmarks/plan", json={**body, "prepared": "0" * len(ident)}).status_code in (409, 422)
+    moved = [[lat + 0.01, lon] for lat, lon in AREA]
+    assert client.post("/api/landmarks/plan", json={**body, "area": moved}).status_code == 409
+    monkeypatch.setattr(api.planned, "search", lambda *a, **k: (_ for _ in ()).throw(ValueError("no such kind")))
+    refused = client.post("/api/landmarks/plan", json=body)
+    assert (refused.status_code, refused.json()["detail"]) == (422, "no such kind")
+
+
 def test_how_the_drawing_was_laid_reaches_the_engine_for_it_to_search_the_lens_and_height(client, engine):
     ident = _loaded(client, engine)
     laid = {"fov_deg": 60.75, "eye_height_m": 1.6, "search_lens": True, "search_height": True}

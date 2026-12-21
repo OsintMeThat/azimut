@@ -36,7 +36,7 @@ from .. import layout
 from ..engine import artifacts as artifact_engine
 from ..engine import renames as rename_engine
 from ..engine import terrain
-from ..engine.landmarks import coverage, data, filters, grid, mlroads, overpassql, pack, ql, qlrun, score, searches, tags
+from ..engine.landmarks import coverage, data, filters, grid, mlroads, overpassql, pack, planned, ql, qlrun, score, searches, tags
 from ..engine.landmarks import features as feature_engine
 from ..engine.landmarks.score import Camera
 from ..workspace import Case, CaseError
@@ -423,16 +423,25 @@ class LaidWithIn(BaseModel):
                       self.search_height)
 
 
-class ScoreIn(AreaIn):
-    """A score asked of a loaded area: its id, the area it was loaded for, the clues, the facing, the
-    analyst's checks (a check naming no clue of the score is left alone), and how the photo's drawn shapes
-    were laid, when the search is to try other lenses or eye heights."""
+class SearchedIn(AreaIn):
+    """What a search is asked of a loaded area: its id, the area it was loaded for, the clues, the facing
+    and the analyst's checks (a check naming no clue of the search is left alone)."""
 
     prepared: str = Field(pattern=PREPARED_ID)
     clues: Clues = Field(min_length=1, max_length=CLUES_MAX)
     #: The compass directions the photo may face, none for any.
     facing: Annotated[list[Direction], AfterValidator(_once)] = Field(default_factory=list, max_length=8)
     checks: Checks = Field(default_factory=list)
+
+
+class PlanIn(SearchedIn):
+    """A plan drawn from memory, its shapes in the eye's frame (metres, +y the way the photo faces)."""
+
+
+class ScoreIn(SearchedIn):
+    """A score asked of clues, and how the photo's drawn shapes were laid, when the search is to try other
+    lenses or eye heights."""
+
     laid_with: LaidWithIn | None = None
 
 
@@ -550,25 +559,57 @@ def _cache(prepared: str) -> score.Cache:
 NOT_LOADED = "This area's map data is not loaded yet: load it first."
 
 
+def _to_search(body: SearchedIn) -> tuple[grid.MapStack, list[tuple[float, float]], list[grid.Clue]]:
+    """What a search reads: the area's map, its corners and the clues switched on. An area not loaded, or
+    changed since, is refused."""
+    stack = _release(body.prepared)
+    if stack is None:
+        raise HTTPException(status_code=409, detail=NOT_LOADED)
+    corners = body.corners()
+    if not _same_area(corners, data.area_of(body.prepared)):
+        raise HTTPException(status_code=409, detail="The area changed since its map data was loaded: load it again.")
+    return stack, corners, [clue.to_clue() for clue in switched_on(body.clues)]
+
+
+def _views(prepared: str, stack: grid.MapStack, clues: list[grid.Clue]) -> dict[tuple[str, str], tags.View]:
+    """What each tag the clues name reads. `_SCORING` is held: they are read one at a time."""
+    try:
+        return {(clue.tag, clue.kind): tags.view(prepared, stack, clue.tag, clue.kind)
+                for clue in clues if clue.tag is not None}
+    except tags.NotRead as exc:
+        raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+
+
+@router.post("/landmarks/plan")
+def search_plan(body: PlanIn) -> dict[str, Any]:
+    """The places in the area where the plan drawn lies best on the map (`engine/landmarks/planned`): the
+    ground a photo shows, drawn from memory as seen from above, its distances rough.
+
+    Synchronous, some seconds to a minute by the area's size, run off the event loop; one search at a time.
+    """
+    stack, corners, clues = _to_search(body)
+    with _SCORING:
+        views = _views(body.prepared, stack, clues)
+        try:
+            result = planned.search(stack, corners, clues, facing=body.facing or None,
+                                    checks=[check.to_check() for check in body.checks], tags=views)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result["thin"] = coverage.thin_lines(stack)
+    result["said"] = sorted({view.says for view in views.values() if view.says})
+    result["reading"] = any(view.version == "reading" for view in views.values())
+    return result
+
+
 @router.post("/landmarks/score")
 def score_clues(body: ScoreIn) -> dict[str, Any]:
     """The places in the area ranked by how many clues the map holds where the photo puts them.
 
     Synchronous, run off the event loop as every plain route is; one at a time.
     """
-    stack = _release(body.prepared)
-    if stack is None:
-        raise HTTPException(status_code=409, detail="This area's map data is not loaded yet: load it first.")
-    corners = body.corners()
-    if not _same_area(corners, data.area_of(body.prepared)):
-        raise HTTPException(status_code=409, detail="The area changed since its map data was loaded: load it again.")
-    clues = [clue.to_clue() for clue in switched_on(body.clues)]
+    stack, corners, clues = _to_search(body)
     with _SCORING:
-        try:
-            views = {(clue.tag, clue.kind): tags.view(body.prepared, stack, clue.tag, clue.kind)
-                     for clue in clues if clue.tag is not None}
-        except tags.NotRead as exc:
-            raise HTTPException(status_code=409, detail=NOT_LOADED) from exc
+        views = _views(body.prepared, stack, clues)
         try:
             result = dict(score.score(stack, corners, clues, facing=body.facing or None, cache=_cache(body.prepared),
                                       checks=[check.to_check() for check in body.checks], tags=views,
