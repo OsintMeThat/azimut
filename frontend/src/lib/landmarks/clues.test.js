@@ -17,6 +17,7 @@ import {
   cluesText,
   followDot,
   fovRange,
+  phoneLens,
   GIVE_SENT,
   isDrawn,
   KINDS,
@@ -39,7 +40,6 @@ import {
 import { photoOffset } from '../horizon/find.js';
 import { KIND_COLOURS } from './laid.js';
 import { cleanItem } from './together.js';
-import { zoomWithin } from '../horizon/hints.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 
@@ -116,22 +116,18 @@ describe('a bearing from a click', () => {
   });
 
   it('widens with an unsure lens and tightens with a known one', () => {
-    const any = clueAngles(0.85, fovRange({ zoom: [] }));
-    const one = clueAngles(0.85, fovRange({ zoom: ['normal'] }));
-    const file = clueAngles(0.85, fovRange({ zoom: [], file: true }, { file: { projection: 'camera', fov: 66 } }));
-    expect(any.slack).toBeGreaterThan(one.slack);
-    expect(one.slack).toBeGreaterThan(file.slack);
+    const phone = clueAngles(0.85, phoneLens(16 / 9));
+    const file = clueAngles(0.85, fovRange({ projection: 'camera', fov: 66 }));
+    expect(phone.slack).toBeGreaterThan(file.slack);
     expect(file.slack).toBeLessThan(2);
   });
 
-  it('reads the lens from the zoom words for the picture’s shape, or from the file when kept', () => {
-    const [min, max] = zoomWithin(['zoomed'], 4 / 3);
-    expect(fovRange({ zoom: ['zoomed'] }, { aspect: 4 / 3 })).toEqual({ min, max, projection: 'camera' });
-    // portrait: the same words, narrower across
-    expect(fovRange({ zoom: ['normal'] }, { aspect: 9 / 16 }).max).toBeLessThan(fovRange({ zoom: ['normal'] }, { aspect: 16 / 9 }).max);
-    expect(fovRange({ zoom: ['normal'], file: true }, { file: { projection: 'camera', fov: 70 } })).toEqual({ min: 68.6, max: 71.4, projection: 'camera' });
-    // the file said nothing: the words stand
-    expect(fovRange({ zoom: ['normal'], file: true }, { file: null })).toEqual(fovRange({ zoom: ['normal'] }));
+  it('reads the lens its file says a little either way, and a phone’s at the picture’s own shape when it says none', () => {
+    expect(fovRange({ projection: 'camera', fov: 70 })).toEqual({ min: 68.6, max: 71.4, projection: 'camera' });
+    expect(phoneLens(16 / 9)).toEqual({ min: 50, max: 85, projection: 'camera' });
+    // held upright, it spans less across
+    expect(phoneLens(9 / 16).max).toBeLessThan(phoneLens(16 / 9).min + 10);
+    expect(phoneLens(9 / 16).min).toBeLessThan(phoneLens(16 / 9).min);
   });
 
   it('reads a panorama Azimut stitched as Find does, the same degrees all along, its span give or take a fifth', () => {
@@ -139,7 +135,7 @@ describe('a bearing from a click', () => {
     expect(said).toEqual({ projection: 'panorama', fov: 150 });
     expect(fileLens({ focal35_mm: 26 }, 67)).toEqual({ projection: 'camera', fov: 67 });
     expect(fileLens({}, null)).toBeNull();
-    const fov = fovRange({ zoom: [], file: true }, { file: said });
+    const fov = fovRange(said);
     expect(fov).toEqual({ min: 120, max: 180, projection: 'panorama' });
     // a quarter across is a quarter of the span left, not a lens's bent reading
     expect(bearingOf(0.25, 150, 'panorama')).toBeCloseTo(-37.5);
@@ -148,7 +144,7 @@ describe('a bearing from a click', () => {
     expect(bearing).toBeCloseTo(-37.5);
     expect(slack).toBeCloseTo(8.5);
     // the whole turn reaches behind the camera, inside what the routes take
-    expect(clueAngles(0, fovRange({ file: true }, { file: { projection: 'panorama', fov: 360 } })).bearing).toBeGreaterThanOrEqual(-180);
+    expect(clueAngles(0, fovRange({ projection: 'panorama', fov: 360 })).bearing).toBeGreaterThanOrEqual(-180);
   });
 
   it('never sends more slack than the routes take', () => {

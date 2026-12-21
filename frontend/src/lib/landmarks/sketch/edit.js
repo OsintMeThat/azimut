@@ -1,7 +1,6 @@
 /**
- * A drawn shape kept malleable: pushed farther or nearer along its rays, turned about the eye, grown or
- * shrunk about its own middle, a corner or the whole moved, and its give widened or tightened. Every
- * operation returns a new shape and leaves the one it was given alone.
+ * A drawn shape kept malleable: pushed farther or nearer along its rays, turned about the eye, a corner or
+ * the whole moved. Every operation returns a new shape and leaves the one it was given alone.
  *
  * Shapes are the Clue JSON's (`{ kind: 'point' | 'line' | 'polygon', points: [[x, y], ...], width? }`) in the
  * engine's plan frame: metres, the eye at (0, 0), +y ahead along the photo's centre line, +x right. Every
@@ -10,13 +9,8 @@
 import { formatDistance } from '../../measure.js';
 import { MAX_SHAPE_POINTS, SHAPE_REACH, SLACK_MAX } from '../clues.js';
 import {
-  bearingTo,
   boxOf,
-  centreOf,
   cleanPoints,
-  fold,
-  insideRing,
-  nearestOnPath,
   simplifyLine,
   simplifyRing,
   turned,
@@ -51,30 +45,8 @@ export function cleanGive(give) {
   return out;
 }
 
-/**
- * A give widened (`factor` above 1) or tightened (below 1) all at once, as the halo is dragged: the
- * distance factor's room past 1, the angle and the metres each times `factor`, held within bounds.
- */
-export function scaleGive(give, factor) {
-  const g = cleanGive(give);
-  const k = Number(factor) > 0 ? Number(factor) : 1;
-  return cleanGive({ distance: 1 + (g.distance - 1) * k, angle: g.angle * k, metres: g.metres * k });
-}
-
 /** The farthest any coordinate stands from the eye, metres. */
 const reachOf = (points) => Math.max(0, ...points.flatMap(([x, y]) => [Math.abs(x), Math.abs(y)]));
-
-/** The most a shape may be scaled by about `centre` with every coordinate kept within reach. */
-function mostScale(points, [cx, cy]) {
-  let most = Infinity;
-  for (const [x, y] of points) {
-    for (const [c, d] of [[cx, x - cx], [cy, y - cy]]) {
-      if (d > 1e-12) most = Math.min(most, (SHAPE_REACH - c) / d);
-      else if (d < -1e-12) most = Math.min(most, (SHAPE_REACH + c) / -d);
-    }
-  }
-  return most;
-}
 
 /**
  * The shape pushed farther (`factor` above 1) or nearer (below 1) along its rays: every distance from the
@@ -95,18 +67,6 @@ export function pushShape(shape, factor) {
 export function turnShape(shape, degrees) {
   const a = Number(degrees) || 0;
   return remade(shape, cleanPoints(shape?.points).map((p) => turned(p, a).map(held)));
-}
-
-/** The shape grown (`factor` above 1) or shrunk about its own middle, held within reach and a metre across. */
-export function scaleShape(shape, factor) {
-  const points = cleanPoints(shape?.points);
-  let k = Number(factor);
-  if (points.length < 2 || !(k > 0)) return remade(shape, points);
-  const centre = centreOf(points, ring(shape));
-  k = Math.min(k, mostScale(points, centre));
-  const across = boxOf(points).diagonal;
-  if (across > SMALLEST) k = Math.max(k, SMALLEST / across);
-  return remade(shape, points.map(([x, y]) => [centre[0] + (x - centre[0]) * k, centre[1] + (y - centre[1]) * k]));
 }
 
 /** The shape with its corner `index` moved to `point`, held within reach. */
@@ -149,49 +109,6 @@ export function holdShape(shape) {
   return out;
 }
 
-/**
- * The bearings a shape covers seen from the eye: `{ from, to, width, all }`, degrees from the centre line
- * (+ right), clockwise from `from` to `to` across `width` degrees. Its sides are followed, not just its
- * corners, so a line passing behind the eye covers the back. `all` when an outline holds the eye or the
- * shape goes all round. Null when every point stands on the eye.
- */
-export function shapeSpan(shape) {
-  const all = { from: -180, to: 180, width: 360, all: true };
-  const raw = cleanPoints(shape?.points);
-  const points = raw.filter(([x, y]) => Math.hypot(x, y) > 1e-9);
-  if (!points.length) return null;
-  if (ring(shape) && raw.length >= 3 && insideRing([0, 0], raw)) return all;
-  const sides = ring(shape) ? points.length : points.length - 1;
-  let at = bearingTo(points[0]);
-  let low = at;
-  let high = at;
-  for (let i = 0; i < sides; i += 1) {
-    at += fold(bearingTo(points[(i + 1) % points.length]) - bearingTo(points[i]));
-    low = Math.min(low, at);
-    high = Math.max(high, at);
-  }
-  if (high - low >= 360 - 1e-9) return all;
-  return { from: fold(low), to: fold(high), width: high - low, all: false };
-}
-
-/** How far a shape stands from the eye: `{ near, far }`, metres; `near` is 0 when an outline holds the eye. */
-export function shapeReach(shape) {
-  const points = cleanPoints(shape?.points);
-  if (!points.length) return null;
-  const far = Math.max(...points.map(([x, y]) => Math.hypot(x, y)));
-  if (points.length === 1) return { near: far, far };
-  if (ring(shape) && points.length >= 3 && insideRing([0, 0], points)) return { near: 0, far };
-  return { near: nearestOnPath([0, 0], points, ring(shape)).distance, far };
-}
-
-/** A bearing as words: "ahead", "12° left", "behind". */
-export function angleText(bearing) {
-  const whole = Math.round(Math.abs(fold(bearing)));
-  if (whole === 0) return 'ahead';
-  if (whole === 180) return 'behind';
-  return `${whole}° ${fold(bearing) < 0 ? 'left' : 'right'}`;
-}
-
 const metresText = (m) => (m < 100 ? Math.round(m) : Math.round(m / 10) * 10);
 const kmText = (m) => (m / 1000).toFixed(m < 9950 ? 1 : 0);
 
@@ -206,14 +123,4 @@ export function rangeText(near, far, units = 'metric') {
   }
   const [a, b, unit] = far < 1000 ? [metresText(near), metresText(far), 'm'] : [kmText(near), kmText(far), 'km'];
   return String(a) === String(b) ? `${a} ${unit}` : `${a}–${b} ${unit}`;
-}
-
-/** Where a shape stands, as words: "10° left to 4° right · 120–260 m", "all round · 0–40 m". */
-export function shapeText(shape, units = 'metric') {
-  const span = shapeSpan(shape);
-  const reach = shapeReach(shape);
-  if (!span || !reach) return '';
-  let where = 'all round';
-  if (!span.all) where = Math.round(span.width) < 1 ? angleText(span.from) : `${angleText(span.from)} to ${angleText(span.to)}`;
-  return `${where} · ${rangeText(reach.near, reach.far, units)}`;
 }

@@ -79,6 +79,8 @@
   const STEPS_W = 340;
   /** A pattern's photo is only looked at: it opens this share of the column, the list under it in full. */
   const PATTERN_SPLIT = 0.3;
+  /** A ground photo is a reference: the sheet its plan is drawn on takes the rest of the column. */
+  const SHEET_SPLIT = 0.36;
   /** Pixels kept under a wide photo fitted to its column, before the line between it and the plan. */
   const FOOT_PX = 14;
   /** The right column's two tabs, as Satellite's panel has its own: the search, and the map's layers. */
@@ -93,12 +95,13 @@
       return {
         share: clamp(kept?.share, 0.25, 0.75, 0.44),
         split: clamp(kept?.split, 0.2, 0.8, 0.52),
+        sheet: clamp(kept?.sheet, 0.2, 0.8, SHEET_SPLIT),
         folded: Boolean(kept?.folded),
         swapped: Boolean(kept?.swapped),
         tab: PANEL_TABS.some(([id]) => id === kept?.tab) ? kept.tab : 'search',
       };
     } catch {
-      return { share: 0.44, split: 0.52, folded: false, swapped: false, tab: 'search' };
+      return { share: 0.44, split: 0.52, sheet: SHEET_SPLIT, folded: false, swapped: false, tab: 'search' };
     }
   }
   const start = remembered();
@@ -108,6 +111,8 @@
   let split = $state(start.split);
   /** The line between photo and list in a pattern, dragged apart from the one over the plan. */
   let patternSplit = $state(PATTERN_SPLIT);
+  /** And the one between the photo and the sheet. */
+  let sheetSplit = $state(start.sheet);
   let folded = $state(start.folded);
   /** Whether the plan stands in the photo's place, the photo under it. */
   let swapped = $state(start.swapped);
@@ -125,7 +130,7 @@
    * The photo's share of the column's height: the one dragged, but never taller than a wide photo is at
    * the column's width, so the room it would leave black goes to the plan.
    */
-  const splitNow = $derived(lm.mode === 'pattern' ? patternSplit : split);
+  const splitNow = $derived(lm.mode === 'pattern' ? patternSplit : lm.mode === 'ground' ? sheetSplit : split);
   const photoShare = $derived.by(() => {
     if (sideBySide || swapped || !(lm.aspect > 0) || !(columnWidth > 0) || !(columnHeight > 0)) return splitNow;
     // a little room under it, so a stroke begun at the photo's very foot starts on the photo, not on the line
@@ -133,12 +138,13 @@
   });
   function setSplit(value) {
     if (lm.mode === 'pattern') patternSplit = clamp(value, 0.2, 0.8, patternSplit);
+    else if (lm.mode === 'ground') sheetSplit = clamp(value, 0.2, 0.8, sheetSplit);
     else split = clamp(value, 0.2, 0.8, split);
   }
 
   function keep() {
     try {
-      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, folded, swapped, tab: panelTab }));
+      globalThis.localStorage?.setItem(KEY, JSON.stringify({ share, split, sheet: sheetSplit, folded, swapped, tab: panelTab }));
     } catch {
       // the layout comes back as it starts, which is all a refused storage costs
     }
@@ -369,12 +375,12 @@
       else lm.undo();
       return;
     }
-    if (!mod && !event.altKey && key === 'm' && lm.picture) {
+    if (!mod && !event.altKey && key === 'm' && lm.picture && lm.mode === 'above') {
       event.preventDefault();
       lm.setMagnet(!lm.magnet);
       return;
     }
-    if (!mod && !event.altKey && toolForKey(event.key) && lm.picture) {
+    if (!mod && !event.altKey && toolForKey(event.key) && (lm.picture || lm.mode === 'ground')) {
       event.preventDefault();
       const tool = toolForKey(event.key);
       lm.setTool(lm.tool === tool ? null : tool);
@@ -474,7 +480,7 @@
         bind:clientHeight={columnHeight}
       >
       <div class="lm-photo-slot" data-guide="landmarks.photo">
-        <PhotoPane search={lm} {caseId} units={prefs.units} onchoose={() => (choosing = true)} />
+        <PhotoPane search={lm} {caseId} onchoose={() => (choosing = true)} />
         <button
           type="button"
           class="lm-big"

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_SHAPE_POINTS, SHAPE_REACH } from '../clues.js';
 import {
-  angleText,
   cleanGive,
   GIVE,
   GIVE_BOUNDS,
@@ -10,11 +9,6 @@ import {
   moveVertex,
   pushShape,
   rangeText,
-  scaleGive,
-  scaleShape,
-  shapeReach,
-  shapeSpan,
-  shapeText,
   turnShape,
 } from './edit.js';
 import { bearingTo, centreOf, pointAt } from './plane.js';
@@ -38,13 +32,6 @@ describe('the give', () => {
     expect(cleanGive({ distance: 0.5, angle: -2, metres: 1e6 })).toEqual({ distance: 1, angle: 0, metres: GIVE_BOUNDS.metres[1] });
     expect(cleanGive({ distance: 99, angle: 99 })).toEqual({ distance: 10, angle: 45, metres: 15 });
   });
-
-  it('widens and tightens all at once, the distance about 1', () => {
-    expect(scaleGive(GIVE, 2)).toEqual({ distance: 3, angle: 16, metres: 30 });
-    expect(scaleGive(GIVE, 0.5)).toEqual({ distance: 1.5, angle: 4, metres: 7.5 });
-    expect(scaleGive(GIVE, 0).distance).toBe(2);
-    expect(scaleGive(GIVE, 100)).toEqual({ distance: 10, angle: 45, metres: 500 });
-  });
 });
 
 describe('pushing a shape along its rays', () => {
@@ -62,7 +49,6 @@ describe('pushing a shape along its rays', () => {
     const before = JSON.stringify(square);
     pushShape(square, 3);
     turnShape(square, 30);
-    scaleShape(square, 2);
     moveVertex(square, 0, [1, 1]);
     moveShape(square, [5, 5]);
     expect(JSON.stringify(square)).toBe(before);
@@ -93,27 +79,6 @@ describe('turning a shape about the eye', () => {
   it('can turn it behind the eye', () => {
     const behind = turnShape(square, 180);
     expect(behind.points.every(([, y]) => y < 0)).toBe(true);
-  });
-});
-
-describe('scaling a shape about its middle', () => {
-  it('grows and shrinks it with its middle kept', () => {
-    const out = scaleShape(square, 2);
-    close(centreOf(out.points, true), [0, 50]);
-    expect(out.points[1][0] - out.points[0][0]).toBeCloseTo(20, 9);
-    expect(scaleShape(square, 0.5).points[1][0] - scaleShape(square, 0.5).points[0][0]).toBeCloseTo(5, 9);
-  });
-
-  it('stops at the reach and at a metre across', () => {
-    const big = scaleShape(square, 1e6);
-    expect(Math.max(...big.points.flat().map(Math.abs))).toBeLessThanOrEqual(SHAPE_REACH + 1e-6);
-    const small = scaleShape(square, 1e-6);
-    const across = Math.hypot(small.points[2][0] - small.points[0][0], small.points[2][1] - small.points[0][1]);
-    expect(across).toBeCloseTo(1, 9);
-  });
-
-  it('leaves a point as it is', () => {
-    expect(scaleShape({ kind: 'point', points: [[3, 4]] }, 2).points).toEqual([[3, 4]]);
   });
 });
 
@@ -167,53 +132,7 @@ describe('a shape held for the API', () => {
   });
 });
 
-describe('where a shape stands', () => {
-  it('spans the bearings of a line ahead', () => {
-    const span = shapeSpan(road);
-    expect(span.from).toBeCloseTo(-Math.atan(0.1) * (180 / Math.PI), 9);
-    expect(span.to).toBeCloseTo(Math.atan(0.1) * (180 / Math.PI), 9);
-    expect(span.all).toBe(false);
-  });
-
-  it('follows a line round the back of the eye, not across the front', () => {
-    const span = shapeSpan({ kind: 'line', points: [[-10, -100], [10, -100]] });
-    expect(span.from).toBeCloseTo(174.29, 2);
-    expect(span.to).toBeCloseTo(-174.29, 2);
-    expect(span.width).toBeCloseTo(11.42, 2);
-    const across = shapeSpan({ kind: 'line', points: [[-100, 10], [100, 10]] });
-    expect(across.width).toBeCloseTo(168.58, 2);
-  });
-
-  it('goes all round an outline that holds the eye, or a line that circles it', () => {
-    expect(shapeSpan({ kind: 'polygon', points: [[-5, -5], [5, -5], [5, 5], [-5, 5]] }).all).toBe(true);
-    const circling = { kind: 'line', points: [0, 90, 180, 270, 359, 30].map((b) => pointAt(b, 50)) };
-    expect(shapeSpan(circling).all).toBe(true);
-  });
-
-  it('spans nothing for a point, and is null for a shape on the eye', () => {
-    expect(shapeSpan({ kind: 'point', points: [[10, 10]] })).toEqual({ from: 45, to: 45, width: 0, all: false });
-    expect(shapeSpan({ kind: 'point', points: [[0, 0]] })).toBeNull();
-  });
-
-  it('reaches from its nearest side to its farthest point', () => {
-    const reach = shapeReach(road);
-    expect(reach.near).toBeCloseTo(100, 9);
-    expect(reach.far).toBeCloseTo(Math.hypot(10, 100), 9);
-    expect(shapeReach({ kind: 'polygon', points: [[-5, -5], [5, -5], [5, 5], [-5, 5]] }).near).toBe(0);
-    expect(shapeReach({ kind: 'point', points: [[30, 40]] })).toEqual({ near: 50, far: 50 });
-    expect(shapeReach({ kind: 'line', points: [] })).toBeNull();
-  });
-});
-
 describe('saying where a shape stands', () => {
-  it('says a bearing', () => {
-    expect(angleText(0.3)).toBe('ahead');
-    expect(angleText(-12.4)).toBe('12° left');
-    expect(angleText(4)).toBe('4° right');
-    expect(angleText(179.8)).toBe('behind');
-    expect(angleText(-200)).toBe('160° right');
-  });
-
   it('says a range of distances, rough on purpose', () => {
     expect(rangeText(119.1, 260)).toBe('120–260 m');
     expect(rangeText(42, 47.2)).toBe('42–47 m');
@@ -223,13 +142,5 @@ describe('saying where a shape stands', () => {
     expect(rangeText(100, 200, 'imperial')).toBe('328–656 ft');
     expect(rangeText(100, 2000, 'imperial')).toBe('328 ft–1.24 mi');
     expect(rangeText(100, 100, 'imperial')).toBe('328 ft');
-  });
-
-  it('says where a shape stands in a line', () => {
-    const wedge = { kind: 'polygon', points: [pointAt(-10, 120), pointAt(-10, 260), pointAt(4, 260), pointAt(4, 120)] };
-    expect(shapeText(wedge)).toBe('10° left to 4° right · 120–260 m');
-    expect(shapeText({ kind: 'point', points: [pointAt(-30, 140)] })).toBe('30° left · 140 m');
-    expect(shapeText({ kind: 'polygon', points: [[-24, -32], [24, -32], [24, 32], [-24, 32]] })).toBe('all round · 0–40 m');
-    expect(shapeText({ kind: 'line', points: [] })).toBe('');
   });
 });

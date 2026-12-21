@@ -6,7 +6,7 @@
  * The plan's frame is the engine's: the eye at (0, 0), +y ahead, +x right, metres. The ground's middle
  * (`centre`, a latitude and longitude) sits at the plan point `offset`, and `turn` is the compass bearing
  * the plan's "ahead" points to on the ground (0 north, 90 east). Each Web Mercator tile is laid through one
- * affine matrix, plan pixels being linear while the ground is shown (`planScale.js` `linearScale`).
+ * affine matrix, plan pixels being linear while the ground is shown.
  */
 import { tileSrc, worldPixel } from './closer.js';
 
@@ -103,41 +103,31 @@ export function areaMiddle(points) {
 }
 
 /**
- * The gauges laid near the eye to size a drawing against, in the plan's frame (metres): a house's foot, a
- * road's width, a car, a pitch. Each `{ id, label, title, points, at }`, `at` where its name goes.
+ * Things of a known size, shown to scale at the foot of the sheet so a drawing is judged against them:
+ * `{ id, label, title, w, h }`, metres.
  */
 export const GAUGES = [
-  {
-    id: 'car',
-    label: 'Car',
-    title: 'A car, 4.5 m long',
-    points: [[-5.9, 2], [-4.1, 2], [-4.1, 6.5], [-5.9, 6.5]],
-    at: [-5, 7.4],
-  },
-  {
-    id: 'house',
-    label: 'House',
-    title: 'A house, 10 by 10 m',
-    points: [[-22, 4], [-12, 4], [-12, 14], [-22, 14]],
-    at: [-17, 15],
-  },
-  {
-    id: 'road',
-    label: 'Road',
-    title: 'A road, 7 m wide',
-    points: [[6, 0], [13, 0], [13, 40], [6, 40]],
-    at: [9.5, 41],
-  },
-  {
-    id: 'pitch',
-    label: 'Pitch',
-    title: 'A football pitch, 100 by 64 m',
-    points: [[-126, 20], [-26, 20], [-26, 84], [-126, 84]],
-    at: [-76, 85],
-  },
+  { id: 'car', label: 'car', title: 'A car, 4.5 m long', w: 1.8, h: 4.5 },
+  { id: 'house', label: 'house', title: 'A house, 10 by 10 m', w: 10, h: 10 },
+  { id: 'pitch', label: 'pitch', title: 'A football pitch, 64 by 100 m', w: 64, h: 100 },
 ];
-/** The gauges shown until the analyst switches one. */
-export const GAUGES_ON = ['car', 'house', 'road'];
+
+/**
+ * The gauges as the sheet shows them at `scale` pixels a metre, side by side from the left: those big enough
+ * to see and small enough to leave the sheet clear, `{ …gauge, x, w, h }` in pixels.
+ */
+export function gaugesAt(scale, { width, height, gap = 14, least = 4, share = 0.3 }) {
+  const out = [];
+  let x = 0;
+  for (const gauge of GAUGES) {
+    const w = gauge.w * scale;
+    const h = gauge.h * scale;
+    if (h < least || w > width * share || h > height * share) continue;
+    out.push({ ...gauge, x, w, h });
+    x += Math.max(w, gauge.label.length * 6.2) + gap;
+  }
+  return out;
+}
 
 /** A turn held to 0–360, whole degrees. */
 export const cleanTurn = (deg) => ((Math.round(Number(deg) || 0) % 360) + 360) % 360;

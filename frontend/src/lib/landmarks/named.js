@@ -43,34 +43,6 @@ export function namingPatch(patch) {
   return out;
 }
 
-// -- a building's storeys and height -----------------------------------------------------------------
-
-/** The most storeys and metres a building may be said to have (api/landmarks.py `FLOORS_MOST`, `HEIGHT_MOST_M`). */
-export const FLOORS_MOST = 200;
-export const HEIGHT_MOST_M = 1000;
-
-/**
- * A range typed as the analyst says it, "3", "3-4", "3–4" or "10 to 15", as `[least, most]`; whole numbers
- * for storeys (`whole`), up to `most`. Null when it does not read.
- */
-export function readRange(text, { whole = false, most = Infinity } = {}) {
-  const parts = String(text ?? '').trim().split(/\s*(?:-|–|—|to)\s*/).filter(Boolean).map(Number);
-  if (!parts.length || parts.length > 2 || parts.some((n) => !Number.isFinite(n) || n <= 0 || n > most || (whole && !Number.isInteger(n)))) return null;
-  const [a, b = a] = parts;
-  return [Math.min(a, b), Math.max(a, b)];
-}
-
-/** A range as a field shows it: "3", "3–4". */
-export const rangeText = (range) => (Array.isArray(range) && range.length === 2 ? (range[0] === range[1] ? `${range[0]}` : `${range[0]}–${range[1]}`) : '');
-
-/** A building's storeys and height as the routes take them, each `[least, most]` when said; nothing for another kind. */
-export function storeysOf(item) {
-  if (item?.kind !== 'buildings') return {};
-  const floors = Array.isArray(item.floors) ? readRange(rangeText(item.floors), { whole: true, most: FLOORS_MOST }) : null;
-  const height = Array.isArray(item.height_m) ? readRange(rangeText(item.height_m), { most: HEIGHT_MOST_M }) : null;
-  return { ...(floors ? { floors } : {}), ...(height ? { height_m: height } : {}) };
-}
-
 /** A filter or a query shortened for a row: its first line, a few dozen characters. */
 export function shortText(text, most = 34) {
   const line = String(text ?? '').trim().split('\n').find((one) => one.trim() && !one.trim().startsWith('//') && !one.trim().startsWith('[out')) ?? '';

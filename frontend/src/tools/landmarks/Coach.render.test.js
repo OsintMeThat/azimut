@@ -40,7 +40,7 @@ describe('the coach', () => {
     expect(document.querySelector('.lc-key').textContent).toBe('Rare clues narrow it most.');
     const hints = document.querySelectorAll('.lc-hint');
     expect(hints).toHaveLength(1);
-    expect(hints[0].textContent.replace(/\s+/g, ' ').trim()).toBe('The road is found in 96% of the places here. Draw the bend, if it has one.');
+    expect(hints[0].textContent.replace(/\s+/g, ' ').trim()).toBe('The road is found in 96% of the places here. A tag says more than its kind: try More precise, or a pair held nearer.');
     expect(document.body.textContent).not.toMatch(/probab|likel|chance/i);
   });
 

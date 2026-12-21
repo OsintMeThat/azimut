@@ -1,10 +1,11 @@
 <script>
   /**
-   * The bar over the photo and its plan, one for both: where the photo was taken from (from the ground,
-   * from above for a drone's frame, or no camera at all for a pattern of things that stand together), the tools (Point, Line, Outline, Horizon, each its key), the magnet
-   * that lays a stroke on the picture's edges, undo and redo. A tool out draws on the photo and on the plan
-   * alike; pressing it again puts it away. Its words fold into icons in a narrow column, the titles still
-   * saying them.
+   * The bar over the photo and its plan: what the search reads (the ground seen from above, or a pattern
+   * of things that stand together, no camera), and for the first, what the picture is: a photo taken on
+   * the ground, whose plan is drawn on the sheet from memory, or a drone's frame, traced as the map it is.
+   * Then the tools (Point, Line, Outline, and for a frame its Horizon, each its key), the magnet that lays
+   * a stroke on a frame's edges, undo and redo. Its words fold into icons in a narrow column, the titles
+   * still saying them.
    */
   import Icon from '../../components/Icon.svelte';
   import Seg from './Seg.svelte';
@@ -20,7 +21,9 @@
 
   let width = $state(0);
   const has = $derived(Boolean(search.picture));
-  const above = $derived(search.mode === 'above');
+  const frame = $derived(search.mode === 'above');
+  /** The sheet: a ground photo's plan, drawn from memory. */
+  const sheet = $derived(search.mode === 'ground');
   /** A pattern is listed, not drawn: no tools. */
   const pattern = $derived(search.mode === 'pattern');
   /** Only a picture in the case can be read by the app: the magnet's edges, the wand, the horizon found. */
@@ -28,44 +31,55 @@
   /** The file says a drone took it: the switch says so until it is followed. */
   const droneFile = $derived(Boolean(search.aboveMeta?.suggest && Object.keys(search.aboveMeta.suggest).length));
 
-  // words while they fit: the tools' first (from about 520 px), the mode's once both fit (about 720 px)
-  const toolsCompact = $derived(width > 0 && width < 520);
-  const modeCompact = $derived(width > 0 && width < 720);
+  // words while they fit: the tools' first, then the picture's
+  const toolsCompact = $derived(width > 0 && width < 640);
+  const spare = $derived(!(width > 0 && width < 560));
 
-  const modes = $derived([
-    // a mode is open with no photo yet: its pane then asks for one
-    { id: 'ground', label: 'From the ground', short: 'Ground', icon: 'user', title: 'A photo taken on the ground: its clues are read through the horizon' },
+  const MODES = [
+    { id: 'plan', label: 'From above', title: 'Draw the ground as seen from above, and find it on the map' },
+    { id: 'pattern', label: 'Pattern', title: 'What stands together, no camera needed' },
+  ];
+  const TAKEN = $derived([
+    { id: 'ground', label: 'Ground photo', short: 'Photo', icon: 'image', title: 'A photo taken on the ground: draw what it shows as it lies seen from above, on a sheet in metres' },
     {
       id: 'above',
-      label: 'From above',
-      short: 'Above',
+      label: 'Drone frame',
+      short: 'Drone',
       icon: 'plane',
-      title: droneFile && !above ? 'The file says a drone took it: read it from above' : 'A drone’s or an aircraft’s frame, traced as a map',
+      title: droneFile && !frame ? 'The file says a drone took it: trace the frame itself' : 'A frame from a drone or an aircraft: trace it as the map it is',
     },
-    { id: 'pattern', label: 'Pattern', short: 'Pattern', icon: 'grid', title: 'What stands together, no camera needed' },
   ]);
-  // from above everything is traced: nothing stands alone to click
+  /** The picture's kind the analyst had last, which From above goes back to. */
+  let taken = $state('ground');
+  $effect(() => {
+    if (search.mode !== 'pattern') taken = search.mode;
+  });
   const tools = $derived(
-    TOOLS.filter((tool) => !(above && tool.id === 'point')).map((tool) => ({ id: tool.id, label: tool.label, icon: tool.icon, title: tool.title, disabled: !has }))
+    TOOLS.filter((tool) => !(frame && tool.id === 'point') && !(sheet && tool.id === 'horizon')).map((tool) => ({
+      id: tool.id, label: tool.label, icon: tool.icon, title: tool.title,
+      // the sheet is drawn on with or without a photo beside it
+      disabled: !has && !sheet,
+    }))
   );
   const magnetOn = $derived(traceable && search.magnet);
 </script>
 
 <div class="lm-drawbar" bind:clientWidth={width} role="toolbar" aria-label="Draw on the photo and the plan">
-  <div class="lm-drawbar-mode" class:told={droneFile && !above && has}>
-    <Seg
-      label="Where it was taken from"
-      tone="raised"
-      compact={modeCompact}
-      options={modes}
-      on={(id) => search.mode === id}
-      onpick={(id) => search.setMode(id)}
-    />
-  </div>
-  <span class="lm-drawbar-sep" aria-hidden="true"></span>
+  <Seg
+    label="What to search by"
+    tone="raised"
+    options={MODES}
+    on={(id) => (id === 'pattern') === pattern}
+    onpick={(id) => search.setMode(id === 'pattern' ? 'pattern' : taken)}
+  />
   {#if !pattern}
+    <div class="lm-drawbar-mode" class:told={droneFile && !frame && has}>
+      <Seg label="What the picture is" options={spare ? TAKEN : TAKEN.map(({ icon, ...one }) => one)} on={(id) => search.mode === id} onpick={(id) => search.setMode(id)} />
+    </div>
+    <span class="lm-drawbar-sep" aria-hidden="true"></span>
     <Seg label="Tools" compact={toolsCompact} options={tools} on={(id) => search.tool === id} onpick={(id) => search.setTool(search.tool === id ? null : id)} />
     <span class="lm-drawbar-sep" aria-hidden="true"></span>
+    {#if frame}
     <!-- a modifier, not a tool: a quiet toggle, outlined in the accent only while on -->
     <button
       type="button"
@@ -77,6 +91,7 @@
       aria-label="Snap to the edges in the picture"
       onclick={() => search.setMagnet(!search.magnet)}><Icon name="magnet" size={14} /></button
     >
+    {/if}
   {/if}
   <button type="button" class="lm-drawbar-icon" disabled={!search.canUndo} title="Take the last edit back (Ctrl+Z)" aria-label="Undo" onclick={() => search.undo()}><Icon name="undo" size={14} /></button>
   <button type="button" class="lm-drawbar-icon" disabled={!search.canRedo} title="Do it again (Ctrl+Shift+Z)" aria-label="Redo" onclick={() => search.redo()}><Icon name="redo" size={14} /></button>

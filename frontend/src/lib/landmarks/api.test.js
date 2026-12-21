@@ -52,10 +52,6 @@ describe('what an area is loaded for', () => {
     expect(elements([track])).toBe(elements([{ ...track, shape: { kind: 'line', points: [[0.2, 0], [1, 0.9]] } }]));
     expect(elements([track])).not.toBe(elements([{ ...track, tag: 'highway=path' }]));
     expect(needsSignature({ kinds: ['road'], elements: [track] })).toEqual({ kinds: ['road'], elements: [['road', 'highway=track']] });
-    // the camera the clues were laid with moves the load: a search let try weighs it again
-    const said = { fov_deg: 66, eye_height_m: 1.6, eye: 'standing', projection: 'camera', search_lens: false, search_height: false };
-    expect(JSON.stringify(needsSignature({ clues: [tower], laid_with: said }))).not.toBe(JSON.stringify(needsSignature({ clues: [tower], laid_with: { ...said, search_lens: true } })));
-    expect(JSON.stringify(needsSignature({ clues: [tower], laid_with: said }))).toBe(JSON.stringify(needsSignature({ clues: [tower], laid_with: { ...said, fov_deg: 66.2 } })));
   });
 });
 
@@ -75,11 +71,11 @@ describe('the routes', () => {
     expect(http.get).toHaveBeenLastCalledWith('/api/landmarks/prepare/p%2F1');
     await api.cancel('p1');
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/prepare/p1/cancel', {});
-    // every query running, those inside a score included
+    // every query running, those inside a search included
     await api.cancelQueries();
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/overpass/cancel', { run: 'all' });
-    await api.score({ prepared: 'p1', area: [], clues: [] });
-    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/score', { prepared: 'p1', area: [], clues: [] });
+    await api.plan({ prepared: 'p1', area: [], clues: [], facing: [] });
+    expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/plan', { prepared: 'p1', area: [], clues: [], facing: [] });
     // a click on the heat from above is read with the search's own body
     await api.aboveAt({ prepared: 'p1', area: [], pattern: {}, lat: 13.17, lon: 43.8 });
     expect(http.post).toHaveBeenLastCalledWith('/api/landmarks/above/at', { prepared: 'p1', area: [], pattern: {}, lat: 13.17, lon: 43.8 });

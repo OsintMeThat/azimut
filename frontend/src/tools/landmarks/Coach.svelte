@@ -11,19 +11,15 @@
   let {
     /** The score's answer, or null: its `worth` (else its `weak`) is read. */
     result = null,
-    /** The clues as the routes take them (Clue JSON), in the list's order. */
+    /** The pattern's things, in the list's order. */
     clues = [],
     /** The result was scored on clues changed since. */
     stale = false,
-    /** The clues are a pattern's things, listed rather than drawn. */
-    pattern = false,
-    /** Whether the lens and the eye's height are said: a line's loose bends are then not the camera's. */
-    cameraKnown = true,
     /** Whether the hint shows here: Results says it beside the count while the top tier is too wide. */
     hint: showHint = true,
   } = $props();
 
-  const hint = $derived(result && !stale && showHint ? coachHint(result, clues, { pattern, cameraKnown }) : null);
+  const hint = $derived(result && !stale && showHint ? coachHint(result, clues) : null);
 </script>
 
 {#if result && !stale}

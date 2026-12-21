@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECK_SAME_M, createLandmarksState, FRAME_CHECK, ESTIMATE_MS, NAME_PREFIX, POLL_MS, POLL_TRIES, RESCORE_MS, summaryOf, summaryText, UNDO_DEPTH } from './state.svelte.js';
-import { clueJson } from '../../lib/landmarks/clues.js';
-import { GIVE } from '../../lib/landmarks/draw.js';
+import { clueJson, phoneLens } from '../../lib/landmarks/clues.js';
 import { hereKey } from '../../lib/landmarks/spots.js';
 
 const AREA = [
@@ -21,7 +20,8 @@ function fakeApi(over = {}) {
     prepare: vi.fn(async () => ({ id: 'p1', state: 'running', tiles: 4, done: 0, megabytes: 38, missing: [] })),
     status: vi.fn(async () => ({ state: 'done', done: 4 })),
     cancel: vi.fn(async () => ({})),
-    score: vi.fn(async () => RESULT()),
+    plan: vi.fn(async () => RESULT()),
+    pattern: vi.fn(async () => RESULT()),
     coverage: vi.fn(async () => ({ tiles: [], says: ['thin'] })),
     list: vi.fn(async () => []),
     read: vi.fn(),
@@ -54,6 +54,13 @@ async function loaded(api = fakeApi()) {
   return { state, api };
 }
 
+/** The same for a pattern, which is searched again a moment after each change. */
+async function patterned(api = fakeApi()) {
+  const { state } = await loaded(api);
+  state.setMode('pattern');
+  return { state, api };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
 });
@@ -80,7 +87,7 @@ describe('the area’s data', () => {
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
-  it('is loaded by the press, followed until it is in, then the clues are scored', async () => {
+  it('is loaded by the press, followed until it is in, then waits for the plan to be searched', async () => {
     const api = fakeApi({ status: vi.fn().mockResolvedValueOnce({ state: 'running', done: 2 }).mockResolvedValue({ state: 'done', done: 4 }) });
     const state = createLandmarksState({ api });
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
@@ -89,18 +96,19 @@ describe('the area’s data', () => {
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
     await state.prepare();
     // the clues themselves: the kinds, tags and reach are read off them on the app's side
-    // no lens ticked: the search tries lenses, the load reads as far as those tries lay the shapes
-    expect(api.prepare).toHaveBeenCalledWith(state.area, { clues: [clueJson(state.clues[0], state.fov)], laid_with: expect.objectContaining({ search_lens: true, search_height: false }) });
+    expect(api.prepare).toHaveBeenCalledWith(state.area, { clues: [clueJson(state.clues[0], state.fov)] });
     expect(state.loading).toBe(true);
     expect(state.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(state.prepared.done).toBe(2);
-    expect(api.score).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(state.ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(RESCORE_MS * 2);
+    expect(api.plan).not.toHaveBeenCalled();
+    state.searchPlan();
     await flush();
-    expect(api.score).toHaveBeenCalledTimes(1);
-    expect(api.score.mock.calls[0][0]).toEqual({
+    expect(api.plan).toHaveBeenCalledTimes(1);
+    expect(api.plan).toHaveBeenCalledWith({
       prepared: 'p1',
       area: [
         [48.1, 2.5],
@@ -109,7 +117,6 @@ describe('the area’s data', () => {
         [48.1, 2.53],
       ],
       clues: [clueJson(state.clues[0], state.fov)],
-      laid_with: { fov_deg: Math.round(((state.fov.min + state.fov.max) / 2) * 100) / 100, projection: 'camera', eye_height_m: 1.6, eye: 'standing', search_lens: true, search_height: false },
     });
     expect(state.result.of).toBe(1);
   });
@@ -213,9 +220,11 @@ describe('the area’s data', () => {
     expect(state.unloaded).toEqual(['buildings']);
     expect(state.waiting).toEqual([house.id]);
     expect(state.loadedId).toBe('p1');
-    await vi.advanceTimersByTimeAsync(ESTIMATE_MS + RESCORE_MS);
-    // scored with both: the engine says what it could not read
-    expect(api.score.mock.lastCall[0].clues).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
+    state.searchPlan();
+    await flush();
+    // searched with both: the engine says what it could not read
+    expect(api.plan.mock.lastCall[0].clues).toHaveLength(2);
     // nothing all cached: the new kind is not loaded without the press
     expect(api.prepare).toHaveBeenCalledTimes(1);
     state.toggleEye(house.id);
@@ -238,34 +247,37 @@ describe('the area’s data', () => {
     const api = fakeApi();
     const { state } = await loaded(api);
     state.addClue('road', { click: { u: 0.5, v: 0.8 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    state.searchPlan();
+    await flush();
     expect(state.result).not.toBeNull();
     // a new kind loads; meanwhile the app let the first loading go to make room
     api.prepare.mockImplementation(async () => ({ id: 'p2', state: 'running', tiles: 6, done: 4 }));
     api.status.mockImplementation(async () => ({ state: 'running' }));
-    api.score.mockImplementation(async () => {
+    api.plan.mockImplementation(async () => {
       throw gone;
     });
     state.addClue('buildings', { click: { u: 0.3, v: 0.5 } });
     await state.prepare();
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    state.searchPlan();
+    await flush();
     expect(state.error).toBe('');
     expect(state.ready).toBe(false);
     expect(state.result).not.toBeNull();
-    // once in, the score follows on the new loading
-    api.score.mockImplementation(async () => RESULT(2));
+    // once in, the search asked for is made on the new loading
+    api.plan.mockImplementation(async () => RESULT(2));
     api.status.mockImplementation(async () => ({ state: 'done', done: 6 }));
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await flush();
     expect(state.ready).toBe(true);
-    expect(api.score.mock.lastCall[0].prepared).toBe('p2');
+    expect(api.plan.mock.lastCall[0].prepared).toBe('p2');
     expect(state.result.of).toBe(2);
     // a 409 with no load under way is said as it is
-    api.score.mockImplementation(async () => {
+    api.plan.mockImplementation(async () => {
       throw gone;
     });
     state.addClue('tower', { click: { u: 0.6, v: 0.4 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    state.searchPlan();
+    await flush();
     expect(state.error).toBe('This area’s map data is not loaded yet: load it first.');
   });
 
@@ -293,48 +305,113 @@ describe('the area’s data', () => {
   });
 });
 
-describe('live scoring', () => {
-  it('scores a moment after a change, once for changes made together', async () => {
+describe('a plan searched on a press', () => {
+  it('is never searched on its own, whatever is drawn, then once a press, its answer said older than the plan after a change', async () => {
     const { state, api } = await loaded();
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
-    state.updateClue(clue.id, { band: 'near' });
+    const road = state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    state.addClue('tower', { click: { u: 0.7, v: 0.4 } });
+    await vi.advanceTimersByTimeAsync(RESCORE_MS * 4);
+    expect(api.plan).not.toHaveBeenCalled();
+    state.searchPlan();
+    expect(state.scoring).toBe(true);
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(1);
+    expect(api.plan.mock.calls[0][0].clues.map((clue) => [clue.how, clue.kind])).toEqual([['plan', 'road'], ['click', 'tower']]);
+    expect(state.stale).toBe(false);
+    // the same plan again asks nothing
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(1);
+    state.reshape(road.id, [[0, -40], [30, 160]]);
+    await vi.advanceTimersByTimeAsync(RESCORE_MS * 4);
+    expect(api.plan).toHaveBeenCalledTimes(1);
+    expect(state.stale).toBe(true);
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(2);
+    expect(state.stale).toBe(false);
+  });
+
+  it('drawn on while its search runs, shows the answer as the older plan’s', async () => {
+    const out = held();
+    const { state } = await loaded(fakeApi({ plan: vi.fn(() => out.promise) }));
+    const road = state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    state.searchPlan();
+    state.reshape(road.id, [[0, -40], [30, 160]]);
+    out.land(RESULT(1));
+    await flush();
+    expect(state.scoring).toBe(false);
+    expect(state.result.of).toBe(1);
+    expect(state.stale).toBe(true);
+  });
+
+  it('is not searched with nothing drawn, or before the map data is in', async () => {
+    const api = fakeApi();
+    const state = createLandmarksState({ api });
+    state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    state.searchPlan();
+    const { state: empty } = await loaded(api);
+    empty.searchPlan();
+    await flush();
+    expect(api.plan).not.toHaveBeenCalled();
+  });
+
+  it('may be stopped, its answer dropped', async () => {
+    const out = held();
+    const { state } = await loaded(fakeApi({ plan: vi.fn(() => out.promise) }));
+    state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    state.searchPlan();
+    await state.stopScoring();
+    expect(state.scoring).toBe(false);
+    expect(state.scoreStopped).toBe(true);
+    out.land(RESULT(1));
+    await flush();
+    expect(state.result).toBeNull();
+  });
+});
+
+describe('live scoring of a pattern', () => {
+  it('scores a moment after a change, once for changes made together', async () => {
+    const { state, api } = await patterned();
+    const clue = state.addThing('tower');
+    state.updateClue(clue.id, { at_least: 2 });
     await vi.advanceTimersByTimeAsync(RESCORE_MS - 10);
-    expect(api.score).not.toHaveBeenCalled();
+    expect(api.pattern).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10);
-    expect(api.score).toHaveBeenCalledTimes(1);
-    expect(api.score.mock.calls[0][0].clues[0]).toMatchObject({ kind: 'road', band: 'near' });
+    expect(api.pattern).toHaveBeenCalledTimes(1);
+    expect(api.pattern.mock.calls[0][0].items[0]).toMatchObject({ kind: 'tower', at_least: 2 });
   });
 
   it('asks nothing again for a change that changes nothing sent', async () => {
-    const { state, api } = await loaded();
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+    const { state, api } = await patterned();
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     state.setFocus(clue.id);
-    state.updateClue(clue.id, { band: 'mid' });
+    state.updateClue(clue.id, { mapped: 'auto' });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(1);
+    expect(api.pattern).toHaveBeenCalledTimes(1);
   });
 
   it('keeps one score on its way at most, the changes made meanwhile sent as one once it lands', async () => {
     const first = held();
     const second = held();
-    const api = fakeApi({ score: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise) });
-    const { state } = await loaded(api);
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+    const api = fakeApi({ pattern: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise) });
+    const { state } = await patterned(api);
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    for (const band of ['far', 'near', 'mid', 'far']) {
-      state.updateClue(clue.id, { band });
+    for (const least of [2, 3, 4, 5]) {
+      state.updateClue(clue.id, { at_least: least });
       await vi.advanceTimersByTimeAsync(RESCORE_MS);
     }
     // the app scores one at a time: nothing more is asked while the first is out
-    expect(api.score).toHaveBeenCalledTimes(1);
+    expect(api.pattern).toHaveBeenCalledTimes(1);
     expect(state.scoring).toBe(true);
     first.land(RESULT(1));
     await flush();
     // its clues changed since: it is dropped, and the latest go at once
     expect(state.result).toBeNull();
-    expect(api.score).toHaveBeenCalledTimes(2);
-    expect(api.score.mock.calls[1][0].clues[0].band).toBe('far');
+    expect(api.pattern).toHaveBeenCalledTimes(2);
+    expect(api.pattern.mock.calls[1][0].items[0].at_least).toBe(5);
     second.land(RESULT(2));
     await flush();
     expect(state.result.of).toBe(2);
@@ -342,9 +419,9 @@ describe('live scoring', () => {
     expect(state.stale).toBe(false);
   });
 
-  it('drops the result when the last clue goes', async () => {
-    const { state } = await loaded();
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+  it('drops the result when the last thing goes', async () => {
+    const { state } = await patterned();
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(state.result).not.toBeNull();
     state.removeClue(clue.id);
@@ -352,22 +429,12 @@ describe('live scoring', () => {
     expect(state.focus).toBeNull();
   });
 
-  it('scores again when the lens changes, since every bearing moves with it', async () => {
-    const { state, api } = await loaded();
-    state.addClue('road', { click: { u: 0.9, v: 0.8 } });
+  it('says a refused score, and that the result on show is older than the things', async () => {
+    const api = fakeApi({ pattern: vi.fn().mockResolvedValueOnce(RESULT()).mockRejectedValueOnce(new Error('Too many clues')) });
+    const { state } = await patterned(api);
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    state.setLens({ zoom: ['telephoto'] });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(2);
-    expect(Math.abs(api.score.mock.calls[1][0].clues[0].bearing)).toBeLessThan(Math.abs(api.score.mock.calls[0][0].clues[0].bearing));
-  });
-
-  it('says a refused score, and that the result on show is older than the clues', async () => {
-    const api = fakeApi({ score: vi.fn().mockResolvedValueOnce(RESULT()).mockRejectedValueOnce(new Error('Too many clues')) });
-    const { state } = await loaded(api);
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    state.updateClue(clue.id, { seen: false });
+    state.updateClue(clue.id, { at_least: 2 });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(state.error).toBe('Too many clues');
     expect(state.stale).toBe(true);
@@ -375,16 +442,23 @@ describe('live scoring', () => {
 });
 
 describe('the photo', () => {
-  it('takes the file’s lens when it says one, until the zoom is ticked', async () => {
+  it('reads a point through the lens its file says, else through a phone’s', async () => {
     const api = fakeApi({ facts: vi.fn(async () => ({ width: 4000, height: 3000, focal35_mm: 26 })) });
     const state = createLandmarksState({ api });
+    expect(state.fov).toEqual(phoneLens(16 / 9));
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     await flush();
     expect(api.facts).toHaveBeenCalledWith('c1', 'media/a.jpg');
-    expect(state.lens.file).toBe(true);
     expect(state.fov.max - state.fov.min).toBeLessThan(4);
-    state.setLens({ zoom: ['normal'], file: false });
-    expect(state.fov).toEqual({ min: 50, max: 85, projection: 'camera' });
+    // another photo, whose file says nothing, is read through a phone's again
+    api.facts.mockResolvedValue({ width: 4000, height: 3000 });
+    state.setPicture({ path: 'media/b.jpg', kind: 'image' }, 'c1');
+    await flush();
+    expect(state.fov).toEqual(phoneLens(16 / 9));
+    // a frame held upright spans less across
+    state.setSize({ width: 1080, height: 1920 });
+    expect(state.fov).toEqual(phoneLens(9 / 16));
+    expect(state.fov.max).toBeLessThan(phoneLens(16 / 9).max);
   });
 
   it('reads a panorama Azimut stitched as the stitch says, the same degrees all along', async () => {
@@ -392,8 +466,6 @@ describe('the photo', () => {
     const state = createLandmarksState({ api });
     state.setPicture({ path: 'media/pano.jpg', kind: 'image' }, 'c1');
     await flush();
-    expect(state.lens.file).toBe(true);
-    expect(state.fileLens).toEqual({ projection: 'panorama', fov: 140 });
     expect(state.fov).toEqual({ min: 112, max: 168, projection: 'panorama' });
     const clue = state.addClue('tower', { click: { u: 0.25, v: 0.5 } });
     // a quarter across, a quarter of the span left
@@ -426,6 +498,22 @@ describe('the photo', () => {
     expect(state.clues).toHaveLength(1);
     state.setPicture({ path: 'media/b.jpg', kind: 'image' }, 'c1');
     expect(state.clues).toHaveLength(0);
+  });
+
+  it('keeps a plan drawn before any photo was there, with its undo', () => {
+    const state = createLandmarksState({ api: fakeApi() });
+    const road = state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    expect(state.clues.map((clue) => clue.id)).toEqual([road.id]);
+    expect(state.focus).toBe(road.id);
+    expect(state.tool).toBe('line');
+    state.undo();
+    expect(state.clues).toEqual([]);
+    state.redo();
+    // another photo in its place is another plan
+    state.setPicture({ path: 'media/b.jpg', kind: 'image' }, 'c1');
+    expect(state.clues).toEqual([]);
+    expect(state.canUndo).toBe(false);
   });
 
   it('moves, edits and deletes a clue, and keeps sure for water alone', () => {
@@ -473,7 +561,7 @@ describe('searches the case keeps', () => {
     expect(body.picture).toEqual({ path: 'media/a.jpg', kind: 'image', time: null, title: 'a.jpg' });
     expect(body.clues).toHaveLength(1);
     expect(body.area).toHaveLength(4);
-    expect(body.lens).toMatchObject({ zoom: [], file: false, facing: [] });
+    expect(body.lens).toMatchObject({ fov: phoneLens(16 / 9), facing: [] });
     expect(body.lens.aspect).toBeCloseTo(16 / 9, 3);
     expect(state.name).toBe('Landmarks 2');
     expect(state.dirty).toBe(false);
@@ -506,7 +594,6 @@ describe('searches the case keeps', () => {
     const first = createLandmarksState({ api });
     first.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     await flush();
-    expect(first.lens.file).toBe(true);
     first.addClue('worship', { click: { u: 0.8, v: 0.5 } });
     const kept = { name: 'Church row', ...first.body() };
 
@@ -516,7 +603,7 @@ describe('searches the case keeps', () => {
     expect(state.dirty).toBe(false);
     facts.land({ focal35_mm: 26 });
     await flush();
-    expect(state.fileLens).not.toBeNull();
+    expect(state.fov).toEqual(first.fov);
     expect(state.dirty).toBe(false);
   });
 
@@ -528,7 +615,6 @@ describe('searches the case keeps', () => {
     first.setFrame(4.25);
     first.setFacing(['sw', 'n', 'bogus']);
     first.setLaid({ lat: 48.11, lon: 2.51, heading: 200 });
-    first.setLens({ zoom: ['zoomed'] });
     const clue = first.addClue('buildings', { click: { u: 0.7, v: 0.6 } });
     first.updateClue(clue.id, { band: 'near', shape: { kind: 'polygon', points: [[0, 140], [40, 140], [40, 170]] } });
     first.setArea(AREA);
@@ -540,25 +626,24 @@ describe('searches the case keeps', () => {
     expect(state.name).toBe('Church row');
     expect(state.picture).toMatchObject({ path: 'media/v.mp4', kind: 'video', at: 4.25 });
     expect(state.aspect).toBeCloseTo(4 / 3, 3);
-    expect(state.lens).toEqual({ zoom: ['zoomed'], file: false, read: null, search: false });
     expect(state.facing).toEqual(['n', 'sw']);
     expect(state.laid).toEqual({ lat: 48.11, lon: 2.51, heading: 200 });
     expect(state.clues).toHaveLength(1);
     expect(state.clues[0].shape.points[1]).toEqual([40, 140]);
     expect(state.area).toEqual(AREA);
     expect(state.dirty).toBe(false);
-    // a saved search with no zoom ticked keeps any lens, whatever its file says
-    expect(state.lens.file).toBe(false);
   });
 
   it('send the facing ticked with the clues, none for any', async () => {
     const { state, api } = await loaded();
     state.addClue('road', { click: { u: 0.2, v: 0.8 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls[0][0].facing).toBeUndefined();
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls[0][0].facing).toBeUndefined();
     state.setFacing(['ne', 'e']);
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls[1][0].facing).toEqual(['ne', 'e']);
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls[1][0].facing).toEqual(['ne', 'e']);
   });
 
   it('are deleted by name, the one on screen then kept by none', async () => {
@@ -590,76 +675,50 @@ describe('searches the case keeps', () => {
   });
 });
 
-/** A road drawn up the middle of the photo, from its foot toward a level horizon. */
-const ROAD = [
-  [0.5, 0.96],
-  [0.5, 0.8],
-  [0.5, 0.66],
-  [0.5, 0.58],
-];
-const farthest = (points) => Math.max(...points.map(([x, y]) => Math.hypot(x, y)));
-
 describe('drawing', () => {
-  it('starts a new photo with the line out, and keeps the tool said; a stroke is tidied unless asked not to', () => {
+  it('is ready with the line out, a photo there or not, and keeps the tool said; a stroke is tidied unless asked not to', () => {
     const state = createLandmarksState({ api: fakeApi() });
-    expect(state.tool).toBeNull();
+    expect(state.tool).toBe('line');
+    state.setTool('point');
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     expect(state.tool).toBe('line');
     state.setTool('outline');
     expect(state.tool).toBe('outline');
+    // the sheet has no horizon: the tool out stays
+    state.setTool('horizon');
+    expect(state.tool).toBe('outline');
     state.setTool('lasso');
     expect(state.tool).toBeNull();
-    expect(state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 10], [1, 30], [0, 60]] }).smart).toBe(true);
-    expect(state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 10], [1, 30], [0, 60]], tidy: false }).smart).toBe(false);
+    expect(state.addDrawn({ form: 'line', stroke: [[0, 10], [1, 30], [0, 60]] }).smart).toBe(true);
+    expect(state.addDrawn({ form: 'line', stroke: [[0, 10], [1, 30], [0, 60]], tidy: false }).smart).toBe(false);
   });
 
   it('keeps a long winding trace whole enough to keep its curves', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    // a track winding up the photo, 300 points: once held to 64, it kept 47 of them; it keeps over a hundred now
+    state.setMode('above');
+    // a track winding up the frame, 300 points: once held to 64, it kept 47 of them; it keeps over a hundred now
     const wavy = Array.from({ length: 300 }, (_, i) => [0.5 + 0.05 * Math.sin(i / 5) + 0.02 * Math.sin(i / 1.7), 0.98 - (0.4 * i) / 300]);
-    const clue = state.addDrawn({ how: 'photo', form: 'line', stroke: wavy, tidy: false });
-    expect(clue.trace.photo.length).toBeGreaterThan(64);
-    expect(clue.trace.photo.length).toBeLessThanOrEqual(200);
+    const track = state.addDrawn({ form: 'line', stroke: wavy, tidy: false });
+    expect(track.trace.photo.length).toBeGreaterThan(64);
+    expect(track.trace.photo.length).toBeLessThanOrEqual(200);
   });
 
-  it('lays a line drawn on the photo on the plan, and follows the eye and the horizon as they change', () => {
+  it('holds a shape edited on the sheet where it is set, its stroke let go', () => {
     const state = createLandmarksState({ api: fakeApi() });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    state.setLens({ zoom: ['normal'] });
-    const clue = state.addDrawn({ how: 'photo', form: 'line', stroke: ROAD });
-    expect(clue).toMatchObject({ kind: 'road', how: 'photo', on_eye: true });
+    const clue = state.addDrawn({ form: 'line', stroke: [[0, -20], [0, 80]] });
+    expect(clue).toMatchObject({ how: 'plan', kind: 'road', on_eye: true });
     expect(state.focus).toBe(clue.id);
-    const standing = farthest(state.shapeOf(state.clues[0]).points);
-    state.setEye('roof');
-    expect(state.camera).toMatchObject({ eye: 'roof', eye_height_m: 8 });
-    expect(farthest(state.shapeOf(state.clues[0]).points) / standing).toBeCloseTo(5, 0);
-    state.setEye('drone', 100);
-    expect(state.camera.eye_height_m).toBe(100);
-    state.setHorizon({ v: 0.45, roll: 0 });
-    expect(state.camera.horizon.v).toBe(0.45);
-    // the routes get the shape where it stands now, and the trace to draw it again
-    const sent = state.sent[0];
-    expect(sent).toMatchObject({ how: 'photo', kind: 'road', on_eye: true, shape: { kind: 'line' } });
-    expect(sent.trace.photo).toEqual(state.clues[0].trace.photo);
-  });
-
-  it('holds a clue moved on the plan where it is set, its trace let go', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    const clue = state.addDrawn({ how: 'photo', form: 'line', stroke: ROAD });
-    const points = state.shapeOf(state.clues[0]).points;
-    state.reshape(clue.id, points.map(([x, y]) => [x * 2, y * 2]));
-    expect(state.clues[0]).toMatchObject({ how: 'plan', trace: null, raw: null });
-    // the eye changing moves it no more
-    state.setEye('roof');
-    expect(farthest(state.shapeOf(state.clues[0]).points)).toBeCloseTo(farthest(points) * 2, 0);
+    state.reshape(clue.id, clue.shape.points.map(([x, y]) => [x * 2, y * 2]));
+    expect(state.clues[0]).toMatchObject({ raw: null, shape: { kind: 'line', width: clue.shape.width } });
+    expect(state.clues[0].shape.points.at(-1)).toEqual([0, 160]);
+    expect(state.sent[0]).toMatchObject({ how: 'plan', on_eye: true, shape: { kind: 'line' }, trace: null });
   });
 
   it('draws on the plan anywhere, behind included, and takes the tidying back on asking', () => {
     const state = createLandmarksState({ api: fakeApi() });
     const wobbly = [[-10, -60], [9, -61], [11, -40], [-9, -39], [-10, -58]];
-    const clue = state.addDrawn({ how: 'plan', form: 'polygon', stroke: wobbly });
+    const clue = state.addDrawn({ form: 'polygon', stroke: wobbly });
     expect(clue).toMatchObject({ how: 'plan', kind: 'buildings', smart: true });
     expect(state.clues[0].shape.points).toHaveLength(4);
     state.setTidy(clue.id, false);
@@ -668,62 +727,39 @@ describe('drawing', () => {
     state.setTidy(clue.id, true);
     expect(state.clues[0].shape.points).toHaveLength(4);
     // Alt held: as drawn from the start
-    const raw = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 10], [3, 40], [-2, 80], [1, 120]], tidy: false });
+    const raw = state.addDrawn({ form: 'line', stroke: [[0, 10], [3, 40], [-2, 80], [1, 120]], tidy: false });
     expect(raw.smart).toBe(false);
     expect(raw.shape.points).toHaveLength(4);
-  });
-
-  it('reads a road from its two edges drawn on the photo, its width said, and lets the other edge go', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    state.setLens({ zoom: ['normal'] });
-    const road = state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.4, 0.98], [0.47, 0.62]] });
-    state.setEdging(road.id);
-    expect(state.edging).toBe(road.id);
-    state.setEdge(road.id, [[0.62, 0.98], [0.53, 0.62]]);
-    expect(state.edging).toBeNull();
-    expect(state.clues[0].trace.edge).toHaveLength(2);
-    const shape = state.shapeOf(state.clues[0]);
-    expect(shape.width).toBeGreaterThan(0);
-    // its middle runs between the two edges
-    for (const [x] of shape.points) expect(Math.abs(x)).toBeLessThan(3);
-    expect(state.sent[0].trace.edge).toHaveLength(2);
-    state.dropEdge(road.id);
-    expect(state.clues[0].trace.edge).toBeUndefined();
-    // only a road drawn on the photo takes an edge
-    const shed = state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[0, 20], [10, 20], [10, 30], [0, 30]] });
-    state.setEdging(shed.id);
-    expect(state.edging).toBeNull();
   });
 
   it('lays a stroke on the picture’s edges as an edit of its own, an undo going back to the stroke as drawn', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
+    state.setMode('above');
     expect(state.magnet).toBe(true);
     state.setMagnet(false);
     expect(state.magnet).toBe(false);
-    const road = state.addDrawn({ how: 'photo', form: 'line', stroke: ROAD, tidy: false });
-    const drawn = state.clues[0].trace.photo;
+    const road = state.addDrawn({ form: 'line', stroke: [[0.5, 0.96], [0.5, 0.8], [0.52, 0.58]], tidy: false });
+    const drawn = state.items[0].trace.photo;
     const edge = [[0.47, 0.97], [0.48, 0.8], [0.495, 0.6]];
     expect(state.snapTo(road.id, edge, { from: drawn })).toBe(true);
-    expect(state.clues[0].trace.photo).toEqual(edge);
-    expect(state.clues[0].raw).toEqual(edge);
+    expect(state.items[0].trace.photo).toEqual(edge);
+    expect(state.items[0].raw).toEqual(edge);
     state.undo();
-    expect(state.clues[0].trace.photo).toEqual(drawn);
-    // an answer for a stroke since moved, or a clue since gone, is dropped
+    expect(state.items[0].trace.photo).toEqual(drawn);
+    // an answer for a stroke since moved, or an element since gone, is dropped
     state.retrace(road.id, drawn.map(([u, v]) => [u + 0.01, v]));
     expect(state.snapTo(road.id, edge, { from: drawn })).toBe(false);
-    expect(state.snapTo('c9', edge)).toBe(false);
-    // a road's other edge, the same way
-    state.setEdge(road.id, [[0.6, 0.97], [0.52, 0.6]]);
-    const other = state.clues[0].trace.edge;
-    expect(state.snapTo(road.id, [[0.61, 0.97], [0.53, 0.6]], { from: other, part: 'edge' })).toBe(true);
-    expect(state.clues[0].trace.edge).toEqual([[0.61, 0.97], [0.53, 0.6]]);
+    expect(state.snapTo('e9', edge)).toBe(false);
+    // the sheet has no picture to lay a line on
+    state.setMode('ground');
+    const plan = state.addDrawn({ form: 'line', stroke: [[0, -40], [0, 160]] });
+    expect(state.snapTo(plan.id, edge)).toBe(false);
   });
 
   it('says on the map or not for each clue, and the eye standing on a line', () => {
     const state = createLandmarksState({ api: fakeApi() });
-    const line = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 30], [0, 300]] });
+    const line = state.addDrawn({ form: 'line', stroke: [[0, 30], [0, 300]] });
     expect(line.on_eye).toBe(false);
     state.updateClue(line.id, { on_eye: true, mapped: 'maybe' });
     expect(state.sent[0]).toMatchObject({ on_eye: true, mapped: 'maybe' });
@@ -738,12 +774,12 @@ describe('undo and redo', () => {
     const state = createLandmarksState({ api: fakeApi() });
     expect(state.canUndo).toBe(false);
     const tower = state.addClue('tower', { click: { u: 0.6, v: 0.3 } });
-    const road = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 30], [0, 300]] });
+    const road = state.addDrawn({ form: 'line', stroke: [[0, 30], [0, 300]] });
     state.updateClue(tower.id, { band: 'far' });
-    state.setHorizon({ v: 0.4, roll: 0 });
+    state.setOff(road.id, true);
     expect(state.canUndo).toBe(true);
     state.undo();
-    expect(state.camera.horizon).toBeNull();
+    expect(state.clues[1].off).toBeUndefined();
     state.undo();
     expect(state.clues[0].band).toBe('mid');
     state.undo();
@@ -753,7 +789,7 @@ describe('undo and redo', () => {
     expect(state.clues.map((clue) => clue.id)).toEqual([tower.id, road.id]);
     state.redo();
     state.redo();
-    expect(state.camera.horizon.v).toBe(0.4);
+    expect(state.clues[1].off).toBe(true);
     expect(state.canRedo).toBe(false);
     // a new edit after an undo lets the redone ones go
     state.undo();
@@ -763,7 +799,7 @@ describe('undo and redo', () => {
 
   it('take a drag back as one edit, and a drag that changed nothing as none', () => {
     const state = createLandmarksState({ api: fakeApi() });
-    const road = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 30], [0, 300]] });
+    const road = state.addDrawn({ form: 'line', stroke: [[0, 30], [0, 300]] });
     const before = state.clues[0].shape.points;
     state.beginGesture();
     for (const k of [1.1, 1.2, 1.3]) state.reshape(road.id, before.map(([x, y]) => [x, y * k]));
@@ -792,34 +828,35 @@ describe('undo and redo', () => {
     expect(state.canRedo).toBe(false);
   });
 
-  it('score again after an undo', async () => {
-    const { state, api } = await loaded();
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+  it('score a pattern again after an undo', async () => {
+    const { state, api } = await patterned();
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    state.updateClue(clue.id, { band: 'far' });
+    state.updateClue(clue.id, { at_least: 3 });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     state.undo();
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(3);
-    expect(api.score.mock.calls[2][0].clues[0].band).toBe('mid');
+    expect(api.pattern).toHaveBeenCalledTimes(3);
+    expect(api.pattern.mock.calls[2][0].items[0].at_least).toBeUndefined();
   });
 
   it('search again on their own while a country pack is read for the area, and stop once it is in', async () => {
     const reading = vi.fn(async () => ({ ...RESULT(), reading: true }));
-    const { state, api } = await loaded(fakeApi({ score: reading }));
+    const { state, api } = await loaded(fakeApi({ plan: reading }));
     state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=mast' });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(1);
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(1);
     // the pack still read: the same search is made again a moment after, nothing touched
     await vi.advanceTimersByTimeAsync(4010);
-    expect(api.score).toHaveBeenCalledTimes(2);
-    expect(api.score.mock.calls[1][0]).toEqual(api.score.mock.calls[0][0]);
+    expect(api.plan).toHaveBeenCalledTimes(2);
+    expect(api.plan.mock.calls[1][0]).toEqual(api.plan.mock.calls[0][0]);
     // read: no more
     reading.mockImplementation(async () => ({ ...RESULT(), reading: false }));
     await vi.advanceTimersByTimeAsync(4010);
-    expect(api.score).toHaveBeenCalledTimes(3);
+    expect(api.plan).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(12000);
-    expect(api.score).toHaveBeenCalledTimes(3);
+    expect(api.plan).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -845,53 +882,62 @@ describe('looks at the imagery', () => {
     expect(CHECK_SAME_M).toBeGreaterThan(1);
   });
 
-  it('go with every score, for the clues still there, and score again when one comes in', async () => {
+  it('go with every search, for the clues still there, one coming in making the answer the older one’s', async () => {
     const { state, api } = await loaded();
     const tower = state.addClue('tower', { click: { u: 0.6, v: 0.3 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls[0][0].checks).toBeUndefined();
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls[0][0].checks).toBeUndefined();
     state.setCheck({ lat: 48.11, lon: 2.51 }, tower.id, 'yes');
     state.setCheck({ lat: 48.11, lon: 2.52 }, 'c99', 'no');
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(2);
-    expect(api.score.mock.calls[1][0].checks).toEqual([{ lat: 48.11, lon: 2.51, clue: tower.id, verdict: 'yes' }]);
+    expect(state.stale).toBe(true);
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(2);
+    expect(api.plan.mock.calls[1][0].checks).toEqual([{ lat: 48.11, lon: 2.51, clue: tower.id, verdict: 'yes' }]);
   });
 });
 
 describe('a search kept with what was drawn', () => {
-  it('saves the camera, the looks and the drawn clues, and opens them as they were', async () => {
-    const api = fakeApi();
-    const first = createLandmarksState({ api });
+  it('saves the plan and the looks, and opens them as they were', async () => {
+    const first = createLandmarksState({ api: fakeApi() });
     first.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     first.setSize({ width: 1920, height: 1080 });
-    first.setLens({ zoom: ['normal'] });
-    first.setEye('vehicle');
-    first.setHorizon({ v: 0.47, roll: 1.5 });
-    const road = first.addDrawn({ how: 'photo', form: 'line', stroke: ROAD });
-    const shed = first.addDrawn({ how: 'plan', form: 'polygon', stroke: [[30, -40], [50, -40], [50, -25], [30, -25]] });
-    first.updateClue(shed.id, { give: { distance: 3, angle: 12, metres: 20 }, mapped: 'surely' });
+    const road = first.addDrawn({ form: 'line', stroke: [[0, -40], [3, 60], [0, 160]] });
+    const shed = first.addDrawn({ form: 'polygon', stroke: [[30, -40], [50, -40], [50, -25], [30, -25]] });
+    first.updateClue(shed.id, { give: { distance: 3, angle: 12, metres: 20 }, mapped: 'maybe' });
     first.setCheck({ lat: 48.11, lon: 2.51 }, road.id, 'yes');
     const body = first.body();
-    expect(body.camera).toMatchObject({ eye: 'vehicle', eye_height_m: 2.5, horizon: { v: 0.47, roll: 1.5 } });
+    expect(body).not.toHaveProperty('camera');
     expect(body.checks).toHaveLength(1);
-    expect(body.clues.map((clue) => clue.how)).toEqual(['photo', 'plan']);
-    // a save keeps the analyst's own give, not the photo's floor
-    expect(body.clues[0].give).toEqual(GIVE);
-    const kept = { name: 'Drawn', ...body };
+    expect(body.clues.map((clue) => clue.how)).toEqual(['plan', 'plan']);
 
-    const state = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => kept) }) });
+    const state = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => ({ name: 'Drawn', ...body })) }) });
     await state.open('c1', 'Drawn');
-    expect(state.camera).toEqual(first.camera);
     expect(state.checks).toEqual(first.checks);
-    expect(state.clues[0]).toMatchObject({ how: 'photo', kind: 'road', on_eye: first.clues[0].on_eye });
-    expect(state.clues[0].trace.photo).toEqual(first.clues[0].trace.photo);
-    expect(state.clues[1]).toMatchObject({ how: 'plan', kind: 'buildings', mapped: 'surely', give: { distance: 3, angle: 12, metres: 20 } });
-    expect(state.shapeOf(state.clues[0]).points).toEqual(first.shapeOf(first.clues[0]).points);
+    expect(state.clues[0]).toMatchObject({ how: 'plan', kind: 'road', on_eye: true, shape: first.clues[0].shape });
+    expect(state.clues[1]).toMatchObject({ how: 'plan', kind: 'buildings', mapped: 'maybe', give: { distance: 3, angle: 12, metres: 20 } });
     expect(state.dirty).toBe(false);
     expect(state.tool).toBeNull();
     expect(state.canUndo).toBe(false);
-    state.setEye('roof');
+    state.setOff(shed.id, true);
     expect(state.dirty).toBe(true);
+  });
+
+  it('lays on the sheet what a search kept from the photo, where its camera had put it', async () => {
+    const shape = { kind: 'line', points: [[0, 3], [1, 40], [4, 120]], width: 7 };
+    const kept = {
+      name: 'Traced',
+      picture: { path: 'media/a.jpg', kind: 'image', time: null, title: 'a.jpg' },
+      lens: { zoom: ['normal'], file: false, fov: { min: 50, max: 85, projection: 'camera' }, aspect: 1.7778, facing: ['n'] },
+      camera: { eye: 'vehicle', eye_height_m: 2.5, horizon: { v: 0.47, roll: 1.5, give: 0.003 } },
+      clues: [{ id: 'c1', kind: 'road', how: 'photo', bearing: null, slack: 3, side: null, band: 'near', distance_m: null, shape, on_eye: true, mapped: 'auto', seen: true, sure: false, click: null, trace: { photo: [[0.5, 0.96], [0.51, 0.6]] } }],
+    };
+    const state = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => kept) }) });
+    await state.open('c1', 'Traced');
+    expect(state.clues[0]).toMatchObject({ how: 'plan', kind: 'road', shape, trace: null, on_eye: true });
+    expect(state.facing).toEqual(['n']);
+    expect(state.dirty).toBe(false);
   });
 
   it('opens a search kept before clues were drawn', async () => {
@@ -906,7 +952,6 @@ describe('a search kept with what was drawn', () => {
     };
     const state = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => kept) }) });
     await state.open('c1', 'Old');
-    expect(state.camera).toEqual({ horizon: null, eye_height_m: 1.6, eye: 'standing' });
     expect(state.checks).toEqual([]);
     expect(state.clues[0]).toMatchObject({ how: 'click', kind: 'worship', band: 'far', mapped: 'auto' });
     expect(state.dirty).toBe(false);
@@ -934,8 +979,8 @@ describe('from above', () => {
   ];
 
   function traced(state) {
-    for (const road of ROADS) state.addDrawn({ how: 'frame', form: 'line', stroke: road, tidy: false });
-    for (const house of HOUSES) state.addDrawn({ how: 'frame', form: 'polygon', stroke: house, tidy: false });
+    for (const road of ROADS) state.addDrawn({ form: 'line', stroke: road, tidy: false });
+    for (const house of HOUSES) state.addDrawn({ form: 'polygon', stroke: house, tidy: false });
   }
 
   it('takes what a drone’s file says on going above, and says it', async () => {
@@ -951,9 +996,9 @@ describe('from above', () => {
     expect(state.mode).toBe('above');
     expect(state.above).toMatchObject({ view: 'nadir', turn: { deg: 212 }, height_m: [102, 138] });
     expect(state.aboveSaid).toBe('From the file: drone at 120 m, looking straight down, facing 212°');
-    // nothing stands alone from above: the point is not a tool there
+    // nothing stands alone from above: the point is not a tool there, the one out stays
     state.setTool('point');
-    expect(state.tool).toBeNull();
+    expect(state.tool).toBe('line');
     // what the analyst says next is theirs
     state.setAbove({ height_m: [60, 80] });
     expect(state.aboveSaid).toBe('');
@@ -996,11 +1041,14 @@ describe('from above', () => {
     state.setMode('above');
     state.setHorizon({ v: -0.4, roll: 1 });
     expect(state.above).toMatchObject({ view: 'oblique', horizon: { v: -0.4, roll: 1 } });
-    expect(state.horizonNow).toEqual({ v: -0.4, roll: 1 });
-    expect(state.camera.horizon).toBeNull();
     // a horizon under the frame's middle is a photo from the ground, and the search says so
     state.setHorizon({ v: 0.7, roll: 0 });
     expect(state.aboveRead.error).toMatch(/from the ground/);
+    // the sheet has none to set
+    state.setMode('ground');
+    const kept = state.above;
+    state.setHorizon({ v: 0.2, roll: 0 });
+    expect(state.above).toBe(kept);
   });
 
   it('searches the area for the traced frame in place of the clues, once something says its scale', async () => {
@@ -1009,7 +1057,7 @@ describe('from above', () => {
     const { state } = await loaded(api);
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    for (const road of ROADS) state.addDrawn({ how: 'frame', form: 'line', stroke: road, tidy: false });
+    for (const road of ROADS) state.addDrawn({ form: 'line', stroke: road, tidy: false });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     // two roads with no width and nothing said: no scale, no search
     expect(api.above).not.toHaveBeenCalled();
@@ -1017,7 +1065,7 @@ describe('from above', () => {
     state.setAbove({ height_m: [80, 120] });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(api.above).toHaveBeenCalledTimes(1);
-    expect(api.score).not.toHaveBeenCalled();
+    expect(api.plan).not.toHaveBeenCalled();
     const body = api.above.mock.calls[0][0];
     expect(body.prepared).toBe('p1');
     expect(body.pattern).toMatchObject({ view: 'nadir', frame: { width: 1000, height: 750 }, height_m: [80, 120] });
@@ -1033,7 +1081,7 @@ describe('from above', () => {
     const { state } = await loaded(api);
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    for (const road of ROADS) state.addDrawn({ how: 'frame', form: 'line', stroke: road, tidy: false });
+    for (const road of ROADS) state.addDrawn({ form: 'line', stroke: road, tidy: false });
     state.setAbove({ height_m: [80, 120] });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     return { state, api };
@@ -1097,7 +1145,8 @@ describe('from above', () => {
     // a result from the ground has no heat to read a frame on
     const ground = await loaded(fakeApi({ aboveAt: vi.fn() }));
     ground.state.addClue('tower', { click: { u: 0.5, v: 0.3 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    ground.state.searchPlan();
+    await flush();
     ground.state.select(hereKey(48.11, 2.51));
     expect(ground.api.aboveAt).not.toHaveBeenCalled();
   });
@@ -1109,10 +1158,11 @@ describe('from above', () => {
     const tower = state.addClue('tower', { click: { u: 0.5, v: 0.3 } });
     state.setCheck({ lat: 48.11, lon: 2.51 }, tower.id, 'yes');
     state.setCheck({ lat: 48.112, lon: 2.512 }, FRAME_CHECK, 'no');
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.lastCall[0].checks).toEqual([{ lat: 48.11, lon: 2.51, clue: tower.id, verdict: 'yes' }]);
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.lastCall[0].checks).toEqual([{ lat: 48.11, lon: 2.51, clue: tower.id, verdict: 'yes' }]);
     state.setMode('above');
-    for (const road of ROADS) state.addDrawn({ how: 'frame', form: 'line', stroke: road, tidy: false });
+    for (const road of ROADS) state.addDrawn({ form: 'line', stroke: road, tidy: false });
     state.setAbove({ height_m: [80, 120] });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(api.above.mock.lastCall[0].checks).toEqual([{ lat: 48.112, lon: 2.512, clue: 'frame', verdict: 'no' }]);
@@ -1226,15 +1276,15 @@ describe('from above', () => {
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.2, 0.1], [0.2, 0.9]], tidy: false });
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.6, 0.1], [0.6, 0.9]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.2, 0.1], [0.2, 0.9]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.6, 0.1], [0.6, 0.9]], tidy: false });
     state.sayJunction('e1+e3');
     expect(state.above.junctions).toEqual([{ a: 'e1', b: 'e3', said: 'pass' }]);
     state.removeClue('e3');
     expect(state.above.junctions).toEqual([]);
     // a new road takes the id e3 again: it crosses e1 with no word of its own
-    const again = state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.7, 0.1], [0.7, 0.9]], tidy: false });
+    const again = state.addDrawn({ form: 'line', stroke: [[0.7, 0.1], [0.7, 0.9]], tidy: false });
     expect(again.id).toBe('e3');
     expect(state.junctions.find((one) => one.id === 'e1+e3').state).toBe('auto');
     // taken back, the road deleted comes back with its word
@@ -1252,9 +1302,9 @@ describe('from above', () => {
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
     // stops 12 px short, within the reach of 20 px
-    const side = state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.4, 0.1], [0.4, 0.5 - 12 / 750]], tidy: false });
+    const side = state.addDrawn({ form: 'line', stroke: [[0.4, 0.1], [0.4, 0.5 - 12 / 750]], tidy: false });
     expect(side.trace.photo.at(-1)[1]).toBeCloseTo(0.5, 4);
     expect(state.junctions.map((one) => [one.id, one.kind])).toEqual([['e1+e2', 'T']]);
     // dragged off and let go near it again, as a drag ends
@@ -1273,8 +1323,8 @@ describe('from above', () => {
     const { state } = await loaded(api);
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
-    const car = state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.5, 0.6], [0.52, 0.6], [0.52, 0.61], [0.5, 0.61]], kind: 'vehicle', tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    const car = state.addDrawn({ form: 'polygon', stroke: [[0.5, 0.6], [0.52, 0.6], [0.52, 0.61], [0.5, 0.61]], kind: 'vehicle', tidy: false });
     expect(car.kind).toBe('vehicle');
     // the car's length says the scale: the search goes with nothing else said
     expect(state.aboveRead.scale?.from).toContain('vehicles');
@@ -1295,14 +1345,14 @@ describe('from above', () => {
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     state.setSize({ width: 1000, height: 750 });
     state.setMode('above');
-    state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.2, 0.2], [0.3, 0.2], [0.3, 0.3], [0.2, 0.3]], tidy: false });
+    state.addDrawn({ form: 'polygon', stroke: [[0.2, 0.2], [0.3, 0.2], [0.3, 0.3], [0.2, 0.3]], tidy: false });
     // the area loaded for the house alone
     state.setArea(AREA);
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
     await state.prepare();
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(state.prepared.kinds).toEqual(['buildings']);
-    const patch = state.addDrawn({ how: 'frame', form: 'polygon', stroke: [[0.6, 0.6], [0.8, 0.6], [0.8, 0.8], [0.6, 0.8]], tidy: false });
+    const patch = state.addDrawn({ form: 'polygon', stroke: [[0.6, 0.6], [0.8, 0.6], [0.8, 0.8], [0.6, 0.8]], tidy: false });
     state.updateClue(patch.id, { kind: 'empty', tag: 'building=yes', mapped: 'maybe' });
     // no building unless said; named by nothing more, never "may be missing"
     expect(state.items[1]).toMatchObject({ kind: 'empty', none: 'buildings' });
@@ -1333,7 +1383,7 @@ describe('from above', () => {
     const state = createLandmarksState({ api: fakeApi() });
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     state.setMode('above');
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
     expect(state.kinds).toEqual(['road']);
     state.setAbove({ complete: true });
     expect(state.kinds).toEqual(['road', 'buildings']);
@@ -1374,12 +1424,12 @@ describe('from above', () => {
 describe('what the review found', () => {
   it('stops saying it scores once an undo takes the clues back to the answer on show', async () => {
     const out = held();
-    const api = fakeApi({ score: vi.fn().mockResolvedValueOnce(RESULT(1)).mockReturnValueOnce(out.promise) });
-    const { state } = await loaded(api);
-    const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
+    const api = fakeApi({ pattern: vi.fn().mockResolvedValueOnce(RESULT(1)).mockReturnValueOnce(out.promise) });
+    const { state } = await patterned(api);
+    const clue = state.addThing('tower');
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(state.result.of).toBe(1);
-    state.updateClue(clue.id, { band: 'far' });
+    state.updateClue(clue.id, { at_least: 3 });
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(state.scoring).toBe(true);
     state.undo();
@@ -1397,23 +1447,25 @@ describe('what the review found', () => {
     const second = state.addClue('worship', { click: { u: 0.6, v: 0.3 } });
     state.setCheck({ lat: 48.11, lon: 2.51 }, second.id, 'yes');
     state.removeClue(second.id);
-    const next = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 10], [0, 90]] });
+    const next = state.addDrawn({ form: 'line', stroke: [[0, 10], [0, 90]] });
     expect(next.id).toBe('c3');
     expect(state.addClue('rail', { click: { u: 0.5, v: 0.5 } }).id).toBe('c4');
   });
 
   it('lets the other mode’s result go on switching, an answer on its way included', async () => {
     const out = held();
-    const api = fakeApi({ score: vi.fn().mockResolvedValueOnce(RESULT(1)).mockReturnValueOnce(out.promise) });
+    const api = fakeApi({ plan: vi.fn().mockResolvedValueOnce(RESULT(1)).mockReturnValueOnce(out.promise) });
     const { state } = await loaded(api);
     const clue = state.addClue('road', { click: { u: 0.2, v: 0.8 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    state.searchPlan();
+    await flush();
     expect(state.result).not.toBeNull();
     state.updateClue(clue.id, { band: 'near' });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
+    state.searchPlan();
+    await flush();
     state.setMode('above');
     expect(state.result).toBeNull();
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.1, 0.5], [0.9, 0.5]], tidy: false });
     out.land(RESULT(3));
     await flush();
     // the ground's answer lands while above, with no scale to search: nothing is shown
@@ -1435,23 +1487,13 @@ describe('what the review found', () => {
     expect(state.above.tilt_deg).toBe(30);
   });
 
-  it('gives the drone its own height, not the chip before it', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.setEye('roof');
-    state.setEye('drone');
-    expect(state.camera).toMatchObject({ eye: 'drone', eye_height_m: 50 });
-    state.setEye('drone', 120);
-    state.setEye('drone');
-    expect(state.camera.eye_height_m).toBe(120);
-  });
-
   it('stops standing on a line moved off the eye, and keeps one the analyst said stands under it', () => {
     const state = createLandmarksState({ api: fakeApi() });
-    const road = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 2], [0, 80]], tidy: false });
+    const road = state.addDrawn({ form: 'line', stroke: [[0, 2], [0, 80]], tidy: false });
     expect(road.on_eye).toBe(true);
     state.reshape(road.id, [[60, 2], [60, 80]]);
     expect(state.clues[0].on_eye).toBe(false);
-    const far = state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 30], [0, 90]], tidy: false });
+    const far = state.addDrawn({ form: 'line', stroke: [[0, 30], [0, 90]], tidy: false });
     state.updateClue(far.id, { on_eye: true });
     state.reshape(far.id, [[0, 40], [0, 100]]);
     expect(state.clues[1].on_eye).toBe(true);
@@ -1475,17 +1517,6 @@ describe('what the review found', () => {
     expect(summaryOf({ of: 3, levels: [], spots: [{ lat: 1, lon: 2, turn: 40, found: 2, against: 0, of: 3 }] }).spots[0]).toEqual({ lat: 1, lon: 2, heading: 40, matched: 2, of: 3, against: 0 });
     expect(summaryOf({ of: 3, levels: [], spots: [{ lat: 1, lon: 2, matched: 2, of: 3 }] }).spots[0].against).toBeNull();
   });
-
-  it('lists a stroke over the horizon as left out, numbered in the list order the coach reads', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    const sky = state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.2, 0.3], [0.6, 0.25]] });
-    state.addClue('tower', { click: { u: 0.5, v: 0.4 } });
-    expect(state.skipped).toEqual([sky.id]);
-    expect(state.sent.map((one) => one.id)).toEqual(['c2']);
-    expect(state.listed[0]).toEqual({ id: 'c1', kind: 'road', how: 'photo', shape: null });
-    expect(state.listed[1]).toEqual(state.sent[0]);
-  });
 });
 
 describe('a clue switched off, a tag, the map showing a kind', () => {
@@ -1493,15 +1524,17 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     const { state, api } = await loaded();
     state.addClue('worship', { click: { u: 0.4, v: 0.5 } });
     state.addClue('tower', { click: { u: 0.6, v: 0.45 } });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c1', 'c2']);
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c1', 'c2']);
     state.setOff('c1', true);
     expect(state.clues[0].off).toBe(true);
     expect(state.sent.map((clue) => clue.id)).toEqual(['c2']);
     // still listed, numbered as on the photo
     expect(state.listed.map((clue) => clue.id)).toEqual(['c1', 'c2']);
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c2']);
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls.at(-1)[0].clues.map((clue) => clue.id)).toEqual(['c2']);
     expect(state.body().clues.map((clue) => [clue.id, clue.off ?? false])).toEqual([
       ['c1', true],
       ['c2', false],
@@ -1513,12 +1546,13 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     expect(again.clues[1].off).toBeUndefined();
     state.undo();
     expect(state.clues[0].off).toBeUndefined();
-    // every clue off: nothing to score
+    // every clue off: nothing to search
     state.setOff('c1', true);
     state.setOff('c2', true);
-    const asked = api.score.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls.length).toBe(asked);
+    const asked = api.plan.mock.calls.length;
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls.length).toBe(asked);
   });
 
   it('leaves an element switched off out of the search from above, and out of the scale', async () => {
@@ -1526,8 +1560,8 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     const { state } = await loaded(api);
     state.setMode('above');
     state.setAbove({ height_m: [80, 120] });
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.05, 0.5], [0.95, 0.52]], tidy: false });
-    state.addDrawn({ how: 'frame', form: 'line', stroke: [[0.5, 0.05], [0.49, 0.95]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.05, 0.5], [0.95, 0.52]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0.5, 0.05], [0.49, 0.95]], tidy: false });
     state.setOff('e2', true);
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     const body = api.above.mock.calls.at(-1)[0];
@@ -1542,9 +1576,10 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
   it('keeps the OpenStreetMap tag a clue names, sends it, and lets it go when a kind is picked', async () => {
     const { state, api } = await loaded();
     state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=water_tower' });
-    state.addDrawn({ how: 'plan', form: 'polygon', stroke: [[30, -40], [50, -40], [50, -25], [30, -25]], tag: 'building=school' });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score.mock.calls.at(-1)[0].clues.map((clue) => clue.tag)).toEqual(['man_made=water_tower', 'building=school']);
+    state.addDrawn({ form: 'polygon', stroke: [[30, -40], [50, -40], [50, -25], [30, -25]], tag: 'building=school' });
+    state.searchPlan();
+    await flush();
+    expect(api.plan.mock.calls.at(-1)[0].clues.map((clue) => clue.tag)).toEqual(['man_made=water_tower', 'building=school']);
     const kept = { name: 'Tagged', ...state.body() };
     const again = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => kept) }) });
     await again.open('c1', 'Tagged');
@@ -1659,8 +1694,9 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     // the search still reads the tower alone, and is not held back by the layer
     expect(state.complete).toBe(true);
     // the search answered on the first loading
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(1);
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(1);
     expect(state.result).toBeTruthy();
     api.prepare.mockResolvedValueOnce({ id: 'p2', state: 'running', tiles: 6, done: 0, megabytes: 12, missing: [] });
     await state.prepare();
@@ -1670,13 +1706,14 @@ describe('a clue switched off, a tag, the map showing a kind', () => {
     expect(state.layersLacking).toEqual([]);
     // a load that only brought the layer's trees leaves the answer standing: nothing is searched again
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(1);
+    expect(api.plan).toHaveBeenCalledTimes(1);
     expect(state.stale).toBe(false);
     // a change to the search is searched on the new loading
     state.updateClue('c1', { band: 'far' });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).toHaveBeenCalledTimes(2);
-    expect(api.score.mock.calls.at(-1)[0].prepared).toBe('p2');
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(2);
+    expect(api.plan.mock.calls.at(-1)[0].prepared).toBe('p2');
   });
 });
 
@@ -1697,7 +1734,7 @@ describe('a pattern', () => {
     state.addPair();
     state.setOff('p3', true);
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    expect(api.score).not.toHaveBeenCalled();
+    expect(api.plan).not.toHaveBeenCalled();
     const body = api.pattern.mock.calls.at(-1)[0];
     expect(body).toMatchObject({ prepared: 'p1', radius_m: 400, pairs: [{ a: 'p1', b: 'p2', within_m: 200 }] });
     expect(body.items).toEqual([
@@ -1783,7 +1820,7 @@ describe('what the map shows of a kind, kept calm', () => {
   it('hands the map the same layers while only a clue moves, and new ones when what is shown changes', async () => {
     const features = vi.fn(async () => ROADS);
     const { state } = await loaded(fakeApi({ features }));
-    state.addDrawn({ how: 'plan', form: 'line', stroke: [[0, 10], [0, 60]], tidy: false });
+    state.addDrawn({ form: 'line', stroke: [[0, 10], [0, 60]], tidy: false });
     state.toggleEye('c1');
     await vi.advanceTimersByTimeAsync(0);
     const shown = state.featureLayers;
@@ -1816,18 +1853,22 @@ describe('what the map shows of a kind, kept calm', () => {
     expect(features).toHaveBeenCalledTimes(2);
   });
 
-  it('reads the map’s features and the score again once a pack lands', async () => {
+  it('reads the map’s features and asks for the search again once a pack lands', async () => {
     const features = vi.fn(async () => ROADS);
     const { state, api } = await loaded(fakeApi({ features }));
     state.addClue('tower', { click: { u: 0.5, v: 0.4 }, tag: 'man_made=mast' });
     state.toggleEye('c1');
-    await vi.advanceTimersByTimeAsync(RESCORE_MS);
-    const scored = api.score.mock.calls.length;
+    state.searchPlan();
+    await flush();
+    expect(state.stale).toBe(false);
     expect(features).toHaveBeenCalledTimes(1);
     state.packChanged();
     await vi.advanceTimersByTimeAsync(RESCORE_MS);
     expect(features).toHaveBeenCalledTimes(2);
-    expect(api.score.mock.calls.length).toBe(scored + 1);
+    expect(state.stale).toBe(true);
+    state.searchPlan();
+    await flush();
+    expect(api.plan).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1877,7 +1918,7 @@ describe('a pattern search kept in the case', () => {
   });
 });
 
-describe('the camera, a pasted query, and what a thing is named by', () => {
+describe('a pasted query, a script, and what a thing is named by', () => {
   const scored = async (state) => {
     state.setArea(AREA);
     await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
@@ -1886,44 +1927,14 @@ describe('the camera, a pasted query, and what a thing is named by', () => {
     await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
   };
 
-  it('tries lenses while none is ticked, the drawn clues sent with the give the analyst set; told not to, every bearing loose', async () => {
-    const api = fakeApi();
-    const state = createLandmarksState({ api });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    state.addDrawn({ how: 'photo', form: 'line', stroke: [[0.9, 0.95], [0.94, 0.7], [0.97, 0.6]], kind: 'road' });
-    await scored(state);
-    // no lens ticked: the search tries lenses, the clue sent with the analyst's own give
-    const first = api.score.mock.calls.at(-1)[0];
-    expect(first.laid_with).toMatchObject({ projection: 'camera', eye_height_m: 1.6, eye: 'standing', search_lens: true, search_height: false });
-    expect(first.laid_with.fov_deg).toBeCloseTo((state.fov.min + state.fov.max) / 2, 1);
-    expect(first.clues[0].give).toEqual(GIVE);
-    // the load is asked with the very camera the score is: one object for the three
-    expect(api.estimate.mock.calls.at(-1)[1].laid_with).toEqual(first.laid_with);
-    expect(api.prepare.mock.calls.at(-1)[1].laid_with).toEqual(first.laid_with);
-    // told not to try: nothing searched, the bearings loose, the area weighed again for that camera
-    const weighed = api.estimate.mock.calls.length;
-    state.setLens({ search: false });
-    await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
-    await vi.advanceTimersByTimeAsync(ESTIMATE_MS);
-    const loose = api.score.mock.calls.at(-1)[0];
-    expect(loose.laid_with).toMatchObject({ search_lens: false, search_height: false });
-    expect(loose.clues[0].give).not.toEqual(GIVE);
-    expect(api.estimate.mock.calls.length).toBeGreaterThan(weighed);
-    expect(api.estimate.mock.calls.at(-1)[1].laid_with).toEqual(loose.laid_with);
-    // a height unknown and the lenses tried again: both searched
-    state.setLens({ search: true });
-    state.setEye('unknown');
-    await vi.advanceTimersByTimeAsync(RESCORE_MS + 10);
-    expect(api.score.mock.calls.at(-1)[0].laid_with).toMatchObject({ search_lens: true, search_height: true });
-  });
-
-  it('stops a score running a script: every query stopped on the app’s side, its answer dropped', async () => {
+  it('stops a search running a script: every query stopped on the app’s side, its answer dropped', async () => {
     let answer = null;
-    const api = fakeApi({ score: vi.fn(() => new Promise((resolve) => (answer = resolve))), cancelQueries: vi.fn(async () => ({ stopped: true })) });
+    const api = fakeApi({ plan: vi.fn(() => new Promise((resolve) => (answer = resolve))), cancelQueries: vi.fn(async () => ({ stopped: true })) });
     const state = createLandmarksState({ api });
     state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
     state.addClue('tower', { click: { u: 0.5, v: 0.4 }, query: 'nwr[man_made=mast]({{bbox}});out;' });
     await scored(state);
+    state.searchPlan();
     expect(state.scoring).toBe(true);
     expect(state.scoreRunsScripts).toBe(true);
     await state.stopScoring();
@@ -1933,31 +1944,6 @@ describe('the camera, a pasted query, and what a thing is named by', () => {
     answer({ of: 1, levels: [], spots: [], all_but_one: [] });
     await vi.advanceTimersByTimeAsync(1);
     expect(state.result).toBeNull();
-  });
-
-  it('keeps an eye of unknown height through a save, the route taking a camera it knows', async () => {
-    const api = fakeApi();
-    const state = createLandmarksState({ api });
-    state.setPicture({ path: 'media/a.jpg', kind: 'image' }, 'c1');
-    state.setEye('unknown');
-    const body = state.body();
-    expect(body.camera.eye).toBe('standing');
-    expect(body.lens.eye).toBe('unknown');
-    const again = createLandmarksState({ api: fakeApi({ read: vi.fn(async () => ({ ...body, name: 'Kept' })) }) });
-    await again.open('c1', 'Kept');
-    expect(again.camera.eye).toBe('unknown');
-  });
-
-  it('takes what the search read as said, the lens about its degrees and the eye at its camera', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.useFitted({ fov_deg: 81.4, eye_height_m: 2.7 });
-    expect(state.lens).toEqual({ zoom: [], file: false, read: 81, search: false });
-    expect(state.camera).toMatchObject({ eye: 'vehicle', eye_height_m: 2.5 });
-    // its lens read as about those degrees, a little either way
-    expect(state.fov.min).toBeLessThan(81);
-    expect(state.fov.max).toBeGreaterThan(81);
-    state.undo();
-    expect(state.camera.eye).toBe('standing');
   });
 
   it('fills a pattern from a pasted query, its pairs kept, what it cannot read left out', () => {
@@ -2001,33 +1987,18 @@ describe('the camera, a pasted query, and what a thing is named by', () => {
     expect(state.queryThings).toEqual([]);
   });
 
-  it('takes Street View back whole on undo, its wide lens with its height', () => {
-    const state = createLandmarksState({ api: fakeApi() });
-    state.setEye('vehicle');
-    expect(state.lens.zoom).toEqual(['wide']);
-    state.undo();
-    expect(state.camera.eye).toBe('standing');
-    expect(state.lens).toEqual({ zoom: [], file: false, read: null, search: true });
-    // a lens ticked is an edit of its own too
-    state.setLens({ zoom: ['normal'] });
-    state.undo();
-    expect(state.lens.zoom).toEqual([]);
-  });
-
-  it('names a clue by a tag, a filter or a script, one at a time, and a building by its storeys', () => {
+  it('names a clue by a tag, a filter or a script, one at a time', () => {
     const state = createLandmarksState({ api: fakeApi() });
     const clue = state.addClue('buildings', { click: { u: 0.4, v: 0.6 }, filter: '[building][height>20]' });
     expect(state.clues[0].filter).toBe('[building][height>20]');
     state.updateClue(clue.id, { query: 'nwr[building]({{bbox}});out;' });
     expect(state.clues[0]).toMatchObject({ query: 'nwr[building]({{bbox}});out;' });
     expect(state.clues[0].filter).toBeUndefined();
-    state.updateClue(clue.id, { floors: [3, 4], height_m: [10, 14] });
     const sent = state.body().clues[0];
-    expect(sent).toMatchObject({ query: 'nwr[building]({{bbox}});out;', floors: [3, 4], height_m: [10, 14] });
+    expect(sent).toMatchObject({ query: 'nwr[building]({{bbox}});out;' });
     expect(sent.tag).toBeUndefined();
-    // a kind picked alone lets the script go; a building's storeys go with another kind
+    // a kind picked alone lets the script go
     state.updateClue(clue.id, { kind: 'tower', tag: null });
     expect(state.clues[0].query).toBeUndefined();
-    expect(state.clues[0].floors).toBeUndefined();
   });
 });

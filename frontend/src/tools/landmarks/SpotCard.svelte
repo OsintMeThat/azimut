@@ -20,10 +20,9 @@
    */
   import Icon from '../../components/Icon.svelte';
   import { fmtCoords, prefs } from '../../lib/state.svelte.js';
-  import { againstLine, againstOf, clueLines, holdLines, isPatternSpot, pairLines, spotTitle } from '../../lib/landmarks/explain.js';
+  import { againstLine, againstOf, clueLines, isPatternSpot, pairLines, spotTitle } from '../../lib/landmarks/explain.js';
   import { copyText } from '../../lib/clipboard.js';
   import { aboveAgainst, aboveTitle, elementLines, junctionLines, untracedLine } from '../../lib/landmarks/aboveResults.js';
-  import { fittedEyeText, fittedFor, fittedLensText } from '../../lib/landmarks/draw.js';
   import { kindColour } from '../../lib/landmarks/laid.js';
   import { levelLook, LOOKS, tierLook } from '../../lib/landmarks/heat.js';
 
@@ -41,10 +40,6 @@
     onlead = () => {},
     /** Look closer at the clues the map cannot tell here; none offered when it is not given. */
     onlookcloser = null,
-    /** Take what the search read of the camera here as said; none offered when it is not given. */
-    onusefitted = null,
-    /** What the search was let try of the camera, `{ lens, eye }`: only those readings are said. */
-    searched = { lens: true, eye: true },
     /** What the lead press says: `{ label, title, icon }`. */
     action,
     /** A spot of a search from above: `clues` are then the elements traced on the frame. */
@@ -71,13 +66,9 @@
         : [...clueLines(spot, clues, prefs.units), ...pairLines(spot, clues, prefs.units)]
       : []
   );
-  const holds = $derived(on && !above ? holdLines(spot, rank, clues) : []);
   /** From above with everything traced: what the map draws there that nothing traced holds, against it. */
   const untraced = $derived(on && above ? untracedLine(spot, prefs.units) : '');
   const title = $derived(above ? aboveTitle(spot, prefs.units) : spotTitle(spot));
-  /** What the search read of the camera here, in words. */
-  const fitted = $derived(above ? null : fittedFor(spot.fitted, searched));
-  const fittedSay = $derived(fitted ? [fittedLensText(fitted), fittedEyeText(fitted)].filter(Boolean).join(' · ') : '');
   const against = $derived(above ? aboveAgainst(spot, clues) : againstLine(spot, clues));
   // every spot can be checked on the imagery, a clue found included: confirm it, don't just trust the map
   const closer = $derived(Boolean(onlookcloser));
@@ -132,21 +123,8 @@
           </li>
         {/each}
       </ul>
-      {#if fittedSay}
-        <p class="sc-fitted">
-          <span>{fittedSay}</span>
-          {#if onusefitted}
-            <button type="button" class="btn btn-sm btn-ghost" title="Take what the search read as said: the lens, the eye" onclick={() => onusefitted(fitted)}>Use it</button>
-          {/if}
-          {#if fitted.says}<small class="sc-fitted-says">{fitted.says}</small>{/if}
-        </p>
-      {/if}
+      {#if spot.drawn?.says}<p class="sc-untraced">{spot.drawn.says}: laid here as the map has it.</p>{/if}
       {#if untraced}<p class="sc-untraced">{untraced}</p>{/if}
-      {#if holds.length}
-        <ul class="sc-holds" aria-label="What holds it">
-          {#each holds as hold (hold)}<li dir="auto">{hold}</li>{/each}
-        </ul>
-      {/if}
       <div class="sc-acts">
         {#if !above && !pattern}
           <button type="button" class="btn btn-sm" title="Lay the clues here to check them against the imagery" onclick={() => onlay(spot)}>
@@ -351,13 +329,6 @@
   }
   .sc-origin {
     opacity: 0.8;
-  }
-  .sc-holds li {
-    padding-left: 8px;
-    border-left: 2px solid var(--border);
-    color: var(--text-2);
-    font-size: var(--fs-xs);
-    line-height: 1.4;
   }
   .sc-acts {
     display: flex;

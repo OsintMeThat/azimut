@@ -2,31 +2,22 @@
   /**
    * The photo of a Landmarks search, and what is clicked and drawn on it.
    *
-   * The tools are the plan's too (DrawBar, over both): **Point** asks what is there and puts a numbered clue,
-   * **Line** follows a road, a track or a rail, **Outline** goes round a building's foot, a field or a wood,
-   * **Horizon** says where the horizon runs. A stroke is dragged, or clicked corner by corner and ended
-   * with a double click or Enter; a line is taken for a road and an outline for buildings until the
-   * analyst says another. A stroke is tidied as it is drawn (a line straightened, a building squared on
-   * the ground), unless Alt is held; a clue's card gives the stroke back as drawn.
+   * From the ground the photo is looked at, and its plan drawn on the sheet (Plan.svelte): only **Point** works
+   * here, asking what is there and laying its way on the sheet.
    *
-   * What is drawn here lands on the plan through the camera: the horizon (level when none is said) and
-   * the eye's height, chosen under the plan with the lens. What is drawn on the plan shows here where it is
-   * in view, dashed. A clue is pressed to pick it and dragged to move it, its corners dragged one by one, a
-   * corner added by dragging the ghost between two and taken away by a double click on it; Delete takes the
-   * one picked away and a double click on it asks what it is (ItemPicker: its kind, a tag, a filter, a
-   * script), the same from above.
+   * From above (`search.mode`), the frame is a map: its roads, rail and water are traced as lines, a line's
+   * width dragged by its handle, its houses, fields and woods as outlines, and **Horizon** says where the
+   * horizon runs. A stroke is dragged, or clicked corner by corner and ended with a double click or Enter; it
+   * is tidied as it is drawn unless Alt is held. A trace is pressed to pick it and dragged to move it, its
+   * corners dragged one by one, a corner added by dragging the ghost between two and taken away by a double
+   * click on it; Delete takes the one picked away and a double click on it asks what it is (ItemPicker).
    *
-   * A picture in the case is read by the app itself (lib/landmarks/trace.js, OpenCV on this machine): with
-   * the magnet on, a stroke is laid on the edge it follows once drawn, an edit of its own that Ctrl+Z
-   * takes back to the stroke as drawn (Alt draws as is); an outline can be filled from a click by colour
-   * or cut from a box; the horizon can be found where the picture's edges meet, the edges it was read
-   * from shown faintly, Shift and a box aiming it at a road.
-   *
-   * From above (`search.mode`), the frame is a map: its roads, rail and water are traced as lines, a
-   * line's width dragged by its handle, its houses, fields and woods as outlines; the app may suggest
-   * light tracks, kept one by one, or find everything at once (Find everything: the frame reader, a model
-   * downloaded on a press, else colour), each thing it found marked so until the analyst touches it. The
-   * switch between the two is the bar's (DrawBar).
+   * A frame in the case is read by the app itself (lib/landmarks/trace.js, OpenCV on this machine): with the
+   * magnet on, a stroke is laid on the edge it follows once drawn, an edit of its own that Ctrl+Z takes back to
+   * the stroke as drawn (Alt draws as is); an outline can be filled from a click by colour or cut from a box;
+   * the horizon can be found where the picture's edges meet, the edges it was read from shown faintly, Shift
+   * and a box aiming it at a road; light tracks can be suggested; and the app may find everything (its reader
+   * downloaded on a press, else colour), each thing it found marked so until the analyst touches it.
    *
    * The wheel looks closer about the pointer and a drag moves the photo once closer, with no tool out
    * or with the middle button; 0 fits it again. A video is read at one moment, chosen with the slider
@@ -41,14 +32,12 @@
   import { api } from '../../lib/api.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { frameBlob } from '../../lib/landmarks/api.js';
-  import { isDrawn, kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
-  import { drawnText, elementText, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
-  import { HORIZON_NOTES, horizonAt as levelAt, horizonFromEdges, horizonFromLine, shapeOnPhoto, toGround, toPhoto } from '../../lib/landmarks/sketch/ground.js';
+  import { kindOf, SIDES, whereText } from '../../lib/landmarks/clues.js';
+  import { elementText, strokeForm, TOOL_HINTS, TOOLS, WIDTH_SHARE_MAX } from '../../lib/landmarks/draw.js';
+  import { HORIZON_NOTES, horizonAt as levelAt, horizonFromEdges, horizonFromLine } from '../../lib/landmarks/sketch/ground.js';
   import { acrossOf, createTracer, foundText, magnetic, offersReader, readerProgress, readerTitle, snapKeepsBends, TOLERANCE, traceTarget } from '../../lib/landmarks/trace.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
   import { itemName, namedOf } from '../../lib/landmarks/named.js';
-  import { moveShape } from '../../lib/landmarks/sketch/edit.js';
-  import { offsetLine, roadBand } from '../../lib/landmarks/sketch/line.js';
   import { junctionTitle } from '../../lib/landmarks/above/junctions.js';
   import { CORNER_TITLE, crowded, doubleClickOn, GHOST_TITLE, ghostsOf, pressedOn, recentPress, withCorner, withoutCorner } from '../../lib/landmarks/corners.js';
 
@@ -59,7 +48,6 @@
     caseId = null,
     /** Asked to choose the photo. */
     onchoose = () => {},
-    units = 'metric',
     /** What reads the picture (lib/landmarks/trace.js), made here unless a test hands one in. */
     tracer = createTracer(),
   } = $props();
@@ -94,8 +82,9 @@
 
   const picture = $derived(search.picture);
   const src = $derived(picture ? (picture.url ?? (caseId && picture.path ? fileUrl(caseId, picture.path) : null)) : null);
-  const tool = $derived(search.tool);
-  const view = $derived(search.view);
+  /** A ground photo is looked at, its plan drawn on the sheet: only a thing pointed at gives its way there. */
+  const sheet = $derived(search.mode === 'ground');
+  const tool = $derived(sheet && search.tool !== 'point' ? null : search.tool);
   /** The picture as the tracing route takes it, or null for a file only this browser reads. */
   const target = $derived(traceTarget(caseId, picture));
 
@@ -121,17 +110,10 @@
   /** A box being dragged, `[u0, v0, u1, v1]`: to cut a building, or to aim the horizon. */
   let boxDrag = $state.raw(null);
 
-  /** A stroke ended: a road's other edge, or a new clue; then laid on the picture's edges while the magnet is on. */
+  /** A stroke ended: a new element, then laid on the picture's edges while the magnet is on. */
   function strokeDone(points, form, alt) {
-    if (search.edging && form === 'line') {
-      const id = search.edging;
-      search.setEdge(id, points);
-      const from = clueById(id)?.trace?.edge;
-      if (from) void snap(id, points, 'line', 'edge', from, alt);
-      return;
-    }
-    const clue = search.addDrawn({ how: aboveMode ? 'frame' : 'photo', form, stroke: points, tidy: !alt });
-    if (clue) void snap(clue.id, points, form, 'photo', clue.trace.photo, alt);
+    const clue = search.addDrawn({ form, stroke: points, tidy: !alt });
+    if (clue) void snap(clue.id, points, form, clue.trace.photo, alt);
   }
 
   // -- from above ---------------------------------------------------------------------------------
@@ -243,7 +225,7 @@
     const track = suggested[index];
     if (!track) return;
     suggested = suggested.filter((_, i) => i !== index);
-    search.addDrawn({ how: 'frame', form: 'line', stroke: track.points, kind: 'road', tidy: false });
+    search.addDrawn({ form: 'line', stroke: track.points, kind: 'road', tidy: false });
     traceNote = suggested.length ? `${suggested.length} more: click one to keep it.` : '';
   }
 
@@ -289,7 +271,7 @@
   });
 
   /** The stroke laid on the edge it follows (the magnet): an edit of its own, which an undo takes back. */
-  async function snap(id, points, form, part, from, alt) {
+  async function snap(id, points, form, from, alt) {
     if (!target || !magnetic(search.magnet, { altKey: alt })) return;
     traceNote = 'Snapping to the edges in the picture…';
     const said = await tracer.snapLine(target, points, { closed: form === 'polygon' });
@@ -298,7 +280,7 @@
       traceNote = 'Kept as drawn: the edges would straighten its bends.';
       return;
     }
-    if (said?.shape && search.snapTo(id, said.shape.points, { from, part })) traceNote = said.says ?? 'Snapped to the picture: Ctrl+Z keeps your stroke.';
+    if (said?.shape && search.snapTo(id, said.shape.points, { from })) traceNote = said.says ?? 'Snapped to the picture: Ctrl+Z keeps your stroke.';
     else traceNote = said?.shape ? '' : (said?.says ?? '');
   }
 
@@ -309,7 +291,7 @@
     if (!said) return;
     traceNote = said.says ?? '';
     if (!said.shape) return;
-    const clue = search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, tidy: true });
+    const clue = search.addDrawn({ form: 'polygon', stroke: said.shape.points, tidy: true });
     lastFill = clue ? { id: clue.id, point: [p.u, p.v] } : null;
     // a field, a roof, a wood or water: the colour cannot tell, so the analyst is asked
     if (clue && rect) {
@@ -335,7 +317,7 @@
     const said = await tracer.cut(target, { box: area });
     if (!said) return;
     traceNote = said.says ?? '';
-    if (said.shape) search.addDrawn({ how: 'photo', form: 'polygon', stroke: said.shape.points, kind: 'buildings', tidy: true });
+    if (said.shape) search.addDrawn({ form: 'polygon', stroke: said.shape.points, kind: 'buildings', tidy: true });
   }
 
   /** The horizon found where the picture's edges meet, in a box when one aims it. */
@@ -515,7 +497,7 @@
 
   // -- the horizon ------------------------------------------------------------------------------
 
-  const horizon = $derived(search.horizonNow);
+  const horizon = $derived(aboveMode ? search.above.horizon : null);
   /** Where the horizon's end handles sit across the photo. */
   const HANDLE_U = [0.06, 0.94];
   /** The horizon's height on the photo at a share across it (sketch: a roll rises to the right). */
@@ -626,17 +608,10 @@
       if (clue?.how === 'click') {
         search.beginGesture();
         press = { drag: id, from: at, moved: false };
-      } else if (clue?.how === 'photo' || clue?.how === 'frame') {
+      } else if (clue?.how === 'frame') {
         search.beginGesture();
         press = { move: id, from: at, origin: p, trace: clue.trace, moved: false };
-      } else {
-        // a clue set on the plan moves on the ground, where the pointer meets it; over the horizon, it is only picked
-        const start = clue?.how === 'plan' && clue.shape ? toGround(p, view) : null;
-        if (start?.at === 'ground') {
-          search.beginGesture();
-          press = { ground: id, from: at, origin: start.point, points: clue.shape.points, moved: false };
-        } else press = { pick: id, from: at, moved: false };
-      }
+      } else press = { pick: id, from: at, moved: false };
       return;
     }
     if (clicking) {
@@ -679,19 +654,13 @@
     if (!press.moved && Math.hypot(dx, dy) < CLICK_PX) return;
     press.moved = true;
     if (press.pick) return;
-    if (press.ground) {
-      const now = toGround(p, view);
-      if (now.at !== 'ground') return;
-      search.reshape(press.ground, moveShape({ points: press.points }, [now.point[0] - press.origin[0], now.point[1] - press.origin[1]]).points);
-      return;
-    }
     if (press.handle) return void dragHandle(p);
     if (press.drag) return void search.moveClue(press.drag, p);
     if (press.move) {
       const du = p.u - press.origin.u;
       const dv = p.v - press.origin.v;
       const step = (points) => points.map(([u, v]) => [u + du, v + dv]);
-      search.retrace(press.move, step(press.trace.photo), press.trace.edge ? step(press.trace.edge) : null);
+      search.retrace(press.move, step(press.trace.photo));
       return;
     }
     if (press.draw) {
@@ -714,20 +683,11 @@
     const { handle, id, index } = press;
     if (handle === 'corner') {
       const clue = clueById(id);
-      if (clue?.how === 'photo' || clue?.how === 'frame') {
-        search.retrace(
-          id,
-          clue.trace.photo.map((point, i) => (i === index ? [p.u, p.v] : point))
-        );
-      } else if (clue?.how === 'plan') {
-        // a corner of a clue held on the plan lands where the pointer meets the ground
-        const ground = toGround(p, view);
-        if (ground.at !== 'ground') return;
-        search.reshape(
-          id,
-          clue.shape.points.map((point, i) => (i === index ? ground.point : point))
-        );
-      }
+      if (clue?.how !== 'frame') return;
+      search.retrace(
+        id,
+        clue.trace.photo.map((point, i) => (i === index ? [p.u, p.v] : point))
+      );
       return;
     }
     if (handle === 'width') {
@@ -755,7 +715,7 @@
     press = null;
     const at = local(event);
     const p = toPhotoAt(at.x, at.y);
-    if (was.handle || was.drag || was.move || was.ground) {
+    if (was.handle || was.drag || was.move) {
       // from above, a line's end let go near another line after a drag is laid onto it, part of the drag's edit
       if (aboveMode && was.moved && (was.handle === 'corner' || was.move)) search.joinEnds(was.move ?? was.id);
       search.endGesture();
@@ -772,7 +732,7 @@
         return;
       }
       if (drawn.length >= 2) {
-        const form = search.edging && was.draw === 'line' ? 'line' : strokeForm(
+        const form = strokeForm(
           drawn.map(([u, v]) => [u * rect.w, v * rect.h]),
           was.draw
         );
@@ -861,32 +821,19 @@
   /** What the last press landed on, for the double click that may follow it. */
   let lastPress = null;
 
-  /** A corner put after the `after`th of a drawn clue, where the pointer is: on the photo, or on the ground for one set on the plan. */
+  /** A corner put after the `after`th of a trace, where the pointer is. */
   function addCornerAt(id, after, p) {
     const clue = clueById(id);
-    if (clue?.how === 'photo' || clue?.how === 'frame') {
-      search.retrace(id, withCorner(clue.trace.photo, after, [p.u, p.v]));
-      return true;
-    }
-    if (clue?.how === 'plan' && clue.shape) {
-      const ground = toGround(p, view);
-      if (ground.at !== 'ground') return false;
-      search.reshape(id, withCorner(clue.shape.points, after, ground.point));
-      return true;
-    }
-    return false;
+    if (clue?.how !== 'frame') return false;
+    search.retrace(id, withCorner(clue.trace.photo, after, [p.u, p.v]));
+    return true;
   }
 
-  /** A drawn clue's corner taken away, while it keeps its fewest. */
+  /** A trace's corner taken away, while it keeps its fewest. */
   function removeCorner(id, index) {
     const clue = clueById(id);
-    if (clue?.how === 'photo' || clue?.how === 'frame') {
-      const left = withoutCorner(clue.trace.photo, index, clue.form);
-      if (left) search.retrace(id, left);
-    } else if (clue?.how === 'plan' && clue.shape) {
-      const left = withoutCorner(clue.shape.points, index, clue.shape.kind);
-      if (left) search.reshape(id, left);
-    }
+    const left = clue?.how === 'frame' ? withoutCorner(clue.trace.photo, index, clue.form) : null;
+    if (left) search.retrace(id, left);
   }
 
   /** A kind picked where the photo was clicked: a new clue there, an OpenStreetMap tag, a filter or a query named with it. */
@@ -917,11 +864,10 @@
     if (clicking && event.key === 'Enter') {
       event.preventDefault();
       finishClicking(event.altKey);
-    } else if (event.key === 'Escape' && (clicking || stroke.length || search.edging)) {
+    } else if (event.key === 'Escape' && (clicking || stroke.length)) {
       event.preventDefault();
       event.stopPropagation();
       stopDrawing();
-      search.setEdging(null);
     } else if ((event.key === 'Delete' || event.key === 'Backspace') && search.focus) {
       event.preventDefault();
       search.removeClue(search.focus);
@@ -935,24 +881,6 @@
   const numbered = $derived(search.items.map((clue, index) => ({ clue, n: index + 1, kind: kindOf(clue.kind) })));
   const clicked = $derived(numbered.filter((one) => one.clue.how === 'click' && !one.clue.side));
   const offFrame = $derived(Object.fromEntries(SIDES.map((side) => [side.id, numbered.filter((one) => one.clue.side === side.id)])));
-
-  /** A ground shape as it shows on the photo, in pieces where the lens sees it (sketch `shapeOnPhoto`), pixels. */
-  function onPhoto(shape) {
-    if (!shape) return [];
-    return shapeOnPhoto(shape, view).pieces.map((piece) => ({ closed: piece.closed, pts: piece.points.map(([u, v]) => toScreen({ u, v })) }));
-  }
-
-  /** A road's surface on the photo, in perspective: its band on the ground (sketch `roadBand`) laid back through the lens. */
-  function surfaceOf(clue, shape) {
-    if (clue.kind !== 'road' || shape?.kind !== 'line' || !(shape.width > 0)) return { fill: [], edges: [] };
-    const band = roadBand(shape.points, shape.width);
-    // its two edges drawn, not the band's outline, which the photo's frame cuts
-    const edges = [-1, 1].flatMap((side) => {
-      const edge = offsetLine(shape.points, (side * shape.width) / 2);
-      return edge ? onPhoto({ kind: 'line', points: edge }) : [];
-    });
-    return { fill: band ? onPhoto(band) : [], edges };
-  }
 
   /**
    * A trace's corners as handles, every one of them, crowded ones small so the shape shows through; and the
@@ -970,49 +898,21 @@
   }
 
   /**
-   * Each drawn clue as the photo shows it: one drawn here as traced (and, picked, what the ground makes of
-   * it, dashed); one drawn on the plan where it is in view, dashed.
+   * What was traced from above: the frame is the map, nothing is laid on the ground. From the ground, what is
+   * on the sheet stays there: no lens is known to lay it back on the photo.
    */
   const drawn = $derived.by(() => {
     if (!rect) return [];
-    const out = [];
-    for (const one of numbered) {
-      const { clue } = one;
-      if (clue.how === 'frame' && clue.trace?.photo) {
-        // traced from above: the frame is the map, nothing is laid on the ground
+    return numbered
+      .filter(({ clue }) => clue.how === 'frame' && clue.trace?.photo)
+      .map((one) => {
+        const { clue } = one;
+        const closed = clue.form === 'polygon';
         const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
-        const label = startOf(pts, clue.form === 'polygon');
-        const handles = clue.id === search.focus ? cornersOf(pts, clue.form === 'polygon') : NO_HANDLES;
-        const band = clue.form === 'line' && clue.width > 0 ? clue.width * rect.w : 0;
-        out.push({ ...one, form: clue.form, pts, edge: null, read: [], ...handles, label, from: 'photo', sky: false, band, widthAt: clue.form === 'line' ? widthHandle(pts, band) : null });
-      } else if (clue.how === 'photo' && clue.trace?.photo) {
-        const pts = clue.trace.photo.map(([u, v]) => toScreen({ u, v }));
-        const label = startOf(pts, clue.form === 'polygon');
-        const shape = search.shapeOf(clue);
-        const read = clue.id === search.focus ? onPhoto(shape) : [];
-        // a clicked clue drawn as a point has no corners to edit
-        const handles = clue.id === search.focus && clue.form !== 'point' ? cornersOf(pts, clue.form === 'polygon') : NO_HANDLES;
-        const edge = clue.trace.edge?.map(([u, v]) => toScreen({ u, v })) ?? null;
-        out.push({ ...one, form: clue.form, pts, edge, read, ...handles, label, from: 'photo', sky: !shape, surface: surfaceOf(clue, shape) });
-      } else if (clue.how === 'plan' && clue.shape) {
-        const form = clue.shape.kind;
-        const runs = onPhoto(clue.shape);
-        if (!runs.length) continue;
-        if (form === 'point') {
-          const at = runs[0].pts[0];
-          if (at.x >= rect.x && at.x <= rect.x + rect.w && at.y >= rect.y && at.y <= rect.y + rect.h) out.push({ ...one, form, pts: [at], runs: [], ...NO_HANDLES, label: at, from: 'plan' });
-          continue;
-        }
-        // its corners where the photo sees them; a side with a corner out of sight has no ghost
-        const seen = clue.shape.points.map((point) => {
-          const q = toPhoto(point, view);
-          return q.visible && q.inFrame ? toScreen(q) : null;
-        });
-        const handles = clue.id === search.focus ? cornersOf(seen, form === 'polygon') : NO_HANDLES;
-        out.push({ ...one, form, runs, ...handles, label: seen.find(Boolean) ?? runs[0].pts[0], from: 'plan', surface: surfaceOf(clue, clue.shape) });
-      }
-    }
-    return out;
+        const handles = clue.id === search.focus ? cornersOf(pts, closed) : NO_HANDLES;
+        const band = !closed && clue.width > 0 ? clue.width * rect.w : 0;
+        return { ...one, form: clue.form, pts, ...handles, label: startOf(pts, closed), band, widthAt: closed ? null : widthHandle(pts, band) };
+      });
   });
 
   /** Where a traced line's width is dragged: beside its middle, half its width out. */
@@ -1090,10 +990,10 @@
       ? clicking.form === 'polygon'
         ? 'Click each corner, then the first again (Enter ends, Esc stops).'
         : 'Click along it, then double-click (Enter ends, Esc stops).'
-      : search.edging
-        ? 'Draw the road’s other edge (Esc stops).'
-        : tool === 'outline' && outlineNow !== 'hand'
-          ? OUTLINE_HINTS[outlineNow]
+      : tool === 'outline' && outlineNow !== 'hand'
+        ? OUTLINE_HINTS[outlineNow]
+        : sheet && tool
+          ? 'Click a minaret, a tower or a crossing: its way is laid on the sheet.'
           : tool
             ? TOOL_HINTS[tool]
             : ''
@@ -1115,7 +1015,7 @@
   bind:clientHeight={height}
   tabindex="0"
   role="application"
-  aria-label="The photo: click or draw what it shows"
+  aria-label={sheet ? 'The photo, to draw from' : 'The photo: click or draw what it shows'}
   onwheel={onWheel}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
@@ -1219,48 +1119,21 @@
           <line class="lm-edge" x1={p.x} y1={p.y} x2={q.x} y2={q.y} />
         {/each}
 
-        <!-- what is drawn: on the photo as traced, from the plan dashed where in view -->
+        <!-- what is traced -->
         <g clip-path="url(#{uid}-clip)">
           {#each drawn as one (one.clue.id)}
             {@const on = one.clue.id === search.focus}
-            <g class="lm-drawn" class:on class:off={one.clue.off} class:plan={one.from === 'plan'} class:sky={one.sky} class:empty={one.clue.kind === 'empty'} style:--kind={one.kind?.colour}>
-              {#each one.surface?.fill ?? [] as piece, index (index)}
-                <polygon class="lm-road-surface" points={line(piece.pts)} />
-              {/each}
-              {#each one.surface?.edges ?? [] as piece, index (index)}
-                <polyline class="lm-road-edge-under" points={line(piece.pts)} />
-                <polyline class="lm-road-edge" points={line(piece.pts)} />
-              {/each}
-              {#each one.read ?? [] as piece, index (index)}
-                {#if piece.closed}
-                  <polygon class="lm-drawn-read" points={line(piece.pts)} />
-                {:else}
-                  <polyline class="lm-drawn-read" points={line(piece.pts)} />
-                {/if}
-              {/each}
-              {#if one.form === 'point'}
-                <circle class="lm-drawn-point" data-clue={one.clue.id} cx={one.pts[0].x} cy={one.pts[0].y} r="7" />
-              {:else if one.from === 'photo'}
-                {#if one.form === 'polygon'}
-                  <polygon class="lm-drawn-under" points={line(one.pts)} />
-                  <polygon class="lm-drawn-shape fill" data-clue={one.clue.id} points={line(one.pts)} style:fill={one.clue.kind === 'empty' ? `url(#${uid}-hatch)` : null} />
-                {:else}
-                  {#if one.band > 2}
-                    <polyline class="lm-band" points={line(one.pts)} stroke-width={one.band} />
-                  {/if}
-                  {#each one.edge ? [one.pts, one.edge] : [one.pts] as pts, index (index)}
-                    <polyline class="lm-drawn-under" points={line(pts)} />
-                    <polyline class="lm-drawn-shape" data-clue={one.clue.id} points={line(pts)} />
-                    <polyline class="lm-drawn-hit" data-clue={one.clue.id} points={line(pts)} />
-                  {/each}
-                {/if}
+            <g class="lm-drawn" class:on class:off={one.clue.off} class:empty={one.clue.kind === 'empty'} style:--kind={one.kind?.colour}>
+              {#if one.form === 'polygon'}
+                <polygon class="lm-drawn-under" points={line(one.pts)} />
+                <polygon class="lm-drawn-shape fill" data-clue={one.clue.id} points={line(one.pts)} style:fill={one.clue.kind === 'empty' ? `url(#${uid}-hatch)` : null} />
               {:else}
-                {#each one.runs as run, index (index)}
-                  {@const pts = run.closed ? [...run.pts, run.pts[0]] : run.pts}
-                  <polyline class="lm-drawn-under" points={line(pts)} />
-                  <polyline class="lm-drawn-shape" data-clue={one.clue.id} points={line(pts)} />
-                  <polyline class="lm-drawn-hit" data-clue={one.clue.id} points={line(pts)} />
-                {/each}
+                {#if one.band > 2}
+                  <polyline class="lm-band" points={line(one.pts)} stroke-width={one.band} />
+                {/if}
+                <polyline class="lm-drawn-under" points={line(one.pts)} />
+                <polyline class="lm-drawn-shape" data-clue={one.clue.id} points={line(one.pts)} />
+                <polyline class="lm-drawn-hit" data-clue={one.clue.id} points={line(one.pts)} />
               {/if}
             </g>
           {/each}
@@ -1358,7 +1231,7 @@
           <span>{itemName(focused.clue, focused.kind?.label)}</span>
           <Icon name="chevronDown" size={10} />
         </button>
-        <span class="lm-tag-where">{focused.clue.how === 'frame' ? elementText(focused.clue) : isDrawn(focused.clue) ? drawnText(focused.clue, view, units) : whereText(focused.clue, search.fov)}</span>
+        <span class="lm-tag-where">{focused.clue.how === 'frame' ? elementText(focused.clue) : whereText(focused.clue, search.fov)}</span>
       </div>
     {/if}
 
@@ -1393,7 +1266,7 @@
       <div class="lm-tool-hint" class:warn={Boolean(edgeNote)}>
         {#if toolIcon && !edgeNote && !traceNote}<span class="lm-tool-hint-icon"><Icon name={toolIcon} size={13} /></span>{/if}
         <span role="status">{edgeNote || traceNote || hint}</span>
-        {#if tool === 'outline' && !clicking && !search.edging}
+        {#if tool === 'outline' && !clicking}
           <Seg
             label="How to outline"
             size="sm"
@@ -1441,11 +1314,7 @@
             onclick={() => void findHorizon()}><Icon name="wand" size={12} />Find it</button
           >
           {#if horizon}
-            {#if aboveMode}
-              <button type="button" onclick={() => search.setHorizon(null)} title="Let the horizon go: the tilt it gave stays">No horizon</button>
-            {:else}
-              <button type="button" onclick={() => search.setHorizon(null)} title="Read the photo as taken level">Level</button>
-            {/if}
+            <button type="button" onclick={() => search.setHorizon(null)} title="Let the horizon go: the tilt it gave stays">No horizon</button>
           {/if}
         {/if}
       </div>
@@ -1456,7 +1325,7 @@
     {/if}
 
     {#if !search.items.length && loaded && !clicking && stroke.length < 2 && !suggested.length}
-      <p class="lm-hint">{search.mode === 'pattern' ? 'Here for reference: a pattern needs no camera.' : aboveMode ? 'Seen from above, the frame is a map: trace its roads and houses.' : 'Draw the road you stand on: it says the most.'}</p>
+      <p class="lm-hint">{search.mode === 'pattern' ? 'Here for reference: a pattern needs no camera.' : aboveMode ? 'Seen from above, the frame is a map: trace its roads and houses.' : 'Your reference: draw what it shows on the sheet. Point (P) lays a thing’s way there.'}</p>
     {/if}
     {#if failed}
       <p class="lm-note bad">{failed}</p>
@@ -1674,10 +1543,6 @@
   .lm-drawn.on .lm-drawn-under {
     stroke-width: 8.5;
   }
-  .lm-drawn.plan .lm-drawn-shape {
-    stroke-dasharray: 7 5;
-    cursor: pointer;
-  }
   .lm-drawn:not(.on) .lm-drawn-shape {
     opacity: 0.92;
   }
@@ -1703,9 +1568,6 @@
     stroke-width: 14;
     cursor: move;
   }
-  .lm-drawn.plan .lm-drawn-hit {
-    cursor: pointer;
-  }
   /* what the ground makes of a stroke, laid back on the photo */
   .lm-drawn-read {
     fill: none;
@@ -1714,11 +1576,6 @@
     stroke-dasharray: 3 4;
     opacity: 0.7;
     pointer-events: none;
-  }
-  /* nothing of it on the ground: a ghost of a stroke */
-  .lm-drawn.sky .lm-drawn-shape {
-    stroke-dasharray: 2 5;
-    opacity: 0.6;
   }
   .lm-drawn-point {
     fill: rgba(11, 13, 16, 0.7);

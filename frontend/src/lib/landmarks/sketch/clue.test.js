@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { clueFromJson } from '../clues.js';
-import { cleanTrace, MAPPED, newSketch, ON_EYE_M, onEye, sketchFromJson, sketchJson } from './clue.js';
+import { MAPPED, ON_EYE_M, onEye, sketchFromJson, sketchJson } from './clue.js';
 import { GIVE } from './edit.js';
 
 const road = { kind: 'line', points: [[-3, -40], [-2.5, 0], [-1, 60]], width: 7 };
 const drawn = (more = {}) => ({
   id: 'c3',
   kind: 'road',
-  how: 'photo',
+  how: 'plan',
   shape: road,
   give: { distance: 3, angle: 10, metres: 20 },
   on_eye: true,
   mapped: 'maybe',
   seen: true,
   sure: false,
-  trace: { photo: [[0.41234567, 0.95], [0.49, 0.6]] },
+  trace: null,
   ...more,
 });
 
@@ -38,31 +38,6 @@ describe('standing on a line', () => {
   });
 });
 
-describe('a new drawn clue', () => {
-  it("takes the next id, the engine's give and stands on a line under the eye", () => {
-    const clue = newSketch([{ id: 'c1' }, { id: 'c4' }], { kind: 'road', shape: road, trace: { photo: [[0.4, 0.9], [0.5, 0.6]] } });
-    expect(clue).toEqual({
-      id: 'c5',
-      kind: 'road',
-      how: 'photo',
-      shape: road,
-      give: GIVE,
-      on_eye: true,
-      mapped: 'auto',
-      seen: true,
-      sure: false,
-      trace: { photo: [[0.4, 0.9], [0.5, 0.6]] },
-    });
-  });
-
-  it('keeps no trace when drawn on the plan', () => {
-    const clue = newSketch([], { kind: 'field', how: 'plan', shape: { kind: 'polygon', points: [[0, 50], [20, 50], [20, 70]] }, trace: { photo: [[0.1, 0.1]] } });
-    expect(clue.id).toBe('c1');
-    expect(clue.trace).toBeNull();
-    expect(clue.on_eye).toBe(false);
-  });
-});
-
 describe('the Clue JSON V2', () => {
   it('carries every field the contract names, and only those', () => {
     const json = sketchJson(drawn());
@@ -72,7 +47,7 @@ describe('the Clue JSON V2', () => {
     expect(json).toMatchObject({
       id: 'c3',
       kind: 'road',
-      how: 'photo',
+      how: 'plan',
       bearing: null,
       slack: 3,
       side: null,
@@ -85,7 +60,7 @@ describe('the Clue JSON V2', () => {
       click: null,
     });
     expect(json.shape).toEqual({ kind: 'line', points: [[-3, -40], [-2.5, 0], [-1, 60]], width: 7 });
-    expect(json.trace).toEqual({ photo: [[0.4123, 0.95], [0.49, 0.6]] });
+    expect(json.trace).toBeNull();
   });
 
   it('holds the shape and the give where the API takes them', () => {
@@ -112,11 +87,6 @@ describe('the Clue JSON V2', () => {
     expect(sketchJson(drawn({ mapped: 'surely' })).mapped).toBe('surely');
   });
 
-  it('sends a plan drawing without a trace', () => {
-    expect(sketchJson(drawn({ how: 'plan' })).trace).toBeNull();
-    expect(sketchJson(drawn({ how: 'elsewhere' })).how).toBe('photo');
-  });
-
   it('refuses what is not a drawn clue', () => {
     expect(sketchJson(drawn({ kind: 'castle' }))).toBeNull();
     expect(sketchJson(drawn({ shape: { kind: 'line', points: [[0, 1]] } }))).toBeNull();
@@ -135,21 +105,18 @@ describe('reading a drawn clue back', () => {
     expect(clue).toEqual({
       id: 'c3',
       kind: 'road',
-      how: 'photo',
+      how: 'plan',
       shape: json.shape,
       give: json.give,
       on_eye: true,
       mapped: 'maybe',
       seen: true,
       sure: false,
-      trace: json.trace,
+      trace: null,
     });
     expect(sketchJson(clue)).toEqual(json);
-  });
-
-  it("keeps a road's second edge", () => {
-    const clue = sketchFromJson(sketchJson(drawn({ trace: { photo: [[0.3, 0.9], [0.45, 0.6]], edge: [[0.7, 0.9], [0.55, 0.6]] } })));
-    expect(clue.trace.edge).toEqual([[0.7, 0.9], [0.55, 0.6]]);
+    // one a program laid from a photo, or drawn on it before: on the sheet, where it stood
+    expect(sketchFromJson({ ...json, how: 'photo', trace: { photo: [[0.4, 0.95], [0.49, 0.6]] } })).toEqual(clue);
   });
 
   it('leaves clicked clues and anything else alone', () => {
@@ -163,15 +130,5 @@ describe('reading a drawn clue back', () => {
   it('cleans what a saved search may hold', () => {
     const clue = sketchFromJson({ id: 7, kind: 'field', how: 'plan', shape: { kind: 'polygon', points: [[0, 50], [20, 50], [20, 70]] }, give: 'loose', trace: { photo: [[0.1, 0.1]] } });
     expect(clue).toMatchObject({ id: '7', give: GIVE, mapped: 'auto', on_eye: false, trace: null, seen: true });
-  });
-});
-
-describe('a photo trace kept', () => {
-  it('keeps finite points to four decimals, two hundred at most', () => {
-    expect(cleanTrace({ photo: [[0.123456, 0.5], [NaN, 1], [0.2, 0.7]] })).toEqual({ photo: [[0.1235, 0.5], [0.2, 0.7]] });
-    const long = Array.from({ length: 600 }, (_, i) => [i / 600, 0.5 + 0.2 * Math.sin(i / 9)]);
-    expect(cleanTrace({ photo: long }).photo.length).toBeLessThanOrEqual(200);
-    expect(cleanTrace({ photo: [] })).toBeNull();
-    expect(cleanTrace(null)).toBeNull();
   });
 });

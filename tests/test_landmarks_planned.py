@@ -132,6 +132,8 @@ def test_the_answer_reads_as_the_other_search_s(there: Map) -> None:
     col = int((best["lon"] - west) / (east - west) * heat["width"])
     assert cells["matched"].reshape(heat["height"], heat["width"])[row, col] == 4, "the best place is the heat's best tier"
     assert [one["matched"] for one in found["levels"]] == sorted((one["matched"] for one in found["levels"]), reverse=True)
+    assert sum(one["places"] for one in found["levels"]) >= len(found["spots"])
+    assert next(one["places"] for one in found["levels"] if one["matched"] == 4) == found["tied"]["places"], "the best tier is what fits as well"
     fits = [spot["fit"] for spot in found["spots"]]
     assert fits == sorted(fits, reverse=True)
     places = [(spot["lat"], spot["lon"]) for spot in found["spots"]]

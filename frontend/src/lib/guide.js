@@ -972,16 +972,17 @@ export const PAGES = {
     ],
   },
   landmarks: {
-    lead: 'Ranks the places in an area that hold what your photo shows. In beta, so check each one on the imagery.',
+    lead: 'Draw the ground your photo shows as if you flew over it, and the map says where it fits. In beta, so check each place on the imagery.',
     shot: 'landmarks',
     marks: [
-      { anchor: 'landmarks.photo', title: 'The photo', text: 'Mark the roads, water, buildings or towers it shows, even those on one side or behind.' },
-      { anchor: 'landmarks.plan', title: 'The plan', text: 'The same things seen from above, with the camera in the middle. Drag one to say how far it stands.' },
-      { anchor: 'landmarks.map', title: 'The area', text: 'Click its corners, as small as your other clues allow. The likeliest places then show as heat.' },
-      { anchor: 'landmarks.steps', title: 'The steps', text: 'What is marked, the area, its map data to load, then the places found, best first.' },
+      { anchor: 'landmarks.photo', title: 'The photo', text: 'Look at it for what stands beside what: roads, water, buildings, a tower.' },
+      { anchor: 'landmarks.plan', title: 'The sheet', text: 'Draw them as seen from above, you at the arrow, facing up. The squares are in metres, and rough distances are fine.' },
+      { anchor: 'landmarks.map', title: 'The area', text: 'Click its corners, as small as your other clues allow. The places that fit best then show as heat.' },
+      { anchor: 'landmarks.steps', title: 'The steps', text: 'What is drawn, the area, its map data to load, then Search and the places found, best first.' },
     ],
     tips: [
-      { title: 'Seen from above', text: 'Above, over the photo, reads a drone frame as a map: trace its roads and buildings.' },
+      { title: 'A drone frame', text: 'Press Drone over the photo, then trace its roads and buildings on it.' },
+      { title: 'No photo to draw from', text: 'Pattern searches for things that stand together, such as a mosque near a water tower.' },
       { title: 'The map can be wrong', text: 'It lacks some buildings and tracks. Tick May be missing from the map on a thing you are sure of.' },
     ],
   },

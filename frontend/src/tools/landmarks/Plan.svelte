@@ -1,40 +1,34 @@
 <script>
   /**
-   * The plan: the ground seen from above, the eye in the middle, the photo's centre line straight up,
-   * its near ground stretched so the road under the feet and a tower a kilometre off read at once
-   * (`lib/landmarks/planScale.js`), rings at round distances, bearings true. Everything round the eye can
-   * be drawn here, behind included, with the photo's tools: a point, a line, an outline. What is drawn on
-   * the photo lands here through the camera, live.
+   * The sheet: the ground a photo shows, drawn from memory as it would lie seen from above. The camera
+   * stands on it, the way the photo faces straight up, and the squares are metres, true everywhere: a
+   * scale to judge distances by, with things of a known size to draw beside (a car, a house, a road, a
+   * pitch). Everything round the camera can be drawn, behind included, with or without a photo beside it.
    *
-   * A clue clicked on the photo is a ray at its bearing, widened by what the lens leaves unsure, its band
-   * a piece of ring along it; its dot slides along its own ray and snaps to the band it is let go in.
-   * A drawn clue is picked by a press and moved by a drag; its corners drag one by one, a corner is added by
-   * dragging the ghost between two and taken away by a double click on it, and a double click on the clue
-   * asks what it is (ItemPicker), as on the photo; the handle past
-   * its far side pushes it farther or nearer along its rays (its bearings stay), the one beside it turns
-   * it about the eye, and the soft halo round it, how loosely it is held, drags wider or tighter by its
-   * two small handles. The arrows do the same from the keyboard.
+   * Distances need only be rough: the search finds the simplest way the whole plan was off. Left and right,
+   * and what stands beside what, are what it holds to.
    *
-   * The plan frames what is drawn until the wheel or a drag moves it; Fit frames it again. A knob dragged
-   * says the distance under the pointer in true metres. Under it, how the photo was taken (CameraRow) and
-   * the clue picked.
+   * A thing pointed at on the photo lays its way as a ray; its dot slides along it, and snaps to the band
+   * it is let go in. A drawn thing is picked by a press and moved by a drag; its corners drag one by one,
+   * a corner is added by dragging the ghost between two and taken away by a double click on it, and a
+   * double click on the thing asks what it is (ItemPicker); the handle past its far side pushes it farther
+   * or nearer, the one beside it turns it about the camera. The arrows do the same from the keyboard.
    *
-   * The scale ground lays faint real imagery under the plan at true scale, the plan's stretch let go while
-   * it shows (it would lie about sizes), with gauges near the eye: a car, a house, a road, a pitch. It is a
-   * sizing aid only, centred on the area's middle and moved or turned anywhere: it moves no clue
-   * (`lib/landmarks/scaleGround.js`).
+   * The sheet frames what is drawn until the wheel or a drag moves it; Fit frames it again. A thing in the
+   * hand says its distance. The scale ground lays faint real imagery under it: a sizing aid only, centred
+   * on the area's middle and moved or turned anywhere, it moves nothing drawn (`scaleGround.js`).
    */
   import Icon from '../../components/Icon.svelte';
   import KindPicker from './KindPicker.svelte';
   import ItemPicker from './ItemPicker.svelte';
-  import CameraRow from './CameraRow.svelte';
   import DrawClueBar from './DrawClueBar.svelte';
   import { alongRay, BANDS, bearingText, clueAngles, clueDirection, clueMetres, isDrawn, kindOf, pointAt, roughDistance, sideOf, snapped } from '../../lib/landmarks/clues.js';
-  import { bearingOfPoint, centroidOf, cleanGive, floorOf, GIVE_BOUNDS, giveSent, haloPieces, ringText, turnBetween } from '../../lib/landmarks/draw.js';
-  import { densify, fitScale as fitted, fromOffset, linearScale, metresPerPixel, pxPerMetre, radial, ringLabels, ringsFor, toOffset, unradial } from '../../lib/landmarks/planScale.js';
-  import { cleanTurn, GAUGES, GAUGES_ON, groundTiles } from '../../lib/landmarks/scaleGround.js';
+  import { bearingOfPoint, centroidOf, turnBetween } from '../../lib/landmarks/draw.js';
+  import { fromOffset, metresText, numberAt, sheetLines, sheetStep, toOffset } from '../../lib/landmarks/sheetScale.js';
+  import { cleanTurn, gaugesAt, groundTiles } from '../../lib/landmarks/scaleGround.js';
   import { moveShape, moveVertex, pushShape, turnShape } from '../../lib/landmarks/sketch/edit.js';
   import { findJunctions, roadBand } from '../../lib/landmarks/sketch/line.js';
+  import { nearestOnPath } from '../../lib/landmarks/sketch/plane.js';
   import { kindForTag } from '../../lib/landmarks/tags.js';
   import { namedOf } from '../../lib/landmarks/named.js';
   import { CORNER_ROOM, CORNER_TITLE, doubleClickOn, GHOST_ROOM, GHOST_TITLE, pressedOn, recentPress, sideMiddle, withCorner, withoutCorner } from '../../lib/landmarks/corners.js';
@@ -53,19 +47,17 @@
   const RAD = Math.PI / 180;
   const CLICK_PX = 4;
   const CLOSE_PX = 10;
-  /** The least and the most the plan frames, metres from the eye to its nearer edge, and what it frames empty. */
-  const FRAME_MIN = 40;
-  const FRAME_EMPTY = 120;
+  /** The least and the most the sheet frames, metres from the camera to its nearer edge, and what it frames empty. */
+  const FRAME_MIN = 60;
+  const FRAME_EMPTY = 100;
   const FRAME_MAX = 16_000;
-  /** A clicked clue's dot frames the plan no farther than this, metres: a far band would shrink the rest to a dot. */
-  const FRAME_CLICK = 1500;
 
   let field = $state();
   let outerWidth = $state(0);
   let outerHeight = $state(0);
   let width = $state(0);
   let height = $state(0);
-  /** The plan's scale (`lib/landmarks/planScale.js`), once the wheel or a drag set it; null while the plan frames what is drawn. */
+  /** Pixels a metre, once the wheel or a drag set it; null while the sheet frames what is drawn. */
   let scale = $state.raw(null);
   /** The eye off the middle, pixels, once dragged. */
   let pan = $state({ x: 0, y: 0 });
@@ -88,26 +80,19 @@
 
   // -- the scale ground ---------------------------------------------------------------------------
 
-  /** How far the plan frames the ground at true scale, metres: near enough for the gauges to size a house by. */
-  const GROUND_REACH = 120;
-  /** Whether real imagery lies under the plan at true scale. */
+  /** Whether real imagery lies under the sheet. */
   let groundOn = $state(false);
   /** Where the ground's middle sits in the plan, metres, and the bearing the plan's ahead faces on it. */
   let groundOffset = $state.raw([0, 0]);
   let groundTurn = $state(0);
   /** A drag moves the ground rather than the plan, and the wheel turns it. */
   let movingGround = $state(false);
-  /** The gauges shown near the eye. */
-  let gauges = $state.raw([...GAUGES_ON]);
 
   function toggleGround() {
     groundOn = !groundOn;
     if (!groundOn) movingGround = false;
-    // the plan reframes at the scale it now shows: true, or stretched
-    fitAgain();
   }
   const turnGround = (by) => (groundTurn = cleanTurn(groundTurn + by));
-  const toggleGauge = (id) => (gauges = gauges.includes(id) ? gauges.filter((one) => one !== id) : [...gauges, id]);
 
   const tool = $derived(search.tool === 'horizon' ? null : search.tool);
   const fov = $derived(search.fov);
@@ -132,33 +117,26 @@
         const metres = sliding?.id === clue.id ? sliding.metres : clueMetres(clue);
         return { ...base, click: true, ...ray, metres, extra: clue.shape ?? null };
       }
-      const shape = search.shapeOf(clue);
-      const floor = floorOf(clue, search.view);
-      return { ...base, click: false, shape, form: shape?.kind ?? clue.form, points: shape?.points ?? [], width: shape?.width ?? 0, give: giveSent(clue.give, floor), floor };
+      const shape = clue.shape;
+      return { ...base, click: false, shape, form: shape?.kind ?? clue.form, points: shape?.points ?? [], width: shape?.width ?? 0 };
     })
   );
 
-  /** How far the plan must reach to hold what is drawn, metres: the near ground is stretched, so the far never hides it. */
+  /** How far the sheet must reach to hold what is drawn, metres. A thing pointed at far off waits at the edge. */
   const reach = $derived.by(() => {
     let most = 0;
-    for (const one of items) {
-      if (one.click) most = Math.max(most, Math.min(FRAME_CLICK, one.metres));
-      else for (const [x, y] of one.points) most = Math.max(most, Math.hypot(x, y));
-    }
-    if (!items.length) return FRAME_EMPTY;
-    return Math.min(FRAME_MAX, Math.max(FRAME_MIN, most * 1.18));
+    for (const one of items) if (!one.click) for (const [x, y] of one.points) most = Math.max(most, Math.hypot(x, y));
+    return most ? Math.min(FRAME_MAX, Math.max(FRAME_MIN, most * 1.18)) : FRAME_EMPTY;
   });
   /** Whether anything is drawn or pointed behind the eye: then the eye stands in the middle, else low, the room ahead. */
   const behind = $derived(
-    !items.length ||
-      items.some((one) => (one.click ? one.clue.side === 'behind' || Math.abs(one.direction) > 90 : one.points.some(([, y]) => y < -2)))
+    items.some((one) => (one.click ? one.clue.side === 'behind' || Math.abs(one.direction) > 90 : one.points.some(([, y]) => y < -25)))
   );
   /** Where the eye stands while the plan frames itself: low in the field when all is ahead. */
   const home = $derived({ x: width / 2, y: behind ? height / 2 : height * 0.8 });
   const fitPx = $derived(Math.max(10, behind ? Math.min(width, height) / 2 - 22 : Math.min(home.y - 24, width / 2 - 24)));
-  // on the scale ground, true scale: the stretch would lie about the sizes it is there to show
-  const fitScale = $derived(groundOn ? linearScale(fitPx / Math.min(reach, GROUND_REACH)) : fitted(reach, fitPx));
-  /** The scale on show: `{ k, knee }`, a point `r` metres off standing `k · ln(1 + r / knee)` pixels from the eye. */
+  const fitScale = $derived(fitPx / reach);
+  /** The scale on show, pixels a metre, the same everywhere. */
   const sc = $derived(scale ?? heldScale ?? fitScale);
   const eye = $derived(scale === null ? (heldEye ?? home) : { x: width / 2 + pan.x, y: height / 2 + pan.y });
   const toPx = (point) => {
@@ -166,17 +144,18 @@
     return { x: eye.x + o.x, y: eye.y + o.y };
   };
   const fromPx = ({ x, y }) => fromOffset({ x: x - eye.x, y: y - eye.y }, sc);
-  /** A shape as the plan draws it: its sides bent as the stretch bends them. */
-  const warp = (points, closed = false) => densify(points, sc, { closed }).map(toPx);
-  /** The farthest the field shows from the eye: pixels, and metres. */
-  const cornerPx = $derived(Math.max(...[[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => Math.hypot(x - eye.x, y - eye.y))));
-  const farthest = $derived(unradial(cornerPx, sc));
+  /** The farthest the field shows from the camera, metres. */
+  const farthest = $derived(Math.max(...[[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => Math.hypot(x - eye.x, y - eye.y))) / sc);
+
+  /** The squares: a round number of metres each, wide enough to count, every fifth line stronger. */
+  const step = $derived(sheetStep(sc));
+  const squares = $derived(width > 0 && height > 0 ? sheetLines({ step, scale: sc, eye, width, height }) : { x: [], y: [] });
 
   /** The ground's tiles on show, and the gauges as the plan draws them. */
   const tiles = $derived(
-    groundOn && groundAt ? groundTiles({ centre: groundAt, offset: groundOffset, turn: groundTurn, pxPerMetre: pxPerMetre(sc), eye, width, height }) : []
+    groundOn && groundAt ? groundTiles({ centre: groundAt, offset: groundOffset, turn: groundTurn, pxPerMetre: sc, eye, width, height }) : []
   );
-  const gaugesShown = $derived(groundOn ? GAUGES.filter((one) => gauges.includes(one.id)) : []);
+  const gauges = $derived(gaugesAt(sc, { width, height }));
 
   const fmt = (n) => n.toFixed(1);
   const path = (pts) => pts.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
@@ -201,9 +180,6 @@
     return toPx([p.x, p.y]);
   };
 
-  /** Rings at round distances, 10, 30, 100 m…, and the few labels that fit without touching. */
-  const rings = $derived(width > 0 && height > 0 ? ringsFor(sc, { maxPx: cornerPx }) : []);
-  const ringSays = $derived(ringLabels(rings, { eye, width, height, text: ringText }));
   const fovHalf = $derived({ min: Math.min(fov.min, 359) / 2, max: Math.min(fov.max, 359) / 2 });
 
   /**
@@ -230,7 +206,7 @@
 
   const focused = $derived(items.find((one) => one.clue.id === search.focus) ?? null);
 
-  /** The handles about the drawn clue picked: push, turn and its give. */
+  /** The handles about the drawn thing picked: push and turn. */
   const handles = $derived.by(() => {
     const one = focused;
     if (!one || one.click || !one.points.length || one.form === 'point' && Math.hypot(...one.points[0]) < 0.5) return null;
@@ -241,10 +217,6 @@
     const rmax = Math.max(...radii);
     const turns = one.points.map((p) => turnBetween(bc, bearingOfPoint(p)));
     const left = Math.min(0, ...turns);
-    const right = Math.max(0, ...turns);
-    const g = one.give;
-    const far = Math.max(rmax * g.distance, rmax + g.metres);
-    const side = Math.max(g.angle, Math.atan2(g.metres, rc) / RAD);
     const push = toPx([0, 0]);
     const tip = at(bc, rmax);
     const away = Math.hypot(tip.x - push.x, tip.y - push.y) || 1;
@@ -253,10 +225,7 @@
       rc,
       rmax,
       push: { x: tip.x + ((tip.x - push.x) / away) * 24, y: tip.y + ((tip.y - push.y) / away) * 24 },
-      turn: at(bc + left - Math.max(4, (26 / Math.max(1, radial(rc, sc))) / RAD), rc),
-      far: at(bc, far),
-      side: at(bc + right + side, rc),
-      sideTurn: right,
+      turn: at(bc + left - Math.max(4, 26 / Math.max(1, rc * sc) / RAD), rc),
     };
   });
 
@@ -283,13 +252,12 @@
   function zoomBy(factor, about = { x: width / 2, y: height / 2 }) {
     holdFrame();
     const half = Math.max(10, Math.min(width, height) / 2);
-    const { k, knee } = scale;
-    // between 8 m and 40 km from the eye to the field's nearer edge
-    const next = Math.min(half / Math.log1p(8 / knee), Math.max(half / Math.log1p(40_000 / knee), k * factor));
-    const grown = next / k;
+    // between 8 m and 40 km from the camera to the field's nearer edge
+    const next = Math.min(half / 8, Math.max(half / 40_000, scale * factor));
+    const grown = next / scale;
     const was = eye;
-    scale = { k: next, knee };
-    // the stretch grows the same about the eye everywhere: the point under the pointer stays under it
+    scale = next;
+    // the point under the pointer stays under it
     pan = { x: about.x - grown * (about.x - was.x) - width / 2, y: about.y - grown * (about.y - was.y) - height / 2 };
   }
 
@@ -332,13 +300,13 @@
       search.beginGesture();
       const points = withCorner(focused.points, after, p);
       search.reshape(focused.clue.id, points);
-      press = { handle: 'corner', id: focused.clue.id, index: after + 1, from: here, origin: p, points, give: cleanGive(focused.clue.give), moved: false };
+      press = { handle: 'corner', id: focused.clue.id, index: after + 1, from: here, origin: p, points, moved: false };
       return;
     }
     if (handle && focused) {
       const kind = handle.getAttribute('data-handle');
       search.beginGesture();
-      press = { handle: kind, id: focused.clue.id, index: Number(handle.getAttribute('data-index')), from: here, origin: p, points: focused.points, give: cleanGive(focused.clue.give), moved: false };
+      press = { handle: kind, id: focused.clue.id, index: Number(handle.getAttribute('data-index')), from: here, origin: p, points: focused.points, moved: false };
       return;
     }
     const target = clicking ? null : event.target?.closest?.('[data-clue]');
@@ -381,9 +349,8 @@
     if (!press.moved && Math.hypot(dx, dy) < CLICK_PX) return;
     press.moved = true;
     if (press.ground) {
-      // the ground follows the hand, metres at the plan's true scale; no clue moves
-      const per = pxPerMetre(sc);
-      groundOffset = [press.start[0] + dx / per, press.start[1] - dy / per];
+      // the ground follows the hand; nothing drawn moves
+      groundOffset = [press.start[0] + dx / sc, press.start[1] - dy / sc];
       return;
     }
     if (press.handle) return void dragHandle(p, here);
@@ -412,12 +379,11 @@
     }
   }
 
-  /** A handle dragged: a corner, the push, the turn, or the give's two. */
+  /** A handle dragged: a corner, the push or the turn. */
   function dragHandle(p, here) {
     const { handle, id, points } = press;
     const one = items.find((c) => c.clue.id === id);
     if (!one) return;
-    const h = handles;
     if (handle === 'corner') {
       search.reshape(id, moveVertex({ points }, press.index, p).points);
       return;
@@ -436,23 +402,6 @@
       search.reshape(id, turnShape({ points }, turn).points);
       saying = { ...here, text: Math.round(turn) === 0 ? 'as drawn' : bearingText(turn).replace('left', 'to the left').replace('right', 'to the right') };
       return;
-    }
-    if (handle === 'give-far') {
-      const rmax = Math.max(1, ...points.map(([x, y]) => Math.hypot(x, y)));
-      const [low, high] = GIVE_BOUNDS.distance;
-      const k = Math.round(Math.min(high, Math.max(low + 0.1, along(p) / rmax)) * 10) / 10;
-      search.updateClue(id, { give: { ...press.give, distance: k } });
-      const floor = one.floor?.distance ?? 0;
-      saying = { ...here, text: floor > k ? `×${floor.toFixed(1)}: at best, from this photo` : `×${k.toFixed(1)} each way` };
-      return;
-    }
-    if (handle === 'give-side') {
-      const [, high] = GIVE_BOUNDS.angle;
-      const edge = bc + (h?.sideTurn ?? 0);
-      const angle = Math.round(Math.min(high, Math.max(1, Math.abs(turnBetween(edge, bearingOfPoint(p))))));
-      search.updateClue(id, { give: { ...press.give, angle } });
-      const floor = Math.round(one.floor?.angle ?? 0);
-      saying = { ...here, text: floor > angle ? `±${floor}°: at best, from this photo` : `±${angle}°` };
     }
   }
 
@@ -484,7 +433,7 @@
         hover = p;
         return;
       }
-      if (drawn.length >= 2) search.addDrawn({ how: 'plan', form: was.draw, stroke: drawn, tidy: !event.altKey, tolerance: shiver(drawn) });
+      if (drawn.length >= 2) search.addDrawn({ form: was.draw, stroke: drawn, tidy: !event.altKey, tolerance: shiver });
       return;
     }
     if (was.point) {
@@ -494,11 +443,8 @@
     if (was.pan && was.blank && !was.moved) search.setFocus(null);
   }
 
-  /** The hand's shiver at the plan's scale where a stroke runs, metres: two pixels there, so it is tidied as drawn at any zoom. */
-  function shiver(points) {
-    const far = points.map(([x, y]) => Math.hypot(x, y)).sort((a, b) => a - b);
-    return 2 * metresPerPixel(far[Math.floor(far.length / 2)] ?? 0, sc);
-  }
+  /** The hand's shiver at the sheet's scale, metres: two pixels, so a stroke is tidied as drawn at any zoom. */
+  const shiver = $derived(2 / sc);
 
   function addCorner(p, here, alt) {
     const now = clicking;
@@ -515,7 +461,7 @@
     clicking = null;
     hover = null;
     if (!now) return;
-    if (now.points.length >= (now.form === 'polygon' ? 3 : 2)) search.addDrawn({ how: 'plan', form: now.form, stroke: now.points, tidy: !alt, tolerance: shiver(now.points) });
+    if (now.points.length >= (now.form === 'polygon' ? 3 : 2)) search.addDrawn({ form: now.form, stroke: now.points, tidy: !alt, tolerance: shiver });
   }
 
   function onDoubleClick(event) {
@@ -553,7 +499,7 @@
     const was = asking;
     asking = null;
     if (!was?.at) return;
-    search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, ...named });
+    search.addDrawn({ form: 'point', stroke: [was.at], kind, ...named });
     field?.focus?.({ preventScroll: true });
   }
 
@@ -562,7 +508,7 @@
     const was = asking;
     asking = null;
     if (!was?.at) return;
-    search.openScript({ query: '', kind: null, onuse: ({ kind, query }) => search.addDrawn({ how: 'plan', form: 'point', stroke: [was.at], kind, query }) });
+    search.openScript({ query: '', kind: null, onuse: ({ kind, query }) => search.addDrawn({ form: 'point', stroke: [was.at], kind, query }) });
   }
 
   /** The picker on a clue asked about closed: the plan takes the keys again. */
@@ -602,6 +548,14 @@
     else if (event.key === '0') fitAgain();
   }
 
+  // a search opened, or started again, is framed whole
+  let framed;
+  $effect(() => {
+    const now = search.sheetKey;
+    if (framed !== undefined && framed !== now) fitAgain();
+    framed = now;
+  });
+
   // a tool put away lets a stroke under way go
   const FORM_OF = { line: 'line', outline: 'polygon' };
   $effect(() => {
@@ -628,7 +582,7 @@
   );
 </script>
 
-<div class="lm-plan dark-surface" role="group" aria-label="The plan: the ground seen from above" bind:clientWidth={outerWidth} bind:clientHeight={outerHeight}>
+<div class="lm-plan dark-surface" role="group" aria-label="The sheet: the ground seen from above" bind:clientWidth={outerWidth} bind:clientHeight={outerHeight}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     bind:this={field}
@@ -638,7 +592,7 @@
     bind:clientHeight={height}
     tabindex="0"
     role="application"
-    aria-label="The ground seen from above, the eye in the middle"
+    aria-label="Draw the ground as seen from above, the camera on it, squares in metres"
     onwheel={onWheel}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
@@ -648,7 +602,7 @@
     onkeydown={onKey}
   >
     {#if width > 0 && height > 0}
-      <svg {width} {height} aria-hidden="true" data-k={sc.k} data-knee={sc.knee}>
+      <svg {width} {height} aria-hidden="true" data-scale={sc}>
         <defs>
           <radialGradient id="lm-plan-glow" cx="50%" cy="50%" r="60%">
             <stop offset="0%" stop-color="rgba(255,255,255,0.05)" />
@@ -666,30 +620,22 @@
           </g>
         {/if}
 
-        <!-- rings at round distances, the near ground stretched -->
-        {#each rings as ring (ring.metres)}
-          <circle class="lm-ring" class:strong={ring.strong} cx={eye.x} cy={eye.y} r={ring.px} />
-        {/each}
+        <!-- the squares, in metres -->
+        <g class="lm-squares">
+          {#each squares.x as line (line.metres)}<line class:strong={line.strong} x1={line.at} x2={line.at} y1="0" y2={height} />{/each}
+          {#each squares.y as line (line.metres)}<line class:strong={line.strong} x1="0" x2={width} y1={line.at} y2={line.at} />{/each}
+        </g>
 
-        <!-- the gauges near the eye, at their true sizes -->
-        {#each gaugesShown as gauge (gauge.id)}
-          {@const label = toPx(gauge.at)}
-          <g class="lm-gauge" data-gauge={gauge.id}>
-            <polygon points={path(gauge.points.map(toPx))} />
-            <text x={label.x} y={label.y} text-anchor="middle">{gauge.label}</text>
-            <title>{gauge.title}</title>
-          </g>
-        {/each}
-
-        <!-- what the photo sees: the lens at both ends of its range, over the rings -->
+        <!-- what the photo sees: the lens at both ends of its range -->
         <path class="lm-fov" d={sector(0, farthest, -fovHalf.max, fovHalf.max)} />
         <path class="lm-fov inner" d={sector(0, farthest, -fovHalf.min, fovHalf.min)} />
         {#each [-fovHalf.max, fovHalf.max] as edge (edge)}
           {@const end = at(edge, farthest)}
           <line class="lm-fov-edge" x1={eye.x} y1={eye.y} x2={end.x} y2={end.y} />
         {/each}
-        {#each ringSays as label (label.metres)}
-          <text class="lm-ring-say" x={label.x} y={label.y} text-anchor={label.anchor}>{label.text}</text>
+        <!-- how far ahead, beside the way the photo faces -->
+        {#each squares.y.filter((line) => line.strong && line.metres > 0 && line.at > 46) as line (line.metres)}
+          <text class="lm-square-say" x={eye.x + 5} y={line.at - 4}>{metresText(line.metres, units)}</text>
         {/each}
 
         <!-- clicked clues: a ray, the band as a piece of ring, the dot -->
@@ -708,12 +654,11 @@
             <line class="lm-ray" x1={eye.x} y1={eye.y} x2={end.x} y2={end.y} />
             <line class="lm-ray-hit" data-clue={one.clue.id} x1={eye.x} y1={eye.y} x2={end.x} y2={end.y} />
             {#if one.extra?.kind === 'polygon'}
-              <polygon class="lm-extra" points={path(warp(one.extra.points, true))} />
+              <polygon class="lm-extra" points={path(one.extra.points.map(toPx))} />
             {:else if one.extra}
-              <polyline class="lm-extra line" points={path(warp(one.extra.points))} />
+              <polyline class="lm-extra line" points={path(one.extra.points.map(toPx))} />
             {/if}
             <g class="lm-dot" class:clamped data-clue={one.clue.id} data-dot="" transform="translate({fmt(shown.x)} {fmt(shown.y)})">
-              {#if one.clue.sure}<circle class="lm-dot-sure" r={on ? 14.5 : 12.5} />{/if}
               <circle class="lm-dot-fill" r={on ? 10.5 : 8.5} />
               <text text-anchor="middle" dy="3.6">{one.n}</text>
             </g>
@@ -723,37 +668,27 @@
           </g>
         {/each}
 
-        <!-- the drawn clue picked: its halo, how loosely it is held -->
-        {#if focused && !focused.click && focused.points.length}
-          <g class="lm-halo" style:--kind={focused.kind?.colour}>
-            {#each haloPieces(focused.points, focused.give) as piece, index (index)}
-              <path d={sector(piece.r0, Math.min(piece.r1, farthest * 1.5), piece.a0, piece.a1)} />
-            {/each}
-          </g>
-        {/if}
-
         <!-- drawn clues -->
         {#each items.filter((one) => !one.click) as one (one.clue.id)}
           {@const on = one.clue.id === search.focus}
           {@const pts = one.points.map(toPx)}
-          {@const course = warp(one.points, one.form === 'polygon')}
-          <g class="lm-shape" class:on class:off={one.clue.off} class:photo={one.clue.how === 'photo'} style:--kind={one.kind?.colour}>
-            {#if one.clue.on_eye && pts.length}
-              {@const nearest = pts.reduce((best, p) => (Math.hypot(p.x - eye.x, p.y - eye.y) < Math.hypot(best.x - eye.x, best.y - eye.y) ? p : best), pts[0])}
+          <g class="lm-shape" class:on class:off={one.clue.off} style:--kind={one.kind?.colour}>
+            {#if one.clue.on_eye && one.points.length > 1}
+              {@const nearest = toPx(nearestOnPath([0, 0], one.points).point)}
               <line class="lm-on-eye" x1={eye.x} y1={eye.y} x2={nearest.x} y2={nearest.y} />
             {/if}
-            {#if one.form === 'line' && one.width / metresPerPixel(Math.min(...one.points.map(([x, y]) => Math.hypot(x, y))), sc) > 3}
+            {#if one.form === 'line' && one.width * sc > 3}
               {@const band = roadBand(one.points, one.width)}
-              {#if band}<polygon class="lm-shape-width" points={path(warp(band.points, true))} />{/if}
+              {#if band}<polygon class="lm-shape-width" points={path(band.points.map(toPx))} />{/if}
             {/if}
             {#if one.form === 'polygon'}
-              <polygon class="lm-shape-body" data-clue={one.clue.id} points={path(course)} />
+              <polygon class="lm-shape-body" data-clue={one.clue.id} points={path(pts)} />
             {:else if one.form === 'line'}
-              <polyline class="lm-shape-body line" data-clue={one.clue.id} points={path(course)} />
-              <polyline class="lm-shape-hit" data-clue={one.clue.id} points={path(course)} />
+              <polyline class="lm-shape-body line" data-clue={one.clue.id} points={path(pts)} />
+              <polyline class="lm-shape-hit" data-clue={one.clue.id} points={path(pts)} />
             {/if}
             {#if pts.length}
-              {@const label = one.form === 'point' ? pts[0] : one.form === 'polygon' ? toPx(centroidOf(one.points)) : pts[Math.floor((pts.length - 1) / 2)]}
+              {@const label = one.form === 'point' ? pts[0] : one.form === 'polygon' ? toPx(centroidOf(one.points)) : toPx(numberAt(one.points))}
               <g class="lm-badge" data-clue={one.clue.id} transform="translate({fmt(label.x)} {fmt(label.y)})">
                 <circle r={one.form === 'point' ? (on ? 10.5 : 8.5) : on ? 9 : 7.5} />
                 <text text-anchor="middle" dy="3.4">{one.n}</text>
@@ -776,18 +711,6 @@
         {#if focused && !focused.click}
           {@const pts = focused.points.map(toPx)}
           <g class="lm-handles" style:--kind={focused.kind?.colour}>
-            {#if handles}
-              <g class="lm-give" data-handle="give-far" transform="translate({fmt(handles.far.x)} {fmt(handles.far.y)})">
-                <circle r="9" class="lm-hit" />
-                <rect x="-4" y="-4" width="8" height="8" transform="rotate(45)" />
-                <title>Drag to hold how far it stands looser or tighter</title>
-              </g>
-              <g class="lm-give" data-handle="give-side" transform="translate({fmt(handles.side.x)} {fmt(handles.side.y)})">
-                <circle r="9" class="lm-hit" />
-                <rect x="-4" y="-4" width="8" height="8" transform="rotate(45)" />
-                <title>Drag to hold its bearing looser or tighter</title>
-              </g>
-            {/if}
             {#if focused.form !== 'point'}
               <!-- corners crowded on screen (a zigzag, a winding track) shrink, so the shape they hold shows through -->
               {@const crowded = pts.some((p, index) => index > 0 && Math.hypot(p.x - pts[index - 1].x, p.y - pts[index - 1].y) < CORNER_ROOM)}
@@ -814,7 +737,7 @@
               <g class="lm-knob" data-handle="turn" transform="translate({fmt(handles.turn.x)} {fmt(handles.turn.y)}) rotate({fmt(handles.bc)})">
                 <circle r="10.5" />
                 <path d="M-5,2.5 A6,6 0 0 1 5,2.5 M5,2.5 L5.6,-1.6 M5,2.5 L1.2,1.4" />
-                <title>Drag to turn it about the eye (← →)</title>
+                <title>Drag to turn it about the camera (← →)</title>
               </g>
             {/if}
           </g>
@@ -822,11 +745,11 @@
 
         <!-- a stroke under way -->
         {#if stroke.length > 1}
-          <polyline class="lm-stroke" points={path(warp(stroke))} />
+          <polyline class="lm-stroke" points={path(stroke.map(toPx))} />
         {/if}
         {#if clicking}
           {@const pts = clicking.points.map(toPx)}
-          <polyline class="lm-stroke" points={path(warp(hover ? [...clicking.points, hover] : clicking.points))} />
+          <polyline class="lm-stroke" points={path((hover ? [...clicking.points, hover] : clicking.points).map(toPx))} />
           {#each pts as p, index (index)}
             <circle class="lm-stroke-corner" class:first={index === 0 && clicking.form === 'polygon'} cx={p.x} cy={p.y} r={index === 0 && clicking.form === 'polygon' ? 5.5 : 3.5} />
           {/each}
@@ -846,20 +769,16 @@
       {#if hint}<p class="lm-plan-hint" role="status">{hint}</p>{/if}
       {#if groundOn}
         <div class="lm-ground-bar" role="group" aria-label="The scale ground">
-          <button type="button" class="lm-ground-move" class:on={movingGround} aria-pressed={movingGround} onclick={() => (movingGround = !movingGround)} title="Drag to move the ground, the wheel turns it: no clue moves">
+          <button type="button" class="lm-ground-move" class:on={movingGround} aria-pressed={movingGround} onclick={() => (movingGround = !movingGround)} title="Drag to move the ground, the wheel turns it: nothing drawn moves">
             <Icon name="hand" size={12} />Move
           </button>
           <button type="button" onclick={() => turnGround(-15)} title="Turn the ground 15° left" aria-label="Turn the ground left"><Icon name="rotateLeft" size={12} /></button>
           <button type="button" onclick={() => turnGround(15)} title="Turn the ground 15° right" aria-label="Turn the ground right"><Icon name="rotateRight" size={12} /></button>
-          <span class="lm-ground-sep"></span>
-          {#each GAUGES as gauge (gauge.id)}
-            <button type="button" class="lm-ground-gauge" class:on={gauges.includes(gauge.id)} aria-pressed={gauges.includes(gauge.id)} onclick={() => toggleGauge(gauge.id)} title={gauge.title}>{gauge.label}</button>
-          {/each}
-          <span class="lm-ground-credit">True scale · a reference only · Esri</span>
+          <span class="lm-ground-credit">To compare sizes only · Esri</span>
         </div>
       {/if}
       <span class="lm-gap"></span>
-      <div class="lm-plan-corner" role="group" aria-label="The plan's frame">
+      <div class="lm-plan-corner" role="group" aria-label="The sheet's frame">
         <button type="button" onclick={() => zoomBy(1 / 1.5)} title="Show farther" aria-label="Zoom out"><Icon name="minus" size={13} /></button>
         <button type="button" onclick={() => zoomBy(1.5)} title="Show closer" aria-label="Zoom in"><Icon name="plus" size={13} /></button>
         <button type="button" class:on={scale === null} aria-pressed={scale === null} onclick={fitAgain} title="Frame what is drawn (0)" aria-label="Frame what is drawn"><Icon name="centre" size={13} /></button>
@@ -869,20 +788,26 @@
           aria-pressed={groundOn}
           disabled={!groundAt && !groundOn}
           onclick={toggleGround}
-          title={groundAt ? 'Lay real ground under the plan at true scale, to size what is drawn' : 'Draw an area first: the ground is read from its middle'}
+          title={groundAt ? 'Lay real imagery under the sheet, to compare sizes' : 'Draw an area first: the ground is read from its middle'}
           aria-label="Scale ground"><Icon name="ruler" size={13} /></button
         >
         {#if onswap}
-          <button type="button" onclick={onswap} title={swapped ? 'Put the photo back on top' : 'Put the plan on top'} aria-label={swapped ? 'Put the photo back on top' : 'Put the plan on top'}><Icon name="swap" size={13} /></button>
+          <button type="button" onclick={onswap} title={swapped ? 'Put the photo back on top' : 'Put the sheet on top'} aria-label={swapped ? 'Put the photo back on top' : 'Put the sheet on top'}><Icon name="swap" size={13} /></button>
         {/if}
       </div>
     </div>
-    {#if !groundOn && !search.clues.length}
-      <p class="lm-plan-empty">Seen from above: draw here too, behind you included.</p>
+    {#if !search.clues.length && !clicking && stroke.length < 2}
+      <p class="lm-plan-empty"><strong>Draw the ground as if you flew over it.</strong> You stand at the arrow, facing up. Start with your road, then what crosses it. Rough distances are fine.</p>
     {/if}
+    <!-- to scale, at the foot of the sheet: things of a known size, and what a square spans -->
+    <div class="lm-scale" aria-hidden="true">
+      {#each gauges as gauge (gauge.id)}
+        <span class="lm-gauge" title={gauge.title}><i style:width="{gauge.w}px" style:height="{gauge.h}px"></i>{gauge.label}</span>
+      {/each}
+      <span class="lm-square-key"><i style:width="{step * sc}px"></i>{metresText(step, units)}</span>
+    </div>
   </div>
 
-  <CameraRow {search} />
   <DrawClueBar {search} {units} onaskkind={askKind} />
 
   {#if asking?.change}
@@ -999,16 +924,6 @@
     opacity: 0.42;
     pointer-events: none;
   }
-  .lm-gauge polygon {
-    fill: rgba(255, 255, 255, 0.04);
-    stroke: rgba(255, 255, 255, 0.55);
-    stroke-width: 1;
-    stroke-dasharray: 3 3;
-  }
-  .lm-gauge text {
-    fill: rgba(255, 255, 255, 0.6);
-    font-size: 10px;
-  }
   .lm-gauge {
     pointer-events: none;
   }
@@ -1047,15 +962,6 @@
     border-color: color-mix(in srgb, var(--accent) 60%, transparent);
     color: #fff;
   }
-  .lm-ground-gauge:not(.on) {
-    color: rgba(255, 255, 255, 0.5);
-  }
-  .lm-ground-sep {
-    width: 1px;
-    height: 16px;
-    margin: 0 2px;
-    background: rgba(255, 255, 255, 0.14);
-  }
   .lm-ground-credit {
     margin-left: auto;
     color: rgba(255, 255, 255, 0.45);
@@ -1073,21 +979,50 @@
     stroke-width: 1;
     pointer-events: none;
   }
-  .lm-ring {
-    fill: none;
-    stroke: rgba(255, 255, 255, 0.08);
+  .lm-squares line {
+    stroke: rgba(255, 255, 255, 0.055);
     stroke-width: 1;
-    stroke-dasharray: 2 4;
     pointer-events: none;
+    shape-rendering: crispEdges;
   }
-  .lm-ring.strong {
+  .lm-squares line.strong {
     stroke: rgba(255, 255, 255, 0.13);
   }
-  .lm-ring-say {
-    fill: rgba(255, 255, 255, 0.42);
+  .lm-square-say {
+    fill: rgba(255, 255, 255, 0.5);
     font-family: var(--font-mono);
     font-size: 10px;
     pointer-events: none;
+  }
+  .lm-scale {
+    position: absolute;
+    left: 12px;
+    bottom: 9px;
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 10px;
+    line-height: 1.2;
+    pointer-events: none;
+  }
+  .lm-scale span {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+  }
+  .lm-gauge i {
+    border: 1px dashed rgba(255, 255, 255, 0.5);
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .lm-square-key {
+    font-family: var(--font-mono);
+  }
+  .lm-square-key i {
+    height: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    border-top: none;
   }
   .lm-wedge {
     fill: var(--kind);
@@ -1155,11 +1090,6 @@
   .lm-clue.none .lm-dot text {
     fill: var(--kind);
   }
-  .lm-dot-sure {
-    fill: none;
-    stroke: var(--kind);
-    stroke-width: 1.5;
-  }
   .lm-dot-say,
   .lm-saying {
     fill: var(--text-1);
@@ -1172,20 +1102,6 @@
   }
   .lm-saying {
     font-size: 11px;
-  }
-  /* the halo: one soft wash, its pieces merged by the group's opacity */
-  .lm-halo {
-    opacity: 0.16;
-    pointer-events: none;
-    animation: lm-fade var(--motion-pop) var(--ease-out);
-  }
-  .lm-halo path {
-    fill: var(--kind);
-  }
-  @keyframes lm-fade {
-    from {
-      opacity: 0;
-    }
   }
   .lm-shape-body {
     fill: color-mix(in srgb, var(--kind) 20%, transparent);
@@ -1295,21 +1211,6 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .lm-give {
-    cursor: grab;
-  }
-  .lm-give rect {
-    fill: #0d1014;
-    stroke: var(--kind);
-    stroke-width: 1.5;
-    opacity: 0.9;
-  }
-  .lm-give:hover rect {
-    fill: var(--kind);
-  }
-  .lm-hit {
-    fill: transparent;
-  }
   .lm-stroke {
     fill: none;
     stroke: var(--accent);
@@ -1344,15 +1245,17 @@
   .lm-plan-empty {
     position: absolute;
     left: 50%;
-    bottom: 16px;
+    top: 38%;
+    width: min(330px, calc(100% - 40px));
     margin: 0;
-    padding: 5px 12px;
-    border-radius: 999px;
-    transform: translateX(-50%);
-    background: rgba(11, 13, 16, 0.7);
+    padding: 10px 14px;
+    border-radius: var(--r-md);
+    transform: translate(-50%, -50%);
+    background: rgba(11, 13, 16, 0.78);
     color: var(--text-2);
-    font-size: var(--fs-xs);
-    white-space: nowrap;
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+    text-align: center;
     pointer-events: none;
   }
 </style>

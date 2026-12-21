@@ -14,8 +14,9 @@
   import Coach from './Coach.svelte';
   import Results from './Results.svelte';
   import { areaText, DIRECTIONS, facingText, toggleFacing } from '../../lib/horizon/find.js';
-  import { BANDS, cluesText, isDrawn, kindOf, roughDistance, whereText } from '../../lib/landmarks/clues.js';
-  import { drawnText, frameWhere } from '../../lib/landmarks/draw.js';
+  import { BANDS, isDrawn, kindOf, roughDistance, whereText } from '../../lib/landmarks/clues.js';
+  import { frameWhere } from '../../lib/landmarks/draw.js';
+  import { placeText } from '../../lib/landmarks/sheetScale.js';
   import { placesText, rarityOf, worthRows } from '../../lib/landmarks/coach.js';
   import { wideTop } from '../../lib/landmarks/explain.js';
   import { forgetCounts } from '../../lib/landmarks/tags.js';
@@ -43,7 +44,9 @@
   const aboveMode = $derived(search.mode === 'above');
   /** A pattern: things that stand together, no camera, no photo needed. */
   const patternMode = $derived(search.mode === 'pattern');
-  const pictureDone = $derived((patternMode || Boolean(search.picture)) && search.items.length > 0);
+  /** A ground photo's plan, drawn on the sheet: searched on a press. */
+  const planMode = $derived(search.mode === 'ground');
+  const pictureDone = $derived((!aboveMode || Boolean(search.picture)) && search.items.length > 0);
   /** What is traced from above, in a line: "2 roads · 1 building · 3 fields". */
   const tracedText = $derived.by(() => {
     const counts = new Map();
@@ -86,15 +89,13 @@
       : clue.how === 'frame'
         ? frameWhere(clue)
         : isDrawn(clue)
-          ? drawnText(clue, search.view, units)
+          ? placeText(clue.shape?.points, units)
           : whereText(clue, search.fov);
   /** What each clue tells once scored, by id: its share of the views it is found in, in words and tone. */
   const worth = $derived(new Map(search.result && !aboveMode ? worthRows(search.result, sent).map((row) => [row.id, row]) : []));
   const offCount = $derived(search.items.filter((one) => one.off).length);
   /** What a clue's eye says when what it shows was cut short (a script at its limit), '' when not. */
   const cutOf = (id) => cutNote(search.featureLayers.find((layer) => layer.ids.includes(id)));
-  /** Whether the lens and the eye's height are said, or left for the search to read. */
-  const cameraKnown = $derived(search.lensKnown && search.camera.eye !== 'unknown');
   /** A share in words, as its hover says it: a count of places, never a probability. */
   const viewsText = (told) => placesText(told.share);
   /** Whether the eight directions show: folded to one line ("Facing: any") until it is pressed. */
@@ -135,21 +136,18 @@
 <div class="lm-steps" bind:clientWidth={stepsWidth} bind:clientHeight={stepsHeight}>
   <ol>
     <li class="lm-step" class:done={pictureDone}>
-      <h3><span class="lm-num">1</span>{patternMode ? 'Pattern' : 'Photo'}</h3>
+      <h3><span class="lm-num">1</span>{patternMode ? 'Pattern' : planMode ? 'Plan' : 'Frame'}</h3>
       {#if patternMode && !search.items.length}
         <p class="lm-say">List what stands together, with how close: no camera needed.</p>
-      {:else if !search.picture && !patternMode}
-        <p class="lm-say">Add the photo first.</p>
+      {:else if !search.picture && aboveMode}
+        <p class="lm-say">Add the frame first.</p>
       {:else if !search.items.length}
-        <p class="lm-say">{aboveMode ? 'Trace the frame’s roads and houses on it: from above, it is a map.' : 'Draw what it shows, on the photo or the plan: the road you stand on first.'}</p>
+        <p class="lm-say">{aboveMode ? 'Trace the frame’s roads and houses on it: from above, it is a map.' : 'Draw the ground on the sheet as if you flew over it: your road first, then what crosses it, the houses, a minaret.'}</p>
       {:else}
         <p class="lm-say">
-          {aboveMode ? `Traced from above: ${tracedText}.` : patternMode ? `${search.items.length} thing${search.items.length === 1 ? '' : 's'}, all within ${radiusText(search.together.radius_m)}` : cluesText(search.clues)}{offCount ? ` · ${offCount} off` : ''}
+          {aboveMode ? `Traced from above: ${tracedText}.` : patternMode ? `${search.items.length} thing${search.items.length === 1 ? '' : 's'}, all within ${radiusText(search.together.radius_m)}` : `${search.clues.length} thing${search.clues.length === 1 ? '' : 's'} on the sheet`}{offCount ? ` · ${offCount} off` : ''}
         </p>
         {#if aboveMode && search.aboveRead.error}<p class="lm-say warn">{search.aboveRead.error}</p>{/if}
-        {#if search.skipped.length}
-          <p class="lm-say warn">{search.skipped.length === 1 ? 'One clue lays nothing on the ground: it is left out of the search and the save.' : `${search.skipped.length} clues lay nothing on the ground: they are left out of the search and the save.`}</p>
-        {/if}
         <ul class="lm-clues" aria-label={aboveMode ? 'What was traced' : patternMode ? 'The things' : 'The clues'}>
           {#each search.items as clue, index (clue.id)}
             {@const kind = kindOf(clue.kind)}
@@ -216,12 +214,12 @@
             </li>
           {/each}
         </ul>
-        {#if !aboveMode}
+        {#if patternMode}
           <!-- while the top tier is too wide, the one hint stands beside the count in Results -->
-          <Coach result={search.result} clues={sent} stale={search.stale} pattern={patternMode} cameraKnown={cameraKnown} hint={!wideTop(search.result)} />
+          <Coach result={search.result} clues={sent} stale={search.stale} hint={!wideTop(search.result)} />
         {/if}
       {/if}
-      {#if search.picture && !aboveMode && !patternMode}
+      {#if planMode}
         <!-- the way the photo faces, folded to one line: any, or the directions ticked -->
         <button
           type="button"
@@ -332,9 +330,9 @@
       <h3>
         <span class="lm-num">4</span>Results
         {#if search.scoring}
-          <span class="lm-busy" role="status">Scoring…</span>
-          {#if search.scoreRunsScripts}
-            <button type="button" class="lm-stop" onclick={() => search.stopScoring()} title="Stop the scripts it runs, and the score with them">Stop</button>
+          <span class="lm-busy" role="status">{planMode ? 'Searching…' : 'Scoring…'}</span>
+          {#if search.scoreRunsScripts || planMode}
+            <button type="button" class="lm-stop" onclick={() => search.stopScoring()} title={planMode ? 'Let this search go' : 'Stop the scripts it runs, and the score with them'}>Stop</button>
           {/if}
         {:else if search.scoreStopped}
           <span class="lm-busy">Stopped</span>
@@ -343,17 +341,30 @@
       {#if !search.ready}
         <p class="lm-say">
           {search.loading && search.result
-            ? 'The map data is loading: the score follows once it is in.'
+            ? planMode
+              ? 'The map data is loading.'
+              : 'The map data is loading: the score follows once it is in.'
             : search.result
-              ? 'Scored on data no longer loaded: load it to score again.'
+              ? planMode
+                ? 'Searched on data no longer loaded: load it to search again.'
+                : 'Scored on data no longer loaded: load it to score again.'
               : patternMode
                 ? 'Load the map data to search for the things.'
-                : 'Load the map data to score the clues.'}
+                : planMode
+                  ? 'Load the map data, then search for your plan.'
+                  : 'Load the map data to score the clues.'}
         </p>
       {:else if !search.items.length}
-        <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : patternMode ? 'Add a thing to search for.' : 'Add a clue to score.'}</p>
+        <p class="lm-say">{aboveMode ? 'Trace something on the frame to search.' : patternMode ? 'Add a thing to search for.' : 'Draw something on the sheet to search.'}</p>
       {:else if aboveMode && !search.aboveRead.scale}
         <p class="lm-say">{search.aboveRead.error || 'Say the drone’s height, or trace a house or a road’s width.'}</p>
+      {:else if planMode}
+        <div class="lm-acts">
+          <button type="button" class="btn btn-sm" class:btn-primary={!search.result || search.stale} disabled={search.scoring || (Boolean(search.result) && !search.stale)} onclick={() => search.searchPlan()} title="Find where your plan lies on the map: some seconds, longer for a big area">
+            <Icon name="search" size={13} />{search.result ? 'Search again' : 'Search'}
+          </button>
+          {#if search.result && search.stale}<span class="lm-say quiet">Changed since this search.</span>{/if}
+        </div>
       {:else if !search.result && !search.error}
         <p class="lm-say quiet">{aboveMode || patternMode ? 'Searching the area…' : 'Scoring the clues…'}</p>
       {/if}
@@ -369,9 +380,6 @@
             {onlookcloser}
             weaker={search.weaker}
             onweaker={(on) => search.setWeaker(on)}
-            onusefitted={(read) => search.useFitted(read)}
-            {cameraKnown}
-            searched={search.searched}
           />
         </div>
       {/if}

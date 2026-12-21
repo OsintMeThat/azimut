@@ -52,7 +52,7 @@
     frameBounds,
     frameLayer,
     keyAction,
-    lookBody,
+    lookBodies,
     matchLine,
     progressLine,
     question,
@@ -101,12 +101,12 @@
   /** Whether the sheet looks from above, or at a pattern's places, as it was opened. */
   const above = untrack(() => mode === 'above');
   const pattern = untrack(() => mode === 'pattern');
-  const ask = above || pattern ? { body: null, asked: [] } : lookBody(opened.spots, opened.clues);
+  const asks = above || pattern ? [] : lookBodies(opened.spots, opened.clues);
 
   let cards = $state.raw(untrack(() => (above ? aboveCards(opened.spots) : pattern ? togetherCards(opened.spots, opened.clues) : [])));
   let leftOut = $state.raw([]);
   let more = $state(0);
-  let loading = $state(Boolean(ask.body));
+  let loading = $state(asks.length > 0);
   let failed = $state('');
   let cursor = $state(untrack(() => firstOpen(cards.map((card) => answerOf(checks, opened.spots[card.at], card.clue)))));
   /** From above: the frame's picture once loaded, how much of it shows, whether it shows (B), each match. */
@@ -153,17 +153,17 @@
       };
       picture.src = frameUrl;
     }
-    if (!ask.body) {
+    if (!asks.length) {
       return () => {
         gone = true;
       };
     }
-    load(ask.body)
-      .then((answer) => {
+    Promise.all(asks.map((ask) => load(ask.body)))
+      .then((answers) => {
         if (gone) return;
-        cards = readCards(answer, ask.asked);
-        leftOut = answer?.left_out ?? [];
-        more = Number(answer?.more) || 0;
+        cards = answers.flatMap((answer, index) => readCards(answer, asks[index].asked));
+        leftOut = answers.flatMap((answer, index) => (answer?.left_out ?? []).map((one) => ({ ...one, at: asks[index].asked[one.spot] })));
+        more = answers.reduce((total, answer) => total + (Number(answer?.more) || 0), 0);
         cursor = firstOpen(cards.map((card) => answerOf(checks, opened.spots[card.at], card.clue)));
       })
       .catch((err) => {
@@ -391,7 +391,7 @@
       {#if leftOut.length}
         <ul class="lc-left">
           {#each leftOut as one, index (index)}
-            <li>Spot {rank(ask.asked[one.spot])}, {nameOf(one.clue, opened.clues)}: {one.why}</li>
+            <li>Spot {rank(one.at)}, {nameOf(one.clue, opened.clues)}: {one.why}</li>
           {/each}
         </ul>
       {/if}

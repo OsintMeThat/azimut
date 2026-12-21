@@ -1,16 +1,16 @@
 /**
- * What a photo shows, as the analyst clicks or draws it, turned into what Landmarks searches with.
+ * What a photo shows, as the analyst says it, turned into what Landmarks searches with.
  *
- * A clue is one thing the photo shows (a road, a church, a wood), given one of three ways (`how`):
+ * A clue is one thing the photo shows (a road, a church, a wood), given one of two ways (`how`):
  *
- * - **click**: a point clicked on the photo gives a bearing through the lens, rectilinear as Find reads
- *   a click (`lib/horizon/find.js` `photoOffset`), relative to the photo's centre line and positive to
- *   the right. The lens is rarely known, so the bearing is read at both ends of the lens the zoom words
- *   leave and the clue is searched across that spread (`slack`); how far it stands is a band (near, mid,
- *   far) or a measured distance. A thing off the frame gives a side instead (left, behind, right).
- * - **photo** and **plan**: a shape drawn on the photo or on the plan, anywhere round the eye. Those are
- *   `lib/landmarks/draw.js`'s, over the sketch geometry (`lib/landmarks/sketch/`), which reads this
- *   module's constants: this one never imports them back.
+ * - **plan**: a shape drawn on the sheet, anywhere round the eye, in metres. Those are `lib/landmarks/draw.js`'s,
+ *   over the sketch geometry (`lib/landmarks/sketch/`), which reads this module's constants: this one never
+ *   imports them back.
+ * - **click**: a point clicked on the photo gives a bearing through the lens, rectilinear as Find reads a click
+ *   (`lib/horizon/find.js` `photoOffset`), relative to the photo's centre line and positive to the right. The
+ *   bearing is read at both ends of the lens the photo may have, and the clue is searched across that spread
+ *   (`slack`); how far it stands is a band (near, mid, far) or a measured distance. A thing off the frame
+ *   gives a side instead (left, behind, right).
  *
  * A panorama Azimut stitched is read as Find reads one: the same degrees per pixel all along, across
  * the span its stitch says, give or take a fifth (`lib/horizon/hints.js` `STITCHED_GIVE`).
@@ -19,7 +19,7 @@
  */
 import { formatDistance } from '../measure.js';
 import { photoOffset } from '../horizon/find.js';
-import { STITCHED_GIVE, ZOOMS, zoomWithin } from '../horizon/hints.js';
+import { STITCHED_GIVE, zoomWithin } from '../horizon/hints.js';
 
 const RAD = Math.PI / 180;
 
@@ -152,28 +152,6 @@ export const SIDE_SLACK = 3;
 export const CLICK_SLACK = 1;
 /** A lens the file says is held this share either way: a crop or a stabilised frame moves it a little. */
 export const FILE_LENS_GIVE = 0.02;
-/**
- * A lens the search read and the analyst took is held this share either way: it was read among lenses tried
- * 15° apart (`LENS_TRIES`), so half a step either way, a true 78° read as 70° still inside.
- */
-export const READ_LENS_GIVE = 0.11;
-/**
- * What the search tries while the lens or the eye's height is unsaid, degrees across and metres
- * (engine/landmarks/score.py `LENS_TRIES`, `HEIGHT_TRIES`): a copy, pinned to the shared fixture
- * tests/fixtures/landmarks_lens_tries.json by a test, as score.py is by pytest.
- */
-export const LENS_TRIES = [55, 70, 85, 100];
-export const HEIGHT_TRIES = [1.6, 2.5, 8];
-/** A lens's degrees as Find's zoom word says it, "×1", the word whose range's middle lies nearest. */
-export function zoomWord(degrees) {
-  const holding = ZOOMS.filter((zoom) => degrees >= zoom.within[0] && degrees <= zoom.within[1]);
-  const middle = (zoom) => Math.abs(degrees - (zoom.within[0] + zoom.within[1]) / 2);
-  const best = (holding.length ? holding : ZOOMS).reduce((a, b) => (middle(b) < middle(a) ? b : a));
-  return best.label;
-}
-
-/** The lenses a search may read, degrees across. */
-export const READ_LENS = [1, 179];
 /** The most clues a search takes (api/landmarks.py caps it). */
 export const MAX_CLUES = 30;
 /** The most points a drawn shape keeps (api/landmarks.py caps it). */
@@ -201,18 +179,20 @@ export function fileLens(facts, fileFov = null) {
 }
 
 /**
- * The lenses the photo may have been taken with, as degrees across its width, and how it maps them:
- * what the file says (`file`, from `fileLens`) when the analyst keeps it, else the lens the search read
- * and the analyst took (`read`, degrees), else what the zoom words ticked leave (any lens when none is,
- * the lens unknown), through a rectilinear lens.
+ * The lenses the photo may have been taken with, as degrees across its width, and how it maps them, from what
+ * its file says (`fileLens`): the span or the focal, give or take a little.
  */
-export function fovRange({ zoom = [], file = false, read = null } = {}, { aspect = 16 / 9, file: said = null } = {}) {
-  if (file && said?.projection === 'panorama') {
-    return { min: round(said.fov * (1 - STITCHED_GIVE), 2), max: round(Math.min(360, said.fov * (1 + STITCHED_GIVE)), 2), projection: 'panorama' };
-  }
-  if (file && said?.fov > 0) return { min: round(said.fov * (1 - FILE_LENS_GIVE), 2), max: round(said.fov * (1 + FILE_LENS_GIVE), 2), projection: 'camera' };
-  if (!file && read > 0) return { min: round(read * (1 - READ_LENS_GIVE), 2), max: round(Math.min(READ_LENS[1], read * (1 + READ_LENS_GIVE)), 2), projection: 'camera' };
-  const [min, max] = zoomWithin(zoom, aspect);
+export function fovRange(said) {
+  const give = said.projection === 'panorama' ? STITCHED_GIVE : FILE_LENS_GIVE;
+  return { min: round(said.fov * (1 - give), 2), max: round(Math.min(360, said.fov * (1 + give)), 2), projection: said.projection };
+}
+
+/**
+ * The lens a photo whose file says none is read through: a phone's, at the picture's own shape (narrower across
+ * for a portrait). It only says which way a point stands, never how far.
+ */
+export function phoneLens(aspect) {
+  const [min, max] = zoomWithin(['normal'], aspect);
   return { min, max, projection: 'camera' };
 }
 

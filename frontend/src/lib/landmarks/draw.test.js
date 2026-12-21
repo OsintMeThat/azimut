@@ -8,7 +8,6 @@ import {
   retraced,
   snappedTo,
   unfound,
-  cleanCamera,
   DEFAULT_ABOVE,
   elementJson,
   elementText,
@@ -19,49 +18,24 @@ import {
   newElement,
   clueJson,
   cluesFromJson,
-  DEFAULT_CAMERA,
   drawnFromJson,
-  drawnText,
-  floorOf,
-  GIVE,
-  giveSent,
-  haloPieces,
-  cleanFitted,
-  EYES,
-  eyeFor,
-  fittedEyeText,
-  fittedFor,
-  fittedLensText,
   newDrawn,
   redrawn,
-  ringText,
-  shapeOf,
   strokeForm,
   toolForKey,
   TOOLS,
-  viewOf,
 } from './draw.js';
-import { fovRange, LENS_TRIES, READ_LENS_GIVE, zoomWord } from './clues.js';
+import { GIVE } from './sketch/edit.js';
+import { phoneLens } from './clues.js';
 
-const ANY = fovRange({ zoom: [] });
-const ONE = fovRange({ zoom: ['normal'] });
-const view = (camera = DEFAULT_CAMERA, fov = ONE) => viewOf({ camera, fov, aspect: 16 / 9 });
-/** A road drawn up the middle of the photo, from its foot toward a level horizon. */
-const ROAD = [
-  [0.5, 0.96],
-  [0.5, 0.8],
-  [0.5, 0.66],
-  [0.5, 0.58],
-];
-const far = (points) => Math.max(...points.map(([x, y]) => Math.hypot(x, y)));
+const LENS = phoneLens(16 / 9);
 
 describe('the tools', () => {
-  it('are put out by their key, the horizon for the photo alone', () => {
+  it('are put out by their key', () => {
     expect(TOOLS.map((tool) => tool.key)).toEqual(['P', 'L', 'O', 'H']);
     expect(toolForKey('l')).toBe('line');
     expect(toolForKey('O')).toBe('outline');
     expect(toolForKey('x')).toBeNull();
-    expect(TOOLS.filter((tool) => tool.photo).map((tool) => tool.id)).toEqual(['horizon']);
   });
 
   it('read a stroke for its form: a line closing on itself is an outline, an outline asked stays one', () => {
@@ -72,93 +46,10 @@ describe('the tools', () => {
   });
 });
 
-describe('the camera', () => {
-  it('keeps where the eye stood, a drone’s height typed, the horizon cleaned', () => {
-    expect(DEFAULT_CAMERA).toEqual({ horizon: null, eye_height_m: 1.6, eye: 'standing' });
-    expect(cleanCamera({ eye: 'roof' }).eye_height_m).toBe(8);
-    expect(cleanCamera({ eye: 'drone', eye_height_m: 120 })).toMatchObject({ eye: 'drone', eye_height_m: 120 });
-    expect(cleanCamera({ eye: 'drone' }).eye_height_m).toBe(50);
-    expect(cleanCamera({ eye: 'balloon' }).eye).toBe('standing');
-    expect(cleanCamera({ horizon: { v: 0.42, roll: 3 } }).horizon).toMatchObject({ v: 0.42, roll: 3 });
-    expect(cleanCamera({ horizon: { v: 'x' } }).horizon).toBeNull();
-  });
-});
-
-describe('a clue drawn on the photo', () => {
-  it('lands on the ground ahead, taken for a road, stood on when it runs out of the photo’s foot', () => {
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: ROAD, view: view() });
-    expect(clue).toMatchObject({ id: 'c1', kind: 'road', how: 'photo', form: 'line', smart: true, on_eye: true, mapped: 'auto' });
-    const shape = shapeOf(clue, view());
-    expect(shape.kind).toBe('line');
-    // straight ahead, from a few metres out
-    for (const [x] of shape.points) expect(Math.abs(x)).toBeLessThan(1);
-    expect(Math.min(...shape.points.map(([, y]) => y))).toBeLessThan(8);
-    expect(far(shape.points)).toBeGreaterThan(15);
-  });
-
-  it('follows the eye’s height: from a roof every distance is five times a standing one', () => {
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: ROAD, view: view() });
-    const standing = far(shapeOf(clue, view()).points);
-    const roof = far(shapeOf(clue, view(cleanCamera({ eye: 'roof' }))).points);
-    expect(roof / standing).toBeCloseTo(5, 0);
-  });
-
-  it('follows the horizon: drawn higher, the same trace stands nearer', () => {
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: ROAD, view: view() });
-    const level = far(shapeOf(clue, view()).points);
-    const higher = far(shapeOf(clue, view(cleanCamera({ horizon: { v: 0.4, roll: 0 } }))).points);
-    expect(higher).toBeLessThan(level);
-  });
-
-  it('says nothing of the ground when all of it stands over the horizon', () => {
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: [[0.2, 0.3], [0.6, 0.25]], view: view() });
-    expect(shapeOf(clue, view())).toBeNull();
-    expect(clueJson(clue, ONE, view())).toBeNull();
-    expect(drawnText(clue, view())).toBe('nothing of it on the ground');
-  });
-
-  it('is held at least as loosely as the photo leaves it, and kept with the analyst’s own give', () => {
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: [[0.9, 0.95], [0.8, 0.7]], view: view(DEFAULT_CAMERA, ANY) });
-    const floor = floorOf(clue, view(DEFAULT_CAMERA, ANY));
-    expect(floor.angle).toBeGreaterThan(GIVE.angle);
-    const sent = clueJson(clue, ANY, view(DEFAULT_CAMERA, ANY));
-    expect(sent.give.angle).toBeCloseTo(Math.min(45, floor.angle), 1);
-    expect(sent).toMatchObject({ how: 'photo', bearing: null, side: null, click: null });
-    expect(sent.trace.photo.length).toBeGreaterThanOrEqual(2);
-    // a lens picked tightens it
-    expect(clueJson(clue, ONE, view()).give.angle).toBeLessThan(sent.give.angle);
-    expect(clueJson(clue, ANY, view(DEFAULT_CAMERA, ANY), { kept: true }).give).toEqual(GIVE);
-    // the analyst may hold it looser than the photo does
-    expect(giveSent({ ...GIVE, angle: 40 }, floor).angle).toBe(40);
-  });
-
-  it('is tidied, or kept as drawn while its stroke is here', () => {
-    const wobbly = [[0.3, 0.95], [0.33, 0.85], [0.345, 0.8], [0.37, 0.72], [0.38, 0.66], [0.4, 0.6]];
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: wobbly, view: view() });
-    const raw = redrawn(clue, false);
-    expect(raw.smart).toBe(false);
-    expect(raw.trace.photo.length).toBeGreaterThanOrEqual(clue.trace.photo.length);
-    expect(redrawn(raw, true).trace).toEqual(clue.trace);
-  });
-
-  it('comes back from a save still following the photo, or held where it was kept once moved', () => {
-    const v = view();
-    const clue = newDrawn([], { how: 'photo', form: 'line', stroke: ROAD, view: v });
-    const kept = clueJson(clue, ONE, v, { kept: true });
-    const back = drawnFromJson(kept, v);
-    expect(back).toMatchObject({ how: 'photo', form: 'line', smart: true, raw: null });
-    expect(back.trace.photo).toEqual(clue.trace.photo);
-    const moved = { ...kept, shape: { ...kept.shape, points: kept.shape.points.map(([x, y]) => [x + 30, y]) } };
-    const held = drawnFromJson(moved, v);
-    expect(held).toMatchObject({ how: 'plan', trace: null });
-    expect(held.shape.points[0][0]).toBeCloseTo(kept.shape.points[0][0] + 30, 1);
-  });
-});
-
-describe('a clue drawn on the plan', () => {
+describe('a clue drawn on the sheet', () => {
   it('is squared when it is a building, and stands where it was drawn, behind included', () => {
     const wobbly = [[-10, -60], [9, -61], [11, -40], [-9, -39], [-10, -58]];
-    const clue = newDrawn([], { how: 'plan', form: 'polygon', stroke: wobbly });
+    const clue = newDrawn([], { form: 'polygon', stroke: wobbly });
     expect(clue).toMatchObject({ kind: 'buildings', how: 'plan', trace: null });
     expect(clue.shape.points).toHaveLength(4);
     const [a, b, c] = clue.shape.points;
@@ -167,12 +58,27 @@ describe('a clue drawn on the plan', () => {
     expect(Math.abs(dot) / (Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(c[0] - b[0], c[1] - b[1]))).toBeLessThan(0.01);
     // behind the eye
     for (const [, y] of clue.shape.points) expect(y).toBeLessThan(-30);
-    expect(clueJson(clue, ONE, null)).toMatchObject({ how: 'plan', shape: { kind: 'polygon' }, give: GIVE, trace: null });
+    expect(clueJson(clue, LENS)).toMatchObject({ how: 'plan', shape: { kind: 'polygon' }, give: GIVE, trace: null });
   });
 
   it('takes a point where it is clicked, of the kind said', () => {
-    const clue = newDrawn([{ id: 'c4' }], { how: 'plan', form: 'point', stroke: [[120, -300]], kind: 'tower' });
+    const clue = newDrawn([{ id: 'c4' }], { form: 'point', stroke: [[120, -300]], kind: 'tower' });
     expect(clue).toMatchObject({ id: 'c5', kind: 'tower', shape: { kind: 'point', points: [[120, -300]] } });
+  });
+
+  it('is a road stood on when its line runs under the eye, tidied or as drawn while its stroke is here', () => {
+    const wobbly = Array.from({ length: 60 }, (_, i) => [Math.sin(i) * 0.6, i * 3 - 30]);
+    const road = newDrawn([], { form: 'line', stroke: wobbly });
+    expect(road).toMatchObject({ kind: 'road', form: 'line', smart: true, on_eye: true, shape: { kind: 'line', width: 7 } });
+    const raw = redrawn(road, false);
+    expect(raw.smart).toBe(false);
+    expect(raw.shape.points.length).toBeGreaterThan(road.shape.points.length);
+    expect(redrawn(raw, true).shape).toEqual(road.shape);
+    // opened again, its stroke is gone: nothing to draw it again from
+    const back = drawnFromJson(clueJson(road, LENS));
+    expect(back).toMatchObject({ how: 'plan', form: 'line', raw: null, trace: null, shape: road.shape });
+    expect(redrawn(back, false)).toBe(back);
+    expect(newDrawn([], { form: 'line', stroke: [[40, 0], [40, 90]] }).on_eye).toBe(false);
   });
 });
 
@@ -183,7 +89,7 @@ describe('a search read back', () => {
       { id: 'c2', kind: 'buildings', bearing: -3, slack: 4, side: null, band: 'near', distance_m: 180, seen: true, sure: false, shape: { kind: 'polygon', points: [[0, 170], [20, 170], [20, 190]] }, click: { u: 0.45, v: 0.6 } },
       { kind: 'castle', click: { u: 0.5 } },
     ];
-    const back = cluesFromJson(v1, view());
+    const back = cluesFromJson(v1);
     expect(back.map((clue) => [clue.id, clue.how, clue.kind])).toEqual([
       ['c1', 'click', 'tower'],
       ['c2', 'click', 'buildings'],
@@ -192,67 +98,12 @@ describe('a search read back', () => {
   });
 
   it('gives each clue an id of its own', () => {
-    const back = cluesFromJson(
-      [
-        { id: 'c1', kind: 'road', click: { u: 0.1, v: 0.1 } },
-        { id: 'c1', kind: 'rail', click: { u: 0.2, v: 0.2 } },
-        { id: 'c3', kind: 'tower', how: 'plan', shape: { kind: 'point', points: [[10, 10]] } },
-      ],
-      view()
-    );
+    const back = cluesFromJson([
+      { id: 'c1', kind: 'road', click: { u: 0.1, v: 0.1 } },
+      { id: 'c1', kind: 'rail', click: { u: 0.2, v: 0.2 } },
+      { id: 'c3', kind: 'tower', how: 'plan', shape: { kind: 'point', points: [[10, 10]] } },
+    ]);
     expect(back.map((clue) => clue.id)).toEqual(['c1', 'c2', 'c3']);
-  });
-});
-
-describe('the plan’s marks', () => {
-  it('draws a give as ring pieces about each sample, never tighter than its metres', () => {
-    const pieces = haloPieces([[0, 100]], { distance: 2, angle: 10, metres: 15 });
-    expect(pieces).toHaveLength(1);
-    expect(pieces[0]).toMatchObject({ r0: 50, r1: 200, a0: -10, a1: 10 });
-    // near the eye, the metres say more than the angle
-    const near = haloPieces([[0, 20]], { distance: 1.1, angle: 2, metres: 15 })[0];
-    expect(near.r1).toBeCloseTo(35);
-    expect(near.a1).toBeGreaterThan(30);
-    expect(haloPieces([[0, 0], [0, 100]], GIVE).length).toBeGreaterThan(10);
-  });
-
-  it('says a ring’s distance shortly', () => {
-    expect(ringText(50)).toBe('50 m');
-    expect(ringText(2000)).toBe('2 km');
-    expect(ringText(1500)).toBe('1.5 km');
-  });
-
-  it('names the cameras an analyst knows, Street View with its wide lens, and a height unknown', () => {
-    expect(EYES.map((eye) => eye.label)).toEqual(['Phone', 'Street View', 'Roof', 'Drone', 'Unknown height']);
-    expect(EYES.find((eye) => eye.id === 'vehicle').lens).toEqual(['wide']);
-    // a height unknown is read at a phone's until the search says
-    expect(cleanCamera({ eye: 'unknown' })).toMatchObject({ eye: 'unknown', eye_height_m: 1.6 });
-  });
-
-  it('reads what the search read of the camera, and the camera a height stands for', () => {
-    expect(cleanFitted({ fov_deg: 74.6, eye_height_m: 2.46 })).toEqual({ fov_deg: 75, eye_height_m: 2.5 });
-    expect(cleanFitted({ fov_deg: 400 })).toBeNull();
-    expect(cleanFitted(null)).toBeNull();
-    expect(fittedLensText({ fov_deg: 75 })).toBe("Lens: about 75°, a phone's ×1");
-    expect(fittedLensText({ fov_deg: 100 })).toBe("Lens: about 100°, a phone's ×0.5");
-    expect(fittedEyeText({ eye_height_m: 2.5 })).toBe('Height: about 2.5 m');
-    // the engine's own sentence rides along: whether other lenses fit about as well there
-    const says = 'Read through a lens about 70° wide, the eye about 2.5 m up: others fit about as well here, this one a little better.';
-    expect(cleanFitted({ fov_deg: 70, eye_height_m: 2.5, says })).toEqual({ fov_deg: 70, eye_height_m: 2.5, says });
-    expect(fittedFor({ fov_deg: 70, eye_height_m: 2.5, says }, { lens: true, eye: false })).toEqual({ fov_deg: 70, says });
-    expect(eyeFor(2.3)).toEqual({ eye: 'vehicle', metres: null });
-    expect(eyeFor(1.5)).toEqual({ eye: 'standing', metres: null });
-    expect(eyeFor(9)).toEqual({ eye: 'roof', metres: null });
-    // no camera that high: the height typed, on the chip that takes any
-    expect(eyeFor(40)).toEqual({ eye: 'drone', metres: 40 });
-    expect(eyeFor(4.1)).toEqual({ eye: 'drone', metres: 4.1 });
-  });
-
-  it('says only what the search was let try: a lens it was given back is no reading', () => {
-    const read = { fov_deg: 100, eye_height_m: 2.4 };
-    expect(fittedFor(read, { lens: false, eye: true })).toEqual({ eye_height_m: 2.4 });
-    expect(fittedFor(read, { lens: true, eye: false })).toEqual({ fov_deg: 100 });
-    expect(fittedFor(read, { lens: false, eye: false })).toBeNull();
   });
 });
 
@@ -421,17 +272,6 @@ describe('from above', () => {
     const house = { form: 'polygon', trace: { photo: [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]] } };
     expect(frameWhere(house)).toBe('in the top left');
     expect(frameWhere({ form: 'line', trace: { photo: [] } })).toBe('');
-  });
-});
-
-describe('a lens read by the search', () => {
-  it('is held half a try either way, a true 78° read as 70° still about inside', () => {
-    const read = fovRange({ read: 70 });
-    expect(read.max).toBeGreaterThanOrEqual(70 + 7.5);
-    expect(read.min).toBeLessThanOrEqual(70 - 7.5);
-    expect(READ_LENS_GIVE).toBeCloseTo(0.11, 2);
-    // the tries, said in a phone's words
-    expect(LENS_TRIES.map(zoomWord)).toEqual(['×1', '×1', '×0.5', '×0.5']);
   });
 });
 

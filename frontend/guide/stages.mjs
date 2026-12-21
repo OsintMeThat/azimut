@@ -6890,8 +6890,9 @@ const FIND_STAGES = [
 ];
 
 /**
- * Landmarks on the channel photo: the bridge's road, the water and the quay's buildings marked,
- * and the area drawn round the port. Taken last, since the search it opens is kept in the case.
+ * Landmarks on the channel photo: what it shows drawn from memory as seen from above, the bridge,
+ * the channel, the terminal on the quay and the tanks across, its distances a hand's (about a third
+ * too near), and the area drawn round the port. Taken last, since the search it opens is kept in the case.
  */
 const LANDMARKS_STAGE = {
   shot: 'landmarks',
@@ -6900,16 +6901,16 @@ const LANDMARKS_STAGE = {
   settle: 12_000,
   crop: 'full',
   async run({ go, page, demo }) {
-    const clue = (id, kind, u, v, band) => ({ id, kind, bearing: (u - 0.5) * 30, slack: 2, band, click: { u, v } });
+    // metres from the camera: right, then ahead
+    const drawn = (id, kind, form, points) => ({ id, kind, how: 'plan', shape: { kind: form, points } });
     const search = {
       title: 'Main Channel',
       picture: { path: demo.photo, kind: 'image', title: 'bridge_channel' },
-      lens: { fov: { min: 25, max: 35 } },
-      camera: { eye_height_m: 30, eye: 'roof' },
       clues: [
-        clue('c1', 'road', 0.3, 0.355, 'mid'),
-        clue('c2', 'water', 0.56, 0.72, 'near'),
-        clue('c3', 'buildings', 0.17, 0.73, 'near'),
+        drawn('c1', 'road', 'line', [[-290, 660], [90, 900], [300, 1030]]),
+        drawn('c2', 'water', 'polygon', [[-300, 190], [20, 110], [280, 80], [350, 300], [200, 520], [130, 870], [-50, 760], [-90, 500], [-330, 430]]),
+        drawn('c3', 'buildings', 'polygon', [[-190, 60], [-90, 95], [-105, 140], [-205, 105]]),
+        drawn('c4', 'buildings', 'polygon', [[-330, 480], [-190, 510], [-205, 580], [-345, 550]]),
       ],
       area: [[33.735, -118.292], [33.755, -118.292], [33.755, -118.262], [33.735, -118.262]],
     };

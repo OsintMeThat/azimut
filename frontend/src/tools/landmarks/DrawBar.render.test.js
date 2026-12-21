@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** The bar over the photo and the plan: where it was taken from, the tools, the magnet, undo and redo. */
+/** The bar over the photo and its plan: what to search by, what the picture is, the tools, the magnet, undo and redo. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DrawBar from './DrawBar.svelte';
@@ -24,6 +24,11 @@ const withPhoto = (api = fakeApi()) => {
   state.setPicture({ path: 'media/street.jpg', kind: 'image', title: 'street.jpg' }, 'c1');
   return state;
 };
+const withFrame = (api = fakeApi()) => {
+  const state = withPhoto(api);
+  state.setMode('above');
+  return state;
+};
 const labels = (root, group) => [...root.querySelectorAll(`[aria-label="${group}"] button`)].map((b) => b.getAttribute('aria-label'));
 const byLabel = (root, label) => root.querySelector(`[aria-label="${label}"]`);
 const landed = async () => {
@@ -41,22 +46,23 @@ afterEach(() => {
 });
 
 describe('the drawing bar', () => {
-  it('says where the photo was taken from, the tools for both the photo and the plan, the magnet, undo and redo', () => {
+  it('asks what to search by, then what the picture is, its tools, undo and redo', () => {
     const root = bar(withPhoto());
     expect(root.querySelector('[role="toolbar"]').getAttribute('aria-label')).toBe('Draw on the photo and the plan');
-    expect(labels(root, 'Where it was taken from')).toEqual(['From the ground', 'From above', 'Pattern']);
-    expect([...root.querySelectorAll('[aria-label="Where it was taken from"] button')].map((b) => b.textContent.trim())).toEqual(['Ground', 'Above', 'Pattern']);
-    expect(labels(root, 'Tools')).toEqual(['Point', 'Line', 'Outline', 'Horizon']);
+    expect(labels(root, 'What to search by')).toEqual(['From above', 'Pattern']);
+    expect(byLabel(root, 'From above').getAttribute('aria-pressed')).toBe('true');
+    expect(labels(root, 'What the picture is')).toEqual(['Ground photo', 'Drone frame']);
+    expect(byLabel(root, 'Ground photo').getAttribute('aria-pressed')).toBe('true');
+    // a plan drawn from memory has no horizon to draw, and nothing in the picture to snap to
+    expect(labels(root, 'Tools')).toEqual(['Point', 'Line', 'Outline']);
+    expect(byLabel(root, 'Snap to the edges in the picture')).toBeNull();
     expect(byLabel(root, 'Line').getAttribute('aria-pressed')).toBe('true');
     expect(byLabel(root, 'Line').getAttribute('title')).toBe('Draw along a road, a track or a rail (L)');
-    expect(byLabel(root, 'Snap to the edges in the picture').getAttribute('aria-pressed')).toBe('true');
     expect(byLabel(root, 'Undo').disabled).toBe(true);
     expect(byLabel(root, 'Redo').disabled).toBe(true);
-    // no smart drawing switch: a stroke is tidied, its card gives it back as drawn
-    expect(byLabel(root, 'Smart drawing')).toBeNull();
   });
 
-  it('puts a tool out and away, and the mode switched', () => {
+  it('puts a tool out and away, and says the picture is a drone’s', () => {
     const state = withPhoto();
     const root = bar(state);
     byLabel(root, 'Outline').click();
@@ -65,7 +71,7 @@ describe('the drawing bar', () => {
     byLabel(root, 'Outline').click();
     flushSync();
     expect(state.tool).toBeNull();
-    byLabel(root, 'From above').click();
+    byLabel(root, 'Drone frame').click();
     flushSync();
     expect(state.mode).toBe('above');
     // from above, nothing stands alone to click
@@ -73,13 +79,14 @@ describe('the drawing bar', () => {
   });
 
   it('turns the magnet, and keeps it off for a file the case does not hold', () => {
-    const state = withPhoto();
+    const state = withFrame();
     const root = bar(state);
     byLabel(root, 'Snap to the edges in the picture').click();
     flushSync();
     expect(state.magnet).toBe(false);
     const local = createLandmarksState({ api: fakeApi(), dropUrl: () => {} });
     local.setPicture({ url: 'blob:here', kind: 'image', title: 'here.jpg' }, null);
+    local.setMode('above');
     const alone = bar(local, { caseId: null });
     const off = byLabel(alone, 'Snap to the edges in the picture');
     expect(off.disabled).toBe(true);
@@ -99,21 +106,30 @@ describe('the drawing bar', () => {
     expect(state.clues).toHaveLength(1);
   });
 
-  it('waits for a photo before any tool, a pattern needing none, and goes back from a pattern with no photo', () => {
+  it('draws on the sheet with no photo, a drone’s frame waiting for its picture, and goes back from a pattern to the one before', () => {
     const state = createLandmarksState({ api: fakeApi() });
     const root = bar(state);
-    expect([...root.querySelectorAll('[aria-label="Tools"] button')].every((b) => b.disabled)).toBe(true);
+    const shut = () => [...root.querySelectorAll('[aria-label="Tools"] button')].map((b) => b.disabled);
+    expect(shut()).toEqual([false, false, false]);
+    byLabel(root, 'Drone frame').click();
+    flushSync();
+    expect(shut()).toEqual([true, true, true]);
     byLabel(root, 'Pattern').click();
     flushSync();
     expect(state.mode).toBe('pattern');
-    // a pattern is listed, not drawn: no tools, no magnet
-    expect(root.querySelector('[aria-label="Tools"]')).toBeNull();
+    // a pattern is listed, not drawn: no picture to say, no tools, no magnet
+    expect(byLabel(root, 'What the picture is')).toBeNull();
+    expect(byLabel(root, 'Tools')).toBeNull();
     expect(byLabel(root, 'Snap to the edges in the picture')).toBeNull();
     expect(byLabel(root, 'Undo')).not.toBeNull();
-    // no dead end: the ground and above stay open, their pane asking for the photo
-    expect(byLabel(root, 'From the ground').disabled).toBe(false);
-    expect(byLabel(root, 'From above').disabled).toBe(false);
-    byLabel(root, 'From the ground').click();
+    byLabel(root, 'From above').click();
+    flushSync();
+    expect(state.mode).toBe('above');
+    byLabel(root, 'Ground photo').click();
+    flushSync();
+    byLabel(root, 'Pattern').click();
+    flushSync();
+    byLabel(root, 'From above').click();
     flushSync();
     expect(state.mode).toBe('ground');
   });
@@ -124,25 +140,25 @@ describe('the drawing bar', () => {
     await landed();
     const root = bar(state);
     expect(root.querySelector('.lm-drawbar-mode').classList.contains('told')).toBe(true);
-    expect(byLabel(root, 'From above').getAttribute('title')).toBe('The file says a drone took it: read it from above');
+    expect(byLabel(root, 'Drone frame').getAttribute('title')).toBe('The file says a drone took it: trace the frame itself');
     state.setMode('above');
     flushSync();
     expect(root.querySelector('.lm-drawbar-mode').classList.contains('told')).toBe(false);
   });
 
-  it('folds its words into icons in a narrow column, the tools keeping theirs longest, the names kept', () => {
-    const narrow = bar(withPhoto(), {}, 420);
+  it('folds its tools into icons in a narrow column, the names kept, the picture’s two losing theirs icons first', () => {
+    const narrow = bar(withPhoto(), {}, 520);
     expect(byLabel(narrow, 'Line').textContent.trim()).toBe('');
-    expect(byLabel(narrow, 'From the ground').textContent.trim()).toBe('');
-    expect(byLabel(narrow, 'From the ground').getAttribute('title')).toBe('A photo taken on the ground: its clues are read through the horizon');
-    // a column of the owner's usual width: the tools say their words, the mode its icons
-    const usual = bar(withPhoto(), {}, 614);
-    expect(byLabel(usual, 'Line').textContent.trim()).toBe('Line');
-    expect(byLabel(usual, 'From the ground').textContent.trim()).toBe('');
+    expect(byLabel(narrow, 'Ground photo').textContent.trim()).toBe('Photo');
+    expect(byLabel(narrow, 'Ground photo').querySelector('svg')).toBeNull();
+    expect(byLabel(narrow, 'Ground photo').getAttribute('title')).toContain('draw what it shows as it lies seen from above');
+    const wide = bar(withPhoto(), {}, 700);
+    expect(byLabel(wide, 'Line').textContent.trim()).toBe('Line');
+    expect(byLabel(wide, 'Ground photo').querySelector('svg')).not.toBeNull();
   });
 
   it('shows the magnet as a quiet toggle, outlined while on, never filled', () => {
-    const root = bar(withPhoto());
+    const root = bar(withFrame());
     const magnet = byLabel(root, 'Snap to the edges in the picture');
     expect(magnet.classList.contains('lm-drawbar-toggle')).toBe(true);
     expect(magnet.classList.contains('on')).toBe(true);

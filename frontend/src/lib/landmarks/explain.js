@@ -5,10 +5,8 @@
  * probability: a count is what the search can stand behind, and the analyst reads
  * the rest off the imagery. So every line here is a count, a clue by its name, or
  * where to look next: the levels ("12 places match all 5"), a spot's heading and
- * its clues one by one with why and where the map has them from, what holds it up
- * ("Without the tower, it falls to 40th"), the places one clue short and which clue
- * that is, the clues that line up from most places, the mirrored run, where the map
- * is thin, the clues said for sure that ruled ground out, and the sources it ran
+ * its clues one by one with why and where the map has them from, the places one clue
+ * short and which clue that is, where the map is thin, and the sources it ran
  * without. Distances read in the analyst's units.
  *
  * A result of the second kind ranks places by what the map holds against them
@@ -39,15 +37,6 @@ export const KIND_NOUNS = {
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 
 const count = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
-
-/** "1st", "2nd", "3rd", "11th", "40th". */
-export function rankWord(n) {
-  const value = Math.round(Number(n));
-  if (!Number.isFinite(value) || value < 1) return '';
-  const tens = value % 100;
-  const suffix = tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[value % 10] ?? 'th');
-  return `${value.toLocaleString('en-US')}${suffix}`;
-}
 
 /** The first letter up: a name opening a sentence. */
 export const capital = (text) => (text ? text[0].toUpperCase() + text.slice(1) : '');
@@ -94,11 +83,22 @@ export const againstOf = (place) => (Number.isFinite(place?.against) ? place.aga
  * places with nothing against · 5 found", "320 with 1 against", "9,000 others, not drawn").
  */
 export function levelLines(result) {
+  if (result?.plan) return planLines(result);
   return tiered(result) ? tierLines(result) : countLines(result);
 }
 
-/** How many of the levels' places were read only roughly, the search's budget spent before them (`level.unread`). */
-const unreadOf = (levels) => levels.reduce((total, level) => total + (Number(level?.unread) > 0 ? Number(level.unread) : 0), 0);
+/** What each tier of a plan's heat says, best first (planned.py `TIERS`): how well it lies, never a count found. */
+const PLAN_TIERS = { 4: 'where your plan fits best', 3: 'where it fits well', 2: 'where it fits less', 1: 'where it hardly fits' };
+
+function planLines(result) {
+  const lines = (result.levels ?? [])
+    .filter((level) => PLAN_TIERS[level?.matched] && level.places > 0)
+    .map((level) => ({
+      key: `p${level.matched}`, places: level.places, look: tierLook(0, level.matched, 4),
+      text: `${level.places.toLocaleString('en-US')} place${level.places === 1 ? '' : 's'} ${PLAN_TIERS[level.matched]}`,
+    }));
+  return lines.length ? lines : [{ key: 'none', places: 0, look: null, text: 'No place here holds your plan' }];
+}
 
 function countLines(result) {
   const of = Number(result?.of) || 0;
@@ -113,7 +113,7 @@ function countLines(result) {
     const what = of === 1 ? 'the clue' : all ? `all ${of}` : String(level.matched);
     const verb = level.places === 1 ? 'matches' : 'match';
     const who = lines.some((line) => line.places) ? '' : level.places === 1 ? 'place ' : 'places ';
-    lines.push({ key: `m${level.matched}`, places: level.places, unread: unreadOf([level]), look: levelLook(level.matched, of, floor), text: `${count(level.places)} ${who}${verb} ${what}` });
+    lines.push({ key: `m${level.matched}`, places: level.places, look: levelLook(level.matched, of, floor), text: `${count(level.places)} ${who}${verb} ${what}` });
   }
   return lines;
 }
@@ -134,7 +134,7 @@ function tierLines(result) {
     const places = held.reduce((total, level) => total + level.places, 0);
     if (!places) return;
     const who = lines.some((line) => line.places) ? '' : places === 1 ? ' place' : ' places';
-    lines.push({ key, places, unread: unreadOf(held), look, text: `${count(places)}${who} ${words}` });
+    lines.push({ key, places, look, text: `${count(places)}${who} ${words}` });
   };
   const clear = (level) => againstOf(level) === 0;
   if (!best) lines.push({ key: 'none', places: 0, look: null, text: 'No place with nothing against' });
@@ -268,6 +268,8 @@ export const WIDE_SHARE = 0.2;
  * `WIDE_SHARE` of every place counted.
  */
 export function wideTop(result) {
+  // a plan's own line says how many places it fits about as well
+  if (result?.plan) return false;
   const lines = levelLines(result);
   const top = lines.find((line) => line.look && line.places);
   if (!top) return false;
@@ -291,25 +293,6 @@ export function pairLines(spot, clues = [], units = 'metric') {
       const why = pair.why ? inUnits(pair.why, units, pair.distance_m) : apart || (state === 'found' ? 'Near enough' : 'Not near enough');
       return { id: `pair-${index}`, name: `${capital(nameOf(pair.a, clues))} and ${nameOf(pair.b, clues)}`, state, ok: state === 'found' || state === 'checked', why, pair: true };
     });
-}
-
-/**
- * What holds a spot up, at `rank` (1 for the first): a line per clue it would fall far without (past
- * twice its rank, and more than two places), the hardest fall first, "Without the tower, it falls to
- * 40th". When none moves it that far, it holds without any one of them.
- */
-export function holdLines(spot, rank, clues = [], most = 3) {
-  const holds = (spot?.holds ?? []).filter((hold) => hold && hold.id != null);
-  if (!holds.length) return [];
-  const falls = holds
-    .map((hold) => ({ ...hold, to: Number.isFinite(hold.rank_without) && hold.rank_without > 0 ? hold.rank_without : null }))
-    .filter((hold) => hold.to === null || hold.to > Math.max(rank + 2, rank * 2))
-    .sort((a, b) => (b.to ?? Infinity) - (a.to ?? Infinity));
-  if (!falls.length) return ['It holds without any one clue.'];
-  return falls.slice(0, most).map((hold) => {
-    const name = nameOf(hold.id, clues);
-    return hold.to === null ? `Without ${name}, it drops out.` : `Without ${name}, it falls to ${rankWord(hold.to)}.`;
-  });
 }
 
 /** The clue a place one short misses. */
@@ -364,51 +347,6 @@ export function nearTip(place, clues = []) {
   return `Matches all but ${name}`;
 }
 
-/**
- * The mirrored run against the real one, as the engine weighs it (engine/landmarks/explain.py
- * `mirror`): the most clues any place matches (`top`), how many places do (`places`), and how many
- * match as many once the clues are mirrored (`mirrored`).
- */
-function mirrorCounts(result) {
-  const live = (result?.levels ?? []).filter((level) => Number.isFinite(level?.matched) && level.matched >= 1 && level.places > 0);
-  const top = Math.max(0, ...live.map((level) => level.matched));
-  const places = top ? (live.find((level) => level.matched === top)?.places ?? 0) : 0;
-  const mirrored = top
-    ? (result?.mirror?.levels ?? []).filter((level) => level?.matched >= top).reduce((sum, level) => sum + (Number(level.places) || 0), 0)
-    : 0;
-  return { top, places, mirrored };
-}
-
-/**
- * The mirrored run's line: the engine's own words, and nothing when it said none (no place matched
- * anything, so a mirror has nothing to tell apart). Worked out the engine's way only when it sent no
- * words at all.
- */
-export function mirrorLine(result) {
-  const mirror = result?.mirror;
-  if (!mirror) return '';
-  if (typeof mirror.says === 'string') return mirror.says.trim();
-  const of = Number(result?.of) || 0;
-  const { top, places, mirrored } = mirrorCounts(result);
-  if (!of || !top || !places) return '';
-  const label = top === of ? `all ${of}` : `${top} of ${of}`;
-  if (!mirrored) return `Mirrored, no place matches ${label}: these landmarks tell places apart.`;
-  const many = mirrored === 1 ? '1 place matches' : `${count(mirrored)} places match`;
-  if (2 * mirrored >= places) return `Mirrored, ${many} ${label}: these landmarks don't tell places apart.`;
-  return `Mirrored, ${many} ${label}, against ${count(places)} as drawn.`;
-}
-
-/**
- * Whether the mirrored run did about as well as the real one (half as many places or more at the
- * best level): the clues then say little about where, and the line is a warning. Never when no place
- * matched anything.
- */
-export function mirrorWarns(result) {
-  if (!result?.mirror?.levels?.length) return false;
-  const { top, places, mirrored } = mirrorCounts(result);
-  return top > 0 && places > 0 && 2 * mirrored >= places;
-}
-
 /** The engine's own sentences in a list of `{says}`, blanks dropped. */
 function saidLines(list) {
   return (list ?? [])
@@ -416,21 +354,9 @@ function saidLines(list) {
     .filter(Boolean);
 }
 
-/** The clues that line up from most places, so tell little here, in the engine's words. */
-export function weakLines(result) {
-  return saidLines(result?.weak);
-}
-
 /** The clues of a kind the area's map data was loaded without, so not searched: "Towers weren't loaded…". */
 export function unloadedLines(result) {
   return saidLines(result?.unloaded);
-}
-
-/** A clue said for sure that ruled ground out: "The water rules out 1,200 places". */
-export function ruledOutLines(result, clues = []) {
-  return (result?.ruled_out ?? [])
-    .filter((one) => one && one.places > 0)
-    .map((one) => `${capital(nameOf(one.id, clues))}, said for sure, rules out ${count(one.places)} ${one.places === 1 ? 'place' : 'places'}.`);
 }
 
 /** The sources the search ran without, in one sentence, or ''. */
@@ -464,6 +390,13 @@ export function cellLine(cell, of) {
   if (!Number.isFinite(cell.against)) return `${cell.matched} of ${of} here${facing}`;
   const against = cell.against ? `${cell.against} against` : 'Nothing against';
   return `${against} · ${cell.matched} of ${of} found here${facing}`;
+}
+
+/** A cell of a plan's heat under the pointer: "Your plan fits best here · facing 212° SW". */
+export function planCellLine(cell) {
+  const words = { 4: 'fits best', 3: 'fits well', 2: 'fits less', 1: 'hardly fits' }[cell?.matched];
+  if (!words) return '';
+  return `Your plan ${words} here${Number.isFinite(cell.heading) ? ` · facing ${facingLabel(cell.heading)}` : ''}`;
 }
 
 /** The analyst's own looks the score counted: "Your 3 checks on the imagery are counted." */

@@ -36,12 +36,8 @@ const ROUND_ENOUGH = 0.1;
 /** Pixels a point may stand off the stroke's line before it is kept. */
 const EPSILON = 1.5;
 
-/** The width of a road as the analyst says it, metres: a track, a road, a highway. */
-export const ROAD_WIDTHS = [
-  { id: 'track', label: 'Track', metres: 4 },
-  { id: 'road', label: 'Road', metres: 7 },
-  { id: 'highway', label: 'Highway', metres: 20 },
-];
+/** A drawn road's width, metres. */
+export const ROAD_WIDTH = 7;
 /** A drawn thing's kind until the analyst says another: a line a road, an outline a building. */
 export const KIND_FOR_FORM = { line: 'road', polygon: 'buildings', point: 'tower' };
 
@@ -55,22 +51,6 @@ const NOTCH = [0.2, 0.8];
 const SIDE_STEP = 0.5;
 /** The least tolerance a shape is tidied with, metres. */
 const LEAST_TOLERANCE = 0.5;
-
-
-/** A road's width class for a measured width, metres: the nearest of `ROAD_WIDTHS`, as ratios go. */
-export function roadClass(width) {
-  if (!(width > 0)) return 'road';
-  let best = ROAD_WIDTHS[0];
-  for (const one of ROAD_WIDTHS) {
-    if (Math.abs(Math.log(width / one.metres)) < Math.abs(Math.log(width / best.metres))) best = one;
-  }
-  return best.id;
-}
-
-/** A width class's metres; a road's when the class is not one. */
-export function roadWidth(id) {
-  return (ROAD_WIDTHS.find((one) => one.id === id) ?? ROAD_WIDTHS[1]).metres;
-}
 
 /** A tidied shape may stand off the drawn one by this share of its distance from the eye (about 0.6°). */
 const RANGE_SHARE = 0.01;
@@ -260,11 +240,11 @@ const TURNS = { most: 2, step: 0.25 };
  * A building's outline drawn by hand (`[[x, y], ...]` metres) squared: turned to the way its sides mostly
  * run, read on a raster of its box for a rectangle or, when it fits clearly better (`L_GAIN`), an L, each
  * side then set where the outline runs along it, the turn trimmed to where the outline hugs it best, and
- * its lengths given to `SIDE_STEP` metres. `as` forces 'rect' or 'L'. Returns `{ kind: 'polygon', points,
+ * its lengths given to `SIDE_STEP` metres. Returns `{ kind: 'polygon', points,
  * form: 'rect' | 'L', size: { long, short }, raw }`, every corner a right angle; null when the outline
  * encloses nothing.
  */
-export function squareBuilding(points, { as = 'auto' } = {}) {
+export function squareBuilding(points) {
   const raw = cleanPoints(points);
   const ring = openRing(raw);
   if (ring.length < 3 || Math.abs(ringArea(ring)) < 1e-6) return null;
@@ -277,8 +257,8 @@ export function squareBuilding(points, { as = 'auto' } = {}) {
   if (box.maxX - box.minX < 1e-6 || box.maxY - box.minY < 1e-6) return null;
   const block = cellsOf(flat, box);
   const filled = block(0, GRID, 0, GRID) / (GRID * GRID);
-  const notch = as === 'rect' ? null : bestL(block);
-  const asL = Boolean(notch) && (as === 'L' || notch.fit > filled + L_GAIN);
+  const notch = bestL(block);
+  const asL = Boolean(notch) && notch.fit > filled + L_GAIN;
   const corners = cornersOf(asL ? (notch.right ? (notch.top ? 2 : 1) : notch.top ? 3 : 0) : null);
   // the box and the notch at each turn tried, where the outline's points then fall
   let best = null;
@@ -315,19 +295,18 @@ export function squareBuilding(points, { as = 'auto' } = {}) {
 /**
  * A stroke on the plan (`{ kind, points }` metres, as `readStroke` read it and the caller scaled it) tidied
  * for what it is: a line of any kind tidied with its bends kept (`tidyLine`, `tolerance` the hand's shiver
- * in metres when the caller knows it, else read from its size and distance), a road's given its width
- * class's metres (`road`, a `ROAD_WIDTHS` id); a building's outline squared (`as`), any other outline
- * simplified. Returns `{ kind, points, raw, ... }` (a road's `width`, a building's `form` and `size`), or null.
+ * in metres when the caller knows it, else read from its size and distance), a road's given
+ * its width (`ROAD_WIDTH`); a building's outline squared, any other outline simplified. Returns `{ kind, points, raw, ... }` (a road's `width`, a building's `form` and `size`), or null.
  */
-export function smartShape(kind, stroke, { road = null, as = 'auto', tolerance = null } = {}) {
+export function smartShape(kind, stroke, { tolerance = null } = {}) {
   const points = cleanPoints(stroke?.points);
   if (!points.length) return null;
   if (stroke.kind === 'point') return { kind: 'point', points: [points[0]], raw: points };
   if (stroke.kind === 'polygon') {
-    if (kind === 'buildings') return squareBuilding(points, { as }) ?? simplifyArea(points);
+    if (kind === 'buildings') return squareBuilding(points) ?? simplifyArea(points);
     return simplifyArea(points);
   }
   const line = tidyLine(points, { tolerance });
   if (!line) return null;
-  return kind === 'road' ? { ...line, width: roadWidth(road) } : line;
+  return kind === 'road' ? { ...line, width: ROAD_WIDTH } : line;
 }

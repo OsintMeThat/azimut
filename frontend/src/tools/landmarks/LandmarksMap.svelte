@@ -91,6 +91,7 @@
   import {
     along,
     ghostShapes,
+    laidAs,
     layClues,
     metresTo,
     movedTo,
@@ -100,7 +101,7 @@
     turnedTo,
     viewHalf,
   } from '../../lib/landmarks/laid.js';
-  import { againstLine, cellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
+  import { againstLine, cellLine, planCellLine, clueName, coverageTip, nearClue, nearLook, nearState, nearTip, stateOf, tiered } from '../../lib/landmarks/explain.js';
   import { crowded, hereKey, nearKey, picked, readKey, spotKey } from '../../lib/landmarks/spots.js';
   import { createLandmarksApi, LOADED, loadingEnded, viewParam } from '../../lib/landmarks/api.js';
   import { cleanSeen, SEEN_COLOUR, seenLegend, seenShapes } from '../../lib/landmarks/seen.js';
@@ -180,6 +181,8 @@
   const LANDMARKS_LAYERS = ['boundaries'];
   /** The closest a frame laid from above is brought: the imagery's own detail, magnified once at most. */
   const FRAME_ZOOM_MAX = 19;
+  /** Metres from the camera past which a plan's thing is left out of the frame: a far minaret would shrink the rest. */
+  const PLAN_NEAR_M = 600;
 
   const imagery = createImageryState({ api });
   let providerId = $state(FALLBACK_PROVIDER);
@@ -513,7 +516,7 @@
   });
   /** From above, a click on the heat reads the frame there: while the heat is shown, the area drawn. */
   const readsHere = $derived(aboveResult && heatShown && Boolean(decoded) && !drawing);
-  const reading = $derived(under ? (aboveResult ? `${aboveCellLine(under, prefs.units)}${readsHere ? ' · click to lay the layout here' : ''}` : cellLine(under, of)) : '');
+  const reading = $derived(under ? (aboveResult ? `${aboveCellLine(under, prefs.units)}${readsHere ? ' · click to lay the layout here' : ''}` : result?.plan ? planCellLine(under) : cellLine(under, of)) : '');
   /** A click on the heat being read: what the corner says until its answer stands as the spot picked. */
   const readingHere = $derived(readKey(selected)?.list === 'here' && !choice);
 
@@ -783,7 +786,7 @@
 
   // -- the spots ---------------------------------------------------------------------
 
-  const clearBest = $derived(aboveResult ? aboveClearBest(result?.spots) : clearBestOf(result?.levels));
+  const clearBest = $derived(result?.plan ? null : aboveResult ? aboveClearBest(result?.spots) : clearBestOf(result?.levels));
   const nearAs = $derived({ of, clearBest, tiers: tiered(result) });
 
   /** A spot's colour: its tier's on the heat, or its level's for a result that says nothing against. */
@@ -970,7 +973,7 @@
     }
     const { place } = at;
     const { states, found } = statesAt(at, list);
-    const laidOut = ghostShapes(list, place, states, found);
+    const laidOut = ghostShapes(laidAs(list, place.drawn), place, states, found);
     const out = [];
     // the way the place picked faces, under the sketch
     const heading = Number.isFinite(place.heading) ? place.heading : null;
@@ -994,14 +997,21 @@
     );
   }
 
-  // a place picked in the list comes on screen; from above, its frame laid there close enough to read
+  /** The ground a plan found covers: the camera, and what of it stands near enough to be read with it. */
+  function planGround(place) {
+    const near = (place.clues ?? []).filter((one) => Array.isArray(one?.at) && one.distance_m <= PLAN_NEAR_M).map((one) => one.at);
+    const about = [0, 90, 180, 270].map((way) => along(place, way, 40)).map((at) => [at.lat, at.lon]);
+    return [...about, ...near];
+  }
+
+  // a place picked in the list comes on screen; a plan or a frame laid there, close enough to read
   let shownPick = null;
   $effect(() => {
     const pick = choice;
     const key = pick ? `${pick.list}:${pick.index}:${pick.place.lat}:${pick.place.lon}` : null;
     if (!engine || !ready || key === shownPick) return;
     shownPick = key;
-    if (pick) untrack(() => (aboveResult && frameLaid(pick.place.frame)) || bringIntoView(pick.place));
+    if (pick) untrack(() => ((aboveResult || pick.place.drawn) && frameLaid(pick.place.drawn ? planGround(pick.place) : pick.place.frame)) || bringIntoView(pick.place));
   });
 
   // -- the plan laid by hand --------------------------------------------------------
@@ -1026,7 +1036,7 @@
       labelled = '';
       return;
     }
-    const laidOut = layClues(list, now);
+    const laidOut = layClues(laidAs(list, now.drawn), now);
     const reach = planReach(list);
     const out = [
       {

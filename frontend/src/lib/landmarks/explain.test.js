@@ -19,15 +19,9 @@ import {
   inUnits,
   coverageTip,
   creditsLine,
-  holdLines,
   levelLines,
   missingLine,
-  mirrorLine,
-  mirrorWarns,
   nameOf,
-  rankWord,
-  ruledOutLines,
-  weakLines,
   unloadedLines,
   spotTitle,
   tookLine,
@@ -70,16 +64,6 @@ describe('naming a clue', () => {
   });
 });
 
-describe('ranks', () => {
-  it('reads as English ordinals', () => {
-    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 40, 101, 1000].map(rankWord)).toEqual([
-      '1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '40th', '101st', '1,000th',
-    ]);
-    expect(rankWord(0)).toBe('');
-    expect(rankWord(null)).toBe('');
-  });
-});
-
 describe('the levels', () => {
   it('says how many places match all, then each level down', () => {
     const lines = levelLines({ of: 5, levels: [{ matched: 4, places: 340 }, { matched: 5, places: 12 }, { matched: 3, places: 2100 }] });
@@ -100,8 +84,17 @@ describe('the levels', () => {
     expect(levelLines(null)).toEqual([]);
   });
 
+  it('says of a plan how well it lies, best first, never a count of things found', () => {
+    const levels = [{ matched: 4, places: 1 }, { matched: 3, places: 40 }, { matched: 2, places: 0 }, { matched: 1, places: 5200 }];
+    const lines = levelLines({ plan: true, of: 6, levels });
+    expect(lines.map((line) => line.text)).toEqual(['1 place where your plan fits best', '40 places where it fits well', '5,200 places where it hardly fits']);
+    expect(lines.every((line) => line.look)).toBe(true);
+    expect(levelLines({ plan: true, of: 6, levels: [] })).toEqual([{ key: 'none', places: 0, look: null, text: 'No place here holds your plan' }]);
+  });
+
   it('never says a probability', () => {
     const lines = levelLines({ of: 5, levels: [{ matched: 5, places: 12 }, { matched: 4, places: 340 }] });
+    lines.push(...levelLines({ plan: true, levels: [{ matched: 4, places: 1 }, { matched: 2, places: 900 }] }));
     for (const line of lines) expect(line.text).not.toMatch(/%|probab|likel|chance/i);
   });
 });
@@ -116,11 +109,6 @@ describe('a spot', () => {
     clues: [
       { id: 'c1', ok: true, at: [45.001, 6.002], distance_m: 643, azimuth: 205, origin: 'OpenStreetMap', why: 'A road 640 m away at 205°' },
       { id: 'c3', ok: false, why: '' },
-    ],
-    holds: [
-      { id: 'c2', rank_without: 40 },
-      { id: 'c1', rank_without: 2 },
-      { id: 'c3', rank_without: null },
     ],
   };
 
@@ -153,17 +141,6 @@ describe('a spot', () => {
     expect(clueLines(spot, CLUES, 'imperial')[0].why).toBe('A road 0.4 mi away at 205°');
     expect(clueLines(spot, CLUES, 'nautical')[0].why).toBe('A road 0.35 NM away at 205°');
   });
-
-  it('says what holds it up, the hardest fall first, and leaves out clues it holds without', () => {
-    expect(holdLines(spot, 1, CLUES)).toEqual(['Without the place of worship, it drops out.', 'Without the first tower, it falls to 40th.']);
-    expect(holdLines({ holds: [{ id: 'c1', rank_without: 3 }] }, 1, CLUES)).toEqual(['It holds without any one clue.']);
-    // fifth, it must fall past tenth to be said
-    expect(holdLines({ holds: [{ id: 'c1', rank_without: 10 }, { id: 'c3', rank_without: 11 }] }, 5, CLUES)).toEqual([
-      'Without the place of worship, it falls to 11th.',
-    ]);
-    expect(holdLines({ holds: [] }, 1, CLUES)).toEqual([]);
-    expect(holdLines(spot, 1, CLUES, 1)).toHaveLength(1);
-  });
 });
 
 describe('the places one clue short', () => {
@@ -188,60 +165,11 @@ describe('the places one clue short', () => {
 });
 
 describe('the other lines', () => {
-  it('says the mirrored run in the engine’s words', () => {
-    expect(mirrorLine({ mirror: { says: 'Mirrored, 9 places match all 5.' } })).toBe('Mirrored, 9 places match all 5.');
-    expect(mirrorLine({})).toBe('');
-  });
-
-  it('says nothing of the mirror when the engine says nothing, as it does when no place matched', () => {
-    const none = { of: 5, levels: [], mirror: { levels: [], says: '' } };
-    expect(mirrorLine(none)).toBe('');
-    expect(mirrorWarns(none)).toBe(false);
-    // nothing matched anywhere, the engine's words missing: still nothing
-    const bare = { of: 5, levels: [{ matched: 0, places: 4000 }], mirror: { levels: [{ matched: 0, places: 4000 }] } };
-    expect(mirrorLine(bare)).toBe('');
-    expect(mirrorWarns(bare)).toBe(false);
-  });
-
-  it('works the line out the engine’s way when it sent no words', () => {
-    const levels = [{ matched: 5, places: 12 }, { matched: 4, places: 300 }];
-    expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 5, places: 9 }] } })).toBe(
-      "Mirrored, 9 places match all 5: these landmarks don't tell places apart."
-    );
-    expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 5, places: 2 }] } })).toBe('Mirrored, 2 places match all 5, against 12 as drawn.');
-    expect(mirrorLine({ of: 5, levels, mirror: { levels: [{ matched: 3, places: 9 }] } })).toBe(
-      'Mirrored, no place matches all 5: these landmarks tell places apart.'
-    );
-    expect(mirrorLine({ of: 5, levels: [{ matched: 4, places: 7 }], mirror: { levels: [{ matched: 4, places: 1 }] } })).toBe(
-      'Mirrored, 1 place matches 4 of 5, against 7 as drawn.'
-    );
-  });
-
-  it('warns when the mirror matches as many clues at half as many places or more, as the engine judges it', () => {
-    expect(mirrorWarns({ levels: [{ matched: 5, places: 12 }], mirror: { levels: [{ matched: 5, places: 9 }] } })).toBe(true);
-    expect(mirrorWarns({ levels: [{ matched: 5, places: 12 }], mirror: { levels: [{ matched: 5, places: 2 }] } })).toBe(false);
-    expect(mirrorWarns({ levels: [{ matched: 5, places: 12 }], mirror: { levels: [{ matched: 3, places: 9 }] } })).toBe(false);
-    expect(mirrorWarns({ levels: [{ matched: 5, places: 12 }] })).toBe(false);
-  });
-
-  it('says the clues that line up from most places in the engine’s words', () => {
-    expect(weakLines({ weak: [{ id: 'c1', share: 0.96, says: 'The road lines up in 96% of the views here: it tells little.' }, { id: 'c2' }] })).toEqual([
-      'The road lines up in 96% of the views here: it tells little.',
-    ]);
-    expect(weakLines({})).toEqual([]);
-  });
-
   it('says the clues whose kind was not loaded in the engine’s words', () => {
     expect(unloadedLines({ unloaded: [{ id: 'c2', says: " Towers weren't loaded for this area: load the map data again. " }, { id: 'c4', says: '' }] })).toEqual([
       "Towers weren't loaded for this area: load the map data again.",
     ]);
     expect(unloadedLines({ weak: [{ id: 'c1', says: 'The road tells little.' }] })).toEqual([]);
-  });
-
-  it('says which sure clue ruled ground out', () => {
-    expect(ruledOutLines({ ruled_out: [{ id: 'c6', places: 1200 }, { id: 'c1', places: 0 }] }, CLUES)).toEqual([
-      'The water, said for sure, rules out 1,200 places.',
-    ]);
   });
 
   it('names the sources it ran without in one sentence', () => {
@@ -436,22 +364,5 @@ describe('a result that says what the map holds against each place', () => {
     expect(checksLine(undefined)).toBe('');
     expect(checksLine(1)).toBe('Your check on the imagery is counted.');
     expect(checksLine(3)).toBe('Your 3 checks on the imagery are counted.');
-  });
-
-  it('counts the places read only roughly in each line, so a rough count can be marked', () => {
-    const lines = levelLines({
-      of: 3,
-      levels: [
-        { against: 0, matched: 3, places: 40, unread: 12 },
-        { against: 0, matched: 2, places: 60 },
-        { against: 1, matched: 3, places: 9, unread: 2 },
-      ],
-    });
-    expect(lines.map((line) => [line.key, line.unread])).toEqual([
-      ['a0-best', 12],
-      ['a0-next', 0],
-      ['a1', 2],
-    ]);
-    expect(levelLines({ of: 2, levels: [{ matched: 2, places: 5, unread: 3 }] })[0].unread).toBe(3);
   });
 });

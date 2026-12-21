@@ -1,23 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { areaMiddle, cleanTurn, GAUGES, GROUND_TILES_MAX, groundTiles, groundZoom, tileMetres } from './scaleGround.js';
-import { LINEAR_KNEE, linearScale, pxPerMetre, toOffset, fromOffset } from './planScale.js';
+import { areaMiddle, cleanTurn, GAUGES, gaugesAt, GROUND_TILES_MAX, groundTiles, groundZoom, tileMetres } from './scaleGround.js';
 import { worldPixel } from './closer.js';
 
 const parse = (matrix) => matrix.slice(7, -1).split(' ').map(Number);
 const apply = ([a, b, c, d, e, f], [u, v]) => [a * u + c * v + e, b * u + d * v + f];
-
-describe('the plan at true scale', () => {
-  it('lays every distance at one scale, read back the same', () => {
-    const scale = linearScale(2);
-    expect(scale.knee).toBe(LINEAR_KNEE);
-    expect(pxPerMetre(scale)).toBeCloseTo(2, 9);
-    expect(toOffset([0, 10], scale).y).toBeCloseTo(-20, 6);
-    expect(toOffset([0, 1000], scale).y).toBeCloseTo(-2000, 3);
-    const [x, y] = fromOffset({ x: 30, y: -40 }, scale);
-    expect(x).toBeCloseTo(15, 6);
-    expect(y).toBeCloseTo(20, 6);
-  });
-});
 
 describe('the scale ground', () => {
   const centre = { lat: 37.9687, lon: 37.5155 };
@@ -81,16 +67,17 @@ describe('the scale ground', () => {
     expect(cleanTurn(372.4)).toBe(12);
   });
 
-  it('offers a car, a house, a road and a pitch at their true sizes', () => {
-    const size = (id) => {
-      const pts = GAUGES.find((one) => one.id === id).points;
-      const xs = pts.map(([x]) => x);
-      const ys = pts.map(([, y]) => y);
-      return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)].map((n) => Math.round(n * 10) / 10);
-    };
-    expect(size('house')).toEqual([10, 10]);
-    expect(size('car')[1]).toBe(4.5);
-    expect(size('road')[0]).toBe(7);
-    expect(size('pitch')).toEqual([100, 64]);
+  it('offers a car, a house and a pitch at their true sizes, those that read at the scale side by side', () => {
+    expect(GAUGES.map(({ id, w, h }) => [id, w, h])).toEqual([['car', 1.8, 4.5], ['house', 10, 10], ['pitch', 64, 100]]);
+    const sheet = { width: 800, height: 600 };
+    // close up, the pitch would hide the sheet; stepped back, the car is a speck
+    expect(gaugesAt(5, sheet).map((one) => one.id)).toEqual(['car', 'house']);
+    expect(gaugesAt(0.8, sheet).map((one) => one.id)).toEqual(['house', 'pitch']);
+    expect(gaugesAt(0.01, sheet)).toEqual([]);
+    const [car, house] = gaugesAt(5, sheet);
+    expect(car).toMatchObject({ x: 0, w: 9, h: 22.5 });
+    // clear of the one before and of its word
+    expect(house.x).toBeGreaterThan(car.x + car.w);
+    expect(house).toMatchObject({ w: 50, h: 50 });
   });
 });

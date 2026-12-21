@@ -1,11 +1,10 @@
 <script>
   /**
    * What a Landmarks search found: how many places stand at each level, the
-   * spots that stand out (one open at a time, its clues one by one and what
-   * holds it up), the places a single clue keeps down grouped by that clue, then
-   * what to keep in mind: the mirrored run, where the map is thin, what a clue
-   * said for sure ruled out, the analyst's own checks counted, the sources it ran
-   * without, the credits and the time it took. Counts, never a probability.
+   * spots that stand out (one open at a time, its clues one by one), the places a
+   * single clue keeps down grouped by that clue, then what to keep in mind: where
+   * the map is thin, the analyst's own checks counted, the sources it ran without,
+   * the credits and the time it took. Counts, never a probability.
    *
    * A result that says what the map holds against each place reads in its tiers:
    * nothing against first, by how many clues are found, then one against; the
@@ -38,14 +37,10 @@
     wideTop,
     levelLines,
     missingLine,
-    mirrorLine,
-    mirrorWarns,
     placeWords,
     nearLook,
-    ruledOutLines,
     tiered,
     tookLine,
-    weakLines,
     unloadedLines,
   } from '../../lib/landmarks/explain.js';
   import { clearBestOf, THIN_COLOUR } from '../../lib/landmarks/heat.js';
@@ -76,19 +71,15 @@
     /** Whether the heat draws its weaker tiers, and the press that changes it. */
     weaker = false,
     onweaker = null,
-    /** Take what the search read of the camera at a place as said. */
-    onusefitted = null,
-    /** Whether the lens and the eye's height are said, for the coach's one hint. */
-    cameraKnown = true,
-    /** What the search was let try of the camera, `{ lens, eye }`, whose readings the spot cards say. */
-    searched = { lens: true, eye: true },
   } = $props();
 
   const picked = $derived(readKey(selected));
   const fromAbove = $derived(isAbove(result));
   const levels = $derived(fromAbove ? fitLines(decodeAboveHeat(result.heat)) : levelLines(result));
   const twoKinds = $derived(tiered(result));
-  const clearBest = $derived(fromAbove ? aboveClearBest(result.spots) : clearBestOf(result?.levels));
+  /** A plan drawn from memory: places rank by how well it lies on the map, not by a count. */
+  const plan = $derived(Boolean(result?.plan));
+  const clearBest = $derived(plan ? null : fromAbove ? aboveClearBest(result.spots) : clearBestOf(result?.levels));
   /**
    * From above: its scale, what it says, the elements past the horizon, the kinds not loaded and the
    * elements whose tag, filter or query holds nothing here, quietly.
@@ -106,30 +97,20 @@
   );
   const nearAs = $derived({ of: Number(result?.of) || 0, clearBest, tiers: twoKinds });
   const groups = $derived(allButOneGroups(result, clues));
-  const mirror = $derived(mirrorLine(result));
-  const warns = $derived(mirrorWarns(result));
-  const ruled = $derived(ruledOutLines(result, clues));
   const missing = $derived(missingLine(result?.missing));
   const checks = $derived(checksLine(result?.checks_used));
   const credits = $derived(creditsLine(result?.credits));
   const took = $derived(tookLine(result?.took_s));
-  // the coach says what each clue tells once the result says it of every clue
-  const weak = $derived(Array.isArray(result?.worth) ? [] : weakLines(result));
   const unloaded = $derived(unloadedLines(result));
   const thin = $derived((result?.thin ?? []).filter((line) => typeof line === 'string' && line.trim()));
-  /**
-   * What the search says of itself: a query cut at its limit, places read only roughly; each once, never
-   * unsaid. The places read roughly are said here unless the tied line under the levels says them already.
-   */
-  const said = $derived([
-    ...new Set([...(Array.isArray(result?.said) ? result.said : []), result?.tied?.unread ? null : result?.unread?.says].filter((line) => typeof line === 'string' && line.trim())),
-  ]);
+  /** What the search says of itself, a query cut at its limit: each once, never unsaid. */
+  const said = $derived([...new Set((result?.said ?? []).filter((line) => typeof line === 'string' && line.trim()))]);
   /** The best spots, what Look closer opens: every clue there checked by eye, those not found first. */
   const best = $derived((result?.spots ?? []).slice(0, CLOSER_SPOTS));
   const pattern = $derived(Number.isFinite(result?.radius_m));
   /** The top tier holds too many places to narrow anything yet: the coach's one hint goes beside the count. */
   const wide = $derived(!fromAbove && wideTop(result));
-  const wideHint = $derived(wide ? coachHint(result, clues, { pattern, cameraKnown }) : null);
+  const wideHint = $derived(wide ? coachHint(result, clues) : null);
   /** What the lead press says: read on every draw, so it follows the scene being geolocated. */
   const action = $derived(leadAction());
 
@@ -148,10 +129,6 @@
           <li class:none={!line.places} class:lit={drawn} class:faint={line.look && line.places && !drawn}>
             <i class="lr-swatch" class:hollow={!drawn} style:--swatch={line.look?.colour ?? 'transparent'} aria-hidden="true"></i>
             <span>{line.text}</span>
-            {#if line.unread}
-              <!-- some of its places were read only roughly: its count is not exact -->
-              <span class="lr-rough" title="{line.unread.toLocaleString('en-US')} of them read only roughly, so the count is rough" aria-label="{line.unread.toLocaleString('en-US')} of them read only roughly">≈</span>
-            {/if}
           </li>
         {/each}
       </ul>
@@ -169,16 +146,13 @@
         </div>
       {/if}
       <p class="lr-say quiet">
-        {fromAbove ? 'Fit against the best place here, not a probability.' : twoKinds ? 'Counts of places, not a probability.' : 'A count of clues matched, not a probability.'}
+        {plan ? 'How well your plan lies on the map, not a probability.' : fromAbove ? 'Fit against the best place here, not a probability.' : twoKinds ? 'Counts of places, not a probability.' : 'A count of clues matched, not a probability.'}
       </p>
       {#each aboveNotes as line (line)}
         <p class="lr-say quiet lr-above">{line}</p>
       {/each}
       {#each unloaded as line (line)}
         <p class="lr-say lr-unloaded">{line}</p>
-      {/each}
-      {#each weak as line (line)}
-        <p class="lr-say quiet lr-weak">{line}</p>
       {/each}
     </div>
 
@@ -208,7 +182,6 @@
           onselect={() => onselect(null)}
           onlead={() => onlead(result.here)}
           {onlookcloser}
-          {searched}
           {action}
           above
           dropped={result.dropped ?? []}
@@ -228,11 +201,9 @@
             {clearBest}
             on={picked?.list === 'spots' && picked.index === index}
             onselect={() => pick(spotKey(index))}
-            onlay={() => onlay({ lat: spot.lat, lon: spot.lon, heading: spot.heading ?? 0 })}
+            onlay={() => onlay({ lat: spot.lat, lon: spot.lon, heading: spot.heading ?? 0, ...(spot.drawn ? { drawn: spot.drawn } : {}) })}
             onlead={() => onlead(spot)}
             {onlookcloser}
-            {onusefitted}
-            {searched}
             {action}
             above={fromAbove}
             dropped={fromAbove ? (result.dropped ?? []) : []}
@@ -242,16 +213,13 @@
           />
         {/each}
       </ol>
-      {#if !fromAbove && result.tied}
-        <p class="lr-say quiet">Equal places: the one holding its clues closest comes first.</p>
-      {/if}
     {:else}
       <p class="lr-say">
-        {fromAbove
+        {plan
+          ? 'No place here holds your plan: draw one more thing, or widen the area.'
+          : fromAbove
           ? 'No place fits the layout: check the scale, or widen the area.'
-          : Number.isFinite(result?.radius_m)
-            ? 'No place stands out: tick May be missing from the map on a thing, widen the radius or the area.'
-            : 'No place stands out: loosen a clue, tick May be missing from the map on one, or widen the area.'}
+          : 'No place stands out: tick May be missing from the map on a thing, widen the radius or the area.'}
       </p>
     {/if}
 
@@ -271,16 +239,6 @@
                 </button>
                 {#if on}
                   <div class="lr-acts">
-                    {#if !isPatternSpot(place)}
-                      <button
-                        type="button"
-                        class="btn btn-sm"
-                        title="Lay the clues here to check them against the imagery"
-                        onclick={() => onlay({ lat: place.lat, lon: place.lon, heading: place.heading ?? 0 })}
-                      >
-                        <Icon name="viewCone" size={13} /> Lay the plan here
-                      </button>
-                    {/if}
                     {#if onlookcloser && group.state && group.missing}
                       <button
                         type="button"
@@ -304,19 +262,13 @@
       {/each}
     {/if}
 
-    {#if mirror || thin.length || said.length || ruled.length || checks || missing}
+    {#if thin.length || said.length || checks || missing}
       <div class="lr-notes">
-        {#if mirror}
-          <p class="lr-note" class:warn={warns}>{mirror}</p>
-        {/if}
         {#each thin as line (line)}
           <p class="lr-note" style:border-left-color={THIN_COLOUR}>{line}</p>
         {/each}
         {#each said as line (line)}
           <p class="lr-note warn lr-said">{line}</p>
-        {/each}
-        {#each ruled as line (line)}
-          <p class="lr-note">{line}</p>
         {/each}
         {#if checks}
           <p class="lr-note lr-checks">{checks}</p>
@@ -389,10 +341,6 @@
   }
   .lr-levels li.none:not(:first-child) {
     color: var(--text-3);
-  }
-  .lr-rough {
-    color: var(--text-3);
-    cursor: help;
   }
   .lr-weaker {
     justify-self: start;

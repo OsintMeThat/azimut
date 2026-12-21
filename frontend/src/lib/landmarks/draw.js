@@ -1,36 +1,28 @@
 /**
- * Drawing a Landmarks clue: the tools, the camera a stroke on the photo is read through, and drawn clues
- * as the store keeps them and the API takes them. The geometry is the sketch's (`lib/landmarks/sketch/`):
- * this module is the drawing UI's one door to it, so the photo, the plan and the store read one way.
+ * Drawing a Landmarks clue: the tools, and drawn clues as the store keeps them and the API takes them. The
+ * geometry is the sketch's (`lib/landmarks/sketch/`): this module is the drawing UI's one door to it, so the
+ * sheet, the photo and the store read one way.
  *
  * A drawn clue holds a shape in the plan's frame (metres, the eye at (0, 0), +y ahead, +x right), anywhere
- * round the eye. Drawn on the photo (`how` "photo"), it keeps its trace and its shape is read from it
- * through the camera every time the horizon, the eye's height or the lens change, so the plan follows
- * them. Moved by hand on the plan, it is held there (`how` "plan") and the photo shows where it would
- * stand. It is held as loosely as its `give` says, never tighter than the photo leaves it: a lens or a
- * horizon unsaid widens what a trace can say (sketch `groundGive`).
+ * round the eye: drawn on the sheet (Plan.svelte), as a ground photo's place is imagined from above.
  */
-import { clueJson as clickJson, clueFromJson as clickFromJson, isDrawn, MAX_CLUES, nextClueId, zoomWord } from './clues.js';
+import { clueJson as clickJson, clueFromJson as clickFromJson, isDrawn, MAX_CLUES, nextClueId } from './clues.js';
 import { sketchFromJson, sketchJson, onEye } from './sketch/clue.js';
-import { cleanGive as sketchGive, GIVE, GIVE_BOUNDS, holdShape, shapeText } from './sketch/edit.js';
-import { cleanHorizon, eyeHeight, EYES as EYE_HEIGHTS, groundGive, groundTrace } from './sketch/ground.js';
+import { GIVE, holdShape } from './sketch/edit.js';
 import { simplifyLine, simplifyRing } from './sketch/plane.js';
 import { KIND_FOR_FORM, readStroke, smartShape } from './sketch/stroke.js';
-import { traceToPlan } from './sketch/trace.js';
-import { namedOf, storeysOf } from './named.js';
+import { namedOf } from './named.js';
 import { cleanNone, EMPTY, UNSOUGHT, shapeFor } from './above/pattern.js';
 import { cleanSaid } from './above/junctions.js';
 
 const RAD = Math.PI / 180;
 
-export { GIVE, GIVE_BOUNDS };
-
-/** The tools, in the bar's order. `photo` marks the one the plan has no use for. */
+/** The tools, in the bar's order. */
 export const TOOLS = [
   { id: 'point', label: 'Point', key: 'P', icon: 'crosshair', title: 'Click a thing that stands alone, a minaret or a tower (P)' },
   { id: 'line', label: 'Line', key: 'L', icon: 'line', title: 'Draw along a road, a track or a rail (L)' },
   { id: 'outline', label: 'Outline', key: 'O', icon: 'polygon', title: 'Draw round a building’s foot, a field or a wood (O)' },
-  { id: 'horizon', label: 'Horizon', key: 'H', icon: 'horizon', title: 'Drag along the horizon, or along both edges of a straight road (H)', photo: true },
+  { id: 'horizon', label: 'Horizon', key: 'H', icon: 'horizon', title: 'Drag along the horizon, or along both edges of a straight road (H)' },
 ];
 const TOOL_IDS = new Set(TOOLS.map((tool) => tool.id));
 export const cleanTool = (id) => (TOOL_IDS.has(id) ? id : null);
@@ -48,95 +40,9 @@ export const TOOL_HINTS = {
 /** The form a tool draws. */
 export const FORM_OF = { point: 'point', line: 'line', outline: 'polygon' };
 
-/**
- * Where the eye stood, as cameras the analyst knows: the sketch's heights with what each says, and an eye
- * whose height is not known, read at a phone's height and searched by the engine. Street View stands for a
- * dashcam too: higher, and a wide lens (`lens`, the zoom words it ticks).
- */
-const CAMERAS = {
-  standing: { label: 'Phone', title: 'A phone held by someone standing, 1.6 m up' },
-  vehicle: { label: 'Street View', title: 'Street View or a dashcam: a camera on a car, 2.5 m up, a wide lens', lens: ['wide'] },
-  roof: { label: 'Roof', title: 'From a roof or a balcony, about 8 m up' },
-  drone: { label: 'Drone', title: 'From a drone or anywhere higher: type its height' },
-};
-export const EYES = [
-  ...EYE_HEIGHTS.map((eye) => ({ ...eye, ...CAMERAS[eye.id] })),
-  { id: 'unknown', label: 'Unknown height', metres: null, title: 'Not known: the search tries heights and keeps the one that fits' },
-];
-const heightText = (metres) => `${Math.round(Number(metres) * 10) / 10} m`;
-
-/**
- * The eye a height read by the search stands for: the camera whose height it is within a third of, else a
- * height typed (the drone's chip, which takes any). `{ eye, metres }`.
- */
-export function eyeFor(metres) {
-  const height = Number(metres);
-  if (!(height > 0)) return { eye: 'standing', metres: null };
-  const near = EYE_HEIGHTS.filter((one) => one.metres).find((one) => Math.abs(height - one.metres) / one.metres <= 1 / 3);
-  return near ? { eye: near.id, metres: null } : { eye: 'drone', metres: Math.round(height * 10) / 10 };
-}
-
-/**
- * What the search read of the camera at a place, `{ fov_deg, eye_height_m }`, either alone, held to what
- * can be: null when it says neither.
- */
-export function cleanFitted(fitted) {
-  const fov = Number(fitted?.fov_deg);
-  const eye = Number(fitted?.eye_height_m);
-  const out = {
-    ...(fov >= 1 && fov <= 179 ? { fov_deg: Math.round(fov) } : {}),
-    ...(eye >= 0.5 && eye <= 1000 ? { eye_height_m: Math.round(eye * 10) / 10 } : {}),
-  };
-  if (!Object.keys(out).length) return null;
-  // the engine's own sentence, and whether other lenses fit about as well there (`tied`)
-  return {
-    ...out,
-    ...(typeof fitted.says === 'string' && fitted.says.trim() ? { says: fitted.says.trim() } : {}),
-    ...(fitted.tied === true ? { tied: true } : {}),
-  };
-}
-
-/**
- * What the search read of what it was let try (`searched`: `{ lens, eye }`): a lens it did not try is the
- * one it was given back, no reading, and so is a height. Null when nothing it tried is left.
- */
-export function fittedFor(fitted, searched = { lens: true, eye: true }) {
-  const said = cleanFitted(fitted);
-  if (!said) return null;
-  const out = { ...(searched.lens && said.fov_deg ? { fov_deg: said.fov_deg } : {}), ...(searched.eye && said.eye_height_m ? { eye_height_m: said.eye_height_m } : {}) };
-  if (!Object.keys(out).length) return null;
-  return { ...out, ...(said.says ? { says: said.says } : {}), ...(said.tied ? { tied: true } : {}) };
-}
-
-/** What the search read, in words: "Lens: about 75°, a phone's ×1", "Height: about 2.5 m". */
-export const fittedLensText = (fitted) => (fitted?.fov_deg ? `Lens: about ${fitted.fov_deg}°, a phone's ${zoomWord(fitted.fov_deg)}` : '');
-export const fittedEyeText = (fitted) => (fitted?.eye_height_m ? `Height: about ${heightText(fitted.eye_height_m)}` : '');
-
-/** A camera as the store keeps it: a horizon or none (level), where the eye stood and its height. */
-export function cleanCamera(camera) {
-  const eye = EYES.some((one) => one.id === camera?.eye) ? camera.eye : 'standing';
-  const horizon = cleanHorizon(camera?.horizon);
-  const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
-  return {
-    // held where the routes keep it (api/landmarks.py `HorizonIn`): a share of the height past the frame at most
-    horizon: horizon ? { v: round(Math.min(2, Math.max(-1, horizon.v)), 5), roll: round(horizon.roll, 3), give: round(horizon.give, 5) } : null,
-    eye_height_m: round(eyeHeight(eye, camera?.eye_height_m ?? null), 2),
-    eye,
-  };
-}
-export const DEFAULT_CAMERA = Object.freeze(cleanCamera(null));
-
-/** What a stroke on the photo is read through (the sketch's view). */
-export function viewOf({ camera = DEFAULT_CAMERA, fov, aspect = 16 / 9 } = {}) {
-  return { aspect, lens: fov, horizon: camera.horizon, eyeHeight: camera.eye_height_m };
-}
-
-/** The give the analyst set, held within the sketch's bounds. */
-export const cleanGive = sketchGive;
-
 // -- drawn clues ------------------------------------------------------------------------------------
 
-/** A trace on the photo kept light: tidied, a hand's shiver; as drawn, a pixel's. Shares of the photo. */
+/** A trace on the frame kept light: tidied, a hand's shiver; as drawn, a pixel's. Shares of the photo. */
 function lightTrace(points, form, tidy) {
   const tolerance = tidy ? 0.003 : 0.0008;
   // as many as the routes take (api/landmarks.py), so a long winding trace keeps its curves
@@ -147,36 +53,7 @@ function lightTrace(points, form, tidy) {
   return out.map(([u, v]) => [held(u), held(v)]);
 }
 
-/**
- * What a clue drawn on the photo says on the ground through `view`: `{ shape, floor, note }`. Tidied, the
- * sketch reads it as the thing it shows (a building's foot squared and given its depth, a road smoothed,
- * a field simplified); as drawn, its points are laid as they are. `floor` is the give the photo leaves.
- */
-export function readTrace(clue, view) {
-  const kept = reads.get(clue);
-  if (kept?.view === view) return kept.read;
-  const read = readAfresh(clue, view);
-  reads.set(clue, { view, read });
-  return read;
-}
-
-/** The last reading of each clue, for the view it was read through: clues and views are replaced, never changed. */
-const reads = new WeakMap();
-
-function readAfresh(clue, view) {
-  const points = clue.trace?.photo ?? [];
-  const closed = clue.form === 'polygon';
-  const floor = groundGive(points, view);
-  if (!clue.smart) {
-    const [ground] = groundTrace(points, view, { closed });
-    const shape = ground ? holdShape({ kind: clue.form, points: ground }) : null;
-    return { shape, floor, note: shape ? null : 'sky' };
-  }
-  const read = traceToPlan(clue.kind, { kind: clue.form, points }, view, clue.trace?.edge ? { edge: clue.trace.edge } : {});
-  return { shape: read.shape ? holdShape(read.shape) : null, floor, note: read.note };
-}
-
-/** A stroke drawn on the plan (metres) as the clue keeps it: tidied for what it is, or as drawn. */
+/** A stroke drawn on the sheet (metres) as the clue keeps it: tidied for what it is, or as drawn. */
 function planShape(form, points, kind, tidy, tolerance = null) {
   const stroke = form === 'point' ? { kind: 'point', points: [points[0]] } : { kind: form, points };
   return holdShape((tidy && smartShape(kind, stroke, { tolerance })) || stroke);
@@ -195,73 +72,26 @@ export function strokeForm(pixels, asked) {
 }
 
 /**
- * A new drawn clue. On the photo: `stroke` in shares, its trace kept light, read through `view`. On the
- * plan: `stroke` in metres, tidied for its kind. `kind` is the form's until said; a line under the eye is
- * stood on (sketch `onEye`). `raw` keeps the stroke while the search is open, so the tidying can go.
+ * A new clue drawn on the sheet: `stroke` in metres, tidied for its kind. `kind` is the form's until said; a
+ * line under the eye is stood on (sketch `onEye`). `raw` keeps the stroke while the search is open, so the
+ * tidying can go.
  */
-export function newDrawn(clues, { how, form, stroke, kind = null, tidy = true, view = null, tolerance = null }) {
+export function newDrawn(clues, { form, stroke, kind = null, tidy = true, tolerance = null }) {
   const said = kind ?? KIND_FOR_FORM[form] ?? 'tower';
-  const base = { id: nextClueId(clues), kind: said, how, form, smart: tidy && form !== 'point', raw: stroke.map(([a, b]) => [a, b]), give: { ...GIVE }, mapped: 'auto', seen: true, sure: false };
-  if (how === 'photo') {
-    const clue = { ...base, trace: { photo: lightTrace(stroke, form, base.smart) }, shape: null };
-    const shape = readTrace(clue, view).shape;
-    return { ...clue, on_eye: onEye(shape) };
-  }
-  const shape = planShape(form, stroke, said, base.smart, tolerance);
-  return shape ? { ...base, trace: null, shape, on_eye: onEye(shape) } : null;
+  const smart = tidy && form !== 'point';
+  const shape = planShape(form, stroke, said, smart, tolerance);
+  if (!shape) return null;
+  return { id: nextClueId(clues), kind: said, how: 'plan', form, smart, raw: stroke.map(([a, b]) => [a, b]), give: { ...GIVE }, mapped: 'auto', seen: true, sure: false, trace: null, shape, on_eye: onEye(shape) };
 }
 
-/** A road drawn on the photo given its other edge: the two read as its centre line and its width. */
-export const withEdge = (clue, stroke) => ({ ...clue, trace: { ...clue.trace, edge: lightTrace(stroke, 'line', false) } });
+/** An element laid on the edges the picture shows (lib/landmarks/trace.js `snapLine`), the snapped stroke then the one it is tidied from. */
+export const snappedTo = (element, points) => ({ ...unfound(element), raw: points.map(([u, v]) => [u, v]), trace: { photo: onFrame(lightTrace(points, element.form, element.smart)) } });
 
-/**
- * A clue drawn on the photo, a stroke of it laid on the edges the picture shows (lib/landmarks/trace.js
- * `snapLine`, the wand, the cut): `part` 'photo' its trace, the snapped stroke then the one it is tidied
- * from; 'edge' a road's other edge.
- */
-export function snappedTo(clue, points, part = 'photo') {
-  if (part === 'edge') return { ...clue, trace: { ...clue.trace, edge: lightTrace(points, 'line', false) } };
-  const light = lightTrace(points, clue.form, clue.smart);
-  return { ...unfound(clue), raw: points.map(([u, v]) => [u, v]), trace: { ...clue.trace, photo: clue.how === 'frame' ? onFrame(light) : light } };
-}
+/** A drawn clue's shape made again from its raw stroke, tidied or as drawn. */
+export const redrawn = (clue, tidy) => (clue.raw ? { ...clue, smart: tidy, shape: planShape(clue.form, clue.raw, clue.kind, tidy) ?? clue.shape } : clue);
 
-/** Whether a clue can take a road's other edge: a road drawn on the photo, as a line. */
-export const takesEdge = (clue) => clue?.how === 'photo' && clue.form === 'line' && clue.kind === 'road';
-
-/** A drawn clue's trace or shape made again from its raw stroke, tidied or as drawn. */
-export function redrawn(clue, tidy) {
-  if (!clue.raw) return clue;
-  if (clue.how === 'photo') return { ...clue, smart: tidy, trace: { ...clue.trace, photo: lightTrace(clue.raw, clue.form, tidy) } };
-  return { ...clue, smart: tidy, shape: planShape(clue.form, clue.raw, clue.kind, tidy) ?? clue.shape };
-}
-
-/** Where a clue stands on the plan, metres, or null: a drawn clue's shape, a clicked clue's outline or line. */
-export function shapeOf(clue, view) {
-  if (clue.how === 'photo') return view ? readTrace(clue, view).shape : null;
-  return clue.shape ?? null;
-}
-
-/** The give a drawn clue is scored with: its own, never tighter than its photo leaves it. */
-export function giveSent(give, floor = null) {
-  const own = cleanGive(give);
-  if (!floor) return own;
-  return cleanGive({ distance: Math.max(own.distance, floor.distance ?? 0), angle: Math.max(own.angle, floor.angle ?? 0), metres: own.metres });
-}
-
-/** The give the photo leaves a clue, or null for one with no trace. */
-export const floorOf = (clue, view) => (clue.how === 'photo' && view ? groundGive(clue.trace?.photo ?? [], view) : null);
-
-/**
- * Any clue as the API takes it (the Clue JSON V2): a clicked one through the lens (`fov`), a drawn one
- * with its shape read through `view` and the give scored (`kept` sends the analyst's own, as a save
- * keeps it). Null for a drawn clue whose trace lays nothing on the ground.
- */
-export function clueJson(clue, fov, view, { kept = false } = {}) {
-  if (!isDrawn(clue)) return withFlags(clickJson(clue, fov), clue);
-  const read = clue.how === 'photo' ? readTrace(clue, view) : { shape: clue.shape, floor: null };
-  if (!read.shape) return null;
-  return withFlags(sketchJson({ ...clue, shape: read.shape, give: kept ? clue.give : giveSent(clue.give, read.floor) }), clue);
-}
+/** Any clue as the API takes it (the Clue JSON V2): a clicked one through the lens (`fov`), a drawn one with its shape. */
+export const clueJson = (clue, fov) => withFlags(isDrawn(clue) ? sketchJson(clue) : clickJson(clue, fov), clue);
 
 export { cleanTag, TAG_PATTERN } from './named.js';
 
@@ -272,60 +102,31 @@ export { cleanTag, TAG_PATTERN } from './named.js';
  */
 function withFlags(json, item) {
   if (!json) return json;
-  return { ...json, ...namedOf(item), ...storeysOf(item), ...(item?.off ? { off: true } : {}) };
+  return { ...json, ...namedOf(item), ...(item?.off ? { off: true } : {}) };
 }
 
 /** What a kept clue or element said beside its kind: `{ tag | filter | query, off }`, each only when said. */
 function flagsOf(json) {
-  return { ...namedOf(json), ...storeysOf(json), ...(json?.off === true ? { off: true } : {}) };
+  return { ...namedOf(json), ...(json?.off === true ? { off: true } : {}) };
 }
 
-/** How near a kept shape must lie to its trace read again to still follow the photo: metres, or a share of its distance. */
-const SAME_M = 0.5;
-const SAME_SHARE = 0.01;
-function sameShape(a, b) {
-  if (!a || !b || a.kind !== b.kind || a.points.length !== b.points.length) return false;
-  return a.points.every(([x, y], i) => Math.hypot(x - b.points[i][0], y - b.points[i][1]) <= Math.max(SAME_M, Math.hypot(x, y) * SAME_SHARE));
-}
-
-/**
- * A drawn clue a saved search gave back. Drawn on the photo, it still follows the photo when its trace,
- * read again through `view`, lands where its shape was kept, tidied or as drawn; else it is held where it
- * was kept. Null when it is not one.
- */
-export function drawnFromJson(json, view) {
+/** A drawn clue a saved search gave back, held where its shape was kept; null when it is not one. */
+export function drawnFromJson(json) {
   const clue = sketchFromJson(json);
-  if (!clue) return null;
-  const form = clue.shape.kind;
-  const base = { ...clue, form, raw: null, smart: true };
-  if (clue.how === 'photo' && clue.trace?.photo && form !== 'point') {
-    for (const smart of [true, false]) {
-      const tried = { ...base, smart };
-      if (sameShape(readTrace(tried, view).shape, clue.shape)) return { ...tried, shape: null };
-    }
-  }
-  return { ...base, how: 'plan', trace: null };
+  return clue && { ...clue, form: clue.shape.kind, raw: null, smart: true };
 }
 
 /** Clues read back, clicked and drawn, each with an id of its own. */
-export function cluesFromJson(list, view) {
+export function cluesFromJson(list) {
   const out = [];
   for (const json of list ?? []) {
-    const read = isDrawn(json) ? drawnFromJson(json, view) : clickFromJson(json);
+    const read = isDrawn(json) ? drawnFromJson(json) : clickFromJson(json);
     if (!read) continue;
     const clue = { ...read, ...flagsOf(json) };
     if (!clue.id || !/^[A-Za-z0-9_-]{1,40}$/.test(clue.id) || out.some((one) => one.id === clue.id)) clue.id = nextClueId(out);
     out.push(clue);
   }
   return out.slice(0, MAX_CLUES);
-}
-
-/** Where a drawn clue stands, as words: "10° left to 4° right · 120–260 m", "under the eye · …". */
-export function drawnText(clue, view, units = 'metric') {
-  const shape = shapeOf(clue, view);
-  if (!shape) return 'nothing of it on the ground';
-  const said = shapeText(shape, units);
-  return clue.on_eye ? `under the eye · ${said}` : said;
 }
 
 // -- the plan ---------------------------------------------------------------------------------------
@@ -343,51 +144,13 @@ export const bearingOfPoint = ([x, y]) => Math.atan2(x, y) / RAD;
 /** The angle from one bearing to another, -180..180. */
 export const turnBetween = (from, to) => ((((to - from + 180) % 360) + 360) % 360) - 180;
 
-/**
- * The halo a give draws about a shape: for each sample, the ring piece between its distance over the
- * give and times it, its bearing ± the give, at least `metres` either way. `{ r0, r1, a0, a1 }`, degrees.
- */
-export function haloPieces(points, give, { samples = 36 } = {}) {
-  const g = cleanGive(give);
-  const out = [];
-  for (const [x, y] of densify(points, samples)) {
-    const r = Math.hypot(x, y);
-    if (r < 0.5) continue;
-    const b = bearingOfPoint([x, y]);
-    const side = Math.min(60, Math.max(g.angle, Math.atan2(g.metres, r) / RAD));
-    out.push({ r0: Math.max(0, Math.min(r / g.distance, r - g.metres)), r1: Math.max(r * g.distance, r + g.metres), a0: b - side, a1: b + side });
-  }
-  return out;
-}
-
-/** Points along a shape's edges, so a long side keeps its halo. */
-function densify(points, samples) {
-  if (points.length < 2) return points;
-  const total = points.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - points[i][0], y - points[i][1]), 0) || 1;
-  const step = total / samples;
-  const out = [points[0]];
-  for (let i = 1; i < points.length; i += 1) {
-    const [ax, ay] = points[i - 1];
-    const [bx, by] = points[i];
-    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
-    for (let k = 1; k <= n; k += 1) out.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
-  }
-  return out;
-}
-
-/** A distance as a ring says it: "50 m", "2 km", "1.5 km". */
-export function ringText(metres) {
-  if (metres < 1000) return `${Math.round(metres)} m`;
-  return `${Math.round(metres / 100) / 10} km`;
-}
-
 // -- from above --------------------------------------------------------------------------------------
 
 /**
  * A frame seen from above (a drone, an aircraft) is a map with an unknown place, turn and scale: its
  * layout is traced on the frame itself (`lib/landmarks/above/`), each traced thing an element kept here
- * as a clue drawn on the photo is (`how` "frame", its points in `trace.photo`, shares of the frame), so
- * the photo pane draws and edits it the same way, and sent as the route takes it (`elementJson`).
+ * (`how` "frame", its points in `trace.photo`, shares of the frame), drawn and edited on the photo pane, and
+ * sent as the route takes it (`elementJson`).
  */
 
 /** The kinds traced from above, and those an element of a form may be (roads and rail lines, buildings,

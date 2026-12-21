@@ -2,8 +2,8 @@
  * The app's Landmarks routes (api/landmarks.py), and the shapes they take.
  *
  * Estimating an area's data is free: the app counts tiles and reads its cache, no network. Loading it
- * is the analyst's press, and the one call here that reaches the network through the app. Scoring
- * reads what was loaded, so a clue edited is scored again in about a second.
+ * is the analyst's press, and the one call here that reaches the network through the app. A search
+ * reads what was loaded.
  */
 import { api as http } from '../api.js';
 
@@ -66,10 +66,6 @@ export function needsSignature(needs = {}) {
   // the kinds the layers list shows beside the clues or a pattern's things: they move the load too
   const shown = (needs.clues || needs.pattern) && needs.kinds?.length ? { shown: [...needs.kinds].sort() } : null;
   if (needs.clues) {
-    // the camera they were laid with moves how far the map is read: a lens or a height let searched, or said
-    const camera = needs.laid_with
-      ? [needs.laid_with.search_lens, needs.laid_with.search_height, coarse(needs.laid_with.fov_deg), coarse(needs.laid_with.eye_height_m), needs.laid_with.eye]
-      : null;
     const clues = needs.clues
       .map((clue) => [
         clue.kind,
@@ -79,7 +75,7 @@ export function needsSignature(needs = {}) {
         coarse(Math.max(0, ...(clue.shape?.points ?? []).map(([x, y]) => Math.hypot(x, y)))),
       ])
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    return camera || shown ? { clues, ...(camera ? { camera } : {}), ...shown } : clues;
+    return shown ? { clues, ...shown } : clues;
   }
   if (needs.pattern) {
     return {
@@ -130,15 +126,15 @@ export function createLandmarksApi(api = http) {
     status: (id) => api.get(`/api/landmarks/prepare/${encodeURIComponent(id)}`),
     /** Stops it. */
     cancel: (id) => api.post(`/api/landmarks/prepare/${encodeURIComponent(id)}/cancel`, {}),
-    /** Stops every Overpass query running, those inside a score or a pattern search included: `{ stopped }`. */
+    /** Stops every Overpass query running, those inside a search included: `{ stopped }`. */
     cancelQueries: () => api.post('/api/landmarks/overpass/cancel', { run: 'all' }),
-    /** Scores the clues over a loaded area: the Result JSON. */
-    score: (body) => api.post('/api/landmarks/score', body),
+    /** Searches a loaded area for a plan drawn from memory (`{ prepared, area, clues, facing?, checks? }`): the Result JSON, `plan` true. */
+    plan: (body) => api.post('/api/landmarks/plan', body),
     /** Searches a frame seen from above over a loaded area (`{ prepared, area, pattern }`): the above Result, its `view` said. */
     above: (body) => api.post('/api/landmarks/above', body),
     /** Reads the frame from above where the analyst clicked on the heat (the search's body and `{ lat, lon }`): one spot, `here` the point. */
     aboveAt: (body) => api.post('/api/landmarks/above/at', body),
-    /** Searches a loaded area for things that stand together (`{ prepared, area, items, radius_m, pairs? }`): a Result as a score's. */
+    /** Searches a loaded area for things that stand together (`{ prepared, area, items, radius_m, pairs? }`): the Result JSON. */
     pattern: (body) => api.post('/api/landmarks/pattern', body),
     /** What a case picture's file says for a search from above (a drone's original): `{ suggest, … }`, `{}` when nothing. No network. */
     aboveMeta: (caseId, path) => api.get(`/api/landmarks/above/meta?case=${encodeURIComponent(caseId)}&picture=${encodeURIComponent(path)}`),

@@ -18,8 +18,8 @@
  * pane can show. A picture only this browser reads (no case path) cannot be traced, and says so.
  */
 import { api as http } from '../api.js';
-import { lineShape } from './sketch/line.js';
-import { tidyOnPhoto } from './sketch/trace.js';
+import { lineShape, tidyLine } from './sketch/line.js';
+import { cleanPoints } from './sketch/plane.js';
 
 /** The most points a stroke or a region takes (engine/landmarks/trace.py `STROKE_MAX`). */
 export const STROKE_MAX = 500;
@@ -38,10 +38,13 @@ const clamp01 = (n) => Math.min(1, Math.max(0, n));
 /** Bends a line drawn on the photo must keep through the magnet: at least this many, as tidied. */
 const BENDS_WORTH = 2;
 
-/** The bends a line drawn on the photo holds, tidied in the photo's own proportions (sketch `lineShape`). */
+/** The hand's shiver on the photo, a share of its height: about three pixels of a 1080-row frame. */
+const PHOTO_SHIVER = 0.003;
+
+/** The bends a line drawn on the photo holds, its shiver smoothed away, in the photo's own proportions (sketch `lineShape`). */
 export function photoBends(points, aspect = 16 / 9) {
-  const tidied = tidyOnPhoto(points ?? [], aspect).map(([u, v]) => [u * aspect, v]);
-  return lineShape(tidied)?.bends?.length ?? 0;
+  const drawn = cleanPoints(points).map(([u, v]) => [u * aspect, v]);
+  return lineShape(tidyLine(drawn, { tolerance: PHOTO_SHIVER })?.points ?? drawn)?.bends?.length ?? 0;
 }
 
 /**

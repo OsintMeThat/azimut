@@ -24,6 +24,7 @@ import { api as http } from '../api.js';
 import { capital, clueName, distanceWords } from './explain.js';
 import { facingLabel } from '../map/turnRing.js';
 import { layAt } from './above/pattern.js';
+import { laidAs } from './laid.js';
 
 /** The most cards one look takes (closer.py `CARDS_MAX`). */
 export const CARDS_MAX = 60;
@@ -121,6 +122,27 @@ export function lookBody(spots = [], clues = [], { most = CARDS_MAX } = {}) {
     budget -= ids.length;
   }
   return { body: sent.length ? { clues, spots: sent } : null, asked };
+}
+
+/**
+ * What the sheet asks the route, one ask or several: a plan drawn from memory is off its own way at each
+ * place, so each place asks with the plan as the map has it there (`laidAs`). `[{ body, asked }]`.
+ */
+export function lookBodies(spots = [], clues = [], { most = CARDS_MAX } = {}) {
+  if (!(spots ?? []).some((spot) => spot?.drawn)) {
+    const one = lookBody(spots, clues, { most });
+    return one.body ? [one] : [];
+  }
+  const out = [];
+  let budget = most;
+  for (const [index, spot] of spots.entries()) {
+    if (budget <= 0 || out.length >= SPOTS_MAX) break;
+    const one = lookBody([spot], laidAs(clues, spot.drawn), { most: budget });
+    if (!one.body) continue;
+    out.push({ body: one.body, asked: [index] });
+    budget -= one.body.spots[0].ids.length;
+  }
+  return out;
 }
 
 /** The route's cards, each with the place it was asked from (`at`, its index in the sheet's spots). */

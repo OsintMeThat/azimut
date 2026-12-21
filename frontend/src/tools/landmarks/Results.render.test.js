@@ -42,18 +42,15 @@ const RESULT = {
         { id: 'c4', ok: true, why: 'Trees 120 m away at 182°' },
         { id: 'c5', ok: true, why: 'No water on the right within 300 m' },
       ],
-      holds: [{ id: 'c2', rank_without: 40 }, { id: 'c1', rank_without: 3 }],
     },
-    { lat: 45.2, lon: 6.6, heading: 90, matched: 4, of: 5, clues: [{ id: 'c1', ok: true, why: 'A road' }], holds: [] },
+    { lat: 45.2, lon: 6.6, heading: 90, matched: 4, of: 5, clues: [{ id: 'c1', ok: true, why: 'A road' }] },
   ],
   all_but_one: [
     { lat: 45.3, lon: 6.7, heading: 30, missing: 'c3' },
     { lat: 45.31, lon: 6.71, heading: 40, missing: 'c3' },
     { lat: 45.32, lon: 6.72, heading: 50, missing: 'c2' },
   ],
-  mirror: { levels: [{ matched: 5, places: 9 }], says: "Mirrored, 9 places match all 5: these landmarks don't tell places apart." },
   thin: ['OpenStreetMap has 15% of the buildings Overture holds here.'],
-  ruled_out: [{ id: 'c5', places: 1200 }],
   credits: ['© OpenStreetMap contributors', 'Overture Maps Foundation', 'ESA WorldCover 2021'],
   missing: ['Overture'],
   took_s: 2.1,
@@ -133,7 +130,7 @@ describe('the spots', () => {
     expect(onselect).toHaveBeenLastCalledWith(null);
   });
 
-  it('opens the spot picked: each clue found or not, with why, and what holds it', () => {
+  it('opens the spot picked: each clue found or not, with why', () => {
     show({ selected: 's:0' });
     const body = document.querySelector('.sc-body');
     const rows = [...body.querySelectorAll('.sc-clues li')];
@@ -150,7 +147,6 @@ describe('the spots', () => {
     expect(rows[0].querySelector('.sc-origin').textContent).toBe(' · OpenStreetMap');
     expect(rows[1].querySelector('small').textContent).toBe('A tower 900 m away at 217° · Overture');
     expect(rows[2].querySelector('.sc-origin')).toBeNull();
-    expect([...body.querySelectorAll('.sc-holds li')].map((li) => li.textContent)).toEqual(['Without the tower, it falls to 40th.']);
   });
 
   it('says the distances in the analyst’s units', () => {
@@ -208,13 +204,56 @@ describe('the spots', () => {
   });
 
   it('says so when no place stands out', () => {
-    show({ result: { ...RESULT, spots: [] } });
-    expect(text()).toContain('No place stands out: loosen a clue, tick May be missing from the map on one, or widen the area.');
-    unmount(live);
-    document.body.innerHTML = '';
-    // a pattern's says its things, and the radius it can widen
+    // a pattern: its things, and the radius it can widen
     show({ result: { ...RESULT, radius_m: 500, spots: [] } });
     expect(text()).toContain('No place stands out: tick May be missing from the map on a thing, widen the radius or the area.');
+    unmount(live);
+    document.body.innerHTML = '';
+    show({ result: { ...RESULT, plan: true, levels: [], spots: [] } });
+    expect(text()).toContain('No place here holds your plan: draw one more thing, or widen the area.');
+  });
+});
+
+describe('a plan drawn from memory', () => {
+  const PLAN = {
+    plan: true,
+    of: 2,
+    levels: [{ matched: 4, places: 3 }, { matched: 3, places: 60 }],
+    tied: { places: 3, shown: 2, says: '3 places hold your plan about as well: the best 2 are listed.' },
+    spots: [
+      {
+        lat: 52.5, lon: 4.95, heading: 120, matched: 2, against: 0, of: 2,
+        clues: [{ id: 'c1', state: 'found', ok: true, why: 'A road, 4 m off your line' }, { id: 'c2', state: 'unknown', ok: false, why: 'Not on the map here' }],
+        drawn: { factor: 1.3, slope: 0, says: 'Your plan is drawn 1.3 times too small' },
+      },
+      { lat: 52.6, lon: 4.96, heading: 10, matched: 1, against: 0, of: 2, clues: [], drawn: { factor: 1, slope: 0, says: '' } },
+    ],
+    all_but_one: [],
+    worth: [{ id: 'c1', share: 1, says: '' }],
+    credits: [],
+    missing: [],
+  };
+  const TWO = [{ id: 'c1', kind: 'road', how: 'plan' }, { id: 'c2', kind: 'tower', how: 'plan' }];
+
+  it('says how well it lies and how many places lie about as well, never a count of things found', () => {
+    show({ result: PLAN, clues: TWO });
+    expect([...document.querySelectorAll('.lr-levels li')].map((li) => li.textContent.trim())).toEqual(['3 places where your plan fits best', '60 places where it fits well']);
+    expect(document.querySelector('.lr-tied').textContent).toBe(PLAN.tied.says);
+    expect(text()).toContain('How well your plan lies on the map, not a probability.');
+    // no hint to name a thing better: the coach is a pattern's
+    expect(document.querySelector('.lr-wide')).toBeNull();
+  });
+
+  it('says how the plan was off at a spot, and lays it there as the map has it', () => {
+    show({ result: PLAN, clues: TWO, selected: 's:0' });
+    expect(document.querySelector('.sc-body').textContent).toContain('Your plan is drawn 1.3 times too small: laid here as the map has it.');
+    buttons('Lay the plan here')[0].click();
+    expect(onlay).toHaveBeenCalledWith({ lat: 52.5, lon: 4.95, heading: 120, drawn: PLAN.spots[0].drawn });
+    unmount(live);
+    document.body.innerHTML = '';
+    // drawn right: nothing to say of it
+    show({ result: PLAN, clues: TWO, selected: 's:1' });
+    expect(document.querySelector('.sc-body').textContent).not.toContain('laid here');
   });
 });
 
@@ -237,45 +276,30 @@ describe('the places one clue short', () => {
     unmount(live);
     document.body.innerHTML = '';
     show({ selected: 'n:2' });
-    buttons('Lay the plan here')[0].click();
-    expect(onlay).toHaveBeenCalledWith({ lat: 45.32, lon: 6.72, heading: 50 });
+    // a pattern's place faces no way: nothing to lay there
+    expect(buttons('Lay the plan here')).toHaveLength(0);
+    buttons('Open in Satellite')[0].click();
+    expect(openMapAt).toHaveBeenCalledWith('satellite', { lat: 45.32, lon: 6.72, zoom: 17 });
   });
 });
 
 describe('what to keep in mind', () => {
-  it('says the clues that tell little here, quietly under the levels', () => {
-    show({ result: { ...RESULT, weak: [{ id: 'c1', share: 0.96, says: 'The road lines up in 96% of the views here: it tells little.' }] } });
-    const weak = [...document.querySelectorAll('.lr-levels .lr-weak')];
-    expect(weak.map((one) => one.textContent)).toEqual(['The road lines up in 96% of the views here: it tells little.']);
-    expect(weak[0].classList.contains('quiet')).toBe(true);
-  });
-
-  it('says a clue whose kind was not loaded, plainly, above the quiet lines', () => {
+  it('says a clue whose kind was not loaded, plainly', () => {
     const says = "Towers weren't loaded for this area: load the map data again.";
-    show({ result: { ...RESULT, unloaded: [{ id: 'c2', says }], weak: [{ id: 'c1', share: 0.96, says: 'The road tells little.' }] } });
-    const lines = [...document.querySelectorAll('.lr-levels .lr-say')].map((one) => one.textContent);
-    expect(lines.indexOf(says)).toBeGreaterThan(-1);
-    expect(lines.indexOf(says)).toBeLessThan(lines.indexOf('The road tells little.'));
+    show({ result: { ...RESULT, unloaded: [{ id: 'c2', says }] } });
+    expect([...document.querySelectorAll('.lr-levels .lr-say')].map((one) => one.textContent)).toContain(says);
     expect(document.querySelector('.lr-unloaded').classList.contains('quiet')).toBe(false);
   });
 
-  it('says nothing of the mirror, and warns of nothing, when no place matched', () => {
-    show({ result: { ...RESULT, levels: [], spots: [], all_but_one: [], thin: [], ruled_out: [], missing: [], mirror: { levels: [], says: '' } } });
-    expect(document.querySelector('.lr-notes')).toBeNull();
-    expect(text()).not.toContain('Mirrored');
-  });
-
-  it('says the mirrored run, warning when it did as well, the thin map, what was ruled out and what is missing', () => {
+  it('says where the map is thin and what is missing, the last a warning', () => {
     show();
     const notes = [...document.querySelectorAll('.lr-note')];
     expect(notes.map((note) => note.textContent)).toEqual([
-      "Mirrored, 9 places match all 5: these landmarks don't tell places apart.",
       'OpenStreetMap has 15% of the buildings Overture holds here.',
-      'The water, said for sure, rules out 1,200 places.',
       'Ran without Overture, which could not be read.',
     ]);
-    expect(notes[0].classList.contains('warn')).toBe(true);
-    expect(notes[3].classList.contains('warn')).toBe(true);
+    expect(notes[0].classList.contains('warn')).toBe(false);
+    expect(notes[1].classList.contains('warn')).toBe(true);
   });
 
   it('ends on the time it took and the credits', () => {
@@ -311,7 +335,6 @@ describe('a result that says what the map holds against each place', () => {
           { id: 'c4', state: 'found', ok: true, why: 'Trees 120 m away at 182°' },
           { id: 'c5', state: 'found', ok: true, why: 'No water on the right within 300 m' },
         ],
-        holds: [],
       },
       {
         lat: 45.2,
@@ -327,7 +350,6 @@ describe('a result that says what the map holds against each place', () => {
           { id: 'c4', state: 'found', ok: true },
           { id: 'c5', state: 'found', ok: true },
         ],
-        holds: [],
       },
     ],
     all_but_one: [
@@ -336,7 +358,6 @@ describe('a result that says what the map holds against each place', () => {
       { lat: 45.32, lon: 6.72, heading: 50, missing: 'c2', state: 'unknown' },
     ],
     worth: [{ id: 'c1', share: 0.96, says: 'The road is found in 96% of the views.' }],
-    weak: [{ id: 'c1', share: 0.96, says: 'The road lines up in 96% of the views here: it tells little.' }],
     checks_used: 2,
     credits: [],
     missing: [],
@@ -392,22 +413,6 @@ describe('a result that says what the map holds against each place', () => {
     expect(writeText).toHaveBeenCalledWith(sub.querySelector('.sc-where').textContent);
   });
 
-  it('says the places tied at the best level, and what the search read of the camera with its own sentence', () => {
-    const onusefitted = vi.fn();
-    const tied = { against: 0, matched: 5, places: 14, shown: 2, says: '14 places match all 5 with nothing against: the 2 the drawing fits best are shown.' };
-    const says = 'Read through a lens about 75° wide, the eye about 2.4 m up: others fit about as well here, this one a little better.';
-    const read = { ...V2, tied, dropped: ['worship', 'buildings'], spots: [{ ...V2.spots[0], fitted: { fov_deg: 74.6, eye_height_m: 2.4, says } }, V2.spots[1]] };
-    show({ result: read, selected: 's:0', onusefitted });
-    expect(document.querySelector('.lr-tied').textContent).toBe(tied.says);
-    // a big area's coarser read is said once, in Map data, not here
-    expect(document.querySelector('.lr-dropped')).toBeNull();
-    const line = document.querySelector('.sc-fitted');
-    expect(line.textContent).toContain("Lens: about 75°, a phone's ×1 · Height: about 2.4 m");
-    expect(line.querySelector('.sc-fitted-says').textContent).toBe(says);
-    [...line.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Use it').click();
-    expect(onusefitted).toHaveBeenCalledWith({ fov_deg: 75, eye_height_m: 2.4, says });
-  });
-
   it('says a query cut at its limit beside the thin map, never leaving it unsaid', () => {
     const cut = 'The script of the tower was cut at 5,000 elements: places past them were not searched.';
     show({ result: { ...V2, said: [cut], thin: ['OpenStreetMap is thin here.'] } });
@@ -418,42 +423,6 @@ describe('a result that says what the map holds against each place', () => {
     document.body.innerHTML = '';
     show({ result: V2 });
     expect(document.querySelector('.lr-said')).toBeNull();
-  });
-
-  it('marks a level whose count is rough, and says the places read only roughly with the other notes', () => {
-    const unread = { places: 12, says: '12 places could rank as high as the best but were read only roughly: the search ran out of time.' };
-    const levels = [{ ...V2.levels[0], unread: 12 }, ...V2.levels.slice(1)];
-    show({ result: { ...V2, levels, unread } });
-    const rough = [...document.querySelectorAll('.lr-levels li')].map((li) => Boolean(li.querySelector('.lr-rough')));
-    expect(rough).toEqual([true, false, false, false]);
-    expect(document.querySelector('.lr-rough').getAttribute('aria-label')).toBe('12 of them read only roughly');
-    expect(document.querySelector('.lr-said').textContent).toBe(unread.says);
-    unmount(live);
-    document.body.innerHTML = '';
-    // the tied line says them already: no second note
-    const tied = { against: 0, matched: 5, places: 14, shown: 2, unread: 12, says: '14 places match all 5 with nothing against: the 2 the drawing fits best are shown; 12 of them read only roughly.' };
-    show({ result: { ...V2, levels, unread, tied } });
-    expect(document.querySelector('.lr-said')).toBeNull();
-    expect(text().match(/read only roughly/g)).toHaveLength(1);
-    unmount(live);
-    document.body.innerHTML = '';
-    show({ result: { ...V2, unread: null } });
-    expect(document.querySelector('.lr-rough')).toBeNull();
-    expect(document.querySelector('.lr-said')).toBeNull();
-  });
-
-  it('says how equal places are ordered, under the spots, only when places are tied', () => {
-    show({ result: V2 });
-    expect(text()).not.toContain('Equal places');
-    unmount(live);
-    document.body.innerHTML = '';
-    show({ result: { ...V2, tied: { against: 0, matched: 5, places: 14, shown: 2, says: '14 places match all 5.' } } });
-    expect(text()).toContain('Equal places: the one holding its clues closest comes first.');
-  });
-
-  it('leaves what each clue tells to the coach', () => {
-    show({ result: V2 });
-    expect(document.querySelector('.lr-weak')).toBeNull();
   });
 
   it('heads each spot with what it finds and names what is against it', () => {

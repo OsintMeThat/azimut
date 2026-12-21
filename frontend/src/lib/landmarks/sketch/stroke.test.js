@@ -5,9 +5,7 @@ import {
   KIND_FOR_FORM,
   rangeTolerance,
   readStroke,
-  roadClass,
-  roadWidth,
-  ROAD_WIDTHS,
+  ROAD_WIDTH,
   simplifyArea,
   smartShape,
   squareBuilding,
@@ -110,29 +108,6 @@ describe('reading a stroke', () => {
   });
 });
 
-describe('roads', () => {
-  it('has three widths', () => {
-    expect(ROAD_WIDTHS.map((one) => [one.id, one.metres])).toEqual([
-      ['track', 4],
-      ['road', 7],
-      ['highway', 20],
-    ]);
-    expect(roadWidth('highway')).toBe(20);
-    expect(roadWidth('lane')).toBe(7);
-  });
-
-  it('gives a measured width the nearest class', () => {
-    expect(roadClass(3)).toBe('track');
-    expect(roadClass(5)).toBe('track');
-    expect(roadClass(6)).toBe('road');
-    expect(roadClass(11)).toBe('road');
-    expect(roadClass(13)).toBe('highway');
-    expect(roadClass(40)).toBe('highway');
-    expect(roadClass(0)).toBe('road');
-    expect(roadClass(NaN)).toBe('road');
-  });
-});
-
 describe('buildings', () => {
   it('squares a wobbly, turned rectangle and gives its sides in metres', () => {
     const corners = [[-10, -5], [10, -5], [10, 5], [-10, 5]].map((p) => spun([p[0] + 100, p[1] + 50], 30, [100, 50]));
@@ -185,15 +160,6 @@ describe('buildings', () => {
     expect(out.form).toBe('rect');
   });
 
-  it('is made a rectangle or an L when the analyst says', () => {
-    const l = [[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20]];
-    expect(squareBuilding(l, { as: 'rect' }).form).toBe('rect');
-    expect(squareBuilding(l, { as: 'rect' }).points).toHaveLength(4);
-    const forced = squareBuilding([[0, 0], [20, 0], [20, 10], [0, 10]], { as: 'L' });
-    expect(forced.form).toBe('L');
-    expectSquare(forced.points);
-  });
-
   it('takes an outline drawn back to its start', () => {
     expect(squareBuilding([[0, 0], [10, 0], [10, 6], [0, 6], [0, 0]]).points).toHaveLength(4);
   });
@@ -232,9 +198,8 @@ describe('the smart shape for a kind', () => {
   const line = Array.from({ length: 30 }, (_, i) => [i * 4, 20 + wobble(i, 0.2)]);
   const outline = [[0, 0], [20, 0.4], [20, 10], [0.3, 10]];
 
-  it("gives a road its width, a road's unless chosen", () => {
-    expect(smartShape('road', { kind: 'line', points: line }).width).toBe(7);
-    expect(smartShape('road', { kind: 'line', points: line }, { road: 'highway' }).width).toBe(20);
+  it("gives a road a road's width", () => {
+    expect(smartShape('road', { kind: 'line', points: line }).width).toBe(ROAD_WIDTH);
   });
 
   it("keeps a road's corner where it was drawn, its two ends too", () => {

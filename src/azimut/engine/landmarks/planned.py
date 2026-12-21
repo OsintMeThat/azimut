@@ -33,8 +33,8 @@ well as the best. Each spot says of each thing whether the map has it there, and
 **Measured** with `scripts/landmarks_plan_bench.py`: plans of real places, distorted as a hand does, each
 searched over 4 by 4 km. Over 13 places of five kinds of ground nothing was set on (villages near Taiz,
 Sana'a, Mannheim, Darfur's tracks, the Landes), a careful hand (distances a tenth off, bearings 3 degrees)
-had its place first 6 times and among the first five 7 times, a usual one (a quarter off, 6 degrees) 3 and
-5 times; the search from the ground, given the same plans, 0 and 1, then 1 and 1. Dense towns are the
+had its place first 5 times and among the first five 7 times, a usual one (a quarter off, 6 degrees) 3 and
+4 times; the search from the ground, given the same plans, 0 and 1, then 1 and 1. Dense towns are the
 hardest: a few straight streets and houses fit everywhere, and a minaret or a bend tells more. A search of
 that size takes 15 s on two threads and 0.5 GB at the most.
 """
@@ -667,7 +667,7 @@ def search(stack: g.MapStack, area: Sequence[tuple[float, float]], clues: Sequen
                 about = math.log(max(1.0, float(np.median([np.hypot(*thing.middle) for thing in things]))) / 50)
                 spots = [_spot(stack, layers, things, clues, left, views, poses[i], float(worth[i]), off[i], settled[i], about)
                          for i in kept[:SPOTS_MAX]]
-                heat, levels = _heat(stack.grid, short.box, poses, worth, best)
+                heat, levels = _heat(stack.grid, short.box, poses, worth, kept)
                 alike = sum(1 for i in kept if worth[i] >= best - TIED)
                 tied = {"places": alike, "shown": min(alike, len(spots)), "says": says_tied(alike)}
     share_of = {id(thing.clue): share for thing, share in zip(things, shares, strict=True) if thing.clue is not None}
@@ -749,17 +749,24 @@ def _spot(stack: g.MapStack, layers: _Layers, things: Sequence[_Thing], clues: S
     }
 
 
-def _heat(grid: g.Grid, box: _Box, poses: np.ndarray, worth: np.ndarray, best: float) -> tuple[dict[str, Any], list[dict[str, int]]]:
+def _heat(grid: g.Grid, box: _Box, poses: np.ndarray, worth: np.ndarray, kept: Sequence[int],
+          ) -> tuple[dict[str, Any], list[dict[str, int]]]:
     """The places read closer, as the heat draws them: tier 4 the best and what fits about as well, down to
-    1. Tiers of fit, not counts: `plan` says so to the screen."""
+    1, and how many places apart from each other (`kept`, the best first) each tier holds. Tiers of fit,
+    not counts: `plan` says so to the screen."""
     tier = np.zeros((box.height, box.width), np.uint8)
     heading = np.full((box.height, box.width), 255, np.uint8)
+
+    def tier_of(i: int) -> int:
+        return 4 - int(np.searchsorted(TIERS, float(worth[kept[0]] - worth[i])))
+
     counts = [0, 0, 0, 0, 0]
+    for i in kept:
+        counts[tier_of(i)] += 1
     for i in np.argsort(worth, kind="stable"):
         if not np.isfinite(worth[i]):
             continue
-        level = 4 - int(np.searchsorted(TIERS, best - worth[i]))
-        counts[level] += 1
+        level = tier_of(int(i))
         col, row = int((poses[i, 0] - box.x0) / box.cell), int((box.top - poses[i, 1]) / box.cell)
         around = (slice(max(0, row - 1), row + 2), slice(max(0, col - 1), col + 2))
         tier[around], heading[around] = level, round(math.degrees(poses[i, 2])) % 360 // 2

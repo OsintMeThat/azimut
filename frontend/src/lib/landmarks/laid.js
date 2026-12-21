@@ -65,6 +65,33 @@ export function kindColour(kind) {
 /** Whether a clue was drawn (on the photo or on the plan) rather than clicked: it stands where it is drawn. */
 export const isDrawn = (clue) => clue?.how === 'photo' || clue?.how === 'plan';
 
+/** How loosely a plan found is looked at closer: it was laid as the map has it, so it is held close. */
+const FOUND_GIVE = Object.freeze({ distance: 1.15, angle: 4, metres: 10 });
+
+/**
+ * The clues of a plan drawn from memory as a place the search found lays them: how the drawing was off
+ * there (`drawn`, the engine's `{ factor, slope }`, natural logs of the distances' factor at 50 m and its
+ * change with distance) taken back. A house keeps its size and moves; the clues as they are without one.
+ */
+export function laidAs(clues, drawn) {
+  if (!Number.isFinite(drawn?.factor)) return clues;
+  const stretch = ([x, y]) => {
+    const k = Math.exp(drawn.factor + (Number(drawn.slope) || 0) * Math.log(Math.max(0.5, Math.hypot(x, y)) / 50));
+    return [x * k, y * k];
+  };
+  return (clues ?? []).map((clue) => {
+    const points = clue?.shape?.points;
+    if (!isDrawn(clue) || !points?.length) return clue;
+    let moved = points.map(stretch);
+    if (clue.kind === 'buildings' && points.length > 2) {
+      const middle = points.reduce(([sx, sy], [x, y]) => [sx + x / points.length, sy + y / points.length], [0, 0]);
+      const [mx, my] = stretch(middle);
+      moved = points.map(([x, y]) => [x - middle[0] + mx, y - middle[1] + my]);
+    }
+    return { ...clue, shape: { ...clue.shape, points: moved }, give: FOUND_GIVE };
+  });
+}
+
 /** Points in the eye's frame (+y ahead, +x right) turned to `heading`: metres east and north (grid.py `to_world`). */
 export function toWorld([x, y], heading) {
   const h = (heading * Math.PI) / 180;
@@ -237,12 +264,12 @@ export function viewHalf(clues) {
 
 /** A plan moved to a point, its heading kept. */
 export function movedTo(laid, at) {
-  return { lat: at.lat, lon: at.lon, heading: wrap(Number(laid?.heading) || 0) };
+  return { ...laid, lat: at.lat, lon: at.lon, heading: wrap(Number(laid?.heading) || 0) };
 }
 
 /** A plan turned to a heading, its point kept, rounded to a tenth of a degree. */
 export function turnedTo(laid, heading) {
-  return { lat: laid.lat, lon: laid.lon, heading: Math.round(wrap(heading) * 10) / 10 };
+  return { ...laid, heading: Math.round(wrap(heading) * 10) / 10 };
 }
 
 // -- the ghost -----------------------------------------------------------------------
