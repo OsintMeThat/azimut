@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCaptureState, PRESETS, RATIOS } from './capture.svelte.js';
+import { createCaptureState, LAST_WORD_MS, PRESETS, RATIOS } from './capture.svelte.js';
 import { prefs } from '../../../lib/state.svelte.js';
 
 /**
@@ -647,6 +647,21 @@ describe('a tilted view a plugin asked for', () => {
     await capture.fileView({ caseId: 'c', before });
     expect(before).toHaveBeenCalledTimes(1);
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a plugin that never answers, and the button works again', async () => {
+    drawing();
+    vi.useFakeTimers();
+    try {
+      const capture = store({ tilt: () => 60 });
+      const filed = expect(capture.fileView({ caseId: 'c', before: () => new Promise(() => {}) })).rejects.toThrow('did not answer in time');
+      await vi.advanceTimersByTimeAsync(LAST_WORD_MS);
+      await filed;
+      expect(api.post).not.toHaveBeenCalled();
+      expect(capture.busy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses a flat map, a widget basemap, a map that never settles and a capture under way', async () => {

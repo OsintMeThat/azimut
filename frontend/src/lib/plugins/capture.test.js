@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() } }));
 
-const { captureView, checkedView, sameView, seatViewCapture, until, VIEW_LIMITS } = await import('./capture.js');
+const { captureView, checkedView, landedOn, sameView, seatViewCapture, until, VIEW_LIMITS } = await import('./capture.js');
 const { caseState, uiState } = await import('../state.svelte.js');
 const { joinOverlays } = await import('../overlayStack.js');
 
@@ -112,7 +112,7 @@ describe('the view filed', () => {
   });
 });
 
-describe('the camera still the one asked for', () => {
+describe('the camera still where it stood', () => {
   it('takes what the engine rounds, across the date line and north too', () => {
     expect(sameView(VIEW, { ...VIEW, lat: 12.58001, zoom: 16.52, pitch: 61 })).toBe(true);
     expect(sameView({ ...VIEW, lon: 180, bearing: 0 }, { ...VIEW, lon: -180, bearing: 359.5 })).toBe(true);
@@ -122,6 +122,19 @@ describe('the camera still the one asked for', () => {
     // about 60 metres at zoom 16.5, a quarter of the frame
     for (const moved of [{ lat: 12.5806 }, { lon: 43.3306 }, { bearing: 280 }, { pitch: 50 }, { zoom: 15 }]) {
       expect(sameView(VIEW, { ...VIEW, ...moved }), JSON.stringify(moved)).toBe(false);
+    }
+  });
+});
+
+describe('a camera set over the relief', () => {
+  it('shows what was asked leaning less, or with its middle a little nearer', () => {
+    expect(landedOn(VIEW, { ...VIEW, pitch: 42 })).toBe(true);
+    expect(landedOn(VIEW, { ...VIEW, lat: 12.5806, zoom: 16.9 })).toBe(true);
+  });
+
+  it('does not, far from the point, turned away, leaning more or not at all', () => {
+    for (const other of [{ lat: 12.585 }, { zoom: 14 }, { bearing: 280 }, { pitch: 70 }, { pitch: 0 }]) {
+      expect(landedOn(VIEW, { ...VIEW, ...other }), JSON.stringify(other)).toBe(false);
     }
   });
 });

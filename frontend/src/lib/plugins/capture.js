@@ -40,23 +40,40 @@ export function seatViewCapture(fn) {
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 
-/** How far a camera may stand from the one asked for and still be it: pixels, zoom, degrees. */
+/** How far apart two cameras may stand and still be one view: pixels, zoom, degrees. */
 const SAME = { px: 20, zoom: 0.25, deg: 1.5 };
+/** How far from the point asked for the relief may leave a view, and still show it: a quarter
+ *  of a frame's height, a slope in front of the point having brought its middle nearer. */
+const LANDED = { px: 170, zoom: 1, deg: 1.5 };
+
+const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** Whether `now` looks at the point `at` does, the same way, within `room`. */
+function near(at, now, room) {
+  const degrees = (room.px * 360) / (256 * 2 ** at.zoom);
+  return (
+    Math.abs(at.lat - now.lat) <= degrees &&
+    turn(at.lon, now.lon) <= degrees &&
+    Math.abs(at.zoom - now.zoom) <= room.zoom &&
+    turn(at.bearing, now.bearing) <= room.deg
+  );
+}
 
 /**
- * Whether the map's camera is still the one asked for. What moves a map without a hand on
- * it (a place opened, a search, another plugin) shows nowhere else.
+ * Whether the map's camera is still where it stood. What moves a map without a hand on it
+ * (a place opened, a search, another plugin) shows nowhere else.
  */
-export function sameView(asked, now) {
-  const degrees = (SAME.px * 360) / (512 * 2 ** asked.zoom);
-  const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-  return (
-    Math.abs(asked.lat - now.lat) <= degrees &&
-    turn(asked.lon, now.lon) <= degrees &&
-    Math.abs(asked.zoom - now.zoom) <= SAME.zoom &&
-    turn(asked.bearing, now.bearing) <= SAME.deg &&
-    Math.abs(asked.pitch - now.pitch) <= SAME.deg
-  );
+export function sameView(stood, now) {
+  return near(stood, now, SAME) && Math.abs(stood.pitch - now.pitch) <= SAME.deg;
+}
+
+/**
+ * Whether a camera set over the relief shows what was asked. It never lands on the very
+ * view: the middle of the picture is where its ray meets the ground, and one that would
+ * stand in a slope leans less until it is clear.
+ */
+export function landedOn(asked, now) {
+  return near(asked, now, LANDED) && now.pitch > 0 && now.pitch <= asked.pitch + LANDED.deg;
 }
 
 /** `test()` true within `ms`, checked every `every` ms. */

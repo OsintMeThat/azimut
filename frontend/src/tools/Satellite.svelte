@@ -52,7 +52,7 @@
   import { lookFrom, openComparison, openEntity, openHorizonView, openMapAt } from '../lib/navigate.js';
   import { headingUp } from '../lib/map/facade.js';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
-  import { sameView, seatViewCapture, until } from '../lib/plugins/capture.js';
+  import { landedOn, sameView, seatViewCapture, until } from '../lib/plugins/capture.js';
   import { measureOffer, pointOffer, viewOffer } from './satellite/mapNote.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { extensionVersion, mapLinkRelay, onActivated } from '../lib/extBridge.js';
@@ -2683,27 +2683,35 @@
    * A tilted view a plugin asked for (`lib/plugins/capture.js`): the imagery it names,
    * the relief on and the camera set over it in one jump, as an address with a tilt sets
    * it, then filed as the tilted Capture files it. A hand that moves the map meanwhile
-   * wins, and nothing is filed, as when anything else moves it or another case opens.
+   * wins, and nothing is filed, as when anything else moves it, another case opens or the
+   * relief hides the point.
    */
   async function viewForPlugin({ lat, lon, zoom, bearing, pitch, provider, width, height, caseId, before }) {
     const MOVED = 'The map was moved meanwhile, so nothing was filed';
     const shown = () => uiState.tool === 'satellite' && mapReady && mapEl?.getBoundingClientRect().width > 0;
     if (!(await until(shown, 10_000))) throw new Error('The map did not open');
-    const was = { providerId, reliefOn };
+    const was = { providerId, reliefOn, landedCamera };
+    // the imagery and the relief switched here go back, unless another view was opened since
+    const putBack = () => {
+      if (landedCamera !== was.landedCamera || (pendingCamera && pendingCamera !== asked)) return;
+      pendingCamera = null;
+      if (provider && providerId === provider) providerId = was.providerId;
+      if (!was.reliefOn) reliefOn = false;
+    };
+    const asked = { lat, lon, zoom, bearing, pitch };
     if (provider) {
       if (!(await until(() => imagery.providers.length > 0, 10_000))) throw new Error('The imagery sources did not load');
       if (!imagery.find(provider)) throw new Error(`No imagery source is called ${provider}`);
       providerId = provider;
     }
-    if (capture.widget || capture.blocked) throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
-    const asked = { lat, lon, zoom, bearing, pitch };
+    if (capture.widget || capture.blocked) {
+      putBack();
+      throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
+    }
     leanTo(asked);
     const landed = await until(() => !pendingCamera, 30_000);
     if (landedCamera !== asked) {
-      // never set there: the map goes back to the imagery and the relief it had
-      if (pendingCamera === asked) pendingCamera = null;
-      if (provider && providerId === provider) providerId = was.providerId;
-      reliefOn = was.reliefOn;
+      putBack();
       throw new Error(landed ? MOVED : 'The relief did not come up');
     }
     // set, then still over the ground's own height with its tiles in, and no hand on it
@@ -2714,10 +2722,15 @@
     ]);
     if (settled === null) throw new Error('The map did not finish loading');
     if (!settled) throw new Error(MOVED);
+    const here = () => (engine ? { ...engine.camera(), zoom: engine.exactZoom() } : null);
+    const stood = here();
+    if (!stood || !landedOn(asked, stood)) {
+      throw new Error('The relief hides that point from there, or the map was moved, so nothing was filed');
+    }
     const refused = () => {
       if ((caseState.current?.id ?? null) !== caseId) return 'another case is open';
-      const here = engine ? { ...engine.camera(), zoom: engine.exactZoom() } : null;
-      return here && reliefOn && sameView(asked, here) ? null : MOVED;
+      const now = here();
+      return now && reliefOn && sameView(stood, now) ? null : MOVED;
     };
     return capture.fileView({ caseId, width, height, refused, before });
   }

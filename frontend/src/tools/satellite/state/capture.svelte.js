@@ -66,6 +66,9 @@ import { writtenZoom } from '../../../lib/map/view.js';
 import { applyPrefs, prefs } from '../../../lib/state.svelte.js';
 import { paintMarker } from '../../../lib/mapMarkers.js';
 
+/** How long the plugin a view is filed for has for its last word: the button waits meanwhile. */
+export const LAST_WORD_MS = 10_000;
+
 /** Standard output sizes for the centred button, named by what they are for. */
 export const PRESETS = [
   { id: '1200x675', label: 'Tweet 16:9', w: 1200, h: 675 },
@@ -431,7 +434,12 @@ export function createCaptureState({
     if (reuse) form.append('reuse', 'true');
     // the form names the camera as it is now: still the one drawn, or nothing is filed
     stopIfRefused();
-    if (held?.before && (await held.before()) !== true) throw new Error('It was called off meanwhile, so nothing was filed');
+    if (held?.before) {
+      const late = Symbol('late');
+      const word = await Promise.race([held.before(), new Promise((resolve) => setTimeout(() => resolve(late), LAST_WORD_MS))]);
+      if (word === late) throw new Error('The plugin did not answer in time, so nothing was filed');
+      if (word !== true) throw new Error('It was called off meanwhile, so nothing was filed');
+    }
     const result = await api.post(`/api/cases/${owner.id}/satellite/oblique`, form);
     if (!result?.reused) await reloadCase();
     return result;
@@ -609,7 +617,8 @@ export function createCaptureState({
    * as much of that as the map shows, the imagery on its relief alone and no pin. A map
    * still loading is waited for again, `tries` times in all. It goes to `caseId` alone.
    * `refused()` says why the view is no longer the one asked for, before it is drawn and
-   * again before it is filed, and `before()`, the last word, files nothing unless true.
+   * again before it is filed, and `before()`, the last word, files nothing unless true
+   * within `LAST_WORD_MS`.
    * Resolves Azimut's answer; throws what stopped it.
    */
   async function fileView({ caseId, width = 1200, height = 675, tries = 3, refused = () => null, before = null } = {}) {
