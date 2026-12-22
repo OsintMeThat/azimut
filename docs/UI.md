@@ -49,7 +49,7 @@ or to Post asks nothing. Never on a day the update pop-up, the welcome, the tour
 new showed, never twice a day, never over a dialog or a tool in full screen, and only where
 the top bar is on screen. It takes no focus, and for its first 0.7 s a press goes through to
 what lies under it. Support opens Ko-fi in a new tab, thanks, and keeps the
-card away for a year; Later or Escape sends it back into Tip, whose heart beats once, until
+card away for a year; Later, Escape or 20 s left alone sends it back into Tip, whose heart beats once, until
 the next version. It has no switch, on purpose. What it remembers is `support_ask` in
 settings.json, read again before it asks so two tabs ask once, and carried by the settings
 backup.

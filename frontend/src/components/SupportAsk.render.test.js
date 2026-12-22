@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import SupportAsk from './SupportAsk.svelte';
-import { ARM_MS } from '../lib/supportAsk.js';
+import { ARM_MS, STAY_MS } from '../lib/supportAsk.js';
 
 let live = null;
 
@@ -71,6 +71,27 @@ describe('the tip card', () => {
     press('Escape');
     press('Enter');
     expect(onlater).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes home by itself when left alone, but not from under the pointer or the keyboard', () => {
+    vi.useFakeTimers();
+    try {
+      const { onlater } = show();
+      for (const [on, off] of [['pointerenter', 'pointerleave'], ['focusin', 'focusout']]) {
+        card().dispatchEvent(new Event(on, { bubbles: true }));
+        flushSync();
+        vi.advanceTimersByTime(STAY_MS * 2);
+        expect(onlater).not.toHaveBeenCalled();
+        card().dispatchEvent(new Event(off, { bubbles: true }));
+        flushSync();
+      }
+      vi.advanceTimersByTime(STAY_MS - 1);
+      expect(onlater).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onlater).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves Escape to a dialog opened over it', () => {

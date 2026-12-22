@@ -23,6 +23,9 @@ export const ASK_DELAY_MS = 1600;
  *  button under it lands there, not on Support or Later. */
 export const ARM_MS = 700;
 
+/** How long the card waits for an answer before it goes home by itself, as Later does. */
+export const STAY_MS = 20_000;
+
 /** How long the thanks stays before the card goes home. */
 export const THANKS_MS = 2300;
 

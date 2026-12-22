@@ -2,13 +2,14 @@
   /**
    * The tip card, under Tip in the top bar (lib/supportAsk.svelte.js says when it
    * comes). It blocks nothing and takes no focus, so the work goes on beside it.
-   * Support opens Ko-fi on its own link and thanks; Later or Escape sends it home.
+   * Support opens Ko-fi on its own link and thanks; Later or Escape sends it home,
+   * and so does leaving it alone.
    */
   import { scale } from 'svelte/transition';
   import { backOut, cubicIn } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { KOFI_URL } from '../lib/support.js';
-  import { ARM_MS } from '../lib/supportAsk.js';
+  import { ARM_MS, STAY_MS } from '../lib/supportAsk.js';
   import { overlayHoldsKeys } from '../lib/overlayStack.js';
 
   let { thanked = false, kofi = KOFI_URL, onsupport, onlater } = $props();
@@ -19,6 +20,15 @@
   let armed = $state(false);
   $effect(() => {
     const timer = setTimeout(() => (armed = true), ARM_MS);
+    return () => clearTimeout(timer);
+  });
+
+  // Left alone it goes home by itself, but never from under the pointer or the keyboard.
+  let pointed = $state(false);
+  let focused = $state(false);
+  $effect(() => {
+    if (thanked || pointed || focused) return;
+    const timer = setTimeout(() => onlater(), STAY_MS);
     return () => clearTimeout(timer);
   });
 
@@ -35,6 +45,11 @@
   class:armed
   role="dialog"
   aria-labelledby="support-ask-title"
+  tabindex="-1"
+  onpointerenter={() => (pointed = true)}
+  onpointerleave={() => (pointed = false)}
+  onfocusin={() => (focused = true)}
+  onfocusout={() => (focused = false)}
   in:scale={{ start: 0.35, duration: still ? 0 : 420, easing: backOut }}
   out:scale={{ start: 0.08, duration: still ? 0 : 360, easing: cubicIn }}
 >
