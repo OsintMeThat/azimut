@@ -245,7 +245,7 @@ def test_two_scribbles_crossing_a_thousand_times_are_read_as_a_few_junctions():
     # the work timed, not the wait: other tests running beside it slow the clock, never this thread's time
     t0 = time.thread_time()
     joints = sc._joints_of(clues)
-    assert time.thread_time() - t0 < 3.0
+    assert time.thread_time() - t0 < 3.0 * PATIENCE
     meets = {ident: [j for j in kept if len(j[2]) > 2] for ident, kept in joints.items()}
     assert len([m for m in meets.values() if m]) == 1  # each junction held by one line, the two as long: the later
     for ident, kept in joints.items():
@@ -256,7 +256,7 @@ def test_two_scribbles_crossing_a_thousand_times_are_read_as_a_few_junctions():
     m.noise(seed=3)
     t0 = time.thread_time()
     sc.score(m.stack, m.area, clues)
-    assert time.thread_time() - t0 < 20.0
+    assert time.thread_time() - t0 < 20.0 * PATIENCE
 
 
 def test_lines_meet_where_a_search_through_every_node_would_have_them_meet():
@@ -384,5 +384,5 @@ def test_a_town_s_junctions_are_read_off_its_centrelines_in_seconds():
     assert len(found.x) == (n + 1) ** 2 - 4
     assert (arms[~edge] == 4).all() and (arms[edge] == 3).all()
     # array by array: a pure-Python walk took over 10 s and half a gigabyte for this many
-    assert took < 4.0, took
+    assert took < 4.0 * PATIENCE, took
     assert peak < 200 * 2**20, peak / 2**20

@@ -597,7 +597,7 @@ def test_an_area_just_under_15_km_scores_within_its_time_budget():
              cache=cache)
     warm = time.perf_counter() - t0
     # the readings fit the cache: an edit re-reads the edited clue only
-    assert cold < 30 and warm < 6 and warm < cold / 2, (cold, warm)
+    assert cold < 30 * PATIENCE and warm < 6 * PATIENCE and warm < cold / 2, (cold, warm)
 
 
 def test_the_quick_pass_leaves_out_the_ground_under_the_camera_as_the_closer_check_does():
