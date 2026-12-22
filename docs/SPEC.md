@@ -484,8 +484,9 @@ stops making sense.
   takes it back. With it the extension reads a page only when Add is pressed: its
   address, title and selected words, or a capture of a map. Right-click and
   Alt+Shift+S work without it. A plugin's tab in that panel asks through the same
-  messages, once its tab was pressed: it gets the same facts and no more, and a
-  signed plugin is trusted with them as with the rest.
+  messages, only while its tab shows (the panel opens again on the tab last used):
+  it gets the same facts and no more, and a signed plugin is trusted with them as
+  with the rest.
   Updating that extension writes the app's *own* bundled bytes into
   one fixed workspace path and takes nothing off the request — no path, no
   payload — so it sits on the settings router rather than in the ingest island,

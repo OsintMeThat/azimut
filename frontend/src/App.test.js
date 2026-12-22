@@ -81,8 +81,8 @@ describe('a tab opened on one thing', () => {
   it('opens the case the link names, then the view, and hears the next one without a reload', () => {
     expect(source).toContain('const askedFor = solo ? null : readShown(location.hash);');
     expect(source).toContain("const startupCaseId = solo ? splitHash(location.hash).params.get('case') : askedFor?.caseId ?? null;");
-    expect(source).toContain("window.addEventListener('hashchange', onAsked);");
-    expect(source).toContain("onDestroy(() => window.removeEventListener('hashchange', onAsked));");
+    // its entry becomes the view's, so Back never meets the asking (lib/backButton.js)
+    expect(source).toMatch(/onDestroy\(onAskedLink\(\(hash\) => \{\s*const next = solo \? null : readShown\(hash\);/);
     // through the same guards as any other way into another case
     expect(source).toMatch(/async function showAsked\(\{ caseId, target \}\) \{\s*if \(caseId && caseState\.current\?\.id !== caseId && !\(await openCase\(caseId\)/);
   });
