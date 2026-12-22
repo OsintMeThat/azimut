@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
-import { awaitMapReady, CASE_ID, installAppFixture } from './app.fixture.js';
+import { awaitMapReady, CASE_ID, installAppFixture, needsWebGL } from './app.fixture.js';
 
 /**
  * The 3D map, driven in a real browser.
@@ -856,6 +856,8 @@ const captureBefore = (page, view, word) => page.evaluate(
   }), [view, word]);
 
 test('a plugin files a tilted view: Satellite opens on it, leans once its ground is known, and files it', async ({ page }) => {
+  // the app opens Satellite itself here, so nothing else asks
+  needsWebGL();
   // reading the drawn picture waits for every tile, slow on a software renderer
   test.slow();
   const filed = [];
