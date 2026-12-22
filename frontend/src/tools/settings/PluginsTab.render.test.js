@@ -10,7 +10,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 const mocks = vi.hoisted(() => {
   const plugin = (id, extra = {}) => ({
     id, name: id === 'hello' ? 'Hello' : 'Pip tool', version: '0.1.0', api: 1, description: '', source: 'folder',
-    enabled: false, loaded: false, error: null, restart: false, ui: null, ...extra,
+    enabled: false, loaded: false, error: null, restart: false, status: null, ui: null, ...extra,
   });
   const state = { plugins: [] };
   const answer = () => ({ api_versions: [1], plugins: state.plugins });
@@ -98,6 +98,17 @@ it('lists each plugin with its version, where it came from and why it is not loa
   expect(pip.querySelector('.source').textContent).toBe('pip');
   expect(pip.querySelector('[aria-label^="Remove"]')).toBeNull();
   expect(newer.textContent).toContain('Restart Azimut to load this version.');
+});
+
+it('shows the line a plugin says of itself, its licence for instance', async () => {
+  await show([
+    mocks.plugin('hello', { enabled: true, loaded: true, status: 'Full, 87 days left' }),
+    mocks.plugin('pip-tool', { source: 'pip', enabled: true, loaded: true }),
+  ]);
+  const [hello, pip] = rows();
+  expect(hello.querySelector('.status').textContent).toBe('Full, 87 days left');
+  expect(hello.querySelector('.status.problem')).toBeNull();
+  expect(pip.querySelector('.status')).toBeNull();
 });
 
 it('says why a plugin\'s screen did not start', async () => {

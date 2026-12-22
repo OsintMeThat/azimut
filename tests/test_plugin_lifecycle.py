@@ -132,6 +132,53 @@ def test_on_stop_takes_a_function():
     assert host.on_stop(print) is print
 
 
+# -- on_status -----------------------------------------------------------------------
+
+
+def status_of(client):
+    return client.get("/api/plugins").json()["plugins"][0]["status"]
+
+
+def test_a_plugin_says_one_line_of_itself_in_the_list_while_it_is_loaded(client):
+    folder = put_folder(signed=False)
+    (folder / "hello_plugin" / "__init__.py").write_text(
+        "DAYS = [87]\n"
+        "def register(host):\n"
+        "    host.on_status(lambda: f'Full,\\n {DAYS[0]} days left')\n",
+        encoding="utf-8",
+    )
+    sign(folder)
+    assert status_of(client) is None
+    client.post("/api/plugins/hello/enable")
+    assert status_of(client) == "Full, 87 days left"
+    # asked again on each listing
+    hello_module().DAYS[0] = 86
+    assert status_of(client) == "Full, 86 days left"
+    client.post("/api/plugins/hello/disable")
+    assert status_of(client) is None
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [(None, None), ("", None), ("  \n ", None), (12, None), ("x" * 500, "x" * plugins.STATUS_MAX)],
+)
+def test_a_status_is_one_bounded_line_or_none(said, shown):
+    host = plugins.PluginHost("hello")
+    assert host.status() is None
+    host.on_status(lambda: said)
+    assert host.status() == shown
+
+
+def test_a_status_that_raises_is_logged_and_shows_nothing(caplog):
+    host = plugins.PluginHost("hello")
+    host.on_status(lambda: 1 / 0)
+    with caplog.at_level(logging.WARNING, logger="azimut.plugins"):
+        assert host.status() is None
+    assert "its status function failed" in caplog.text
+    with pytest.raises(TypeError):
+        host.on_status("not a function")  # type: ignore[arg-type]
+
+
 def test_a_plugin_switched_on_runs_register_off_the_event_loop(client):
     put_folder()
     client.post("/api/plugins/hello/enable")

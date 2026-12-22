@@ -56,7 +56,7 @@ def test_a_folder_plugin_is_listed_and_not_run_until_switched_on(client):
         "id": "hello", "name": "Hello", "version": "0.1.0", "api": 1,
         "description": "Says hello. The plugin the tests install, load and serve.",
         "source": "folder", "enabled": False, "loaded": False, "error": None,
-        "restart": False, "ui": None,
+        "restart": False, "status": None, "ui": None,
     }]
     assert "hello_plugin" not in sys.modules
     assert client.get("/api/plugins/hello/greet").status_code == 404

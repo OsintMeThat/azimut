@@ -99,6 +99,8 @@ MODULE_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$")
 NAME_MAX = 80
 DESCRIPTION_MAX = 300
+#: The longest line a plugin may say of itself in the list (`PluginHost.on_status`).
+STATUS_MAX = 200
 UI_PATH_MAX = 200
 UI_SUFFIXES = (".js", ".mjs")
 MANIFEST_MAX_BYTES = 64 * 1024
@@ -477,6 +479,7 @@ class PluginHost:
     - ``case_dir(case_id)``: a folder of the plugin's own inside a case, created on first ask: it lives and dies
       with the case, and no bundle carries it.
     - ``on_stop(fn)``: ``fn()`` is called each time the plugin stops (`on_stop`).
+    - ``on_status(fn)``: ``fn()`` answers the line Settings › Plugins shows of it (`on_status`).
     - ``id``, ``api_version``, ``app_version``.
 
     A plugin reaches nothing else of Azimut through it. Its Python can import what
@@ -491,6 +494,7 @@ class PluginHost:
         self.app_version = __version__
         self.router = APIRouter()
         self._stops: list[Callable[[], Any]] = []
+        self._status: Callable[[], Any] | None = None
 
     def on_stop(self, fn: Callable[[], Any]) -> Callable[[], Any]:
         """Call ``fn()`` each time the plugin stops: switched off, removed, replaced,
@@ -503,6 +507,29 @@ class PluginHost:
             raise TypeError("on_stop takes a function")
         self._stops.append(fn)
         return fn
+
+    def on_status(self, fn: Callable[[], Any]) -> Callable[[], Any]:
+        """Call ``fn()`` each time Settings › Plugins lists the plugin while it is loaded:
+        it answers one short line shown under the plugin's name, its licence and the days
+        left on it say, or ``None`` for no line. Asked on every listing, so it answers from
+        what it holds. The last function given is the one asked."""
+        if not callable(fn):
+            raise TypeError("on_status takes a function")
+        self._status = fn
+        return fn
+
+    def status(self) -> str | None:
+        """The plugin's line, on one line and bounded; none when it raises or answers anything else."""
+        if self._status is None:
+            return None
+        try:
+            said = self._status()
+        except (Exception, SystemExit):  # noqa: BLE001 - a plugin never breaks the list
+            logger.warning("plugin %s: its status function failed", self.id, exc_info=True)
+            return None
+        if not isinstance(said, str):
+            return None
+        return " ".join(said.split())[:STATUS_MAX] or None
 
     @property
     def data_dir(self) -> Path:
@@ -1026,6 +1053,7 @@ def _entry(item: Found, enabled: set[str]) -> dict[str, Any]:
         "loaded": loaded is not None,
         "error": None if loaded is not None else error,
         "restart": stale,
+        "status": loaded.host.status() if loaded is not None else None,
         "ui": ui_address(loaded) if loaded is not None else None,
     }
 

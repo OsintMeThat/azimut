@@ -124,6 +124,7 @@
               {#if plugin.source === 'pip'}<span class="source" title={HELP.pip}>pip</span>{/if}
             </span>
             {#if plugin.description}<span class="row-hint">{plugin.description}</span>{/if}
+            {#if plugin.status}<span class="status">{plugin.status}</span>{/if}
             {#if plugin.error}
               <span class="status problem"><Icon name="alert" size={12} /> Not loaded: {plugin.error}</span>
             {:else if plugin.restart}
