@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CASE_ID, installAppFixture } from './app.fixture.js';
+import { CASE_ID, installAppFixture, needsWebGL } from './app.fixture.js';
 
 /**
  * A plugin beside a web page, in the extension's side panel: its tab next to the note's,
@@ -109,6 +109,34 @@ test('a place opens in Azimut, in a tab of its own', async ({ page, context }) =
   const asked = new URLSearchParams(new URL(opened.url()).hash.split('?')[1]);
   expect(asked.get('case')).toBe(CASE_ID);
   expect(JSON.parse(asked.get('show'))).toEqual({ view: 'media', path: 'media/quai.svg' });
+});
+
+test('a second place opens in the same tab, and Back walks the places without the asking', async ({ page, context }) => {
+  needsWebGL();
+  const module = `let n = 0; export function mount() {} export function mountPanel(host) {
+    const button = Object.assign(document.createElement('button'), { textContent: 'Next place' });
+    button.onclick = () => { n += 1; host.open({ view: 'satellite', lat: 10 * n, lon: 20, zoom: 12 }); };
+    host.root.append(button);
+  }`;
+  const frame = await framed(page, { module });
+  await frame.getByRole('tab', { name: 'Chat' }).click();
+  // the shared tab, opened here so that it has the stand-in server before it loads
+  const [app] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open('about:blank', 'azimut-shown'); })]);
+  await installAppFixture(app);
+  await app.goto('/#files');
+  await expect(app.getByRole('button', { name: 'Files', exact: true }).first()).toBeVisible();
+  const at = () => app.evaluate(() => location.hash);
+  for (const lat of ['10', '20', '30']) {
+    await frame.getByRole('button', { name: 'Next place' }).click();
+    await expect.poll(at).toMatch(new RegExp(`^#satellite\\?.*ll=${lat}(\\.0+)?(,|%2C)20`));
+    expect(context.pages()).toHaveLength(2);
+  }
+  // never the link that asked, and out of the map in a few presses
+  for (let left = 6; left && !(await at()).startsWith('#files'); left -= 1) {
+    await app.goBack();
+    expect(await at()).not.toContain('show=');
+  }
+  expect(await at()).toMatch(/^#files/);
 });
 
 test('a plugin that does not start says so, and tries again', async ({ page }) => {

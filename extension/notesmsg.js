@@ -199,6 +199,11 @@ const AzimutNotes = (() => {
     return message;
   }
 
+  /** A capture that ended with no picture: why, or '' when it was called off. */
+  function buildCaptureOff(error) {
+    return { azimut: "note-capture-off", v: 1, error: cut(String(error ?? "").trim(), LIMITS.title) };
+  }
+
   // What each browser says when it keeps a page from the extension: Chrome's
   // "Either the '<all_urls>' or 'activeTab' permission is required." and "Cannot
   // access contents of the page…", Firefox's "Missing activeTab permission" and
@@ -257,7 +262,7 @@ const AzimutNotes = (() => {
   }
 
   return {
-    LIMITS, INSTEAD, isWeb, appOrigin, isApp, panelUrl, isPostUrl, citeLabel, citeButton, buildPut, buildTab, plain,
+    LIMITS, INSTEAD, isWeb, appOrigin, isApp, panelUrl, isPostUrl, citeLabel, citeButton, buildPut, buildTab, buildCaptureOff, plain,
     readFrame,
   };
 })();

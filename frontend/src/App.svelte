@@ -36,7 +36,7 @@
   import { readSolo, splitHash } from './lib/hash.js';
   import { readShown } from './lib/showLink.js';
   import { showTarget } from './lib/plugins/show.js';
-  import { caseShown, installBackButton, showTool } from './lib/backButton.js';
+  import { caseShown, installBackButton, onAskedLink, showTool } from './lib/backButton.js';
   import { landingFor } from './lib/guide.js';
   import { openExtensionSettings, openGuide, openIssueReport, openTodo } from './lib/navigate.js';
   import { todoHintAt, todoHintGiven } from './lib/sceneHints.js';
@@ -438,12 +438,11 @@
     if (!shown) toast(`Not shown: ${reason}`, 'warn');
   }
   // the same tab asked for another thing: its address changes and nothing loads
-  function onAsked() {
-    const next = solo ? null : readShown(location.hash);
+  onDestroy(onAskedLink((hash) => {
+    const next = solo ? null : readShown(hash);
     if (next) sessionStarted().then(() => showAsked(next));
-  }
-  window.addEventListener('hashchange', onAsked);
-  onDestroy(() => window.removeEventListener('hashchange', onAsked));
+    return Boolean(next);
+  }));
   initSession(startupCaseId)
     .catch((error) => {
       if (startupCaseId) {

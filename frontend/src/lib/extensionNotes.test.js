@@ -429,7 +429,7 @@ describe('the notes panel', () => {
     fromNote(run('capture'));
     await settle();
     expect($('status').textContent).toBe('Captures are for map sites. Cite this page instead.');
-    expect(frameWindow.postMessage).not.toHaveBeenCalled();
+    expect(frameWindow.postMessage.mock.calls.filter(([{ azimut }]) => azimut === 'note-put')).toEqual([]);
   });
 
   it("shows what to do instead of a refusal in the browser's words", async () => {
@@ -493,11 +493,31 @@ describe('the notes panel', () => {
     // the overlay cancels, and the worker says so
     port().onMessage.fire({ type: 'idle' });
     expect($('status').hidden).toBe(true);
-    expect(frameWindow.postMessage).not.toHaveBeenCalled();
+    // the note gets nothing but that it is over, for a plugin that waited for the picture
+    expect(frameWindow.postMessage.mock.calls).toEqual([[{ azimut: 'note-capture-off', v: 1, error: '' }, APP]]);
 
     // with nothing drawn, Escape asks nothing of any tab
     handlers.keydown({ key: 'Escape' });
     expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why a capture came to nothing, and nothing of a trouble that is not one', async () => {
+    const sendMessage = vi.fn(async () => ({ ok: true, selecting: 6 }));
+    const { fromNote, frameWindow, port } = await openPanel({ sendMessage });
+    fromNote(open());
+    port().onMessage.fire({ type: 'trouble', error: 'This is Azimut itself, not a source.' });
+    expect(frameWindow.postMessage).not.toHaveBeenCalled();
+
+    fromNote(run('capture'));
+    await settle();
+    port().onMessage.fire({ type: 'working', text: 'Capturing…' });
+    port().onMessage.fire({ type: 'trouble', error: 'Azimut did not answer.' });
+    expect(frameWindow.postMessage).toHaveBeenLastCalledWith({ azimut: 'note-capture-off', v: 1, error: 'Azimut did not answer.' }, APP);
+
+    sendMessage.mockImplementation(async () => ({ ok: false, error: 'Captures are for map sites. Cite this page instead.' }));
+    fromNote(run('capture'));
+    await settle();
+    expect(frameWindow.postMessage).toHaveBeenLastCalledWith({ azimut: 'note-capture-off', v: 1, error: 'Captures are for map sites. Cite this page instead.' }, APP);
   });
 
   it('clears its line when the tab took the selection away with it', async () => {

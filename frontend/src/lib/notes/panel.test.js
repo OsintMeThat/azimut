@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LIMITS, TAB_ACCESS, TAB_ACTIONS, askTab, inNotePanel, panelState, putDone, readPut, readTab, receivePuts, receiveTab, runTab, tellPanel } from './panel.js';
+import { LIMITS, TAB_ACCESS, TAB_ACTIONS, askTab, inNotePanel, panelState, putDone, readCaptureOff, readPut, readTab, receivePuts, receiveTab, runTab, tellPanel } from './panel.js';
 import { acceptsOrigin, fromExtension } from './panelOrigin.js';
 
 /**
@@ -172,6 +172,21 @@ describe('the receiver', () => {
 
 const tab = (fields = {}) => ({
   azimut: 'note-tab', v: 1, access: 'open', url: 'https://example.org/news/strike', title: 'Strike | Example News', selection: 'Berths 10 to 14', post: false, map: false, ...fields,
+});
+
+describe('a capture that ended with no picture', () => {
+  const off = (fields) => ({ azimut: 'note-capture-off', v: 1, error: '', ...fields });
+
+  it('says why, or nothing when it was called off', () => {
+    expect(readCaptureOff(off())).toBe('');
+    expect(readCaptureOff(off({ error: ' No case is open. ' }))).toBe('No case is open.');
+  });
+
+  it('is dropped when anything about it is off', () => {
+    for (const data of [null, [], 'x', off({ v: 2 }), off({ error: null }), off({ more: 1 }), off({ error: 'e'.repeat(LIMITS.title + 1) }), { azimut: 'note-capture-off', v: 1 }]) {
+      expect(readCaptureOff(data)).toBeNull();
+    }
+  });
 });
 
 describe('the tab in front', () => {

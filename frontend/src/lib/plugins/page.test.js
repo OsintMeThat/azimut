@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../api.js', () => ({ api: { get } }));
 
-const { ALLOW_MS, CAPTURE_MS, READ_MS, allowPage, capturePage, dropCapture, readPage, takePut } = await import('./page.js');
+const { ALLOW_MS, CANCELLED, CAPTURE_MS, READ_MS, allowPage, capturePage, dropCapture, readPage, takePut } = await import('./page.js');
 
 const EXT = 'moz-extension://3f2a';
 const tab = (fields = {}) => ({
@@ -122,6 +122,19 @@ describe('capturePage', () => {
     expect(takePut(put)).toBe(false);
     void capturePage({ caseId: 'case-a', win });
     expect(takePut({ ...put, action: 'quote' })).toBe(false);
+  });
+
+  it('ends when the extension says so: called off, or why it could not be captured', async () => {
+    const say = (error) => { for (const fn of [...listeners]) fn({ source: win.parent, origin: EXT, data: { azimut: 'note-capture-off', v: 1, error } }); };
+    const off = capturePage({ caseId: 'case-a', win });
+    say('');
+    expect(await off).toEqual({ filed: false, reason: CANCELLED });
+    // the next picture is the note's again, and nothing listens
+    expect(takePut(put)).toBe(false);
+    expect(listeners.size).toBe(0);
+    const failed = capturePage({ caseId: 'case-a', win });
+    say('Azimut did not answer.');
+    expect(await failed).toEqual({ filed: false, reason: 'Azimut did not answer.' });
   });
 
   it('is given up in time, by another one, or with the tab', async () => {

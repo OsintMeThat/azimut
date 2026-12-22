@@ -11,10 +11,10 @@
  * takes it first (`takePut`), and it goes to the note once nobody waits for it.
  */
 import { api } from '../api.js';
-import { askTab, receiveTab, runTab } from '../notes/panel.js';
+import { askTab, receiveCaptureOff, receiveTab, runTab } from '../notes/panel.js';
 
 /** How long the extension has to say what the tab is before the page counts as closed to it. */
-export const READ_MS = 1500;
+export const READ_MS = 5000;
 /** How long the browser's own question may stay open before a first permission counts as refused. */
 export const ALLOW_MS = 60_000;
 /** How long an area may be drawn on the page before the capture is given up. */
@@ -22,7 +22,10 @@ export const CAPTURE_MS = 180_000;
 
 const CLOSED = Object.freeze({ access: 'closed', url: '', title: '', selection: '', post: false, map: false });
 
-/** The capture a plugin waits for: `{ settle, timer }`, or null. */
+/** Why a capture filed nothing when the analyst called it off, or asked for another. */
+export const CANCELLED = 'cancelled';
+
+/** The capture a plugin waits for: `{ settle, end }`, or null. */
 let awaited = null;
 
 /** What the extension says of the tab in front within `ms`, asked by `ask`, or null. */
@@ -72,10 +75,11 @@ export async function allowPage({ win = globalThis.window } = {}) {
 /**
  * Capture the map in front: its area is drawn on the page, and the picture filed in the
  * case. Answers `{ filed: true, entityId, path, title, url }` or `{ filed: false, reason }`.
- * A second ask takes the place of the first, and `dropCapture` gives up the one waiting.
+ * A second ask takes the place of the first, `dropCapture` gives up the one waiting, and
+ * the extension says when the area was called off (`cancelled`) or could not be captured.
  */
 export function capturePage({ caseId, win = globalThis.window } = {}) {
-  dropCapture('another capture was asked for');
+  dropCapture(CANCELLED);
   return new Promise((resolve) => {
     const settle = async (put, reason = 'nothing was captured') => {
       if (!put) return resolve({ filed: false, reason });
@@ -86,7 +90,9 @@ export function capturePage({ caseId, win = globalThis.window } = {}) {
         resolve({ filed: false, reason: error?.message ?? 'the capture could not be read' });
       }
     };
-    awaited = { settle, timer: setTimeout(() => dropCapture('no area was drawn'), CAPTURE_MS) };
+    const timer = setTimeout(() => dropCapture('no area was drawn'), CAPTURE_MS);
+    const stop = receiveCaptureOff((error) => dropCapture(error || CANCELLED), { win });
+    awaited = { settle, end: () => { clearTimeout(timer); stop(); } };
     if (!runTab('capture', win)) dropCapture('no extension beside this page');
   });
 }
@@ -94,18 +100,18 @@ export function capturePage({ caseId, win = globalThis.window } = {}) {
 /** Give up the capture waiting, if there is one. */
 export function dropCapture(reason) {
   if (!awaited) return;
-  const { settle, timer } = awaited;
+  const { settle, end } = awaited;
   awaited = null;
-  clearTimeout(timer);
+  end();
   settle(null, reason);
 }
 
 /** A put from the extension, taken by the plugin that waits for one. False leaves it to the note. */
 export function takePut(put) {
   if (!awaited || put.action !== 'picture') return false;
-  const { settle, timer } = awaited;
+  const { settle, end } = awaited;
   awaited = null;
-  clearTimeout(timer);
+  end();
   settle(put);
   return true;
 }

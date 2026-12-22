@@ -10,6 +10,7 @@
  *   extension → app:  { azimut: 'note-put', v: 1, id, action: 'cite' | 'quote' | 'picture',
  *                       url?, title?, text?, entityId? }
  *                     { azimut: 'note-tab', v: 1, access: 'open' | 'closed' | 'none', url, title, selection, post }
+ *                     { azimut: 'note-capture-off', v: 1, error }      a capture ended with no picture: why, '' when cancelled
  *   app → extension:  { azimut: 'note-panel', v: 1, state: 'ready', caseId, noteId, title } | { …, state: 'none' }
  *                     { azimut: 'note-put-done', v: 1, id, ok: true } | { …, ok: false, error }
  *                     { azimut: 'note-tab-ask', v: 1 }                 the Add menu opened: what is the tab in front?
@@ -178,6 +179,26 @@ export function receiveTab(handle, { win = globalThis.window, accepts = acceptsO
     if (event.source !== win.parent || !accepts(event.origin)) return;
     const tab = readTab(event.data);
     if (tab) handle(tab);
+  };
+  win.addEventListener('message', listener);
+  return () => win.removeEventListener('message', listener);
+}
+
+/** Why a capture ended with no picture, as `note-capture-off` says it ('' when cancelled), or null. */
+export function readCaptureOff(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (data.azimut !== 'note-capture-off' || data.v !== VERSION) return null;
+  if (Object.keys(data).length !== 3 || typeof data.error !== 'string' || data.error.length > LIMITS.title) return null;
+  return data.error.trim();
+}
+
+/** Hear a capture end with no picture: `handle(error)`. Answers the undoing. */
+export function receiveCaptureOff(handle, { win = globalThis.window, accepts = acceptsOrigin } = {}) {
+  if (!win || win.parent === win) return () => {};
+  const listener = (event) => {
+    if (event.source !== win.parent || !accepts(event.origin)) return;
+    const error = readCaptureOff(event.data);
+    if (error !== null) handle(error);
   };
   win.addEventListener('message', listener);
   return () => win.removeEventListener('message', listener);
