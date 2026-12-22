@@ -1,0 +1,5 @@
+{
+ "note": "What the Landmarks search tries when the lens or the eye's height is left unsaid (engine/landmarks/score.py LENS_TRIES, HEIGHT_TRIES): degrees across the photo, metres. tests/test_landmarks_score_fine.py pins score.py to it, the search button's hover its own copy.",
+ "lens_tries_deg": [55, 70, 85, 100],
+ "height_tries_m": [1.6, 2.5, 8]
+}

@@ -35,17 +35,92 @@ export function toggleWrap(view, mark) {
   return true;
 }
 
-/** Start the line the cursor is on with `prefix` (`## `, `- [ ] `), replacing a heading or list mark it had. */
+/** What a line starts with: its indent, then the heading, quote or list mark it has. */
+const LINE_MARK = /^(\s*)(#{1,6}\s+|>\s*(\[![A-Za-z]+\]\s*)?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?/;
+const NUMBERED = /^(\d+)[.)]\s+$/;
+/** The mark that opens a callout. */
+const CALLOUT = /^>\s*\[!/;
+/** The quote mark a line has, with the callout it opens. */
+const QUOTE_MARK = /^\s*>\s?(\[![A-Za-z]+\]\s*)?/;
+/** What cannot follow a callout's name on its line: a list, a heading, code, a table, a picture, a block. */
+const OWN_LINE = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|```|~~~|\||!\[|:::|\$\$)/;
+
+function markOf(line) {
+  const [, indent, mark = ''] = LINE_MARK.exec(line.text);
+  return { indent: indent.length, mark };
+}
+
+/** The number an item put on `line` takes: one more than the item right above it, or 1. */
+function numberAt(state, line, indent) {
+  if (line.number === 1) return 1;
+  const above = markOf(state.doc.line(line.number - 1));
+  const item = above.indent === indent ? NUMBERED.exec(above.mark) : null;
+  return item ? Number(item[1]) + 1 : 1;
+}
+
+/**
+ * Start the line the cursor is on with `prefix` (`## `, `- [ ] `, `1. `), replacing a
+ * heading or list mark it had, or take it off when it is there already. Over several
+ * lines, each one that has words, a numbered list counting on from the item above it; a
+ * callout (`> [!note] `) holds them all (`holdInCallout`).
+ */
 export function setLinePrefix(view, prefix) {
   const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const current = /^(\s*)(#{1,6}\s+|>\s*(\[![A-Za-z]+\]\s*)?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?/.exec(line.text);
-  const indent = current[1].length;
-  const existing = current[2] ?? '';
-  const next = existing === prefix ? '' : prefix;
+  const { from, to, head } = state.selection.main;
+  const first = state.doc.lineAt(from);
+  const last = state.doc.lineAt(to);
+  let lines = [state.doc.lineAt(head)];
+  if (last.number > first.number) {
+    lines = [];
+    // a selection that ends before a line's first letter does not hold that line
+    for (let n = first.number; n <= last.number - (to === last.from ? 1 : 0); n += 1) {
+      const line = state.doc.line(n);
+      if (line.text.trim()) lines.push(line);
+    }
+  }
+  if (!lines.length) return false;
+  if (lines.length > 1 && CALLOUT.test(prefix)) return holdInCallout(view, lines[0].number, lines.at(-1).number, prefix);
+  const numbered = NUMBERED.test(prefix);
+  const has = (mark) => (numbered ? NUMBERED.test(mark) : mark === prefix);
+  const marks = lines.map(markOf);
+  const off = marks.every(({ mark }) => has(mark));
+  const start = numbered ? numberAt(state, lines[0], marks[0].indent) : 0;
+  const written = lines.map((_, i) => (off ? '' : numbered ? `${start + i}. ` : prefix));
+  const [line, { indent, mark }] = [lines[0], marks[0]];
   view.dispatch({
-    changes: { from: line.from + indent, to: line.from + indent + existing.length, insert: next },
-    selection: { anchor: line.from + indent + next.length + (line.length - indent - existing.length) },
+    changes: lines.map((one, i) => ({
+      from: one.from + marks[i].indent, to: one.from + marks[i].indent + marks[i].mark.length, insert: written[i],
+    })),
+    ...(lines.length === 1
+      ? { selection: { anchor: line.from + indent + written[0].length + (line.length - indent - mark.length) } } : {}),
+    userEvent: 'input',
+  });
+  view.focus();
+  return true;
+}
+
+/**
+ * Put the lines `top` to `bottom` in one callout as they are, lists, ticks, code and blank
+ * lines kept, a quote or another callout they were in replaced; or take them out of it when
+ * it is the one they are in. Its name shares a line with plain words only.
+ */
+function holdInCallout(view, top, bottom, prefix) {
+  const { doc } = view.state;
+  const lines = Array.from({ length: bottom - top + 1 }, (_, i) => doc.line(top + i).text);
+  const name = prefix.trim();
+  const off = lines[0].trimStart().startsWith(name) && lines.every((text) => QUOTE_MARK.test(text));
+  const rows = lines.map((text) => text.replace(QUOTE_MARK, ''));
+  // a callout that opened on a line of its own leaves none behind
+  if (CALLOUT.test(lines[0].trimStart()) && !rows[0].trim()) rows.shift();
+  const held = rows.map((text) => (text.trim() ? `> ${text}` : '>'));
+  if (OWN_LINE.test(rows[0])) held.unshift(name);
+  else held[0] = `${name} ${rows[0].trimStart()}`;
+  const insert = (off ? rows : held).join('\n');
+  const { from } = doc.line(top);
+  view.dispatch({
+    changes: { from, to: doc.line(bottom).to, insert },
+    // all of it picked, so a second press finds the callout it takes off
+    selection: { anchor: from, head: from + insert.length },
     userEvent: 'input',
   });
   view.focus();

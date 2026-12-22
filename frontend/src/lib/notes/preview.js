@@ -77,8 +77,9 @@ export async function fetchPreview({ caseId = '', note = 'case', title = '', tex
  * breaks or placed pictures to report, and its lighter pictures say nothing true of
  * what the file would weigh, which the export dialog's check tells.
  */
-export async function fetchHtmlPreview({ caseId = '', note = 'case', title = '', text = '', look, diagrams = {}, edition = 'internal' }, signal) {
-  const body = { note: note || 'case', title, text, look, diagrams, edition };
+export async function fetchHtmlPreview({ caseId = '', note = 'case', title = '', text = '', look, diagrams = {}, edition = 'internal', noteLinks = false }, signal) {
+  // read in the Notebook, a mention of another note is a link the app follows (`HtmlPage.svelte`)
+  const body = { note: note || 'case', title, text, look, diagrams, edition, ...(noteLinks ? { note_links: true } : {}) };
   const { data, headers } = await api.postBytes(`/api/cases/${caseId}/notes/html/preview`, body, { signal });
   return {
     html: new TextDecoder().decode(data),

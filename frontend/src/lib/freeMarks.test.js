@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
 import {
-  PAGE, PAGE_REACH, canBeFree, freeExtent, markBounds, pageHit, holdsToPicture, isFree, isLink, letGoOf, linkPoints, nudgedLink, onPage,
+  PAGE, PAGE_REACH, canBeFree, canBeOnInset, freeExtent, markBounds, pageHit, holdsToPicture, isFree, isLink, letGoOf, linkPoints, nudgedLink, onPage,
   pageEntry, pictureUnder, settleLink, shiftedTies,
 } from './freeMarks.js';
 
@@ -35,6 +35,9 @@ describe('the page as a surface', () => {
       expect(canBeFree(kind)).toBe(true);
     }
     for (const kind of ['blur', 'zoom', 'callout', 'cone']) expect(canBeFree(kind)).toBe(false);
+    // over an enlargement, all but the two that read the picture's own pixels
+    for (const kind of ['rect', 'text', 'callout', 'cone']) expect(canBeOnInset(kind), kind).toBe(true);
+    for (const kind of ['blur', 'zoom', null]) expect(canBeOnInset(kind)).toBe(false);
   });
 });
 

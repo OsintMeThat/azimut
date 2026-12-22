@@ -53,12 +53,16 @@
    * the page. The page is fitted whole into the room it is given.
    *
    * With `interactive`, the logo and the handle are dragged into place and resized
-   * from their corners, and the new placement is written back into `style`.
+   * from their corners, the Azimut mark and a watermark laid once are dragged, and the
+   * new placement is written back into `style`.
    *
-   * `logoMissing` turns true when the style signs with a logo and none is saved.
+   * `logoMissing` turns true when the style signs with a logo and none is saved;
+   * `logoReady` says whether one is saved at all, for the watermarks that use it.
    */
   import { onMount } from 'svelte';
   import { SIG_SCALE, SIG_TEXT_SIZE, anchoredOffset, signatureOffset } from '../lib/composer.js';
+  import { dragMark } from '../lib/proofMark.js';
+  import { watermarkPlace } from '../lib/proofWatermark.js';
   import { closeStrandedGesture } from '../lib/konvaGesture.js';
 
   let {
@@ -66,6 +70,7 @@
     legend = true,
     interactive = false,
     logoMissing = $bindable(false),
+    logoReady = $bindable(false),
     label = 'Sample proof',
   } = $props();
 
@@ -118,6 +123,18 @@
       node.on('transformend', () => {
         const size = Math.round((st.size ?? SIG_TEXT_SIZE) * node.scaleX());
         style.signatureText = { ...st, size: Math.max(12, Math.min(300, size)) };
+      });
+    }
+    if (page.mark) {
+      dragMark(page.mark, proof.azimutMark, { width, height, onPlace: (mark) => { style.azimutMark = mark; } });
+    }
+    // a watermark laid once is dragged into place, as in Geo Proof
+    for (const { mark, node } of page.watermarks) {
+      if (mark.tile) continue;
+      node.draggable(true);
+      node.on('dragend', () => {
+        const at = watermarkPlace(node.x(), node.y(), width, height);
+        style.watermarks = (style.watermarks ?? []).map((one) => (one.id === mark.id ? { ...one, ...at } : one));
       });
     }
     const held = selected === 'logo' ? page.logo : selected === 'text' ? page.handle : null;
@@ -184,6 +201,7 @@
 
   $effect(() => {
     logoMissing = Boolean(loaded) && !loaded.logo && Boolean(style?.signature);
+    logoReady = Boolean(loaded?.logo);
   });
 
   // Drawn again whenever the style, the room, the pictures or the handle change.

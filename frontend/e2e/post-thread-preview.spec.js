@@ -80,9 +80,12 @@ test('Preview shows the thread as it goes out on X, then on Bluesky, reading onl
   const fixture = await installAppFixture(page, { drafts: DRAFTS, proofList: PROOFS, media: MEDIA, lookupEntities: lookups, settings: { signature_handle: '@desk' } });
   const files = await postRoutes(page);
   await page.goto('/#post');
+  // a post opened asks whether its proof is still there: that is not the preview's doing
+  const opened = page.waitForRequest((request) => decodeURIComponent(request.url()).endsWith('value=proofs/bridge.png'));
   await page.getByTestId('post-home').locator('.post-card', { hasText: 'Bridge thread' }).locator('.ph-open').click();
   await expect(page.locator('.tweet-block')).toHaveCount(4);
   await expect(tab(page, 'Write')).toHaveAttribute('aria-selected', 'true');
+  await opened;
 
   const asked = watch(page);
   await tab(page, 'Preview').click();
@@ -114,7 +117,7 @@ test('Preview shows the thread as it goes out on X, then on Bluesky, reading onl
   await expect(shown(page)).toHaveClass([/linked/, /linked/, /linked/, /^(?!.*linked)/]);
 
   // showing it read only pictures, and thumbnails at that, never a file whole
-  expect(asked.filter((path) => !path.startsWith('/files/'))).toEqual([]);
+  expect(asked.filter((path) => !path.startsWith('/files/') && path !== '/api/events')).toEqual([]);
   const pictures = files.filter((path) => asked.includes(path));
   expect(pictures.length).toBeGreaterThan(0);
   expect(pictures.every((path) => path.includes('/media/.thumbs/'))).toBe(true);

@@ -2,6 +2,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 
+// The pages are read from blob: addresses (Chrome draws nothing of a srcdoc past about 2 MB):
+// each Blob keeps its words here, and each address names its Blob, so a test reads a frame's page.
+const pageAt = new Map();
+let pageCount = 0;
+class WordsBlob extends Blob {
+  constructor(parts = [], options) {
+    super(parts, options);
+    this.words = parts.join('');
+  }
+}
+vi.stubGlobal('Blob', WordsBlob);
+URL.createObjectURL = (blob) => {
+  const url = `blob:test/${pageCount++}`;
+  pageAt.set(url, blob?.words ?? '');
+  return url;
+};
+URL.revokeObjectURL = () => {};
+const docOf = (frame) => pageAt.get(frame.getAttribute('src')) ?? '';
+// happy-dom loads no page into a frame: each frame gets a window of its own to be told and heard from
+const frameWindows = new WeakMap();
+Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+  configurable: true,
+  get() {
+    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage: () => {} });
+    return frameWindows.get(this);
+  },
+});
+
+
 /**
  * The Page pane's pictures: each one the server placed can be sized where it
  * prints, and one pushed to the next page offers the width that keeps it on the
@@ -445,11 +474,12 @@ describe('PDF or HTML', () => {
     expect(target.querySelector('.sheet')).toBeNull();
     expect(target.querySelector('.picture')).toBeNull();
     const [first, second] = frames();
-    expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox');
+    // a window it opens stays in its sandbox: links out are opened by the app (`HtmlPage.svelte`)
+    expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
     expect(first.getAttribute('sandbox')).not.toContain('allow-same-origin');
-    expect(second.getAttribute('srcdoc')).toContain('<p>Seen at the quay.</p>');
+    expect(docOf(second)).toContain('<p>Seen at the quay.</p>');
     // the app's own lines say where the page was read to, before the page closes
-    expect(second.getAttribute('srcdoc')).toMatch(/azimutPage[\s\S]*<\/script><\/body>/);
+    expect(docOf(second)).toMatch(/azimutPage[\s\S]*<\/script><\/body>/);
     expect(target.querySelector('.pane-bar').textContent).toContain('As the file reads in a browser');
     expect(target.querySelector('#page-warnings').textContent).toContain('A count with no range.');
   });
@@ -651,10 +681,11 @@ describe('Full screen', () => {
     localStorage.setItem('azimut:note-page-format', 'html');
     await pane({});
     const shown = () => stage().querySelector('.html-page iframe.shown') ?? stage().querySelectorAll('.html-page iframe')[1];
-    const frame = shown();
-    const said = (y) => window.dispatchEvent(new MessageEvent('message', { data: { azimutPage: y }, source: frame.contentWindow }));
     stage().querySelectorAll('.html-page iframe').forEach((node) => node.dispatchEvent(new Event('load')));
     flushSync();
+    // the frame on screen once its page is in, which is the one that speaks
+    const frame = shown();
+    const said = (y) => window.dispatchEvent(new MessageEvent('message', { data: { azimutPage: y }, source: frame.contentWindow }));
     said(640);
     press('.pane-bar button[aria-label="Full screen"]');
     await settle();

@@ -1559,10 +1559,11 @@ describe('templateFromProof — a content-free house style', () => {
       fontBold: true,
       signature: { anchor: 'br', dx: 5, dy: 0, scale: 0.12, opacity: 0.9 },
       signatureText: { anchor: 'tr', dx: 0, dy: 0, size: 44, color: '#ffffff', opacity: 1 },
-      // what the proof answers for its scene time, its credits and the Azimut mark
+      // what the proof answers for its scene time, its credits, the Azimut mark and its watermarks
       sceneBadge: false,
       footerCredits: false,
       azimutMark: null,
+      watermarks: [],
       palette: ['#123456', '#ff5252', '#40c4ff'],
     });
     expect(t).not.toHaveProperty('panels');

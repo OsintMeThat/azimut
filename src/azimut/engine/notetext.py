@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 from dataclasses import dataclass
 
 from . import notes_tables
@@ -245,6 +246,28 @@ def excerpt(text: str, title: str = "") -> str:
     if lines and fold(lines[0]).rstrip(".") == fold(title.strip()):
         lines = lines[1:]
     return _cut(" ".join(lines), EXCERPT_CHARS)
+
+
+#: How many headings a note gives its contents at most, and how long each is said.
+MAX_HEADINGS = 120
+HEADING_CHARS = 160
+HEADING_LEVEL = re.compile(r"^\s{0,3}(#{1,3})\s+\S")
+
+
+def headings(text: str) -> list[dict[str, Any]]:
+    """The note's first three levels of headings outside code, in order, as its contents
+    list them: each its level, its line and its words, references said by name."""
+    found: list[dict[str, Any]] = []
+    for index, line in _prose_lines(text):
+        match = HEADING_LEVEL.match(line)
+        if not match:
+            continue
+        said = plain_line(line)
+        if said:
+            found.append({"level": len(match.group(1)), "line": index, "text": _cut(said, HEADING_CHARS)})
+            if len(found) >= MAX_HEADINGS:
+                break
+    return found
 
 
 def word_count(text: str) -> int:

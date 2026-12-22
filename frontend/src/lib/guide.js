@@ -149,12 +149,12 @@ export const PAGES = {
     lead: 'What applies to every case on this computer. General sets how points, units and the map tabs read.',
     shot: 'settings',
     marks: [
-      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, Fonts, the extension, Storage and System. A dot means something to install or update.' },
+      { anchor: 'settings.nav', title: 'Sections', text: 'General, Publishing, Website, Imagery, Templates, Icons, Fonts, the extension, Plugins, Storage and System. A dot means something to install or update.' },
       { anchor: 'settings.appearance', title: 'Accent colour', text: 'The colour of the selection, the main buttons and the tabs, among eleven. The logo and exports keep their own.' },
       { anchor: 'settings.coordinates', title: 'Coordinates', text: 'How every tool writes a point, in decimal, in degrees or as MGRS. The case keeps decimal.' },
       { anchor: 'settings.units', title: 'Measurements', text: 'Metric or imperial, for the rulers and the readouts.' },
       { anchor: 'settings.home-view', title: 'Satellite home view', text: 'Where Satellite opens when the case gives it no place of its own.' },
-      { anchor: 'settings.map-tabs', title: 'Map tabs', text: 'Satellite, Compare, Detect and Horizon look at the same place, or each at its own.' },
+      { anchor: 'settings.map-tabs', title: 'Map tabs', text: 'Satellite, Compare, Detect, Horizon and Landmarks look at the same place, or each at its own.' },
       { anchor: 'settings.quality-3d', title: '3D views', text: 'Full, Balanced or Light: how much the 3D globe and Horizon draw on this computer. Lighter for a slow one.' },
       { anchor: 'settings.reverse', title: 'Reverse search', text: 'Whether the extension hands the picture to the engine it opens.' },
     ],
@@ -349,6 +349,15 @@ export const PAGES = {
     ],
     tips: [{ title: 'On another computer', text: 'The settings backup carries your fonts. A proof whose font is missing shows in the system font until you import it again.' }],
   },
+  'settings-plugins': {
+    lead: 'What a plugin adds to Azimut on this computer. None comes with it.',
+    shot: 'settings-plugins',
+    marks: [
+      { anchor: 'settings.plugins-install', title: 'Install a plugin', text: 'Pick its .zip, then confirm. It is on once installed.' },
+      { anchor: 'settings.plugins-list', title: 'Your plugins', text: 'Each with its version and a switch, which loads it or stops it at once.' },
+    ],
+    tips: [{ title: 'Not in the backup', text: 'The settings backup carries no plugin. Install each one again on the other computer.' }],
+  },
   'settings-storage': {
     lead: 'Where the cases live, where exports go, and the backup that moves Azimut to another computer.',
     shot: 'settings-storage',
@@ -413,6 +422,7 @@ export const PAGES = {
       { title: 'Paste a screenshot', text: 'Ctrl+V files the picture on the clipboard, with a title and an origin if you have them.' },
       { title: 'Working files stay apart', text: 'Frames and collages made in the case are held back by a switch, so the grid shows what was collected.' },
       { title: 'What nothing uses', text: 'Unused lists the files nothing in the case uses, and every delete says first what it touches.' },
+      { title: 'Geolocations from another tool', text: 'Import, or a drop here, takes a file in OSA (.osa.json, .osa.zip). Each point joins its footage as a lead for you to check.' },
       { title: 'Catch up an older import', text: 'The ⋮ menu holds Regenerate missing thumbnails and Read file metadata.' },
     ],
   },
@@ -708,7 +718,7 @@ export const PAGES = {
         title: 'Imagery dates',
         text: 'A Wayback release is the day Esri published the picture, so it was taken on or before that day. Imagery history here, on the right-click menu, lists the releases that changed under the point. Sentinel-2 is dated to the day but coarse, 10 m a pixel.',
       },
-      { title: 'The map tabs look at one place', text: 'Satellite, Compare, Detect and Horizon open where you last looked, and Settings, General turns that off.' },
+      { title: 'The map tabs look at one place', text: 'Satellite, Compare, Detect, Horizon and Landmarks open where you last looked, and Settings, General turns that off.' },
       { title: 'A place card', text: 'Move place picks the pin up, a colour sets it apart, and Trace footprint draws what it really covers.' },
       { title: 'Captures with their layers', text: 'Tick Layers on the map in the capture settings to keep the map as drawn, each source credited.' },
       { title: 'Layers travel', text: 'A layer of your own downloads as KMZ, KML or GeoJSON.' },
@@ -962,6 +972,21 @@ export const PAGES = {
       { title: 'Explains is not a probability', text: 'In Find, Explains 80% says how much of the trace a place fits, not how likely it is.' },
     ],
   },
+  landmarks: {
+    lead: 'Draw the ground your photo shows as if you flew over it, and the map says where it fits. In beta, so check each place on the imagery.',
+    shot: 'landmarks',
+    marks: [
+      { anchor: 'landmarks.photo', title: 'The photo', text: 'Look at it for what stands beside what: roads, water, buildings, a tower.' },
+      { anchor: 'landmarks.plan', title: 'The sheet', text: 'Draw them as seen from above, you at the arrow, facing up. The squares are in metres, and rough distances are fine.' },
+      { anchor: 'landmarks.map', title: 'The area', text: 'Click its corners, as small as your other clues allow. The places that fit best then show as heat.' },
+      { anchor: 'landmarks.steps', title: 'The steps', text: 'What is drawn, the area, its map data to load, then Search and the places found, best first.' },
+    ],
+    tips: [
+      { title: 'A drone frame', text: 'Press Drone over the photo, then trace its roads and buildings on it.' },
+      { title: 'No photo to draw from', text: 'Pattern searches for things that stand together, such as a mosque near a water tower.' },
+      { title: 'The map can be wrong', text: 'It lacks some buildings and tracks. Tick May be missing from the map on a thing you are sure of.' },
+    ],
+  },
   coordinates: {
     lead: 'Reads any coordinate in every notation, and the sun and moon over it on a date.',
     shot: 'coordinates',
@@ -984,12 +1009,24 @@ export const PAGES = {
     lead: 'Puts pictures side by side, marks what agrees, and files the point it proves.',
     shot: 'proof',
     marks: [
-      { anchor: 'proof.tools', title: 'Marks', text: 'Boxes, ellipses, arrows, lines and curves, text, callouts, icons, numbered markers, view cones, zoom insets and blur boxes. The same colour means the same feature.' },
+      { anchor: 'proof.tools', title: 'Marks', text: 'Boxes, ellipses, arrows, lines and curves, text, callouts, icons, numbered markers, view cones, zoom insets and blur boxes. Line ends sets each end of an arrow, a line or a curve. The same colour means the same feature.' },
       { anchor: 'proof.layout', title: 'Layout', text: 'Panels in a grid or free, and a preview of the crop X makes at 16:9 or 4:5.' },
       { anchor: 'proof.canvas', title: 'The page', text: 'A mark dragged into the margin stays put, and an arrow between two pictures follows both.' },
       { anchor: 'proof.coords', title: 'The point', text: 'Filled from a satellite panel or typed. Each place can be named, the eye makes one the camera, and the layers icon files it on one of your layers.' },
       { anchor: 'proof.meta', title: 'Source, description, date', text: 'Several sources, a description, and a date read on a clock, at the point or in UTC.' },
-      { anchor: 'proof.tabs', title: 'Tabs', text: 'Proof holds the facts, Layout the pictures and their marks, Style the look. A proof on a video adds Scene.' },
+      {
+        anchor: 'proof.tabs',
+        title: 'Tabs',
+        text: 'Proof holds the facts, Layout the pictures and their marks, Style the look. A proof on a video adds Scene.',
+        opens: {
+          shot: 'proof-watermarks',
+          lead: 'Style sets the page, its text, your signature and the watermarks.',
+          marks: [
+            { anchor: 'proof.watermarks', title: 'Watermarks', text: 'Words or your logo, as many as you want. Repeat fills the page, so a crop cannot take them off.' },
+            { anchor: 'proof.canvas', title: 'On the page', text: 'Drawn over the pictures and the marks, and saved with them. One laid Once is dragged into place.' },
+          ],
+        },
+      },
       { anchor: 'proof.save', title: 'Save proof', text: 'Saves the PNG with its spec, so it reopens and edits.' },
       { anchor: 'proof.to-post', title: 'To Post', text: 'Carries the proof into Post, its thread written from it.' },
     ],
@@ -1004,6 +1041,7 @@ export const PAGES = {
       { title: 'Right-click the page', text: 'Brings forward, sends back, duplicates or deletes the mark under the cursor.' },
       { title: 'A proof from a video', text: 'Its Scene tab plays the passages the place shows in, and Add this frame makes the frame on screen a panel.' },
       { title: 'One slide per scene', text: 'Under a video’s proof, + New scene starts the next place, and Post as a thread sends them together.' },
+      { title: 'Hand it to another tool', text: 'Export OSA…, in ⋯, saves the proof in an open format other geolocation tools read. The case menu does the same for every proof.' },
       { title: 'Back to the proofs', text: '‹ Proofs opens New proof, a search, the last proofs saved and the scenes still to prove.' },
     ],
   },
@@ -1113,6 +1151,35 @@ export const PAGES = {
     shot: 'notebook',
     marks: [
       { anchor: 'notebook.new', title: 'New note', text: 'What to start from, in groups with what is made for the web first, and a folder. A title is optional.' },
+      {
+        anchor: 'notebook.read-home',
+        title: 'Read',
+        text: 'The notes as pages to read, on shelves you arrange.',
+        opens: {
+          shot: 'notebook-read',
+          lead: 'A library is your own order to read the case in. It moves and changes no note.',
+          marks: [
+            { anchor: 'notebook.libraries', title: 'Libraries', text: 'Folders is always there, one shelf per folder. New library starts one of your own, as many as you want.' },
+            { anchor: 'notebook.shelves', title: 'Shelves', text: 'Each lists its notes in order. Press one to read it as the page it prints, its shelves beside it.' },
+            {
+              anchor: 'notebook.arrange',
+              title: 'Arrange',
+              text: 'Puts notes and whole folders on the shelves.',
+              opens: {
+                shot: 'notebook-arrange',
+                lead: 'Drag a note or a folder onto a shelf. Each change is saved.',
+                marks: [
+                  { anchor: 'notebook.drawer', title: 'Case notes', text: 'Every note by folder, with a dot on those already on a shelf. Pressing one lists the shelves, with no dragging.' },
+                  { anchor: 'notebook.new-shelf', title: 'New shelf', text: 'Drop a folder here and the shelf follows it: its next notes land there on their own.' },
+                  { anchor: 'notebook.to-file', title: 'To file', text: 'Notes written since wait here until you shelve them or leave them out.' },
+                ],
+              },
+            },
+            { anchor: 'notebook.library-export', title: 'Export', text: 'The whole library as a website in a zip, read offline. Its window says how many passages are internal first.' },
+            { anchor: 'notebook.write-home', title: 'Write', text: 'Back to the notes to write in. From a note read, it opens on the same line.' },
+          ],
+        },
+      },
       { anchor: 'notebook.search', title: 'Find words', text: 'Looks inside every note, and opens the one you pick at the line.' },
       { anchor: 'notebook.case', title: 'Case notes', text: 'The case’s own page, always there. A log of the work fits it.' },
       {
@@ -1135,6 +1202,7 @@ export const PAGES = {
       { anchor: 'notebook.ready', title: 'Start from', text: 'A blank note, a period’s geolocations, a web map, a web article, reports, briefs and a log, each shown by its first page.' },
     ],
     tips: [
+      { title: 'Find in a note', text: 'Ctrl+F goes from one place the words stand to the next, in a note written or read.' },
       { title: 'Cited in Details', text: 'A place a note cites lists the note and the sentence in its Details, and in the Graph.' },
       { title: 'Tasks', text: 'A to-do written in a note shows in the case’s To-do, where it can be ticked.' },
       { title: 'Without Markdown', text: 'Select words for a bar that sets bold, a heading, a link, a footnote or Internal. / or the + of an empty line opens everything else.' },
@@ -4362,6 +4430,7 @@ export const SETTINGS_TABS = [
   { id: 'settings-templates', label: 'Templates' },
   { id: 'settings-icons', label: 'Icons' },
   { id: 'settings-fonts', label: 'Fonts' },
+  { id: 'settings-plugins', label: 'Plugins' },
   { id: 'settings-storage', label: 'Storage' },
   { id: 'settings-system', label: 'System' },
 ];
@@ -4637,6 +4706,7 @@ export const KEYMAP = [
     keys: [
       { combo: 'Ctrl+K / ⌘K', does: 'on words, links them or cites the case item at the address' },
       { combo: 'Ctrl+B, Ctrl+I, Ctrl+E', does: 'sets bold, italic or code on the words, or takes it off' },
+      { combo: 'Ctrl+F', does: 'finds words in the note, written or read' },
       { combo: '/', does: 'opens the insert menu, as the + of an empty line does' },
       { combo: 'Ctrl+/', does: 'opens the menu of the block under the cursor, as its handle in the margin does' },
       { combo: 'Alt+↑ / ↓', does: 'moves the block under the cursor up or down' },

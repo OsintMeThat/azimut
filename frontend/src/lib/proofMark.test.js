@@ -4,7 +4,7 @@ import { SIG_MARGIN, footerBand, toSpec } from './composer.js';
 import { LETTERS, MARK, signatureWidth } from './brandMark.js';
 import {
   INK_ON_LIGHT, MARK_SIZE, NAME_ALONE, addMark, drawMark, markBox, markGround, markInk, markWidth, newAzimutMark,
-  normalizeAzimutMark,
+  dragMark, markInCorner, markPlace, normalizeAzimutMark,
 } from './proofMark.js';
 
 const W = 1800;
@@ -65,6 +65,19 @@ describe('where the mark lands', () => {
     expect(left.y + left.h).toBeLessThanOrEqual(H - 20 - footerBand(20, 2));
   });
 
+  it('stays where it was dragged, over whatever is there, and goes back to a corner', () => {
+    const placed = normalizeAzimutMark(mark({ xRatio: 0.5, yRatio: 0.25 }));
+    const box = markBox(placed, W, H, { avoid: [{ x: 0, y: 0, w: W, h: H }], footer: { lines: 2, size: 20, pad: 20 } });
+    expect(box.x).toBeCloseTo((W - box.w) / 2);
+    expect(box.y).toBeCloseTo((H - box.h) / 4);
+    expect(markPlace(box.x, box.y, W, H, box)).toEqual({ xRatio: 0.5, yRatio: 0.25 });
+    // let go past an edge, it is held on the page
+    expect(markPlace(-40, H + 40, W, H, box)).toEqual({ xRatio: 0, yRatio: 1 });
+    expect(markInCorner(placed, 'tl')).toEqual({ anchor: 'tl', show: 'both', size: MARK_SIZE });
+    // half a place is no place
+    expect(normalizeAzimutMark(mark({ xRatio: 0.5 }))).toEqual(mark());
+  });
+
   it('stays on the page, however large', () => {
     const box = markBox(mark({ size: 300 }), 400, 200);
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -78,6 +91,17 @@ describe('how the mark is inked', () => {
     expect(markInk('#ffffff').ink).toBe(INK_ON_LIGHT);
     expect(markInk('#000000').halo).toMatch(/^rgba\(0, 0, 0/);
     expect(markInk('#f4f1ea').halo).toMatch(/^rgba\(255, 255, 255/);
+  });
+
+  it('takes a stronger, wider line round it when asked, and none at zero', () => {
+    const soft = markInk('#0d1117');
+    const strong = markInk('#0d1117', 1);
+    expect(strong.halo).toBe('rgba(0, 0, 0, 1)');
+    expect(strong.haloWidth).toBeGreaterThan(soft.haloWidth);
+    expect(soft.haloWidth).toBe(1);
+    expect(markInk('#0d1117', 0).halo).toBeNull();
+    expect(normalizeAzimutMark({ outline: 3 }).outline).toBe(1);
+    expect(normalizeAzimutMark({})).not.toHaveProperty('outline');
   });
 
   it('reads on what it lies over: the page in a margin, a dark ground on a picture', () => {
@@ -131,7 +155,25 @@ describe('the mark on a page', () => {
     const node = addMark(FakeKonva, layer, { azimutMark: newAzimutMark(), bg: '#000000' }, { width: W, height: H, pad: 20 });
     expect(node.id()).toBe('azimut-mark');
     expect(layer.children.at(-1)).toBe(node);
-    expect(node.attrs.listening).toBe(false);
+    // it can be pressed, and stays put until whoever laid it lets it be dragged
+    expect(node.draggable()).toBe(false);
+  });
+
+  it('is dragged only when whoever laid it says so, and tells where it was let go', () => {
+    const layer = new FakeKonva.Layer();
+    const mark = newAzimutMark();
+    const node = addMark(FakeKonva, layer, { azimutMark: mark, bg: '#000000' }, { width: W, height: H, pad: 20 });
+    let held = false;
+    const placed = [];
+    dragMark(node, mark, { width: W, height: H, canDrag: () => held, onPlace: (next) => placed.push(next) });
+    node.fire('pointerdown');
+    expect(node.draggable()).toBe(false);
+    held = true;
+    node.fire('pointerdown');
+    expect(node.draggable()).toBe(true);
+    node.position({ x: 0, y: 0 });
+    node.fire('dragend');
+    expect(placed).toEqual([{ ...mark, xRatio: 0, yRatio: 0 }]);
   });
 
   it('adds nothing to a proof without one', () => {

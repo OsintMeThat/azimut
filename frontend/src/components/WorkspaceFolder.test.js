@@ -5,6 +5,11 @@ const source = readFileSync(new URL('./WorkspaceFolder.svelte', import.meta.url)
 const stopped = readFileSync(new URL('./WorkspaceStopped.svelte', import.meta.url), 'utf8');
 
 describe('picking a workspace folder', () => {
+  it('shows the plugins of the workspace it opens, a move included', () => {
+    expect(source).toContain("import { syncPlugins } from '../lib/plugins/host.svelte.js';");
+    expect(source.match(/syncPlugins\(\);/g)).toHaveLength(2);
+  });
+
   it('checks a folder before offering anything to do with it', () => {
     expect(source).toContain('inspectFolder(path)');
     expect(source).toContain('{#if verdict}');

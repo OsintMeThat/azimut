@@ -1790,6 +1790,7 @@
    "map-layers": 1,
    "map-plate": 2,
    "media-library": 6,
+   "notebook": 1,
    "post-card": 1,
    "post-composer": 2,
    "proof-composer": 3,
@@ -1798,7 +1799,7 @@
    "user": 23
   },
   "by_status": {
-   "confirmed": 61,
+   "confirmed": 62,
    "suggested": 2
   },
   "by_type": {
@@ -1815,6 +1816,7 @@
    "equipment-type": 1,
    "horizon-view": 1,
    "inspect-session": 1,
+   "library": 1,
    "map-layer": 1,
    "map-plate": 1,
    "media": 15,
@@ -1849,6 +1851,7 @@
     "equipment-type": 1,
     "horizon-view": 1,
     "inspect-session": 1,
+    "library": 1,
     "map-layer": 1,
     "map-plate": 1,
     "media": 15,
@@ -1865,7 +1868,7 @@
     "structure": 1,
     "vessel": 1
    },
-   "unfiled": 60
+   "unfiled": 61
   },
   "countable": 1,
   "lacks": {
@@ -1891,8 +1894,8 @@
    "structure": 4,
    "vessel": 7
   },
-  "total": 63,
-  "unlinked": 15
+  "total": 64,
+  "unlinked": 16
  },
  "views": {
   "Actors frozen": {

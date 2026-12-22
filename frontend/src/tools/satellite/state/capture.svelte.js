@@ -66,6 +66,9 @@ import { writtenZoom } from '../../../lib/map/view.js';
 import { applyPrefs, prefs } from '../../../lib/state.svelte.js';
 import { paintMarker } from '../../../lib/mapMarkers.js';
 
+/** How long the plugin a view is filed for has for its last word: the button waits meanwhile. */
+export const LAST_WORD_MS = 10_000;
+
 /** Standard output sizes for the centred button, named by what they are for. */
 export const PRESETS = [
   { id: '1200x675', label: 'Tweet 16:9', w: 1200, h: 675 },
@@ -361,8 +364,14 @@ export function createCaptureState({
   /** The tilted road's work: the map's own drawing cropped to the frame and
    *  filed. `reuse` cites a view already filed in this very state. `laid`, what is
    *  laid over the imagery (`laidNow`), takes the map as drawn, flat or tilted,
-   *  rather than the imagery alone. Throws what stopped it. */
-  async function renderAndFile(framedOn, rect, { reuse = false, laid = null } = {}) {
+   *  rather than the imagery alone. `held` is a view asked for rather than seen
+   *  (`fileView`). Throws what stopped it. */
+  async function renderAndFile(framedOn, rect, { reuse = false, laid = null, held = null } = {}) {
+    const stopIfRefused = () => {
+      const reason = held?.refused();
+      if (reason) throw new Error(reason);
+    };
+    stopIfRefused();
     const box = element().getBoundingClientRect();
     if (!frameFitsView(rect, box)) throw tooBig(rect);
     const pixels = provenance();
@@ -387,7 +396,7 @@ export function createCaptureState({
       paintPin(ctx, framedOn, rect, scale);
     }
     const blob = await new Promise((resolve) => crop.toBlob(resolve, 'image/png'));
-    const owner = await ensureCase();
+    const owner = held ? { id: held.caseId } : await ensureCase();
     const form = new FormData();
     const pitch = tilt();
     form.append('image', blob, laid ? 'layers.png' : 'tilted.png');
@@ -423,6 +432,14 @@ export function createCaptureState({
       form.append('imagery_exact', String(pixels.imageryExact ?? true));
     }
     if (reuse) form.append('reuse', 'true');
+    // the form names the camera as it is now: still the one drawn, or nothing is filed
+    stopIfRefused();
+    if (held?.before) {
+      const late = Symbol('late');
+      const word = await Promise.race([held.before(), new Promise((resolve) => setTimeout(() => resolve(late), LAST_WORD_MS))]);
+      if (word === late) throw new Error('The plugin did not answer in time, so nothing was filed');
+      if (word !== true) throw new Error('It was called off meanwhile, so nothing was filed');
+    }
     const result = await api.post(`/api/cases/${owner.id}/satellite/oblique`, form);
     if (!result?.reused) await reloadCase();
     return result;
@@ -594,6 +611,39 @@ export function createCaptureState({
     }
   }
 
+  /**
+   * The tilted view on screen filed as the tilted Capture files it, for a plugin
+   * (`lib/plugins/capture.js`): framed on its middle at `width`×`height` CSS pixels, or
+   * as much of that as the map shows, the imagery on its relief alone and no pin. A map
+   * still loading is waited for again, `tries` times in all. It goes to `caseId` alone.
+   * `refused()` says why the view is no longer the one asked for, before it is drawn and
+   * again before it is filed, and `before()`, the last word, files nothing unless true
+   * within `LAST_WORD_MS`.
+   * Resolves Azimut's answer; throws what stopped it.
+   */
+  async function fileView({ caseId, width = 1200, height = 675, tries = 3, refused = () => null, before = null } = {}) {
+    if (busy) throw new Error('A capture is already running. Try again in a moment');
+    if (widget || blocked) throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
+    if (!(tilt() > 0)) throw new Error('The map is not tilted');
+    const box = element().getBoundingClientRect();
+    const fit = Math.min(1, box.width / width, box.height / height);
+    const w = Math.floor(width * fit);
+    const h = Math.floor(height * fit);
+    const rect = { x: (box.width - w) / 2, y: (box.height - h) / 2, w, h };
+    busy = true;
+    try {
+      for (let left = tries; ; left -= 1) {
+        try {
+          return await renderAndFile(engine().camera(), rect, { held: { caseId, refused, before } });
+        } catch (e) {
+          if (!e.loading || left <= 1) throw e;
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
   /** The centred button: the chosen preset, framed on the map centre. */
   function takeCentered() {
     const [w, h] = size;
@@ -757,6 +807,7 @@ export function createCaptureState({
     toggleSelect,
 
     takeForNote,
+    fileView,
 
     /** Put the marquee away because another map mode took the left button.
      *  Unlike `toggleSelect`, this claims nothing back: the mode arming is the

@@ -169,6 +169,54 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('a file handed over by its path', () => {
+  const listings = () => get.mock.calls.filter(([path]) => path === '/api/cases/case-a/media').length;
+  /** How often the list is read as Inspect opens with nothing handed to it. */
+  async function usual() {
+    await start();
+    const count = listings();
+    unmount(live);
+    live = null;
+    target.remove();
+    get.mockClear();
+    return count;
+  }
+
+  it('opens one filed after the list was read, reading it again first', async () => {
+    const before = await usual();
+    const [roof, clip] = MEDIA;
+    get.mockImplementation(async (path) => {
+      // filed by a program after Inspect read its list
+      media = listings() > before ? MEDIA : [roof];
+      return getDefault(path);
+    });
+    uiState.inspectPath = clip.path;
+    await start();
+    await settle(10);
+    expect(uiState.inspectPath).toBeNull();
+    expect(listings()).toBe(before + 1);
+    expect(target.querySelector('video').getAttribute('src')).toContain('clip.mp4');
+  });
+
+  it('opens nothing for a file that is not in the case', async () => {
+    uiState.inspectPath = 'media/gone.png';
+    await start();
+    await settle(10);
+    expect(uiState.inspectPath).toBeNull();
+    expect(target.querySelectorAll('.card').length).toBe(MEDIA.length);
+    expect(target.querySelector('video')).toBeNull();
+  });
+
+  it('opens one already listed without reading the list again', async () => {
+    const before = await usual();
+    uiState.inspectPath = 'media/roof.png';
+    await start();
+    await settle(10);
+    expect(listings()).toBe(before);
+    expect(target.querySelectorAll('.card')).toHaveLength(0);
+  });
+});
+
 describe('opening a file', () => {
   it('lists every image and video to open, with no session to start first', async () => {
     await start();

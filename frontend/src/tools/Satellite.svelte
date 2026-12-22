@@ -52,6 +52,7 @@
   import { lookFrom, openComparison, openEntity, openHorizonView, openMapAt } from '../lib/navigate.js';
   import { headingUp } from '../lib/map/facade.js';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { landedOn, sameView, seatViewCapture, until } from '../lib/plugins/capture.js';
   import { measureOffer, pointOffer, viewOffer } from './satellite/mapNote.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { extensionVersion, mapLinkRelay, onActivated } from '../lib/extBridge.js';
@@ -192,7 +193,7 @@
   // A tilted camera the address or a saved capture asked for, held until the
   // relief is there to lean over: `{ lat, lon, zoom, bearing, pitch }`, where
   // what is left out stays as the map has it.
-  let pendingCamera = $state(null);
+  let pendingCamera = $state.raw(null);
   // The ground height at the point the readout names, from the relief drawn.
   let groundHeight = $state(null);
   // Middle-drag rotates the map around the grabbed point.
@@ -1159,6 +1160,9 @@
     if (openingView?.bearing) setBearing(openingView.bearing);
   });
 
+  /** The camera `leanTo` last set, as it was handed over: one dropped for the hand's is not. */
+  let landedCamera = null;
+
   /** Switch the relief on and set this camera over it once it is there (`pendingCamera`). */
   function leanTo(camera) {
     reliefOn = true;
@@ -1189,6 +1193,7 @@
         // with it, the eye stands exactly where it stood (`facade.js` setCamera)
         elevation: wanted.elevation,
       });
+      landedCamera = wanted;
       pendingCamera = null;
     });
   });
@@ -1981,7 +1986,8 @@
   });
 
   // fly to coordinates handed off from the sidebar (place entity click) —
-  // match the capture's own zoom/bearing, like clicking its card
+  // match the capture's own zoom/bearing, like clicking its card. A Wayback
+  // basemap handed with a `release` shows that one (a plugin's `host.show`).
   $effect(() => {
     const target = uiState.gotoCoords;
     if (mapReady && target && Number.isFinite(target.lat) && Number.isFinite(target.lon)) {
@@ -1989,6 +1995,7 @@
       uiState.gotoCoords = null;
       if (target.provider && imagery.find(target.provider)) {
         providerId = target.provider;
+        if (target.provider === WAYBACK_ID && 'release' in target) untrack(() => wb.pick(target.release ?? null));
       }
       const zoom = Number.isFinite(target.zoom) ? target.zoom : Math.max(engine.getZoom(), 16);
       engine.setView(target, zoom);
@@ -2672,6 +2679,63 @@
   });
   onDestroy(() => withdrawNote('satellite'));
 
+  /**
+   * A tilted view a plugin asked for (`lib/plugins/capture.js`): the imagery it names,
+   * the relief on and the camera set over it in one jump, as an address with a tilt sets
+   * it, then filed as the tilted Capture files it. A hand that moves the map meanwhile
+   * wins, and nothing is filed, as when anything else moves it, another case opens or the
+   * relief hides the point.
+   */
+  async function viewForPlugin({ lat, lon, zoom, bearing, pitch, provider, width, height, caseId, before }) {
+    const MOVED = 'The map was moved meanwhile, so nothing was filed';
+    const shown = () => uiState.tool === 'satellite' && mapReady && mapEl?.getBoundingClientRect().width > 0;
+    if (!(await until(shown, 10_000))) throw new Error('The map did not open');
+    const was = { providerId, reliefOn, landedCamera };
+    // the imagery and the relief switched here go back, unless another view was opened since
+    const putBack = () => {
+      if (landedCamera !== was.landedCamera || (pendingCamera && pendingCamera !== asked)) return;
+      pendingCamera = null;
+      if (provider && providerId === provider) providerId = was.providerId;
+      if (!was.reliefOn) reliefOn = false;
+    };
+    const asked = { lat, lon, zoom, bearing, pitch };
+    if (provider) {
+      if (!(await until(() => imagery.providers.length > 0, 10_000))) throw new Error('The imagery sources did not load');
+      if (!imagery.find(provider)) throw new Error(`No imagery source is called ${provider}`);
+      providerId = provider;
+    }
+    if (capture.widget || capture.blocked) {
+      putBack();
+      throw new Error('This basemap cannot be captured in 3D. Pick an imagery source');
+    }
+    leanTo(asked);
+    const landed = await until(() => !pendingCamera, 30_000);
+    if (landedCamera !== asked) {
+      putBack();
+      throw new Error(landed ? MOVED : 'The relief did not come up');
+    }
+    // set, then still over the ground's own height with its tiles in, and no hand on it
+    // since. A tab in the background draws nothing, so the wait has an end
+    const settled = await Promise.race([
+      surface.settledUntouched(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 60_000)),
+    ]);
+    if (settled === null) throw new Error('The map did not finish loading');
+    if (!settled) throw new Error(MOVED);
+    const here = () => (engine ? { ...engine.camera(), zoom: engine.exactZoom() } : null);
+    const stood = here();
+    if (!stood || !landedOn(asked, stood)) {
+      throw new Error('The relief hides that point from there, or the map was moved, so nothing was filed');
+    }
+    const refused = () => {
+      if ((caseState.current?.id ?? null) !== caseId) return 'another case is open';
+      const now = here();
+      return now && reliefOn && sameView(stood, now) ? null : MOVED;
+    };
+    return capture.fileView({ caseId, width, height, refused, before });
+  }
+  onDestroy(seatViewCapture(viewForPlugin));
+
   // -- into the note pinned beside ----------------------------------------------
   // The view (filed as a capture, once for the same view), the point, and the
   // measure in hand. The saved place open here names the view and leads the point.
@@ -2821,6 +2885,7 @@
     {@render refColumn('left')}
     {#if homeReady}
       <MapSurface
+        pluginMarks
         bind:this={surface}
         bind:engine
         bind:element={mapEl}

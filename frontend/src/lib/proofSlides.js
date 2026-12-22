@@ -228,7 +228,7 @@ export const SLIDE_LOOK = [
   'templateId', 'bg', 'space', 'layout', 'panelDirection', 'captionSize', 'legendSize', 'footerSize',
   'footer', 'footerEnabled', 'footerText', 'footerCoords', 'footerCredits', 'footerColor', 'footerAlign',
   'captionColor', 'captionsEnabled', 'sceneBadge', 'font', 'fontBold', 'signature', 'signatureText', 'azimutMark',
-  'palette',
+  'watermarks', 'palette',
 ];
 export const SLIDE_CONTENT = [
   'title', 'panels', 'pastes', 'published', 'shapes', 'notes', 'legendOrder', 'points', 'sources', 'material',

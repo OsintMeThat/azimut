@@ -19,6 +19,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(readFileSync(join(here, '../../../../../tests/fixtures/chart_forms.json'), 'utf8'));
+const COLUMNS = JSON.parse(readFileSync(join(here, '../../../../../tests/fixtures/timeline_columns.json'), 'utf8'));
 const empty = (kind) => `::: chart\nkind: ${kind}\n:::`;
 
 describe('what each form writes', () => {
@@ -207,6 +208,13 @@ describe('a picture wall', () => {
     ]);
   });
 
+  it.each(['Nom', 'Réf', 'Numéro', 'Libellé', 'Bezeichnung', 'Etiqueta'])('reads a label named %s and keeps the words column', (label) => {
+    const block = `::: chart\nkind: pictures\n| Picture | ${label} | State |\n| --- | --- | --- |\n| e_0000000001 | #1 | burned |\n:::`;
+    const { model } = readForm(block);
+    expect([model.heads.label, model.heads.words]).toEqual([label, 'State']);
+    expect(model.rows[0]).toMatchObject({ label: '#1', words: 'burned' });
+  });
+
   it('writes the group and the colour only once a row holds one, and the shape past the first', () => {
     const empty = '::: chart\nkind: pictures\n:::';
     const model = { heads: { picture: 'Picture', label: '#', words: 'Words', group: 'Group', colour: 'Grade' }, rows: [
@@ -252,6 +260,31 @@ describe('a timeline’s kinds, layout and labels', () => {
     const one = writeForm(starterBlock('timeline'), 'timeline', { ...started, layout: 'list', rows: [{ when: '5 Oct 2026', what: 'Offensive opens', until: '', colour: 'Claim' }] });
     expect(one).toBe(['::: chart', 'kind: timeline', 'colour by: Kind', 'layout: list', '| When | What happened | Kind |', '| --- | --- | --- |',
       '| 5 Oct 2026 | Offensive opens | Claim |', ':::'].join('\n'));
+  });
+
+  // the engine reads the same tables in tests/test_notes_chart_timeline.py and expects the same columns
+  it.each(COLUMNS.cases.map((one) => [one.name, one]))('reads the columns of %s as the engine does', (_, one) => {
+    const chart = readChart(`::: chart\n${one.block}\n:::`);
+    expect(timelineColumns(chart.table, chart)).toMatchObject({ when: one.when, until: one.until, what: one.what });
+  });
+
+  it('reads a French end column into the form and offers its other words as colours', () => {
+    const block = `::: chart\n${COLUMNS.cases[0].block}\n:::`;
+    const chart = readChart(block);
+    expect(timelineColumns(chart.table, chart).colours).toEqual(['Type']);
+    const { form, model } = readForm(block);
+    expect(form).not.toBe(null);
+    expect(model.heads).toEqual({ when: 'Date', what: 'Ce qui se passe', until: 'Date de fin', colour: 'Type' });
+    expect(model.rows[0]).toEqual({ when: '2009-06-05', what: 'Domain renewed every year', until: '2019-06', colour: 'Fishing' });
+    expect(model.rows[1].until).toBe('');
+  });
+
+  it('never takes a by naming a column of days for the words, as the engine does not', () => {
+    const block = '::: chart\nkind: timeline\nby: Publié le\n| Date | Publié le | Quoi |\n| --- | --- | --- |\n'
+      + '| 2026-10-05 | 2026-10-06 | Siège |\n| 2026-10-12 | 2026-10-13 | Trêve |\n:::';
+    const chart = readChart(block);
+    expect(timelineColumns(chart.table, chart)).toMatchObject({ when: 'Date', until: 'Publié le', what: 'Quoi' });
+    expect(readForm(block).model.heads).toMatchObject({ when: 'Date', until: 'Publié le', what: 'Quoi' });
   });
 
   it('offers to colour by the columns that are neither its days nor its words, and says the layout drawn', () => {

@@ -533,7 +533,8 @@ class Case(CaseStore):
         trash = layout.trash(path)
         if trash.is_dir() and any(trash.iterdir()):
             return True
-        for directory in layout.content_dirs(path):
+        # a plugin's scripts, outputs and memory of the case are work too, kept by the plugin for the analyst
+        for directory in (*layout.content_dirs(path), layout.plugins_dir(path)):
             if not directory.is_dir():
                 continue
             for candidate in directory.rglob("*"):
@@ -1032,6 +1033,7 @@ class Case(CaseStore):
             "compare-session": ("spec", layout.compare_session_rel, "Comparison"),
             "horizon-view": ("spec", layout.horizon_view_rel, "View"),
             "map-plate": ("spec", layout.map_plate_rel, "Map plate"),
+            "landmark-search": ("spec", layout.landmark_search_rel, "Landmarks search"),
             "post": ("draft", layout.draft_rel, "Post"),
             "sheet": ("path", layout.sheet_rel, "Sheet"),
         }
@@ -1145,6 +1147,7 @@ class Case(CaseStore):
         folders a letter's case apart would mirror onto one directory of notes
         on Windows and macOS.
         """
+        from .engine import libraries
         from .store import folders as folder_store
 
         source = self._normalize_folder(old, existing=True)
@@ -1166,6 +1169,7 @@ class Case(CaseStore):
             inside = self._graph().entities_in_folder(source)
             folders = self._graph().rename_folder(source, target)
             self._follow_refiled(inside)
+            libraries.follow_folder(self, source, target)
             current = self.work_folder()
             if current and folder_store.in_subtree(current, source):
                 self._store_work_folder(folder_store.moved(current, source, target))
@@ -1173,12 +1177,14 @@ class Case(CaseStore):
 
     def remove_folder(self, name: str) -> list[str]:
         """Drop a folder and its subfolders. Items inside are unfiled, not deleted."""
+        from .engine import libraries
         from .store import folders as folder_store
 
         with self._lock:
             inside = self._graph().entities_in_folder(name)
             folders = self._graph().remove_folder(name)
             self._follow_refiled(inside)
+            libraries.follow_folder(self, name, None, inside)
             current = self.work_folder()
             if current and folder_store.in_subtree(current, name):
                 self._store_work_folder(None)
@@ -1514,6 +1520,8 @@ def open_workspace() -> None:
     """
     from .engine import bundles, reviewexport, scrapers, terrain, tilecache, turncache, workqueue
     from .engine.buildings import service as buildings_service
+    from .engine.landmarks import data as landmarks_data
+    from .engine.landmarks import pack as landmarks_pack
 
     config.ensure_workspace()
     scrapers.activate()
@@ -1531,6 +1539,14 @@ def open_workspace() -> None:
     threading.Thread(target=terrain.sweep, name="terrain-cache-sweep", daemon=True).start()
     threading.Thread(target=turncache.sweep, name="turn-cache-sweep", daemon=True).start()
     threading.Thread(target=buildings_service.sweep, name="buildings-cache-sweep", daemon=True).start()
+    threading.Thread(target=landmarks_data.sweep, name="landmarks-cache-sweep", daemon=True).start()
+    threading.Thread(target=landmarks_pack.sweep, name="landmarks-pack-sweep", daemon=True).start()
+    # Last: the plugins this workspace switches on, the last one's stopped. Every open
+    # comes through here (startup, a lock let go, Take it anyway, Use this folder, the
+    # default folder, a move), so a workspace never runs another's plugins.
+    from . import plugins
+
+    plugins.workspace_opened()
 
 
 def _one_work_per_file(case: Case) -> None:

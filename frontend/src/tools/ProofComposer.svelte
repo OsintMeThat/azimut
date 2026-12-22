@@ -24,6 +24,7 @@
   import { kinSentence } from '../lib/proposalReview.js';
   import { caseState, uiState, ensureCase, reloadCase, toast, prefs, fmtCoords } from '../lib/state.svelte.js';
   import { templatesState } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { myLogoUrl } from '../lib/myLogo.js';
   import Icon from '../components/Icon.svelte';
   import BackButton from '../components/BackButton.svelte';
@@ -148,6 +149,7 @@
     freeDefaultName, isDefaultName, nextName, ownName, savedSlugs, savedTitle, slugify, specAttr, specPath, takenNames,
   } from '../lib/naming.js';
   import { createHistory } from '../lib/history.js';
+  import { shownProof } from './proof/shownProof.js';
   import { shortcut } from '../lib/keys.js';
   import { middleClickPaste } from '../lib/clipboardPaste.js';
   import {
@@ -158,10 +160,12 @@
     insetBox, insetHeight, insetPlacement, insetConnectors, labelToCallout, calloutToLabel, INSET_MIN,
   } from '../lib/pageMarks.js';
   import {
-    PAGE, isFree, canBeFree, pageEntry, onPage, pageHit, isLink, holdsToPicture, linkPoints, settleLink,
+    PAGE, isFree, canBeFree, canBeOnInset, pageEntry, onPage, pageHit, isLink, holdsToPicture, linkPoints, settleLink,
     pictureUnder, nudgedLink, letGoOf, shiftedTies, markBounds, freeExtent,
   } from '../lib/freeMarks.js';
-  import { INSET, goingWith, insetSurfaces, isLocked, reframedInsetMarks } from '../lib/insetMarks.js';
+  import {
+    INSET, goingWith, insetSurfaces, isLocked, marksOnSurfaces, pageDrawOrder, reframedInsetMarks, seenThrough,
+  } from '../lib/insetMarks.js';
   import { clipText, makeCopy, pasteShapes, readClip } from '../lib/proofClipboard.js';
   import { pollWhile } from '../lib/poll.js';
   import { carriesOutsideFiles } from '../lib/drag.js';
@@ -171,7 +175,10 @@
   import ProofFrames from './inspect/ProofFrames.svelte';
   import { neighbour, resumeAt, slideAfterDelete, slideStyle, slideTiles, switchPlan } from '../lib/proofSlides.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
-  import { addMark, newAzimutMark } from '../lib/proofMark.js';
+  import { MARK_OUTLINE, addMark, dragMark, markInCorner, newAzimutMark } from '../lib/proofMark.js';
+  import { ENDED, defaultEnds, endAttrs, endsOf, headsFor } from '../lib/lineEnds.js';
+  import { watermarkNodes, watermarkPlace } from '../lib/proofWatermark.js';
+  import WatermarkList from '../components/WatermarkList.svelte';
   import { PROOF_TEMPLATE_HELP } from '../lib/proofTemplateHelp.js';
   import MarkShowChoice from '../components/MarkShowChoice.svelte';
   import { onEvent } from '../lib/events.js';
@@ -258,7 +265,8 @@
     panelDirection: 'horizontal', // preferred arrangement for the first two panels
     signature: null, // null → unsigned; else { anchor, dx, dy, scale, opacity }
     signatureText: null, // null → none; else a Settings-handle slot over the panels
-    azimutMark: null, // null → none; else the Azimut mark beside the signature (lib/proofMark.js)
+    azimutMark: newAzimutMark(), // a new proof carries the Azimut mark; null → none (lib/proofMark.js)
+    watermarks: [], // words or the logo over the page, as many as wanted (lib/proofWatermark.js)
     palette: [...ANNO_COLORS], // ordered drawing colours, most preferred first
   });
 
@@ -348,23 +356,51 @@
   let footage = $state({ key: null, paths: [], reading: false });
   let footageRun = 0;
 
-  // Drop the saved binding when another surface deletes the proof.
-  // Keep the canvas so a later Save creates a new proof.
+  // Drop the saved binding when another surface deletes the proof, and follow the proof
+  // when one renames it. Keep the canvas so a later Save creates a new proof.
+  let boundId = null; // the entity of the proof open, which a rename keeps
   $effect(() => {
     const id = caseState.current?.id;
     caseState.rev;
     const name = savedName;
     if (!id || !name) return;
     let live = true;
-    lookupEntity(id, specAttr('proof'), specPath('proof', name)).then((bound) => {
-      if (live && !bound && savedName === name) {
-        savedName = null;
-        dirty = true;
-        toast('The saved proof was deleted. Saving now creates a new one', 'warn');
+    lookupEntity(id, specAttr('proof'), specPath('proof', name)).then(async (bound) => {
+      if (!live || savedName !== name) return;
+      if (bound) {
+        boundId = bound.id;
+        return;
       }
+      const renamed = boundId ? await renamedTo(id, boundId) : null;
+      if (!live || savedName !== name) return;
+      if (renamed) {
+        followRename(name, renamed);
+        return;
+      }
+      savedName = null;
+      dirty = true;
+      toast('The saved proof was deleted. Saving now creates a new one', 'warn');
     });
     return () => { live = false; };
   });
+
+  /** The name an entity's proof goes by now, null when the case holds it no more. */
+  async function renamedTo(caseId, entityId) {
+    const proofs = await fetchAllEntities(caseId, { types: ['proof'] }).catch(() => []);
+    const spec = proofs.find((entity) => entity.id === entityId)?.attrs?.[specAttr('proof')];
+    return typeof spec === 'string' ? spec.split('/').pop().replace(/\.json$/, '') : null;
+  }
+
+  /** The proof open was renamed elsewhere: a save goes on writing over it, under its new name. */
+  function followRename(was, name) {
+    savedName = name;
+    if (held) held = { ...held, name };
+    if (proof.title === was) {
+      proof.title = name;
+      if (!dirty) savedSnapshot = docSnapshot();
+    }
+    rereadSoon();
+  }
 
   // Every saved proof (its slugs and titles) and every current media/capture
   // path, read a page at a time off the bounded catalog and the media shelves
@@ -936,7 +972,7 @@
     const caseId = caseState.current?.id;
     const video = slides.video;
     if (!caseId || !video || switching) return;
-    if (proofStarted && dirty && hasProofCanvasContent(proof) && !(await saveSlide())) return;
+    if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     try {
       const done = await api.post(`/api/cases/${caseId}/proofs/series-export`, { video });
       const count = done.files?.length ?? 0;
@@ -958,7 +994,7 @@
   async function postSlides() {
     const video = slides.video;
     if (!caseState.current?.id || !video || switching) return;
-    if (proofStarted && dirty && hasProofCanvasContent(proof) && !(await saveSlide())) return;
+    if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     startPost('video', [video]);
   }
 
@@ -1224,6 +1260,8 @@
   let iconName = $state(PROOF_ICONS[0].name); // symbol the stamp tool places
   let calloutTail = $state('leader'); // how the next callout reaches its point
   let lineStyle = $state('solid'); // how the next line is drawn: solid, dash or dot
+  // how the next arrow, line and curve end, each kind its own (lib/lineEnds.js)
+  let nextEnds = $state(Object.fromEntries([...ENDED].map((kind) => [kind, defaultEnds(kind)])));
   // The lens the next view cone opens to: a phone's main camera, held landscape.
   let coneLens = $state('1');
   let coneUpright = $state(false);
@@ -1431,6 +1469,7 @@
     proof.signature = style.signature;
     proof.signatureText = style.signatureText;
     proof.azimutMark = style.azimutMark;
+    proof.watermarks = style.watermarks ?? [];
     // The colour in hand is not part of the document, so a step back keeps it.
     // Only a step across a template, which changes the palette, takes its first
     // colour the way applying the template did.
@@ -1857,6 +1896,103 @@
       };
     });
   }
+  // ---- a program wrote to the open proof -----------------------------------------
+  // Scout, or any program, may write to the proof open here (`changed`, api/events.py). It is
+  // read again and shown where it stands, one step that Undo takes back. Over changes not
+  // saved nothing moves: a word says a save writes over the other version, and shows it.
+  let held = null; // the open proof as the case last answered it, `{ name, shown }`
+  let holding = null; // the read of it a save asked for, while it is out
+  let laying = false; // a proof is being opened, its pictures on their way
+  let pictureBehind = false; // the saved picture is older than the words read again
+  let toldOver = ''; // the version already told of over changes not saved
+  let rereadTimer = null;
+
+  function rereadSoon(wait = 300) {
+    rereadTimer ??= setTimeout(() => {
+      rereadTimer = null;
+      void rereadProof();
+    }, wait);
+  }
+  onDestroy(onEvent('changed', (event) => {
+    if (savedName && event.case_id === caseState.current?.id) rereadSoon();
+  }));
+  onDestroy(() => clearTimeout(rereadTimer));
+
+  /** A hand is on the page, or a dialog reads it: nothing is laid under them. */
+  const inHand = () => saving || switching || laying || modalOpen || !!drawing || !!pathDraft
+    || !!textEdit || !!cropSurfaceId || Konva.isDragging() === true || transformer?.isTransforming() === true;
+
+  /** What the case holds of the proof just saved, for the next change to be told from it. */
+  function holdSaved(caseId, name) {
+    held = null;
+    holding = api.get(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}`).then((saved) => {
+      if (savedName === name && caseState.current?.id === caseId) held = { name, shown: shownProof(saved) };
+    }).catch(() => {});
+  }
+
+  async function rereadProof({ over = false } = {}) {
+    const name = savedName, caseId = caseState.current?.id;
+    if (!name || !caseId || !proofStarted) return;
+    if (inHand()) return rereadSoon(1000);
+    const run = openRun;
+    const here = () => run === openRun && savedName === name && caseState.current?.id === caseId;
+    await holding;
+    let saved;
+    try {
+      saved = await api.get(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}`);
+    } catch {
+      return; // deleted or renamed: the case read again says so
+    }
+    const shown = shownProof(saved);
+    if (!here() || held?.name !== name || held.shown === shown) return;
+    if (inHand()) return rereadSoon(1000);
+    if (dirty && !over) {
+      if (toldOver === shown) return;
+      toldOver = shown;
+      toast('This proof was changed outside Geo Proof. Saving yours writes over it.', 'warn', 12000, {
+        label: 'Show the other',
+        onClick: () => rereadProof({ over: true }),
+      });
+      return;
+    }
+    const spec = withInkOnPage(saved);
+    await readPictures(caseId, name, spec);
+    if (!here()) return;
+    if (inHand() || (dirty && !over)) return rereadSoon(1000);
+    layAgain(spec);
+    held = { name, shown };
+  }
+
+  /** The pictures a version of the proof lays out that this page does not hold yet. */
+  async function readPictures(caseId, name, spec) {
+    const read = (path) => loadImage(fileUrl(caseId, path)).catch(() => null);
+    await Promise.all([
+      ...(spec.panels ?? []).filter((p) => !imgCache.has(p.src)).map(async (p) => {
+        const img = await read(p.src);
+        if (img) imgCache.set(p.src, img);
+      }),
+      ...[...(spec.pastes ?? []), ...(spec.published ?? [])].filter((p) => !pasteAssets.has(p.asset)).map(async (p) => {
+        const img = await read(`proofs/.meta/${name}.assets/${p.asset}`);
+        if (img) pasteAssets.set(p.asset, { img, data: null, pending: false });
+      }),
+    ]);
+  }
+
+  /** Lay a version read from the case over the page, what stood there one Undo away. */
+  function layAgain(spec) {
+    const panels = (spec.panels ?? []).map((p) => ({ ...p, id: p.id ?? newId('p'), row: p.row ?? 0 }));
+    const pastes = (spec.pastes ?? []).map((p) => ({ ...p, id: p.id ?? newId('x') }));
+    const shapes = marksOnSurfaces(spec.shapes, [...panels, ...pastes, ...(spec.published ?? [])].map((s) => s.id).concat(PAGE));
+    history.push(docSnapshot());
+    applySnapshot(JSON.stringify({ ...spec, panels, pastes, shapes, notes: spec.notes ?? notesFromShapes(shapes) }));
+    dirty = false;
+    savedSnapshot = docSnapshot();
+    history.push(savedSnapshot);
+    syncHist();
+    pictureBehind = true;
+    toldOver = '';
+  }
+
   // The proof being opened, named on the canvas while its pictures load: the list goes
   // at once rather than standing frozen until the last picture arrives.
   let openingTitle = $state(null);
@@ -1949,6 +2085,7 @@
       proof.signature,
       proof.signatureText,
       proof.azimutMark,
+      proof.watermarks,
       pictureId(sigImg), // the logo lands async — redraw once it does
       prefs.signatureHandle, // Settings can change the rendered handle live
     ]);
@@ -2117,7 +2254,9 @@
     proof.panelDirection = 'horizontal';
     proof.signature = null;
     proof.signatureText = null;
-    proof.azimutMark = null;
+    // on for a new proof, until it is turned off; a saved proof reads its own back
+    proof.azimutMark = newAzimutMark();
+    proof.watermarks = [];
     proof.palette = [...ANNO_COLORS];
     color = proof.palette[0];
     savedName = null;
@@ -2131,6 +2270,11 @@
     dirty = false;
     imgCache.clear();
     pasteAssets.clear();
+    boundId = null;
+    held = null;
+    laying = false;
+    pictureBehind = false;
+    toldOver = '';
     scene.reset();
     gathered.reset();
     footage.key = null;
@@ -3340,11 +3484,19 @@
   // inset's enlargement, a panel or a pasted image, or the page around them.
   // Insets and pasted images are in front, so they claim the point first, and the
   // page answers last. `page: false` for the marks that only mean something on a
-  // picture's own pixels, which no inset or page takes.
+  // picture, which a margin does not take.
   function surfaceAt(doc, { page = true } = {}) {
     const list = surfacesOf();
-    const held = page ? list : list.filter((x) => x.id !== PAGE && x.kind !== INSET);
-    return surfaceHitTest(held, doc);
+    return surfaceHitTest(page ? list : list.filter((x) => x.id !== PAGE), doc);
+  }
+
+  /**
+   * A box just drawn, and the picture it goes on. A blur or an inset drawn over an
+   * enlargement goes on the detail it shows, in the picture the enlargement is of.
+   */
+  function throughInset(rect, panelId) {
+    const inset = proof.shapes.find((s) => s.id === panelId && s.kind === 'zoom');
+    return inset ? { rect: seenThrough(rect, inset), panel: inset.panel } : { rect, panel: panelId };
   }
 
   /** Where a surface sits on the page now, or null once it is gone. */
@@ -3427,8 +3579,8 @@
     stage.draggable(false);
     // A mark drawn where no picture is, in a margin or a gap, is free on the
     // page. One drawn over a zoom inset belongs to that inset and follows it.
-    // The marks that only mean something on a picture's pixels need one under
-    // them.
+    // The marks that only mean something on a picture need one under them, or its
+    // enlargement.
     const hit = surfaceAt(docPoint(), { page: canBeFree(tool) });
     // Nothing to draw on under the pointer. The room around the page pans in
     // Select, and it is the same room: a drag that cannot mean an annotation
@@ -3527,8 +3679,9 @@
       // whenever a curve strayed a few pixels past its panel.
       if (pathDraft && pathDraft.panel.id !== panel.id) finishPath(true, { keepTool: true });
       if (!pathDraft) {
-        const node = new Konva.Line({
-          points: [hit.nx, hit.ny], tension: 0.5, stroke: color,
+        const node = new Konva.Arrow({
+          points: [hit.nx, hit.ny, hit.nx, hit.ny], tension: 0.5, stroke: color, fill: color,
+          ...endAttrs(nextEnds.curve, ARROW_HEAD / hit.box.scale),
           strokeWidth: strokeW / hit.box.scale, lineCap: 'round', lineJoin: 'round',
           listening: false,
         });
@@ -3589,8 +3742,7 @@
     } else {
       node = new Konva.Arrow({
         points: [hit.nx, hit.ny, hit.nx, hit.ny],
-        pointerLength: tool === 'arrow' ? ARROW_HEAD / hit.box.scale : 0,
-        pointerWidth: tool === 'arrow' ? ARROW_HEAD / hit.box.scale : 0,
+        ...endAttrs(nextEnds[tool] ?? defaultEnds(tool), ARROW_HEAD / hit.box.scale),
         fill: color,
         ...common,
       });
@@ -3724,8 +3876,12 @@
     drawing = null;
     const minSize = 5 / box.scale;
     let shape = null;
+    let on = panel.id;
     if ((kind === 'rect' || kind === 'blur') && node.width() > minSize && node.height() > minSize) {
-      shape = { kind, x: node.x(), y: node.y(), w: node.width(), h: node.height() };
+      const drawn = { x: node.x(), y: node.y(), w: node.width(), h: node.height() };
+      const kept = kind === 'blur' ? throughInset(drawn, on) : { rect: drawn, panel: on };
+      on = kept.panel;
+      shape = { kind, ...kept.rect };
     } else if (kind === 'ellipse' && node.radiusX() * 2 > minSize && node.radiusY() * 2 > minSize) {
       shape = { kind, x: node.x(), y: node.y(), w: node.radiusX() * 2, h: node.radiusY() * 2 };
     } else if (kind === 'arrow' || kind === 'line') {
@@ -3742,12 +3898,13 @@
     node.destroy();
     if (shape) {
       let s = {
-        id: newId('s'), panel: panel.id,
+        id: newId('s'), panel: on,
         // A blur box carries neither: it hides what is under it rather than
         // pointing at it, so it is drawn from the picture's own pixels and
         // nothing ever reads a colour or a line width off it.
         ...(kind === 'blur' ? {} : { color, strokeWidth: strokeW }),
         ...(DASHABLE.has(kind) && lineStyle !== 'solid' ? { dash: lineStyle } : {}),
+        ...(ENDED.has(kind) ? headsFor(kind, nextEnds[kind]) : {}),
         // only the kinds that can hold one carry the field, and only once asked
         ...(canFill(kind) && fillOpacity > 0 ? { fillOpacity } : {}),
         ...shape,
@@ -3843,15 +4000,17 @@
 
   /** Settle an inset's frame, and put the enlargement where the page has room. */
   function commitZoom() {
-    const { node, panel, frame } = drawing;
+    const { node, panel: drawnOn, frame: drawnIn } = drawing;
     drawing = null;
     const w = node.width();
     const h = node.height();
-    const rect = { x: node.x(), y: node.y(), w, h };
+    const { rect, panel } = throughInset({ x: node.x(), y: node.y(), w, h }, drawnOn.id);
     node.destroy();
     // a frame under a few screen pixels a side is a slipped click
-    const minSize = 5 / (frame.box.scale * stage.scaleX());
+    const minSize = 5 / (drawnIn.box.scale * stage.scaleX());
     if (w <= minSize || h <= minSize) return;
+    const frame = frameOf(panel);
+    if (!frame) return;
     const { width, height } = measureDoc();
     const { box } = frame;
     // the frame as the page sees it: its centre, and its size at the picture's scale
@@ -3865,7 +4024,7 @@
       height,
     );
     const s = {
-      id: newId('s'), panel: panel.id, kind: 'zoom', color, strokeWidth: strokeW,
+      id: newId('s'), panel, kind: 'zoom', color, strokeWidth: strokeW,
       ...(lineStyle !== 'solid' ? { dash: lineStyle } : {}),
       ...rect, iw: placed.iw, dx: placed.dx, dy: placed.dy,
     };
@@ -3928,7 +4087,7 @@
     if (commit && pts.length >= 4) {
       const s = {
         id: newId('s'), panel: panel.id, kind: 'curve', color,
-        strokeWidth: strokeW, points: pts, tension: 0.5,
+        strokeWidth: strokeW, points: pts, tension: 0.5, ...headsFor('curve', nextEnds.curve),
       };
       proof.shapes.push(s);
       selectedIds = [s.id];
@@ -4351,7 +4510,9 @@
     const pageMarks = new Konva.Group({ id: `pg-${PAGE}` });
     const surfaceList = surfacesOf();
     const pageSurface = surfaceList.find((x) => x.id === PAGE);
-    for (const s of proof.shapes.filter((x) => isPageMark(x) || isFree(x))) {
+    // a callout over an enlargement goes with it while it is dragged (see addZoomNodes)
+    const riders = new Map();
+    for (const s of pageDrawOrder(proof.shapes.filter((x) => isPageMark(x) || isFree(x)))) {
       if (isFree(s)) {
         if (pageSurface) addSurfaceShape(pageMarks, s, pageSurface.box, pageSurface.item);
         continue;
@@ -4359,8 +4520,14 @@
       const entry = surfaceList.find((x) => x.id === s.panel);
       if (!entry) continue;
       const frame = surfaceFrame(entry);
-      if (s.kind === 'callout') addCalloutNodes(pageMarks, s, frame, { width, height });
-      else addZoomNodes(pageMarks, s, frame, { width, height }, entry.item, surfaceList.find((x) => x.id === s.id));
+      if (s.kind === 'callout') {
+        const carried = addCalloutNodes(pageMarks, s, frame, { width, height });
+        if (entry.kind === INSET) riders.set(s.panel, [...(riders.get(s.panel) ?? []), carried]);
+      } else {
+        addZoomNodes(pageMarks, s, frame, { width, height }, entry.item, {
+          entry: surfaceList.find((x) => x.id === s.id), riders: () => riders.get(s.id) ?? [],
+        });
+      }
     }
     docLayer.add(pageMarks);
 
@@ -4456,7 +4623,29 @@
 
     // the Azimut mark, when asked, beside the logo and the handle (lib/proofMark.js)
     if (!published) {
-      addMark(Konva, docLayer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+      const node = addMark(Konva, docLayer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+      if (node) {
+        dragMark(node, proof.azimutMark, {
+          width, height, canDrag: () => tool === 'select' && !spacePan,
+          onPlace: (mark) => { proof.azimutMark = mark; dirty = true; },
+        });
+      }
+    }
+
+    // The watermarks, over everything the page prints (lib/proofWatermark.js). A repeated
+    // one lets every press through; one laid once is dragged into place like the logo.
+    if (!published) {
+      for (const { mark, node } of watermarkNodes(Konva, proof.watermarks, { width, height, face: proofFace(), logo: sigImg })) {
+        if (!mark.tile) {
+          node.on('pointerdown', () => node.draggable(tool === 'select' && !spacePan));
+          node.on('dragend', () => {
+            const at = watermarkPlace(node.x(), node.y(), width, height);
+            proof.watermarks = proof.watermarks.map((one) => (one.id === mark.id ? { ...one, ...at } : one));
+            dirty = true;
+          });
+        }
+        docLayer.add(node);
+      }
     }
 
     docLayer.batchDraw();
@@ -5342,7 +5531,7 @@
   function landingFor(s, point, list = surfacesOf()) {
     const free = canBeFree(s.kind);
     // let go over an inset it belongs to the inset, if it means anything there
-    const hit = pictureUnder(free ? list : list.filter((x) => x.kind !== INSET), point);
+    const hit = pictureUnder(canBeOnInset(s.kind) ? list : list.filter((x) => x.kind !== INSET), point);
     if (hit) return hit.id !== s.panel ? hit : null;
     // In a margin a picture's mark comes free, unless it was pinned out there
     // and is only being moved about out there.
@@ -5608,6 +5797,21 @@
     lineStyle = style;
   }
 
+  /** How the picked lines end, and the next one drawn of the same kind: `{ start }` or `{ end }`. */
+  function setEnds(patch) {
+    const kinds = editableShapes.length ? editableShapes.map((s) => s.kind) : [tool];
+    for (const s of editableShapes) {
+      if (!ENDED.has(s.kind)) continue;
+      const { heads } = headsFor(s.kind, { ...endsOf(s), ...patch });
+      if (heads) s.heads = heads;
+      else delete s.heads;
+      dirty = true;
+    }
+    for (const kind of new Set(kinds)) {
+      if (ENDED.has(kind)) nextEnds[kind] = { ...nextEnds[kind], ...patch };
+    }
+  }
+
   /** The picked label's frame and the plate behind its words. */
   function setTextBox(patch) {
     const s = editableShape;
@@ -5733,16 +5937,17 @@
         x: s.x, y: s.y, radiusX: s.w / 2, radiusY: s.h / 2, fill: paint, ...common,
       });
     } else if (s.kind === 'curve' || s.kind === 'freehand') {
-      node = new Konva.Line({
+      const ends = endsOf(s);
+      const headed = ENDED.has(s.kind) && (ends.start !== 'none' || ends.end !== 'none');
+      node = new Konva[headed ? 'Arrow' : 'Line']({
         points: s.points, tension: s.tension ?? (s.kind === 'freehand' ? 0.25 : 0.5),
-        lineCap: 'round', lineJoin: 'round', ...common,
+        lineCap: 'round', lineJoin: 'round', ...(headed ? { ...endAttrs(ends, ARROW_HEAD / k), fill: s.color } : {}), ...common,
       });
     } else {
       node = new Konva.Arrow({
         // a link's ends are where the pictures they hold to have them now
         points: s.ends ? linkPoints(s, frameOf) : s.points,
-        pointerLength: s.kind === 'arrow' ? ARROW_HEAD / k : 0,
-        pointerWidth: s.kind === 'arrow' ? ARROW_HEAD / k : 0,
+        ...endAttrs(endsOf(s), ARROW_HEAD / k),
         fill: s.color,
         ...common,
       });
@@ -6199,7 +6404,8 @@
    *
    * The label is the node the selection holds, and dragging it moves the label
    * alone: the point stays on its pixel and has its own handle. Everything here
-   * is in page pixels and upright, over every picture.
+   * is in page pixels and upright, over every picture. Returns what carries it with
+   * its picture: given where the point is now, the whole mark goes there.
    */
   function addCalloutNodes(parent, s, frame, doc) {
     const { tip, text, pad, bubble, fontSize, rect, radius } = calloutLayout(s, frame, doc);
@@ -6242,6 +6448,12 @@
       dirty = true;
     });
     parent.add(pointer, node);
+    return (carry) => {
+      const to = carry(tip);
+      const by = { x: to.x - tip.x, y: to.y - tip.y };
+      pointer.position(by);
+      node.position({ x: rect.x + by.x, y: rect.y + by.y });
+    };
   }
 
   /**
@@ -6256,11 +6468,11 @@
    *
    * The marks drawn over the enlargement are its own (lib/insetMarks.js): they are
    * drawn in a group laid on it in its pixels, which follows it through a drag or
-   * a resize. A locked inset takes no press: its frame lets the picture under it
+   * a resize, and so do its callouts (`riders`), drawn on the page. A locked inset takes no press: its frame lets the picture under it
    * answer, and its enlargement opens a marquee over the marks on it, so drawing
    * or picking there never moves it.
    */
-  function addZoomNodes(parent, s, frame, doc, surface, entry) {
+  function addZoomNodes(parent, s, frame, doc, surface, { entry, riders }) {
     const locked = isLocked(s);
     const lw = Math.max(1, (s.strokeWidth ?? 4) / 2);
     const pattern = dashPattern(s.dash, lw);
@@ -6360,10 +6572,17 @@
       const surfaceMarks = new Konva.Group({
         id: `pg-${s.id}`, x: (-onInset.image[0] / 2) * k, y: (-onInset.image[1] / 2) * k, scaleX: k, scaleY: k,
       });
-      for (const mark of proof.shapes.filter((x) => x.panel === s.id)) addSurfaceShape(surfaceMarks, mark, onInset.box, entry.item);
+      for (const mark of proof.shapes.filter((x) => x.panel === s.id && !isPageMark(x))) addSurfaceShape(surfaceMarks, mark, onInset.box, entry.item);
       marks.add(surfaceMarks);
     }
-    const follow = () => marks.setAttrs({ x: node.x(), y: node.y(), scaleX: node.scaleX(), scaleY: node.scaleY() });
+    const home = node.position();
+    const follow = () => {
+      marks.setAttrs({ x: node.x(), y: node.y(), scaleX: node.scaleX(), scaleY: node.scaleY() });
+      const grown = Math.abs(node.scaleX());
+      for (const ride of riders()) {
+        ride((p) => ({ x: node.x() + (p.x - home.x) * grown, y: node.y() + (p.y - home.y) * grown }));
+      }
+    };
     node.on('dragstart', () => { dragMoved = true; });
     node.on('dragmove', () => {
       drawLinks(node.x(), node.y());
@@ -6783,6 +7002,8 @@
     // a locked inset stays put, and the marks of an inset that moves follow it
     const moving = editableShapes.filter((s) => !isLocked(s));
     const insets = new Set(moving.filter((s) => s.kind === 'zoom').map((s) => s.id));
+    // last, since moving one writes anew the lines that hold to it
+    moving.sort((a, b) => Number(insets.has(a.id)) - Number(insets.has(b.id)));
     for (const s of moving) {
       if (insets.has(s.panel)) continue;
       const frame = frameOf(s.panel);
@@ -6993,11 +7214,11 @@
     if (!proofHasContent || exporting || saving) return;
     exporting = true;
     try {
-      if (dirty || !savedName) await save({ then: exportProof });
+      if (dirty || !savedName || pictureBehind) await save({ then: exportProof });
       // A failed save leaves the proof dirty; a title collision opens the
       // overwrite prompt without binding a name. In either case there is no
       // confirmed PNG to copy yet.
-      if (dirty || !savedName) return;
+      if (dirty || !savedName || pictureBehind) return;
       const cid = caseState.current.id;
       const result = await api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`);
       exportDir = result.folder;
@@ -7008,6 +7229,7 @@
             .post(`/api/cases/${cid}/proofs/export/reveal`)
             .catch((error) => toast(error.message, 'warn')),
       });
+      workDone();
     } catch (e) {
       toast(`Export failed: ${e.message}`, 'danger', 6000);
     } finally {
@@ -7252,6 +7474,8 @@
       proof.title = result.title;
       dirty = false;
       savedSnapshot = docSnapshot();
+      pictureBehind = false;
+      holdSaved(c.id, result.name);
       // the time a proof never saved was holding goes in now, through its own route, and
       // the scene the frames of one made by hand found is taken up the same way
       await scene.flush();
@@ -7261,6 +7485,9 @@
       if (!slide) toast(`Proof saved: ${result.png}`, 'ok');
       else if (unchecked) toast(`Saved ${ownName(result.title, 'proof') || 'the slide'} · ${unchecked === 1 ? '1 point' : `${unchecked} points`} still to check, kept off the map`, 'warn', 5200);
       else toast(`Saved ${ownName(result.title, 'proof') || 'the slide'}`, 'info', 1600);
+      // the tip card's moment, unless the work goes on: another slide, Post, or the
+      // export this save was for, which has its own
+      if (!slide && !andPost && !exporting) workDone();
       void readKin(c.id, result.id, result.name);
       // The points this proof carries, filed already. The server answers with
       // nothing at all when the case already holds them, so a re-save stays quiet.
@@ -7438,10 +7665,10 @@
 
   async function openProof(entry, { navigate = true } = {}) {
     const run = ++openRun;
+    const saved = await api.get(`/api/cases/${caseState.current.id}/proofs/${encodeURIComponent(entry.name)}`);
+    const shown = shownProof(saved);
     // A proof saved before ink moved to page pixels is converted on the way in.
-    const spec = withInkOnPage(
-      await api.get(`/api/cases/${caseState.current.id}/proofs/${encodeURIComponent(entry.name)}`),
-    );
+    const spec = withInkOnPage(saved);
     if (run !== openRun) return;
     const style = normalizeProofStyle(spec);
     resetDoc();
@@ -7450,6 +7677,8 @@
     // or a slide switch that lands during the load has to write back over this
     // proof, not file a new one.
     savedName = entry.name;
+    held = { name: entry.name, shown };
+    laying = true;
     // a slide opened from the strip rewrites the step it is on, so Back leaves the series at once
     settlePlace('proof', place(), { navigate });
     proof.title = spec.title;
@@ -7487,6 +7716,7 @@
     proof.signature = style.signature;
     proof.signatureText = style.signatureText;
     proof.azimutMark = style.azimutMark;
+    proof.watermarks = style.watermarks ?? [];
     proof.palette = style.palette;
     color = proof.palette[0];
     // Every picture asked for at once, then laid in the spec's order: a slide opens in
@@ -7536,8 +7766,7 @@
       else toast('The published picture of this proof is missing', 'warn');
       proof.published.push(hydratedSurface({ ...p }, img ?? null));
     });
-    const validSurfaces = new Set([...proof.panels, ...proof.pastes, ...proof.published].map((s) => s.id).concat(PAGE));
-    proof.shapes = (spec.shapes ?? []).filter((s) => validSurfaces.has(s.panel));
+    proof.shapes = marksOnSurfaces(spec.shapes, [...proof.panels, ...proof.pastes, ...proof.published].map((s) => s.id).concat(PAGE));
     // legend text lives in `notes` (per color); migrate old per-shape comments
     proof.notes = spec.notes ?? notesFromShapes(proof.shapes);
     proof.legendOrder = spec.legendOrder ?? [];
@@ -7550,6 +7779,7 @@
     }
     openList = null;
     dirty = false;
+    laying = false;
     savedSnapshot = docSnapshot();
     anchorHistory();
     requestAnimationFrame(fit);
@@ -7597,6 +7827,12 @@
     editableShapes.length ? editableShapes.some((s) => DASHABLE.has(s.kind)) : DASHABLE.has(tool),
   );
   const activeDash = $derived(editableShape && DASHABLE.has(editableShape.kind) ? (editableShape.dash ?? 'solid') : lineStyle);
+  // How a line ends, for the marks that have two ends.
+  const activeEnds = $derived.by(() => {
+    if (!editableShapes.length) return ENDED.has(tool) ? nextEnds[tool] : null;
+    const first = editableShapes.find((s) => ENDED.has(s.kind));
+    return first ? endsOf(first) : null;
+  });
   const textBox = $derived(
     editableShape?.kind === 'text' ? { frame: !!editableShape.frame, bg: editableShape.bg ?? null } : null,
   );
@@ -8163,6 +8399,8 @@
       {showDash}
       {activeDash}
       {setDash}
+      {activeEnds}
+      {setEnds}
       {textBox}
       {setTextBox}
       surfaceBorder={pickedSurface ? (pickedSurface.frame ?? null) : undefined}
@@ -8877,8 +9115,8 @@
                 {#each SIG_ANCHORS as a (a.id)}
                   <button
                     class="sig-anchor"
-                    class:active={proof.azimutMark.anchor === a.id}
-                    onclick={() => { proof.azimutMark = { ...proof.azimutMark, anchor: a.id }; dirty = true; }}
+                    class:active={proof.azimutMark.anchor === a.id && !Number.isFinite(proof.azimutMark.xRatio)}
+                    onclick={() => { proof.azimutMark = markInCorner(proof.azimutMark, a.id); dirty = true; }}
                   >{a.label}</button>
                 {/each}
               </div>
@@ -8892,12 +9130,36 @@
                   }} />
                 <span class="size-val">{proof.azimutMark.size}</span>
               </div>
+              <div class="size-row" title={PROOF_TEMPLATE_HELP.markOutline}>
+                <span>Outline</span>
+                <input class="size-slider" type="range" min="0" max="100" step="5" aria-label="Mark outline"
+                  value={Math.round((proof.azimutMark.outline ?? MARK_OUTLINE) * 100)}
+                  oninput={(e) => {
+                    proof.azimutMark = { ...proof.azimutMark, outline: Number(e.currentTarget.value) / 100 };
+                    dirty = true;
+                  }} />
+                <span class="size-val">{Math.round((proof.azimutMark.outline ?? MARK_OUTLINE) * 100)}</span>
+              </div>
               <MarkShowChoice
                 value={proof.azimutMark.show}
                 title={PROOF_TEMPLATE_HELP.markShow}
                 onchange={(show) => { proof.azimutMark = { ...proof.azimutMark, show }; dirty = true; }}
               />
+              <div class="side-hint">Drag the mark on the canvas to place it.</div>
             {/if}
+          </div>
+
+          <div class="meta-field" data-guide="proof.watermarks">
+            <div class="meta-head">
+              <Icon name="shield" size={13} />
+              <span>Watermarks</span>
+            </div>
+            <WatermarkList
+              watermarks={proof.watermarks}
+              handle={prefs.signatureHandle ?? ''}
+              logoReady={!!sigImg}
+              onchange={(next) => { proof.watermarks = next; dirty = true; }}
+            />
           </div>
           {/if}
         </div>

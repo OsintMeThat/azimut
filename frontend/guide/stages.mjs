@@ -1773,6 +1773,7 @@ export const STAGES = [
     ['settings-templates', 'Templates', 'settings.note-templates'],
     ['settings-icons', 'Icons', 'settings.icons-library'],
     ['settings-fonts', 'Fonts', 'settings.fonts-library'],
+    ['settings-plugins', 'Plugins', 'settings.plugins-list'],
     ['settings-storage', 'Storage', 'settings.backup'],
     ['settings-system', 'System', 'settings.downloaders'],
   ].map(([shot, section, last]) => ({
@@ -6888,4 +6889,151 @@ const FIND_STAGES = [
   },
 ];
 
-STAGES.push(...FIND_STAGES);
+/**
+ * Landmarks on the channel photo: what it shows drawn from memory as seen from above, the bridge,
+ * the channel, the terminal on the quay and the tanks across, its distances a hand's (about a third
+ * too near), and the area drawn round the port. Taken last, since the search it opens is kept in the case.
+ */
+const LANDMARKS_STAGE = {
+  shot: 'landmarks',
+  window: TALL,
+  map: true,
+  settle: 12_000,
+  crop: 'full',
+  async run({ go, page, demo }) {
+    // metres from the camera: right, then ahead
+    const drawn = (id, kind, form, points) => ({ id, kind, how: 'plan', shape: { kind: form, points } });
+    const search = {
+      title: 'Main Channel',
+      picture: { path: demo.photo, kind: 'image', title: 'bridge_channel' },
+      clues: [
+        drawn('c1', 'road', 'line', [[-290, 660], [90, 900], [300, 1030]]),
+        drawn('c2', 'water', 'polygon', [[-300, 190], [20, 110], [280, 80], [350, 300], [200, 520], [130, 870], [-50, 760], [-90, 500], [-330, 430]]),
+        drawn('c3', 'buildings', 'polygon', [[-190, 60], [-90, 95], [-105, 140], [-205, 105]]),
+        drawn('c4', 'buildings', 'polygon', [[-330, 480], [-190, 510], [-205, 580], [-345, 550]]),
+      ],
+      area: [[33.735, -118.292], [33.755, -118.292], [33.755, -118.262], [33.735, -118.262]],
+    };
+    await go('landmarks');
+    await page.evaluate(async ([caseId, body]) => {
+      const kept = await fetch(`/api/cases/${caseId}/landmarks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!kept.ok) throw new Error(await kept.text());
+    }, [demo.caseId, search]);
+    await go('landmarks');
+    await seen(page, '[aria-label="Open a search"]').click();
+    await page.getByText('Main Channel', { exact: true }).filter({ visible: true }).last().click();
+    await page.locator('.lm-clue').first().waitFor();
+    await pickImagery(page, 'USGS Imagery');
+  },
+};
+
+/** What the library's pictures hold: the photo's working notes, by folder, in the order they were written. */
+const READING_NOTES = [
+  ['The photo', 'What the photo shows', 'bridge_channel.jpg',
+    'A container ship heads out under a green suspension bridge. Behind it stand a terminal with green cranes and a line of low mountains. The picture is taken from high up, with a cruise gangway below on the near bank.\n\n## What can be checked\n\n- The bridge: one main span, two towers with crossed bracing, painted green.\n- The cranes: four in a row, green too, EVERGREEN on the ship moored under them.\n- The mountains: a long flat ridge, so the port is backed by land on that side.'],
+  ['The photo', 'The ship and its name', 'bridge_channel.jpg',
+    'The hull reads YM SUCCESS and the company colours match. She is laden and heads for the sea, so the photo is a departure.\n\nThe name gives a list of ports, not a place. It only says which ones to look at first.'],
+  ['The photo', 'Where the camera stood', 'channel_departure.mp4',
+    'The gangway is below the camera and the bridge runs from left to right. Only the west bank of the channel gives both.\n\nThe near tower covers the second crane, which holds the camera to a strip some forty metres long.'],
+  ['The port', 'The bridge', 'container_yard.jpg',
+    'A green suspension bridge over a working channel is rare. The Vincent Thomas Bridge in Los Angeles has the same towers, the same bracing and the same colour.'],
+  ['The port', 'The Evergreen cranes', 'container_yard.jpg',
+    'The berth beyond the bridge is let to Evergreen. On the imagery its cranes stand where the photo shows them, and the gap between the second and the third is the same.'],
+  ['The port', 'The Main Channel', 'channel_departure.mp4',
+    'Ships leave by the Main Channel, under the bridge and past the cruise berths. The gangway of the photo is one of theirs.'],
+  ['Ruled out', 'Charleston', 'wando_terminal.jpg',
+    'The Wando terminal has the cranes but no bridge over its berths. The bridge of Charleston is white, with cables in a fan.'],
+  ['Ruled out', 'Miami', 'miami_port_aerial.jpg',
+    'An island port with no bridge over the channel, and no mountain for hundreds of kilometres.'],
+];
+/** Written once the library is made, so they wait in To file. */
+const LATER_NOTES = [
+  ['The date', 'Shadows on the deck', null, 'The bridge throws its shadow on the water to the north-west, so the sun is in the south-east: a morning.'],
+  ['The date', 'The ship in the port log', null, 'The log gives two departures that winter. The light fits the second one.'],
+];
+
+/** The Notebook read: a library of the photo's notes on its cover, then being arranged. Taken last, since they add to the case. */
+const LIBRARY_STAGES = [
+  {
+    shot: 'notebook-read',
+    window: TALL,
+    crop: 'full',
+    async run({ go, page, demo }) {
+      // Media shown once, so the shelves have the pictures' small versions to show
+      await go('media');
+      await page.waitForTimeout(2500);
+      await go('notebook');
+      await page.evaluate(async ([caseId, files, notes, later]) => {
+        const post = async (path, body) => {
+          const answer = await fetch(`/api/cases/${caseId}${path}`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (!answer.ok) throw new Error(`${path}: ${await answer.text()}`);
+          return answer.json();
+        };
+        const shown = async (picture) => {
+          const answer = await fetch(`/api/cases/${caseId}/entities/lookup?attr=path&value=${encodeURIComponent(files[picture])}`);
+          return `[[media:${(await answer.json()).entity.id}|${picture}]]\n\n`;
+        };
+        const write = async ([folder, title, picture, text]) =>
+          post('/notes', { title, folder, content: `# ${title}\n\n${picture ? await shown(picture) : ''}${text}\n` });
+        for (const name of new Set([...notes, ...later].map(([folder]) => folder))) await post('/folders', { name });
+        for (const note of notes) await write(note);
+        const shelf = (id, name, colour) => ({ id, name, colour, follows: name, notes: [], hidden: [], shelves: [] });
+        await post('/libraries', {
+          title: 'The ship under the green bridge',
+          description: 'How the photo was placed, for someone who reads it cold.',
+          shelves: [shelf('s1', 'The photo', '#60a5fa'), shelf('s2', 'The port', '#34d399'), shelf('s3', 'Ruled out', '#f59e0b')],
+        });
+        // a note counts as new from the second after the library's own
+        await new Promise((done) => setTimeout(done, 1500));
+        for (const note of later) await write(note);
+      }, [demo.caseId, demo.files, READING_NOTES, LATER_NOTES]);
+      await go('notebook');
+      await seen(page, '[data-guide="notebook.read-home"]').click();
+      await seen(page, '[data-guide="notebook.libraries"]').click();
+      await page.getByRole('menu').getByText('The ship under the green bridge').first().click();
+      await seen(page, '[data-guide="notebook.library-export"]').waitFor();
+      await seen(page, '[data-guide="notebook.shelves"]').scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    shot: 'notebook-arrange',
+    from: 'notebook-read',
+    window: { width: 1400, height: 750 },
+    crop: 'full',
+    async run({ page }) {
+      await seen(page, '[data-guide="notebook.arrange"]').click();
+      const drawer = seen(page, '[data-guide="notebook.drawer"]');
+      for (const folder of ['The date', 'The photo']) await drawer.locator('.folder-head', { hasText: folder }).click();
+      await seen(page, '.arrange-said').evaluate((line) => line.scrollIntoView({ block: 'start' }));
+    },
+  },
+];
+
+/** The saved proof opened again with a watermark over it. Taken last and never saved, so no other picture carries it. */
+const WATERMARK_STAGE = {
+  shot: 'proof-watermarks',
+  from: 'proof',
+  after: false,
+  window: TALL,
+  crop: 'full',
+  async run({ go, page }) {
+    await go('proof');
+    const back = page.locator('.canvas-body').getByRole('button', { name: 'Proofs', exact: true });
+    if (await back.isVisible()) await back.click();
+    await seen(page, '.ph-card').click();
+    await closeSidebar(page);
+    await seen(page, '#proof-tab-style').click();
+    const marks = seen(page, '[data-guide="proof.watermarks"]');
+    await marks.getByRole('button', { name: 'Add watermark' }).click();
+    await marks.getByLabel('Watermark words').fill('@harbor_watch');
+    await marks.scrollIntoViewIfNeeded();
+  },
+};
+
+STAGES.push(...FIND_STAGES, LANDMARKS_STAGE, ...LIBRARY_STAGES, WATERMARK_STAGE);

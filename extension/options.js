@@ -26,7 +26,7 @@ async function showPages() {
   }
   $("pages").hidden = !granted;
   $("pages-said").textContent =
-    "The notes panel may read the page in front when you add from it: its address, title and the words selected, " +
+    "The side panel may read the page in front when you use it: its address, title and the words selected, " +
     "or a capture of a map. Taken back, Add asks again, and right-click or Alt+Shift+S still work.";
 }
 

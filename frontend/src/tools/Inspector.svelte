@@ -528,17 +528,23 @@
   // reopened from the sidebar, which is reopened on its file.
   $effect(() => {
     if (uiState.tool === 'inspect' && uiState.inspectPath && mediaList.length) {
-      const target = mediaList.find((m) => m.path === uiState.inspectPath);
+      const path = uiState.inspectPath;
       uiState.inspectPath = null;
-      // a frame in a note opens its video at the instant it was cut (frame.opener.js)
-      if (target) {
-        open(target).then(() => {
-          const time = takeSeek(target.path);
-          if (time != null && work.source?.path === target.path) shared.seekTo = time;
-        });
-      }
+      untrack(() => openHanded(path));
     }
   });
+
+  /** A file handed over by its path; one filed a moment ago elsewhere (a program, another
+   *  window) may not be listed here yet, so the list is read again before giving up. */
+  async function openHanded(path) {
+    if (!mediaList.some((m) => m.path === path)) await refresh().catch(() => {});
+    const target = mediaList.find((m) => m.path === path);
+    if (!target) return;
+    await open(target);
+    // a frame in a note opens its video at the instant it was cut (frame.opener.js)
+    const time = takeSeek(target.path);
+    if (time != null && work.source?.path === target.path) shared.seekTo = time;
+  }
 
   // A scene sent from elsewhere (the pill, the To-do): its file opened on it, the
   // Scenes tab on its row, and with `proof` its Make the proof.

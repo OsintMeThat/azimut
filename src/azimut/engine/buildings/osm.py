@@ -31,6 +31,8 @@ PUBLISHED = "© OpenStreetMap contributors, openstreetmap.org/copyright"
 LAYER = "building"
 # OpenMapTiles' fill for a building with no height and no levels tag
 NO_HEIGHT = 5
+# The metres a level stands for when OpenMapTiles turns a levels tag into a height: ceil(levels * LEVEL_M)
+LEVEL_M = 3.66
 
 Ring = list[tuple[float, float]]  # fractions of the tile, (x, y) from its top-left
 

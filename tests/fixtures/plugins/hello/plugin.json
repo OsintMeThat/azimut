@@ -1,0 +1,9 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "api": 1,
+  "description": "Says hello. The plugin the tests install, load and serve.",
+  "python": "hello_plugin",
+  "ui": "ui/hello.js"
+}

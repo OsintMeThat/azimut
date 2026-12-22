@@ -31,7 +31,7 @@ import { distance, fromWorld, scaleBar, toWorld } from './plate/geo.js';
 import { MM_PER_PT, PX_PER_MM } from './plate/page.js';
 import { plateCredits } from './plate/credits.js';
 import {
-  SIG_MARGIN, SIG_TEXT_SIZE, anchoredPos, isLightColor, newSignature, newSignatureText, normalizeAzimutMark, newAzimutMark,
+  SIG_MARGIN, SIG_TEXT_SIZE, anchoredPos, isLightColor, newSignature, newSignatureText, normalizeAzimutMark, markInCorner, newAzimutMark,
   signatureBox, signaturePairPositions,
 } from './composer.js';
 import { drawMark, markBox } from './proofMark.js';
@@ -163,7 +163,7 @@ export function signing(options, { style = null, logo = null, handle = '' } = {}
         text: handle?.trim() ? (style?.signatureText ?? newSignatureText()) : null,
       }
     : { logo: null, text: null };
-  const mark = wanted.mark ? { ...(normalizeAzimutMark(style?.azimutMark) ?? newAzimutMark()), anchor: 'tr' } : null;
+  const mark = wanted.mark ? markInCorner(normalizeAzimutMark(style?.azimutMark) ?? newAzimutMark(), 'tr') : null;
   return { logo: sign.logo, text: sign.text, mark };
 }
 

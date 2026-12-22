@@ -25,6 +25,8 @@
    */
   import { onMount, tick, untrack } from 'svelte';
   import { createMapEngine } from '../../lib/map/engine.js';
+  import { holdPluginMarks } from '../../lib/plugins/marks.js';
+  import { createSurface } from '../../lib/map/surface.js';
   import { createDualEngine } from '../../lib/globe/dualEngine.js';
   import { createMirror } from '../../lib/globe/mirror.js';
   import { steadyZoom } from '../../lib/map/relief.js';
@@ -119,6 +121,8 @@
     /** The settled camera and the turn, for a parent that shares them. */
     onviewsettled = () => {},
     onbearingchange = () => {},
+    /** A map tab's own map draws what a plugin marks on the maps (lib/plugins/marks.js). */
+    pluginMarks = false,
     /** Controls the tool puts beside the imagery chip, on its right. */
     beside,
     children,
@@ -127,6 +131,16 @@
   let mapEl = $state();
   /** The flat map's own façade; `engine` is the one the tool holds, which a globe takes over in 3D. */
   let flat = null;
+  /** The plugins' marks on this map, while it is a map tab's (`pluginMarks`). */
+  let marks = null;
+  let marksHidden = false;
+  // a capture grabbed from the screen keeps nothing a plugin pointed at
+  $effect(() => {
+    const hidden = Boolean(grabbing && ready);
+    if (hidden === marksHidden) return;
+    marksHidden = hidden;
+    marks?.visible(!hidden);
+  });
   let basemaps = null;
   let tileFailure = $state(null);
   let failureProvider = '';
@@ -281,8 +295,12 @@
     const corner = mapEl.querySelector('[data-map-credits]');
     const creditsWatch = new ResizeObserver(() => (creditsHeight = corner.offsetHeight));
     if (corner) creditsWatch.observe(corner);
+    marks = untrack(() => pluginMarks) ? holdPluginMarks(flat, { make: createSurface }) : null;
+    marks?.leftOut(flat);
     ready = true;
     return () => {
+      marks?.release();
+      marks = null;
       creditsWatch.disconnect();
       offSettled();
       offRotate();
@@ -355,11 +373,12 @@
    * horizon would spend (the tool leaves them out meanwhile).
    */
   let mirror = null;
-  function globeReady(globe, { marks }) {
+  function globeReady(globe, { marks: markCanvas }) {
+    marks?.leftOut(globe);
     const now = flat.camera();
     globe.setCamera({ lat: now.lat, lon: now.lon, zoom: flat.exactZoom(), bearing: now.bearing, pitch: now.pitch });
     engine.attachGlobe(globe);
-    mirror = createMirror(flat.impl, globe, { canvas: marks, exclude: (id) => isGround(id) || id.startsWith('basemap-firms') });
+    mirror = createMirror(flat.impl, globe, { canvas: markCanvas, exclude: (id) => isGround(id) || id.startsWith('basemap-firms') });
     reliefReady = true;
     onGlobe = true;
   }

@@ -30,7 +30,7 @@
     >
     <img
       src="https://raw.githubusercontent.com/OsintMeThat/azimut/main/docs/media/demo.gif"
-      alt="Azimut 0.3.4: a dive from the globe to the ground in 3D, then a published article and its scrollytelling map, the same article written in the Notebook with its pages laid out beside, the ready-made site and osintmethat.com made with it, the passages of one video geolocated and made into a proof, the case's layers on a web map and a thread previewed as X shows it"
+      alt="Azimut 0.3.5: the globe under the name and the fall to a photo of an aircraft standing over Death Valley, the sun moved in Horizon until the shadows match, taxiways, roads and a building drawn in Landmarks and found on the map, the Scout plugin trying to break the answer and drafting the proof, a library read like a book, Scout beside a web page checking a claim and finding where a post's photo was taken, then Timeline, Graph and Map plate"
       width="900"
     >
   </picture>
@@ -79,13 +79,14 @@ to fix a point on the map.*
 | **Collage** | Lays out frames and images from any number of files on one canvas, with per-piece warp and crop and auto-stitch for panoramas. |
 | **Satellite** | Coordinates or a place name become an imagery crop over Esri, OSM, the Wayback archive, Sentinel-2 or Sentinel-1 radar, with measures that read bearings, range rings, view cones, alignments, heights from shadows, lines of sight and viewsheds, a 3D relief view, stacked overlays, your own KML, GeoJSON or GPX layers (followed over time if you want, so a moved front line keeps where it was), and AOI grids for area review. |
 | **Horizon** | Stand anywhere and see what the eye sees: ridges, relief or imagery out to 150 km with the curve of the Earth, summit names, the sun and moon against the ridges, and whether a point is in sight. |
+| **Landmarks** | Draw the ground a photo shows as if seen from above, distances rough, or trace a drone frame as a map, and the map ranks where in an area it lies best and which way the camera faced; Look closer checks the imagery where each thing should be. |
 | **Compare** | Links two dated map views for side-by-side, swipe, fade or blink, with Difference highlights and ground-anchored notes that follow both maps. |
 | **Detect** | Sweeps drawn areas of Sentinel-2 and Sentinel-1 radar for vessels, fires, construction, burn scars, floods and other changes, and only a candidate you keep becomes a case pin. |
 | **Coords & Sky** | Converts coordinate formats, opens map links, and reads the sun and moon at that point on a date, computed offline. |
-| **Geo Proof** | Composes annotated case panels into a proof, from a house style or a published post, and exports `proof.png` plus a re-editable spec. |
+| **Geo Proof** | Composes annotated case panels into a proof, from a house style or a published post, with your watermark over it if you want, and exports `proof.png` plus a re-editable spec, or an OSA file other tools read. |
 | **Post** (formerly Geo Report) | Turns a proof into a prepared thread for X or Bluesky, with coordinates, attribution, character counts, media and a Markdown case note, or a reply under the source post; also a map plate or a free post with its own pictures. |
 | **Map plate** | Lays a page out round the case's maps, with a legend, scale, north, inset, labels and credits, and exports it as a PNG, a print PDF, or a layer followed over time played through its days as a video. |
-| **Notebook** | Notes written in place, citing the case with @ and adding blocks with /, callouts and tasks, pinned to the side of any tool or in a tab of their own, found by their words, started from templates, and exported to PDF. |
+| **Notebook** | Notes written in place, citing the case with @ and adding blocks with /, callouts and tasks, pinned to the side of any tool or in a tab of their own, found by their words, started from templates, read as pages from libraries you arrange, and exported to PDF, a web page or an offline website. |
 
 Under the hood: reusable proof and thread templates, per-case SQLite with a
 bounded catalog, a durable one-worker thumbnail queue, the map-capture browser
@@ -94,33 +95,25 @@ extension, and cross-platform binaries with a bundled ffmpeg.
 Every tool works one-shot (a scratch session, no setup) or inside a case, a
 plain directory holding the whole investigation.
 
-## New in v0.3.4
+## New in v0.3.5
 
-- **Your notes, as finished reports.** The Notebook is written as it will read,
-  with no Markdown, and cites the case with `@`. A note prints as a PDF in four
-  styles, writes one HTML page that reads offline or a folder ready to host, or
-  goes to WordPress as a draft. Ready to publish? lists what it still needs first.
-- **Interactive maps and charts.** Your layers become a web map whose readers play
-  the days, step from place to place and hide a layer. Fifteen kinds of chart,
-  diagrams and infographics are drawn from a form as you fill it.
-- **Your own website.** A note publishes to your own free site on GitHub Pages in
-  one press, and its home, lists, feed and map of places keep themselves up to
-  date.
-- **Send your article for review.** Export › For review writes your article as a
-  file you send to osintmethat.com, where people read it and give you feedback. If
-  it passes, it goes online under your name.
-- **Geolocate a video, then post it.** Mark each place a video shows as a scene,
-  find it on the map and make the proof. Post, formerly Geo Report, threads the
-  proofs as X or Bluesky shows them.
-- **Updates in one press.** In the downloaded app, tick Download new versions
-  automatically and each new release is fetched, checked against the project's
-  signature and tried; Install and restart puts it in place and keeps the
-  previous version beside it. On Windows the program is now `Azimut.exe`.
-- Also new: Detect's routine dashboard, panoramas from a video pan in Collage,
-  zone search in Inspect, Horizon side by side with its photo, Align on the map, a
-  Layers tab in Map plates, Media's unused files, 3D vehicle models in Geo Proof,
-  a one-press capture extension and eleven accent colours.
-- The `?` guide walks seven journeys on the real screens.
+- **Landmarks, in beta.** Draw the ground a photo shows as seen from above, distances
+  rough, or trace a drone frame, and the map ranks where in an area it fits best. For
+  the places with no skyline to read.
+- **Read your case as a library.** Put notes and folders on shelves, read each note as
+  the page it prints, and export the library as a website in a zip that opens offline.
+- **Watermarks on proofs.** Your words or your logo over a proof, repeated across the
+  page or laid once.
+- **Geolocations in and out.** Export OSA… saves a proof or a case in an open format
+  other geolocation tools read, and a file dropped on Media brings another analyst's
+  geolocations in as leads to check.
+- **Plugins.** Settings › Plugins installs a plugin signed by the project's key. None
+  comes with Azimut. The first, [Scout](https://osintmethat.com/azimut/#scout), is an
+  assistant on your own Claude or ChatGPT subscription.
+- Also new: Ctrl+F in a note, and new routes for
+  [programs that drive Azimut](https://github.com/OsintMeThat/azimut/blob/main/docs/PROGRAMS.md).
+- A download or a followed layer is never led by a site to this computer or its
+  network.
 - Existing cases open as they are, and older bundles still import.
 
 ## Cases on disk
@@ -305,6 +298,33 @@ button does not apply to it: Firefox reads Azimut's own update manifest and
 replaces the add-on itself. Full instructions in
 [extension/README.md](extension/README.md).
 
+### Plugins (optional)
+
+A plugin adds to Azimut on your computer: routes of its own, and a panel over the
+tools. None comes with Azimut, none runs until you switch it on, and one with a file
+changed since it was signed is refused with the reason.
+
+To install one, open **Settings → Plugins**, press **Install a plugin…**, pick its
+`.zip` and confirm: a plugin runs code on this computer with Azimut's own rights, and
+Azimut installs only plugins signed by its maintainer. It is on once installed, and its
+switch stops it at once. This works the same in the binaries and with `pip install`: the
+plugin lands in the workspace under `.azimut/plugins/<id>/` and keeps what it saves under
+`.azimut/plugin-data/<id>/`. The settings backup carries neither.
+
+For developers: a plugin is a folder holding `plugin.json`, or a pip package declaring an
+`azimut.plugins` entry point. [docs/PROGRAMS.md](docs/PROGRAMS.md#plugins) holds the
+contract, and `tests/fixtures/plugins/hello/` is a working example. Sign it after every
+change with the plugin key, made once and kept off the repository like the release key:
+
+```bash
+uv run python scripts/sign_plugin.py new-key                 # once; prints the public line
+uv run python scripts/sign_plugin.py sign path/to/hello --zip  # writes plugin.sig, packs hello-0.1.0.zip
+```
+
+The public line goes in `TRUSTED_KEYS` (`src/azimut/pluginsign.py`); a key not listed
+there signs nothing Azimut runs. Azimut is AGPL, so a fork can drop the check: the
+signature protects users and marks official plugins, and is not DRM.
+
 ## Building & releasing
 
 The Svelte frontend builds into `src/azimut/static/` (git-ignored) and is
@@ -478,7 +498,7 @@ so the build stops before publishing when the wheel or the sdist is bigger
 `guide:shots` takes them at 1.5 pixels per CSS pixel.
 
 ```bash
-git tag v0.3.4 && git push origin v0.3.4
+git tag v0.3.5 && git push origin v0.3.5
 ```
 
 One-time setup: register the repo as a

@@ -11,18 +11,22 @@
  * Publishing when there is one. `legend` says whether its card shows the sample with
  * a legend, since the legend's words are a proof's own and no template holds them.
  */
-import { PAD, GAP, ROW_GAP, newSignature, newSignatureText, normalizeProofStyle } from './composer.js';
+import { PAD, GAP, ROW_GAP, newAzimutMark, newSignature, newSignatureText, normalizeProofStyle } from './composer.js';
 import { DEFAULT_PROOF_FONT, proofFontLabel } from './proofFonts.js';
 
 /** A palette that reads on a white page: the shipped one, deeper, with black for white. */
 const ON_WHITE = ['#e53935', '#1e88e5', '#f9a825', '#43a047', '#8e24aa', '#fb8c00', '#212121'];
 
-/** Every key a style can state, from Azimut's own defaults for a new proof. */
+/**
+ * Every key a style can state, from Azimut's own defaults for a new proof: the Azimut
+ * mark included, in the signature's corner, as the switch puts it.
+ */
 function style(overrides = {}) {
   return normalizeProofStyle({
     font: DEFAULT_PROOF_FONT,
     sceneBadge: false,
     footerCredits: false,
+    azimutMark: newAzimutMark(overrides.signature?.anchor ?? overrides.signatureText?.anchor),
     ...overrides,
   });
 }

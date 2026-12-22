@@ -1054,13 +1054,19 @@ def _state_points(
 
     **A point nobody checked is never filed** (``proposed``, see
     ``satellite.spec_points``): it is the middle of a capture, and filing it would
-    put a guess on the case map as a conclusion. A place the case already holds
-    there stays, so an older proof re-saved unchecked keeps its point.
+    put a guess on the case map as a conclusion. A place this proof already states
+    there stays, so an older proof re-saved unchecked keeps its point; a place that
+    something else filed there is not stated by an unchecked point, or a draft nobody
+    looked at would say, confirmed, that its picture shows that place.
     """
     stated: list[dict[str, Any]] = []
     filed: list[dict[str, Any]] = []
     for rank, point in enumerate(points):
         standing = satellite_engine.place_at(case, point["lat"], point["lon"], keyed_only=False)
+        if standing is not None and point.get("proposed") and not any(
+            proof["id"] == proof_id for proof in satellite_engine.proofs_stating(case, standing["id"])
+        ):
+            continue
         if standing is not None:
             stated.append({"id": standing["id"], "pov": point["pov"]})
             continue

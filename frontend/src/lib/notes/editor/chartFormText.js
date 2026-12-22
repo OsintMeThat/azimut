@@ -23,7 +23,9 @@
  * Any other block whose table holds more than its kind's form reads (a register counted
  * row by row, more columns) is not read into a form: its rows are typed in The numbers.
  */
-import { DAY_HEADER, MONTH_NAMES, dayColumns, dayParts, readDay, realDay } from '../../cellRead.js';
+import {
+  DAY_HEADER, END_HEADER, MONTH_NAMES, dayColumns, dayParts, onlyDays, readAmount, readDay, realDay, sayingCells, yearsOnly,
+} from '../../cellRead.js';
 import { readPairs, writePairs } from './chartIcons.js';
 import { readChart, setting, withSettings, withTable } from './chartText.js';
 import { newTable, plainText, serializeTable } from './tableText.js';
@@ -160,7 +162,8 @@ export function atPrecision(when, precision) {
 const FLOOR_WORDS = /\bat least\b|\bminimum\b|≥|>=|\bor more\b|\bno fewer than\b/i;
 const FLOOR_START = /^\s*(?:at least|no fewer than|minimum|≥|>=)\s*/i;
 const FLOOR_END = /\s*(?:\+|or more)\s*$/i;
-const UNTIL_HEADER = /until|end|to\b|till/i;
+/** A column that numbers the rows (`notes_charts.ROW_NUMBER`), never a timeline's words. */
+const ROW_NUMBER = /^(?:#|n[o°º]?\.?|nr\.?|num[ée]ro|nummer|n[úu]mero|id|r[ée]f\.?|row)$/i;
 const NUMBER_CELL = /^\s*(?:≥|>=)?\s*(?:~|≈|about|c\.|ca\.)?\s*[+-]?\d[\d,.  ]*\s*(?:k|m|bn|thousand|million|billion)?\s*\+?\s*%?\s*$/i;
 
 /** A figure or a count with its floor said apart: `{ text, floor }`. */
@@ -247,25 +250,54 @@ export function layoutSaid(asked, drawn) {
   return asked === 'auto' ? `Drawn ${name} here` : `Too crowded across: drawn ${name}`;
 }
 
+/** Whether a column holds numbers and nothing else, as the engine's `notes_charts._numeric` reads them. */
+const amountColumn = (rows, column) => {
+  const cells = dayCells(rows, column);
+  return cells.length > 0 && cells.every((cell) => (readAmount(cell)?.value ?? -1) >= 0);
+};
+
 /**
- * A timeline's columns as the engine reads them (`notes_chart_timeline.timeline_columns`):
- * `{ when, what, until }` by name, and `colours`, the columns of words its events may be
- * coloured by, which are neither its days nor its words.
+ * A timeline's columns by index, as the engine reads them (`notes_chart_timeline.timeline_columns`),
+ * -1 for one it has not: the end told by its days whatever its header, unless they are bare
+ * years or the column numbers the rows, a header named for an end picking among several; the
+ * words the column `by:` names, else the first at least half filled, or with none the fullest,
+ * that holds no days, no numbers, no row numbers and no colour.
+ */
+function timelineIndexes(headers, rows, chart) {
+  const days = dayColumns(headers, rows);
+  const start = days[0] ?? -1;
+  const by = columnNamed(headers, setting(chart, 'by'));
+  const colour = columnNamed(headers, setting(chart, 'colour by'));
+  let what = by >= 0 && !days.includes(by) ? by : -1;
+  const named = (at) => END_HEADER.test(plainText(headers[at]));
+  const numbersRows = (at) => ROW_NUMBER.test(plainText(headers[at]));
+  // the columns a setting names are never the end; one named for an end still holds periods when a row says "ongoing"
+  const ends = start < 0 ? [] : headers.map((_, at) => at).filter((at) => at !== start && at !== what && at !== colour
+    && !numbersRows(at) && (days.includes(at) || (onlyDays(rows, at) && !yearsOnly(rows, at))
+      || (named(at) && sayingCells(rows, at).some((cell) => readDay(cell) !== null))));
+  const until = ends.find(named) ?? ends[0] ?? -1;
+  if (what < 0) {
+    const words = headers.map((_, at) => at).filter((at) => !days.includes(at) && at !== until && at !== colour
+      && !onlyDays(rows, at) && !amountColumn(rows, at) && !numbersRows(at));
+    const filled = (at) => sayingCells(rows, at).length;
+    what = words.find((at) => filled(at) * 2 >= rows.length)
+      ?? words.reduce((best, at) => (best < 0 || filled(at) > filled(best) ? at : best), -1);
+  }
+  return { days, start, until, what };
+}
+
+/**
+ * A timeline's columns as the engine reads them (`timelineIndexes`): `{ when, what, until }`
+ * by name, and `colours`, the columns of words its events may be coloured by, which are
+ * neither its days nor its words.
  */
 export function timelineColumns(table, chart) {
   const headers = table?.header ?? [];
   const rows = table?.rows ?? [];
   const name = (at) => (at >= 0 ? plainText(headers[at]) || `Column ${at + 1}` : '');
-  const days = dayColumns(headers, rows);
-  const start = days[0] ?? -1;
-  const until = headers.map((_, at) => at).find((at) => at !== start && UNTIL_HEADER.test(plainText(headers[at]))
-    && dayCells(rows, at).some((cell) => readDay(cell) !== null)) ?? (days.length > 1 ? days[1] : -1);
-  const colour = columnNamed(headers, setting(chart, 'colour by'));
-  const by = columnNamed(headers, setting(chart, 'by'));
-  const what = by >= 0 && !days.includes(by) ? by
-    : headers.findIndex((_, at) => !days.includes(at) && at !== colour && !(rows.length && numericColumn(rows, at)));
+  const { days, start, until, what } = timelineIndexes(headers, rows, chart);
   const colours = headers.map((_, at) => at).filter((at) => !days.includes(at) && at !== until && at !== what
-    && !(rows.length && numericColumn(rows, at))).map(name);
+    && !onlyDays(rows, at) && !amountColumn(rows, at)).map(name);
   return { when: name(start), what: name(what), until: name(until), colours };
 }
 
@@ -279,17 +311,17 @@ function readTimeline({ chart, heads, headers, rows }) {
   const layout = timelineLayout(chart);
   const short = setting(chart, 'labels').toLowerCase() === 'short';
   if (!headers.length) return { heads, rows: [], layout, short };
-  const days = dayColumns(headers, rows);
-  const start = days[0] ?? (rows.length ? -1 : Math.max(0, headers.findIndex((header) => DAY_HEADER.test(plainText(header)))));
+  // with rows, the columns the engine reads; a table of headers alone, by their names
+  const read = rows.length ? timelineIndexes(headers, rows, chart) : null;
+  const start = read ? read.start : Math.max(0, headers.findIndex((header) => DAY_HEADER.test(plainText(header))));
   if (start < 0) return { why: 'Its table has no column of days.' };
-  const ends = headers.map((_, column) => column).filter((column) => column !== start && UNTIL_HEADER.test(plainText(headers[column]))
-    && (!rows.length || dayCells(rows, column).some((cell) => readDay(cell) !== null)));
-  const until = ends[0] ?? (days.length > 1 ? days[1] : -1);
+  const until = read ? read.until : headers.findIndex((header, column) => column !== start && END_HEADER.test(plainText(header)));
   const by = columnNamed(headers, setting(chart, 'by'));
   const named = columnNamed(headers, setting(chart, 'colour by'));
   const colour = named >= 0 && named !== start && named !== until ? named : -1;
-  const what = by >= 0 && by !== start && by !== until && by !== colour ? by
-    : headers.findIndex((_, column) => column !== start && column !== until && column !== colour && !(rows.length && numericColumn(rows, column)));
+  // with rows, a by naming a column of days is not the words, as the engine reads it
+  const what = by >= 0 && by !== start && by !== until && by !== colour && !read?.days.includes(by) ? by
+    : read ? (read.what !== colour ? read.what : -1) : headers.findIndex((_, column) => column !== start && column !== until && column !== colour);
   if (headers.length > [start, what, until, colour].filter((column) => column >= 0).length) return { why: SEVERAL };
   const cell = (row, at) => (at >= 0 ? row[at] ?? '' : '');
   return {
@@ -407,7 +439,7 @@ function readLine({ chart, heads, headers, rows }) {
 const PICTURE_CHIP = /\[\[(?:media|entity):([A-Za-z0-9_-]+)\|[^\]\n]+\]\]/;
 const PICTURE_ID = /^e_[0-9A-Za-z]{4,40}$/;
 const PICTURE_HEADER = /\b(?:pictures?|photos?|photographs?|images?|frames?|stills?|thumbnails?|screenshots?)\b/i;
-const LABEL_HEADER = /^(?:#|n[o°º]?\.?|nr\.?|id|ref\.?|label|name)$/i;
+const LABEL_HEADER = /^(?:#|n[o°º]?\.?|nr\.?|num[ée]ro|nummer|n[úu]mero|id|r[ée]f\.?|label|name|nom|libell[ée]|[ée]tiquette|bezeichnung|etikett|etiqueta)$/i;
 /** The shapes a wall's pictures are cropped to (`notes_chart_wall.SHAPES`), the first its own. */
 export const WALL_SHAPES = ['3:2', '4:3', '1:1', '16:9'];
 /** The grades the bar under a frame reads in their ramp (`notes_charts.GRADES`), offered as its colour values. */

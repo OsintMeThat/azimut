@@ -55,6 +55,7 @@
   import { api } from '../lib/api.js';
   import { createAutosave } from '../lib/autosave.svelte.js';
   import { caseState, deleteTemplate, prefs, reloadCase, saveTemplate, toast, uiState } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { myLogoUrl } from '../lib/myLogo.js';
   import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import { mapOffer } from '../lib/notes/mapPut.js';
@@ -1989,7 +1990,10 @@
       }
       const show = { label: 'Show', onClick: () => revealPlates(caseId).catch((error) => toast(error.message, 'warn')) };
       if (tilesMissing) toast(`${answer.file} written with blank patches where map tiles had not loaded: export again once the map is drawn`, 'warn', 9000, show);
-      else toast(`${answer.file} written`, 'ok', 5200, show);
+      else {
+        toast(`${answer.file} written`, 'ok', 5200, show);
+        workDone();
+      }
     } catch (error) {
       // the pictures already sent wait for nothing now
       pictures?.drop();

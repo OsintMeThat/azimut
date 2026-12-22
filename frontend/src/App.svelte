@@ -5,6 +5,7 @@
     initSession,
     caseState,
     reloadCase,
+    reloadCaseSoon,
     toast,
     updateState,
     updatesState,
@@ -13,10 +14,13 @@
     toggleTheme,
     appInfo,
     keepOnboarding,
+    openCase,
+    sessionStarted,
   } from './lib/state.svelte.js';
   import { api } from './lib/api.js';
   import { updateBadges } from './lib/staleness.js';
   import { startEvents, onEvent } from './lib/events.js';
+  import { rereadOpenNotesSoon } from './lib/notes/noteDoc.svelte.js';
   import { onPairingAsked, onSceneProof } from './lib/extBridge.js';
   import { takeSceneProof } from './lib/extSceneProof.js';
   import {
@@ -30,7 +34,9 @@
     toolFromHash,
   } from './lib/workspaces.js';
   import { readSolo, splitHash } from './lib/hash.js';
-  import { caseShown, installBackButton, showTool } from './lib/backButton.js';
+  import { readShown } from './lib/showLink.js';
+  import { showTarget } from './lib/plugins/show.js';
+  import { caseShown, installBackButton, onAskedLink, showTool } from './lib/backButton.js';
   import { landingFor } from './lib/guide.js';
   import { openExtensionSettings, openGuide, openIssueReport, openTodo } from './lib/navigate.js';
   import { todoHintAt, todoHintGiven } from './lib/sceneHints.js';
@@ -39,6 +45,14 @@
   import { openFindExample } from './lib/findExample.js';
   import { leaveFullscreen } from './lib/fullscreen.js';
   import { startSupportBeat } from './lib/supportBeat.js';
+  import {
+    answerLater,
+    answerSupport,
+    hostSupportCard,
+    noteDayOfUse,
+    noteQuietDay,
+    supportCard,
+  } from './lib/supportAsk.svelte.js';
   import { createToolLoader } from './lib/toolLoader.js';
   import { ink } from './lib/motion/ink.js';
   import { loadEntityTypes } from './lib/entityTypes.svelte.js';
@@ -63,6 +77,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import GuideDialog from './components/GuideDialog.svelte';
   import SupportDialog from './components/SupportDialog.svelte';
+  import SupportAsk from './components/SupportAsk.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import { closedThisStart, onStart } from './lib/onboarding.js';
   import CaseChangeGuard from './components/CaseChangeGuard.svelte';
@@ -73,6 +88,7 @@
   import { noteDock, setDockOpen } from './lib/notes/noteDock.svelte.js';
   import { readStatus, stoppedBecause } from './lib/workspace.js';
   import { analysisSearch, leaveAnalysisView } from './lib/analysisSearch.svelte.js';
+  import { syncPlugins } from './lib/plugins/host.svelte.js';
 
   /** The rail's stages and the tabs the pictured guide frames on their own (lib/guide.js). */
   const RAIL_GUIDES = { collect: 'rail.collect', map: 'rail.map', compose: 'rail.compose' };
@@ -98,6 +114,7 @@
     { id: 'compare', label: TOOL_LABELS.compare, load: () => import('./tools/Compare.svelte') },
     { id: 'detect', label: TOOL_LABELS.detect, load: () => import('./tools/Detect.svelte') },
     { id: 'horizon', label: TOOL_LABELS.horizon, load: () => import('./tools/Horizon.svelte') },
+    { id: 'landmarks', label: TOOL_LABELS.landmarks, load: () => import('./tools/Landmarks.svelte') },
     { id: 'coordinates', label: TOOL_LABELS.coordinates, load: () => import('./tools/Coordinates.svelte') },
     { id: 'proof', label: TOOL_LABELS.proof, load: () => import('./tools/ProofComposer.svelte') },
     { id: 'post', label: TOOL_LABELS.post, load: () => import('./tools/PostComposer.svelte') },
@@ -286,9 +303,33 @@
   });
 
   function openSupport() {
+    answerLater(); // the tip is in there, so its card goes home
     supportOpen = true;
     supportSeen = true;
   }
+
+  // The tip card, once a version under Tip, after finished work (lib/supportAsk.svelte.js).
+  // Only the top bar can hold it: a map window or a page in focus has none. The heart
+  // beats as the card comes out of it and again as it goes home, and once it has
+  // asked, the heart's ten-minute beat rests for the session as it does after Support.
+  $effect(() => {
+    if (bare) return;
+    return hostSupportCard();
+  });
+  let cardWasOpen = false;
+  $effect(() => {
+    const open = supportCard.open;
+    if (open === cardWasOpen) return;
+    cardWasOpen = open;
+    untrack(() => {
+      if (open) supportSeen = true;
+      if (!lessMotion) supportBeats += 1;
+    });
+  });
+  // The update pop-up and What's new have the day to themselves.
+  $effect(() => {
+    if (uiState.onboarding || updateState.show) untrack(() => noteQuietDay());
+  });
 
   // The first scene ever kept points once at where it waits (lib/sceneHints.js): the
   // sidebar's toggle while it is closed, its To-do tab while it shows another view.
@@ -385,18 +426,40 @@
   // downloaders, the capture extension. The check reads prefs.updateCheckOnStart
   // and the bundled extension version, so it must follow initSession, which
   // loads them.
-  const startupCaseId = solo ? splitHash(location.hash).params.get('case') : null;
+  // A tab opened on one thing (`lib/showLink.js`): its case first, then what it names.
+  const askedFor = solo ? null : readShown(location.hash);
+  const startupCaseId = solo ? splitHash(location.hash).params.get('case') : askedFor?.caseId ?? null;
+  async function showAsked({ caseId, target }) {
+    if (caseId && caseState.current?.id !== caseId && !(await openCase(caseId).catch(() => false))) {
+      toast('Stayed in this case', 'info');
+      return;
+    }
+    const { shown, reason } = await showTarget(target);
+    if (!shown) toast(`Not shown: ${reason}`, 'warn');
+  }
+  // the same tab asked for another thing: its address changes and nothing loads
+  onDestroy(onAskedLink((hash) => {
+    const next = solo ? null : readShown(hash);
+    if (next) sessionStarted().then(() => showAsked(next));
+    return Boolean(next);
+  }));
   initSession(startupCaseId)
     .catch((error) => {
       if (startupCaseId) {
-        toast(`Could not open this map's case: ${error?.message ?? 'case not found'}`, 'danger', 8000);
+        toast(`Could not open this ${solo ? 'map' : 'link'}'s case: ${error?.message ?? 'case not found'}`, 'danger', 8000);
       }
     })
-    .finally(() => {
+    .finally(async () => {
+      if (askedFor) await showAsked(askedFor);
       onboardOnStart();
+      // a day Azimut was used, counted by its main tab once the settings are read
+      if (!solo) noteDayOfUse();
       announceRestart();
       // the box's download follows the check it rides on (lib/selfUpdateState.svelte.js)
       checkForUpdatesOnStart().then(prepareIfTicked);
+      // The plugins switched on, mounted over the tools once the case is read. A tab
+      // holding one map is part of a session whose main tab already has them.
+      if (!solo) syncPlugins();
     });
 
   // Live nudges from our own backend (SSE, same-origin — still local-first):
@@ -435,7 +498,13 @@
   // the three above — the analyst did this themselves, just not here — and the
   // reload is what puts it on the map and in the Saved panel.
   onEvent('saved', (ev) => {
-    if (caseState.current?.id === ev.case_id) reloadCase();
+    if (caseState.current?.id === ev.case_id) reloadCaseSoon();
+  });
+  // A program wrote to the case through the API: the MCP server, a plugin, an analyst's
+  // agent (server.ProgramWrites). What it filed shows without a reload, read once for a burst.
+  onEvent('changed', (ev) => {
+    if (caseState.current?.id === ev.case_id) reloadCaseSoon();
+    rereadOpenNotesSoon(ev.case_id);
   });
   // Make the proof, pressed on the extension's map panel: this tab is brought to the
   // front and opens Inspect's chooser on the scene; a map window leaves it to the main tab.
@@ -474,12 +543,17 @@
     <PlateActivity />
     <!-- Support & feedback, named for the tip it leads with: in the top bar, where its
          heart's beat is seen, grey like the marks beside it until it beats. -->
-    <button class="btn btn-ghost btn-sm tip-btn" title="Support & feedback" onclick={openSupport}>
-      {#key supportBeats}
-        <span class="heart" class:beat={supportBeats > 0}><Icon name="heart" size={16} /></span>
-      {/key}
-      <span>Tip</span>
-    </button>
+    <span class="tip-seat">
+      <button class="btn btn-ghost btn-sm tip-btn" class:asking={supportCard.open} title="Support & feedback" onclick={openSupport}>
+        {#key supportBeats}
+          <span class="heart" class:beat={supportBeats > 0}><Icon name="heart" size={16} /></span>
+        {/key}
+        <span>Tip</span>
+      </button>
+      {#if supportCard.open}
+        <SupportAsk thanked={supportCard.thanked} onsupport={answerSupport} onlater={answerLater} />
+      {/if}
+    </span>
     <button class="btn btn-ghost btn-sm" title="Go to (Ctrl+K / ⌘K)" aria-label="Go to" data-guide="start.goto"
             aria-keyshortcuts="Control+k Meta+k" onclick={() => (paletteOpen = true)}>
       <Icon name="search" size={16} />
@@ -860,8 +934,14 @@
   .tip-btn .heart {
     display: flex;
   }
-  .tip-btn:hover .heart {
+  .tip-btn:hover .heart,
+  .tip-btn.asking .heart {
     color: var(--accent);
+  }
+  /* the tip card hangs from here (components/SupportAsk.svelte) */
+  .tip-seat {
+    position: relative;
+    display: flex;
   }
   .tip-btn .heart.beat {
     animation: heartbeat 1.2s ease-in-out;

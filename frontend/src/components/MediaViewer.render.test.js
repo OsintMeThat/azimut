@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { uiState } from '../lib/state.svelte.js';
+import { closeUnderPlugins } from '../lib/overlayStack.js';
 import MediaViewer from './MediaViewer.svelte';
 
 /** A case file on the whole screen, walked with the arrows. */
@@ -66,6 +68,19 @@ describe('the viewer', () => {
     expect(video.getAttribute('poster')).toContain('.thumbs/departure.jpg');
   });
 
+  it('stands a video paused at the moment it was opened at, and plays the next from the top', () => {
+    show({ current: 'b', start: { key: 'b', time: 12.5 } });
+    const video = viewer().querySelector('video');
+    expect(video.hasAttribute('autoplay')).toBe(false);
+    Object.defineProperty(video, 'duration', { configurable: true, value: 60 });
+    video.dispatchEvent(new Event('loadedmetadata'));
+    expect(video.currentTime).toBe(12.5);
+    // another file of the list is not held to that moment
+    unmount(live);
+    show({ current: 'b', start: { key: 'c', time: 12.5 } });
+    expect(viewer().querySelector('video').hasAttribute('autoplay')).toBe(true);
+  });
+
   it('plays a sound', () => {
     show({ current: 'c' });
     expect(viewer().querySelector('audio').getAttribute('src')).toContain('media/radio.mp3');
@@ -115,6 +130,64 @@ describe('the viewer', () => {
     show({ current: 'a', items: [ITEMS[0]] });
     expect(viewer().querySelector('.nav')).toBeNull();
     expect(viewer().querySelector('.caption').textContent.trim()).toBe('harbor.jpg');
+  });
+});
+
+describe('opened for a plugin', () => {
+  /** A plugin's panel as the host lays it: a root, its button and its field in a shadow root. */
+  function panel() {
+    const root = document.createElement('div');
+    root.className = 'azimut-plugin-root';
+    const inside = document.createElement('div');
+    root.append(inside);
+    document.body.append(root);
+    inside.attachShadow({ mode: 'open' }).innerHTML = '<button>Follow</button>';
+    const button = inside.shadowRoot.querySelector('button');
+    return { root, key: (key) => button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true })) };
+  }
+
+  it('lies under the panel, which keeps every key pressed in it', () => {
+    show({ current: 'a', underPlugins: true });
+    const chat = panel();
+    expect(viewer().classList.contains('under-plugins')).toBe(true);
+    for (const key of ['Escape', ' ', 'ArrowRight']) chat.key(key);
+    expect([closed, moved]).toEqual([0, []]);
+    // the same keys anywhere else are the viewer's
+    press('ArrowRight');
+    press('Escape');
+    expect([closed, moved]).toEqual([1, ['b']]);
+    chat.root.remove();
+  });
+
+  it('closes before the plugin moves the app on', () => {
+    show({ current: 'a', underPlugins: true });
+    closeUnderPlugins();
+    expect(closed).toBe(1);
+  });
+
+  it('leaves one the analyst opened over the panel, and theirs to close', () => {
+    show({ current: 'a' });
+    const chat = panel();
+    expect(viewer().classList.contains('under-plugins')).toBe(false);
+    closeUnderPlugins();
+    expect(closed).toBe(0);
+    chat.key('Escape');
+    expect(closed).toBe(1);
+    chat.root.remove();
+  });
+});
+
+describe('another tool on screen', () => {
+  afterEach(() => (uiState.tool = 'overview'));
+
+  it('closes the file instead of leaving it over that tool', () => {
+    uiState.tool = 'media';
+    show({ current: 'a' });
+    flushSync();
+    expect(closed).toBe(0);
+    uiState.tool = 'satellite';
+    flushSync();
+    expect(closed).toBe(1);
   });
 });
 

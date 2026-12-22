@@ -146,9 +146,13 @@ def client(monkeypatch):
         from azimut.server import create_app
 
         # base_url is a loopback host so the app's own Host guard (server.py
-        # install_local_guard) lets requests through, as a real browser would.
+        # install_local_guard) lets requests through, as a real browser would, and
+        # Sec-Fetch-Site says the app's own page asked, as the tab's fetches do: a
+        # request without it is a program's (server.ProgramWrites).
         try:
-            with TestClient(create_app(), base_url="http://127.0.0.1") as c:
+            with TestClient(
+                create_app(), base_url="http://127.0.0.1", headers={"Sec-Fetch-Site": "same-origin"}
+            ) as c:
                 yield c
         finally:
             _settle_before_the_workspace_goes()

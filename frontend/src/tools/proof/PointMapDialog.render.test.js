@@ -34,6 +34,7 @@ vi.mock('../../lib/api.js', () => ({ api: { get, post, put, patch: vi.fn(), del:
 
 vi.mock('../../lib/state.svelte.js', () => ({
   prefs: { coordFormat: 'dd', units: 'metric', homeView: { lat: 43, lon: 25, zoom: 3 } },
+  uiState: { tool: 'proof' },
 }));
 
 const engines = [];

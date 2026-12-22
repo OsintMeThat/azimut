@@ -1,4 +1,70 @@
 {
+  "0.3.5": {
+    "pages": [
+      {
+        "scene": "scout",
+        "title": "Meet Scout, your assistant",
+        "badge": "Plugin",
+        "text": "Ask in your own words. Scout reads the case, checks a place, drafts the proof and teaches the tools. What it adds is marked, with an Undo.",
+        "tag": "Works with your *Claude* or *ChatGPT* subscription"
+      },
+      {
+        "scene": "add-scout",
+        "title": "Add Scout in three steps",
+        "badge": "Plugin",
+        "text": "Scout is free. It runs on your own Claude or ChatGPT subscription, and Azimut works the same without it.",
+        "link": {
+          "label": "Get Scout",
+          "url": "https://osintmethat.com/azimut/#scout",
+          "under": "osintmethat.com/azimut"
+        },
+        "locked": {
+          "text": "Scout can do more, and some of it is locked, like Geolocate for the hardest images and videos.",
+          "label": "Ask for the full Scout",
+          "url": "https://osintmethat.com/azimut/#full-scout"
+        }
+      },
+      {
+        "scene": "sketch",
+        "title": "Sketch it, and find it on the map",
+        "badge": "Beta",
+        "text": "In Landmarks, draw the ground a photo shows as seen from above. Rough distances are fine: the map ranks where your sketch fits best."
+      },
+      {
+        "scene": "library",
+        "title": "Your case, read like a book",
+        "text": "Put notes on shelves and read each one as the page it prints. Export the library: a website in a zip, which opens offline."
+      },
+      {
+        "scene": "signed",
+        "title": "Proofs that stay signed",
+        "text": "Lay your words or your logo over a proof. Repeat fills the whole page, so they are hard to crop out."
+      },
+      {
+        "scene": "also",
+        "title": "And also",
+        "cards": [
+          {
+            "figure": "travel",
+            "title": "Geolocations travel between tools",
+            "text": "Export OSA… saves a proof or a case; drop one on Media to bring leads in."
+          },
+          {
+            "figure": "find",
+            "title": "Ctrl+F in a note",
+            "text": "In Write and in Read."
+          },
+          {
+            "figure": "ends",
+            "title": "Arrows that end as you like",
+            "text": "And a callout over a zoom inset now moves with it."
+          }
+        ],
+        "kofi": true,
+        "help": "The guide now shows Landmarks, the library, watermarks and plugins."
+      }
+    ]
+  },
   "0.3.4": {
     "pages": [
       {

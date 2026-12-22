@@ -287,6 +287,27 @@ export function dayColumns(headers, rows) {
   return named >= 0 ? [named] : [];
 }
 
+/**
+ * A header named for where a period ends (`notes_chart_timeline.END_HEADER`), in English,
+ * French, German or Spanish, a whole word even beside an underscore. It only picks between
+ * columns of days: what makes a column the end is the days it holds.
+ */
+export const END_HEADER = /(?<![\p{L}\p{N}])(?:until|till|thru|through|to|end(?:s|ed|ing)?|fin|jusque?|bis|ende|hasta)(?![\p{L}\p{N}])/iu;
+
+/** A column's cells that say something (`blankCell`), as `notes_chart_timeline._cells` keeps them. */
+export const sayingCells = (rows, column) => rows.map((row) => row[column] ?? '').filter((cell) => !blankCell(cell));
+
+/** Whether a column holds a day and nothing else, one filled cell being enough (`notes_chart_timeline.only_days`). */
+export function onlyDays(rows, column) {
+  const cells = sayingCells(rows, column);
+  return cells.length > 0 && cells.every((cell) => readDay(cell) !== null);
+}
+
+/** Whether every day a column holds is a bare year, which a column of numbers holds too (`notes_chart_timeline._years_only`). */
+export function yearsOnly(rows, column) {
+  return sayingCells(rows, column).every((cell) => (readDay(cell)?.precision ?? 'year') === 'year');
+}
+
 // -- a number -------------------------------------------------------------------------
 
 const FLOOR = /^(?:≥|>=|⩾|>|at least|no (?:fewer|less) than|more than|over|min(?:imum)?\.?(?=\s|\d|$))\s*/i;

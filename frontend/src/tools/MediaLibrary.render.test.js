@@ -576,6 +576,31 @@ describe('opening a file from its card', () => {
     expect(viewer()).toBeNull();
   });
 
+  it('opens a file asked for from elsewhere at its moment, one the list has not loaded too', async () => {
+    uiState.viewMedia = {
+      path: 'media/far.mp4',
+      at: 7,
+      item: { path: 'media/far.mp4', kind: 'video', title: 'Far', filename: 'far.mp4', thumbnail: null, thumb_state: null },
+    };
+    await open();
+    expect(uiState.viewMedia).toBeNull();
+    const video = viewer().querySelector('video');
+    expect(video.getAttribute('src')).toContain('media/far.mp4');
+    expect(video.hasAttribute('autoplay')).toBe(false);
+    expect(viewer().querySelector('.caption').textContent).toContain('Far');
+    await key('Escape');
+    expect(viewer()).toBeNull();
+  });
+
+  it('keeps a file opened for a plugin under its panel, and one pressed here over it', async () => {
+    uiState.viewMedia = { path: 'media/clip.mp4', forPlugin: true };
+    await open();
+    expect(viewer().classList.contains('under-plugins')).toBe(true);
+    await key('Escape');
+    await press(thumb('media/clip.mp4'));
+    expect(viewer().classList.contains('under-plugins')).toBe(false);
+  });
+
   it('retries a failed thumbnail without opening the file under it', async () => {
     await open();
     await press(thumb('media/clip.mp4').querySelector('.thumb-retry'));

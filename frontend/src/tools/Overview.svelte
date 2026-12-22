@@ -25,7 +25,7 @@
   import { KOFI_URL } from '../lib/support.js';
   import { EXAMPLE_HINT, openExampleCase } from '../lib/exampleCase.js';
   import { markdownHtml } from '../lib/markdown.js';
-  import { openEntity, openGuide, openTour, openWhatsNew } from '../lib/navigate.js';
+  import { openEntity, openGuide, openNotebookHome, openTour, openWhatsNew } from '../lib/navigate.js';
   import { newsOf } from '../lib/onboarding.js';
   import { updateBadges } from '../lib/staleness.js';
   import {
@@ -203,10 +203,16 @@
               {#if caseState.current.scratch}<span class="scratch">Scratch session</span>{/if}
             </p>
           </div>
-          <button class="btn" onclick={() => (uiState.tool = 'board')}>
-            Open the board
-            <Icon name="arrowRight" size={14} />
-          </button>
+          <div class="go">
+            <button class="btn" title="Every note of this case, and a new one" onclick={openNotebookHome}>
+              <Icon name="note" size={14} />
+              Notes
+            </button>
+            <button class="btn" onclick={() => (uiState.tool = 'board')}>
+              Open the board
+              <Icon name="arrowRight" size={14} />
+            </button>
+          </div>
         </header>
 
         {#if badges.app}
@@ -481,6 +487,7 @@
     gap: 20px;
     padding-bottom: 30px;
   }
+  .go { display: flex; flex-shrink: 0; gap: 8px; }
   .head h1 {
     font-size: var(--fs-xl);
     font-weight: 600;

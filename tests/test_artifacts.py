@@ -12,6 +12,7 @@ there.
 """
 
 import json
+import shutil
 from pathlib import Path
 
 import fullcase
@@ -98,6 +99,10 @@ def test_deleting_everything_returns_the_case_to_its_birth_state(client):
     client.delete(f"/api/cases/{full.case_id}/search-grids/north-sweep")
     # Nor is Horizon's bench: it is the tab's work in progress, emptied by the tab itself.
     client.delete(f"/api/cases/{full.case_id}/horizon/work")
+    # Nor is a plugin's own folder: no entity owns it, and its plugin empties it (`artifacts.UNOWNED`).
+    for rel in artifacts.UNOWNED:
+        assert (Case.open(full.case_id).tool_root / rel).is_dir()
+        shutil.rmtree(Case.open(full.case_id).tool_root / rel)
     # Deleting is reversible now, so the bytes are still in the trash: this is
     # the second half of the gate, and where they are actually reclaimed.
     client.delete(f"/api/cases/{full.case_id}/trash")
@@ -196,7 +201,10 @@ def test_a_full_case_comes_back_whole_from_its_bundle(client):
         for rel in artifacts.owned(case, entity)
         if bundles.classify_case_entry(rel) == "bundled"
     }
-    assert {full.map_plate, full.horizon_view, full.horizon_find, full.editable_layer, full.note_edition} <= carried
+    assert {
+        full.map_plate, full.horizon_view, full.horizon_find, full.landmark_search, full.editable_layer,
+        full.note_edition, full.library,
+    } <= carried
     # the proof pictures of an imported geolocation travel with the work keeping them
     osa_folder = full.osa_picture.rsplit("/", 1)[0]
     assert osa_folder in carried

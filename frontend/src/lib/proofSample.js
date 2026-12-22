@@ -87,6 +87,7 @@ export function sampleProof(style, { pictures = null, legend = true } = {}) {
     sceneBadge: false,
     footerCredits: false,
     azimutMark: null,
+    watermarks: [],
     palette: [...ANNO_COLORS],
   };
   // every key the style can hold, as one read off the server has them

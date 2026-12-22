@@ -66,6 +66,10 @@ HORIZON_FINDS_DIR = "finds"
 ANALYSIS_DIR = ".analysis"
 #: Saved Grid Search state.
 SEARCH_DIR = ".search"
+#: Landmarks searches: the photo's clues, the area and what the search found there.
+LANDMARKS_DIR = ".landmarks"
+#: Libraries: the analyst's own arrangements of the notes, shelf by shelf (`engine/libraries.py`).
+LIBRARIES_DIR = ".libraries"
 #: Posts from X or Bluesky kept for a note to draw: each one's words and who posted it,
 #: beside a folder holding its profile picture and its videos' stills.
 SOCIAL_POSTS_DIR = ".posts"
@@ -88,6 +92,10 @@ DATA_DIR = ".data"
 #: Media Library. The database records their paths and the entity owns them.
 ENTITY_IMAGES_DIR = "entity-images"
 
+#: What each plugin keeps of its own in a case (`plugins.PluginHost.case_dir`): `.plugins/<plugin id>/`,
+#: made on its first ask, never at a case's birth. It lives and dies with the case, and stays out of bundles.
+PLUGINS_DIR = ".plugins"
+
 #: Content directories, in birth order. The trash is deliberately not one of
 #: them — see `TRASH_DIR`.
 CASE_SUBDIRS = (
@@ -106,6 +114,8 @@ CASE_SUBDIRS = (
     LAYERS_DIR,
     MAPPLATE_DIR,
     SOCIAL_POSTS_DIR,
+    LANDMARKS_DIR,
+    LIBRARIES_DIR,
 )
 
 #: Deleted artifacts wait here, hidden at the case root. Outside `CASE_SUBDIRS`
@@ -650,6 +660,16 @@ def horizon_work_rel() -> str:
     return f"{HORIZON_DIR}/.work.json"
 
 
+def landmark_search_rel(name: str) -> str:
+    """A Landmarks search: the photo's clues, the area and what the search found there."""
+    return f"{LANDMARKS_DIR}/{name}.json"
+
+
+def library_rel(stem: str) -> str:
+    """A library: its shelves and the notes on them, under a stem drawn once (`engine/libraries.py`)."""
+    return f"{LIBRARIES_DIR}/{stem}.json"
+
+
 def analysis_rel(kind: str, ident: str) -> str:
     """One Detect record: an area, a zone set, a routine or a run."""
     return f"{ANALYSIS_DIR}/{kind}-{ident}.json"
@@ -721,6 +741,11 @@ def content_dirs(root: Path) -> tuple[Path, ...]:
     return tuple(dirs)
 
 
+def plugins_dir(root: Path) -> Path:
+    """Where the plugins keep their own folders in a case (`PLUGINS_DIR`)."""
+    return tool_root(root) / PLUGINS_DIR
+
+
 def hidden_dirs(root: Path) -> tuple[Path, ...]:
     """The directories a leading dot is supposed to keep out of the way.
 
@@ -735,7 +760,7 @@ def hidden_dirs(root: Path) -> tuple[Path, ...]:
     again by itself.
     """
     dirs = [path for path in content_dirs(root) if path.name.startswith(".")]
-    return (data_dir(root), trash(root), *dirs)
+    return (data_dir(root), trash(root), plugins_dir(root), *dirs)
 
 
 def unwrapped_manifest(root: Path) -> Path:

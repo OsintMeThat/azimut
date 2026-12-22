@@ -3,8 +3,8 @@
  *
  * One store for the whole app (`addedLayers` below), so a layer of a hundred
  * thousand features is fetched and parsed once however many maps draw it. The
- * Map's panel is where layers are added and worked; Compare, Detect and Horizon
- * only switch them on.
+ * Map's panel is where layers are added and worked; Compare, Detect, Horizon and
+ * Landmarks only switch them on.
  *
  * Holds the list, the acts that change it, and the one thing that decides
  * whether this feature is honest about the network: **nothing here fetches on
@@ -575,8 +575,8 @@ export function createAddedLayersState({ api, notify, ensureCase, reloadCase, me
     /** What the Map's overlay reports its drawing to. */
     watch: mapWatch,
     /**
-     * One map's own switches over the same layers: Compare, Detect and Horizon
-     * each ask with their tool's id, and draw only what they switched on.
+     * One map's own switches over the same layers: Compare, Detect, Horizon and
+     * Landmarks each ask with their tool's id, and draw only what they switched on.
      */
     scope(name) {
       const watch = watcher(name);

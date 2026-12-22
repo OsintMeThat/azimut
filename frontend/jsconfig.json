@@ -4,7 +4,9 @@
     "target": "esnext",
     "module": "esnext",
     "checkJs": false,
-    "allowJs": true
+    "allowJs": true,
+    // Past 20 MB of JavaScript and Svelte, svelte-check drops most files without a word.
+    "disableSizeLimit": true
   },
   "include": ["src/**/*.js", "src/**/*.svelte"]
 }

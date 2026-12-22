@@ -13,6 +13,7 @@ import {
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 import { isPageMark } from './pageMarks.js';
 import { proofFontId } from './proofFonts.js';
+import { normalizeWatermarks } from './proofWatermark.js';
 import { normaliseAttribution } from './copernicusCredit.js';
 
 export const PANEL_H = 720;
@@ -1139,7 +1140,7 @@ export function signatureOffset(sig, docW, docH, natural, x, y) {
   };
 }
 
-// ---- the Azimut mark: the app's own mark beside the signature, when asked ------
+// ---- the Azimut mark: the app's own mark beside the signature, on a new proof ---
 
 /** The height the mark stands at by default, in page pixels: the handle's. */
 export const MARK_SIZE = SIG_TEXT_SIZE;
@@ -1162,11 +1163,24 @@ export function newAzimutMark(anchor = 'br') {
 /** The mark as stored, or null for none: anything unreadable reads as none (lib/proofMark.js draws it). */
 export function normalizeAzimutMark(mark) {
   if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return null;
+  const placed = Number.isFinite(mark.xRatio) && Number.isFinite(mark.yRatio);
   return {
     anchor: ['tl', 'tr', 'bl', 'br'].includes(mark.anchor) ? mark.anchor : 'br',
     show: MARK_SHOWS.some((one) => one.id === mark.show) ? mark.show : 'both',
     size: boundedNumber(mark.size, MARK_SIZE, 12, 300),
+    // where it was dragged, as a share of the room it has; absent, it keeps to its corner
+    ...(placed ? { xRatio: clamp(mark.xRatio, 0, 1), yRatio: clamp(mark.yRatio, 0, 1) } : {}),
+    // how strong the line round it is; absent, what the ground under it asks for
+    ...(Number.isFinite(mark.outline) ? { outline: clamp(mark.outline, 0, 1) } : {}),
   };
+}
+
+/** The mark back in a corner, wherever it was dragged to. */
+export function markInCorner(mark, anchor) {
+  const next = { ...mark, anchor };
+  delete next.xRatio;
+  delete next.yRatio;
+  return next;
 }
 
 // ---- frames & pasted images --------------------------------------------------
@@ -1499,6 +1513,8 @@ export function toSpec(proof) {
     ...(proof.sceneBadge === true ? { sceneBadge: true } : {}),
     // The Azimut mark beside the signature, written only when on for the same reason.
     ...(normalizeAzimutMark(proof.azimutMark) ? { azimutMark: normalizeAzimutMark(proof.azimutMark) } : {}),
+    // The watermarks over the page (lib/proofWatermark.js), written only when there are some.
+    ...(normalizeWatermarks(proof.watermarks).length ? { watermarks: normalizeWatermarks(proof.watermarks) } : {}),
     // The addresses the proof states, empty → traced from the panels instead. Named
     // for the plural like the multi-parent key of a media's own origin (`sources`,
     // beside `from`), because it draws the same distinction: one of them, or several.
@@ -1623,6 +1639,7 @@ export function templateFromProof(proof) {
     sceneBadge: proof.sceneBadge === true,
     footerCredits: proof.footerCredits === true,
     azimutMark: normalizeAzimutMark(proof.azimutMark),
+    watermarks: normalizeWatermarks(proof.watermarks),
     palette: normalizePreferredColors(proof.palette),
   });
 }
@@ -1673,6 +1690,9 @@ export function normalizeProofStyle(style = {}) {
     sceneBadge: typeof source.sceneBadge === 'boolean' ? source.sceneBadge : null,
     footerCredits: typeof source.footerCredits === 'boolean' ? source.footerCredits : null,
     azimutMark: normalizeAzimutMark(source.azimutMark),
+    // A style from before watermarks says nothing about them, and null keeps it so:
+    // the proof it is laid on keeps its own. A list, empty included, is what it says.
+    watermarks: Array.isArray(source.watermarks) ? normalizeWatermarks(source.watermarks) : null,
     palette: normalizePreferredColors(source.palette),
   };
 }
@@ -1719,6 +1739,7 @@ export function applyProofStyle(proof, style, available = {}) {
     : null;
   // The rest of the signature: what a style says about signing, it says whole.
   proof.azimutMark = normalized.azimutMark;
+  if (normalized.watermarks !== null) proof.watermarks = normalized.watermarks;
   if ('palette' in source) proof.palette = normalized.palette;
   return proof;
 }

@@ -201,6 +201,7 @@ async function allowedNow(granted) {
   fold();
   if (!granted) {
     say(N.INSTEAD.any, "info");
+    if (then === "capture") captureOff(N.INSTEAD.any);
     return;
   }
   await answerTab();
@@ -284,11 +285,15 @@ function connect() {
     } else if (msg?.type === "idle") {
       state.selecting = null;
       say("");
+      captureOff("");
     } else if (msg?.type === "working") {
       say(String(msg.text || ""), "info");
     } else if (msg?.type === "trouble") {
+      const drawn = state.selecting !== null;
       state.selecting = null;
-      say(N.plain(msg.error) || "That did not work.");
+      const why = N.plain(msg.error) || "That did not work.";
+      say(why);
+      if (drawn) captureOff(why);
     }
   });
   port.onDisconnect.addListener(() => {
@@ -334,6 +339,12 @@ function put(facts) {
   });
 }
 
+/** Tell the app a capture ended with no picture, for a plugin that waits for one. */
+function captureOff(why) {
+  const frame = $("note").contentWindow;
+  if (frame && state.origin) frame.postMessage(N.buildCaptureOff(why), state.origin);
+}
+
 /** An area selection is drawn on a tab: say how to finish it, and keep Escape for it. */
 function selecting(tabId) {
   state.selecting = Number.isInteger(tabId) ? tabId : null;
@@ -351,6 +362,7 @@ function cancelSelecting(event) {
     // the tab moved on and took the selection with it
     state.selecting = null;
     say("");
+    captureOff("");
   };
   try {
     Promise.resolve(api.tabs.sendMessage(tabId, { type: "area-cancel" })).catch(gone);
@@ -361,7 +373,10 @@ function cancelSelecting(event) {
 
 /** One of Add's picks: the worker reads the page, this page hands it over. */
 async function act(action) {
-  if (state.busy || !state.ready) return;
+  if (state.busy || !state.ready) {
+    if (action === "capture") captureOff(state.ready ? "Something else is being added. Try again." : "Open a note in the panel first.");
+    return;
+  }
   state.busy = true;
   say("");
   try {
@@ -377,7 +392,9 @@ async function act(action) {
       answer = { ok: false, error: "The extension did not answer. Try again." };
     }
     if (!answer?.ok) {
-      say(N.plain(answer?.error, action) || "The extension did not answer. Try again.");
+      const why = N.plain(answer?.error, action) || "The extension did not answer. Try again.";
+      say(why);
+      if (action === "capture") captureOff(why);
       return;
     }
     if (answer.selecting !== undefined) {

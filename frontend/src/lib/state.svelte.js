@@ -25,10 +25,11 @@ export const prefs = $state({
   coordFormat: 'dd', // 'dd' | 'dms' | 'mgrs'
   units: 'metric', // 'metric' | 'imperial'
   homeView: { lat: 43, lon: 25, zoom: 3 }, // where Satellite opens
-  mapSync: true, // Satellite, Compare, Detect and Horizon share one camera
+  mapSync: true, // Satellite, Compare, Detect, Horizon and Landmarks share one camera
   detectView: { collapsed: false, width: 380, basemap: 'esri-world-imagery' },
   captureScaleNorth: false, // burn a scale bar and a north arrow into captures
   captureLayers: false, // capture the map as drawn, its layers and marks credited
+  landmarksMetaRoads: true, // Landmarks adds the roads Meta saw from space
   postMention: '@GeoConfirmed', // handle a fresh post draft is addressed to
   postMentionBluesky: null, // the one a fresh Bluesky post is addressed to; null = not chosen (lib/post.js defaultMention)
   postTarget: 'x', // social composer a fresh post draft starts with
@@ -69,6 +70,7 @@ export const prefs = $state({
   tour: '', // the first-run tour: '' never started, the page it resumes on, or 'done'
   whatsNewSeen: '', // the version whose What's new was put away for good
   findBetaSeen: false, // Horizon Find's beta notice was read
+  supportAsk: null, // what the tip card remembers (lib/supportAsk.js), null until the settings are read
   quality3d: 'full', // how much the 3D views draw on this computer (lib/quality3d.js)
 });
 
@@ -138,6 +140,7 @@ export function applyPrefs(s) {
   if (s.detect_view) prefs.detectView = s.detect_view;
   if (s.capture_scale_north !== undefined) prefs.captureScaleNorth = s.capture_scale_north;
   if (s.capture_layers !== undefined) prefs.captureLayers = s.capture_layers;
+  if (s.landmarks_meta_roads !== undefined) prefs.landmarksMetaRoads = s.landmarks_meta_roads;
   if (s.post_mention !== undefined) prefs.postMention = s.post_mention; // '' = none
   if (s.post_mention_bluesky !== undefined) prefs.postMentionBluesky = s.post_mention_bluesky; // null = not chosen
   if (s.post_target !== undefined) prefs.postTarget = s.post_target;
@@ -176,6 +179,7 @@ export function applyPrefs(s) {
   if (s.tour !== undefined) prefs.tour = s.tour;
   if (s.whats_new_seen !== undefined) prefs.whatsNewSeen = s.whats_new_seen;
   if (s.find_beta_seen !== undefined) prefs.findBetaSeen = s.find_beta_seen;
+  if (s.support_ask !== undefined) prefs.supportAsk = s.support_ask;
   if (s.quality_3d !== undefined) prefs.quality3d = s.quality_3d;
   if (s.extension_version !== undefined) updatesState.extensionBundled = s.extension_version;
   if (s.version) appInfo.version = s.version;
@@ -374,11 +378,17 @@ export const uiState = $state({
    */
   reverseTarget: null,
   focusMedia: null, // media path to highlight & scroll to in the Media Library
+  // A file to open in the Media Library's viewer: { path, at?, item?, forPlugin? }, a video
+  // or a sound stood paused at `at` seconds, `item` its row for a file the list has not
+  // loaded, `forPlugin` to keep it under the plugins' panels (a plugin's `host.show`,
+  // lib/plugins/show.js). Consumed once, session-only.
+  viewMedia: null,
   openInspect: null, // name of a file's Inspect work, reopened on that file
   openCollage: null, // collage name to reopen in the Collage tool
   openCompare: null, // compare-session name to reopen in the Compare tool
   openHorizonView: null, // saved Horizon view name to reopen in the Horizon tab
   openHorizonFind: null, // a search the case keeps, to open in Horizon's Find
+  openLandmarks: null, // a Landmarks search the case keeps, by name, to open in Landmarks
   openPlate: null, // map plate name to reopen in the Map plate tool
   openPlateAt: null, // { day, step } the plate opened by openPlate lands on, from a page in a note
   openPlateTemplate: null, // map template id to edit in the Map plate tool, from Settings
@@ -449,8 +459,8 @@ export const uiState = $state({
    */
   mapPoint: null, // { lat, lon, zoom }
   /**
-   * The window's camera, which Satellite, Compare, Detect and Horizon share
-   * while `prefs.mapSync` is on (`lib/map/sharedView.js`): `{ lat, lon, zoom,
+   * The window's camera, which Satellite, Compare, Detect, Horizon and Landmarks
+   * share while `prefs.mapSync` is on (`lib/map/sharedView.js`): `{ lat, lon, zoom,
    * bearing, by }`, where `by` is the tab that wrote it or 'link' for the
    * chain. Horizon writes its eye there, turned to its heading. Session-only. A case switch leaves it: a camera is not case state.
    */
@@ -728,6 +738,31 @@ export async function reloadCase() {
   caseState.rev++;
 }
 
+/** How long the nudges about the open case are gathered into one read of it, and the
+ *  longest a steady stream of them holds that read back. */
+export const RELOAD_GATHER_MS = 250;
+export const RELOAD_WAIT_MS = 1000;
+let reloadTimer = 0;
+let reloadAsked = 0;
+
+/**
+ * Read the open case again once the nudges about it stop coming (`saved`, `changed`,
+ * lib/events.js): a program dropping twenty leads, or a write whose route says so and
+ * whose program says so too, reads it once. A stream that never pauses is still read
+ * every `RELOAD_WAIT_MS`.
+ */
+export function reloadCaseSoon() {
+  const now = Date.now();
+  if (!reloadTimer) reloadAsked = now;
+  clearTimeout(reloadTimer);
+  const wait = Math.max(0, Math.min(RELOAD_GATHER_MS, reloadAsked + RELOAD_WAIT_MS - now));
+  reloadTimer = setTimeout(() => {
+    reloadTimer = 0;
+    // a case that cannot be read now is read at the next nudge
+    reloadCase().catch(() => {});
+  }, wait);
+}
+
 /** Create a case and open it. Answers null when it is not the one now open: the analyst kept
  *  theirs, or another case was chosen while it was being made. */
 export async function createCase(name) {
@@ -800,12 +835,14 @@ function clearCaseHandoffs() {
   uiState.openGathered = null;
   uiState.reverseTarget = null;
   uiState.focusMedia = null;
+  uiState.viewMedia = null;
   uiState.focusCapture = null;
   uiState.openInspect = null;
   uiState.openCollage = null;
   uiState.openCompare = null;
   uiState.openHorizonView = null;
   uiState.openHorizonFind = null;
+  uiState.openLandmarks = null;
   uiState.openPlate = null;
   uiState.openPlateAt = null;
   uiState.newPlate = false;

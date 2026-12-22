@@ -220,7 +220,8 @@
   /**
    * The context-menu event the same key may raise once the menu is up: some browsers send
    * it as the key comes back up, at what holds the focus by then, which would open the
-   * browser's own menu over this one. It is taken, and only until just after the key is let go.
+   * browser's own menu over this one. It is taken, and only until just after the key is let go
+   * or the mouse is pressed: a right-click that follows is a menu of its own.
    */
   function swallowContext() {
     const swallow = (event) => {
@@ -234,8 +235,10 @@
       clearTimeout(timer);
       window.removeEventListener('contextmenu', swallow, true);
       window.removeEventListener('keyup', later, true);
+      window.removeEventListener('pointerdown', done, true);
     }
     window.addEventListener('contextmenu', swallow, true);
+    window.addEventListener('pointerdown', done, true);
     window.addEventListener('keyup', later, true);
   }
 

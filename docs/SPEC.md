@@ -192,11 +192,12 @@ proof for publication.
 | ✅ **Copernicus layers & figures** | Writes composite, index and script layers offered in every map, reads one as a Detect rule, and lays several renderings of a pass out as a captioned figure. |
 | ✅ **Capture extension** | Adds case map tools to third-party maps, hands media to publishing and reverse search sites, and supports extension updates. |
 | ✅ **Home, guide & onboarding** | Opens recent work and task lists from Home, pictures every tool in the `?` guide, plays its journeys over the real screens with a practice case, tours a newcomer and opens each version on its What's new. |
-| ✅ **Support & feedback** | Offers a tip, a form and a problem report from one top-bar button, Tip, each hidden until its link exists and opened only on a press. |
+| ✅ **Support & feedback** | Offers a tip, a form and a problem report from one top-bar button, Tip, each hidden until its link exists and opened only on a press; once a version, a card under Tip asks for a tip after finished work. |
 | ✅ **Inspect & Collage** | Autosaves work per file, captures the frame on screen, straightens collages by a level line, and reverse-searches a zone drawn over a picture or a frame. |
 | ✅ **Panorama from a pan** | Plays the video in a rail under the Collage canvas, picks a pan's frames between A and B, stitches them with seams halfway between frames, and trims the empty edges. |
 | ✅ **Your own fonts** | Imports TrueType and OpenType fonts once in Settings › Fonts, carried by the settings backup, and sets proofs and their templates in them. |
-| ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
+| ✅ **Proof watermarks** | Lays words or the analyst's logo over a proof, as many as wanted, repeated across the page or placed once, carried by templates and new slides. |
+| ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, arrows with either end chosen, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
 | ✅ **Dates & Timeline** | Shares date entry and clock selection, draws temporal precision explicitly and adds cited events from any tool. |
 | ✅ **Subjects & case analysis** | Corrects and merges subjects, indexes their events, searches across scripts and reviews proposed account and site connections. |
 | ✅ **Geolocation worklists** | Opens recent sheets, tracks imported files awaiting a proof and indexes every proof point with its date, source and coordinates. |
@@ -209,6 +210,7 @@ proof for publication.
 | ✅ **Tools into the note** | While a note is pinned, each tool's Add puts what it shows into it in one press (a map view, a proof, a frame, a table, a plate page), filed, credited and undoable. |
 | ✅ **Note to Post** | To Post sends a note's public edition, or the passage selected, to Post as the pieces of a Free post thread; internal passages never leave, and what stays out is said once. |
 | ✅ **HTML report** | Writes a note as one self-contained page readable offline (swipes, clips, zoomable pictures, sources on hover, the edition's hash), as an article or a story. |
+| ✅ **Notebook libraries** | Reads the notes as pages from shelves the analyst arranges by dragging, several libraries a case, new notes waiting in To file, Ctrl+F in a note, and a library out as an offline website in a zip. |
 | ✅ **Report on the web** | Writes a note as a folder ready to host, with its link card and the GitHub Pages steps, publishes it to the analyst's own GitHub Pages in one press, or sends it to WordPress as a draft. |
 | ✅ **Your website** | Every publish to GitHub Pages keeps the analyst's site: article cards, lists, feed and sitemap, a way back on each page; only files Azimut made are ever written. |
 | ✅ **Website settings** | Sets the site in one tab (title, credit, GitHub Pages and WordPress, reader counts, Update the site, a Legal notice), and the publish dialog picks category and kind. |
@@ -252,6 +254,11 @@ proof for publication.
 | ✅ **Post** | Geo Report renamed: saves itself, keeps drafts, ready and posted posts, makes five kinds of post and video threads in four orders, previews them as X or Bluesky shows them. |
 | ✅ **Motion and accent colour** | Menus, dialogs, toasts, tabs and the rail move briefly and quietly (never a map, a globe or a timeline), and Settings › General picks one of eleven accent colours for the interface. |
 | ✅ **One-click update** | Download new versions automatically, in the pop-up or Settings, fetches each signed release, checks and tries it; Install and restart swaps it in, the old one kept. |
+| ✅ **Landmarks** | A Map tab, in beta, that ranks where in an area the ground a photo shows lies best, drawn as seen from above, traced on a drone frame or listed as a pattern. |
+| ✅ **OSA export** | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
+| ✅ **OSA import** | An OSA file dropped on Media, or an agent's single event, lands as leads to check on its footage's scene, with their proof pictures; importing again keeps the analyst's edits. |
+| ✅ **Plugins** | Loads a signed plugin from a zip in Settings › Plugins, or with pip, once it is switched on, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)); what it or any program writes shows without a reload. One made for it also has a tab beside any web page, in the extension's side panel. |
+| ✅ **Geolocation tools for programs** | A road sweep over a province, a skyline rank, positions measured from a video's own motion and a held-out check in metres; they rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
 
 ---
 
@@ -266,9 +273,6 @@ Each version delivers one complete daily workflow. Firm ideas move here from
 | Tool | What it does |
 |------|--------------|
 | **Vehicle models on map layers** (after 0.3.4) | The small vehicle models Geo Proof and Compare stamp, offered in My layers' Style palette: seen from above and turned to the marker's bearing on every map, the globe and plates, exported to KMZ with their heading. Today's pictograms keep their pixels. |
-| **Your own Claude, through MCP** (0.3.5) | Azimut serves the case as an MCP server that the analyst's own Claude app connects to, on their subscription, so Azimut holds no key and sends nothing itself. Its tools read the case and file links, events, places and note drafts as proposals the analyst confirms; none deletes or writes past a proposal. Any MCP client, a local model included, connects the same way. |
-| **OSA export** (0.3.5) | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
-| **OSA import** (0.3.5) | A `.osa.json` or `.osa.zip` dropped on Media, or an agent's single event, lands as leads to check on its file's scene, with their proof pictures; importing again updates and keeps the analyst's edits. |
 | **Fires on the globe** | Draws active fires on the globe within their allowance. |
 | **Camera Resection (GCP)** | Marks matching points photo↔map, then solves camera position, viewing azimuth and rough FOV (OpenCV `solvePnP`) and saves the match as evidence. Its photo canvas and pixel↔angle camera frame are built for two callers: Sky Clock fills the same frame by hand. |
 | **Capture graticule** | The rest of what a plate states about itself: a latitude/longitude grid over app and extension captures, beside the scale bar and north arrow that already ship. |
@@ -313,7 +317,7 @@ search; optional quota-aware X publishing.
 | Tool | What it does |
 |------|--------------|
 | **Search Orchestrator** | Run username/alias/email across services, analyst selects → entities. Integrations, not clones. |
-| **OSM Query (Overpass)** | Feature search from a form, and a described pattern ("filling station, roundabout, railway within 300 m") turned into candidates on the map; clicking a point looks it up in OSM, Wikidata and geolocated Commons photos. No Overpass QL. |
+| **OSM Query (Overpass)** | Feature search from a form, and a described pattern ("filling station, roundabout, railway within 300 m") turned into candidates on the map; clicking a point looks it up in OSM, Wikidata and geolocated Commons photos. Landmarks (0.3.5) already runs such patterns, and Overpass QL, locally. |
 | **Camera Track (video SfM)** | Solves a moving camera's path from a video: frames sampled from a window, position and viewing azimuth per keyframe, and a sparse point cloud. Reports insufficient parallax instead of guessing. Bundles a native SfM binary (COLMAP/GLOMAP), CPU-capable. |
 | **Vessel and Aircraft Tracks** | Historic ADS-B and AIS tracks on the map for a date, plus a watchlist that follows chosen callsigns or MMSIs. |
 | **Map Measures** | Measure on a resected photo's imagery, and a bearing layer that absorbs the v2 sun/moon arcs. |
@@ -335,6 +339,8 @@ stops making sense.
 - **Media in the analyst's half:** a button that looks for media beside `azimut/` and offers to bring them into the case, rather than waiting for them to be moved into `media/` by hand.
 - **Count a statement's independence by origin, not by wrapper:** three collages made from one video are three sources today, and are arguably one. The graph already answers this for a place; changing it for a statement changes a published number.
 - **Free-form montage editor:** consider only if it stays distinct from Geo Proof and the Collage tool.
+- **Fill Landmarks' thin map further:** Meta's canopy heights, and a segmenter of our own on imagery the analyst may read (never Esri or Bing tiles).
+- **Visicom for Ukraine:** its Data API (addresses in every town and village, streets, places) and its tiles, with the analyst's own key, where Ukraine is mapped far better than in OpenStreetMap; its terms on keeping results and on automated use to read first.
 - **Highlight by category in Geo Proof:** paint or lasso an area by hand, one colour per category, with an outline, a light tint, a label and a legend; greying the rest is an option, off by default.
 - **Geographic playback:** step through dated case items on the map instead of showing one fixed Timeline window.
 - **Report, next:** the Azimut credit in the PDF's page footer, not only on its last line.
@@ -342,6 +348,9 @@ stops making sense.
 - **From the case, one per page:** a third layout that gives each geolocation of the period its own page.
 - **Interactive map plate:** a map of a period's located videos, each point playing its clip, made without drawing it by hand.
 - **A chronology and a link chart on a plate:** two Map plate elements built by click and drop from the case's events, people and places, plus free cards that stay on the plate until filed in the case.
+- **A calmer Post home:** its three groups (in progress, ready to post, posted) told apart at a glance and folded, with a pin for the posts of a project come back to later.
+- **One button for Drawn and Markdown** in the note toolbar, in place of the pair.
+- **A post for Vidit:** a post format like X's and Bluesky's, if Vidit's site takes neither a pasted post nor an OSA file.
 - **More on the home page:** the case's own notes beside the tiles, and panels the analyst arranges rather than a fixed grid. Each has to earn its place there rather than beside Board, Graph and Timeline, which already read the case.
 - **Radar damage from a stack of passes:** the pixel-wise t-test (PWTT) over a year of passes before and weeks after, which two passes cannot match.
 - **Oil slicks by radar:** dark patches on the sea near anchorages and lanes, which Sentinel-1 shows through cloud.
@@ -361,6 +370,7 @@ stops making sense.
 - **Sun and moon on the globe:** the bodies in the 3D view's sky at the hour the Sun & moon panel is on, and the relief lit from where the sun stands then.
 - **The sky over the area, not the tile:** Detect's pass list and its newest pass judged by the cloud over the drawn area (one small SCL read per pass) rather than the 110 km tile's figure.
 - **A mark of authorship on Proof and Plate exports:** a faint pattern in the pixels, drawn from a key kept on the analyst's machine, that survives a screenshot or a light retouch and that only that key can find. A signed hash beside the file would say the export is untouched.
+- **A Claude chat in the tab:** the analyst's own Claude Code, signed in on their plan, run headless with Azimut's MCP tools only (no files, shell or web), so the chat knows the open case and tab and its proposals show at once. Waits on the §10 question.
 
 ## 8. Explicit non-goals
 
@@ -388,7 +398,7 @@ stops making sense.
   workspaces in pipeline order, tools are tabs inside them (see
   [UI.md](UI.md)).
 - **Settings and secrets:** in-app tabs group general preferences, publishing,
-  imagery, templates, the capture extension, storage and system tools; keys
+  imagery, templates, the capture extension, plugins, storage and system tools; keys
   stored locally and never bundled into a shared case, monthly usage counters,
   backup export/import, opt-out "new release is live" pop-up on load (per-version
   "don't show again") with an opt-in box that downloads each release, installed on
@@ -473,7 +483,10 @@ stops making sense.
   needs the page in front and never at install or update, and the options page
   takes it back. With it the extension reads a page only when Add is pressed: its
   address, title and selected words, or a capture of a map. Right-click and
-  Alt+Shift+S work without it.
+  Alt+Shift+S work without it. A plugin's tab in that panel asks through the same
+  messages, only while its tab shows (the panel opens again on the tab last used):
+  it gets the same facts and no more, and a signed plugin is trusted with them as
+  with the rest.
   Updating that extension writes the app's *own* bundled bytes into
   one fixed workspace path and takes nothing off the request — no path, no
   payload — so it sits on the settings router rather than in the ingest island,
@@ -609,24 +622,34 @@ stops making sense.
   documents; every other action in the workflows is pinned by tag or by commit),
   the CLA workflow's write token on `pull_request_target` (it never checks out the
   pull request's code, and its one action is pinned by commit),
-  tile/media URL fetches (SSRF
-  only matters if the localhost assumption breaks), and a download that fails
+  tile URL fetches (SSRF
+  only matters if the localhost assumption breaks, and what a tile server answers is only
+  ever read as a picture), and a download that fails
   saying only that the content is unavailable being retried with the stored
   browser session, so a merely deleted post gets the analyst's cookies — kept
   because a hundred-row press cannot stop on a question and the first attempt is
   always cookie-less. A sheet's link check refuses a literal loopback, private or
   link-local address on the first hop and on every redirect; a hostname that
   resolves to one is not looked up to find out, and what such a hop could learn is
-  "this port answered" and never a body. An OSA import is a stranger's file: its
+  "this port answered" and never a body. A media download, a followed layer and a layer's
+  icon given on the internet are never led to this computer or its network (`engine/reach.py`):
+  each redirect, each address yt-dlp opens and each icon a followed layer names is looked at,
+  its name resolved unless a proxy resolves it, while an address the analyst gave on their own
+  network is followed as it is. A name that leads both to the internet and to this network is
+  read itself and frees nothing else, and a layer that came as a file names no icon there.
+  gallery-dl runs as its own program, so it is only kept off this computer's names, and a page
+  or a JSON answer it brings back is never filed. Accepted risk: a name that changes its
+  address between the look and the download, one that leads to a private IPv6 address
+  (`fc00::/7`, which a tunnelling proxy answers with too), and what ffmpeg reads by itself
+  of a stream. An OSA import is a stranger's file: its
   package is bounded and read by digest, its pictures decoded from a short list of
   formats under the pixel clamp, and a linked picture or footage is fetched only on
   the analyst's press, every hop's host resolved and refused unless all its
   addresses are on the internet (a host spelled as short numbers refused outright), the connection pinned to the address checked; where only a proxy resolves names,
   such a fetch is refused, the address not being checkable from this machine. The
-  accepted risk is the footage Download handing that checked link to yt-dlp or
-  gallery-dl, which resolve it again, follow their own redirects and links found in
-  the page: the link is shown before the press, the answer never goes back to the
-  file's author, and the exposure is that of Media's Download of a pasted link. An
+  footage Download hands that checked link to yt-dlp or gallery-dl, held as Media's Download
+  of a pasted link is: the link is shown before the press, and the answer never goes back to
+  the file's author. An
   imported workbook is bounded on its
   compressed bytes and on the size its own directory declares once unzipped. An
   added map layer is the second untrusted archive and the first untrusted XML: a
@@ -692,7 +715,32 @@ stops making sense.
   yes to their size. They are third-party binaries parsed locally (a zip, a
   shapefile, a PMTiles archive, a GeoTIFF), an accepted risk bounded by fixed hosts and readers
   that refuse what they do not know: zip members are written by their stem only,
-  never by their path. A plate's Sentinel-2 cloudless ground reaches EOX's tile
+  never by their path. Landmarks reads an area's map data only on the analyst's press. Its
+  roads seen from space come with it, for a road clue: Meta's ML roads, range-read from one
+  PMTiles archive on `rapideditor.org` by the reader Overture's tiles use; like every map host, it
+  learns which area is read. Whether an app other than Rapid may read that hosting is not settled
+  (§10), an accepted risk (owner's choice, 2026-12-21): **Meta's roads** in the Map data step is on
+  by default and, off, asks that host nothing. Microsoft's road detections are read only from a country converted on the disk.
+  The frame reader Find everything uses from above (IGN's FLAIR land-cover network, Etalab 2.0,
+  98 MB) downloads once on a press from `huggingface.co`, over HTTPS and redirected only to Hugging
+  Face's own hosts, checked against a pinned SHA-256; its PyTorch checkpoint is read by an unpickler
+  that knows four names and refuses any other, written as ONNX and run by OpenCV, nothing else kept. An
+  OpenStreetMap country pack comes from Geofabrik (`download.geofabrik.de`): its list and
+  sizes are read on a press, each pack downloads on a press of its own with its size said
+  first, is checked against Geofabrik's checksum, and is parsed locally by a reader that
+  refuses a block it does not know. The list and each checksum are read over HTTPS only;
+  Geofabrik sends a pack itself over plain HTTP from its own redirect, and the checksum
+  vouches for its bytes. Packs are kept under the workspace's cache, held under a budget
+  at opening and deleted on a press. Landmarks also runs the Overpass QL and the regex filters
+  the analyst pastes or writes, locally, over the map already loaded. That is an accepted risk,
+  bounded by these caps:
+  - a query: 50,000 characters and 500 statements once shortcuts are expanded;
+  - a run: one at a time, 60 s and 30M steps, stoppable between steps;
+  - memory: about 0.7 GB beyond the loaded map;
+  - a regex: no repetition nested in a repetition or over alternatives, at most two of varying
+    length, counts up to 100, patterns up to 200 characters.
+  A single regex match or array step can't be interrupted; the caps keep each one short.
+  A plate's Sentinel-2 cloudless ground reaches EOX's tile
   server (`tiles.maps.eox.at`) only once the analyst picks it, through the same proxy
   as every basemap; the years it offers and their licences are answered by the app. Remote images embedded in a
   Notebook note contact their host whenever the note opens; Notebook warns
@@ -717,7 +765,12 @@ stops making sense.
   (https, no credentials, no `?` or `#`, 300 characters) before it is printed in the
   head; the folder is written beside the notes, swapped in by renames, and nothing is
   sent anywhere from the app. Once published it is public, which the app and the folder's
-  how-to both say. A page holding a map is the one page whose policy reaches past the
+  how-to both say. A library exported for reading (`engine/libraryexport.py`) is such pages
+  sharing one folder, zipped, under the same policy, with no live map and nothing counted, its
+  search's words a script of its own since a page read from the disk fetches nothing; its pages
+  link to one another by names drawn from the notes' titles, never a record's id. Accepted risk
+  (2026-12-20): opened from the disk, `'self'` covers every local file the browser lets a page
+  read, not the folder alone; the pages name only their own files and nothing reaches the network. A page holding a map is the one page whose policy reaches past the
   folder, to OpenFreeMap's one host (`tiles.openfreemap.org`, `connect-src` and `img-src`)
   for its live map's style (its dark one for a map whose base is dark), tiles, glyphs and
   sprites: the readers' browsers reach it when
@@ -783,6 +836,12 @@ stops making sense.
   stages a decrypted ZIP inside the incoming case directory. Imports validate
   declared and actual sizes, reserve filesystem headroom and warn above 10 GiB;
   downloads and generated files still have no app quota.
+- **Plugins** (`plugins.py`, `pluginsign.py`) run with the app's rights, and only when
+  signed by a key in `pluginsign.TRUSTED_KEYS` (`scripts/sign_plugin.py`, the private key
+  kept off GitHub): a file changed since signing refuses one, its Python runs from the
+  checked bytes, and nothing runs until Settings › Plugins switches it on. Accepted risks:
+  a signed plugin is trusted whole; Azimut being AGPL, a fork can drop the check, so the
+  signature protects users and is not DRM. Details in [PROGRAMS.md](PROGRAMS.md#plugins).
 - **A map in a note** (`api/notemaps.py`, `engine/notes_maps.py`) fetches the same imagery
   tiles a capture does, once, on the press that puts it, to file its ground and its
   close-ups as captures of the case. The HTML page and the PDF made from the note never
@@ -796,3 +855,8 @@ stops making sense.
 - Déjà Vu community index: needs infrastructure and moderation; out of scope
   until v5.
 - Name/handle availability: GitHub org/repo `azimut`, x.com handle, domain.
+- May a public app run the analyst's own Claude Code on their plan, as the chat
+  in the tab would? Claude Code's terms let a user sign in to the unmodified
+  binary and ask products to use API keys; ask Anthropic before it ships.
+- Meta's ML roads: may an app other than Rapid range-read the archive `rapideditor.org` hosts? Asked
+  `osm@meta.com` on 2026-12-21.

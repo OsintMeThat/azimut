@@ -36,6 +36,10 @@ describe('the words an imported geolocation is shown with', () => {
     expect(fromLine([{ tool: 'ubi', authors: ['a', 'b', 'c'] }])).toBe('From ubi · a +2');
     expect(fromLine([{ tool: 'ubi', authors: [] }, { tool: 'x', authors: [] }])).toBe('From ubi · 2 geolocations');
     expect(fromLine([])).toBe('');
+    // a tool signing with its own name says it once, in the author's casing
+    expect(fromLine([{ tool: 'scout', authors: ['Scout'] }])).toBe('From Scout');
+    expect(fromLine([{ tool: 'scout', authors: ['Scout', 'analyst_a'] }])).toBe('From Scout · analyst_a');
+    expect(fromLine([{ tool: '', authors: ['Scout'] }])).toBe('From another tool · Scout');
   });
 
   it('names an imported lead by its role and its name, with how wide its place is', () => {

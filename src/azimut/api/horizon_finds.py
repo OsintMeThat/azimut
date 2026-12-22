@@ -11,14 +11,16 @@ Trash.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi import Path as PathParam
 from pydantic import BaseModel, Field, model_validator
 
 from .. import layout
 from ..engine import artifacts as artifact_engine
-from ..engine import finder, horizon, horizon_finds, skymatch, terrain, workqueue
+from .. import jobs
+from ..engine import finder, horizon, horizon_finds, skymatch, skyrank, terrain, workqueue
 from ..workspace import CaseError
 from .cases import delete_by_path, get_case
 from .horizon import HEIGHT_LIMITS, MARK_FAR_MAX, MATCH_PLANE_MAX, MATCH_POINTS_MAX, SKYLINE_CUTS, MarksIn
@@ -353,11 +355,9 @@ def cancel_sight(check: str) -> dict[str, Any]:
     return horizon_finds.stop_sight(check)
 
 
-class TryIn(BaseModel):
-    """A trace tried from one point of the map, as a search would score it there: what a search
-    asks, the area aside."""
+class TrialIn(BaseModel):
+    """A trace as a search would score it at a point: what a search asks, the area aside."""
 
-    at: LatLon
     photo: PhotoIn | None = None
     trace: TraceIn
     who: WhoIn = Field(default_factory=WhoIn)
@@ -371,10 +371,16 @@ class TryIn(BaseModel):
     hints: dict[str, Any] | None = None
 
     @model_validator(mode="after")
-    def _sane(self) -> TryIn:
+    def _sane(self) -> TrialIn:
         if self.reach is not None and self.reach not in {int(c) for c in SKYLINE_CUTS}:
             raise ValueError("a reach is one the panorama keeps its skyline at")
         return self
+
+
+class TryIn(TrialIn):
+    """A trace tried from one point of the map."""
+
+    at: LatLon
 
 
 @router.post("/cases/{case_id}/horizon/finds/try")
@@ -520,3 +526,92 @@ def delete_find(case_id: str, name: str) -> dict[str, Any]:
         if not result["deleted"]:
             artifact_engine.delete(case, {"type": horizon_finds.TYPE, "attrs": {"spec": rel}})
     return result
+
+
+# -- places given, ranked by the trace ---------------------------------------------------------
+
+RANK_JOB = "skyline-rank"
+RankId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
+
+
+#: With the sun said, the places stand within this many km of one another: the sun is read at their middle,
+#: where a few degrees of azimuth across them is well inside the quarter turn a side of it covers.
+SUN_SPAN_KM = 300.0
+
+
+class RankIn(TrialIn):
+    """The trace tried at each of the places given, as `finds/try` tries it at one, and with `around_m` at a
+    few spots that far about each. `speed` as a search's; `download` lets the rank fetch the terrain the disk
+    lacks."""
+
+    points: list[tuple[Annotated[float, Field(ge=-terrain.MAX_LAT, le=terrain.MAX_LAT, allow_inf_nan=False)],
+                       Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]]] = Field(
+        min_length=1, max_length=skyrank.POINTS_MAX)
+    around_m: float = Field(default=0.0, ge=0.0, le=skyrank.AROUND_MAX_M, allow_inf_nan=False)
+    speed: Literal["gentle", "fast", "fastest"] = "fast"
+    download: bool = False
+
+    @model_validator(mode="after")
+    def _sun_near(self) -> RankIn:
+        if self.sun is not None:
+            widest = max(terrain.distance(*a, *b) for a in self.points for b in self.points)
+            if widest > SUN_SPAN_KM * 1000:
+                raise ValueError(f"with the sun said, the places stand within {SUN_SPAN_KM:.0f} km of one another")
+        return self
+
+    def asked(self) -> dict[str, Any]:
+        return self.model_dump(exclude={"points", "around_m", "download"})
+
+    def places(self) -> list[tuple[float, float]]:
+        return [(float(lat), float(lon)) for lat, lon in self.points]
+
+
+@router.post("/cases/{case_id}/horizon/finds/rank/estimate")
+def rank_estimate(case_id: str, body: RankIn) -> dict[str, Any]:
+    """What a rank would read, from the disk alone: the heights it tries, the terrain tiles and how many are on
+    the disk, what fetching the rest weighs and from where, and about how long it takes."""
+    return skyrank.estimate(get_case(case_id), body.asked(), body.places(), body.around_m)
+
+
+@router.post("/cases/{case_id}/horizon/finds/rank")
+def rank_points(case_id: str, body: RankIn) -> dict[str, Any]:
+    """Start ranking the places given by how much of the trace the relief seen from each explains: a job, one
+    at a time, followed with `GET .../rank/{id}`. Nothing is kept in the case."""
+    case = get_case(case_id)
+    ask, points = body.asked(), body.places()
+
+    def work(set_progress: Any, stopping: Any) -> dict[str, Any]:
+        return skyrank.rank(case, ask, points, body.around_m, set_progress, stopping, body.download)
+
+    try:
+        job_id = jobs.start_heavy(RANK_JOB, "a skyline rank", work)
+    except jobs.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _RANKS[job_id] = case.id
+    return {"id": job_id, "status": "running"}
+
+
+#: Which case each rank was asked in: one case's rank is not read through another.
+_RANKS: dict[str, str] = {}
+
+
+def _rank(case_id: str, rank: str) -> dict[str, Any]:
+    case = get_case(case_id)
+    said = jobs.told(rank, RANK_JOB) if _RANKS.get(rank) == case.id else None
+    if said is None:
+        raise HTTPException(status_code=404, detail="No rank of this case under that id.")
+    return said
+
+
+@router.get("/cases/{case_id}/horizon/finds/rank/{rank}")
+def rank_state(case_id: str, rank: RankId) -> dict[str, Any]:
+    """How a rank stands: `{id, status, progress, message?}`, and once done `places` best first, `unread`."""
+    return _rank(case_id, rank)
+
+
+@router.post("/cases/{case_id}/horizon/finds/rank/{rank}/cancel")
+def rank_cancel(case_id: str, rank: RankId) -> dict[str, Any]:
+    """Stop a rank between two places."""
+    _rank(case_id, rank)
+    jobs.cancel(rank)
+    return _rank(case_id, rank)

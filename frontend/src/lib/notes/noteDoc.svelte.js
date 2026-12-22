@@ -188,9 +188,56 @@ export async function takeBack(doc) {
   await load(doc);
 }
 
+/** How long a burst of a program's writes is gathered, and the longest a note waits for its end. */
+export const REREAD_GATHER_MS = 250;
+export const REREAD_WAIT_MS = 1000;
+/** The cases a program is writing to: since when, the timer, and whether it wrote since the read. */
+const rereads = new Map();
+
+/**
+ * `rereadOpenNotes` at a program's first write, since a word typed on the old text would
+ * write over the new one, then once for the rest of its burst: it tells of each write.
+ */
+export function rereadOpenNotesSoon(caseId) {
+  const burst = rereads.get(caseId);
+  if (burst) clearTimeout(burst.timer);
+  else void rereadOpenNotes(caseId);
+  const first = burst?.first ?? Date.now();
+  const wait = Math.max(0, Math.min(REREAD_GATHER_MS, first + REREAD_WAIT_MS - Date.now()));
+  const timer = setTimeout(() => {
+    rereads.delete(caseId);
+    if (burst) void rereadOpenNotes(caseId);
+  }, wait);
+  rereads.set(caseId, { first, timer });
+}
+
+/**
+ * Read again the notes of a case open here, once a program has written to it: shown as they
+ * now are, so the next word typed does not put the old text back. A note being typed in, or
+ * held by another tab, keeps what it shows.
+ */
+export async function rereadOpenNotes(caseId) {
+  await Promise.all([...open.values()].map(async (doc) => {
+    const state = internals.get(doc);
+    const idle = () => doc.loaded && doc.saved && !doc.saving && !doc.elsewhere && !state.waiting;
+    if (doc.caseId !== caseId || !idle()) return;
+    const edits = state.edits;
+    // answers can come back in another order: only the last one asked for is shown
+    const asked = (state.reread = (state.reread ?? 0) + 1);
+    try {
+      const read = await api.get(noteEndpoint(doc.caseId, doc.noteId));
+      if (idle() && state.edits === edits && state.reread === asked) adoptSaved(doc, read.text ?? '');
+    } catch { /* a note deleted meanwhile: the case read again says so */ }
+  }));
+}
+
 /** Text the server has just written (a task ticked from outside), shown without writing it again. */
 export function adoptSaved(doc, text) {
-  if (!internals.get(doc) || text === doc.text) return;
+  const state = internals.get(doc);
+  if (!state) return;
+  // a read asked for before this one is older than it
+  state.reread = (state.reread ?? 0) + 1;
+  if (text === doc.text) return;
   doc.text = text;
   doc.revision += 1;
 }
@@ -231,5 +278,7 @@ export function resetOpenNotes() {
     clearTimeout(state?.timer);
     state?.tabs.close();
   }
+  for (const { timer } of rereads.values()) clearTimeout(timer);
+  rereads.clear();
   open.clear();
 }

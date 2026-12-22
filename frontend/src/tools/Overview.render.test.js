@@ -99,7 +99,8 @@ const leaveAnalysisView = vi.fn();
 vi.mock('../lib/analysisSearch.svelte.js', () => ({ setAnalysisFilter, leaveAnalysisView }));
 
 const openEntity = vi.fn();
-vi.mock('../lib/navigate.js', () => ({ openEntity, openGuide: vi.fn(), openTour: vi.fn(), openWhatsNew: vi.fn() }));
+const openNotebookHome = vi.fn();
+vi.mock('../lib/navigate.js', () => ({ openEntity, openNotebookHome, openGuide: vi.fn(), openTour: vi.fn(), openWhatsNew: vi.fn() }));
 const openExampleCase = vi.fn(async () => true);
 vi.mock('../lib/exampleCase.js', async (importOriginal) => ({ ...(await importOriginal()), openExampleCase }));
 
@@ -200,6 +201,13 @@ describe('with a case open', () => {
     expect(asked.filter((url) => !url.startsWith('/api/cases/'))).toEqual([
       '/api/satellite/providers',
     ]);
+  });
+
+  it('opens the case\'s notes from its header', async () => {
+    await open();
+    const notes = [...target.querySelectorAll('.head button')].find((one) => one.textContent.trim() === 'Notes');
+    notes.click();
+    expect(openNotebookHome).toHaveBeenCalledOnce();
   });
 
   it('stops being a control where the answer is nothing', async () => {

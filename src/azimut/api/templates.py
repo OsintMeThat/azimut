@@ -101,16 +101,57 @@ class ProofSignatureText(CanonicalModel):
 
 
 class ProofAzimutMark(CanonicalModel):
-    """The Azimut mark in a corner of the proof: the logo and the name, or either alone."""
+    """The Azimut mark on the proof: the logo and the name, or either alone.
+
+    It sits in a corner, or where it was dragged (`xRatio`, `yRatio`, a share of the
+    room it has). Neither the place nor `outline`, the strength of the line round it,
+    is written until it is set.
+    """
 
     anchor: Literal["tl", "tr", "bl", "br"] = "br"
     show: Literal["both", "logo", "name"] = "both"
     size: Annotated[FiniteFloat, Field(ge=12, le=300)] = 28
+    xRatio: Ratio | None = None
+    yRatio: Ratio | None = None
+    outline: Ratio | None = None
+
+    @model_serializer(mode="wrap")
+    def _unset_stays_unwritten(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {key: value for key, value in dict(handler(self)).items() if value is not None}
+
+
+#: How many watermarks a style holds (frontend `lib/proofWatermark.js` WATERMARK_MAX).
+WATERMARK_MAX = 50
+
+
+class ProofWatermark(CanonicalModel):
+    """Words or the analyst's logo over the proof, repeated across it or laid once.
+
+    The bounds are the frontend's (`lib/proofWatermark.js`); `x` and `y` place the
+    centre of one laid once, as a share of the page.
+    """
+
+    id: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
+    kind: Literal["text", "logo"] = "text"
+    text: str = Field(default="", max_length=80)
+    color: Color = "#ffffff"
+    opacity: Annotated[FiniteFloat, Field(ge=0.05, le=1)] = 0.25
+    size: Annotated[FiniteFloat, Field(ge=10, le=400)] = 48
+    angle: Annotated[FiniteFloat, Field(ge=-90, le=90)] = -30
+    tile: StrictBool = True
+    spacing: Annotated[FiniteFloat, Field(ge=0.3, le=6)] = 2
+    x: Ratio = 0.5
+    y: Ratio = 0.5
+
+    @field_validator("color")
+    @classmethod
+    def normalize_color(cls, color: str) -> str:
+        return color.lower()
 
 
 #: Keys a style stored before them never had. Unset, the template says nothing about
 #: them, and they stay unwritten, so a style saved again reads back as it was written.
-UNSTATED_WHEN_NONE = ("sceneBadge", "footerCredits", "azimutMark")
+UNSTATED_WHEN_NONE = ("sceneBadge", "footerCredits", "azimutMark", "watermarks")
 
 
 class ProofTemplateData(CanonicalModel):
@@ -147,6 +188,9 @@ class ProofTemplateData(CanonicalModel):
     footerCredits: StrictBool | None = None
     # The Azimut mark beside the signature. None draws none.
     azimutMark: ProofAzimutMark | None = None
+    # The watermarks over the page. None leaves each proof its own; a list, empty
+    # included, is what the style lays on a proof.
+    watermarks: list[ProofWatermark] | None = Field(default=None, max_length=WATERMARK_MAX)
     palette: list[Color] = Field(
         default_factory=lambda: [
             "#ff5252",

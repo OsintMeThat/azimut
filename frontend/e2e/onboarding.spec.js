@@ -115,3 +115,26 @@ test('a version’s pages play, say Azimut is free, and end on the tip and the `
   await expect(card(page).locator('.tiles li')).toHaveCount(9);
   await expect(page.locator('.onboarding .lit')).toBeVisible();
 });
+
+test('a version drawn as scenes keeps its words and buttons in a low window, and Tab reaches its links', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 560 });
+  await installAppFixture(page, { settings: { version: '0.3.5', whats_new_seen: '0.3.4' } });
+  await page.goto('/#overview');
+
+  const dots = card(page).locator('.dots button');
+  const pages = await dots.count();
+  for (let i = 0; i < pages; i += 1) {
+    await dots.nth(i).click();
+    await expect(card(page).locator('footer .btn-primary')).toBeInViewport({ ratio: 1 });
+    expect(await card(page).locator('.body').evaluate((body) => body.scrollHeight - body.clientHeight)).toBeLessThanOrEqual(0);
+  }
+
+  await dots.nth(1).click();
+  const reached = [];
+  for (let i = 0; i < 12; i += 1) {
+    await page.keyboard.press('Tab');
+    reached.push(await page.evaluate(() => document.activeElement?.closest('.onboarding a')?.getAttribute('href')));
+  }
+  expect(reached).toContain('https://osintmethat.com/azimut/#scout');
+  expect(reached).toContain('https://osintmethat.com/azimut/#full-scout');
+});

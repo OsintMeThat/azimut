@@ -61,6 +61,16 @@ describe('showing a step in the app', () => {
     expect(uiState.settingsTab).toBe('website');
   });
 
+  it('lets go of a control still being looked for when it is put out', async () => {
+    const lit = showInApp(STEP);
+    stopPointing();
+    control('sat.place');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await lit).toBeNull();
+    expect(pointing.at).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   it('lights the control once the tool has drawn it, by the name the step gives it', async () => {
     const lit = showInApp(STEP);
     await vi.advanceTimersByTimeAsync(500);

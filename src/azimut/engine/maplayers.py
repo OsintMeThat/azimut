@@ -68,6 +68,7 @@ from xml.etree.ElementTree import Element
 
 from .. import layout
 from ..workspace import write_text_atomic
+from . import reach
 from .tiles import USER_AGENT
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -196,6 +197,8 @@ _SUFFIXES = {
 }
 
 _ZIP_MAGIC = b"PK\x03\x04"
+#: The name of each element a file opens, without its prefix.
+_XML_ELEMENT = re.compile(rb"<(?:[\w.-]+:)?([a-zA-Z]+)")
 
 
 def sniff(data: bytes, filename: str = "") -> str:
@@ -206,10 +209,11 @@ def sniff(data: bytes, filename: str = "") -> str:
     if head[:1] in (b"{", b"["):
         return "geojson"
     if head[:1] == b"<":
-        lowered = head.lower()
-        if b"<gpx" in lowered:
+        # an element may carry a prefix: 0.3.4 could write a layer as `<ns0:kml>`
+        named = {name.lower() for name in _XML_ELEMENT.findall(head)}
+        if b"gpx" in named:
             return "gpx"
-        if b"<kml" in lowered or b"<placemark" in lowered or b"<document" in lowered:
+        if named & {b"kml", b"placemark", b"document"}:
             return "kml"
         raise LayerError("this XML file is neither KML nor GPX")
     suffix = _SUFFIXES.get(_suffix(filename))
@@ -1308,16 +1312,19 @@ def _gpx_point(element: Element) -> list[float] | None:
 
 
 def icon_images(
-    descriptors: dict[str, dict[str, Any]], *, source: bytes = b"", web: bool = True
+    descriptors: dict[str, dict[str, Any]], *, source: bytes = b"", web: bool = True, given: str = ""
 ) -> dict[str, bytes]:
     """key → the PNG to store for it, skipping every one that could not be made.
 
     `source` is the original bytes, which is how a KMZ's own icons are found: its
     hrefs name members of the archive the layer was read from. `web` false reads
-    only those, and asks no other host for anything.
+    only those, and asks no other host for anything. `given` is the address the layer
+    was read at: only one on the analyst's own network names icons on it. A file, which
+    anybody may have written, names none there.
     """
     if not descriptors:
         return {}
+    trail = reach.Trail(given)
     archive = _icon_archive(source)
     out: dict[str, bytes] = {}
     total = 0
@@ -1328,8 +1335,10 @@ def icon_images(
             if _on_the_web(descriptor):
                 if not web or fetched >= MAX_FETCHED_ICONS:
                     continue
+                if not trail.allows(str(descriptor["href"])):
+                    continue
                 fetched += 1
-            raw = _icon_bytes(descriptor, archive)
+            raw = _icon_bytes(descriptor, archive, trail)
             if not raw:
                 continue
             png = _compose_icon(raw, descriptor)
@@ -1360,12 +1369,12 @@ def _on_the_web(descriptor: dict[str, Any]) -> bool:
 
 
 def _icon_bytes(
-    descriptor: dict[str, Any], archive: zipfile.ZipFile | None
+    descriptor: dict[str, Any], archive: zipfile.ZipFile | None, trail: reach.Trail
 ) -> bytes:
     """The image a descriptor points at: out of the archive, or off the web."""
     href = str(descriptor.get("href") or "")
     if _on_the_web(descriptor):
-        return _fetch_icon(href)
+        return _fetch_icon(href, trail)
     return _zipped_icon(archive, href) if archive is not None else b""
 
 
@@ -1393,16 +1402,13 @@ def _zipped_icon(archive: zipfile.ZipFile, href: str) -> bytes:
     return b""
 
 
-def _fetch_icon(href: str) -> bytes:
+def _fetch_icon(href: str, trail: reach.Trail) -> bytes:
     """One image off the web, bounded, and never a reason to refuse the layer."""
     try:
-        with httpx.stream(
-            "GET",
-            href,
-            timeout=ICON_TIMEOUT,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as response:
+        with (
+            trail.client(timeout=ICON_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
+            client.stream("GET", href) as response,
+        ):
             response.raise_for_status()
             declared = response.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > MAX_ICON_BYTES:
@@ -1415,7 +1421,7 @@ def _fetch_icon(href: str) -> bytes:
                     return b""
                 chunks.append(chunk)
             return b"".join(chunks)
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, reach.LocalAddress, ValueError):
         return b""
 
 
@@ -1738,7 +1744,7 @@ def _free_name(case: "Case", title: str) -> str:
 
 
 def _pictograms(
-    parsed: dict[str, Any], data: bytes, *, icons: bool, web: bool = True
+    parsed: dict[str, Any], data: bytes, *, icons: bool, web: bool = True, given: str = ""
 ) -> dict[str, bytes]:
     """The source's own pictograms, composed: the one place `icons` decides anything.
 
@@ -1746,7 +1752,7 @@ def _pictograms(
     the app's own shapes. This is the half that may reach the network, so it runs
     before the case is locked rather than while it is.
     """
-    return icon_images(parsed["icons"] if icons else {}, source=data, web=web)
+    return icon_images(parsed["icons"] if icons else {}, source=data, web=web, given=given)
 
 
 def _kept_web_icons(case: "Case", name: str, parsed: dict[str, Any]) -> dict[str, bytes]:
@@ -2070,7 +2076,7 @@ def add_source(
     """
     summary = parsed["summary"]
     live = {entry["name"] for entry in summary["categories"]}
-    images = _pictograms(parsed, data, icons=bool(icons))
+    images = _pictograms(parsed, data, icons=bool(icons), given=str(source.get("url") or ""))
     with case.lock:
         name = _free_name(case, title or summary["title"])
         spec: dict[str, Any] = {
@@ -2390,17 +2396,14 @@ def download(
     """One bounded request: a GET, or a POST of `body` as JSON.
 
     The size is checked against the declared length before a byte is read and
-    again as the bytes arrive, since a server is free to lie about either.
+    again as the bytes arrive, since a server is free to lie about either. A source on
+    the internet is not followed onto this computer or its network (`reach.py`).
     """
     try:
-        with httpx.stream(
-            "GET" if body is None else "POST",
-            address,
-            json=body,
-            timeout=FETCH_TIMEOUT,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as response:
+        with (
+            reach.Trail(address).client(timeout=FETCH_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
+            client.stream("GET" if body is None else "POST", address, json=body) as response,
+        ):
             response.raise_for_status()
             declared = response.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > limit:
@@ -2419,6 +2422,8 @@ def download(
             return b"".join(chunks), name
     except httpx.HTTPStatusError as exc:
         raise LayerFetchError(_status_reason(exc, address)) from exc
+    except reach.LocalAddress as exc:
+        raise LayerFetchError(str(exc)) from exc
     except httpx.HTTPError as exc:
         raise LayerFetchError(f"could not reach that source: {exc}") from exc
 

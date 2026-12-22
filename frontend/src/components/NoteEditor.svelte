@@ -88,6 +88,7 @@
   import Modal from './Modal.svelte';
   import SearchInput from './SearchInput.svelte';
   import { openInsertMenu } from '../lib/notes/liveMarkdown.js';
+  import { findIn } from '../lib/notes/find.js';
 
   let {
     doc,
@@ -372,6 +373,20 @@
   const api_ = {
     insert: (text, options) => arrive(text, options),
     jump: (line, options) => view && jumpToLine(view, line, options),
+    /** Every place the words stand in the note, accents and case aside (`lib/notes/find.js`): Ctrl+F. */
+    findAll: (words) => (view ? findIn(view.state.doc.toString(), words) : []),
+    /** A stretch selected and brought to the middle of the view, as a search shows what it found. */
+    reveal: (from, to) => {
+      if (!view) return;
+      const end = view.state.doc.length;
+      view.dispatch({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) }, effects: EditorView.scrollIntoView(Math.min(from, end), { y: 'center' }) });
+    },
+    /** The line at the top of what shows, counted from 0, `below` pixels down: where Read opens the page. */
+    topLine: (below = 0) => {
+      if (!view) return 0;
+      const block = view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop + below));
+      return view.state.doc.lineAt(Math.min(block.from, view.state.doc.length)).number - 1;
+    },
     /** Size, place or caption a picture from the Page pane: its line there, what it shows, `{ width }`, `{ align }` or `{ caption }`. */
     resize: (line, ref, changes) => Boolean(view && !readOnly && resizePicture(view, line, ref, changes)),
     focus: () => view?.focus(),
@@ -628,6 +643,7 @@
     <button type="button" class="tb em" title="Italic (Ctrl+I)" aria-label="Italic" disabled={readOnly} onclick={() => wrap('*')}>I</button>
     <span class="rule" role="presentation"></span>
     <button type="button" class="tb" title="Bulleted list" aria-label="Bulleted list" disabled={readOnly} onclick={() => prefix('- ')}><Icon name="list" size={14} /></button>
+    <button type="button" class="tb" title="Numbered list" aria-label="Numbered list" disabled={readOnly} onclick={() => prefix('1. ')}><Icon name="numbered" size={14} /></button>
     <button type="button" class="tb" title="To-do" aria-label="To-do" disabled={readOnly} onclick={() => prefix('- [ ] ')}><Icon name="check" size={14} /></button>
     <button type="button" class="tb" title="Callout: confirmed, unverified, lead…" aria-label="Callout" aria-haspopup="menu"
       disabled={readOnly} onclick={(event) => (calloutAnchor = calloutAnchor ? null : event.currentTarget)}><Icon name="quote" size={14} /></button>

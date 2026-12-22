@@ -525,3 +525,44 @@
 .under-globe .maplibregl-popup {
   pointer-events: auto;
 }
+
+/* What a plugin points at on the map (lib/plugins/marks.js): the accent, with a dark
+   edge that holds on light imagery, the size of a button at every zoom. No press is
+   taken, so the map under the mark works as it did. */
+.plugin-mark {
+  pointer-events: none;
+}
+.plugin-mark-point {
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #fff;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 1px 5px rgba(0, 0, 0, 0.5);
+}
+.plugin-mark-ring {
+  border-radius: 50%;
+  border: 3px solid var(--accent);
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+/* its word, beside it rather than over the ground it names */
+.plugin-mark-label {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 7px;
+  border-radius: var(--r-sm, 4px);
+  background: rgba(16, 16, 16, 0.8);
+  color: #fff;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* a box's word sits on its top left corner, outside it */
+.plugin-mark-corner .plugin-mark-label {
+  left: 0;
+  top: auto;
+  bottom: 3px;
+  transform: none;
+}

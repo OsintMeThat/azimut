@@ -5,11 +5,13 @@
    * A menu rather than a panel or a modal: it opens beside the map and leaves it
    * in view, so a layer switched on is seen arriving. A click outside, Escape or
    * the browser's Back closes it, as they close any overlay. The headings folded
-   * in it stay folded the next time it opens.
+   * in it stay folded the next time it opens. It reaches no lower than the window
+   * or the map it opens in, so its last rows can always be scrolled to.
    */
   import Icon from './Icon.svelte';
   import LayerList from './LayerList.svelte';
   import { isTopOverlay, joinOverlays } from '../lib/overlayStack.js';
+  import { fitBelow } from '../lib/menuRoom.js';
 
   let {
     /** What `LayerList` lists: the catalogue's rows and the case's own layers. */
@@ -68,7 +70,7 @@
     {#if count}<span class="count">{count}</span>{/if}
   </button>
   {#if open}
-    <div class="menu card" class:right={align === 'right'} role="dialog" aria-label="Layers">
+    <div class="menu card" class:right={align === 'right'} role="dialog" aria-label="Layers" use:fitBelow>
       {@render header?.()}
       <LayerList {rows} {added} {ontoggleadded} {onmanage} {oneditadded} {onnewpersonal} {ondownloadadded} bind:folded />
     </div>

@@ -158,9 +158,11 @@ test('a dropped OSA package lands the analyst on its scene in Inspect, their pro
   const shot = theirs.getByRole('button', { name: 'Open their proof picture' });
   await expect(shot.locator('img')).toBeVisible();
   await shot.click();
-  await expect(page.locator(`.viewer img[src$="${PICTURE.split('/').pop()}"]`)).toBeVisible();
+  // Inspect's own pane is a .viewer too: the picture over it is what comes and goes
+  const large = page.locator(`.viewer img[src$="${PICTURE.split('/').pop()}"]`);
+  await expect(large).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(large).toHaveCount(0);
 
   // the To-do says where its geolocation comes from
   const sidebar = page.locator('aside.sidebar');

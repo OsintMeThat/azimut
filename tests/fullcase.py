@@ -87,6 +87,8 @@ class FullCase:
     horizon_thumb: str = ""  # its preview, which travels with it
     horizon_find: str = ""  # a search for where the photo was taken, run to its end
     horizon_work: str = ""  # the work on Horizon's bench, kept so a reload brings it back
+    landmark_search: str = ""  # a Landmarks search: the photo's clues, its area, the best places
+    library: str = ""  # a library: the note shelved by hand, and a shelf following its folder
     map_plate: str = ""  # a page laid out round a map of the case
     map_plate_thumb: str = ""  # its preview, which travels with it
     map_plate_figure: str = ""  # a page of it filed in the case for a note: media that names its plate
@@ -182,6 +184,7 @@ def build_full_case(
     client, name: str = "Full case", *, subject_changes: bool = True, personal_layers: bool = True,
     horizon_find: bool = True,
     published_proof: bool = True,
+    landmark_search: bool = True,
 ) -> FullCase:
     """Fill one case through every tool that files an artifact.
 
@@ -192,6 +195,11 @@ def build_full_case(
 
     case_id = client.post("/api/cases", json={"name": name}).json()["id"]
     full = FullCase(case_id=case_id)
+
+    # A plugin's own folder in the case: no entity owns it, and the bundle leaves it behind.
+    from azimut import plugins
+
+    (plugins.PluginHost("scout").case_dir(case_id) / "memory.md").write_text("Seen: a ridge.\n", encoding="utf-8")
 
     # Checklists are manifest metadata, with no graph entity or owned files.
     response = client.put(f"/api/cases/{case_id}/todos", json={
@@ -403,6 +411,10 @@ def build_full_case(
     assert bench.status_code == 200, bench.text
     full.horizon_work = ".horizon/.work.json"
 
+    # A Landmarks search kept with its clues and its best places: saved, so no map data is loaded.
+    if landmark_search:
+        _add_landmark_search(client, case_id, full)
+
     # A map plate: one map, its legend and a title. Drawn by the browser; only the layout is kept.
     plate = client.post(
         f"/api/cases/{case_id}/map-plates",
@@ -612,6 +624,18 @@ def build_full_case(
               "author": "Guest Writer", "author_image": photo_entity["id"]},
     )
     assert look.status_code == 200, look.text
+    # a library shelving the note by hand, and a shelf following the note's folder
+    library = client.post(
+        f"/api/cases/{case_id}/libraries",
+        json={"title": "For the team", "description": "What the team reads first.", "shelves": [
+            {"id": "start", "name": "Start here", "notes": [full.note_id]},
+            {"id": "sources", "name": "Sources", "colour": "#3fb6a8", "follows": "Sources/Telegram"},
+        ]},
+    )
+    assert library.status_code == 200, library.text
+    from azimut.workspace import Case
+
+    full.library = Case.open(case_id).get_entity(library.json()["id"])["attrs"]["spec"]
     case_look = client.put(f"/api/cases/{case_id}/notes/case/look", json={"style": "journal"})
     assert case_look.status_code == 200, case_look.text
     # a public HTML edition of it: the note keeps the text it printed, for What changed
@@ -1016,3 +1040,25 @@ def _add_horizon_find(client, case_id: str, full: FullCase) -> None:
         terrain.tile = fetch
         terrain.forget_decoded()
     full.horizon_find = f".horizon/finds/{searched.json()['name']}.json"
+
+
+def _add_landmark_search(client, case_id: str, full: FullCase) -> None:
+    """A Landmarks search on the photo, kept with two clues, its area and its best places."""
+    saved = client.put(
+        f"/api/cases/{case_id}/landmarks/Harbour landmarks",
+        json={
+            "picture": {"path": full.photo, "kind": "image", "title": "photo"},
+            "lens": {"zoom": ["normal"], "fov": {"min": 50, "max": 85}},
+            "clues": [
+                {"id": "c1", "kind": "worship", "bearing": -12.5, "band": "mid", "click": {"u": 0.42, "v": 0.71}},
+                {"id": "c2", "kind": "road", "side": "left", "band": "near",
+                 "shape": {"kind": "line", "points": [[-40, 10], [-60, 200]]}},
+            ],
+            "area": [[48.85, 2.29], [48.85, 2.31], [48.87, 2.31], [48.87, 2.29]],
+            "summary": {"of": 2, "best": 2, "spots": [
+                {"lat": 48.86, "lon": 2.30, "heading": 212, "matched": 2, "of": 2},
+            ]},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    full.landmark_search = layout.landmark_search_rel(saved.json()["name"])

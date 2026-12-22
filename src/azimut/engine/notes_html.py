@@ -81,6 +81,17 @@ same safety, the same budget, counted over the whole folder. A folder given `Liv
 also carries MapLibre and the reader's live part (`reader.live.js`, `reader.live.css`),
 which turn its maps into live ones once the page is read online, under the wider policy
 that page alone is given.
+
+**Links to notes.** A mention of a note (`[[entity:<note>|words]]`) is its words, unless the
+caller says where that note opens (`note_href`): a library's page beside this one, or the app's
+own reading of it. The page then links there, in place, with nothing else of the note: the
+address is the caller's alone, a relative one only, so a public page names a record only where
+the caller wrote one in.
+
+**In a library.** The pages of a library exported for reading (`engine/libraryexport.py`)
+are folders sharing one `assets/`: each page opens with the library's bar (`Folder.bar`), its
+pictures may be lighter (`Folder.side`), and its faces are whole (`Folder.whole_fonts`), so
+one file of each serves every page.
 """
 
 from __future__ import annotations
@@ -102,7 +113,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
-from xml.etree import ElementTree
 
 import defusedxml.ElementTree as SafeTree
 from markdown_it.token import Token
@@ -126,7 +136,7 @@ from . import (
     pdffonts,
 )
 from . import site as site_engine
-from . import thumbnails
+from . import thumbnails, xmlnames
 from . import notes_markdown as md
 from .media import media_kind
 from .notelook import DEFAULT as DEFAULT_LOOK
@@ -292,6 +302,14 @@ class Folder:
     #: Where the web maps the page links to stand on the site it is published to: a link to one
     #: opens its page there (`notelinks.SiteMaps`); None for a folder that is not on a site.
     maps: "notelinks.SiteMaps | None" = None
+    #: What the page opens with, above its own: a library's way back to its cover, where the page
+    #: stands in it and its neighbours. "" for none.
+    bar: str = ""
+    #: The longest side of a picture in the folder: a library exported for screens asks less.
+    side: int = PICTURE_SIDE
+    #: Each face whole rather than cut to the page's own characters, so the pages of a library
+    #: share one file of it.
+    whole_fonts: bool = False
     files: dict[str, bytes] = field(default_factory=dict)
     _named: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -462,6 +480,7 @@ def render(
     changes: str = "",
     earlier: Iterable[dict[str, Any]] = (),
     folder: Folder | None = None,
+    note_href: Callable[[str], str | None] | None = None,
 ) -> RenderedHtml:
     """Lay one note out as an HTML page.
 
@@ -474,6 +493,8 @@ def render(
     analyst wrote about what this edition changed, and ``earlier`` the note's earlier
     editions as its record keeps them; the public ones are listed at the end.
     ``folder`` lays it out for the web, its files in the folder rather than the page.
+    ``note_href`` says where a mention of a note opens, by the note's id: a relative address,
+    or None to keep its words (`_Page._note_link`).
     """
     look = look or DEFAULT_LOOK
     day = date.fromisoformat(look.cover.date) if look.cover.date else (created or datetime.now()).date()
@@ -513,7 +534,8 @@ def render(
         cited.warn(notefill.NO_NAME, empty["name"], md.SETTING)
     # a note with no internal passage has one edition, shareable as it stands: it says public
     page = _Page(case, look=look, theme=theme, cited=cited, diagrams=diagrams or {}, light=light, check=check,
-                 public=public or not passages[0], round_pov=round_pov, day=day, folder=folder, face=face)
+                 public=public or not passages[0], round_pov=round_pov, day=day, folder=folder, face=face,
+                 note_href=note_href)
     source = md.printed_source(shown)
     printed = hashlib.sha256(source.encode("utf-8")).hexdigest()
     document = page.build(title, pieces, blocks, cover=cover, printed=printed, changes=changes, earlier=earlier)
@@ -610,8 +632,12 @@ class _Page:
         day: date,
         folder: Folder | None = None,
         face: str = "",
+        note_href: Callable[[str], str | None] | None = None,
     ) -> None:
         self.case = case
+        self.note_href = note_href
+        #: Whether each record a mention names is a note, read once.
+        self._is_note: dict[str, bool] = {}
         self.look = look
         #: A guest author's picture inlined, for a page with no folder to hold it as a file.
         self.face = face
@@ -914,6 +940,7 @@ class _Page:
             if not paged:
                 # between markers, so Update the site can give it the site's own bar (`engine/site.py`)
                 above = self._way_home(site_engine.marked_bar)
+            above = self.folder.bar + above
         top = (
             f'<!doctype html>\n<html lang="en" dir="auto" data-look="{self.look.style}" data-font="{self.look.font}"'
             f'{tlp}{web} data-edition="{edition}"{accent}>\n<head>\n<meta charset="utf-8">\n'
@@ -1793,6 +1820,10 @@ class _Page:
         number = self.cited.number(self.cited.link_source(href)) if self.cited.annex is not None else 0
         card = _card(number)
         entity = md.ENTITY_HREF.match(href)
+        beside = self._note_link(entity.group(1)) if entity else ""
+        if beside:
+            # a note the caller opens somewhere: there, in place
+            return f'<a class="az-ref az-note" href="{_attr(beside)}"{card}>', "</a>"
         mapped = self._on_site(entity.group(1) if entity else "", href)
         if mapped:
             # a link to a map the site holds: its page there, which the site's lists fold under this one
@@ -1822,6 +1853,26 @@ class _Page:
             # a file of the case: its entry in the sources list
             return f'<a class="az-ref" href="#src-{number}"{card}>', "</a>"
         return '<span class="az-unlinked">', "</span>"
+
+    def _note_link(self, entity_id: str) -> str:
+        """Where a mention of a note opens, as the caller's `note_href` says: a relative address only
+        (no scheme, no host, no leading slash or backslash), so nothing but what it wrote reaches the
+        page; "" for a record that is no note, or one it keeps as words."""
+        if self.note_href is None or self.case is None:
+            return ""
+        if entity_id not in self._is_note:
+            self._is_note[entity_id] = (self.case.get_entity(entity_id) or {}).get("type") == "note"
+        if not self._is_note[entity_id]:
+            return ""
+        href = self.note_href(entity_id) or ""
+        try:
+            parts = urlsplit(href)
+        except ValueError:
+            return ""
+        if (parts.scheme or parts.netloc or href.startswith("/") or "\\" in href
+                or any(ord(char) < 33 for char in href)):
+            return ""
+        return href
 
     def _on_site(self, entity_id: str, href: str) -> str:
         """The address, on the site the page is published to, of the web map a mention names or a
@@ -1984,7 +2035,7 @@ class _Page:
     def _picture(self, path: Path, side: int = PICTURE_SIDE, name: str = "picture") -> tuple[str, tuple[int, int]] | None:
         """A picture of the case as a `data:` address and its size, without its metadata;
         in a folder, the address of its file there, named after ``name``."""
-        made = PICTURES.get(path, PREVIEW_SIDE if self.light else side)
+        made = PICTURES.get(path, PREVIEW_SIDE if self.light else self._side(side))
         if made is None:
             return None
         data, mime, size = made
@@ -2804,8 +2855,12 @@ class _Page:
         return {role: page[face.family] for role, face in (("head", theme.head), ("body", theme.body))
                 if face.family in page}
 
+    def _side(self, side: int) -> int:
+        """The long side a picture is encoded at, at most the folder's own."""
+        return min(side, self.folder.side) if self.folder is not None else side
+
     def _map_picture(self, path: Path, side: int) -> tuple[str, tuple[int, int]] | None:
-        made = PICTURES.get(path, min(side, PREVIEW_SIDE) if self.light else side)
+        made = PICTURES.get(path, min(side, PREVIEW_SIDE) if self.light else self._side(side))
         if made is None:
             return None
         data, mime, size = made
@@ -3316,10 +3371,12 @@ MAX_KEPT_FONTS = 24
 def _font_faces(look: NoteLook, theme: notes_style.Theme, text: str, folder: Folder | None = None) -> str:
     """The `@font-face` rules for the look's typeface, each face cut to the characters
     the page draws and packed as WOFF. None for a plain look with no face chosen, which
-    reads in the reader's own fonts. In a ``folder`` each face is a file of its own."""
+    reads in the reader's own fonts. In a ``folder`` each face is a file of its own, whole
+    when the folder asks (`Folder.whole_fonts`)."""
     if look.style == "plain" and not look.font:
         return ""
-    codes = _subset_codes(text)
+    whole = folder is not None and folder.whole_fonts
+    codes = [] if whole else _subset_codes(text)
     rules: list[str] = []
     for name, family, faces in (("az-body", theme.body_family, ((400, "normal"), (700, "normal"),
                                                                  (400, "italic"), (700, "italic"))),
@@ -3328,7 +3385,7 @@ def _font_faces(look: NoteLook, theme: notes_style.Theme, text: str, folder: Fol
         if not files:
             continue
         for weight, style in faces:
-            woff = _subset(files[(weight, style)], codes)
+            woff = _whole_face(files[(weight, style)]) if whole else _subset(files[(weight, style)], codes)
             if woff is None:
                 continue
             if folder is not None:
@@ -3348,6 +3405,31 @@ def _subset_codes(text: str) -> list[int]:
     drawn = set(text) | set(ALWAYS_DRAWN) | set(_asset("reader.css")) | set(_asset("reader.js"))
     drawn |= {variant for char in list(drawn) for case in (char.upper(), char.lower()) for variant in case}
     return sorted({ord(char) for char in drawn if unicodedata.category(char) not in ("Cc", "Cs", "Co", "Cn")})
+
+
+def _whole_face(filename: str) -> bytes | None:
+    """A face whole, packed as WOFF, kept as a cut one is; None when it cannot be read."""
+    from fontTools.ttLib import TTFont
+
+    key = (filename, "whole")
+    with _FONTS_LOCK:
+        if key in _FONTS:
+            _FONTS.move_to_end(key)
+            return _FONTS[key]
+    try:
+        # its own date kept, so the same face is the same bytes every time: stored once in a library
+        font = TTFont(str(pdffonts.FONT_DIR / filename), recalcTimestamp=False)
+        font.flavor = "woff"
+        buffer = BytesIO()
+        font.save(buffer)
+    except Exception:  # a face that cannot be read leaves the reader's own font
+        return None
+    data = buffer.getvalue()
+    with _FONTS_LOCK:
+        _FONTS[key] = data
+        while len(_FONTS) > MAX_KEPT_FONTS:
+            _FONTS.popitem(last=False)
+    return data
 
 
 def _subset(filename: str, codes: list[int]) -> bytes | None:
@@ -3432,9 +3514,7 @@ def _clean_svg(svg: str, prefix: str) -> str | None:
             css = element.text or ""
             if "@import" in css.lower() or any(not target.strip().startswith("#") for _, target in URL_IN.findall(css)):
                 element.text = ""
-    ElementTree.register_namespace("", SVG_NS)
-    ElementTree.register_namespace("xlink", XLINK_NS)
-    text = ElementTree.tostring(root, encoding="unicode")
+    text = xmlnames.written(root, {"": SVG_NS, "xlink": XLINK_NS}, encoding="unicode")
     # an SVG inside a page needs no namespace said, and the page holds no address but its links
     text = re.sub(r'\s+xmlns(?::\w+)?="[^"]*"', "", text)
     if old:

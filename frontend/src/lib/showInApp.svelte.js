@@ -28,8 +28,10 @@ export const pointing = {
   },
 };
 
-/** The pointer's way out, once a press, a key or its time takes it down. */
+/** The pointer's way out, once a press, a key or its time takes it down; a control still
+ *  being looked for is let go of too. */
 export function stopPointing() {
+  asks += 1;
   lit = null;
 }
 

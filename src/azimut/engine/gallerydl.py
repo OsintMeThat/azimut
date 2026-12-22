@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import scrapers, xwords
+from . import reach, scrapers, xwords
 
 #: What the release binary is started with to act as gallery-dl.
 FROZEN_FLAG = "--run-gallery-dl"
@@ -54,6 +54,8 @@ _NAMED = re.compile(r"^(?P<name>[A-Z]\w*(?:Error|Required)): (?P<message>.*)$")
 #: The fixed name the picked file is written under. Its real name comes from the
 #: metadata beside it, so nothing gallery-dl makes of a title reaches the disk here.
 _FILE_STEM = "media"
+#: A door nothing answers at, where an address of this computer's is sent (`_fenced`).
+_CLOSED = "http://127.0.0.1:1"
 _META_DIR = ".meta"
 
 
@@ -99,10 +101,23 @@ def _env() -> dict[str, str]:
     return env
 
 
+def _fenced(args: list[str]) -> list[str]:
+    """What keeps gallery-dl off this computer when the address read, its last argument, is
+    on the internet (``--version`` reads none): it follows redirects inside its own process, so
+    this computer's names are given a proxy nothing answers at. Its network's other addresses
+    are not covered, and a page or a program's answer brought back is never filed
+    (`media._is_a_page`)."""
+    if not args or args[-1].startswith("-") or reach.Trail(args[-1].removeprefix("mastodon:")).free:
+        return []
+    return option("extractor.proxy", {
+        f"{scheme}://{host}": _CLOSED for scheme in ("http", "https") for host in ("127.0.0.1", "localhost", "::1")
+    })
+
+
 def run(args: list[str]) -> Finished:
     """Run gallery-dl once and wait for it. The one place a process is started."""
     proc = subprocess.run(
-        [*command(), *args],
+        [*command(), *_fenced(args), *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         env=_env(),

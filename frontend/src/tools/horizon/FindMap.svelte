@@ -55,6 +55,7 @@
   import { containsPoint } from '../../lib/measure.js';
   import { fmtCoords, uiState } from '../../lib/state.svelte.js';
   import { STROKE_POINTS_MAX } from './state/find.svelte.js';
+  import { keyTarget } from '../../lib/keyTarget.js';
 
   let {
     /** The shared imagery catalogue (state/imagery.svelte.js). */
@@ -793,7 +794,8 @@
     if (uiState.tool !== 'horizon') return;
     if (!onScreen) return;
     if (find.drawing === 'brush' && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
-      if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      // the field itself, inside a plugin's shadow root too (lib/keyTarget.js)
+      if (keyTarget(event)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
       find.undoStroke();
@@ -805,7 +807,7 @@
   }
 
   function onKey(event) {
-    if (event.defaultPrevented || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.defaultPrevented || keyTarget(event)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     const closing = ['area', 'zone', 'more'].includes(find.drawing);
     if (event.key === 'Enter' && closing) find.closeArea();
     else if (event.key === 'Escape' && closing) find.closeArea();

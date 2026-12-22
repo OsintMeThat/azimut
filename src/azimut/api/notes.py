@@ -165,6 +165,10 @@ MAX_NOTE_BODY_BYTES = 8 * 1024 * 1024
 #: past any real case and still a bound on one request.
 MAX_READ_NOTES = 2000
 MAX_READ_BYTES = 512 * 1024
+#: How many records one row of the notes index says a note names, for the Read view's Cited by.
+MAX_INDEX_CITES = 1000
+#: How many of a note's pictures are tried for the one its library shelf shows.
+COVER_TRIES = 4
 MAX_SEARCH_RESULTS = 50
 
 #: A preview carries one unsaved note and the diagrams drawn for it: the note as a
@@ -271,9 +275,12 @@ class CheckIn(EditionSelection):
 
 class HtmlPreviewIn(NotePreviewIn):
     """The Page pane's HTML: the note unsaved, its diagrams as SVG text, and whether
-    its points of view are rounded as the export would round them."""
+    its points of view are rounded as the export would round them. ``note_links`` is the
+    Notebook's Read: a mention of another note becomes a link the app follows
+    (`#azimut-note=<id>`), never an address."""
 
     round_pov: bool = False
+    note_links: bool = False
 
 
 class HtmlExportIn(EditionSelection):
@@ -357,6 +364,8 @@ class _Listed(NamedTuple):
     folder: str
     file: Path
     look: notelook.NoteLook | None
+    #: When the note was filed, "" for the case notes, which are born with the case.
+    created: str = ""
 
 
 def _notes_on_disk(case: Case) -> Iterator[_Listed]:
@@ -377,7 +386,8 @@ def _notes_on_disk(case: Case) -> Iterator[_Listed]:
             read += 1
             folder = str((entity.get("attrs") or {}).get("folder") or "")
             look = notelook.stored(case, str(entity["id"]), entity=entity)
-            yield _Listed(str(entity["id"]), str(entity.get("label") or "Note"), folder, file, look)
+            created = str((entity.get("provenance") or {}).get("at") or "")
+            yield _Listed(str(entity["id"]), str(entity.get("label") or "Note"), folder, file, look, created)
             if read >= MAX_READ_NOTES:
                 return
         cursor = page.get("next_cursor")
@@ -410,11 +420,14 @@ def notes_index(case_id: str) -> dict[str, Any]:
 
     Case notes come first and are always there, written or not. Each row carries
     what the card shows: the first words, how many words, the tasks left, what it
-    cites, and when its file last changed.
+    cites, and when its file last changed. The Read view takes the rest: when the note
+    was filed (a library's notes to file are those filed after it was made), its
+    headings for the contents and Go to, and the records it names, among them the
+    notes, which give each note what cites it.
     """
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, look in _notes_on_disk(case):
+    for note_id, title, folder, file, look, created in _notes_on_disk(case):
         text = _read_head(file)
         tasks = notetext.tasks(text)
         items.append({
@@ -422,6 +435,10 @@ def notes_index(case_id: str) -> dict[str, Any]:
             "title": title,
             "folder": folder,
             "updated_at": _modified(file),
+            "created_at": created or None,
+            "headings": notetext.headings(text),
+            "cites": notetext.mentioned_ids(text)[:MAX_INDEX_CITES],
+            "cover": _cover(case, text),
             "excerpt": notetext.excerpt(text, title),
             "words": notetext.word_count(text),
             "tasks": {"open": sum(not task.done for task in tasks), "done": sum(task.done for task in tasks)},
@@ -433,6 +450,24 @@ def notes_index(case_id: str) -> dict[str, Any]:
             **({"map": _web_map_row(case, note_id, text)} if look is not None and look.web == "map" else {}),
         })
     return {"items": items}
+
+
+def _cover(case: Case, text: str) -> str:
+    """The small picture of the first picture a note shows, for a library's covers; "" for none.
+    The first few pictures are tried, the case's own thumbnail of each, never the file itself."""
+    from ..engine import thumbnails
+
+    for media_id in pdf_engine.embedded_entity_ids(text)[:COVER_TRIES]:
+        attrs = (case.get_entity(media_id) or {}).get("attrs") or {}
+        path = thumbnails.thumb_relpath(str(attrs.get("sha256") or ""), str(attrs.get("kind") or "image"))
+        if not path:
+            continue
+        try:
+            if case.resolve_inside(path).is_file():
+                return path
+        except CaseError:
+            continue
+    return ""
 
 
 def _web_map_row(case: Case, note_id: str, text: str) -> dict[str, str]:
@@ -467,7 +502,7 @@ def search_notes(case_id: str, q: str = "", limit: int = 20) -> dict[str, Any]:
     bound = max(1, min(limit, MAX_SEARCH_RESULTS))
     items: list[dict[str, Any]] = []
     total = 0
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         text = _read_head(file)
         hit = notetext.find(f"{title}\n{text}", q)
         if hit is None:
@@ -486,7 +521,7 @@ def note_citations(case_id: str, entity_id: str) -> dict[str, Any]:
     """The notes that name ``entity_id``, with the lines they name it in."""
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         if note_id == entity_id:
             continue
         lines = notetext.citations(_read_head(file), entity_id)
@@ -612,7 +647,7 @@ def note_tasks(case_id: str) -> dict[str, Any]:
     """The tasks still open in the case's notes, note by note."""
     case = get_case(case_id)
     items: list[dict[str, Any]] = []
-    for note_id, title, folder, file, _ in _notes_on_disk(case):
+    for note_id, title, folder, file, *_ in _notes_on_disk(case):
         tasks = notetext.tasks(_read_head(file))
         open_tasks = [task for task in tasks if not task.done]
         if open_tasks:
@@ -1162,6 +1197,12 @@ def _svg_diagrams(drawn: dict[str, str]) -> dict[str, str]:
     return drawn
 
 
+def _app_note_link(note_id: str) -> str:
+    """Where a mention of a note points in a page read in the app: an anchor the page's frame
+    hands up to the Notebook (`HtmlPage.svelte`), which opens the note."""
+    return f"#azimut-note={note_id}"
+
+
 @router.post("/{case_id}/notes/html/preview")
 def preview_html(case_id: str, body: HtmlPreviewIn) -> Response:
     """The HTML a note would export as, from the text in the editor, written nowhere.
@@ -1182,6 +1223,7 @@ def preview_html(case_id: str, body: HtmlPreviewIn) -> Response:
         rendered = html_engine.render(
             case, title=title, text=body.text, look=look, note_id=body.note, resolve=_resolver(case),
             public=body.edition == notes_markdown.PUBLIC, diagrams=diagrams, light=True, round_pov=body.round_pov,
+            note_href=_app_note_link if body.note_links else None,
         )
     except html_engine.NotesHtmlError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

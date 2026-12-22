@@ -70,10 +70,21 @@ describe('the ? in the topbar', () => {
     expect(markup).toMatch(/<Onboarding\s+start=\{uiState\.onboarding\}[\s\S]*?anchor=\{guideButton\}/);
     expect(markup).toContain('{#if updateState.show && !uiState.onboarding}');
     // decided once the case list says whether this is a newcomer, and never in a map window
-    expect(source).toMatch(/\.finally\(\(\) => \{\s*onboardOnStart\(\);/);
+    expect(source).toMatch(/\.finally\(async \(\) => \{\s*if \(askedFor\) await showAsked\(askedFor\);\s*onboardOnStart\(\);/);
     expect(source).toMatch(/function onboardOnStart\(\) \{\s*if \(solo \|\| uiState\.onboarding\) return;/);
     // asking for the guide from it opens it where the `?` would, or where the card says (Find's notice)
     expect(source).toMatch(/function onboarded\([^)]*\) \{[\s\S]*?if \(guide\) openGuide\(guide === true \? uiState\.tool : guide\);/);
+  });
+});
+
+describe('a tab opened on one thing', () => {
+  it('opens the case the link names, then the view, and hears the next one without a reload', () => {
+    expect(source).toContain('const askedFor = solo ? null : readShown(location.hash);');
+    expect(source).toContain("const startupCaseId = solo ? splitHash(location.hash).params.get('case') : askedFor?.caseId ?? null;");
+    // its entry becomes the view's, so Back never meets the asking (lib/backButton.js)
+    expect(source).toMatch(/onDestroy\(onAskedLink\(\(hash\) => \{\s*const next = solo \? null : readShown\(hash\);/);
+    // through the same guards as any other way into another case
+    expect(source).toMatch(/async function showAsked\(\{ caseId, target \}\) \{\s*if \(caseId && caseState\.current\?\.id !== caseId && !\(await openCase\(caseId\)/);
   });
 });
 
@@ -163,5 +174,22 @@ describe('a capture the extension filed', () => {
     expect(handler).toContain('const put = captureToastAction(ev);');
     expect(handler).toContain("put ? [put] : []");
     expect(source).toContain('filedToast(lead, [entity], { fallback, timeout: also.length ? 8000 : 5000, also });');
+  });
+});
+
+describe('plugins', () => {
+  it('mounts the ones switched on once the session is read, never in a tab holding one map', () => {
+    const start = source.slice(source.indexOf('initSession(startupCaseId)'), source.indexOf('startEvents();'));
+    expect(start).toContain('if (!solo) syncPlugins();');
+    expect(start.indexOf('.finally(')).toBeLessThan(start.indexOf('syncPlugins()'));
+    expect(source).toContain("import { syncPlugins } from './lib/plugins/host.svelte.js';");
+  });
+
+  it('reads the open case again for what one, or any program, wrote to it, and for no other case', () => {
+    for (const nudge of ['saved', 'changed']) {
+      const from = source.indexOf(`onEvent('${nudge}'`);
+      expect(from).toBeGreaterThan(-1);
+      expect(source.slice(from, source.indexOf('});', from))).toContain('if (caseState.current?.id === ev.case_id) reloadCaseSoon();');
+    }
   });
 });

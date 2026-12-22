@@ -61,6 +61,8 @@ export const ENTITY_TOOL = {
   'compare-session': 'compare',
   'horizon-view': 'horizon',
   'horizon-find': 'horizon',
+  'landmark-search': 'landmarks',
+  library: 'notebook',
   'map-plate': 'plate',
   'analysis-zones': 'detect',
   'analysis-area': 'detect',
@@ -163,6 +165,11 @@ export function openEntity(entity, resolved = false) {
       uiState.tool = 'board';
     });
   }
+  if (entity.type === 'library') {
+    uiState.openNotebook = { library: entity.id };
+    uiState.tool = 'notebook';
+    return;
+  }
   if (entity.type === 'note') {
     uiState.openNotebook = { noteId: entity.id };
     uiState.tool = 'notebook';
@@ -213,6 +220,12 @@ export function openEntity(entity, resolved = false) {
     const name = specName(entity.attrs?.spec);
     if (name) uiState.openHorizonFind = name;
     uiState.tool = 'horizon';
+    return;
+  }
+  if (entity.type === 'landmark-search') {
+    const name = specName(entity.attrs?.spec);
+    if (name) uiState.openLandmarks = name;
+    uiState.tool = 'landmarks';
     return;
   }
   if (entity.type === 'map-plate') {

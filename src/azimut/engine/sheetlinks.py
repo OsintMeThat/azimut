@@ -32,13 +32,13 @@ small host.
 
 from __future__ import annotations
 
-import ipaddress
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
+from .reach import is_local
 from .tiles import USER_AGENT
 
 #: How many addresses one request may carry. The grid chunks a long column into several,
@@ -59,38 +59,6 @@ MAX_HOPS = 5
 #: Statuses that mean the page itself is not there. Everything else that answers is
 #: reported as it came.
 GONE = (404, 410)
-
-
-def _is_local(host: str | None) -> bool:
-    """Whether this host is the machine itself or its own network.
-
-    The addresses come from the sheet, and a sheet arrives by import, by paste or as a
-    workbook somebody sent: a column of links from a third party could otherwise make this
-    app knock on its own ports and report which of them answered. Checked on the first hop
-    and on every redirect, since a remote host may answer with `Location: 127.0.0.1:<port>`
-    and the loopback guard in `server.py` asks only that the Host be a loopback name.
-
-    Literal addresses and the loopback names. A hostname that *resolves* to a private
-    address is not caught, which is written down in SPEC's security posture: what leaks is
-    "this port answered", never a body — `check` reads the status and nothing else.
-    """
-    name = (host or "").strip().strip("[]").casefold()
-    if not name:
-        return True
-    if name == "localhost" or name.endswith((".localhost", ".local", ".internal")):
-        return True
-    try:
-        address = ipaddress.ip_address(name)
-    except ValueError:
-        return False
-    return bool(
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_reserved
-        or address.is_multicast
-        or address.is_unspecified
-    )
 
 
 class _Refused(Exception):
@@ -121,14 +89,20 @@ def _answered(client: httpx.Client, request: httpx.Request) -> httpx.Response:
     """Follow this request's redirects by hand.
 
     By hand because `follow_redirects=True` never shows where a hop goes, and where it goes
-    is the question: see `_is_local`.
+    is the question. The addresses come from the sheet, and a sheet arrives by import, by
+    paste or as a workbook somebody sent: a column of links from a third party could make
+    this app knock on its own ports and report which of them answered. So neither the first
+    address nor a redirect may be this computer's or its network's by its spelling
+    (`reach.is_local`). A hostname that *resolves* to one is not caught, which is written
+    down in SPEC's security posture: what leaks is "this port answered", never a body, since
+    `check` reads the status and nothing else.
     """
     response = client.send(request)
     for _ in range(MAX_HOPS):
         hop = response.next_request
         if hop is None:
             return response
-        if _is_local(hop.url.host):
+        if is_local(hop.url.host):
             raise _Refused(
                 {
                     "state": "refused",
@@ -152,7 +126,7 @@ def check(url: str, client: httpx.Client | None = None) -> dict[str, Any]:
     split = urlsplit(url)
     if split.scheme not in ("http", "https") or not split.hostname:
         return {"state": "refused", "code": None, "reason": "not an http address"}
-    if _is_local(split.hostname):
+    if is_local(split.hostname):
         return {"state": "refused", "code": None, "reason": "a local address"}
     own = client is None
     client = client or _client()

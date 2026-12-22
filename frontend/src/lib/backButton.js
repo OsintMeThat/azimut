@@ -36,6 +36,10 @@ const waiting = new Map();
 /** The tool a switch just opened an entry for, with nothing pressed since. The
  *  navigation that follows (a sidebar row opening a proof) is that same move. */
 let fresh = null;
+/** The entry on screen came with a link that asked for a view, and is the view's to take. */
+let spare = false;
+/** Takes an address that asks for a view (lib/showLink.js), and says whether it was one. */
+let asked = null;
 let pops = 0;
 let toolIds = [];
 
@@ -77,9 +81,12 @@ export function settlePlace(tool, params, { navigate = false } = {}) {
   // A move made while Back or Forward is being applied is that move, not a new one.
   const step = navigate && !restoring.get(tool);
   const sameCase = history.state?.azimut && history.state.case === caseNow();
-  if (step && sameCase && fresh !== tool) history.pushState(stamp(), '', addressOf(tool));
+  if (step && sameCase && fresh !== tool && !spare) history.pushState(stamp(), '', addressOf(tool));
   else history.replaceState(stamp(), '', addressOf(tool));
-  if (step) fresh = null;
+  if (step) {
+    fresh = null;
+    spare = false;
+  }
 }
 
 /**
@@ -93,8 +100,22 @@ export function showTool(tool, { first = false, solo = false } = {}) {
     history.replaceState(stamp(), '', addressOf(tool));
     return;
   }
-  history.pushState(stamp(), '', addressOf(tool));
+  if (spare) history.replaceState(stamp(), '', addressOf(tool));
+  else history.pushState(stamp(), '', addressOf(tool));
+  spare = false;
   fresh = tool;
+}
+
+/**
+ * A link followed in a tab already open can ask for a view instead of naming a place.
+ * `take(hash)` shows it and answers true. Its entry becomes the view's, so Back goes to
+ * where the analyst was and never to the asking. Returns the way to stop.
+ */
+export function onAskedLink(take) {
+  asked = take;
+  return () => {
+    if (asked === take) asked = null;
+  };
 }
 
 /** A case opened, or the first one loaded: the entry on screen now belongs to it. */
@@ -171,9 +192,15 @@ async function onPop(event) {
   // address typed or followed from a link (an entry Azimut did not write) closes the
   // dialog too, and then goes where it says.
   const ours = Boolean(event.state?.azimut);
+  spare = false;
+  const here = () => (places.has(uiState.tool) ? addressOf(uiState.tool) : buildHash(uiState.tool));
   if (closeTopOverlay() && ours) {
-    const here = places.has(uiState.tool) ? addressOf(uiState.tool) : buildHash(uiState.tool);
-    history.pushState(stamp(), '', here);
+    history.pushState(stamp(), '', here());
+    return;
+  }
+  if (!ours && asked?.(location.hash)) {
+    history.replaceState(stamp(), '', here());
+    spare = true;
     return;
   }
   const tool = toolFromHash(location.hash, toolIds);
@@ -202,6 +229,7 @@ function onBeforeUnload(event) {
 
 const pressed = () => {
   fresh = null;
+  spare = false;
 };
 
 /** Listen for Back, Forward and leaving the page. Returns the way to stop. */
@@ -222,5 +250,6 @@ export function installBackButton(ids) {
     restoring.clear();
     waiting.clear();
     fresh = null;
+    spare = false;
   };
 }

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { installAppFixture } from './app.fixture.js';
+import { installAppFixture, openProofWithPanel } from './app.fixture.js';
 import { KOFI_URL, SITE_URL, TIP_LINES } from '../src/lib/support.js';
 
 test('opens from Tip in the top bar, reaches nothing until a link is pressed, and steps aside', async ({ page }) => {
@@ -135,4 +135,115 @@ test('leaves a quiet link in the foot of Home', async ({ page }) => {
   await link.scrollIntoViewIfNeeded();
   await expect(link).toHaveAttribute('href', KOFI_URL);
   await expect(link).toHaveAttribute('rel', 'noreferrer');
+});
+
+// The tip card's memory, past its first days and never asked (lib/supportAsk.js).
+const USED = { days: 3, last_day: '2000-01-01', asked: '', asked_day: '', quiet_day: '', quiet_until: '' };
+const CARD = 'Has Azimut helped you?';
+
+async function saveProof(page, fixture) {
+  const n = fixture.proofSaves.length;
+  await page.getByRole('button', { name: 'Save proof', exact: true }).click();
+  await expect.poll(() => fixture.proofSaves.length).toBe(n + 1);
+}
+
+test('asks once a version from under Tip, a moment after a proof is saved', async ({ page }) => {
+  const fixture = await installAppFixture(page, { settings: { support_ask: { ...USED } } });
+  const outside = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).hostname !== '127.0.0.1') outside.push(request.url());
+  });
+  await openProofWithPanel(page);
+  // today is a day of use, counted once the settings are read
+  await expect.poll(() => fixture.settings.support_ask.days).toBe(4);
+  await saveProof(page, fixture);
+  await expect(page.getByText(/^Proof saved/)).toBeVisible();
+  const card = page.getByRole('dialog', { name: CARD });
+  await expect(card).toBeVisible();
+  expect(fixture.settings.support_ask).toMatchObject({ asked: fixture.settings.version });
+  // it hangs from Tip, takes no focus and blocks nothing
+  const tip = await page.locator('header.topbar .tip-btn').boundingBox();
+  const box = await card.boundingBox();
+  expect(box.y).toBeGreaterThan(tip.y + tip.height);
+  expect(Math.abs(box.x + box.width - (tip.x + tip.width))).toBeLessThan(40);
+  await expect(card.getByRole('button', { name: 'Later' })).not.toBeFocused();
+  const support = card.getByRole('link', { name: 'Support' });
+  await expect(support).toHaveAttribute('href', KOFI_URL);
+  await expect(support).toHaveAttribute('target', '_blank');
+  await expect(support).toHaveAttribute('rel', 'noreferrer');
+
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  // another save this version asks nothing, and the save is whole
+  await saveProof(page, fixture);
+  await page.waitForTimeout(2500);
+  await expect(card).toHaveCount(0);
+  expect(outside).toEqual([]);
+  fixture.expectNoUnexpectedRequests();
+});
+
+test('thanks on Support and keeps away for a year', async ({ page, context }) => {
+  const fixture = await installAppFixture(page, { settings: { support_ask: { ...USED } } });
+  // the tab Ko-fi would open, answered here so nothing leaves the machine
+  await context.route('https://ko-fi.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<p>Ko-fi</p>' }));
+  await openProofWithPanel(page);
+  await saveProof(page, fixture);
+  const card = page.getByRole('dialog', { name: CARD });
+  const opened = context.waitForEvent('page');
+  await card.getByRole('link', { name: 'Support' }).click();
+  await (await opened).close();
+  await expect(page.getByRole('dialog', { name: 'Thank you.' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Thank you.' })).toHaveCount(0, { timeout: 5000 });
+  const until = fixture.settings.support_ask.quiet_until;
+  expect(until > fixture.settings.support_ask.asked_day).toBe(true);
+});
+
+test('stays away from a newcomer, whose save goes on as before', async ({ page }) => {
+  const fixture = await installAppFixture(page, { settings: { support_ask: { ...USED, days: 0, last_day: '' } } });
+  await openProofWithPanel(page);
+  await saveProof(page, fixture);
+  await expect(page.getByText(/^Proof saved/)).toBeVisible();
+  await page.waitForTimeout(2500);
+  await expect(page.getByRole('dialog', { name: CARD })).toHaveCount(0);
+  expect(fixture.settings.support_ask.days).toBe(1);
+});
+
+test('a save that fails says so and brings no card', async ({ page }) => {
+  const fixture = await installAppFixture(page, { settings: { support_ask: { ...USED } } });
+  await openProofWithPanel(page);
+  let refused = 0;
+  await page.route('**/api/cases/*/proofs', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    refused += 1;
+    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"disk full"}' });
+  });
+  await page.getByRole('button', { name: 'Save proof', exact: true }).click();
+  await expect(page.getByText(/^Save failed/)).toBeVisible();
+  await page.waitForTimeout(2500);
+  expect(refused).toBe(1);
+  await expect(page.getByRole('dialog', { name: CARD })).toHaveCount(0);
+  expect(fixture.settings.support_ask.asked).toBe('');
+});
+
+test("keeps away on the day What's new showed", async ({ page }) => {
+  const fixture = await installAppFixture(page, {
+    settings: { support_ask: { ...USED }, version: '0.3.5', whats_new_seen: '0.3.4' },
+  });
+  await page.goto('/');
+  await expect.poll(() => fixture.settings.support_ask.quiet_day).not.toBe('');
+  expect(fixture.settings.support_ask).toMatchObject({ days: 4, asked: '' });
+});
+
+test('Tip pressed under the card opens the dialog, and the card does not come back after it', async ({ page }) => {
+  const fixture = await installAppFixture(page, { settings: { support_ask: { ...USED } } });
+  await openProofWithPanel(page);
+  await saveProof(page, fixture);
+  const card = page.getByRole('dialog', { name: CARD });
+  await expect(card).toBeVisible();
+  await page.locator('header.topbar .tip-btn').click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('[aria-modal="true"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+  await expect(card).toHaveCount(0);
 });

@@ -12,7 +12,9 @@
  *   style them, written as an HTML page and filmed: the days played, a step, a layer hidden
  *   and shown again, a search and the card it opens;
  * - the home of a site as an analyst's GitHub Pages holds it (`scripts/whats_new_site.py`).
- * Writes them to `src/assets/news/` and removes what it no longer makes.
+ * Writes them to `src/assets/news/` and removes what it no longer makes, the pictures the
+ * drawn scenes stand on aside (`SCENES` in `src/lib/newsScene.svelte.js`): those are photos
+ * and imagery cut by hand, credited in `photos/CREDITS.md`.
  *
  * Firefox's recorder films the pages as they play, in real time; each film is then encoded
  * in two passes at a set rate, so its weight in every download is known ahead. Needs `uv`,
@@ -53,6 +55,9 @@ const PAGES = [
 ];
 /** How wide a film is written, and its rate: it plays in a room 720 px wide, twice that on a sharp screen. */
 const FILM_WIDTH = 1400;
+
+/** How the pictures cut by hand are named, which this script leaves where they are. */
+const BY_HAND = 'boneyard-';
 
 const say = (line) => process.stdout.write(`  ${line}\n`);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -380,7 +385,7 @@ async function main() {
     webp(shot, join(OUT, 'site-home.webp'), 84);
     made.add('site-home.webp');
 
-    for (const file of readdirSync(OUT)) if (!file.startsWith('.') && !made.has(file)) unlinkSync(join(OUT, file));
+    for (const file of readdirSync(OUT)) if (!file.startsWith('.') && !file.startsWith(BY_HAND) && !made.has(file)) unlinkSync(join(OUT, file));
   } finally {
     await browser?.close().catch(() => {});
     await vite?.close().catch(() => {});

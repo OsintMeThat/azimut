@@ -83,7 +83,7 @@
   const TYPE_ICON = {
     media: 'image', capture: 'satellite', note: 'note', proof: 'proof',
     post: 'post', place: 'pin', 'inspect-session': 'inspect', collage: 'grid', 'compare-session': 'compare',
-    'horizon-view': 'horizon', 'horizon-find': 'search', 'map-plate': 'plate', bookmark: 'link',
+    'horizon-view': 'horizon', 'horizon-find': 'search', 'landmark-search': 'viewCone', library: 'library', 'map-plate': 'plate', bookmark: 'link',
   };
   const VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v']);
 
@@ -871,7 +871,7 @@
       openNotebook(entity.id);
       return;
     }
-    if (['compare-session', 'horizon-view', 'horizon-find', 'map-plate', 'analysis-area', 'analysis-zones', 'analysis-follow-up', 'analysis-run'].includes(entity.type)) {
+    if (['compare-session', 'horizon-view', 'horizon-find', 'landmark-search', 'map-plate', 'analysis-area', 'analysis-zones', 'analysis-follow-up', 'analysis-run'].includes(entity.type)) {
       openEntity(entity);
       return;
     }
@@ -1946,6 +1946,10 @@
 {/if}
 
 <style>
+  /* short of room, the words go first, then New folder takes a second row */
+  .tool-header { flex-wrap: wrap; row-gap: 8px; }
+  .tool-header .sub { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tool-header .spacer { flex: 0 0 0; margin-left: -12px; }
   .spacer {
     flex: 1;
   }

@@ -7,7 +7,7 @@ import io
 import warnings
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -19,6 +19,7 @@ from ..engine import reveal as reveal_engine
 from ..engine import thumbnails as thumbnail_engine
 from ..engine import uses as uses_engine
 from ..workspace import Case, CaseError
+from . import events
 from .cases import delete_by_path, get_case
 from .limits import MAX_IMAGE_BYTES
 
@@ -331,8 +332,11 @@ async def paste(
 
 
 @router.post("/cases/{case_id}/media/download")
-def download(case_id: str, body: DownloadIn) -> dict[str, str]:
+def download(case_id: str, body: DownloadIn, request: Request) -> dict[str, str]:
     case = get_case(case_id)
+    # a program's download lands after its request was answered (server.ProgramWrites):
+    # the tabs hear of it when it does
+    program = events.from_program(request.headers.keys())
     url = str(body.url)
     index, title = body.index, body.title
     cookies = (
@@ -355,9 +359,12 @@ def download(case_id: str, body: DownloadIn) -> dict[str, str]:
             elif d.get("status") == "finished":
                 set_progress({"percent": 100, "stage": "processing"})
 
-        return media_engine.fetch_url(
+        fetched = media_engine.fetch_url(
             case, url, progress_hook=hook, index=index, title=title, cookies=cookies
         )
+        if program:
+            events.program_changed(case.id)
+        return fetched
 
     job_id = jobs.start("download", work)
     return {"job_id": job_id}

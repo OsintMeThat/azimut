@@ -140,6 +140,9 @@ describe('a template edited in Settings', () => {
     expect(columnRole(donut, 'Vehicles')).toBe('count');
     const timeline = '::: chart\nkind: timeline\nby: What\n| Day | What | Until |\n| --- | --- | --- |\n:::';
     expect(['Day', 'What', 'Until'].map((column) => columnRole(timeline, column))).toEqual(['when', 'what', 'until']);
+    const french = '::: chart\nkind: timeline\nby: Ce qui se passe\n| Date | Date de fin | Ce qui se passe |\n| --- | --- | --- |\n:::';
+    expect(['Date', 'Date de fin', 'Ce qui se passe'].map((column) => columnRole(french, column))).toEqual(['when', 'until', 'what']);
+    expect(columnRole(timeline.replace(/Until/g, 'Weekend'), 'Weekend')).toBe('');
   });
 
   it('turns a chart only into a kind of the same table', () => {

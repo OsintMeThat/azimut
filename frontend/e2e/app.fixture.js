@@ -1198,6 +1198,10 @@ export async function installAppFixture(page, options = {}) {
         ? route.fulfill({ contentType: 'image/svg+xml', body: SITE_LOGO_SVG })
         : route.fulfill({ status: 404, body: '' });
     }
+    // Read as the app starts: no plugin, unless a spec routes its own (plugin-host.spec.js).
+    if (path === '/api/plugins') return json(route, { api_versions: [1], plugins: [] });
+    // Settings › Storage says whether Landmarks' frame reader is on this machine: it is not here
+    if (path === '/api/landmarks/reader' && request.method() === 'GET') return json(route, { state: 'none', megabytes: 98, bytes: null, progress: null, reason: null });
     if (path === '/api/settings') return json(route, fixtureSettings);
     // Settings › Website reads its WordPress site, its GitHub Pages site and whether a Cloudflare API token is kept
     // from this machine: none set here
@@ -1211,10 +1215,14 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/settings/prefs' && request.method() === 'PUT') {
       const payload = request.postDataJSON();
       const previousExportDirs = fixtureSettings.export_dirs;
+      const previousSupportAsk = fixtureSettings.support_ask;
       settingsWrites.push(payload);
       Object.assign(fixtureSettings, payload);
       if (payload.export_dirs) {
         fixtureSettings.export_dirs = { ...previousExportDirs, ...payload.export_dirs };
+      }
+      if (payload.support_ask) {
+        fixtureSettings.support_ask = { ...previousSupportAsk, ...payload.support_ask };
       }
       return json(route, fixtureSettings);
     }
@@ -2264,6 +2272,8 @@ export async function installAppFixture(page, options = {}) {
           .map((entity) => card(entity.id, entity.label, entity.attrs?.folder ?? ''))],
       });
     }
+    // the case's libraries: none until a spec makes one, so the Notebook reads it in Folders
+    if (path === `/api/cases/${CASE_ID}/libraries` && request.method() === 'GET') return json(route, { items: [] });
     // how a note prints, kept beside it: the plain look until a spec says otherwise
     if (/^\/api\/cases\/[^/]+\/notes\/[\w-]+\/look$/.test(path)) {
       return json(route, { look: request.method() === 'PUT' ? request.postDataJSON() : {} });

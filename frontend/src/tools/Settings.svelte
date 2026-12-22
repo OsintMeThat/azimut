@@ -36,6 +36,7 @@
   import FigureTemplateEditor from './settings/FigureTemplateEditor.svelte';
   import IconsTab from './settings/IconsTab.svelte';
   import FontsTab from './settings/FontsTab.svelte';
+  import PluginsTab from './settings/PluginsTab.svelte';
   import { iconLibrary } from '../lib/iconLibrary.svelte.js';
   import { fontLibrary } from '../lib/fontLibrary.svelte.js';
 
@@ -49,6 +50,7 @@
     { id: 'icons', label: 'Icons', icon: 'star' },
     { id: 'fonts', label: 'Fonts', icon: 'text' },
     { id: 'extension', label: 'Capture extension', icon: 'crop' },
+    { id: 'plugins', label: 'Plugins', icon: 'plug' },
     { id: 'storage', label: 'Storage', icon: 'folder' },
     { id: 'system', label: 'System', icon: 'compass' },
   ];
@@ -349,7 +351,7 @@
   let reversePrefill = $state(true);
   let supportHeartbeat = $state(true); // the heart on Tip, in the top bar, beats now and then
   let updateOnStart = $state(true); // pop a notice on load when a release is out
-  let mapSync = $state(true); // Satellite, Compare, Detect and Horizon share one camera
+  let mapSync = $state(true); // Satellite, Compare, Detect, Horizon and Landmarks share one camera
   let radarLayer = $state('');
   // a card of the Imagery tab asked for from elsewhere, opened and scrolled to
   let focusCard = $state('');
@@ -1069,6 +1071,10 @@
 
       {#if tab === 'fonts'}
         <FontsTab />
+      {/if}
+
+      {#if tab === 'plugins'}
+        <PluginsTab />
       {/if}
     </div>
   </div>

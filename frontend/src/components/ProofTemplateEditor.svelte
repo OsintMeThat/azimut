@@ -2,7 +2,7 @@
   /**
    * Editor for one proof template, a proof's house style: the sample proof drawn in
    * it on the left, the settings on the right in the groups of Geo Proof's Style tab
-   * (Page, Text, Footer, Signature, Colours). Content-free: it never holds panels,
+   * (Page, Text, Footer, Signature, Watermarks, Colours). Content-free: it never holds panels,
    * marks, a legend's words or coordinates.
    *
    * `data` is the template's style (bindable); the parent owns save and delete.
@@ -11,14 +11,15 @@
    * A template opened here and saved untouched writes back what it held, the keys
    * this editor does not show included (a dragged logo's offsets, a handle's
    * opacity). `sceneBadge` and `footerCredits` stay null, which says nothing, until
-   * their switch is pressed.
+   * their switch is pressed, and `watermarks` until one is added or removed.
    */
   import { untrack } from 'svelte';
   import {
     ANNO_COLORS, BG, PANEL_DIRECTIONS, SIG_ANCHORS, SIG_OPACITY, SIG_SCALE, SIG_TEXT_SIZE,
-    newAzimutMark, newSignature, newSignatureText, normalizeAzimutMark, normalizePreferredColors,
+    markInCorner, newAzimutMark, newSignature, newSignatureText, normalizeAzimutMark, normalizePreferredColors,
     normalizeProofStyle, normSpace, replacePreferredColor, textColors, FOOTER_LINE,
   } from '../lib/composer.js';
+  import { MARK_OUTLINE } from '../lib/proofMark.js';
   import { MISSING_FONT_LINE, ownFontMissing, proofFontChoices } from '../lib/proofFonts.js';
   import { fontLibrary } from '../lib/fontLibrary.svelte.js';
   import { PROOF_TEMPLATE_HELP as HELP } from '../lib/proofTemplateHelp.js';
@@ -26,6 +27,7 @@
   import Icon from './Icon.svelte';
   import ProofStylePreview from './ProofStylePreview.svelte';
   import MarkShowChoice from './MarkShowChoice.svelte';
+  import WatermarkList from './WatermarkList.svelte';
 
   let { data = $bindable(), sampleLegend = null } = $props();
   // Fill what an older template never stated, keeping what it did.
@@ -92,11 +94,13 @@
     data.azimutMark = on ? newAzimutMark(data.signature?.anchor ?? data.signatureText?.anchor ?? 'br') : null;
   }
   const setMark = (patch) => { data.azimutMark = { ...mark, ...patch }; };
+  const outlineOf = (one) => Math.round((one.outline ?? MARK_OUTLINE) * 100);
 
   // The sample's legend: its words are each proof's own, so the sample can show it or
   // not. A start says which; another template shows one if it captions its pictures.
   let showLegend = $state(untrack(() => sampleLegend ?? data.captionsEnabled !== false));
   let logoMissing = $state(false);
+  let logoReady = $state(false);
   const handleSet = $derived(Boolean(prefs.signatureHandle?.trim()));
 
   // The font menu lists the analyst's own families after the shipped faces.
@@ -116,7 +120,7 @@
       </label>
     </div>
     <div class="pte-canvas">
-      <ProofStylePreview bind:style={data} legend={showLegend} interactive bind:logoMissing />
+      <ProofStylePreview bind:style={data} legend={showLegend} interactive bind:logoMissing bind:logoReady />
     </div>
   </div>
 
@@ -341,8 +345,9 @@
         <div class="pte-nest">
           <div class="pte-corners" role="radiogroup" aria-label="Mark corner" title={HELP.markCorner}>
             {#each SIG_ANCHORS as corner (corner.id)}
-              <button type="button" role="radio" aria-checked={mark.anchor === corner.id}
-                class:on={mark.anchor === corner.id} onclick={() => setMark({ anchor: corner.id })}>{corner.label}</button>
+              {@const here = mark.anchor === corner.id && !Number.isFinite(mark.xRatio)}
+              <button type="button" role="radio" aria-checked={here}
+                class:on={here} onclick={() => { data.azimutMark = markInCorner(mark, corner.id); }}>{corner.label}</button>
             {/each}
           </div>
           <div class="pte-slider" title={HELP.markSize}>
@@ -351,12 +356,28 @@
               oninput={(e) => setMark({ size: Number(e.currentTarget.value) })} />
             <span class="pte-val">{mark.size}</span>
           </div>
+          <div class="pte-slider" title={HELP.markOutline}>
+            <span class="pte-label">Outline</span>
+            <input type="range" min="0" max="100" step="5" value={outlineOf(mark)} aria-label="Mark outline"
+              oninput={(e) => setMark({ outline: Number(e.currentTarget.value) / 100 })} />
+            <span class="pte-val">{outlineOf(mark)}</span>
+          </div>
           <div class="pte-row" title={HELP.markShow}>
             <span class="pte-label">Shows</span>
             <span class="pte-grow"><MarkShowChoice value={mark.show} onchange={(show) => setMark({ show })} /></span>
           </div>
         </div>
       {/if}
+    </section>
+
+    <section class="pte-group" aria-labelledby="pte-watermarks">
+      <h4 id="pte-watermarks"><Icon name="shield" size={13} /> Watermarks</h4>
+      <WatermarkList
+        watermarks={data.watermarks ?? []}
+        handle={prefs.signatureHandle ?? ''}
+        {logoReady}
+        onchange={(next) => (data.watermarks = next)}
+      />
     </section>
 
     <section class="pte-group" aria-labelledby="pte-colours">

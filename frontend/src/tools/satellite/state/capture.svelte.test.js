@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCaptureState, PRESETS, RATIOS } from './capture.svelte.js';
+import { createCaptureState, LAST_WORD_MS, PRESETS, RATIOS } from './capture.svelte.js';
 import { prefs } from '../../../lib/state.svelte.js';
 
 /**
@@ -570,6 +570,113 @@ describe('a view tilted over the relief', () => {
     capture.run();
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post.mock.calls[0][0]).toBe('/api/cases/case-1/satellite/capture');
+  });
+});
+
+describe('a tilted view a plugin asked for', () => {
+  let made;
+  let snaps;
+  function drawing(completes = [true]) {
+    made = { width: 0, height: 0, drawn: [], getContext: () => ({ drawImage: (...args) => made.drawn.push(args) }), toBlob: (done) => done(new Blob(['png'])) };
+    const real = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag) => (tag === 'canvas' ? made : real(tag)));
+    snaps = 0;
+    engine.snapshot = async () => ({ canvas: { width: 3200, height: 1800 }, complete: completes[Math.min(snaps++, completes.length - 1)] });
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('files the imagery on its relief alone, framed on the middle, with no pin and no layers', async () => {
+    drawing();
+    prefs.captureLayers = true;
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 60, layered: () => ({ ids: ['places'], paint: vi.fn() }) });
+    expect(await capture.fileView({ caseId: 'case-1', width: 1000, height: 500 })).toEqual({ path: 'media/sat_9.png', entity: { id: 'e9' } });
+    const [path, form] = api.post.mock.calls[0];
+    expect(path).toBe('/api/cases/case-1/satellite/oblique');
+    expect(form.get('pitch')).toBe('60');
+    expect(form.get('layers')).toBe(null);
+    expect([made.width, made.height]).toEqual([2000, 1000]);
+    expect(made.drawn).toHaveLength(1);
+    expect(made.drawn[0].slice(1, 3)).toEqual([600, 400]);
+    expect(capture.busy).toBe(false);
+  });
+
+  it('shrinks a frame wider than the map, and waits again for a map still loading', async () => {
+    drawing([false, true]);
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 45 });
+    await capture.fileView({ caseId: 'case-1', width: 2400, height: 900 });
+    expect(snaps).toBe(2);
+    expect([made.width, made.height]).toEqual([3200, 1200]);
+  });
+
+  it('goes to the case it was asked for, whichever is open by then', async () => {
+    drawing();
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const ensureCase = vi.fn(async () => ({ id: 'other-case' }));
+    await store({ tilt: () => 60, ensureCase }).fileView({ caseId: 'asked-case' });
+    expect(api.post.mock.calls[0][0]).toBe('/api/cases/asked-case/satellite/oblique');
+    expect(ensureCase).not.toHaveBeenCalled();
+  });
+
+  it('files nothing once the view is no longer the one asked for, on a later try or as it is filed', async () => {
+    // moved while the map still loaded: the second try draws nothing
+    drawing([false, true]);
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ caseId: 'c', refused: () => (snaps ? 'moved' : null) })).rejects.toThrow('moved');
+    expect(snaps).toBe(1);
+    // moved while the picture was drawn: it is not filed
+    drawing();
+    const asks = [null, 'moved'];
+    await expect(capture.fileView({ caseId: 'c', refused: () => asks.shift() })).rejects.toThrow('moved');
+    expect(snaps).toBe(1);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(capture.busy).toBe(false);
+  });
+
+  it('asks the plugin last, and files only on a yes', async () => {
+    drawing();
+    api.post = vi.fn(async () => ({ path: 'media/sat_9.png', entity: { id: 'e9' } }));
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ caseId: 'c', before: async () => false })).rejects.toThrow('called off');
+    expect(api.post).not.toHaveBeenCalled();
+    const before = vi.fn(async () => {
+      expect(made.drawn).toHaveLength(2);
+      return true;
+    });
+    await capture.fileView({ caseId: 'c', before });
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a plugin that never answers, and the button works again', async () => {
+    drawing();
+    vi.useFakeTimers();
+    try {
+      const capture = store({ tilt: () => 60 });
+      const filed = expect(capture.fileView({ caseId: 'c', before: () => new Promise(() => {}) })).rejects.toThrow('did not answer in time');
+      await vi.advanceTimersByTimeAsync(LAST_WORD_MS);
+      await filed;
+      expect(api.post).not.toHaveBeenCalled();
+      expect(capture.busy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses a flat map, a widget basemap, a map that never settles and a capture under way', async () => {
+    drawing([false]);
+    await expect(store({ tilt: () => 0 }).fileView()).rejects.toThrow('The map is not tilted');
+    basemap = WIDGET;
+    await expect(store({ tilt: () => 60 }).fileView()).rejects.toThrow('cannot be captured in 3D');
+    basemap = TILES;
+    const capture = store({ tilt: () => 60 });
+    await expect(capture.fileView({ tries: 2 })).rejects.toThrow('still loading');
+    expect(snaps).toBe(2);
+    expect(api.post).not.toHaveBeenCalled();
+    engine.snapshot = () => new Promise(() => {});
+    void capture.fileView();
+    await expect(capture.fileView()).rejects.toThrow('already running');
   });
 });
 

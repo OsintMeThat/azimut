@@ -53,15 +53,17 @@
    * public edition, or of the stretch selected in it (`lib/notes/toPost.js`); nothing is
    * posted from here.
    */
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { fetchAllEntities } from '../lib/catalog.js';
   import { offerNote, withdrawNote } from '../lib/noteHere.svelte.js';
   import { onBackForward, settlePlace } from '../lib/backButton.js';
   import { buildHash, readSolo, splitHash } from '../lib/hash.js';
+  import { holdScreen } from '../lib/fullscreen.js';
   import {
     caseState, uiState, toast, reloadCase, templatesState, saveTemplate, loadTemplates,
   } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { createNote, deleteNote, resetCaseNotes } from '../lib/notes.js';
   import {
     coverChoice, isPlainLook, normaliseLook, ownCover, readLook, reportBody, reportLook, styleLabel, templateLook, writeLook,
@@ -91,6 +93,23 @@
   import BackButton from '../components/BackButton.svelte';
   import NoteEditor from '../components/NoteEditor.svelte';
   import NotesHome from './notebook/NotesHome.svelte';
+  import LibraryCover from './notebook/LibraryCover.svelte';
+  import LibraryMenu from './notebook/LibraryMenu.svelte';
+  import LibraryTree from './notebook/LibraryTree.svelte';
+  import NewLibraryDialog from './notebook/NewLibraryDialog.svelte';
+  import ReadAside from './notebook/ReadAside.svelte';
+  import ReadPage from './notebook/ReadPage.svelte';
+  import FindBar from './notebook/FindBar.svelte';
+  import LibraryExport from './notebook/LibraryExport.svelte';
+  import { step } from '../lib/notes/find.js';
+  import {
+    FOLDERS, citedBy, clone, findShelf, fitShelves, folderPaths, foldersLibrary, foldedSaid, headingsOf, newShelfId, notesByFolder, readingOrder, shelfIds,
+    toFile, walk,
+  } from '../lib/notes/libraries.js';
+  import {
+    changeLibrary, createLibrary, deleteLibrary, flushLibraries, keepPlace, libraryById, libraryState, loadLibraries, readPlace,
+    reading, setReading,
+  } from '../lib/notes/libraries.svelte.js';
   import NewNoteDialog from './notebook/NewNoteDialog.svelte';
   import { makeWebMap } from '../lib/notes/webMap.js';
   import LookControl from './notebook/LookControl.svelte';
@@ -200,6 +219,8 @@
   let selected = $state([]);
   // the PDF beside the note, as the analyst last left it
   let pageMode = $state(readPageView('notebook'));
+  /** The Notebook read (libraries, notes as pages) rather than written: kept in this browser (`reading`). */
+  const readMode = $derived(reading.read);
   // the infographic builder beside the note: `{ from, panel, noteId }` while it is open, null else
   let builder = $state(null);
   $effect(() => { if (builder && builder.noteId !== (opened?.noteId ?? null)) builder = null; });
@@ -277,6 +298,286 @@
     if (caseId) untrack(refreshRows);
   });
 
+  // -- libraries ------------------------------------------------------------------
+  //
+  // The Notebook is read or written. Read, its home is the cover of the library the case
+  // was last read in (Folders until one is made), arranged there and nowhere else, and a
+  // note is the page it publishes as, its library's shelves beside it. Written, it is the
+  // Notebook of cards and notes to write in. One press crosses over, at the line where the
+  // note was read or written (`lib/notes/libraries.js`).
+
+  let libraryPlace = $state({ library: FOLDERS, last: {} });
+  let arranging = $state(false);
+  let newLibrary = $state(null); // the New library dialog: { start, busy }
+  /** The shelf the open note is read on, when it stands on several. */
+  let readShelf = $state(null);
+  /** The note's line read at the top of its page, and the line the page is asked to open at (`{ line }`). */
+  let readAt = $state(-1);
+  let readGo = $state(null);
+  let readView = $state(null);
+  /** The reading's own box, which takes the whole screen, and whether it holds it (`holdScreen`). */
+  let readSpace = $state(null);
+  let readFull = $state(false);
+  let readHold = null;
+  let readHeld = null;
+
+  function readScreen(on) {
+    if (!readSpace) return Promise.resolve();
+    if (readHeld !== readSpace) {
+      readHold?.destroy();
+      readHold = holdScreen(readSpace, (full) => { readFull = full; }, { covered: 'covering' });
+      readHeld = readSpace;
+    }
+    return readHold.toggle(on ?? !readFull);
+  }
+  // leaving Read, or the note, gives the screen back
+  $effect(() => {
+    if (readMode && opened) return;
+    untrack(() => { if (readFull) void readHold?.toggle(false); });
+  });
+  onDestroy(() => readHold?.destroy());
+
+  const folders = $derived(notesByFolder(rows));
+  const paths = $derived(folderPaths(rows));
+  const known = $derived(new Set(rows.map((row) => row.id)));
+  const titles = $derived(new Map(rows.map((row) => [row.id, row.id === CASE_NOTES ? 'Case notes' : row.title])));
+  const folderLibrary = $derived(foldersLibrary(rows));
+  const libraries = $derived([folderLibrary, ...libraryState.items]);
+  const library = $derived(libraryPlace.library === FOLDERS ? folderLibrary : (libraryById(libraryPlace.library) ?? folderLibrary));
+  const order = $derived(readingOrder(library, folders, known));
+  const filing = $derived(toFile(library, rows, folders));
+  const citing = $derived(citedBy(rows));
+  const openId = $derived(opened ? opened.noteId ?? CASE_NOTES : null);
+  /** The shelf the open note is read on: the one it was opened from, else the first it stands on. */
+  const noteShelf = $derived.by(() => {
+    if (!openId) return null;
+    const asked = readShelf ? findShelf(library, readShelf)?.shelf : null;
+    if (asked && shelfIds(asked, folders, known).includes(openId)) return asked;
+    return order.find((entry) => entry.id === openId)?.shelf ?? null;
+  });
+  const orderAt = $derived(openId ? order.findIndex((entry) => entry.id === openId) : -1);
+  const noteShelfIds = $derived(noteShelf ? shelfIds(noteShelf, folders, known) : []);
+  const headings = $derived(readMode && doc?.loaded ? headingsOf(doc.text) : []);
+  /** The heading being read: the last one at or above the line at the top of the page. */
+  const activeLine = $derived(headings.reduce((found, heading) => (heading.line <= readAt ? heading.line : found), -1));
+
+  // the case's libraries and where it was last read, each time the case changes
+  let placedCase = '';
+  $effect(() => {
+    const id = caseId;
+    caseState.rev;
+    if (!id) return;
+    untrack(() => {
+      if (placedCase !== id) {
+        flushLibraries();
+        placedCase = id;
+        libraryPlace = readPlace(id);
+        arranging = false;
+        readShelf = null;
+      }
+      void loadLibraries(id);
+    });
+  });
+  onDestroy(() => flushLibraries());
+
+  // a library deleted, or gone with a case switch: back to Folders
+  $effect(() => {
+    if (libraryState.loaded && libraryState.caseId === caseId && libraryPlace.library !== FOLDERS && !libraryById(libraryPlace.library)) {
+      untrack(() => pickLibrary(FOLDERS));
+    }
+  });
+
+  function keep(patch) {
+    libraryPlace = { ...libraryPlace, ...patch };
+    keepPlace(caseId, patch);
+  }
+
+  function pickLibrary(id) {
+    arranging = false;
+    keep({ library: id });
+    if (opened) home();
+  }
+
+  /** Read or write the Notebook; a note open stays open, at the line it was read or written at. */
+  function setRead(on) {
+    if (reading.read === on) return;
+    arranging = false;
+    if (opened && doc) {
+      if (on) {
+        readGo = { line: editor?.topLine?.(0) ?? 0 };
+        editor = null;
+      } else if (readAt >= 0) pendingLine = readAt;
+    }
+    setReading({ read: on });
+  }
+
+  /** A note opened from the library: read, on the shelf it was opened from. */
+  function readNote(id, shelfId = null) {
+    readShelf = shelfId;
+    setRead(true);
+    show(id);
+  }
+
+  function openFromTree(id, shelfId) {
+    readShelf = shelfId;
+    show(id);
+  }
+
+  // the note last read in each library, for its cover's Resume
+  $effect(() => {
+    const id = openId;
+    const lib = library?.id;
+    if (!id || !lib || !readMode || libraryPlace.last?.[lib] === id) return;
+    untrack(() => keep({ last: { ...(libraryPlace.last ?? {}), [lib]: id } }));
+  });
+
+  // -- find in the note open (Ctrl+F), written or read ------------------------------
+
+  let finding = $state(false);
+  let findQuery = $state('');
+  let findBar = $state(null);
+  /** Write: the places found in the text. Read: how many the page holds. Which one shows. */
+  let findPlaces = $state([]);
+  let findCount = $state(0);
+  let findAt = $state(-1);
+  const findTotal = $derived(readMode ? findCount : findPlaces.length);
+
+  function openFind() {
+    finding = true;
+    void tick().then(() => findBar?.focus());
+  }
+
+  function closeFind() {
+    finding = false;
+    findPlaces = [];
+    findCount = 0;
+    findAt = -1;
+    if (!readMode) editor?.focus();
+  }
+
+  function findStep(back = false) {
+    if (readMode) {
+      // the page says how many and which it shows (`heardFound`)
+      if (findCount) readView?.find(findQuery, { index: step(findCount, findAt, back) });
+      return;
+    }
+    findAt = step(findPlaces.length, findAt, back);
+    const place = findPlaces[findAt];
+    if (place) editor?.reveal(place.from, place.to);
+  }
+
+  // words typed, a note opened or the space crossed: the search starts over, its first place shown
+  $effect(() => {
+    if (!finding || !opened) return;
+    const words = findQuery.trim();
+    const reading = readMode;
+    void openId;
+    untrack(() => {
+      findAt = -1;
+      findCount = 0;
+      if (reading) {
+        findPlaces = [];
+        if (words) readView?.find(words, { index: 0 });
+        return;
+      }
+      findPlaces = words && editor ? editor.findAll(words) : [];
+      if (findPlaces.length) findStep(false);
+    });
+  });
+
+  // the note written as the bar stays open: the places counted again, the caret left where it is typed
+  $effect(() => {
+    void doc?.text;
+    if (!finding || readMode || !editor) return;
+    untrack(() => {
+      const words = findQuery.trim();
+      findPlaces = words ? editor.findAll(words) : [];
+      if (findAt >= findPlaces.length) findAt = findPlaces.length - 1;
+    });
+  });
+
+  function heardFound(count, at) {
+    findCount = count;
+    findAt = at;
+  }
+
+  function findKey(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'f') return;
+    if (uiState.tool !== 'notebook' || !opened || !doc || template) return;
+    event.preventDefault();
+    openFind();
+  }
+  $effect(() => {
+    window.addEventListener('keydown', findKey, true);
+    return () => window.removeEventListener('keydown', findKey, true);
+  });
+  // a line asked for while reading (a search hit, Go to) opens the page there
+  $effect(() => {
+    if (!readMode || pendingLine === null || !doc?.loaded) return;
+    const line = pendingLine;
+    untrack(() => { pendingLine = null; readGo = { line }; });
+  });
+
+  function changeShelves(next) {
+    changeLibrary(caseId, next);
+  }
+
+  /** A library made from the dialog: empty, a shelf per folder, or a copy of the one open. */
+  async function makeLibrary({ name, start }) {
+    if (!caseId || newLibrary?.busy) return;
+    newLibrary = { ...newLibrary, busy: true };
+    const reid = (shelves) => { const copy = clone({ shelves }).shelves; walk(copy, (shelf) => { shelf.id = newShelfId(); }); return copy; };
+    const shelves = start === 'folders' ? reid(folderLibrary.shelves) : start === 'copy' && !library.builtIn ? reid(library.shelves) : [];
+    const folded = start === 'folders' ? fitShelves(shelves, folders) : 0;
+    try {
+      const made = await createLibrary(caseId, {
+        title: name, description: start === 'copy' ? library.description ?? '' : '',
+        edition: start === 'copy' ? library.edition : 'internal', left_out: [], shelves,
+      });
+      newLibrary = null;
+      pickLibrary(made.id);
+      arranging = true;
+      if (folded) toast(foldedSaid(folded), 'info', 6000);
+    } catch (error) {
+      newLibrary = { ...newLibrary, busy: false };
+      toast(`Library not made: ${error.message}`, 'danger');
+    }
+  }
+
+  async function duplicateLibrary(one) {
+    const copy = clone(one);
+    walk(copy.shelves, (shelf) => { shelf.id = newShelfId(); });
+    try {
+      const made = await createLibrary(caseId, { ...copy, title: `${one.title} (copy)`.slice(0, 120) });
+      toast(`${made.title} made`, 'info', 3000);
+    } catch (error) {
+      toast(`Not duplicated: ${error.message}`, 'danger');
+    }
+  }
+
+  function renameLibrary(one, title) {
+    changeLibrary(caseId, { ...one, title });
+  }
+
+  async function removeLibrary(one) {
+    try {
+      const result = await deleteLibrary(caseId, one.id);
+      if (libraryPlace.library === one.id) pickLibrary(FOLDERS);
+      deletedToast(caseId, result, one.title);
+      await loadLibraries(caseId);
+    } catch (error) {
+      toast(`Not deleted: ${error.message}`, 'danger');
+    }
+  }
+
+  /** The library open, out as a website in a zip (`LibraryExport.svelte`); Folders is never kept, so never exported. */
+  let exportingLibrary = $state(false);
+  function openLibraryExport() {
+    if (library.builtIn) return;
+    arranging = false;
+    exportingLibrary = true;
+  }
+
   // -- one note ------------------------------------------------------------------
 
   /** Show a note (`case` or null for the case notes), at a line if one is given. */
@@ -290,6 +591,8 @@
       if (previous) void releaseNote(previous);
       opened = { noteId: id };
       editor = null;
+      readAt = -1;
+      readGo = null;
     }
     pendingLine = Number.isInteger(line) ? line : null;
     pendingJump = jump;
@@ -314,7 +617,7 @@
 
   // a line asked for (a search hit, a citation) is gone to once the note is read
   $effect(() => {
-    const ready = editor && doc?.loaded;
+    const ready = !readMode && editor && doc?.loaded;
     if (!ready || pendingLine === null) return;
     const line = pendingLine;
     const options = pendingJump;
@@ -337,6 +640,8 @@
     untrack(() => {
       if (caseChanged && doc && doc.caseId !== id) home({ navigate: false });
       if (!request) return;
+      // a library asked for from elsewhere (Files, Details): its cover
+      if (request.library) { setRead(true); pickLibrary(request.library); return; }
       // the home asked for from elsewhere (Notes in the sidebar) while a note is open
       if (request.home) { if (opened) home({ navigate: !caseChanged }); return; }
       const wanted = request.noteId ?? null;
@@ -512,6 +817,7 @@
     // the look the template prints in goes with the note; a failure leaves the note plain
     if (!isPlainLook(start)) await writeLook(caseId, note.id, templateLook(start)).catch((error) => toast(`Look not saved: ${error.message}`, 'warn'));
     await reloadCase();
+    setRead(false);
     show(note.id);
     return note;
   }
@@ -523,6 +829,7 @@
         // a web map: its map put first, its ground filed, then the note that is that map's page
         const note = await makeWebMap(caseId, { title: start.title, folder: start.folder, layers: start.webmap.layers });
         noteModal = null;
+        setRead(false);
         show(note.id);
         return;
       }
@@ -554,6 +861,7 @@
       await writeLook(caseId, note.id, reportLook()).catch((error) => toast(`Look not saved: ${error.message}`, 'warn'));
       selected = [];
       setPageMode(true);
+      setRead(false);
       await reloadCase();
       show(note.id);
       retitle = note.id;
@@ -672,6 +980,7 @@
         onClick: () => revealExports(id).catch((error) => toast(error.message, 'warn')),
       });
       for (const warning of result.warnings) toast(warning, 'warn', 6500);
+      workDone();
     } catch (error) {
       toast(`Export failed: ${error.message}`, 'danger');
     } finally {
@@ -834,6 +1143,7 @@
   /** Leave the export for the line a warning is about, in its note. */
   function goToWarning(noteId, line, jump = {}) {
     closeExport();
+    setRead(false);
     show(noteId, { line, jump });
   }
 
@@ -901,6 +1211,7 @@
   function goReady(line) {
     const noteId = readyOf?.noteId;
     closeReady({ toExport: false });
+    setRead(false);
     show(noteId, { line: line.line, jump: jumpFor(line) });
   }
 
@@ -1075,6 +1386,47 @@
             onresize={(picture, changes) => editor?.resize(picture.line, picture.ref, changes)} />
         {/if}
       </div>
+    {:else if opened && doc && readMode}
+      <div class="read-space" bind:this={readSpace}>
+      <header class="tool-header">
+        {#if !readFull}<BackButton label={library.title} title="Back to the library" onclick={() => home()} guide="notebook.home" />{/if}
+        <span class="read-title" title={titles.get(openId) ?? ''}><Icon name="note" size={14} /><span>{titles.get(openId) ?? noteEntity?.label ?? 'Note'}</span></span>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={orderAt <= 0} aria-label="Previous note"
+          title={orderAt > 0 ? `Previous: ${titles.get(order[orderAt - 1].id) ?? ''}` : 'The first note of the library'}
+          onclick={() => orderAt > 0 && openFromTree(order[orderAt - 1].id, order[orderAt - 1].shelf.id)}><Icon name="chevronLeft" size={15} /></button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={orderAt < 0 || orderAt >= order.length - 1} aria-label="Next note"
+          title={orderAt >= 0 && orderAt < order.length - 1 ? `Next: ${titles.get(order[orderAt + 1].id) ?? ''}` : 'The last note of the library'}
+          onclick={() => orderAt >= 0 && orderAt < order.length - 1 && openFromTree(order[orderAt + 1].id, order[orderAt + 1].shelf.id)}>
+          <Icon name="chevronRight" size={15} /></button>
+        <button type="button" class="btn btn-ghost btn-sm" aria-pressed={readFull} data-guide="notebook.read-full"
+          title={readFull ? 'Leave the whole screen (Esc)' : 'Read on the whole screen'} aria-label={readFull ? 'Leave the whole screen' : 'Whole screen'}
+          onclick={() => void readScreen()}><Icon name={readFull ? 'minimize' : 'maximize'} size={15} /></button>
+        {#if !readFull}
+          <button type="button" class="btn btn-sm" title="Write in this note, where you are reading" data-guide="notebook.write-here"
+            onclick={() => setRead(false)}><Icon name="edit" size={14} /> Write</button>
+        {/if}
+      </header>
+      <div class="body">
+        <LibraryTree {library} {folders} {titles} {known} note={openId} shelf={noteShelf?.id ?? null} toFile={filing.length}
+          oncover={() => home()} onopen={openFromTree} />
+        {#if doc.loaded && look}
+          <ReadPage bind:this={readView} {caseId} note={openId} title={titles.get(openId) ?? noteEntity?.label ?? 'Note'} text={doc.text} {look}
+            line={readGo} onat={(line) => (readAt = line)} onnote={(id) => readNote(id)}
+            online={(line) => { readAt = line; setRead(false); }} onfind={openFind} onfound={heardFound}
+            onshown={() => { if (finding && findQuery.trim()) readView?.find(findQuery.trim(), { index: 0 }); }} />
+        {:else}
+          <div class="read-wait"><p>{doc.error ? `Could not open this note: ${doc.error}` : 'Opening the note…'}</p></div>
+        {/if}
+        {#if finding}
+          <FindBar bind:this={findBar} bind:query={findQuery} count={findTotal} at={findAt} onnext={() => findStep(false)}
+            onprev={() => findStep(true)} onclose={closeFind} />
+        {/if}
+        <ReadAside shelf={noteShelf} position={noteShelfIds.indexOf(openId) + 1} of={noteShelfIds.length} {headings} {activeLine} {titles}
+          previous={orderAt > 0 ? order[orderAt - 1] : null} next={orderAt >= 0 && orderAt < order.length - 1 ? order[orderAt + 1] : null}
+          cited={citing.get(openId) ?? []} onopen={(id, shelfId) => openFromTree(id, shelfId)} onjump={(line) => readView?.goLine(line)} />
+      </div>
+      </div>
     {:else if opened && doc}
       <header class="tool-header">
         <BackButton label="Notes" title="Back to the notes" onclick={() => home()} guide="notebook.home" />
@@ -1087,10 +1439,10 @@
         {:else}
           <span class="case-title"><Icon name="note" size={14} /> Case notes</span>
         {/if}
-        <span class="status" class:error={doc.saveError}>
+        <span class="status" class:error={doc.saveError} title={doc.saveError ? null : saveSaid}>
           {#if doc.saveError}<Icon name="alert" size={12} /> Not saved: {doc.saveError}
             <button class="btn btn-ghost btn-xs" onclick={() => retrySave(doc)}>Retry</button>
-          {:else if doc.loaded}{#if saveSaid === 'Saved'}<Icon name="check" size={12} />{/if} {saveSaid}{/if}
+          {:else if doc.loaded}{#if saveSaid === 'Saved'}<Icon name="check" size={12} />{:else}<span class="saving-mark"><Icon name="clock" size={12} /></span>{/if} <span class="saved-word">{saveSaid}</span>{/if}
         </span>
         {#if isActive(archiving)}
           <button type="button" class="btn btn-ghost btn-xs archiving" title="The links of this note are being archived; see how far"
@@ -1106,6 +1458,8 @@
             {:else}<Icon name="check" size={12} /><span class="ready-words">Ready</span>{/if}</button>
         {/if}
         <LookControl {look} onchange={pickLook} entities={graphEntities} disabled={!look} text={doc.text} />
+        <button type="button" class="btn btn-ghost btn-sm" title={LOOK_HELP.read} data-guide="notebook.read" onclick={() => setRead(true)}>
+          <Icon name="library" size={15} /><span class="wide-only">Read</span></button>
         <ViewModes page={pageMode} guide="notebook.view" pageGuide="notebook.view-page" onchange={setPageMode} />
         <button class="btn btn-ghost btn-sm" title="Stays open on the right as you switch tools" aria-label="Pin to the side"
           data-guide="notebook.dock" onclick={() => beside()}><Icon name="panelRight" size={15} /><span class="wide-only">Pin to the side</span></button>
@@ -1113,12 +1467,16 @@
           <button class="btn btn-ghost btn-sm" title="Open in its own tab, for another screen" aria-label="Open in its own tab"
             data-guide="notebook.tab" onclick={() => detach()}><Icon name="external" size={15} /></button>
         {/if}
-        <button class="btn btn-sm" title="Export this note as a PDF, an HTML page or a web folder" data-guide="notebook.pdf" onclick={() => exportSome([opened.noteId])}>
-          <Icon name="download" size={14} /> Export</button>
+        <button class="btn btn-sm" title="Export this note as a PDF, an HTML page or a web folder" aria-label="Export" data-guide="notebook.pdf" onclick={() => exportSome([opened.noteId])}>
+          <Icon name="download" size={14} /> <span class="export-word">Export</span></button>
         <button class="btn btn-ghost btn-sm" aria-label="More" title="More" data-guide="notebook.more" onclick={(event) => (menu = { anchor: event.currentTarget })}>
           <Icon name="more" size={15} /></button>
       </header>
       <div class="body" class:split={pageMode || builder}>
+        {#if finding}
+          <FindBar bind:this={findBar} bind:query={findQuery} count={findTotal} at={findAt} onnext={() => findStep(false)}
+            onprev={() => findStep(true)} onclose={closeFind} />
+        {/if}
         <div class="writing">
           {#key doc}
             <NoteEditor {doc} {caseId} entities={graphEntities} redirects={referenceRedirects} where="notebook" notes={rows}
@@ -1138,12 +1496,37 @@
             onjump={(line, options) => editor?.jump(line, options)} onresize={(picture, changes) => editor?.resize(picture.line, picture.ref, changes)} />
         {/if}
       </div>
+    {:else if readMode}
+      <header class="tool-header home-bar">
+        <LibraryMenu {libraries} current={library.id} countOf={(one) => readingOrder(one, folders, known).length} guide="notebook.libraries"
+          onpick={pickLibrary} onnew={() => (newLibrary = { start: 'empty', busy: false })} onduplicate={duplicateLibrary}
+          onrename={renameLibrary} ondelete={removeLibrary} />
+        {#if !library.builtIn}
+          <span class="status">{#if libraryState.saving.length}Saving…{:else if libraryState.saveError}<Icon name="alert" size={12} /> Not saved{:else}<Icon name="check" size={12} /> Saved{/if}</span>
+        {/if}
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-sm" title="The notes to write in, as cards" data-guide="notebook.write-home" onclick={() => setRead(false)}>
+          <Icon name="edit" size={14} /> Write</button>
+      </header>
+      <LibraryCover {caseId} {library} {rows} {folders} {paths} {known} {titles} toFile={filing} last={libraryPlace.last?.[library.id] ?? null}
+        {arranging} saveError={libraryState.saveError} onopen={readNote} onchange={changeShelves} onarrange={(on) => (arranging = on)}
+        onexport={openLibraryExport} onfromfolders={() => (newLibrary = { start: 'folders', busy: false })} />
     {:else}
       <NotesHome {caseId} {rows} loading={rowsLoading} templates={templatesState.note} bind:selected
-        onopen={(id, options) => show(id, options)} onnew={newNote} onstart={startFrom}
+        onopen={(id, options) => show(id, options)} onnew={newNote} onstart={startFrom} onread={() => setRead(true)}
         onmenu={(row, anchor) => (menu = { row, anchor })} onexport={exportSome} onreport={makeReport} />
     {/if}
   </section>
+
+  {#if exportingLibrary && !library.builtIn}
+    <LibraryExport {caseId} {library} onclose={() => (exportingLibrary = false)}
+      onedition={(edition) => changeLibrary(caseId, { ...library, edition })} />
+  {/if}
+
+  {#if newLibrary}
+    <NewLibraryDialog copyOf={library.builtIn ? null : library} start={newLibrary.start} busy={newLibrary.busy}
+      oncreate={makeLibrary} onclose={() => (newLibrary = null)} />
+  {/if}
 
   {#if menu}
     {@const row = menuRow(menu)}
@@ -1473,16 +1856,42 @@
   .hint { color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { color: var(--text-3); font-size: var(--fs-xs); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .status.error { color: var(--danger); }
+  .saving-mark { display: none; }
   .spacer { flex: 1; }
-  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .body.split { flex-direction: row; }
+  .notebook { --read-serif: Charter, 'Bitstream Charter', 'Iowan Old Style', 'Source Serif 4', 'Source Serif Pro', 'Noto Serif', Georgia, serif; }
+  .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: row; }
+  .home-bar :global(.status) { margin-left: 4px; }
+  .read-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; color: var(--text-1); }
+  .read-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .read-title :global(svg) { flex: none; color: var(--text-3); }
+  .read-wait { flex: 1; display: grid; place-items: center; color: var(--text-3); font-size: var(--fs-sm); }
+  .read-space { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-0); }
+  /* where the browser will not give the whole screen, the reading covers the window */
+  .read-space:global(.covering) { position: fixed; inset: 0; z-index: 900; }
+  /* short of room, the page keeps its width: the panel beside it goes first, the tree narrows */
+  @container notebook (max-width: 1100px) { .body :global(.read-aside) { display: none; } }
+  @container notebook (max-width: 820px) { .body :global(.library-tree) { flex-basis: 210px; } }
   .writing { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .writing > :global(.note-editor) { flex: 1; }
   .body.split > :global(.page-pane) { flex: 0 0 clamp(300px, 46%, 820px); }
   .body.split > :global(.ib) { flex: 0 0 clamp(320px, 34%, 400px); }
   @container notebook (max-width: 1180px) { .wide-only { display: none; } }
   /* the Ready badge keeps its count and its dot where the header is short of room */
-  @container notebook (max-width: 1040px) { .ready-words { display: none; } }
+  @container notebook (max-width: 1040px) {
+    .ready-words { display: none; }
+    .tool-header { gap: 7px; }
+    .tool-header :global(.look-open .current) { display: none; }
+  }
+  /* the case sidebar open on a small screen: marks alone, then a second row, so that ⋯ is always there */
+  @container notebook (max-width: 860px) {
+    .tool-header { gap: 4px; padding-inline: 10px; }
+    .saved-word, .export-word, .tool-header :global(.look-open .word) { display: none; }
+    .saving-mark { display: inline-flex; }
+  }
+  @container notebook (max-width: 740px) {
+    .tool-header { flex-wrap: wrap; }
+    .title-input, .folder-pick { flex-basis: 120px; }
+  }
   .fm-item.danger { color: var(--danger); }
   .ready-badge { gap: 6px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
   .ready-badge.clear :global(svg) { color: var(--ok); }

@@ -103,3 +103,17 @@ describe('a body that is not JSON', () => {
     await expect(api.postBytes('/api/templates/note/preview', {})).rejects.toThrow('look.style: unknown style');
   });
 });
+
+describe('headers a caller adds', () => {
+  it('join the JSON body\'s own, on a delete too, and the rest still reaches fetch', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    vi.stubGlobal('fetch', fetch);
+    const signal = new AbortController().signal;
+    await api.post('/api/cases/c1/geolocating/leads', { lat: 1, lon: 2 }, { signal, headers: { 'X-Azimut-Plugin': 'scout' } });
+    await api.del('/api/cases/c1/geolocating/leads/ld1', { headers: { 'X-Azimut-Plugin': 'scout' } });
+    const [[, posted], [, deleted]] = fetch.mock.calls;
+    expect(posted).toMatchObject({ method: 'POST', signal, body: '{"lat":1,"lon":2}' });
+    expect(posted.headers).toEqual({ 'X-Azimut-Plugin': 'scout', 'Content-Type': 'application/json' });
+    expect(deleted).toMatchObject({ method: 'DELETE', headers: { 'X-Azimut-Plugin': 'scout' } });
+  });
+});

@@ -172,6 +172,10 @@ KINDS: dict[str, Kind] = {
     "map-plate": Kind(path_attr="spec", companions=(Named(layout.map_plate_thumb_rel),)),
     # A search keeps its question and every point it scored in its one file.
     "horizon-find": Kind(path_attr="spec"),
+    # A Landmarks search: its clues, area and best places in one file; the photo is media.
+    "landmark-search": Kind(path_attr="spec"),
+    # Shelves of notes in a reading order: one file, naming the notes by id.
+    "library": Kind(path_attr="spec"),
     "analysis-zones": Kind(path_attr="spec"),
     "analysis-area": Kind(path_attr="spec"),
     "analysis-follow-up": Kind(path_attr="spec"),
@@ -216,6 +220,14 @@ NO_FILES: dict[str, str] = {
     "bookmark": "a URL in the graph",
     "publication": "a book or a report named in the graph",
     "claim": "a claim in the graph, and the edges that carry it",
+}
+
+
+#: Folders of a case that no entity owns, and what becomes of them. Deleting every entity leaves them; their
+#: owner empties them, and they go with the case when it is deleted. The bundle leaves each out
+#: (`bundles.NOT_BUNDLED`).
+UNOWNED: dict[str, str] = {
+    layout.PLUGINS_DIR: "a plugin's own folder in the case (`PluginHost.case_dir`): its scripts, outputs and memory",
 }
 
 

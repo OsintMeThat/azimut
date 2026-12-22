@@ -6,7 +6,7 @@ vi.mock('../api.js', () => ({ api: { get: (...a) => get(...a), put: (...a) => pu
 
 const {
   SAVE_DELAY, adoptSaved, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
-  resetOpenNotes, takeBack,
+  REREAD_GATHER_MS, rereadOpenNotes, rereadOpenNotesSoon, resetOpenNotes, takeBack,
 } = await import('./noteDoc.svelte.js');
 
 /** A channel carrying each message to every other channel of the same name, as browser tabs do. */
@@ -90,6 +90,93 @@ describe('a note open in this tab', () => {
     expect(doc.revision).toBe(revision + 1);
     await vi.advanceTimersByTimeAsync(SAVE_DELAY * 2);
     expect(put).not.toHaveBeenCalled();
+  });
+});
+
+describe('a program writing to the case', () => {
+  it('shows the open note as it now is, and leaves one of another case alone', async () => {
+    const doc = openNote('c1', 'n1');
+    const other = openNote('c2', 'n1');
+    await noteReady(doc);
+    await noteReady(other);
+    const revision = doc.revision;
+    get.mockClear();
+    get.mockResolvedValue({ text: 'written by a program' });
+    await rereadOpenNotes('c1');
+    expect(get.mock.calls).toEqual([['/api/cases/c1/notes/n1']]);
+    expect(doc.text).toBe('written by a program');
+    expect(doc.revision).toBe(revision + 1);
+    expect(doc.saved).toBe(true);
+    // the same text again moves nothing in the editor
+    await rereadOpenNotes('c1');
+    expect(doc.revision).toBe(revision + 1);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('never takes back what is being typed, before the read or during it', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    editNote(doc, 'typed');
+    get.mockClear();
+    await rereadOpenNotes('c1');
+    expect(get).not.toHaveBeenCalled();
+    await flush(doc);
+
+    let answer;
+    get.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const reading = rereadOpenNotes('c1');
+    editNote(doc, 'typed meanwhile');
+    answer({ text: 'older' });
+    await reading;
+    expect(doc.text).toBe('typed meanwhile');
+  });
+
+  it('is read at the first of a burst and once at its end, and the last answer asked for is the one shown', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    get.mockClear();
+    vi.useFakeTimers();
+    try {
+      get.mockResolvedValue({ text: 'after the burst' });
+      for (let i = 0; i < 5; i += 1) {
+        rereadOpenNotesSoon('c1');
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(get).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(doc.text).toBe('after the burst');
+      // one write alone is read once
+      rereadOpenNotesSoon('c1');
+      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS * 2);
+      expect(get).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const answers = [];
+    get.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const both = [rereadOpenNotes('c1'), rereadOpenNotes('c1')];
+    answers[1]({ text: 'newer' });
+    answers[0]({ text: 'older' });
+    await Promise.all(both);
+    expect(doc.text).toBe('newer');
+
+    // a task ticked from outside meanwhile is newer than a read asked for before it
+    const late = rereadOpenNotes('c1');
+    adoptSaved(doc, 'ticked');
+    answers[2]({ text: 'not ticked' });
+    await late;
+    expect(doc.text).toBe('ticked');
+  });
+
+  it('keeps the note shown when it cannot be read', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    get.mockRejectedValue(new Error('gone'));
+    await rereadOpenNotes('c1');
+    expect(doc.text).toBe('# Old note\n\nWritten long ago.\n');
+    expect(doc.error).toBe('');
   });
 });
 

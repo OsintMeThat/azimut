@@ -24,7 +24,8 @@
  * numbers: pasting 1, 2, 3 from a frame onto its satellite capture is the point.
  */
 import { pageStepOnSurface } from './composer.js';
-import { PAGE, linkPoints, nudgedLink } from './freeMarks.js';
+import { PAGE, canBeOnInset, letGoOf, linkPoints, nudgedLink } from './freeMarks.js';
+import { reframedInsetMarks } from './insetMarks.js';
 import { turned } from './proofSurface.js';
 
 /** The tag the system clipboard's text carries. */
@@ -34,8 +35,6 @@ export const CLIP_MAX_SHAPES = 500;
 export const CLIP_MAX_TEXT = 4_000_000;
 
 const KINDS = new Set(['rect', 'ellipse', 'arrow', 'line', 'curve', 'freehand', 'text', 'callout', 'icon', 'number', 'blur', 'zoom', 'cone']);
-/** Marks that only mean something on a picture's own pixels: never free, never on an inset. */
-const PICTURE_ONLY = new Set(['blur', 'zoom', 'callout', 'cone']);
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -224,16 +223,29 @@ export function pasteShapes(copy, { surfaces, frameOf, target = null, docKey = n
   runs.set(key, base + 1);
   // ids for every mark first, so the marks over a copied inset can ride on its copy
   const ids = new Map(copy.shapes.map((s) => [s.id, newId()]));
-  const riding = new Set(copy.shapes.filter((s) => s.kind === 'zoom').map((s) => s.id));
   const targetEntry = target ? (surfaces ?? []).find((x) => x.id === target && x.id !== PAGE) ?? null : null;
+  const placing = { copy, sameDoc, has, targetEntry, surfaces: surfaces ?? [], frameOf, ids };
+  // each copied inset, and where it lands: one that lands nowhere takes its marks with it
+  const insets = new Map(copy.shapes.filter((s) => s.kind === 'zoom')
+    .map((inset) => [inset.id, { inset, landed: place(inset, placing)?.shape }]));
+  /** A mark as it rides on the copied insets, or holds to them: at its place in each. */
+  const riding = (source) => {
+    let s = plain(source);
+    for (const [id, { inset, landed }] of insets) {
+      if (!landed) s = letGoOf(s, id, null);
+      // on a picture of another size its frame is another size too, and so is what is on it
+      else if (landed.w !== inset.w) [s] = reframedInsetMarks([s], id, inset, landed, false);
+    }
+    return s;
+  };
   const out = [];
   for (const source of copy.shapes) {
     const fresh = ids.get(source.id) ?? newId();
-    if (riding.has(source.panel)) {
-      out.push({ ...plain(source), id: fresh, panel: ids.get(source.panel) });
+    if (insets.has(source.panel)) {
+      if (insets.get(source.panel).landed) out.push({ ...riding(source), id: fresh, panel: ids.get(source.panel) });
       continue;
     }
-    const placed = place(source, { copy, sameDoc, has, targetEntry, surfaces: surfaces ?? [], frameOf, ids });
+    const placed = place(source.ends ? riding(source) : source, placing);
     if (!placed) continue;
     const n = base + (placed.covers ? 1 : 0);
     let s = placed.shape;
@@ -270,8 +282,7 @@ function place(source, { copy, sameDoc, has, targetEntry, surfaces, frameOf, ids
     return { shape: { ...s, panel: PAGE }, covers: sameDoc };
   }
   if (s.panel === PAGE) return { shape: s, covers: sameDoc };
-  const pictureOnly = PICTURE_ONLY.has(s.kind);
-  const fits = (entry) => entry && !(pictureOnly && entry.kind === 'inset');
+  const fits = (entry) => entry && (entry.kind !== 'inset' || canBeOnInset(s.kind));
   const info = copy.from[s.panel];
   const into = (entry) => {
     const frame = frameOf(entry.id);
@@ -282,6 +293,6 @@ function place(source, { copy, sameDoc, has, targetEntry, surfaces, frameOf, ids
   };
   if (fits(targetEntry)) return into(targetEntry);
   if (has.has(s.panel)) return into(surfaces.find((x) => x.id === s.panel));
-  const other = counterpart(info, surfaces.filter((x) => !(pictureOnly && x.kind === 'inset')));
+  const other = counterpart(info, surfaces.filter(fits));
   return other ? into(other) : null;
 }

@@ -388,8 +388,11 @@ Two limits, and both are rules rather than bugs:
 - **Captures are for maps**, as everywhere in Azimut. On another page, Capture into
   the note says "Captures are for map sites. Cite this page instead."
 
-The extension reads a page only when you add from it, right-click it or press the
-shortcut, and hands its address, title and selected words to the local app. The app names the source from the address
+A plugin of Azimut that can sit beside a page, the full Scout for one, has its own tab
+over the note. It uses the same permission and is given the same facts.
+
+The extension reads a page only when you add from it, right-click it, press the
+shortcut or use a plugin's tab in the panel, and hands its address, title and selected words to the local app. The app names the source from the address
 alone and fetches nothing. Citing and quoting need no pairing, since the panel is
 the app's own page; a capture does, like every capture.
 

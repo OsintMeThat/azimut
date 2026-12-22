@@ -18,6 +18,7 @@
  * removed.
  */
 import { pageToSurface, surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
+import { ENDED, endsOf } from './lineEnds.js';
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 
 /** The `panel` a free mark is drawn on. */
@@ -32,6 +33,15 @@ export const isFree = (shape) => shape?.panel === PAGE;
 const PICTURE_ONLY = new Set(['blur', 'zoom', 'callout', 'cone']);
 
 export const canBeFree = (kind) => !!kind && !PICTURE_ONLY.has(kind);
+
+/** Marks that read a picture's pixels themselves, so an enlargement, a copy of some, holds none. */
+const PIXEL_KINDS = new Set(['blur', 'zoom']);
+
+/**
+ * Whether a mark can belong to a zoom inset (lib/insetMarks.js). A callout points at the
+ * enlargement as well as at the picture, and a cone stands on it.
+ */
+export const canBeOnInset = (kind) => !!kind && !PIXEL_KINDS.has(kind);
 
 /** The page as a surface, in the shape `surfaces()` gives the panels and overlays. */
 export function pageEntry(width, height) {
@@ -101,7 +111,8 @@ export function markBounds(s, { measure, frameOf }) {
       xs.push(points[i]);
       ys.push(points[i + 1]);
     }
-    if (s.kind === 'arrow') grow += 14;
+    const { start, end } = endsOf(s);
+    if (ENDED.has(s.kind) && (start !== 'none' || end !== 'none')) grow += 14;
   } else if (s.kind === 'text') {
     const { w, h } = measure(s);
     turned(w, h);

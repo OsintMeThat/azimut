@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, config, errors
@@ -30,8 +31,13 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: what each one offers.
 FEATURES = (
     "capture-locate-option",
+    "fit-check",
+    "measure-scene",
     "osa-export",
     "osa-import",
+    "plugins",
+    "road-sweep",
+    "skyline-rank",
     "tiles-no-climb",
 )
 
@@ -56,8 +62,9 @@ LOCAL_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 #: or name of this machine.
 FOREIGN_SITES = frozenset({"cross-site", "same-site"})
 #: What a foreign page may not reach. The SPA itself stays open to a link, and
-#: the ingest island answers only to its pairing token.
-FENCED_PREFIXES = ("/api/", "/files/")
+#: the ingest island answers only to its pairing token. A plugin's files are the
+#: analyst's, so no other site loads them either.
+FENCED_PREFIXES = ("/api/", "/files/", "/plugins/")
 UNFENCED_PREFIXES = ("/api/ingest/",)
 #: Who may frame the app's page: itself, and a browser extension's own page, which
 #: is how the extension's notes panel shows a note beside any site. A web page may
@@ -97,6 +104,11 @@ class BulkBodyLimit:
         ("PUT", ("notes", "*"), "notes", "MAX_NOTE_BODY_BYTES"),
         # and the one that reads a note unsaved, for Post
         ("POST", ("notes", "*", "pieces"), "notes", "MAX_NOTE_BODY_BYTES"),
+        # a library, saved whole on each change made while arranging it
+        ("POST", ("libraries",), "libraries", "MAX_LIBRARY_BODY_BYTES"),
+        ("PUT", ("libraries", "*"), "libraries", "MAX_LIBRARY_BODY_BYTES"),
+        # and its export for reading, with the diagrams the browser drew for every page
+        ("POST", ("libraries", "*", "export"), "libraries", "MAX_EXPORT_BODY_BYTES"),
         # and the one that sends it to WordPress, with the diagrams the browser drew
         ("POST", ("notes", "*", "wordpress"), "notes", "MAX_PDF_BODY_BYTES"),
         # and the one that publishes its web folder to GitHub Pages
@@ -107,6 +119,8 @@ class BulkBodyLimit:
         ("POST", ("map-plates", "export", "pictures"), "mapplates", "MAX_PICTURES_BODY_BYTES"),
         ("POST", ("map-plates", "*", "figure"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
+        ("POST", ("landmarks",), "landmarks", "MAX_SEARCH_BODY_BYTES"),
+        ("PUT", ("landmarks", "*"), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
         ("POST", ("compare", "sequence"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("compare", "sessions", "*", "preview"), "compare", "MAX_GIF_BODY_BYTES"),
@@ -129,6 +143,8 @@ class BulkBodyLimit:
     #: `/api/`. A template's preview carries a whole note and its diagrams.
     APP_ROUTES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
         ("POST", ("templates", "note", "preview"), "templates", "MAX_PREVIEW_BODY_BYTES"),
+        # a plugin's zip, refused by size before the form is parsed and spooled
+        ("POST", ("plugins", "install"), "plugins", "MAX_INSTALL_BODY_BYTES"),
     )
 
     def __init__(self, app: ASGIApp) -> None:
@@ -208,6 +224,100 @@ class BulkBodyLimit:
             return {"type": "http.request", "body": bytes(body), "more_body": False}
 
         await self.app(scope, replay, send)
+
+
+class ProgramWrites:
+    """A program's write to a case says so on the event bus (`api/events.py` ``changed``).
+
+    The tab refreshes what its own writes touch, and a few writes say what they changed
+    for the other surfaces (``saved``, ``scenes``, ``geolocating``). A program writing
+    through the API, the official MCP server, a plugin's Python or an analyst's agent,
+    is heard by neither: what it filed waited for a reload. So a write that no page of
+    this app sent is told to every tab, which reads that case again.
+
+    A program is a request with no ``Origin`` and no ``Sec-Fetch-Site``, which every
+    browser sends on a write from a page, or one carrying ``X-Azimut-Plugin``, which a
+    plugin's panel sends through its host (`lib/plugins/host.svelte.js`). Only a write
+    answered 2xx under ``/api/cases/{case_id}/`` counts, and not one that only reads
+    (`READS`): a program reading frames one by one must not have every tab read its
+    case again for each of them.
+    """
+
+    METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    #: The last segment of a POST that changes nothing in the case: a render, a preview,
+    #: a check, a reading. The other methods end in a name the analyst chose.
+    READS = frozenset({
+        "render-preview", "suggest", "overview", "analyze", "preview", "check",
+        "reveal", "parse", "counts", "delete-impact", "metadata", "missing",
+        "describe", "kinds", "rows", "steps", "auto-stitch", "panorama-frames",
+    })
+    #: Where the same words write: a comparison's preview files its picture, and a
+    #: Horizon search's check is kept with it.
+    WRITE_ANYWAY = frozenset({"compare", "horizon"})
+    #: Reading POSTs whose last word is too common to be told by it alone, as the path
+    #: after the case, ``*`` standing for an id.
+    READ_PATHS = (
+        ("entities", "redirects"), ("catalog", "events"), ("scenes", "ties"),
+        ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
+        ("notes", "figure"), ("notes", "infographic"),
+        ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
+        # computing only, nothing kept in the case (docs/PROGRAMS.md)
+        ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
+        ("horizon", "finds", "rank", "*", "cancel"),
+        ("inspect", "measure-scene"),
+        # a library's export for reading writes its zip as an export, never case state
+        ("libraries", "*", "export"), ("libraries", "*", "export", "*", "cancel"),
+    )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    @classmethod
+    def only_reads(cls, method: str, parts: list[str]) -> bool:
+        """Whether a write method at `/api/cases/{case_id}/…`, split, changes nothing."""
+        if method != "POST":
+            return False
+        tail = parts[3:]
+        if any(
+            len(tail) == len(read) and all(want in ("*", have) for want, have in zip(read, tail))
+            for read in cls.READ_PATHS
+        ):
+            return True
+        return parts[-1] in cls.READS and parts[3] not in cls.WRITE_ANYWAY
+
+    @classmethod
+    def case_written(cls, scope: Scope) -> str | None:
+        """The case a program's write names, or None when this is not one."""
+        from .api import events
+
+        if scope["type"] != "http" or scope.get("method") not in cls.METHODS:
+            return None
+        parts = str(scope.get("path", "")).strip("/").split("/")
+        if len(parts) < 4 or parts[:2] != ["api", "cases"] or not parts[2]:
+            return None
+        if cls.only_reads(scope["method"], parts):
+            return None
+        names = (bytes(name).decode("latin-1").lower() for name, _ in scope.get("headers", []))
+        return parts[2] if events.from_program(names) else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        case_id = self.case_written(scope)
+        if case_id is None:
+            await self.app(scope, receive, send)
+            return
+        status = 0
+
+        async def sending(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])
+            await send(message)
+
+        await self.app(scope, receive, sending)
+        if 200 <= status < 300:
+            from .api import events
+
+            events.program_changed(case_id)
 
 
 def _hostname(value: str) -> str:
@@ -324,7 +434,11 @@ def install_availability_guard(app: FastAPI) -> None:
                     {"detail": "the workspace is being moved", "workspace": "moving"},
                     status_code=503,
                 )
-            if (busy := open_workspace_if_free()) is not None:
+            # Opening runs the migrations and starts the plugins switched on, whose code
+            # must not hold up the event loop: off it, in a worker, once and only while
+            # the workspace is not held yet. Held, the answer is a fact in memory.
+            busy = None if workspacelock.held() else await run_in_threadpool(open_workspace_if_free)
+            if busy is not None:
                 return JSONResponse(
                     {"detail": workspacelock.describe(busy), "workspace": "locked"},
                     status_code=503,
@@ -353,6 +467,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
+        # Each plugin's on_stop first, so a process one started ends with Azimut.
+        from . import plugins
+
+        await run_in_threadpool(plugins.stop_all)
         # Give the workspace back on the way out. The OS would drop the lock
         # when the process dies anyway; releasing it here clears the payload, so
         # the next run has nothing to judge the staleness of, and closes the
@@ -368,7 +486,8 @@ def create_app() -> FastAPI:
 
     from .api import (
         analysis_views, analyzers, cases, compare, drafts, events, figures, files, folders, fonts, horizon,
-        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, mapplates, maplayers, media,
+        horizon_buildings, horizon_finds, horizon_views, horizon_work, icons, impact, ingest, inspect, landmarks, mapplates,
+        maplayers, media,
         notecharts, noteinfographics, notemaps, notes, notes_archive, osaimports, plates, postclips,
         proofimports, proofs, publishing,
         proposals, satellite, settings, sheetproofs, sheets, socialposts, templates, terrain,
@@ -386,6 +505,9 @@ def create_app() -> FastAPI:
     app.include_router(notes.router)
     # Archive every link: the one note road that reaches the Internet Archive.
     app.include_router(notes_archive.router)
+    from .api import libraries  # the analyst's own orders to read the notes in, shelf by shelf
+
+    app.include_router(libraries.router)
     app.include_router(notes.fonts_router)
     app.include_router(plates.router)
     app.include_router(mapplates.router)
@@ -406,6 +528,26 @@ def create_app() -> FastAPI:
     app.include_router(horizon_views.router)
     app.include_router(horizon_finds.router)
     app.include_router(horizon_work.router)
+    # Map data for an area loads only on the analyst's press (`/landmarks/prepare`).
+    app.include_router(landmarks.router)
+    from .api import landmarks_closer  # where each clue should stand, for the analyst's eye
+
+    app.include_router(landmarks_closer.router)
+    from .api import landmarks_above  # a frame seen from above, found on the map as a map
+
+    app.include_router(landmarks_above.router)
+    from .api import landmarks_trace  # tracing assist from a case picture's own edges, on a stroke
+
+    app.include_router(landmarks_trace.router)
+    from .api import landmarks_pattern  # places ranked by the things round them, no camera
+
+    app.include_router(landmarks_pattern.router)
+    from .api import landmarks_sweep  # every road of a province read against a scene, on a program's ask
+
+    app.include_router(landmarks_sweep.router)
+    from .api import fitcheck  # a measured layout held against the ground, in metres
+
+    app.include_router(fitcheck.router)
     app.include_router(proofs.router)
     app.include_router(postclips.router)
     app.include_router(proofimports.router)
@@ -425,6 +567,15 @@ def create_app() -> FastAPI:
     app.include_router(templates.router)
     app.include_router(icons.router)
     app.include_router(fonts.router)
+    # Plugins: the list and what Settings does with them, then each loaded plugin's own
+    # routes under its id, mounted here so every guard below stands in front of them,
+    # and its folder at /plugins/<id>/ for the tab to import its UI from.
+    from . import plugins as plugin_registry
+    from .api import plugins as plugins_api
+
+    app.include_router(plugins_api.router)
+    app.mount("/api/plugins", plugin_registry.REGISTRY.routes)
+    app.include_router(plugins_api.files_router)
     # A sheet's CSV that the filesystem would not take. Handled once for the app rather
     # than at each of the ten routes that write one: the failure is the same wherever it
     # happens — a spreadsheet holding the file open on Windows, a read-only folder — and
@@ -449,6 +600,8 @@ def create_app() -> FastAPI:
     install_availability_guard(app)
     # Bound picture-carrying JSON before FastAPI/Pydantic materialises it.
     app.add_middleware(BulkBodyLimit)
+    # A program's write to a case tells the open tabs to read it again.
+    app.add_middleware(ProgramWrites)
     # last, so it wraps everything: refuse non-loopback Host / cross-origin web
     install_local_guard(app)
 

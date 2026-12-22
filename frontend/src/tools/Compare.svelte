@@ -19,6 +19,7 @@
     toast,
     uiState,
   } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { copyText } from '../lib/clipboard.js';
   import { saveRelation } from '../lib/relations.svelte.js';
   import { actionsFor, otherMapTools } from '../lib/map/contextMenu.js';
@@ -2448,6 +2449,7 @@
         label: 'Show',
         onClick: () => showExports(),
       });
+      workDone();
     } catch (error) {
       outputError('PNG export failed', error);
     } finally {
@@ -2486,6 +2488,7 @@
         label: 'Show',
         onClick: () => showExports(),
       });
+      workDone();
     } catch (error) {
       outputError('GIF export failed', error);
     } finally {
@@ -2639,6 +2642,7 @@
         label: 'Show',
         onClick: () => showExports(),
       });
+      workDone();
     } catch (error) {
       if (error?.name === 'AbortError') toast('Evolution export stopped', 'info');
       else outputError('Evolution export failed', error);
@@ -2967,6 +2971,7 @@
       <div class="surface-shell primary" oncontextmenu={(event) => onOverlayMenu('a', event)}
         onpointermove={(event) => trackPointer('a', event)} onpointerleave={() => (pointer = null)}>
         <MapSurface
+          pluginMarks
           bind:this={a.surface}
           bind:engine={a.engine}
           bind:element={a.element}
@@ -3069,6 +3074,7 @@
         onpointerleave={() => (pointer = null)}
       >
         <MapSurface
+          pluginMarks
           bind:this={b.surface}
           bind:engine={b.engine}
           bind:element={b.element}

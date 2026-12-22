@@ -13,6 +13,7 @@
  * rows the data holds, and a column the data does not name is asked, never guessed.
  */
 import { api } from '../api.js';
+import { END_HEADER } from '../cellRead.js';
 import { FORMS, starterBlock } from './editor/chartFormText.js';
 import { ROWS, readChart, setting } from './editor/chartText.js';
 import { HALF, WIDE, infographicsIn, panelText, readInfographic, withSetting } from './editor/infographicText.js';
@@ -318,7 +319,7 @@ export function columnRole(source, column) {
   if (kind === 'timeline') {
     const header = (chart.table?.header ?? []).map((cell) => plainText(cell));
     if (same('by')) return 'what';
-    if (/\b(?:until|end|to|till)\b/i.test(column)) return 'until';
+    if (END_HEADER.test(column)) return 'until';
     return fold(header[0]) === fold(column) ? 'when' : '';
   }
   if (kind === 'line') return same('by') ? 'along' : same('count') ? 'value' : same('colour by') ? 'series' : '';

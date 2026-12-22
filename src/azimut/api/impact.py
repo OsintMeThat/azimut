@@ -18,7 +18,7 @@ from ..engine import analyzers as analyzers_engine
 from ..engine import inspectwork
 from ..engine import uses as uses_engine
 from ..workspace import Case, CaseError
-from . import compare, drafts, horizon_finds, inspect, mapplates
+from . import compare, drafts, horizon_finds, inspect, landmarks, mapplates
 from .cases import get_case
 from .cases.common import entity_at
 
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api", tags=["cases"])
 MAX_TARGETS = 1000
 
 Tool = Literal[
-    "collage", "plate", "draft", "comparison", "find", "inspect", "areas", "zones", "followups", "runs",
+    "collage", "plate", "draft", "comparison", "find", "landmarks", "inspect", "areas", "zones", "followups", "runs",
 ]
 #: Detect's saved work, named by its kind and its id (`api/analyzers.delete_item`).
 DETECT_KINDS = ("areas", "zones", "followups", "runs")
@@ -68,6 +68,7 @@ def _named_rel(case: Case, named: NamedIn) -> str | None:
         "draft": drafts.draft_spec,
         "comparison": compare.session_spec,
         "find": horizon_finds.find_spec,
+        "landmarks": landmarks.search_spec,
     }[named.tool]
     return spec(named.name)
 

@@ -5,11 +5,20 @@
    * Media opens it on a press of a card, Files on a double press or Space. ← and →
    * walk the files of the list it was opened from, in the order shown there, and
    * Escape, Space or a press beside the file closes it. A video gives the arrows and
-   * Space to its own controls once it is pressed, as a player does.
+   * Space to its own controls once it is pressed, as a player does. A video or a sound
+   * opened at a moment (`start`) stands there paused rather than playing from the top.
+   *
+   * Opened for a plugin (`underPlugins`, `host.show` in lib/plugins/show.js), it lies
+   * under the plugins' panels rather than over them, and a key pressed in one is never
+   * its own: the analyst reads the panel and answers in it with the file beside it.
+   * Another tool on screen closes it, however that tool got there.
    */
+  import { untrack } from 'svelte';
   import { fileUrl } from '../lib/fileUrl.js';
   import { portal } from '../lib/fullscreen.js';
+  import { fromPlugin } from '../lib/keyTarget.js';
   import { isTopOverlay, joinOverlays } from '../lib/overlayStack.js';
+  import { uiState } from '../lib/state.svelte.js';
   import Icon from './Icon.svelte';
 
   let {
@@ -18,6 +27,10 @@
     items = [],
     /** The key of the file shown. */
     current = null,
+    /** `{ key, time }`: the file of that key stands paused at `time` seconds. */
+    start = null,
+    /** Opened for a plugin, so under the plugins' panels. */
+    underPlugins = false,
     /** Another file is asked for, by its key. */
     onmove = () => {},
     onclose = () => {},
@@ -25,12 +38,39 @@
 
   const at = $derived(current == null ? -1 : items.findIndex((item) => item.key === current));
   const item = $derived(at >= 0 ? items[at] : null);
+  const startAt = $derived(item && start?.key === item.key && Number.isFinite(start.time) ? start.time : null);
+
+  let player = $state(null);
+
+  /** Stand the player at the moment asked for, once it knows how long it is. */
+  function standAt() {
+    if (startAt == null || !player) return;
+    player.currentTime = Math.min(startAt, Number.isFinite(player.duration) ? player.duration : startAt);
+  }
+
+  // The file already on screen asked for again, at another moment or the same one.
+  $effect(() => {
+    void start;
+    if (startAt == null || !player) return;
+    player.pause();
+    if (player.readyState >= 1) untrack(standAt);
+  });
 
   // A HEIC, a TIFF or a codec the browser lacks: said plainly, not drawn broken.
   let failed = $state(null);
 
   const self = {};
-  $effect(() => (item ? joinOverlays(self, () => onclose()) : undefined));
+  $effect(() => (item ? joinOverlays(self, () => onclose(), { under: underPlugins }) : undefined));
+
+  // It belongs to the tool it was opened in: it never stays over the next one.
+  const shown = $derived(Boolean(item));
+  let openedIn = null;
+  $effect(() => {
+    const tool = uiState.tool;
+    if (!shown) openedIn = null;
+    else if (openedIn === null) openedIn = tool;
+    else if (tool !== openedIn) untrack(() => onclose());
+  });
 
   function step(delta) {
     if (at < 0 || items.length < 2) return;
@@ -42,6 +82,7 @@
 
   function onkeydown(event) {
     if (!item || !isTopOverlay(self)) return;
+    if (underPlugins && fromPlugin(event)) return;
     const owned = event.target instanceof Element && event.target.closest(OWNS_KEYS);
     // A Space already taken is the one that opened the viewer (Files), not a close.
     if (event.key === 'Escape' || (event.key === ' ' && !owned && !event.defaultPrevented)) {
@@ -60,6 +101,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="viewer"
+    class:under-plugins={underPlugins}
     data-guide="media.viewer"
     use:portal
     role="dialog"
@@ -84,16 +126,25 @@
       {:else if item.kind === 'video'}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video
+          bind:this={player}
           src={fileUrl(caseId, item.path)}
           poster={item.poster ? fileUrl(caseId, item.poster) : undefined}
           controls
-          autoplay
+          autoplay={startAt == null}
+          onloadedmetadata={standAt}
           onerror={() => (failed = item.key)}
         ></video>
       {:else if item.kind === 'audio'}
         <div class="sound">
           <Icon name="audio" size={40} />
-          <audio src={fileUrl(caseId, item.path)} controls autoplay onerror={() => (failed = item.key)}></audio>
+          <audio
+            bind:this={player}
+            src={fileUrl(caseId, item.path)}
+            controls
+            autoplay={startAt == null}
+            onloadedmetadata={standAt}
+            onerror={() => (failed = item.key)}
+          ></audio>
         </div>
       {:else}
         <img src={fileUrl(caseId, item.path)} alt={item.name} onerror={() => (failed = item.key)} />
@@ -118,6 +169,10 @@
     padding: 20px 72px 56px;
     background: rgba(4, 7, 12, 0.94);
     cursor: zoom-out;
+  }
+  /* just under the plugins' layer (850, app.css), still over every tool */
+  .viewer.under-plugins {
+    z-index: 845;
   }
   .viewer img,
   .viewer video {

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WHATS_NEW from './whatsNew.json';
 import { shotOf } from './guide.js';
 import { modelMeta } from './icons/modelMeta.js';
-import { beatsOf } from './newsReel.js';
+import { beatsOf, newsPicture } from './newsReel.js';
+import { SCENES } from './newsScene.svelte.js';
 import {
   FIND_BETA,
   FIND_GUIDE,
@@ -141,6 +142,19 @@ describe('the pages as written', () => {
     for (const beat of page.reel) expect(`${beat.chip ?? ''}`.length, `${where}: ${beat.chip}`).toBeLessThanOrEqual(36);
   }
 
+  /** A page drawn as a scene: one that exists, on pictures that ship, its links leaving for a site. */
+  function drawn(page, where) {
+    if (!page.scene) return;
+    expect(SCENES[page.scene], `${where}: no scene ${page.scene}`).toBeTruthy();
+    for (const name of SCENES[page.scene]) expect(newsPicture(name), `${where}: no picture ${name}`).toBeTruthy();
+    for (const card of page.cards ?? []) {
+      expect(card.title.length, `${where}: ${card.title}`).toBeLessThanOrEqual(34);
+      expect(card.text.length, `${where}: ${card.text}`).toBeLessThanOrEqual(80);
+    }
+    for (const link of [page.link, page.locked].filter(Boolean)) expect(link.url, where).toMatch(/^https:\/\/osintmethat\.com\//);
+    if (page.locked) expect(page.locked.text.length, where).toBeLessThanOrEqual(110);
+  }
+
   /** The page read at a glance: a tile is a tool and a few words, the models ones the icon library draws. */
   function glanced(page, where) {
     for (const tile of page.tiles ?? []) {
@@ -163,29 +177,31 @@ describe('the pages as written', () => {
       for (const page of entry.pages) {
         const where = `${version} "${page.title}"`;
         expect(page.title, where).toBeTruthy();
-        expect(Boolean(page.shot || page.film || page.items?.length || page.reel?.length || page.tiles?.length), `${where}: a picture, the film, a reel or a list`).toBe(true);
+        expect(Boolean(page.shot || page.film || page.items?.length || page.reel?.length || page.scene || page.tiles?.length), `${where}: a picture, the film, a reel, a scene or a list`).toBe(true);
         expect(`${page.text ?? ''}`.length, `${where}: one or two sentences`).toBeLessThanOrEqual(140);
         // opening a tool from here would end the reading on its first page
         expect(Object.keys(page).filter((key) => /try|tool|open/i.test(key)), where).toEqual([]);
         pictured(page, where);
         played(page, where);
+        drawn(page, where);
         glanced(page, where);
       }
     }
   });
 
-  it('keeps What’s new’s own pictures and films named by a reel, and light enough to ship', () => {
+  it('keeps What’s new’s own pictures and films named by a page, and light enough to ship', () => {
     const folder = resolve('src/assets/news');
     const files = readdirSync(folder).filter((name) => !name.startsWith('.'));
     const named = new Set();
     for (const entry of Object.values(WHATS_NEW)) {
+      for (const page of entry.pages) for (const name of SCENES[page.scene] ?? []) named.add(`${name}.webp`);
       for (const beat of entry.pages.flatMap((page) => page.reel ?? [])) {
         for (const name of beat.deck ?? []) named.add(`${name}.webp`);
         if (beat.page) named.add(`${beat.page}.webp`);
         if (typeof beat.film === 'string') named.add(`${beat.film}.webm`).add(`${beat.film}.webp`);
       }
     }
-    expect(files.filter((name) => !named.has(name)), 'made but shown by no reel: run npm run guide:news').toEqual([]);
+    expect(files.filter((name) => !named.has(name)), 'made but shown by no page: run npm run guide:news').toEqual([]);
     const weight = files.reduce((sum, name) => sum + statSync(resolve(folder, name)).size, 0);
     expect(weight, 'every download carries these').toBeLessThan(3e6);
   });

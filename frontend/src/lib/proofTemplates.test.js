@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeProofStyle } from './composer.js';
+import { newAzimutMark, normalizeProofStyle } from './composer.js';
 import { PROOF_STARTERS, defaultProofTemplate, proofTemplateSummary, starterData } from './proofTemplates.js';
 
 describe('the starts a proof template is picked from', () => {
@@ -19,8 +19,9 @@ describe('the starts a proof template is picked from', () => {
       expect(normalizeProofStyle(starter.data), starter.id).toEqual(starter.data);
       expect(typeof starter.data.sceneBadge, starter.id).toBe('boolean');
       expect(typeof starter.data.footerCredits, starter.id).toBe('boolean');
-      // off unless the analyst asks for it
-      expect(starter.data.azimutMark, starter.id).toBeNull();
+      // on, as on a new proof, in the signature's corner, until the analyst turns it off
+      const corner = starter.data.signature?.anchor ?? starter.data.signatureText?.anchor ?? 'br';
+      expect(starter.data.azimutMark, starter.id).toEqual(newAzimutMark(corner));
     }
   });
 

@@ -114,6 +114,51 @@ function questionMark(left = 900) {
   return node;
 }
 
+describe('pages drawn as scenes', () => {
+  const DRAWN = [
+    { scene: 'scout', title: 'Meet Scout', text: 'Ask.', tag: 'Works with your *Claude* or *ChatGPT* subscription', version: '0.3.5' },
+    {
+      scene: 'add-scout',
+      title: 'Add Scout',
+      text: 'Three steps.',
+      link: { label: 'Get Scout', url: 'https://osintmethat.com/azimut/#scout', under: 'osintmethat.com/azimut' },
+      locked: { text: 'Some of it is locked.', label: 'Ask for the full Scout', url: 'https://osintmethat.com/azimut/#full-scout' },
+      version: '0.3.5',
+    },
+    { scene: 'library', title: 'Read like a book', text: 'Shelves.', version: '0.3.5' },
+  ];
+
+  it('enlarges the card, dark in either theme, and keeps it so on each page', () => {
+    show({ kind: 'news', pages: DRAWN });
+    const pane = document.querySelector('.pane');
+    for (let i = 0; i < DRAWN.length; i += 1) {
+      expect(pane.classList.contains('large') && pane.classList.contains('dark-surface')).toBe(true);
+      expect(document.querySelector('.stage .canvas')).not.toBeNull();
+      if (i < DRAWN.length - 1) press('Next');
+    }
+  });
+
+  it('leaves the tour and older pages in the card they had', () => {
+    show({ kind: 'news', pages: NEWS });
+    expect(document.querySelector('.pane').classList.contains('large')).toBe(false);
+  });
+
+  it('says what the plugin runs on, where to get it and what is locked, each link in a tab of its own', () => {
+    show({ kind: 'news', pages: DRAWN });
+    expect(document.querySelector('.tag').textContent).toBe('Works with your Claude or ChatGPT subscription');
+    expect([...document.querySelectorAll('.tag b')].map((b) => b.textContent)).toEqual(['Claude', 'ChatGPT']);
+    // a plugin that runs on a paid plan is not announced as free with no account
+    expect(document.querySelector('.where .free')).toBeNull();
+    press('Next');
+    const links = [...document.querySelectorAll('.body a')];
+    expect(links.map((a) => a.textContent.trim())).toEqual(['Ask for the full Scout', 'Get Scout']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([DRAWN[1].locked.url, DRAWN[1].link.url]);
+    for (const a of links) expect([a.target, a.rel]).toEqual(['_blank', 'noreferrer']);
+    press('Next');
+    expect(document.querySelector('.where .free')).not.toBeNull();
+  });
+});
+
 describe('the welcome a newcomer opens with', () => {
   it('says what Azimut is for, over a film of the globe', () => {
     show({ kind: 'welcome' });

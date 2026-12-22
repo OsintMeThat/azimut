@@ -27,6 +27,7 @@ from . import enrich as enrich_engine
 from . import ffmpeg as ffmpeg_engine
 from . import gallerydl
 from . import links as link_engine
+from . import reach
 from . import thumbnails as thumbnail_engine
 
 logger = logging.getLogger(__name__)
@@ -857,6 +858,35 @@ def _gallery_dl_item(file_url: str, kwdict: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Said when a downloader brought back a page or a program's answer.
+ANSWERED_A_PAGE = "that link answered with a page, not a file"
+
+
+def _is_a_page(content: bytes) -> bool:
+    """Whether a downloaded file is a web page or a program's answer rather than a file: what
+    a dead link serves under a picture's name, and what this computer's own programs would."""
+    start = content[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if start.startswith((b"<!doctype html", b"<html")):
+        return True
+    if not start.startswith((b"{", b"[")):
+        return False
+    try:
+        json.loads(content)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _file_is_a_page(path: Path) -> bool:
+    """`_is_a_page` of a file on the disk, read whole only when its first bytes could be one:
+    a video weighs more than what it is asked."""
+    with path.open("rb") as stream:
+        head = stream.read(512)
+    if not head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith((b"{", b"[")):
+        return _is_a_page(head)
+    return _is_a_page(path.read_bytes())
+
+
 def _register_gallery_dl_item(
     case: Case,
     post_url: str,
@@ -888,6 +918,8 @@ def _register_gallery_dl_item(
         if _binding(wants) and item["kind"] != wants:
             raise WrongKind("that file is not an image")
         content = path.read_bytes()
+        if _is_a_page(content):
+            raise RuntimeError(ANSWERED_A_PAGE)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     fname = f"{item['filename']}.{item['extension']}" if item["extension"] else item["filename"]
@@ -1160,9 +1192,22 @@ class _YtdlpLog:
     error = debug
 
 
-def download_url(
+def download_url(case: Case, url: str, progress_hook: Any = None, **asked: Any) -> dict[str, Any]:
+    """Resolve and download a URL (`_download_url`), and say so plainly when it failed for
+    having been led to this computer or its network (`reach.py`)."""
+    trail = reach.Trail(url)
+    try:
+        return _download_url(case, url, trail, progress_hook, **asked)
+    except Exception as exc:
+        if trail.refused:
+            raise reach.LocalAddress() from exc
+        raise
+
+
+def _download_url(
     case: Case,
     url: str,
+    trail: reach.Trail,
     progress_hook=None,
     *,
     index: int | None = None,
@@ -1251,6 +1296,7 @@ def download_url(
     ydl_opts.update(_cookie_ydl_opts(cookies))
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        trail.watch(ydl)
         yt_auth = False
         try:
             info = ydl.extract_info(url, download=False)
@@ -1345,6 +1391,9 @@ def download_url(
         if not candidates:
             raise RuntimeError("yt-dlp reported success but no file was produced")
         downloaded = candidates[-1]
+    if _file_is_a_page(downloaded):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise RuntimeError(ANSWERED_A_PAGE)
 
     extracted_title = info.get("title")
     display_title = (title or "").strip() or extracted_title

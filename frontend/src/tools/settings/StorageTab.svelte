@@ -1,10 +1,11 @@
 <script>
   /**
-   * Where the workspace lives, where each export lands, and how the app's own
-   * state moves to another machine.
+   * Where the workspace lives, where each export lands, how the app's own
+   * state moves to another machine, and the frame reader Landmarks downloaded.
    */
   import Icon from '../../components/Icon.svelte';
   import WorkspaceFolder from '../../components/WorkspaceFolder.svelte';
+  import FrameReaderStorage from './FrameReaderStorage.svelte';
   import { CASE_FOLDER_LABEL } from '../../lib/exportDest.js';
 
   let {
@@ -65,6 +66,8 @@
     />
   </div>
 </section>
+
+<FrameReaderStorage />
 
 <style>
   .export-path {

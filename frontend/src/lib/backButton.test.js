@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { caseState, uiState } from './state.svelte.js';
 import { joinOverlays } from './overlayStack.js';
 import {
-  anyUnsaved, caseShown, holdsUnsaved, installBackButton, onBackForward, settlePlace, showTool,
+  anyUnsaved, caseShown, holdsUnsaved, installBackButton, onAskedLink, onBackForward, settlePlace, showTool,
 } from './backButton.js';
 
 const TOOLS = ['overview', 'files', 'sheet', 'proof', 'satellite'];
@@ -59,6 +59,55 @@ describe('changing tool', () => {
     settlePlace('files', { folder: 'Sources/Telegram' });
     showTool('files');
     expect(location.hash).toBe('#files?folder=Sources%2FTelegram');
+  });
+});
+
+describe('a link that asks for a view', () => {
+  const asks = (hash) => hash.includes('show=');
+
+  it('is taken with its entry, which becomes the view\'s: Back never meets it again', () => {
+    const take = vi.fn(asks);
+    const stop = onAskedLink(take);
+    uiState.tool = 'files';
+    showTool('files');
+    push.mockClear();
+    for (const [ask, tool] of [['#home?show=a', 'satellite'], ['#home?show=b', 'proof']]) {
+      backTo(ask, null);
+      expect(take).toHaveBeenLastCalledWith(ask);
+      expect(location.hash).not.toContain('show=');
+      const entries = push.mock.calls.length;
+      uiState.tool = tool;
+      showTool(tool);
+      expect(location.hash).toBe(`#${tool}`);
+      // the view goes where the asking was, and what follows is a step again
+      expect(push.mock.calls.length).toBe(entries);
+    }
+    uiState.tool = 'files';
+    showTool('files');
+    expect(push).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('leaves the tool where it is when the view is refused, and the next move is a step', () => {
+    const stop = onAskedLink(asks);
+    settlePlace('overview', {});
+    backTo('#home?show=a', null);
+    expect(location.hash).toBe('#overview');
+    window.dispatchEvent(new Event('pointerdown'));
+    uiState.tool = 'files';
+    showTool('files');
+    expect(push).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('is any other link once nobody takes it, and never one of Azimut\'s own entries', () => {
+    const take = vi.fn(() => true);
+    const stop = onAskedLink(take);
+    backTo('#files', entry());
+    expect(take).not.toHaveBeenCalled();
+    stop();
+    backTo('#proof', null);
+    expect(uiState.tool).toBe('proof');
   });
 });
 

@@ -14,6 +14,8 @@ asks the question — every path is built from :func:`workspace_root`.
         ├── cache/terrain/
         ├── cache/peaks/, buildings/, turns/, water/
         ├── lock              # held by the one Azimut using this workspace
+        ├── plugin-data/<id>/ # what each plugin keeps, its secrets 0600 (plugins.py)
+        ├── plugins/<id>/     # plugins installed from a file, one folder each
         ├── runtime/          # newer scrapers fetched at runtime
         ├── scratch/          # one-shot sessions, promotable to cases
         └── settings/
@@ -129,6 +131,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # and the case's marks, each source credited on it (the capture menu's tick).
     # Off by default: a capture is the imagery alone unless asked otherwise.
     "capture_layers": False,
+    # Whether Landmarks adds, for a road clue, the roads Meta saw from space and
+    # OpenStreetMap lacks (engine/landmarks/mlroads.py), read from rapideditor.org.
+    # Off, nothing is asked of that host and an area is searched without them.
+    "landmarks_meta_roads": True,
     # Where the Satellite tab opens before anything points it somewhere else
     # (a case artifact, a "go to coords" handoff). {"lat", "lon", "zoom"}.
     "home_view": {"lat": 43.0, "lon": 25.0, "zoom": 3},
@@ -275,6 +281,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "tour": "",
     "whats_new_seen": "",
     "find_beta_seen": False,
+    # The card asking for a tip once a version, after finished work (frontend
+    # lib/supportAsk.js), kept with the workspace like the tour so another browser
+    # on it doesn't ask again: the days Azimut was used and the last one, the
+    # version and day it last asked, the day it keeps quiet (the update pop-up or
+    # What's new showed) and the day it may ask again after Support was pressed.
+    # Days are the browser's own YYYY-MM-DD, "" for none yet.
+    "support_ask": {
+        "days": 0,
+        "last_day": "",
+        "asked": "",
+        "asked_day": "",
+        "quiet_day": "",
+        "quiet_until": "",
+    },
     # How much the 3D globe and Horizon draw on this computer (frontend
     # lib/quality3d.js): "full" as they always did, "balanced" or "light" for a
     # slow graphics card. This machine's own, so the settings backup leaves it.
@@ -288,6 +308,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # - {"source": "file", "file": "cookies.txt"} — an export kept in settings,
     #   the fallback where reading the browser can't work (Chromium on Windows).
     "download_cookies": {"source": "none"},
+    # The plugins this machine loads, by id (plugins.py). A plugin found and not
+    # named here is listed in Settings › Plugins and never run. Never exported: which
+    # code runs is this computer's own choice, so a restored backup switches none on.
+    "plugins_enabled": [],
     # Where each kind of export lands (engine/exportdir.py), as an absolute path
     # the analyst browsed to: {"notes": "", "media": "", "proofs": ""}. An empty
     # entry means the case's own `exports/` folder, which is the default and the
@@ -510,6 +534,24 @@ def extension_dir() -> Path:
     "copy the path" instead of asking anyone to navigate here.
     """
     return internal_dir() / "extension"
+
+
+def plugins_dir() -> Path:
+    """Plugins installed from a file, one folder each, named by its id (plugins.py).
+
+    In the workspace rather than beside the program, for the reason the runtime
+    scrapers are: the frozen binary's own folder may be read-only.
+    """
+    return internal_dir() / "plugins"
+
+
+def plugin_data_dir() -> Path:
+    """What each plugin keeps for itself, one folder per id, its secrets among it.
+
+    Apart from ``plugins_dir()`` so replacing or removing a plugin leaves what it
+    saved, and outside ``settings/`` so the settings backup never carries it.
+    """
+    return internal_dir() / "plugin-data"
 
 
 def settings_dir() -> Path:

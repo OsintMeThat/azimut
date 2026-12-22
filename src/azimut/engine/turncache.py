@@ -43,8 +43,8 @@ def cache_dir() -> Path:
 
 
 def usable() -> bool:
-    """Whether turns may be kept and read: only off the terrain the app reads."""
-    return terrain.tile is _SHIPPED_TILE
+    """Whether turns may be kept and read: only off the terrain the app reads, fetched or read from its disk."""
+    return terrain.tile is _SHIPPED_TILE or terrain.tile is terrain.kept_tile
 
 
 def key_of(

@@ -92,8 +92,8 @@ describe('Proof Composer header', () => {
     expect(source).toContain('api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`)');
     expect(source).toContain('/proofs/export/reveal`');
     // a save that stops to check a point resumes the export once it lands
-    expect(source).toContain('if (dirty || !savedName) await save({ then: exportProof });');
-    expect(source).toContain('if (dirty || !savedName) return;');
+    expect(source).toContain('if (dirty || !savedName || pictureBehind) await save({ then: exportProof });');
+    expect(source).toContain('if (dirty || !savedName || pictureBehind) return;');
   });
 
   it('uses Copy as the main action and keeps export choices in the compact menu', () => {
@@ -557,8 +557,8 @@ describe('Proof Composer pasted images', () => {
     // checked against `layout.proof_assets_rel` itself, in the backend suite.
     expect(source).toContain('proofs/.meta/${entry.name}.assets/${p.asset}');
     expect(source).toContain("pasteAssets.set(p.asset, { img, data: null, pending: false })");
-    // annotations bound to a paste survive the reload with it
-    expect(source).toContain('const validSurfaces = new Set([...proof.panels, ...proof.pastes, ...proof.published]');
+    // annotations bound to a paste survive the reload with it (insetMarks.test.js holds which do)
+    expect(source).toContain('marksOnSurfaces(spec.shapes, [...proof.panels, ...proof.pastes, ...proof.published]');
   });
 
   it('never lets a pasted image change the size of the document', () => {
@@ -1781,7 +1781,9 @@ describe('Proof Composer — the default template and the Azimut mark', () => {
   });
 
   it('reads, resets and draws the mark with the rest of the signature', () => {
-    expect(bodyOfFn('resetDoc')).toContain('proof.azimutMark = null;');
+    // a new proof carries it until it is turned off; a saved one reads its own back
+    expect(source).toContain('azimutMark: newAzimutMark(), //');
+    expect(bodyOfFn('resetDoc')).toContain('proof.azimutMark = newAzimutMark();');
     expect(bodyOfFn('openProof')).toContain('proof.azimutMark = style.azimutMark;');
     expect(bodyOfFn('applySnapshot')).toContain('proof.azimutMark = style.azimutMark;');
     expect(bodyOfFn('rebuild')).toContain('addMark(Konva, docLayer, proof,');
@@ -1789,6 +1791,21 @@ describe('Proof Composer — the default template and the Azimut mark', () => {
     const redraw = source.slice(source.indexOf('Rebuild only when published document'));
     expect(redraw.slice(0, redraw.indexOf('requestRebuild'))).toContain('proof.azimutMark,');
     expect(source).toContain('<span>Azimut mark</span>');
+  });
+
+  it('reads, resets and draws the watermarks over everything, and never on a published picture', () => {
+    expect(bodyOfFn('resetDoc')).toContain('proof.watermarks = [];');
+    expect(bodyOfFn('openProof')).toContain('proof.watermarks = style.watermarks ?? [];');
+    expect(bodyOfFn('applySnapshot')).toContain('proof.watermarks = style.watermarks ?? [];');
+    const rebuild = bodyOfFn('rebuild');
+    const drawn = rebuild.indexOf('watermarkNodes(Konva, proof.watermarks');
+    // last, after the mark, behind a guard of its own that a published picture never passes
+    const mark = rebuild.indexOf('addMark(Konva, docLayer, proof,');
+    expect(drawn).toBeGreaterThan(mark);
+    expect(rebuild.lastIndexOf('if (!published) {', drawn)).toBeGreaterThan(mark);
+    const redraw = source.slice(source.indexOf('Rebuild only when published document'));
+    expect(redraw.slice(0, redraw.indexOf('requestRebuild'))).toContain('proof.watermarks,');
+    expect(source).toContain('<span>Watermarks</span>');
   });
 });
 

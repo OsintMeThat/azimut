@@ -31,6 +31,8 @@ NOT_EXPORTED: dict[str, str] = {
     "sentinel_draft_layer": "a layer half-written in the picker, replaced by the next "
     "preview; the saved ones travel in sentinel_layers",
     "quality_3d": "how much the 3D views draw answers this computer's graphics card",
+    "plugins_enabled": "which code runs is this computer's own choice, so a restored backup "
+    "switches no plugin on",
 }
 
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { pageToSurface, surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
-import { INSET, goingWith, insetSurfaces, isLocked, reframedInsetMarks } from './insetMarks.js';
+import {
+  INSET, goingWith, insetSurfaces, isLocked, marksOnSurfaces, pageDrawOrder, reframedInsetMarks, seenThrough,
+} from './insetMarks.js';
 
 // A picture at half size, its top left at (100, 50) on a 1000 × 800 page.
 const panel = {
@@ -79,6 +81,91 @@ describe('the marks of an inset whose frame changes', () => {
     const shapes = [box];
     const rect = { x: 200, y: 100, w: 100, h: 50 };
     expect(reframedInsetMarks(shapes, 'z1', rect, { ...rect })).toBe(shapes);
+  });
+});
+
+describe('a callout and a cone over an enlargement', () => {
+  const callout = { id: 'c', panel: 'z1', kind: 'callout', x: 10, y: 20, dx: 40, dy: -30 };
+  const cone = { id: 'k', panel: 'z1', kind: 'cone', x: 10, y: 20, reach: 25, rotation: 30, fov: 69 };
+  const from = { x: 200, y: 100, w: 100, h: 50 };
+
+  it('keep to what they point at when the frame moves on its picture', () => {
+    const [c, k] = reframedInsetMarks([callout, cone], 'z1', from, { ...from, x: 190, y: 110 });
+    expect(c).toMatchObject({ panel: 'z1', x: 20, y: 10, dx: 40, dy: -30 });
+    expect(k).toMatchObject({ panel: 'z1', x: 20, y: 10, reach: 25, rotation: 30 });
+  });
+
+  it('go with their inset when it is deleted', () => {
+    expect([...goingWith([zoom, callout, cone], ['z1'])].sort()).toEqual(['c', 'k', 'z1']);
+  });
+});
+
+describe('the order the page draws its marks in', () => {
+  it('is the list\'s own, a callout waiting for the enlargement it stands on', () => {
+    const marks = [
+      { id: 'c1', panel: 'z1', kind: 'callout' },
+      { id: 'c0', panel: 'p1', kind: 'callout' },
+      { id: 'z1', panel: 'p1', kind: 'zoom' },
+      { id: 'z2', panel: 'p1', kind: 'zoom' },
+      { id: 'c2', panel: 'z1', kind: 'callout' },
+    ];
+    expect(pageDrawOrder(marks).map((s) => s.id)).toEqual(['c0', 'z1', 'c1', 'z2', 'c2']);
+  });
+});
+
+describe('a box drawn over an enlargement', () => {
+  it('lands on the detail it was drawn over', () => {
+    expect(seenThrough({ x: 10, y: 5, w: 20, h: 8 }, zoom)).toEqual({ x: 210, y: 105, w: 20, h: 8 });
+  });
+
+  it('covers a frame of a fraction of a pixel to its edges, and is not a fraction off inside it', () => {
+    for (const [w, h] of [[33.49, 20.51], [8.49, 6.51], [40.5, 21.2]]) {
+      const inset = { x: 200.25, y: 99.6, w, h };
+      const [whole, high] = [Math.round(w), Math.round(h)];
+      const all = seenThrough({ x: 0, y: 0, w: whole, h: high }, inset);
+      expect(all.x).toBeLessThanOrEqual(inset.x);
+      expect(all.y).toBeLessThanOrEqual(inset.y);
+      expect(all.x + all.w).toBeGreaterThanOrEqual(inset.x + w - 1e-9);
+      expect(all.y + all.h).toBeGreaterThanOrEqual(inset.y + h - 1e-9);
+      // the middle of the enlargement is the middle of the frame
+      const inside = seenThrough({ x: whole / 2 - 1, y: high / 2 - 1, w: 2, h: 2 }, inset);
+      expect(inside.x + 1).toBeCloseTo(inset.x + w / 2, 9);
+      expect(inside.y + 1).toBeCloseTo(inset.y + h / 2, 9);
+      expect([inside.w, inside.h].map((one) => Math.round(one * 1e6) / 1e6)).toEqual([2, 2]);
+    }
+  });
+});
+
+describe('a line held to an enlargement', () => {
+  const line = { id: 'l', panel: 'page', kind: 'arrow', points: [0, 0, 9, 9], ends: [{ panel: 'z', x: 50, y: 25 }, null] };
+  const box = { id: 'b', panel: 'z', kind: 'rect', x: 50, y: 25, w: 4, h: 4 };
+  const from = { x: 100, y: 100, w: 100, h: 50 };
+
+  it('keeps to its detail when the frame is reshaped, as the marks there do, and never leaves it', () => {
+    const [carried, mark] = reframedInsetMarks([line, box], 'z', from, { ...from, x: 140, w: 60 });
+    expect(carried.ends[0]).toEqual({ panel: 'z', x: 10, y: 25 });
+    expect([mark.x, mark.y]).toEqual([10, 25]);
+    expect(carried.ends[1]).toBeNull();
+    const [far] = reframedInsetMarks([line], 'z', from, { ...from, x: 400 });
+    expect(far.ends[0]).toEqual({ panel: 'z', x: 0, y: 25 });
+  });
+
+  it('keeps its place on another picture, and one held elsewhere is left alone', () => {
+    const [carried] = reframedInsetMarks([line], 'z', from, { x: 0, y: 0, w: 400, h: 200 }, false);
+    expect(carried.ends[0]).toEqual({ panel: 'z', x: 200, y: 100 });
+    expect(reframedInsetMarks([line], 'other', from, { ...from, x: 400 })[0]).toBe(line);
+  });
+});
+
+describe('the marks a saved proof opens with', () => {
+  it('are those on a picture or the page, and those over an inset that is itself on one', () => {
+    const mark = (id, panel, kind = 'rect') => ({ id, panel, kind });
+    const shapes = [
+      mark('early', 'z1'), mark('z1', 'p1', 'zoom'), mark('c', 'z1', 'callout'), mark('k', 'z1', 'cone'),
+      mark('free', 'page'), mark('box', 'p1'), mark('gone', 'p9'), mark('z2', 'p9', 'zoom'), mark('lost', 'z2'),
+    ];
+    expect(marksOnSurfaces(shapes, ['p1', 'page']).map((s) => s.id)).toEqual(['early', 'z1', 'c', 'k', 'free', 'box']);
+    expect(marksOnSurfaces(undefined, ['p1'])).toEqual([]);
   });
 });
 

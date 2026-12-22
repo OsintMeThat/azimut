@@ -36,7 +36,7 @@
   import { fmtCoords, toast, uiState } from '../lib/state.svelte.js';
   import { deletedToast, RESTORABLE } from '../lib/trash.js';
   import { frameDrawer } from '../lib/unfiledFrames.js';
-  import { fetchOsaPicture, formatMetres, leadWords } from '../lib/osaImport.js';
+  import { fetchOsaPicture, formatMetres, leadWords, sourceOf } from '../lib/osaImport.js';
 
   let {
     caseId,
@@ -300,9 +300,10 @@
         <details class="theirs" open data-testid="their-geolocation">
           <summary><h4>Their geolocation</h4></summary>
           {#each theirs as card (card.event)}
+            {@const said = sourceOf(card.tool, card.authors, (author) => author.name)}
             <div class="their">
               <p class="who" dir="auto">
-                From {card.tool || 'another tool'}{#if card.authors.length}{' · '}{#each card.authors as author, i (i)}{i ? ', ' : ''}{#if author.url}<a href={author.url} target="_blank" rel="noopener noreferrer">{author.name}</a>{:else}{author.name}{/if}{/each}{/if}
+                From {said.tool}{#if said.authors.length}{' · '}{#each said.authors as author, i (i)}{i ? ', ' : ''}{#if author.url}<a href={author.url} target="_blank" rel="noopener noreferrer">{author.name}</a>{:else}{author.name}{/if}{/each}{/if}
               </p>
               {#if card.confidence || card.radius_m}
                 <p class="sure">{[card.confidence, card.radius_m ? `± ${formatMetres(card.radius_m)}` : ''].filter(Boolean).join(' · ')}</p>

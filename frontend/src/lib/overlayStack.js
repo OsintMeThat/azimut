@@ -16,20 +16,45 @@ const stack = [];
 /** Each overlay's way out, the one Escape takes. */
 const closers = new WeakMap();
 
+/** The overlays that lie under the plugins' panels, opened for one (`host.show`). */
+const underPlugins = new WeakSet();
+
 /**
  * Join the stack, and leave it when the caller is torn down.
  *
  * `self` is any stable object identity; the caller keeps it and passes it back to
  * `isTopOverlay`. `close` is what Escape does to it, so the browser's Back can do the
- * same (lib/backButton.js). Returns the cleanup, so it reads as the body of an `$effect`.
+ * same (lib/backButton.js). `under` says it was opened for a plugin and lies under its
+ * panel. Returns the cleanup, so it reads as the body of an `$effect`.
  */
-export function joinOverlays(self, close = null) {
+export function joinOverlays(self, close = null, { under = false } = {}) {
   stack.push(self);
   if (close) closers.set(self, close);
+  if (under) underPlugins.add(self);
   return () => {
     const at = stack.indexOf(self);
     if (at !== -1) stack.splice(at, 1);
+    underPlugins.delete(self);
   };
+}
+
+/**
+ * Close what was opened for a plugin, before it moves the app elsewhere. A dialog the
+ * analyst opened stays: it is theirs to close.
+ */
+export function closeUnderPlugins() {
+  for (const self of stack.filter((one) => underPlugins.has(one))) closers.get(self)?.();
+}
+
+/**
+ * True while a dialog the analyst opened is up: a plugin moves nothing under it. One
+ * opened for a plugin does not count, since the next thing shown takes its place.
+ */
+export function dialogOpen() {
+  return (
+    stack.some((self) => !underPlugins.has(self)) ||
+    !!document.querySelector('[role="alertdialog"], [aria-modal="true"]')
+  );
 }
 
 /** True when `self` is the overlay a key press belongs to. */

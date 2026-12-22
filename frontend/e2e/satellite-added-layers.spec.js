@@ -69,7 +69,15 @@ async function openOnThePin(page) {
   await expect.poll(async () => repainted(bare, await mapPicture(page))).toBe(true);
   const box = await page.locator('.map').boundingBox();
   // the pin stands on the centre and is pressed on its head
-  return { box, head: { x: box.x + box.width / 2, y: box.y + box.height / 2 - 14 } };
+  const head = { x: box.x + box.width / 2, y: box.y + box.height / 2 - 14 };
+  // the area is painted first, the pin a moment later: the pointer says when there is one to press
+  const pointer = async () => {
+    await page.mouse.move(head.x, head.y + 1);
+    await page.mouse.move(head.x, head.y);
+    return page.locator('.map canvas').first().evaluate((canvas) => canvas.style.cursor);
+  };
+  await expect.poll(pointer).toBe('pointer');
+  return { box, head };
 }
 
 const menu = (page) => page.getByRole('menu', { name: 'This point' });

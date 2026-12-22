@@ -124,10 +124,10 @@ function sceneRef(held, { kind = null, picture = null } = {}) {
  * Go to a map tool with the scene being geolocated: Satellite opens its reference window
  * again, the one already open if it is (`state/refs.svelte.js`, openScene); Horizon draws
  * the same windows. `view`, `{ lat, lon, zoom }`, is the spot another site's map showed
- * when the extension asked: Satellite flies there, Horizon stands its eye there.
+ * when the extension asked: Satellite flies there, Horizon stands its eye there. `held` is
+ * the scene as the server just answered it, when that is newer than the one held here.
  */
-export function goWithScene(tool, view = null) {
-  const held = geolocating.scene;
+export function goWithScene(tool, view = null, held = geolocating.scene) {
   if (held && tool === 'satellite') uiState.geolocateRef = sceneRef(held);
   const at = view && Number.isFinite(view.lat) && Number.isFinite(view.lon) ? view : null;
   // Horizon stands its eye there, as the map's Look from here does

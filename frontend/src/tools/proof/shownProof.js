@@ -1,0 +1,14 @@
+/**
+ * What a saved proof shows, as one string to compare: two readings that give the same one
+ * draw the same page. Left aside is what moves without the page moving: its name, the
+ * scene, which the Scene tab reads again by itself, when it was written, and its thumbnail.
+ */
+const ASIDE = new Set([
+  'azimut_proof', 'title', 'scene', 'created_at', 'updated_at', 'thumb', 'whenZoneStated',
+]);
+
+export function shownProof(saved) {
+  if (!saved || typeof saved !== 'object') return '';
+  const keys = Object.keys(saved).filter((key) => !ASIDE.has(key)).sort();
+  return JSON.stringify(keys.map((key) => [key, saved[key]]));
+}

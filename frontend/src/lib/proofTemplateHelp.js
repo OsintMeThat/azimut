@@ -47,9 +47,10 @@ export const PROOF_TEMPLATE_HELP = {
   handleCorner: 'The corner the handle starts from, before it is dragged',
   handleSize: 'The size of the handle',
   handleColour: 'The colour of the handle',
-  mark: 'Draws the Azimut mark in a corner, beside your signature',
+  mark: 'Draws the Azimut mark in a corner, beside your signature, or where you drag it',
   markCorner: 'The corner the mark sits in, stepping past a logo or a handle there',
   markSize: 'How tall the mark stands',
+  markOutline: 'How strong the line round the mark is, for a pale or busy picture',
   markShow: 'The logo and the name, the logo alone, or the name alone',
 
   // the colours

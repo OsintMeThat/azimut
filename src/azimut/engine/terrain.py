@@ -320,6 +320,22 @@ def tile(z: int, x: int, y: int) -> Fetched | None:
         return _download(z, x, y)
 
 
+class NotKept(TerrainUnavailable):
+    """A tile a computation told to fetch nothing needs, and the disk does not hold."""
+
+
+def kept_tile(z: int, x: int, y: int) -> Fetched | None:
+    """A tile from the disk alone, for a computation told to fetch nothing. A level past the planet's that was
+    never read is taken as one no survey published, so the read climbs to the planet's level, as it does on a
+    404; a tile of the planet's levels not on the disk raises `NotKept`."""
+    cached = _cached(z, x, y)
+    if not isinstance(cached, _Miss):
+        return cached
+    if z > PLANET_ZOOM:
+        return None
+    raise NotKept(f"terrain tile {z}/{x}/{y} is not on the disk")
+
+
 def _download(z: int, x: int, y: int) -> Fetched | None:
     reason = ""
     try:

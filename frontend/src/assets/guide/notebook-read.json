@@ -1,0 +1,36 @@
+{
+  "width": 1336,
+  "height": 802,
+  "anchors": {
+    "notebook.libraries": {
+      "x": 16,
+      "y": 10,
+      "w": 239.2,
+      "h": 25.3
+    },
+    "notebook.shelves": {
+      "x": 0,
+      "y": 436.4,
+      "w": 1336,
+      "h": 225.6
+    },
+    "notebook.arrange": {
+      "x": 177.1,
+      "y": 232.5,
+      "w": 96.7,
+      "h": 31.2
+    },
+    "notebook.library-export": {
+      "x": 281.8,
+      "y": 232.5,
+      "w": 87.2,
+      "h": 31.2
+    },
+    "notebook.write-home": {
+      "x": 1251.3,
+      "y": 10,
+      "w": 68.8,
+      "h": 25.3
+    }
+  }
+}

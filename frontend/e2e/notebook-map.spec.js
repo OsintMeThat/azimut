@@ -132,5 +132,5 @@ test('a layer put as a map is drawn in the note, and moved and played in the Pag
   await page.keyboard.press('ArrowRight');
   await expect(map.locator('.az-map-now-day')).toHaveText('14 Oct 2026');
   await expect(map.locator('.az-f[data-id="l0f0"]')).toHaveClass(/az-past/);
-  expect(await frame.locator('html').evaluate(() => location.href)).toBe('about:srcdoc');
+  expect(await frame.locator('html').evaluate(() => location.protocol)).toBe('blob:');
 });

@@ -121,6 +121,11 @@ describe('openEntity', () => {
     expect(uiState.tool).toBe('horizon');
     expect(uiState.openHorizonFind).toBe('Ridge');
   });
+  it('opens a Landmarks search the case keeps in Landmarks', () => {
+    openEntity({ id: 'l1', type: 'landmark-search', label: 'Church row', attrs: { spec: '.landmarks/Church row.json' } });
+    expect(uiState.tool).toBe('landmarks');
+    expect(uiState.openLandmarks).toBe('Church row');
+  });
   it('opens bookmarks and external captures in a new browser tab', () => {
     openEntity({ type: 'bookmark', attrs: { url: 'https://example.test/bookmark' } });
     openEntity({ type: 'capture', attrs: { source_url: 'https://maps.example.test/view' } });

@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from . import errors
@@ -95,3 +97,80 @@ def get(job_id: str) -> dict[str, Any] | None:
     with _lock:
         job = _jobs.get(job_id)
         return dict(job) if job else None
+
+
+def told(job_id: str, kind: str) -> dict[str, Any] | None:
+    """A job of this kind as a program reads it: `{id, status, progress, message?}` and what it answered once
+    done. `status` is running, done, failed or cancelled (a job asked to stop, whatever it ended on). None
+    for no job of that kind under that id."""
+    job = get(job_id)
+    if job is None or job["kind"] != kind:
+        return None
+    status = job["status"]
+    out: dict[str, Any] = {"id": job_id, "progress": job.get("progress") or {}}
+    if job.get("cancelled") and status != "running":
+        out["status"] = "cancelled"
+    elif status == "error":
+        out.update(status="failed", message=job.get("error") or errors.UNEXPECTED)
+    else:
+        out["status"] = status
+    if status == "done" and isinstance(job.get("result"), dict):
+        out.update(job["result"])
+    return out
+
+
+# -- one heavy computation at a time --------------------------------------------------------------
+#
+# A road sweep, a skyline rank and a scene measured from a video each hold a few hundred MB and the
+# processor for seconds to minutes: they share one gate, light on the analyst's machine. Checked and
+# taken under one lock, so two asks at once never both start.
+
+_heavy_lock = threading.Lock()
+#: What holds the gate, by its token, said as a sentence names it ("a road sweep").
+_heavy: dict[str, str] = {}
+
+
+class Busy(Exception):
+    """Another heavy computation holds the gate: what it is."""
+
+
+def _take(what: str) -> str:
+    with _heavy_lock:
+        if _heavy:
+            raise Busy(f"{next(iter(_heavy.values())).capitalize()} is running: wait for it, or stop it.")
+        token = uuid.uuid4().hex
+        _heavy[token] = what
+        return token
+
+
+def _give_back(token: str) -> None:
+    with _heavy_lock:
+        _heavy.pop(token, None)
+
+
+def start_heavy(kind: str, what: str, work: Callable[[Any, Any], Any]) -> str:
+    """`start(kind, work, stoppable=True)` once the heavy gate is taken, given back when the work ends however it
+    ends. `Busy` when another heavy computation holds it."""
+    token = _take(what)
+
+    def held(set_progress: Any, stopping: Any) -> Any:
+        try:
+            return work(set_progress, stopping)
+        finally:
+            _give_back(token)
+
+    try:
+        return start(kind, held, stoppable=True)
+    except BaseException:
+        _give_back(token)
+        raise
+
+
+@contextmanager
+def heavy(what: str) -> Iterator[None]:
+    """Hold the heavy gate while a computation the request waits for runs; `Busy` at once when it is held."""
+    token = _take(what)
+    try:
+        yield
+    finally:
+        _give_back(token)
