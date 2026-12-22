@@ -77,7 +77,7 @@
         <span>
           {#if during('typing', 'asked')}<Typed text={QUESTION} />{:else}<em>Ask about this case…</em>{/if}
         </span>
-        <b>→</b>
+        <b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></b>
       </div>
     </div>
   </div>
@@ -217,15 +217,27 @@
     align-self: flex-end;
     max-width: 86%;
     padding: 8px 12px;
-    border-radius: 12px 12px 3px 12px;
-    background: #303030;
+    border-radius: 14px 14px 4px 14px;
+    border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+    background: color-mix(in srgb, var(--accent) 15%, #1a1a1a);
   }
   .step {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 9px;
     font-size: 12.5px;
     color: #b4b4b0;
+  }
+  /* the steps hang on a thread, as in its panel */
+  .step + .step::before {
+    content: '';
+    position: absolute;
+    left: 7.25px;
+    bottom: calc(100% - 1px);
+    width: 1.5px;
+    height: 10px;
+    background: rgba(255, 255, 255, 0.18);
   }
   .step i {
     position: relative;
@@ -278,8 +290,8 @@
     gap: 8px;
     min-height: 44px;
     margin: 0 12px 12px;
-    padding: 8px 8px 8px 12px;
-    border-radius: 9px;
+    padding: 7px 7px 7px 13px;
+    border-radius: 15px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     background: #242424;
     font-size: 13.5px;
@@ -295,7 +307,7 @@
     display: grid;
     place-items: center;
     margin-left: auto;
-    border-radius: 7px;
+    border-radius: 50%;
     background: var(--accent);
     color: var(--accent-text);
     font-weight: 800;
