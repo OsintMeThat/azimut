@@ -5121,7 +5121,8 @@ be wrong either way; for a pattern, each thing where the map has
 it, or a disk of the radius round the place for one not found:
 Y yes, N no, → skip. Each answer counts in the next score. From above, the card
 is the frame itself laid on the imagery at the candidate's pose, with an opacity
-slider and a blink, and an optional check that matches the two pictures.
+slider and a blink, what was traced drawn over it in each line's state (**D** takes it
+off), and an optional check that matches the two pictures.
 
 **Lay the plan** puts the plan on the map at a spot or anywhere, turned by a
 ring and moved by its centre, over the imagery. A spot goes to the scene as a

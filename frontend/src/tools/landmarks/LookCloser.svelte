@@ -15,7 +15,8 @@
    *
    * From above (`mode` 'above', a drone frame found as a map) a card is a place, and the frame itself is
    * laid on the imagery at its pose, the big one on the map and a small one on each card, its opacity on
-   * a slider and B blinking it. One answer judges the whole frame there (`FRAME_CHECK`). A press matches
+   * a slider and B blinking it. What was traced on it is laid over both, each line in its state there, so
+   * it reads against the imagery alone; D takes it off and brings it back. One answer judges the whole frame there (`FRAME_CHECK`). A press matches
    * the frame against the imagery (`/api/landmarks/above/verify`) and the card says how many points agree.
    *
    * The pictures load only once the sheet is open, the small ones from the free imagery, credited.
@@ -34,7 +35,7 @@
   import { along, kindColour } from '../../lib/landmarks/laid.js';
   import { facingLabel } from '../../lib/map/turnRing.js';
   import { nameOf } from '../../lib/landmarks/explain.js';
-  import { junctionShapes } from '../../lib/landmarks/aboveResults.js';
+  import { layoutShapes } from '../../lib/landmarks/aboveResults.js';
   import { keyTarget } from '../../lib/keyTarget.js';
   import {
     ABOVE_QUESTION,
@@ -113,6 +114,8 @@
   let frameImage = $state.raw(null);
   let frameOpacity = $state(FRAME_OPACITY);
   let frameOn = $state(true);
+  /** From above: whether what was traced on the frame shows over the imagery (D). */
+  let drawingOn = $state(true);
   let matches = $state.raw({});
 
   const imagery = createImageryState({ api });
@@ -187,6 +190,10 @@
       if (above) frameOn = !frameOn;
       return;
     }
+    if (action === 'drawing') {
+      if (above) drawingOn = !drawingOn;
+      return;
+    }
     const card = cards[cursor];
     if ((action === 'yes' || action === 'no') && card) setCheck(opened.spots[card.at], card.clue, action);
     cursor = step(cursor, action, cards.length);
@@ -256,8 +263,8 @@
     };
   });
 
-  /** From above: what the map draws for a place: the laid frame's edge, the edge a match fits, the place. */
-  function aboveShapes(spot, number, matched) {
+  /** From above: what the map draws for a place: the laid frame's edge, the edge a match fits, what was traced, the place. */
+  function aboveShapes(spot, number, matched, drawing) {
     const out = [];
     const edge = (spot.frame ?? []).map(([lat, lon]) => ({ lat, lon }));
     if (edge.length >= 3) {
@@ -269,8 +276,8 @@
       out.push({ id: 'fitted', kind: 'polygon', points: fitted, style: { stroke: '#46c37b', strokeWidth: 2, strokeOpacity: 0.95, dash: [5, 4] }, tip: 'Where the frame fits the imagery best' });
     }
     const [lat, lon] = Array.isArray(spot.frame_centre) ? spot.frame_centre : [spot.lat, spot.lon];
-    // where the traced lines meet, found or missing at this place
-    out.push(...junctionShapes(spot, result?.junctions));
+    // what was traced, and where its lines meet, found or missing at this place
+    if (drawing) out.push(...layoutShapes(spot, opened.clues, result?.junctions).shapes);
     out.push({ id: 'spot', kind: 'marker', at: { lat, lon }, className: 'closer-spot', html: `<span>${number}</span>`, size: [22, 22], tip: `Spot ${number}`, zIndex: 560 });
     return out;
   }
@@ -357,9 +364,10 @@
     const spot = shownSpot;
     const clue = shownClue;
     const matched = shownMatch;
+    const drawing = drawingOn;
     if (!surface || !engine || !card) return;
     untrack(() => {
-      surface.set(card.above ? aboveShapes(spot, rank(card.at), matched) : shapesOf(card, spot, clue, rank(card.at)));
+      surface.set(card.above ? aboveShapes(spot, rank(card.at), matched, drawing) : shapesOf(card, spot, clue, rank(card.at)));
       if (framed !== card.key) {
         framed = card.key;
         engine.fitBounds?.(cardBounds(card), { padding: 36 });
@@ -495,6 +503,9 @@
             </label>
             <button type="button" class="btn btn-ghost btn-sm" class:picked={!frameOn} aria-pressed={!frameOn} onclick={() => act('blink')} title="Hide the frame, then show it again (B)">
               <span>Blink</span><kbd aria-hidden="true">B</kbd>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" class:picked={drawingOn} aria-pressed={drawingOn} onclick={() => act('drawing')} title="Show what you traced over the imagery (D)">
+              <span>Drawing</span><kbd aria-hidden="true">D</kbd>
             </button>
             <button
               type="button"

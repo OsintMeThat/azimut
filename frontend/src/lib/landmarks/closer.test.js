@@ -493,6 +493,8 @@ describe('the words from above, and a match', () => {
   it('blinks with B, and keeps the keys on a slider', () => {
     expect(keyAction({ key: 'b' })).toBe('blink');
     expect(keyAction({ key: 'B' })).toBe('blink');
+    expect(keyAction({ key: 'd' })).toBe('drawing');
+    expect(keyAction({ key: 'D' })).toBe('drawing');
     expect(typing({ tagName: 'INPUT', type: 'range' })).toBe(false);
     expect(typing({ tagName: 'INPUT', type: 'text' })).toBe(true);
     expect(typing({ tagName: 'INPUT' })).toBe(true);

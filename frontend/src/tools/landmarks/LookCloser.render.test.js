@@ -375,6 +375,30 @@ describe('Look closer from above', () => {
     expect(laid.find((shape) => shape.id === 'outline').points[0]).toEqual({ lat: ABOVE[0].frame[0][0], lon: ABOVE[0].frame[0][1] });
   });
 
+  it('lays what was traced over the imagery, each line in its state there, and takes it off with D', async () => {
+    const line = (id, points) => ({ id, kind: 'road', shape: { kind: 'line', points } });
+    const TRACED = [line('a', [[0.5, 0.5], [0.5, 0]]), line('b', [[0, 0.5], [1, 0.5]])];
+    const spot = { ...ABOVE[0], elements: [{ id: 'a', state: 'found' }, { id: 'b', state: 'unknown' }] };
+    await showAbove({ spots: [spot], clues: TRACED });
+    const ids = () => surfaces[0].set.mock.calls.at(-1)[0].map((shape) => shape.id);
+    expect(ids()).toEqual(['casing', 'outline', 'l-case-a', 'l-a', 'l-case-b', 'l-b', 'spot']);
+    const [a, b] = ['l-a', 'l-b'].map((id) => surfaces[0].set.mock.calls.at(-1)[0].find((shape) => shape.id === id));
+    // traced from the middle of the frame up, so it runs from the place to its top edge
+    expect(a.points[0]).toEqual(expect.objectContaining({ lat: expect.closeTo(13.6, 6), lon: expect.closeTo(44.0, 6) }));
+    expect(a.points[1].lat).toBeGreaterThan(13.6);
+    expect(a.style.dash).toBeUndefined();
+    expect(b.style.dash).toEqual([5, 4]);
+    expect(button('Drawing').getAttribute('aria-pressed')).toBe('true');
+    press('d');
+    expect(ids()).toEqual(['casing', 'outline', 'spot']);
+    expect(button('Drawing').getAttribute('aria-pressed')).toBe('false');
+    button('Drawing').click();
+    flushSync();
+    expect(ids()).toContain('l-a');
+    // the map keeps where the analyst moved it: the drawing alone changes
+    expect(stubMap.engine.fitBounds).toHaveBeenCalledTimes(1);
+  });
+
   it('answers the whole frame with one check at the place', async () => {
     await showAbove();
     press('y');

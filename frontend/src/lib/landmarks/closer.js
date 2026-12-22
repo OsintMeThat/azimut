@@ -190,7 +190,7 @@ export function tally(answers = []) {
 
 // -- the keyboard ----------------------------------------------------------------------------
 
-/** What a key does on the sheet: 'yes', 'no', 'skip', 'back', 'blink' or null. Never with a modifier held. */
+/** What a key does on the sheet: 'yes', 'no', 'skip', 'back', 'blink', 'drawing' or null. Never with a modifier held. */
 export function keyAction(event) {
   if (!event || event.ctrlKey || event.metaKey || event.altKey) return null;
   switch (event.key) {
@@ -207,6 +207,9 @@ export function keyAction(event) {
     case 'b':
     case 'B':
       return 'blink';
+    case 'd':
+    case 'D':
+      return 'drawing';
     default:
       return null;
   }
