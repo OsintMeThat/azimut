@@ -160,7 +160,7 @@ def test_a_plugin_says_one_line_of_itself_in_the_list_while_it_is_loaded(client)
 
 @pytest.mark.parametrize(
     ("said", "shown"),
-    [(None, None), ("", None), ("  \n ", None), (12, None), ("x" * 500, "x" * plugins.STATUS_MAX)],
+    [(None, None), ("", None), ("  \n ", None), (12, None), ("for \ud83d", "for ?"), ("x" * 500, "x" * plugins.STATUS_MAX)],
 )
 def test_a_status_is_one_bounded_line_or_none(said, shown):
     host = plugins.PluginHost("hello")

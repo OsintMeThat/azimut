@@ -529,6 +529,8 @@ class PluginHost:
             return None
         if not isinstance(said, str):
             return None
+        # half a surrogate pair has no JSON, and would take the whole list with it
+        said = said.encode("utf-8", "replace").decode("utf-8")
         return " ".join(said.split())[:STATUS_MAX] or None
 
     @property

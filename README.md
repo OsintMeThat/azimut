@@ -108,7 +108,8 @@ plain directory holding the whole investigation.
   other geolocation tools read, and a file dropped on Media brings another analyst's
   geolocations in as leads to check.
 - **Plugins.** Settings › Plugins installs a plugin signed by the project's key. None
-  comes with Azimut.
+  comes with Azimut. The first, [Scout](https://osintmethat.com/azimut/#scout), is an
+  assistant on your own Claude or ChatGPT subscription.
 - Also new: Ctrl+F in a note, and new routes for
   [programs that drive Azimut](https://github.com/OsintMeThat/azimut/blob/main/docs/PROGRAMS.md).
 - A download or a followed layer is never led by a site to this computer or its

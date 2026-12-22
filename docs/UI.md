@@ -1322,7 +1322,8 @@ says once that a font's licence must allow publishing pictures set in it.
 
 Settings → Plugins lists the plugins on this computer, none out of the box: each with its
 name, version, description, a `pip` tag when pip installed it, an **On** switch and, for
-one installed from a file, a remove that asks first and says what it saved stays. Only a
+one installed from a file, a remove that asks first and says what it saved stays. While it is
+loaded, a plugin may add one line of its own there, its licence and the days left on it say. Only a
 plugin signed by a key Azimut trusts runs. A plugin that cannot load says why under its
 name (*Not loaded:* not signed, a file changed since it was signed, a manifest it cannot
 read, an API this Azimut lacks, an import or a `register` that raised), as does a UI whose

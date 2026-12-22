@@ -28,7 +28,7 @@ The details follow, by what you do with them.
   the photo faced, and says how the drawing was off at each.
 - **Pattern** needs no picture: it lists things that stand together, such as a filling
   station near a railway bridge. Overpass filters and scripts run on your computer.
-- **Look closer** reads the imagery where each thing should stand.
+- **Look closer** opens the imagery where each thing should stand, for you to say yes or no.
 - An area's map data loads on your press, from OpenStreetMap, Overture and ESA
   WorldCover. Roads seen from space, by Meta, fill in where the map is thin; the
   **Meta's roads** switch turns them off.
@@ -89,7 +89,7 @@ The details follow, by what you do with them.
 - Settings › Plugins installs a plugin from its `.zip`. Azimut loads only a plugin
   signed by the project's key, checks its files each time, and stops it on a switch.
   None comes with it.
-- [Scout](https://osintmethat.com/azimut/#scout) is a free plugin to download apart. It
+- [Scout](https://osintmethat.com/azimut/#scout) is a free plugin you download separately. It
   reads the case, checks a place, drafts a proof and teaches the tools, on your own
   Claude or ChatGPT subscription. What it adds is marked, with an Undo.
 - What a program or a plugin writes in a case shows in the open tab without a reload, in

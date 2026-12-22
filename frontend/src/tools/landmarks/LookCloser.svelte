@@ -15,9 +15,10 @@
    *
    * From above (`mode` 'above', a drone frame found as a map) a card is a place, and the frame itself is
    * laid on the imagery at its pose, the big one on the map and a small one on each card, its opacity on
-   * a slider and B blinking it. What was traced on it is laid over both, each line in its state there, so
-   * it reads against the imagery alone; D takes it off and brings it back. One answer judges the whole frame there (`FRAME_CHECK`). A press matches
-   * the frame against the imagery (`/api/landmarks/above/verify`) and the card says how many points agree.
+   * a slider and B blinking it. What was traced on it is laid over the big one, each line in its state
+   * there, so it reads against the imagery alone; D takes it off and brings it back. One answer judges the
+   * whole frame there (`FRAME_CHECK`). A press matches the frame against the imagery
+   * (`/api/landmarks/above/verify`) and the card says how many points agree.
    *
    * The pictures load only once the sheet is open, the small ones from the free imagery, credited.
    */
