@@ -9,7 +9,8 @@ What a program writes shows in the open tabs without a reload. A request with no
 `Origin` and no `Sec-Fetch-Site`, which a browser page always sends on a write, is a
 program's. Each one answered 2xx under `/api/cases/{case_id}/` puts `changed` on the
 event bus (`server.ProgramWrites`, `api/events.py`), and a tab showing that case reads
-it again, once for a burst, the note open in it too unless it is being typed in. A POST that only reads (one ending in `render-preview`,
+it again, once for a burst, the note open in it too unless it is being typed in, and the
+proof open in Geo Proof unless it holds changes not saved. A POST that only reads (one ending in `render-preview`,
 `suggest`, `overview`, `analyze`, `preview`, `check`, `reveal`, `parse`, `counts`,
 `delete-impact`, `metadata`, `missing`, `describe`, `kinds`, `rows`, `steps`,
 `auto-stitch` or `panorama-frames`) says nothing, apart from a comparison's `preview`

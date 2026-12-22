@@ -92,8 +92,8 @@ describe('Proof Composer header', () => {
     expect(source).toContain('api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`)');
     expect(source).toContain('/proofs/export/reveal`');
     // a save that stops to check a point resumes the export once it lands
-    expect(source).toContain('if (dirty || !savedName) await save({ then: exportProof });');
-    expect(source).toContain('if (dirty || !savedName) return;');
+    expect(source).toContain('if (dirty || !savedName || pictureBehind) await save({ then: exportProof });');
+    expect(source).toContain('if (dirty || !savedName || pictureBehind) return;');
   });
 
   it('uses Copy as the main action and keeps export choices in the compact menu', () => {

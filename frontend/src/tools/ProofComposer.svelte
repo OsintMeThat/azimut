@@ -149,6 +149,7 @@
     freeDefaultName, isDefaultName, nextName, ownName, savedSlugs, savedTitle, slugify, specAttr, specPath, takenNames,
   } from '../lib/naming.js';
   import { createHistory } from '../lib/history.js';
+  import { shownProof } from './proof/shownProof.js';
   import { shortcut } from '../lib/keys.js';
   import { middleClickPaste } from '../lib/clipboardPaste.js';
   import {
@@ -355,23 +356,51 @@
   let footage = $state({ key: null, paths: [], reading: false });
   let footageRun = 0;
 
-  // Drop the saved binding when another surface deletes the proof.
-  // Keep the canvas so a later Save creates a new proof.
+  // Drop the saved binding when another surface deletes the proof, and follow the proof
+  // when one renames it. Keep the canvas so a later Save creates a new proof.
+  let boundId = null; // the entity of the proof open, which a rename keeps
   $effect(() => {
     const id = caseState.current?.id;
     caseState.rev;
     const name = savedName;
     if (!id || !name) return;
     let live = true;
-    lookupEntity(id, specAttr('proof'), specPath('proof', name)).then((bound) => {
-      if (live && !bound && savedName === name) {
-        savedName = null;
-        dirty = true;
-        toast('The saved proof was deleted. Saving now creates a new one', 'warn');
+    lookupEntity(id, specAttr('proof'), specPath('proof', name)).then(async (bound) => {
+      if (!live || savedName !== name) return;
+      if (bound) {
+        boundId = bound.id;
+        return;
       }
+      const renamed = boundId ? await renamedTo(id, boundId) : null;
+      if (!live || savedName !== name) return;
+      if (renamed) {
+        followRename(name, renamed);
+        return;
+      }
+      savedName = null;
+      dirty = true;
+      toast('The saved proof was deleted. Saving now creates a new one', 'warn');
     });
     return () => { live = false; };
   });
+
+  /** The name an entity's proof goes by now, null when the case holds it no more. */
+  async function renamedTo(caseId, entityId) {
+    const proofs = await fetchAllEntities(caseId, { types: ['proof'] }).catch(() => []);
+    const spec = proofs.find((entity) => entity.id === entityId)?.attrs?.[specAttr('proof')];
+    return typeof spec === 'string' ? spec.split('/').pop().replace(/\.json$/, '') : null;
+  }
+
+  /** The proof open was renamed elsewhere: a save goes on writing over it, under its new name. */
+  function followRename(was, name) {
+    savedName = name;
+    if (held) held = { ...held, name };
+    if (proof.title === was) {
+      proof.title = name;
+      if (!dirty) savedSnapshot = docSnapshot();
+    }
+    rereadSoon();
+  }
 
   // Every saved proof (its slugs and titles) and every current media/capture
   // path, read a page at a time off the bounded catalog and the media shelves
@@ -943,7 +972,7 @@
     const caseId = caseState.current?.id;
     const video = slides.video;
     if (!caseId || !video || switching) return;
-    if (proofStarted && dirty && hasProofCanvasContent(proof) && !(await saveSlide())) return;
+    if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     try {
       const done = await api.post(`/api/cases/${caseId}/proofs/series-export`, { video });
       const count = done.files?.length ?? 0;
@@ -965,7 +994,7 @@
   async function postSlides() {
     const video = slides.video;
     if (!caseState.current?.id || !video || switching) return;
-    if (proofStarted && dirty && hasProofCanvasContent(proof) && !(await saveSlide())) return;
+    if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     startPost('video', [video]);
   }
 
@@ -1867,6 +1896,103 @@
       };
     });
   }
+  // ---- a program wrote to the open proof -----------------------------------------
+  // Scout, or any program, may write to the proof open here (`changed`, api/events.py). It is
+  // read again and shown where it stands, one step that Undo takes back. Over changes not
+  // saved nothing moves: a word says a save writes over the other version, and shows it.
+  let held = null; // the open proof as the case last answered it, `{ name, shown }`
+  let holding = null; // the read of it a save asked for, while it is out
+  let laying = false; // a proof is being opened, its pictures on their way
+  let pictureBehind = false; // the saved picture is older than the words read again
+  let toldOver = ''; // the version already told of over changes not saved
+  let rereadTimer = null;
+
+  function rereadSoon(wait = 300) {
+    rereadTimer ??= setTimeout(() => {
+      rereadTimer = null;
+      void rereadProof();
+    }, wait);
+  }
+  onDestroy(onEvent('changed', (event) => {
+    if (savedName && event.case_id === caseState.current?.id) rereadSoon();
+  }));
+  onDestroy(() => clearTimeout(rereadTimer));
+
+  /** A hand is on the page, or a dialog reads it: nothing is laid under them. */
+  const inHand = () => saving || switching || laying || modalOpen || !!drawing || !!pathDraft
+    || !!textEdit || !!cropSurfaceId || Konva.isDragging() === true || transformer?.isTransforming() === true;
+
+  /** What the case holds of the proof just saved, for the next change to be told from it. */
+  function holdSaved(caseId, name) {
+    held = null;
+    holding = api.get(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}`).then((saved) => {
+      if (savedName === name && caseState.current?.id === caseId) held = { name, shown: shownProof(saved) };
+    }).catch(() => {});
+  }
+
+  async function rereadProof({ over = false } = {}) {
+    const name = savedName, caseId = caseState.current?.id;
+    if (!name || !caseId || !proofStarted) return;
+    if (inHand()) return rereadSoon(1000);
+    const run = openRun;
+    const here = () => run === openRun && savedName === name && caseState.current?.id === caseId;
+    await holding;
+    let saved;
+    try {
+      saved = await api.get(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}`);
+    } catch {
+      return; // deleted or renamed: the case read again says so
+    }
+    const shown = shownProof(saved);
+    if (!here() || held?.name !== name || held.shown === shown) return;
+    if (inHand()) return rereadSoon(1000);
+    if (dirty && !over) {
+      if (toldOver === shown) return;
+      toldOver = shown;
+      toast('This proof was changed outside Geo Proof. Saving yours writes over it.', 'warn', 12000, {
+        label: 'Show the other',
+        onClick: () => rereadProof({ over: true }),
+      });
+      return;
+    }
+    const spec = withInkOnPage(saved);
+    await readPictures(caseId, name, spec);
+    if (!here()) return;
+    if (inHand() || (dirty && !over)) return rereadSoon(1000);
+    layAgain(spec);
+    held = { name, shown };
+  }
+
+  /** The pictures a version of the proof lays out that this page does not hold yet. */
+  async function readPictures(caseId, name, spec) {
+    const read = (path) => loadImage(fileUrl(caseId, path)).catch(() => null);
+    await Promise.all([
+      ...(spec.panels ?? []).filter((p) => !imgCache.has(p.src)).map(async (p) => {
+        const img = await read(p.src);
+        if (img) imgCache.set(p.src, img);
+      }),
+      ...[...(spec.pastes ?? []), ...(spec.published ?? [])].filter((p) => !pasteAssets.has(p.asset)).map(async (p) => {
+        const img = await read(`proofs/.meta/${name}.assets/${p.asset}`);
+        if (img) pasteAssets.set(p.asset, { img, data: null, pending: false });
+      }),
+    ]);
+  }
+
+  /** Lay a version read from the case over the page, what stood there one Undo away. */
+  function layAgain(spec) {
+    const panels = (spec.panels ?? []).map((p) => ({ ...p, id: p.id ?? newId('p'), row: p.row ?? 0 }));
+    const pastes = (spec.pastes ?? []).map((p) => ({ ...p, id: p.id ?? newId('x') }));
+    const shapes = marksOnSurfaces(spec.shapes, [...panels, ...pastes, ...(spec.published ?? [])].map((s) => s.id).concat(PAGE));
+    history.push(docSnapshot());
+    applySnapshot(JSON.stringify({ ...spec, panels, pastes, shapes, notes: spec.notes ?? notesFromShapes(shapes) }));
+    dirty = false;
+    savedSnapshot = docSnapshot();
+    history.push(savedSnapshot);
+    syncHist();
+    pictureBehind = true;
+    toldOver = '';
+  }
+
   // The proof being opened, named on the canvas while its pictures load: the list goes
   // at once rather than standing frozen until the last picture arrives.
   let openingTitle = $state(null);
@@ -2144,6 +2270,11 @@
     dirty = false;
     imgCache.clear();
     pasteAssets.clear();
+    boundId = null;
+    held = null;
+    laying = false;
+    pictureBehind = false;
+    toldOver = '';
     scene.reset();
     gathered.reset();
     footage.key = null;
@@ -7083,11 +7214,11 @@
     if (!proofHasContent || exporting || saving) return;
     exporting = true;
     try {
-      if (dirty || !savedName) await save({ then: exportProof });
+      if (dirty || !savedName || pictureBehind) await save({ then: exportProof });
       // A failed save leaves the proof dirty; a title collision opens the
       // overwrite prompt without binding a name. In either case there is no
       // confirmed PNG to copy yet.
-      if (dirty || !savedName) return;
+      if (dirty || !savedName || pictureBehind) return;
       const cid = caseState.current.id;
       const result = await api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`);
       exportDir = result.folder;
@@ -7343,6 +7474,8 @@
       proof.title = result.title;
       dirty = false;
       savedSnapshot = docSnapshot();
+      pictureBehind = false;
+      holdSaved(c.id, result.name);
       // the time a proof never saved was holding goes in now, through its own route, and
       // the scene the frames of one made by hand found is taken up the same way
       await scene.flush();
@@ -7532,10 +7665,10 @@
 
   async function openProof(entry, { navigate = true } = {}) {
     const run = ++openRun;
+    const saved = await api.get(`/api/cases/${caseState.current.id}/proofs/${encodeURIComponent(entry.name)}`);
+    const shown = shownProof(saved);
     // A proof saved before ink moved to page pixels is converted on the way in.
-    const spec = withInkOnPage(
-      await api.get(`/api/cases/${caseState.current.id}/proofs/${encodeURIComponent(entry.name)}`),
-    );
+    const spec = withInkOnPage(saved);
     if (run !== openRun) return;
     const style = normalizeProofStyle(spec);
     resetDoc();
@@ -7544,6 +7677,8 @@
     // or a slide switch that lands during the load has to write back over this
     // proof, not file a new one.
     savedName = entry.name;
+    held = { name: entry.name, shown };
+    laying = true;
     // a slide opened from the strip rewrites the step it is on, so Back leaves the series at once
     settlePlace('proof', place(), { navigate });
     proof.title = spec.title;
@@ -7644,6 +7779,7 @@
     }
     openList = null;
     dirty = false;
+    laying = false;
     savedSnapshot = docSnapshot();
     anchorHistory();
     requestAnimationFrame(fit);
