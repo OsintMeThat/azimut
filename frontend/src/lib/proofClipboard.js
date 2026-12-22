@@ -25,6 +25,7 @@
  */
 import { pageStepOnSurface } from './composer.js';
 import { PAGE, canBeOnInset, linkPoints, nudgedLink } from './freeMarks.js';
+import { reframedInsetMarks } from './insetMarks.js';
 import { turned } from './proofSurface.js';
 
 /** The tag the system clipboard's text carries. */
@@ -224,14 +225,20 @@ export function pasteShapes(copy, { surfaces, frameOf, target = null, docKey = n
   const ids = new Map(copy.shapes.map((s) => [s.id, newId()]));
   const riding = new Set(copy.shapes.filter((s) => s.kind === 'zoom').map((s) => s.id));
   const targetEntry = target ? (surfaces ?? []).find((x) => x.id === target && x.id !== PAGE) ?? null : null;
+  const placing = { copy, sameDoc, has, targetEntry, surfaces: surfaces ?? [], frameOf, ids };
   const out = [];
   for (const source of copy.shapes) {
     const fresh = ids.get(source.id) ?? newId();
     if (riding.has(source.panel)) {
-      out.push({ ...plain(source), id: fresh, panel: ids.get(source.panel) });
+      // on a picture of another size its inset's frame is another size too, and so is it
+      const inset = copy.shapes.find((s) => s.id === source.panel);
+      const landed = place(inset, placing)?.shape;
+      const [rider] = landed && landed.w !== inset.w
+        ? reframedInsetMarks([plain(source)], inset.id, inset, landed, false) : [plain(source)];
+      out.push({ ...rider, id: fresh, panel: ids.get(source.panel) });
       continue;
     }
-    const placed = place(source, { copy, sameDoc, has, targetEntry, surfaces: surfaces ?? [], frameOf, ids });
+    const placed = place(source, placing);
     if (!placed) continue;
     const n = base + (placed.covers ? 1 : 0);
     let s = placed.shape;

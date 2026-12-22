@@ -162,7 +162,7 @@
     pictureUnder, nudgedLink, letGoOf, shiftedTies, markBounds, freeExtent,
   } from '../lib/freeMarks.js';
   import {
-    INSET, goingWith, insetSurfaces, isLocked, pageDrawOrder, reframedInsetMarks, seenThrough,
+    INSET, goingWith, insetSurfaces, isLocked, marksOnSurfaces, pageDrawOrder, reframedInsetMarks, seenThrough,
   } from '../lib/insetMarks.js';
   import { clipText, makeCopy, pasteShapes, readClip } from '../lib/proofClipboard.js';
   import { pollWhile } from '../lib/poll.js';
@@ -3546,8 +3546,9 @@
       // whenever a curve strayed a few pixels past its panel.
       if (pathDraft && pathDraft.panel.id !== panel.id) finishPath(true, { keepTool: true });
       if (!pathDraft) {
-        const node = new Konva.Line({
-          points: [hit.nx, hit.ny], tension: 0.5, stroke: color,
+        const node = new Konva.Arrow({
+          points: [hit.nx, hit.ny, hit.nx, hit.ny], tension: 0.5, stroke: color, fill: color,
+          ...endAttrs(nextEnds.curve, ARROW_HEAD / hit.box.scale),
           strokeWidth: strokeW / hit.box.scale, lineCap: 'round', lineJoin: 'round',
           listening: false,
         });
@@ -3953,7 +3954,7 @@
     if (commit && pts.length >= 4) {
       const s = {
         id: newId('s'), panel: panel.id, kind: 'curve', color,
-        strokeWidth: strokeW, points: pts, tension: 0.5,
+        strokeWidth: strokeW, points: pts, tension: 0.5, ...headsFor('curve', nextEnds.curve),
       };
       proof.shapes.push(s);
       selectedIds = [s.id];
@@ -7622,8 +7623,7 @@
       else toast('The published picture of this proof is missing', 'warn');
       proof.published.push(hydratedSurface({ ...p }, img ?? null));
     });
-    const validSurfaces = new Set([...proof.panels, ...proof.pastes, ...proof.published].map((s) => s.id).concat(PAGE));
-    proof.shapes = (spec.shapes ?? []).filter((s) => validSurfaces.has(s.panel));
+    proof.shapes = marksOnSurfaces(spec.shapes, [...proof.panels, ...proof.pastes, ...proof.published].map((s) => s.id).concat(PAGE));
     // legend text lives in `notes` (per color); migrate old per-shape comments
     proof.notes = spec.notes ?? notesFromShapes(proof.shapes);
     proof.legendOrder = spec.legendOrder ?? [];

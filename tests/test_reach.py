@@ -68,6 +68,21 @@ def test_an_address_given_on_the_analysts_own_network_is_followed_anywhere(url):
     assert trail.allows(HERE) and trail.allows("https://maps.example/") and not trail.refused
 
 
+def test_a_router_s_own_ipv6_address_beside_one_at_home_takes_nothing_away(names, monkeypatch):
+    """A NAS answers with its 192.168 address and the fd00 one its router gave: still the analyst's own."""
+    table = {"nas.example": ["192.168.1.20", "fd12:3456::20"], "site.example": ["93.184.216.40", "fd12:3456::9"], "only.example": ["fd12:3456::7"]}
+    monkeypatch.setattr(reach, "resolve", lambda name, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (one, 0)) for one in table[name]])
+    assert reach.Trail("http://nas.example:5000/a.kml").free
+    assert not reach.Trail("https://site.example/a.kml").free
+    assert not reach.Trail("https://only.example/a.kml").free
+
+
+@pytest.mark.parametrize("url", ["https:///clip", "pub.example/clip", ""])
+def test_an_address_that_names_no_host_frees_nothing(url):
+    trail = reach.Trail(url)
+    assert not trail.free and not trail.allows(HERE)
+
+
 def test_a_name_that_leads_both_ways_is_read_itself_and_frees_nothing_else():
     """A NAS known at home and on the internet is read; a name made to hold 127.0.0.1 among
     its addresses opens neither this computer nor another port of its own."""
@@ -139,19 +154,31 @@ def test_a_followed_layer_still_moves_across_the_internet_and_a_local_one_is_rea
 def test_a_layers_icon_is_not_led_to_this_computer(monkeypatch):
     first = "https://maps.example/pin.png"
     asked = _served(monkeypatch, {first: httpx.Response(302, headers={"Location": HERE}), HERE: httpx.Response(200, content=b"x")})
-    assert maplayers._fetch_icon(first) == b"" and asked == [first]
+    assert maplayers._fetch_icon(first, reach.Trail("")) == b"" and asked == [first]
 
 
 def test_a_followed_layer_names_no_icon_of_this_computer(monkeypatch):
     """The icon's address is the layer's to give, so it is held to where the layer came from."""
     asked: list[str] = []
-    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href: asked.append(href) or b"")
+    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href, trail: asked.append(href) or b"")
     named = {"a": {"href": HERE}, "b": {"href": "https://cdn.example/pin.png"}}
     maplayers.icon_images(named, given="https://maps.example/a.kml")
     assert asked == ["https://cdn.example/pin.png"]
     asked.clear()
     maplayers.icon_images(named, given="http://192.168.1.20/a.kml")  # the analyst's own server
     assert asked == [HERE, "https://cdn.example/pin.png"]
+    asked.clear()
+    maplayers.icon_images(named)  # a file, which anybody may have written
+    assert asked == ["https://cdn.example/pin.png"]
+
+
+def test_the_icons_of_a_layer_look_a_host_up_once(monkeypatch):
+    hrefs = [f"https://cdn.example/{n}.png" for n in range(3)]
+    asked = _served(monkeypatch, {href: httpx.Response(404) for href in hrefs})
+    looked: list[str] = []
+    monkeypatch.setattr(reach, "resolve", lambda name, *a, **k: looked.append(name) or [(0, 0, 0, "", ("203.0.113.9", 0))])
+    maplayers.icon_images({href: {"href": href} for href in hrefs})
+    assert asked == hrefs and looked == ["cdn.example"]
 
 
 class _Answer:

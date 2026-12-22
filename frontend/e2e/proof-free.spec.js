@@ -390,6 +390,56 @@ test('a callout, a cone and a blur drawn over a zoom inset go with what it shows
   fixture.expectNoUnexpectedRequests();
 });
 
+test('marks over a zoom inset are still there when the proof is opened again', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  let saved = null;
+  const listed = { name: 'browser-proof', title: 'Browser proof', spec_path: 'proofs/.meta/browser-proof.json', updated_at: '2026-12-01T10:00:00Z' };
+  for (const [path, answer] of [['proofs', () => [listed]], ['proofs/browser-proof', () => saved]]) {
+    await page.route(`**/api/cases/${CASE_ID}/${path}`, (route) =>
+      (route.request().method() === 'GET' && saved ? route.fulfill({ json: answer() }) : route.fallback()));
+  }
+  await openProofWithPanel(page);
+  const [picture] = await pictures(page);
+  await page.keyboard.press('z');
+  const frame = { x: picture.x + picture.w / 3, y: picture.y - picture.h / 3 };
+  await drag(page, { x: frame.x - 25, y: frame.y - 18 }, { x: frame.x + 25, y: frame.y + 18 });
+  const [zoom] = (await save(page, fixture)).shapes;
+  const inset = await middleOf(page, zoom.id);
+  await page.keyboard.press('r');
+  await drag(page, { x: inset.x + 5, y: inset.y + 5 }, { x: inset.x + 25, y: inset.y + 20 });
+  await page.keyboard.press('o');
+  await drag(page, { x: inset.x + 20, y: inset.y + 15 }, { x: inset.x + 20, y: inset.y - 15 });
+  await page.keyboard.press('k');
+  await drag(page, { x: inset.x - 10, y: inset.y }, { x: inset.x - 40, y: inset.y - 25 });
+  await expect(page.locator('textarea.text-edit')).toBeFocused();
+  await page.keyboard.type('here');
+  await page.keyboard.press('Enter');
+  saved = await save(page, fixture);
+  expect(saved.shapes.filter((s) => s.panel === zoom.id).map((s) => s.kind).sort()).toEqual(['callout', 'cone', 'rect']);
+
+  await page.reload();
+  await page.locator('.tool-header').getByRole('button', { name: 'Open proof' }).click();
+  await page.locator('.open-row').first().click();
+  await expect(page.locator('.shape-row')).toHaveCount(saved.shapes.length);
+  expect((await save(page, fixture)).shapes).toEqual(saved.shapes);
+});
+
+test('a curve is drawn with the ends picked for it', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  const [picture] = await pictures(page);
+  await page.getByTitle(/^Curve/).click();
+  await page.getByRole('button', { name: 'Line ends' }).click();
+  await page.getByRole('radio', { name: 'End: Arrow', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByTitle(/^Curve/).click();
+  for (const [dx, dy] of [[-60, 0], [0, -30], [50, 10]]) await page.mouse.click(picture.x + dx, picture.y + dy);
+  await page.keyboard.press('Enter');
+  const [curve] = (await save(page, fixture)).shapes;
+  expect(curve).toMatchObject({ kind: 'curve', heads: { start: 'none', end: 'arrow' } });
+  fixture.expectNoUnexpectedRequests();
+});
+
 test('an arrow takes another head and a tail, and the next one is drawn like it', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);

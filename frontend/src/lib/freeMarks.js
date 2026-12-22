@@ -18,6 +18,7 @@
  * removed.
  */
 import { pageToSurface, surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
+import { ENDED, endsOf } from './lineEnds.js';
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 
 /** The `panel` a free mark is drawn on. */
@@ -110,7 +111,8 @@ export function markBounds(s, { measure, frameOf }) {
       xs.push(points[i]);
       ys.push(points[i + 1]);
     }
-    if (s.kind === 'arrow') grow += 14;
+    const { start, end } = endsOf(s);
+    if (ENDED.has(s.kind) && (start !== 'none' || end !== 'none')) grow += 14;
   } else if (s.kind === 'text') {
     const { w, h } = measure(s);
     turned(w, h);

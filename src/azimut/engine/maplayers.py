@@ -1319,11 +1319,12 @@ def icon_images(
     `source` is the original bytes, which is how a KMZ's own icons are found: its
     hrefs name members of the archive the layer was read from. `web` false reads
     only those, and asks no other host for anything. `given` is the address the layer
-    was read at: one of the internet names no icon of this computer or its network.
+    was read at: only one on the analyst's own network names icons on it. A file, which
+    anybody may have written, names none there.
     """
     if not descriptors:
         return {}
-    trail = reach.Trail(given) if given else None
+    trail = reach.Trail(given)
     archive = _icon_archive(source)
     out: dict[str, bytes] = {}
     total = 0
@@ -1334,10 +1335,10 @@ def icon_images(
             if _on_the_web(descriptor):
                 if not web or fetched >= MAX_FETCHED_ICONS:
                     continue
-                if trail is not None and not trail.allows(str(descriptor["href"])):
+                if not trail.allows(str(descriptor["href"])):
                     continue
                 fetched += 1
-            raw = _icon_bytes(descriptor, archive)
+            raw = _icon_bytes(descriptor, archive, trail)
             if not raw:
                 continue
             png = _compose_icon(raw, descriptor)
@@ -1368,12 +1369,12 @@ def _on_the_web(descriptor: dict[str, Any]) -> bool:
 
 
 def _icon_bytes(
-    descriptor: dict[str, Any], archive: zipfile.ZipFile | None
+    descriptor: dict[str, Any], archive: zipfile.ZipFile | None, trail: reach.Trail
 ) -> bytes:
     """The image a descriptor points at: out of the archive, or off the web."""
     href = str(descriptor.get("href") or "")
     if _on_the_web(descriptor):
-        return _fetch_icon(href)
+        return _fetch_icon(href, trail)
     return _zipped_icon(archive, href) if archive is not None else b""
 
 
@@ -1401,11 +1402,11 @@ def _zipped_icon(archive: zipfile.ZipFile, href: str) -> bytes:
     return b""
 
 
-def _fetch_icon(href: str) -> bytes:
+def _fetch_icon(href: str, trail: reach.Trail) -> bytes:
     """One image off the web, bounded, and never a reason to refuse the layer."""
     try:
         with (
-            reach.Trail(href).client(timeout=ICON_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
+            trail.client(timeout=ICON_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client,
             client.stream("GET", href) as response,
         ):
             response.raise_for_status()

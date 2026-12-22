@@ -188,6 +188,24 @@ export async function takeBack(doc) {
   await load(doc);
 }
 
+/** How long a burst of a program's writes is gathered, and the longest a note waits for its end. */
+export const REREAD_GATHER_MS = 250;
+export const REREAD_WAIT_MS = 1000;
+/** The case's notes waiting to be read again: since when, and the timer. */
+const rereads = new Map();
+
+/** `rereadOpenNotes`, once for a burst: a program tells of each of its writes. */
+export function rereadOpenNotesSoon(caseId) {
+  clearTimeout(rereads.get(caseId)?.timer);
+  const first = rereads.get(caseId)?.first ?? Date.now();
+  const wait = Math.max(0, Math.min(REREAD_GATHER_MS, first + REREAD_WAIT_MS - Date.now()));
+  const timer = setTimeout(() => {
+    rereads.delete(caseId);
+    void rereadOpenNotes(caseId);
+  }, wait);
+  rereads.set(caseId, { first, timer });
+}
+
 /**
  * Read again the notes of a case open here, once a program has written to it: shown as they
  * now are, so the next word typed does not put the old text back. A note being typed in, or
@@ -199,9 +217,11 @@ export async function rereadOpenNotes(caseId) {
     const idle = () => doc.loaded && doc.saved && !doc.saving && !doc.elsewhere && !state.waiting;
     if (doc.caseId !== caseId || !idle()) return;
     const edits = state.edits;
+    // two answers can come back in the other order: only the last one asked for is shown
+    const asked = (state.reread = (state.reread ?? 0) + 1);
     try {
       const read = await api.get(noteEndpoint(doc.caseId, doc.noteId));
-      if (idle() && state.edits === edits) adoptSaved(doc, read.text ?? '');
+      if (idle() && state.edits === edits && state.reread === asked) adoptSaved(doc, read.text ?? '');
     } catch { /* a note deleted meanwhile: the case read again says so */ }
   }));
 }
@@ -249,5 +269,7 @@ export function resetOpenNotes() {
     clearTimeout(state?.timer);
     state?.tabs.close();
   }
+  for (const { timer } of rereads.values()) clearTimeout(timer);
+  rereads.clear();
   open.clear();
 }

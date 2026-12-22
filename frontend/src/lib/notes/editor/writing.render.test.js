@@ -51,6 +51,15 @@ describe('the toolbar\'s lists', () => {
     expect(text()).toBe('- One\n\n- Two\n- Three\nAfter');
   });
 
+  it('opens one callout on the first of several lines, the others and the blank ones held in it', () => {
+    const doc = 'First\n\nSecond\nAfter';
+    editor(doc, 0, doc.indexOf('\nAfter'));
+    setLinePrefix(view, '> [!note] ');
+    expect(text()).toBe('> [!note] First\n>\n> Second\nAfter');
+    setLinePrefix(view, '> [!note] ');
+    expect(text()).toBe(doc);
+  });
+
   it('starts an empty line, and leaves a selection of nothing alone', () => {
     editor('');
     setLinePrefix(view, '- ');

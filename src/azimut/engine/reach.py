@@ -38,6 +38,9 @@ _HOME = tuple(ipaddress.ip_network(one) for one in (
     "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
     "::/128", "::1/128", "fe80::/10",
 ))
+#: An IPv6 network's own addresses, which a router gives beside the real ones and a tunnelling
+#: proxy answers with as well: one says nothing of where a name leads, its others do.
+_EITHER = ipaddress.ip_network("fc00::/7")
 #: An IPv4 address by any spelling `inet_aton` reads, its end shortened or in base 8 or 16.
 _SHORT = re.compile(r"(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}")
 #: How a name becomes addresses: the system's resolver, which a test replaces.
@@ -95,7 +98,8 @@ def _leads(name: str) -> tuple[bool, bool]:
             continue
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
             address = address.ipv4_mapped
-        found.append(any(address in network for network in _HOME))
+        if address not in _EITHER:
+            found.append(any(address in network for network in _HOME))
     return any(found), bool(found) and all(found)
 
 
@@ -114,8 +118,9 @@ class Trail:
     def __init__(self, url: str) -> None:
         self._seen: dict[str, tuple[bool, bool]] = {}
         some, whole = self._local(url)
-        #: The address given is the analyst's own network's: followed anywhere.
-        self.free = whole
+        #: The address given is the analyst's own network's: followed anywhere. One that names
+        #: no host frees nothing.
+        self.free = whole and bool(_place(url)[0])
         #: The place given, when its name leads both ways: read, and nothing else local is.
         self._given = _place(url) if some and not whole else None
         #: An address refused on the way, which says why a download failed.

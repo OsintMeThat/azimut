@@ -64,6 +64,9 @@ The details follow, by what you do with them.
   arrow, open arrow, dot or bar.
 - The Azimut mark can be dragged anywhere on a proof, and its **Outline** made stronger
   for a pale picture.
+- What you draw over a zoom inset is still there when you open the proof again. 0.3.4
+  saved it and then left it out, so those marks come back unless the proof was saved
+  since without them.
 
 ## Notes
 
@@ -97,6 +100,8 @@ The details follow, by what you do with them.
   site to a page of this computer or its network. An address on your own network works
   as before.
 - When a downloader brings back a web page or data instead of a file, nothing is filed.
+- A layer exported as KML after a diagram was drawn on the page opens again, 0.3.4's
+  files too.
 - A timeline chart finds its end column by its days, whatever language its header is
   in, and keeps its words when another column is fuller.
 - The library that cleans pasted and imported HTML is updated, with its security fixes.

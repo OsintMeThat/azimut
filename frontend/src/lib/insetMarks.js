@@ -19,6 +19,9 @@ import { moveShapeToSurface, surfaceToPage } from './composer.js';
 import { insetBox } from './pageMarks.js';
 import { sourceSize } from './proofSurface.js';
 
+/** How near an enlargement's edge a box counts as reaching it, in its pixels. */
+const EDGE = 0.01;
+
 /** The `kind` an inset takes in a list of surfaces. */
 export const INSET = 'inset';
 
@@ -56,10 +59,32 @@ export function insetSurfaces(shapes, frameOf, docW, docH) {
 
 /**
  * A box drawn over an inset's enlargement, in the pixels of the picture it enlarges:
- * the same detail, where it is.
+ * the same detail, where it is. An enlargement counts its pixels whole and centred on a
+ * frame that may hold a fraction of one more or less, so a box that reaches its edge
+ * reaches the frame's: a blur never leaves a strip of what it hides.
  */
 export function seenThrough(rect, inset) {
-  return { ...rect, x: rect.x + inset.x, y: rect.y + inset.y };
+  const [w, h] = sourceSize([inset.w, inset.h]);
+  const along = (from, size, whole, start, length) => {
+    const shift = start + (length - whole) / 2;
+    const low = from <= EDGE ? Math.min(start, from + shift) : from + shift;
+    const high = from + size >= whole - EDGE ? Math.max(start + length, from + size + shift) : from + size + shift;
+    return [low, high - low];
+  };
+  const [x, width] = along(rect.x, rect.w, w, inset.x, inset.w);
+  const [y, height] = along(rect.y, rect.h, h, inset.y, inset.h);
+  return { ...rect, x, y, w: width, h: height };
+}
+
+/**
+ * The marks of a saved proof whose surface is there: on a picture among `surfaces` (ids,
+ * the page's with them), or over a zoom inset that is itself on one.
+ */
+export function marksOnSurfaces(shapes, surfaces) {
+  const there = new Set(surfaces);
+  const insets = (shapes ?? []).filter((s) => s.kind === 'zoom' && there.has(s.panel));
+  for (const inset of insets) there.add(inset.id);
+  return (shapes ?? []).filter((s) => there.has(s.panel));
 }
 
 /**

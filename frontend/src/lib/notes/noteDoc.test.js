@@ -6,7 +6,7 @@ vi.mock('../api.js', () => ({ api: { get: (...a) => get(...a), put: (...a) => pu
 
 const {
   SAVE_DELAY, adoptSaved, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
-  rereadOpenNotes, resetOpenNotes, takeBack,
+  REREAD_GATHER_MS, rereadOpenNotes, rereadOpenNotesSoon, resetOpenNotes, takeBack,
 } = await import('./noteDoc.svelte.js');
 
 /** A channel carrying each message to every other channel of the same name, as browser tabs do. */
@@ -129,6 +129,34 @@ describe('a program writing to the case', () => {
     answer({ text: 'older' });
     await reading;
     expect(doc.text).toBe('typed meanwhile');
+  });
+
+  it('is read once for a burst, and the last answer asked for is the one shown', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    get.mockClear();
+    vi.useFakeTimers();
+    try {
+      get.mockResolvedValue({ text: 'after the burst' });
+      for (let i = 0; i < 5; i += 1) {
+        rereadOpenNotesSoon('c1');
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(get).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(doc.text).toBe('after the burst');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const answers = [];
+    get.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const both = [rereadOpenNotes('c1'), rereadOpenNotes('c1')];
+    answers[1]({ text: 'newer' });
+    answers[0]({ text: 'older' });
+    await Promise.all(both);
+    expect(doc.text).toBe('newer');
   });
 
   it('keeps the note shown when it cannot be read', async () => {

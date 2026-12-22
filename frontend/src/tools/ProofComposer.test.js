@@ -557,8 +557,8 @@ describe('Proof Composer pasted images', () => {
     // checked against `layout.proof_assets_rel` itself, in the backend suite.
     expect(source).toContain('proofs/.meta/${entry.name}.assets/${p.asset}');
     expect(source).toContain("pasteAssets.set(p.asset, { img, data: null, pending: false })");
-    // annotations bound to a paste survive the reload with it
-    expect(source).toContain('const validSurfaces = new Set([...proof.panels, ...proof.pastes, ...proof.published]');
+    // annotations bound to a paste survive the reload with it (insetMarks.test.js holds which do)
+    expect(source).toContain('marksOnSurfaces(spec.shapes, [...proof.panels, ...proof.pastes, ...proof.published]');
   });
 
   it('never lets a pasted image change the size of the document', () => {

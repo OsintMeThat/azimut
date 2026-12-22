@@ -947,7 +947,7 @@ def test_a_remote_href_is_read_once_at_import_and_never_again(client, case_id, m
     what the map loads from then on is a file in the case folder."""
     calls = []
 
-    def serve(href):
+    def serve(href, trail):
         calls.append(href)
         return png()
 
@@ -976,7 +976,7 @@ def test_a_remote_href_is_read_once_at_import_and_never_again(client, case_id, m
 def test_a_subscription_without_the_tick_reads_the_feed_and_no_icon(
     client, case_id, monkeypatch
 ):
-    def refuse(href):
+    def refuse(href, trail):
         raise AssertionError("an icon was fetched without being asked for")
 
     monkeypatch.setattr(maplayers, "_fetch_icon", refuse)
@@ -1062,7 +1062,7 @@ def test_icons_at_addresses_are_held_to_their_own_smaller_cap(monkeypatch):
     archive is not."""
     monkeypatch.setattr(maplayers, "MAX_FETCHED_ICONS", 2)
     calls = []
-    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href: (calls.append(href), png())[1])
+    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href, trail: (calls.append(href), png())[1])
     parsed = maplayers.parse(_many_icons(4, "https://icons.test/p.png"), filename="s.kml")
 
     assert len(maplayers.icon_images(parsed["icons"])) == 2
@@ -1369,7 +1369,7 @@ def test_a_damaged_icons_file_is_a_missing_icon_and_not_a_crash(client, case_id)
 def test_a_refresh_asks_no_icon_host_again_and_keeps_the_icons_it_has(client, case_id, monkeypatch):
     """SPEC §9: a layer's icons leave on the tick at import and never afterwards."""
     asked = []
-    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href: (asked.append(href), png())[1])
+    monkeypatch.setattr(maplayers, "_fetch_icon", lambda href, trail: (asked.append(href), png())[1])
     served = [_many_icons(2, "https://icons.test/p.png")]
     monkeypatch.setattr(maplayers, "fetch", lambda url: (served[0], "s.kml"))
     row = client.post(

@@ -633,7 +633,7 @@ stops making sense.
   each redirect, each address yt-dlp opens and each icon a followed layer names is looked at,
   its name resolved unless a proxy resolves it, while an address the analyst gave on their own
   network is followed as it is. A name that leads both to the internet and to this network is
-  read itself and frees nothing else.
+  read itself and frees nothing else, and a layer that came as a file names no icon there.
   gallery-dl runs as its own program, so it is only kept off this computer's names, and a page
   or a JSON answer it brings back is never filed. Accepted risk: a name that changes its
   address between the look and the download, and what ffmpeg reads by itself of a stream. An OSA import is a stranger's file: its

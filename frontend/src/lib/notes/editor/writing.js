@@ -38,6 +38,8 @@ export function toggleWrap(view, mark) {
 /** What a line starts with: its indent, then the heading, quote or list mark it has. */
 const LINE_MARK = /^(\s*)(#{1,6}\s+|>\s*(\[![A-Za-z]+\]\s*)?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?/;
 const NUMBERED = /^(\d+)[.)]\s+$/;
+/** The mark that opens a callout. */
+const CALLOUT = /^>\s*\[!/;
 
 function markOf(line) {
   const [, indent, mark = ''] = LINE_MARK.exec(line.text);
@@ -55,7 +57,8 @@ function numberAt(state, line, indent) {
 /**
  * Start the line the cursor is on with `prefix` (`## `, `- [ ] `, `1. `), replacing a
  * heading or list mark it had, or take it off when it is there already. Over several
- * lines, each one that has words; a numbered list counts on from the item above it.
+ * lines, each one that has words; a numbered list counts on from the item above it, and
+ * a callout (`> [!note] `) opens on the first and holds the others, blank ones included.
  */
 export function setLinePrefix(view, prefix) {
   const { state } = view;
@@ -72,12 +75,22 @@ export function setLinePrefix(view, prefix) {
     }
   }
   if (!lines.length) return false;
+  const opens = lines.length > 1 && CALLOUT.test(prefix);
+  if (opens) {
+    const [top, bottom] = [lines[0].number, lines[lines.length - 1].number];
+    lines = Array.from({ length: bottom - top + 1 }, (_, i) => state.doc.line(top + i));
+  }
   const numbered = NUMBERED.test(prefix);
   const has = (mark) => (numbered ? NUMBERED.test(mark) : mark === prefix);
   const marks = lines.map(markOf);
-  const off = marks.every(({ mark }) => has(mark));
+  const off = marks.every(({ mark }, i) => (opens && i ? /^>\s*$/.test(mark) : has(mark)));
   const start = numbered ? numberAt(state, lines[0], marks[0].indent) : 0;
-  const written = lines.map((_, i) => (off ? '' : numbered ? `${start + i}. ` : prefix));
+  const written = lines.map((one, i) => {
+    if (off) return '';
+    if (numbered) return `${start + i}. `;
+    if (opens && i) return one.text.trim() ? '> ' : '>';
+    return prefix;
+  });
   const [line, { indent, mark }] = [lines[0], marks[0]];
   view.dispatch({
     changes: lines.map((one, i) => ({

@@ -191,6 +191,25 @@ describe('a paste', () => {
     expect(pasted.map((s) => [s.kind, s.panel])).toEqual([['callout', 'z'], ['cone', 'z']]);
   });
 
+  it('keeps the marks over an inset on their detail when it lands on a picture of another size', () => {
+    const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0 };
+    const callout = { id: 'c', panel: 'z', kind: 'callout', color: '#fff', text: 'here', x: 50, y: 25, dx: 40, dy: 0 };
+    const line = { id: 'l', panel: 'z', kind: 'line', color: '#fff', points: [0, 0, 100, 50] };
+    const shapes = [callout, zoom, line];
+    const from = [...insetSurfaces(shapes, frameOf, 1400, 500), ...list];
+    const copied = makeCopy(shapes, ['z'], { surfaces: from, frameOf: frameOfIn(from), docKey: 1 });
+    // the same picture at four times the pixels, in another proof
+    const large = { ...frameP, id: 'g', item: { id: 'g', natural: [5120, 2880] }, box: { ...frameP.box, scale: 0.125 } };
+    const there = [large, page];
+    const pasted = pasteShapes(copied, { surfaces: there, frameOf: frameOfIn(there), docKey: 2, runs: new Map(), newId });
+    const [c2, z2, l2] = pasted;
+    expect([z2.panel, z2.w, z2.h]).toEqual(['g', 400, 200]);
+    expect([c2.panel, l2.panel]).toEqual([z2.id, z2.id]);
+    // still the middle of the enlargement, and from one corner of it to the other
+    expect([c2.x, c2.y]).toEqual([200, 100]);
+    expect(l2.points).toEqual([0, 0, 400, 200]);
+  });
+
   it('lands a locked inset unlocked, to be placed', () => {
     const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0, locked: true };
     const copied = makeCopy([zoom], ['z'], { surfaces: list, frameOf, docKey: 1 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pageToSurface, surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
 import {
-  INSET, goingWith, insetSurfaces, isLocked, pageDrawOrder, reframedInsetMarks, seenThrough,
+  INSET, goingWith, insetSurfaces, isLocked, marksOnSurfaces, pageDrawOrder, reframedInsetMarks, seenThrough,
 } from './insetMarks.js';
 
 // A picture at half size, its top left at (100, 50) on a 1000 × 800 page.
@@ -116,6 +116,35 @@ describe('the order the page draws its marks in', () => {
 describe('a box drawn over an enlargement', () => {
   it('lands on the detail it was drawn over', () => {
     expect(seenThrough({ x: 10, y: 5, w: 20, h: 8 }, zoom)).toEqual({ x: 210, y: 105, w: 20, h: 8 });
+  });
+
+  it('covers a frame of a fraction of a pixel to its edges, and is not a fraction off inside it', () => {
+    for (const [w, h] of [[33.49, 20.51], [8.49, 6.51], [40.5, 21.2]]) {
+      const inset = { x: 200.25, y: 99.6, w, h };
+      const [whole, high] = [Math.round(w), Math.round(h)];
+      const all = seenThrough({ x: 0, y: 0, w: whole, h: high }, inset);
+      expect(all.x).toBeLessThanOrEqual(inset.x);
+      expect(all.y).toBeLessThanOrEqual(inset.y);
+      expect(all.x + all.w).toBeGreaterThanOrEqual(inset.x + w - 1e-9);
+      expect(all.y + all.h).toBeGreaterThanOrEqual(inset.y + h - 1e-9);
+      // the middle of the enlargement is the middle of the frame
+      const inside = seenThrough({ x: whole / 2 - 1, y: high / 2 - 1, w: 2, h: 2 }, inset);
+      expect(inside.x + 1).toBeCloseTo(inset.x + w / 2, 9);
+      expect(inside.y + 1).toBeCloseTo(inset.y + h / 2, 9);
+      expect([inside.w, inside.h].map((one) => Math.round(one * 1e6) / 1e6)).toEqual([2, 2]);
+    }
+  });
+});
+
+describe('the marks a saved proof opens with', () => {
+  it('are those on a picture or the page, and those over an inset that is itself on one', () => {
+    const mark = (id, panel, kind = 'rect') => ({ id, panel, kind });
+    const shapes = [
+      mark('early', 'z1'), mark('z1', 'p1', 'zoom'), mark('c', 'z1', 'callout'), mark('k', 'z1', 'cone'),
+      mark('free', 'page'), mark('box', 'p1'), mark('gone', 'p9'), mark('z2', 'p9', 'zoom'), mark('lost', 'z2'),
+    ];
+    expect(marksOnSurfaces(shapes, ['p1', 'page']).map((s) => s.id)).toEqual(['early', 'z1', 'c', 'k', 'free', 'box']);
+    expect(marksOnSurfaces(undefined, ['p1'])).toEqual([]);
   });
 });
 
