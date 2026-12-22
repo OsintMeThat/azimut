@@ -30,7 +30,7 @@
     >
     <img
       src="https://raw.githubusercontent.com/OsintMeThat/azimut/main/docs/media/demo.gif"
-      alt="Azimut 0.3.4: a dive from the globe to the ground in 3D, then a published article and its scrollytelling map, the same article written in the Notebook with its pages laid out beside, the ready-made site and osintmethat.com made with it, the passages of one video geolocated and made into a proof, the case's layers on a web map and a thread previewed as X shows it"
+      alt="Azimut 0.3.5: the globe under the name, then a photo of an aircraft over an unnamed ground, the dry lake it shows outlined on the photo and on the imagery, the relief laid over it in Horizon and the sun moved until the shadows match, six roads drawn in Landmarks and laid on the ground they fit, the Scout plugin asked to break the answer, then the proof, a library, Compare, Timeline, Graph and Map plate"
       width="900"
     >
   </picture>
