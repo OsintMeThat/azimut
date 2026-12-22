@@ -5654,8 +5654,14 @@ the page it will belong to is outlined and named. **The
 page grows** right and down to hold a free mark put past its edge, background
 and all, with the footer kept under it; it never grows up or left, so a mark taken
 past those edges comes back to them. Blur boxes, insets, callouts and cones stay
-on their pictures, since they only mean something on its pixels, and never go on
-an inset.
+on their pictures, since they only mean something on its pixels. A callout and a cone
+can stand on a zoom inset's enlargement too.
+
+**How a line ends.** **Line ends**, beside the line style, sets each end of an arrow, a
+line or a curve on its own: plain, a filled arrow, an open arrow, a dot or a bar
+(`lib/lineEnds.js`). An arrow starts with a filled head where it was drawn to, a line and
+a curve with none. The next one drawn of that kind takes the ends last picked. Stored as
+`heads: { start, end }`, only when they are not the kind's own.
 
 **Lines that hold to two pictures.** A line or an arrow drawn from one picture to
 another holds by each end to the pixel it was pressed or let go on, and follows
@@ -5849,9 +5855,12 @@ picture's pixels and from the blur boxes over them, so a redaction holds in the
 enlargement too.
 
 **A mark drawn over an enlargement belongs to it**, as a mark belongs to its picture:
-a box, an ellipse, a line, a curve, a stroke, a label, a symbol or a marker drawn or
-let go there is the inset's, and the Elements row says `Z1`. Moved or resized, the
-enlargement carries its marks along, and its selection frame still hugs it alone.
+a box, an ellipse, a line, a curve, a stroke, a label, a symbol, a marker, a callout or
+a view cone drawn or let go there is the inset's, and the Elements row says `Z1`. Moved
+or resized, the enlargement carries its marks along while it is held, and its selection
+frame still hugs it alone. A callout over it is always drawn in front of it. A blur box
+or another inset drawn over an enlargement goes on the detail it was drawn over, in the
+picture itself, so it hides or frames it there and in the enlargement.
 When its frame is moved or reshaped on its picture, the marks keep to the pixels they
 were drawn on; carried onto another picture, they keep their place in the
 enlargement. Dragged off it, a mark lands on the picture or the margin it is let go
@@ -5900,8 +5909,8 @@ lands (`lib/proofClipboard.js`):
 - **Another proof or slide**: the copy waits in memory through a switch, and lands on
   the picture in the same place (panel 2 on panel 2), else on the first one.
 - A mark free on the page stays free; a line holding to two pictures keeps holding
-  while both are there; the marks over a copied zoom inset ride on its copy. A blur,
-  a callout, a cone or an inset never goes on an inset.
+  while both are there; the marks over a copied zoom inset ride on its copy. A blur
+  or an inset never goes on an inset.
 
 A paste that would cover what it copies, or the paste before it, steps on by one more
 step. The copy is also written to the system clipboard as a marked text, which is how
@@ -6081,7 +6090,11 @@ corner it is given, the signature's at first, and steps inward past a logo or a 
 already there, so it never covers them. In a bottom corner it rides on the footer's last line, or
 just above the band when the footer's words run along that side. Its ink follows what it
 lies on: light on a dark page, dark on a pale one, and light with a dark halo over a
-picture. It takes no press, and a proof saved without it writes no key and draws as it did.
+picture. **Outline** makes that halo stronger and wider, for a pale or busy picture.
+**It can be dragged anywhere** with the select tool, on the proof or in the template's
+sample, and then stays there, over whatever it covers; a corner button takes it back. Its
+place is kept as a share of the page (`xRatio`, `yRatio`), and neither it nor `outline` is
+written until it is set. A proof saved without the mark writes no key and draws as it did.
 The export draws it with the canvas's own code, so the saved picture, and the PDF a note
 prints it in, carry it as the page shows it.
 The footer's *Composed with Azimut* line is separate and stays as it is.

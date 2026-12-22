@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { pageToSurface, surfaceFrame, surfaceHitTest, surfaceToPage } from './composer.js';
-import { INSET, goingWith, insetSurfaces, isLocked, reframedInsetMarks } from './insetMarks.js';
+import {
+  INSET, goingWith, insetSurfaces, isLocked, pageDrawOrder, reframedInsetMarks, seenThrough,
+} from './insetMarks.js';
 
 // A picture at half size, its top left at (100, 50) on a 1000 × 800 page.
 const panel = {
@@ -79,6 +81,41 @@ describe('the marks of an inset whose frame changes', () => {
     const shapes = [box];
     const rect = { x: 200, y: 100, w: 100, h: 50 };
     expect(reframedInsetMarks(shapes, 'z1', rect, { ...rect })).toBe(shapes);
+  });
+});
+
+describe('a callout and a cone over an enlargement', () => {
+  const callout = { id: 'c', panel: 'z1', kind: 'callout', x: 10, y: 20, dx: 40, dy: -30 };
+  const cone = { id: 'k', panel: 'z1', kind: 'cone', x: 10, y: 20, reach: 25, rotation: 30, fov: 69 };
+  const from = { x: 200, y: 100, w: 100, h: 50 };
+
+  it('keep to what they point at when the frame moves on its picture', () => {
+    const [c, k] = reframedInsetMarks([callout, cone], 'z1', from, { ...from, x: 190, y: 110 });
+    expect(c).toMatchObject({ panel: 'z1', x: 20, y: 10, dx: 40, dy: -30 });
+    expect(k).toMatchObject({ panel: 'z1', x: 20, y: 10, reach: 25, rotation: 30 });
+  });
+
+  it('go with their inset when it is deleted', () => {
+    expect([...goingWith([zoom, callout, cone], ['z1'])].sort()).toEqual(['c', 'k', 'z1']);
+  });
+});
+
+describe('the order the page draws its marks in', () => {
+  it('is the list\'s own, a callout waiting for the enlargement it stands on', () => {
+    const marks = [
+      { id: 'c1', panel: 'z1', kind: 'callout' },
+      { id: 'c0', panel: 'p1', kind: 'callout' },
+      { id: 'z1', panel: 'p1', kind: 'zoom' },
+      { id: 'z2', panel: 'p1', kind: 'zoom' },
+      { id: 'c2', panel: 'z1', kind: 'callout' },
+    ];
+    expect(pageDrawOrder(marks).map((s) => s.id)).toEqual(['c0', 'z1', 'c1', 'z2', 'c2']);
+  });
+});
+
+describe('a box drawn over an enlargement', () => {
+  it('lands on the detail it was drawn over', () => {
+    expect(seenThrough({ x: 10, y: 5, w: 20, h: 8 }, zoom)).toEqual({ x: 210, y: 105, w: 20, h: 8 });
   });
 });
 

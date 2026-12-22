@@ -9,23 +9,35 @@
  * It takes its corner and steps inward past whatever already sits there (the logo,
  * the handle), so turning it on never covers the analyst's own signature. In a
  * bottom corner it rides on the footer's last line, or just above the band when
- * the footer's words run along that same side. Its ink answers to what it sits on:
- * the page's colour, or the light one with a dark halo over a picture.
+ * the footer's words run along that same side. Dragged, it stays where it was let go,
+ * over whatever is there. Its ink answers to what it sits on: the page's colour, or the
+ * light one with a dark halo over a picture; `outline` makes that halo stronger, for
+ * pale or busy ground.
  */
 import { INK_ON_DARK, drawSignature, signatureWidth } from './brandMark.js';
 import {
   BG, FOOTER_SIZE, SIG_MARGIN, footerBand, isLightColor, layoutPanels, normalizeAzimutMark,
 } from './composer.js';
 
-export { MARK_SHOWS, MARK_SIZE, newAzimutMark, normalizeAzimutMark } from './composer.js';
+export { MARK_SHOWS, MARK_SIZE, markInCorner, newAzimutMark, normalizeAzimutMark } from './composer.js';
 /** The ink a pale page takes, the app's own on its light theme. */
 export const INK_ON_LIGHT = '#23262b';
 
-/** The ink for a page of this colour, and the halo that keeps it readable over a picture. */
-export function markInk(bg) {
-  return isLightColor(bg)
-    ? { ink: INK_ON_LIGHT, halo: 'rgba(255, 255, 255, 0.55)' }
-    : { ink: INK_ON_DARK, halo: 'rgba(0, 0, 0, 0.45)' };
+/** The outline a mark has when nobody set one, as the slider shows it. */
+export const MARK_OUTLINE = 0.5;
+
+/**
+ * The ink for a page of this colour, and the halo that keeps it readable over a picture:
+ * as strong as `outline` says (0 to 1), and wider past the middle.
+ */
+export function markInk(bg, outline = null) {
+  const pale = isLightColor(bg);
+  const strength = outline ?? (pale ? 0.55 : 0.45);
+  return {
+    ink: pale ? INK_ON_LIGHT : INK_ON_DARK,
+    halo: strength > 0 ? `rgba(${pale ? '255, 255, 255' : '0, 0, 0'}, ${strength})` : null,
+    haloWidth: 1 + Math.max(0, (outline ?? 0) - MARK_OUTLINE) * 1.4,
+  };
 }
 
 /** What `drawSignature` is asked to draw for each choice of what the mark shows. */
@@ -52,10 +64,15 @@ const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h
  *   inward past each it would cover.
  * - `footer`: `{ lines, size, pad, align }` when the page prints a footer. A bottom
  *   corner sits on its last line, or above the band when the words run on its side.
+ *
+ * One dragged into place stays there and steps past nothing.
  */
 export function markBox(mark, width, height, { avoid = [], footer = null } = {}) {
   const w = markWidth(mark);
   const h = mark.size;
+  if (Number.isFinite(mark.xRatio) && Number.isFinite(mark.yRatio)) {
+    return { x: mark.xRatio * Math.max(0, width - w), y: mark.yRatio * Math.max(0, height - h), w, h };
+  }
   const right = mark.anchor.endsWith('r');
   const bottom = mark.anchor.startsWith('b');
   const gap = Math.max(8, Math.round(h * 0.4));
@@ -82,27 +99,50 @@ export function markBox(mark, width, height, { avoid = [], footer = null } = {})
   return box;
 }
 
+/** Where a mark let go with its top left at (`x`, `y`) is, as a share of the room it has. */
+export function markPlace(x, y, width, height, box) {
+  const share = (at, room) => (room > 0 ? Math.min(1, Math.max(0, at / room)) : 0);
+  return { xRatio: share(x, width - box.w), yRatio: share(y, height - box.h) };
+}
+
 /** Draw the mark into its box on a 2D canvas context. */
 export function drawMark(ctx, mark, box, bg, { makePath } = {}) {
-  const { ink, halo } = markInk(bg);
+  const { ink, halo, haloWidth } = markInk(bg, mark.outline);
   return drawSignature(ctx, box.x + box.w, box.y + box.h / 2, {
-    height: drawnHeight(mark), ink, halo, tight: true, ...partsOf(mark), makePath,
+    height: drawnHeight(mark), ink, halo, haloWidth, tight: true, ...partsOf(mark), makePath,
   });
 }
 
 /**
  * The mark as a Konva shape, for the composer and the template preview alike: it
- * draws through the same canvas code an export runs, and never takes a press.
+ * draws through the same canvas code an export runs, and is pressed anywhere in its
+ * box. Whoever lays it on a page says whether it can be dragged.
  */
 export function markNode(Konva, mark, box, bg) {
   return new Konva.Shape({
     id: 'azimut-mark',
-    x: 0,
-    y: 0,
-    width: box.x + box.w,
-    height: box.y + box.h,
-    listening: false,
-    sceneFunc: (context) => { drawMark(context._context, mark, box, bg); },
+    x: box.x,
+    y: box.y,
+    width: box.w,
+    height: box.h,
+    sceneFunc: (context) => { drawMark(context._context, mark, { ...box, x: 0, y: 0 }, bg); },
+    hitFunc: (context, shape) => {
+      context.beginPath();
+      context.rect(0, 0, box.w, box.h);
+      context.closePath();
+      context.fillStrokeShape(shape);
+    },
+  });
+}
+
+/**
+ * Let the mark's `node` be dragged on a page `width` × `height`; `onPlace` is given
+ * the mark where it was let go. `canDrag` is asked at each press.
+ */
+export function dragMark(node, mark, { width, height, canDrag = () => true, onPlace }) {
+  node.on('pointerdown', () => node.draggable(canDrag()));
+  node.on('dragend', () => {
+    onPlace({ ...mark, ...markPlace(node.x(), node.y(), width, height, { w: node.width(), h: node.height() }) });
   });
 }
 

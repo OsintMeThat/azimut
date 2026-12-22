@@ -180,6 +180,17 @@ describe('a paste', () => {
     expect(b2).toMatchObject({ panel: 'f', x: 52, y: 52 });
   });
 
+  it('puts a callout and a cone on an inset picked to take them', () => {
+    const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0 };
+    const callout = { id: 'c', panel: 'f', kind: 'callout', color: '#fff', text: 'here', x: 20, y: 20, dx: 40, dy: 0 };
+    const cone = { id: 'k', panel: 'f', kind: 'cone', color: '#fff', x: 20, y: 20, reach: 40, rotation: 0, fov: 69 };
+    const shapes = [zoom, callout, cone];
+    const withInsets = [...insetSurfaces(shapes, frameOf, 1400, 500), ...list];
+    const copied = makeCopy(shapes, ['c', 'k'], { surfaces: withInsets, frameOf: frameOfIn(withInsets), docKey: 1 });
+    const pasted = pasteShapes(copied, { surfaces: withInsets, frameOf: frameOfIn(withInsets), docKey: 1, runs: new Map(), newId, target: 'z' });
+    expect(pasted.map((s) => [s.kind, s.panel])).toEqual([['callout', 'z'], ['cone', 'z']]);
+  });
+
   it('lands a locked inset unlocked, to be placed', () => {
     const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0, locked: true };
     const copied = makeCopy([zoom], ['z'], { surfaces: list, frameOf, docKey: 1 });

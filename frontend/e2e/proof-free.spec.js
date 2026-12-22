@@ -334,6 +334,102 @@ test('a mark drawn or dropped over a zoom inset belongs to the inset', async ({ 
   fixture.expectNoUnexpectedRequests();
 });
 
+/** Where a node stands on the page, whatever the view. */
+const pageBox = (page, id) => page.evaluate((nodeId) => {
+  const stage = window.Konva.stages.find((s) => s.container().isConnected && s.findOne('.panel-hit'));
+  const node = stage.findOne(`#${nodeId}`);
+  const r = node.getClientRect({ relativeTo: node.getLayer() });
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}, id);
+
+test('a callout, a cone and a blur drawn over a zoom inset go with what it shows', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  const [picture] = await pictures(page);
+  await page.keyboard.press('z');
+  const frame = { x: picture.x + picture.w / 3, y: picture.y - picture.h / 3 };
+  await drag(page, { x: frame.x - 25, y: frame.y - 18 }, { x: frame.x + 25, y: frame.y + 18 });
+  const [zoom] = (await save(page, fixture)).shapes;
+  const inset = await middleOf(page, zoom.id);
+
+  await page.keyboard.press('o');
+  await drag(page, { x: inset.x + 20, y: inset.y + 15 }, { x: inset.x + 20, y: inset.y - 15 });
+  await page.keyboard.press('k');
+  await drag(page, { x: inset.x - 10, y: inset.y }, { x: inset.x - 40, y: inset.y - 25 });
+  await expect(page.locator('textarea.text-edit')).toBeFocused();
+  await page.keyboard.type('here');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('b');
+  await drag(page, { x: inset.x - 40, y: inset.y + 10 }, { x: inset.x - 20, y: inset.y + 25 });
+  const shapes = (await save(page, fixture)).shapes;
+  const of = (kind) => shapes.find((s) => s.kind === kind);
+  // the callout and the cone are the inset's; the blur is on the detail it shows
+  expect([of('callout').panel, of('cone').panel, of('blur').panel]).toEqual([zoom.id, zoom.id, picture.id]);
+  expect(of('blur').x).toBeGreaterThan(zoom.x);
+  expect(of('blur').x + of('blur').w).toBeLessThan(zoom.x + zoom.w);
+
+  // all of it is carried while the inset is held, not only once it is let go
+  const ids = [zoom.id, of('callout').id, of('cone').id];
+  await page.keyboard.press('v');
+  await page.keyboard.press('Escape');
+  const before = await Promise.all(ids.map((id) => pageBox(page, id)));
+  const grip = { x: inset.x + 48, y: inset.y + 28 };
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 90, grip.y - 50, { steps: 8 });
+  const during = await Promise.all(ids.map((id) => pageBox(page, id)));
+  const step = during.map((at, i) => ({ x: at.x - before[i].x, y: at.y - before[i].y }));
+  expect(Math.abs(step[0].x)).toBeGreaterThan(20);
+  for (const one of step.slice(1)) {
+    expect(one.x).toBeCloseTo(step[0].x, 0);
+    expect(one.y).toBeCloseTo(step[0].y, 0);
+  }
+  await page.mouse.up();
+  const after = (await save(page, fixture)).shapes;
+  expect(after.find((s) => s.kind === 'callout')).toMatchObject({ panel: zoom.id, x: of('callout').x, y: of('callout').y });
+  fixture.expectNoUnexpectedRequests();
+});
+
+test('an arrow takes another head and a tail, and the next one is drawn like it', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  const [picture] = await pictures(page);
+  await page.keyboard.press('a');
+  await drag(page, { x: picture.x - 60, y: picture.y }, { x: picture.x + 40, y: picture.y });
+  expect((await save(page, fixture)).shapes[0]).not.toHaveProperty('heads');
+  await page.getByRole('button', { name: 'Line ends' }).click();
+  await page.getByRole('radio', { name: 'Start: Dot' }).click();
+  await page.getByRole('radio', { name: 'End: Open arrow' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('a');
+  await drag(page, { x: picture.x - 60, y: picture.y + 40 }, { x: picture.x + 40, y: picture.y + 40 });
+  const shapes = (await save(page, fixture)).shapes;
+  expect(shapes.map((s) => s.heads)).toEqual([{ start: 'dot', end: 'open' }, { start: 'dot', end: 'open' }]);
+  fixture.expectNoUnexpectedRequests();
+});
+
+test('the Azimut mark is dragged anywhere, and a corner takes it back', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  const [picture] = await pictures(page);
+  await page.getByRole('tab', { name: 'Style' }).click();
+  await page.getByLabel('Azimut mark').check();
+  expect((await save(page, fixture)).azimutMark).not.toHaveProperty('xRatio');
+  await drag(page, await middleOf(page, 'azimut-mark'), { x: picture.x, y: picture.y });
+  const placed = (await save(page, fixture)).azimutMark;
+  expect(placed.xRatio).toBeGreaterThan(0.3);
+  expect(placed.xRatio).toBeLessThan(0.7);
+  const at = await middleOf(page, 'azimut-mark');
+  expect(Math.abs(at.x - picture.x)).toBeLessThan(4);
+  await page.getByLabel('Mark outline').fill('100');
+  expect((await save(page, fixture)).azimutMark.outline).toBe(1);
+  await page.getByRole('button', { name: 'Top left' }).last().click();
+  const back = (await save(page, fixture)).azimutMark;
+  expect(back).toMatchObject({ anchor: 'tl', outline: 1 });
+  expect(back).not.toHaveProperty('xRatio');
+  fixture.expectNoUnexpectedRequests();
+});
+
 test('the wheel button moves the view and never the mark under it', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);

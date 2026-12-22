@@ -643,6 +643,7 @@
     <button type="button" class="tb em" title="Italic (Ctrl+I)" aria-label="Italic" disabled={readOnly} onclick={() => wrap('*')}>I</button>
     <span class="rule" role="presentation"></span>
     <button type="button" class="tb" title="Bulleted list" aria-label="Bulleted list" disabled={readOnly} onclick={() => prefix('- ')}><Icon name="list" size={14} /></button>
+    <button type="button" class="tb" title="Numbered list" aria-label="Numbered list" disabled={readOnly} onclick={() => prefix('1. ')}><Icon name="numbered" size={14} /></button>
     <button type="button" class="tb" title="To-do" aria-label="To-do" disabled={readOnly} onclick={() => prefix('- [ ] ')}><Icon name="check" size={14} /></button>
     <button type="button" class="tb" title="Callout: confirmed, unverified, lead…" aria-label="Callout" aria-haspopup="menu"
       disabled={readOnly} onclick={(event) => (calloutAnchor = calloutAnchor ? null : event.currentTarget)}><Icon name="quote" size={14} /></button>

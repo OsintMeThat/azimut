@@ -33,6 +33,15 @@ const PICTURE_ONLY = new Set(['blur', 'zoom', 'callout', 'cone']);
 
 export const canBeFree = (kind) => !!kind && !PICTURE_ONLY.has(kind);
 
+/** Marks that read a picture's pixels themselves, so an enlargement, a copy of some, holds none. */
+const PIXEL_KINDS = new Set(['blur', 'zoom']);
+
+/**
+ * Whether a mark can belong to a zoom inset (lib/insetMarks.js). A callout points at the
+ * enlargement as well as at the picture, and a cone stands on it.
+ */
+export const canBeOnInset = (kind) => !!kind && !PIXEL_KINDS.has(kind);
+
 /** The page as a surface, in the shape `surfaces()` gives the panels and overlays. */
 export function pageEntry(width, height) {
   const w = Math.max(1, Math.round(width));

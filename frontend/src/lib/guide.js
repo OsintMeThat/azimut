@@ -1009,7 +1009,7 @@ export const PAGES = {
     lead: 'Puts pictures side by side, marks what agrees, and files the point it proves.',
     shot: 'proof',
     marks: [
-      { anchor: 'proof.tools', title: 'Marks', text: 'Boxes, ellipses, arrows, lines and curves, text, callouts, icons, numbered markers, view cones, zoom insets and blur boxes. The same colour means the same feature.' },
+      { anchor: 'proof.tools', title: 'Marks', text: 'Boxes, ellipses, arrows, lines and curves, text, callouts, icons, numbered markers, view cones, zoom insets and blur boxes. Line ends sets each end of an arrow, a line or a curve. The same colour means the same feature.' },
       { anchor: 'proof.layout', title: 'Layout', text: 'Panels in a grid or free, and a preview of the crop X makes at 16:9 or 4:5.' },
       { anchor: 'proof.canvas', title: 'The page', text: 'A mark dragged into the margin stays put, and an arrow between two pictures follows both.' },
       { anchor: 'proof.coords', title: 'The point', text: 'Filled from a satellite panel or typed. Each place can be named, the eye makes one the camera, and the layers icon files it on one of your layers.' },

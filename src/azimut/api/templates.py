@@ -101,11 +101,23 @@ class ProofSignatureText(CanonicalModel):
 
 
 class ProofAzimutMark(CanonicalModel):
-    """The Azimut mark in a corner of the proof: the logo and the name, or either alone."""
+    """The Azimut mark on the proof: the logo and the name, or either alone.
+
+    It sits in a corner, or where it was dragged (`xRatio`, `yRatio`, a share of the
+    room it has). Neither the place nor `outline`, the strength of the line round it,
+    is written until it is set.
+    """
 
     anchor: Literal["tl", "tr", "bl", "br"] = "br"
     show: Literal["both", "logo", "name"] = "both"
     size: Annotated[FiniteFloat, Field(ge=12, le=300)] = 28
+    xRatio: Ratio | None = None
+    yRatio: Ratio | None = None
+    outline: Ratio | None = None
+
+    @model_serializer(mode="wrap")
+    def _unset_stays_unwritten(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {key: value for key, value in dict(handler(self)).items() if value is not None}
 
 
 #: How many watermarks a style holds (frontend `lib/proofWatermark.js` WATERMARK_MAX).

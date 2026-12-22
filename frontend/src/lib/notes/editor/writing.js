@@ -35,17 +35,56 @@ export function toggleWrap(view, mark) {
   return true;
 }
 
-/** Start the line the cursor is on with `prefix` (`## `, `- [ ] `), replacing a heading or list mark it had. */
+/** What a line starts with: its indent, then the heading, quote or list mark it has. */
+const LINE_MARK = /^(\s*)(#{1,6}\s+|>\s*(\[![A-Za-z]+\]\s*)?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?/;
+const NUMBERED = /^(\d+)[.)]\s+$/;
+
+function markOf(line) {
+  const [, indent, mark = ''] = LINE_MARK.exec(line.text);
+  return { indent: indent.length, mark };
+}
+
+/** The number an item put on `line` takes: one more than the item right above it, or 1. */
+function numberAt(state, line, indent) {
+  if (line.number === 1) return 1;
+  const above = markOf(state.doc.line(line.number - 1));
+  const item = above.indent === indent ? NUMBERED.exec(above.mark) : null;
+  return item ? Number(item[1]) + 1 : 1;
+}
+
+/**
+ * Start the line the cursor is on with `prefix` (`## `, `- [ ] `, `1. `), replacing a
+ * heading or list mark it had, or take it off when it is there already. Over several
+ * lines, each one that has words; a numbered list counts on from the item above it.
+ */
 export function setLinePrefix(view, prefix) {
   const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const current = /^(\s*)(#{1,6}\s+|>\s*(\[![A-Za-z]+\]\s*)?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?/.exec(line.text);
-  const indent = current[1].length;
-  const existing = current[2] ?? '';
-  const next = existing === prefix ? '' : prefix;
+  const { from, to, head } = state.selection.main;
+  const first = state.doc.lineAt(from);
+  const last = state.doc.lineAt(to);
+  let lines = [state.doc.lineAt(head)];
+  if (last.number > first.number) {
+    lines = [];
+    // a selection that ends before a line's first letter does not hold that line
+    for (let n = first.number; n <= last.number - (to === last.from ? 1 : 0); n += 1) {
+      const line = state.doc.line(n);
+      if (line.text.trim()) lines.push(line);
+    }
+  }
+  if (!lines.length) return false;
+  const numbered = NUMBERED.test(prefix);
+  const has = (mark) => (numbered ? NUMBERED.test(mark) : mark === prefix);
+  const marks = lines.map(markOf);
+  const off = marks.every(({ mark }) => has(mark));
+  const start = numbered ? numberAt(state, lines[0], marks[0].indent) : 0;
+  const written = lines.map((_, i) => (off ? '' : numbered ? `${start + i}. ` : prefix));
+  const [line, { indent, mark }] = [lines[0], marks[0]];
   view.dispatch({
-    changes: { from: line.from + indent, to: line.from + indent + existing.length, insert: next },
-    selection: { anchor: line.from + indent + next.length + (line.length - indent - existing.length) },
+    changes: lines.map((one, i) => ({
+      from: one.from + marks[i].indent, to: one.from + marks[i].indent + marks[i].mark.length, insert: written[i],
+    })),
+    ...(lines.length === 1
+      ? { selection: { anchor: line.from + indent + written[0].length + (line.length - indent - mark.length) } } : {}),
     userEvent: 'input',
   });
   view.focus();

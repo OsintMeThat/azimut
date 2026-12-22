@@ -28,6 +28,9 @@
     const m = Math.max(pad, 20);
     return { x: anchor?.endsWith('l') ? m : page.width - m - w, y: anchor?.startsWith('t') ? m : page.height - m - h };
   };
+  /** Where the mark is: its corner, or where it was dragged. */
+  const markAt = (mark, w, h) => (Number.isFinite(mark.xRatio)
+    ? { x: mark.xRatio * (page.width - w), y: mark.yRatio * (page.height - h) } : corner(mark.anchor, w, h));
   const PICTURES = ['#9a9893', '#56704f'];
 </script>
 
@@ -62,7 +65,7 @@
     {@const show = proof.azimutMark.show}
     {@const arrow = show !== 'name' ? size * 0.52 : 0}
     {@const word = show !== 'logo' ? size * 2.2 : 0}
-    {@const at = corner(proof.azimutMark.anchor, arrow + word + (arrow && word ? size * 0.2 : 0), size)}
+    {@const at = markAt(proof.azimutMark, arrow + word + (arrow && word ? size * 0.2 : 0), size)}
     {#if arrow}
       <path d="M{at.x + size * 0.26} {at.y} L{at.x + size * 0.52} {at.y + size} L{at.x + size * 0.26} {at.y + size * 0.78} Z" fill={AMBER} />
       <path d="M{at.x + size * 0.26} {at.y} L{at.x} {at.y + size} L{at.x + size * 0.26} {at.y + size * 0.78} Z" fill={ink.main} />

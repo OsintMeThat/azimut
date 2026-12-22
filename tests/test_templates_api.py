@@ -314,6 +314,9 @@ def test_a_style_can_carry_the_azimut_mark(client):
     assert saved["data"]["azimutMark"] == {"anchor": "tl", "show": "logo", "size": 28.0}
     plain = client.post("/api/templates/proof", json={"name": "Lockup", "data": {"azimutMark": {}}}).json()
     assert plain["data"]["azimutMark"] == {"anchor": "br", "show": "both", "size": 28.0}
+    placed = {"anchor": "br", "show": "name", "size": 40.0, "xRatio": 0.25, "yRatio": 1.0, "outline": 0.8}
+    dragged = client.post("/api/templates/proof", json={"name": "Placed", "data": {"azimutMark": placed}}).json()
+    assert dragged["data"]["azimutMark"] == placed
 
 
 @pytest.mark.parametrize(
@@ -326,6 +329,8 @@ def test_a_style_can_carry_the_azimut_mark(client):
         {"azimutMark": {"size": 4}},
         {"azimutMark": {"show": "icon"}},
         {"azimutMark": {"show": True}},
+        {"azimutMark": {"xRatio": 2}},
+        {"azimutMark": {"outline": -1}},
     ],
 )
 def test_unreadable_scene_keys_and_marks_are_refused(client, data):

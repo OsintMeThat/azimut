@@ -66,14 +66,16 @@ export function signatureWidth(height, { tight = false, name = true, mark: arrow
  * Draw the lockup with its right edge at `right`, centred on `middle`. Without its
  * `name`, the mark alone, its flanks from edge to edge; without its `mark`, the name
  * alone, `height` tall. A `halo` colour rings every stroke first, so the lockup
- * still reads over a picture.
+ * still reads over a picture; `haloWidth` widens it.
  *
  * Nothing is drawn where the canvas has no `Path2D` to trace the paths with,
  * so a signature never costs an export its picture.
  *
  * @returns {number} the width drawn, 0 when nothing was
  */
-export function drawSignature(ctx, right, middle, { height, ink = INK_ON_DARK, makePath, tight = false, name = true, mark: arrow = true, halo = null } = {}) {
+export function drawSignature(ctx, right, middle, {
+  height, ink = INK_ON_DARK, makePath, tight = false, name = true, mark: arrow = true, halo = null, haloWidth = 1,
+} = {}) {
   const pathOf = makePath ?? (typeof Path2D === 'function' ? (d) => new Path2D(d) : null);
   if (!pathOf || !(height > 0)) return 0;
   const unit = height / MARK_SIZE;
@@ -86,7 +88,7 @@ export function drawSignature(ctx, right, middle, { height, ink = INK_ON_DARK, m
     ctx.save();
     ctx.translate(left - WORD_BOX.x * scale, middle - height / 2 - WORD_BOX.y * scale);
     ctx.scale(scale, scale);
-    strokeLetters(ctx, pathOf, ink, halo);
+    strokeLetters(ctx, pathOf, ink, halo, haloWidth);
     ctx.restore();
     return width;
   }
@@ -96,7 +98,7 @@ export function drawSignature(ctx, right, middle, { height, ink = INK_ON_DARK, m
   ctx.scale(height / 24, height / 24);
   if (halo) {
     ctx.strokeStyle = halo;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.4 * haloWidth;
     ctx.lineJoin = 'round';
     ctx.stroke(pathOf(MARK.west));
     ctx.stroke(pathOf(MARK.east));
@@ -112,13 +114,13 @@ export function drawSignature(ctx, right, middle, { height, ink = INK_ON_DARK, m
   const wordScale = (WORD_HEIGHT * unit) / WORD_BOX.height;
   ctx.translate(left + (mark + gap) * unit - WORD_BOX.x * wordScale, middle - (WORD_HEIGHT * unit) / 2 - WORD_BOX.y * wordScale);
   ctx.scale(wordScale, wordScale);
-  strokeLetters(ctx, pathOf, ink, halo);
+  strokeLetters(ctx, pathOf, ink, halo, haloWidth);
   ctx.restore();
   return width;
 }
 
 /** The seven letter paths, in wordmark units: the halo under all of them first, then the ink. */
-function strokeLetters(ctx, pathOf, ink, halo) {
+function strokeLetters(ctx, pathOf, ink, halo, haloWidth = 1) {
   const letters = (strokeStyle, lineWidth, join) => {
     ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = lineWidth;
@@ -132,6 +134,6 @@ function strokeLetters(ctx, pathOf, ink, halo) {
       ctx.restore();
     }
   };
-  if (halo) letters(halo, 39, 'round');
+  if (halo) letters(halo, 15 + 24 * haloWidth, 'round');
   letters(ink, 15, 'miter');
 }

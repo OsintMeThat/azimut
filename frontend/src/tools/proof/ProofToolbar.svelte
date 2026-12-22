@@ -6,6 +6,7 @@
   import { shortcut } from '../../lib/keys.js';
   import { CALLOUT_FONT } from '../../lib/pageMarks.js';
   import { LINE_STYLES } from '../../lib/proofEdits.js';
+  import { LINE_ENDS } from '../../lib/lineEnds.js';
   import { LENSES, lensFov } from '../../lib/viewCone.js';
   import StampPicker from './StampPicker.svelte';
   import ToolbarFlyout from './ToolbarFlyout.svelte';
@@ -42,6 +43,9 @@
     showDash = false,
     activeDash = 'solid',
     setDash = () => {},
+    // How an arrow, a line or a curve ends, `{ start, end }`, or null for a mark without ends.
+    activeEnds = null,
+    setEnds = () => {},
     // A picked label's frame and background: `{ frame, bg }`, or null.
     textBox = null,
     setTextBox = () => {},
@@ -258,6 +262,14 @@
     };
   });
 </script>
+
+{#snippet endFace(id, flipped = false)}
+  {@const end = LINE_ENDS.find((one) => one.id === id) ?? LINE_ENDS[0]}
+  <svg class="end-face" class:flipped width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">
+    <path d={end.path} />
+    {#if end.solid}<path class="solid" d={end.solid} />{/if}
+  </svg>
+{/snippet}
 
 <div class="toolbar" data-guide="proof.tools">
   <button class="tb-btn" title={shortcut('Undo (Ctrl+Z)')} disabled={!canUndo} onclick={undo}>
@@ -506,6 +518,35 @@
                 aria-label={DASH[style].label}
                 onclick={() => { setDash(style); close(); }}
               ><Icon name={DASH[style].icon} size={18} /></button>
+            {/each}
+          </div>
+        {/snippet}
+      </ToolbarFlyout>
+    {/if}
+
+    <!-- The two ends of an arrow, a line or a curve. -->
+    {#if activeEnds}
+      <ToolbarFlyout title="Line ends">
+        {#snippet button()}
+          <span class="tb-ends">{@render endFace(activeEnds.start, true)}{@render endFace(activeEnds.end)}</span>
+        {/snippet}
+        {#snippet children()}
+          <div class="ends">
+            {#each [['start', 'Start'], ['end', 'End']] as [side, name] (side)}
+              <span class="size-name">{name}</span>
+              <div class="flyout-row" role="radiogroup" aria-label={`${name} of the line`}>
+                {#each LINE_ENDS as one (one.id)}
+                  <button
+                    class="tb-btn"
+                    class:active={activeEnds[side] === one.id}
+                    role="radio"
+                    aria-checked={activeEnds[side] === one.id}
+                    title={one.label}
+                    aria-label={`${name}: ${one.label}`}
+                    onclick={() => setEnds({ [side]: one.id })}
+                  >{@render endFace(one.id, side === 'start')}</button>
+                {/each}
+              </div>
             {/each}
           </div>
         {/snippet}
@@ -992,6 +1033,14 @@
   }
   .tb-border { border: 3px solid; box-shadow: none; background: transparent; }
   .flyout-row { display: flex; gap: 6px; }
+
+  /* A line's two ends: the button lays one drawing over the other, flipped. */
+  .end-face { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .end-face.flipped { transform: scaleX(-1); }
+  .end-face .solid { fill: currentColor; stroke-width: 1; }
+  .tb-ends { display: grid; }
+  .tb-ends .end-face { grid-area: 1 / 1; }
+  .ends { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; }
 
   .color-btn {
     width: 22px;

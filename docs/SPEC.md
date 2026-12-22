@@ -197,7 +197,7 @@ proof for publication.
 | ✅ **Panorama from a pan** | Plays the video in a rail under the Collage canvas, picks a pan's frames between A and B, stitches them with seams halfway between frames, and trims the empty edges. |
 | ✅ **Your own fonts** | Imports TrueType and OpenType fonts once in Settings › Fonts, carried by the settings backup, and sets proofs and their templates in them. |
 | ✅ **Proof watermarks** | Lays words or the analyst's logo over a proof, as many as wanted, repeated across the page or placed once, carried by templates and new slides. |
-| ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
+| ✅ **Proof annotations & publishing** | Adds markers, blurs, tags, arrows with either end chosen, callouts, zoom insets and view cones, free or tied across panels at one line width, verifies proof points and carries proof dates into post templates. |
 | ✅ **Dates & Timeline** | Shares date entry and clock selection, draws temporal precision explicitly and adds cited events from any tool. |
 | ✅ **Subjects & case analysis** | Corrects and merges subjects, indexes their events, searches across scripts and reviews proposed account and site connections. |
 | ✅ **Geolocation worklists** | Opens recent sheets, tracks imported files awaiting a proof and indexes every proof point with its date, source and coordinates. |
@@ -348,6 +348,9 @@ stops making sense.
 - **From the case, one per page:** a third layout that gives each geolocation of the period its own page.
 - **Interactive map plate:** a map of a period's located videos, each point playing its clip, made without drawing it by hand.
 - **A chronology and a link chart on a plate:** two Map plate elements built by click and drop from the case's events, people and places, plus free cards that stay on the plate until filed in the case.
+- **A calmer Post home:** its three groups (in progress, ready to post, posted) told apart at a glance and folded, with a pin for the posts of a project come back to later.
+- **One button for Drawn and Markdown** in the note toolbar, in place of the pair.
+- **A post for Vidit:** a post format like X's and Bluesky's, if Vidit's site takes neither a pasted post nor an OSA file.
 - **More on the home page:** the case's own notes beside the tiles, and panels the analyst arranges rather than a fixed grid. Each has to earn its place there rather than beside Board, Graph and Timeline, which already read the case.
 - **Radar damage from a stack of passes:** the pixel-wise t-test (PWTT) over a year of passes before and weeks after, which two passes cannot match.
 - **Oil slicks by radar:** dark patches on the sea near anchorages and lanes, which Sentinel-1 shows through cloud.

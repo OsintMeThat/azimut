@@ -158,10 +158,12 @@
     insetBox, insetHeight, insetPlacement, insetConnectors, labelToCallout, calloutToLabel, INSET_MIN,
   } from '../lib/pageMarks.js';
   import {
-    PAGE, isFree, canBeFree, pageEntry, onPage, pageHit, isLink, holdsToPicture, linkPoints, settleLink,
+    PAGE, isFree, canBeFree, canBeOnInset, pageEntry, onPage, pageHit, isLink, holdsToPicture, linkPoints, settleLink,
     pictureUnder, nudgedLink, letGoOf, shiftedTies, markBounds, freeExtent,
   } from '../lib/freeMarks.js';
-  import { INSET, goingWith, insetSurfaces, isLocked, reframedInsetMarks } from '../lib/insetMarks.js';
+  import {
+    INSET, goingWith, insetSurfaces, isLocked, pageDrawOrder, reframedInsetMarks, seenThrough,
+  } from '../lib/insetMarks.js';
   import { clipText, makeCopy, pasteShapes, readClip } from '../lib/proofClipboard.js';
   import { pollWhile } from '../lib/poll.js';
   import { carriesOutsideFiles } from '../lib/drag.js';
@@ -171,7 +173,8 @@
   import ProofFrames from './inspect/ProofFrames.svelte';
   import { neighbour, resumeAt, slideAfterDelete, slideStyle, slideTiles, switchPlan } from '../lib/proofSlides.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
-  import { addMark, newAzimutMark } from '../lib/proofMark.js';
+  import { MARK_OUTLINE, addMark, dragMark, markInCorner, newAzimutMark } from '../lib/proofMark.js';
+  import { ENDED, defaultEnds, endAttrs, endsOf, headsFor } from '../lib/lineEnds.js';
   import { watermarkNodes, watermarkPlace } from '../lib/proofWatermark.js';
   import WatermarkList from '../components/WatermarkList.svelte';
   import { PROOF_TEMPLATE_HELP } from '../lib/proofTemplateHelp.js';
@@ -1227,6 +1230,8 @@
   let iconName = $state(PROOF_ICONS[0].name); // symbol the stamp tool places
   let calloutTail = $state('leader'); // how the next callout reaches its point
   let lineStyle = $state('solid'); // how the next line is drawn: solid, dash or dot
+  // how the next arrow, line and curve end, each kind its own (lib/lineEnds.js)
+  let nextEnds = $state(Object.fromEntries([...ENDED].map((kind) => [kind, defaultEnds(kind)])));
   // The lens the next view cone opens to: a phone's main camera, held landscape.
   let coneLens = $state('1');
   let coneUpright = $state(false);
@@ -3346,11 +3351,19 @@
   // inset's enlargement, a panel or a pasted image, or the page around them.
   // Insets and pasted images are in front, so they claim the point first, and the
   // page answers last. `page: false` for the marks that only mean something on a
-  // picture's own pixels, which no inset or page takes.
+  // picture, which a margin does not take.
   function surfaceAt(doc, { page = true } = {}) {
     const list = surfacesOf();
-    const held = page ? list : list.filter((x) => x.id !== PAGE && x.kind !== INSET);
-    return surfaceHitTest(held, doc);
+    return surfaceHitTest(page ? list : list.filter((x) => x.id !== PAGE), doc);
+  }
+
+  /**
+   * A box just drawn, and the picture it goes on. A blur or an inset drawn over an
+   * enlargement goes on the detail it shows, in the picture the enlargement is of.
+   */
+  function throughInset(rect, panelId) {
+    const inset = proof.shapes.find((s) => s.id === panelId && s.kind === 'zoom');
+    return inset ? { rect: seenThrough(rect, inset), panel: inset.panel } : { rect, panel: panelId };
   }
 
   /** Where a surface sits on the page now, or null once it is gone. */
@@ -3433,8 +3446,8 @@
     stage.draggable(false);
     // A mark drawn where no picture is, in a margin or a gap, is free on the
     // page. One drawn over a zoom inset belongs to that inset and follows it.
-    // The marks that only mean something on a picture's pixels need one under
-    // them.
+    // The marks that only mean something on a picture need one under them, or its
+    // enlargement.
     const hit = surfaceAt(docPoint(), { page: canBeFree(tool) });
     // Nothing to draw on under the pointer. The room around the page pans in
     // Select, and it is the same room: a drag that cannot mean an annotation
@@ -3595,8 +3608,7 @@
     } else {
       node = new Konva.Arrow({
         points: [hit.nx, hit.ny, hit.nx, hit.ny],
-        pointerLength: tool === 'arrow' ? ARROW_HEAD / hit.box.scale : 0,
-        pointerWidth: tool === 'arrow' ? ARROW_HEAD / hit.box.scale : 0,
+        ...endAttrs(nextEnds[tool] ?? defaultEnds(tool), ARROW_HEAD / hit.box.scale),
         fill: color,
         ...common,
       });
@@ -3730,8 +3742,12 @@
     drawing = null;
     const minSize = 5 / box.scale;
     let shape = null;
+    let on = panel.id;
     if ((kind === 'rect' || kind === 'blur') && node.width() > minSize && node.height() > minSize) {
-      shape = { kind, x: node.x(), y: node.y(), w: node.width(), h: node.height() };
+      const drawn = { x: node.x(), y: node.y(), w: node.width(), h: node.height() };
+      const kept = kind === 'blur' ? throughInset(drawn, on) : { rect: drawn, panel: on };
+      on = kept.panel;
+      shape = { kind, ...kept.rect };
     } else if (kind === 'ellipse' && node.radiusX() * 2 > minSize && node.radiusY() * 2 > minSize) {
       shape = { kind, x: node.x(), y: node.y(), w: node.radiusX() * 2, h: node.radiusY() * 2 };
     } else if (kind === 'arrow' || kind === 'line') {
@@ -3748,12 +3764,13 @@
     node.destroy();
     if (shape) {
       let s = {
-        id: newId('s'), panel: panel.id,
+        id: newId('s'), panel: on,
         // A blur box carries neither: it hides what is under it rather than
         // pointing at it, so it is drawn from the picture's own pixels and
         // nothing ever reads a colour or a line width off it.
         ...(kind === 'blur' ? {} : { color, strokeWidth: strokeW }),
         ...(DASHABLE.has(kind) && lineStyle !== 'solid' ? { dash: lineStyle } : {}),
+        ...(ENDED.has(kind) ? headsFor(kind, nextEnds[kind]) : {}),
         // only the kinds that can hold one carry the field, and only once asked
         ...(canFill(kind) && fillOpacity > 0 ? { fillOpacity } : {}),
         ...shape,
@@ -3849,15 +3866,17 @@
 
   /** Settle an inset's frame, and put the enlargement where the page has room. */
   function commitZoom() {
-    const { node, panel, frame } = drawing;
+    const { node, panel: drawnOn, frame: drawnIn } = drawing;
     drawing = null;
     const w = node.width();
     const h = node.height();
-    const rect = { x: node.x(), y: node.y(), w, h };
+    const { rect, panel } = throughInset({ x: node.x(), y: node.y(), w, h }, drawnOn.id);
     node.destroy();
     // a frame under a few screen pixels a side is a slipped click
-    const minSize = 5 / (frame.box.scale * stage.scaleX());
+    const minSize = 5 / (drawnIn.box.scale * stage.scaleX());
     if (w <= minSize || h <= minSize) return;
+    const frame = frameOf(panel);
+    if (!frame) return;
     const { width, height } = measureDoc();
     const { box } = frame;
     // the frame as the page sees it: its centre, and its size at the picture's scale
@@ -3871,7 +3890,7 @@
       height,
     );
     const s = {
-      id: newId('s'), panel: panel.id, kind: 'zoom', color, strokeWidth: strokeW,
+      id: newId('s'), panel, kind: 'zoom', color, strokeWidth: strokeW,
       ...(lineStyle !== 'solid' ? { dash: lineStyle } : {}),
       ...rect, iw: placed.iw, dx: placed.dx, dy: placed.dy,
     };
@@ -4357,7 +4376,9 @@
     const pageMarks = new Konva.Group({ id: `pg-${PAGE}` });
     const surfaceList = surfacesOf();
     const pageSurface = surfaceList.find((x) => x.id === PAGE);
-    for (const s of proof.shapes.filter((x) => isPageMark(x) || isFree(x))) {
+    // a callout over an enlargement goes with it while it is dragged (see addZoomNodes)
+    const riders = new Map();
+    for (const s of pageDrawOrder(proof.shapes.filter((x) => isPageMark(x) || isFree(x)))) {
       if (isFree(s)) {
         if (pageSurface) addSurfaceShape(pageMarks, s, pageSurface.box, pageSurface.item);
         continue;
@@ -4365,8 +4386,14 @@
       const entry = surfaceList.find((x) => x.id === s.panel);
       if (!entry) continue;
       const frame = surfaceFrame(entry);
-      if (s.kind === 'callout') addCalloutNodes(pageMarks, s, frame, { width, height });
-      else addZoomNodes(pageMarks, s, frame, { width, height }, entry.item, surfaceList.find((x) => x.id === s.id));
+      if (s.kind === 'callout') {
+        const carried = addCalloutNodes(pageMarks, s, frame, { width, height });
+        if (entry.kind === INSET) riders.set(s.panel, [...(riders.get(s.panel) ?? []), carried]);
+      } else {
+        addZoomNodes(pageMarks, s, frame, { width, height }, entry.item, {
+          entry: surfaceList.find((x) => x.id === s.id), riders: () => riders.get(s.id) ?? [],
+        });
+      }
     }
     docLayer.add(pageMarks);
 
@@ -4462,7 +4489,13 @@
 
     // the Azimut mark, when asked, beside the logo and the handle (lib/proofMark.js)
     if (!published) {
-      addMark(Konva, docLayer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+      const node = addMark(Konva, docLayer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+      if (node) {
+        dragMark(node, proof.azimutMark, {
+          width, height, canDrag: () => tool === 'select' && !spacePan,
+          onPlace: (mark) => { proof.azimutMark = mark; dirty = true; },
+        });
+      }
     }
 
     // The watermarks, over everything the page prints (lib/proofWatermark.js). A repeated
@@ -5364,7 +5397,7 @@
   function landingFor(s, point, list = surfacesOf()) {
     const free = canBeFree(s.kind);
     // let go over an inset it belongs to the inset, if it means anything there
-    const hit = pictureUnder(free ? list : list.filter((x) => x.kind !== INSET), point);
+    const hit = pictureUnder(canBeOnInset(s.kind) ? list : list.filter((x) => x.kind !== INSET), point);
     if (hit) return hit.id !== s.panel ? hit : null;
     // In a margin a picture's mark comes free, unless it was pinned out there
     // and is only being moved about out there.
@@ -5630,6 +5663,21 @@
     lineStyle = style;
   }
 
+  /** How the picked lines end, and the next one drawn of the same kind: `{ start }` or `{ end }`. */
+  function setEnds(patch) {
+    const kinds = editableShapes.length ? editableShapes.map((s) => s.kind) : [tool];
+    for (const s of editableShapes) {
+      if (!ENDED.has(s.kind)) continue;
+      const { heads } = headsFor(s.kind, { ...endsOf(s), ...patch });
+      if (heads) s.heads = heads;
+      else delete s.heads;
+      dirty = true;
+    }
+    for (const kind of new Set(kinds)) {
+      if (ENDED.has(kind)) nextEnds[kind] = { ...nextEnds[kind], ...patch };
+    }
+  }
+
   /** The picked label's frame and the plate behind its words. */
   function setTextBox(patch) {
     const s = editableShape;
@@ -5755,16 +5803,17 @@
         x: s.x, y: s.y, radiusX: s.w / 2, radiusY: s.h / 2, fill: paint, ...common,
       });
     } else if (s.kind === 'curve' || s.kind === 'freehand') {
-      node = new Konva.Line({
+      const ends = endsOf(s);
+      const headed = ENDED.has(s.kind) && (ends.start !== 'none' || ends.end !== 'none');
+      node = new Konva[headed ? 'Arrow' : 'Line']({
         points: s.points, tension: s.tension ?? (s.kind === 'freehand' ? 0.25 : 0.5),
-        lineCap: 'round', lineJoin: 'round', ...common,
+        lineCap: 'round', lineJoin: 'round', ...(headed ? { ...endAttrs(ends, ARROW_HEAD / k), fill: s.color } : {}), ...common,
       });
     } else {
       node = new Konva.Arrow({
         // a link's ends are where the pictures they hold to have them now
         points: s.ends ? linkPoints(s, frameOf) : s.points,
-        pointerLength: s.kind === 'arrow' ? ARROW_HEAD / k : 0,
-        pointerWidth: s.kind === 'arrow' ? ARROW_HEAD / k : 0,
+        ...endAttrs(endsOf(s), ARROW_HEAD / k),
         fill: s.color,
         ...common,
       });
@@ -6221,7 +6270,8 @@
    *
    * The label is the node the selection holds, and dragging it moves the label
    * alone: the point stays on its pixel and has its own handle. Everything here
-   * is in page pixels and upright, over every picture.
+   * is in page pixels and upright, over every picture. Returns what carries it with
+   * its picture: given where the point is now, the whole mark goes there.
    */
   function addCalloutNodes(parent, s, frame, doc) {
     const { tip, text, pad, bubble, fontSize, rect, radius } = calloutLayout(s, frame, doc);
@@ -6264,6 +6314,12 @@
       dirty = true;
     });
     parent.add(pointer, node);
+    return (carry) => {
+      const to = carry(tip);
+      const by = { x: to.x - tip.x, y: to.y - tip.y };
+      pointer.position(by);
+      node.position({ x: rect.x + by.x, y: rect.y + by.y });
+    };
   }
 
   /**
@@ -6278,11 +6334,11 @@
    *
    * The marks drawn over the enlargement are its own (lib/insetMarks.js): they are
    * drawn in a group laid on it in its pixels, which follows it through a drag or
-   * a resize. A locked inset takes no press: its frame lets the picture under it
+   * a resize, and so do its callouts (`riders`), drawn on the page. A locked inset takes no press: its frame lets the picture under it
    * answer, and its enlargement opens a marquee over the marks on it, so drawing
    * or picking there never moves it.
    */
-  function addZoomNodes(parent, s, frame, doc, surface, entry) {
+  function addZoomNodes(parent, s, frame, doc, surface, { entry, riders }) {
     const locked = isLocked(s);
     const lw = Math.max(1, (s.strokeWidth ?? 4) / 2);
     const pattern = dashPattern(s.dash, lw);
@@ -6382,10 +6438,17 @@
       const surfaceMarks = new Konva.Group({
         id: `pg-${s.id}`, x: (-onInset.image[0] / 2) * k, y: (-onInset.image[1] / 2) * k, scaleX: k, scaleY: k,
       });
-      for (const mark of proof.shapes.filter((x) => x.panel === s.id)) addSurfaceShape(surfaceMarks, mark, onInset.box, entry.item);
+      for (const mark of proof.shapes.filter((x) => x.panel === s.id && !isPageMark(x))) addSurfaceShape(surfaceMarks, mark, onInset.box, entry.item);
       marks.add(surfaceMarks);
     }
-    const follow = () => marks.setAttrs({ x: node.x(), y: node.y(), scaleX: node.scaleX(), scaleY: node.scaleY() });
+    const home = node.position();
+    const follow = () => {
+      marks.setAttrs({ x: node.x(), y: node.y(), scaleX: node.scaleX(), scaleY: node.scaleY() });
+      const grown = Math.abs(node.scaleX());
+      for (const ride of riders()) {
+        ride((p) => ({ x: node.x() + (p.x - home.x) * grown, y: node.y() + (p.y - home.y) * grown }));
+      }
+    };
     node.on('dragstart', () => { dragMoved = true; });
     node.on('dragmove', () => {
       drawLinks(node.x(), node.y());
@@ -7620,6 +7683,12 @@
     editableShapes.length ? editableShapes.some((s) => DASHABLE.has(s.kind)) : DASHABLE.has(tool),
   );
   const activeDash = $derived(editableShape && DASHABLE.has(editableShape.kind) ? (editableShape.dash ?? 'solid') : lineStyle);
+  // How a line ends, for the marks that have two ends.
+  const activeEnds = $derived.by(() => {
+    if (!editableShapes.length) return ENDED.has(tool) ? nextEnds[tool] : null;
+    const first = editableShapes.find((s) => ENDED.has(s.kind));
+    return first ? endsOf(first) : null;
+  });
   const textBox = $derived(
     editableShape?.kind === 'text' ? { frame: !!editableShape.frame, bg: editableShape.bg ?? null } : null,
   );
@@ -8186,6 +8255,8 @@
       {showDash}
       {activeDash}
       {setDash}
+      {activeEnds}
+      {setEnds}
       {textBox}
       {setTextBox}
       surfaceBorder={pickedSurface ? (pickedSurface.frame ?? null) : undefined}
@@ -8900,8 +8971,8 @@
                 {#each SIG_ANCHORS as a (a.id)}
                   <button
                     class="sig-anchor"
-                    class:active={proof.azimutMark.anchor === a.id}
-                    onclick={() => { proof.azimutMark = { ...proof.azimutMark, anchor: a.id }; dirty = true; }}
+                    class:active={proof.azimutMark.anchor === a.id && !Number.isFinite(proof.azimutMark.xRatio)}
+                    onclick={() => { proof.azimutMark = markInCorner(proof.azimutMark, a.id); dirty = true; }}
                   >{a.label}</button>
                 {/each}
               </div>
@@ -8915,11 +8986,22 @@
                   }} />
                 <span class="size-val">{proof.azimutMark.size}</span>
               </div>
+              <div class="size-row" title={PROOF_TEMPLATE_HELP.markOutline}>
+                <span>Outline</span>
+                <input class="size-slider" type="range" min="0" max="100" step="5" aria-label="Mark outline"
+                  value={Math.round((proof.azimutMark.outline ?? MARK_OUTLINE) * 100)}
+                  oninput={(e) => {
+                    proof.azimutMark = { ...proof.azimutMark, outline: Number(e.currentTarget.value) / 100 };
+                    dirty = true;
+                  }} />
+                <span class="size-val">{Math.round((proof.azimutMark.outline ?? MARK_OUTLINE) * 100)}</span>
+              </div>
               <MarkShowChoice
                 value={proof.azimutMark.show}
                 title={PROOF_TEMPLATE_HELP.markShow}
                 onchange={(show) => { proof.azimutMark = { ...proof.azimutMark, show }; dirty = true; }}
               />
+              <div class="side-hint">Drag the mark on the canvas to place it.</div>
             {/if}
           </div>
 

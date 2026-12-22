@@ -24,7 +24,7 @@
  * numbers: pasting 1, 2, 3 from a frame onto its satellite capture is the point.
  */
 import { pageStepOnSurface } from './composer.js';
-import { PAGE, linkPoints, nudgedLink } from './freeMarks.js';
+import { PAGE, canBeOnInset, linkPoints, nudgedLink } from './freeMarks.js';
 import { turned } from './proofSurface.js';
 
 /** The tag the system clipboard's text carries. */
@@ -34,8 +34,6 @@ export const CLIP_MAX_SHAPES = 500;
 export const CLIP_MAX_TEXT = 4_000_000;
 
 const KINDS = new Set(['rect', 'ellipse', 'arrow', 'line', 'curve', 'freehand', 'text', 'callout', 'icon', 'number', 'blur', 'zoom', 'cone']);
-/** Marks that only mean something on a picture's own pixels: never free, never on an inset. */
-const PICTURE_ONLY = new Set(['blur', 'zoom', 'callout', 'cone']);
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -270,8 +268,7 @@ function place(source, { copy, sameDoc, has, targetEntry, surfaces, frameOf, ids
     return { shape: { ...s, panel: PAGE }, covers: sameDoc };
   }
   if (s.panel === PAGE) return { shape: s, covers: sameDoc };
-  const pictureOnly = PICTURE_ONLY.has(s.kind);
-  const fits = (entry) => entry && !(pictureOnly && entry.kind === 'inset');
+  const fits = (entry) => entry && (entry.kind !== 'inset' || canBeOnInset(s.kind));
   const info = copy.from[s.panel];
   const into = (entry) => {
     const frame = frameOf(entry.id);
@@ -282,6 +279,6 @@ function place(source, { copy, sameDoc, has, targetEntry, surfaces, frameOf, ids
   };
   if (fits(targetEntry)) return into(targetEntry);
   if (has.has(s.panel)) return into(surfaces.find((x) => x.id === s.panel));
-  const other = counterpart(info, surfaces.filter((x) => !(pictureOnly && x.kind === 'inset')));
+  const other = counterpart(info, surfaces.filter(fits));
   return other ? into(other) : null;
 }

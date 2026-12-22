@@ -93,8 +93,8 @@ function badgeOf(Konva, text, image, scale, proof) {
 }
 
 /**
- * Draw `proof` on `layer`, at page scale. Returns the page's size and the logo and
- * handle nodes, so a preview can let them be dragged.
+ * Draw `proof` on `layer`, at page scale. Returns the page's size and the logo,
+ * handle and mark nodes, so a preview can let them be dragged.
  *
  * - `logo`: the signature picture, or null to draw where it would go;
  * - `handle`: the account handle the signature prints;
@@ -206,9 +206,9 @@ export function drawPage(Konva, layer, proof, { logo = null, handle = '', coordF
     handleNode.position(pair?.handle ?? anchoredPos(st, width, height, handleNode.width(), handleNode.height()));
     layer.add(handleNode);
   }
-  addMark(Konva, layer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
+  const mark = addMark(Konva, layer, proof, { width, height, pad, footerLines: proof.panels.length ? printed.length : 0 });
   // the watermarks, over everything else, as the composer lays them (lib/proofWatermark.js)
   const watermarks = watermarkNodes(Konva, proof.watermarks, { width, height, face, logo });
   for (const { node } of watermarks) layer.add(node);
-  return { width, height, logo: logoNode, handle: handleNode, logoNatural: natural, watermarks };
+  return { width, height, logo: logoNode, handle: handleNode, logoNatural: natural, mark, watermarks };
 }

@@ -56,6 +56,20 @@ The details follow, by what you do with them.
 - Size, opacity, angle, spacing and colour are yours. Templates carry them. A post's
   own published picture never gets one.
 
+## Geo Proof
+
+- A callout or a view cone drawn over a zoom inset now belongs to it: it shows in front
+  and follows the inset when you move it. A blur drawn there hides the detail itself.
+- **Line ends** gives an arrow, a line or a curve another head and tail: plain, filled
+  arrow, open arrow, dot or bar.
+- The Azimut mark can be dragged anywhere on a proof, and its **Outline** made stronger
+  for a pale picture.
+
+## Notes
+
+- The case's home page has a **Notes** button.
+- The note toolbar has a numbered list, and a list button works on every selected line.
+
 ## Geolocations in and out
 
 - **Export OSA…** saves a proof, from its ⋯ menu, or the whole case, from the case menu,

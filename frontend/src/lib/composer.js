@@ -1163,11 +1163,24 @@ export function newAzimutMark(anchor = 'br') {
 /** The mark as stored, or null for none: anything unreadable reads as none (lib/proofMark.js draws it). */
 export function normalizeAzimutMark(mark) {
   if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return null;
+  const placed = Number.isFinite(mark.xRatio) && Number.isFinite(mark.yRatio);
   return {
     anchor: ['tl', 'tr', 'bl', 'br'].includes(mark.anchor) ? mark.anchor : 'br',
     show: MARK_SHOWS.some((one) => one.id === mark.show) ? mark.show : 'both',
     size: boundedNumber(mark.size, MARK_SIZE, 12, 300),
+    // where it was dragged, as a share of the room it has; absent, it keeps to its corner
+    ...(placed ? { xRatio: clamp(mark.xRatio, 0, 1), yRatio: clamp(mark.yRatio, 0, 1) } : {}),
+    // how strong the line round it is; absent, what the ground under it asks for
+    ...(Number.isFinite(mark.outline) ? { outline: clamp(mark.outline, 0, 1) } : {}),
   };
+}
+
+/** The mark back in a corner, wherever it was dragged to. */
+export function markInCorner(mark, anchor) {
+  const next = { ...mark, anchor };
+  delete next.xRatio;
+  delete next.yRatio;
+  return next;
 }
 
 // ---- frames & pasted images --------------------------------------------------

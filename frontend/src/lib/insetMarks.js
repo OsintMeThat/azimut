@@ -6,9 +6,9 @@
  * overlay: a mark let go over it is bound to it (`panel` holds the inset's id) and
  * follows it when it is moved or resized. Its pixels are the frame's, measured
  * from the frame's top left at the frame's own size, so the enlargement's zoom is
- * its `box.scale` and a mark keeps its ink in page pixels like any other. Only the
- * marks that can stand free on the page can stand on an inset: a blur, an inset,
- * a callout or a cone only means something on a picture's own pixels.
+ * its `box.scale` and a mark keeps its ink in page pixels like any other. A blur and
+ * an inset read a picture's own pixels, so one drawn over an enlargement goes on the
+ * picture under the frame, where it hides or frames what was seen there (`seenThrough`).
  *
  * When the frame is moved or reshaped on its picture, the marks keep to the pixels
  * they were drawn on; carried onto another picture, they keep their place in the
@@ -52,6 +52,35 @@ export function insetSurfaces(shapes, frameOf, docW, docH) {
     });
   }
   return out.reverse();
+}
+
+/**
+ * A box drawn over an inset's enlargement, in the pixels of the picture it enlarges:
+ * the same detail, where it is.
+ */
+export function seenThrough(rect, inset) {
+  return { ...rect, x: rect.x + inset.x, y: rect.y + inset.y };
+}
+
+/**
+ * The marks laid over every picture, in the order they are drawn: the list's own, a
+ * mark that belongs to an inset waiting for its enlargement, which would cover it.
+ */
+export function pageDrawOrder(marks) {
+  const insets = new Set(marks.filter((s) => s.kind === 'zoom').map((s) => s.id));
+  const waiting = new Map();
+  const drawn = new Set();
+  const out = [];
+  for (const s of marks) {
+    if (insets.has(s.panel) && !drawn.has(s.panel)) {
+      waiting.set(s.panel, [...(waiting.get(s.panel) ?? []), s]);
+      continue;
+    }
+    out.push(s);
+    drawn.add(s.id);
+    if (waiting.has(s.id)) out.push(...waiting.get(s.id));
+  }
+  return out;
 }
 
 /** A frame `{ x, y, w, h }` as a surface frame whose page is its picture, at `scale`. */
