@@ -136,6 +136,9 @@ Python package instead: `pipx install azimut`, or `pipx upgrade azimut`.
 The downloads are unsigned, so your system warns you the first time. On macOS,
 run `chmod +x` on the file first. The README gives the steps for each platform.
 
-The capture extension has not changed since 0.3.4.
+The capture extension changed. Chrome, Edge and Brave update it from Settings →
+Capture extension. Firefox updates the signed add-on by itself; for a new install,
+open `azimut-capture-0.3.5.xpi` from this release in `about:addons` → gear menu →
+**Install Add-on From File**.
 
 Your cases open as they are, and older bundles still import.
