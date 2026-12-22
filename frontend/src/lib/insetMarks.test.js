@@ -136,6 +136,27 @@ describe('a box drawn over an enlargement', () => {
   });
 });
 
+describe('a line held to an enlargement', () => {
+  const line = { id: 'l', panel: 'page', kind: 'arrow', points: [0, 0, 9, 9], ends: [{ panel: 'z', x: 50, y: 25 }, null] };
+  const box = { id: 'b', panel: 'z', kind: 'rect', x: 50, y: 25, w: 4, h: 4 };
+  const from = { x: 100, y: 100, w: 100, h: 50 };
+
+  it('keeps to its detail when the frame is reshaped, as the marks there do, and never leaves it', () => {
+    const [carried, mark] = reframedInsetMarks([line, box], 'z', from, { ...from, x: 140, w: 60 });
+    expect(carried.ends[0]).toEqual({ panel: 'z', x: 10, y: 25 });
+    expect([mark.x, mark.y]).toEqual([10, 25]);
+    expect(carried.ends[1]).toBeNull();
+    const [far] = reframedInsetMarks([line], 'z', from, { ...from, x: 400 });
+    expect(far.ends[0]).toEqual({ panel: 'z', x: 0, y: 25 });
+  });
+
+  it('keeps its place on another picture, and one held elsewhere is left alone', () => {
+    const [carried] = reframedInsetMarks([line], 'z', from, { x: 0, y: 0, w: 400, h: 200 }, false);
+    expect(carried.ends[0]).toEqual({ panel: 'z', x: 200, y: 100 });
+    expect(reframedInsetMarks([line], 'other', from, { ...from, x: 400 })[0]).toBe(line);
+  });
+});
+
 describe('the marks a saved proof opens with', () => {
   it('are those on a picture or the page, and those over an inset that is itself on one', () => {
     const mark = (id, panel, kind = 'rect') => ({ id, panel, kind });

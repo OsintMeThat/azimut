@@ -48,7 +48,7 @@
           <span class="install" class:hit={during('drop', 'enabled')}>Install a plugin…</span>
           <div class="listed" class:on={on('listed')}>
             <ScoutMark />
-            <span>Scout<small>Signed by Azimut</small></span>
+            <span>Scout<small>Talk about the open case</small></span>
             <i class:on={on('enabled')}></i>
           </div>
         </div>

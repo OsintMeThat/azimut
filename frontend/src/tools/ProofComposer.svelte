@@ -6869,6 +6869,8 @@
     // a locked inset stays put, and the marks of an inset that moves follow it
     const moving = editableShapes.filter((s) => !isLocked(s));
     const insets = new Set(moving.filter((s) => s.kind === 'zoom').map((s) => s.id));
+    // last, since moving one writes anew the lines that hold to it
+    moving.sort((a, b) => Number(insets.has(a.id)) - Number(insets.has(b.id)));
     for (const s of moving) {
       if (insets.has(s.panel)) continue;
       const frame = frameOf(s.panel);

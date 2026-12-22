@@ -636,7 +636,9 @@ stops making sense.
   read itself and frees nothing else, and a layer that came as a file names no icon there.
   gallery-dl runs as its own program, so it is only kept off this computer's names, and a page
   or a JSON answer it brings back is never filed. Accepted risk: a name that changes its
-  address between the look and the download, and what ffmpeg reads by itself of a stream. An OSA import is a stranger's file: its
+  address between the look and the download, one that leads to a private IPv6 address
+  (`fc00::/7`, which a tunnelling proxy answers with too), and what ffmpeg reads by itself
+  of a stream. An OSA import is a stranger's file: its
   package is bounded and read by digest, its pictures decoded from a short list of
   formats under the pixel clamp, and a linked picture or footage is fetched only on
   the analyst's press, every hop's host resolved and refused unless all its

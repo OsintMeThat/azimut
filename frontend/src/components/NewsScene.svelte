@@ -1,8 +1,8 @@
 <script>
   /**
    * A What's new page drawn as a scene (lib/newsScene.svelte.js): one of components/news,
-   * laid out on a canvas of one size and scaled to the room it is given, so nothing in it
-   * is measured. It plays over and over; a reader who asked for less motion (`calm`) sees
+   * laid out on a canvas of one size and scaled whole to the room it is given, so nothing
+   * in it is measured. It plays over and over; a reader who asked for less motion (`calm`) sees
    * its last picture, still. A scene is a picture, the page's words carry what it says, so
    * it is hidden from a screen reader, all but the last page, whose words are in it.
    */
@@ -20,11 +20,14 @@
   const Drawn = $derived(DRAWN[page.scene]);
 
   let width = $state(0);
+  let height = $state(0);
+  const scale = $derived(Math.min((width || CANVAS.w) / CANVAS.w, (height || CANVAS.h) / CANVAS.h));
+  const left = $derived(((width || CANVAS.w) - CANVAS.w * scale) / 2);
 </script>
 
-<div class="scene" class:calm class:fades={page.scene !== 'also'} aria-hidden={page.scene === 'also' ? undefined : 'true'} bind:clientWidth={width}>
+<div class="scene" class:calm class:fades={page.scene !== 'also'} aria-hidden={page.scene === 'also' ? undefined : 'true'} bind:clientWidth={width} bind:clientHeight={height}>
   {#if Drawn}
-    <div class="canvas" style:width="{CANVAS.w}px" style:height="{CANVAS.h}px" style:transform="scale({(width || CANVAS.w) / CANVAS.w})">
+    <div class="canvas" style:width="{CANVAS.w}px" style:height="{CANVAS.h}px" style:transform="translateX({left}px) scale({scale})">
       <Drawn {page} {calm} />
     </div>
   {/if}
@@ -138,7 +141,9 @@
   }
 
   /* a reader who asked for less motion: the last picture, still */
-  .calm :global(*) {
+  .calm :global(*),
+  .calm :global(*::before),
+  .calm :global(*::after) {
     animation: none !important;
     transition: none !important;
   }

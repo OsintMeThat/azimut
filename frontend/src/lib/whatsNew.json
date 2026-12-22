@@ -39,7 +39,7 @@
       {
         "scene": "signed",
         "title": "Proofs that stay signed",
-        "text": "Lay your words or your logo over a proof. Repeat fills the whole page, so a crop cannot take them off."
+        "text": "Lay your words or your logo over a proof. Repeat fills the whole page, so they are hard to crop out."
       },
       {
         "scene": "also",
@@ -58,7 +58,7 @@
           {
             "figure": "ends",
             "title": "Arrows that end as you like",
-            "text": "And what you draw over a zoom inset now moves with it."
+            "text": "And a callout over a zoom inset now moves with it."
           }
         ],
         "kofi": true,

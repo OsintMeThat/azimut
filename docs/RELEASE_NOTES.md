@@ -51,7 +51,7 @@ The details follow, by what you do with them.
 ## Watermarks on proofs
 
 - In Geo Proof's Style tab, add words or your logo, as many as you want. **Repeat**
-  fills the page, so a crop cannot take them off; **Once** lays one that you drag into
+  fills the page, so they are hard to crop out; **Once** lays one that you drag into
   place.
 - Size, opacity, angle, spacing and colour are yours. Templates carry them. A post's
   own published picture never gets one.
@@ -71,7 +71,8 @@ The details follow, by what you do with them.
 ## Notes
 
 - The case's home page has a **Notes** button.
-- The note toolbar has a numbered list, and a list button works on every selected line.
+- The note toolbar has a numbered list. A list button works on every selected line, and a
+  callout holds them all.
 
 ## Geolocations in and out
 
@@ -98,7 +99,7 @@ The details follow, by what you do with them.
 
 - A media download or a followed layer given on the internet can no longer be led by a
   site to a page of this computer or its network. An address on your own network works
-  as before.
+  as before, but a layer added from a file no longer takes its icons from there.
 - When a downloader brings back a web page or data instead of a file, nothing is filed.
 - A layer exported as KML after a diagram was drawn on the page opens again, 0.3.4's
   files too.

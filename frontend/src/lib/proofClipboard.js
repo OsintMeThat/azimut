@@ -24,7 +24,7 @@
  * numbers: pasting 1, 2, 3 from a frame onto its satellite capture is the point.
  */
 import { pageStepOnSurface } from './composer.js';
-import { PAGE, canBeOnInset, linkPoints, nudgedLink } from './freeMarks.js';
+import { PAGE, canBeOnInset, letGoOf, linkPoints, nudgedLink } from './freeMarks.js';
 import { reframedInsetMarks } from './insetMarks.js';
 import { turned } from './proofSurface.js';
 
@@ -223,22 +223,29 @@ export function pasteShapes(copy, { surfaces, frameOf, target = null, docKey = n
   runs.set(key, base + 1);
   // ids for every mark first, so the marks over a copied inset can ride on its copy
   const ids = new Map(copy.shapes.map((s) => [s.id, newId()]));
-  const riding = new Set(copy.shapes.filter((s) => s.kind === 'zoom').map((s) => s.id));
   const targetEntry = target ? (surfaces ?? []).find((x) => x.id === target && x.id !== PAGE) ?? null : null;
   const placing = { copy, sameDoc, has, targetEntry, surfaces: surfaces ?? [], frameOf, ids };
+  // each copied inset, and where it lands: one that lands nowhere takes its marks with it
+  const insets = new Map(copy.shapes.filter((s) => s.kind === 'zoom')
+    .map((inset) => [inset.id, { inset, landed: place(inset, placing)?.shape }]));
+  /** A mark as it rides on the copied insets, or holds to them: at its place in each. */
+  const riding = (source) => {
+    let s = plain(source);
+    for (const [id, { inset, landed }] of insets) {
+      if (!landed) s = letGoOf(s, id, null);
+      // on a picture of another size its frame is another size too, and so is what is on it
+      else if (landed.w !== inset.w) [s] = reframedInsetMarks([s], id, inset, landed, false);
+    }
+    return s;
+  };
   const out = [];
   for (const source of copy.shapes) {
     const fresh = ids.get(source.id) ?? newId();
-    if (riding.has(source.panel)) {
-      // on a picture of another size its inset's frame is another size too, and so is it
-      const inset = copy.shapes.find((s) => s.id === source.panel);
-      const landed = place(inset, placing)?.shape;
-      const [rider] = landed && landed.w !== inset.w
-        ? reframedInsetMarks([plain(source)], inset.id, inset, landed, false) : [plain(source)];
-      out.push({ ...rider, id: fresh, panel: ids.get(source.panel) });
+    if (insets.has(source.panel)) {
+      if (insets.get(source.panel).landed) out.push({ ...riding(source), id: fresh, panel: ids.get(source.panel) });
       continue;
     }
-    const placed = place(source, placing);
+    const placed = place(source.ends ? riding(source) : source, placing);
     if (!placed) continue;
     const n = base + (placed.covers ? 1 : 0);
     let s = placed.shape;

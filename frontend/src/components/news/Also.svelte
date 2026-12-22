@@ -17,7 +17,7 @@
         {#if card.figure === 'travel'}
           <div class="window" style:background="url({newsPicture('boneyard-map')}) 58% 50% / 1500px"></div>
           <div class="window" style:background="url({newsPicture('boneyard-map')}) 58% 50% / 1500px"></div>
-          <i class="pin"></i>
+          <span class="way"><i class="pin"></i></span>
         {:else if card.figure === 'find'}
           <p>
             Two arched <mark>shelters</mark>, as on the photo. South of the <mark>shelters</mark>, the long road. Beside the
@@ -90,17 +90,23 @@
   .window:nth-child(2) {
     right: 0;
   }
+  /* as wide as the figure, so its steps are shares of it */
+  .way {
+    position: absolute;
+    inset: 0;
+    transform: translate(19%, 56px);
+    animation: travel 3.4s var(--ease) infinite;
+  }
   .pin {
     position: absolute;
-    left: 19%;
-    top: 56px;
+    left: 0;
+    top: 0;
     width: 17px;
     height: 17px;
     border-radius: 50% 50% 50% 0;
     border: 3px solid #191409;
     background: var(--accent);
     transform: rotate(-45deg);
-    animation: travel 3.4s var(--ease) infinite;
   }
   .figure p {
     margin: 0;
@@ -161,17 +167,14 @@
   @keyframes travel {
     0%,
     15% {
-      left: 19%;
-      top: 56px;
+      transform: translate(19%, 56px);
     }
     55% {
-      left: 47%;
-      top: 2px;
+      transform: translate(47%, 2px);
     }
     85%,
     100% {
-      left: 78%;
-      top: 56px;
+      transform: translate(78%, 56px);
     }
   }
   @keyframes found {

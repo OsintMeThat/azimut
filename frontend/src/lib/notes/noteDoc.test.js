@@ -131,7 +131,7 @@ describe('a program writing to the case', () => {
     expect(doc.text).toBe('typed meanwhile');
   });
 
-  it('is read once for a burst, and the last answer asked for is the one shown', async () => {
+  it('is read at the first of a burst and once at its end, and the last answer asked for is the one shown', async () => {
     const doc = openNote('c1', 'n1');
     await noteReady(doc);
     get.mockClear();
@@ -142,10 +142,14 @@ describe('a program writing to the case', () => {
         rereadOpenNotesSoon('c1');
         await vi.advanceTimersByTimeAsync(100);
       }
-      expect(get).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS);
       expect(get).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS);
+      expect(get).toHaveBeenCalledTimes(2);
       expect(doc.text).toBe('after the burst');
+      // one write alone is read once
+      rereadOpenNotesSoon('c1');
+      await vi.advanceTimersByTimeAsync(REREAD_GATHER_MS * 2);
+      expect(get).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }
@@ -157,6 +161,13 @@ describe('a program writing to the case', () => {
     answers[0]({ text: 'older' });
     await Promise.all(both);
     expect(doc.text).toBe('newer');
+
+    // a task ticked from outside meanwhile is newer than a read asked for before it
+    const late = rereadOpenNotes('c1');
+    adoptSaved(doc, 'ticked');
+    answers[2]({ text: 'not ticked' });
+    await late;
+    expect(doc.text).toBe('ticked');
   });
 
   it('keeps the note shown when it cannot be read', async () => {

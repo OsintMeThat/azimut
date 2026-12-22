@@ -191,17 +191,22 @@ export async function takeBack(doc) {
 /** How long a burst of a program's writes is gathered, and the longest a note waits for its end. */
 export const REREAD_GATHER_MS = 250;
 export const REREAD_WAIT_MS = 1000;
-/** The case's notes waiting to be read again: since when, and the timer. */
+/** The cases a program is writing to: since when, the timer, and whether it wrote since the read. */
 const rereads = new Map();
 
-/** `rereadOpenNotes`, once for a burst: a program tells of each of its writes. */
+/**
+ * `rereadOpenNotes` at a program's first write, since a word typed on the old text would
+ * write over the new one, then once for the rest of its burst: it tells of each write.
+ */
 export function rereadOpenNotesSoon(caseId) {
-  clearTimeout(rereads.get(caseId)?.timer);
-  const first = rereads.get(caseId)?.first ?? Date.now();
+  const burst = rereads.get(caseId);
+  if (burst) clearTimeout(burst.timer);
+  else void rereadOpenNotes(caseId);
+  const first = burst?.first ?? Date.now();
   const wait = Math.max(0, Math.min(REREAD_GATHER_MS, first + REREAD_WAIT_MS - Date.now()));
   const timer = setTimeout(() => {
     rereads.delete(caseId);
-    void rereadOpenNotes(caseId);
+    if (burst) void rereadOpenNotes(caseId);
   }, wait);
   rereads.set(caseId, { first, timer });
 }
@@ -217,7 +222,7 @@ export async function rereadOpenNotes(caseId) {
     const idle = () => doc.loaded && doc.saved && !doc.saving && !doc.elsewhere && !state.waiting;
     if (doc.caseId !== caseId || !idle()) return;
     const edits = state.edits;
-    // two answers can come back in the other order: only the last one asked for is shown
+    // answers can come back in another order: only the last one asked for is shown
     const asked = (state.reread = (state.reread ?? 0) + 1);
     try {
       const read = await api.get(noteEndpoint(doc.caseId, doc.noteId));
@@ -228,7 +233,11 @@ export async function rereadOpenNotes(caseId) {
 
 /** Text the server has just written (a task ticked from outside), shown without writing it again. */
 export function adoptSaved(doc, text) {
-  if (!internals.get(doc) || text === doc.text) return;
+  const state = internals.get(doc);
+  if (!state) return;
+  // a read asked for before this one is older than it
+  state.reread = (state.reread ?? 0) + 1;
+  if (text === doc.text) return;
   doc.text = text;
   doc.revision += 1;
 }

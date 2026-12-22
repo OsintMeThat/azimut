@@ -8,7 +8,8 @@
    * through the veil and a line drawn to it: that is where help is, on any screen.
    * Someone who knows Azimut gets what their new version brings, in the same card, and
    * its page about the guide points at the same `?`. A page may play (NewsReel), and the
-   * "And also" page may end on the tip (NewsAlso); every other page says Azimut is free.
+   * "And also" page may end on the tip (NewsAlso); the others say Azimut is free, but for
+   * those of a plugin that runs on a plan.
    * A version whose pages are scenes (NewsScene) shows in a larger card, dark in either
    * theme, with a page's link out of Azimut beside its words.
    *
@@ -223,7 +224,7 @@
   /** Tab stays on the card and the lit button rather than walking the page behind. */
   function trap(e) {
     if (e.key !== 'Tab' || !root) return;
-    const items = [...root.querySelectorAll('button:not(:disabled)')];
+    const items = [...root.querySelectorAll('a[href], button:not(:disabled)')];
     const [first, end] = [items[0], items.at(-1)];
     if (e.shiftKey && document.activeElement === first) {
       e.preventDefault();
@@ -512,7 +513,8 @@
     overflow: hidden;
   }
   /* What's new drawn as scenes: a larger card whose picture runs edge to edge. Its width
-     follows the window's height, so the words and the buttons under it always show. */
+     follows the window's height, and in a low window the picture gives way first, so the
+     words and the buttons under it always show. */
   .pane.large {
     --spot-h: 100%;
     width: clamp(min(620px, calc(100vw - 32px)), calc((100vh - 290px) * 2.193), min(1000px, calc(100vw - 32px)));
@@ -521,6 +523,8 @@
   .large .stage {
     height: auto;
     aspect-ratio: 1000 / 456;
+    flex-shrink: 1000;
+    min-height: 0;
   }
   .large .show {
     width: 100%;
@@ -557,6 +561,7 @@
     font-size: 15px;
   }
   .large footer {
+    flex-shrink: 0;
     padding: 14px 32px 20px 24px;
   }
   .locked {
@@ -958,6 +963,15 @@
     }
   }
 
+  /* a low window makes a narrow card: the pill goes under the words */
+  @media (max-height: 700px) {
+    .large .words > .tag {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: 10px;
+    }
+  }
   /* a narrow window: what stands beside the words goes under them */
   @media (max-width: 720px) {
     .large .words > .tag,

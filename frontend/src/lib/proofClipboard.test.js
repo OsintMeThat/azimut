@@ -210,6 +210,20 @@ describe('a paste', () => {
     expect(l2.points).toEqual([0, 0, 400, 200]);
   });
 
+  it('brings a line held to a copied inset along, on the same detail', () => {
+    const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0 };
+    const tied = { id: 'a', panel: 'page', kind: 'arrow', color: '#fff', points: [0, 0, 5, 5], ends: [{ panel: 'z', x: 50, y: 25 }, null] };
+    const from = [...insetSurfaces([zoom], frameOf, 1400, 500), ...list];
+    const copied = makeCopy([zoom, tied], ['z', 'a'], { surfaces: from, frameOf: frameOfIn(from), docKey: 1 });
+    const large = { ...frameP, id: 'g', item: { id: 'g', natural: [5120, 2880] }, box: { ...frameP.box, scale: 0.125 } };
+    const there = [large, page];
+    const [z2, a2] = pasteShapes(copied, { surfaces: there, frameOf: frameOfIn(there), docKey: 2, runs: new Map(), newId });
+    expect(a2.ends).toEqual([{ panel: z2.id, x: 200, y: 100 }, null]);
+    // nowhere for the inset to land: the line comes alone, held to nothing
+    const alone = pasteShapes(copied, { surfaces: [page], frameOf: frameOfIn([page]), docKey: 2, runs: new Map(), newId });
+    expect(alone.map((s) => [s.kind, s.ends])).toEqual([['arrow', undefined]]);
+  });
+
   it('lands a locked inset unlocked, to be placed', () => {
     const zoom = { id: 'z', panel: 'f', kind: 'zoom', color: '#fff', x: 100, y: 100, w: 100, h: 50, iw: 200, dx: 300, dy: 0, locked: true };
     const copied = makeCopy([zoom], ['z'], { surfaces: list, frameOf, docKey: 1 });

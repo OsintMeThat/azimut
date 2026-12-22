@@ -60,6 +60,28 @@ describe('the toolbar\'s lists', () => {
     expect(text()).toBe(doc);
   });
 
+  it.each([
+    ['a list', '- One\n  - Under\n- Two'],
+    ['ticks', '- [x] Done\n- [ ] Left'],
+    ['a heading', '## Head\n\nWords'],
+    ['code', '```js\nif (a) {\n  b();\n}\n```'],
+    ['a table', '| a | b |\n|---|---|\n| 1 | 2 |'],
+  ])('holds %s as it is in a callout, and gives it back', (_, doc) => {
+    editor(doc, 0, doc.length);
+    setLinePrefix(view, '> [!note] ');
+    expect(text()).toBe(['> [!note]', ...doc.split('\n').map((line) => (line ? `> ${line}` : '>'))].join('\n'));
+    setLinePrefix(view, '> [!lead] ');
+    expect(text().split('\n')[0]).toBe('> [!lead]');
+    setLinePrefix(view, '> [!lead] ');
+    expect(text()).toBe(doc);
+  });
+
+  it('turns a quote of several lines into a callout', () => {
+    editor('> First\n>\n> Second', 0, 17);
+    setLinePrefix(view, '> [!note] ');
+    expect(text()).toBe('> [!note] First\n>\n> Second');
+  });
+
   it('starts an empty line, and leaves a selection of nothing alone', () => {
     editor('');
     setLinePrefix(view, '- ');

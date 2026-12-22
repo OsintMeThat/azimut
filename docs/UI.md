@@ -377,12 +377,13 @@ presses *Read the guide* on it, which opens the guide on its start page.
   scene instead (`scene`, `NewsScene.svelte`, `components/news/`, `lib/newsScene.svelte.js`):
   a short play laid out on one canvas and scaled to its room, over pictures credited in
   `guide/photos/CREDITS.md`; less motion shows its end, still. A version with scenes shows
-  in a larger card, dark in either theme, whose words may carry what the page runs on
-  (`tag`), a link to a site (`link`) and what is kept locked, with where to ask for it
-  (`locked`). Each opens in a tab of its own, so the reading goes on. The "And also" page reads at
+  in a larger card, dark in either theme, whose picture gives way first in a low window.
+  Its words may carry what the page runs on (`tag`), a link to a site (`link`) and what is
+  kept locked, with where to ask for it (`locked`). Each opens in a tab of its own, so the reading goes on. The "And also" page reads at
   a glance (`NewsAlso.svelte`): a line for what may need a word first, a row of vehicle
   models drawn by the icon library, a tile per smaller change and the tip, Azimut being
-  free; every other page says so in its corner. Its help line still lights the `?`.
+  free; the other pages say so in their corner, but for those of a plugin that runs on a
+  plan. Its help line still lights the `?`.
   Closed early it waits for the next start, not the next reload; Skip or Done puts it
   away for that version. Home's footer takes the tour again and reads What's new
   again, and the front door and the guide's *Start here* offer the tour.
@@ -5870,7 +5871,8 @@ picture itself, so it hides or frames it there and in the enlargement.
 When its frame is moved or reshaped on its picture, the marks keep to the pixels they
 were drawn on; carried onto another picture, they keep their place in the
 enlargement. Dragged off it, a mark lands on the picture or the margin it is let go
-over. An end of a line can hold to an enlargement as it holds to a picture. Deleting
+over. An end of a line can hold to an enlargement as it holds to a picture: it follows
+the frame as the marks do, and stays on the enlargement. Deleting
 the inset, or the picture under its frame, deletes its marks with it. A proof saved
 before this kept such marks free on the page, and they stay free where they are.
 

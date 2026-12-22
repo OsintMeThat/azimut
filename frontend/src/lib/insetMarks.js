@@ -15,7 +15,7 @@
  * enlargement. A proof saved before this kept such marks free on the page, and
  * they stay so: nothing is bound again as it opens.
  */
-import { moveShapeToSurface, surfaceToPage } from './composer.js';
+import { moveShapeToSurface, pageToSurface, surfaceToPage } from './composer.js';
 import { insetBox } from './pageMarks.js';
 import { sourceSize } from './proofSurface.js';
 
@@ -122,7 +122,8 @@ function frameOn(rect, scale = 1, middle = { x: rect.x + rect.w / 2, y: rect.y +
  * The proof's marks with those bound to inset `id` carried through a change of
  * its frame, `from` and `to` (`{ x, y, w, h }` in its picture's pixels). On the
  * same picture they keep to the pixels they were drawn on; carried onto another
- * picture, they keep their place in the enlargement and grow or shrink with it.
+ * picture, they keep their place in the enlargement and grow or shrink with it. The end
+ * of a line that holds to the enlargement goes the same way, and never off it.
  */
 export function reframedInsetMarks(shapes, id, from, to, samePicture = true) {
   if (!(from?.w > 0) || !(to?.w > 0)) return shapes;
@@ -132,7 +133,17 @@ export function reframedInsetMarks(shapes, id, from, to, samePicture = true) {
   const [a, b] = samePicture
     ? [frameOn(from), frameOn(to)]
     : [frameOn(from, 1, centre), frameOn(to, sourceSize([from.w, from.h])[0] / sourceSize([to.w, to.h])[0], centre)];
-  return shapes.map((s) => (s.panel === id ? { ...moveShapeToSurface(s, a, b), panel: id } : s));
+  const [w, h] = b.image;
+  const heldBy = (tie) => tie?.panel === id;
+  const carried = (tie) => {
+    const { x, y } = pageToSurface(surfaceToPage(tie, a), b);
+    return { ...tie, x: Math.min(Math.max(x, 0), w), y: Math.min(Math.max(y, 0), h) };
+  };
+  return shapes.map((s) => {
+    if (s.panel === id) return { ...moveShapeToSurface(s, a, b), panel: id };
+    if (s.ends?.some(heldBy)) return { ...s, ends: s.ends.map((tie) => (heldBy(tie) ? carried(tie) : tie)) };
+    return s;
+  });
 }
 
 /**
