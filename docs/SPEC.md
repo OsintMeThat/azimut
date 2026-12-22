@@ -621,7 +621,8 @@ stops making sense.
   refs while it holds the PyPI OIDC identity (the branch ref is the form PyPA
   documents; every other action in the workflows is pinned by tag or by commit),
   the CLA workflow's write token on `pull_request_target` (it never checks out the
-  pull request's code, and its one action is pinned by commit),
+  pull request's code, its one action is pinned by commit, and the Actions policy that
+  lets GitHub run that event names this one workflow),
   tile URL fetches (SSRF
   only matters if the localhost assumption breaks, and what a tile server answers is only
   ever read as a picture), and a download that fails

@@ -8,6 +8,10 @@ name: CLA
 # pull_request_target runs with a write token on pull requests from forks, so
 # this workflow never checks out or runs the pull request's code. The action is
 # pinned by commit for the same reason.
+#
+# GitHub blocks pull_request_target on public repositories unless a policy allows
+# it. Settings > Actions > Policies holds one for this file alone, with the two
+# events below: without it every pull request's run ends in a startup failure.
 
 on:
   issue_comment:
