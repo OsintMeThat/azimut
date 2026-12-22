@@ -30,7 +30,7 @@
     >
     <img
       src="https://raw.githubusercontent.com/OsintMeThat/azimut/main/docs/media/demo.gif"
-      alt="Azimut 0.3.5: the globe under the name, then a photo of an aircraft over an unnamed ground, the dry lake it shows outlined on the photo and on the imagery, the relief laid over it in Horizon and the sun moved until the shadows match, six roads drawn in Landmarks and laid on the ground they fit, the Scout plugin asked to break the answer, then the proof, a library, Compare, Timeline, Graph and Map plate"
+      alt="Azimut 0.3.5: the globe under the name and the fall to a photo of an aircraft standing over Death Valley, the sun moved in Horizon until the shadows match, taxiways, roads and a building drawn in Landmarks and found on the map, the Scout plugin trying to break the answer and drafting the proof, a library read like a book, Scout beside a web page checking a claim and finding where a post's photo was taken, then Timeline, Graph and Map plate"
       width="900"
     >
   </picture>
