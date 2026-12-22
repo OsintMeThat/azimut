@@ -598,10 +598,14 @@ test('the orbit stops at a massif behind the eye rather than climbing over it', 
   await expect(tilt(page)).toHaveText(/Tilt 20°/, LEANS);
   const map = await page.locator('.map').boundingBox();
   const x = map.x + map.width / 2, y = map.y + map.height / 2;
-  // up leans the view toward the horizon, which lowers the eye onto the massif behind it
+  // up leans the view toward the horizon, which lowers the eye onto the massif behind it;
+  // at a hand's pace, since the press is what asks for the heights behind the eye
   await page.mouse.move(x, y);
   await page.mouse.down({ button: 'middle' });
-  for (let step = 1; step <= 20; step += 1) await page.mouse.move(x, y - step * 14);
+  for (let step = 1; step <= 20; step += 1) {
+    await page.mouse.move(x, y - step * 14);
+    await page.waitForTimeout(40);
+  }
   await page.mouse.up({ button: 'middle' });
   await expect.poll(() => Number(address(page).get('t'))).toBeGreaterThan(30);
   // lifting the eye clear instead tilted on to 85°, slid the zoom and threw the

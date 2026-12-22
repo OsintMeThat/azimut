@@ -639,6 +639,14 @@ test('a drag inside a box pans the map, and a right-click on the box opens its p
   await page.mouse.move(cx + 40, cy + 30, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await markerAt())[0] - markerBefore[0]).toBeGreaterThan(30);
+  // the map glides on after the release: both are read once it has come to rest
+  let last = null;
+  await expect.poll(async () => {
+    const now = String(await markerAt());
+    const still = now === last;
+    last = now;
+    return still;
+  }, { intervals: [150] }).toBe(true);
   const markerAfter = await markerAt();
   const boxAfter = cornersOf(await outline.getAttribute('d'));
   // The box went with the ground and no further: it was not picked up.
