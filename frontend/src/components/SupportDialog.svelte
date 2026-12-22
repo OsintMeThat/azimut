@@ -1,7 +1,8 @@
 <script>
   /**
    * Support & feedback: a tip, a vote, an idea, the Discord, a problem, and who makes it. Opened from Tip in the top bar and from
-   * nowhere else, it never comes to the analyst, and nothing here reaches the network
+   * nowhere else, it never comes to the analyst (the tip card, SupportAsk, is the one thing that
+   * does, once a version), and nothing here reaches the network
    * until a link is pressed. A block waits for its link (lib/support.js).
    */
   import Icon from './Icon.svelte';

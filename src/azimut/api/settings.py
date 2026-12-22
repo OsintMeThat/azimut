@@ -46,7 +46,7 @@ from ..engine import (
     workspacemove,
 )
 from .templates import MAX_PER_KIND as MAX_TEMPLATES_PER_KIND
-from ..engine.analysis_models import DetectPrefs, Recipe, stored
+from ..engine.analysis_models import DetectPrefs, Model, Recipe, stored
 
 # A backup carries the signature logo as base64: 4 characters per 3 bytes, plus
 # slack for padding and any line breaks a hand-edited file picked up.
@@ -146,6 +146,28 @@ class DownloadCookiesIn(BaseModel):
 # The tour's state: never started, the page it resumes on, or done.
 TOUR_PATTERN = r"^(|done|[1-9])$"
 
+# A day as the browser counts it, YYYY-MM-DD, or "" for none yet.
+DAY_PATTERN = r"^(\d{4}-\d{2}-\d{2})?$"
+
+
+class SupportAsk(Model):
+    """What the tip card remembers (frontend lib/supportAsk.js)."""
+
+    days: int = Field(default=0, ge=0, le=1_000_000)  # days Azimut was used
+    last_day: str = Field(default="", pattern=DAY_PATTERN)  # the last of them
+    asked: str = Field(default="", max_length=64)  # the version it last asked on
+    asked_day: str = Field(default="", pattern=DAY_PATTERN)
+    quiet_day: str = Field(default="", pattern=DAY_PATTERN)  # the update pop-up or What's new showed
+    quiet_until: str = Field(default="", pattern=DAY_PATTERN)  # Support pressed: no card before
+
+
+def _support_ask(saved: Any) -> dict[str, Any]:
+    """The tip card's memory as saved, or a fresh one where it cannot be read."""
+    try:
+        return stored(SupportAsk, saved).model_dump()
+    except ValueError:
+        return SupportAsk().model_dump()
+
 
 class PrefsIn(BaseModel):
     """Keyed-provider and display preferences; None leaves a field untouched."""
@@ -231,6 +253,9 @@ class PrefsIn(BaseModel):
     whats_new_seen: str | None = Field(default=None, max_length=64)
     # Horizon Find's beta notice, read and put away
     find_beta_seen: bool | None = None
+    # what the tip card remembers: only the fields sent change, so a tab opened
+    # earlier never puts back what another one has moved on
+    support_ask: SupportAsk | None = None
     # how much the 3D views draw on this computer
     quality_3d: Literal["full", "balanced", "light"] | None = None
     # login source for gated media downloads (engine/media.py); None leaves it
@@ -331,6 +356,7 @@ def _prefs(settings: dict[str, Any]) -> dict[str, Any]:
         "tour": settings.get("tour", ""),
         "whats_new_seen": settings.get("whats_new_seen", ""),
         "find_beta_seen": bool(settings.get("find_beta_seen", False)),
+        "support_ask": _support_ask(settings.get("support_ask")),
         "quality_3d": _quality_3d(settings),
         "download_cookies": settings.get("download_cookies", {"source": "none"}),
         "export_dirs": exportdir.saved_dirs(settings),
@@ -547,6 +573,11 @@ def _apply_prefs(settings: dict[str, Any], body: PrefsIn) -> None:
         settings["whats_new_seen"] = body.whats_new_seen.strip()[:64]
     if body.find_beta_seen is not None:
         settings["find_beta_seen"] = bool(body.find_beta_seen)
+    if body.support_ask is not None:
+        settings["support_ask"] = {
+            **_support_ask(settings.get("support_ask")),
+            **body.support_ask.model_dump(exclude_unset=True),
+        }
     if body.quality_3d is not None:
         settings["quality_3d"] = body.quality_3d
     if body.export_dirs is not None:
@@ -1031,6 +1062,7 @@ class ImportedSettings(BaseModel):
     tour: str = Field(default="", pattern=TOUR_PATTERN)
     whats_new_seen: str = Field(default="", max_length=64)
     find_beta_seen: bool = False
+    support_ask: SupportAsk = Field(default_factory=SupportAsk)
     download_cookies: ImportedDownloadCookies = Field(default_factory=ImportedDownloadCookies)
     logo_look: LogoLook | None = None
     # the WordPress site a note is sent to and its user; the password never travels
@@ -1168,6 +1200,15 @@ class ImportedSettings(BaseModel):
             return stored(DetectPrefs, value)
         except ValueError:
             return DetectPrefs()
+
+    @field_validator("support_ask", mode="before")
+    @classmethod
+    def readable_support_ask(cls, value: Any) -> Any:
+        """A card memory that cannot be read starts over rather than failing the backup."""
+        try:
+            return stored(SupportAsk, value)
+        except ValueError:
+            return SupportAsk()
 
     @field_validator("api_keys")
     @classmethod

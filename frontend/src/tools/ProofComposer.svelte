@@ -24,6 +24,7 @@
   import { kinSentence } from '../lib/proposalReview.js';
   import { caseState, uiState, ensureCase, reloadCase, toast, prefs, fmtCoords } from '../lib/state.svelte.js';
   import { templatesState } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { myLogoUrl } from '../lib/myLogo.js';
   import Icon from '../components/Icon.svelte';
   import BackButton from '../components/BackButton.svelte';
@@ -7096,6 +7097,7 @@
             .post(`/api/cases/${cid}/proofs/export/reveal`)
             .catch((error) => toast(error.message, 'warn')),
       });
+      workDone();
     } catch (e) {
       toast(`Export failed: ${e.message}`, 'danger', 6000);
     } finally {
@@ -7349,6 +7351,9 @@
       if (!slide) toast(`Proof saved: ${result.png}`, 'ok');
       else if (unchecked) toast(`Saved ${ownName(result.title, 'proof') || 'the slide'} · ${unchecked === 1 ? '1 point' : `${unchecked} points`} still to check, kept off the map`, 'warn', 5200);
       else toast(`Saved ${ownName(result.title, 'proof') || 'the slide'}`, 'info', 1600);
+      // the tip card's moment, unless the work goes on: another slide, Post, or the
+      // export this save was for, which has its own
+      if (!slide && !andPost && !exporting) workDone();
       void readKin(c.id, result.id, result.name);
       // The points this proof carries, filed already. The server answers with
       // nothing at all when the case already holds them, so a re-save stays quiet.

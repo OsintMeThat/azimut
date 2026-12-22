@@ -6,6 +6,7 @@
   import { copyPlateImage, plateScale, revealPlates, writePlate } from '../lib/plateExport.js';
   import { CASE_FOLDER_LABEL, destinationLabel, readDestinations } from '../lib/exportDest.js';
   import { caseState, toast } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import ExportFolderPicker from './ExportFolderPicker.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
@@ -81,6 +82,7 @@
         label: 'Show',
         onClick: () => revealPlates(caseId).catch((error) => toast(error.message, 'warn')),
       });
+      workDone();
     } catch (error) {
       toast(`Export failed: ${error.message}`, 'danger');
     } finally {

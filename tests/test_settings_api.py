@@ -376,6 +376,63 @@ def test_the_find_beta_notice_is_kept_once_read(client):
     assert client.get("/api/settings").json()["find_beta_seen"] is True
 
 
+SUPPORT_ASK = {
+    "days": 4,
+    "last_day": "2026-12-22",
+    "asked": "0.3.5",
+    "asked_day": "2026-12-22",
+    "quiet_day": "2026-12-20",
+    "quiet_until": "2027-12-22",
+}
+
+
+def test_the_tip_card_memory_is_kept_whole_and_travels_with_the_backup(client):
+    fresh = client.get("/api/settings").json()["support_ask"]
+    assert fresh == {key: (0 if key == "days" else "") for key in SUPPORT_ASK}
+    put = client.put("/api/settings/prefs", json={"support_ask": SUPPORT_ASK})
+    assert put.json()["support_ask"] == SUPPORT_ASK
+    # another preference saved leaves it alone
+    client.put("/api/settings/prefs", json={"units": "imperial"})
+    assert client.get("/api/settings").json()["support_ask"] == SUPPORT_ASK
+    # a tab sends only what it changed, and the rest stays as another one left it
+    put = client.put("/api/settings/prefs", json={"support_ask": {"quiet_day": "2026-12-23"}})
+    assert put.json()["support_ask"] == {**SUPPORT_ASK, "quiet_day": "2026-12-23"}
+    client.put("/api/settings/prefs", json={"support_ask": SUPPORT_ASK})
+    # a day that is not one, a negative count or a field nobody reads is refused, changing nothing
+    for wrong in (
+        {**SUPPORT_ASK, "last_day": "22/12/2026"},
+        {**SUPPORT_ASK, "quiet_until": "../x"},
+        {**SUPPORT_ASK, "days": -1},
+        {**SUPPORT_ASK, "asked": "x" * 65},
+        {**SUPPORT_ASK, "never": True},
+    ):
+        assert client.put("/api/settings/prefs", json={"support_ask": wrong}).status_code == 422, wrong
+    assert client.get("/api/settings").json()["support_ask"] == SUPPORT_ASK
+    # the settings backup carries it to another machine
+    blob = client.get("/api/settings/export").json()
+    assert blob["settings"]["support_ask"] == SUPPORT_ASK
+    client.put("/api/settings/prefs", json={"support_ask": fresh})
+    assert client.post("/api/settings/import", json=blob).status_code == 200
+    assert client.get("/api/settings").json()["support_ask"] == SUPPORT_ASK
+
+
+def test_a_tip_card_memory_that_cannot_be_read_starts_over(client):
+    # settings.json mended by hand
+    settings = config.load_settings()
+    settings["support_ask"] = {"days": "many"}
+    config.save_settings(settings)
+    assert client.get("/api/settings").json()["support_ask"]["days"] == 0
+    # a field a later version dropped is read past
+    settings["support_ask"] = {**SUPPORT_ASK, "gone": True}
+    config.save_settings(settings)
+    assert client.get("/api/settings").json()["support_ask"] == SUPPORT_ASK
+    # a backup holding a broken one still imports, the card starting over
+    blob = client.get("/api/settings/export").json()
+    blob["settings"]["support_ask"] = "broken"
+    assert client.post("/api/settings/import", json=blob).status_code == 200
+    assert client.get("/api/settings").json()["support_ask"]["days"] == 0
+
+
 def test_the_play_buttons_on_video_panels_are_kept_and_travel_with_the_backup(client):
     assert client.get("/api/settings").json()["proof_scene_plays"] is True
     assert client.put("/api/settings/prefs", json={"proof_scene_plays": False}).json()["proof_scene_plays"] is False

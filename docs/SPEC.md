@@ -192,7 +192,7 @@ proof for publication.
 | ✅ **Copernicus layers & figures** | Writes composite, index and script layers offered in every map, reads one as a Detect rule, and lays several renderings of a pass out as a captioned figure. |
 | ✅ **Capture extension** | Adds case map tools to third-party maps, hands media to publishing and reverse search sites, and supports extension updates. |
 | ✅ **Home, guide & onboarding** | Opens recent work and task lists from Home, pictures every tool in the `?` guide, plays its journeys over the real screens with a practice case, tours a newcomer and opens each version on its What's new. |
-| ✅ **Support & feedback** | Offers a tip, a form and a problem report from one top-bar button, Tip, each hidden until its link exists and opened only on a press. |
+| ✅ **Support & feedback** | Offers a tip, a form and a problem report from one top-bar button, Tip, each hidden until its link exists and opened only on a press; once a version, a card under Tip asks for a tip after finished work. |
 | ✅ **Inspect & Collage** | Autosaves work per file, captures the frame on screen, straightens collages by a level line, and reverse-searches a zone drawn over a picture or a frame. |
 | ✅ **Panorama from a pan** | Plays the video in a rail under the Collage canvas, picks a pan's frames between A and B, stitches them with seams halfway between frames, and trims the empty edges. |
 | ✅ **Your own fonts** | Imports TrueType and OpenType fonts once in Settings › Fonts, carried by the settings backup, and sets proofs and their templates in them. |

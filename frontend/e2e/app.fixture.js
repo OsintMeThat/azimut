@@ -1215,10 +1215,14 @@ export async function installAppFixture(page, options = {}) {
     if (path === '/api/settings/prefs' && request.method() === 'PUT') {
       const payload = request.postDataJSON();
       const previousExportDirs = fixtureSettings.export_dirs;
+      const previousSupportAsk = fixtureSettings.support_ask;
       settingsWrites.push(payload);
       Object.assign(fixtureSettings, payload);
       if (payload.export_dirs) {
         fixtureSettings.export_dirs = { ...previousExportDirs, ...payload.export_dirs };
+      }
+      if (payload.support_ask) {
+        fixtureSettings.support_ask = { ...previousSupportAsk, ...payload.support_ask };
       }
       return json(route, fixtureSettings);
     }

@@ -3,6 +3,7 @@
   import { api, detailLine } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, uiState, reloadCase, toast } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import {
     uid, initialQuad, quadFromCropRect, exportFrame, collageVideo, mediaOrigin, sourceStem, timecode,
     COLLAGE_DEFAULT_SIZE, COLLAGE_MAX_DIM,
@@ -910,6 +911,7 @@
       const res = await composeCollage({ name, folder, note });
       const dupe = res?.duplicate ? '. It matched media already in the case, which was renamed' : '';
       toast(`Saved “${name}” to the case${dupe}`, 'ok');
+      workDone();
     } catch (e) {
       toast(e.message, 'danger');
     } finally {

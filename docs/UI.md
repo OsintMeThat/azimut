@@ -40,6 +40,20 @@ reduced motion, and Settings › General has the switch (`support_heartbeat`). T
 also has a quiet link in Home's footer and one line on the last page of What's new.
 Nothing reaches the network before a press, and there is no counter or donor feature.
 
+**Once a version at most, a card asks for a tip from under Tip** (`components/SupportAsk.svelte`,
+when in `lib/supportAsk.js`): "Has Azimut helped you? It's made by one analyst, in their spare
+time." with Support and Later. It comes 1.6 s after a piece of work is finished, a proof saved
+or an export written (proof, Map plate, Graph or Timeline plate, Compare, Horizon, collage,
+notes as PDF or HTML), from the third day Azimut is used. A save on the way to another slide
+or to Post asks nothing. Never on a day the update pop-up, the welcome, the tour or What's
+new showed, never twice a day, never over a dialog or a tool in full screen, and only where
+the top bar is on screen. It takes no focus, and for its first 0.7 s a press goes through to
+what lies under it. Support opens Ko-fi in a new tab, thanks, and keeps the
+card away for a year; Later or Escape sends it back into Tip, whose heart beats once, until
+the next version. It has no switch, on purpose. What it remembers is `support_ask` in
+settings.json, read again before it asks so two tabs ask once, and carried by the settings
+backup.
+
 **While a scene is geolocated, a pill sits beside the case**: *Geolocating*, the scene's
 colour, its time and label, and its two counts (below): the captures gathered for it, which
 pulses as one lands from the app or the extension, and what its video gives it, then its

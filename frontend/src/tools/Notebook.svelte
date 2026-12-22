@@ -63,6 +63,7 @@
   import {
     caseState, uiState, toast, reloadCase, templatesState, saveTemplate, loadTemplates,
   } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { createNote, deleteNote, resetCaseNotes } from '../lib/notes.js';
   import {
     coverChoice, isPlainLook, normaliseLook, ownCover, readLook, reportBody, reportLook, styleLabel, templateLook, writeLook,
@@ -979,6 +980,7 @@
         onClick: () => revealExports(id).catch((error) => toast(error.message, 'warn')),
       });
       for (const warning of result.warnings) toast(warning, 'warn', 6500);
+      workDone();
     } catch (error) {
       toast(`Export failed: ${error.message}`, 'danger');
     } finally {

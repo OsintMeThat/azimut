@@ -44,6 +44,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { appInfo, caseState, ensureCase, fmtCoords, prefs, prefsReady, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { workDone } from '../lib/supportAsk.svelte.js';
   import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import { NOTE_AREA_HINT, areaKey, areaOffer } from './horizon/horizonNote.js';
   import { findBetaDue } from '../lib/onboarding.js';
@@ -607,6 +608,7 @@
         label: 'Show',
         onClick: () => api.post(`/api/cases/${owner.id}/plates/reveal`).catch(() => {}),
       });
+      workDone();
     } catch (failure) {
       toast(`Export failed: ${failure.message}`, 'danger');
     } finally {

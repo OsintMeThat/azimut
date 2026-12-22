@@ -41,6 +41,14 @@
   import { openFindExample } from './lib/findExample.js';
   import { leaveFullscreen } from './lib/fullscreen.js';
   import { startSupportBeat } from './lib/supportBeat.js';
+  import {
+    answerLater,
+    answerSupport,
+    hostSupportCard,
+    noteDayOfUse,
+    noteQuietDay,
+    supportCard,
+  } from './lib/supportAsk.svelte.js';
   import { createToolLoader } from './lib/toolLoader.js';
   import { ink } from './lib/motion/ink.js';
   import { loadEntityTypes } from './lib/entityTypes.svelte.js';
@@ -65,6 +73,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import GuideDialog from './components/GuideDialog.svelte';
   import SupportDialog from './components/SupportDialog.svelte';
+  import SupportAsk from './components/SupportAsk.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import { closedThisStart, onStart } from './lib/onboarding.js';
   import CaseChangeGuard from './components/CaseChangeGuard.svelte';
@@ -290,9 +299,33 @@
   });
 
   function openSupport() {
+    answerLater(); // the tip is in there, so its card goes home
     supportOpen = true;
     supportSeen = true;
   }
+
+  // The tip card, once a version under Tip, after finished work (lib/supportAsk.svelte.js).
+  // Only the top bar can hold it: a map window or a page in focus has none. The heart
+  // beats as the card comes out of it and again as it goes home, and once it has
+  // asked, the heart's ten-minute beat rests for the session as it does after Support.
+  $effect(() => {
+    if (bare) return;
+    return hostSupportCard();
+  });
+  let cardWasOpen = false;
+  $effect(() => {
+    const open = supportCard.open;
+    if (open === cardWasOpen) return;
+    cardWasOpen = open;
+    untrack(() => {
+      if (open) supportSeen = true;
+      if (!lessMotion) supportBeats += 1;
+    });
+  });
+  // The update pop-up and What's new have the day to themselves.
+  $effect(() => {
+    if (uiState.onboarding || updateState.show) untrack(() => noteQuietDay());
+  });
 
   // The first scene ever kept points once at where it waits (lib/sceneHints.js): the
   // sidebar's toggle while it is closed, its To-do tab while it shows another view.
@@ -398,6 +431,8 @@
     })
     .finally(() => {
       onboardOnStart();
+      // a day Azimut was used, counted by its main tab once the settings are read
+      if (!solo) noteDayOfUse();
       announceRestart();
       // the box's download follows the check it rides on (lib/selfUpdateState.svelte.js)
       checkForUpdatesOnStart().then(prepareIfTicked);
@@ -487,12 +522,17 @@
     <PlateActivity />
     <!-- Support & feedback, named for the tip it leads with: in the top bar, where its
          heart's beat is seen, grey like the marks beside it until it beats. -->
-    <button class="btn btn-ghost btn-sm tip-btn" title="Support & feedback" onclick={openSupport}>
-      {#key supportBeats}
-        <span class="heart" class:beat={supportBeats > 0}><Icon name="heart" size={16} /></span>
-      {/key}
-      <span>Tip</span>
-    </button>
+    <span class="tip-seat">
+      <button class="btn btn-ghost btn-sm tip-btn" class:asking={supportCard.open} title="Support & feedback" onclick={openSupport}>
+        {#key supportBeats}
+          <span class="heart" class:beat={supportBeats > 0}><Icon name="heart" size={16} /></span>
+        {/key}
+        <span>Tip</span>
+      </button>
+      {#if supportCard.open}
+        <SupportAsk thanked={supportCard.thanked} onsupport={answerSupport} onlater={answerLater} />
+      {/if}
+    </span>
     <button class="btn btn-ghost btn-sm" title="Go to (Ctrl+K / ⌘K)" aria-label="Go to" data-guide="start.goto"
             aria-keyshortcuts="Control+k Meta+k" onclick={() => (paletteOpen = true)}>
       <Icon name="search" size={16} />
@@ -873,8 +913,14 @@
   .tip-btn .heart {
     display: flex;
   }
-  .tip-btn:hover .heart {
+  .tip-btn:hover .heart,
+  .tip-btn.asking .heart {
     color: var(--accent);
+  }
+  /* the tip card hangs from here (components/SupportAsk.svelte) */
+  .tip-seat {
+    position: relative;
+    display: flex;
   }
   .tip-btn .heart.beat {
     animation: heartbeat 1.2s ease-in-out;

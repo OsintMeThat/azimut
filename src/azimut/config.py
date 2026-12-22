@@ -281,6 +281,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "tour": "",
     "whats_new_seen": "",
     "find_beta_seen": False,
+    # The card asking for a tip once a version, after finished work (frontend
+    # lib/supportAsk.js), kept with the workspace like the tour so another browser
+    # on it doesn't ask again: the days Azimut was used and the last one, the
+    # version and day it last asked, the day it keeps quiet (the update pop-up or
+    # What's new showed) and the day it may ask again after Support was pressed.
+    # Days are the browser's own YYYY-MM-DD, "" for none yet.
+    "support_ask": {
+        "days": 0,
+        "last_day": "",
+        "asked": "",
+        "asked_day": "",
+        "quiet_day": "",
+        "quiet_until": "",
+    },
     # How much the 3D globe and Horizon draw on this computer (frontend
     # lib/quality3d.js): "full" as they always did, "balanced" or "light" for a
     # slow graphics card. This machine's own, so the settings backup leaves it.
