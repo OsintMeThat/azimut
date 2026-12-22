@@ -40,6 +40,21 @@ the answer (`src/lib/practiceCase.js`).
 A replacement keeps to the same rule: public domain or CC0, no face anyone
 could recognise, metadata stripped, and a line here.
 
+## Photos and imagery of What's new
+
+The scenes What's new draws for 0.3.5 (`src/components/news/`) stand on four pictures
+in `src/assets/news/`, cut by hand from public domain originals, their metadata stripped.
+They show the aircraft storage yards of Davis-Monthan Air Force Base, Tucson, Arizona.
+
+| File | What it shows | Credit | Source |
+|---|---|---|---|
+| `boneyard-photo.webp` | The yards from the air, looking along the long road, 2018 | Carol M. Highsmith, [Library of Congress](https://www.loc.gov/item/2018703758/) | [Commons](https://commons.wikimedia.org/wiki/File:Airplane_Graveyard.jpg) |
+| `boneyard-transports.webp` | The yards from the air, March 2015 | U.S. Navy | [Commons](https://commons.wikimedia.org/wiki/File:Aerial_view_of_Davis-Monthan_AFB_AMARG_in_March_2015.JPG) |
+| `boneyard-rows.webp` | Rows of stored aircraft, March 2015, cut to their middle | U.S. Navy | [Commons](https://commons.wikimedia.org/wiki/File:309th_AMARG_at_Davis-Monthan_Air_Force_Base_150327-N-MV308-544.jpg) |
+| `boneyard-map.webp` | The same ground from above, zoom 16, 2000 px wide | USGS The National Map orthoimagery | [The National Map](https://basemap.nationalmap.gov/) |
+
+What Scout says and measures in the first scene is written for the scene.
+
 ## Maps and imagery
 
 | Where it shows | What it is | Credit |

@@ -3,93 +3,66 @@
     "draft": true,
     "pages": [
       {
-        "title": "Landmarks",
-        "badge": "In beta",
-        "text": "Draw the ground a photo shows as seen from above, rough distances are fine, and the map ranks where it fits best.",
-        "reel": [
-          {
-            "shot": "landmarks",
-            "ring": "landmarks.plan",
-            "label": "Seen from above, in metres",
-            "above": true,
-            "light": 0.5,
-            "from": [0.3, 0.5, 1],
-            "to": [0.2, 0.66, 1.6],
-            "seconds": 3.4,
-            "chip": "Draw what the photo shows"
-          },
-          { "shot": "landmarks", "from": [0.5, 0.5, 1.1], "to": [0.54, 0.5, 1.45], "seconds": 3, "chip": "Draw the area to search" },
-          {
-            "shot": "landmarks",
-            "ring": "landmarks.steps",
-            "label": "The steps",
-            "light": 0.4,
-            "from": [0.7, 0.4, 1.15],
-            "to": [0.84, 0.36, 1.5],
-            "seconds": 2.8,
-            "chip": "Load the map data, then search"
-          }
-        ]
+        "scene": "scout",
+        "title": "Meet Scout, your assistant",
+        "badge": "Plugin",
+        "text": "Ask in your own words. Scout reads the case, checks a place, drafts the proof and teaches the tools. What it adds is marked, with an Undo.",
+        "tag": "Works with your *Claude* or *ChatGPT* subscription"
       },
       {
-        "title": "Read your case as a library",
-        "text": "Put notes and folders on shelves and read each note as the page it prints. The library exports as a website in a zip, read offline.",
-        "reel": [
-          { "shot": "notebook-read", "from": [0.5, 0.35, 1], "to": [0.3, 0.4, 1.25], "seconds": 3.4, "chip": "Notebook › Read" },
-          {
-            "shot": "notebook-arrange",
-            "ring": "notebook.drawer",
-            "label": "Drag a note or a folder",
-            "light": 0.5,
-            "from": [0.5, 0.5, 1],
-            "to": [0.74, 0.36, 1.35],
-            "seconds": 3.2,
-            "chip": "Arrange"
-          },
-          {
-            "shot": "notebook-read",
-            "ring": "notebook.library-export",
-            "label": "Export",
-            "light": 0.4,
-            "from": [0.42, 0.36, 1.1],
-            "to": [0.32, 0.3, 1.5],
-            "seconds": 2.6,
-            "chip": "A website that opens offline"
-          }
-        ]
-      },
-      {
-        "title": "Watermarks on your proofs",
-        "text": "Your words or your logo over a proof. Repeat fills the page, so a crop cannot take them off.",
-        "reel": [
-          {
-            "shot": "proof-watermarks",
-            "ring": "proof.watermarks",
-            "label": "Words or a logo",
-            "above": true,
-            "light": 0.5,
-            "from": [0.6, 0.5, 1],
-            "to": [0.8, 0.72, 1.45],
-            "seconds": 3.2,
-            "chip": "Geo Proof › Style"
-          },
-          { "shot": "proof-watermarks", "from": [0.45, 0.52, 1.1], "to": [0.4, 0.53, 1.5], "seconds": 3, "chip": "Over the pictures, saved with them" }
-        ]
-      },
-      {
-        "title": "And also",
-        "update": {
-          "icon": "swap",
-          "text": "Geolocations travel between tools.",
-          "more": "Export OSA… saves a proof or a case. A file dropped on Media brings leads in to check."
+        "scene": "add-scout",
+        "title": "Add Scout in three steps",
+        "badge": "Plugin",
+        "text": "Scout is free. It runs on your own Claude or ChatGPT subscription, and Azimut works the same without it.",
+        "link": {
+          "label": "Get Scout",
+          "url": "https://osintmethat.com/azimut/#scout",
+          "under": "osintmethat.com/azimut"
         },
-        "tiles": [
-          { "icon": "search", "name": "Notebook", "text": "Ctrl+F in a note" },
-          { "icon": "plug", "name": "Settings", "text": "Signed plugins" },
-          { "icon": "shield", "name": "Media", "text": "Safer downloads" }
+        "locked": {
+          "text": "Scout can do more, and some of it is locked, like Geolocate for the hardest images and videos.",
+          "label": "Ask for the full Scout",
+          "url": "https://osintmethat.com/azimut/#full-scout"
+        }
+      },
+      {
+        "scene": "sketch",
+        "title": "Sketch it, and find it on the map",
+        "badge": "Beta",
+        "text": "In Landmarks, draw the ground a photo shows as seen from above. Rough distances are fine: the map ranks where your sketch fits best."
+      },
+      {
+        "scene": "library",
+        "title": "Your case, read like a book",
+        "text": "Put notes on shelves and read each one as the page it prints. Export the library: a website in a zip, which opens offline."
+      },
+      {
+        "scene": "signed",
+        "title": "Proofs that stay signed",
+        "text": "Lay your words or your logo over a proof. Repeat fills the whole page, so a crop cannot take them off."
+      },
+      {
+        "scene": "also",
+        "title": "And also",
+        "cards": [
+          {
+            "figure": "travel",
+            "title": "Geolocations travel between tools",
+            "text": "Export OSA… saves a proof or a case; drop one on Media to bring leads in."
+          },
+          {
+            "figure": "find",
+            "title": "Ctrl+F in a note",
+            "text": "In Write and in Read."
+          },
+          {
+            "figure": "ends",
+            "title": "Arrows that end as you like",
+            "text": "And what you draw over a zoom inset now moves with it."
+          }
         ],
         "kofi": true,
-        "help": "The guide now shows Landmarks, the library and watermarks."
+        "help": "The guide now shows Landmarks, the library, watermarks and plugins."
       }
     ]
   },

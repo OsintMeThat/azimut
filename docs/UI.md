@@ -373,7 +373,13 @@ presses *Read the guide* on it, which opens the guide on its start page.
   beat still. What's new's own pictures and films (`src/assets/news/`) are made by
   `npm run guide:news` in the example case the app ships: its notes printed by the app
   itself, its story and a web map of its layers filmed as a reader plays them, and a
-  site's home written by the code that writes an analyst's. The "And also" page reads at
+  site's home written by the code that writes an analyst's. A page may be drawn as a
+  scene instead (`scene`, `NewsScene.svelte`, `components/news/`, `lib/newsScene.svelte.js`):
+  a short play laid out on one canvas and scaled to its room, over pictures credited in
+  `guide/photos/CREDITS.md`; less motion shows its end, still. A version with scenes shows
+  in a larger card, dark in either theme, whose words may carry what the page runs on
+  (`tag`), a link to a site (`link`) and what is kept locked, with where to ask for it
+  (`locked`). Each opens in a tab of its own, so the reading goes on. The "And also" page reads at
   a glance (`NewsAlso.svelte`): a line for what may need a word first, a row of vehicle
   models drawn by the icon library, a tile per smaller change and the tip, Azimut being
   free; every other page says so in its corner. Its help line still lights the `?`.

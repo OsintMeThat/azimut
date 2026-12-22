@@ -9,6 +9,8 @@
    * Someone who knows Azimut gets what their new version brings, in the same card, and
    * its page about the guide points at the same `?`. A page may play (NewsReel), and the
    * "And also" page may end on the tip (NewsAlso); every other page says Azimut is free.
+   * A version whose pages are scenes (NewsScene) shows in a larger card, dark in either
+   * theme, with a page's link out of Azimut beside its words.
    *
    * The tour is hard to leave by accident: the veil does nothing, Escape asks first, and
    * only Skip or its last page end it. Its page is kept as it turns, so a reload or the
@@ -28,6 +30,7 @@
   import Logo from './Logo.svelte';
   import NewsAlso from './NewsAlso.svelte';
   import NewsReel from './NewsReel.svelte';
+  import NewsScene from './NewsScene.svelte';
   import Spotlight from './Spotlight.svelte';
   import { portal } from '../lib/fullscreen.js';
   import { isTopOverlay, joinOverlays } from '../lib/overlayStack.js';
@@ -55,6 +58,8 @@
   const pages = $derived(mode === 'tour' ? TOUR : mode === 'news' ? news : mode === 'beta' ? [FIND_BETA] : []);
   const page = $derived(pages[step] ?? null);
   const last = $derived(step === pages.length - 1);
+  // the same card on each page of a reading, so one scene is enough to enlarge it
+  const large = $derived(mode === 'news' && pages.some((one) => one.scene));
   const shot = $derived(page?.shot ? shotOf(page.shot) : null);
   // the tour's last page, and a What's new page about the guide, point at the `?`
   const pointing = $derived((mode === 'tour' && last) || (mode === 'news' && Boolean(page?.help)));
@@ -260,7 +265,7 @@
     ></button>
   {/if}
 
-  <div class="pane" bind:this={card} role="dialog" aria-modal="true" aria-labelledby="{uid}-title">
+  <div class="pane" class:large class:dark-surface={large} bind:this={card} role="dialog" aria-modal="true" aria-labelledby="{uid}-title">
     {#snippet filmed()}
       <!-- the film loops through black at both ends, so it never cuts; a reader who asked
            for less motion gets its still -->
@@ -276,11 +281,13 @@
     {#if mode === 'welcome'}
       {@render filmed()}
     {:else}
-    <div class="stage" class:filming={page?.film}>
+    <div class="stage" class:filming={page?.film} class:drawn={page?.scene}>
       {#key `${mode}:${step}`}
         <div class="show" in:fly={slide}>
           {#if page?.film}
             {@render filmed()}
+          {:else if page?.scene}
+            <NewsScene {page} calm={still()} />
           {:else if page?.reel}
             <NewsReel reel={page.reel} calm={still()} />
           {:else if page?.tiles}
@@ -322,11 +329,26 @@
                 <Icon name="star" size={13} />New in {page.version}
               {/if}
               {#if page.badge}<span class="badge">{page.badge}</span>{/if}
-              <!-- said on every page but the one whose tip says it -->
-              {#if mode === 'news' && !page.kofi}<span class="free"><Icon name="heart" size={12} />Free · no account</span>{/if}
+              <!-- said on every page but the one whose tip says it, and those of a plugin that runs on a plan -->
+              {#if mode === 'news' && !page.kofi && !page.tag && !page.link}<span class="free"><Icon name="heart" size={12} />Free · no account</span>{/if}
             </p>
             <h2 id="{uid}-title">{page.title}</h2>
             {#if page.text}<p class="text">{page.text}</p>{/if}
+            {#if page.locked}
+              <p class="locked">
+                <Icon name="lock" size={13} />
+                <span>{page.locked.text} <a href={page.locked.url} target="_blank" rel="noreferrer">{page.locked.label}</a></span>
+              </p>
+            {/if}
+            {#if page.tag}
+              <p class="tag">{#each page.tag.split('*') as part, i (i)}{#if i % 2}<b>{part}</b>{:else}{part}{/if}{/each}</p>
+            {/if}
+            {#if page.link}
+              <p class="out">
+                <a class="btn btn-primary" href={page.link.url} target="_blank" rel="noreferrer">{page.link.label} <Icon name="external" size={13} /></a>
+                <small>{page.link.under}</small>
+              </p>
+            {/if}
             {#if pointing}
               <p class="help">
                 {#if mode === 'tour'}
@@ -488,6 +510,104 @@
       var(--bg-0);
     border-bottom: 1px solid var(--border);
     overflow: hidden;
+  }
+  /* What's new drawn as scenes: a larger card whose picture runs edge to edge. Its width
+     follows the window's height, so the words and the buttons under it always show. */
+  .pane.large {
+    --spot-h: 100%;
+    width: clamp(min(620px, calc(100vw - 32px)), calc((100vh - 290px) * 2.193), min(1000px, calc(100vw - 32px)));
+    color: var(--text-1);
+  }
+  .large .stage {
+    height: auto;
+    aspect-ratio: 1000 / 456;
+  }
+  .large .show {
+    width: 100%;
+    height: 100%;
+  }
+  .large .stage.drawn {
+    padding: 0;
+    border-bottom: 0;
+    background: #0b0e12;
+  }
+  .large .body {
+    padding: 18px 32px 4px;
+    min-height: 172px;
+  }
+  .large .words {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 32px;
+  }
+  .large .words > * {
+    grid-column: 1;
+  }
+  .large .where {
+    grid-column: 1 / -1;
+    color: var(--accent);
+  }
+  .large h2 {
+    font-size: 30px;
+    line-height: 1.16;
+    letter-spacing: -0.02em;
+  }
+  .large .text {
+    max-width: 68ch;
+    font-size: 15px;
+  }
+  .large footer {
+    padding: 14px 32px 20px 24px;
+  }
+  .locked {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+  .locked :global(svg) {
+    flex-shrink: 0;
+    margin-top: 3px;
+    color: var(--accent);
+  }
+  .locked a {
+    color: var(--accent);
+    font-weight: 600;
+    text-underline-offset: 2px;
+  }
+  .large .words > .tag,
+  .large .words > .out {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    align-self: center;
+  }
+  .tag {
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-2);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+  }
+  .tag b {
+    color: var(--accent);
+  }
+  .out {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+  }
+  .out a {
+    gap: 7px;
+    padding: 10px 20px;
+    font-size: 15px;
+    text-decoration: none;
+  }
+  .out small {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
   }
   /* the welcome's film runs edge to edge, as tall as it is */
   .film {
@@ -838,6 +958,16 @@
     }
   }
 
+  /* a narrow window: what stands beside the words goes under them */
+  @media (max-width: 720px) {
+    .large .words > .tag,
+    .large .words > .out {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: 10px;
+    }
+  }
   /* a narrow window: the buttons first, the dots under them */
   @media (max-width: 560px) {
     footer {
