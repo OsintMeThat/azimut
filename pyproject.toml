@@ -111,7 +111,7 @@ dev = [
     "httpx2>=2,<3",
     # Reads an exported note back, so the PDF tests assert what is on the page
     # rather than that bytes were written. Test-only: nothing ships it.
-    "pypdf>=6,<7",
+    "pypdf>=6,<8",
     # Checks every OSA export against the format's own JSON Schemas, vendored in
     # tests/fixtures/osa-0.5.0/. Test-only: the app writes OSA and never validates it.
     "jsonschema>=4.23,<5",
