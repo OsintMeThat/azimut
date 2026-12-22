@@ -14,6 +14,8 @@
     toggleTheme,
     appInfo,
     keepOnboarding,
+    openCase,
+    sessionStarted,
   } from './lib/state.svelte.js';
   import { api } from './lib/api.js';
   import { updateBadges } from './lib/staleness.js';
@@ -32,6 +34,8 @@
     toolFromHash,
   } from './lib/workspaces.js';
   import { readSolo, splitHash } from './lib/hash.js';
+  import { readShown } from './lib/showLink.js';
+  import { showTarget } from './lib/plugins/show.js';
   import { caseShown, installBackButton, showTool } from './lib/backButton.js';
   import { landingFor } from './lib/guide.js';
   import { openExtensionSettings, openGuide, openIssueReport, openTodo } from './lib/navigate.js';
@@ -422,14 +426,32 @@
   // downloaders, the capture extension. The check reads prefs.updateCheckOnStart
   // and the bundled extension version, so it must follow initSession, which
   // loads them.
-  const startupCaseId = solo ? splitHash(location.hash).params.get('case') : null;
+  // A tab opened on one thing (`lib/showLink.js`): its case first, then what it names.
+  const askedFor = solo ? null : readShown(location.hash);
+  const startupCaseId = solo ? splitHash(location.hash).params.get('case') : askedFor?.caseId ?? null;
+  async function showAsked({ caseId, target }) {
+    if (caseId && caseState.current?.id !== caseId && !(await openCase(caseId).catch(() => false))) {
+      toast('Stayed in this case', 'info');
+      return;
+    }
+    const { shown, reason } = await showTarget(target);
+    if (!shown) toast(`Not shown: ${reason}`, 'warn');
+  }
+  // the same tab asked for another thing: its address changes and nothing loads
+  function onAsked() {
+    const next = solo ? null : readShown(location.hash);
+    if (next) sessionStarted().then(() => showAsked(next));
+  }
+  window.addEventListener('hashchange', onAsked);
+  onDestroy(() => window.removeEventListener('hashchange', onAsked));
   initSession(startupCaseId)
     .catch((error) => {
       if (startupCaseId) {
-        toast(`Could not open this map's case: ${error?.message ?? 'case not found'}`, 'danger', 8000);
+        toast(`Could not open this ${solo ? 'map' : 'link'}'s case: ${error?.message ?? 'case not found'}`, 'danger', 8000);
       }
     })
-    .finally(() => {
+    .finally(async () => {
+      if (askedFor) await showAsked(askedFor);
       onboardOnStart();
       // a day Azimut was used, counted by its main tab once the settings are read
       if (!solo) noteDayOfUse();

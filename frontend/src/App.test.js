@@ -70,10 +70,21 @@ describe('the ? in the topbar', () => {
     expect(markup).toMatch(/<Onboarding\s+start=\{uiState\.onboarding\}[\s\S]*?anchor=\{guideButton\}/);
     expect(markup).toContain('{#if updateState.show && !uiState.onboarding}');
     // decided once the case list says whether this is a newcomer, and never in a map window
-    expect(source).toMatch(/\.finally\(\(\) => \{\s*onboardOnStart\(\);/);
+    expect(source).toMatch(/\.finally\(async \(\) => \{\s*if \(askedFor\) await showAsked\(askedFor\);\s*onboardOnStart\(\);/);
     expect(source).toMatch(/function onboardOnStart\(\) \{\s*if \(solo \|\| uiState\.onboarding\) return;/);
     // asking for the guide from it opens it where the `?` would, or where the card says (Find's notice)
     expect(source).toMatch(/function onboarded\([^)]*\) \{[\s\S]*?if \(guide\) openGuide\(guide === true \? uiState\.tool : guide\);/);
+  });
+});
+
+describe('a tab opened on one thing', () => {
+  it('opens the case the link names, then the view, and hears the next one without a reload', () => {
+    expect(source).toContain('const askedFor = solo ? null : readShown(location.hash);');
+    expect(source).toContain("const startupCaseId = solo ? splitHash(location.hash).params.get('case') : askedFor?.caseId ?? null;");
+    expect(source).toContain("window.addEventListener('hashchange', onAsked);");
+    expect(source).toContain("onDestroy(() => window.removeEventListener('hashchange', onAsked));");
+    // through the same guards as any other way into another case
+    expect(source).toMatch(/async function showAsked\(\{ caseId, target \}\) \{\s*if \(caseId && caseState\.current\?\.id !== caseId && !\(await openCase\(caseId\)/);
   });
 });
 

@@ -113,7 +113,7 @@ let stopWatching = null;
 let queue = Promise.resolve();
 
 /** The app's fetch wrapper, its writes signed with the plugin's id (server.ProgramWrites). */
-function hostApi(id) {
+export function hostApi(id) {
   const signed = (opts) => ({ ...opts, headers: { ...opts?.headers, 'X-Azimut-Plugin': id } });
   return Object.freeze({
     get: (path, opts) => api.get(path, opts),
@@ -164,7 +164,7 @@ function showOnMap({ lat, lon, zoom, bearing } = {}) {
   return true;
 }
 
-function say(text, kind = 'info') {
+export function say(text, kind = 'info') {
   toast(String(text), TOAST_KINDS.has(kind) ? kind : 'info');
 }
 
@@ -280,19 +280,19 @@ function ensureLayer() {
 }
 
 /** What a field of a plugin's keeps to itself (`keepToField`). */
-const FIELD_EVENTS = ['keydown', 'keyup', 'keypress', 'paste'];
+export const FIELD_EVENTS = ['keydown', 'keyup', 'keypress', 'paste'];
 
 /**
  * A key or a paste typed into a plugin's own field stops at its root, so the app's
  * shortcuts, heard on the window and the document as events bubble, never take it. The
  * listeners the app holds on the way down read the field through `keyTarget`.
  */
-function keepToField(event) {
+export function keepToField(event) {
   if (takesTyping(keyTarget(event))) event.stopPropagation();
 }
 
 /** `work` settled within `ms`, or rejected saying what took too long. */
-function within(work, ms, what) {
+export function within(work, ms, what) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`its UI took longer than ${ms / 1000} s to ${what}`)), ms);

@@ -14,8 +14,8 @@ watchDrags();
 const target = document.getElementById('app');
 let app = null;
 if (isGuideTab(location.hash)) app = mount(GuidePage, { target });
-// the note in the extension's side panel is the note alone, loaded with its editor
-else if (inNotePanel(location.hash)) import('./components/NotePanel.svelte').then(({ default: NotePanel }) => mount(NotePanel, { target }));
+// the extension's side panel is the note alone, and the plugins that sit beside a page
+else if (inNotePanel(location.hash)) import('./components/SidePanel.svelte').then(({ default: SidePanel }) => mount(SidePanel, { target }));
 else app = mount(App, { target });
 
 export default app;

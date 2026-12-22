@@ -257,7 +257,7 @@ proof for publication.
 | ✅ **Landmarks** | A Map tab, in beta, that ranks where in an area the ground a photo shows lies best, drawn as seen from above, traced on a drone frame or listed as a pattern. |
 | ✅ **OSA export** | Saves a proof or the whole case as an OSA 0.5.0 document other geolocation tools read, signed with the analyst's handle, its files in a `.osa.zip` on request. |
 | ✅ **OSA import** | An OSA file dropped on Media, or an agent's single event, lands as leads to check on its footage's scene, with their proof pictures; importing again keeps the analyst's edits. |
-| ✅ **Plugins** | Loads a signed plugin from a zip in Settings › Plugins, or with pip, once it is switched on, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)); what it or any program writes shows without a reload. |
+| ✅ **Plugins** | Loads a signed plugin from a zip in Settings › Plugins, or with pip, once it is switched on, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)); what it or any program writes shows without a reload. One made for it also has a tab beside any web page, in the extension's side panel. |
 | ✅ **Geolocation tools for programs** | A road sweep over a province, a skyline rank, positions measured from a video's own motion and a held-out check in metres; they rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
 
 ---
@@ -483,7 +483,9 @@ stops making sense.
   needs the page in front and never at install or update, and the options page
   takes it back. With it the extension reads a page only when Add is pressed: its
   address, title and selected words, or a capture of a map. Right-click and
-  Alt+Shift+S work without it.
+  Alt+Shift+S work without it. A plugin's tab in that panel asks through the same
+  messages, once its tab was pressed: it gets the same facts and no more, and a
+  signed plugin is trusted with them as with the rest.
   Updating that extension writes the app's *own* bundled bytes into
   one fixed workspace path and takes nothing off the request — no path, no
   payload — so it sits on the settings router rather than in the ingest island,

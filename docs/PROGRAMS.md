@@ -435,6 +435,30 @@ While a dialog of the analyst's is open, `show` and `spotlight` refuse and `go` 
 | `{view: 'note', note, line?, read?}` | A note of the Notebook, by its `id` (`GET …/notes/index` lists them; `case` for the case notes), at a `line` counted from 0: read as its page with `read: true`, to write in with `read: false`, the way the Notebook is set with neither. |
 | `{view: 'library', library}` | The Notebook read on a library's cover, by its `id` (`GET …/libraries` lists them), or `folders`, the one the case's folders make. |
 
+### Beside a web page
+
+The browser extension's side panel shows the case note beside any web page. A plugin whose
+module also exports `mountPanel(host)` has a tab there, next to the note's: it is called the
+first time the tab is shown, and `unmountPanel(host)`, if there is one, when the panel closes.
+`panelIcon`, a string of SVG, is the tab's mark. The panel is a page of its own, apart from the
+app's tab, so nothing is shared between `mount` and `mountPanel` but the plugin's routes.
+Its `host` (`frontend/src/lib/plugins/beside.svelte.js`) is frozen, and smaller:
+
+| | |
+|---|---|
+| `host.place` | `'panel'`. The app's host has none. |
+| `host.root` | An element that fills the panel under the tabs. |
+| `host.id`, `host.apiVersion`, `host.api`, `host.toast` | As in the app. |
+| `host.context()`, `host.on(event, fn)` | The case, `workspace`, `tool` and `mapView` null. Only `'case'` ever comes. |
+| `host.page.read()` | The tab in front: `{access, url, title, selection, post, map, place}`. `access` is `open`, `closed` (the extension is not allowed on pages) or `none` (no web page). `post` is true on a social network's post, `map` on a map site, whose `place` is `{site, label, lat, lon, zoom, bearing}`, read from the address alone (`GET /api/satellite/link`), or null. |
+| `host.page.allow()` | Has the browser ask its one permission, then answers as `read` does. Called inside a press. |
+| `host.page.capture()` | Has the analyst draw an area over the map in front, and files it in the case: `{filed: true, entityId, path, title, url}` or `{filed: false, reason}`. Map sites only, as every capture. |
+| `host.open(target)` | Opens Azimut in a tab on what `host.show` takes. Called inside a press; `false` when the browser refused the tab. |
+
+The title and the selected words are the page's own, so a plugin that hands them to a model
+says so there. Read the page on a press, or when the panel takes the focus: the analyst sees no
+sign of it otherwise.
+
 ### What shows live
 
 A plugin's Python writes through the same API as a program, and the tab shows each of

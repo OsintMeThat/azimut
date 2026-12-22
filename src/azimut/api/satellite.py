@@ -34,6 +34,7 @@ from ..engine import (
     geo,
     google_tiles,
     localtime,
+    mapsites,
     media as media_engine,
     proofimport,
     satellite as satellite_engine,
@@ -1346,6 +1347,20 @@ def parse_coordinates(body: ParseIn) -> dict[str, Any]:
         # the Coordinates tool renders this ordered list wholesale
         "formats": geo.all_formats(lat, lon),
     }
+
+
+@router.get("/satellite/link")
+def read_map_link(url: str = Query(max_length=2048)) -> dict[str, Any]:
+    """The place a map site's address is on, for a plugin beside that page in the
+    extension's panel. Reads only the address: ``{"site": null}`` is not a map.
+
+    The extension has the same reading behind its token (``/api/ingest/parse``); the
+    app's own page holds none.
+    """
+    found = mapsites.parse_map_url(url)
+    if not found:
+        return {"site": None}
+    return {key: found.get(key) for key in ("site", "label", "lat", "lon", "zoom", "bearing")}
 
 
 @router.post("/geo/scan")

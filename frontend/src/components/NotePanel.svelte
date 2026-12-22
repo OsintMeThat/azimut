@@ -7,7 +7,9 @@
    * in through the seam every tool uses (`putInNote`), so it lands with the same
    * light, toast and Undo; while the pages show, the text comes back first.
    *
-   * Mounted in place of the app (`main.js`): a panel has no rail and no tools. The
+   * Mounted in place of the app (`main.js`, `SidePanel.svelte`): a panel has no rail and
+   * no tools. A plugin beside the page has a tab next to it there; the note then stays
+   * mounted while the plugin is `shown` in its place, its case picked from the tabs. The
    * extension names the case, else the one last open in the app; and the note, else
    * the one pinned to the side in the app, else Case notes. Another case picked in
    * the bar shows the note pinned for it the same way.
@@ -36,6 +38,7 @@
   import { coverChoice, normaliseLook, ownCover, readLook, writeLook } from '../lib/notes/look.js';
   import { askTab, receivePuts, receiveTab, runTab, tellPanel } from '../lib/notes/panel.js';
   import { panelOffer } from '../lib/notes/panelPuts.js';
+  import { takePut } from '../lib/plugins/page.js';
   import { quotePreview, tabHost } from '../lib/notes/panelTab.js';
   import AddSource from './AddSource.svelte';
   import CasePicker from './CasePicker.svelte';
@@ -54,6 +57,9 @@
   /** How long the Add menu waits for the extension to say what the tab is, before it offers to allow it. */
   const TAB_WAIT = 1000;
   const UNREAD = { access: 'closed', url: '', title: '', selection: '', post: false };
+
+  /** `shown`: the note is on screen. `cased`: its bar holds the case, else the tabs above do. */
+  let { shown = true, cased = true } = $props();
 
   const asked = splitHash(location.hash).params;
 
@@ -103,11 +109,11 @@
   $effect(() => {
     const id = caseId;
     untrack(() => {
-      if (!id) { if (doc) show('', null); return; }
+      if (!id) { if (doc) openIn('', null); return; }
       if (doc?.caseId === id) return;
       const note = askedNote;
       askedNote = '';
-      show(id, note === CASE_NOTES ? null : note || dockNote(id));
+      openIn(id, note === CASE_NOTES ? null : note || dockNote(id));
     });
   });
   onDestroy(() => {
@@ -153,7 +159,7 @@
     if (look && coverChoice(look) !== 'own') void changeLook(ownCover(look));
   }
 
-  function show(id, note) {
+  function openIn(id, note) {
     const previous = doc;
     builder = null;
     doc = id ? openNote(id, note) : null;
@@ -173,7 +179,7 @@
 
   function pick(id) {
     picking = null;
-    if (caseId) show(caseId, id && id !== CASE_NOTES ? id : null);
+    if (caseId) openIn(caseId, id && id !== CASE_NOTES ? id : null);
   }
 
   /** Another case, in place: the note shown is written first, then the case opened shows its own. */
@@ -191,6 +197,12 @@
     } catch (error) {
       toast(`Could not open this case: ${error?.message ?? 'case not found'}`, 'danger', 8000);
     }
+  }
+
+  /** The cases listed under the tabs' own button, picked here so the note shown is written first. */
+  export function askCase(anchor) {
+    picking = null;
+    casing = casing ? null : anchor;
   }
 
   function setPage(on) {
@@ -301,6 +313,8 @@
 
   /** A put from the extension, made here and put in the note shown: `{ ok, error? }`. */
   async function put(sent) {
+    // a capture a plugin asked for is the plugin's
+    if (takePut(sent)) return { ok: true };
     const id = caseId;
     if (!id || !pinnedNote()) return { ok: false, error: 'No note is open in the panel' };
     // its banner offers Edit here, which takes it back
@@ -381,15 +395,16 @@
   }
 </script>
 
-<div class="note-panel">
+<div class="note-panel" hidden={!shown}>
   {#if caseId && doc}
     <header class="panel-bar">
       <div class="where">
-        <button type="button" class="case" title="Pick the case shown here" aria-haspopup="menu"
-          onclick={(event) => { picking = null; casing = casing ? null : event.currentTarget; }}>
-          <span>{caseState.current?.name}</span><Icon name="chevronDown" size={11} />
-        </button>
-        <span class="slash" aria-hidden="true">/</span>
+        {#if cased}
+          <button type="button" class="case" title="Pick the case shown here" aria-haspopup="menu" onclick={(event) => askCase(event.currentTarget)}>
+            <span>{caseState.current?.name}</span><Icon name="chevronDown" size={11} />
+          </button>
+          <span class="slash" aria-hidden="true">/</span>
+        {/if}
         <button type="button" class="which" title="Pick the note shown here" aria-haspopup="menu"
           onclick={(event) => { casing = null; picking = picking ? null : event.currentTarget; }}>
           <span>{title}</span><Icon name="chevronDown" size={12} />
@@ -483,6 +498,7 @@
   .note-panel {
     position: relative; height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--bg-1); container-type: inline-size;
   }
+  .note-panel[hidden] { display: none; }
   /* the builder over the whole panel, its bar in place of the panel's */
   .panel-sheet {
     position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; min-height: 0; background: var(--bg-1);

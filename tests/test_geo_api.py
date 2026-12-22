@@ -117,6 +117,30 @@ def test_geocode_network_failure_is_404(client, monkeypatch):
     assert response.status_code == 404
 
 
+# -- /api/satellite/link: the place an address is on, read offline ---------------------
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://www.google.com/maps/@36.684,-117.566,15z", {"site": "google-maps", "lat": 36.684, "lon": -117.566, "zoom": 15}),
+    ("https://www.openstreetmap.org/#map=14/48.8584/2.2945", {"site": "openstreetmap", "lat": 48.8584, "lon": 2.2945, "zoom": 14}),
+    # a map whose address holds no point is still a map
+    ("https://www.google.com/maps", {"site": "google-maps", "lat": None, "lon": None}),
+])
+def test_a_map_sites_address_says_where_it_is(client, url, expected):
+    found = client.get("/api/satellite/link", params={"url": url}).json()
+    assert {key: found[key] for key in expected} == expected
+    assert set(found) == {"site", "label", "lat", "lon", "zoom", "bearing"}
+
+
+@pytest.mark.parametrize("url", ["https://x.com/someone/status/1", "http://127.0.0.1:8477/", "file:///etc/passwd", "nothing", ""])
+def test_an_address_that_is_no_map_has_no_site(client, url):
+    assert client.get("/api/satellite/link", params={"url": url}).json() == {"site": None}
+
+
+def test_a_map_links_length_is_bounded(client):
+    assert client.get("/api/satellite/link", params={"url": "https://www.google.com/maps/" + "a" * 2048}).status_code == 422
+
+
 # -- /api/geo/parse: pure offline conversion, no network -------------------------------
 
 

@@ -9997,6 +9997,15 @@ note through the same Put as every tool, with its light, toast and Undo:
 The items are gone when the panel closes or holds no note. On Azimut's own page they
 say *This is Azimut itself, not a source.*
 
+**A plugin's tab, in the panel** (`SidePanel`). A plugin that can sit beside a web page has a
+tab next to **Note**, over both: its mark, its name, and at the right the case everything goes
+to, which leaves the note's own bar. With no such plugin there are no tabs and the panel is the
+note alone. The note stays mounted behind the plugin, so *Cite this page* and the other menu
+items still land in it. The plugin starts the first time its tab is pressed, keeps its place
+while the note shows, and the tab last shown opens again. One that does not start says why,
+with *Try again*. What the plugin may ask of the page is in
+[PROGRAMS.md](PROGRAMS.md#beside-a-web-page).
+
 A map captured with the tools over the map (their **Capture**, outside the notes panel)
 is said by the app's toast, *“Quay” filed from google-maps*. While a note of that case
 is on the side, in the dock or in this panel, the toast adds **Put in “<note>”**, which
