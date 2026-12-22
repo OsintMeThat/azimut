@@ -7,10 +7,11 @@ analyst's keys with it.
 
 One rule, `Trail`: an address given on the internet is followed on the internet only. An
 address the analyst gave on their own network (a NAS, a folder served beside them) is theirs
-to give, and is followed anywhere.
+to give, and is followed anywhere. A name that leads both ways (a NAS with an address at home
+and one on the internet, or a name somebody made so) is read itself and frees nothing else.
 
 A host is on this computer or its network by its spelling (`is_local`), or by where its name
-leads (`_leads_local`). A name is looked up once a trail, and not at all where a proxy resolves
+leads (`_leads`). A name is looked up once a trail, and not at all where a proxy resolves
 it: the lookup would tell this network's resolver which sites are read. A server that changes
 its name's address between that lookup and the download's own is not caught.
 
@@ -21,6 +22,7 @@ this network at all, and the connection pinned to the one checked.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import urllib.request
 from collections.abc import Callable
@@ -33,9 +35,11 @@ import httpx
 #: hold those a tunnelling proxy answers every name with (198.18.0.0/15, fc00::/18): refusing
 #: them would refuse the whole internet to whoever runs one.
 _HOME = tuple(ipaddress.ip_network(one) for one in (
-    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
     "::/128", "::1/128", "fe80::/10",
 ))
+#: An IPv4 address by any spelling `inet_aton` reads, its end shortened or in base 8 or 16.
+_SHORT = re.compile(r"(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}")
 #: How a name becomes addresses: the system's resolver, which a test replaces.
 resolve: Callable[..., Any] = socket.getaddrinfo
 
@@ -58,7 +62,10 @@ def is_local(host: str | None) -> bool:
     try:
         address = ipaddress.ip_address(name)
     except ValueError:
-        return False
+        try:  # the short spellings a system reads as an address: 127.1, 0x7f.1, 2130706433
+            address = ipaddress.ip_address(socket.inet_aton(name) if _SHORT.fullmatch(name) else name)
+        except (OSError, ValueError):
+            return False
     return bool(
         address.is_private
         or address.is_loopback
@@ -66,18 +73,21 @@ def is_local(host: str | None) -> bool:
         or address.is_reserved
         or address.is_multicast
         or address.is_unspecified
+        or any(address in network for network in _HOME)
     )
 
 
-def _leads_local(name: str) -> bool:
-    """Whether a name leads to this computer or its network. One that leads nowhere does not:
-    the download says so itself."""
-    if urllib.request.getproxies():
-        return False
+def _leads(name: str) -> tuple[bool, bool]:
+    """Whether a name leads to this computer or its network: by one of its addresses, and by
+    all of them. One that leads nowhere does not: the download says so itself."""
+    left_alone = urllib.request.proxy_bypass_environment(name)  # type: ignore[attr-defined]  # not in typeshed
+    if urllib.request.getproxies() and not left_alone:
+        return False, False
     try:
         infos = resolve(name, None, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError, ValueError):
-        return False
+        return False, False
+    found: list[bool] = []
     for info in infos:
         try:
             address = ipaddress.ip_address(str(info[4][0]).split("%")[0])
@@ -85,33 +95,51 @@ def _leads_local(name: str) -> bool:
             continue
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
             address = address.ipv4_mapped
-        if any(address in network for network in _HOME):
-            return True
-    return False
+        found.append(any(address in network for network in _HOME))
+    return any(found), bool(found) and all(found)
+
+
+def _place(url: str) -> tuple[str, int | None]:
+    """The host and the port an address names."""
+    try:
+        parts = urlsplit(url)
+        return parts.hostname or "", parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return "", None
 
 
 class Trail:
     """The addresses one download goes through, from the one it was given."""
 
     def __init__(self, url: str) -> None:
-        self._seen: dict[str, bool] = {}
+        self._seen: dict[str, tuple[bool, bool]] = {}
+        some, whole = self._local(url)
         #: The address given is the analyst's own network's: followed anywhere.
-        self.free = self._local(url)
+        self.free = whole
+        #: The place given, when its name leads both ways: read, and nothing else local is.
+        self._given = _place(url) if some and not whole else None
         #: An address refused on the way, which says why a download failed.
         self.refused = False
 
-    def _local(self, url: str) -> bool:
+    def _local(self, url: str) -> tuple[bool, bool]:
         try:
             host = urlsplit(url).hostname or ""
         except ValueError:
-            return True
+            return True, True
         if host not in self._seen:
-            self._seen[host] = is_local(host) or _leads_local(host)
+            self._seen[host] = (True, True) if is_local(host) else _leads(host)
         return self._seen[host]
+
+    def _is_given(self, url: str) -> bool:
+        """Whether this is the place given, or the same one on a web server's usual ports."""
+        if self._given is None:
+            return False
+        host, port = _place(url)
+        return host == self._given[0] and port in (self._given[1], 80, 443)
 
     def allows(self, url: str) -> bool:
         """Whether this address may be read, and a note of it when it may not."""
-        if self.free or not self._local(url):
+        if self.free or not self._local(url)[0] or self._is_given(url):
             return True
         self.refused = True
         return False
@@ -120,11 +148,10 @@ class Trail:
         if not self.allows(url):
             raise LocalAddress()
 
-    def client(self, **options: Any) -> httpx.Client:
+    def client(self, *, headers: dict[str, str], **options: Any) -> httpx.Client:
         """A client that follows redirects, each looked at before it is asked."""
-        return httpx.Client(
-            follow_redirects=True, event_hooks={"request": [lambda request: self.check(str(request.url))]}, **options
-        )
+        looked = {"request": [lambda request: self.check(str(request.url))]}
+        return httpx.Client(headers=headers, follow_redirects=True, event_hooks=looked, **options)
 
     def watch(self, ydl: Any) -> None:
         """Hold yt-dlp to this trail: every address it opens, and the one an answer came from

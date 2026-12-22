@@ -6,7 +6,7 @@ vi.mock('../api.js', () => ({ api: { get: (...a) => get(...a), put: (...a) => pu
 
 const {
   SAVE_DELAY, adoptSaved, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
-  resetOpenNotes, takeBack,
+  rereadOpenNotes, resetOpenNotes, takeBack,
 } = await import('./noteDoc.svelte.js');
 
 /** A channel carrying each message to every other channel of the same name, as browser tabs do. */
@@ -90,6 +90,54 @@ describe('a note open in this tab', () => {
     expect(doc.revision).toBe(revision + 1);
     await vi.advanceTimersByTimeAsync(SAVE_DELAY * 2);
     expect(put).not.toHaveBeenCalled();
+  });
+});
+
+describe('a program writing to the case', () => {
+  it('shows the open note as it now is, and leaves one of another case alone', async () => {
+    const doc = openNote('c1', 'n1');
+    const other = openNote('c2', 'n1');
+    await noteReady(doc);
+    await noteReady(other);
+    const revision = doc.revision;
+    get.mockClear();
+    get.mockResolvedValue({ text: 'written by a program' });
+    await rereadOpenNotes('c1');
+    expect(get.mock.calls).toEqual([['/api/cases/c1/notes/n1']]);
+    expect(doc.text).toBe('written by a program');
+    expect(doc.revision).toBe(revision + 1);
+    expect(doc.saved).toBe(true);
+    // the same text again moves nothing in the editor
+    await rereadOpenNotes('c1');
+    expect(doc.revision).toBe(revision + 1);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('never takes back what is being typed, before the read or during it', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    editNote(doc, 'typed');
+    get.mockClear();
+    await rereadOpenNotes('c1');
+    expect(get).not.toHaveBeenCalled();
+    await flush(doc);
+
+    let answer;
+    get.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const reading = rereadOpenNotes('c1');
+    editNote(doc, 'typed meanwhile');
+    answer({ text: 'older' });
+    await reading;
+    expect(doc.text).toBe('typed meanwhile');
+  });
+
+  it('keeps the note shown when it cannot be read', async () => {
+    const doc = openNote('c1', 'n1');
+    await noteReady(doc);
+    get.mockRejectedValue(new Error('gone'));
+    await rereadOpenNotes('c1');
+    expect(doc.text).toBe('# Old note\n\nWritten long ago.\n');
+    expect(doc.error).toBe('');
   });
 });
 

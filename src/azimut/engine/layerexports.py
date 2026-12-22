@@ -16,10 +16,9 @@ from zoneinfo import ZoneInfo
 from PIL import Image, UnidentifiedImageError
 
 from ..workspace import Case
-from . import layerediting, maplayers
+from . import layerediting, maplayers, xmlnames
 
 NS = "http://www.opengis.net/kml/2.2"
-ET.register_namespace("", NS)
 
 
 def icon_key(symbol: str, colour: str, status: str = "", external: bool = False) -> str:
@@ -229,7 +228,7 @@ def export(case: Case, name: str, fmt: str, encoded_icons: dict[str, str], *,
             _element(_element(extra, "Data", name="azimut_links"), "value", "\n".join(props["links"]))
         _geometry(placemark, feature["geometry"])
     document[:] = [child for child in document if child.tag != f"{{{NS}}}Folder"] + list(folders.values())
-    xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    xml = xmlnames.written(root, {"": NS}, encoding="utf-8", xml_declaration=True)
     if fmt == "kml":
         return xml, "application/vnd.google-earth.kml+xml", spec["title"]
     archive = BytesIO()

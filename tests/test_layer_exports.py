@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import re
 import zipfile
 from xml.etree import ElementTree as ET
 
@@ -10,7 +11,7 @@ import pytest
 from PIL import Image
 
 from azimut import layout
-from azimut.engine import layerexports, maplayers
+from azimut.engine import layerexports, maplayers, notes_html
 from azimut.workspace import Case
 
 
@@ -94,6 +95,26 @@ def test_download_round_trip_keeps_geometry_and_style_without_case_references(cl
     assert imported[0]["properties"]["icon_scale"] == 1.75
     assert imported[1]["properties"]["stroke_width"] == 5.5
     assert case.resolve_inside(layout.layer_spec_rel(layer["name"])).read_bytes() == before
+
+
+def test_a_layer_reads_back_after_a_diagram_was_written(client, work):
+    """Both are XML written by one table of prefixes: 0.3.4 named the KML `ns0:kml` after a
+    diagram, and refused its own file. One it already wrote is read too."""
+    owner, _, url, _ = work
+    drawn = notes_html._clean_svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0h4"/></svg>', "d1")
+    assert drawn and "<path" in drawn
+    data = client.post(f"{url}/export/kml", json={"icons": {}}).content
+    assert b"<kml xmlns=" in data
+    # and the other way round, a diagram after a layer
+    assert notes_html._clean_svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0h4"/></svg>', "d1") == drawn
+    prefixed = data.replace(b"<kml xmlns=", b"<ns0:kml xmlns:ns0=").replace(b"</", b"</ns0:")
+    prefixed = re.sub(rb"<(?=[A-Za-z]+[ >/])(?!ns0:)", b"<ns0:", prefixed)
+    upload = client.post(f"/api/cases/{owner}/map-layers/editable/upload",
+                         files={"file": ("older.kml", prefixed)}, data={"title": "Written by 0.3.4"})
+    assert upload.status_code == 200, upload.text
+    read = client.get(f"/api/cases/{owner}/map-layers/{upload.json()['name']}/data").json()["features"]
+    assert [feature["geometry"]["type"] for feature in read] == ["Point", "Polygon"]
+    assert read[0]["properties"]["name"] == "Gate & point"
 
 
 @pytest.mark.parametrize("fmt", ["geojson", "kml", "kmz"])

@@ -1543,6 +1543,12 @@ describe('what the review found', () => {
     expect(summaryOf({ of: 3, levels: [], spots: [{ lat: 1, lon: 2, turn: 40, found: 2, against: 0, of: 3 }] }).spots[0]).toEqual({ lat: 1, lon: 2, heading: 40, matched: 2, of: 3, against: 0 });
     expect(summaryOf({ of: 3, levels: [], spots: [{ lat: 1, lon: 2, matched: 2, of: 3 }] }).spots[0].against).toBeNull();
   });
+
+  it('counts a drawing’s matches from its spots, its levels being tiers of fit', () => {
+    const result = { plan: true, of: 4, levels: [{ matched: 4, places: 1 }], spots: [{ lat: 1, lon: 2, heading: 10, matched: 2, against: 1, of: 4 }] };
+    expect(summaryText(summaryOf(result))).toBe('2 of 4 clues match');
+    expect(summaryText(summaryOf({ ...result, spots: [{ ...result.spots[0], matched: 0 }] }))).toBe('no place matches');
+  });
 });
 
 describe('a clue switched off, a tag, the map showing a kind', () => {

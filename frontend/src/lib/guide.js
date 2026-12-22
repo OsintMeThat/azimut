@@ -1202,7 +1202,7 @@ export const PAGES = {
       { anchor: 'notebook.ready', title: 'Start from', text: 'A blank note, a period’s geolocations, a web map, a web article, reports, briefs and a log, each shown by its first page.' },
     ],
     tips: [
-      { title: 'Find in a note', text: 'Ctrl+F marks every place the words stand, in a note written or read.' },
+      { title: 'Find in a note', text: 'Ctrl+F goes from one place the words stand to the next, in a note written or read.' },
       { title: 'Cited in Details', text: 'A place a note cites lists the note and the sentence in its Details, and in the Graph.' },
       { title: 'Tasks', text: 'A to-do written in a note shows in the case’s To-do, where it can be ticked.' },
       { title: 'Without Markdown', text: 'Select words for a bar that sets bold, a heading, a link, a footnote or Internal. / or the + of an empty line opens everything else.' },

@@ -1,23 +1,23 @@
 <script module>
   /**
-   * The pages drawn lately, by case and note, each with the text and the look it was drawn
-   * from: a note opened again (Back, Previous, the tree) shows at once while its text is the
-   * same. A few only, each a whole page with its pictures.
+   * The pages drawn lately, by case and note, each with the text, the look and the state of the
+   * case it was drawn from: a note opened again (Back, Previous, the tree) shows at once while
+   * its text, and what it embeds, are the same. A few only, each a whole page with its pictures.
    */
   const KEPT = 8;
   const kept = new Map();
 
-  function keptPage(key, text, look) {
+  function keptPage(key, text, look, rev) {
     const hit = kept.get(key);
-    if (!hit || hit.text !== text || hit.look !== look) return '';
+    if (!hit || hit.text !== text || hit.look !== look || hit.rev !== rev) return '';
     kept.delete(key);
     kept.set(key, hit);
     return hit.html;
   }
 
-  function keepPage(key, text, look, html) {
+  function keepPage(key, text, look, rev, html) {
     kept.delete(key);
-    kept.set(key, { text, look, html });
+    kept.set(key, { text, look, rev, html });
     while (kept.size > KEPT) kept.delete(kept.keys().next().value);
   }
 </script>
@@ -33,6 +33,7 @@
    */
   import { onDestroy, untrack } from 'svelte';
   import { htmlPreview } from '../../lib/notes/preview.js';
+  import { caseState } from '../../lib/state.svelte.js';
   import HtmlPage from './HtmlPage.svelte';
 
   let {
@@ -52,7 +53,7 @@
     onresult: (answer) => {
       html = answer.html;
       error = '';
-      if (asked) keepPage(asked.key, asked.text, asked.look, answer.html);
+      if (asked) keepPage(asked.key, asked.text, asked.look, asked.rev, answer.html);
     },
     onerror: (message) => { error = message; },
     onbusy: (flag) => { busy = flag; },
@@ -75,8 +76,9 @@
       }
       const typed = lastText !== null && text !== lastText;
       lastText = text;
-      asked = { key, text, look: lookKey };
-      const known = keptPage(key, text, lookKey);
+      const rev = caseState.rev;
+      asked = { key, text, look: lookKey, rev };
+      const known = keptPage(key, text, lookKey, rev);
       if (known) { html = known; return; }
       if (typed) page.ask(request);
       else void page.now(request);

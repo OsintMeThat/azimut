@@ -858,6 +858,10 @@ def _gallery_dl_item(file_url: str, kwdict: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Said when a downloader brought back a page or a program's answer.
+ANSWERED_A_PAGE = "that link answered with a page, not a file"
+
+
 def _is_a_page(content: bytes) -> bool:
     """Whether a downloaded file is a web page or a program's answer rather than a file: what
     a dead link serves under a picture's name, and what this computer's own programs would."""
@@ -871,6 +875,16 @@ def _is_a_page(content: bytes) -> bool:
     except (ValueError, RecursionError):
         return False
     return True
+
+
+def _file_is_a_page(path: Path) -> bool:
+    """`_is_a_page` of a file on the disk, read whole only when its first bytes could be one:
+    a video weighs more than what it is asked."""
+    with path.open("rb") as stream:
+        head = stream.read(512)
+    if not head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith((b"{", b"[")):
+        return _is_a_page(head)
+    return _is_a_page(path.read_bytes())
 
 
 def _register_gallery_dl_item(
@@ -905,7 +919,7 @@ def _register_gallery_dl_item(
             raise WrongKind("that file is not an image")
         content = path.read_bytes()
         if _is_a_page(content):
-            raise RuntimeError("that link answered with a page, not a file")
+            raise RuntimeError(ANSWERED_A_PAGE)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     fname = f"{item['filename']}.{item['extension']}" if item["extension"] else item["filename"]
@@ -1377,6 +1391,9 @@ def _download_url(
         if not candidates:
             raise RuntimeError("yt-dlp reported success but no file was produced")
         downloaded = candidates[-1]
+    if _file_is_a_page(downloaded):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise RuntimeError(ANSWERED_A_PAGE)
 
     extracted_title = info.get("title")
     display_title = (title or "").strip() or extracted_title

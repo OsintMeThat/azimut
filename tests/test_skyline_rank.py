@@ -9,7 +9,8 @@ import pytest
 from azimut import jobs
 from azimut.engine import horizon, skyrank, terrain
 from fakerelief import Relief, offset
-from test_finder import CAMERA, PEAKS, _ask
+from findfixture import CAMERA, PEAKS
+from findfixture import ask as _ask
 
 
 @pytest.fixture(autouse=True)

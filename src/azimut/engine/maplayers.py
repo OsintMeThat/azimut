@@ -197,6 +197,8 @@ _SUFFIXES = {
 }
 
 _ZIP_MAGIC = b"PK\x03\x04"
+#: The name of each element a file opens, without its prefix.
+_XML_ELEMENT = re.compile(rb"<(?:[\w.-]+:)?([a-zA-Z]+)")
 
 
 def sniff(data: bytes, filename: str = "") -> str:
@@ -207,10 +209,11 @@ def sniff(data: bytes, filename: str = "") -> str:
     if head[:1] in (b"{", b"["):
         return "geojson"
     if head[:1] == b"<":
-        lowered = head.lower()
-        if b"<gpx" in lowered:
+        # an element may carry a prefix: 0.3.4 could write a layer as `<ns0:kml>`
+        named = {name.lower() for name in _XML_ELEMENT.findall(head)}
+        if b"gpx" in named:
             return "gpx"
-        if b"<kml" in lowered or b"<placemark" in lowered or b"<document" in lowered:
+        if named & {b"kml", b"placemark", b"document"}:
             return "kml"
         raise LayerError("this XML file is neither KML nor GPX")
     suffix = _SUFFIXES.get(_suffix(filename))
@@ -1309,16 +1312,18 @@ def _gpx_point(element: Element) -> list[float] | None:
 
 
 def icon_images(
-    descriptors: dict[str, dict[str, Any]], *, source: bytes = b"", web: bool = True
+    descriptors: dict[str, dict[str, Any]], *, source: bytes = b"", web: bool = True, given: str = ""
 ) -> dict[str, bytes]:
     """key → the PNG to store for it, skipping every one that could not be made.
 
     `source` is the original bytes, which is how a KMZ's own icons are found: its
     hrefs name members of the archive the layer was read from. `web` false reads
-    only those, and asks no other host for anything.
+    only those, and asks no other host for anything. `given` is the address the layer
+    was read at: one of the internet names no icon of this computer or its network.
     """
     if not descriptors:
         return {}
+    trail = reach.Trail(given) if given else None
     archive = _icon_archive(source)
     out: dict[str, bytes] = {}
     total = 0
@@ -1328,6 +1333,8 @@ def icon_images(
             descriptor = descriptors[key]
             if _on_the_web(descriptor):
                 if not web or fetched >= MAX_FETCHED_ICONS:
+                    continue
+                if trail is not None and not trail.allows(str(descriptor["href"])):
                     continue
                 fetched += 1
             raw = _icon_bytes(descriptor, archive)
@@ -1736,7 +1743,7 @@ def _free_name(case: "Case", title: str) -> str:
 
 
 def _pictograms(
-    parsed: dict[str, Any], data: bytes, *, icons: bool, web: bool = True
+    parsed: dict[str, Any], data: bytes, *, icons: bool, web: bool = True, given: str = ""
 ) -> dict[str, bytes]:
     """The source's own pictograms, composed: the one place `icons` decides anything.
 
@@ -1744,7 +1751,7 @@ def _pictograms(
     the app's own shapes. This is the half that may reach the network, so it runs
     before the case is locked rather than while it is.
     """
-    return icon_images(parsed["icons"] if icons else {}, source=data, web=web)
+    return icon_images(parsed["icons"] if icons else {}, source=data, web=web, given=given)
 
 
 def _kept_web_icons(case: "Case", name: str, parsed: dict[str, Any]) -> dict[str, bytes]:
@@ -2068,7 +2075,7 @@ def add_source(
     """
     summary = parsed["summary"]
     live = {entry["name"] for entry in summary["categories"]}
-    images = _pictograms(parsed, data, icons=bool(icons))
+    images = _pictograms(parsed, data, icons=bool(icons), given=str(source.get("url") or ""))
     with case.lock:
         name = _free_name(case, title or summary["title"])
         spec: dict[str, Any] = {

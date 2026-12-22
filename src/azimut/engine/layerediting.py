@@ -612,7 +612,7 @@ def from_my_maps(case: Case, url: str, title: str = "", description: str = "") -
         raise maplayers.LayerError("this is not a Google My Maps link")
     data, filename = maplayers.fetch(address)
     parsed = maplayers.parse(data, filename=filename, title=title)
-    images = maplayers._pictograms(parsed, data, icons=True)
+    images = maplayers._pictograms(parsed, data, icons=True, given=address)
     origin = {
         "source": {"kind": "my_maps", "name": parsed["summary"]["title"], "url": address,
                    "format": parsed["summary"]["format"]},

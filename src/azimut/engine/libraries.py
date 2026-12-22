@@ -34,11 +34,12 @@ import json
 import re
 import secrets
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__, layout
+from ..store.folders import in_subtree, moved
 from .media import write_json_atomic
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ EDITIONS = ("internal", "public")
 MAX_SHELVES = 300
 MAX_DEPTH = 4
 #: How many note ids a library names at most, every shelf's notes, hidden notes and left-out
-#: notes together: a case of 317 notes shelved twice over fit with room to spare.
+#: notes together: a case of 317 notes shelved twice over fits with room to spare.
 MAX_NOTE_REFS = 10_000
 MAX_TITLE = 120
 MAX_DESCRIPTION = 500
@@ -145,6 +146,42 @@ def spec_of(entity: dict[str, Any] | None) -> str | None:
         return None
     spec = (entity.get("attrs") or {}).get("spec")
     return spec if isinstance(spec, str) and spec else None
+
+
+def follow_folder(case: "Case", source: str, target: str | None, inside: Iterable[dict[str, Any]] = ()) -> None:
+    """Keep the shelves that follow `source`, or a folder inside it, true to it: renamed to
+    `target`, they follow it there; dropped (None), they follow nothing and keep its notes by
+    hand, in the order they stood, read off `inside`, what the folder held before.
+
+    Each library changed is saved whole, one revision more, so a program that read it before
+    the folder moved is refused. The caller holds the case lock.
+    """
+    held: dict[str, list[tuple[Any, str]]] = {}
+    for entity in inside:
+        if entity.get("type") == "note":
+            folder = str((entity.get("attrs") or {}).get("folder") or "")
+            held.setdefault(folder, []).append((title_key(str(entity.get("label") or "Note")), str(entity["id"])))
+    for entity in list(entities(case)):
+        rel = spec_of(entity)
+        record = read(case, rel) if rel else None
+        if rel is None or record is None:
+            continue
+        changed = False
+        for shelf, _ in walk(record.get("shelves")):
+            follows = shelf.get("follows")
+            if not isinstance(follows, str) or not in_subtree(follows, source):
+                continue
+            changed = True
+            if target is not None:
+                shelf["follows"] = moved(follows, source, target)
+                continue
+            hidden = {item for item in shelf.get("hidden") or [] if isinstance(item, str)}
+            own = [item for item in shelf.get("notes") or [] if item not in hidden]
+            filed = [note_id for _, note_id in sorted(held.get(follows, [])) if note_id not in hidden]
+            shelf["notes"] = list(dict.fromkeys([*own, *filed]))
+            shelf["hidden"], shelf["follows"] = [], None
+        if changed:
+            save(case, rel, {**record, "title": entity.get("label") or record.get("title")})
 
 
 def view(entity: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:

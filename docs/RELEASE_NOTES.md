@@ -70,11 +70,12 @@ The details follow, by what you do with them.
 - Settings › Plugins installs a plugin from its `.zip`. Azimut loads only a plugin
   signed by the project's key, checks its files each time, and stops it on a switch.
   None comes with it.
-- What a program or a plugin writes in a case shows in the open tab without a reload.
+- What a program or a plugin writes in a case shows in the open tab without a reload, in
+  the note you have open too.
 - Programs driving the local API: every route of 0.3.4 answers as before.
   `GET /api/health` now lists `features`, and there are new routes for libraries, OSA,
   Landmarks, a road sweep, a skyline rank, positions measured from a video and a fit
-  check. `docs/PROGRAMS.md` holds them.
+  check. `docs/PROGRAMS.md` explains the ones made for programs.
 
 ## Fixes and safety
 

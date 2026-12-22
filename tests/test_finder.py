@@ -14,19 +14,11 @@ import pytest
 
 from azimut.engine import finder, horizon, horizon_finds, landform, skymatch, terrain, workqueue
 from fakerelief import Peak, Relief, offset
+from findfixture import CAMERA, PEAKS, REACH
+from findfixture import ask as _ask
+from findfixture import photo as _photo
+from findfixture import square as _square
 from skyturns import HALF, trace_on
-
-CAMERA = (45.0, 6.0)
-REACH = 10_000.0
-# hills all round at a few kilometres, each its own height and width, so every place sees its own skyline
-PEAKS = tuple(
-    Peak(*offset(*CAMERA, bearing, metres), height=height, radius=radius)
-    for bearing, metres, height, radius in (
-        (20, 4_000, 700, 500), (75, 6_500, 900, 700), (110, 3_000, 400, 350),
-        (170, 5_000, 800, 600), (250, 4_500, 600, 450), (320, 7_000, 1_000, 900),
-    )
-)
-
 
 @pytest.fixture(autouse=True)
 def synthetic_relief(monkeypatch):
@@ -34,18 +26,6 @@ def synthetic_relief(monkeypatch):
     monkeypatch.setattr(terrain, "tile", Relief(peaks=PEAKS, plain=200.0, ripple=0.5))
     yield
     terrain.forget_decoded()
-
-
-def _square(centre, half):
-    corners = [terrain.destination(*centre, bearing, half * 2**0.5) for bearing in (45, 135, 225, 315)]
-    return [(float(lat), float(lon)) for lat, lon in corners]
-
-
-def _photo(heading=80.0, fov=40.0):
-    """The trace a camera at CAMERA sees, facing `heading` through `fov`."""
-    swept = horizon.sweep(horizon.Observer(*CAMERA), azimuths=np.arange(0.0, 360.0, 0.1), far=REACH)
-    x, y = trace_on(skymatch.Turn(0.0, 0.1, swept.skyline), heading=heading, fov=fov)
-    return finder.Trace(x=x, y=y, half_width=HALF, fov=fov, known=True)
 
 
 def test_the_grid_lies_over_the_area_and_on_the_lines():
@@ -650,19 +630,6 @@ def test_a_collage_cut_in_pieces_gives_each_place_its_pieces():
 
 
 # -- the searches a case keeps ----------------------------------------------------
-
-
-def _ask(**change):
-    trace = _photo()
-    body = {
-        "title": "Ridge search",
-        "trace": {"x": trace.x.tolist(), "y": trace.y.tolist(), "half_width": HALF, "fov": 40.0, "known": True},
-        "area": [{"lat": lat, "lon": lon} for lat, lon in _square(offset(*CAMERA, 60.0, 600.0), 1_500.0)],
-        "reach": int(REACH),
-        "spacing": 500.0,
-    }
-    body.update(change)
-    return body
 
 
 def test_a_search_is_kept_in_the_case_runs_and_lists(client):

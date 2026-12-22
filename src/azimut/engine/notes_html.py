@@ -113,7 +113,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
-from xml.etree import ElementTree
 
 import defusedxml.ElementTree as SafeTree
 from markdown_it.token import Token
@@ -137,7 +136,7 @@ from . import (
     pdffonts,
 )
 from . import site as site_engine
-from . import thumbnails
+from . import thumbnails, xmlnames
 from . import notes_markdown as md
 from .media import media_kind
 from .notelook import DEFAULT as DEFAULT_LOOK
@@ -3515,9 +3514,7 @@ def _clean_svg(svg: str, prefix: str) -> str | None:
             css = element.text or ""
             if "@import" in css.lower() or any(not target.strip().startswith("#") for _, target in URL_IN.findall(css)):
                 element.text = ""
-    ElementTree.register_namespace("", SVG_NS)
-    ElementTree.register_namespace("xlink", XLINK_NS)
-    text = ElementTree.tostring(root, encoding="unicode")
+    text = xmlnames.written(root, {"": SVG_NS, "xlink": XLINK_NS}, encoding="unicode")
     # an SVG inside a page needs no namespace said, and the page holds no address but its links
     text = re.sub(r'\s+xmlns(?::\w+)?="[^"]*"', "", text)
     if old:

@@ -16,7 +16,7 @@ from azimut.engine import terrain
 from azimut.engine.landmarks import data, osmpbf, pack, roadbook, sweep
 from azimut.engine.landmarks import grid as g
 from fakerelief import Peak, Relief
-from test_landmarks_tags_pack import write_pbf
+from pbffixture import write_pbf
 
 MIDDLE = (13.60, 44.00)
 HALF = 6_000.0

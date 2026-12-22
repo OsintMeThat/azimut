@@ -306,3 +306,38 @@ def test_the_case_notes_stand_on_a_shelf_and_are_read_in_order(client):
     note = _note(client, cid, "Synthesis")
     record = {"shelves": [{"id": "top", "name": "Top", "notes": ["case", note]}]}
     assert libraries.reading_order(Case.open(cid), record, {}) == [("case", "top"), (note, "top")]
+
+
+def test_a_shelf_follows_its_folder_through_a_rename_and_keeps_its_notes_when_it_goes(client):
+    cid = _case(client)
+    b, a, taken = (_note(client, cid, title, folder="Sheets") for title in ("B", "A", "Taken off"))
+    deep = _note(client, cid, "Deep", folder="Sheets/Ships")
+    lead = _note(client, cid, "Lead")
+    made = _library(client, cid, shelves=[
+        {"id": "s1", "name": "Sheets", "follows": "Sheets", "notes": [lead], "hidden": [taken], "shelves": [
+            {"id": "s2", "name": "Ships", "follows": "Sheets/Ships"},
+        ]},
+        {"id": "s3", "name": "Alike", "follows": "Sheets of 2020"},
+    ])
+    other = _library(client, cid, title="Untouched", shelves=[{"id": "o1", "name": "Hand", "notes": [a]}])
+
+    def shelves():
+        items = {item["id"]: item for item in client.get(f"/api/cases/{cid}/libraries").json()["items"]}
+        assert items[other["id"]]["revision"] == other["revision"]  # a library it does not touch is not written
+        one, two = items[made["id"]]["shelves"]
+        return items[made["id"]]["revision"], one, one["shelves"][0], two
+
+    done = client.post(f"/api/cases/{cid}/folders/rename", json={"source": "Sheets", "target": "Files/People"})
+    assert done.status_code == 200, done.text
+    revision, sheets, ships, alike = shelves()
+    assert revision == made["revision"] + 1
+    assert (sheets["follows"], ships["follows"], alike["follows"]) == ("Files/People", "Files/People/Ships", "Sheets of 2020")
+    assert sheets["notes"] == [lead] and sheets["hidden"] == [taken]
+
+    assert client.delete(f"/api/cases/{cid}/folders", params={"name": "Files/People"}).status_code == 200
+    revision, sheets, ships, alike = shelves()
+    assert revision == made["revision"] + 2
+    # its own note first, then the folder's by title, the one taken off still off
+    assert (sheets["follows"], sheets["notes"], sheets["hidden"]) == (None, [lead, a, b], [])
+    assert (ships["follows"], ships["notes"]) == (None, [deep])
+    assert alike["follows"] == "Sheets of 2020"

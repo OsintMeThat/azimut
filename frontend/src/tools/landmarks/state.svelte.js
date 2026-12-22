@@ -108,7 +108,8 @@ export const SPOTS_KEPT = 5;
 
 /**
  * What a search keeps of its answer: how many clues, the most any place matched, the first places. A
- * search from above counts its traced elements found, and its spots face their turn.
+ * search from above counts its traced elements found, and its spots face their turn. A drawing seen from
+ * above answers tiers of fit as its levels, not counts, so only its spots say how many match.
  */
 export function summaryOf(result) {
   if (!result || !Number.isFinite(result.of)) return null;
@@ -120,7 +121,8 @@ export function summaryOf(result) {
     of: spot.of ?? result.of,
     against: Number.isFinite(spot.against) ? spot.against : null,
   }));
-  const best = Math.min(result.of, Math.max(0, result.levels?.[0]?.matched ?? result.levels?.[0]?.found ?? 0, ...spots.map((spot) => spot.matched)));
+  const first = result.plan ? 0 : result.levels?.[0]?.matched ?? result.levels?.[0]?.found ?? 0;
+  const best = Math.min(result.of, Math.max(0, first, ...spots.map((spot) => spot.matched)));
   return { of: result.of, best, spots };
 }
 

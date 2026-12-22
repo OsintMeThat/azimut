@@ -627,8 +627,10 @@ stops making sense.
   resolves to one is not looked up to find out, and what such a hop could learn is
   "this port answered" and never a body. A media download, a followed layer and a layer's
   icon given on the internet are never led to this computer or its network (`engine/reach.py`):
-  each redirect and each address yt-dlp opens is looked at, its name resolved unless a proxy
-  resolves it, while an address the analyst gave on their own network is followed as it is.
+  each redirect, each address yt-dlp opens and each icon a followed layer names is looked at,
+  its name resolved unless a proxy resolves it, while an address the analyst gave on their own
+  network is followed as it is. A name that leads both to the internet and to this network is
+  read itself and frees nothing else.
   gallery-dl runs as its own program, so it is only kept off this computer's names, and a page
   or a JSON answer it brings back is never filed. Accepted risk: a name that changes its
   address between the look and the download, and what ffmpeg reads by itself of a stream. An OSA import is a stranger's file: its

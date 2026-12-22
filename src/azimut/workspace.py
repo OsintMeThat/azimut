@@ -1147,6 +1147,7 @@ class Case(CaseStore):
         folders a letter's case apart would mirror onto one directory of notes
         on Windows and macOS.
         """
+        from .engine import libraries
         from .store import folders as folder_store
 
         source = self._normalize_folder(old, existing=True)
@@ -1168,6 +1169,7 @@ class Case(CaseStore):
             inside = self._graph().entities_in_folder(source)
             folders = self._graph().rename_folder(source, target)
             self._follow_refiled(inside)
+            libraries.follow_folder(self, source, target)
             current = self.work_folder()
             if current and folder_store.in_subtree(current, source):
                 self._store_work_folder(folder_store.moved(current, source, target))
@@ -1175,12 +1177,14 @@ class Case(CaseStore):
 
     def remove_folder(self, name: str) -> list[str]:
         """Drop a folder and its subfolders. Items inside are unfiled, not deleted."""
+        from .engine import libraries
         from .store import folders as folder_store
 
         with self._lock:
             inside = self._graph().entities_in_folder(name)
             folders = self._graph().remove_folder(name)
             self._follow_refiled(inside)
+            libraries.follow_folder(self, name, None, inside)
             current = self.work_folder()
             if current and folder_store.in_subtree(current, name):
                 self._store_work_folder(None)

@@ -188,6 +188,24 @@ export async function takeBack(doc) {
   await load(doc);
 }
 
+/**
+ * Read again the notes of a case open here, once a program has written to it: shown as they
+ * now are, so the next word typed does not put the old text back. A note being typed in, or
+ * held by another tab, keeps what it shows.
+ */
+export async function rereadOpenNotes(caseId) {
+  await Promise.all([...open.values()].map(async (doc) => {
+    const state = internals.get(doc);
+    const idle = () => doc.loaded && doc.saved && !doc.saving && !doc.elsewhere && !state.waiting;
+    if (doc.caseId !== caseId || !idle()) return;
+    const edits = state.edits;
+    try {
+      const read = await api.get(noteEndpoint(doc.caseId, doc.noteId));
+      if (idle() && state.edits === edits) adoptSaved(doc, read.text ?? '');
+    } catch { /* a note deleted meanwhile: the case read again says so */ }
+  }));
+}
+
 /** Text the server has just written (a task ticked from outside), shown without writing it again. */
 export function adoptSaved(doc, text) {
   if (!internals.get(doc) || text === doc.text) return;

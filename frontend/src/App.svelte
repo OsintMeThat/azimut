@@ -18,6 +18,7 @@
   import { api } from './lib/api.js';
   import { updateBadges } from './lib/staleness.js';
   import { startEvents, onEvent } from './lib/events.js';
+  import { rereadOpenNotes } from './lib/notes/noteDoc.svelte.js';
   import { onPairingAsked, onSceneProof } from './lib/extBridge.js';
   import { takeSceneProof } from './lib/extSceneProof.js';
   import {
@@ -447,6 +448,7 @@
   // agent (server.ProgramWrites). What it filed shows without a reload, read once for a burst.
   onEvent('changed', (ev) => {
     if (caseState.current?.id === ev.case_id) reloadCaseSoon();
+    void rereadOpenNotes(ev.case_id);
   });
   // Make the proof, pressed on the extension's map panel: this tab is brought to the
   // front and opens Inspect's chooser on the scene; a map window leaves it to the main tab.
