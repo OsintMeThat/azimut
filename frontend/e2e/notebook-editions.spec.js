@@ -124,3 +124,18 @@ test('an internal passage is written from /, its public pages are seen, written,
   await expect(row).toContainText('Unchanged since it was written');
   expect(state.checked).toEqual([{ at: '2026-11-05T10:00:00Z', file: 'Lead - public - 2026-11-05.pdf', folder: 'exports' }]);
 });
+
+test('the note\'s bar keeps every press in reach as the window narrows, the case sidebar open', async ({ page }) => {
+  await notebook(page);
+  await page.goto('/#notebook');
+  await page.locator('button[title="Open Lead"]').click();
+  await expect(page.locator('aside.sidebar')).toBeVisible();
+  for (const width of [1280, 1100, 1024]) {
+    await page.setViewportSize({ width, height: 720 });
+    // a press lands on it, not on the sidebar over it
+    await page.locator('button[aria-label="More"]').click();
+    await expect(page.getByRole('button', { name: 'Editions' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('header.tool-header').getByRole('button', { name: 'Export', exact: true })).toBeInViewport();
+  }
+});

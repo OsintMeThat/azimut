@@ -1946,6 +1946,10 @@
 {/if}
 
 <style>
+  /* short of room, the words go first, then New folder takes a second row */
+  .tool-header { flex-wrap: wrap; row-gap: 8px; }
+  .tool-header .sub { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tool-header .spacer { flex: 0 0 0; margin-left: -12px; }
   .spacer {
     flex: 1;
   }

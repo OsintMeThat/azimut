@@ -1439,10 +1439,10 @@
         {:else}
           <span class="case-title"><Icon name="note" size={14} /> Case notes</span>
         {/if}
-        <span class="status" class:error={doc.saveError}>
+        <span class="status" class:error={doc.saveError} title={doc.saveError ? null : saveSaid}>
           {#if doc.saveError}<Icon name="alert" size={12} /> Not saved: {doc.saveError}
             <button class="btn btn-ghost btn-xs" onclick={() => retrySave(doc)}>Retry</button>
-          {:else if doc.loaded}{#if saveSaid === 'Saved'}<Icon name="check" size={12} />{/if} {saveSaid}{/if}
+          {:else if doc.loaded}{#if saveSaid === 'Saved'}<Icon name="check" size={12} />{:else}<span class="saving-mark"><Icon name="clock" size={12} /></span>{/if} <span class="saved-word">{saveSaid}</span>{/if}
         </span>
         {#if isActive(archiving)}
           <button type="button" class="btn btn-ghost btn-xs archiving" title="The links of this note are being archived; see how far"
@@ -1467,8 +1467,8 @@
           <button class="btn btn-ghost btn-sm" title="Open in its own tab, for another screen" aria-label="Open in its own tab"
             data-guide="notebook.tab" onclick={() => detach()}><Icon name="external" size={15} /></button>
         {/if}
-        <button class="btn btn-sm" title="Export this note as a PDF, an HTML page or a web folder" data-guide="notebook.pdf" onclick={() => exportSome([opened.noteId])}>
-          <Icon name="download" size={14} /> Export</button>
+        <button class="btn btn-sm" title="Export this note as a PDF, an HTML page or a web folder" aria-label="Export" data-guide="notebook.pdf" onclick={() => exportSome([opened.noteId])}>
+          <Icon name="download" size={14} /> <span class="export-word">Export</span></button>
         <button class="btn btn-ghost btn-sm" aria-label="More" title="More" data-guide="notebook.more" onclick={(event) => (menu = { anchor: event.currentTarget })}>
           <Icon name="more" size={15} /></button>
       </header>
@@ -1856,6 +1856,7 @@
   .hint { color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { color: var(--text-3); font-size: var(--fs-xs); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .status.error { color: var(--danger); }
+  .saving-mark { display: none; }
   .spacer { flex: 1; }
   .notebook { --read-serif: Charter, 'Bitstream Charter', 'Iowan Old Style', 'Source Serif 4', 'Source Serif Pro', 'Noto Serif', Georgia, serif; }
   .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: row; }
@@ -1876,7 +1877,21 @@
   .body.split > :global(.ib) { flex: 0 0 clamp(320px, 34%, 400px); }
   @container notebook (max-width: 1180px) { .wide-only { display: none; } }
   /* the Ready badge keeps its count and its dot where the header is short of room */
-  @container notebook (max-width: 1040px) { .ready-words { display: none; } }
+  @container notebook (max-width: 1040px) {
+    .ready-words { display: none; }
+    .tool-header { gap: 7px; }
+    .tool-header :global(.look-open .current) { display: none; }
+  }
+  /* the case sidebar open on a small screen: marks alone, then a second row, so that ⋯ is always there */
+  @container notebook (max-width: 860px) {
+    .tool-header { gap: 4px; padding-inline: 10px; }
+    .saved-word, .export-word, .tool-header :global(.look-open .word) { display: none; }
+    .saving-mark { display: inline-flex; }
+  }
+  @container notebook (max-width: 740px) {
+    .tool-header { flex-wrap: wrap; }
+    .title-input, .folder-pick { flex-basis: 120px; }
+  }
   .fm-item.danger { color: var(--danger); }
   .ready-badge { gap: 6px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
   .ready-badge.clear :global(svg) { color: var(--ok); }
