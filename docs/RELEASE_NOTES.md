@@ -12,7 +12,8 @@ one portable case folder, on your own machine.
 - **Watermarks on proofs**: your words or your logo, across the page or laid once.
 - **Geolocations in and out**: an open format, OSA, carries proofs to other tools and
   brings another analyst's leads into your case.
-- **Plugins**: Azimut loads plugins signed by the project's key.
+- **Plugins, and Scout**: Azimut loads plugins signed by the project's key. Scout, the
+  first, is an assistant you ask in your own words.
 
 The details follow, by what you do with them.
 
@@ -88,6 +89,9 @@ The details follow, by what you do with them.
 - Settings › Plugins installs a plugin from its `.zip`. Azimut loads only a plugin
   signed by the project's key, checks its files each time, and stops it on a switch.
   None comes with it.
+- [Scout](https://osintmethat.com/azimut/#scout) is a free plugin to download apart. It
+  reads the case, checks a place, drafts a proof and teaches the tools, on your own
+  Claude or ChatGPT subscription. What it adds is marked, with an Undo.
 - What a program or a plugin writes in a case shows in the open tab without a reload, in
   the note you have open too.
 - Programs driving the local API: every route of 0.3.4 answers as before.
