@@ -147,14 +147,32 @@ def test_a_pack_is_read_once_into_its_roads_water_and_houses(country):
 
 
 def test_a_book_read_in_several_passes_holds_the_same(country, monkeypatch):
-    whole = roadbook.book(country)
+    # read out and let go: Windows deletes no file still mapped
+    ways = sorted(roadbook.book(country).parts[0]["way"].tolist())
     roadbook._book_path(country).unlink()
     monkeypatch.setattr(roadbook, "REFS_BATCH", 50)
     split = roadbook.book(country)
     assert len(split.parts) > 1
     roads = roadbook.roads_in([split], sweep._box(AREA))
-    assert sorted(roads.way.tolist()) == sorted(np.asarray(whole.parts[0]["way"]).tolist())
+    assert sorted(roads.way.tolist()) == ways
     assert sum(len(p["houses"]) for p in split.parts) == 46
+
+
+def test_two_readings_of_one_pack_at_once_both_end_on_its_book(country, monkeypatch):
+    """Windows moves nothing over a file the other reading holds open: the second takes the first's."""
+    replace, finished = roadbook.os.replace, []
+
+    def held(source, target):
+        if finished:
+            raise PermissionError(13, "used by another process")
+        replace(source, target)
+        finished.append(target)
+
+    monkeypatch.setattr(roadbook.os, "replace", held)
+    first = roadbook.book(country)
+    monkeypatch.setattr(roadbook, "_open", lambda path, real=roadbook._open, asked=[]: asked.append(path) or (real(path) if len(asked) > 1 else None))
+    assert roadbook.book(country).parts[0]["way"].tolist() == first.parts[0]["way"].tolist()
+    assert [path.suffix for path in roadbook._folder().iterdir()] == [".roads"]
 
 
 def test_a_book_that_does_not_read_is_read_again_and_a_stop_leaves_none(country):

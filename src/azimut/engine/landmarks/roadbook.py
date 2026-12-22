@@ -123,7 +123,13 @@ def _write(path: Path, write: Callable[[Callable[[dict[str, np.ndarray]], None]]
             about = write(add)
             end = json.dumps({"version": VERSION, "about": about, "parts": parts}).encode()
             out.write(end + struct.pack("<Q", len(end)))
-        os.replace(part, path)
+        try:
+            os.replace(part, path)
+        except PermissionError:
+            # Windows moves nothing over a file another reading holds open: named by what it was read of,
+            # that one holds the same
+            if not path.is_file():
+                raise
     finally:
         part.unlink(missing_ok=True)
 

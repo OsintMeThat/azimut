@@ -22,7 +22,8 @@ def test_the_folder_is_made_in_the_case_on_the_first_ask(client):
     assert not (case.tool_root / layout.PLUGINS_DIR).exists()  # never at a case's birth
     host = plugins.PluginHost("scout")
     folder = host.case_dir(case_id)
-    assert folder == case.tool_root / layout.PLUGINS_DIR / "scout" and folder.is_dir()
+    # answered in full: a temp folder on Windows may be written short, as RUNNER~1
+    assert folder == (case.tool_root / layout.PLUGINS_DIR / "scout").resolve() and folder.is_dir()
     (folder / "run.py").write_text("print('hi')\n", encoding="utf-8")
     assert host.case_dir(case_id) == folder and (folder / "run.py").is_file()
     other = plugins.PluginHost("other").case_dir(case_id)

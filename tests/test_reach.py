@@ -264,7 +264,8 @@ def test_a_download_led_to_this_computer_says_so(monkeypatch, tmp_workspace):
 @pytest.mark.parametrize("content,page", [
     (b"<!DOCTYPE html><html>", True), (b"\xef\xbb\xbf\n<html lang=en>", True), (b'{"keys": {"google": "x"}}', True),
     (b"[1, 2]", True), (b"\x89PNG\r\n\x1a\n", False), (b"{ not json", False), (b"", False), (b"<svg xmlns='x'/>", False),
-    (b"[" * 200_000, False),
+    # named, since Windows takes no variable as long as this one's own name
+    pytest.param(b"[" * 200_000, False, id="nested too deep"),
 ])
 def test_a_page_or_a_programs_answer_is_never_a_file(content, page):
     assert media._is_a_page(content) is page
