@@ -103,10 +103,11 @@ def _env() -> dict[str, str]:
 
 def _fenced(args: list[str]) -> list[str]:
     """What keeps gallery-dl off this computer when the address read, its last argument, is
-    on the internet: it follows redirects inside its own process, so this computer's names
-    are given a proxy nothing answers at. Its network's other addresses are not covered, and
-    a page or a program's answer brought back is never filed (`media._is_a_page`)."""
-    if not args or reach.Trail(args[-1].removeprefix("mastodon:")).free:
+    on the internet (``--version`` reads none): it follows redirects inside its own process, so
+    this computer's names are given a proxy nothing answers at. Its network's other addresses
+    are not covered, and a page or a program's answer brought back is never filed
+    (`media._is_a_page`)."""
+    if not args or args[-1].startswith("-") or reach.Trail(args[-1].removeprefix("mastodon:")).free:
         return []
     return option("extractor.proxy", {
         f"{scheme}://{host}": _CLOSED for scheme in ("http", "https") for host in ("127.0.0.1", "localhost", "::1")
