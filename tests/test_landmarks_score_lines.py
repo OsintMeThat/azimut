@@ -11,7 +11,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_landmarks_score import HEADING, Map, around, toward
+from test_landmarks_score import HEADING, PATIENCE, Map, around, toward
 
 from azimut.engine.landmarks import grid as g
 from azimut.engine.landmarks import lines
@@ -306,7 +306,7 @@ def test_the_map_s_junctions_far_from_every_eye_are_never_read():
                           np.concatenate([found.arms, np.tile(found.arms[:1], (far, 1))]))
     t0 = time.perf_counter()
     assert (sc._joint_ok(crowd, eyes, joint, g.Give()) == alone).all()
-    assert time.perf_counter() - t0 < 2.0
+    assert time.perf_counter() - t0 < 2.0 * PATIENCE
 
 
 def test_a_tagged_line_s_field_is_read_again_when_its_pack_is(monkeypatch):

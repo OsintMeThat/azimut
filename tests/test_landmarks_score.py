@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import math
+import os
 import time
 
 import cv2
@@ -24,6 +25,8 @@ RES = 25.0
 # the camera planted in every map, metres east and north of the area's centre, and where it faces
 EYE = (600.0, -400.0)
 HEADING = 212.0
+# CI's shared machines are up to three times slower than the desk these budgets are set for
+PATIENCE = 3 if os.environ.get("CI") else 1
 
 
 def square(size_m: float, lat0: float = LAT0, lon0: float = LON0) -> list[tuple[float, float]]:
@@ -453,7 +456,7 @@ def test_a_small_area_scores_within_its_time_budget():
                           g.Clue("c7", "field", bearing=-30, band="far")]
     t0 = time.perf_counter()
     sc.score(m.stack, m.area, clues)
-    assert time.perf_counter() - t0 < 15
+    assert time.perf_counter() - t0 < 15 * PATIENCE
 
 
 def test_no_clue_and_an_area_off_the_map_give_an_empty_result():

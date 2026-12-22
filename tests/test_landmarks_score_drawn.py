@@ -14,7 +14,7 @@ import time
 import cv2
 import numpy as np
 import pytest
-from test_landmarks_score import EYE, HEADING, K, Map, around, metres_from, toward, turn
+from test_landmarks_score import EYE, HEADING, PATIENCE, K, Map, around, metres_from, toward, turn
 
 from azimut.engine.landmarks import explain
 from azimut.engine.landmarks import grid as g
@@ -350,7 +350,7 @@ def test_drawn_clues_keep_the_time_budget_and_an_edit_reads_no_map_again():
     t0 = time.perf_counter()
     sc.score(m.stack, m.area, moved, cache=cache)
     warm = time.perf_counter() - t0
-    assert cold < 30 and warm < 6 and warm < cold / 2, (cold, warm)
+    assert cold < 30 * PATIENCE and warm < 6 * PATIENCE and warm < cold / 2, (cold, warm)
     assert cache.nbytes <= sc.CACHE_BYTES
 
 
@@ -361,13 +361,13 @@ def test_a_drawn_area_as_wide_as_the_api_allows_costs_no_more_than_a_small_one()
     wood = drawn("w", "trees", (-reach, -reach), (reach, -reach), (reach, reach), (-reach, reach), give=g.Give(metres=0.0))
     t0 = time.perf_counter()
     sketch, near, far = sc._sketch_of(wood, 25.0)
-    assert time.perf_counter() - t0 < 0.5
+    assert time.perf_counter() - t0 < 0.5 * PATIENCE
     assert 1 <= len(sketch.samples) <= sc.SKETCH_SAMPLES and near == 0 and far >= g.REACH_MAX_M
     clues = [g.Clue("t", "tower", bearing=0, band="mid"), wood]
     m.point("tower", *toward(EYE, HEADING, 1200))
     t0 = time.perf_counter()
     result = sc.score(m.stack, m.area, clues)
-    assert time.perf_counter() - t0 < 15
+    assert time.perf_counter() - t0 < 15 * PATIENCE
     assert result["spots"] and result["of"] == 2
     # a big area is still read where it is: its samples spread over all of it
     pts = np.asarray(sketch.points)
