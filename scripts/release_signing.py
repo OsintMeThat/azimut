@@ -309,7 +309,8 @@ def built_digests(run: Run, run_id: str) -> dict[str, str]:
     for job in jobs.get("jobs", []):
         if not str(job.get("name", "")).startswith(BUILD_JOB) or job.get("conclusion") != "success":
             continue
-        log = _gh(run, "run", "view", "--repo", GITHUB_REPO, "--job", str(job["id"]), "--log")
+        # the log itself: `gh run view --log` answers nothing at all for GitHub's newer runs
+        log = _gh(run, "api", f"repos/{GITHUB_REPO}/actions/jobs/{job['id']}/logs")
         for name, digest in DIGEST_LINE.findall(log):
             if found.setdefault(name, digest) != digest:
                 raise SigningError(f"The build printed two digests for {name}. Nothing was signed.")

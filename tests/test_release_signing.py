@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -344,9 +345,9 @@ class FakeGh:
 
     def build_log(self, name: str) -> str:
         return (
-            "Binary (x)\tRecord the binary's digest\t2026-11-28T00:00:00Z "
+            "2026-11-28T00:00:00.0000000Z "
             "uv run --no-sync python -c \"print('AZIMUT-SHA256', sys.argv[1], ...)\"\n"
-            f"Binary (x)\tRecord the binary's digest\t2026-11-28T00:00:01Z AZIMUT-SHA256 {name} {self.digests[name]}\n"
+            f"2026-11-28T00:00:01.0000000Z AZIMUT-SHA256 {name} {self.digests[name]}\n"
         )
 
     def __call__(self, cmd):
@@ -378,8 +379,9 @@ class FakeGh:
                     for i, name in enumerate(self.builds)]
             jobs.append({"id": 900, "name": "GitHub release + PyPI publish", "conclusion": "success"})
             return done(json.dumps({"jobs": jobs}))
-        if head == ["run", "view"]:
-            job = int(cmd[cmd.index("--job") + 1])
+        log = re.fullmatch(rf"repos/{release_signing.GITHUB_REPO}/actions/jobs/(\d+)/logs", cmd[2])
+        if cmd[1] == "api" and log:
+            job = int(log[1])
             if job == 900:
                 return done(self.publish_log)
             return done(self.build_log(list(self.builds)[job - 100]))
@@ -451,7 +453,7 @@ def test_a_digest_printed_by_the_publish_job_is_not_believed(key, trusted, build
     gh.publish_log = f"AZIMUT-SHA256 azimut-linux-x86_64 {forged}\n"
     with pytest.raises(release_signing.SigningError, match="not the file the build made"):
         release_signing.sign_published("v0.3.5", key, run=gh, trusted=trusted)
-    read_jobs = [call[call.index("--job") + 1] for call in gh.calls if "--job" in call]
+    read_jobs = [log[1] for call in gh.calls if (log := re.search(r"/actions/jobs/(\d+)/logs$", call[2]))]
     assert read_jobs and "900" not in read_jobs  # the publish job's log is never read
 
 
