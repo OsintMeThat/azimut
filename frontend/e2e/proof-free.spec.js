@@ -458,6 +458,19 @@ test('an arrow takes another head and a tail, and the next one is drawn like it'
   fixture.expectNoUnexpectedRequests();
 });
 
+test('a new proof carries the Azimut mark until it is turned off', async ({ page }) => {
+  const fixture = await installAppFixture(page);
+  await openProofWithPanel(page);
+  await page.getByRole('tab', { name: 'Style' }).click();
+  await expect(page.getByLabel('Azimut mark')).toBeChecked();
+  await expect.poll(() => page.evaluate(() => !!window.Konva.stages
+    .find((s) => s.container().isConnected && s.findOne('#azimut-mark')))).toBe(true);
+  expect((await save(page, fixture)).azimutMark).toEqual({ anchor: 'br', show: 'both', size: 28 });
+  await page.getByLabel('Azimut mark').uncheck();
+  expect((await save(page, fixture)).azimutMark).toBeUndefined();
+  fixture.expectNoUnexpectedRequests();
+});
+
 test('the Azimut mark is dragged anywhere, and a corner takes it back', async ({ page }) => {
   const fixture = await installAppFixture(page);
   await openProofWithPanel(page);

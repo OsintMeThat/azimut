@@ -1781,7 +1781,9 @@ describe('Proof Composer — the default template and the Azimut mark', () => {
   });
 
   it('reads, resets and draws the mark with the rest of the signature', () => {
-    expect(bodyOfFn('resetDoc')).toContain('proof.azimutMark = null;');
+    // a new proof carries it until it is turned off; a saved one reads its own back
+    expect(source).toContain('azimutMark: newAzimutMark(), //');
+    expect(bodyOfFn('resetDoc')).toContain('proof.azimutMark = newAzimutMark();');
     expect(bodyOfFn('openProof')).toContain('proof.azimutMark = style.azimutMark;');
     expect(bodyOfFn('applySnapshot')).toContain('proof.azimutMark = style.azimutMark;');
     expect(bodyOfFn('rebuild')).toContain('addMark(Konva, docLayer, proof,');

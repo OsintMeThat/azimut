@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from azimut import config
+from azimut.api.templates import ProofAzimutMark
 from azimut.engine import figures, geo, tiles
 
 
@@ -94,9 +95,19 @@ def test_the_spec_leaves_the_look_to_the_composer():
     # everything the composer fills from its own defaults stays absent
     assert set(built) == {
         "azimut_proof", "panels", "pastes", "shapes", "notes",
-        "legendOrder", "material", "sources", "footer",
+        "legendOrder", "material", "sources", "footer", "azimutMark",
     }
     assert built["shapes"] == []  # so the analyst's arrows are the only ones
+
+
+def test_a_figure_carries_the_azimut_mark_a_new_proof_has():
+    entries = [{"src": "media/a.png", "label": "A", "natural": (8, 8), "lat": 1.0, "lon": 2.0}]
+    built = figures.spec(entries)
+    # stated, or the composer would read it as a proof saved without the mark
+    assert built["azimutMark"] == ProofAzimutMark().model_dump()
+    # each figure gets its own copy
+    built["azimutMark"]["anchor"] = "tl"
+    assert figures.spec(entries)["azimutMark"]["anchor"] == "br"
 
 
 # -- the route -----------------------------------------------------------------

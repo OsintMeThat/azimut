@@ -1140,7 +1140,7 @@ export function signatureOffset(sig, docW, docH, natural, x, y) {
   };
 }
 
-// ---- the Azimut mark: the app's own mark beside the signature, when asked ------
+// ---- the Azimut mark: the app's own mark beside the signature, on a new proof ---
 
 /** The height the mark stands at by default, in page pixels: the handle's. */
 export const MARK_SIZE = SIG_TEXT_SIZE;

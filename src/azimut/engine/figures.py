@@ -43,6 +43,11 @@ MAX_PER_ROW = 4
 #: What every panel is drawn from, said once under the figure.
 SOURCE = "Sentinel-2 L2A"
 
+#: The Azimut mark a new proof carries (frontend ``lib/composer.js`` ``newAzimutMark``,
+#: ``api/templates.ProofAzimutMark``'s defaults). Stated, since a spec without one reads
+#: as a proof saved without the mark.
+AZIMUT_MARK = {"anchor": "br", "show": "both", "size": 28}
+
 
 def caption_for(label: str, at: int, total: int, numbered: bool = True) -> str:
     """A panel's caption. Numbered, because a figure's text refers to panel 2."""
@@ -82,8 +87,9 @@ def spec(
     ``{"src", "label", "natural", "lat", "lon"}``. Everything the composer can
     decide for itself is left out, so a figure opens as a plain composition
     rather than one frozen into whatever this module thought a figure should
-    look like — the one exception being the footer, which states the figure's
-    own provenance and is the reason it is worth pressing one button for.
+    look like — the exceptions being the footer, which states the figure's
+    own provenance and is the reason it is worth pressing one button for, and
+    the Azimut mark, which a missing key would read as turned off.
     """
     across = max(1, min(int(per_row), MAX_PER_ROW))
     total = len(panels)
@@ -113,4 +119,6 @@ def spec(
         # Said once, in the credit line. The composer's own coordinate footer
         # stays off so the figure does not print the point twice.
         "footer": footer,
+        # on, as on any new proof, until the analyst turns it off
+        "azimutMark": dict(AZIMUT_MARK),
     }

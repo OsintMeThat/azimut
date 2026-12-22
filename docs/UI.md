@@ -6105,8 +6105,9 @@ slide before them. Pressing the bookmark again clears it, and so does deleting t
 template; an id whose template is gone reads as none, without a word. It is a setting
 (`proof_template`), so the Settings backup carries it.
 
-**The Azimut mark** is a switch in the template's and the proof's Signature, off by
-default. Under it, **Shows** offers three buttons, each drawn as what it puts on the
+**The Azimut mark** is a switch in the template's and the proof's Signature, on for a
+new proof, a new template and a figure until it is turned off. A proof or a template
+saved without it keeps none, and a template without it lays none. Under it, **Shows** offers three buttons, each drawn as what it puts on the
 page with the app's own logo and wordmark: the logo and the name (the default), the logo
 alone, or the name alone, set like type of the mark's size so its capitals match a
 handle's beside it. It takes the

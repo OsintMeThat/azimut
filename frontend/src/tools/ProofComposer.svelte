@@ -264,7 +264,7 @@
     panelDirection: 'horizontal', // preferred arrangement for the first two panels
     signature: null, // null → unsigned; else { anchor, dx, dy, scale, opacity }
     signatureText: null, // null → none; else a Settings-handle slot over the panels
-    azimutMark: null, // null → none; else the Azimut mark beside the signature (lib/proofMark.js)
+    azimutMark: newAzimutMark(), // a new proof carries the Azimut mark; null → none (lib/proofMark.js)
     watermarks: [], // words or the logo over the page, as many as wanted (lib/proofWatermark.js)
     palette: [...ANNO_COLORS], // ordered drawing colours, most preferred first
   });
@@ -2128,7 +2128,8 @@
     proof.panelDirection = 'horizontal';
     proof.signature = null;
     proof.signatureText = null;
-    proof.azimutMark = null;
+    // on for a new proof, until it is turned off; a saved proof reads its own back
+    proof.azimutMark = newAzimutMark();
     proof.watermarks = [];
     proof.palette = [...ANNO_COLORS];
     color = proof.palette[0];

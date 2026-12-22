@@ -63,6 +63,8 @@ The details follow, by what you do with them.
   and follows the inset when you move it. A blur drawn there hides the detail itself.
 - **Line ends** gives an arrow, a line or a curve another head and tail: plain, filled
   arrow, open arrow, dot or bar.
+- A new proof, a new template and a figure now carry the Azimut mark. One press on
+  **Azimut mark** in Style takes it off, and proofs already saved keep what they had.
 - The Azimut mark can be dragged anywhere on a proof, and its **Outline** made stronger
   for a pale picture.
 - What you draw over a zoom inset is still there when you open the proof again. 0.3.4

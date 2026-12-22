@@ -2,9 +2,9 @@
  * The Azimut mark a proof can carry beside its signature, in a corner of the page:
  * the logo (the north arrow) and the name after it, the logo alone, or the name alone.
  *
- * Off unless asked. A proof saved before it existed has no `azimutMark` and draws
- * as it always did. It is part of the look, so a template carries it and a new
- * slide keeps it, like the logo and the handle.
+ * On for a new proof and a new template until it is turned off. A proof saved without
+ * one has no `azimutMark` and draws as it always did. It is part of the look, so a
+ * template carries it and a new slide keeps it, like the logo and the handle.
  *
  * It takes its corner and steps inward past whatever already sits there (the logo,
  * the handle), so turning it on never covers the analyst's own signature. In a
