@@ -94,6 +94,8 @@ The details follow, by what you do with them.
 - [Scout](https://osintmethat.com/azimut/#scout) is a free plugin you download separately. It
   reads the case, checks a place, drafts a proof and teaches the tools, on your own
   Claude or ChatGPT subscription. What it adds is marked, with an Undo.
+- A plugin can sit beside any web page, in a tab next to the note in the extension's side
+  panel, in Chrome and Firefox. The full Scout does.
 - What a program or a plugin writes in a case shows in the open tab without a reload, in
   the note you have open too.
 - Programs driving the local API: every route of 0.3.4 answers as before.
