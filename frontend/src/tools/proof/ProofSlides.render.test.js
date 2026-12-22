@@ -238,6 +238,18 @@ describe('a tile\'s menu', () => {
     expect(tile('proof:Market').getAttribute('aria-keyshortcuts')).toBe('Shift+F10');
   });
 
+  it('gives a right-click its menu however soon it follows the keys', async () => {
+    show();
+    tile('proof:Market').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    await tick();
+    flushSync();
+    const other = tile('proof:Road bridge').parentElement;
+    other.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    other.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }));
+    flushSync();
+    expect(document.body.querySelector('.float-menu').getAttribute('aria-label')).toBe('Road bridge');
+  });
+
   it('renames a proof with its name held in the menu', async () => {
     const calls = show();
     open('proof:Road bridge');
