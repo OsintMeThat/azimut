@@ -172,11 +172,11 @@ const redrawn = () => api.put.mock.calls.filter(([path]) => path.endsWith('/proo
 
 it('draws the saved picture again when a program changed the page', async () => {
   api.put.mockClear();
-  Object.assign(server.spec, { description: 'What Scout wrote', updated_at: '2026-12-22T10:05:00Z', picture_behind: true });
+  Object.assign(server.spec, { description: 'What Scout wrote', updated_at: '2026-12-22T10:05:00Z', picture_behind: 'c1' });
   await changed();
   await settle();
   expect(redrawn()).toHaveLength(1);
-  expect(redrawn()[0][1].updated_at).toBe('2026-12-22T10:05:00Z');
+  expect(redrawn()[0][1].behind).toBe('c1');
   // the picture's own write is no change to show
   delete server.spec.picture_behind;
   await changed();
@@ -186,7 +186,7 @@ it('draws the saved picture again when a program changed the page', async () => 
 it('draws it on opening a proof changed while it was closed, and only then', async () => {
   api.put.mockClear();
   unmount(app);
-  server.spec.picture_behind = true;
+  server.spec.picture_behind = 'c1';
   app = mount(ProofComposer, { target });
   await settle();
   uiState.openProof = 'Ridge';

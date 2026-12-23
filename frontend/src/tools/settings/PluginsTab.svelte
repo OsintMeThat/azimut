@@ -37,6 +37,14 @@
     syncPlugins();
   });
 
+  // a newer version installed since the check is no longer one to mark
+  $effect(() => {
+    const app = updatesState.app;
+    const left = (app?.plugins ?? []).filter((one) =>
+      pluginsState.list.some((plugin) => plugin.id === one.id && plugin.version === one.current));
+    if (pluginsState.list.length && left.length < (app?.plugins ?? []).length) updatesState.app = { ...app, plugins: left };
+  });
+
   function choose(event) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';

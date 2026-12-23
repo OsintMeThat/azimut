@@ -22,6 +22,7 @@ import hashlib
 import json
 import re
 import struct
+import uuid
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,11 +113,11 @@ class ProofIn(BaseModel):
 
 
 class PictureIn(BaseModel):
-    """A saved proof's picture drawn again: the page as it reads now, and the version of
-    the spec it was drawn from."""
+    """A saved proof's picture drawn again: the page as it reads now, and the change it
+    answers, as the spec named it in ``picture_behind``."""
 
     png_base64: str = Field(min_length=1)
-    updated_at: str = Field(max_length=64)
+    behind: str = Field(min_length=1, max_length=64)
 
 
 class SceneIn(BaseModel):
@@ -295,13 +296,17 @@ _NOT_DRAWN = frozenset({
 })
 
 
-def _picture_behind(before: dict[str, Any], after: dict[str, Any]) -> bool:
-    """Whether a save that brings no picture leaves the exported one older than the page: a
-    program changed what it shows. It stays so until Geo Proof draws it again."""
+def _picture_behind(before: dict[str, Any], after: dict[str, Any]) -> str | None:
+    """The name of the change that leaves the exported picture older than the page, when a save
+    brings none: a program changed what the page shows. Another change takes another name, so a
+    picture drawn before it is refused, and it stays until Geo Proof draws the page again."""
     def drawn(spec: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in spec.items() if key not in _NOT_DRAWN and value is not None}
 
-    return before.get("picture_behind") is True or drawn(before) != drawn(after)
+    if drawn(before) != drawn(after):
+        return uuid.uuid4().hex
+    held = before.get("picture_behind")
+    return held if isinstance(held, str) and held else None
 
 
 def _stored_spec(path: Path) -> dict[str, Any]:
@@ -506,7 +511,7 @@ def list_proofs(case_id: str) -> list[dict[str, Any]]:
                 "place": satellite_engine.place_words(lookup.place(points[0]["lat"], points[0]["lon"])) if points else "",
                 "png": layout.proof_export_rel(png.stem) if png.exists() else None,
                 # a program changed the page since its picture was drawn
-                "picture_behind": spec.get("picture_behind") is True,
+                "picture_behind": bool(spec.get("picture_behind")),
                 "thumb": thumb,
                 "spec_path": layout.proof_spec_rel(spec_path.stem),
             }
@@ -610,18 +615,21 @@ def redraw_proof_png(case_id: str, name: str, body: PictureIn) -> dict[str, str 
         spec_path = case.resolve_inside(layout.proof_spec_rel(name))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="proof not found") from exc
-    spec = _stored_spec(spec_path)
-    if spec.get("azimut_proof") != 1:
-        raise HTTPException(status_code=404, detail="proof not found")
-    if spec.get("updated_at") != body.updated_at:
-        raise HTTPException(status_code=409, detail="the proof changed since this picture was drawn")
-    png = with_credits(_decode_png(body.png_base64), imagery_credits(spec))
+    decoded = _decode_png(body.png_base64)
     png_rel = layout.proof_export_rel(name)
-    case.resolve_inside(png_rel).write_bytes(png)
-    thumb = _proof_thumb(case, name, png)
-    spec["thumb"] = thumb
-    spec.pop("picture_behind", None)
-    _write_spec(spec_path, spec)
+    # read, compared and written as one step: a save of the analyst's is never written over
+    with case.lock:
+        spec = _stored_spec(spec_path)
+        if spec.get("azimut_proof") != 1:
+            raise HTTPException(status_code=404, detail="proof not found")
+        if spec.get("picture_behind") != body.behind:
+            raise HTTPException(status_code=409, detail="the proof changed since this picture was drawn")
+        png = with_credits(decoded, imagery_credits(spec))
+        case.resolve_inside(png_rel).write_bytes(png)
+        thumb = _proof_thumb(case, name, png)
+        spec["thumb"] = thumb
+        spec.pop("picture_behind", None)
+        _write_spec(spec_path, spec)
     entity = case.find_entity(attr="spec", value=layout.proof_spec_rel(name))
     if entity:
         case.update_entity(entity["id"], {"attrs": {"path": png_rel, **({"thumb": thumb} if thumb else {})}})
@@ -755,45 +763,48 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         if own is not None:
             png_bytes = own
 
-    # the export lands first: its thumbnail is recorded in the spec written below
-    png_rel = thumb_rel = None
-    if png_bytes is not None:
-        case.resolve_inside(layout.proof_export_rel(name)).write_bytes(png_bytes)
-        png_rel = layout.proof_export_rel(name)
-        thumb_rel = _proof_thumb(case, name, png_bytes)
-    elif renamed and case.resolve_inside(layout.proof_export_rel(name)).exists():
-        png_rel = layout.proof_export_rel(name)
-        thumb_rel = _proof_thumb(case, name)
+    # One at a time with a picture drawn again (`redraw_proof_png`), which writes the same files.
+    with case.lock:
+        # the export lands first: its thumbnail is recorded in the spec written below
+        png_rel = thumb_rel = None
+        if png_bytes is not None:
+            case.resolve_inside(layout.proof_export_rel(name)).write_bytes(png_bytes)
+            png_rel = layout.proof_export_rel(name)
+            thumb_rel = _proof_thumb(case, name, png_bytes)
+        elif renamed and case.resolve_inside(layout.proof_export_rel(name)).exists():
+            png_rel = layout.proof_export_rel(name)
+            thumb_rel = _proof_thumb(case, name)
 
-    spec = dict(body.spec)
-    spec["azimut_proof"] = 1
-    spec["title"] = name
-    if published is not None:
-        spec["published"] = published
-    spec["when"] = when or None
-    # The pick, not the answer: left empty, the zone follows the point each save.
-    spec["whenZone"] = _chosen_zone(body.spec)
-    spec.pop("whenZoneStated", None)
-    spec["description"] = description or None
-    spec.setdefault("created_at", read_created_at(spec_path) or _now())
-    # Where in its video the proof happens is stated through its own route
-    # (`state_proof_scene`), so a save that does not name it keeps the one on disk:
-    # the composer, the sheet and an import write the rest of the proof and never
-    # this. One that does name it is read into its one shape.
-    scene = scene_engine.read_scene(body.spec["scene"] if "scene" in body.spec else _stored_scene(spec_path))
-    if scene is None:
-        spec.pop("scene", None)
-    else:
-        spec["scene"] = scene
-    spec["updated_at"] = _now()
-    if png_rel:
-        spec["thumb"] = thumb_rel
-    spec.pop("picture_behind", None)
-    if png_bytes is None and case.resolve_inside(layout.proof_export_rel(name)).is_file() \
-            and _picture_behind(_stored_spec(spec_path), spec):
-        spec["picture_behind"] = True
+        spec = dict(body.spec)
+        spec["azimut_proof"] = 1
+        spec["title"] = name
+        if published is not None:
+            spec["published"] = published
+        spec["when"] = when or None
+        # The pick, not the answer: left empty, the zone follows the point each save.
+        spec["whenZone"] = _chosen_zone(body.spec)
+        spec.pop("whenZoneStated", None)
+        spec["description"] = description or None
+        spec.setdefault("created_at", read_created_at(spec_path) or _now())
+        # Where in its video the proof happens is stated through its own route
+        # (`state_proof_scene`), so a save that does not name it keeps the one on disk:
+        # the composer, the sheet and an import write the rest of the proof and never
+        # this. One that does name it is read into its one shape.
+        scene = scene_engine.read_scene(body.spec["scene"] if "scene" in body.spec else _stored_scene(spec_path))
+        if scene is None:
+            spec.pop("scene", None)
+        else:
+            spec["scene"] = scene
+        spec["updated_at"] = _now()
+        if png_rel:
+            spec["thumb"] = thumb_rel
+        spec.pop("picture_behind", None)
+        if png_bytes is None and case.resolve_inside(layout.proof_export_rel(name)).is_file():
+            behind = _picture_behind(_stored_spec(spec_path), spec)
+            if behind:
+                spec["picture_behind"] = behind
 
-    _write_spec(spec_path, spec)
+        _write_spec(spec_path, spec)
 
     # The spec is the truth about which pasted images the proof shows, so its
     # folder is reconciled against what we just wrote.

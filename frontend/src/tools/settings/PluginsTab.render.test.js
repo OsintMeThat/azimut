@@ -219,4 +219,5 @@ it('says a newer version is out until it is installed', async () => {
   pluginsState.list = [mocks.plugin('hello', { version: '0.2.0', enabled: true, loaded: true })];
   await settle();
   expect(rows()[0].textContent).not.toContain('is out');
+  expect(updatesState.app.plugins).toEqual([]);
 });

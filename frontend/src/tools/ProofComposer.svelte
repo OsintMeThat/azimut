@@ -273,12 +273,13 @@
   // The app-wide logo, read again whenever Settings saves a new one; null disables
   // the control. The canvas redraws when it lands.
   let sigImg = $state(null);
+  let sigAsked = false; // whether the logo was read, found or not
   $effect(() => {
     const url = myLogoUrl();
     let live = true;
     loadImage(url).then(
-      (picture) => { if (live) sigImg = picture; },
-      () => { if (live) sigImg = null; }, // no saved logo
+      (picture) => { if (live) { sigImg = picture; sigAsked = true; } },
+      () => { if (live) { sigImg = null; sigAsked = true; } }, // no saved logo
     );
     return () => { live = false; };
   });
@@ -1974,15 +1975,23 @@
     if (!saved?.picture_behind || !name || !caseId) return;
     pictureBehind = true;
     await fontReady;
-    await tick();
     const still = () => run === openRun && savedName === name && caseState.current?.id === caseId && !dirty;
+    // what the page draws and reads apart: the logo, and the times on the panels of a video
+    for (let tries = 0; still() && (!sigAsked || (proof.sceneBadge && !badges.size)); tries += 1) {
+      if (tries === 25) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await tick();
     if (!still() || inHand() || !stage) return;
-    // a panel whose file did not load would be drawn as a hole over a picture that has it
-    if (proof.panels.some((p) => !imgCache.has(p.src))) return;
+    // a picture whose file did not load would leave a hole over one that has it
+    if ((saved.panels ?? []).some((p) => !imgCache.has(p.src))
+      || [...(saved.pastes ?? []), ...(saved.published ?? [])].some((p) => !pasteAssets.has(p.asset))) return;
     try {
+      // the canvas is drawn a frame later than its state: it is drawn now, then read
+      rebuild();
       const picture = exportPng().split(',')[1];
       const done = await api.put(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}/picture`, {
-        png_base64: picture, updated_at: saved.updated_at,
+        png_base64: picture, behind: saved.picture_behind,
       });
       if (!still()) return;
       pictureBehind = false;

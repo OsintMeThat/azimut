@@ -2316,9 +2316,9 @@ def test_the_picture_is_drawn_again_and_nothing_else_moves(client):
     client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
     before = client.get(f"/api/cases/{cid}/proofs/Quay").json()
     route = f"/api/cases/{cid}/proofs/Quay/picture"
-    stale = client.put(route, json={"png_base64": _big_png_b64(), "updated_at": "2020-01-01T00:00:00Z"})
+    stale = client.put(route, json={"png_base64": _big_png_b64(), "behind": "0" * 32})
     assert stale.status_code == 409 and _row(client, cid)["picture_behind"] is True
-    drawn = client.put(route, json={"png_base64": _big_png_b64(), "updated_at": before["updated_at"]})
+    drawn = client.put(route, json={"png_base64": _big_png_b64(), "behind": before["picture_behind"]})
     assert drawn.status_code == 200, drawn.text
     after = client.get(f"/api/cases/{cid}/proofs/Quay").json()
     aside = {"picture_behind", "thumb"}
@@ -2332,7 +2332,52 @@ def test_the_picture_is_drawn_again_and_nothing_else_moves(client):
 def test_a_picture_goes_only_on_a_proof_and_only_as_a_png(client):
     cid = client.post("/api/cases", json={"name": "Refused"}).json()["id"]
     spec = _drawn(client, cid)
-    body = {"png_base64": _png_b64(), "updated_at": spec["updated_at"]}
+    spec["notes"] = {"#fff": "Old road"}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
+    spec = client.get(f"/api/cases/{cid}/proofs/Quay").json()
+    body = {"png_base64": _png_b64(), "behind": spec["picture_behind"]}
     assert client.put(f"/api/cases/{cid}/proofs/Nowhere/picture", json=body).status_code == 404
     assert client.put(f"/api/cases/{cid}/proofs/..%2F..%2Fcase/picture", json=body).status_code in (404, 405)
     assert client.put(f"/api/cases/{cid}/proofs/Quay/picture", json={**body, "png_base64": "@@"}).status_code == 422
+
+
+def test_two_changes_in_a_second_never_share_a_picture(client):
+    cid = client.post("/api/cases", json={"name": "Twice"}).json()["id"]
+    spec = _drawn(client, cid)
+    names = []
+    for words in ("One", "Two"):
+        spec["notes"] = {"#fff": words}
+        client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
+        names.append(client.get(f"/api/cases/{cid}/proofs/Quay").json()["picture_behind"])
+    assert names[0] != names[1]
+    late = client.put(f"/api/cases/{cid}/proofs/Quay/picture", json={"png_base64": _png_b64(), "behind": names[0]})
+    assert late.status_code == 409
+
+
+def test_a_save_during_a_redraw_waits_and_stays(client, monkeypatch):
+    import threading
+
+    from azimut.api import proofs as proofs_api
+
+    cid = client.post("/api/cases", json={"name": "Raced"}).json()["id"]
+    spec = _drawn(client, cid)
+    spec["notes"] = {"#fff": "Scout"}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
+    behind = client.get(f"/api/cases/{cid}/proofs/Quay").json()["picture_behind"]
+    real, saves = proofs_api._proof_thumb, []
+
+    def thumb(case, name, data=None):
+        if not saves:
+            mine = {**spec, "notes": {"#fff": "Mine"}}
+            save = threading.Thread(target=lambda: client.post(
+                f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": mine, "png_base64": _png_b64()}))
+            saves.append(save)
+            save.start()
+            save.join(0.5)
+        return real(case, name, data)
+
+    monkeypatch.setattr(proofs_api, "_proof_thumb", thumb)
+    client.put(f"/api/cases/{cid}/proofs/Quay/picture", json={"png_base64": _big_png_b64(), "behind": behind})
+    saves[0].join(20)
+    after = client.get(f"/api/cases/{cid}/proofs/Quay").json()
+    assert after["notes"] == {"#fff": "Mine"} and "picture_behind" not in after

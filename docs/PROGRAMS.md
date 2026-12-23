@@ -24,8 +24,8 @@ and no case state. A download (`POST .../media/download`) says so again when its
 filed the file.
 
 A program that changes what a proof shows (`POST .../proofs` without `png_base64`) leaves its
-exported picture as it was, and the proof says `picture_behind: true` in the list and in its
-spec. Geo Proof draws the picture again when it opens that proof, or at once when it is the
+exported picture as it was, and the list says `picture_behind: true`; its spec names the
+change there. Geo Proof draws the picture again when it opens that proof, or at once when it is the
 one open, and the flag goes.
 
 ## Features in `/api/health`
