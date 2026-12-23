@@ -16,9 +16,12 @@
   import Icon from '../../components/Icon.svelte';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import { api } from '../../lib/api.js';
-  import { toast } from '../../lib/state.svelte.js';
+  import { toast, updatesState } from '../../lib/state.svelte.js';
   import { pluginsState, syncPlugins } from '../../lib/plugins/host.svelte.js';
-  import { INSTALL_WARNING, PLUGIN_HELP as HELP } from '../../lib/pluginHelp.js';
+  import { INSTALL_WARNING, NEWER_HOW, PLUGIN_HELP as HELP } from '../../lib/pluginHelp.js';
+
+  /** The newer version the startup check found, by plugin id. One installed since is not behind. */
+  const newer = $derived(new Map((updatesState.app?.plugins ?? []).map((one) => [one.id, one])));
 
   let picker = $state();
   /** The zip an install asks about. */
@@ -116,6 +119,7 @@
     <ul class="plugins">
       {#each pluginsState.list as plugin (plugin.id)}
         {@const failed = pluginsState.failed[plugin.id]}
+        {@const next = newer.get(plugin.id)}
         <li class="row" aria-label={`Plugin ${plugin.name}`}>
           <div class="row-label">
             <span class="named">
@@ -124,6 +128,13 @@
               {#if plugin.source === 'pip'}<span class="source" title={HELP.pip}>pip</span>{/if}
             </span>
             {#if plugin.description}<span class="row-hint">{plugin.description}</span>{/if}
+            {#if next && next.current === plugin.version}
+              <span class="status next">
+                {next.latest} is out.
+                {#if next.url}<a href={next.url} title={HELP.page} target="_blank" rel="noreferrer">Its page</a>{/if}
+                {NEWER_HOW}
+              </span>
+            {/if}
             {#if plugin.status}<span class="status">{plugin.status}</span>{/if}
             {#if plugin.error}
               <span class="status problem"><Icon name="alert" size={12} /> Not loaded: {plugin.error}</span>
@@ -206,6 +217,7 @@
   .source { padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text-3); font-size: var(--fs-xs); }
   .status { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-xs); }
   .status.problem { color: var(--danger); }
+  .status.next { flex-wrap: wrap; color: var(--text-1); }
   .actions { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
   .switch { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-sm); cursor: pointer; }
 </style>

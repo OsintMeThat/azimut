@@ -202,7 +202,7 @@ def test_update_endpoint_without_check_touches_no_network(client, monkeypatch):
     body = client.get("/api/settings/update").json()
     install = body.pop("install")
     self_update = body.pop("self_update")
-    assert body == {"current": __version__, "latest": None, "update_available": False}
+    assert body == {"current": __version__, "latest": None, "update_available": False, "plugins": []}
     assert self_update["supported"] is False  # a pip install has no binary to swap
     assert install["kind"] == "package"  # the test run is not a frozen binary
     assert install["workspace"] == str(config.workspace_root())
@@ -363,3 +363,77 @@ def test_the_names_installed_copies_look_for_stay_put():
         ("windows", "x86_64"): "Azimut.exe",
         ("macos", "arm64"): "azimut-macos-arm64",
     }
+
+
+# -- the project's own plugins ----------------------------------------------------------
+
+
+PUBLISHED = {"scout": {"version": "0.16.0", "url": "https://osintmethat.com/azimut/"}}
+
+
+def test_an_installed_plugin_hears_of_its_newer_version(monkeypatch):
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append((url, kwargs["headers"]))
+        return FakeResponse(PUBLISHED)
+
+    monkeypatch.setattr(updates.httpx, "get", get)
+    assert updates.check_plugins({"scout": "0.13.5", "someone-elses": "1.0.0"}) == [
+        {"id": "scout", "current": "0.13.5", "latest": "0.16.0", "url": "https://osintmethat.com/azimut/"},
+    ]
+    ((url, headers),) = asked
+    # the same host as the release check, and nothing of what is installed in the request
+    assert url == "https://api.github.com/repos/OsintMeThat/azimut/contents/packaging/plugins.json"
+    assert headers["User-Agent"] == "azimut" and "scout" not in url and "someone" not in str(headers)
+    assert updates.check_plugins({"scout": "0.16.0"}) == [] == updates.check_plugins({"scout": "0.17.0"})
+
+
+def test_without_a_plugin_nothing_more_is_asked(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("no plugin, no request")
+
+    monkeypatch.setattr(updates.httpx, "get", boom)
+    assert updates.check_plugins({}) == []
+
+
+@pytest.mark.parametrize("published", [
+    None, [], "x", {"scout": "0.16.0"}, {"scout": {}}, {"scout": {"version": 3}}, {"scout": {"version": "9" * 60}},
+])
+def test_a_list_that_reads_wrong_says_nothing(monkeypatch, published):
+    monkeypatch.setattr(updates.httpx, "get", lambda *a, **k: FakeResponse(published))
+    found = updates.check_plugins({"scout": "3.0.1"})
+    assert found == []
+
+
+def test_a_plugins_page_is_on_the_projects_site_alone(monkeypatch):
+    monkeypatch.setattr(updates.httpx, "get", lambda *a, **k: FakeResponse(
+        {"scout": {"version": "1.0.0", "url": "https://osintmethat.com.example.org/"}}))
+    assert updates.check_plugins({"scout": "0.1.0"})[0]["url"] == ""
+
+
+def test_a_plugin_list_that_cannot_be_reached_never_breaks_the_check(client, monkeypatch):
+    from azimut import plugins
+
+    def get(url, **kwargs):
+        if "contents" in url:
+            raise httpx.ConnectError("offline")
+        return FakeResponse({"tag_name": "v9.9.9"})
+
+    monkeypatch.setattr(updates.httpx, "get", get)
+    monkeypatch.setattr(plugins, "installed_versions", lambda: {"scout": "0.13.5"})
+    body = client.get("/api/settings/update?check=true").json()
+    assert body["update_available"] is True and body["plugins"] == []
+
+
+def test_the_published_list_is_one_azimut_reads():
+    """packaging/plugins.json, which every installed copy reads from the repository's main branch."""
+    import json
+
+    from azimut import plugins
+
+    published = json.loads((Path(__file__).parent.parent / "packaging" / "plugins.json").read_text(encoding="utf-8"))
+    assert published
+    for plugin_id, entry in published.items():
+        assert plugins.valid_id(plugin_id) and plugins.VERSION_PATTERN.match(entry["version"])
+        assert entry["url"].startswith(updates.PLUGIN_SITE)

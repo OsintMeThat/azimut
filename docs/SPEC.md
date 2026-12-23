@@ -696,7 +696,8 @@ stops making sense.
   rather than queued. Two things reach out on mount and no
   others. The startup update check: opt-out, and read-only against GitHub's
   releases feed plus PyPI's JSON for the two downloaders, both governed by the
-  same switch. With Download new versions automatically ticked (off by default, and
+  same switch; with a plugin installed, GitHub also answers `packaging/plugins.json`,
+  the newest version of the project's own plugins, compared here. With Download new versions automatically ticked (off by default, and
   greyed while that switch is off), a newer release's signed manifest and this system's
   binary follow from GitHub's release downloads; nothing installs until the analyst
   presses Install and restart. And the home page's map of the case, which fetches basemap tiles

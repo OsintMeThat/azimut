@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('../../lib/api.js', () => ({ api: mocks.api }));
 
 const { default: PluginsTab } = await import('./PluginsTab.svelte');
-const { uiState } = await import('../../lib/state.svelte.js');
+const { uiState, updatesState } = await import('../../lib/state.svelte.js');
 const { pluginsState } = await import('../../lib/plugins/host.svelte.js');
 const { INSTALL_WARNING } = await import('../../lib/pluginHelp.js');
 
@@ -48,6 +48,7 @@ afterEach(() => {
   held = null;
   document.body.innerHTML = '';
   mocks.state.plugins = [];
+  updatesState.app = null;
   uiState.toasts.splice(0);
   vi.clearAllMocks();
 });
@@ -208,4 +209,14 @@ it('asks before removing a plugin, saying what it saved stays', async () => {
   await press('Remove');
   expect(mocks.api.del).toHaveBeenCalledWith('/api/plugins/hello');
   expect(document.body.textContent).toContain('No plugins installed.');
+});
+
+it('says a newer version is out until it is installed', async () => {
+  updatesState.app = { plugins: [{ id: 'hello', current: '0.1.0', latest: '0.2.0', url: 'https://osintmethat.com/azimut/' }] };
+  await show([mocks.plugin('hello', { enabled: true, loaded: true })]);
+  expect(rows()[0].textContent).toContain('0.2.0 is out.');
+  expect(rows()[0].querySelector('a').href).toBe('https://osintmethat.com/azimut/');
+  pluginsState.list = [mocks.plugin('hello', { version: '0.2.0', enabled: true, loaded: true })];
+  await settle();
+  expect(rows()[0].textContent).not.toContain('is out');
 });
