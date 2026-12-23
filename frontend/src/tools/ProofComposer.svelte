@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import PutInNote from '../components/PutInNote.svelte';
   import { proofOffer } from './proof/proofNote.js';
@@ -1961,6 +1961,36 @@
     if (inHand() || (dirty && !over)) return rereadSoon(1000);
     layAgain(spec);
     held = { name, shown };
+    void redrawPicture(saved);
+  }
+
+  /**
+   * The saved picture of a proof a program changed, drawn again once its page is laid: what
+   * Media, a post and an export show follows, and nothing else of the proof is written. Left
+   * for the next save when the page is in hand, or changed meanwhile.
+   */
+  async function redrawPicture(saved) {
+    const name = savedName, caseId = caseState.current?.id, run = openRun;
+    if (!saved?.picture_behind || !name || !caseId) return;
+    pictureBehind = true;
+    await fontReady;
+    await tick();
+    const still = () => run === openRun && savedName === name && caseState.current?.id === caseId && !dirty;
+    if (!still() || inHand() || !stage) return;
+    // a panel whose file did not load would be drawn as a hole over a picture that has it
+    if (proof.panels.some((p) => !imgCache.has(p.src))) return;
+    try {
+      const picture = exportPng().split(',')[1];
+      const done = await api.put(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}/picture`, {
+        png_base64: picture, updated_at: saved.updated_at,
+      });
+      if (!still()) return;
+      pictureBehind = false;
+      savedThumb = { name, thumb: done?.thumb ?? null };
+      await reloadCase();
+    } catch {
+      /* changed again, or a case that only reads: the next save draws it */
+    }
   }
 
   /** The pictures a version of the proof lays out that this page does not hold yet. */
@@ -7783,6 +7813,7 @@
     savedSnapshot = docSnapshot();
     anchorHistory();
     requestAnimationFrame(fit);
+    void redrawPicture(saved);
   }
 
   const selectedShapes = $derived(proof.shapes.filter((s) => selectedIds.includes(s.id)));

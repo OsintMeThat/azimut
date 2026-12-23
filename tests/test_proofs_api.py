@@ -2262,3 +2262,77 @@ def test_the_list_gives_what_a_proof_with_no_name_is_labelled_by(client):
     proof = [e for e in graph_read.entities(cid) if e["label"] == "Proof 1"][0]
     client.patch(f"/api/cases/{cid}/entities/{proof['id']}", json={"attrs": {"when": ""}})
     assert {row["name"]: row for row in client.get(f"/api/cases/{cid}/proofs").json()}["Proof 1"]["when"] is None
+
+
+# -- a program changes a proof whose picture is drawn ---------------------------------------
+
+
+def _drawn(client, cid, title="Quay", **spec):
+    saved = client.post(f"/api/cases/{cid}/proofs", json={
+        "title": title, "spec": {"panels": [], "shapes": [], "notes": {"#fff": "Road"}, **spec}, "png_base64": _png_b64(),
+    })
+    assert saved.status_code == 200, saved.text
+    return client.get(f"/api/cases/{cid}/proofs/{title}").json()
+
+
+def _row(client, cid):
+    (row,) = client.get(f"/api/cases/{cid}/proofs").json()
+    return row
+
+
+def test_a_change_without_a_picture_says_the_picture_is_behind(client):
+    cid = client.post("/api/cases", json={"name": "Behind"}).json()["id"]
+    spec = _drawn(client, cid)
+    assert _row(client, cid)["picture_behind"] is False
+    spec["notes"] = {"#fff": "Old road"}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
+    assert _row(client, cid)["picture_behind"] is True
+    # it stays so through a save that changes nothing, and a save with a picture ends it
+    again = client.get(f"/api/cases/{cid}/proofs/Quay").json()
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": again})
+    assert _row(client, cid)["picture_behind"] is True
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": again, "png_base64": _png_b64()})
+    assert _row(client, cid)["picture_behind"] is False
+
+
+def test_a_rename_alone_leaves_the_picture_good(client):
+    cid = client.post("/api/cases", json={"name": "Renamed"}).json()["id"]
+    spec = _drawn(client, cid)
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "North quay", "rename_from": "Quay", "spec": spec})
+    assert _row(client, cid)["picture_behind"] is False
+
+
+def test_a_proof_never_drawn_is_behind_nothing(client):
+    cid = client.post("/api/cases", json={"name": "Draft"}).json()["id"]
+    for words in ("One", "Two"):
+        client.post(f"/api/cases/{cid}/proofs", json={"title": "Draft", "rename_from": "Draft", "spec": {"panels": [], "shapes": [], "notes": {"#fff": words}}})
+    assert _row(client, cid)["picture_behind"] is False
+
+
+def test_the_picture_is_drawn_again_and_nothing_else_moves(client):
+    cid = client.post("/api/cases", json={"name": "Redrawn"}).json()["id"]
+    spec = _drawn(client, cid)
+    spec["notes"] = {"#fff": "Old road"}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec})
+    before = client.get(f"/api/cases/{cid}/proofs/Quay").json()
+    route = f"/api/cases/{cid}/proofs/Quay/picture"
+    stale = client.put(route, json={"png_base64": _big_png_b64(), "updated_at": "2020-01-01T00:00:00Z"})
+    assert stale.status_code == 409 and _row(client, cid)["picture_behind"] is True
+    drawn = client.put(route, json={"png_base64": _big_png_b64(), "updated_at": before["updated_at"]})
+    assert drawn.status_code == 200, drawn.text
+    after = client.get(f"/api/cases/{cid}/proofs/Quay").json()
+    aside = {"picture_behind", "thumb"}
+    assert {k: v for k, v in after.items() if k not in aside} == {k: v for k, v in before.items() if k not in aside}
+    row = _row(client, cid)
+    assert row["picture_behind"] is False and row["thumb"] == drawn.json()["thumb"] != before["thumb"]
+    held = client.get(f"/files/{cid}/{row['png']}").content
+    assert Image.open(io.BytesIO(held)).size == (2400, 1600)
+
+
+def test_a_picture_goes_only_on_a_proof_and_only_as_a_png(client):
+    cid = client.post("/api/cases", json={"name": "Refused"}).json()["id"]
+    spec = _drawn(client, cid)
+    body = {"png_base64": _png_b64(), "updated_at": spec["updated_at"]}
+    assert client.put(f"/api/cases/{cid}/proofs/Nowhere/picture", json=body).status_code == 404
+    assert client.put(f"/api/cases/{cid}/proofs/..%2F..%2Fcase/picture", json=body).status_code in (404, 405)
+    assert client.put(f"/api/cases/{cid}/proofs/Quay/picture", json={**body, "png_base64": "@@"}).status_code == 422

@@ -111,6 +111,14 @@ class ProofIn(BaseModel):
     assets: list[AssetIn] = Field(default_factory=list)
 
 
+class PictureIn(BaseModel):
+    """A saved proof's picture drawn again: the page as it reads now, and the version of
+    the spec it was drawn from."""
+
+    png_base64: str = Field(min_length=1)
+    updated_at: str = Field(max_length=64)
+
+
 class SceneIn(BaseModel):
     """When in its video a proof happens: its moments, each ``{start, end}`` with
     ``end`` null for an instant. Read by `scenes._stated_moments`, which refuses what
@@ -279,6 +287,42 @@ def _proof_thumb(case: Case, name: str, data: bytes | None = None) -> str | None
         return thumbnail_engine.generate(case, png_rel, digest, "image")
     except thumbnail_engine.ThumbnailError:
         return None  # the dialog falls back to the export itself
+
+
+#: What moves in a spec without its page moving (frontend ``proof/shownProof.js``).
+_NOT_DRAWN = frozenset({
+    "azimut_proof", "title", "scene", "created_at", "updated_at", "thumb", "whenZoneStated", "picture_behind",
+})
+
+
+def _picture_behind(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether a save that brings no picture leaves the exported one older than the page: a
+    program changed what it shows. It stays so until Geo Proof draws it again."""
+    def drawn(spec: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in spec.items() if key not in _NOT_DRAWN and value is not None}
+
+    return before.get("picture_behind") is True or drawn(before) != drawn(after)
+
+
+def _stored_spec(path: Path) -> dict[str, Any]:
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return spec if isinstance(spec, dict) else {}
+
+
+def _decode_png(data: str) -> bytes:
+    try:
+        png = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="invalid PNG payload") from exc
+    if len(png) > MAX_EXPORT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"the export must be under {MAX_EXPORT_BYTES // 1024 // 1024} MB",
+        )
+    return png
 
 
 def _decode_assets(assets: list[AssetIn]) -> dict[str, bytes]:
@@ -461,6 +505,8 @@ def list_proofs(case_id: str) -> list[dict[str, Any]]:
                 "when": when if isinstance(when, str) and when.strip() else None,
                 "place": satellite_engine.place_words(lookup.place(points[0]["lat"], points[0]["lon"])) if points else "",
                 "png": layout.proof_export_rel(png.stem) if png.exists() else None,
+                # a program changed the page since its picture was drawn
+                "picture_behind": spec.get("picture_behind") is True,
                 "thumb": thumb,
                 "spec_path": layout.proof_spec_rel(spec_path.stem),
             }
@@ -551,6 +597,35 @@ class SeriesExportIn(BaseModel):
 
     video: str = Field(min_length=1, max_length=1024)
     folder: str | None = Field(default=None, max_length=200)
+
+
+@router.put("/cases/{case_id}/proofs/{name}/picture")
+def redraw_proof_png(case_id: str, name: str, body: PictureIn) -> dict[str, str | None]:
+    """The picture of a saved proof a program changed, drawn again by the browser that shows it.
+
+    Nothing else of the proof moves. One changed again meanwhile answers 409, since the
+    picture is of the version before."""
+    case = get_case(case_id)
+    try:
+        spec_path = case.resolve_inside(layout.proof_spec_rel(name))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="proof not found") from exc
+    spec = _stored_spec(spec_path)
+    if spec.get("azimut_proof") != 1:
+        raise HTTPException(status_code=404, detail="proof not found")
+    if spec.get("updated_at") != body.updated_at:
+        raise HTTPException(status_code=409, detail="the proof changed since this picture was drawn")
+    png = with_credits(_decode_png(body.png_base64), imagery_credits(spec))
+    png_rel = layout.proof_export_rel(name)
+    case.resolve_inside(png_rel).write_bytes(png)
+    thumb = _proof_thumb(case, name, png)
+    spec["thumb"] = thumb
+    spec.pop("picture_behind", None)
+    _write_spec(spec_path, spec)
+    entity = case.find_entity(attr="spec", value=layout.proof_spec_rel(name))
+    if entity:
+        case.update_entity(entity["id"], {"attrs": {"path": png_rel, **({"thumb": thumb} if thumb else {})}})
+    return {"png": png_rel, "thumb": thumb}
 
 
 @router.post("/cases/{case_id}/proofs/series-export")
@@ -656,17 +731,8 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     # by a save that answered an error.
     png_bytes: bytes | None = None
     if body.png_base64:
-        try:
-            png_bytes = base64.b64decode(body.png_base64, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise HTTPException(status_code=422, detail="invalid PNG payload") from exc
-        if len(png_bytes) > MAX_EXPORT_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"the export must be under {MAX_EXPORT_BYTES // 1024 // 1024} MB",
-            )
         # the credits travel inside the file, wherever it is copied to
-        png_bytes = with_credits(png_bytes, credits)
+        png_bytes = with_credits(_decode_png(body.png_base64), credits)
 
     # A rename lands first, on its own: the spec, the export and the pasted images
     # move to the new name, and every post, note, thread and record naming them
@@ -722,6 +788,10 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     spec["updated_at"] = _now()
     if png_rel:
         spec["thumb"] = thumb_rel
+    spec.pop("picture_behind", None)
+    if png_bytes is None and case.resolve_inside(layout.proof_export_rel(name)).is_file() \
+            and _picture_behind(_stored_spec(spec_path), spec):
+        spec["picture_behind"] = True
 
     _write_spec(spec_path, spec)
 
