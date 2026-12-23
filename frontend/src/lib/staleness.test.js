@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { updateBadges, carryLatest } from './staleness.js';
+import { updateBadges, carryLatest, newPlugins } from './staleness.js';
 
 const scraper = (dist, extra = {}) => ({ dist, version: '1.0', ...extra });
 
@@ -12,7 +12,7 @@ describe('updateBadges', () => {
       extensionBundled: '0.2.5',
     });
     expect(badges.any).toBe(false);
-    expect(badges.tabs).toEqual({ system: false, extension: false });
+    expect(badges.tabs).toEqual({ system: false, extension: false, plugins: false });
   });
 
   it('lights nothing before the checks have run', () => {
@@ -35,7 +35,7 @@ describe('updateBadges', () => {
   it('files the extension under its own tab', () => {
     const badges = updateBadges({ extensionInstalled: '0.2.1', extensionBundled: '0.2.5' });
     expect(badges.extension).toBe(true);
-    expect(badges.tabs).toEqual({ system: false, extension: true });
+    expect(badges.tabs).toEqual({ system: false, extension: true, plugins: false });
     expect(badges.any).toBe(true);
   });
 
@@ -191,5 +191,22 @@ describe('updateBadges: the extension verdict', () => {
   it('keeps the version comparison while the probes have not answered', () => {
     const badges = updateBadges({ extensionInstalled: '0.2.1', extensionBundled: '0.3.0' });
     expect(badges.extension).toBe(true);
+  });
+});
+
+describe('a plugin with a newer version', () => {
+  const scout = { id: 'scout', current: '0.13.5', latest: '0.16.0', url: '' };
+
+  it('marks its own tab and leaves the Settings button alone', () => {
+    const badges = updateBadges({ app: { update_available: false, plugins: [scout] } });
+    expect(badges.tabs).toEqual({ system: false, extension: false, plugins: true });
+    expect(badges.any).toBe(false);
+  });
+
+  it('is spoken of once a version', () => {
+    expect(newPlugins([scout], {})).toEqual([scout]);
+    expect(newPlugins([scout], { scout: '0.16.0' })).toEqual([]);
+    expect(newPlugins([{ ...scout, latest: '0.17.0' }], { scout: '0.16.0' })).toHaveLength(1);
+    expect(newPlugins(undefined, null)).toEqual([]);
   });
 });

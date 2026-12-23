@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { offerNote, offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import PutInNote from '../components/PutInNote.svelte';
   import { proofOffer } from './proof/proofNote.js';
@@ -273,12 +273,13 @@
   // The app-wide logo, read again whenever Settings saves a new one; null disables
   // the control. The canvas redraws when it lands.
   let sigImg = $state(null);
+  let sigAsked = false; // whether the logo was read, found or not
   $effect(() => {
     const url = myLogoUrl();
     let live = true;
     loadImage(url).then(
-      (picture) => { if (live) sigImg = picture; },
-      () => { if (live) sigImg = null; }, // no saved logo
+      (picture) => { if (live) { sigImg = picture; sigAsked = true; } },
+      () => { if (live) { sigImg = null; sigAsked = true; } }, // no saved logo
     );
     return () => { live = false; };
   });
@@ -1961,6 +1962,44 @@
     if (inHand() || (dirty && !over)) return rereadSoon(1000);
     layAgain(spec);
     held = { name, shown };
+    void redrawPicture(saved);
+  }
+
+  /**
+   * The saved picture of a proof a program changed, drawn again once its page is laid: what
+   * Media, a post and an export show follows, and nothing else of the proof is written. Left
+   * for the next save when the page is in hand, or changed meanwhile.
+   */
+  async function redrawPicture(saved) {
+    const name = savedName, caseId = caseState.current?.id, run = openRun;
+    if (!saved?.picture_behind || !name || !caseId) return;
+    pictureBehind = true;
+    await fontReady;
+    const still = () => run === openRun && savedName === name && caseState.current?.id === caseId && !dirty;
+    // what the page draws and reads apart: the logo, and the times on the panels of a video
+    for (let tries = 0; still() && (!sigAsked || (proof.sceneBadge && !badges.size)); tries += 1) {
+      if (tries === 25) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await tick();
+    if (!still() || inHand() || !stage) return;
+    // a picture whose file did not load would leave a hole over one that has it
+    if ((saved.panels ?? []).some((p) => !imgCache.has(p.src))
+      || [...(saved.pastes ?? []), ...(saved.published ?? [])].some((p) => !pasteAssets.has(p.asset))) return;
+    try {
+      // the canvas is drawn a frame later than its state: it is drawn now, then read
+      rebuild();
+      const picture = exportPng().split(',')[1];
+      const done = await api.put(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}/picture`, {
+        png_base64: picture, behind: saved.picture_behind,
+      });
+      if (!still()) return;
+      pictureBehind = false;
+      savedThumb = { name, thumb: done?.thumb ?? null };
+      await reloadCase();
+    } catch {
+      /* changed again, or a case that only reads: the next save draws it */
+    }
   }
 
   /** The pictures a version of the proof lays out that this page does not hold yet. */
@@ -7783,6 +7822,7 @@
     savedSnapshot = docSnapshot();
     anchorHistory();
     requestAnimationFrame(fit);
+    void redrawPicture(saved);
   }
 
   const selectedShapes = $derived(proof.shapes.filter((s) => selectedIds.includes(s.id)));

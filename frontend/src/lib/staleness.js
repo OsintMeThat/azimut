@@ -59,6 +59,9 @@ export function updateBadges(state, dismissedVersion = '') {
     ? behindWhatWeShip(verdict, bundled)
     : extensionOutdated(installed, bundled);
   const scrapers = (state?.scrapers ?? []).filter((s) => s?.outdated).map((s) => s.dist);
+  // A plugin's new version marks its own tab and never the Settings button: it may come by
+  // message rather than from a page, and a dot nobody can clear is one too many.
+  const plugins = state?.app?.plugins ?? [];
   return {
     app,
     // Never installed and out of date are one dot on the tab but two different
@@ -67,9 +70,10 @@ export function updateBadges(state, dismissedVersion = '') {
     extensionMissing,
     extensionOutdated: extensionOld,
     scrapers,
+    plugins,
     // Settings keeps the app and the downloaders under System; the extension
     // has a tab of its own.
-    tabs: { system: app || scrapers.length > 0, extension: extensionMissing || extensionOld },
+    tabs: { system: app || scrapers.length > 0, extension: extensionMissing || extensionOld, plugins: plugins.length > 0 },
     any: app || extensionMissing || extensionOld || scrapers.length > 0,
   };
 }
@@ -94,4 +98,14 @@ export function carryLatest(fresh, previous) {
     if (!latest) return entry;
     return { ...entry, latest, outdated: Boolean(entry.version && entry.version !== latest) };
   });
+}
+
+/**
+ * The plugins to speak of once: those whose newer version was not told on this browser yet.
+ *
+ * @param {{ id: string, latest: string }[]} plugins  GET /api/settings/update?check=true `plugins`.
+ * @param {Record<string, string>} told  The version last told of, by plugin id.
+ */
+export function newPlugins(plugins, told = {}) {
+  return (plugins ?? []).filter((plugin) => plugin?.id && plugin.latest && told?.[plugin.id] !== plugin.latest);
 }

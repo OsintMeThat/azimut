@@ -178,7 +178,9 @@ downloaders by default. When a release is out, **Download for** your system
 fetches its binary straight from the release, and Azimut then lists the steps:
 quit Azimut by closing its console window, put the new file in place of the old
 program, make it runnable as above, and open it. Settings can disable that check,
-and **Settings → System → Check for updates** runs it manually. To uninstall,
+and **Settings → System → Check for updates** runs it manually. With a plugin installed, the
+same check reads the newest versions of the project's own plugins from its GitHub repository,
+says once that one is out, and marks it in Settings → Plugins. To uninstall,
 delete the binary. Either way `~/Azimut` stays put, so cases open unchanged.
 
 Ticking **Download new versions automatically** in that pop-up (or in Settings →
