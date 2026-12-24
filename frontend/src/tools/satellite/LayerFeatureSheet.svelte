@@ -512,7 +512,7 @@
   /* each choice as wide as its word, so none is cut on a card */
   .pair .segments button:not(.short) { flex: 1 1 auto; }
   .facing { display: flex; align-items: center; gap: 4px; min-height: 22px; margin: 4px 0 0; color: var(--text-3); font-size: 10.5px; }
-  .facing input { width: 58px; height: 22px; padding: 1px 4px; border-radius: var(--r-sm); font-size: 11px; }
+  .facing input { width: 58px; height: 22px; padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); color: var(--text-1); font-size: 11px; }
   .facing .icon-act { width: 20px; height: 20px; }
   .check { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 11px; cursor: pointer; }
   .check input { margin: 0; }
@@ -525,7 +525,7 @@
   .value.quiet { color: var(--text-3); }
   select, textarea, .address { width: 100%; min-width: 0; padding: 3px 6px; font-size: var(--fs-xs); border-radius: var(--r-sm); }
   select, .address { height: 26px; }
-  textarea { resize: vertical; line-height: 1.4; }
+  textarea { resize: vertical; border: 1px solid var(--border); background: var(--bg-1); color: var(--text-1); line-height: 1.4; }
   .segments { display: flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--bg-1); }
   .segments button { flex: 1; min-width: 0; padding: 4px 2px; color: var(--text-2); font-size: 10.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .segments button + button { border-left: 1px solid var(--border); }

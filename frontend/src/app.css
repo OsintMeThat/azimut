@@ -251,6 +251,8 @@
   --timeline-activity: #a487d1;
   --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.5);
+  /* the browser's own fields, menus and scrollbars on it are dark too */
+  color-scheme: dark;
 }
 /* A quiet accent's light-theme ink would vanish on a dark surface: it keeps its dark-theme value there. */
 :root[data-theme='light'][data-accent='sand'] .dark-surface { --accent: #c8b89e; --accent-hover: #d8c8ae; --accent-soft: rgba(200, 184, 158, 0.13); }
