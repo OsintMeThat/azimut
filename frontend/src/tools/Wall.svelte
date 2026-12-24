@@ -78,7 +78,7 @@
 {:else}
   <div class="wall" data-guide="tab.wall">
     <WallBar {wall} {canvas} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
-    <div class="room">
+    <div class="room" data-wall-room>
       <Canvas {wall} oncanvas={(answers) => (canvas = answers)} />
       <WallCard {wall} {canvas} />
     </div>

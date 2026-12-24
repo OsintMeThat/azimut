@@ -222,7 +222,10 @@ export function createWall() {
 
   // -- the case -----------------------------------------------------------------------
 
-  /** Run one fact's write, read the scene again, and remember how to take it back. */
+  /**
+   * Run one act on the case, read the scene again, and remember how to take it back. `go`
+   * answers `{ value, undo, redo }`; an act of several writes is one step of Undo.
+   */
   async function act(label, go) {
     const done = await go();
     did({ label, undo: async () => { await done.undo(); await settle(); }, redo: async () => { await done.redo(); await settle(); } });
@@ -388,7 +391,7 @@ export function createWall() {
     peekDay(value) { wall.peek = value; },
     refresh, open, create, rename, copy, remove, leave, reload,
     retrySave: () => autosave.flush(),
-    edit, look, undo, redo,
+    edit, look, undo, redo, act,
     addEntity, patchEntity, tie, patchTie, untie, say, patchClaim, drop,
     pick,
     pickMany(ids) { wall.sel = null; wall.many = [...ids]; },
