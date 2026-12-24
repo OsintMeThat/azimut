@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
         }
         return answer();
       }),
+      put: vi.fn(async () => ({})),
       del: vi.fn(async (path) => {
         state.plugins = state.plugins.filter((p) => !path.endsWith(`/${p.id}`));
         return answer();
@@ -38,9 +39,9 @@ const mocks = vi.hoisted(() => {
 vi.mock('../../lib/api.js', () => ({ api: mocks.api }));
 
 const { default: PluginsTab } = await import('./PluginsTab.svelte');
-const { uiState, updatesState } = await import('../../lib/state.svelte.js');
+const { prefs, uiState, updatesState } = await import('../../lib/state.svelte.js');
 const { pluginsState } = await import('../../lib/plugins/host.svelte.js');
-const { INSTALL_WARNING } = await import('../../lib/pluginHelp.js');
+const { FULL_HOW, INSTALL_WARNING } = await import('../../lib/pluginHelp.js');
 
 let held;
 afterEach(() => {
@@ -49,6 +50,8 @@ afterEach(() => {
   document.body.innerHTML = '';
   mocks.state.plugins = [];
   updatesState.app = null;
+  pluginsState.list = [];
+  prefs.scoutBubble = true;
   uiState.toasts.splice(0);
   vi.clearAllMocks();
 });
@@ -212,7 +215,7 @@ it('asks before removing a plugin, saying what it saved stays', async () => {
 });
 
 it('says a newer version is out until it is installed', async () => {
-  updatesState.app = { plugins: [{ id: 'hello', current: '0.1.0', latest: '0.2.0', url: 'https://osintmethat.com/azimut/' }] };
+  updatesState.app = { plugins: [{ id: 'hello', current: '0.1.0', latest: '0.2.0', url: 'https://osintmethat.com/azimut/', download: true }] };
   await show([mocks.plugin('hello', { enabled: true, loaded: true })]);
   expect(rows()[0].textContent).toContain('0.2.0 is out.');
   expect(rows()[0].querySelector('a').href).toBe('https://osintmethat.com/azimut/');
@@ -220,4 +223,51 @@ it('says a newer version is out until it is installed', async () => {
   await settle();
   expect(rows()[0].textContent).not.toContain('is out');
   expect(updatesState.app.plugins).toEqual([]);
+});
+
+it('updates a plugin of the project\'s in one press', async () => {
+  updatesState.app = { plugins: [{ id: 'hello', current: '0.1.0', latest: '0.2.0', url: '', download: true }] };
+  await show([mocks.plugin('hello', { enabled: true, loaded: true })]);
+  mocks.api.post.mockResolvedValueOnce({
+    api_versions: [1], installed: 'hello', plugins: [mocks.plugin('hello', { version: '0.2.0', enabled: true, restart: true })],
+  });
+  [...rows()[0].querySelectorAll('button')].find((button) => button.textContent.trim() === 'Update').click();
+  await settle();
+  expect(mocks.api.post).toHaveBeenCalledWith('/api/plugins/hello/download');
+  expect(rows()[0].textContent).not.toContain('is out');
+  expect(uiState.toasts.map((toast) => toast.message)).toContain('Restart Azimut to load Hello 0.2.0');
+});
+
+it('says why an update did not go through', async () => {
+  updatesState.app = { plugins: [{ id: 'hello', current: '0.1.0', latest: '0.2.0', url: '', download: true }] };
+  await show([mocks.plugin('hello', { enabled: true, loaded: true })]);
+  mocks.api.post.mockRejectedValueOnce(new Error('osintmethat.com could not be reached'));
+  [...rows()[0].querySelectorAll('button')].find((button) => button.textContent.trim() === 'Update').click();
+  await settle();
+  expect(uiState.toasts.map((toast) => toast.message)).toContain('Could not update Hello: osintmethat.com could not be reached');
+  expect(rows()[0].textContent).toContain('0.2.0 is out.');
+});
+
+it('never sends the full Scout to the public one, and says where its new zip comes from', async () => {
+  updatesState.app = { plugins: [{ id: 'scout', current: '0.16.0', latest: '0.17.0', url: 'https://osintmethat.com/azimut/#scout', download: false }] };
+  await show([mocks.plugin('scout', { name: 'Scout', version: '0.16.0', enabled: true, loaded: true })]);
+  expect(rows()[0].textContent).toContain(`0.17.0 is out. ${FULL_HOW}`);
+  expect(rows()[0].querySelector('a')).toBeNull();
+  expect([...rows()[0].querySelectorAll('button')].map((button) => button.textContent.trim())).not.toContain('Update');
+});
+
+it('shows Scout\'s bubble again, and says nothing of it once Scout runs', async () => {
+  prefs.scoutBubble = false;
+  await show();
+  const box = () => document.querySelector('[aria-label="Show Scout\'s bubble"]');
+  expect(box().checked).toBe(false);
+  mocks.api.put.mockResolvedValueOnce({ scout_bubble: true });
+  box().checked = true;
+  box().dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(mocks.api.put).toHaveBeenCalledWith('/api/settings/prefs', { scout_bubble: true });
+  expect(prefs.scoutBubble).toBe(true);
+  pluginsState.list = [mocks.plugin('scout', { enabled: true, loaded: true })];
+  await settle();
+  expect(box()).toBeNull();
 });

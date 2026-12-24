@@ -185,6 +185,10 @@ describe('plugins', () => {
     expect(source).toContain("import { syncPlugins } from './lib/plugins/host.svelte.js';");
   });
 
+  it('keeps Scout\'s bubble to the tab with the tools', () => {
+    expect(source).toMatch(/\{#if !solo\}\s*<ScoutBubble \/>\s*\{\/if\}/);
+  });
+
   it('reads the open case again for what one, or any program, wrote to it, and for no other case', () => {
     for (const nudge of ['saved', 'changed']) {
       const from = source.indexOf(`onEvent('${nudge}'`);

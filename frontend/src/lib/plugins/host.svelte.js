@@ -97,9 +97,9 @@ const TOAST_KINDS = new Set(['info', 'ok', 'warn', 'danger']);
 
 /**
  * What Settings › Plugins shows: the server's list as last read, and why a plugin's UI
- * did not start, by id.
+ * did not start, by id. `read` once the server has answered: an empty list means none.
  */
-export const pluginsState = $state({ list: [], failed: {} });
+export const pluginsState = $state({ list: [], failed: {}, read: false });
 
 /** id → { id, url, module, root, host, listeners, userAt } for each plugin mounted in this
  *  tab, `userAt` when it was last told of the analyst's hand. */
@@ -404,6 +404,7 @@ async function sync({ listing, importModule = importByUrl, timeout = PLUGIN_TIME
     }
   }
   pluginsState.list = answer.plugins ?? [];
+  pluginsState.read = true;
   const wanted = new Map(pluginsState.list.filter((plugin) => plugin.loaded && plugin.ui).map((plugin) => [plugin.id, plugin]));
   // a plugin switched off, removed or replaced gets another try when it is back
   for (const [id, url] of [...refused]) {

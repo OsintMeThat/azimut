@@ -186,7 +186,14 @@ class PluginMissing(PluginError):
 
 
 class PluginExists(PluginError):
-    """An install met a plugin of the same id, and replacing it was not asked for."""
+    """An install met a plugin of the same id, and replacing it was not asked for.
+    ``plugin_id``, ``installed`` and ``offered`` say which, and the two versions."""
+
+    def __init__(self, said: str, *, plugin_id: str = "", installed: str = "", offered: str = "") -> None:
+        super().__init__(said)
+        self.plugin_id = plugin_id
+        self.installed = installed
+        self.offered = offered
 
 
 @dataclass(frozen=True)
@@ -1258,8 +1265,11 @@ def _unpack(
             raise PluginError(f"the zip could not be unpacked at {where}") from exc
 
 
-def install(file: IO[bytes], *, replace: bool = False, enable: bool = False) -> dict[str, Any]:
+def install(
+    file: IO[bytes], *, replace: bool = False, enable: bool = False, only: str | None = None
+) -> dict[str, Any]:
     """Install a plugin from a zip into ``plugins/<id>/``, and switch it on if asked.
+    ``only`` names the one id the zip may hold, for a zip fetched under that name.
 
     Every member is checked before anything is written: no absolute path, no path
     that climbs out, no link, no name one of the three systems cannot hold, within
@@ -1277,6 +1287,8 @@ def install(file: IO[bytes], *, replace: bool = False, enable: bool = False) -> 
         raise PluginError("this file is not a zip") from exc
     with archive:
         members, manifest = _read_zip(archive)
+        if only is not None and manifest.id != only:
+            raise PluginError(f"the zip holds {manifest.id}, not {only}")
         if manifest.api not in API_VERSIONS:
             raise PluginError(api_refusal(manifest.api))
         if any(item.id == manifest.id for item in _pip_plugins()):
@@ -1289,7 +1301,10 @@ def install(file: IO[bytes], *, replace: bool = False, enable: bool = False) -> 
         if target.exists() and not replace:
             installed = known.manifest if known is not None else None
             named = f"{installed.name} {installed.version}" if installed else manifest.id
-            raise PluginExists(f"{named} is installed already")
+            raise PluginExists(
+                f"{named} is installed already", plugin_id=manifest.id,
+                installed=installed.version if installed else "", offered=manifest.version,
+            )
         staging = base / f".incoming-{manifest.id}-{os.urandom(4).hex()}"
         try:
             _unpack(archive, members, staging)

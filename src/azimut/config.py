@@ -188,6 +188,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # the app is in sight, until Support is opened that session. On, so the tip stays
     # findable; the switch is there for anyone the motion distracts.
     "support_heartbeat": True,
+    # Whether Scout's bubble shows while Scout is not installed or not on: a press says
+    # what it does and installs it. Hidden from the bubble's own card, and shown again
+    # from Settings › Plugins.
+    "scout_bubble": True,
     # The handle stamped onto proofs when a proof/template enables it. Empty
     # means no account-handle slot can render.
     "signature_handle": "",

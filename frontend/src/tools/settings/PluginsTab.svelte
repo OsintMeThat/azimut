@@ -11,14 +11,20 @@
    * mounts or unmounts its UI (lib/plugins/host.svelte.js). A plugin replaced after its
    * Python ran waits for a restart, and says so. One installed with pip is removed with
    * pip. The settings backup carries none of it.
+   *
+   * A newer version the startup check found is one press for a plugin on the project's
+   * site. The full Scout is not there, and says where its new zip comes from instead: the
+   * public one would replace it. Scout's bubble (components/ScoutBubble.svelte), hidden
+   * from its own card, is shown again here.
    */
   import { onMount } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import { api } from '../../lib/api.js';
-  import { toast, updatesState } from '../../lib/state.svelte.js';
+  import { applyPrefs, prefs, toast, updatesState } from '../../lib/state.svelte.js';
   import { pluginsState, syncPlugins } from '../../lib/plugins/host.svelte.js';
-  import { INSTALL_WARNING, NEWER_HOW, PLUGIN_HELP as HELP } from '../../lib/pluginHelp.js';
+  import { FULL_HOW, INSTALL_WARNING, PLUGIN_HELP as HELP } from '../../lib/pluginHelp.js';
+  import { scoutStands } from '../../lib/scoutOffer.js';
 
   /** The newer version the startup check found, by plugin id. One installed since is not behind. */
   const newer = $derived(new Map((updatesState.app?.plugins ?? []).map((one) => [one.id, one])));
@@ -76,6 +82,30 @@
       else toast(`Could not install the plugin: ${error.message}`, 'danger', 8000);
     } finally {
       busy = '';
+    }
+  }
+
+  /** The new version from the project's site, over this one. */
+  async function update(plugin) {
+    busy = plugin.id;
+    try {
+      const answer = await api.post(`/api/plugins/${plugin.id}/download`);
+      await syncPlugins({ listing: answer });
+      report(answer.plugins.find((item) => item.id === plugin.id));
+    } catch (error) {
+      toast(`Could not update ${plugin.name}: ${error.message}`, 'danger', 8000);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function showBubble(box) {
+    const on = box.checked;
+    try {
+      applyPrefs(await api.put('/api/settings/prefs', { scout_bubble: on }));
+    } catch (error) {
+      box.checked = !on;
+      toast(`Could not save preferences: ${error.message}`, 'danger');
     }
   }
 
@@ -139,8 +169,14 @@
             {#if next && next.current === plugin.version}
               <span class="status next">
                 {next.latest} is out.
-                {#if next.url}<a href={next.url} title={HELP.page} target="_blank" rel="noreferrer">Its page</a>{/if}
-                {NEWER_HOW}
+                {#if next.download}
+                  <button class="btn btn-sm" disabled={busy === plugin.id} title={HELP.update} onclick={() => update(plugin)}>
+                    {busy === plugin.id ? 'Updating…' : 'Update'}
+                  </button>
+                  {#if next.url}<a href={next.url} title={HELP.page} target="_blank" rel="noreferrer">Its page</a>{/if}
+                {:else}
+                  {FULL_HOW}
+                {/if}
               </span>
             {/if}
             {#if plugin.status}<span class="status">{plugin.status}</span>{/if}
@@ -179,6 +215,21 @@
         </li>
       {/each}
     </ul>
+  {/if}
+  {#if pluginsState.read && scoutStands(pluginsState)}
+    <label class="row bubble-row">
+      <span class="row-label">
+        <span>Show Scout's bubble</span>
+        <span class="row-hint">Scout is the project's assistant. Its bubble says what it does and installs it.</span>
+      </span>
+      <input
+        type="checkbox"
+        checked={prefs.scoutBubble}
+        title={HELP.bubble}
+        aria-label="Show Scout's bubble"
+        onchange={(event) => showBubble(event.currentTarget)}
+      />
+    </label>
   {/if}
 </section>
 
@@ -219,6 +270,7 @@
 <style>
   .plugins { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .plugins .row { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); }
+  .bubble-row { margin-top: 12px; }
   .named { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .named b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); }
   .version { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }

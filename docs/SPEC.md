@@ -265,6 +265,7 @@ proof for publication.
 | Tool | What shipped |
 |------|--------------|
 | ✅ **Dates typed anywhere** | A day can be typed on layers, plates, filters and notes, and a calendar's heading goes straight to a month or a year. |
+| ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
 
 ---
 
@@ -310,9 +311,10 @@ supplies, since a ridge ends the day well before the flat horizon does.
 | **Quick notes** | A shortcut anywhere keeps a text, a link or an image in a pile to sort, each then turned into a person, an event, a place or a lead. |
 | **Subject page** | One page per person, unit or vehicle: pictures, other names, accounts, relations, dates, map, media and sources, with what disagrees and what is missing. |
 | **Investigation board** | One canvas read two ways: a free wall of people and cards, or an order of battle as a tree, at a chosen date, with echelons, symbols, commanders and counted equipment. |
+| **Place page** | One page per place: its imagery by date, the media, proofs and events there, what the map's layers hold around it, and what is still missing. |
+| **Sound** | A video's sound seen as a wave and a spectrum: the delay between a flash and its bang read as a distance, a shot's crack and boom, and clips of one event lined up by ear. |
 | **Search in every case** | One search over a whole case, then over all of them: where an account, a name or a place was already seen. |
 | **Quick editor on the map** | A press on a layer's feature edits its name, day, note, icon, colour, status, source and picture on its card, without opening the layer editor. |
-| **Scout's bubble** | Shown before the plugin is installed: a press says what Scout does and needs, then downloads the signed zip, checks it and switches it on. |
 | **One sky frame** | Find's skyline, Camera Resection and Sky Clock read in one azimuth and elevation frame, so the sun and moon times the relief hides split the places a matching skyline leaves tied. |
 | **Evidence Locker** | Track SHA-256, timestamps, source and notes; export `evidence.jsonl` under a hash-chained manifest, so any later edit to an exported file is detectable. |
 | **Substack and Medium copy** | Copies a note's public edition as rich text to paste into Substack or Medium, which offer an app no way in. |
@@ -856,6 +858,9 @@ stops making sense.
   checked bytes, and nothing runs until Settings › Plugins switches it on. Accepted risks:
   a signed plugin is trusted whole; Azimut being AGPL, a fork can drop the check, so the
   signature protects users and is not DRM. Details in [PROGRAMS.md](PROGRAMS.md#plugins).
+  Install Scout and Update fetch the plugin from osintmethat.com, on that press alone
+  (`officialplugins.py`): the address is in the code, the size is capped, and the same
+  signature is required.
 - **A map in a note** (`api/notemaps.py`, `engine/notes_maps.py`) fetches the same imagery
   tiles a capture does, once, on the press that puts it, to file its ground and its
   close-ups as captures of the case. The HTML page and the PDF made from the note never

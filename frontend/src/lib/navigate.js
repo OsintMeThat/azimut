@@ -468,6 +468,12 @@ export function openExtensionSettings() {
   uiState.tool = 'settings';
 }
 
+/** Open Settings on Plugins, where one is installed, switched and removed. */
+export function openPluginSettings() {
+  uiState.settingsTab = 'plugins';
+  uiState.tool = 'settings';
+}
+
 /** Open Settings on System, where an issue is reported with what the app knows. */
 export function openIssueReport() {
   uiState.settingsTab = 'system';

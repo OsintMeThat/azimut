@@ -498,12 +498,13 @@ it.
 |---|---|
 | `GET /api/plugins` | `{api_versions, plugins}`; each plugin `{id, name, version, api, description, source, enabled, loaded, error, restart, status, ui}`. `source` is `folder` or `pip`; `error` says why it is not loaded, a signature refused among them; `restart` that it was replaced after its Python ran and loads at the next start; `status` the line it says of itself (`host.on_status`) while it is loaded, else null; `ui` is its module's address while it is loaded, else null. |
 | `POST /api/plugins/install` | Multipart: `file` (a signed plugin's zip, 50 MB at most), `replace` and `enable` (`true` or `false`, both false by default). Answers the list and `installed`, the id. 409 when that id is installed and `replace` is false, 413 past the size, 422 for anything else refused, an unsigned plugin among them. |
+| `POST /api/plugins/{id}/download` | Fetches a plugin the project publishes (`scout`, the only one) from osintmethat.com, checks it as `install` does, installs it over the copy there and switches it on. Answers as `install`. 404 for any other id, 409 where the full Scout is installed, which the download would replace with the public one, 502 when the site cannot be read, 422 for a zip refused. |
 | `POST /api/plugins/{id}/enable`, `.../disable` | Loads or stops it at once, and answers the list. Enabling one whose manifest, API or signature is refused answers 422; one whose import or `register` raises is switched on and listed with the error. |
 | `DELETE /api/plugins/{id}` | Deletes a folder plugin and switches it off; its data folder stays. One installed with pip answers 422. |
 | `GET /plugins/{id}/{version}/{path}` | A file of a loaded plugin's folder as it was signed, under the version loaded, `Cache-Control: no-cache`, its type from its extension, and its signed SHA-256 as its `ETag`: `If-None-Match` with it answers 304 while the file is unchanged. Another version, hidden files, files its signature does not list and anything outside the folder answer 404, and a file changed since signing stops the plugin. |
 
 A plugin's own routes take any path under `/api/plugins/<id>/` but a `POST` to
-`enable` or `disable`, which Azimut answers. A zip holds the plugin's folder, or its files with
+`enable`, `disable` or `download`, which Azimut answers. A zip holds the plugin's folder, or its files with
 `plugin.json` at the top. It is refused whole for an absolute path, a path climbing out
 of the folder, a link, encryption, a name one of the three systems cannot hold, a
 member damaged or packed in a way `zipfile` cannot read, or more than 200 MB unpacked;

@@ -109,7 +109,7 @@ plain directory holding the whole investigation.
   geolocations in as leads to check.
 - **Plugins.** Settings › Plugins installs a plugin signed by the project's key. None
   comes with Azimut. The first, [Scout](https://osintmethat.com/azimut/#scout), is an
-  assistant on your own Claude or ChatGPT subscription.
+  assistant on your own Claude or ChatGPT subscription, one press away in its bubble.
 - Also new: Ctrl+F in a note, and new routes for
   [programs that drive Azimut](https://github.com/OsintMeThat/azimut/blob/main/docs/PROGRAMS.md).
 - A download or a followed layer is never led by a site to this computer or its
@@ -180,7 +180,7 @@ quit Azimut by closing its console window, put the new file in place of the old
 program, make it runnable as above, and open it. Settings can disable that check,
 and **Settings → System → Check for updates** runs it manually. With a plugin installed, the
 same check reads the newest versions of the project's own plugins from its GitHub repository,
-says once that one is out, and marks it in Settings → Plugins. To uninstall,
+says once that one is out, and offers it in Settings → Plugins. To uninstall,
 delete the binary. Either way `~/Azimut` stays put, so cases open unchanged.
 
 Ticking **Download new versions automatically** in that pop-up (or in Settings →
@@ -306,7 +306,12 @@ A plugin adds to Azimut on your computer: routes of its own, and a panel over th
 tools. None comes with Azimut, none runs until you switch it on, and one with a file
 changed since it was signed is refused with the reason.
 
-To install one, open **Settings → Plugins**, press **Install a plugin…**, pick its
+Scout, the project's assistant, installs from its bubble at the bottom right of the
+tools: **Install Scout** downloads it from osintmethat.com, checks its signature and
+switches it on. **Hide this bubble** takes the bubble off, and Settings → Plugins shows it
+again.
+
+To install any other, open **Settings → Plugins**, press **Install a plugin…**, pick its
 `.zip` and confirm: a plugin runs code on this computer with Azimut's own rights, and
 Azimut installs only plugins signed by its maintainer. It is on once installed, and its
 switch stops it at once. This works the same in the binaries and with `pip install`: the

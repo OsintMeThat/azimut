@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { INSTALL_WARNING, PLUGIN_HELP } from './pluginHelp.js';
+import { INSTALL_WARNING, PLUGIN_HELP, SCOUT_HELP } from './pluginHelp.js';
 
 const TAB = readFileSync(new URL('../tools/settings/PluginsTab.svelte', import.meta.url), 'utf8');
 
@@ -32,6 +32,19 @@ describe('what Settings › Plugins says on hover', () => {
     // said in the warning alone: no hover or note repeats it
     for (const text of Object.values(PLUGIN_HELP)) expect(text).not.toMatch(/sign|trust/i);
     expect(TAB.slice(TAB.indexOf('</script>'))).not.toMatch(/signed|trust/);
+  });
+});
+
+describe('what Scout\'s bubble says on hover', () => {
+  const BUBBLE = readFileSync(new URL('../components/ScoutBubble.svelte', import.meta.url), 'utf8');
+
+  it('titles every control, with no text left that none shows', () => {
+    for (const [key, text] of Object.entries(SCOUT_HELP)) {
+      expect(BUBBLE, key).toContain(`title={HELP.${key}}`);
+      expect(text, key).toMatch(/^[A-Z][^—]{5,88}[^.]$/);
+    }
+    const markup = BUBBLE.slice(BUBBLE.indexOf('</script>'), BUBBLE.indexOf('<style>'));
+    for (const control of tags(markup, /<(input|button|a)\b/g)) expect(control, control).toMatch(/\btitle=/);
   });
 });
 

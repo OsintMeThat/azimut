@@ -1240,6 +1240,13 @@ def test_support_heart_beats_by_default_and_the_switch_round_trips(client):
     assert back["support_heartbeat"] is True
 
 
+def test_scouts_bubble_shows_by_default_and_is_hidden_for_good(client):
+    assert client.get("/api/settings").json()["scout_bubble"] is True
+    saved = client.put("/api/settings/prefs", json={"scout_bubble": False}).json()
+    assert saved["scout_bubble"] is False
+    assert client.get("/api/settings").json()["scout_bubble"] is False
+
+
 def test_map_tabs_share_one_camera_by_default_and_the_switch_round_trips(client):
     assert client.get("/api/settings").json()["map_sync"] is True
 

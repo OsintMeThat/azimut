@@ -61,6 +61,7 @@
   import Wordmark from './components/Wordmark.svelte';
   import CaseSwitcher from './components/CaseSwitcher.svelte';
   import CaseSidebar from './components/CaseSidebar.svelte';
+  import ScoutBubble from './components/ScoutBubble.svelte';
   import SidebarToggle from './components/SidebarToggle.svelte';
   import Coachmark from './components/Coachmark.svelte';
   import Toasts from './components/Toasts.svelte';
@@ -731,6 +732,9 @@
 {/if}
 <CaseChangeGuard />
 <Toasts />
+{#if !solo}
+  <ScoutBubble />
+{/if}
 {#if todoPointer}
   <Coachmark
     anchor={todoPointer.anchor}

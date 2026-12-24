@@ -1344,7 +1344,10 @@ read, an API this Azimut lacks, an import or a `register` that raised), as does 
 `mount` threw (*Did not start:*), and one replaced after its Python ran says *Restart
 Azimut to load this version.* **Install a plugin…** picks a `.zip`, then asks once: *A
 plugin runs code on this computer. Azimut installs only plugins signed by its
-maintainer.* An id already installed asks again before replacing it. The switch loads or stops a plugin at
+maintainer.* An id already installed asks again before replacing it, and says so when a
+public Scout would replace the full one. A newer version the startup check found is one
+press on **Update** for a plugin the project's site holds; the full Scout, handed out by
+its maker, says where its new `.zip` comes from instead. The switch loads or stops a plugin at
 once, the server's routes and the tab's UI together (`plugins.py`,
 `lib/plugins/host.svelte.js`). A plugin's UI sits in a layer above every tool and under
 the dialogs, carried into a tool that takes the full screen, made for the first plugin
@@ -1352,6 +1355,17 @@ mounted and gone with the last, so nothing of it shows while none is on. A UI th
 started within 10 s counts as one that did not start, and keys typed into a plugin's own
 field never reach the app's shortcuts (`lib/keyTarget.js`). Opening another workspace
 shows that workspace's plugins. [PROGRAMS.md](PROGRAMS.md#plugins) holds the contract.
+
+**Scout's bubble** (`components/ScoutBubble.svelte`, `lib/scoutOffer.js`) stands at the
+bottom right of every tool while Scout is not on, at the size and the place of Scout's own,
+which takes over from it. It is dragged to either side and keeps its place. A press opens a
+card: what Scout does, the plan it runs on, that what it reads goes to that provider, and
+**Install Scout**, which downloads the signed plugin, checks it and switches it on
+(`officialplugins.py`). The card says instead that Scout is off, with **Switch it on**, that
+it waits for a restart, or why it did not start. Nothing is fetched before the press.
+**Hide this bubble** takes it off for good (`scout_bubble`), and Settings → Plugins has the
+switch that shows it again. It is not shown in focus mode, in full screen nor in a window
+holding one map.
 
 A plugin can move the app the way its own navigation does, so Back returns: open a file
 in the Media viewer or in Inspect at a moment, the map at a place and a Wayback release,

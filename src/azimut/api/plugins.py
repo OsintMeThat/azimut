@@ -5,7 +5,8 @@ from a zip, switching one on and off, removing one, and ``/plugins/<id>/<version
 the folder of a loaded plugin as the tab imports its UI from it. A plugin's own routes
 answer at ``/api/plugins/<id>/…``, mounted by `server.create_app`.
 
-Nothing here reaches the network. docs/PROGRAMS.md › Plugins is the contract.
+One route reaches the network, on a press: ``download`` fetches a plugin of the
+project's from its site (`officialplugins.py`). docs/PROGRAMS.md › Plugins is the contract.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import Response
 
-from .. import plugins
+from .. import officialplugins, plugins
 
 router = APIRouter(prefix="/api", tags=["plugins"])
 #: The folder of each loaded plugin, outside `/api` as the app's own scripts are.
@@ -33,6 +34,8 @@ def _refused(exc: plugins.PluginError) -> HTTPException:
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, plugins.PluginExists):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, officialplugins.DownloadFailed):
+        return HTTPException(status_code=502, detail=str(exc))
     return HTTPException(status_code=422, detail=str(exc))
 
 
@@ -60,6 +63,23 @@ def install_plugin(
         )
     try:
         return plugins.install(handle, replace=replace, enable=enable)
+    except plugins.PluginExists as exc:
+        if officialplugins.loses_the_full_edition(exc):
+            said = f"{exc}, the full edition, and this zip is the public one, without Geolocate"
+            raise HTTPException(status_code=409, detail=said) from exc
+        raise _refused(exc) from exc
+    except plugins.PluginError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/plugins/{plugin_id}/download")
+def download_plugin(plugin_id: PluginId) -> dict[str, Any]:
+    """A plugin the project publishes, fetched from its site, installed and switched on.
+
+    404 for any other id, 409 where the full edition is installed, which the download
+    would replace with the public one, and 502 when the site cannot be read."""
+    try:
+        return officialplugins.download(plugin_id)
     except plugins.PluginError as exc:
         raise _refused(exc) from exc
 

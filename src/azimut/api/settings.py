@@ -20,7 +20,7 @@ from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .. import __version__, config, errors, plugins
+from .. import __version__, config, errors, officialplugins, plugins
 from ..engine import (
     diagnostics,
     exportdir,
@@ -218,6 +218,7 @@ class PrefsIn(BaseModel):
     post_alt_text: bool | None = None  # an Alt text field under each picture of a post
     reverse_prefill: bool | None = None  # let it open an engine with the image
     support_heartbeat: bool | None = None  # the rail's Support heart beats now and then
+    scout_bubble: bool | None = None  # Scout's bubble shows before Scout is installed
     signature_handle: str | None = None  # account handle stamped on opted-in proofs
     # who signs a report: filled into a note's {name}, {role} and {organisation}
     report_name: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
@@ -341,6 +342,7 @@ def _prefs(settings: dict[str, Any]) -> dict[str, Any]:
         "post_alt_text": bool(settings.get("post_alt_text", False)),
         "reverse_prefill": bool(settings.get("reverse_prefill", True)),
         "support_heartbeat": bool(settings.get("support_heartbeat", True)),
+        "scout_bubble": bool(settings.get("scout_bubble", True)),
         "signature_handle": settings.get("signature_handle", DEFAULT_SIGNATURE_HANDLE),
         **{key: _report_text(settings, key) for key in REPORT_KEYS},
         "report_site": notefill.site_of(settings.get("report_site")),
@@ -540,6 +542,8 @@ def _apply_prefs(settings: dict[str, Any], body: PrefsIn) -> None:
         settings["reverse_prefill"] = bool(body.reverse_prefill)
     if body.support_heartbeat is not None:
         settings["support_heartbeat"] = bool(body.support_heartbeat)
+    if body.scout_bubble is not None:
+        settings["scout_bubble"] = bool(body.scout_bubble)
     if body.signature_handle is not None:
         settings["signature_handle"] = body.signature_handle.strip()[:64]
     for key in REPORT_KEYS:
@@ -1033,6 +1037,7 @@ class ImportedSettings(BaseModel):
     post_alt_text: bool = False
     reverse_prefill: bool = True
     support_heartbeat: bool = True
+    scout_bubble: bool = True
     signature_handle: str = Field(default=DEFAULT_SIGNATURE_HANDLE, max_length=64)
     report_name: str = Field(default="", max_length=REPORT_TEXT_MAX)
     report_role: str = Field(default="", max_length=REPORT_TEXT_MAX)
@@ -1705,8 +1710,11 @@ def check_app_update(check: bool = False) -> dict[str, Any]:
             "plugins": [],
         }
     asset = updates.asset_name() if install["kind"] == "binary" else None
+    # `download`: whether Azimut can fetch it itself, the site holding the public edition alone
+    newer = [{**one, "download": officialplugins.replaceable(one["id"], one["current"])}
+             for one in updates.check_plugins(plugins.installed_versions())]
     return {**updates.check(__version__, asset=asset), "install": install, "self_update": self_update,
-            "plugins": updates.check_plugins(plugins.installed_versions())}
+            "plugins": newer}
 
 
 class PrepareIn(BaseModel):

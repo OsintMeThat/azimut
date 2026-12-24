@@ -150,6 +150,8 @@ const settings = {
   tour: 'done',
   whats_new_seen: '0.2.8',
   find_beta_seen: true,
+  // Scout is not installed in a spec: its bubble would lie over the tools (e2e/scout-bubble.spec.js shows it)
+  scout_bubble: false,
   usage: {},
   usage_overrides: {},
   eco_zoom_fallback: true,
