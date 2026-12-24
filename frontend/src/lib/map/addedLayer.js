@@ -560,6 +560,7 @@ export function createAddedLayer(
   let categories = [];
   let collection = null; // what was last drawn, so a feature can be found by number
   let open = null; // the read-only card, so it can be closed by name
+  let openOffset = 0; // how far off its point it hangs
   let releaseClicks = null;
   // Off while the map's own tool holds the pointer (a measure, a pin, an area
   // being drawn): a click there is the tool's, not a card's.
@@ -845,7 +846,8 @@ export function createAddedLayer(
     const point = pointOf(feature);
     // measured off the original, never the tile's copy: that one is clipped at the tile's edge
     const geometry = featureAt(collection, feature.properties?.index)?.geometry ?? null;
-    open = popup(point ? PIN_CARD_OFFSET : EDGE_CARD_OFFSET)
+    openOffset = point ? PIN_CARD_OFFSET : EDGE_CARD_OFFSET;
+    open = popup(openOffset)
       .setLngLat(point ? [point.lon, point.lat] : at)
       .setDOMContent(card(feature.properties ?? {}, point, geometry))
       .addTo(map);
@@ -1131,6 +1133,18 @@ export function createAddedLayer(
       });
       showCard(feature, [(extent.west + extent.east) / 2, (extent.south + extent.north) / 2]);
       return true;
+    },
+
+    /**
+     * Close the card and say where it hung, `{ at: [lon, lat], offset }`, for what takes its
+     * place; null when none is open.
+     */
+    takeCard() {
+      const at = open?.getLngLat?.();
+      if (!at) return null;
+      const offset = openOffset;
+      closeCard();
+      return { at: [at.lng, at.lat], offset };
     },
 
     /** The feature numbered `index` as the source wrote it, not as a tile cut it. */

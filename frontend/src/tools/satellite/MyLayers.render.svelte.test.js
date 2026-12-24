@@ -360,6 +360,27 @@ describe('personal layers', () => {
     server.get.mockImplementation(async () => ({ colours: [] }));
   });
 
+  it('on a card, types the direction the ring sets in the editor, and puts back what is no direction', async () => {
+    const point = { properties: { key: 'm1', name: 'Gun', group: 'g' }, geometry: { type: 'Point', coordinates: [2, 48] } };
+    const { controller, api } = await editing({ features: [point] });
+    controller.select('m1');
+    show(LayerFeatureSheet, { controller, quick: true });
+    unfold('status');
+    const input = document.querySelector('[aria-label="Feature direction"]');
+    const PATH = '/api/cases/case/map-layers/work/markers/m1';
+    const face = async (value) => { input.value = value; leave(input); await controller.whenSaved(); await settle(); flushSync(); };
+    await face('92.5');
+    expect(api.patch).toHaveBeenLastCalledWith(PATH, { bearing: 92.5 });
+    await face('360');
+    expect(api.patch).toHaveBeenLastCalledWith(PATH, { bearing: 0 });
+    expect(input.value).toBe('0');
+    await face('400');
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe('0');
+    await face('');
+    expect(api.patch).toHaveBeenLastCalledWith(PATH, { bearing: null });
+  });
+
   it('edits a line by its colour, with no icon, direction or place promotion', () => {
     const line = { properties: { key: 'line', name: 'Road' }, geometry: { type: 'LineString', coordinates: [[2, 48], [2.01, 48]] } };
     show(MyLayers, { controller: picked(line) });

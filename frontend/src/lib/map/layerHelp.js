@@ -34,6 +34,7 @@ export const LAYER_HELP = {
   nameBack: 'Writes its name where the map puts it again',
   day: 'The day the time strip and the Timeline file it under',
   days: 'Its history is kept while Track over time is off',
+  facingTyped: 'Where it points, in degrees from north: 90 is east',
   facing: 'Where it points, set by the ring round it on the map',
   position: 'Type or paste another position to move it there',
   sources: 'The addresses it rests on, each opened in a tab of its own',
@@ -44,6 +45,9 @@ export const LAYER_HELP = {
   picture: 'A picture of the case shown in its card, the marker staying where it is',
   details: 'Its group, its day and where it stands',
   toGroup: 'Back to what its group says',
+  // the card of a feature edited on the map
+  quickUndo: 'Takes back the last change made on this card',
+  quickLayer: 'Its layer in the editor, this feature picked',
   // a group's settings
   groupName: 'Its name in the list and the legend',
   individual: 'Each feature keeps its own icon and colour',

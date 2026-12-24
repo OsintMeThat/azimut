@@ -40,6 +40,7 @@
  */
 import { Marker, Popup } from 'maplibre-gl';
 import { destination } from '../measure.js';
+import { keepInView } from './mapCard.js';
 
 /** Points around a traced ring. Enough that a circle reads as one at any zoom. */
 const RING_STEPS = 64;
@@ -461,29 +462,7 @@ export function createSurface(engine, { onPopupOpen, onPopupClose, tints = false
     openOn = shape.id;
     onPopupOpen?.(shape.id);
     cardRoom = shape.popup.inView ?? null;
-    if (cardRoom) keepInView(popup, cardRoom);
-  }
-
-  /**
-   * A card taller than the room around its mark opens off the map's edge, where its
-   * buttons cannot be reached: the map slides just far enough to show it whole, and
-   * not at all when it fits. A card taller than the map is shown from its top.
-   * `margin` is the room kept free on each side, for whatever floats over the map
-   * there.
-   */
-  function keepInView(popup, margin) {
-    const box = popup.getElement?.()?.getBoundingClientRect?.();
-    const frame = map.getContainer?.()?.getBoundingClientRect?.();
-    if (!box?.height || !frame?.height) return;
-    const { top = 12, right = 12, bottom = 12, left = 12 } = margin === true ? {} : margin;
-    const shift = (start, end, low, high) => {
-      if (start < low) return start - low;
-      if (end > high) return Math.min(end - high, start - low);
-      return 0;
-    };
-    const dx = shift(box.left, box.right, frame.left + left, frame.right - right);
-    const dy = shift(box.top, box.bottom, frame.top + top, frame.bottom - bottom);
-    if (dx || dy) map.panBy([dx, dy], { duration: 200 });
+    if (cardRoom) keepInView(map, popup, cardRoom);
   }
 
   function closeCard() {
@@ -798,7 +777,7 @@ export function createSurface(engine, { onPopupOpen, onPopupClose, tints = false
 
     /** The open card changed height: shown whole again, if it asked to be. */
     fitCard() {
-      if (card && cardRoom) keepInView(card, cardRoom);
+      if (card && cardRoom) keepInView(map, card, cardRoom);
     },
 
     clear() {

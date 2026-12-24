@@ -857,10 +857,8 @@ test('a personal layer saves repeated clicks, stops with Escape and promotes onl
   await clickCard(page, map.x + map.width * 0.4, map.y + map.height * 0.5 - 9);
   await expect(page.locator('.layer-card')).toContainText('Marker 1');
   await page.screenshot({ path: test.info().outputPath('compact-marker-popup.png') });
-  const action = page.locator('.layer-card').getByRole('button', { name: 'Edit feature', exact: true });
-  expect(await action.innerText()).toBe('');
-  expect((await action.boundingBox()).width).toBeLessThanOrEqual(26);
   await page.locator('.layer-card').getByRole('button', { name: 'Edit feature', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Edit feature', exact: true }).getByRole('button', { name: 'Open the layer', exact: true }).click();
   await page.screenshot({ path: test.info().outputPath('personal-layer-editor.png') });
   await panel.getByRole('button', { name: 'Feature actions', exact: true }).click();
   await menuItem(page, 'Feature actions', 'Save as case place').click();
@@ -916,7 +914,56 @@ test('a downloaded KMZ opens through the file picker and its marker can be edite
   const map = await page.locator('.map').boundingBox();
   await clickCard(page, map.x + map.width / 2, map.y + map.height / 2 - 9);
   await page.locator('.layer-card').getByRole('button', { name: 'Edit feature', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Edit feature', exact: true }).getByRole('button', { name: 'Open the layer', exact: true }).click();
   await expect(panel.getByLabel('Feature name', { exact: true })).toHaveValue('Reviewed marker');
+});
+
+test('a feature is edited on its card, the layer staying shut', async ({ page }) => {
+  const fixture = await personalFixture(page);
+  await page.goto('/#satellite?ll=48.85,2.35&z=16');
+  await awaitMapReady(page);
+  const panel = page.getByRole('region', { name: 'My layers' });
+  await page.getByRole('button', { name: 'New layer', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New layer' }).getByRole('textbox', { name: 'Name', exact: true }).fill('Working map');
+  await page.getByRole('button', { name: 'Create layer', exact: true }).click();
+  await tools(page).getByRole('button', { name: 'Add markers', exact: true }).click();
+  const map = await page.locator('.map').boundingBox();
+  const at = { x: map.x + map.width * 0.45, y: map.y + map.height * 0.6 };
+  await page.mouse.click(at.x, at.y);
+  await expect(panel.getByText('1 feature', { exact: true })).toBeVisible();
+  await tools(page).getByRole('button', { name: 'Done', exact: true }).click();
+  const saved = () => fixture.collections.get(fixture.rows[0].name)[0].properties;
+
+  await clickCard(page, at.x, at.y - 9);
+  await page.locator('.layer-card').getByRole('button', { name: 'Edit feature', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Edit feature', exact: true });
+  await expect(card).toBeVisible();
+  await expect(page.locator('.layer-card')).toHaveCount(0);
+  await expect(tools(page)).toHaveCount(0);
+  await card.getByLabel('Feature name', { exact: true }).fill('North gate');
+  await card.getByLabel('Feature day', { exact: true }).fill('3 march 2026');
+  await card.getByLabel('Feature day', { exact: true }).press('Enter');
+  await expect.poll(() => [saved().name, saved().date]).toEqual(['North gate', '2026-03-03']);
+  await card.getByRole('button', { name: 'Destroyed', exact: true }).click();
+  await expect.poll(() => saved().status).toBe('destroyed');
+  await chooseIcon(page, card, 'Feature style', 'Flag');
+  await expect.poll(() => saved().symbol).toBe('flag');
+  await page.keyboard.press('Escape');
+  await expect(card).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('quick-edit.png') });
+  // whole on the map, whatever it holds
+  await card.locator('.fold[data-section="look"]').click();
+  await card.locator('.fold[data-section="details"]').click();
+  await expect.poll(async () => { const box = await card.boundingBox(); return box.y >= map.y && box.y + box.height <= map.y + map.height; }).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('quick-edit-whole.png') });
+  await card.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => saved().symbol).not.toBe('flag');
+  // a press elsewhere on the map saves what is still being typed
+  await card.getByLabel('Feature note', { exact: true }).fill('Seen from the road');
+  await page.mouse.click(map.x + map.width * 0.45, map.y + 24);
+  await expect(card).toHaveCount(0);
+  await expect.poll(() => saved().description).toBe('Seen from the road');
+  await expect(tools(page)).toHaveCount(0);
 });
 
 test('groups share round icons, case places span layers, and popup removals can be undone', async ({ page }) => {

@@ -6,14 +6,24 @@ const made = vi.hoisted(() => []);
 vi.mock('../../lib/map/addedLayer.js', () => ({
   createAddedLayer: vi.fn((engine, options) => {
     const layer = { options, set: vi.fn(async () => {}), filter: vi.fn(), destroy: vi.fn(), interactive: vi.fn(),
-      floor: () => null, stackUnder: vi.fn(), hide: vi.fn(), hideNames: vi.fn(), reveal: vi.fn(), feature: vi.fn(), drawn: vi.fn(async () => {}) };
+      floor: () => null, takeCard: vi.fn(() => ({ at: [2, 48], offset: 22 })), stackUnder: vi.fn(), hide: vi.fn(), hideNames: vi.fn(), reveal: vi.fn(), feature: vi.fn(), drawn: vi.fn(async () => {}) };
     made.push(layer);
     return layer;
   }),
 }));
 // the editor every map shares, reduced to what a map reads off it and tells it
 const editor = vi.hoisted(() => ({ claim: null, landed: null }));
-vi.mock('../../lib/map/personalLayers.svelte.js', () => ({ personalLayers: editor }));
+// the card edited in place, and the session behind it with one feature picked
+const quick = vi.hoisted(() => ({ open: null, close: null }));
+const session = vi.hoisted(() => ({}));
+vi.mock('../../lib/map/personalLayers.svelte.js', () => ({ personalLayers: editor, quickEdit: quick, quickLayer: session }));
+const cards = vi.hoisted(() => []);
+vi.mock('../../lib/map/mapCard.js', () => ({ openMapCard: vi.fn((map, options) => {
+  const card = { map, ...options, move: vi.fn(), remove: vi.fn(() => options.element.remove()) };
+  document.body.append(options.element);
+  cards.push(card);
+  return card;
+}) }));
 import AddedLayersOverlay from './AddedLayersOverlay.svelte';
 
 let landings = $state.raw([]);
@@ -23,11 +33,19 @@ let sketch = $state.raw(null);
 let naming = $state.raw(null);
 Object.defineProperties(editor, { landings: { get: () => landings }, dragging: { get: () => dragging }, editor: { get: () => edited },
   sketch: { get: () => sketch }, naming: { get: () => naming } });
+let card = $state.raw(null);
+Object.defineProperty(quick, 'card', { get: () => card });
+quick.open = vi.fn();
+quick.close = vi.fn(async () => { card = null; });
+const FEATURE = { type: 'Feature', geometry: { type: 'Point', coordinates: [2, 48] }, properties: { key: 'k', name: 'Gate', group: 'g' } };
+const form = $state({ name: 'Gate', description: '', colour: '#0072b2', symbol: 'pin', group: 'g', date: '', bearing: '', links: [], provenance: '', confidence: '' });
+Object.assign(session, { editor: { name: 'front', title: 'Front' }, features: [FEATURE], selected: FEATURE, selection: ['k'], groups: [], icons: {},
+  form, loading: false, pending: 0, canUndo: false, cursor: null, undo: vi.fn(), saveForm: vi.fn(), draft: {} });
 editor.claim = vi.fn((landing) => { landing.claimed = true; });
 editor.landed = vi.fn();
 
 let held = null;
-afterEach(() => { if (held) unmount(held); held = null; made.length = 0; landings = []; dragging = null; edited = null; sketch = null; naming = null; vi.clearAllMocks(); });
+afterEach(() => { if (held) unmount(held); held = null; made.length = 0; cards.length = 0; card = null; landings = []; dragging = null; edited = null; sketch = null; naming = null; vi.clearAllMocks(); });
 const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); flushSync(); };
 
 describe('the layers drawn on a map', () => {
@@ -68,6 +86,91 @@ describe('the layers drawn on a map', () => {
     expect(other.interactive).toHaveBeenLastCalledWith(true);
     edited = null; await settle();
     expect(front.interactive).toHaveBeenLastCalledWith(true);
+  });
+
+  describe('a card edited in place', () => {
+    const rows = [{ name: 'front', title: 'Front', editable: true, sha256: 'a', hidden: [], categories: [] },
+      { name: 'theirs', title: 'Theirs', editable: false, sha256: 'b', hidden: [], categories: [] }];
+    async function shown(extra = {}) {
+      const engine = { impl: { once: (event, run) => run() } };
+      const props = $state({ layers: rows, interactive: true });
+      const calls = { onedit: vi.fn(), onremovefeature: vi.fn(), oncopyfeature: vi.fn() };
+      held = mount(AddedLayersOverlay, { target: document.body, props: { engine, caseId: 'case', ...calls, ...extra,
+        drawing: vi.fn(async () => ({ type: 'FeatureCollection', features: [] })),
+        get layers() { return props.layers; }, get interactive() { return props.interactive; } } });
+      await settle();
+      return { engine, props, ...calls };
+    }
+    const control = (root, name) => [...root.querySelectorAll('button')].find((one) => (one.getAttribute('aria-label') ?? one.textContent.trim()) === name);
+    const pressed = (layer, properties) => layer.options.card(properties, { lat: 48, lon: 2 }, FEATURE.geometry);
+
+    it('turns the card pressed into the feature sheet, only for a layer of the analyst\'s own', async () => {
+      const { engine, onedit } = await shown();
+      expect(control(pressed(made[1], { name: 'Post', index: 0 }), 'Edit feature')).toBeUndefined();
+      const edit = control(pressed(made[0], { name: 'Gate', key: 'k' }), 'Edit feature');
+      expect(edit.textContent).toBe('Edit');
+      edit.click();
+      expect(onedit).not.toHaveBeenCalled();
+      const [row, key, place] = quick.open.mock.calls[0];
+      expect([row.name, key]).toEqual(['front', 'k']);
+      expect(place()).toEqual({ engine, at: [2, 48], offset: 22 });
+      made[0].takeCard.mockReturnValueOnce(null);
+      expect(place()).toBeNull();
+    });
+
+    it('shows on the map it was pressed on alone, and follows the marker', async () => {
+      const { engine } = await shown();
+      card = { engine: { impl: {} }, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      expect(cards).toHaveLength(0);
+      card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ map: engine.impl, at: [2, 48], offset: 22 });
+      expect(cards[0].move).toHaveBeenCalledWith([2, 48]);
+      const sheet = cards[0].element;
+      expect(sheet.querySelector('[aria-label="Feature name"]').value).toBe('Gate');
+      // its day in plain sight, and nothing that closes the sheet alone
+      expect(sheet.querySelector('.day-row').textContent).toContain('Day');
+      expect(sheet.querySelector('[aria-label="Clear the selection"]')).toBeNull();
+      expect(sheet.querySelector('.saved').textContent).toBe('Saved in Front');
+    });
+
+    it('closes on Escape, on a press elsewhere on the map, with a tool in hand and with its layer', async () => {
+      const { engine, props } = await shown();
+      const open = async () => { card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 }; await settle(); quick.close.mockClear(); };
+      await open();
+      cards.at(-1).element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(quick.close).toHaveBeenCalledOnce();
+      await open();
+      cards.at(-1).onclose();
+      expect(quick.close).toHaveBeenCalledOnce();
+      await open();
+      props.interactive = false; await settle();
+      expect(quick.close).toHaveBeenCalled();
+      props.interactive = true; await settle();
+      await open();
+      props.layers = [rows[1]]; await settle();
+      expect(quick.close).toHaveBeenCalled();
+      expect(cards.at(-1).remove).toHaveBeenCalled();
+    });
+
+    it('hands over to the layer\'s editor, or takes the feature out, once the card is saved', async () => {
+      const { engine, onedit, onremovefeature } = await shown();
+      card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      control(cards[0].element, 'Open the layer').click();
+      expect(onedit).not.toHaveBeenCalled();
+      await settle();
+      expect(quick.close).toHaveBeenCalledBefore(onedit);
+      expect(onedit).toHaveBeenCalledWith(expect.objectContaining({ name: 'front' }), 'k');
+      card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      control(cards[1].element, 'Feature actions').click(); await settle();
+      [...document.querySelectorAll('.float-menu .fm-item')].find((one) => one.textContent.includes('Remove from the layer')).click();
+      await settle();
+      expect(onremovefeature).toHaveBeenCalledWith(expect.objectContaining({ name: 'front' }), 'k');
+    });
   });
 
   describe('an edit let go on the map', () => {

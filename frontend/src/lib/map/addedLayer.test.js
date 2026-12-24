@@ -414,6 +414,7 @@ function stubEngine() {
 function stubCard() {
   const popup = {
     setLngLat: (at) => ((popup.at = at), popup),
+    getLngLat: () => ({ lng: popup.at[0], lat: popup.at[1] }),
     setDOMContent: (node) => ((popup.body = node), popup),
     addTo: () => popup,
     on: () => popup,
@@ -974,6 +975,19 @@ describe('an added layer on the map', () => {
 
     expect(popup.at).toEqual([2.05, 48.05]);
     expect(popup.offset).toBeLessThan(22);
+  });
+
+  it('hands the open card over to what takes its place, with where it hung', async () => {
+    const engine = stubEngine();
+    const { popup, opts } = stubCard();
+    const layer = createAddedLayer(engine, opts);
+    await layer.set(COLLECTION, { categories: CATEGORIES });
+    expect(layer.takeCard()).toBeNull();
+    const [, , click] = engine.map.handlers.find(([type]) => type === 'click');
+    click({ lngLat: [2.3502, 48.8504], features: [COLLECTION.features[0]] });
+    expect(layer.takeCard()).toEqual({ at: [2.35, 48.85], offset: 22 });
+    expect(popup.gone).toBe(true);
+    expect(layer.takeCard()).toBeNull();
   });
 
   it("hands the card the pin's point as the file wrote it, not as a tile rounded it", async () => {

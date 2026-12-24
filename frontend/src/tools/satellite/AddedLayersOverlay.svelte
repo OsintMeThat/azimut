@@ -7,7 +7,8 @@
    * and what a click or a right-click on one of their features opens.
    *
    * Source cards show their saved fields and copy the feature's point. A
-   * personal layer also offers an explicit handoff to its feature editor.
+   * personal layer's card also turns into the feature's sheet, edited in place
+   * (`LayerQuickEdit.svelte`), which hands over to the layer's editor.
    * The right-click opens the map's own point menu on the pin's point: a place
    * saved from it is the analyst's, and carries nothing of the feature. How the
    * card is laid out lives in `lib/map/layerCard.js`; only its lifecycle lives
@@ -21,7 +22,8 @@
   import { fmtCoords, prefs, toast } from '../../lib/state.svelte.js';
   import { copyText } from '../../lib/clipboard.js';
   import { paths } from '../../components/Icon.svelte';
-  import { personalLayers } from '../../lib/map/personalLayers.svelte.js';
+  import { personalLayers, quickEdit, quickLayer } from '../../lib/map/personalLayers.svelte.js';
+  import LayerQuickEdit from './LayerQuickEdit.svelte';
   import { openFollowed } from '../../lib/map/followed.js';
   import { cardPictures } from '../../lib/map/layerPicture.js';
   import { asOf, isTracked } from '../../lib/map/layerHistory.js';
@@ -40,7 +42,7 @@
     /** False while the map's own tool holds the pointer: a measure, a pin, an
      *  area being drawn. Its clicks then go to the tool, not to a card. */
     interactive = true,
-    /** Personal layers can hand a feature to their editor. */
+    /** `(row, key)`: open a personal layer's editor on a feature. With it, its card can be edited in place. */
     onedit = null,
     onremovefeature = null,
     ondeleteplace = null,
@@ -145,6 +147,29 @@
     return (key) => layerIconUrl(caseId, row.name, key, iconVersion(layers.find((item) => item.name === row.name) ?? row));
   }
 
+  /** A personal feature's card edited where it hangs. */
+  const editing = $derived(quickEdit.card?.engine === engine && layers.some((row) => row.name === quickEdit.card.name) ? quickEdit.card : null);
+  const rowOf = (name) => layers.find((row) => row.name === name);
+  function editHere(name, key) {
+    const row = rowOf(name);
+    if (!row) return;
+    quickEdit.open(row, key, () => {
+      const spot = live.get(name)?.layer.takeCard();
+      return spot && { ...spot, engine };
+    });
+  }
+  /** Close the card once its last words are saved, then go on with what takes over. */
+  async function leaveFor(next) {
+    const { name, key } = editing ?? {};
+    const row = rowOf(name);
+    await quickEdit.close();
+    if (row) next(row, key);
+  }
+  // a tool taking the pointer closes it as it closes any card, and so does its layer going
+  $effect(() => {
+    if (quickEdit.card?.engine === engine && (!editing || !interactive)) untrack(() => quickEdit.close());
+  });
+
   /** What an own feature's card shows, each opened where it is worked on (`cardPictures`). */
   const followedPictures = (properties) => cardPictures(properties, caseId, (id) => openFollowed(caseId, id));
 
@@ -241,7 +266,12 @@
               button.addEventListener('click', (event) => { event.stopPropagation(); run(); });
               actions.append(button);
             };
-            if (own && onedit) action('Edit feature', 'edit', () => onedit(row, properties.key));
+            if (own && onedit) {
+              action('Edit feature', 'edit', () => editHere(row.name, properties.key));
+              const edit = actions.lastElementChild;
+              edit.classList.add('named');
+              edit.append('Edit');
+            }
             if (own && onremovefeature) action('Remove from this layer', 'trash', () => onremovefeature(row, properties.key));
             if (own && properties.entity_type === 'place' && ondeleteplace) {
               action('Delete case place', 'link', () => ondeleteplace(properties.entity_id));
@@ -376,13 +406,24 @@
 
   $effect(() => () => {
     for (const name of [...live.keys()]) drop(name);
+    if (untrack(() => quickEdit.card?.engine === engine)) quickEdit.close();
   });
 </script>
+
+{#if editing}
+  {#key editing}
+    <LayerQuickEdit {engine} spot={editing} controller={quickLayer} title={rowOf(editing.name)?.title}
+      onclose={() => quickEdit.close()} onlayer={() => leaveFor(onedit)}
+      onremove={onremovefeature && (() => leaveFor(onremovefeature))} {ondeleteplace}
+      onfollowed={(id) => openFollowed(caseId, id)} />
+  {/key}
+{/if}
 
 <style>
   :global(.layer-card-footer) { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   :global(.layer-card-actions) { display: flex; align-items: center; gap: 3px; }
   :global(.layer-card-action) { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-1); background: transparent; color: var(--text-2); cursor: pointer; }
+  :global(.layer-card-action.named) { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 8px 0 6px; margin-right: 3px; background: var(--bg-3); color: var(--text-1); font-size: var(--fs-xs); }
   :global(.layer-card-action:hover) { background: var(--bg-3); color: var(--accent); }
   :global(.layer-card-action[aria-label='Remove from this layer']:hover), :global(.layer-card-action[aria-label='Delete case place']:hover) { color: var(--danger); }
   :global(.layer-card-footer .layer-card-from) { margin: 0 0 0 auto; }

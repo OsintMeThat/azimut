@@ -2779,6 +2779,16 @@ The section and its rows fold like **Added layers**; the pencil opens the editor
 the trash removes a layer, and the grip changes its stacking order. Keyboard users
 can move a focused grip with Up and Down. Each section keeps the other's order.
 
+One feature is edited where it stands, the layer staying shut. **Edit** on its card turns
+the card into the editor's own sheet (`LayerQuickEdit.svelte`): its name, icon and colour,
+its day under the name, its picture, status, sources, note and look. Each field saves as it is
+set, so the cross, Escape or a press elsewhere on the map loses nothing; **Undo** takes back
+what the card changed, and **Open the layer** goes on in the editor with the feature picked.
+There is no ring round the marker there, so its direction is typed. On a layer
+followed over time an edit is dated to the day the map shows. The card keeps clear of the
+map's bars and slides the map to stay whole; one card is edited at a time, on the Map,
+Compare, Detect and Horizon.
+
 While a layer is edited, everything done to its features is in a bar on the map,
 and the map rail and the **Save place** and **Capture** buttons step aside. The bar
 holds **Select**, **Select an area**, **Add markers**, **Draw line**, **Draw area**,

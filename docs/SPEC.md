@@ -265,6 +265,7 @@ proof for publication.
 | Tool | What shipped |
 |------|--------------|
 | ✅ **Dates typed anywhere** | A day can be typed on layers, plates, filters and notes, and a calendar's heading goes straight to a month or a year. |
+| ✅ **Quick editor on the map** | Edit on a feature's card changes its name, day, note, icon, colour, status, source and picture there, without opening its layer. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
 
 ---
@@ -314,7 +315,6 @@ supplies, since a ridge ends the day well before the flat horizon does.
 | **Place page** | One page per place: its imagery by date, the media, proofs and events there, what the map's layers hold around it, and what is still missing. |
 | **Sound** | A video's sound seen as a wave and a spectrum: the delay between a flash and its bang read as a distance, a shot's crack and boom, and clips of one event lined up by ear. |
 | **Search in every case** | One search over a whole case, then over all of them: where an account, a name or a place was already seen. |
-| **Quick editor on the map** | A press on a layer's feature edits its name, day, note, icon, colour, status, source and picture on its card, without opening the layer editor. |
 | **One sky frame** | Find's skyline, Camera Resection and Sky Clock read in one azimuth and elevation frame, so the sun and moon times the relief hides split the places a matching skyline leaves tied. |
 | **Evidence Locker** | Track SHA-256, timestamps, source and notes; export `evidence.jsonl` under a hash-chained manifest, so any later edit to an exported file is detectable. |
 | **Substack and Medium copy** | Copies a note's public edition as rich text to paste into Substack or Medium, which offer an app no way in. |

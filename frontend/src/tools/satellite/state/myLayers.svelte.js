@@ -51,9 +51,15 @@ export function difference(beforeFeatures, afterFeatures, beforeGroups = [], aft
   return { undo, redo, groups };
 }
 
-/** The personal-layer editor. Each click is saved separately, in click order. */
-export function createMyLayersState({ api, layers, caseId, notify, reloadCase,
-  beginSession = (path) => api.post(`${path}/edit`, {}) }) {
+/**
+ * The personal-layer editor. Each click is saved separately, in click order.
+ *
+ * `quiet` is the session behind a card on the map (`lib/map/personalLayers.svelte.js`):
+ * it reads the layer without a checkpoint to go back to, and leaves one followed over
+ * time on the day the map shows, which is the day its edits are dated to.
+ */
+export function createMyLayersState({ api, layers, caseId, notify, reloadCase, quiet = false,
+  beginSession = quiet ? (path) => api.get(`${path}/edit`) : (path) => api.post(`${path}/edit`, {}) }) {
   let dialog = $state(null);
   let exporting = $state(null);
   let editor = $state(null);
@@ -275,7 +281,7 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase,
     const owner = caseId();
     if (!owner || !row?.editable) return;
     // the editor opens on today, wherever a state pressed earlier left the cursor
-    layers.setTime?.(row.name, { at: null });
+    if (!quiet) layers.setTime?.(row.name, { at: null });
     const stamp = generation;
     editor = { ...row, caseId: owner };
     loading = true;
@@ -326,7 +332,7 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase,
    * one moment rather than one each.
    */
   function holdToday() {
-    if (editor?.track?.on) layers.setTime?.(editor.name, { at: momentNow(editor.track) });
+    if (!quiet && editor?.track?.on) layers.setTime?.(editor.name, { at: momentNow(editor.track) });
   }
 
   function settle(owner, name, stamp, answer) {

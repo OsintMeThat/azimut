@@ -1,6 +1,7 @@
 <script module>
-  /** The sections open, kept from one feature to the next while the app is open. */
-  const kept = new Set(['evidence', 'status']);
+  /** The sections open, kept from one feature to the next while the app is open: in the
+   *  layer's editor, and on a card of the map. */
+  const keptIn = { panel: new Set(['evidence', 'status']), card: new Set(['status', 'note']) };
 </script>
 
 <script>
@@ -15,6 +16,10 @@
    * before the selection moves on (`commitForm` in the editor state). One
    * feature shows its own values; several show what they share and change
    * together, a row they disagree on reading "Several".
+   *
+   * On a card of the map (`quick`, `LayerQuickEdit.svelte`) it is the same sheet for the one
+   * feature pressed, its day under its name rather than folded away; the card closes
+   * it, and takes the feature out (`onremove`).
    */
   import Icon from '../../components/Icon.svelte';
   import DayPicker from '../../components/DayPicker.svelte';
@@ -35,7 +40,9 @@
   import { CONFIDENCE_CHOICES, LAYER_HELP as HELP, STATUS_CHOICES } from '../../lib/map/layerHelp.js';
 
   /** `inline` when it opens under its row in the list rather than above the list. */
-  let { controller, onfollowed = null, ondeleteplace = null, inline = false } = $props();
+  let { controller, onfollowed = null, ondeleteplace = null, inline = false, quick = false, onremove = null } = $props();
+  // svelte-ignore state_referenced_locally
+  const kept = keptIn[quick ? 'card' : 'panel'];
   const DASHES = [['', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
   const ARROWS = [['', 'None'], ['end', 'At its end'], ['both', 'Both ends']];
   const FILLS = [['', 'Filled'], ['hatch', 'Hatched'], ['none', 'Outline']];
@@ -83,6 +90,12 @@
     if (field === 'status') controller.setStatus(value);
     else if (one && form) { form[field] = value; controller.saveForm(); }
     else controller.updateSelection({ [field]: value === '' ? null : value });
+  }
+  /** A typed direction, in degrees from north; emptied, none. One that is no direction goes back. */
+  function face(input) {
+    const degrees = Number(input.value);
+    if (input.value !== '' && !(degrees >= 0 && degrees <= 360)) { input.value = form.bearing ?? ''; return; }
+    set('bearing', input.value === '' ? '' : degrees % 360);
   }
   const host = (link) => { try { return new URL(link).hostname.replace(/^www\./, ''); } catch { return link; } };
   function addSource() {
@@ -140,7 +153,7 @@
     label: one.properties.picture_label ?? '', type: one.properties.picture_type ?? '' } : null);
   const pictureSaid = $derived(form?.picture && form.picture === one?.properties.picture ? pictured.label || 'Untitled' : '');
   const daySaid = $derived(tracked ? '' : one && hasHistory(one) ? spanLabel(spanOf(one)) : day === null ? 'Several days' : day ? momentLabel(day) : '');
-  const detailsSaid = $derived([groups.length > 1 ? (group === null ? 'Several groups' : their?.name ?? '') : '', daySaid,
+  const detailsSaid = $derived([groups.length > 1 ? (group === null ? 'Several groups' : their?.name ?? '') : '', quick ? '' : daySaid,
     measured ? measured[1] : position].filter(Boolean).join(' · '));
   /** A line's or an area's name the map writes: where the analyst put it, or null where the map finds it a place. */
   const nameHere = $derived(one && nameMoves(one) && nameShown(one.properties, groups.find((option) => option.id === one.properties.group))
@@ -195,8 +208,17 @@
   </button>
 {/snippet}
 
+{#snippet dayRow()}
+  <span class="key" title={HELP.day}>Day</span>
+  <!-- a day half typed for one feature never waits on the next one picked -->
+  {#key selection.join(' ')}
+    <DayPicker value={day ?? ''} label="Feature day" placeholder={day === null ? 'Several days' : 'No day'} clearable
+      onpick={(picked) => set('date', picked)} />
+  {/key}
+{/snippet}
+
 {#if one && form || chosen.length > 1}
-  <div class="sheet" class:inline role="group" aria-label={one ? 'Feature' : 'Selected features'}>
+  <div class="sheet" class:inline class:quick role="group" aria-label={one ? 'Feature' : 'Selected features'}>
     <div class="sheet-head">
       <LayerSelectionStyle {controller} label="Feature style" size={22} regroup={false} disabled={busy} />
       {#if one}
@@ -207,9 +229,15 @@
       {/if}
       <button type="button" class="icon-act more-btn" aria-label="Feature actions" title="Save as a place, remove" aria-expanded={menu}
         bind:this={menuAnchor} onclick={() => (menu = !menu)}><Icon name="more" size={14} /></button>
-      <button type="button" class="icon-act" aria-label="Clear the selection" title="Close"
-        onclick={() => controller.select(null)}><Icon name="x" size={13} /></button>
+      {#if !quick}
+        <button type="button" class="icon-act" aria-label="Clear the selection" title="Close"
+          onclick={() => controller.select(null)}><Icon name="x" size={13} /></button>
+      {/if}
     </div>
+
+    {#if quick && !tracked && one && !hasHistory(one)}
+      <div class="rows day-row">{@render dayRow()}</div>
+    {/if}
 
     {#if one && tracked}<LayerFeatureWhen {controller} feature={one} event={inEvents} />
     {:else if tracked && chosen.length > 1}<LayerFeatureWhen {controller} features={chosen} event={allEvents} />{/if}
@@ -275,7 +303,12 @@
             {/each}
           </div>
         </div>
-        {#if point}
+        {#if point && quick}
+          <!-- no ring round the marker while the layer is shut: the direction is typed -->
+          <label class="facing" title={HELP.facingTyped}>Facing
+            <input type="number" aria-label="Feature direction" min="0" max="360" step="any" placeholder="–" value={form.bearing ?? ''} disabled={busy}
+              onkeydown={blur} onchange={(event) => face(event.currentTarget)} /> °</label>
+        {:else if point}
           <p class="facing" title={HELP.facing}>
             {#if form.bearing !== '' && form.bearing !== null}
               Facing {facingLabel(form.bearing)}
@@ -347,13 +380,8 @@
         {#if !tracked && one && hasHistory(one)}
           <span class="key" title={HELP.days}>Days</span>
           <span class="value quiet" title={HELP.days}>{spanLabel(spanOf(one))}</span>
-        {:else if !tracked}
-          <span class="key" title={HELP.day}>Day</span>
-          <!-- a day half typed for one feature never waits on the next one picked -->
-          {#key selection.join(' ')}
-            <DayPicker value={day ?? ''} label="Feature day" placeholder={day === null ? 'Several days' : 'No day'} clearable
-              onpick={(picked) => set('date', picked)} />
-          {/key}
+        {:else if !tracked && !quick}
+          {@render dayRow()}
         {/if}
 
         {#if measured}<span class="key">{measured[0]}</span><span class="value">{measured[1]}</span>{/if}
@@ -424,7 +452,7 @@
           <p class="name-place" title={HELP.namePlace}>Name put by hand
             <button type="button" class="text-act" title={HELP.nameBack} disabled={busy}
               onclick={() => controller.placeName(one.properties.key, null)}>Back to the middle</button></p>
-        {:else if nameHere}
+        {:else if nameHere && !quick}
           <p class="name-place quiet">Drag the name on the map to move it</p>
         {/if}
       </div>
@@ -442,7 +470,7 @@
           <button type="button" class="fm-item danger" onclick={() => { menu = false; ondeleteplace(one.properties.entity_id); }}>
             <Icon name="trash" size={14} /><span class="fm-grow">Delete case place</span></button>
         {/if}
-        <button type="button" class="fm-item danger" disabled={busy} onclick={() => { menu = false; controller.remove(one.properties.key); }}>
+        <button type="button" class="fm-item danger" disabled={busy} onclick={() => { menu = false; (onremove ?? controller.remove)(one.properties.key); }}>
           <Icon name="x" size={14} /><span class="fm-grow">Remove from the layer</span></button>
       {:else}
         <button type="button" class="fm-item" disabled={busy} onclick={() => { menu = false; controller.moveSelection(); }}>
@@ -457,6 +485,9 @@
 <style>
   .sheet { margin: 8px 0; padding: 6px 8px 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2); }
   .sheet.inline { margin: 2px 0 6px; }
+  /* on a card the card is the frame */
+  .sheet.quick { margin: 0; padding: 0; border: 0; background: none; }
+  .day-row { margin: 2px 0 8px; }
   .sheet-head { display: flex; align-items: center; gap: 4px; margin: 0 -2px 4px -4px; }
   .name { flex: 1; min-width: 0; height: 28px; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
     color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
@@ -478,7 +509,10 @@
   .rows.section { padding-top: 4px; }
   .pair { display: flex; flex-wrap: wrap; gap: 5px; }
   .pair .segments { flex: 1 1 120px; }
+  /* each choice as wide as its word, so none is cut on a card */
+  .pair .segments button:not(.short) { flex: 1 1 auto; }
   .facing { display: flex; align-items: center; gap: 4px; min-height: 22px; margin: 4px 0 0; color: var(--text-3); font-size: 10.5px; }
+  .facing input { width: 58px; height: 22px; padding: 1px 4px; border-radius: var(--r-sm); font-size: 11px; }
   .facing .icon-act { width: 20px; height: 20px; }
   .check { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 11px; cursor: pointer; }
   .check input { margin: 0; }
