@@ -23,7 +23,7 @@ export const CASE_WORKSPACE = {
   id: 'case',
   label: 'Case',
   icon: 'graph',
-  tools: ['timeline', 'board', 'graph', 'sheet'],
+  tools: ['timeline', 'board', 'graph', 'wall', 'sheet'],
 };
 
 /**
@@ -59,6 +59,7 @@ export const TOOL_LABELS = {
   overview: 'Overview',
   board: 'Board',
   graph: 'Graph',
+  wall: 'Wall',
   timeline: 'Timeline',
   sheet: 'Sheet',
   media: 'Media',

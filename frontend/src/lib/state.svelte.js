@@ -415,6 +415,7 @@ export const uiState = $state({
   openHorizonFind: null, // a search the case keeps, to open in Horizon's Find
   openLandmarks: null, // a Landmarks search the case keeps, by name, to open in Landmarks
   openPlate: null, // map plate name to reopen in the Map plate tool
+  openWall: null, // a wall to open in the Wall tab: its name, or { name, pick } to pick a card on it
   openPlateAt: null, // { day, step } the plate opened by openPlate lands on, from a page in a note
   openPlateTemplate: null, // map template id to edit in the Map plate tool, from Settings
   newPlate: false, // the Map asked for a plate of what it shows: the Map plate tool opens one
@@ -869,6 +870,7 @@ function clearCaseHandoffs() {
   uiState.openHorizonFind = null;
   uiState.openLandmarks = null;
   uiState.openPlate = null;
+  uiState.openWall = null;
   uiState.openPlateAt = null;
   uiState.newPlate = false;
   uiState.openAnalyzer = null;

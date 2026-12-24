@@ -60,7 +60,7 @@ export const PAGES = {
       { anchor: 'start.home', title: 'Home', text: 'The open case at a glance: recent work, what waits for you, its to-do lists.' },
       { anchor: 'start.case', title: 'The case', text: 'Switch to another case or start one. Everything you save goes into the one shown here.' },
       { anchor: 'start.stages', title: 'Four stages', text: 'Sources, Examine, Map and Compose, top to bottom in the order an investigation runs.' },
-      { anchor: 'start.case-rail', title: 'The case itself', text: 'Its Timeline, Board, Graph and Sheet, one press from any stage.' },
+      { anchor: 'start.case-rail', title: 'The case itself', text: 'Its Timeline, Board, Graph, Wall and Sheet, one press from any stage.' },
       { anchor: 'start.tabs', title: 'Tools are tabs', text: 'Each stage holds a few tools, and the tab says which one you are in.' },
       {
         anchor: 'start.goto',
@@ -1281,6 +1281,16 @@ export const PAGES = {
       { title: 'Keys', text: '1, 2 and 3 light the hops around the selected node, and the arrows nudge it.' },
       { title: 'Lenses', text: 'Everything, Subjects, Ground, Claims and My work read the same case differently.' },
       { title: 'Take it out', text: 'Export writes the drawing as an SVG, a PNG or a copied picture.' },
+    ],
+  },
+  wall: {
+    lead: 'The case’s people and forces on one canvas, read at any day.',
+    shot: 'wall',
+    marks: [
+      { anchor: 'tab.wall', title: 'The wall', text: 'A free wall of cards, an order of battle or a family tree. A case keeps as many walls as you want.' },
+    ],
+    tips: [
+      { title: 'One case, several walls', text: 'What a card says is the case’s, so a correction shows on every wall. Where it lies is each wall’s own.' },
     ],
   },
   sheet: {

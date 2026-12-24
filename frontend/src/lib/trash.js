@@ -33,6 +33,7 @@ export const FILE_BACKED = new Set([
   'landmark-search',
   'library',
   'map-plate',
+  'wall',
   'analysis-zones',
   'analysis-area',
   'analysis-follow-up',

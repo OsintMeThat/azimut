@@ -104,6 +104,7 @@
     { id: 'overview', label: TOOL_LABELS.overview, load: () => import('./tools/Overview.svelte') },
     { id: 'board', label: TOOL_LABELS.board, load: () => import('./tools/Board.svelte') },
     { id: 'graph', label: TOOL_LABELS.graph, load: () => import('./tools/Graph.svelte') },
+    { id: 'wall', label: TOOL_LABELS.wall, load: () => import('./tools/Wall.svelte') },
     { id: 'timeline', label: TOOL_LABELS.timeline, load: () => import('./tools/Timeline.svelte') },
     { id: 'sheet', label: TOOL_LABELS.sheet, load: () => import('./tools/Sheet.svelte') },
     { id: 'media', label: TOOL_LABELS.media, load: () => import('./tools/MediaLibrary.svelte') },
@@ -640,14 +641,14 @@
       {/each}
       <!-- The case, under the four stages and apart from them: it is what every stage
            files into rather than one of them, and one press from any of them opens its
-           Timeline, Board, Graph and Sheet. -->
+           Timeline, Board, Graph, Wall and Sheet. -->
       <span class="rail-rule" role="presentation"></span>
       <button
         class="rail-btn case-rail"
         data-guide="start.case-rail"
         class:active={activeWs?.id === CASE_WORKSPACE.id}
         onclick={() => openWorkspace(CASE_WORKSPACE)}
-        title="The case: its Timeline, Board, Graph and Sheet"
+        title="The case: its Timeline, Board, Graph, Wall and Sheet"
       >
         <Icon name={CASE_WORKSPACE.icon} size={19} />
         <span>{CASE_WORKSPACE.label}</span>

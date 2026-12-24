@@ -64,6 +64,7 @@ export const ENTITY_TOOL = {
   'landmark-search': 'landmarks',
   library: 'notebook',
   'map-plate': 'plate',
+  wall: 'wall',
   'analysis-zones': 'detect',
   'analysis-area': 'detect',
   'analysis-follow-up': 'detect',
@@ -232,6 +233,12 @@ export function openEntity(entity, resolved = false) {
     const name = specName(entity.attrs?.spec);
     if (name) uiState.openPlate = name;
     uiState.tool = 'plate';
+    return;
+  }
+  if (entity.type === 'wall') {
+    const name = specName(entity.attrs?.spec);
+    if (name) uiState.openWall = name;
+    uiState.tool = 'wall';
     return;
   }
   if (['analysis-area', 'analysis-zones', 'analysis-follow-up', 'analysis-run'].includes(entity.type)) {

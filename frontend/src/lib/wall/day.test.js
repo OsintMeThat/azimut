@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import fixture from './day.fixture.json';
+import { STATES, dayOf, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, readFacts, sureness, today, treeAt, turnsOf } from './day.js';
+
+const facts = readFacts(fixture.scene);
+const sorted = (list) => [...list].sort();
+
+describe('days', () => {
+  it('reads a day and writes it back, and refuses anything else', () => {
+    expect(isoOf(dayOf('2026-03-14'))).toBe('2026-03-14');
+    expect(dayOf('2026-03')).toBeNull();
+    expect(dayOf(null)).toBeNull();
+    expect(today(new Date(2026, 11, 25, 23, 50))).toBe(dayOf('2026-12-25'));
+  });
+
+  it('reads both spellings of a confidence', () => {
+    expect([sureness('certain'), sureness(2), sureness('refuted'), sureness(null)]).toEqual([3, 2, -1, 0]);
+  });
+});
+
+describe('the shared reading', () => {
+  it.each(fixture.held)('$states of $subject on $day', (ask) => {
+    const at = heldAt(facts, ask.states, ask.subject, dayOf(ask.day));
+    if (ask.held === null) return expect(at).toBeNull();
+    expect(at.target).toBe(ask.target);
+    for (const key of ['link', 'statement', 'disputed']) if (key in ask) expect(at[key]).toBe(ask[key]);
+  });
+
+  it.each(fixture.all)('every $states of $subject on $day', (ask) => {
+    expect(sorted(heldAll(facts, ask.states, ask.subject, dayOf(ask.day)).map((entry) => entry.target))).toEqual(sorted(ask.targets));
+  });
+
+  it.each(fixture.kit)('the equipment of $subject on $day', (ask) => {
+    expect(kitAt(facts, ask.subject, dayOf(ask.day))).toEqual(ask.rows.map((row) => expect.objectContaining(row)));
+  });
+
+  it.each(fixture.history)('$states of $subject through time', (ask) => {
+    const day = (value) => (value === null ? null : isoOf(value));
+    expect(historyOf(facts, ask.states, ask.subject).map((span) => [day(span.from), day(span.to), span.target])).toEqual(ask.spans);
+  });
+
+  it.each(fixture.children)('what $of holds on $day', (ask) => {
+    expect(sorted(treeAt(facts, dayOf(ask.day)).children.get(ask.of) ?? [])).toEqual(sorted(ask.units));
+  });
+});
+
+describe('what a day needs beside the ties', () => {
+  it('names a thing as it was called then', () => {
+    expect(nameAt(facts, 'b12', dayOf('2026-05-08'))).toBe('12th Brigade');
+    expect(nameAt(facts, 'b12', dayOf('2026-05-09'))).toBe('Guards Brigade');
+  });
+
+  it('keeps proposals apart from the answers', () => {
+    expect(facts.waiting.links.map((link) => link.id)).toEqual(['l11']);
+    expect(facts.waiting.statements.map((claim) => claim.id)).toEqual(['s14']);
+  });
+
+  it('leaves a unit that would stand above itself without a parent', () => {
+    const loop = readFacts({ links: [{ id: 'a', type: 'part-of', from: 'x', to: 'y' }, { id: 'b', type: 'part-of', from: 'y', to: 'x' }] });
+    const { parent } = treeAt(loop, 0);
+    expect([parent.get('x'), parent.get('y')].filter((at) => at.loop)).toHaveLength(1);
+  });
+
+  it('lists the dated turns in order, an interval ending the day after its last', () => {
+    const turns = turnsOf(facts, new Set(['b41']));
+    expect(turns.map((turn) => [isoOf(turn.day), turn.statement, turn.ends])).toEqual([
+      ['2026-06-06', 's3', false],
+      ['2026-07-01', 's4', false],
+      ['2026-08-01', 's4', true],
+    ]);
+  });
+
+  it('knows where every kind of statement keeps its other end', () => {
+    expect(Object.values(STATES).every((rule) => ['joins', 'at', 'value'].includes(rule.target))).toBe(true);
+  });
+});

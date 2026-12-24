@@ -1,0 +1,727 @@
+{
+ "note": "One reading of a case at a date, shared by lib/wall/day.js and engine/wallday.py. `target` null means the case says there is none; `held` null means it says nothing.",
+ "scene": {
+  "entities": {
+   "army": {
+    "type": "organization",
+    "label": "Orsenian Army",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "b12": {
+    "type": "organization",
+    "label": "12th Brigade",
+    "attrs": {
+     "echelon": "brigade"
+    },
+    "status": "confirmed"
+   },
+   "b41": {
+    "type": "organization",
+    "label": "41st Brigade",
+    "attrs": {
+     "echelon": "brigade"
+    },
+    "status": "confirmed"
+   },
+   "bn3": {
+    "type": "organization",
+    "label": "3rd Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "bn5": {
+    "type": "organization",
+    "label": "5th Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "radko": {
+    "type": "person",
+    "label": "Radko Vescar",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "oren": {
+    "type": "person",
+    "label": "Oren Falk",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "sarne": {
+    "type": "place",
+    "label": "Sarne barracks",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "kolm": {
+    "type": "place",
+    "label": "Kolm camp",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "ifv": {
+    "type": "equipment-type",
+    "label": "BMP-2",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "tank": {
+    "type": "equipment-type",
+    "label": "T-72B3",
+    "attrs": {},
+    "status": "confirmed"
+   }
+  },
+  "links": [
+   {
+    "id": "l1",
+    "type": "part-of",
+    "from": "b12",
+    "to": "army",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l2",
+    "type": "part-of",
+    "from": "b41",
+    "to": "army",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l3",
+    "type": "part-of",
+    "from": "bn3",
+    "to": "b12",
+    "confidence": 2,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l4",
+    "type": "leads",
+    "from": "radko",
+    "to": "b41",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l5",
+    "type": "based-at",
+    "from": "b41",
+    "to": "sarne",
+    "confidence": null,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l6",
+    "type": "part-of",
+    "from": "bn5",
+    "to": "b12",
+    "confidence": null,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l7",
+    "type": "part-of",
+    "from": "bn5",
+    "to": "b41",
+    "confidence": null,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l8",
+    "type": "member-of",
+    "from": "oren",
+    "to": "b12",
+    "confidence": -1,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l9",
+    "type": "partner-of",
+    "from": "radko",
+    "to": "oren",
+    "confidence": null,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l10",
+    "type": "member-of",
+    "from": "radko",
+    "to": "army",
+    "confidence": 2,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l11",
+    "type": "part-of",
+    "from": "bn5",
+    "to": "army",
+    "confidence": 3,
+    "nature": null,
+    "status": "suggested"
+   }
+  ],
+  "statements": [
+   {
+    "id": "s1",
+    "label": "s1",
+    "states": "part-of",
+    "about": "bn3",
+    "joins": "b41",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-03-14",
+     "start": "2026-03-14",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s2",
+    "label": "s2",
+    "states": "part-of",
+    "about": "bn3",
+    "joins": "b12",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-03-20",
+     "start": "2026-03-20",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s1"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s3",
+    "label": "s3",
+    "states": "led-by",
+    "about": "b41",
+    "joins": null,
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-06-06",
+     "start": "2026-06-06",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s4",
+    "label": "s4",
+    "states": "led-by",
+    "about": "b41",
+    "joins": "oren",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-07-01/2026-07-31",
+     "start": "2026-07-01",
+     "end": "2026-07-31",
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s5",
+    "label": "s5",
+    "states": "named",
+    "about": "b12",
+    "joins": null,
+    "at": null,
+    "value": "Guards Brigade",
+    "when": {
+     "raw": "2026-05-09",
+     "start": "2026-05-09",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s6",
+    "label": "s6",
+    "states": "based-at",
+    "about": "bn3",
+    "joins": null,
+    "at": "kolm",
+    "value": null,
+    "when": {
+     "raw": "2026-02-01/2026-03-13",
+     "start": "2026-02-01",
+     "end": "2026-03-13",
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s7",
+    "label": "s7",
+    "states": "based-at",
+    "about": "bn3",
+    "joins": null,
+    "at": "sarne",
+    "value": null,
+    "when": {
+     "raw": "2026-03-14",
+     "start": "2026-03-14",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s8",
+    "label": "s8",
+    "states": "equipped-with",
+    "about": "bn3",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-02-01",
+     "start": "2026-02-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 22,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s9",
+    "label": "s9",
+    "states": "equipped-with",
+    "about": "bn3",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-03-28",
+     "start": "2026-03-28",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 2,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s10",
+    "label": "s10",
+    "states": "equipped-with",
+    "about": "bn3",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-22",
+     "start": "2026-05-22",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s11",
+    "label": "s11",
+    "states": "equipped-with",
+    "about": "bn3",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-22",
+     "start": "2026-05-22",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "refuted",
+    "count": 11,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s12",
+    "label": "s12",
+    "states": "equipped-with",
+    "about": "bn3",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-30",
+     "start": "2026-05-30",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 3,
+    "condition": "damaged",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s13",
+    "label": "s13",
+    "states": "member-of",
+    "about": "oren",
+    "joins": "b41",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-04-01/2026-04-30",
+     "start": "2026-04-01",
+     "end": "2026-04-30",
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s14",
+    "label": "s14",
+    "states": "part-of",
+    "about": "b12",
+    "joins": "b41",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-09-01",
+     "start": "2026-09-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "suggested"
+   }
+  ]
+ },
+ "held": [
+  {
+   "states": "part-of",
+   "subject": "bn3",
+   "day": "2026-03-13",
+   "target": "b12",
+   "link": "l3"
+  },
+  {
+   "states": "part-of",
+   "subject": "bn3",
+   "day": "2026-03-14",
+   "target": "b41",
+   "statement": "s1"
+  },
+  {
+   "states": "part-of",
+   "subject": "bn3",
+   "day": "2026-03-25",
+   "target": "b41",
+   "statement": "s1",
+   "disputed": false
+  },
+  {
+   "states": "part-of",
+   "subject": "bn5",
+   "day": "2026-03-25",
+   "target": "b12",
+   "disputed": true
+  },
+  {
+   "states": "led-by",
+   "subject": "b41",
+   "day": "2026-06-05",
+   "target": "radko",
+   "link": "l4"
+  },
+  {
+   "states": "led-by",
+   "subject": "b41",
+   "day": "2026-06-06",
+   "target": null,
+   "statement": "s3"
+  },
+  {
+   "states": "led-by",
+   "subject": "b41",
+   "day": "2026-07-15",
+   "target": "oren",
+   "statement": "s4"
+  },
+  {
+   "states": "led-by",
+   "subject": "b41",
+   "day": "2026-08-01",
+   "target": null,
+   "statement": "s3"
+  },
+  {
+   "states": "led-by",
+   "subject": "b12",
+   "day": "2026-06-05",
+   "held": null
+  },
+  {
+   "states": "named",
+   "subject": "b12",
+   "day": "2026-05-09",
+   "target": "Guards Brigade"
+  },
+  {
+   "states": "named",
+   "subject": "b12",
+   "day": "2026-05-08",
+   "held": null
+  },
+  {
+   "states": "based-at",
+   "subject": "bn3",
+   "day": "2026-03-13",
+   "target": "kolm"
+  },
+  {
+   "states": "based-at",
+   "subject": "bn3",
+   "day": "2026-03-14",
+   "target": "sarne"
+  },
+  {
+   "states": "based-at",
+   "subject": "b41",
+   "day": "1999-01-01",
+   "target": "sarne",
+   "link": "l5"
+  },
+  {
+   "states": "part-of",
+   "subject": "b12",
+   "day": "2026-10-01",
+   "target": "army"
+  }
+ ],
+ "all": [
+  {
+   "states": "member-of",
+   "subject": "oren",
+   "day": "2026-04-15",
+   "targets": [
+    "b41"
+   ]
+  },
+  {
+   "states": "member-of",
+   "subject": "oren",
+   "day": "2026-05-01",
+   "targets": []
+  },
+  {
+   "states": "member-of",
+   "subject": "radko",
+   "day": "2026-05-01",
+   "targets": [
+    "army"
+   ]
+  },
+  {
+   "states": "partner-of",
+   "subject": "oren",
+   "day": "2026-05-01",
+   "targets": [
+    "radko"
+   ]
+  },
+  {
+   "states": "partner-of",
+   "subject": "radko",
+   "day": "2026-05-01",
+   "targets": [
+    "oren"
+   ]
+  }
+ ],
+ "kit": [
+  {
+   "subject": "bn3",
+   "day": "2026-02-01",
+   "rows": [
+    {
+     "type": "ifv",
+     "seen": 22,
+     "destroyed": 0,
+     "damaged": 0,
+     "lost": 0
+    }
+   ]
+  },
+  {
+   "subject": "bn3",
+   "day": "2026-06-01",
+   "rows": [
+    {
+     "type": "ifv",
+     "seen": 22,
+     "destroyed": 3,
+     "damaged": 3,
+     "lost": 3
+    }
+   ]
+  },
+  {
+   "subject": "bn3",
+   "day": "2026-01-01",
+   "rows": []
+  }
+ ],
+ "history": [
+  {
+   "states": "led-by",
+   "subject": "b41",
+   "spans": [
+    [
+     null,
+     "2026-06-05",
+     "radko"
+    ],
+    [
+     "2026-06-06",
+     "2026-06-30",
+     null
+    ],
+    [
+     "2026-07-01",
+     "2026-07-31",
+     "oren"
+    ],
+    [
+     "2026-08-01",
+     null,
+     null
+    ]
+   ]
+  },
+  {
+   "states": "part-of",
+   "subject": "bn3",
+   "spans": [
+    [
+     null,
+     "2026-03-13",
+     "b12"
+    ],
+    [
+     "2026-03-14",
+     null,
+     "b41"
+    ]
+   ]
+  },
+  {
+   "states": "named",
+   "subject": "b12",
+   "spans": [
+    [
+     "2026-05-09",
+     null,
+     "Guards Brigade"
+    ]
+   ]
+  }
+ ],
+ "children": [
+  {
+   "day": "2026-03-13",
+   "of": "b12",
+   "units": [
+    "bn3",
+    "bn5"
+   ]
+  },
+  {
+   "day": "2026-03-14",
+   "of": "b41",
+   "units": [
+    "bn3"
+   ]
+  }
+ ]
+}
