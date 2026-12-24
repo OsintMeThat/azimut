@@ -20,7 +20,7 @@ from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .. import __version__, config, errors
+from .. import __version__, config, errors, plugins
 from ..engine import (
     diagnostics,
     exportdir,
@@ -1702,9 +1702,11 @@ def check_app_update(check: bool = False) -> dict[str, Any]:
             "update_available": False,
             "install": install,
             "self_update": self_update,
+            "plugins": [],
         }
     asset = updates.asset_name() if install["kind"] == "binary" else None
-    return {**updates.check(__version__, asset=asset), "install": install, "self_update": self_update}
+    return {**updates.check(__version__, asset=asset), "install": install, "self_update": self_update,
+            "plugins": updates.check_plugins(plugins.installed_versions())}
 
 
 class PrepareIn(BaseModel):

@@ -1074,6 +1074,11 @@ def listing() -> dict[str, Any]:
     }
 
 
+def installed_versions() -> dict[str, str]:
+    """The version of each plugin installed, on or off, by its id."""
+    return {item.id: item.manifest.version for item in discover().values() if item.manifest and item.manifest.version}
+
+
 def enable(plugin_id: str) -> dict[str, Any]:
     """Switch a plugin on, and load it now. One that cannot load stays on, listed
     with its error, so replacing it with a working copy is all it takes."""

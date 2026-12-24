@@ -127,6 +127,7 @@ class BulkBodyLimit:
         ("POST", ("compare", "sessions", "*", "images"), "compare", "MAX_KEEP_BODY_BYTES"),
         ("POST", ("compare", "sessions", "*", "evolution"), "compare", "MAX_SEQUENCE_BODY_BYTES"),
         ("POST", ("proofs",), "proofs", "MAX_PROOF_BODY_BYTES"),
+        ("PUT", ("proofs", "*", "picture"), "proofs", "MAX_PROOF_BODY_BYTES"),
         ("POST", ("sheets",), "sheets", "MAX_SHEET_BODY_BYTES"),
         ("POST", ("sheets", "import"), "sheets", "MAX_SHEET_BODY_BYTES"),
         ("POST", ("sheets", "parse"), "sheets", "MAX_SHEET_BODY_BYTES"),

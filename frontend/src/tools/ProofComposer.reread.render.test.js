@@ -98,6 +98,7 @@ beforeEach(async () => {
   api.get.mockReset();
   api.get.mockImplementation(async (path) => answer(path));
   api.post.mockClear();
+  api.put.mockClear();
   history.replaceState(null, '', '#proof');
   caseState.current = { id: 'case-1', folders: [], entities: [] };
   uiState.tool = 'proof';
@@ -165,4 +166,34 @@ it('still says a deleted proof is gone', async () => {
   server = null;
   await caseMoved();
   expect(told()).toEqual(['The saved proof was deleted. Saving now creates a new one']);
+});
+
+const redrawn = () => api.put.mock.calls.filter(([path]) => path.endsWith('/proofs/Ridge/picture'));
+
+it('draws the saved picture again when a program changed the page', async () => {
+  api.put.mockClear();
+  Object.assign(server.spec, { description: 'What Scout wrote', updated_at: '2026-12-22T10:05:00Z', picture_behind: 'c1' });
+  await changed();
+  await settle();
+  expect(redrawn()).toHaveLength(1);
+  expect(redrawn()[0][1].behind).toBe('c1');
+  // the picture's own write is no change to show
+  delete server.spec.picture_behind;
+  await changed();
+  expect(redrawn()).toHaveLength(1);
+});
+
+it('draws it on opening a proof changed while it was closed, and only then', async () => {
+  api.put.mockClear();
+  unmount(app);
+  server.spec.picture_behind = 'c1';
+  app = mount(ProofComposer, { target });
+  await settle();
+  uiState.openProof = 'Ridge';
+  await settle();
+  expect(redrawn()).toHaveLength(1);
+});
+
+it('leaves the picture alone when it is the page', () => {
+  expect(redrawn()).toHaveLength(0);
 });

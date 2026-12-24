@@ -15,6 +15,7 @@ import os
 import platform
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -24,6 +25,11 @@ import httpx
 # exactly the assets the README's download table points at.
 LATEST_RELEASE_URL = "https://api.github.com/repos/OsintMeThat/azimut/releases/latest"
 RELEASES_PAGE_URL = "https://github.com/OsintMeThat/azimut/releases/latest"
+#: The plugins the project publishes and their newest version, a file of the repository read
+#: through the same GitHub API as the release: no other site is asked.
+PLUGINS_PATH = "/repos/OsintMeThat/azimut/contents/packaging/plugins.json"
+#: Where a plugin's page may be: the project's own site.
+PLUGIN_SITE = "https://osintmethat.com/"
 DOWNLOAD_URL = "https://github.com/OsintMeThat/azimut/releases/download/{tag}/{asset}"
 
 #: A rehearsal points the check and the one-click update at a stand-in for GitHub
@@ -82,6 +88,39 @@ def download_url(tag: str, asset: str) -> str:
     base = source()
     template = f"{base}/releases/download/{{tag}}/{{asset}}" if base else DOWNLOAD_URL
     return template.format(tag=quote(tag, safe=""), asset=quote(asset, safe=""))
+
+
+def check_plugins(installed: Mapping[str, str], *, timeout: float = 6.0) -> list[dict[str, str]]:
+    """The installed plugins the project has a newer version of, each with its page.
+
+    Asked with the release check and only while one is installed. A plugin of someone
+    else's is never named to GitHub: the whole list is read, and compared here. Never
+    raises: a list that cannot be read says nothing.
+    """
+    if not installed:
+        return []
+    try:
+        resp = httpx.get(
+            f"{source() or 'https://api.github.com'}{PLUGINS_PATH}",
+            timeout=timeout,
+            headers={"Accept": "application/vnd.github.raw+json", "User-Agent": "azimut"},
+        )
+        resp.raise_for_status()
+        published = resp.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+    found = []
+    for plugin_id, current in installed.items():
+        entry = published.get(plugin_id) if isinstance(published, dict) else None
+        if not isinstance(entry, dict):
+            continue
+        latest = str(entry.get("version") or "").strip()
+        if not latest or len(latest) > 40 or not is_newer(latest, current):
+            continue
+        url = str(entry.get("url") or "")
+        found.append({"id": plugin_id, "current": current, "latest": latest,
+                      "url": url if url.startswith(PLUGIN_SITE) else ""})
+    return found
 
 
 def _clip(notes: str) -> str:

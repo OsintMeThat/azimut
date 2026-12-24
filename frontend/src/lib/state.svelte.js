@@ -11,6 +11,7 @@ import { loadWidth, saveWidth, clampWidth, loadSidebarView } from './sidebar.js'
 import { loadTheme, saveTheme, applyTheme } from './theme.js';
 import { loadAccent, saveAccent, applyAccent, normalizeAccent } from './accent.js';
 import { shouldShowUpdate } from './appUpdate.js';
+import { newPlugins } from './staleness.js';
 import { extensionVersion, pingExtensions, extensionState } from './extBridge.js';
 import { classify } from './extInstall.js';
 import { loadRelationTypes } from './relations.svelte.js';
@@ -209,6 +210,7 @@ export async function checkForUpdatesOnStart() {
   ]);
   if (app.status === 'fulfilled') {
     updatesState.app = app.value;
+    tellPlugins(app.value?.plugins);
     if (shouldShowUpdate(app.value, prefs.updateDismissedVersion)) {
       updateState.latest = app.value.latest;
       updateState.url = app.value.url;
@@ -217,6 +219,27 @@ export async function checkForUpdatesOnStart() {
     }
   }
   if (scrapers.status === 'fulfilled') updatesState.scrapers = scrapers.value.scrapers ?? [];
+}
+
+const PLUGINS_TOLD = 'azimut.plugins.told';
+
+/** A plugin's newer version, said once in a toast; Settings › Plugins keeps saying it. */
+function tellPlugins(plugins) {
+  let told = {};
+  try {
+    told = JSON.parse(localStorage.getItem(PLUGINS_TOLD) ?? '{}') ?? {};
+  } catch {
+    /* unreadable: said again, once */
+  }
+  const fresh = newPlugins(plugins, told);
+  if (!fresh.length) return;
+  const named = (id) => id.charAt(0).toUpperCase() + id.slice(1);
+  toast(`${fresh.map((one) => `${named(one.id)} ${one.latest}`).join(', ')} is out: see Settings › Plugins`, 'info', 9000);
+  try {
+    localStorage.setItem(PLUGINS_TOLD, JSON.stringify({ ...told, ...Object.fromEntries(fresh.map((one) => [one.id, one.latest])) }));
+  } catch {
+    /* a browser that keeps nothing hears it again next time */
+  }
 }
 
 /**
