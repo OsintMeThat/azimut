@@ -193,10 +193,13 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
   const base = (owner, name) => `/api/cases/${owner}/map-layers/${encodeURIComponent(name)}`;
   /**
    * The moment the layer is read at while it is tracked, today on its clock until
-   * the cursor moves, else null: what an edit is dated to.
+   * the cursor moves, else null: what an edit is dated to. Read when the edit is made,
+   * never when its turn to save comes: the cursor, and what is picked, may have moved on.
    */
   function cursor() {
-    return editor?.track?.on ? layers.time?.(editor.name)?.at ?? sitting ?? momentNow(editor.track) : null;
+    if (!editor?.track?.on) return null;
+    const read = layers.time?.(editor.name);
+    return (read?.chosen === false ? sitting : null) ?? read?.at ?? sitting ?? momentNow(editor.track);
   }
   /** 'new' or 'fix' at the cursor where it is now. */
   const mode = () => (timeMode === 'fix' && fixedAt === cursor() ? 'fix' : 'new');
@@ -285,10 +288,23 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     if (!selected || !Object.keys(patch).length) return;
     const context = { owner: editor.caseId, name: editor.name };
     const { key, name } = selected.properties, body = { ...patch, ...stamp() };
-    const send = () => enqueue((path) => api.patch(`${path}/markers/${key}`, body), null, context, { record: false }).then((answer) => {
-      if (!answer) notify(`What you typed in “${name || 'this feature'}” is not saved`, 'danger', 30000, { label: 'Try again', onClick: send });
+    const found = JSON.parse(JSON.stringify(selected.properties));
+    const send = (again = false) => enqueue(async (path) => {
+      const kept = again ? await stillMine(path, key, found, body) : body;
+      return kept ? api.patch(`${path}/markers/${key}`, kept) : api.get(`${path}/edit`);
+    }, null, context, { record: false }).then((answer) => {
+      if (!answer) notify(`What you typed in “${name || 'this feature'}” is not saved`, 'danger', 30000, { label: 'Try again', onClick: () => send(true) });
     });
     send();
+  }
+
+  /** What was typed and refused, less the fields written since: those hold newer words. Null when none is left. */
+  async function stillMine(path, key, found, body) {
+    const now = (await api.get(`${path}/edit`)).document.features.find((feature) => feature.properties.key === key)?.properties;
+    const same = (field) => JSON.stringify(now?.[field] ?? null) === JSON.stringify(found[field] ?? null);
+    const fields = Object.entries(body).filter(([field]) => field !== 'at');
+    const mine = now ? fields.filter(([field]) => same(field)) : fields;
+    return mine.length ? { ...Object.fromEntries(mine), ...('at' in body ? { at: body.at } : {}) } : null;
   }
 
   async function open(row) {
@@ -409,9 +425,10 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
         settle(owner, name, stamp, answer);
         if (keep && current(owner, name, stamp)) {
           const own = answer?.changed, now = new Set(own?.now);
-          const change = own
+          let change = own
             ? difference(own.was, stored.filter((feature) => now.has(feature.properties.key)), own.groups ?? [], own.groups ? groups : [])
             : difference(before.features, stored, before.groups, groups);
+          if (own?.order) change = { ...(change ?? { undo: { put: [], drop: [] }, redo: { put: [], drop: [] }, groups: [] }), order: own.order };
           if (change) { past = [...past.slice(-(HISTORY - 1)), { ...change, label }]; ahead = []; }
         }
         if (after && caseId() === owner) await after(answer);
@@ -462,8 +479,9 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     const fields = way === 'undo' ? 'back' : 'forth';
     let chain = Promise.resolve(true);
     const regrouped = change.addGroups?.length || change.dropGroups?.length;
-    if (change.put.length || change.drop.length || regrouped) {
-      const body = { put: change.put, drop: change.drop,
+    const order = way === 'undo' ? entry.order?.was : entry.order?.now;
+    if (change.put.length || change.drop.length || regrouped || order) {
+      const body = { put: change.put, drop: change.drop, ...(order ? { order } : {}),
         ...(regrouped ? { groups: change.addGroups ?? [], drop_groups: change.dropGroups ?? [] } : {}) };
       chain = enqueue((path) => api.post(`${path}/revert`, body), null, null, { record: false }).then(Boolean);
     }
@@ -497,8 +515,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
   function commitForm() {
     const patch = formPatch();
     if (!selected || !Object.keys(patch).length) return;
-    const key = selected.properties.key;
-    enqueue((path) => api.patch(`${path}/markers/${key}`, { ...patch, ...stamp() }));
+    const key = selected.properties.key, body = { ...patch, ...stamp() };
+    enqueue((path) => api.patch(`${path}/markers/${key}`, body));
   }
 
   function chooseKeys(keys, add = false) {
@@ -618,13 +636,13 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
   async function saveGeometry() {
     if (!sketch) return null;
     const before = sketch, shape = geometry(), key = sketch.key;
-    const body = { geometry: shape, colour: draft.colour, ...(group ? { group } : {}), ...stamp() };
+    const when = stamp(), body = { geometry: shape, colour: draft.colour, ...(group ? { group } : {}), ...when };
     const label = before.type === 'Selection' ? 'move' : key ? 'reshape' : before.shape === 'circle' ? 'circle' : before.shape === 'rect' ? 'box'
       : before.type.includes('Polygon') ? 'area' : 'line';
     const offset = before.type === 'Selection' ? [before.rings[0][0][0] - before.origin[0], before.rings[0][0][1] - before.origin[1]] : null;
     // drawn where it lands the moment it is ended, a new shape too, the save catching up behind
-    const [landing, task] = offset ? land({ keys: before.keys, offset, dated: !undated() }, (path) => api.post(`${path}/selection`, { keys: before.keys, offset, ...stamp() }), null, { label })
-      : key ? land({ keys: [key], geometry: shape }, (path) => api.patch(`${path}/markers/${key}`, { geometry: shape, ...stamp() }), null, { label })
+    const [landing, task] = offset ? land({ keys: before.keys, offset, dated: !undated() }, (path) => api.post(`${path}/selection`, { keys: before.keys, offset, ...when }), null, { label })
+      : key ? land({ keys: [key], geometry: shape }, (path) => api.patch(`${path}/markers/${key}`, { geometry: shape, ...when }), null, { label })
         : land({ keys: [], feature: added(shape, { colour: draft.colour, symbol: 'pin', ...(group ? { group } : {}) }) },
           (path) => api.post(`${path}/shapes`, body), null, { label });
     // the shape reshaped stays off the maps until they draw it where it landed (`landed`)
@@ -700,13 +718,15 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     async saveForm() {
       const patch = formPatch();
       if (!selected || !Object.keys(patch).length) return false;
-      return !!(await enqueue((path) => api.patch(`${path}/markers/${selected.properties.key}`, { ...patch, ...stamp() })));
+      const key = selected.properties.key, body = { ...patch, ...stamp() };
+      return !!(await enqueue((path) => api.patch(`${path}/markers/${key}`, body)));
     },
     async saveDetails() {
       const patch = detailsPatch();
       if (!Object.keys(patch).length) return false;
       if ('title' in patch && !patch.title) { notify('Give the layer a name', 'danger', 4000); return null; }
-      return !!(await enqueue((path) => api.patch(`${path}/edit`, patch)));
+      // the answer does not say what the edit changed, and the layer may hold others' work since
+      return !!(await enqueue((path) => api.patch(`${path}/edit`, patch), null, null, { record: false }));
     },
     /** Everything the panel and the map hold, saved, then the session closed. */
     async done() {
@@ -831,8 +851,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     },
     updateSelection(changes) {
       if ('status' in changes) return this.setStatus(changes.status);
-      const keys = [...selection];
-      return enqueue((path) => api.post(`${path}/selection`, { keys, changes, ...stamp() }), null, null, { label: 'change' });
+      const body = { keys: [...selection], changes, ...stamp() };
+      return enqueue((path) => api.post(`${path}/selection`, body), null, null, { label: 'change' });
     },
     /**
      * Mark what is picked damaged, destroyed, or neither ('' or null), drawn at once:
@@ -841,8 +861,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     setStatus(value) {
       const keys = [...selection];
       if (!keys.length || !editor || awayBack(keys)) return Promise.resolve(null);
-      const status = value || null;
-      return land({ keys, properties: { status } }, (path) => api.post(`${path}/selection`, { keys, changes: { status }, ...stamp() }),
+      const status = value || null, body = { keys, changes: { status }, ...stamp() };
+      return land({ keys, properties: { status } }, (path) => api.post(`${path}/selection`, body),
         null, { label: 'status' })[1];
     },
     removeSelection() {
@@ -857,7 +877,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
      * a map has drawn them there (`landed`), or the save answers when none draws them.
      */
     moveFeatures(keys, offset) {
-      const [landing, task] = land({ keys, offset, dated: !undated() }, (path) => api.post(`${path}/selection`, { keys, offset, ...stamp() }), (answer) => {
+      const body = { keys, offset, ...stamp() };
+      const [landing, task] = land({ keys, offset, dated: !undated() }, (path) => api.post(`${path}/selection`, body), (answer) => {
         const moved = keys.length - (answer.kept ?? 0);
         if (answer.kept && !moved) notify('Linked markers stay on the case item they follow', 'info', 4000);
         else undoable(answer.kept ? `Moved ${moved}; ${answer.kept} linked stay on their case item` : moved === 1 ? 'Moved' : `Moved ${moved} features`);

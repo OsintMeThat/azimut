@@ -28,7 +28,6 @@ from .engine.updates import is_newer
 #: How the version of the edition on the site ends.
 PUBLIC_MARK = "+public"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-CHUNK = 64 * 1024
 #: How long the whole zip may take, however slowly it comes.
 LONGEST = 300.0
 
@@ -83,31 +82,39 @@ def _keep(official: Official, found: plugins.Found | None) -> None:
 
 def _fetch(url: str) -> IO[bytes]:
     """The zip in a temporary file, given up on once it is larger than a plugin may be."""
-    held: IO[bytes] = tempfile.TemporaryFile()
+    try:
+        held: IO[bytes] = tempfile.TemporaryFile()
+    except OSError as exc:
+        raise DownloadFailed(_unwritten(exc)) from exc
     size = 0
     until = time.monotonic() + LONGEST
     try:
         with httpx.stream("GET", url, timeout=TIMEOUT, headers={"User-Agent": "azimut"}) as response:
             if response.status_code != 200:
                 raise DownloadFailed(f"osintmethat.com answered {response.status_code}")
-            for chunk in response.iter_bytes(CHUNK):
+            # as it comes: waiting for a full block would keep a trickle past the limit
+            for chunk in response.iter_bytes():
                 size += len(chunk)
                 if size > plugins.MAX_ZIP_BYTES:
                     raise DownloadFailed("the file is larger than a plugin may be")
                 if time.monotonic() > until:
                     raise DownloadFailed("osintmethat.com was too slow, try again later")
                 held.write(chunk)
+        held.seek(0)
     except httpx.HTTPError as exc:
         held.close()
         raise DownloadFailed("osintmethat.com could not be reached") from exc
     except OSError as exc:
         held.close()
-        raise DownloadFailed(f"it could not be written on this computer ({exc.strerror or exc})") from exc
+        raise DownloadFailed(_unwritten(exc)) from exc
     except BaseException:
         held.close()
         raise
-    held.seek(0)
     return held
+
+
+def _unwritten(exc: OSError) -> str:
+    return f"it could not be written on this computer ({exc.strerror or exc})"
 
 
 def download(plugin_id: str) -> dict[str, Any]:

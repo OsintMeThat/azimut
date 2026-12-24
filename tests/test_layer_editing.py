@@ -1021,6 +1021,46 @@ def test_each_edit_says_what_it_changed_itself_not_what_stands_in_the_layer(clie
     assert gone.json()["changed"]["was"][0]["properties"]["entity_id"] == linked.json()["place"]["id"]
 
 
+def test_a_save_that_changes_nothing_leaves_nothing_to_undo_whatever_the_card_shows(client, owner):
+    row = create(client, owner)
+    url = layer_url(owner, row)
+    key = marker(client, owner, row, name="Depot")["properties"]["key"]
+    place = client.post(f"{url}/markers/{key}/place").json()["place"]
+    again = client.patch(f"{url}/markers/{key}", json={"name": place["label"]})
+    assert again.status_code == 200, again.text
+    assert (again.json()["changed"]["was"], again.json()["changed"]["now"]) == ([], [])
+
+
+def test_a_reorder_is_taken_back_around_what_was_added_since(client, owner):
+    row = create(client, owner)
+    url = layer_url(owner, row)
+    keys = [marker(client, owner, row, name=name)["properties"]["key"] for name in ("One", "Two", "Three")]
+    group = read(client, owner, row)["groups"][0]["id"]
+    order = lambda: [feature["properties"]["key"] for feature in read(client, owner, row)["document"]["features"]]  # noqa: E731
+    assert order() == keys
+    moved = client.post(f"{url}/features/order", json={"keys": [keys[0]], "group": group, "before": keys[2]})
+    changed = moved.json()["changed"]
+    assert changed["order"] == {"was": keys, "now": [keys[1], keys[2], keys[0]]} and changed["was"] == []
+    theirs = marker(client, owner, row, name="Theirs")["properties"]["key"]
+    back = client.post(f"{url}/revert", json={"put": [], "drop": [], "order": changed["order"]["was"]})
+    assert back.status_code == 200, back.text
+    assert order() == [*keys, theirs]
+
+
+def test_a_redo_keeps_the_tie_of_a_marker_with_its_case_item(client, owner):
+    """A redo sends a feature as it was read: with its item's words, without the sync."""
+    row = create(client, owner)
+    url = layer_url(owner, row)
+    place = Case.open(owner).add_entity("place", "Gate", {"lat": 1.0, "lon": 2.0}, by="user")
+    assert client.post(f"{url}/links", json={"items": [at(place)]}).status_code == 200
+    held = lambda: layerediting._spec(Case.open(owner), row["name"])["document"]["features"][0]["properties"]  # noqa: E731
+    before = held()
+    shown = read(client, owner, row)["document"]["features"][0]
+    assert shown["properties"]["entity_label"] == "Gate"
+    assert client.post(f"{url}/revert", json={"put": [shown], "drop": []}).status_code == 200
+    assert held() == before
+
+
 def test_revert_puts_features_back_and_drops_the_ones_an_edit_made(client, owner):
     """The editor's undo and redo: whole features back by their key, new ones out."""
     row = create(client, owner)

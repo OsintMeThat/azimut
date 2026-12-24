@@ -347,6 +347,8 @@ class RevertIn(BaseModel):
     groups: list[GroupBackIn] = Field(default_factory=list, max_length=50)
     #: Groups an edit made, taken out once the features have left them.
     drop_groups: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=50)
+    #: Features put back in this order among themselves, after a reorder.
+    order: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=layer_engine.MAX_FEATURES)
 
 
 class GroupOrderIn(BaseModel):
@@ -521,7 +523,7 @@ def revert_layer_features(case_id: str, name: str, body: RevertIn) -> dict[str, 
     """Put features back as an edit found them: the layer editor's undo and redo."""
     try:
         return layerediting.revert(get_case(case_id), _stem(name), body.put, body.drop,
-                                   [group.model_dump(exclude_none=True) for group in body.groups], body.drop_groups)
+                                   [group.model_dump(exclude_none=True) for group in body.groups], body.drop_groups, body.order)
     except layer_engine.LayerError as exc:
         raise _refused(exc) from exc
 

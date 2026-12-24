@@ -478,7 +478,8 @@ def _undoable(edit: Callable[Concatenate[Case, str, P], dict[str, Any]]) -> Call
     The editor undoes an edit from that answer. Compared with the copy it opened, the
     layer also holds what a program or another tab wrote since, which its undo would
     take out. ``changed`` holds the features the edit changed or took out, as they were
-    (``was``), the keys of those it changed or added (``now``), and the groups before it.
+    (``was``), the keys of those it changed or added (``now``), the groups before it, and,
+    where features only changed places among themselves, their ``order`` before and after.
     """
 
     @functools.wraps(edit)
@@ -497,6 +498,9 @@ def _undoable(edit: Callable[Concatenate[Case, str, P], dict[str, Any]]) -> Call
                 "now": [key for key, f in after.items() if key not in before or _said_by(read_as[key]) != _said_by(f)],
                 "groups": _groups(spec),
             }
+            stayed = [key for key in before if key in after]
+            if stayed != (order := [key for key in after if key in before]):
+                answer["changed"]["order"] = {"was": stayed, "now": order}
             return answer
 
     return run
@@ -1342,7 +1346,9 @@ def update_marker(case: Case, layer: str, key: str, changes: dict[str, Any]) -> 
         answer = copy.deepcopy(stored)
         layerlinks.show_pictures(case, [answer])
         return {"layer": row, "marker": answer, "groups": _groups(spec),
-                "icons": spec.get(ICON_META) or {}, "changed": {"was": [was], "now": [key]}}
+                "icons": spec.get(ICON_META) or {},
+                # nothing to take back when the save left it as it was
+                "changed": {"was": [was], "now": [key]} if _said_by(was) != _said_by(stored) else {"was": [], "now": []}}
 
 
 def promote(case: Case, layer: str, key: str) -> dict[str, Any]:
@@ -1640,7 +1646,8 @@ def _group_back(raw: dict[str, Any]) -> dict[str, Any]:
 
 @_undoable
 def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
-           groups_back: list[dict[str, Any]] | None = None, drop_groups: list[str] | None = None) -> dict[str, Any]:
+           groups_back: list[dict[str, Any]] | None = None, drop_groups: list[str] | None = None,
+           order: list[str] | None = None) -> dict[str, Any]:
     """Put features back as they were and take out the ones an edit made: the editor's undo.
 
     `put` are whole features as the layer held them before an edit (or after it, for a
@@ -1651,6 +1658,9 @@ def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
     `groups_back` are groups an edit took out, each put back at its place `at` before
     the features return to it; `drop_groups` the ids of groups an edit made, taken out
     once the features have left them. The layer always keeps one group.
+
+    `order` puts the features it names back in that order, in the places they hold now
+    between them: one added since stays where it is.
     """
     with case.lock:
         spec = _spec(case, layer)
@@ -1670,6 +1680,13 @@ def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
             if not isinstance(properties, dict) or not isinstance(properties.get("key"), str) or not properties["key"]:
                 raise maplayers.LayerError("each feature put back carries its key")
             kept: dict[str, Any] = copy.deepcopy(properties)
+            # a redo sends a feature as it was read: what reading adds goes, and the sync
+            # with its case item, which reading leaves out, stays
+            for field in ("entity_type", "entity_label", *layerlinks.PICTURE_SHOWN):
+                kept.pop(field, None)
+            held = features[by_key[properties["key"]]]["properties"] if properties["key"] in by_key else {}
+            if kept.get("entity_id") and kept["entity_id"] == held.get("entity_id") and "synced" in held:
+                kept.setdefault("synced", held["synced"])
             if kept.get("group") not in ids:
                 kept["group"] = groups[0]["id"]
             kept["category"] = ids[kept["group"]]["name"]
@@ -1690,6 +1707,11 @@ def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
             for feature in features:
                 if feature["properties"].get("group") == key:
                     feature["properties"].update(group=groups[0]["id"], category=groups[0]["name"])
+        if order:
+            named = {f["properties"]["key"]: f for f in features}
+            line = [named[key] for key in dict.fromkeys(order) if key in named]
+            turn, moved = iter(line), {id(f) for f in line}
+            features = [next(turn) if id(f) in moved else f for f in features]
         spec["document"]["features"] = features
         _save(case, layer, spec)
         return read(case, layer)

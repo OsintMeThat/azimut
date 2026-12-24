@@ -4,6 +4,7 @@ other, and never over the full edition, which the public one would replace."""
 from __future__ import annotations
 
 from contextlib import contextmanager
+import io
 
 import httpx
 import pytest
@@ -146,6 +147,19 @@ def test_a_full_disk_or_a_crawling_site_is_said(client, site, monkeypatch):
         out = client.post("/api/plugins/scout/download")
     assert (out.status_code, out.json()["detail"]) == (
         502, "it could not be written on this computer (No space left on device)")
+
+    # refused before the first byte, or once the last one is in
+    def none():
+        raise OSError(28, "No space left on device")
+
+    class Stuck(io.BytesIO):
+        def seek(self, *_where):
+            none()
+
+    for file in (none, Stuck):
+        with monkeypatch.context() as patch:
+            patch.setattr(officialplugins.tempfile, "TemporaryFile", file)
+            assert client.post("/api/plugins/scout/download").status_code == 502
     monkeypatch.setattr(officialplugins, "LONGEST", -1.0)
     out = client.post("/api/plugins/scout/download")
     assert (out.status_code, out.json()["detail"]) == (502, "osintmethat.com was too slow, try again later")

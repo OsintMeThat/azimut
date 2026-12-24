@@ -1156,8 +1156,9 @@ describe('a layer followed over time', () => {
     const layers = await opened();
     expect(layers.time('Front').at).toBe('2026-10-20');
     expect(layers.rows[0].time.at).toBe('2026-10-20');
+    expect(layers.time('Front').chosen).toBe(false);
     layers.setTime('Front', { at: '2026-10-12' });
-    expect(layers.time('Front').at).toBe('2026-10-12');
+    expect(layers.time('Front')).toMatchObject({ at: '2026-10-12', chosen: true });
     vi.useRealTimers();
   });
 

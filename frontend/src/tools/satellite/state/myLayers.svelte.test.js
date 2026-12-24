@@ -32,6 +32,62 @@ beforeEach(() => {
   reloadCase = vi.fn();
 });
 
+describe('an edit waiting for its turn to save', () => {
+  const PATH = '/api/cases/first/map-layers/working';
+
+  it('goes to the feature and the day it was made on, whatever is picked by then', async () => {
+    const day = { at: '2026-03-04', chosen: true };
+    layers.time = () => day;
+    const points = ['one', 'two'].map((key) => feature(key));
+    api.get.mockResolvedValue({ layer: { ...ROW, track: { on: true, precision: 'day', zone: 'UTC' } }, document: { features: points } });
+    const editor = store();
+    await editor.open(ROW);
+    const slow = deferred();
+    api.post.mockReturnValueOnce(slow.promise);
+    editor.select('one');
+    const held = editor.setStatus('damaged');
+    editor.form.name = 'Gate';
+    api.patch.mockResolvedValue({ layer: ROW });
+    const named = editor.saveForm(), marked = editor.setStatus('destroyed');
+    editor.select('two');
+    day.at = '2026-05-01';
+    slow.resolve({ layer: ROW });
+    await Promise.all([held, named, marked, editor.whenSaved()]);
+    expect(api.patch.mock.calls[0]).toEqual([`${PATH}/markers/one`, { name: 'Gate', at: '2026-03-04' }]);
+    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/selection`, { keys: ['one'], changes: { status: 'destroyed' }, at: '2026-03-04' });
+    expect(api.patch.mock.calls.every(([path]) => path.endsWith('/one'))).toBe(true);
+  });
+
+  it('leaves a new name of the layer out of Undo, whose answer says nothing of what it changed', async () => {
+    api.get.mockResolvedValue({ layer: ROW, document: { features: [feature('one')] } });
+    const editor = store();
+    await editor.open(ROW);
+    editor.details.title = 'Renamed';
+    api.patch.mockResolvedValueOnce({ layer: { ...ROW, title: 'Renamed' }, document: { features: [feature('one'), feature('theirs')] } });
+    await editor.saveDetails();
+    api.post.mockClear();
+    expect(editor.undo()).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('puts features back in the order they had, and in the new one again', async () => {
+    const points = ['one', 'two'].map((key) => feature(key));
+    api.get.mockResolvedValue({ layer: ROW, document: { features: points } });
+    const editor = store();
+    await editor.open(ROW);
+    const answer = { layer: ROW, document: { features: [...points].reverse() } };
+    api.post.mockResolvedValue(answer);
+    api.post.mockResolvedValueOnce({ ...answer, changed: { was: [], now: [], groups: [], order: { was: ['one', 'two'], now: ['two', 'one'] } } });
+    await editor.reorderFeatures(['one'], 'markers', 'two');
+    editor.undo();
+    await editor.whenSaved();
+    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/revert`, { put: [], drop: [], order: ['one', 'two'] });
+    editor.redo();
+    await editor.whenSaved();
+    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/revert`, { put: [], drop: [], order: ['two', 'one'] });
+  });
+});
+
 describe('personal layer editing', () => {
   it('keeps draft layer details during unrelated saves and updates the shared row on saving', async () => {
     const editor = store(); await editor.open(ROW);

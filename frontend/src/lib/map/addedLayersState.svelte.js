@@ -761,9 +761,9 @@ export function createAddedLayersState({ api, notify, ensureCase, reloadCase, me
       return held.has(name) ? drawings.get(name) ?? null : null;
     },
 
-    /** How a tracked layer is read right now: on today until its cursor moves. */
+    /** How a tracked layer is read right now: on today until its cursor moves, `chosen` once it did. */
     time(name) {
-      return readingOf(rows.find((row) => row.name === name), times[name]);
+      return { ...readingOf(rows.find((row) => row.name === name), times[name]), chosen: Boolean(times[name]?.at) };
     },
 
     /**

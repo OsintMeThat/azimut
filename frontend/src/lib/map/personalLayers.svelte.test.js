@@ -78,7 +78,8 @@ describe('a feature edited on its card', () => {
   it('gives the edits of one card one moment, on a layer dated to the minute', async () => {
     vi.useFakeTimers({ now: new Date('2026-03-04T10:00:00Z'), toFake: ['Date'] });
     try {
-      mocks.layers.time.mockReturnValue({ at: null });
+      // the store answers with the minute it is, as long as nobody moved the cursor
+      mocks.layers.time.mockImplementation(() => ({ at: new Date().toISOString().slice(0, 16) + 'Z', chosen: false }));
       row = { ...ROW, track: { on: true, precision: 'time', zone: 'UTC' } };
       await quickEdit.open(ROW, 'a', spot);
       quickLayer.setStatus('damaged');
@@ -90,8 +91,32 @@ describe('a feature edited on its card', () => {
       expect(moments[1]).toBe(moments[0]);
     } finally {
       vi.useRealTimers();
-      mocks.layers.time.mockReturnValue({ at: '2026-03-04' });
+      mocks.layers.time.mockReset().mockReturnValue({ at: '2026-03-04' });
     }
+  });
+
+  it('closes on words still typed without a red word of its own', async () => {
+    await quickEdit.open(ROW, 'a', spot);
+    quickLayer.form.name = 'Gate';
+    // leaving the field and closing the card come from one press of Escape
+    const saving = quickLayer.saveForm();
+    await quickEdit.close();
+    await saving;
+    expect(features[0].properties.name).toBe('Gate');
+    expect(uiState.toasts.filter((toast) => toast.kind === 'danger')).toEqual([]);
+  });
+
+  it('never puts refused words over newer ones when they are tried again', async () => {
+    await quickEdit.open(ROW, 'a', spot);
+    Object.assign(quickLayer.form, { name: 'First', description: 'By the road' });
+    mocks.api.patch.mockRejectedValueOnce(new Error('The disk is full'));
+    await quickEdit.close();
+    await quickLayer.whenSaved();
+    const toast = uiState.toasts.find((one) => one.action);
+    features = [pin('a', { name: 'Second' }), pin('b')];
+    toast.action.onClick();
+    await quickLayer.whenSaved();
+    expect(mocks.api.patch).toHaveBeenLastCalledWith(`${PATH}/markers/a`, { description: 'By the road' });
   });
 
   it('leaves the switches of the Map alone', async () => {
