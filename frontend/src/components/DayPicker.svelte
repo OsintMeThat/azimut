@@ -1,18 +1,23 @@
 <script>
   /**
-   * A day, picked from a calendar drawn inside the panel it belongs to.
+   * A day, typed or picked from a calendar.
    *
-   * The field is the whole control here: the day it holds is all it says, and
-   * pressing it opens the month under it. The grid itself is `MonthGrid.svelte`,
-   * which `DateField` opens from an icon beside a date that can also be typed.
+   * The field takes a day however it is written (`lib/looseDate.js`) and hands it on
+   * once, on Enter or when it is left: what listens saves, reads a source again or
+   * redraws a map, so a half-typed day must not reach it. The button at its end opens
+   * the month under it, in the panel (`MonthGrid.svelte`).
+   *
+   * What it shows between two edits is `value` alone, so a day the owner refused is
+   * never left on screen as if it were kept.
    */
   import Icon from './Icon.svelte';
   import MonthGrid from './MonthGrid.svelte';
+  import { LOOSE_DAY_HINT, friendlyDate, readDay } from '../lib/looseDate.js';
 
   let {
     /** The day being shown, `YYYY-MM-DD`, or '' for none. */
     value = '',
-    /** What the field says when there is no day yet. */
+    /** What an empty field means, said until it is typed in. */
     placeholder = 'Any day',
     /** Bounds, either of which may be empty for "no bound". */
     min = '',
@@ -27,28 +32,89 @@
   } = $props();
 
   let open = $state(false);
+  let focused = $state(false);
+  /** What is being typed, null between two edits. */
+  let draft = $state(null);
+  let refused = $state('');
+
+  // A day set from elsewhere, or another field's, replaces what was being typed.
+  $effect.pre(() => {
+    void value;
+    draft = null;
+    refused = '';
+  });
+
+  function settle() {
+    if (draft === null) return;
+    const read = readDay(draft, { min, max });
+    if (read.error) {
+      refused = read.error;
+      return;
+    }
+    draft = null;
+    if (read.value === value || (!read.value && !clearable)) return;
+    onpick?.(read.value);
+  }
+
+  function key(event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      settle();
+    } else if (event.key === 'Escape' && draft !== null) {
+      // the first Escape gives the day back, the next one is the panel's
+      event.stopPropagation();
+      draft = null;
+      refused = '';
+    }
+  }
 
   function pick(iso) {
-    onpick?.(iso);
+    draft = null;
+    refused = '';
     open = false;
+    onpick?.(iso);
   }
 </script>
 
 <div class="day-picker">
-  <button
-    type="button"
-    class="field"
-    class:unset={!value}
-    aria-expanded={open}
-    aria-label={label}
-    onclick={() => (open = !open)}
-  >
-    <span>{value || placeholder}</span>
-    <Icon name={open ? 'chevronUp' : 'chevronDown'} size={11} />
-  </button>
+  <div class="field-with-act" class:warn={refused}>
+    <input
+      class="input"
+      type="text"
+      autocomplete="off"
+      spellcheck="false"
+      placeholder={focused ? 'dd/mm/yyyy' : placeholder}
+      aria-label={label}
+      aria-invalid={Boolean(refused)}
+      title={LOOSE_DAY_HINT}
+      value={draft ?? friendlyDate(value)}
+      oninput={(event) => {
+        draft = event.currentTarget.value;
+        refused = '';
+      }}
+      onkeydown={key}
+      onfocus={() => (focused = true)}
+      onblur={() => {
+        focused = false;
+        settle();
+      }}
+    />
+    <button
+      type="button"
+      class="field-act"
+      class:on={open}
+      aria-expanded={open}
+      aria-label="{label}, on a calendar"
+      title="Pick on a calendar"
+      onclick={() => (open = !open)}
+    >
+      <Icon name="calendar" size={12} />
+    </button>
+  </div>
+  {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
 
   {#if open}
-    <MonthGrid {value} {min} {max} {label} {clearable} onpick={pick} />
+    <MonthGrid {value} {min} {max} {label} {clearable} typed={false} onpick={pick} />
   {/if}
 </div>
 
@@ -60,30 +126,18 @@
     flex-direction: column;
     gap: 4px;
   }
-  .field {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+  .input {
     padding: 3px 6px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--bg-2);
-    color: var(--text-1);
-    font-size: 10px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
-    cursor: pointer;
   }
-  .field:hover {
-    border-color: var(--border-strong);
+  .field-act {
+    width: 22px;
   }
-  /* Not `.empty`: that is the app-wide empty-state block (app.css), which would
-     turn an unset field into a padded column. */
-  .field.unset {
-    color: var(--text-3);
-  }
-  .field[aria-expanded='true'] {
-    border-color: var(--accent);
-    color: var(--accent);
+  .refused {
+    margin: 0;
+    color: var(--warn);
+    font-size: 10px;
+    line-height: 1.35;
   }
 </style>

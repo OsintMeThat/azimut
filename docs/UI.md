@@ -3034,7 +3034,8 @@ unless it brings a day of its own.
 
 Under its name, a feature's sheet says when it shows: the day it first shows
 (**Always** for none) and the day it leaves the map (**Still there** for none),
-each pressed for a calendar that offers the day shown first. A start stays before
+each pressed for a calendar that offers the day shown first, with a line above it to
+type the day in. A start stays before
 the next change and an end after the last; an event has its day only. **Unknown**,
 beside Today in the end's calendar, says nobody knows when it left: it is never
 set unless pressed, the feature is drawn as still there, and its row reads
@@ -10416,6 +10417,11 @@ instrument style of QGIS, Google Earth Pro, Resolve and Lightroom.
   Horizon, timelines and players never move with these. Reduced motion keeps the
   fades and drops every travel, scale, slide and bounce (`--motion-shift` 0 and
   the rest, one `@media` block), and the guide's shots are taken with it.
+- **Dates**: a day is typed as well as picked, `dd/mm/yyyy` or any way `lib/looseDate.js`
+  reads; only the Sentinel-2 pass calendars, which offer the days that exist, are press-only.
+  `DateField` takes a date as precise as it is known, `DayPicker` one plain day, handed on
+  once on Enter or when the field is left, and a calendar opened alone (`MonthGrid`) has a
+  line to type in above its days. Its heading opens the months, then the years.
 - **Copy**: no slogans or self-explanation in chrome. Empty states use one short
   sentence. Visible UI strings use `·`, `:` or a period instead of em dashes.
 - **The analyst's words keep their direction**: the interface stays English, and a

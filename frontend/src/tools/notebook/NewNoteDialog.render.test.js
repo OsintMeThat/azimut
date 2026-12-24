@@ -251,8 +251,8 @@ describe('From the case', () => {
     await open({ start: 'from-case' });
     await settle();
     expect(fromCalls()[0]).toBe('/api/cases/case-a/notes/from-case?by=shown&zone=Europe%2FKyiv');
-    expect(dialog().querySelector('[aria-label="First day"]').textContent).toContain('2026-03-01');
-    expect(dialog().querySelector('[aria-label="Last day"]').textContent).toContain('2026-03-14');
+    expect(dialog().querySelector('[aria-label="First day"]').value).toBe('01/03/2026');
+    expect(dialog().querySelector('[aria-label="Last day"]').value).toBe('14/03/2026');
     expect(dialog().textContent).toContain('Days on the case’s clock: Kyiv (UTC+02:00)');
     expect(said()).toBe('34 geolocations. 2 more have no date of their own.');
     // the whole span counts the same as no bound: it is not read twice
@@ -291,11 +291,11 @@ describe('From the case', () => {
     button('When they were geolocated').click();
     await settle();
     expect(fromCalls().at(-1)).toBe('/api/cases/case-a/notes/from-case?by=geolocated&zone=Europe%2FKyiv');
-    expect(dialog().querySelector('[aria-label="First day"]').textContent).toContain('2026-03-15');
+    expect(dialog().querySelector('[aria-label="First day"]').value).toBe('15/03/2026');
     expect(said()).toBe('34 geolocations.');
     expect(titleField().placeholder).toBe('Geolocated 15–20 March 2026');
 
-    dialog().querySelector('[aria-label="First day"]').click();
+    dialog().querySelector('[aria-label="First day, on a calendar"]').click();
     flushSync();
     dialog().querySelector('button[title="2026-03-18"]').click();
     await settle();
@@ -312,7 +312,7 @@ describe('From the case', () => {
   it('keeps the period asked for when another start is picked and From the case comes back', async () => {
     await open({ start: 'from-case' });
     await settle();
-    dialog().querySelector('[aria-label="First day"]').click();
+    dialog().querySelector('[aria-label="First day, on a calendar"]').click();
     flushSync();
     dialog().querySelector('button[title="2026-03-05"]').click();
     await settle();
@@ -320,7 +320,7 @@ describe('From the case', () => {
     await settle();
     tile('from-case').click();
     await settle();
-    expect(dialog().querySelector('[aria-label="First day"]').textContent).toContain('2026-03-05');
+    expect(dialog().querySelector('[aria-label="First day"]').value).toBe('05/03/2026');
     expect(fromCalls().at(-1)).toContain('from=2026-03-05&to=2026-03-14');
   });
 

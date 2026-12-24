@@ -19,7 +19,7 @@
   import Icon from './Icon.svelte';
   import DateBuilder from './DateBuilder.svelte';
   import { formatTemporalValue } from '../lib/timeline.js';
-  import { LOOSE_DATE_HINT, friendlyDate, parseLooseDate } from '../lib/looseDate.js';
+  import { LOOSE_DATE_HINT, friendlyDate, parseLooseDate, readDay } from '../lib/looseDate.js';
 
   let {
     id = undefined,
@@ -53,14 +53,7 @@
     }
   });
 
-  function readText(input) {
-    const parsed = parseLooseDate(input);
-    if (!day || parsed.error || !parsed.value) return parsed;
-    return /^\d{4}-\d{2}-\d{2}$/.test(parsed.value)
-      ? parsed
-      : { value: null, error: 'Give one full day, like 24/10/2025.' };
-  }
-
+  const readText = $derived(day ? readDay : parseLooseDate);
   const parsed = $derived(readText(text));
   const said = $derived.by(() => {
     if (!text.trim()) return '';

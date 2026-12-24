@@ -4,6 +4,7 @@ import {
   decomposeLooseDate,
   friendlyDate,
   parseLooseDate,
+  readDay,
 } from './looseDate.js';
 import { TEMPORAL_SYNTAX } from './temporalInput.js';
 import { validateTemporalValue } from './timeline.js';
@@ -134,6 +135,23 @@ describe('what cannot be read', () => {
 
   it('reads an empty field as no date at all', () => {
     expect(parseLooseDate('   ')).toEqual({ value: '', error: '' });
+  });
+});
+
+describe('one plain day', () => {
+  it('is read however it is written, and nothing typed is no day', () => {
+    for (const text of ['3/9/2022', '03.09.2022', '3 septembre 2022', '2022-09-03']) expect(readDay(text)).toEqual({ value: '2022-09-03', error: '' });
+    expect(readDay('  ')).toEqual({ value: '', error: '' });
+  });
+
+  it('refuses anything looser, and a day past a bound', () => {
+    for (const text of ['Sep 2022', '2022', '~3/9/2022', '3/9/2022 14:30', '3/9/2022 to 4/9/2022']) {
+      expect(readDay(text)).toEqual({ value: null, error: 'Give one full day, like 24/10/2025.' });
+    }
+    const bounds = { min: '2022-09-03', max: '2022-09-05' };
+    expect(readDay('3/9/2022', bounds).value).toBe('2022-09-03');
+    expect(readDay('2/9/2022', bounds).error).toBe('The first day here is 03/09/2022.');
+    expect(readDay('6/9/2022', bounds).error).toBe('The last day here is 05/09/2022.');
   });
 });
 

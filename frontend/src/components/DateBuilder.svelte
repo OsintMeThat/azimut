@@ -14,9 +14,9 @@
    * is decided in: how precise, which date, and how sure.
    */
   import { untrack } from 'svelte';
-  import Icon from './Icon.svelte';
+  import MonthCells from './MonthCells.svelte';
   import MonthGrid from './MonthGrid.svelte';
-  import { shiftMonth, today, yearMonths, yearPage } from '../lib/calendar.js';
+  import { today } from '../lib/calendar.js';
   import { composeLooseDate, decomposeLooseDate } from '../lib/looseDate.js';
 
   let {
@@ -58,8 +58,6 @@
   let year = $state(Number((opened.start || today()).slice(0, 4)));
 
   const shown = $derived(picking === 'end' ? end || start : start);
-  const months = $derived(yearMonths(year));
-  const years = $derived(yearPage(year));
 
   /**
    * Hand the answer up, once there is one to hand up.
@@ -147,49 +145,10 @@
   </div>
 
   {#if depth === 'day'}
-    <MonthGrid value={shown} {label} onpick={(iso) => iso && take(iso)} />
+    <MonthGrid value={shown} {label} typed={false} onpick={(iso) => iso && take(iso)} />
   {:else}
     <div class="cal">
-      <div class="head">
-        <button
-          type="button"
-          class="step"
-          aria-label={depth === 'month' ? 'Previous year' : 'Earlier years'}
-          title={depth === 'month' ? 'Previous year' : 'Earlier years'}
-          onclick={() => (year -= depth === 'month' ? 1 : 12)}
-        ><Icon name="chevronLeft" size={12} /></button>
-        <span class="title">{depth === 'month' ? year : `${years[0]}–${years[years.length - 1]}`}</span>
-        <button
-          type="button"
-          class="step"
-          aria-label={depth === 'month' ? 'Next year' : 'Later years'}
-          title={depth === 'month' ? 'Next year' : 'Later years'}
-          onclick={() => (year += depth === 'month' ? 1 : 12)}
-        ><Icon name="chevronRight" size={12} /></button>
-      </div>
-      <div class="cells">
-        {#if depth === 'month'}
-          {#each months as entry (entry.iso)}
-            <button
-              type="button"
-              class="cell"
-              class:on={entry.iso === shown}
-              title={entry.iso}
-              onclick={() => take(entry.iso)}
-            >{entry.label}</button>
-          {/each}
-        {:else}
-          {#each years as entry (entry)}
-            <button
-              type="button"
-              class="cell"
-              class:on={entry === shown}
-              title={entry}
-              onclick={() => take(entry)}
-            >{entry}</button>
-          {/each}
-        {/if}
-      </div>
+      <MonthCells {depth} bind:year value={shown} onpick={take} />
     </div>
   {/if}
 
@@ -275,51 +234,5 @@
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     background: var(--bg-2);
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .title {
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--text-1);
-    font-variant-numeric: tabular-nums;
-  }
-  .step {
-    display: grid;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    border-radius: var(--r-sm);
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .step:hover {
-    color: var(--text-1);
-    background: var(--bg-3);
-  }
-  .cells {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 2px;
-  }
-  .cell {
-    padding: 4px 0;
-    border-radius: var(--r-sm);
-    color: var(--text-2);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-  }
-  .cell:hover {
-    background: var(--bg-3);
-    color: var(--text-1);
-  }
-  .cell.on {
-    background: var(--accent-soft);
-    color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
   }
 </style>

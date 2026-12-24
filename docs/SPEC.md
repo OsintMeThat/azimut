@@ -260,6 +260,12 @@ proof for publication.
 | ✅ **Plugins** | Loads a signed plugin from a zip in Settings › Plugins, or with pip, once it is switched on, through a small versioned API ([PROGRAMS.md](PROGRAMS.md#plugins)); what it or any program writes shows without a reload. One made for it also has a tab beside any web page, in the extension's side panel. |
 | ✅ **Geolocation tools for programs** | A road sweep over a province, a skyline rank, positions measured from a video's own motion and a held-out check in metres; they rank and measure, never say found ([PROGRAMS.md](PROGRAMS.md#geolocating-a-video)). |
 
+### v4 investigation layer (ships as GitHub `v0.4.0+`)
+
+| Tool | What shipped |
+|------|--------------|
+| ✅ **Dates typed anywhere** | A day can be typed on layers, plates, filters and notes, and a calendar's heading goes straight to a month or a year. |
+
 ---
 
 ## 6. Roadmap
@@ -301,6 +307,12 @@ supplies, since a ridge ends the day well before the flat horizon does.
 
 | Tool | What it does |
 |------|--------------|
+| **Quick notes** | A shortcut anywhere keeps a text, a link or an image in a pile to sort, each then turned into a person, an event, a place or a lead. |
+| **Subject page** | One page per person, unit or vehicle: pictures, other names, accounts, relations, dates, map, media and sources, with what disagrees and what is missing. |
+| **Investigation board** | One canvas read two ways: a free wall of people and cards, or an order of battle as a tree, at a chosen date, with echelons, symbols, commanders and counted equipment. |
+| **Search in every case** | One search over a whole case, then over all of them: where an account, a name or a place was already seen. |
+| **Quick editor on the map** | A press on a layer's feature edits its name, day, note, icon, colour, status, source and picture on its card, without opening the layer editor. |
+| **Scout's bubble** | Shown before the plugin is installed: a press says what Scout does and needs, then downloads the signed zip, checks it and switches it on. |
 | **One sky frame** | Find's skyline, Camera Resection and Sky Clock read in one azimuth and elevation frame, so the sun and moon times the relief hides split the places a matching skyline leaves tied. |
 | **Evidence Locker** | Track SHA-256, timestamps, source and notes; export `evidence.jsonl` under a hash-chained manifest, so any later edit to an exported file is detectable. |
 | **Substack and Medium copy** | Copies a note's public edition as rich text to paste into Substack or Medium, which offer an app no way in. |
@@ -309,8 +321,8 @@ supplies, since a ridge ends the day well before the flat horizon does.
 Toward v4: archive-on-download and a Wayback CDX snapshot timeline with diff; web-page save
 extension; provenance stamp on exports (short hash, optionally visible) that
 re-identifies a shared PNG in its case; source
-location pattern-of-life map and timeline; cross-case handle/coordinate/face
-search; optional quota-aware X publishing.
+location pattern-of-life map and timeline; face search across cases;
+optional quota-aware X publishing.
 
 ### v5: orchestration and advanced
 

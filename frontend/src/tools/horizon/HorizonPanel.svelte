@@ -690,6 +690,7 @@
             <MonthGrid
               value={view.skyDate}
               label="Day at the viewpoint"
+              typed={false}
               onpick={(day) => {
                 if (day) view.setSkyDate(day);
                 calendarOpen = false;

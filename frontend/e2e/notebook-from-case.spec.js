@@ -97,18 +97,18 @@ test('From the case writes every geolocation of a period into a new report', asy
   await page.locator('[data-guide="notebook.from-case"]').click();
   const dialog = page.getByRole('dialog', { name: 'New note' });
   await expect(dialog.getByRole('status')).toHaveText('2 geolocations.');
-  await expect(dialog.getByRole('button', { name: 'First day' })).toContainText('2026-03-01');
-  await expect(dialog.getByRole('button', { name: 'Last day' })).toContainText('2026-03-14');
+  await expect(dialog.getByRole('textbox', { name: 'First day' })).toHaveValue('01/03/2026');
+  await expect(dialog.getByRole('textbox', { name: 'Last day' })).toHaveValue('14/03/2026');
 
   // a later first day: the count follows
-  await dialog.getByRole('button', { name: 'First day' }).click();
+  await dialog.getByRole('button', { name: 'First day, on a calendar' }).click();
   await dialog.locator('button[title="2026-03-13"]').click();
   await expect(dialog.getByRole('status')).toHaveText('1 geolocation.');
   expect(state.asked.at(-1)).toMatchObject({ from: '2026-03-13', to: '2026-03-14', by: 'shown' });
 
   // back to the whole span, and a figure each
-  await dialog.getByRole('button', { name: 'First day' }).click();
-  await dialog.locator('button[title="2026-03-01"]').click();
+  await dialog.getByRole('textbox', { name: 'First day' }).fill('1/3/2026');
+  await dialog.getByRole('textbox', { name: 'First day' }).press('Enter');
   await expect(dialog.getByRole('status')).toHaveText('2 geolocations.');
   await dialog.getByRole('button', { name: 'Create' }).click();
 
@@ -129,7 +129,7 @@ test('From the case reads by the day they were geolocated, as a table', async ({
   const dialog = page.getByRole('dialog', { name: 'New note' });
   await expect(dialog.getByRole('status')).toHaveText('2 geolocations.');
   await dialog.getByRole('radio', { name: 'When they were geolocated' }).click();
-  await expect(dialog.getByRole('button', { name: 'First day' })).toContainText('2026-03-14');
+  await expect(dialog.getByRole('textbox', { name: 'First day' })).toHaveValue('14/03/2026');
   expect(state.asked.at(-1)).toMatchObject({ by: 'geolocated' });
   await dialog.getByRole('radio', { name: 'A table' }).click();
   await dialog.getByRole('button', { name: 'Create' }).click();

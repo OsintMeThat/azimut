@@ -349,8 +349,11 @@
           <span class="value quiet" title={HELP.days}>{spanLabel(spanOf(one))}</span>
         {:else if !tracked}
           <span class="key" title={HELP.day}>Day</span>
-          <DayPicker value={day ?? ''} label="Feature day" placeholder={day === null ? 'Several days' : 'No day'} clearable
-            onpick={(picked) => set('date', picked)} />
+          <!-- a day half typed for one feature never waits on the next one picked -->
+          {#key selection.join(' ')}
+            <DayPicker value={day ?? ''} label="Feature day" placeholder={day === null ? 'Several days' : 'No day'} clearable
+              onpick={(picked) => set('date', picked)} />
+          {/key}
         {/if}
 
         {#if measured}<span class="key">{measured[0]}</span><span class="value">{measured[1]}</span>{/if}

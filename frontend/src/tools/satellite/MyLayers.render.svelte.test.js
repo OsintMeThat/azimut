@@ -252,7 +252,7 @@ describe('personal layers', () => {
     const sheet = document.querySelector('[aria-label="Selected features"]');
     unfold('status', 'sources');
     expect(sheet.querySelector('[aria-pressed="true"]').textContent).toBe('Damaged');
-    expect(sheet.textContent).toContain('Several days');
+    expect(sheet.querySelector('[aria-label="Feature day"]').placeholder).toBe('Several days');
     // nothing said is the first choice, not "Intact": most markers are no building
     expect(byText('Intact')).toBeUndefined();
     sheet.querySelector('[aria-label="No damage said, drawn plain"]').click();

@@ -110,3 +110,8 @@ export function monthOutOfRange(cursor, min = '', max = '') {
   const cells = monthDays(cursor).filter((cell) => cell.inMonth);
   return cells.every((cell) => outOfRange(cell.iso, min, max));
 }
+
+/** Whether a whole year is. */
+export function yearOutOfRange(year, min = '', max = '') {
+  return yearMonths(year).every((entry) => monthOutOfRange(entry.iso, min, max));
+}

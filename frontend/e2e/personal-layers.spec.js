@@ -1204,6 +1204,13 @@ test('a selection on a layer followed over time takes one first day for all its 
   await expect.poll(() => edits.at(-1)?.changes ?? null).toEqual({ start: first });
   expect(edits.at(-1).keys).toHaveLength(2);
   await expect(sheet.getByRole('button', { name: 'When it first shows', exact: true })).toHaveText(/^From /);
+  // a day years back is typed, its month shown before Enter takes it
+  await sheet.getByRole('button', { name: 'When it first shows', exact: true }).click();
+  await page.getByRole('textbox', { name: 'First day, typed' }).fill('3/3/2022');
+  await expect(page.locator('.float-menu .month')).toHaveText('Mar 2022');
+  await page.getByRole('textbox', { name: 'First day, typed' }).press('Enter');
+  await expect.poll(() => edits.at(-1)?.changes ?? null).toEqual({ start: '2022-03-03' });
+  await expect(sheet.getByRole('button', { name: 'When it first shows', exact: true })).toHaveText(/2022$/);
   // an end nobody knows is said only once pressed, beside Today
   const leaves = sheet.getByRole('button', { name: 'When it leaves the map', exact: true });
   await expect(leaves).toHaveText('Still there');
@@ -1296,4 +1303,29 @@ test('a feature’s Picture is found by its number, one press each, and shows wh
   await expect(shown.locator('img')).toHaveAttribute('src', /e_crop07\.png$/);
   await expect(page.locator('.layer-card')).toContainText('#7');
   await page.screenshot({ path: test.info().outputPath('picture-in-card.png') });
+});
+
+test('the day of a feature is typed in its sheet, and refused where it does not exist', async ({ page }) => {
+  await personalFixture(page);
+  const edits = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().includes('/markers/')) edits.push(request.postDataJSON());
+  });
+  await page.goto('/#satellite?ll=48.85,2.35&z=16'); await awaitMapReady(page);
+  const panel = await createPersonalLayer(page, 'Candidates');
+  const map = await page.locator('.map').boundingBox();
+  await tools(page).getByRole('button', { name: 'Add markers', exact: true }).click();
+  await page.mouse.click(map.x + map.width * .5, map.y + map.height * .45);
+  await page.keyboard.press('Escape');
+  await panel.locator('.feature-row').first().click();
+  await panel.locator('.fold[data-section="details"][aria-expanded="false"]').click();
+  const day = panel.getByRole('textbox', { name: 'Feature day', exact: true });
+  await day.fill('31/02/2022');
+  await day.press('Enter');
+  await expect(panel.getByText('That date does not exist.')).toBeVisible();
+  expect(edits).toHaveLength(0);
+  await day.fill('3/3/2022');
+  await day.press('Enter');
+  await expect.poll(() => edits.at(-1)?.date ?? null).toBe('2022-03-03');
+  await expect(day).toHaveValue('03/03/2022');
 });

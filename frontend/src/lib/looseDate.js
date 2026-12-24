@@ -28,6 +28,9 @@ import { validateTemporalValue } from './timeline.js';
 export const LOOSE_DATE_HINT =
   'A day as dd/mm/yyyy, or Oct 2025, or 2025. Start with ~ for about, end with ? if unsure. A time like 14:30 UTC, or two dates joined by "to", work too.';
 
+/** The same for a field that takes one plain day, typed and entered. */
+export const LOOSE_DAY_HINT = 'A day as dd/mm/yyyy, 24 Oct 2025 or 2025-10-24, then Enter';
+
 const HELP = 'Try 24/10/2025, Oct 2025, 2025, 24/10/2025 14:30 UTC, or two dates joined by "to".';
 
 const pad = (value, size = 2) => String(value).padStart(size, '0');
@@ -58,6 +61,21 @@ export function parseLooseDate(input) {
   if (one.error) return fail(one.error);
   if (one.timeOnly) return fail('Give the day this time belongs to.');
   return checked(write(one));
+}
+
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * One plain day, for a field that asks for nothing looser: `{ value }`, '' when
+ * nothing is typed, or `{ value: null, error }`. A bound may be empty for "no bound".
+ */
+export function readDay(input, { min = '', max = '' } = {}) {
+  const read = parseLooseDate(input);
+  if (read.error || !read.value) return read;
+  if (!PLAIN_DAY.test(read.value)) return fail('Give one full day, like 24/10/2025.');
+  if (PLAIN_DAY.test(min) && read.value < min) return fail(`The first day here is ${friendlyDate(min)}.`);
+  if (PLAIN_DAY.test(max) && read.value > max) return fail(`The last day here is ${friendlyDate(max)}.`);
+  return read;
 }
 
 /** A stored value, written the way `parseLooseDate` reads it back. */
