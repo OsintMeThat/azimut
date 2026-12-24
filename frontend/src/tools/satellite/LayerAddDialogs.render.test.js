@@ -63,6 +63,29 @@ describe('Paste a position', () => {
   });
 });
 
+describe('a day that cannot be read, in Paste a position', () => {
+  it('holds the button rather than add the marker with the day before it', async () => {
+    vi.useFakeTimers();
+    mocks.api.post.mockResolvedValueOnce({ points: [{ lat: 48.85, lon: 2.29, text: '48.85, 2.29' }], links: [], date: '2026-03-04' });
+    const controller = { pasting: { text: '48.85, 2.29' }, pending: 0, addPoints: vi.fn(async () => ({})), closePaste: vi.fn() };
+    show(LayerPasteDialog, { controller });
+    await vi.advanceTimersByTimeAsync(300); vi.useRealTimers(); await settle(); flushSync();
+    const day = document.querySelector('[aria-label="Day stated"]');
+    const type = (text) => {
+      day.value = text;
+      day.dispatchEvent(new Event('input', { bubbles: true }));
+      day.dispatchEvent(new Event('blur'));
+      flushSync();
+    };
+    type('31/02/2022');
+    expect(byText('Add marker').disabled).toBe(true);
+    type('28/02/2022');
+    expect(byText('Add marker').disabled).toBe(false);
+    byText('Add marker').click(); await settle();
+    expect(controller.addPoints).toHaveBeenCalledWith([{ lat: 48.85, lon: 2.29 }], { date: '2022-02-28' });
+  });
+});
+
 describe('a source layer’s feature put in one of the analyst’s layers', () => {
   const front = { name: 'b', title: 'Second', styles: [], markers: [], groups: [
     { id: 'g1', name: 'Positions', mode: 'individual', colour: '#0072b2', symbol: 'pin' },

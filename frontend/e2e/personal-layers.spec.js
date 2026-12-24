@@ -958,6 +958,16 @@ test('a feature is edited on its card, the layer staying shut', async ({ page })
   await page.screenshot({ path: test.info().outputPath('quick-edit-whole.png') });
   await card.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(() => saved().symbol).not.toBe('flag');
+  // Escape leaves the field typed in, which saves it
+  await card.getByLabel('Feature direction', { exact: true }).fill('90');
+  // the map slid to show the card whole: the marker is under its tip
+  const tip = await page.locator('.layer-quick .maplibregl-popup-tip').boundingBox();
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  await expect.poll(() => saved().bearing).toBe(90);
+  await clickCard(page, tip.x + tip.width / 2, tip.y + tip.height + 13);
+  await page.locator('.layer-card').getByRole('button', { name: 'Edit feature', exact: true }).click();
+  await expect(card).toBeFocused();
   // a press elsewhere on the map saves what is still being typed
   await card.getByLabel('Feature note', { exact: true }).fill('Seen from the road');
   await page.mouse.click(map.x + map.width * 0.45, map.y + 24);

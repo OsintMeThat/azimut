@@ -104,6 +104,25 @@ describe('the GeoConfirmed dialog', () => {
     expect(button('Add').disabled).toBe(true);
   });
 
+  it('holds Add back on a last day it cannot read, rather than read up to today', async () => {
+    await show();
+    button('Dates…').click();
+    flushSync();
+    const type = (at, text) => {
+      const field = document.body.querySelectorAll('.day-picker input')[at];
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('blur'));
+      flushSync();
+    };
+    type(0, '01/03/2026');
+    expect(button('Add').disabled).toBe(false);
+    type(1, '31/02/2026');
+    expect(button('Add').disabled).toBe(true);
+    type(1, '');
+    expect(button('Add').disabled).toBe(false);
+  });
+
   it('says why a view across the antimeridian cannot be sent', async () => {
     await show({ view: () => ({ west: 170, south: 0, east: -170, north: 10 }) });
 

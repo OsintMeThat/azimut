@@ -285,6 +285,22 @@ describe('From the case', () => {
     expect(button('Create').disabled).toBe(false);
   });
 
+  it('creates nothing while a day typed cannot be read', async () => {
+    await open({ start: 'from-case' });
+    await settle();
+    const type = (text) => {
+      const field = dialog().querySelector('[aria-label="Last day"]');
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('blur'));
+      flushSync();
+    };
+    type('31/02/2026');
+    expect(button('Create').disabled).toBe(true);
+    type('14/03/2026');
+    expect(button('Create').disabled).toBe(false);
+  });
+
   it('reads again as the reading changes, on the days that reading covers until a day is picked', async () => {
     await open({ start: 'from-case' });
     await settle();

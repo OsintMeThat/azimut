@@ -1265,11 +1265,22 @@ def _unpack(
             raise PluginError(f"the zip could not be unpacked at {where}") from exc
 
 
+#: One install puts its copy in place at a time, so what it checked of the copy there holds.
+_INSTALLING = threading.Lock()
+
+
 def install(
-    file: IO[bytes], *, replace: bool = False, enable: bool = False, only: str | None = None
+    file: IO[bytes],
+    *,
+    replace: bool = False,
+    enable: bool = False,
+    only: str | None = None,
+    accept: Callable[[Found | None, Manifest], None] | None = None,
 ) -> dict[str, Any]:
     """Install a plugin from a zip into ``plugins/<id>/``, and switch it on if asked.
     ``only`` names the one id the zip may hold, for a zip fetched under that name.
+    ``accept`` is given the copy in place, read again just before it would be replaced,
+    and the one on its way; it raises to refuse.
 
     Every member is checked before anything is written: no absolute path, no path
     that climbs out, no link, no name one of the three systems cannot hold, within
@@ -1315,12 +1326,15 @@ def install(
             if verified_manifest(snapshot, pip=False) != manifest:
                 raise PluginError("its plugin.json changed while it was read")
             _check_files(snapshot, manifest)
-            try:
-                dirswap.swap_in(staging, target)
-            except OSError as exc:
-                raise PluginError(
-                    "the installed copy could not be replaced, something holds one of its files"
-                ) from exc
+            with _INSTALLING:
+                if accept is not None:
+                    accept(_read_folder(target) if target.exists() else None, manifest)
+                try:
+                    dirswap.swap_in(staging, target)
+                except OSError as exc:
+                    raise PluginError(
+                        "the installed copy could not be replaced, something holds one of its files"
+                    ) from exc
         finally:
             if staging.exists():
                 dirswap.rmtree(staging)

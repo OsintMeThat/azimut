@@ -8,7 +8,8 @@
    * the month under it, in the panel (`MonthGrid.svelte`).
    *
    * What it shows between two edits is `value` alone, so a day the owner refused is
-   * never left on screen as if it were kept.
+   * never left on screen as if it were kept. A text it cannot read stays, `invalid`: a
+   * dialog waits for it rather than go on with the day before it.
    */
   import Icon from './Icon.svelte';
   import MonthGrid from './MonthGrid.svelte';
@@ -27,6 +28,8 @@
     /** Whether the day can be taken back out, for a field that means "and no
      *  further" as much as it means a date. */
     clearable = false,
+    /** Whether it holds a text that is no day, for the dialog's own button. */
+    invalid = $bindable(false),
     /** Called with the chosen day, or '' when it is cleared. */
     onpick,
   } = $props();
@@ -43,6 +46,8 @@
     draft = null;
     refused = '';
   });
+
+  $effect(() => { invalid = Boolean(refused); });
 
   function settle() {
     if (draft === null) return;

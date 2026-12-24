@@ -142,6 +142,8 @@ describe('one plain day', () => {
   it('is read however it is written, and nothing typed is no day', () => {
     for (const text of ['3/9/2022', '03.09.2022', '3 septembre 2022', '2022-09-03']) expect(readDay(text)).toEqual({ value: '2022-09-03', error: '' });
     expect(readDay('  ')).toEqual({ value: '', error: '' });
+    // never offered what a day field then refuses: a month, a time, a range
+    expect(readDay('tomorrow').error).toBe('Give one full day, like 24/10/2025.');
   });
 
   it('refuses anything looser, and a day past a bound', () => {

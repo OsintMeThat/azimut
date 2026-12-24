@@ -55,8 +55,9 @@ export function difference(beforeFeatures, afterFeatures, beforeGroups = [], aft
  * The personal-layer editor. Each click is saved separately, in click order.
  *
  * `quiet` is the session behind a card on the map (`lib/map/personalLayers.svelte.js`):
- * it reads the layer without a checkpoint to go back to, and leaves one followed over
- * time on the day the map shows, which is the day its edits are dated to.
+ * it reads the layer without a checkpoint to go back to, leaves the switches of the Map
+ * alone, and leaves a layer followed over time on the day the map shows, which is the day
+ * its edits are dated to.
  */
 export function createMyLayersState({ api, layers, caseId, notify, reloadCase, quiet = false,
   beginSession = quiet ? (path) => api.get(`${path}/edit`) : (path) => api.post(`${path}/edit`, {}) }) {
@@ -105,6 +106,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
   // moment it was chosen at: the next day the cursor goes to dates again.
   let timeMode = $state('new');
   let fixedAt = $state(null);
+  // the moment a quiet session opened at, which its edits share unless the map shows a day
+  let sitting = $state(null);
   /** The edits that can be taken back, newest last, and the ones taken back, to redo. */
   let past = $state.raw([]);
   let ahead = $state.raw([]);
@@ -193,7 +196,7 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
    * the cursor moves, else null: what an edit is dated to.
    */
   function cursor() {
-    return editor?.track?.on ? layers.time?.(editor.name)?.at ?? momentNow(editor.track) : null;
+    return editor?.track?.on ? layers.time?.(editor.name)?.at ?? sitting ?? momentNow(editor.track) : null;
   }
   /** 'new' or 'fix' at the cursor where it is now. */
   const mode = () => (timeMode === 'fix' && fixedAt === cursor() ? 'fix' : 'new');
@@ -251,17 +254,19 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
     groups = [];
     icons = {};
     group = '';
+    sitting = null;
     loading = false;
   }
 
   /**
    * Stop editing without discarding: what the sheet holds and a finished shape are
    * saved, then the session ends, so a later Discard goes back no further than the
-   * session it is pressed in. Nothing waits for it; a refused end says nothing.
+   * session it is pressed in. Nothing waits for it; a refused end says nothing, but
+   * words the layer refused are offered again, since no sheet holds them any more.
    */
   function leave() {
     if (!editor || loading) { close(); return; }
-    commitForm();
+    keepTyped();
     if (sketch && isComplete()) saveGeometry();
     const owner = editor.caseId, name = editor.name, token = checkpoint;
     if (token) {
@@ -272,6 +277,18 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
       }, null, { owner, name }, { record: false });
     }
     close();
+  }
+
+  /** Save what the sheet still holds, for a session about to close. */
+  function keepTyped() {
+    const patch = formPatch();
+    if (!selected || !Object.keys(patch).length) return;
+    const context = { owner: editor.caseId, name: editor.name };
+    const { key, name } = selected.properties, body = { ...patch, ...stamp() };
+    const send = () => enqueue((path) => api.patch(`${path}/markers/${key}`, body), null, context, { record: false }).then((answer) => {
+      if (!answer) notify(`What you typed in “${name || 'this feature'}” is not saved`, 'danger', 30000, { label: 'Try again', onClick: send });
+    });
+    send();
   }
 
   async function open(row) {
@@ -296,6 +313,10 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
       group = groups[0]?.id ?? '';
       checkpoint = answer.checkpoint;
       holdToday();
+      if (quiet) {
+        if (editor.track?.on) sitting = momentNow(editor.track);
+        return;
+      }
       const live = layers.rows.find((item) => item.name === row.name);
       if (live && !live.enabled) await layers.toggle(owner, live);
     } catch (error) {
@@ -370,7 +391,8 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
   /**
    * Run one edit after the ones before it. Unless `record` is off, what it changed is
    * kept so Ctrl+Z takes it back (`difference`); `label` says what it was in the toast
-   * an undo raises.
+   * an undo raises. The answer says what the edit itself changed (`changed`): the layer
+   * also comes back with what a program or another tab wrote to it, never ours to undo.
    */
   function enqueue(run, after = null, context = null, { record = true, label = '' } = {}) {
     if ((!editor || loading) && !context) return Promise.resolve(null);
@@ -386,7 +408,10 @@ export function createMyLayersState({ api, layers, caseId, notify, reloadCase, q
         const answer = await run(base(owner, name));
         settle(owner, name, stamp, answer);
         if (keep && current(owner, name, stamp)) {
-          const change = difference(before.features, stored, before.groups, groups);
+          const own = answer?.changed, now = new Set(own?.now);
+          const change = own
+            ? difference(own.was, stored.filter((feature) => now.has(feature.properties.key)), own.groups ?? [], own.groups ? groups : [])
+            : difference(before.features, stored, before.groups, groups);
           if (change) { past = [...past.slice(-(HISTORY - 1)), { ...change, label }]; ahead = []; }
         }
         if (after && caseId() === owner) await after(answer);

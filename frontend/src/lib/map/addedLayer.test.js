@@ -982,12 +982,16 @@ describe('an added layer on the map', () => {
     const { popup, opts } = stubCard();
     const layer = createAddedLayer(engine, opts);
     await layer.set(COLLECTION, { categories: CATEGORIES });
-    expect(layer.takeCard()).toBeNull();
+    expect(layer.takeCard('k')).toBeNull();
     const [, , click] = engine.map.handlers.find(([type]) => type === 'click');
-    click({ lngLat: [2.3502, 48.8504], features: [COLLECTION.features[0]] });
-    expect(layer.takeCard()).toEqual({ at: [2.35, 48.85], offset: 22 });
+    const [first] = COLLECTION.features;
+    click({ lngLat: [2.3502, 48.8504], features: [{ ...first, properties: { ...first.properties, key: 'k' } }] });
+    // another feature's card, opened meanwhile, is not the one asked for
+    expect(layer.takeCard('other')).toBeNull();
+    expect(popup.gone).not.toBe(true);
+    expect(layer.takeCard('k')).toEqual({ at: [2.35, 48.85], offset: 22 });
     expect(popup.gone).toBe(true);
-    expect(layer.takeCard()).toBeNull();
+    expect(layer.takeCard('k')).toBeNull();
   });
 
   it("hands the card the pin's point as the file wrote it, not as a tile rounded it", async () => {

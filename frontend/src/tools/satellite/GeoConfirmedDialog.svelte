@@ -39,6 +39,8 @@
   let span = $state(DEFAULT_SPAN);
   let start = $state('');
   let end = $state('');
+  let badStart = $state(false);
+  let badEnd = $state(false);
   let limited = $state(false);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -78,7 +80,7 @@
   }
 
   const ready = $derived(
-    Boolean(conflict) && (span !== RANGE || Boolean(start)) && viewable && !busy
+    Boolean(conflict) && (span !== RANGE || (Boolean(start) && !badStart && !badEnd)) && viewable && !busy
   );
 </script>
 
@@ -133,6 +135,7 @@
               max={end || today}
               label="First day"
               placeholder="Pick a day"
+              bind:invalid={badStart}
               onpick={(day) => (start = day)}
             />
           </div>
@@ -145,6 +148,7 @@
               label="Last day; blank reads up to the day of each refresh"
               placeholder="Today"
               clearable
+              bind:invalid={badEnd}
               onpick={(day) => (end = day)}
             />
           </div>

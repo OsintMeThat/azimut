@@ -2787,7 +2787,8 @@ what the card changed, and **Open the layer** goes on in the editor with the fea
 There is no ring round the marker there, so its direction is typed. On a layer
 followed over time an edit is dated to the day the map shows. The card keeps clear of the
 map's bars and slides the map to stay whole; one card is edited at a time, on the Map,
-Compare, Detect and Horizon.
+Compare, Detect and Landmarks. Words the layer refused as the card closed are offered again
+in a toast.
 
 While a layer is edited, everything done to its features is in a bar on the map,
 and the map rail and the **Save place** and **Capture** buttons step aside. The bar

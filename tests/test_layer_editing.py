@@ -212,7 +212,7 @@ def test_an_edit_leaves_the_drawing_the_map_reads_next_already_made(client, owne
     shape = client.post(f"{url}/shapes", json={"geometry": {"type": "LineString", "coordinates": [[2, 48], [3, 49]]}})
     assert shape.status_code == 200, shape.text
     # the shape added answers alone, as a marker does, not with the whole layer
-    assert set(shape.json()) == {"layer", "marker", "key", "groups", "icons"}
+    assert set(shape.json()) == {"layer", "marker", "key", "groups", "icons", "changed"}
     assert shape.json()["marker"]["properties"]["key"] == shape.json()["key"]
     drawn = []
     monkeypatch.setattr(layerediting, "drawing", lambda *args, **kwargs: drawn.append(1) or pytest.fail("drawn again"))
@@ -988,6 +988,37 @@ def test_a_group_lends_its_look_to_features_that_set_none(client, owner):
     assert client.patch(f"{url}/groups/{group}", json={"area_fill": None}).status_code == 200
     drawn = {feature["properties"]["key"]: feature["properties"] for feature in client.get(f"{url}/data").json()["features"]}
     assert "area_fill" not in drawn[area.json()["key"]]
+
+
+def test_each_edit_says_what_it_changed_itself_not_what_stands_in_the_layer(client, owner):
+    row = create(client, owner)
+    url = layer_url(owner, row)
+    one, two, three = (marker(client, owner, row, name=name) for name in ("One", "Two", "Three"))
+    key = {point["properties"]["name"]: point["properties"]["key"] for point in (one, two, three)}
+
+    def said(answer):
+        assert answer.status_code == 200, answer.text
+        changed = answer.json()["changed"]
+        return [feature["properties"]["name"] for feature in changed["was"]], changed["now"]
+
+    added = client.post(f"{url}/markers", json={"lat": 1, "lon": 2, "name": "Four"})
+    assert said(added) == ([], [added.json()["marker"]["properties"]["key"]])
+    assert said(client.patch(f"{url}/markers/{key['One']}", json={"name": "First"})) == (["One"], [key["One"]])
+    marked = client.post(f"{url}/selection", json={"keys": [key["Two"]], "changes": {"status": "damaged"}})
+    assert said(marked) == (["Two"], [key["Two"]])
+    assert "status" not in marked.json()["changed"]["was"][0]["properties"]
+    # those under the one removed only change number, which is no change of theirs
+    assert said(client.delete(f"{url}/markers/{key['One']}")) == (["First"], [])
+    # a group edit says the groups it found, and touches no feature by its settings
+    grouped = client.post(f"{url}/groups", json={"name": "Other"})
+    assert said(grouped) == ([], [])
+    assert len(grouped.json()["changed"]["groups"]) == len(grouped.json()["groups"]) - 1
+    # a marker that follows a case place is no change of an edit to another one, and keeps its tie
+    linked = client.post(f"{url}/markers/{key['Three']}/place")
+    assert said(linked) == (["Three"], [key["Three"]])
+    assert said(client.post(f"{url}/selection", json={"keys": [key["Two"]], "remove": True})) == (["Two"], [])
+    gone = client.post(f"{url}/selection", json={"keys": [key["Three"]], "remove": True})
+    assert gone.json()["changed"]["was"][0]["properties"]["entity_id"] == linked.json()["place"]["id"]
 
 
 def test_revert_puts_features_back_and_drops_the_ones_an_edit_made(client, owner):

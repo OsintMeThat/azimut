@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api.js', () => ({ api: mocks.api }));
 vi.mock('./addedLayersState.svelte.js', () => ({ addedLayers: mocks.layers }));
 
-const { personalLayers, quickEdit, quickLayer } = await import('./personalLayers.svelte.js');
+const { personalLayers, quickEdit, quickLayer, refreshLayer } = await import('./personalLayers.svelte.js');
 const { caseState, uiState } = await import('../state.svelte.js');
 
 const ROW = { name: 'front', title: 'Front', editable: true, enabled: true };
@@ -73,6 +73,95 @@ describe('a feature edited on its card', () => {
     quickLayer.setStatus('destroyed');
     await quickLayer.whenSaved();
     expect(mocks.api.post).toHaveBeenCalledWith(`${PATH}/selection`, { keys: ['a'], changes: { status: 'destroyed' }, at: '2026-03-04' });
+  });
+
+  it('gives the edits of one card one moment, on a layer dated to the minute', async () => {
+    vi.useFakeTimers({ now: new Date('2026-03-04T10:00:00Z'), toFake: ['Date'] });
+    try {
+      mocks.layers.time.mockReturnValue({ at: null });
+      row = { ...ROW, track: { on: true, precision: 'time', zone: 'UTC' } };
+      await quickEdit.open(ROW, 'a', spot);
+      quickLayer.setStatus('damaged');
+      vi.setSystemTime(new Date('2026-03-04T10:07:00Z'));
+      quickLayer.setStatus('destroyed');
+      await quickLayer.whenSaved();
+      const moments = mocks.api.post.mock.calls.map(([, body]) => body.at);
+      expect(moments[0]).toMatch(/^2026-03-04T10:00/);
+      expect(moments[1]).toBe(moments[0]);
+    } finally {
+      vi.useRealTimers();
+      mocks.layers.time.mockReturnValue({ at: '2026-03-04' });
+    }
+  });
+
+  it('leaves the switches of the Map alone', async () => {
+    mocks.layers.rows = [{ ...ROW, enabled: false }];
+    await quickEdit.open(ROW, 'a', spot);
+    expect(mocks.layers.toggle).not.toHaveBeenCalled();
+    await quickEdit.close();
+    await personalLayers.open(ROW);
+    expect(mocks.layers.toggle).toHaveBeenCalledOnce();
+    mocks.layers.rows = [];
+  });
+
+  it('opens once when pressed twice while the layer is read, on the last press', async () => {
+    const answers = [];
+    mocks.api.get.mockImplementation(() => new Promise((resolve) => { answers.push(() => resolve({ layer: row, document: { features }, groups: [], icons: {} })); }));
+    const first = quickEdit.open(ROW, 'a', spot);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const second = quickEdit.open(ROW, 'b', spot);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers.forEach((answer) => answer());
+    expect(await Promise.all([first, second])).toEqual([false, true]);
+    expect(quickEdit.card.key).toBe('b');
+    expect(quickLayer.selected.properties.key).toBe('b');
+  });
+
+  it('opens nothing once something else closed it while the layer was read', async () => {
+    let answer;
+    mocks.api.get.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ layer: row, document: { features }, groups: [], icons: {} }); }));
+    const opening = quickEdit.open(ROW, 'a', spot);
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    quickEdit.close();
+    answer();
+    expect(await opening).toBe(false);
+    expect([quickEdit.card, quickLayer.editor]).toEqual([null, null]);
+  });
+
+  it('undoes its own change, never what a program added to the layer meanwhile', async () => {
+    await quickEdit.open(ROW, 'a', spot);
+    const was = features[0];
+    features = [{ ...was, properties: { ...was.properties, status: 'damaged' } }, features[1], pin('scout')];
+    mocks.api.post.mockImplementationOnce(async () => ({ layer: row, document: { features }, groups: [{ id: 'theirs', name: 'Theirs' }],
+      changed: { was: [was], now: ['a'], groups: [{ id: 'theirs', name: 'Theirs' }] } }));
+    quickLayer.setStatus('damaged');
+    await quickLayer.whenSaved();
+    expect(quickLayer.features.map((one) => one.properties.key)).toEqual(['a', 'b', 'scout']);
+    quickLayer.undo();
+    await quickLayer.whenSaved();
+    expect(mocks.api.post).toHaveBeenLastCalledWith(`${PATH}/revert`, { put: [was], drop: [] });
+  });
+
+  it('is read again when something else writes to its layer', async () => {
+    await quickEdit.open(ROW, 'a', spot);
+    features = [pin('a', { name: 'Renamed by a program' }), pin('b')];
+    await refreshLayer('other');
+    expect(quickLayer.form.name).toBe('a');
+    await refreshLayer('front');
+    expect(quickLayer.form.name).toBe('Renamed by a program');
+  });
+
+  it('offers again the words the layer refused as it closed', async () => {
+    await quickEdit.open(ROW, 'a', spot);
+    quickLayer.form.description = 'Seen from the road';
+    mocks.api.patch.mockRejectedValueOnce(new Error('The disk is full'));
+    await quickEdit.close();
+    const toast = uiState.toasts.find((one) => one.action);
+    expect(toast.message).toBe('What you typed in “a” is not saved');
+    toast.action.onClick();
+    await quickLayer.whenSaved();
+    expect(mocks.api.patch).toHaveBeenLastCalledWith(`${PATH}/markers/a`, { description: 'Seen from the road' });
+    expect(features[0].properties.description).toBe('Seen from the road');
   });
 
   it('saves what is still typed as it closes', async () => {

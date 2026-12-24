@@ -94,7 +94,8 @@
   /** A typed direction, in degrees from north; emptied, none. One that is no direction goes back. */
   function face(input) {
     const degrees = Number(input.value);
-    if (input.value !== '' && !(degrees >= 0 && degrees <= 360)) { input.value = form.bearing ?? ''; return; }
+    // a browser hands letters over as an empty field, which would clear the direction
+    if (input.validity?.badInput || (input.value !== '' && !(degrees >= 0 && degrees <= 360))) { input.value = form.bearing ?? ''; return; }
     set('bearing', input.value === '' ? '' : degrees % 360);
   }
   const host = (link) => { try { return new URL(link).hostname.replace(/^www\./, ''); } catch { return link; } };

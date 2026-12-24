@@ -9,23 +9,28 @@ signed by a key Azimut trusts installs nothing.
 Scout comes in two editions under one id. The public one, whose version ends in
 ``+public``, is the one on the site; the full one is handed out by its maker.
 Installing either replaces the other, so a download never takes the place of a full
-one: its user would lose what only that edition does.
+one: its user would lose what only that edition does. Nor does it go back to an older
+version than the one installed, whatever the site holds.
 """
 
 from __future__ import annotations
 
 import tempfile
+import time
 from dataclasses import dataclass
 from typing import IO, Any
 
 import httpx
 
 from . import plugins
+from .engine.updates import is_newer
 
 #: How the version of the edition on the site ends.
 PUBLIC_MARK = "+public"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 CHUNK = 64 * 1024
+#: How long the whole zip may take, however slowly it comes.
+LONGEST = 300.0
 
 
 @dataclass(frozen=True)
@@ -60,10 +65,27 @@ def loses_the_full_edition(exists: plugins.PluginExists) -> bool:
     )
 
 
+def _keep(official: Official, found: plugins.Found | None) -> None:
+    """Refuse the download where it would take the place of a copy worth keeping: the full
+    edition, or one whose version cannot be read, which may be it."""
+    if found is None:
+        return
+    if found.manifest is None:
+        raise plugins.PluginExists(
+            f"the installed {official.name} cannot be read ({found.error}): remove it in Settings › Plugins first"
+        )
+    version = found.manifest.version
+    if not replaceable(found.id, version):
+        raise plugins.PluginExists(
+            f"{official.name} {version} is the full edition, and the download would replace it with the public one"
+        )
+
+
 def _fetch(url: str) -> IO[bytes]:
     """The zip in a temporary file, given up on once it is larger than a plugin may be."""
     held: IO[bytes] = tempfile.TemporaryFile()
     size = 0
+    until = time.monotonic() + LONGEST
     try:
         with httpx.stream("GET", url, timeout=TIMEOUT, headers={"User-Agent": "azimut"}) as response:
             if response.status_code != 200:
@@ -72,10 +94,15 @@ def _fetch(url: str) -> IO[bytes]:
                 size += len(chunk)
                 if size > plugins.MAX_ZIP_BYTES:
                     raise DownloadFailed("the file is larger than a plugin may be")
+                if time.monotonic() > until:
+                    raise DownloadFailed("osintmethat.com was too slow, try again later")
                 held.write(chunk)
     except httpx.HTTPError as exc:
         held.close()
         raise DownloadFailed("osintmethat.com could not be reached") from exc
+    except OSError as exc:
+        held.close()
+        raise DownloadFailed(f"it could not be written on this computer ({exc.strerror or exc})") from exc
     except BaseException:
         held.close()
         raise
@@ -88,11 +115,18 @@ def download(plugin_id: str) -> dict[str, Any]:
     official = OFFICIAL.get(plugin_id)
     if official is None:
         raise plugins.PluginMissing(f"{plugin_id} is not a plugin the project publishes")
-    known = plugins.discover().get(plugin_id)
-    version = known.manifest.version if known is not None and known.manifest is not None else None
-    if version is not None and not replaceable(plugin_id, version):
-        raise plugins.PluginExists(
-            f"{official.name} {version} is the full edition, and the download would replace it with the public one"
-        )
+    _keep(official, plugins.discover().get(plugin_id))
+
+    def accept(found: plugins.Found | None, offered: plugins.Manifest) -> None:
+        # asked again once the zip is here: a full one may have been installed meanwhile
+        _keep(official, found)
+        if found is None or found.manifest is None:
+            return
+        version = found.manifest.version
+        if is_newer(version, offered.version):
+            raise plugins.PluginError(f"osintmethat.com holds {official.name} {offered.version}, older than yours")
+        if not found.error and not is_newer(offered.version, version):
+            raise plugins.PluginError(f"osintmethat.com still holds {official.name} {offered.version}, the one you have")
+
     with _fetch(official.zip) as archive:
-        return plugins.install(archive, replace=True, enable=True, only=plugin_id)
+        return plugins.install(archive, replace=True, enable=True, only=plugin_id, accept=accept)

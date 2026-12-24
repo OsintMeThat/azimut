@@ -561,6 +561,7 @@ export function createAddedLayer(
   let collection = null; // what was last drawn, so a feature can be found by number
   let open = null; // the read-only card, so it can be closed by name
   let openOffset = 0; // how far off its point it hangs
+  let openKey = null; // the feature it is about, on a layer whose features have keys
   let releaseClicks = null;
   // Off while the map's own tool holds the pointer (a measure, a pin, an area
   // being drawn): a click there is the tool's, not a card's.
@@ -847,6 +848,7 @@ export function createAddedLayer(
     // measured off the original, never the tile's copy: that one is clipped at the tile's edge
     const geometry = featureAt(collection, feature.properties?.index)?.geometry ?? null;
     openOffset = point ? PIN_CARD_OFFSET : EDGE_CARD_OFFSET;
+    openKey = feature.properties?.key ?? null;
     open = popup(openOffset)
       .setLngLat(point ? [point.lon, point.lat] : at)
       .setDOMContent(card(feature.properties ?? {}, point, geometry))
@@ -1136,12 +1138,12 @@ export function createAddedLayer(
     },
 
     /**
-     * Close the card and say where it hung, `{ at: [lon, lat], offset }`, for what takes its
-     * place; null when none is open.
+     * Close the card of the feature `key` and say where it hung, `{ at: [lon, lat], offset }`,
+     * for what takes its place; null when it is not the one open.
      */
-    takeCard() {
+    takeCard(key) {
       const at = open?.getLngLat?.();
-      if (!at) return null;
+      if (!at || openKey !== key) return null;
       const offset = openOffset;
       closeCard();
       return { at: [at.lng, at.lat], offset };

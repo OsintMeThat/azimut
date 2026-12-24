@@ -49,7 +49,7 @@
     button.setPointerCapture?.(event.pointerId);
   }
   function move(event) {
-    if (!press) return;
+    if (!press || !event.buttons) return;
     const by = { x: event.clientX - press.x, y: event.clientY - press.y };
     if (!press.moved && Math.hypot(by.x, by.y) < DRAG) return;
     press.moved = true;
@@ -63,6 +63,11 @@
       writePlace(at, view);
     }
     dragging = false;
+  }
+  /** The browser took the press over, for a scroll or a gesture: no click follows it. */
+  function cancelled() {
+    up();
+    press = null;
   }
   function pressed() {
     // the click that ends a drag opens nothing
@@ -130,7 +135,7 @@
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
-    onpointercancel={up}
+    onpointercancel={cancelled}
     onclick={pressed}
   >
     <ScoutMark size={34} />

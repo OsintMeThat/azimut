@@ -151,7 +151,8 @@ it('closes on Escape and on a press elsewhere, before anything under it hears th
 
 it('is dragged out of the way, keeps its place and opens nothing at the end of the drag', async () => {
   await show();
-  const at = (type, x, y) => bubble().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1 }));
+  const at = (type, x, y, buttons = type === 'pointerup' ? 0 : 1) =>
+    bubble().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, buttons, clientX: x, clientY: y, pointerId: 1 }));
   at('pointerdown', window.innerWidth - 40, window.innerHeight - 40);
   at('pointermove', 60, 200);
   await settle();
@@ -169,4 +170,12 @@ it('is dragged out of the way, keeps its place and opens nothing at the end of t
   bubble().click();
   await settle();
   expect(card()).not.toBeNull();
+  // one the browser took over moves it no more, with a button held or not
+  const rests = bubble().style.transform;
+  at('pointerdown', 40, 200);
+  at('pointercancel', 40, 200, 0);
+  at('pointermove', 400, 300, 0);
+  at('pointermove', 400, 300);
+  await settle();
+  expect(bubble().style.transform).toBe(rests);
 });

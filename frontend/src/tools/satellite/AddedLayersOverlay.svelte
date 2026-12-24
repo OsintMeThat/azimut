@@ -154,7 +154,7 @@
     const row = rowOf(name);
     if (!row) return;
     quickEdit.open(row, key, () => {
-      const spot = live.get(name)?.layer.takeCard();
+      const spot = live.get(name)?.layer.takeCard(key);
       return spot && { ...spot, engine };
     });
   }

@@ -18,11 +18,11 @@
       <div class="days">
         <div class="day">
           <span>From</span>
-          <DayPicker value={ask.from} max={ask.to} label="First day" placeholder="Pick a day" onpick={(day) => ask.pickDay('from', day)} />
+          <DayPicker value={ask.from} max={ask.to} label="First day" placeholder="Pick a day" bind:invalid={ask.unread.from} onpick={(day) => ask.pickDay('from', day)} />
         </div>
         <div class="day">
           <span>To</span>
-          <DayPicker value={ask.to} min={ask.from} label="Last day" placeholder="Pick a day" onpick={(day) => ask.pickDay('to', day)} />
+          <DayPicker value={ask.to} min={ask.from} label="Last day" placeholder="Pick a day" bind:invalid={ask.unread.to} onpick={(day) => ask.pickDay('to', day)} />
         </div>
       </div>
       <p class="clock">{ask.clockSaid}</p>

@@ -12,6 +12,15 @@ export const quickLayer = createMyLayersState({ ...shared, quiet: true });
 
 /** The card itself, `{ engine, name, key, at, offset }`: each map draws the one opened on it. */
 let card = $state.raw(null);
+/** Counts the presses, so one that was still reading its layer gives way to the next. */
+let asked = 0;
+
+/** Save what is still typed and put the card away; settles once all of it is saved. */
+function shut() {
+  card = null;
+  quickLayer.leave();
+  return quickLayer.whenSaved();
+}
 
 /**
  * One feature edited where it was pressed (`tools/satellite/LayerQuickEdit.svelte`), one at
@@ -22,23 +31,23 @@ export const quickEdit = {
   /**
    * Read `row`'s layer and edit its feature `key`. `place()` is asked once it is read, and
    * takes the card pressed off its map: `{ engine, at, offset }`, or null when it closed
-   * meanwhile, which edits nothing.
+   * meanwhile, which edits nothing. Pressed again before that, the last press counts.
    */
   async open(row, key, place) {
-    await quickEdit.close();
+    const turn = ++asked;
+    await shut();
+    if (turn !== asked) return false;
     await quickLayer.open(row);
-    if (quickLayer.editor?.name !== row.name) return false;
+    if (turn !== asked || quickLayer.editor?.name !== row.name) return false;
     quickLayer.select(key);
     const spot = quickLayer.selected ? place() : null;
     if (!spot) { quickLayer.leave(); return false; }
     card = { ...spot, name: row.name, key };
     return true;
   },
-  /** Save what is still typed and put the card away; settles once all of it is saved. */
   close() {
-    card = null;
-    quickLayer.leave();
-    return quickLayer.whenSaved();
+    asked += 1;
+    return shut();
   },
 };
 
@@ -48,4 +57,13 @@ export const personalLayers = createMyLayersState({ ...shared,
   beginSession: async (path) => { await quickEdit.close(); return api.post(`${path}/edit`, {}); } });
 export const personalPlaceDeletion = createPlaceDeletionState({ api,
   caseId: () => caseState.current?.id, notify: toast, reloadCase, ondeleted: deletedToast,
-  refresh: () => personalLayers.editor ? personalLayers.refresh() : Promise.resolve() });
+  refresh: () => refreshLayer() });
+
+/**
+ * Read a layer again where it is being edited, after something else wrote to it: the
+ * editor and the card. With no name, whichever layers they hold.
+ */
+export function refreshLayer(name = null) {
+  return Promise.all([personalLayers, quickLayer]
+    .filter((session) => session.editor && (name === null || session.editor.name === name)).map((session) => session.refresh()));
+}

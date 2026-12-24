@@ -377,6 +377,12 @@ describe('personal layers', () => {
     await face('400');
     expect(api.patch).toHaveBeenCalledTimes(2);
     expect(input.value).toBe('0');
+    // letters, which the browser hands over as an empty field
+    Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true });
+    await face('');
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe('0');
+    delete input.validity;
     await face('');
     expect(api.patch).toHaveBeenLastCalledWith(PATH, { bearing: null });
   });

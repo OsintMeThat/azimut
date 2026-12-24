@@ -102,7 +102,7 @@
   import AddedLayers from './satellite/AddedLayers.svelte';
   import MyLayers from './satellite/MyLayers.svelte';
   import NewLayerDialog from './satellite/NewLayerDialog.svelte';
-  import { personalLayers as myLayers, personalPlaceDeletion as placeDeletion } from '../lib/map/personalLayers.svelte.js';
+  import { personalLayers as myLayers, personalPlaceDeletion as placeDeletion, refreshLayer } from '../lib/map/personalLayers.svelte.js';
   import LayerGeometry from './satellite/LayerGeometry.svelte';
   import LayerAddDialogs from './satellite/LayerAddDialogs.svelte';
   import PlaceDeleteDialog from './satellite/PlaceDeleteDialog.svelte';
@@ -208,7 +208,7 @@
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
   // The file played beside the map, put in one of the analyst's layers.
   const mediaLayers = createItemLayers({ api, layers: addedLayers, notify: toast,
-    refreshEditor: (name) => { if (myLayers.editor?.name === name) myLayers.refresh(); } });
+    refreshEditor: refreshLayer });
   /** One of the file's markers, in its layer opened for editing. */
   async function openMediaInLayer(place) {
     const row = addedLayers.rows.find((one) => one.name === place.layer.name && one.editable)

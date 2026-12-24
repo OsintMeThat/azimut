@@ -6,7 +6,8 @@
  * count, said again as either of the first two changes. It opens on every day the
  * case's geolocations cover, so the count means something before anything is touched.
  * The note is written from the count on screen, so `ready` is true only once the count
- * answers the question as it stands and holds something.
+ * answers the question as it stands and holds something, and neither day is a text that
+ * could not be read (`unread`).
  *
  * Called while a component starts, since it owns effects. `active` says whether the
  * questions are on screen: nothing is read from the case while they are not.
@@ -22,6 +23,7 @@ const SETTLE = 220;
 export function fromCaseAsk({ caseId, active = () => true }) {
   let from = $state('');
   let to = $state('');
+  const unread = $state({ from: false, to: false });
   let by = $state('shown');
   let layout = $state('figures');
   let picked = $state(false); // the analyst chose the days; until then they follow the reading
@@ -40,7 +42,7 @@ export function fromCaseAsk({ caseId, active = () => true }) {
     : `Days on the case’s clock: ${zoneWords(zone).place} (${offsetLabel(zone, from ? Date.parse(`${from}T12:00:00Z`) : Date.now())})`);
   const asked = $derived(`${from}|${to}|${by}|${zone}`);
   const current = $derived(Boolean(found) && answered === asked);
-  const ready = $derived(current && !reading && (found?.total ?? 0) > 0);
+  const ready = $derived(current && !reading && !unread.from && !unread.to && (found?.total ?? 0) > 0);
   const said = $derived(failed || (!current ? 'Counting…'
     : found?.first || found?.undated ? countWords(found, by) : 'This case holds no geolocation yet.'));
 
@@ -101,6 +103,7 @@ export function fromCaseAsk({ caseId, active = () => true }) {
   return {
     get from() { return from; },
     get to() { return to; },
+    unread,
     get by() { return by; },
     set by(value) { by = value; },
     get layout() { return layout; },

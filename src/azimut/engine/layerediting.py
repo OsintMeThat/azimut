@@ -7,13 +7,15 @@ file, and its icons and derived drawing use the existing map-layer lifecycle.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import math
 import re
 import uuid
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import Any, Concatenate, ParamSpec
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import layout
@@ -463,6 +465,46 @@ def end_edit(case: Case, name: str, token: str, revision: str, *, discard: bool)
         if spec["title"] != title:
             _sync_title(case, name, spec["title"])
         return read(case, name)
+
+
+P = ParamSpec("P")
+#: What an entity or a file of the case writes on a marker as an editor reads it.
+_FOLLOWED = ("entity_id", "picture", "synced")
+
+
+def _undoable(edit: Callable[Concatenate[Case, str, P], dict[str, Any]]) -> Callable[Concatenate[Case, str, P], dict[str, Any]]:
+    """Have an edit that answers with the whole layer say what it changed itself.
+
+    The editor undoes an edit from that answer. Compared with the copy it opened, the
+    layer also holds what a program or another tab wrote since, which its undo would
+    take out. ``changed`` holds the features the edit changed or took out, as they were
+    (``was``), the keys of those it changed or added (``now``), and the groups before it.
+    """
+
+    @functools.wraps(edit)
+    def run(case: Case, layer: str, *args: P.args, **kwargs: P.kwargs) -> dict[str, Any]:
+        with case.lock:
+            spec = _spec(case, layer)
+            before = {f["properties"]["key"]: f for f in spec["document"]["features"]}
+            answer = edit(case, layer, *args, **kwargs)
+            # read as the answer reads them, on copies: what an undo puts back is the layer's own
+            followed = [copy.deepcopy(f) for f in before.values() if any(f["properties"].get(field) for field in _FOLLOWED)]
+            layerlinks.follow(case, followed, rendered=True)
+            read_as = {**before, **{f["properties"]["key"]: f for f in followed}}
+            after = {f["properties"]["key"]: f for f in answer["document"]["features"]}
+            answer["changed"] = {
+                "was": [f for key, f in before.items() if key not in after or _said_by(read_as[key]) != _said_by(after[key])],
+                "now": [key for key, f in after.items() if key not in before or _said_by(read_as[key]) != _said_by(f)],
+                "groups": _groups(spec),
+            }
+            return answer
+
+    return run
+
+
+def _said_by(feature: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """A feature apart from its number in the layer, which any removal above it changes."""
+    return feature["geometry"], {field: value for field, value in feature["properties"].items() if field != "index"}
 
 
 def digest(spec: dict[str, Any]) -> str:
@@ -1208,7 +1250,8 @@ def add_marker(
         _born(spec, marker, at)
         features.append(marker)
         row = _save(case, layer, spec)
-        return {"layer": row, "marker": marker, "groups": _groups(spec), "icons": spec.get(ICON_META) or {}}
+        return {"layer": row, "marker": marker, "groups": _groups(spec), "icons": spec.get(ICON_META) or {},
+                "changed": {"was": [], "now": [key]}}
 
 
 def _marker(spec: dict[str, Any], key: str) -> dict[str, Any]:
@@ -1235,6 +1278,7 @@ def update_marker(case: Case, layer: str, key: str, changes: dict[str, Any]) -> 
         layerlinks.follow(case, spec["document"]["features"], rendered=False)
         _marker(spec, key)
         stored = next(f for f in spec["document"]["features"] if f["properties"]["key"] == key)
+        was = copy.deepcopy(stored)
         properties = stored["properties"]
         changes = dict(changes)
         start, end = changes.pop("start", None), changes.pop("end", None)
@@ -1298,7 +1342,7 @@ def update_marker(case: Case, layer: str, key: str, changes: dict[str, Any]) -> 
         answer = copy.deepcopy(stored)
         layerlinks.show_pictures(case, [answer])
         return {"layer": row, "marker": answer, "groups": _groups(spec),
-                "icons": spec.get(ICON_META) or {}}
+                "icons": spec.get(ICON_META) or {}, "changed": {"was": [was], "now": [key]}}
 
 
 def promote(case: Case, layer: str, key: str) -> dict[str, Any]:
@@ -1314,6 +1358,7 @@ def promote(case: Case, layer: str, key: str) -> dict[str, Any]:
             raise maplayers.LayerError("this point has invalid coordinates") from exc
         if not (math.isfinite(lon) and math.isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90):
             raise maplayers.LayerError("this point has invalid coordinates")
+        was = copy.deepcopy(marker)
         properties = marker["properties"]
         place = case.get_entity(properties["entity_id"]) if properties.get("entity_id") else None
         if place is None or place["type"] != "place":
@@ -1326,9 +1371,10 @@ def promote(case: Case, layer: str, key: str) -> dict[str, Any]:
                                          by="map-layers", extra_attrs=extra)
         properties["entity_id"] = place["id"]
         row = _save(case, layer, spec)
-        return {"layer": row, "marker": marker, "place": place}
+        return {"layer": row, "marker": marker, "place": place, "changed": {"was": [was], "now": [key]}}
 
 
+@_undoable
 def add_group(case: Case, layer: str, name: str) -> dict[str, Any]:
     with case.lock:
         spec = _spec(case, layer)
@@ -1345,6 +1391,7 @@ def add_group(case: Case, layer: str, name: str) -> dict[str, Any]:
         return {**read(case, layer), "group": group}
 
 
+@_undoable
 def update_group(case: Case, layer: str, key: str, changes: dict[str, Any]) -> dict[str, Any]:
     with case.lock:
         spec = _spec(case, layer)
@@ -1398,6 +1445,7 @@ def update_details(case: Case, layer: str, changes: dict[str, Any]) -> dict[str,
         return read(case, layer)
 
 
+@_undoable
 def reorder_features(case: Case, layer: str, keys: list[str], group: str,
                      before: str | None = None) -> dict[str, Any]:
     """Move a visual-order block into a group without changing its geometry."""
@@ -1458,6 +1506,7 @@ def _undo(spec: dict[str, Any], *, removed: list[dict[str, Any]] | None = None,
     return str(batch["id"])
 
 
+@_undoable
 def edit_selection(case: Case, layer: str, keys: list[str], *, changes: dict[str, Any],
                    offset: list[float] | None, remove: bool, at: str | None = None) -> dict[str, Any]:
     """Apply one atomic edit to selected features, without touching case entities.
@@ -1589,6 +1638,7 @@ def _group_back(raw: dict[str, Any]) -> dict[str, Any]:
     return group
 
 
+@_undoable
 def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
            groups_back: list[dict[str, Any]] | None = None, drop_groups: list[str] | None = None) -> dict[str, Any]:
     """Put features back as they were and take out the ones an edit made: the editor's undo.
@@ -1645,6 +1695,7 @@ def revert(case: Case, layer: str, put: list[dict[str, Any]], drop: list[str],
         return read(case, layer)
 
 
+@_undoable
 def restore_selection(case: Case, layer: str, batch_id: str) -> dict[str, Any]:
     """Take back the last removal, move, merge or split."""
     with case.lock:
@@ -1725,6 +1776,7 @@ def _chain(lines: list[list[list[float]]]) -> list[list[list[float]]]:
     return chains
 
 
+@_undoable
 def merge(case: Case, layer: str, keys: list[str]) -> dict[str, Any]:
     """Make several lines, or several areas, one feature.
 
@@ -1762,6 +1814,7 @@ def merge(case: Case, layer: str, keys: list[str]) -> dict[str, Any]:
         return {**read(case, layer), "batch": batch, "key": keys[0]}
 
 
+@_undoable
 def split(case: Case, layer: str, key: str, at: int | None = None) -> dict[str, Any]:
     """Make a feature of every part of a multi-part one, or cut a line at a vertex.
 
@@ -1890,9 +1943,10 @@ def add_shape(case: Case, layer: str, *, geometry: dict[str, Any], name: str,
         row = _save(case, layer, spec)
         # the new shape alone, as a marker answers: the whole layer back was most of a save's wait
         return {"layer": row, "marker": shape, "key": properties["key"], "groups": _groups(spec),
-                "icons": spec.get(ICON_META) or {}}
+                "icons": spec.get(ICON_META) or {}, "changed": {"was": [], "now": [properties["key"]]}}
 
 
+@_undoable
 def remove_group(case: Case, layer: str, key: str) -> dict[str, Any]:
     """Remove a group while keeping its features in a surviving group."""
     with case.lock:
@@ -1915,6 +1969,7 @@ def remove_group(case: Case, layer: str, key: str) -> dict[str, Any]:
         return read(case, layer)
 
 
+@_undoable
 def add_links(case: Case, layer: str, items: list[dict[str, Any]], group: str | None, *,
               symbol: str | None = None, colour: str | None = None, status: str = "",
               icon: str = "") -> dict[str, Any]:
@@ -2101,6 +2156,7 @@ def sync_followers(case: Case, entity_id: str) -> list[str]:
         return changed
 
 
+@_undoable
 def remove_marker(case: Case, layer: str, key: str) -> dict[str, Any]:
     with case.lock:
         spec = _spec(case, layer)
@@ -2116,6 +2172,7 @@ def remove_marker(case: Case, layer: str, key: str) -> dict[str, Any]:
         return {**read(case, layer), "removed": key}
 
 
+@_undoable
 def restore_marker(case: Case, layer: str, key: str) -> dict[str, Any]:
     with case.lock:
         spec = _spec(case, layer)

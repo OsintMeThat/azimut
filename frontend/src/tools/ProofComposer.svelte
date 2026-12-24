@@ -19,7 +19,7 @@
   import LayerPlaces from './satellite/LayerPlaces.svelte';
   import { createProofLayers, orderedTargets, placesOf } from './proof/proofLayers.svelte.js';
   import { addedLayers } from '../lib/map/addedLayersState.svelte.js';
-  import { personalLayers } from '../lib/map/personalLayers.svelte.js';
+  import { personalLayers, refreshLayer } from '../lib/map/personalLayers.svelte.js';
   import { zoneAt } from '../lib/localZone.js';
   import { kinSentence } from '../lib/proposalReview.js';
   import { caseState, uiState, ensureCase, reloadCase, toast, prefs, fmtCoords } from '../lib/state.svelte.js';
@@ -295,7 +295,7 @@
   // Read again whenever the case moves or the tab comes back, since a marker is
   // as easily taken out from the map as from here.
   const pointLayers = createProofLayers({ api, layers: addedLayers, lookup: lookupEntity, notify: toast,
-    refreshEditor: (name) => { if (personalLayers.editor?.name === name) personalLayers.refresh(); } });
+    refreshEditor: refreshLayer });
   $effect(() => {
     const owner = caseState.current?.id, name = savedName;
     void caseState.rev;

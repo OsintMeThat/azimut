@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import httpx
 import pytest
 
-from azimut import officialplugins, plugins
+from azimut import config, officialplugins, plugins
 
 from pluginkit import KEY, entry, fixture_files, install, isolated, zipped
 
@@ -85,6 +85,70 @@ def test_the_full_scout_is_never_replaced_by_the_download(client, site):
     assert "Scout 0.15.0 is the full edition" in refused.json()["detail"]
     assert site.asked == [], "refused before anything is fetched"
     assert entry(client, "scout")["version"] == "0.15.0"
+
+
+def test_a_full_scout_installed_while_the_download_runs_is_kept(client, site, monkeypatch):
+    install(client, scout("0.15.0+public"))
+    fetch = officialplugins._fetch
+
+    def slow(url):
+        held = fetch(url)
+        install(client, scout("0.16.0"), replace=True)
+        return held
+
+    monkeypatch.setattr(officialplugins, "_fetch", slow)
+    site.body = scout("0.16.0+public")
+    refused = client.post("/api/plugins/scout/download")
+    assert refused.status_code == 409 and "Scout 0.16.0 is the full edition" in refused.json()["detail"]
+    assert entry(client, "scout")["version"] == "0.16.0"
+    assert [path.name for path in config.plugins_dir().iterdir()] == ["scout"], "nothing left beside it"
+
+
+def test_a_scout_whose_edition_cannot_be_read_is_not_replaced(client, site):
+    install(client, scout("0.16.0"))
+    (config.plugins_dir() / "scout" / "plugin.json").write_text("{", encoding="utf-8")
+    site.body = scout("0.16.0+public")
+    refused = client.post("/api/plugins/scout/download")
+    assert refused.status_code == 409 and "remove it in Settings › Plugins first" in refused.json()["detail"]
+    assert site.asked == []
+
+
+def test_the_download_never_goes_back_and_says_when_the_site_has_nothing_newer(client, site):
+    install(client, scout("0.17.0+public"))
+    site.body = scout("0.15.0+public")
+    refused = client.post("/api/plugins/scout/download")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        422, "osintmethat.com holds Scout 0.15.0+public, older than yours")
+    site.body = scout("0.17.0+public")
+    refused = client.post("/api/plugins/scout/download")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        422, "osintmethat.com still holds Scout 0.17.0+public, the one you have")
+    assert entry(client, "scout")["version"] == "0.17.0+public"
+    # a copy whose files changed is put right by the same version
+    (config.plugins_dir() / "scout" / "extra.py").write_text("x = 1\n", encoding="utf-8")
+    assert entry(client, "scout")["error"]
+    assert client.post("/api/plugins/scout/download").status_code == 200
+    assert not entry(client, "scout")["error"]
+
+
+def test_a_full_disk_or_a_crawling_site_is_said(client, site, monkeypatch):
+    site.body = scout()
+
+    class Full:
+        def write(self, _chunk):
+            raise OSError(28, "No space left on device")
+
+        def close(self):
+            pass
+
+    with monkeypatch.context() as patch:
+        patch.setattr(officialplugins.tempfile, "TemporaryFile", Full)
+        out = client.post("/api/plugins/scout/download")
+    assert (out.status_code, out.json()["detail"]) == (
+        502, "it could not be written on this computer (No space left on device)")
+    monkeypatch.setattr(officialplugins, "LONGEST", -1.0)
+    out = client.post("/api/plugins/scout/download")
+    assert (out.status_code, out.json()["detail"]) == (502, "osintmethat.com was too slow, try again later")
 
 
 def test_a_public_zip_picked_by_hand_says_what_it_would_take_from_the_full_one(client):

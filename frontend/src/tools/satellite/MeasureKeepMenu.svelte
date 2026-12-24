@@ -10,7 +10,7 @@
   import { orderedTargets } from './itemLayers.svelte.js';
   import { api } from '../../lib/api.js';
   import { addedLayers } from '../../lib/map/addedLayersState.svelte.js';
-  import { personalLayers } from '../../lib/map/personalLayers.svelte.js';
+  import { refreshLayer } from '../../lib/map/personalLayers.svelte.js';
   import { toast } from '../../lib/state.svelte.js';
 
   let {
@@ -77,7 +77,7 @@
         ...(at ? { at } : {}),
       });
       if (answer?.layer) addedLayers.edited(caseId, answer.layer);
-      if (personalLayers.editor?.name === layer.name) personalLayers.refresh();
+      refreshLayer(layer.name);
       toast(`Kept in ${layer.title}`, 'ok', 2600);
       ondone(layer);
     } catch (error) {

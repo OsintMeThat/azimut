@@ -40,7 +40,7 @@ quick.close = vi.fn(async () => { card = null; });
 const FEATURE = { type: 'Feature', geometry: { type: 'Point', coordinates: [2, 48] }, properties: { key: 'k', name: 'Gate', group: 'g' } };
 const form = $state({ name: 'Gate', description: '', colour: '#0072b2', symbol: 'pin', group: 'g', date: '', bearing: '', links: [], provenance: '', confidence: '' });
 Object.assign(session, { editor: { name: 'front', title: 'Front' }, features: [FEATURE], selected: FEATURE, selection: ['k'], groups: [], icons: {},
-  form, loading: false, pending: 0, canUndo: false, cursor: null, undo: vi.fn(), saveForm: vi.fn(), draft: {} });
+  form, formChanged: false, loading: false, pending: 0, canUndo: false, cursor: null, undo: vi.fn(), saveForm: vi.fn(), draft: {} });
 editor.claim = vi.fn((landing) => { landing.claimed = true; });
 editor.landed = vi.fn();
 
@@ -114,6 +114,7 @@ describe('the layers drawn on a map', () => {
       const [row, key, place] = quick.open.mock.calls[0];
       expect([row.name, key]).toEqual(['front', 'k']);
       expect(place()).toEqual({ engine, at: [2, 48], offset: 22 });
+      expect(made[0].takeCard).toHaveBeenCalledWith('k');
       made[0].takeCard.mockReturnValueOnce(null);
       expect(place()).toBeNull();
     });
@@ -134,6 +135,36 @@ describe('the layers drawn on a map', () => {
       expect(sheet.querySelector('.day-row').textContent).toContain('Day');
       expect(sheet.querySelector('[aria-label="Clear the selection"]')).toBeNull();
       expect(sheet.querySelector('.saved').textContent).toBe('Saved in Front');
+    });
+
+    it('says when what it holds is not saved', async () => {
+      const { engine } = await shown();
+      session.formChanged = true;
+      card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      expect(cards[0].element.querySelector('.saved').textContent).toBe('Not saved yet');
+      session.formChanged = false;
+    });
+
+    it('takes the keyboard as it opens, leaves the field typed in on Escape, and hands the keyboard to the map', async () => {
+      const { engine } = await shown();
+      const canvas = document.createElement('canvas');
+      canvas.tabIndex = 0;
+      document.body.append(canvas);
+      engine.impl.getCanvas = () => canvas;
+      card = { engine, name: 'front', key: 'k', at: [2, 48], offset: 22 };
+      await settle();
+      const sheet = cards[0].element;
+      expect(document.activeElement).toBe(sheet);
+      const name = sheet.querySelector('[aria-label="Feature name"]');
+      const left = vi.fn();
+      name.addEventListener('blur', left);
+      name.focus();
+      name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(left).toHaveBeenCalledBefore(quick.close);
+      await settle();
+      expect(document.activeElement).toBe(canvas);
+      canvas.remove();
     });
 
     it('closes on Escape, on a press elsewhere on the map, with a tool in hand and with its layer', async () => {

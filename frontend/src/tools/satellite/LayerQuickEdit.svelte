@@ -2,7 +2,8 @@
   /**
    * A feature of the analyst's own layer, edited on the map where it was pressed: the
    * layer editor's own sheet, on the card. Each field saves as it is set, so closing the
-   * card, by its cross, a press elsewhere on the map or Escape, loses nothing. The layer's
+   * card, by its cross, a press elsewhere on the map or Escape, loses nothing. It takes the
+   * keyboard as it opens, and gives it to the map as it closes. The layer's
    * editor stays shut; Open the layer goes there with the feature picked.
    *
    * What opens it, and the session it edits through, are in `lib/map/personalLayers.svelte.js`.
@@ -35,8 +36,16 @@
 
   $effect(() => {
     if (!node || !engine?.impl) return;
-    held = openCard(engine.impl, { ...spot, element: node, className: 'added-layer-card layer-quick', maxWidth: '348px', onclose });
-    return () => { held?.remove(); held = null; };
+    const card = node, map = engine.impl;
+    held = openCard(map, { ...spot, element: card, className: 'added-layer-card layer-quick', maxWidth: '348px', onclose });
+    card.focus({ preventScroll: true });
+    return () => {
+      // a card its cross closed has left the page already, the focus gone with it
+      const holds = document.activeElement === document.body || card.contains(document.activeElement);
+      held?.remove();
+      held = null;
+      if (holds) map.getCanvas?.()?.focus({ preventScroll: true });
+    };
   });
 
   // a marker given another position takes its card along
@@ -49,6 +58,8 @@
   function onkeydown(event) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.stopPropagation();
+    // a field saves as it is left
+    if (node.contains(document.activeElement)) document.activeElement.blur();
     onclose();
   }
 </script>
@@ -64,7 +75,7 @@
       <button type="button" class="foot" disabled={!controller.canUndo} title={HELP.quickUndo} onclick={() => controller.undo()}>
         <Icon name="undo" size={12} /> Undo
       </button>
-      <span class="saved" aria-live="polite">{controller.pending ? 'Saving…' : `Saved in ${title || 'the layer'}`}</span>
+      <span class="saved" aria-live="polite">{controller.pending ? 'Saving…' : controller.formChanged ? 'Not saved yet' : `Saved in ${title || 'the layer'}`}</span>
       {#if onlayer}
         <button type="button" class="foot" title={HELP.quickLayer} onclick={onlayer}><Icon name="layers" size={12} /> Open the layer</button>
       {/if}

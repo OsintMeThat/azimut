@@ -21,6 +21,7 @@
   let picked = $state([]);
   let links = $state([]);
   let date = $state('');
+  let badDay = $state(false);
   let external = $state(false);
   let name = $state('');
   let asked = 0;
@@ -75,7 +76,7 @@
       {/each}
     </ul>
     <label class="field"><span>Name</span><input aria-label="Marker name" bind:value={name} maxlength="300" placeholder="Automatic name" /></label>
-    <div class="field"><span>Day</span><DayPicker value={date} label="Day stated" placeholder="No day" clearable onpick={(day) => (date = day)} /></div>
+    <div class="field"><span>Day</span><DayPicker value={date} label="Day stated" placeholder="No day" clearable bind:invalid={badDay} onpick={(day) => (date = day)} /></div>
     {#if links.length}
       <div class="field top"><span>Sources</span>
         <ul class="links">
@@ -90,7 +91,7 @@
   {/if}
   <div class="actions">
     <button class="btn btn-sm" onclick={() => controller.closePaste()}>Cancel</button>
-    <button class="btn btn-primary btn-sm" disabled={!read || !picked.length || controller.pending > 0} onclick={add}>
+    <button class="btn btn-primary btn-sm" disabled={!read || !picked.length || badDay || controller.pending > 0} onclick={add}>
       {picked.length > 1 ? `Add ${picked.length} markers` : 'Add marker'}</button>
   </div>
 </Modal>
