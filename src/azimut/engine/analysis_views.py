@@ -470,7 +470,11 @@ def _clean_snapshot(value: Any) -> dict[str, Any]:
         ):
             raise CaseError("snapshot timeline entry is invalid")
         temporal_ids.add(temporal_id)
+        states = _short(item.get("states"), 40)
         clean_timeline.append({
+            # the tie a Claim dates, as the row it was frozen from says it
+            **({"states": states, "value": _short(item.get("value"), 300) or None} if states else {}),
+            **({"ends": True} if states and item.get("ends") else {}),
             "id": temporal_id,
             "owner_id": owner_id,
             "authority": _short(item.get("authority"), 40),
@@ -494,9 +498,11 @@ def _clean_snapshot(value: Any) -> dict[str, Any]:
             "owner_type": _short(item.get("owner_type"), 40),
             "produced_here": bool(item.get("produced_here")),
             "subjects": _string_list(item.get("subjects"), item_limit=64),
+            "joins": _string_list(item.get("joins"), item_limit=64),
             "places": _string_list(item.get("places"), item_limit=64),
             "sources": _string_list(item.get("sources"), item_limit=64),
             "subject_entities": references(item, "subject_entities"),
+            "joined_entities": references(item, "joined_entities"),
             "place_entities": references(item, "place_entities"),
             "source_entities": references(item, "source_entities"),
         })

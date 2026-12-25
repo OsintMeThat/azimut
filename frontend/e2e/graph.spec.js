@@ -1588,6 +1588,54 @@ test('a fold this reading cannot hand back names the lens that draws it', async 
   await expect(page.getByRole('button', { name: /^Show the/ })).toHaveCount(0);
 });
 
+/**
+ * A battalion moved twice between two brigades, as `engine/graph._tie` answers it: the
+ * claims are the line now, since they say what a dated `part-of` would.
+ */
+const datedCase = {
+  ...foldedCase,
+  single_account: 0,
+  nodes: [
+    { id: 'org-3', type: 'organization', label: '3rd Battalion', family: 'actor', status: 'confirmed', at: '2026-08-01T09:00:00Z', degree: 1 },
+    { id: 'org-12', type: 'organization', label: '12th Brigade', family: 'actor', status: 'confirmed', at: '2026-08-01T09:10:00Z', degree: 1 },
+  ],
+  links: [
+    {
+      id: 'tied:part-of:org-3:org-12',
+      from: 'org-3',
+      to: 'org-12',
+      type: 'part-of',
+      statements: {
+        count: 2, sources: 1, open: ['clm-7', 'clm-8'],
+        said: [
+          { id: 'clm-7', label: 'Moved to the 12th', when: '2026-03-14' },
+          { id: 'clm-8', label: 'Back with the 12th', when: '' },
+        ],
+      },
+      provenance: { by: 'graph', at: '2026-08-02T09:00:00Z', status: 'confirmed' },
+    },
+  ],
+};
+
+test('a dated tie reads as the tie, with the days it was stated on', async ({ page }) => {
+  const fixture = await openGraph(page, { graph: datedCase });
+  await drawn(page);
+
+  await clickTheEdge(page);
+  const panel = page.locator('.panel');
+  await expect(panel).toContainText('is part of');
+  await expect(panel).toContainText('2026-03-14');
+  await expect(panel).toContainText('no date');
+  await expect(panel).toContainText('2 statements, on 1 source');
+  // The case has no such row: it is changed on its statements, not here.
+  await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
+
+  const asked = page.waitForRequest((request) => /keep=clm-7(,|%2C)clm-8/.test(request.url()));
+  await page.getByRole('button', { name: 'Show the 2 statements' }).click();
+  await asked;
+  expect(fixture.linkWrites).toEqual([]);
+});
+
 // -- growing the view --------------------------------------------------------
 
 test('opening a node keeps the case on screen instead of replacing it', async ({ page }) => {

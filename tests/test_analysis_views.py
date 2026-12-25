@@ -392,6 +392,36 @@ def test_timeline_snapshot_freezes_rows_and_track_assignments(client):
     assert duplicate.json()["spec"]["snapshot"] == view["spec"]["snapshot"]
 
 
+def test_a_frozen_chronology_keeps_what_a_dated_tie_states(client):
+    """Its other end and the day it stopped, or the copy would say less than the original."""
+    case_id = _case(client, "Frozen tie")
+    person = _entity(client, case_id, "person", "Milo Vescar")
+    firm = _entity(client, case_id, "organization", "Marr Freight")
+    said = client.post(
+        f"/api/cases/{case_id}/timeline/claims",
+        json={
+            "states": "member-of", "about": [person["id"]], "joins": [firm["id"]],
+            "value": "accountant", "when": "2024-03-05", "ends": True,
+        },
+    )
+    assert said.status_code == 200, said.text
+    view = client.post(
+        f"/api/cases/{case_id}/analysis-views",
+        json={"name": "Frozen", "mode": "snapshot", "surface": "timeline", "spec": {"timeline": {
+            "from": "2024-03-01T00:00:00Z", "to": "2024-04-01T00:00:00Z", "timezone": "UTC",
+            "tracks": [{"id": "claims", "label": "Claims", "categories": ["statement"]}],
+        }}},
+    )
+    assert view.status_code == 200, view.text
+    copy = client.post(
+        f"/api/cases/{case_id}/analysis-views/{view.json()['id']}/duplicate", json={"name": "Copy"}
+    )
+    for frozen in (view, copy):
+        row = frozen.json()["spec"]["snapshot"]["timeline_items"][0]
+        assert (row["states"], row["value"], row["ends"]) == ("member-of", "accountant", True)
+        assert [end["label"] for end in row["joined_entities"]] == ["Marr Freight"]
+
+
 def test_a_track_captures_the_case_activity_it_asks_for(client):
     """Tracks own category selection: there is no second global switch above them.
 
