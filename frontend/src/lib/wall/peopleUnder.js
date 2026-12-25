@@ -10,6 +10,7 @@ import { unitKind } from './symbols.js';
 
 const two = (...parts) => parts.map((part) => String(part ?? '').trim()).filter(Boolean).join(', ');
 const four = (value) => Number(value).toFixed(4);
+const AT_HOME = { home: 'Home of', base: 'Base of' };
 const ENDS = { destroyed: 'Destroyed', disbanded: 'Disbanded' };
 
 /** Who leads what that day: `Map(person → [unit])`. */
@@ -26,7 +27,32 @@ export function leadersAt(facts, day) {
   return out;
 }
 
-export function underName(entity, { facts, day, leaders = new Map() }) {
+/** Whose home or base each place is that day: `Map(place → { home | base: [entity] })`. */
+export function homesAt(facts, day) {
+  const out = new Map();
+  for (const entity of Object.values(facts.scene?.entities ?? {})) {
+    if (entity.type !== 'person' && entity.type !== 'organization') continue;
+    const place = heldAt(facts, 'based-at', entity.id, day)?.target;
+    if (!place) continue;
+    const kind = entity.type === 'person' ? 'home' : 'base';
+    const at = out.get(place) ?? { home: [], base: [] };
+    at[kind].push(entity.id);
+    out.set(place, at);
+  }
+  return out;
+}
+
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+/** "Home of Ilse Corvane", "Base of 41st Brigade and 2 others". */
+function whose(at, name) {
+  for (const kind of ['home', 'base']) {
+    const names = (at?.[kind] ?? []).map(name).filter(Boolean);
+    if (names.length) return `${AT_HOME[kind]} ${names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(' and ')}`;
+  }
+  return '';
+}
+
+export function underName(entity, { facts, day, leaders = new Map(), homes = new Map() }) {
   const attrs = entity.attrs ?? {};
   const name = (id) => nameAt(facts, id, day);
   if (entity.type === 'person') {
@@ -46,6 +72,10 @@ export function underName(entity, { facts, day, leaders = new Map() }) {
     return two([attrs.make, attrs.model].filter(Boolean).join(' '), attrs.kind, attrs.colour) || entityLabel(entity.type);
   }
   if (entity.type === 'account') return attrs.platform || 'Account';
-  if (entity.type === 'place') return entity.point ? `${four(entity.point.lat)}, ${four(entity.point.lon)}` : attrs.address || 'Not located yet';
+  if (entity.type === 'place') {
+    // what it is says more than where it is, which the map shows
+    return capital(String(attrs.kind ?? '').trim()) || whose(homes.get(entity.id), name) || attrs.address
+      || (entity.point ? `${four(entity.point.lat)}, ${four(entity.point.lon)}` : 'Not located yet');
+  }
   return entityLabel(entity.type);
 }

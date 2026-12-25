@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dayOf, readFacts } from './day.js';
-import { along, curve, detours, lanes, pastYears, rim, seats, tiesAt, weighed } from './peopleTies.js';
+import { coreOf } from './peopleCards.js';
+import { along, curve, detours, lanes, linesOf, pastYears, rim, seats, seenWords, tiesAt, weighed, wordRoom } from './peopleTies.js';
 import { emptySpec } from './spec.js';
 
 const entity = (id, type, label) => [id, { id, type, label, attrs: {}, status: 'confirmed' }];
@@ -49,6 +50,7 @@ describe('the ties drawn on a day', () => {
     expect(drawn({ statements }, spec, '2026-03-20', { show: { past: false }, picked: 's1' })).toHaveLength(1);
     expect(short(drawn({ statements }, spec, '2010-01-01'))).toEqual(['ilen married to luc']);
     expect(pastYears(null, dayOf('2018-02-01'))).toBe('until 2018');
+    expect(pastYears(dayOf('2012-01-01'), dayOf('2012-12-31'), '2012')).toBe('2012');
   });
 
   it('ends one that another took the place of, and says nothing of one that holds again', () => {
@@ -70,6 +72,13 @@ describe('the ties drawn on a day', () => {
     expect(ties.at(-1)).toMatchObject({ seen: true, past: true, id: 'v1' });
     // a sighting says nothing of the days before it
     expect(short(drawn({ links, statements }, spec, '2025-11-01'))).toEqual(['luc works at sarne', 'ilen lives at sarne']);
+  });
+
+  it('says a year as a year, and never the first of January nobody gave', () => {
+    const statements = [claim('s1', 'led-by', 'b41', 'radko', { when: when('2012') })];
+    statements[0].when.start = '2012-01-01';
+    expect(short(drawn({ statements }, onWall(['radko', 'b41']), '2026-03-20', { show: { dates: true } }))).toEqual(['radko leads, since 2012 b41']);
+    expect(seenWords({ day: dayOf('2012-03-01'), raw: '2012-03' })).toBe('seen Mar 2012');
   });
 
   it('adds since when once everything is asked for', () => {
@@ -116,6 +125,35 @@ describe('the curve of a tie', () => {
     expect(along(route, 0)).toEqual(route.p);
     expect(rim({ x: 0, y: 0, w: 92, h: 92, round: true }, { x: 500, y: 46 }, 0)).toEqual({ x: 92, y: 46 });
   });
+  it('ends under the name of a place, never through it', () => {
+    const place = coreOf({ x: 0, y: 0, w: 130, h: 74, shape: 'place', entity: { label: '8 Tannery Lane' } });
+    expect(place.name.y).toBeGreaterThan(30);
+    // from under it, the name is in the way of the mark
+    expect(rim(place, { x: 65, y: 400 }).y).toBeGreaterThanOrEqual(74);
+    // from the side and from above, the line reaches the mark itself
+    expect(rim(place, { x: 65, y: -400 }).y).toBeGreaterThan(-10);
+    expect(rim(place, { x: 400, y: place.y + place.h / 2 }).x).toBeLessThan(place.x + place.w + 6);
+  });
+  it('writes long words on two lines, broken after a comma sooner than elsewhere', () => {
+    expect(linesOf('brother of')).toEqual(['brother of']);
+    expect(linesOf('seen 14 Nov 2025, 19:40')).toEqual(['seen 14 Nov 2025,', '19:40']);
+    expect(linesOf('owes a good deal of money to')).toEqual(['owes a good', 'deal of money to']);
+    expect(linesOf('Bundesverwaltungsgericht')).toEqual(['Bundesverwaltungsgericht']);
+  });
+  it('takes the room of its words, and more for how sure it is', () => {
+    const room = (words, more = {}) => wordRoom({ words, confidence: 0, waiting: false, ...more });
+    expect(room('leads').w).toBeLessThan(room('leads', { confidence: 3 }).w);
+    expect(room('leads', { confidence: 3 }).w).toBeLessThan(room('leads', { waiting: true }).w);
+    expect(room('seen 14 Nov 2025, 19:40').h).toBeGreaterThan(room('leads').h);
+  });
+  it('sits where it hides least when no seat is clear', () => {
+    const route = { key: 'r', ...curve(a, { ...b, x: 170 }) };
+    const boxes = [a, { ...b, x: 170 }];
+    const at = along(route, seats([route], boxes, () => ({ w: 120, h: 22 })).get('r'));
+    const over = (box) => Math.max(0, Math.min(at.x + 60, box.x + box.w) - Math.max(at.x - 60, box.x));
+    // between the two, over a little of each, never over the whole of one
+    expect(Math.max(...boxes.map(over))).toBeLessThan(40);
+  });
   it('spreads several ties between the same two cards, whichever way each reads', () => {
     const at = lanes([{ key: '1', from: 'a', to: 'b' }, { key: '2', from: 'b', to: 'a' }, { key: '3', from: 'a', to: 'c' }]);
     expect([at.get('1'), at.get('2'), at.get('3')]).toEqual([-0.5, -0.5, 0]);
@@ -123,14 +161,14 @@ describe('the curve of a tie', () => {
   });
   it('moves the words off a card they would cover', () => {
     const route = { key: 'r', ...curve(a, b) };
-    expect(seats([route], [a, b], () => 60).get('r')).toBe(0.5);
-    expect(seats([route], [a, b, { x: 215, y: 0, w: 70, h: 60 }], () => 60).get('r')).not.toBe(0.5);
+    expect(seats([route], [a, b], () => ({ w: 60, h: 22 })).get('r')).toBe(0.5);
+    expect(seats([route], [a, b, { x: 215, y: 0, w: 70, h: 60 }], () => ({ w: 60, h: 22 })).get('r')).not.toBe(0.5);
   });
   it('puts words over other words sooner than over a card, whose words they would seem to be', () => {
     const [one, two] = [{ key: '1', ...curve(a, b) }, { key: '2', ...curve(a, b) }];
     // one free spot along the line, and two ties that want it
     const wall = [{ x: 100, y: -40, w: 160, h: 140 }, { x: 330, y: -40, w: 70, h: 140 }];
-    const at = seats([one, two], wall, () => 60);
+    const at = seats([one, two], wall, () => ({ w: 60, h: 22 }));
     expect(at.get('1')).toBe(at.get('2'));
     expect(along(one, at.get('1')).x).toBeGreaterThan(290 - 1);
   });

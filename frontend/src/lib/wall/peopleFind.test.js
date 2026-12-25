@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isUnknown } from './peopleFace.js';
-import { matched, offers } from './peopleFind.js';
+import { heldOf, matched, offers } from './peopleFind.js';
 
 const one = (id, label, type = 'person', attrs = {}) => ({ id, type, label, attrs });
 const ILEN = one('per_1', 'Ilen Vescar');
@@ -33,8 +33,13 @@ describe('what a typed name offers', () => {
 
   it('offers a pasted list as so many cards', () => {
     expect(offers({ query: 'Ilse Corvane\nHedda Corvane\nEdric Corvane', takes: TAKES })).toEqual([
-      { key: 'many', kind: 'many', lines: ['Ilse Corvane', 'Hedda Corvane', 'Edric Corvane'], type: 'person' },
+      { key: 'many', kind: 'many', lines: ['Ilse Corvane', 'Hedda Corvane', 'Edric Corvane'].map((label) => ({ label, type: 'person', attrs: {}, under: null })) },
     ]);
+    // each is what its words look like, and what is indented stays under what is above it
+    const [row] = offers({ query: 'Quill Holdings\n  Peter Vance\nQM 4471\n+00 555 0173\n8 Tannery Lane', takes: TAKES });
+    expect(row.lines.map(({ type, under }) => [type, under])).toEqual([['organization', null], ['person', 0], ['vehicle', null], ['phone', null], ['place', null]]);
+    // a reading of forces alone takes them all as forces
+    expect(offers({ query: 'Peter Vance\nQM 4471', takes: ['organization'] })[0].lines.map(({ type }) => type)).toEqual(['organization', 'organization']);
   });
 
   it('shows what the case holds before anything is typed', () => {
@@ -55,5 +60,18 @@ describe('what a typed name offers', () => {
     expect(matched(one('x', 'Édric Corvane'), 'edric')).toBe(1);
     expect(matched(one('x', 'Édric Corvane'), 'corv')).toBe(2);
     expect(matched(one('x', 'Édric Corvane'), 'ilse')).toBe(null);
+  });
+});
+
+describe('a list the case holds some of', () => {
+  it('finds each line by its kind and its name, and never picks between two of a name', async () => {
+    const asked = [];
+    const read = async (caseId, { types }) => {
+      asked.push([caseId, types]);
+      return [ILEN, { ...RADKO, status: 'suggested' }, FREIGHT, one('per_4', 'Luc Ammery'), one('per_5', 'luc ammery')];
+    };
+    const lines = [{ type: 'person', label: 'ilen vescar' }, { type: 'person', label: 'Radko Vescar' }, { type: 'person', label: 'Halven Freight' }, { type: 'organization', label: 'Halven Freight' }, { type: 'person', label: 'Luc Ammery' }];
+    expect((await heldOf('c1', lines, { read })).map((entity) => entity?.id ?? null)).toEqual(['per_1', null, null, 'org_1', null]);
+    expect(asked).toEqual([['c1', ['person', 'organization']]]);
   });
 });

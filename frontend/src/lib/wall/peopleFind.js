@@ -4,7 +4,10 @@
  * The first row is what Enter does. A name the wall or the case knows comes before a new one, so
  * the same person is not filed twice for having been typed twice.
  */
-import { entityFor, guessType, linesIn, MADE, MADE_MORE } from './peopleCards.js';
+import { fetchAllEntities } from '../catalog.js';
+import { fold } from './echelon.js';
+import { linesIn } from './lines.js';
+import { entityFor, guessType, MADE, MADE_MORE } from './peopleCards.js';
 
 const flat = (text) => String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/g, ' ');
 const HERE = 5;
@@ -39,17 +42,15 @@ function unknownRow(known) {
 /**
  * The rows under the field: `[{ key, kind: 'here' | 'case' | 'new' | 'many' | 'note', … }]`.
  * `here` are the entities on the wall, `found` what the case answered, `takes` the types this
- * reading of the wall holds. Somebody unknown is a `new` row marked `unknown`.
+ * reading of the wall holds. Somebody unknown is a `new` row marked `unknown`. A list pasted is one
+ * row, `lines` being what each of them is (`lines.js`).
  */
 export function offers({ query, here = [], found = [], takes = [], notes = false }) {
   const typed = String(query ?? '').trim();
   const onWall = new Set(here.map((entity) => entity.id));
   const rows = [];
-  const lines = linesIn(query);
-  if (lines) {
-    const type = takes.includes(guessType(lines[0])) ? guessType(lines[0]) : takes[0];
-    return [{ key: 'many', kind: 'many', lines, type }];
-  }
+  const lines = linesIn(query, takes.filter((type) => type !== 'note'));
+  if (lines) return [{ key: 'many', kind: 'many', lines }];
   if (typed) {
     here.map((entity) => ({ entity, rank: matched(entity, typed) })).filter((row) => row.rank !== null)
       .sort((a, b) => a.rank - b.rank || a.entity.label.localeCompare(b.entity.label)).slice(0, HERE)
@@ -73,4 +74,17 @@ export function offers({ query, here = [], found = [], takes = [], notes = false
   }
   if (notes && guess !== 'note') rows.push({ key: 'note', kind: 'note', text: typed });
   return rows;
+}
+
+/**
+ * What the case already holds of a list, line by line, or null: the one thing of that kind by that
+ * name. Two of a name are not told apart here, so neither is taken for the one meant.
+ */
+export async function heldOf(caseId, lines, { read = fetchAllEntities } = {}) {
+  const key = ({ type, label }) => `${type} ${fold(label)}`;
+  const named = new Map();
+  for (const entity of await read(caseId, { types: [...new Set(lines.map((line) => line.type))] })) {
+    if (entity.status !== 'suggested') named.set(key(entity), [...(named.get(key(entity)) ?? []), entity]);
+  }
+  return lines.map((line) => { const known = named.get(key(line)) ?? []; return known.length === 1 ? known[0] : null; });
 }

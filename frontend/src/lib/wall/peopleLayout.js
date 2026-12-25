@@ -1,5 +1,6 @@
 /**
- * Tidying a wall: cards near what they are tied to, none over another, on even lines.
+ * Tidying a wall: cards near what they are tied to, none over another nor over the words of a tie,
+ * on even lines.
  *
  * What was placed by hand is not touched: only the cards in `movable` move, around the rest. The
  * same wall tidied twice gives the same drawing, since nothing here is drawn from chance
@@ -7,6 +8,8 @@
  */
 import { arrangeClusters } from '../graph.js';
 import { around, touch } from './camera.svelte.js';
+import { PLACE_DISC } from './peopleCards.js';
+import { wordRoom } from './peopleTies.js';
 
 const GRID = 8;
 const AIR = 44;
@@ -15,11 +18,98 @@ const WIDE = 2.05;
 const TALL = 1.55;
 const grid = (value) => Math.round(value / GRID) * GRID;
 
-/** Move cards apart until none touches another; the fixed ones hold their ground. */
-export function spread(boxes, fixed, air = AIR) {
+/** Between the words of a tie and each of its two cards: room for the line to be seen, and its arrow. */
+const LEAD = 14;
+/** Between the words of a tie and a card that is none of its two. */
+const WORDS_AIR = 10;
+/** Past this many cards times ties, words only keep their two cards apart and no other out of their way. */
+const CROWD = 200000;
+
+/** The room of a tie's words as they are drawn when the whole wall is looked at, a step larger than near by. */
+const roomFor = (tie) => { const { w, h } = wordRoom(tie); return { w: w * 1.25, h: h * 1.25 }; };
+
+/** Where the line of a tie starts from in a card: its middle, or the mark of a place. */
+const heart = (box) => ({ x: box.x + box.w / 2, y: box.y + (box.shape === 'place' ? PLACE_DISC : box.h) / 2 });
+/** How far along a line leaving a card its words are clear of that card. */
+function clearOf(box, from, ux, uy, { w, h }) {
+  const aside = (ux > 0 ? box.x + box.w - from.x : from.x - box.x) + w / 2 + LEAD;
+  const along = (uy > 0 ? box.y + box.h - from.y : from.y - box.y) + h / 2 + LEAD;
+  return Math.min(aside / Math.abs(ux), along / Math.abs(uy));
+}
+
+/**
+ * Two tied cards stand far enough apart for the words between them, on the line that joins them.
+ * Answers null when one moved, else the box the words take.
+ */
+function partForWords(a, b, room, still, held) {
+  const [from, to] = [heart(a), heart(b)];
+  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const far = Math.hypot(dx, dy) || 1;
+  const [ux, uy] = [dx / far || 1e-6, dy / far || 1e-6];
+  const [out, into] = [clearOf(a, from, ux, uy, room), clearOf(b, to, -ux, -uy, room)];
+  const short = out + into - far;
+  if (short > 1 && !(still && held)) {
+    const [mine, theirs] = still ? [0, 1] : held ? [1, 0] : [0.5, 0.5];
+    a.x -= ux * short * mine;
+    a.y -= uy * short * mine;
+    b.x += ux * short * theirs;
+    b.y += uy * short * theirs;
+    return null;
+  }
+  // half way between the two, on the side the line bows to
+  const at = (out + far - into) / 2;
+  const bow = Math.min(16, far * 0.045);
+  return { x: from.x + ux * at - uy * bow - room.w / 2, y: from.y + uy * at + ux * bow - room.h / 2, ...room };
+}
+
+/** A card pushed off what lies on it, by the shorter way out. */
+function off(box, thing, air) {
+  const [dx, dy] = [box.x + box.w / 2 - thing.x - thing.w / 2, box.y + box.h / 2 - thing.y - thing.h / 2];
+  const [outX, outY] = [(box.w + thing.w) / 2 + air - Math.abs(dx), (box.h + thing.h) / 2 + air - Math.abs(dy)];
+  if (outX < outY) box.x += dx < 0 ? -outX : outX;
+  else box.y += dy < 0 ? -outY : outY;
+}
+
+/**
+ * Move cards apart until none touches another, the fixed ones holding their ground. With `ties`
+ * (`{ from, to, room }`) the words between two cards have their room too, and no card lies on them.
+ */
+export function spread(boxes, fixed, air = AIR, ties = []) {
   const list = boxes.map((box) => ({ ...box }));
-  for (let pass = 0; pass < 90; pass += 1) {
+  const byId = new Map(list.map((box) => [box.id, box]));
+  const between = ties.map(({ from, to, room, leaf }) => ({ a: byId.get(from), b: byId.get(to), room, leaf: byId.get(leaf) })).filter(({ a, b, room }) => a && b && room);
+  const crowded = between.length * list.length > CROWD;
+  const passes = between.length && list.length <= 500 ? 200 : 90;
+  for (let pass = 0; pass < passes; pass += 1) {
     let clear = true;
+    // at the end the cards alone are looked at: none is left over another
+    const said = [];
+    if (pass < passes * 0.45) for (const { a, b, room, leaf } of between) {
+      const words = partForWords(a, b, room, fixed.has(a.id), fixed.has(b.id));
+      if (!words) {
+        clear = false;
+        continue;
+      }
+      if (crowded) continue;
+      for (const box of list) {
+        if (box === a || box === b || fixed.has(box.id) || !touch(box, words, WORDS_AIR)) continue;
+        clear = false;
+        off(box, words, WORDS_AIR + 1);
+      }
+      // two ties of one card fan out: the words of the one push the far card of the other
+      for (const other of said) {
+        if (!touch(words, other.words, 4)) continue;
+        for (const [mine, theirs] of [[{ words, leaf }, other], [other, { words }]]) {
+          if (!mine.leaf || fixed.has(mine.leaf.id)) continue;
+          clear = false;
+          const at = { ...mine.words };
+          off(at, theirs.words, 6);
+          mine.leaf.x += at.x - mine.words.x;
+          mine.leaf.y += at.y - mine.words.y;
+        }
+      }
+      said.push({ words, leaf });
+    }
     for (let i = 0; i < list.length; i += 1) {
       for (let j = i + 1; j < list.length; j += 1) {
         const [a, b] = [list[i], list[j]];
@@ -108,7 +198,7 @@ function laidFree(cards, links, seats) {
     const boxes = spread(ids.map((id) => {
       const card = byId.get(id);
       return { ...card, x: middles.get(id).x - card.w / 2, y: middles.get(id).y - card.h / 2 };
-    }), new Set());
+    }), new Set(), AIR, links.filter((link) => own.has(link.from)));
     return { boxes, ...around(boxes) };
   });
   // as wide as leaves it the largest once it is all in sight
@@ -150,24 +240,33 @@ export function tidy(cards, ties, movable) {
   const all = [...cards].sort((a, b) => (a.id < b.id ? -1 : 1));
   const fixed = new Set(all.filter((card) => !movable.has(card.id)).map((card) => card.id));
   const degree = new Map(all.map((card) => [card.id, 0]));
-  const seen = new Set();
+  const pairs = new Map();
   const links = [];
-  for (const { from, to } of ties) {
+  for (const tie of ties) {
+    const { from, to } = tie;
     if (!degree.has(from) || !degree.has(to) || from === to) continue;
     const pair = from < to ? `${from} ${to}` : `${to} ${from}`;
-    if (seen.has(pair)) continue;
-    seen.add(pair);
-    links.push({ from, to });
+    const room = tie.words ? roomFor(tie) : null;
+    const met = pairs.get(pair);
+    if (met) {
+      // the longest of several, which are drawn side by side
+      if (room && !(met.room?.w >= room.w)) met.room = room;
+      continue;
+    }
+    pairs.set(pair, { from, to, room });
+    links.push(pairs.get(pair));
     degree.set(from, degree.get(from) + 1);
     degree.set(to, degree.get(to) + 1);
   }
+  // of two tied cards the one with fewer ties is the one to swing round the other
+  for (const link of links) link.leaf = degree.get(link.from) < degree.get(link.to) ? link.from : link.to;
   const pins = new Map(all.filter((card) => fixed.has(card.id)).map((card) => [card.id, { x: (card.x + card.w / 2) / WIDE, y: (card.y + card.h / 2) / TALL }]));
   const nodes = all.map((card) => ({ id: card.id, type: card.shape, family: card.shape, degree: degree.get(card.id) }));
   const seats = new Map(arrangeClusters(nodes, links, pins).map((seat) => [seat.id, seat]));
   // the untied go in rows of their own
   const tied = all.filter((card) => fixed.has(card.id) || degree.get(card.id) > 0);
   const middle = (card) => ({ ...card, x: seats.get(card.id).x * WIDE - card.w / 2, y: seats.get(card.id).y * TALL - card.h / 2 });
-  const placed = !tied.length ? [] : fixed.size ? spread(tied.map((card) => (fixed.has(card.id) ? card : middle(card))), fixed) : laidFree(tied, links, seats);
+  const placed = !tied.length ? [] : fixed.size ? spread(tied.map((card) => (fixed.has(card.id) ? card : middle(card))), fixed, AIR, links) : laidFree(tied, links, seats);
   const out = new Map();
   for (const box of placed) if (!fixed.has(box.id)) out.set(box.id, { x: grid(box.x), y: grid(box.y) });
 

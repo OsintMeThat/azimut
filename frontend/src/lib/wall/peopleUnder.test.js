@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dayOf, readFacts } from './day.js';
-import { leadersAt, underName } from './peopleUnder.js';
+import { homesAt, leadersAt, underName } from './peopleUnder.js';
 
 const FACTS = readFacts({
   entities: {
@@ -24,6 +24,35 @@ const at = (id, day) => {
   const read = { facts: FACTS, day: dayOf(day) };
   return underName(FACTS.scene.entities[id], { ...read, leaders: leadersAt(FACTS, read.day) });
 };
+
+describe('the line under a place', () => {
+  const place = (id, attrs = {}, point = { lat: -38.3021, lon: 71.6117 }) => ({ id, type: 'place', label: id, attrs, point });
+  const based = (id, about, at, raw, start, end = null) => ({ id, states: 'based-at', about, at, joins: null, when: { raw, start, end }, status: 'confirmed' });
+  const person = (id, label) => ({ id, type: 'person', label, attrs: {} });
+  const facts = readFacts({
+    entities: {
+      ilse: person('ilse', 'Ilse Corvane'), luc: person('luc', 'Luc Ammery'), mila: person('mila', 'Mila Orre'), b41: { id: 'b41', type: 'organization', label: '41st Brigade', attrs: {} },
+      lane: place('lane', { address: '8 Tannery Lane, Halst' }), flat: place('flat'), shed: place('shed', { address: 'Quay 4' }), mill: place('mill', { kind: 'warehouse' }), field: place('field'), camp: place('camp'),
+    },
+    links: [],
+    statements: [
+      based('s1', 'ilse', 'lane', '2020', '2020-01-01'), based('s5', 'b41', 'camp', '2020', '2020-01-01'), based('s6', 'luc', 'mill', '2020', '2020-01-01'),
+      ...['ilse', 'luc', 'mila'].map((about, i) => based(`f${i}`, about, 'flat', '2010/2012', '2010-01-01', '2012-12-31')),
+    ],
+  });
+  const on = (id, day = '2026-01-01') => underName(facts.scene.entities[id], { facts, day: dayOf(day), homes: homesAt(facts, dayOf(day)) });
+  it('says what it is, whose it is, its address, and coordinates last', () => {
+    expect(on('mill')).toBe('Warehouse');
+    expect(on('lane')).toBe('Home of Ilse Corvane');
+    expect(on('camp')).toBe('Base of 41st Brigade');
+    expect(on('shed')).toBe('Quay 4');
+    expect(on('field')).toBe('-38.3021, 71.6117');
+  });
+  it('says whose it was on the day read', () => {
+    expect(on('lane', '2011-06-01')).toBe('8 Tannery Lane, Halst');
+    expect(on('flat', '2011-06-01')).toBe('Home of Ilse Corvane and 2 others');
+  });
+});
 
 describe('the line under a name', () => {
   it('says the role, and what is led that day', () => {

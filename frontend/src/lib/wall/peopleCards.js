@@ -6,7 +6,6 @@
  */
 import { entityFamily } from '../entityTypes.svelte.js';
 import { mediaKindOf } from '../entityIcon.js';
-import { touch } from './camera.svelte.js';
 import { readArm, readEchelon } from './echelon.js';
 
 const ASSETS = new Set(['vehicle', 'vessel', 'aircraft', 'structure']);
@@ -72,17 +71,21 @@ export function sizeOf(card) {
   }
   if (card.kind === 'theory') {
     const w = card.w ?? SIZES.theory[0];
-    return { w, h: noteHeight(card.text, w, { line: 18.5, letter: 7.6, pad: 86, least: SIZES.theory[1], most: 260 }) };
+    return { w, h: noteHeight(card.text, w, { line: 18.5, letter: 7.6, pad: 104, least: SIZES.theory[1], most: 260 }) };
   }
   const [w, h] = SIZES[card.shape] ?? SIZES.doc;
   return { w, h };
 }
 
-/** Where a tie is aimed at: a place is its disc, not the name under it. */
+/** Where a tie is aimed at: a place is its disc, and the name under it is not to be written over. */
 export const PLACE_DISC = 92;
 export function coreOf(box) {
   if (box.shape !== 'place') return { ...box, round: false };
-  return { x: box.x + (box.w - PLACE_DISC) / 2, y: box.y, w: PLACE_DISC, h: PLACE_DISC, round: true };
+  const wide = Math.min(box.w, (box.entity?.label?.length ?? 99) * 7.8 + 12);
+  return {
+    x: box.x + (box.w - PLACE_DISC) / 2, y: box.y, w: PLACE_DISC, h: PLACE_DISC, round: true,
+    name: { x: box.x + (box.w - wide) / 2, y: box.y + PLACE_DISC, w: wide, h: box.h - PLACE_DISC },
+  };
 }
 
 /**
@@ -103,7 +106,15 @@ export function cardsOf(spec, entities) {
 
 const PHONE = /^\+?\d[\d ().-]{5,}$/;
 const PLATE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,5}){1,3}$/;
-const GROUPS = /\b(ltd|llc|inc|corp|gmbh|sarl|company|group|freight|bank|ministry|brigade|battalion|regiment|division|corps|army|company|squadron|platoon|police|council|union|trading|agency|foundation|university|party|club|archive|press)\b/i;
+/** Words only a company, an office or a force has in its name. */
+const GROUPS = new RegExp(`\\b(?:${[
+  'ltd|limited|llc|llp|plc|inc|corp|corporation|gmbh|kg|ag|sarl|sas|spa|srl|bv|nv|oy|ab|oao|ooo|zao|jsc|pjsc|pvt|co',
+  'company|companies|group|groupe|holdings?|enterprises?|industries|partners|associates|ventures|investments?|consulting|services|solutions|systems|technologies|labs?|studios?',
+  'freight|shipping|logistics|transport|transports|airlines?|airways|aviation|marine|maritime|shipyards?|motors|engineering|construction|petroleum|energy|mining|steel|pharma|telecom|trading|exports?|imports?|traders|wholesale|bank|insurance|securities',
+  'ministry|department|directorate|bureau|agency|authority|administration|commission|committee|council|embassy|consulate|parliament|senate|police|customs|coast guard|intelligence',
+  'army|navy|air force|brigade|battalion|regiment|division|corps|squadron|platoon|battery|militia|front|battlegroup|task force|command',
+  'foundation|institute|university|college|academy|association|federation|society|union|party|movement|league|club|network|archives?|press|news|gazette|media',
+].join('|')})\\b`, 'i');
 const PLACES = /\b(pass|bridge|barracks|station|road|street|lane|avenue|village|square|airfield|airport|base|port|harbour|harbor|market|farm|camp|valley|river)\b/i;
 
 /** Decimal coordinates typed as a name, or null. */
@@ -140,22 +151,28 @@ export function entityFor(text, type = guessType(text)) {
   return { type, label, attrs: { ...at, ...plate, ...unit } };
 }
 
-/** Several names pasted at once, one a line; null when it is one text. */
-export function linesIn(text) {
-  const lines = String(text ?? '').split(/\r?\n/).map((line) => line.replace(/^[-*•\s]+/, '').trim()).filter(Boolean);
-  if (lines.length < 2 || lines.length > 60 || lines.some((line) => line.length > 80 || line.split(/\s+/).length > 8)) return null;
-  return [...new Set(lines)];
+/** Between two cards, the room the words of their tie take: a dated one is on two lines. */
+export const APART = Object.freeze({ x: 104, y: 52 });
+
+/** Where a card let go near the one it is tied to stands: there, or just far enough off for the words between them. */
+export function standOff(from, at, size) {
+  const middle = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
+  const [dx, dy] = [at.x - middle.x, at.y - middle.y];
+  const share = Math.min(((from.w + size.w) / 2 + APART.x) / Math.abs(dx || 1e-6), ((from.h + size.h) / 2 + APART.y) / Math.abs(dy || 1e-6));
+  return share <= 1 ? at : { x: middle.x + dx * share, y: middle.y + dy * share };
 }
 
-/** The nearest free spot to a point for a card of that size, `near` apart from the others. */
+/** The nearest free spot to a point for a card of that size, `near` apart from the others: a number, or `{ x, y }`. */
 export function freeSpot(at, size, boxes, near = 36) {
+  const { x: aside, y: above } = typeof near === 'number' ? { x: near, y: near } : near;
+  const clear = (box) => !boxes.some((other) => box.x < other.x + other.w + aside && box.x + box.w + aside > other.x && box.y < other.y + other.h + above && box.y + box.h + above > other.y);
   const spot = (x, y) => ({ x: Math.round(x - size.w / 2), y: Math.round(y - size.h / 2), w: size.w, h: size.h });
   for (let ring = 0; ring < 90; ring += 1) {
     const seats = ring ? 6 + ring * 4 : 1;
     for (let i = 0; i < seats; i += 1) {
       const angle = (i / seats) * Math.PI * 2 + 0.35;
       const box = spot(at.x + Math.cos(angle) * ring * 34, at.y + Math.sin(angle) * ring * 26);
-      if (!boxes.some((other) => touch(box, other, near))) return { x: box.x, y: box.y };
+      if (clear(box)) return { x: box.x, y: box.y };
     }
   }
   const { x, y } = spot(at.x, at.y);

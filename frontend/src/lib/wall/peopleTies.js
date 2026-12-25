@@ -7,7 +7,7 @@
  * its verb reads, and adds what ended before that day, what waits for an answer and the wall's
  * own lines.
  */
-import { dayText, spanText } from './cardFacts.js';
+import { dayWords, isCoarse, spanText, spanWords } from './cardFacts.js';
 import { heldAll, heldAt, historyOf, isoOf, kitAt, dayOf, placesAt, sightingsOf, STATES, sureness } from './day.js';
 import { coreOf } from './peopleCards.js';
 import { lineWords } from './words.js';
@@ -25,18 +25,19 @@ export function statedAs(type) {
 }
 const verbOf = (states) => STATES[states]?.link ?? states;
 
-/** When a tie that is over held: "2009 to 2018", or its days when a year says too little. */
-export function pastYears(since, until) {
+/** When a tie that is over held: "2009 to 2018", or its days when a year says too little and `raw`, its own date, says more. */
+export function pastYears(since, until, raw = '') {
   const year = (day) => (day === null ? null : isoOf(day).slice(0, 4));
   if (until === null) return '';
   if (since === null) return `until ${year(until)}`;
-  return year(since) === year(until) ? spanText(since, until) : `${year(since)} to ${year(until)}`;
+  if (year(since) !== year(until)) return `${year(since)} to ${year(until)}`;
+  return isCoarse(raw.split('/')[0]) ? year(since) : spanText(since, until);
 }
 /** When something was seen somewhere: "seen 14 Nov 2025, 19:40". */
 export function seenWords({ day, raw }) {
   if (day === null) return 'seen at';
   const hour = /T(\d{2}:\d{2})/.exec(raw ?? '')?.[1];
-  return `seen ${dayText(day)}${hour ? `, ${hour}` : ''}`;
+  return `seen ${dayWords(raw, day)}${hour ? `, ${hour}` : ''}`;
 }
 
 /**
@@ -69,7 +70,7 @@ export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
     out.push({ waiting: false, disputed: false, past: false, seen: false, side: 0, since: null, until: null, ...tie, both: BOTH_WAYS.has(tie.type) });
   };
   /** A tie's words, with its days once everything is asked for. */
-  const said = (words, { since = null, until = null }) => (show.dates && (since !== null || until !== null) ? `${words}, ${spanText(since, until)}` : words);
+  const said = (words, when) => [words, show.dates && spanWords(when)].filter(Boolean).join(', ');
   /** What was over by that day, the last of each kind between two cards. */
   const over = new Map();
   const ended = (tie, pair) => {
@@ -114,7 +115,7 @@ export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
     const days = { since: dayOf(row.when?.start), until: dayOf(row.when?.end) };
     const own = row.value ?? null;
     const words = lineWords(type, own);
-    const base = { key: row.id, kind: 'statement', id: row.id, type, from, to, waiting, confidence: sureness(row.confidence), words: said(words, days), own, ...days, approx: Boolean(row.when?.approx) };
+    const base = { key: row.id, kind: 'statement', id: row.id, type, from, to, waiting, confidence: sureness(row.confidence), words: said(words, row.when), own, ...days, approx: Boolean(row.when?.approx) };
     if (rule.moment) {
       if (waiting) add({ ...base, seen: true, words: seenWords({ day: days.since, raw: row.when?.raw }) });
       return;
@@ -142,7 +143,7 @@ export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
     }
     // it says when it stopped, or another took its place
     const until = days.until ?? (rule.one ? spans(row.states, row.about).get(row.id) : null) ?? null;
-    if (until !== null && until < day) ended({ ...base, until, past: true, words: [words, pastYears(days.since, until)].filter(Boolean).join(', ') }, pair);
+    if (until !== null && until < day) ended({ ...base, until, past: true, words: [words, pastYears(days.since, until, row.when?.raw)].filter(Boolean).join(', ') }, pair);
     else if (row.id === picked) add({ ...base, past: true });
   };
   for (const row of scene.statements ?? []) if (row.status !== 'suggested') claim(row, false);
@@ -179,12 +180,30 @@ export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
 
 const middle = (box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
 
-/** Where a line leaving a card toward a point crosses its edge, `air` outside it. */
+/** How far along a line from a point, in shares of `(dx, dy)`, a box is behind it: 0 when it does not cross it. */
+function past(box, at, dx, dy, air) {
+  let [enter, leave] = [0, Infinity];
+  for (const [from, step, low, high] of [[at.x, dx, box.x - air, box.x + box.w + air], [at.y, dy, box.y - air, box.y + box.h + air]]) {
+    if (Math.abs(step) < 1e-6) {
+      if (from < low || from > high) return 0;
+      continue;
+    }
+    const [a, b] = [(low - from) / step, (high - from) / step];
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+  return leave > enter && leave < Infinity ? leave : 0;
+}
+
+/** Where a line leaving a card toward a point crosses its edge, `air` outside it: under a disc, the edge of the name there. */
 export function rim(core, toward, air = 5) {
   const at = middle(core);
   const [dx, dy] = [toward.x - at.x, toward.y - at.y];
   const far = Math.hypot(dx, dy) || 1;
-  if (core.round) return { x: at.x + (dx / far) * (core.w / 2 + air), y: at.y + (dy / far) * (core.h / 2 + air) };
+  if (core.round) {
+    const share = Math.max((core.w / 2 + air) / far, core.name ? Math.min(1, past(core.name, at, dx, dy, air)) : 0);
+    return { x: at.x + dx * share, y: at.y + dy * share };
+  }
   const share = Math.min((core.w / 2 + air) / (Math.abs(dx) || 1e-6), (core.h / 2 + air) / (Math.abs(dy) || 1e-6));
   return { x: at.x + dx * share, y: at.y + dy * share };
 }
@@ -250,6 +269,14 @@ function gridOf(boxes) {
   for (const box of boxes) put(box);
   return {
     put,
+    /** How much of a box lies over what stands there. */
+    under(box) {
+      const met = new Set();
+      over(box, (key) => { for (const other of cells.get(key) ?? []) met.add(other); return false; });
+      let sum = 0;
+      for (const other of met) sum += Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x)) * Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y));
+      return sum;
+    },
     /** Whether something stands there, `from` and `to` being let through. */
     taken: (box, from = null, to = null) => over(box, (key) => cells.get(key)?.some((other) => box.x < other.x + other.w && box.x + box.w > other.x && box.y < other.y + other.h && box.y + box.h > other.y
       && (from === null || (other.id !== from && other.id !== to)))),
@@ -292,19 +319,42 @@ export function detours(ties, boxes, laneOf) {
   return out;
 }
 
+/** More letters than this on a line would hide the two cards the tie is between. */
+const LONG = 17;
+
+/** The words of a tie as they are written on it: one line, or two of about the same length, broken after a comma sooner than elsewhere. */
+export function linesOf(words) {
+  if (words.length <= LONG) return [words];
+  let best = null;
+  for (let at = words.indexOf(' '); at > 0; at = words.indexOf(' ', at + 1)) {
+    const [first, last] = [words.slice(0, at), words.slice(at + 1)];
+    const cost = Math.max(first.length, last.length) - (first.endsWith(',') ? 7 : 0);
+    if (!best || cost < best.cost) best = { cost, lines: [first, last] };
+  }
+  return best?.lines ?? [words];
+}
+
+const WORDS_MOST = 290;
+/** The room a tie's words take on the wall, with how sure it is and what answers a proposal: `{ w, h }`. */
+export function wordRoom(tie, lines = linesOf(tie.words)) {
+  const letters = Math.max(...lines.map((line) => line.length));
+  return { w: Math.min(WORDS_MOST, letters * 6 + (tie.waiting ? 92 : tie.confidence ? 50 : 24)), h: lines.length > 1 ? 35 : 22 };
+}
+
 const SHARES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
 
-/** Where the words of each tie sit along it, clear of the cards and of each other when they can be. `tall` is how tall they are. */
-export function seats(routes, boxes, widthOf, tall = 22) {
+/** Where the words of each tie sit along it, clear of the cards and of each other when they can be. `sizeOf` answers how large they are, `{ w, h }`. */
+export function seats(routes, boxes, sizeOf) {
   const cards = gridOf(boxes);
   const words = gridOf([]);
   const out = new Map();
   for (const route of routes) {
-    const w = widthOf(route);
-    const box = (share) => { const at = along(route, share); return { x: at.x - w / 2, y: at.y - tall / 2, w, h: tall }; };
+    const { w, h } = sizeOf(route);
+    const box = (share) => { const at = along(route, share); return { x: at.x - w / 2, y: at.y - h / 2, w, h }; };
     const clear = SHARES.filter((one) => !cards.taken(box(one)));
-    // over other words sooner than over a card, whose words they would seem to be
-    const share = clear.find((one) => !words.taken(box(one))) ?? clear[0] ?? 0.5;
+    // over other words sooner than over a card, whose words they would seem to be; with no clear seat, where they hide least
+    const share = clear.find((one) => !words.taken(box(one))) ?? clear[0]
+      ?? SHARES.map((one) => ({ one, hides: cards.under(box(one)) })).reduce((least, at) => (at.hides < least.hides - 1 ? at : least)).one;
     words.put(box(share));
     out.set(route.key, share);
   }
