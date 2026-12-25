@@ -178,8 +178,10 @@ def test_each_kind_of_change_is_counted_once(client, small, place):
     small.update_entity(spot["id"], {"label": "North quay"})
     client.patch(f"/api/cases/{small.id}", json={"name": "Saltmere, March"})
     (small.path / "list.txt").write_text("a", encoding="utf-8")
+    client.put(f"/api/cases/{small.id}/notes", json={"text": "# Notes\n\nThe quay is empty.\n"})
     now = saving.unsaved(small, link.read(small))
-    assert now.things == {("place", spot["id"]): "changed", ("file", "list.txt"): "added"}
+    assert now.things == {("place", spot["id"]): "changed", ("file", "list.txt"): "added",
+                          ("note", "azimut/notes.md"): "changed"}
     assert now.other
     client.delete(f"/api/cases/{small.id}/entities/{media['id']}")
     now = saving.unsaved(small, link.read(small))

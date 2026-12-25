@@ -359,7 +359,7 @@ def _outside(target: Path) -> None:
     for above in (target, *target.parents, *Path(_real(target)).parents):
         if _same(above, root):
             raise SaveError("that folder is inside Azimut's own; choose one outside it")
-        if (above / layout.TOOL_DIR / "case.json").is_file():
+        if layout.manifest(above).is_file():
             raise SaveError("that folder is inside a case; choose one outside it")
 
 

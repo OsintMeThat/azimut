@@ -36,11 +36,12 @@ async function sit(page, computer) {
   await page.goto(computer.page);
 }
 
-/** Save from the button, whatever its panel calls the press, and see it done. */
-async function save(page, label = /^Save\b/) {
+/** Save from the button, whatever its panel calls the press, and see what it says once done. */
+async function save(page, label = /^Save\b/, done = 'Saved') {
   await button(page).click();
   await panel(page).getByRole('button', { name: label }).last().click();
-  await expect(panel(page).getByRole('heading', { name: 'Saved' })).toBeVisible({ timeout: 60_000 });
+  // whole: "Heron saved 18:42, while you worked" is there before the press
+  await expect(panel(page).getByRole('heading', { name: done, exact: true })).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press('Escape');
   await expect(panel(page)).toBeHidden();
 }
@@ -77,7 +78,7 @@ test('a case is saved, what changed is saved after it, and another computer brin
   await panel(page).getByLabel('Password for this case').fill(PASSWORD);
   await panel(page).getByLabel('The same again').fill(PASSWORD);
   await send.click();
-  await expect(panel(page).getByRole('heading', { name: 'Saved' })).toBeVisible({ timeout: 60_000 });
+  await expect(panel(page).getByRole('heading', { name: 'Saved', exact: true })).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press('Escape');
   // nothing in the folder says what the case is
   const names = readdirSync(join(shared.home, 'Shared drive'), { recursive: true }).join('\n');
@@ -167,7 +168,7 @@ test('two people change it at once, put it together, and hold the same case', as
   await other.reload();
   await save(other);
   await page.reload();
-  await save(page, 'Save mine too');
+  await save(page, 'Save mine too', 'Heron worked on it too');
 
   await button(page).click();
   await panel(page).getByRole('button', { name: 'Put together' }).click();

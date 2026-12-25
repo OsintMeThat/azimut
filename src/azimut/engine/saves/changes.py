@@ -2,7 +2,8 @@
 
 "4 to save" and "2 pictures added, 1 proof and 1 note changed" are counted here. A thing is an
 entity, with every file it owns (`artifacts.KINDS`): a proof whose picture and settings both changed
-is one proof. A file nobody owns counts as itself, and a relation is counted apart.
+is one proof. A file nobody owns counts as itself, the case's Notes page as a note, and a relation is
+counted apart.
 
 A state is a database and the hashes of the files beside it, so either side may be a save.
 
@@ -38,6 +39,8 @@ _SUGGESTS = {enrich.ENRICH_KIND, proposals.BY}
 _NOT_SET = f"setting:{notelinks.RESTATED}"
 #: What a media can be counted as (`_KIND`).
 _MEDIA = {"media", "video", "audio", "file"}
+#: The Notes page of the case, which no entity owns and an analyst calls a note.
+_PAGE = layout.notes_file(Path()).as_posix()
 MAX_THINGS = 5000
 MAX_PICTURES = 5
 
@@ -282,7 +285,7 @@ def _files(out: Changes, old: State, new: State, had: Owners, has: Owners, befor
         if owner and row is not None:
             out.things.setdefault((row[type_at], owner), CHANGED)
         else:
-            out.things[("file", path)] = ADDED if was is None else REMOVED if now is None else CHANGED
+            out.things[("note" if path == _PAGE else "file", path)] = ADDED if was is None else REMOVED if now is None else CHANGED
 
 
 def _pictures(out: Changes, conn: sqlite3.Connection) -> None:
