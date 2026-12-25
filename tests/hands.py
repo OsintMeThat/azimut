@@ -416,7 +416,10 @@ def same_both_ways(start: Side, mine: Side, theirs: Side, blobs: Blobs, seed: An
     if one.choices or one.renamed or other.renamed:
         return
     for name in ("entities", "links", "images", "pins", "views", "settings", "redirects"):
-        assert getattr(one.side, name) == getattr(other.side, name), (seed, name)
+        here, there = getattr(one.side, name), getattr(other.side, name)
+        apart = {key: [side.get(key) for side in (here, there, *(getattr(each, name) for each in (start, mine, theirs)))]
+                 for key in {*here, *there} if here.get(key) != there.get(key)}  # fmt: skip
+        assert not apart, (seed, name, apart)
     assert sorted(one.side.folders) == sorted(other.side.folders), seed
     here, there = one.side.files(), other.side.files()
     apart = {path: (blobs.text(here.get(path)), blobs.text(there.get(path)))

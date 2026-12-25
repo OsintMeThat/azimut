@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import threading
+import time
 from contextlib import closing
 from urllib.parse import quote, unquote
 
@@ -16,7 +18,8 @@ import pytest
 
 from azimut.api import events
 from azimut.engine import bundles, workqueue
-from azimut.engine.saves import applying, format as fmt, joining, link, places, runs, saving, scan
+from azimut.engine.saves import applying, format as fmt, gate, joining, link, places, runs, saving, scan
+from azimut.engine.saves.format import SaveError
 from azimut.workspace import Case
 
 import analysts
@@ -614,6 +617,173 @@ def test_a_file_held_by_another_program_puts_everything_back(pair, monkeypatch):
     one.rests()
     sound(one.case)
     alike(one.case, two.case)
+
+
+def test_a_file_that_cannot_even_be_put_back_is_finished_at_the_next_opening(pair, monkeypatch):
+    """Held from the first rename that fails, or from one of those that put things back: the case is
+    as it was, or whole and joined once it is opened again, with no second copy of anything."""
+    one, two = pair
+    two.edit(one.harbour_id, label="Harbour at dusk")  # its files only change names
+    two.proof("Quay", one.path(one.photo), (0, 0, 200))
+    two.write(one.note_, "# Witness\n\nRewritten.\n")
+    (two.case.path / "list.txt").write_text("two\n", encoding="utf-8")
+    two.save()
+    before, root = state(one.case), one.case.path
+    with monkeypatch.context() as patched:
+        patched.setattr(applying, "apply", lambda case: (_ for _ in ()).throw(Cut()))
+        with pytest.raises(Cut):
+            one.get()
+    kept = root.with_name("kept")
+    shutil.copytree(root, kept)
+    Case.open(one.id)
+    one.rests()
+    after, real = state(one.case), applying._replace_with_retry
+    assert before != after
+
+    def attempt(first: int, back: int) -> tuple[int, str]:
+        """Apply with the ``first`` rename refused, then every one after ``back`` more went through."""
+        shutil.rmtree(root)
+        shutil.copytree(kept, root)
+        calls = 0
+
+        def held(source, target):
+            nonlocal calls
+            calls += 1
+            if calls == first or calls > first + back:
+                raise PermissionError(13, "in use", str(target))
+            real(source, target)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(applying, "_replace_with_retry", held)
+            try:
+                applying.apply(Case(root))
+            except SaveError as exc:
+                return calls, str(exc)
+        return calls, ""
+
+    ends = {"before": 0, "after": 0}
+    renames, _ = attempt(10**6, 0)
+    assert renames > 8
+    for first in range(1, renames + 1):
+        for back in {0, 1, (first - 1) // 2, first - 1}:
+            _, said = attempt(first, back)
+            waits = applying.pending(Case(root))
+            assert "is open in another program; close it, then" in said
+            assert ("open this case again to finish" in said) == waits, (first, back, said)
+            opened = Case.open(one.id)
+            assert workqueue.wait_until_idle(timeout=60)
+            now = state(opened)
+            wanted = after if waits else before
+            assert now == wanted, (first, back, [key for key in now if now[key] != wanted[key]])
+            ends["after" if waits else "before"] += 1
+    assert min(ends.values()) > 5, ends
+
+
+def test_what_another_program_writes_while_a_joining_is_undone_is_kept(pair, monkeypatch):
+    one, two = pair
+    (two.case.path / "list.txt").write_text("two\n", encoding="utf-8")
+    two.save()
+    listed = one.case.path / "list.txt"
+    real = applying._place
+
+    def written(case, plan, done):
+        listed.write_text("typed in the spreadsheet\n", encoding="utf-8")
+        real(case, plan, done)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(applying, "_place", written)
+        with pytest.raises(SaveError, match="'list.txt' changed"):
+            one.get()
+    assert not applying.pending(Case(one.case.path))
+    assert listed.read_text(encoding="utf-8") == "typed in the spreadsheet\n"
+    assert (one.case.path / "list (2).txt").read_text(encoding="utf-8") == "one\n"
+
+
+def test_a_case_whose_plan_is_damaged_can_still_be_deleted(client, pair, monkeypatch):
+    one, two = pair
+    two.edit(one.quay, label="North quay")
+    two.save()
+    root = one.case.path
+    with monkeypatch.context() as patched:
+        patched.setattr(applying, "apply", lambda case: (_ for _ in ()).throw(Cut()))
+        with pytest.raises(Cut):
+            one.get()
+    for broken in ("{", "[]"):
+        (applying._folder(Case(root)) / "plan.json").write_text(broken, encoding="utf-8")
+        refused_ = client.get(f"/api/cases/{one.id}")
+        assert refused_.status_code == 404 and "bring the case back from its last save" in refused_.text
+    assert client.delete(f"/api/cases/{one.id}").status_code == 200 and not root.exists()
+    assert client.delete(f"/api/cases/{one.id}").status_code == 404
+
+
+def test_stop_is_heard_while_the_background_work_is_waited_for(pair, monkeypatch):
+    one, _ = pair
+    stopped, waits = run("get"), []
+
+    def busy(timeout: float = 5.0) -> bool:
+        waits.append(timeout)
+        stopped._stop.set()  # pressed while it waits
+        return False
+
+    monkeypatch.setattr(workqueue, "wait_until_idle", busy)
+    with pytest.raises(runs.Cancelled):
+        joining.get(one.case, stopped)
+    assert len(waits) == 1 and waits[0] < 1
+
+
+# -- a page open on the case ---------------------------------------------------------------------
+
+
+def test_a_write_already_in_is_finished_first_then_the_plan_is_outdated(pair):
+    one, two = pair
+    two.edit(one.quay, label="North quay")
+    two.save()
+    seen, coming = one.look(), run()
+    said: list[str] = []
+
+    def press() -> None:
+        try:
+            joining.apply(one.case, coming, seen["plan"], {})
+        except SaveError as exc:
+            said.append(str(exc))
+
+    assert gate.enter(one.id)
+    pressed = threading.Thread(target=press)
+    pressed.start()
+    until = time.monotonic() + 30
+    while gate.enter(one.id):  # until the door is closed behind the write under way
+        gate.leave(one.id)
+        assert time.monotonic() < until, "the door was never closed"
+        time.sleep(0.01)
+    one.case.write_note(one.note_, "# Witness\n\nMy own words.\n")
+    assert pressed.is_alive() and not said
+    gate.leave(one.id)
+    pressed.join(60)
+    assert said and "look at what comes in again" in said[0]
+    assert one.text(one.note_) == "# Witness\n\nMy own words.\n" and one.entity(one.quay)["label"] == "Quay"
+
+
+def test_a_joining_finished_later_changes_the_stamp_before_a_page_writes(client, pair, monkeypatch):
+    """Cut once the plan is ready, then the page left open sends the note it had."""
+    one, two = pair
+    two.write(one.note_, "# Witness\n\nHeron's words.\n")
+    two.save()
+    held = client.get(f"/api/cases/{one.id}").json()["stamp"] or gate.NONE
+
+    def write(stamp: str):
+        header = {gate.HEADER.decode(): stamp}
+        return client.put(f"/api/cases/{one.id}/notes/{one.note_}", json={"text": "Mine.\n"}, headers=header)
+
+    root = one.case.path
+    with monkeypatch.context() as patched:
+        patched.setattr(applying, "apply", lambda case: (_ for _ in ()).throw(Cut()))
+        with pytest.raises(Cut):
+            one.get()
+    assert applying.pending(Case(root)) and write(held).status_code == 412
+    after = client.get(f"/api/cases/{one.id}").json()["stamp"]
+    assert after and after != held and not applying.pending(Case(root))
+    assert write(held).status_code == 412 and "Heron's words" in one.text(one.note_)
+    assert write(after).status_code == 200
 
 
 def test_a_save_that_cannot_be_trusted_is_not_brought_in(pair, monkeypatch):

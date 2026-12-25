@@ -30,7 +30,7 @@ from ...workspace import CaseError
 from .. import artifacts, bundles, renames, satellite, statements
 from .. import links as link_engine
 from . import records
-from .asking import Choice, shown, told
+from .asking import Choice, asked, removed, told
 from .carrying import Name, carried
 from .changes import MACHINE, said_of_media, suggested
 from .format import SaveError
@@ -148,7 +148,7 @@ class _Joining:
         #: The names given so far to what shared one, and the files nobody owns that moved aside:
         #: each round adds to them.
         self.names, self.paths = names, paths
-        self.who, self.me, self.virtual = who, me, virtual
+        self.who, self.me, self.virtual = _in_a_name(who), _in_a_name(me), virtual
         self.meets: dict[str, Meet] = {}
         self.choices: list[Choice] = []
         #: Entities made apart on both sides that are one file, and whose name stands.
@@ -462,19 +462,16 @@ class _Joining:
         for by in (MINE, THEIRS):
             needed += [ident for ident in self._leant_on(by) if lost.get(ident) == _OTHER[by]]
         self._keep(needed, lost)
-        asked = [
+        open_ = [
             ident for ident, by in lost.items() if ident not in self.kept and self._changed(ident, _OTHER[by])
         ]
-        self._keep([ident for ident in asked if self.answers.get(ident) != lost[ident]], lost)
-        for ident in asked if not self.virtual else ():
-            row = self.sides[_OTHER[lost[ident]]].entities[ident]
+        self._keep([ident for ident in open_ if self.answers.get(ident) != lost[ident]], lost)
+        for ident in open_ if not self.virtual else ():
+            side = self.sides[_OTHER[lost[ident]]]
+            row = side.entities[ident]
             self.choices.append(
-                Choice(
-                    ident,
-                    row["type"],
-                    str(row["label"]),
-                    [MINE, THEIRS],
-                    {"kind": "removed", "by": lost[ident]},
+                removed(
+                    ident, row["type"], str(row["label"]), lost[ident], [row, side.parts.get(ident)]
                 )
             )
 
@@ -858,7 +855,7 @@ class _Joining:
         self, begun: dict[str, Held], ours: dict[str, Held], others: dict[str, Held], meet: Meet
     ) -> dict[str, Held] | None:
         out = self._union(begun, ours, others)
-        asked = len(meet.clashes)
+        before = len(meet.clashes)
         if ours.get("main") not in (others.get("main"), begun.get("main")) and others.get(
             "main"
         ) != begun.get("main"):
@@ -869,7 +866,7 @@ class _Joining:
                 else None
             )
             if table is None:
-                del meet.clashes[asked:]
+                del meet.clashes[before:]
                 return None
             out["main"] = self.blobs.put(table)
         role = next((one for one in out if one.startswith("named")), None)
@@ -949,20 +946,17 @@ class _Joining:
 
     def _choice(self, ident: str, row: Row, here: Row, there: Row, meet: Meet) -> Choice:
         options = [MINE, THEIRS, "both"] if self._copies(ident, meet) else [MINE, THEIRS]
-        show, pictures = shown(
-            meet.clashes,
-            row["type"],
-            self.blobs,
-            self.pictures.get(ident),
-            self.sides[MINE].parts.get(ident, {}).get("main"),
-        )
-        return Choice(
+        files = [side.parts.get(ident, {}).get("main") for side in self.sides.values()]
+        return asked(
             ident,
             row["type"],
             str(here["label"] if row["label"] == _ITS_OWN else row["label"]),
             options,
-            show,
-            pictures,
+            meet.clashes,
+            self.blobs,
+            pictures=self.pictures.get(ident),
+            record=files[0],
+            versions=files if ident in self.taken else (),
         )
 
     # -- relations ---------------------------------------------------------------------------
@@ -994,13 +988,7 @@ class _Joining:
                     )
                 if meet.clashes and not self.virtual:
                     self.choices.append(
-                        Choice(
-                            ident,
-                            "link",
-                            self._tie(here, out),
-                            [MINE, THEIRS],
-                            shown(meet.clashes, "link", self.blobs)[0],
-                        )
+                        asked(ident, "link", self._tie(here, out), [MINE, THEIRS], meet.clashes, self.blobs)
                     )
             # a composition's lineage is what the version that stands was made of
             taken = self.taken.get(link["from_id"])
@@ -1090,21 +1078,13 @@ class _Joining:
                 continue
             other = only_mine[0]
             self.choices.append(
-                Choice(
+                asked(
                     ident,
                     "link",
                     self._tie(link, out),
                     [MINE, THEIRS],
-                    {
-                        "kind": "values",
-                        "rows": [
-                            {
-                                "field": "Says",
-                                "mine": self._tie(out.links[other], out),
-                                "theirs": self._tie(link, out),
-                            }
-                        ],
-                    },
+                    [Clash("states", "value", self._tie(out.links[other], out), self._tie(link, out))],
+                    self.blobs,
                 )
             )
             del out.links[other if self.answers.get(ident) == THEIRS else ident]
@@ -1234,15 +1214,7 @@ class _Joining:
                 return
             if was is not None and not self.virtual:
                 by = MINE if here is None else THEIRS
-                self.choices.append(
-                    Choice(
-                        ident,
-                        "analysis-view",
-                        str(left["name"]),
-                        [MINE, THEIRS],
-                        {"kind": "removed", "by": by},
-                    )
-                )
+                self.choices.append(removed(ident, "analysis-view", str(left["name"]), by, left))
                 if self.answers.get(ident) == by:
                     return
             out.views[ident] = left
@@ -1264,12 +1236,8 @@ class _Joining:
                 out.views[ident] = {**here, "name": "\x00both"}
             else:
                 self.choices.append(
-                    Choice(
-                        ident,
-                        "analysis-view",
-                        str(here["name"]),
-                        [MINE, THEIRS],
-                        shown(meet.clashes, "analysis-view", self.blobs)[0],
+                    asked(
+                        ident, "analysis-view", str(here["name"]), [MINE, THEIRS], meet.clashes, self.blobs
                     )
                 )
 
@@ -1364,9 +1332,7 @@ class _Joining:
             return
         if was is not None and not self.virtual and path != _BENCH:
             ident = _path_id(path)
-            self.choices.append(
-                Choice(ident, "file", self._called(path, left), [MINE, THEIRS], {"kind": "removed", "by": by})
-            )
+            self.choices.append(removed(ident, "file", self._called(path, left), by, left))
             if self.answers.get(ident) == by:
                 return
         out.loose[path] = left
@@ -1426,14 +1392,21 @@ class _Joining:
                 path, _beside(path, self.who, 1)
             )  # two files made apart: both, with no question
             return
-        pictures = {MINE: here, THEIRS: there} if path.lower().endswith(_PICTURES) else {}
-        show, pictures = (
-            ({"kind": "picture"}, pictures)
-            if pictures
-            else shown(meet.clashes, "file", self.blobs, record=here)
-        )
+        whole = any(clash.kind == "whole" for clash in meet.clashes)
+        if whole and path.lower().endswith(_PICTURES):
+            meet.clashes = [Clash("version", "picture", None, None)]
         self.choices.append(
-            Choice(ident, "file", self._called(path, here), [MINE, THEIRS, "both"], show, pictures)
+            asked(
+                ident,
+                "file",
+                self._called(path, here),
+                [MINE, THEIRS, "both"],
+                meet.clashes,
+                self.blobs,
+                pictures={MINE: here, THEIRS: there},
+                record=here,
+                versions=(here, there) if whole else (),
+            )
         )
         if answer == "both" and path != NOTES:
             out.loose[path] = here
@@ -1737,16 +1710,24 @@ def _wordings(ours: str, theirs: str) -> str:
     return "\n".join(out)
 
 
+def _in_a_name(who: str) -> str:
+    """Somebody's name as a file's name may hold it: they typed it on another computer."""
+    if not who.strip():
+        return ""
+    clean = layout.slugify(who, "other", limit=24)
+    return clean if any(char.isalnum() for char in clean) else "other"
+
+
 def _suffixed(who: str, number: int) -> str:
     if who:
-        return f" ({who[:24]})" if number == 1 else f" ({who[:24]} {number})"
+        return f" ({who})" if number == 1 else f" ({who} {number})"
     return f" ({number + 1})"
 
 
 def _renamed(row: Row, who: str, number: int) -> Name:
     """The name a thing takes beside another that has its own: "Proof 3 (Heron)"."""
     main = PurePosixPath(main_of(row))
-    suffix = _suffixed(who.strip(), number)
+    suffix = _suffixed(who, number)
     label = str(row["label"])
     if row["type"] in _UNTITLED:
         return Name(
@@ -1768,7 +1749,7 @@ def _renamed(row: Row, who: str, number: int) -> Name:
 
 def _beside(path: str, who: str, number: int) -> str:
     at = PurePosixPath(path)
-    suffix = _suffixed(who.strip(), number)
+    suffix = _suffixed(who, number)
     return (
         at.parent / f"{at.stem[: layout.MAX_MEDIA_NAME - len(suffix) - len(at.suffix)]}{suffix}{at.suffix}"
     ).as_posix()

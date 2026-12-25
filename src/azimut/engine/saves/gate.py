@@ -55,8 +55,13 @@ def restamp(case: "Case") -> None:
 
 
 def outdated(case: "Case", given: str) -> bool:
-    """Whether a page holding the stamp ``given`` read the case before the last save brought in. One
-    that stopped following its saves has no stamp any more, and refuses nobody."""
+    """Whether a page holding the stamp ``given`` read the case before the last save brought in, or
+    while one was half in, which reading the case again finishes. One that stopped following its saves
+    has no stamp any more, and refuses nobody."""
+    from . import applying
+
+    if applying.pending(case):
+        return True
     now = stamp(case)
     return bool(now) and given != now
 

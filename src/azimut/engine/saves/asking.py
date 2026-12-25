@@ -2,11 +2,15 @@
 
 A position is two points, a text its first passage that differs with a little around it, a
 composition its two pictures, and the rest a short table in the words of the forms. One question is
-asked per thing, however many of its fields both changed.
+asked per thing, however many of its fields or passages both changed, since *both* keeps the thing
+twice: `Choice.more` says how many of them are not on show, and `Choice.mark` holds them all.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +20,8 @@ from .sides import Blobs, Held
 from .threeway import Clash
 
 _POSITION = ("lat", "lon")
+#: How many fields a question shows.
+ROWS = 20
 
 
 @dataclass
@@ -25,6 +31,10 @@ class Choice:
     name: str
     options: list[str]
     show: dict[str, Any]
+    #: What this question's answer decides, whole: an answer kept for later stands while this is the same.
+    mark: str
+    #: How many other differences the same answer decides, beside what is shown.
+    more: int = 0
     #: The picture of each side, for a choice shown as pictures.
     pictures: dict[str, Held] = field(default_factory=dict)
 
@@ -35,57 +45,91 @@ class Choice:
             "name": self.name,
             "options": self.options,
             "show": self.show,
+            "more": self.more,
+            "mark": self.mark,
         }
 
 
-def shown(
-    clashes: list[Clash],
+def _marked(*said: Any) -> str:
+    text = json.dumps(said, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def removed(ident: str, type_: str, name: str, by: str, left: Any) -> Choice:
+    """One side deleted what the other changed. ``left`` is the thing as it stands on that one."""
+    return Choice(ident, type_, name, ["mine", "theirs"], {"kind": "removed", "by": by}, _marked(by, left))
+
+
+def asked(
+    ident: str,
     type_: str,
+    name: str,
+    options: list[str],
+    clashes: list[Clash],
     blobs: Blobs,
+    *,
     pictures: dict[str, Held] | None = None,
     record: Held | None = None,
-) -> tuple[dict[str, Any], dict[str, Held]]:
-    """How a question is put: the first passage, the two pictures, the two places, or a table."""
-    by_kind = {clash.kind: clash for clash in reversed(clashes)}
-    if (text := by_kind.get("text")) is not None and len(clashes) == 1:
+    versions: Iterable[Held | None] = (),
+) -> Choice:
+    """The question on what both changed. ``record`` is the file the clashes are of, to name what they
+    are in, and ``versions`` the two files of one asked about whole."""
+    show, more = _shown(clashes, type_, blobs, record)
+    drawn = (pictures or {}) if show["kind"] == "picture" else {}
+    mark = _marked(clashes, [held and held.sha for held in (*versions, *drawn.values())])
+    return Choice(ident, type_, name, options, show, mark, more, drawn)
+
+
+def _shown(clashes: list[Clash], type_: str, blobs: Blobs, record: Held | None) -> tuple[dict[str, Any], int]:
+    """How a question is put, the first passage, the two pictures, the two places or a table, and how
+    many differences that leaves out."""
+    first = clashes[0]
+    if all((clash.kind, clash.field) == ("text", first.field) for clash in clashes):
         return {
             "kind": "text",
-            "before": text.before[-400:],
-            "mine": text.mine,
-            "theirs": text.theirs,
-            "after": text.after[:400],
-        }, {}
-    if "picture" in by_kind:
-        return {"kind": "picture"}, pictures or {}
+            "before": first.before[-400:],
+            "mine": first.mine,
+            "theirs": first.theirs,
+            "after": first.after[:400],
+        }, len(clashes) - 1
+    if any(clash.kind == "picture" for clash in clashes):
+        return {"kind": "picture"}, len(clashes) - 1
     if (
-        (place := by_kind.get("position")) is not None
+        first.kind == "position"
         and len(clashes) == 1
         and all(
             isinstance(side.get(key), (int, float))
-            for side in (place.mine, place.theirs)
+            for side in (first.mine, first.theirs)
             for key in _POSITION
         )
     ):
-        here, there = ((float(side["lat"]), float(side["lon"])) for side in (place.mine, place.theirs))
+        here, there = ((float(side["lat"]), float(side["lon"])) for side in (first.mine, first.theirs))
         return {
             "kind": "position",
             "mine": {"lat": here[0], "lon": here[1]},
             "theirs": {"lat": there[0], "lon": there[1]},
             "metres": round(metres(here, there)),
-        }, {}
-    rows: dict[str, dict[str, Any]] = {}
+        }, 0
+    rows: list[tuple[str, Any, Any]] = []
     for clash in clashes:
         if clash.kind == "whole":
-            for key in dict.fromkeys([*(clash.mine or {}), *(clash.theirs or {})]):
-                ours, others = (clash.mine or {}).get(key, ""), (clash.theirs or {}).get(key, "")
-                if ours != others:
-                    rows[key] = {"field": key, "mine": ours, "theirs": others}
-            if not rows:
-                rows["Version"] = {"field": "Version", "mine": "As here", "theirs": "As changed there"}
-            continue
-        name = _field(type_, clash.field, blobs, record)
-        rows.setdefault(name, {"field": name, "mine": _short(clash.mine), "theirs": _short(clash.theirs)})
-    return {"kind": "values", "rows": list(rows.values())[:20]}, {}
+            ours, others = clash.mine or {}, clash.theirs or {}
+            apart = [
+                (key, ours.get(key, ""), others.get(key, ""))
+                for key in dict.fromkeys([*ours, *others])
+                if ours.get(key, "") != others.get(key, "")
+            ]
+            rows += apart or [("Version", "As here", "As changed there")]
+        else:
+            rows.append((_field(type_, clash.field, blobs, record), _short(clash.mine), _short(clash.theirs)))
+    names: dict[str, int] = {}
+    said = []
+    for name, here_, there_ in rows[:ROWS]:
+        names[name] = again = names.get(name, 0) + 1  # two rows of a table may go by one name
+        said.append(
+            {"field": f"{name} ({again})" if again > 1 else name, "mine": here_, "theirs": there_}
+        )
+    return {"kind": "values", "rows": said}, len(rows) - len(said)
 
 
 def _field(type_: str, path: str, blobs: Blobs, held: Held | None) -> str:

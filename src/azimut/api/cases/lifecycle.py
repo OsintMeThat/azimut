@@ -130,7 +130,11 @@ def rename_case(case_id: str, body: CreateCase) -> dict[str, Any]:
 @router.delete("/{case_id}")
 def delete_case(case_id: str) -> dict[str, str]:
     try:
-        get_case(case_id).delete()
+        case = Case.locate(case_id)  # not opened: one that cannot be any more can still be deleted
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        case.delete()
     except CaseError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"status": "deleted"}

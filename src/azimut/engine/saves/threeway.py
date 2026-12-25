@@ -92,6 +92,13 @@ class Meet:
     def quiet(self, mine: Any, theirs: Any) -> Any:
         return theirs if self.later == "theirs" else mine
 
+    def taken(self, start: Any, mine: Any, theirs: Any) -> Any:
+        """One of the two whole, with nothing asked: the one that changed since the start, or the
+        later save's."""
+        if same(mine, theirs) or same(theirs, start):
+            return mine
+        return theirs if same(mine, start) else self.quiet(mine, theirs)
+
     def value(
         self, start: Any, mine: Any, theirs: Any, name: str, *, quiet: Callable[[str], bool] = lambda _: False
     ) -> Any:
@@ -200,10 +207,16 @@ class Meet:
             return theirs
         if self.fused:
             return "\n\n".join(dict.fromkeys(part for part in (mine.strip(), theirs.strip()) if part))
-        ended = not all(one.endswith("\n") for one in (start, mine, theirs) if one)
+        ended = self.taken(*(one.endswith("\n") for one in (start, mine, theirs)))
+        ends = [_line_end(one) for one in (start, mine, theirs)]
+        # lines ended two ways in one text are compared as they are, so that each keeps its own
+        whole = "" not in ends
+        if whole:
+            known = next((one for one in ends if one is not None), "\n")
+            line_end = self.taken(*(one or known for one in ends))
+            start, mine, theirs = (one.replace("\r\n", "\n") for one in (start, mine, theirs))
         was, ours, others = (_lines(one) for one in (start, mine, theirs))
         out: list[str] = []
-        clashed: tuple[list[str], list[str], int, int] | None = None
         for begun, here, there, at in _regions(was, ours, others):
             if here == there or there == begun:
                 out += here
@@ -212,24 +225,18 @@ class Meet:
             elif (kept := self._both(begun, here, there)) is not None:
                 out += kept
             else:
-                if clashed is None:
-                    clashed = (here, there, at, at + len(begun))
-                if self.virtual:
-                    out.append(self.clash(name, "".join(here), "".join(there), kind="text") + "\n")
-                else:
-                    out += there if self.answer == "theirs" else here
-        if clashed is not None and not self.virtual:
-            here, there, start_at, end_at = clashed
-            self.clash(
-                name,
-                "".join(here),
-                "".join(there),
-                kind="text",
-                before="".join(was[max(0, start_at - 3) : start_at]),
-                after="".join(was[end_at : end_at + 3]),
-            )
-        merged = "".join(out)
-        return merged.removesuffix("\n") if ended else merged
+                end = at + len(begun)
+                marked = self.clash(
+                    name,
+                    "".join(here),
+                    "".join(there),
+                    kind="text",
+                    before="".join(was[max(0, at - 3) : at]),
+                    after="".join(was[end : end + 3]),
+                )
+                out += [marked + "\n"] if self.virtual else there if self.answer == "theirs" else here
+        merged = "".join(out) if ended else "".join(out).removesuffix("\n")
+        return merged.replace("\n", line_end) if whole else merged
 
     def _both(self, start: list[str], mine: list[str], theirs: list[str]) -> list[str] | None:
         """Two changes of one passage that do not touch each other: a side that only wrote before
@@ -275,8 +282,14 @@ def _written(name: str, start: Any, mine: str, theirs: str) -> bool:
     )
 
 
+def _line_end(text: str) -> str | None:
+    """How a text ends its lines: "" when it does both ways, None when it has one line."""
+    lines, windows = text.count("\n"), text.count("\r\n")
+    return None if not lines else "\n" if not windows else "\r\n" if windows == lines else ""
+
+
 def _lines(text: str) -> list[str]:
-    lines = [line + "\n" for line in text.replace("\r\n", "\n").split("\n")]
+    lines = [line + "\n" for line in text.split("\n")]
     if lines[-1] == "\n":
         lines.pop()
     return lines
@@ -313,6 +326,28 @@ def _matches(start: list[str], other: list[str]) -> dict[int, int]:
 # -- tables --------------------------------------------------------------------------------------
 
 
+class Way(NamedTuple):
+    """How a CSV is written, so that it is written back the same."""
+
+    delimiter: str = ","
+    line_end: str = "\n"
+    #: Every cell in quotes, not only those that need them.
+    quoted: bool = False
+    #: The mark a spreadsheet puts first to say it is UTF-8.
+    marked: bool = False
+    ended: bool = True
+
+    def row(self, cells: Iterable[str]) -> str:
+        out = io.StringIO(newline="")
+        csv.writer(
+            out,
+            delimiter=self.delimiter,
+            quoting=csv.QUOTE_ALL if self.quoted else csv.QUOTE_MINIMAL,
+            lineterminator=self.line_end,
+        ).writerow(cells)
+        return out.getvalue()
+
+
 @dataclass
 class Table:
     """A CSV whose rows are told apart by a column of keys."""
@@ -320,26 +355,55 @@ class Table:
     columns: list[str]
     #: key -> column -> cell
     rows: dict[str, dict[str, str]]
+    way: Way = Way()
+    #: key -> the row as the file has it, "" being the heading
+    raw: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def read(cls, text: str, key: Callable[[list[str]], int]) -> "Table | None":
-        """None when the rows cannot be told apart, or two columns share a name."""
+    def read(cls, text: str, key: Callable[[list[str]], int], delimiter: Callable[[str], str]) -> "Table | None":
+        """None when it could not be written back with every cell where it was: rows that cannot be
+        told apart, two columns of one name, a cell under no heading, a quote left open."""
+        body = text.removeprefix("\ufeff")
+        split, taken = delimiter(body), []
+
+        def lines() -> Iterable[str]:
+            for line in io.StringIO(body, newline="\n"):
+                taken.append(line)
+                yield line
+
+        found: list[tuple[list[str], str]] = []
         try:
-            lines = [row for row in csv.reader(io.StringIO(text.removeprefix("\ufeff"))) if row]
+            for row in csv.reader(lines(), delimiter=split, strict=True):
+                found.append((row, "".join(taken)))
+                taken.clear()
         except csv.Error:
             return None
-        if not lines or len(set(lines[0])) != len(lines[0]):
+        if not found or len(set(found[0][0])) != len(found[0][0]):
             return None
-        columns, at = lines[0], key(lines[0])
-        if at >= len(columns):
+        (columns, heading), rest = found[0], found[1:]
+        at = key(columns)
+        if at >= len(columns) or any(not at < len(row) <= len(columns) for row, _ in rest):
             return None
-        rows = {
-            row[at] if at < len(row) else "": {
-                column: row[n] if n < len(row) else "" for n, column in enumerate(columns)
-            }
-            for row in lines[1:]
-        }
-        return cls(columns, rows) if len(rows) == len(lines) - 1 and "" not in rows else None
+        rows = {row[at]: dict(zip(columns, [*row, *[""] * len(columns)], strict=False)) for row, _ in rest}
+        if len(rows) != len(rest) or "" in rows:
+            return None
+        way = Way(split, "\r\n" if heading.endswith("\r\n") else "\n", False, text != body, body.endswith("\n"))
+        if heading.rstrip("\r\n") == way._replace(quoted=True, line_end="").row(columns):
+            way = way._replace(quoted=True)
+        return cls(columns, rows, way, {"": heading, **{row[at]: said for row, said in rest}})
+
+    def written(self, likes: Iterable["Table"]) -> str:
+        """The file it makes: a row that says what one of ``likes`` says is the one of that file."""
+        likes = [one for one in likes if one.way[:3] == self.way[:3] and one.columns == self.columns]
+        out = []
+        for key, cells in [("", None), *self.rows.items()]:
+            said = next((one.raw[key] for one in likes if cells is None or one.rows.get(key) == cells), None)
+            if said is None:
+                said = self.way.row(self.columns if cells is None else (cells[name] for name in self.columns))
+            out.append(said if said.endswith("\n") else said + self.way.line_end)
+        if not self.way.ended:
+            out[-1] = out[-1].rstrip("\r\n")
+        return ("\ufeff" if self.way.marked else "") + "".join(out)
 
 
 def tables(meet: Meet, start: Table, mine: Table, theirs: Table) -> Table:
@@ -372,7 +436,9 @@ def tables(meet: Meet, start: Table, mine: Table, theirs: Table) -> Table:
             others = others if column in theirs.columns else begun
             said[column] = str(meet.value(begun, ours, others, f"{_row_name(here, key)} · {column}"))
         rows[key] = said
-    return Table(columns, rows)
+    ways = (start.way if start.columns else None, mine.way, theirs.way)
+    way = Way(*(meet.taken(*said) for said in zip(*(one or (None,) * len(Way._fields) for one in ways), strict=True)))
+    return Table(columns, rows, way)
 
 
 def _row_name(row: dict[str, str], key: str) -> str:

@@ -7,10 +7,10 @@ from contextlib import closing
 
 import pytest
 
-from azimut.engine import sheets
-from azimut.engine.saves import applying, comparing, records
+from azimut.engine import bundles, sheets
+from azimut.engine.saves import applying, asking, comparing, records
 from azimut.engine.saves.sides import Blobs, Side, _sort_files, main_of
-from azimut.engine.saves.threeway import ABSENT, Meet, same
+from azimut.engine.saves.threeway import ABSENT, Clash, Meet, same
 from azimut.sqlite_backend import SqliteCase
 
 NOTE = "One.\n\nTwo.\n\nThree.\n"
@@ -142,6 +142,67 @@ def test_a_wall_keeps_what_each_pinned_on_it():
     assert people["free"][0]["text"] == "Her."
 
 
+# -- what neither side touched comes back as it was, byte for byte ------------------------------------
+
+
+def met(start: str, mine: str, theirs: str, **more):
+    meet = Meet(**more)
+    return records.sheet(meet, start, mine, theirs), meet
+
+
+def test_a_sheet_a_spreadsheet_wrote_comes_back_in_its_own_way():
+    """Semicolons, decimal commas, CRLF, a byte order mark and quotes nobody needed."""
+    rows = ["\ufeffid;Place;Lat;Said", "r1;Quay;48,1;a", 'r2;"Pier";48,2;"b, then c"', "r3;Mole;48,3;d", "r4;Slip;48,4;"]
+    start = "\r\n".join(rows) + "\r\n"
+    mine, theirs = start.replace("Quay", "Old quay"), start.replace("r4;Slip;48,4;", 'r4;Slip;48,4;"it; closed"')
+    said, meet = met(start, mine, theirs)
+    assert said is not None and not meet.clashes
+    assert said.decode("utf-8") == theirs.replace("Quay", "Old quay")
+    # one row both wrote in is written again, in the same way
+    said, _ = met(start, mine, start.replace("Quay;48,1;a", 'Quay;48,1;"a; b"'))
+    assert said is not None and said.decode("utf-8") == start.replace("Quay;48,1;a", 'Old quay;48,1;"a; b"')
+
+
+def test_a_sheet_written_all_in_quotes_stays_so_and_one_side_may_change_how_it_is_written():
+    start = '"id","Place"\n"r1","Quay"\n"r2","Pier"'
+    said, _ = met(start, start.replace("Quay", "Old quay"), start.replace("Pier", "Pier 4"))
+    assert said is not None and said.decode() == '"id","Place"\n"r1","Old quay"\n"r2","Pier 4"'
+    # one side opened it in a spreadsheet that writes semicolons: the cells are the same ones
+    start = "id,Place\nr1,Quay\nr2,Pier\n"
+    said, meet = met(start, start.replace(",", ";"), start.replace("Pier", "Pier 4"))
+    assert said is not None and said.decode() == "id;Place\nr1;Quay\nr2;Pier 4\n" and not meet.clashes
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "id,Place\nr1,Quay,under no heading\nr2,Pier\n",
+        "id,Place\nr1,Quay\n\nr2,Pier\n",
+        'id,Place\nr1,"Quay\nr2,Pier\n',
+        "id,Place,Place\nr1,Quay,x\nr2,Pier,y\n",
+    ],
+)
+def test_a_sheet_that_cannot_be_read_whole_is_left_to_a_question(broken):
+    start = "id,Place\nr1,Quay\nr2,Pier\n"
+    other = start.replace("Pier", "Pier 4")
+    for one, two, was in ((broken, other, start), (other, broken, start), (start, other, broken)):
+        assert met(was, one, two)[0] is None
+
+
+@pytest.mark.parametrize("ended", ["", "\r\n"])
+def test_a_text_keeps_its_line_ends(ended):
+    start = "first  \r\nsecond\r\n\r\nthird\tx\r\n\r\nlast" + ended
+    meet = Meet()
+    said = meet.text(start, start.replace("first", "FIRST"), start.replace("last", "LAST"))
+    assert said == start.replace("first", "FIRST").replace("last", "LAST") and not meet.clashes
+    # a side whose editor writes LF changed how it is written, not what it says
+    said = meet.text(start, start.replace("\r\n", "\n"), start.replace("last", "LAST"))
+    assert said == start.replace("last", "LAST").replace("\r\n", "\n") and not meet.clashes
+    # lines ended both ways in one text stay as they are
+    mixed = "one\r\ntwo\nthree\r\nfour\n"
+    assert meet.text(mixed, mixed.replace("one", "1"), mixed.replace("four", "4")) == "1\r\ntwo\nthree\r\n4\n"
+
+
 def test_what_was_read_of_a_file_is_the_same_whoever_presses():
     start = {"added_at": "10:00", "enrich_version": 1, "width": 40}
     older = {**start, "thumbnail": "media/.thumbs/a.jpg"}
@@ -226,6 +287,79 @@ def test_one_folded_into_what_was_deleted_since_was_taken_away(worked):
     joined = comparing.join(start, mine, theirs, blobs, later="theirs")
     assert [choice.name for choice in joined.choices] == (["Quay"] if worked else [])
     assert not joined.side.redirects and bool(joined.side.entities) == worked
+
+
+@pytest.mark.parametrize(
+    ("who", "said"),
+    [("Heron", "Heron"), ("Kestrel/Ops", "Kestrel_Ops"), ("Ops: Night", "Ops_ Night"), ("A/../../x", "A_____x"),
+     ("///", "other"), ("...", "other"), ("", "2")],
+)  # fmt: skip
+def test_what_is_renamed_after_somebody_has_a_name_a_file_may_have(who, said):
+    blobs = Blobs()
+    sides = []
+    for ident, words in (("e_1", b"mine"), ("e_2", b"theirs")):
+        side = case_of(blobs, (ident, "proof", "Harbour", {"spec": "proofs/.meta/Harbour.json"}))
+        side.loose["scan.pdf"] = blobs.put(words)
+        sides.append(side)
+    joined = comparing.join(case_of(blobs), *sides, blobs, later="theirs", who=who)
+    assert f"scan ({said}).pdf" in joined.side.loose and "scan.pdf" in joined.side.loose
+    assert {row["label"] for row in joined.side.entities.values()} == {"Harbour", f"Harbour ({said})"}
+    assert all(bundles._safe_member(path) for path in joined.side.files())
+
+
+# -- one answer, and all it decides ------------------------------------------------------------------
+
+
+def note_of(blobs: Blobs, text: str) -> Side:
+    side = case_of(blobs, ("e_1", "note", "Witness", {"path": "notes/Witness.md"}))
+    side.parts["e_1"]["main"] = blobs.put(text.encode())
+    return side
+
+
+def test_a_question_says_how_many_other_passages_go_with_it():
+    blobs = Blobs()
+    text = "\n\n".join(f"Paragraph {n}." for n in range(9)) + "\n"
+
+    def ask(seventh: str):
+        mine = text.replace("Paragraph 1.", "One, mine.").replace("Paragraph 7.", seventh)
+        theirs = text.replace("Paragraph 1.", "One, theirs.").replace("Paragraph 7.", "Seven, theirs.")
+        (found,) = comparing.join(*(note_of(blobs, one) for one in (text, mine, theirs)), blobs, later="theirs").choices
+        return found.said()
+
+    seen, moved, alone = ask("An hour of my own work."), ask("Two hours of it."), ask("Seven, theirs.")
+    assert (seen["show"]["mine"], seen["more"], alone["more"]) == ("One, mine.\n", 1, 0)
+    assert seen["show"] == moved["show"] and seen["mark"] == ask("An hour of my own work.")["mark"]
+    assert len({one["mark"] for one in (seen, moved, alone)}) == 3, "an answer kept for one is not for the others"
+
+
+def test_a_question_shows_or_counts_every_difference():
+    def ask(*clashes: Clash, **more):
+        return asking.asked("e_1", "proof", "Harbour", ["mine", "theirs"], list(clashes), Blobs(), **more)
+
+    cells = [Clash(f"Row {n} · Said", "value", n, -n) for n in range(1, 26)]
+    long = ask(*cells)
+    assert len(long.show["rows"]) == 20 and long.more == 5
+    assert long.mark != ask(*cells[:-1], Clash("Row 25 · Said", "value", 25, 0)).mark
+    twins = ask(Clash("Quay · Said", "value", "a", "b"), Clash("Quay · Said", "value", "c", "d"))
+    assert [row["field"] for row in twins.show["rows"]] == ["Quay · Said", "Quay · Said (2)"] and not twins.more
+
+    drawn = Clash("version", "picture", {}, {})
+    pictures = {side: Blobs().put(side.encode()) for side in ("mine", "theirs")}
+    seen = ask(drawn, Clash("notes", "text", "dusk", "dawn"), pictures=pictures)
+    assert (seen.show, seen.more, seen.pictures) == ({"kind": "picture"}, 1, pictures)
+    assert seen.mark != ask(drawn, Clash("notes", "text", "noon", "dawn"), pictures=pictures).mark
+
+
+def test_an_answer_kept_on_a_deletion_falls_when_the_thing_moves_on():
+    blobs = Blobs()
+    start = case_of(blobs, ("e_1", "place", "Quay", {}))
+
+    def ask(words: str):
+        theirs = case_of(blobs, ("e_1", "place", "Quay", {"notes": words}))
+        (found,) = comparing.join(start, case_of(blobs), theirs, blobs, later="theirs").choices
+        return found
+
+    assert ask("Two cranes.").show == ask("Three.").show and ask("Two cranes.").mark != ask("Three.").mark
 
 
 # -- what a joining writes ---------------------------------------------------------------------------

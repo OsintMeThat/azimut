@@ -158,8 +158,10 @@ def second(client, place: Place, one: Analyst, name: str) -> Analyst:
 def alike(one: Case, other: Case) -> None:
     """The two cases hold the same things, relations, layout and files, byte for byte."""
     files = [{path: found.sha256 for path, found in scan.files(case).items()} for case in (one, other)]
-    apart = {path for path in {*files[0], *files[1]} if files[0].get(path) != files[1].get(path)}
-    assert not apart
+    apart = {path: [(case.path / path).read_bytes()[:1500] if path in held else None
+                    for case, held in zip((one, other), files, strict=True)]
+             for path in {*files[0], *files[1]} if files[0].get(path) != files[1].get(path)}  # fmt: skip
+    assert not apart, apart
     for table in (
         "entities",
         "links",

@@ -13,8 +13,11 @@ written whole or not at all (`applying`).
   columns of a sheet, different cards of a wall, entries of a library, marks of an Inspect work,
   features of a drawn layer, cells of a search grid: both changes are kept, with no question.
 - Both changed one field, one passage, or one composition with its picture (a proof, a collage, a
-  post, a comparison, a plate, a skyline…): a question. *Both* is offered for what has a name of its
-  own; mine is then a second one beside theirs.
+  post, a comparison, a plate, a skyline…): a question, one for each thing, which says how many
+  other differences go with its answer. *Both* is offered for what has a name of its own; mine is
+  then a second one beside theirs.
+- What neither touched comes back byte for byte: a sheet keeps its delimiter, its quotes and its line
+  ends, and one that could not be written back cell for cell is asked about whole.
 - One side deleted what the other changed: a question. One side deleted what the other's new work
   rests on (a relation, a photo, a pin, a record naming it): it stays, with what it rests on itself.
 - Two things made apart under one file name are both kept, theirs renamed: *Proof 3 (Heron)*.
@@ -50,6 +53,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import time
 import uuid
 from collections.abc import Iterable, Mapping
 from contextlib import closing
@@ -60,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from ...sqlite_backend import SQLITE_SCHEMA, SqliteCase
 from ...workspace import CASE_SCHEMA, _replace_with_retry, ensure_dir, write_text_atomic
 from .. import bundles, workqueue
-from . import applying, bringing, changes, history, keys, link, packing, places, saving, scan
+from . import applying, bringing, changes, gate, history, keys, link, packing, places, saving, scan
 from .changes import State
 from .comparing import MINE, THEIRS, Joined, join
 from .format import Record, SavedFile, SaveError, Tree
@@ -258,9 +262,11 @@ def _saved_first(case: "Case", held: Link, here: _Here) -> None:
         raise SaveError("save your own work first, then bring in the other one's")
 
 
-def _settle_work(case: "Case") -> None:
+def _settle_work(case: "Case", run: Run) -> None:
     """Let what runs in the background for this case end: a preview being made, a country looked up."""
-    workqueue.wait_until_idle(PATIENCE)
+    until = time.monotonic() + PATIENCE
+    while not workqueue.wait_until_idle(0.25) and time.monotonic() < until:
+        run.check()
     if case.list_jobs(state="running"):
         raise SaveError("Azimut is still working on this case in the background; try again once it is done")
 
@@ -358,7 +364,7 @@ def _prepare(case: "Case", run: Run, *, alone: bool) -> tuple[dict[str, Any], Jo
     key = keys.read(held.vault)
     if key is None:
         raise SaveError("this computer does not hold this case's key any more; give its password again")
-    _settle_work(case)
+    _settle_work(case, run)
     work, shelf = link.work(case), _Shelf(case)
     store = open_store(held.place)
     try:
@@ -511,10 +517,11 @@ def apply(case: "Case", run: Run, plan: str, answers: Mapping[str, str]) -> dict
 
 
 def _apply(case: "Case", run: Run, prepared: dict[str, Any], answers: Mapping[str, str]) -> dict[str, Any]:
-    _settle_work(case)
+    _settle_work(case, run)
     run.step("applying")
     shelf, work = _Shelf(case), link.work(case)
-    with case.lock:
+    # what is being written in the case goes first, then nothing is until this is in
+    with gate.closed(case.id, run.check), case.lock:
         held = link.read(case)
         if held is None or held.base != prepared["base"] or not shelf.has(prepared["theirs"]):
             raise Outdated()

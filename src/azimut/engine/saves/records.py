@@ -88,7 +88,7 @@ def sidecar(meet: Meet, start: Any, mine: Any, theirs: Any, main: str) -> dict[s
         elif here is None or there is None:
             found = there if here is None else here
         else:
-            found = there if same(here, begun) else here if same(there, begun) else meet.quiet(here, there)
+            found = meet.taken(begun, here, there)
         if found is not None and (found != "" or key in mine or key in theirs):
             out[key] = found
     return out
@@ -231,9 +231,14 @@ def icons(mine: bytes, theirs: bytes) -> bytes | None:
 
 
 def sheet(meet: Meet, start: str | None, mine: str, theirs: str) -> bytes | None:
-    """A sheet's table, row by row and cell by cell."""
-    here, there = Table.read(mine, sheets.key_index), Table.read(theirs, sheets.key_index)
-    begun = Table.read(start, sheets.key_index) if start is not None else Table([], {})
+    """A sheet's table, row by row and cell by cell, or None for one that is asked about whole. It is
+    read as the app reads it and written as it was: a row neither side touched keeps its bytes."""
+
+    def read(text: str) -> Table | None:
+        return Table.read(text, sheets.key_index, sheets.sniff_delimiter)
+
+    here, there = read(mine), read(theirs)
+    begun = read(start) if start is not None else Table([], {})
     if here is None or there is None or begun is None:
         return None
     if here.columns[sheets.key_index(here.columns)] != there.columns[sheets.key_index(there.columns)]:
@@ -241,8 +246,11 @@ def sheet(meet: Meet, start: str | None, mine: str, theirs: str) -> bytes | None
     out = tables(meet, begun, here, there)
     if len(out.columns) > sheets.MAX_COLUMNS or len(out.rows) > sheets.MAX_ROWS:
         return None
-    said = sheets.to_csv(out.columns, [[row[column] for column in out.columns] for row in out.rows.values()])
-    return said.encode("utf-8-sig" if mine.startswith("\ufeff") else "utf-8")
+    said = out.written((here, there) if meet.later == "mine" else (there, here))
+    again = read(said)
+    if again is None or (again.columns, again.rows) != (out.columns, out.rows):
+        return None
+    return said.encode("utf-8")
 
 
 def grid_of_sheet(meet: Meet, start: Any, mine: Any, theirs: Any) -> dict[str, Any] | None:

@@ -16,8 +16,9 @@ plan; from then on a cut is finished rather than undone:
 4. The case stands on the other save (`link.stand_on`), and the plan is dropped.
 
 A failure before the commit, a file open in another program on Windows for one, puts back what had
-moved and drops the plan: the case is as it was. A cut leaves the plan, and `recover`, called by
-every opening of the case, goes on from the step it was at. Each step may be run again.
+moved and drops the plan: the case is as it was. A cut leaves the plan, and so does a file that
+cannot even be put back: `recover`, called by every opening of the case, goes on from the step it
+was at. Each step may be run again.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from ...sqlite_backend import SqliteCase
 from ...store.rows import _entity_search_text, _folder_of
 from ...store.temporal import _rebuild_temporal_projection_conn
 from ...workspace import _now, _replace_with_retry, ensure_dir, write_text_atomic
-from . import link, scan
+from . import gate, link, scan
 from .changes import open_read
 from .format import SaveError, Tree
 from .link import Link
@@ -71,6 +72,8 @@ _LOCAL_COLUMNS = {"entity_redirects": {"merge_id"}}
 _MARK = "joining"
 
 _PLAN = "plan.json"
+#: Beside the plan: every file that goes is out of the way.
+_CLEARED = "cleared"
 
 
 def home(case: "Case") -> Path:
@@ -361,11 +364,13 @@ def _read(case: "Case") -> dict[str, Any] | None:
         data = json.loads((_folder(case) / _PLAN).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except ValueError as exc:  # written whole or not at all, so the disk itself lost it
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):  # written whole or not at all, so the disk itself lost it
         raise SaveError(
             "a joining of this case was cut and its plan is damaged; bring the case back from its last save"
-        ) from exc
-    return data if isinstance(data, dict) else None
+        )
+    return data
 
 
 # -- writing it --------------------------------------------------------------------------------------
@@ -384,13 +389,15 @@ def _moved(name: str) -> SaveError:
     return SaveError(f"'{PurePosixPath(name).name}' changed while the two cases were put together; try again")
 
 
-def _rename(source: Path, target: Path, name: str) -> None:
+def _rename(source: Path, target: Path, name: str, then: str = "then try again") -> None:
     try:
         _replace_with_retry(source, target)
     except PermissionError as exc:
-        raise SaveError(
-            f"'{PurePosixPath(name).name}' is open in another program; close it, then try again"
-        ) from exc
+        raise SaveError(f"'{PurePosixPath(name).name}' is open in another program; close it, {then}") from exc
+
+
+#: What to do once the plan is to be finished rather than undone, which any opening of the case does.
+_FINISHES = "then open this case again to finish putting the two together"
 
 
 #: The renames made so far, to undo them: where the file is now, where it was, its name in the case.
@@ -400,8 +407,9 @@ _Done = list[tuple[Path, Path, str]]
 
 def _clear(case: "Case", plan: dict[str, Any], done: _Done | None) -> None:
     folder = _folder(case)
-    if (folder / "cleared").is_file():
+    if (folder / _CLEARED).is_file():
         return
+    then = "then try again" if done is not None else _FINISHES
     used = {one["old"] for one in plan["place"] if "old" in one}
     for number, (path, size, stamp) in enumerate(plan["clear"]):
         kept, live = folder / "old" / str(number), _live(case, path)
@@ -412,17 +420,18 @@ def _clear(case: "Case", plan: dict[str, Any], done: _Done | None) -> None:
             if done is not None:
                 raise _moved(path)
             if number not in used:  # written in between the cut and now: it stays, beside what comes in
-                _rename(live, _beside(live), path)
+                _rename(live, _beside(live), path, then)
                 continue
-        _rename(live, kept, path)
+        _rename(live, kept, path, then)
         if done is not None:
             done.append((kept, live, path))
-    (folder / "cleared").write_bytes(b"")
-    sync(folder / "cleared")
+    (folder / _CLEARED).write_bytes(b"")
+    sync(folder / _CLEARED)
 
 
 def _place(case: "Case", plan: dict[str, Any], done: _Done | None) -> None:
     folder = _folder(case)
+    then = "then try again" if done is not None else _FINISHES
     for one in plan["place"]:
         source = folder / "old" / str(one["old"]) if "old" in one else folder / "new" / str(one["new"])
         live = _live(case, one["path"])
@@ -437,9 +446,9 @@ def _place(case: "Case", plan: dict[str, Any], done: _Done | None) -> None:
         if live.exists():  # nothing stood there when the plan was made
             if done is not None:
                 raise _moved(one["path"])
-            _rename(live, _beside(live), one["path"])
+            _rename(live, _beside(live), one["path"], then)
         live.parent.mkdir(parents=True, exist_ok=True)
-        _rename(source, live, one["path"])
+        _rename(source, live, one["path"], then)
         if done is not None:
             done.append((live, source, one["path"]))
 
@@ -565,9 +574,16 @@ def apply(case: "Case") -> None:
 def _put_back(case: "Case", done: _Done, manifest: bytes) -> None:
     """Undo the renames, the last first, and drop the plan. A file that cannot be moved back leaves
     the plan standing, so the next opening of the case finishes it instead."""
+    out = _folder(case) / "old"
     for now, before, name in reversed(done):
+        if now.parent == out:
+            # nothing that came in is in place any more: from here the plan starts from its first step
+            # again, or it would take a file put back for one written since, and keep both
+            (_folder(case) / _CLEARED).unlink(missing_ok=True)
+            if before.exists():  # written by another program meanwhile: that one keeps the name
+                before = _beside(before)
         before.parent.mkdir(parents=True, exist_ok=True)
-        _rename(now, before, name)
+        _rename(now, before, name, _FINISHES)
     if case.json_path.read_bytes() != manifest:
         write_text_atomic(case.json_path, manifest.decode("utf-8"))
     (_folder(case) / _PLAN).unlink(missing_ok=True)
@@ -575,6 +591,7 @@ def _put_back(case: "Case", done: _Done, manifest: bytes) -> None:
 
 
 def _after(case: "Case", plan: dict[str, Any]) -> None:
+    gate.restamp(case)  # a page that read the case before this may not write over it
     _stand(case, plan)
     touched = [*(path for path, *_ in plan["clear"]), *(one["path"] for one in plan["place"])]
     _drop_emptied(case, touched)
