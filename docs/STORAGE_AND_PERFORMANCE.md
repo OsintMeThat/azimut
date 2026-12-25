@@ -130,6 +130,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
     .data/        # private structured and presentation state
       case.db     #   entities, links, folders, catalog and jobs (SQLite)
       entity-images/ # private, bounded entity photos and their thumbnails
+      saves/      #   what this computer last saved online, below; in no bundle and no save
     .drafts/      # post drafts
     .inspect/     # one Inspect work per file (.v1/ keeps 0.3.0 sessions; <work>.osa/ the proof pictures of geolocations imported onto its scenes)
     .collages/    # collage layouts and their previews; the picture is media
@@ -178,7 +179,9 @@ structured state (entities, links, folders, jobs). The files under `media/`,
 
 App-wide preferences stay outside cases under `<workspace>/.azimut/settings/`:
 `settings.json`, `templates.json`, `signature.png` (the logo), `logo-original.png` (the logo as picked, while it is framed), `site-logo.png` (the website's own logo), `report-signature.png`, the icon library in `icons/` and
-the optional `cookies.txt`. Startup moves the former workspace-root or `.settings/` files
+the optional `cookies.txt`, `publishing.json` (what Azimut publishes and saves with) and
+`saves.json` (the keys of the cases saved online from here, and this computer's random
+name). Startup moves the former workspace-root or `.settings/` files
 there with independent atomic renames, so a partial move resumes. If both
 locations differ, the current hidden file wins and the legacy copy is retained
 beside it under a `.legacy` name.
@@ -595,6 +598,56 @@ them. Each projection requires its own migration and tests.
 - A fresh connection per operation, closed before any rename, so Windows' rules
   for open files and directory replacement are respected. Writes run in one
   `BEGIN IMMEDIATE`..`COMMIT` and roll back on error.
+
+## Cases saved online
+
+`engine/saves/` keeps a case in a **place**: a folder, or the releases of a private GitHub
+repository. There a case is a **vault**, twelve random hex digits, holding two kinds of file:
+
+```text
+<place>/                    # a folder; on GitHub, one release per save, tagged case-<vault>-<8 hex>
+  <vault>/
+    <save id>.azs           # a save's record: a plain header (vault, save, time, Azimut's version,
+                            #   the key locked by the password), then, sealed: the case's name, who
+                            #   saved it, the saves it came from, what changed, small previews
+    <pack id>.azp           # files end to end, sealed, 256 MiB at most
+  What these are.txt        # for whoever opens the folder
+```
+
+A save holds the whole case folder, the analyst's own files beside `azimut/` included, minus
+what a bundle leaves out (`bundles.NOT_BUNDLED`) and `exports/` (`scan.NOT_SAVED`). A folder of
+`azimut/` this version has no name for travels too. The database goes as the bundle's cleaned copy
+and `case.json` without its `updated_at`. A symbolic link, or a name Windows or macOS could not
+hold, is refused by name.
+
+Every save lists every file with its size, its SHA-256 and where its bytes stand, whichever save
+sent them, so it is whole by itself and sends only what no earlier one did. Files are hashed once,
+then only stat-ed. A pack's worth of free disk is enough for a case of any size. The record goes
+last: until it is there the save does not exist, and a cut one leaves the place as it was. A
+record names the saves it came from, so two people saving at once leave two and lose none.
+Nothing in a place is ever rewritten.
+
+What this computer knows of it stands in the case, under `.data/saves/` (`engine/saves/link.py`):
+
+```text
+link.json         # the vault, the place, the locked key and the save this case stands on
+<save id>.json    # that save's file list
+<save id>.db      # that save's database: what is left to save is counted from it, asking no place
+records/          # the records read so far, still sealed
+hashes.json       # each file's hash, by path, size and time
+sent.json         # what an interrupted save had sent, so the next one sends the rest
+work/             # files on their way, emptied at each run
+```
+
+Deleting that folder only forgets where the case is saved. A save runs in a thread of its own, one
+at a time per case (`runs.py`), rather than on the job queue, where a long upload would hold every
+thumbnail behind it; it survives no restart, and nothing is sent again until the next press.
+
+A save brought back is always a new case. Its files are written under `<id>.incoming/`, each
+checked against the list, the database goes through the checks of an import, and the folder is
+swapped in as an import's is (`bundles.land`). It follows its saves from then on, unless a case
+here already does or an older save was asked for. A record says the database and case schemas it
+needs: an older save is migrated as it opens, a newer one is refused with the version to update to.
 
 ## Automatic migration of legacy cases
 

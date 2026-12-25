@@ -16,9 +16,9 @@ proofs, notes and exports in one portable case folder.
 
 ## 2. Principles
 
-1. **Local-first.** No account, telemetry or upload. Network access follows a
-   network-dependent action, except for the optional startup version check
-   (GitHub releases, PyPI for the downloaders).
+1. **Local-first.** No account, no telemetry, and no upload but the analyst's own
+   press. Network access follows a network-dependent action, except for the optional
+   startup version check (GitHub releases, PyPI for the downloaders).
 2. **Portable cases.** Files hold media, notes and proofs; per-case SQLite holds
    the graph. A closed case folder is complete and can be copied as-is.
 3. **Focused tools.** One tab performs one task and also works in a promotable
@@ -57,7 +57,7 @@ azimut/        # everything Azimut owns; the rest of the folder is yours
   media/       # source + captured + extracted media; .meta/ holds the sidecars
   proofs/      # exported PNGs; .meta/ holds the specs and pasted images
   exports/     # finished exports and yours to fill
-  .data/       # case.db, the authoritative SQLite graph, and entity photos
+  .data/       # case.db, the authoritative SQLite graph, entity photos, and what this computer last saved online
   .drafts/     # post drafts
   .inspect/    # each file's Inspect work: its frames and their edits
   .collages/   # collage layouts and their previews; the picture one exports is media
@@ -272,6 +272,8 @@ proof for publication.
 | ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, sent and brought in as a file. |
 | ✅ **Who is seen in a proof** | Geo Proof files the people, units and vehicles a proof shows, and a loss it proves counts in the unit's. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
+| ✅ **Save online** | Saves a whole case, locked with its own password, to a folder a drive sends on or to a private GitHub repository, counts what is left to save, and brings a case back on another computer beside the ones there. |
+| ✅ **One case for two or three** | Says who saved what since, and puts two people's work together: what is new comes in alone, and the analyst chooses only where both changed the same thing. |
 
 ---
 
@@ -322,7 +324,6 @@ supplies, since a ridge ends the day well before the flat horizon does.
 | **One sky frame** | Find's skyline, Camera Resection and Sky Clock read in one azimuth and elevation frame, so the sun and moon times the relief hides split the places a matching skyline leaves tied. |
 | **Evidence Locker** | Track SHA-256, timestamps, source and notes; export `evidence.jsonl` under a hash-chained manifest, so any later edit to an exported file is detectable. |
 | **Substack and Medium copy** | Copies a note's public edition as rich text to paste into Substack or Medium, which offer an app no way in. |
-| **Case Sync (Git)** | Push a case to a private or public Git remote, pull it back, and diff two revisions, so two analysts can work the same case. |
 
 Toward v4: archive-on-download and a Wayback CDX snapshot timeline with diff; web-page save
 extension; provenance stamp on exports (short hash, optionally visible) that
@@ -392,7 +393,9 @@ stops making sense.
 
 ## 8. Explicit non-goals
 
-- No cloud, accounts, hosted service, or telemetry.
+- No cloud, accounts, hosted service, or telemetry. One exception, for a place of the
+  analyst's own: a case goes there, sealed, to a folder or a private repository they chose,
+  on their press; Azimut still has no account and runs no server (owner, 2026-12-25).
 - No automated geolocation verdict; Azimut files facts for the analyst.
 - No rebuilding specialized OSINT services; Azimut orchestrates them.
 - No block-evasion scraping. User session cookies are in scope; third-party
@@ -581,6 +584,37 @@ stops making sense.
   out of the backup. What it publishes is public: a Pages site is readable by anyone
   with the address, even from a private repository, which is why only the public edition
   goes.
+  *Save online* (`engine/saves/`) is the third: a whole case goes to a folder the analyst
+  chose, which a drive's own app may send on, or to the releases of a private GitHub
+  repository of theirs, on their press alone; a program asking for it is refused. Everything
+  is sealed on this machine first. A case has one random 256-bit key, wrapped under its
+  password with scrypt (N = 2¹⁷, r = 8, p = 1, 128 MiB); each record and each pack is sealed
+  with AES-256-GCM under a key of its own drawn from it (HKDF-SHA256), a pack in 1 MiB chunks
+  bound to their place in it. The Trash, the exports, the caches, a plugin's folder, the
+  settings and every key stay here. Nothing already in a place is rewritten or deleted, and a
+  case brought back lands beside the others. A folder is found by the names its drive's app
+  gives it on this disk, and one inside the workspace or inside a case is refused.
+  For a repository, calls go to `api.github.com` and `uploads.github.com` over https with the
+  token in the Authorization header; a file comes back from `api.github.com` or from one of four
+  GitHub file hosts (`release-assets`, `objects`, `objects-origin` and `github-releases`, under
+  `githubusercontent.com`), asked without the token, and any other address is refused. Whether
+  the repository is private is asked each time it is opened: a public one is never written to,
+  and said, though its saves can still be brought back. The one thing deleted is an upload of
+  Azimut's own that GitHub kept half way. The token is a fine-grained one limited to that
+  repository (Contents, Read and write), kept apart from the website's in `publishing.json`,
+  out of the backup and never sent back to the browser beyond its last four characters.
+  Accepted risks: whoever reaches the place without the password sees each case's random id,
+  how many files it has there, their sizes and times, when each save was made and with which
+  Azimut, and on GitHub the account behind it; they can delete saves, or take the last ones
+  away so that an older one passes for the latest, which Azimut does not notice; and they can
+  try passwords on their own machine at the cost scrypt sets, so the password (8 characters at
+  least, never written down, lost for good when it is lost) is what protects the case. A new
+  password locks the next saves only, and the case's key stays the same: somebody who knew the
+  old one and still reaches the place is not shut out. This computer keeps that key in
+  `saves.json` beside `settings.json`, 0600 and out of the backup, since the case it opens
+  stands in clear on the same disk. A save can only come from somebody who holds the password,
+  so it is trusted more than a bundle: checked as strictly (names, sizes, hashes, the database),
+  but a followed map layer it carries is read again when switched on.
   *Read the numbers* (Settings › Website › Readers, a site counted by Cloudflare Web
   Analytics) is the one press that asks how many read the site: one GraphQL query to
   `https://api.cloudflare.com/client/v4/graphql`, after, while the site tag is to be found,
@@ -622,7 +656,7 @@ stops making sense.
   of its bytes from the library's own index. Accepted risk: the bytes the browser draws
   with are the analyst's file, which the browser's own font sanitizer reads again.
   Accepted risks recorded here: cleartext keys over
-  localhost, the WordPress application password and the GitHub token readable by anyone
+  localhost, the WordPress application password and the GitHub tokens readable by anyone
   who can read the workspace (as the API keys are), the hash-verified scraper updater,
   the release signing key (each binary trusts one Ed25519 public key for its own
   updates and the private half stays with the maintainer, off GitHub, so a forged update
@@ -711,8 +745,9 @@ stops making sense.
   map's search bar answers from a bundled gazetteer and never reaches out on a
   keystroke; its geocoder layer
   waits for a pause, and a request the one-per-second pace cannot take is dropped
-  rather than queued. Two things reach out on mount and no
-  others. The startup update check: opt-out, and read-only against GitHub's
+  rather than queued. Three things reach out on mount and no
+  others. A look at a case's saves in its repository when that case opens, once the analyst
+  ticked it for that case. The startup update check: opt-out, and read-only against GitHub's
   releases feed plus PyPI's JSON for the two downloaders, both governed by the
   same switch; with a plugin installed, GitHub also answers `packaging/plugins.json`,
   the newest version of the project's own plugins, compared here. With Download new versions automatically ticked (off by default, and
