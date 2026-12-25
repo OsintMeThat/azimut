@@ -1122,21 +1122,30 @@ tree** parents and couples. A case keeps as many walls as wanted: what a card or
 the case's and shows on all of them, where it lies, what is framed and what is folded is that
 wall's own (`lib/wall/spec.js`).
 
-- **It opens on ways to start, each in one press.** A case that already holds somebody offers
-  itself first: its people and units laid out by their ties, with the places, accounts and
-  vehicles tied to them. The others start empty, and an empty wall is one field asking who it is
-  about.
-- **One field finds and adds.** What is on the wall comes first, then what the case holds, then a
-  new card of the kind the words look like (a handle, a plate, coordinates), with the other kinds
-  one press away. Enter takes the first row and leaves the field ready for the next name; with
-  nothing typed it takes nothing. Several lines pasted are several cards. *Somebody unknown* is a
-  person seen and not named yet, drawn with a question mark until the card is renamed.
-- **A tie is pulled out of a card's dot** onto another, or onto the ground, which asks who stands
-  there. The words come from what the case can say of the two, never a verb's slug, and one's own
-  are read for a verb first ("works for" is *is a member of*). Between a thing and a place it asks
-  which it is: *lives there*, *works there*, *based there*, *kept there*, or *seen there*, which
-  needs its day because it says nothing of the day after. Words that no verb takes stay a line of
-  this wall, and say so.
+- **It opens on ways to start, each in one press.** A case that already holds somebody
+  offers itself first: its people and units laid out by their ties, with the places,
+  accounts and vehicles tied to them. The others start empty, and an empty wall is one field
+  asking who it is about. The list of walls counts the cards of every reading.
+- **An open wall shows something.** It opens in a reading that has cards, on its most tied
+  card, with names at 11 px at least; `0` shows all of it. A reload comes back to the wall
+  that was open. One left with nothing on it goes to the Trash.
+- **One field finds and adds.** What is on the wall comes first, then what the case holds,
+  then a new card of the kind the words look like (a handle, a plate, coordinates), with the
+  other kinds one press away. Enter takes the first row and leaves the field ready for the
+  next name; with nothing typed it takes nothing. Several lines pasted are shown as they are
+  read, each of the kind its words look like, those the case holds marked and taken as they
+  are, and the indents kept in the order of battle. *Somebody unknown* is a person seen and
+  not named yet, drawn with a question mark until the card is renamed.
+- **A tie is pulled out of a card's dot** onto another, or onto the ground, which asks who
+  stands there. The words come from what the case can say of the two, never a verb's slug,
+  and one's own are read for a verb first ("works for" is *is a member of*). Between a thing
+  and a place it asks which it is: *lives there*, *works there*, *based there*, *kept
+  there*, or *seen there*, which needs its day because it says nothing of the day after.
+  Words that no verb takes stay a line of this wall, and say so. Words typed for a verb stay
+  on the tie, and its sentence reads by them.
+- **A box that opens has the keyboard, and gives it back.** Enter takes nothing until
+  something is typed or an arrow pressed, then files the words and the day. A press
+  elsewhere keeps what was typed.
 - **A tie is undated unless it has to be dated.** It asks for a day when the case already dates one
   like it, with *By today, start not known* for when nobody knows. The day the wall is read at is
   proposed only when that is not today.
@@ -1144,9 +1153,10 @@ wall's own (`lib/wall/spec.js`).
   sighting. What ended before the day is drawn faint with its years, the last of each kind between
   two cards, unless it holds again. Proposals wait dashed with Keep and Drop. A line that would run
   under somebody else's card goes round it where there is room.
-- **Taking a card off never deletes anybody.** The card, the button and the message all say it
-  stays in the case; the "+4" on what is left brings it back. A tie can be left out of one wall the
-  same way, and the Show menu counts those left out and draws them again.
+- **Taking a card off never deletes anybody.** The card, the button and the message all say
+  it stays in the case; the "+4" on what is left brings it back. A tie can be left out of
+  one wall the same way, and the Show menu counts those left out and draws them again.
+  *Change kind…* is in a card's menu.
 - **Notes and theories are the wall's own.** A theory counts what is drawn for it and against it,
   says when nothing speaks against it yet, and is open, the likeliest so far, or dropped, which
   strikes it and keeps it.
@@ -1156,9 +1166,12 @@ wall's own (`lib/wall/spec.js`).
 - **Two cards of one kind can be one.** *Is the same person* opens the merge the Details use, keeps
   the one with a name and is one step of Undo; *may be the same person* files a possible tie whose
   card can make them one later.
-- **Lay out moves what the app placed, never what a hand did**, unless those are picked or it is
-  asked for them all. Tied cards stand close, the long side lies flat, and what has nothing to do
-  with the rest is set beside it.
+- **Lay out moves what the app placed, never what a hand did**, unless those are picked or
+  it is asked for them all. Tied cards stand close, the long side lies flat, and what has
+  nothing to do with the rest is set beside it. It keeps room for the words of the ties, and
+  when nothing moved it says why and offers *Lay them all out*.
+- **A place says what it is**: its kind, else whose home or base, else its address, then its
+  coordinates.
 - **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
   it says so and can be kept as a new one. Undo covers the facts and the layout alike.
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
