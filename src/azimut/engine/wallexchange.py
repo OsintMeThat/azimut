@@ -67,6 +67,8 @@ CONFIDENCES = ("certain", "probable", "possible", "refuted")
 #: The case's two spellings of how sure one is: a tie's number, a statement's word.
 RATED = {3: "certain", 2: "probable", 1: "possible", -1: "refuted"}
 RATING = {word: number for number, word in RATED.items()}
+#: Checked and eliminated, in both spellings: whoever says so of a tie does not say the tie.
+RULED_OUT = ("refuted", link_engine.REFUTED)
 RELIABILITY = tuple(key for key, _ in entity_engine.RELIABILITY_GRADES)
 CONDITIONS = tuple(key for key, _ in entity_engine.ASSET_CONDITIONS)
 
@@ -115,6 +117,17 @@ def temporal(value: Any) -> str | None:
         return parse_temporal(raw).raw if raw else None
     except TemporalError:
         return None
+
+
+def name_of(value: Any) -> str:
+    """An id from a file, as it can be written again: half a letter is spelled out."""
+    return str(value or "").encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def crowded(data: bytes, most: int = 10_000) -> bool:
+    """Whether a zip lists more files than anything read here has. Counted in its bytes: opening it
+    would build every entry first, and the number it gives of them is its writer's."""
+    return data.count(b"PK\x01\x02") > most
 
 
 def web(value: Any) -> str:
@@ -242,7 +255,7 @@ class Parcel:
             self.left["ties between things that cannot be tied so"] += 1
             return False
         self.ties.append({
-            "type": type_, "from": start, "to": end, "confidence": confidence if confidence in RATED else None,
+            "type": type_, "from": start, "to": end, "confidence": confidence if type(confidence) is int and confidence in RATED else None,
             "nature": self._words(STATED.get(type_), nature, ends[0]), "cites": self._cited(cites),
         })
         return True
@@ -272,8 +285,8 @@ class Parcel:
             "states": states, "value": self._words(entry, value, subject), "when": temporal(when) or "",
             "ends": True if ends is True else None, "when_zone": line(when_zone, 64), "time_role": line(time_role, 20),
             "count": int(whole) if whole is not None and whole == int(whole) else None,
-            "condition": condition if condition in CONDITIONS else "",
-            "confidence": confidence if confidence in CONFIDENCES else "",
+            "condition": condition if isinstance(condition, str) and condition in CONDITIONS else "",
+            "confidence": confidence if isinstance(confidence, str) and confidence in CONFIDENCES else "",
             "method": text(method), "verbatim": text(verbatim),
         }
         attrs = {key: held for key, held in attrs.items() if held not in ("", None)}

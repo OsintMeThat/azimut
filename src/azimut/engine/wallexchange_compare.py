@@ -16,6 +16,7 @@ they answer differently on the day the file speaks of, unless the file also tell
 holds and then says it changed, which is news. A date is another when neither is only a closer
 reading of the other, and a closer one is news too. Two counts of one model on one day clash as
 well: added up, they would count it twice. A sighting never clashes: it speaks of its own moment.
+What one side rules out is no answer: it stands only against the same tie held by the other.
 
 The answer's `digest` stands for all of it. Landing asks for it back, so a case that changed
 meanwhile is compared again rather than written over.
@@ -34,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 from . import echelon, entity_images, statements, wallday, wallscene
 from . import entities as entity_engine
 from . import links as link_engine
-from .wallexchange import PICTURED, RATED, SAID, STATED, ExchangeError, Parcel
+from .wallexchange import PICTURED, RATED, RULED_OUT, SAID, STATED, ExchangeError, Parcel
 from .wallhidden import NEAR_M, NUMBERS, Point, handle_of, metres, point_of
 
 if TYPE_CHECKING:
@@ -144,10 +145,10 @@ def _commands(parcel: Parcel) -> dict[str, set[str]]:
     """The units each unit of the file is under, at any date."""
     over: dict[str, set[str]] = defaultdict(set)
     for tie in parcel.ties:
-        if tie["type"] == link_engine.PART_OF:
+        if tie["type"] == link_engine.PART_OF and tie["confidence"] not in RULED_OUT:
             over[tie["from"]].add(tie["to"])
     for one in parcel.statements:
-        if one["states"] == link_engine.PART_OF and one["joins"]:
+        if one["states"] == link_engine.PART_OF and one["joins"] and one["confidence"] not in RULED_OUT:
             over[one["about"]].add(one["joins"])
     return over
 
@@ -203,9 +204,9 @@ def _above(case: Case, likely: Mapping[str, list[tuple[str, list[str]]]], parcel
         return {}
     reader = wallscene.Reader(case)
     ties = reader.level(units, [link_engine.PART_OF])
-    pairs = [(tie["from"], tie["to"]) for tie in ties if tie["from"] in units]
+    pairs = [(tie["from"], tie["to"]) for tie in ties if tie["from"] in units and wallscene.counts(tie)]
     pairs += [(unit, said.joins[0]) for unit in units for said in reader.stated(unit)
-              if said.states == link_engine.PART_OF and said.about[:1] == [unit] and said.joins]
+              if said.states == link_engine.PART_OF and said.about[:1] == [unit] and said.joins and said.attrs.get("confidence") not in RULED_OUT]
     rows = {row["id"]: row for row in case.entities_by_ids([end for _, end in pairs])}
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for unit, end in pairs:
@@ -507,8 +508,8 @@ def _fact_line(plan_: Plan, said: Said, telling: Mapping[tuple[str, str], list[S
               "sources": [parcel.sources[ident]["label"] or "A source" for ident in one["cites"]]}
     said.text = text
     line = _line(f"fact:{said.at}", "fact", "new", text, states=said.states, needs=needs, when=when, theirs=theirs, choices=["add", "leave"], pick="add")
-    entries = _entries(mine, said, about) if about else []
-    if not entries:
+    every = _entries(mine, said, about) if about else []
+    if not every:
         return line
 
     def matches(entry: Any) -> bool:
@@ -516,6 +517,25 @@ def _fact_line(plan_: Plan, said: Said, telling: Mapping[tuple[str, str], list[S
             return echelon.fold(entry.target) == echelon.fold(named)
         return entry.target == other and (other is not None or said.other is None)
 
+    def beside(held: Any) -> bool:
+        """Whether the two are one statement, so that ruling it out on one side answers the other."""
+        claim = held.claim or {}
+        raw, words = (claim.get("when") or {}).get("raw"), (held.value, one["value"])
+        return (raw is None or one["when"] is None or (_agree(raw, one["when"]) and (held.start is None) == bool(one["ends"]))) \
+            and (named or not all(words) or echelon.fold(words[0]) == echelon.fold(words[1])) \
+            and all((claim.get(key) or None) == (one[key] or None) for key in ("condition", "count"))
+
+    entries, out = ([held for held in every if (held.confidence in RULED_OUT) is ruled] for ruled in (False, True))
+    if one["confidence"] in RULED_OUT:
+        if held := next((held for held in entries if matches(held) and beside(held)), None):
+            clash = _clash(line, plan_, said, held, who, what)
+            return {**clash, "title": f"Whether {text}", "text": "Theirs marks yours as ruled out", "yours": {**clash["yours"], "text": "Yes"},
+                    "theirs": {**theirs, "text": "Ruled out", "confidence": None}}
+        if held := next((held for held in out if matches(held) and beside(held)), None):
+            return _known(line, plan_, said, held)
+        return line
+    if not any(map(matches, entries)) and any(matches(held) and beside(held) for held in out):
+        return {**line, "why": "You ruled this out", "pick": "leave"}
     same = [held for held in entries if matches(held)]
     if said.states == "equipped-with":
         same = [held for held in same if held.claim and (held.claim["condition"] or None) == (one["condition"] or None)
@@ -558,7 +578,8 @@ def _fact_line(plan_: Plan, said: Said, telling: Mapping[tuple[str, str], list[S
     at = _held_on(mine, said.states, str(about), day if day is not None else 10**7, kind)
     if at is None:
         return line
-    earlier = [plan_.matches[one_.other].ours if one_.other else None for one_ in telling[(said.states, said.about)] if one_ is not said]
+    earlier = [plan_.matches[one_.other].ours if one_.other else None for one_ in telling[(said.states, said.about)]
+               if one_ is not said and one_.one["confidence"] not in RULED_OUT]
     if at["target"] is not None and at["target"] in earlier:
         return {**line, "why": "They have what you hold, then this change"}
     held = next((held for held in entries if (held.statement, held.link) == (at["statement"], at["link"])), None)
@@ -591,12 +612,12 @@ def _held_on(mine: Mine, states: str, about: str, day: int, kind: str | None) ->
 
 
 def _entries(mine: Mine, said: Said, about: str) -> list[Any]:
-    """What the case holds of the same kind about the same thing, less what it ruled out."""
+    """What the case holds of the same kind about the same thing, what it ruled out included."""
     key = (said.states, about)
     if said.stated:
-        return [entry for entry in (*mine.facts.said.get(key, ()), *mine.facts.base.get(key, ())) if entry.confidence != -1]
+        return [*mine.facts.said.get(key, ()), *mine.facts.base.get(key, ())]
     spec = link_engine.relation_type(said.states)
-    return [wallday._Entry(link["to"] if link["from"] == about else link["from"], None, None, 0, link=link["id"]) for link in mine.plain[(said.states, about)]
+    return [wallday._Entry(link["to"] if link["from"] == about else link["from"], None, None, link["confidence"] or 0, link=link["id"]) for link in mine.plain[(said.states, about)]
             if link["from"] == about or (spec is not None and spec.symmetric)]
 
 
@@ -621,11 +642,13 @@ def _clash(line: dict[str, Any], plan_: Plan, said: Said, held: Any, who: str, w
     target = plan_.mine.rows.get(held.target or "")
     theirs = wallday.day_of(((line["when"] or {})).get("start"))
     plan_.against[line["id"]] = {"statement": held.statement, "link": held.link, "target": held.target, "start": held.start,
-                                 "theirs": theirs, "same": held.target is not None and held.target == (plan_.matches[said.other].ours if said.other else None)}
+                                 "theirs": theirs, "same": said.one["confidence"] in RULED_OUT or held.target is not None and held.target == (plan_.matches[said.other].ours if said.other else None)}
     entry = statements.statement_type(said.states)
     named = (claim.get("value") if entry and entry.target == "value" else "") or (target["label"] if target else "")
+    # only a statement can stand beside the one it contradicts
+    choices = ["mine", "theirs", "both"] if said.stated else ["mine", "theirs"]
     return {
-        **line, "state": "clash", "title": _question(said, who, what), "choices": ["mine", "theirs", "both"], "pick": None,
+        **line, "state": "clash", "title": _question(said, who, what), "choices": choices, "pick": None,
         "yours": {"text": _answer(said.states, named, claim or {"value": held.value, "count": None}), "when": claim.get("when"),
                   "confidence": RATED.get(held.confidence), "sources": plan_.mine.cites.get(held.statement or "", [])},
     }

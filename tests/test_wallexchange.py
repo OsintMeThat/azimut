@@ -9,13 +9,16 @@ import hashlib
 import io
 import json
 import re
+import sqlite3
+import threading
 import zipfile
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from azimut.engine import wallday, wallexchange, wallexchange_file, wallscene
+from azimut.engine import entity_images, wallday, wallexchange, wallexchange_file, wallscene
+from azimut.engine import links as link_engine
 from azimut.engine import wallexchange_compare as compare
 from azimut.engine.wallexchange import ExchangeError, Parcel
 from azimut.engine.wallexchange_keep import Keep
@@ -750,6 +753,48 @@ def test_a_picture_that_is_none_is_left_out():
     assert list(parcel.things) == ["a"] and not parcel.pictures
 
 
+def _broken(**change) -> bytes:
+    body = {"entities": [{"id": "a", "type": "person", "label": "Oona Velt"}, {"id": "b", "type": "organization", "label": "Kessar Group"}],
+            "ties": [{"type": "member-of", "from": "a", "to": "b"}],
+            "statements": [{"id": "x", "states": "member-of", "about": "a", "joins": "b", "when": "2026"}]}
+    for key, values in change.items():
+        body[key][0].update(values)
+    return _file(body)
+
+
+@pytest.mark.parametrize(("data", "filename"), [
+    (_broken(ties={"confidence": [3]}), "a.azimut-wall"), (_broken(ties={"confidence": {"3": 1}}), "a.azimut-wall"),
+    (_broken(statements={"confidence": ["certain"], "condition": {"lost": 1}, "count": [2], "value": [1], "ends": [1], "when": {"a": 1}}), "a.azimut-wall"),
+    (_broken(entities={"id": "\ud800"}, ties={"from": "\ud800"}, statements={"about": "\ud800"}), "a.azimut-wall"),
+    (b'{"id":"\\ud800","schema":"Person","properties":{"name":["Oona Velt"]}}', "a.ftm.json"),
+    (("0 HEAD\n0 @I1@ INDI\n1 NAME Oona /Velt/\n1 BIRT\n2 DATE " + "BET 1900 AND " * 3000 + "1901\n0 TRLR\n").encode(), "a.ged"),
+])
+def test_a_field_that_is_not_what_it_should_be_loses_nothing_else(south, data, filename):
+    plan = south.plan(data, filename=filename)
+    assert line(plan, "Oona Velt", kind="thing")["state"] == "new"
+    south.bring(data, plan, filename=filename)
+    assert south.labels()["person"] == ["Oona Velt"]
+
+
+def test_a_picture_two_cards_share_is_drawn_once(monkeypatch):
+    face = _jpeg()
+    name = f"pictures/{hashlib.sha256(face).hexdigest()}.webp"
+    drawn = []
+    real = wallexchange_file.redrawn
+    monkeypatch.setattr(wallexchange_file, "redrawn", lambda data: drawn.append(1) or real(data))
+    parcel = wallexchange_file.read(_file({"entities": [{"id": str(n), "type": "person", "label": f"Person {n}", "picture": name} for n in range(40)]}, files={name: face}))
+    assert len(parcel.pictures) == 40 and len(drawn) == 1
+
+
+def test_a_zip_that_lists_files_without_end_is_refused_before_it_is_opened(south, monkeypatch):
+    data = b"PK\x03\x04" + b"PK\x01\x02" * 10_001
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *args: 1 / 0)
+    with pytest.raises(ExchangeError, match="larger than a wall can be"):
+        wallexchange_file.read(data)
+    answer = south.client.post(f"/api/cases/{south.id}/walls/bring/plan", files={"file": ("a.xlsx", data)}, data={"asked": "{}"})
+    assert answer.status_code == 413 and "more parts" in answer.json()["detail"]
+
+
 def test_a_file_too_large_is_refused_before_it_is_read(south):
     answer = south.client.post(f"/api/cases/{south.id}/walls/bring/plan", files={"file": ("a", b"x")},
                                headers={"content-length": str(500 * 1024 * 1024)})
@@ -924,6 +969,106 @@ def test_the_same_tie_told_otherwise_is_news_and_not_a_disagreement(north, south
     assert line(plan, "is a member of")["why"] == "You have it as “driver”"
     assert line(plan, "is led by")["why"] == "A closer date than yours"
     assert not [one for one in plan["lines"] if one["state"] == "clash"]
+
+
+def _companies(client, name: str, *said: tuple[str, str | None, bool]) -> Desk:
+    """A company, two battalions, and which it is said to be part of: since when, and whether that is ruled out."""
+    desk = Desk(client, name)
+    for label in ("9th Company", "1st Battalion", "2nd Battalion"):
+        desk.add("organization", label)
+    for above, when, out in said:
+        if when:
+            desk.say("part-of", "9th Company", joins=above, when=when, **({"confidence": "refuted"} if out else {}))
+        else:
+            link = desk.tie("9th Company", "part-of", above)
+            desk.case.update_link(link, {"confidence": -1 if out else 2})
+    desk.name = desk.wall("Companies", {"people": {"cards": {ident: {"x": 0, "y": 0} for ident in desk.ids.values()}}})
+    return desk
+
+
+def _over_the_company(desk: Desk) -> str | None:
+    """The battalion the case puts it under in the spring."""
+    facts = wallday.read_facts(desk.scene(members=list(desk.ids.values())))
+    held = wallday.held_at(facts, "part-of", desk.ids["9th Company"], wallday.day_of("2026-04-01"))
+    return next((label for label, ident in desk.ids.items() if held and ident == held["target"]), None)
+
+
+@pytest.mark.parametrize("ours", ["2026-01", None])
+@pytest.mark.parametrize("theirs", ["2026-01", None])
+def test_what_a_file_rules_out_is_set_against_the_same_tie(client, ours, theirs):
+    data = (sender := _companies(client, "Sender", ("1st Battalion", theirs, True))).send(sender.name)
+    reader = _companies(client, "Reader", ("1st Battalion", ours, False))
+    plan, before = reader.plan(data), _state(reader)
+    clash = line(plan, "Whether 9th Company is part of 1st Battalion", state="clash")
+    assert (clash["yours"]["text"], clash["theirs"]["text"], clash["choices"]) == ("Yes", "Ruled out", ["mine", "theirs", "both"])
+    for pick, over in (("mine", "1st Battalion"), ("both", "1st Battalion"), ("theirs", None)):
+        answer = reader.bring(data, reader.plan(data), choices={clash["id"]: pick})
+        assert _over_the_company(reader) == over, pick
+        reader.post("walls/bring/undo", {"receipt": answer["receipt"]})
+        assert _state(reader) == before
+
+
+@pytest.mark.parametrize("ours", ["2026-01", None])
+@pytest.mark.parametrize("theirs", ["2026-01", None])
+def test_what_a_file_rules_out_says_nothing_against_another_tie(client, ours, theirs):
+    data = (sender := _companies(client, "Sender", ("1st Battalion", theirs, True))).send(sender.name)
+    reader = _companies(client, "Reader", ("2nd Battalion", ours, False))
+    plan = reader.plan(data)
+    told = line(plan, "9th Company is part of 1st Battalion")
+    assert (told["state"], told["pick"], told["theirs"]["confidence"]) == ("new", "add", "refuted")
+    assert line(plan, "9th Company", kind="thing")["why"] == "Same name"  # nor is it another command
+    reader.bring(data, plan)
+    assert _over_the_company(reader) == "2nd Battalion"
+    assert set(states(reader.plan(data))) == {"same"}  # and ruled out on both sides is one finding
+
+
+def test_a_change_that_rules_out_what_came_before_is_a_disagreement(client):
+    data = (sender := _companies(client, "Sender", ("1st Battalion", "2026-01", True), ("2nd Battalion", "2026-02", False))).send(sender.name)
+    reader = _companies(client, "Reader", ("1st Battalion", "2026-01", False))
+    same = {"matches": {sender.ids["9th Company"]: reader.ids["9th Company"]}}
+    plan, before = reader.plan(data, **same), _state(reader)
+    clashes = [one["id"] for one in plan["lines"] if one["state"] == "clash"]
+    assert len(clashes) == 2  # they do not say it was under the first and then moved
+    answer = reader.bring(data, plan, choices=dict.fromkeys(clashes, "theirs"), **same)
+    assert _over_the_company(reader) == "2nd Battalion"
+    reader.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(reader) == before
+
+
+@pytest.mark.parametrize("ours", ["2026-01", None])
+def test_what_the_case_ruled_out_is_not_brought_back_unasked(client, ours):
+    data = (sender := _companies(client, "Sender", ("1st Battalion", "2026-01", False))).send(sender.name)
+    told = line(_companies(client, "Reader", ("1st Battalion", ours, True)).plan(data), "9th Company is part of 1st Battalion")
+    assert (told["state"], told["why"], told["pick"]) == ("new", "You ruled this out", "leave")
+
+
+@pytest.mark.parametrize("out", [True, False])
+def test_a_tie_no_statement_says_is_ruled_out_the_same_way(client, out):
+    """A vehicle of a model: one side ruled it out, the other holds it."""
+    desks = []
+    for name, confidence in (("Sender", -1 if out else 3), ("Reader", 2 if out else -1)):
+        desk = Desk(client, name)
+        desk.add("vehicle", "The grey car", plate="AB-123-CD")
+        desk.add("equipment-type", "Lada Niva")
+        desk.link = desk.tie("The grey car", "instance-of", "Lada Niva")
+        desk.case.update_link(desk.link, {"confidence": confidence})
+        desks.append(desk)
+    sender, reader = desks
+    data = sender.send(sender.wall("Cars", {"people": {"cards": {ident: {"x": 0, "y": 0} for ident in sender.ids.values()}}}), keep={"identifiers": False})
+    plan, before = reader.plan(data), _state(reader)
+    told = next(one for one in plan["lines"] if one["kind"] == "fact")
+    assert (told["state"], told["choices"], told["pick"]) == (("clash", ["mine", "theirs"], None) if out else ("new", ["add", "leave"], "leave"))
+    answer = reader.bring(data, plan, choices={told["id"]: "theirs" if out else "add"})
+    assert reader.case.get_link(reader.link)["confidence"] == (-1 if out else 3)
+    reader.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(reader) == before
+
+
+def test_a_unit_whose_command_is_ruled_out_stands_by_itself(south):
+    data = b"Name,Part of,How sure\n9th Company,1st Battalion,Ruled out\n8th Company,1st Battalion,\n"
+    answer = south.bring(data, south.plan(data, filename="a.csv"), filename="a.csv")
+    label = {row["id"]: row["label"] for row in south.case.list_entities()}
+    assert {label[ident] for ident in answer["layout"]["roots"]} == {"9th Company", "1st Battalion"}
 
 
 def test_a_line_left_out_takes_its_ties_with_it(north, south):
@@ -1115,6 +1260,95 @@ def test_one_press_takes_it_back_and_one_brings_it_again(north, south):
     assert _state(south) == after and len(south.case.entity_images(south.ids["Oren Falk"])) == 1
     south.post("walls/bring/undo", {"receipt": again["receipt"]})
     assert _state(south) == before
+
+
+def test_a_file_with_nothing_new_changes_nothing(south):
+    for label in ("9th Company", "1st Battalion", "2nd Battalion"):
+        south.add("organization", label)
+    south.say("part-of", "9th Company", joins="1st Battalion", when="2026-01-01")
+    south.say("part-of", "9th Company", joins="2nd Battalion", when="2026-02-01")
+    body = {"entities": [{"id": ident, "type": "organization", "label": label} for ident, label in (("u", "9th Company"), ("a", "1st Battalion"), ("b", "2nd Battalion"))],
+            "statements": [{"id": "x1", "states": "part-of", "about": "u", "joins": "a", "when": "2026-01-01"},
+                           {"id": "x2", "states": "part-of", "about": "u", "joins": "b", "when": "2026-02-01", "contradicts": ["x1"]}]}
+    before = _state(south)
+    plan = south.plan(_file(body))
+    assert set(states(plan)) == {"same"}
+    answer = south.bring(_file(body), plan)
+    assert _state(south) == before and not answer["receipt"]["made"]
+    # with one end of its own the quarrel comes, and goes with it
+    body["statements"][1]["when"] = "2026-03-01"
+    plan = south.plan(_file(body))
+    answer = south.bring(_file(body), plan, choices={one["id"]: "both" for one in plan["lines"] if one["state"] == "clash"})
+    assert "contradicts" in {link[1] for link in _state(south)[1]}
+    south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(south) == before
+
+
+def test_a_name_told_with_its_end_stays_a_claim_the_case_can_change(south):
+    south.add("organization", "9th Company")
+    ours = south.say("named", "9th Company", value="Guards")
+    data = _file({"entities": [{"id": "u", "type": "organization", "label": "9th Company"}],
+                  "statements": [{"id": "x", "states": "named", "about": "u", "value": "Guards", "when": "2020/2024"}]})
+    before = _state(south)
+    answer = south.bring(data, south.plan(data))
+    held = south.case.get_entity(ours)
+    assert held["attrs"]["when"] == "2020/2024" and not held["attrs"].get("ends")
+    south._ok(south.client.patch(f"/api/cases/{south.id}/timeline/claims/{ours}", json={
+        "statement": held["label"], "states": "named", "about": [south.ids["9th Company"]], "value": "Guards", "when": "2020/2025"}))
+    south._ok(south.client.patch(f"/api/cases/{south.id}/timeline/claims/{ours}", json={
+        "statement": held["label"], "states": "named", "about": [south.ids["9th Company"]], "value": "Guards", "when": "2020/2024"}))
+    south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(south) == before
+
+
+def _full(*_args, **_more):
+    raise sqlite3.OperationalError("database or disk is full")
+
+
+def test_what_fails_after_the_facts_are_in_still_leaves_an_undo(north, south, monkeypatch):
+    photo = north._ok(north.client.post(f"/api/cases/{north.id}/media/upload", files={"file": ("door.jpg", _jpeg(), "image/jpeg")}))["entity"]["id"]
+    north.ids["door"] = photo
+    north.tie("Radko Vescar", "appears-in", "door")
+    for name in ("Radko Vescar", "Oren Falk"):
+        north._ok(north.client.post(f"/api/cases/{north.id}/entities/{north.ids[name]}/images/upload", files={"file": ("face.jpg", _jpeg(), "image/jpeg")}))
+    cards = {north.ids[name]: {"x": 0, "y": 0} for name in ("Radko Vescar", "Oren Falk", "door")}
+    data = north.send(north.wall("With a photo", {"people": {"cards": cards}}))
+    before = _state(south)
+    with monkeypatch.context() as patch:
+        patch.setattr(entity_images, "import_photo", _full)
+        patch.setattr(link_engine, "add_relation", lambda case, start, end, type_, **more: _full())
+        answer = south.bring(data, south.plan(data))
+    assert {(one["what"], one["count"]) for one in answer["skipped"]} == {("pictures that could not be written", 2), ("ties of pictures that could not be written", 1)}
+    assert south.labels()["person"] == ["Oren Falk", "Radko Vescar"] and answer["counts"] == {"things": 3, "facts": 1, "matched": 0}
+    back = south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(south) == before and back["kept"] == 0
+
+
+def test_the_case_is_not_held_while_its_pictures_are_drawn(north, south, monkeypatch):
+    """1,500 of them took a minute, and nothing else could be read or written meanwhile."""
+    south.add("person", "Oren Falk")
+    for name in ("Radko Vescar", "Oren Falk"):
+        north._ok(north.client.post(f"/api/cases/{north.id}/entities/{north.ids[name]}/images/upload", files={"file": ("face.jpg", _jpeg(), "image/jpeg")}))
+    data, lock, free = north.send(north.name), south.case.lock, []
+    drawn = entity_images._read_photo
+
+    def draw(source):
+        def ask() -> None:
+            if lock.acquire(timeout=2):
+                lock.release()
+                free.append(True)
+        other = threading.Thread(target=ask)
+        other.start()
+        other.join()
+        return drawn(source)
+
+    monkeypatch.setattr(entity_images, "_read_photo", draw)
+    answer = south.bring(data, south.plan(data))
+    assert len(free) == 2 and not answer["skipped"]
+    back = south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    south._ok(south.client.post(f"/api/cases/{south.id}/walls/bring/redo", files={"file": ("w.azimut-wall", data)},
+                                data={"asked": json.dumps({"receipt": answer["receipt"], "trash": back["trash"], "links": back["links"]})}))
+    assert len(free) == 3
 
 
 def test_taking_it_back_leaves_what_was_changed_since(north, south):

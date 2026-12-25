@@ -10,6 +10,7 @@ of it is transparent: a crest has no ground of its own, and stands on the wall's
 from __future__ import annotations
 
 import uuid
+from io import BytesIO
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -92,17 +93,27 @@ def _suffix(photo: Image.Image) -> str:
     return ".webp" if photo.mode == "RGBA" else ".jpg"
 
 
-def _write_photo(photo: Image.Image, photo_path: Path, thumb_path: Path) -> None:
-    """The photo and its small copy, both or neither."""
+def _drawn(photo: Image.Image) -> tuple[bytes, bytes]:
+    """The photo and its small copy as they are written."""
     thumb = photo.copy()
     thumb.thumbnail((THUMB_MAX, THUMB_MAX), Image.Resampling.LANCZOS)
+    out = []
+    for picture, quality in ((photo, 90), (thumb, 82)):
+        held = BytesIO()
+        if picture.mode == "RGBA":
+            picture.save(held, "WEBP", quality=quality)
+        else:
+            picture.save(held, "JPEG", quality=quality, optimize=True)
+        out.append(held.getvalue())
+    return out[0], out[1]
+
+
+def _write_photo(drawn: tuple[bytes, bytes], photo_path: Path, thumb_path: Path) -> None:
+    """The photo and its small copy, both or neither."""
     tmps = [path.with_name(f".{uuid.uuid4().hex}.tmp{path.suffix}") for path in (photo_path, thumb_path)]
     try:
-        for picture, tmp, quality in ((photo, tmps[0], 90), (thumb, tmps[1], 82)):
-            if picture.mode == "RGBA":
-                picture.save(tmp, "WEBP", quality=quality)
-            else:
-                picture.save(tmp, "JPEG", quality=quality, optimize=True)
+        for data, tmp in zip(drawn, tmps):
+            tmp.write_bytes(data)
         for tmp, path in zip(tmps, (photo_path, thumb_path)):
             _replace_with_retry(tmp, path)
     except BaseException as exc:
@@ -119,10 +130,13 @@ def import_photo(
     source: BinaryIO,
     filename: str | None,
 ) -> dict[str, Any]:
-    """Store a bounded private photo without creating a Media entity or row."""
+    """Store a bounded private photo without creating a Media entity or row. It is drawn before
+    the case is held, so that a hundred of them do not stop everything else."""
+    _target(case, entity_id)
+    photo = _read_photo(source)
+    drawn = _drawn(photo)
     with case.lock:
         _target(case, entity_id)
-        photo = _read_photo(source)
         image_id = _new_id("i")
         photo_rel = layout.entity_image_rel(image_id, _suffix(photo))
         thumb_rel = layout.entity_image_thumb_rel(image_id, _suffix(photo))
@@ -130,7 +144,7 @@ def import_photo(
         ensure_dir(layout.entity_image_thumbs(case.path))
         photo_path = case.resolve_inside(photo_rel)
         thumb_path = case.resolve_inside(thumb_rel)
-        _write_photo(photo, photo_path, thumb_path)
+        _write_photo(drawn, photo_path, thumb_path)
         try:
             case.add_entity_image_file(
                 entity_id, image_id, photo_rel, thumb_rel, _title(filename)

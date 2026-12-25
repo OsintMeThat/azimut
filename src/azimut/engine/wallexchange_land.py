@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from ..workspace import CaseError
 from . import echelon, entity_images, media, satellite, statements, trash, wallscene
 from . import links as link_engine
-from .wallexchange import PICTURED, RATED, RATING, SAID, WITNESS, ExchangeError, Parcel, temporal
+from .wallexchange import PICTURED, RATED, RATING, RULED_OUT, SAID, WITNESS, ExchangeError, Parcel, temporal
 from .wallexchange_compare import Plan, Said, noted, plan
 from .walls import MAX_ROOTS
 
@@ -197,22 +197,20 @@ class _Landing:
             told = f"{noted(row['type'], key, other)} {said}."
             self._patch(entity_id, "notes", before, f"{before}\n{told}" if before else told)
 
+    def _kept(self, pictured: bool) -> list[tuple[str, Said, str]]:
+        """The ties and statements to write, those of a photo card or the others."""
+        return [(at, said, pick) for at, said in self.plan.said.items() if (pick := self.pick.get(f"fact:{at}")) in ("add", "theirs", "both")
+                and any(self.parcel.things[end]["type"] in PICTURED for end in (said.about, said.other) if end) == pictured]
+
     def facts(self, pictured: bool) -> None:
         """The ties and statements, those of a photo card once the photo is filed."""
-        for at, said in self.plan.said.items():
-            ends = [end for end in (said.about, said.other) if end]
-            if any(self.parcel.things[end]["type"] in PICTURED for end in ends) != pictured:
-                continue
-            line = f"fact:{at}"
-            pick = self.pick.get(line)
-            if pick not in ("add", "theirs", "both"):
-                continue
-            if not all(end in self.ids for end in ends):
+        for at, said, pick in self._kept(pictured):
+            if not all(end in self.ids for end in (said.about, said.other) if end):
                 self.skipped["ties to something left out"] += 1
             elif at in self.closed:
                 self.skipped["ties that would make somebody their own ancestor"] += 1
             else:
-                self._fact(said, pick, self.plan.against.get(line))
+                self._fact(said, pick, self.plan.against.get(f"fact:{at}"))
 
     def _fact(self, said: Said, pick: str, against: Mapping[str, Any] | None) -> None:
         about, other, one = self.ids[said.about], self.ids[said.other] if said.other else None, said.one
@@ -221,7 +219,7 @@ class _Landing:
             return
         if not said.stated:
             assert other is not None  # a verb with no statement of its own always has two ends
-            self._tie(said.states, about, other, one["confidence"])
+            self._tie(said.states, about, other, one["confidence"], against)
             return
         entry = statements.statement_type(said.states)
         assert entry is not None
@@ -242,9 +240,13 @@ class _Landing:
                 self._patch(ours, "confidence", self.plan.mine.facts.claims[ours].get("confidence"), "refuted")
                 self._against(claim, ours)
             else:
-                before = (self.case.get_link(against["link"]) or {}).get("confidence")
-                self.case.update_link(against["link"], {"confidence": link_engine.REFUTED})
-                self.rated[against["link"]]["confidence"] = [before, link_engine.REFUTED]
+                self._rate(against["link"], link_engine.REFUTED)
+
+    def _rate(self, link: str, sure: int | None) -> None:
+        """How sure a tie of the case is, changed: twice in one landing, it still goes back to the first."""
+        before = self.rated[link].get("confidence", [(self.case.get_link(link) or {}).get("confidence")])[0]
+        self.case.update_link(link, {"confidence": sure})
+        self.rated[link]["confidence"] = [before, sure]
 
     def _stopped(self, said: Said, about: str, other: str | None) -> None:
         """Theirs says when it ended and the case's own does not: without that day the case's
@@ -261,9 +263,11 @@ class _Landing:
                                 (entry.target, other), one["cites"])
                 continue
             raw = (held.claim["when"] or {}).get("raw")
-            if raw is None:
+            if raw is None and entry.stopped:
                 self._patch(held.statement, "ends", None, True)
                 self._patch(held.statement, "when", None, end)
+            elif raw is None:  # a name has no word for the day it stopped: theirs says from when as well
+                self._patch(held.statement, "when", None, one["when"])
             elif closed := temporal(f"{raw}/{end}"):
                 self._patch(held.statement, "when", raw, closed)
 
@@ -277,8 +281,11 @@ class _Landing:
         return self._claim(statements.sentence(attrs, {"about": [rows[about]], entry.target: [rows[target]]}),
                            attrs, about, (entry.target, target), theirs=False)
 
-    def _tie(self, type_: str, start: str, end: str, confidence: Any) -> None:
+    def _tie(self, type_: str, start: str, end: str, confidence: Any, against: Mapping[str, Any] | None) -> None:
         """A tie no statement says: what a photo shows, what stands where."""
+        if against is not None:  # they ruled out what the case holds
+            self._rate(against["link"], link_engine.REFUTED)
+            return
         try:
             link = link_engine.add_relation(self.case, start, end, type_, by=BY)
         except CaseError:
@@ -287,6 +294,8 @@ class _Landing:
         had = self.plan.mine.links.get(link["id"])
         if had == "suggested":  # a program had proposed it, and the file bears it out
             self.rated[link["id"]]["status"] = [had, "confirmed"]
+        if had == "confirmed" and link.get("confidence") in RULED_OUT and confidence not in RULED_OUT:
+            self._rate(link["id"], RATING.get(confidence))
         if had is not None or link["id"] in self.links:
             return
         self.links[link["id"]] = None
@@ -294,15 +303,19 @@ class _Landing:
             self.case.update_link(link["id"], {"confidence": sure})
 
     def disputes(self) -> None:
-        """What the file's own statements contradict among themselves, the case's words for them included."""
+        """What the file's own statements contradict among themselves, the case's words for them
+        included. Two the case already held stay as they were: an undo would not find that line."""
+        made = set(self.made)
         for one in self.parcel.statements:
             for other in one["contradicts"]:
                 pair = self.said.get(one["id"]), self.said.get(other)
-                if pair[0] and pair[1] and pair[0] != pair[1]:
+                if pair[0] and pair[1] and pair[0] != pair[1] and not made.isdisjoint(pair):
                     self._against(pair[0], pair[1])
 
     def pictures(self) -> None:
-        """The pictures, once the rest stands: one that cannot be written is counted, and loses nothing else."""
+        """The pictures, once the rest stands: one that cannot be written is counted, and loses
+        nothing else. The case is not held: drawing 1,500 of them takes a minute."""
+        made = set(self.made)
         for ident, data in self.parcel.pictures.items():
             thing, new = self.parcel.things[ident], ident not in self.ids
             if self.pick.get(f"thing:{ident}") != "add":
@@ -312,21 +325,31 @@ class _Landing:
                     source = {"type": "upload", "original_name": thing["label"]}
                     self.ids[ident] = media.import_rendered_bytes(self.case, data, thing["label"], ".webp", source, by=BY)["entity"]["id"]
                     self.made.append(self.ids[ident])
-                elif thing["type"] not in PICTURED and (self.ids[ident] in self.made or "picture" in (self.adds.get(ident) or {})):
-                    self._photo(self.ids[ident], ident)
-            except (CaseError, OSError):
+                elif thing["type"] not in PICTURED and entity_images.supports(thing["type"]) \
+                        and (self.ids[ident] in made or "picture" in (self.adds.get(ident) or {})):
+                    images = entity_images.import_photo(self.case, self.ids[ident], BytesIO(data), thing["label"])["images"]
+                    if self.ids[ident] not in made:
+                        self.images.append([self.ids[ident], images[-1]["id"], ident])
+            except Exception:  # whatever it is, the facts are in, and only the receipt takes them back
                 self.skipped["pictures that could not be written"] += 1
 
-    def _photo(self, entity_id: str, ident: str) -> None:
-        if not entity_images.supports(self.parcel.things[ident]["type"]):
-            return
-        images = entity_images.import_photo(self.case, entity_id, BytesIO(self.parcel.pictures[ident]), self.parcel.things[ident]["label"])
-        if entity_id not in self.made:
-            self.images.append([entity_id, images["images"][-1]["id"], ident])
+    def pictured(self) -> dict[str, Any]:
+        """The ties of the pictures, and the receipt of the whole: without them where they cannot be written."""
+        stood, stated, source = self.receipt(), self.stated, self.source
+        if not any(thing["type"] in PICTURED for thing in self.parcel.things.values()):
+            return stood
+        try:
+            with self.case.lock, self.case.batch():
+                self.facts(pictured=True)
+        except Exception:  # as above
+            self.skipped["ties of pictures that could not be written"] += len(self._kept(pictured=True))
+            self.stated, self.source = stated, source
+            return stood
+        return self.receipt()
 
     def receipt(self) -> dict[str, Any]:
-        return {"made": self.made, "links": list(self.links), "fields": {ident: held for ident, held in self.fields.items() if held},
-                "rated": dict(self.rated), "images": self.images}
+        return {"made": list(self.made), "links": list(self.links), "fields": {ident: dict(held) for ident, held in self.fields.items() if held},
+                "rated": {ident: dict(held) for ident, held in self.rated.items() if held}, "images": list(self.images)}
 
 
 def _starts(day: int | None) -> float:
@@ -342,7 +365,7 @@ def _closed(case: Case, held: Plan, pick: Mapping[str, Any]) -> set[str]:
     """
     ends = {ident: one.ours or f"new:{ident}" for ident, one in held.matches.items()}
     mine = [(at, ends[said.about], ends[str(said.other)]) for at, said in held.said.items()
-            if said.states == _PARENT and said.one["confidence"] != "refuted" and pick.get(f"fact:{at}") in ("add", "theirs", "both")]
+            if said.states == _PARENT and said.one["confidence"] not in RULED_OUT and pick.get(f"fact:{at}") in ("add", "theirs", "both")]
     edges = {(start, end) for _, start, end in mine}
     reader, asked = wallscene.Reader(case), set()
     frontier = {end for pair in edges for end in pair if not end.startswith("new:")}
@@ -351,7 +374,7 @@ def _closed(case: Case, held: Plan, pick: Mapping[str, Any]) -> set[str]:
         ties = reader.level(frontier, [_PARENT])
         below = {(tie["from"], tie["to"]) for tie in ties if tie["from"] in frontier and wallscene.counts(tie)}
         below |= {(one.about[0], one.joins[0]) for ident in frontier for one in reader.stated(ident)
-                  if one.states == _PARENT and one.about[:1] == [ident] and one.joins and one.attrs.get("confidence") != "refuted"}
+                  if one.states == _PARENT and one.about[:1] == [ident] and one.joins and one.attrs.get("confidence") not in RULED_OUT}
         edges |= below
         frontier = {child for _, child in below} - asked
     for one, two in ((0, 1), (1, 0)):
@@ -366,7 +389,8 @@ def _closed(case: Case, held: Plan, pick: Mapping[str, Any]) -> set[str]:
 
 def land(case: Case, parcel: Parcel, *, matches: Mapping[str, str | None], choices: Mapping[str, str], digest: str,
          sha: str, year: str) -> dict[str, Any]:
-    """Write the lines kept, in one transaction, then the pictures."""
+    """Write the lines kept, in one transaction, then the pictures. Once the first is written the
+    receipt always comes back: without it nothing could be undone."""
     with case.lock:
         held = plan(case, parcel, matches)
         if held.digest != digest:
@@ -380,14 +404,12 @@ def land(case: Case, parcel: Parcel, *, matches: Mapping[str, str | None], choic
             landing.fields_said()
             landing.facts(pictured=False)
             landing.disputes()
-        landing.pictures()
-        if any(thing["type"] in PICTURED for thing in parcel.things.values()):
-            with case.batch():
-                landing.facts(pictured=True)
-    made = set(landing.made)
+    landing.pictures()
+    receipt = landing.pictured()
+    made = set(receipt["made"])
     return {
-        "source": landing.source or None, "layout": layout_of(landing), "receipt": landing.receipt(),
-        "counts": {"things": sum(1 for ident, one in landing.ids.items() if one in made), "facts": landing.stated + len(landing.links),
+        "source": landing.source or None, "layout": layout_of(landing), "receipt": receipt,
+        "counts": {"things": sum(1 for ident, one in landing.ids.items() if one in made), "facts": landing.stated + len(receipt["links"]),
                    "matched": sum(1 for one in held.matches.values() if one.ours)},
         "skipped": [{"what": what, "count": count} for what, count in landing.skipped.most_common()],
     }
@@ -414,9 +436,9 @@ def layout_of(landing: _Landing) -> dict[str, Any]:
     if parcel.spec is not None:
         return _their_layout(parcel, ids)
     units = [ident for ident, thing in parcel.things.items() if ident in ids and thing["type"] == "organization"]
-    under = {one["about"] for one in parcel.statements if one["states"] == _PART_OF and one["joins"] in ids}
-    under |= {tie["from"] for tie in parcel.ties if tie["type"] == _PART_OF and tie["to"] in ids}
-    over = {one["joins"] for one in parcel.statements if one["states"] == _PART_OF} | {tie["to"] for tie in parcel.ties if tie["type"] == _PART_OF}
+    commands = [(one["about"], one["joins"]) for one in parcel.statements if one["states"] == _PART_OF and one["confidence"] not in RULED_OUT]
+    commands += [(tie["from"], tie["to"]) for tie in parcel.ties if tie["type"] == _PART_OF and tie["confidence"] not in RULED_OUT]
+    under, over = {unit for unit, above in commands if above in ids}, {above for _, above in commands}
     forces = parcel.kind == "units" or (parcel.kind == "list" and view_of(parcel) == "orbat")
     tops = [ident for ident in units if ident not in under and (forces or ident in over)]
     families = _families(parcel, ids)
@@ -433,8 +455,8 @@ def layout_of(landing: _Landing) -> dict[str, Any]:
 def _families(parcel: Parcel, ids: Mapping[str, str]) -> list[str]:
     """One person of each family of the file, the first it names: the tree is drawn from there."""
     near: dict[str, set[str]] = defaultdict(set)
-    pairs = [(tie["from"], tie["to"]) for tie in parcel.ties if tie["type"] in (_PARENT, _PARTNER)]
-    pairs += [(one["about"], one["joins"]) for one in parcel.statements if one["states"] in (_PARENT, _PARTNER)]
+    pairs = [(tie["from"], tie["to"]) for tie in parcel.ties if tie["type"] in (_PARENT, _PARTNER) and tie["confidence"] not in RULED_OUT]
+    pairs += [(one["about"], one["joins"]) for one in parcel.statements if one["states"] in (_PARENT, _PARTNER) and one["confidence"] not in RULED_OUT]
     for start, end in pairs:
         if start in ids and end in ids:
             near[start].add(end)
@@ -537,10 +559,11 @@ def redo(case: Case, parcel: Parcel, receipt: Mapping[str, Any], group: str | No
         with case.batch():
             case.reinsert([], [link for link in links if link["type"] in wallscene.drawn_types() and (link.get("provenance") or {}).get("by") == BY])
             _swap(case, receipt, back=False)
-        images = []
-        for entity_id, image_id, ident in receipt["images"]:
-            if ident in parcel.pictures and case.get_entity(entity_id) is not None:
+    images = []
+    for entity_id, image_id, ident in receipt["images"]:
+        if ident in parcel.pictures and case.get_entity(entity_id) is not None:
+            with contextlib.suppress(Exception):  # the rest is back, and the receipt with it
                 again = entity_images.import_photo(case, entity_id, BytesIO(parcel.pictures[ident]), parcel.things[ident]["label"])
                 image_id = again["images"][-1]["id"]
-            images.append([entity_id, image_id, ident])
+        images.append([entity_id, image_id, ident])
     return {"receipt": {**receipt, "images": images}}
