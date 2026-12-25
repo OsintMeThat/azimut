@@ -1,0 +1,146 @@
+import { expect, test } from '@playwright/test';
+import { installWallFixture } from './wall.fixture.js';
+
+/**
+ * The first minutes of somebody who has never seen a wall: a new one, two people, how they are
+ * tied, since when, a step back, and the page opened again. Only a browser lays the cards out,
+ * so only here does a line go from one to the other.
+ */
+/** By its own name: a card may also say the unit of another under it. */
+const card = (page, name) => page.locator(`[data-card][aria-label^="${name}"]`);
+const saved = (held, check) => expect.poll(() => check([...held.walls.values()][0]?.spec)).toBeTruthy();
+
+async function openWalls(page) {
+  await page.goto('/#wall');
+  await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
+}
+const middle = async (locator) => {
+  const box = await locator.boundingBox();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+};
+/** Pull the dot of a card, found at its right edge, to a point. */
+async function pull(page, from, to) {
+  await from.hover();
+  const dot = await middle(from.locator('.dot.r'));
+  await page.mouse.move(dot.x, dot.y);
+  await page.mouse.down();
+  await page.mouse.move((dot.x + to.x) / 2, (dot.y + to.y) / 2, { steps: 4 });
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.up();
+}
+
+test('a newcomer adds two people, ties them, dates the tie, takes it back, and finds it all again', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page);
+  await openWalls(page);
+  await page.getByRole('button', { name: /People and links/ }).click();
+
+  // the first card: the field is already waiting
+  const field = page.getByRole('combobox', { name: 'Name of the first card' });
+  await expect(field).toBeFocused();
+  await field.fill('Radko Vescar');
+  await field.press('Enter');
+  await expect(card(page, 'Radko Vescar')).toBeVisible();
+
+  // the hand is in the field of the bar already: the next name is typed at once
+  const finder = page.getByRole('combobox', { name: 'Find or add on the wall' });
+  await expect(finder).toBeFocused();
+  await page.keyboard.type('Ilen Vescar');
+  await page.keyboard.press('Enter');
+  await expect(card(page, 'Ilen Vescar')).toBeVisible();
+  await finder.press('Escape');
+
+  // how they are tied, and since when
+  await pull(page, card(page, 'Radko Vescar'), await middle(card(page, 'Ilen Vescar')));
+  const words = page.getByRole('dialog', { name: 'How they are tied' });
+  await expect(words.getByRole('option', { name: 'is a parent of' })).toBeVisible();
+  await words.getByLabel('Since when').fill('12/03/2026');
+  await words.getByRole('option', { name: 'works with' }).click();
+  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar' })).toBeVisible();
+  expect(held.statements).toHaveLength(1);
+  expect(held.statements[0]).toMatchObject({ states: 'associated-with', when: { start: '2026-03-12' } });
+
+  // one step back, and again
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.tag')).toHaveCount(0);
+  expect(held.statements).toHaveLength(0);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(page.locator('.tag')).toHaveCount(1);
+
+  // the page opened again: the wall is in the list, with its cards where they were
+  await saved(held, (spec) => Object.keys(spec?.people.cards ?? {}).length === 2);
+  const before = await card(page, 'Ilen Vescar').boundingBox();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open People and links' }).click();
+  await expect(card(page, 'Ilen Vescar')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar' })).toBeVisible();
+  const after = await card(page, 'Ilen Vescar').boundingBox();
+  expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y)).toBeLessThan(6);
+});
+
+const PEOPLE = [
+  { id: 'per_a001', type: 'person', label: 'Ilse Corvane' },
+  { id: 'per_b001', type: 'person', label: 'Hedda Corvane' },
+  { id: 'org_c001', type: 'organization', label: 'Quillmere Archive' },
+];
+const spec = (cards, more = {}) => ({
+  view: 'people', day: null, people: { cards, groups: [], free: [], lines: [], hidden: [], ...more }, orbat: { roots: [], sides: {}, folds: {}, hidden: [], loose: [], order: {} }, family: { roots: [], folds: {} }, show: {}, camera: {},
+});
+
+test('a tie let go on the ground asks who stands there, and a card off the wall stays in the case', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  const ilse = card(page, 'Ilse Corvane');
+  const at = await middle(ilse);
+  await pull(page, ilse, { x: at.x + 330, y: at.y + 40 });
+
+  // the case holds her already: she is offered before a new one
+  const who = page.getByRole('combobox', { name: 'Name of the card' });
+  await who.fill('quill');
+  await expect(page.getByRole('option').first()).toContainText('Quillmere Archive');
+  await who.press('Enter');
+  await page.getByRole('option', { name: 'is a member of' }).click();
+  await expect(page.getByRole('button', { name: 'Ilse Corvane member of Quillmere Archive' })).toBeVisible();
+  expect(held.links.map((link) => [link.type, link.from, link.to])).toEqual([['member-of', 'per_a001', 'org_c001']]);
+
+  await card(page, 'Quillmere Archive').click();
+  await page.keyboard.press('Delete');
+  await expect(card(page, 'Quillmere Archive')).toHaveCount(0);
+  await expect(page.getByText('Quillmere Archive is off this wall, and still in the case.')).toBeVisible();
+  expect(held.entities.has('org_c001')).toBe(true);
+  expect(held.links).toHaveLength(1);
+  // the way back in is on the card it was tied to
+  await expect(page.getByRole('button', { name: 'Tied to 1 not on this wall' })).toBeVisible();
+});
+
+test('cards are dragged, grouped and laid out, each a step of Undo', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 }, per_b001: { x: 260, y: 0 }, org_c001: { x: 0, y: 300 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  const hedda = card(page, 'Hedda Corvane');
+  const start = await middle(hedda);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 90, start.y + 130, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await middle(hedda)).x - start.x)).toBeGreaterThan(80);
+  // a drag is not a press: no card opened
+  await expect(page.locator('.wall-card')).toHaveCount(0);
+
+  await page.keyboard.press('Control+a');
+  await expect(page.getByText('3 picked')).toBeVisible();
+  await page.getByRole('button', { name: 'Group' }).click();
+  await page.getByRole('textbox', { name: 'Name of the group' }).fill('The Corvanes');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'The Corvanes' })).toBeVisible();
+  await saved(held, (now) => now?.people.groups[0]?.name === 'The Corvanes' && now.people.groups[0].of.length === 3);
+
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', { name: 'The Corvanes' })).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => Math.abs(Math.round((await middle(hedda)).x - start.x))).toBeLessThan(3);
+});
