@@ -234,7 +234,7 @@ class RelationType:
     ``qualifiers`` closes that list where the words change how the tie is read: a home,
     a workplace and a site are three ways of being based somewhere (``PLACE_KINDS``).
     Each is ``(value, words, subject types)``, the words completing the same sentence
-    as ``label``.
+    as ``label``; ``unqualified`` names the edge that holds none of them.
     """
 
     type: str
@@ -248,6 +248,7 @@ class RelationType:
     ratable: bool = True
     qualifier: str = ""
     qualifiers: tuple[tuple[str, str, frozenset[str]], ...] = ()
+    unqualified: str = ""
     manual: bool = True
     from_only: frozenset[str] = frozenset()
     to_only: frozenset[str] = frozenset()
@@ -445,17 +446,20 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         to_families=frozenset({entities.PLACE}),
         from_only=frozenset({"structure"}),
     ),
-    # Where a unit has its barracks, a company its office, a person their home. The
-    # standing address of an actor, as `sited-at` is a structure's: being seen somewhere
-    # one day is a Claim, and so is having moved in from a day.
+    # Where a unit has its barracks, a company its office, a person their home, and where
+    # a lorry or a ship is kept. The standing address of what moves, as `sited-at` is a
+    # structure's: being seen somewhere one day is a Claim, and so is having moved in from
+    # a day.
     RelationType(
         BASED_AT, "is based at",
         inverse_label="is the base of",
-        hint="barracks, an office or a home, never where it was seen once",
-        from_families=frozenset({entities.ACTOR}),
+        hint="barracks, an office, a home or a yard, never where it was seen once",
+        from_families=frozenset({entities.ACTOR, entities.ASSET}),
         to_families=frozenset({entities.PLACE}),
+        from_exclude=frozenset({"structure"}),
         qualifier="What it is to them",
         qualifiers=PLACE_KINDS,
+        unqualified="Base",
     ),
     # Two points that belong to one site: the hangar and the runway, the camera and
     # what it filmed across the street. Without it, two geolocations on one airfield

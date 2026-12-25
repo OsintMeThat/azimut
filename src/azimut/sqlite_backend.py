@@ -55,6 +55,7 @@ from .store.filters import (
 )
 from .store import folders as folder_store
 from .store import merges as merge_store
+from .store import sentences as sentence_store
 from .store.migrations import _SQLITE_MIGRATIONS
 from .store.rows import (
     _CLAIM_ATTRS_ROW_SQL,
@@ -2964,6 +2965,21 @@ class SqliteCase:
             if row is None:
                 raise CaseError(f"entity '{entity_id}' not found")
             entity = self._entity(row)
+            claim = entity["type"] == "claim"
+            renamed = not claim and patch.get("label", entity["label"]) != entity["label"]
+            with sentence_store.following(
+                conn, ends=[entity_id] if renamed else (),
+                claims=[entity_id] if claim and "attrs" in patch and "label" not in patch else (),
+            ):
+                written = write(conn, row, entity)
+            if claim:
+                written["label"] = conn.execute(
+                    "SELECT label FROM entities WHERE id = ?", (entity_id,)
+                ).fetchone()["label"]
+            self._touch(conn)
+            return written
+
+        def write(conn: sqlite3.Connection, row: sqlite3.Row, entity: dict[str, Any]) -> dict[str, Any]:
             # The folder an item leaves stays listed: it may have existed only
             # through the item, and moving the last one out is not deleting it.
             folder_store.register(conn, row["folder"])
@@ -2997,7 +3013,6 @@ class SqliteCase:
             )
             folder_store.register(conn, _folder_of(entity["attrs"]))
             _sync_entity_temporal(conn, entity)
-            self._touch(conn)
             return entity
 
         return self._write(op)
@@ -3574,22 +3589,23 @@ class SqliteCase:
         def op(conn: sqlite3.Connection) -> dict[str, Any]:
             conn.execute("SAVEPOINT merge_attempt")
             try:
-                report = merge_store.merge_rows(
-                    conn,
-                    survivor_id=survivor_id,
-                    merged_id=merged_id,
-                    survivor_attrs=survivor_attrs,
-                    survivor_status=survivor_status,
-                    old_key=old_key,
-                    merge_id=merge_id,
-                    by=by,
-                    at=_now(),
-                    entity_row=self._entity,
-                    link_row=self._link,
-                    sync_temporal=_sync_entity_temporal,
-                    search_text=_entity_search_text,
-                    folder_of=_folder_of,
-                )
+                with sentence_store.following(conn, ends=(survivor_id, merged_id)):
+                    report = merge_store.merge_rows(
+                        conn,
+                        survivor_id=survivor_id,
+                        merged_id=merged_id,
+                        survivor_attrs=survivor_attrs,
+                        survivor_status=survivor_status,
+                        old_key=old_key,
+                        merge_id=merge_id,
+                        by=by,
+                        at=_now(),
+                        entity_row=self._entity,
+                        link_row=self._link,
+                        sync_temporal=_sync_entity_temporal,
+                        search_text=_entity_search_text,
+                        folder_of=_folder_of,
+                    )
                 if dry_run:
                     raise merge_store.DryRun(report)
                 self._touch(conn)
@@ -3611,15 +3627,17 @@ class SqliteCase:
         """Take one merge back out, saying what could not come back."""
 
         def op(conn: sqlite3.Connection) -> dict[str, Any]:
-            result = merge_store.unmerge_rows(
-                conn,
-                merge_id,
-                entity_row=self._entity,
-                sync_temporal=_sync_entity_temporal,
-                search_text=_entity_search_text,
-                folder_of=_folder_of,
-                ensure_primary=self._ensure_entity_image_primary,
-            )
+            record = conn.execute("SELECT survivor_id FROM entity_merges WHERE id = ?", (merge_id,)).fetchone()
+            with sentence_store.following(conn, ends=(record["survivor_id"],) if record is not None else ()):
+                result = merge_store.unmerge_rows(
+                    conn,
+                    merge_id,
+                    entity_row=self._entity,
+                    sync_temporal=_sync_entity_temporal,
+                    search_text=_entity_search_text,
+                    folder_of=_folder_of,
+                    ensure_primary=self._ensure_entity_image_primary,
+                )
             self._touch(conn)
             return result
 

@@ -33,13 +33,19 @@ class NewSubjectIn(BaseModel):
     label: str = Field(min_length=1, max_length=300)
 
 class TemporalClaimIn(BaseModel):
-    statement: str = Field(min_length=1, max_length=300)
+    #: The sentence. Left out for a Claim that ties two things, it is written from what the
+    #: Claim states, and then follows a name corrected later (`statements.sentence`).
+    statement: str = Field(default="", max_length=300)
     #: The tie this Claim dates between its subject and its other end, which is what
     #: lets a day be read from it: `part-of`, `led-by`, `based-at`… `GET
     #: /statement-types` lists them with what each one joins (`engine/statements.py`).
     states: str | None = Field(default=None, max_length=40)
-    #: The new name, for a Claim that states `named`.
+    #: What the tie is in its own words: the new name of a Claim that states `named`,
+    #: `home`, `work` or `site` for `based-at`, and anything else for a tie whose
+    #: `/statement-types` row has `words` ("accountant", "60 %").
     value: str | None = None
+    #: `when` is the day the tie stopped, and nobody says when it began.
+    ends: bool | None = None
     when: str | None = None
     #: The IANA zone `when` was stated in: a day then spans that zone's day.
     when_zone: str | None = Field(default=None, max_length=64)
@@ -62,9 +68,11 @@ class TemporalClaimIn(BaseModel):
     status: EntityStatus = "confirmed"
 
 class TemporalClaimPatch(BaseModel):
-    statement: str | None = Field(default=None, min_length=1, max_length=300)
+    #: Empty gives a dated tie back the sentence its fields make.
+    statement: str | None = Field(default=None, max_length=300)
     states: str | None = Field(default=None, max_length=40)
     value: str | None = None
+    ends: bool | None = None
     when: str | None = None
     when_zone: str | None = Field(default=None, max_length=64)
     time_role: Literal["occurred", "observed", "valid"] | None = None
@@ -340,7 +348,7 @@ def timeline_map(
     }
 
 _TEMPORAL_CLAIM_ATTRS = (
-    "states", "value", "when", "when_zone", "time_role", "confidence", "method", "verbatim", "count",
+    "states", "value", "ends", "when", "when_zone", "time_role", "confidence", "method", "verbatim", "count",
     "condition",
 )
 
@@ -352,10 +360,17 @@ def _without_orphan_zone(attrs: dict[str, Any]) -> dict[str, Any]:
     return attrs
 
 
-def _without_orphan_name(attrs: dict[str, Any], given: set[str]) -> dict[str, Any]:
-    """A new name belongs to the Claim that says "is called", and leaves with it."""
-    if attrs.get("states") != "named" and "value" not in given:
-        attrs.pop("value", None)
+def _without_orphan_words(
+    attrs: dict[str, Any], given: set[str], before: str | None
+) -> dict[str, Any]:
+    """The words of a tie are of that tie: they leave when the Claim states another, or
+    none, unless the request gives its own."""
+    if attrs.get("states") != before:
+        for key in {"value", "ends"} - given:
+            attrs.pop(key, None)
+    for key in ("value", "ends"):
+        if not attrs.get(key):
+            attrs.pop(key, None)
     return attrs
 
 _TEMPORAL_CONNECTORS = link_engine.CLAIM_CONNECTION_TYPES
@@ -435,7 +450,7 @@ def create_temporal_claim(case_id: str, body: TemporalClaimIn) -> dict[str, Any]
     """Create the statement, date and all of its connectors in one transaction."""
     case = get_case(case_id)
     statement = body.statement.strip()
-    if not statement:
+    if not statement and not body.states:
         raise HTTPException(status_code=400, detail="a Claim statement cannot be empty")
     attrs = {
         key: getattr(body, key)
@@ -443,6 +458,7 @@ def create_temporal_claim(case_id: str, body: TemporalClaimIn) -> dict[str, Any]
         if getattr(body, key) is not None
     }
     _without_orphan_zone(attrs)
+    _without_orphan_words(attrs, set(), body.states)
     _check_attrs("claim", attrs)
     connectors = {key: list(getattr(body, key)) for key in _TEMPORAL_CONNECTORS}
     new_subjects = [_new_subject(entry) for entry in body.create]
@@ -457,12 +473,11 @@ def create_temporal_claim(case_id: str, body: TemporalClaimIn) -> dict[str, Any]
                 created.append({"id": entity["id"], "type": entry.type,
                                 "label": label, "slot": entry.slot})
             _check_claim_connectors(case, {"type": "claim"}, connectors)
-            statement_engine.check_claim(
-                case, attrs, _named_ends(case, connectors), status=body.status
-            )
+            ends = _named_ends(case, connectors)
+            statement_engine.check_claim(case, attrs, ends, status=body.status)
             saved = case.save_temporal_claim(
                 entity_id=None,
-                label=statement,
+                label=statement or statement_engine.sentence(attrs, ends),
                 attrs=attrs,
                 connectors=connectors,
                 by="user",
@@ -505,16 +520,14 @@ def update_temporal_claim(
         raise HTTPException(status_code=400, detail=f"entity '{claim_id}' is not a Claim")
     if "statement" in body.model_fields_set and body.statement is None:
         raise HTTPException(status_code=400, detail="a Claim statement cannot be empty")
-    statement = (body.statement or current["label"]).strip()
-    if not statement:
-        raise HTTPException(status_code=400, detail="a Claim statement cannot be empty")
+    statement = (body.statement or "").strip()
 
     attrs = dict(current.get("attrs") or {})
     for key in _TEMPORAL_CLAIM_ATTRS:
         if key in body.model_fields_set:
             attrs[key] = getattr(body, key)
     _without_orphan_zone(attrs)
-    _without_orphan_name(attrs, body.model_fields_set)
+    _without_orphan_words(attrs, body.model_fields_set, (current.get("attrs") or {}).get("states"))
     _check_attrs("claim", attrs, current=current.get("attrs") or {})
     connector_keys = set(_TEMPORAL_CONNECTORS) & body.model_fields_set
     connectors = (
@@ -529,8 +542,17 @@ def update_temporal_claim(
     try:
         # What it states is judged whole, as it will stand: a field changed alone is
         # read beside the ends the Claim already has.
-        ends = {**statement_engine.ends_of(case, claim_id), **_named_ends(case, connectors or {})}
+        held = statement_engine.ends_of(case, claim_id)
+        ends = {**held, **_named_ends(case, connectors or {})}
         statement_engine.check_claim(case, attrs, ends, claim_id=claim_id, status=status)
+        if not statement:
+            # Emptied, the sentence is the Claim's own again; left out, it follows what
+            # changed unless somebody typed it.
+            written = current["label"] == statement_engine.sentence(current.get("attrs") or {}, held)
+            made = statement_engine.sentence(attrs, ends) if written or "statement" in body.model_fields_set else ""
+            statement = made or ("" if "statement" in body.model_fields_set else current["label"])
+        if not statement:
+            raise CaseError("a Claim statement cannot be empty")
         with case.batch():
             saved = case.save_temporal_claim(
                 entity_id=claim_id,

@@ -120,7 +120,7 @@ def test_a_field_that_opens_a_subject_says_what_heads_it(client):
     assert [attr["key"] for attr in rows["place"]["attrs"]][:3] == ["aliases", "kind", "radius_m"]
     assert {attr["group"] for attr in rows["vessel"]["attrs"]} == {""}
     assert [attr["group"] for attr in rows["claim"]["attrs"]] == [
-        "What it states", "", "", "", "When", "", "", "Reasoning", "", "",
+        "What it states", "", "", "", "", "When", "", "", "Reasoning", "", "",
     ]
 
 
@@ -401,7 +401,8 @@ def test_the_new_verbs_keep_the_approved_endpoint_matrix():
     assert by_type["partner-of"].from_types == by_type["partner-of"].to_types == frozenset({"person"})
     assert by_type["uses"].from_types == entities.types_in(entities.ACTOR)
     assert by_type["uses"].to_types == entities.types_in(entities.ASSET, entities.IDENTIFIER)
-    assert by_type["based-at"].from_types == entities.types_in(entities.ACTOR)
+    # what moves has a base; what is built has the ground it stands on (`sited-at`)
+    assert by_type["based-at"].from_types == entities.types_in(entities.ACTOR, entities.ASSET) - {"structure"}
     assert by_type["based-at"].to_types == frozenset({"place"})
     assert by_type["joins"].from_types == frozenset({"claim"})
     assert by_type["joins"].to_types == entities.types_in(
@@ -440,14 +441,13 @@ def test_a_pair_offers_only_the_verbs_the_registry_allows():
     assert [s.type for s in link_engine.pair_verbs("structure", "place")] == ["sited-at"]
 
 
-def test_an_actor_and_a_point_are_only_joined_by_where_it_is_based():
-    """Where somebody was seen is a dated statement, so the one verb a column of people
-    and a column of coordinates may take is the standing one, and only by choice: a
+def test_what_moves_and_a_point_are_only_joined_by_where_it_is_based():
+    """Where somebody or a lorry was seen is a dated statement, so the one verb a column of
+    them and a column of coordinates may take is the standing one, and only by choice: a
     row's own point still finds none (`sheetpromote.place_verb`)."""
-    assert [s.type for s in link_engine.pair_verbs("person", "place")] == ["based-at"]
-    assert [s.type for s in link_engine.pair_verbs("vehicle", "place")] == []
-    assert sheetpromote.place_verb("person") is None
-    assert sheetpromote.place_verb("organization") is None
+    for type_ in ("person", "organization", "vehicle", "vessel", "aircraft"):
+        assert [s.type for s in link_engine.pair_verbs(type_, "place")] == ["based-at"]
+        assert sheetpromote.place_verb(type_) is None
     assert link_engine.pair_verbs("place", "media") == ()
 
 
@@ -1092,15 +1092,15 @@ def test_a_unit_says_its_arm_from_a_closed_list_and_a_place_what_it_is(client):
 
 
 def test_what_a_claim_states_is_left_to_its_connections(client):
-    """The generated form serves every claim, and an ordinary one states no tie: the two
+    """The generated form serves every claim, and an ordinary one states no tie: the three
     fields are declared, checked and searchable, and the form leaves them out."""
     rows = {row["type"]: row for row in client.get("/api/cases/entity-types").json()}
     fields = {field["key"]: field for field in rows["claim"]["attrs"]}
 
-    assert fields["states"]["form"] is False and fields["value"]["form"] is False
+    assert all(fields[key]["form"] is False for key in ("states", "value", "ends"))
     assert fields["count"]["form"] is True
     assert [option["value"] for option in fields["states"]["options"]] == [
-        "part-of", "led-by", "based-at", "named", "member-of", "parent-of", "partner-of",
+        "part-of", "led-by", "based-at", "seen-at", "named", "ended", "member-of", "parent-of", "partner-of",
         "associated-with", "owns", "uses", "equipped-with",
     ]
     assert entities.search_values("claim", {"value": "Guards Brigade"}) == ["Guards Brigade"]

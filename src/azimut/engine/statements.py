@@ -84,7 +84,8 @@ class StatementType:
     ``link`` is the relation saying the same with no date, and ``subject`` which of its
     ends the Claim's subject is. ``both`` when the tie reads the same from either end.
 
-    ``name`` is what a picker calls it, where the sentence does not name it.
+    ``name`` is what a picker calls it, where the sentence does not name it, and
+    ``inverse`` how it reads from its other end, where no ``link`` says it.
 
     ``stopped`` is how it reads on the day it stopped, for a Claim that ``ends`` it: what
     has no such day has none. ``words`` is whether ``value`` says what the tie is, in the
@@ -104,6 +105,7 @@ class StatementType:
     subject: str | None = None
     both: bool = False
     name: str = ""
+    inverse: str = ""
     stopped: str = ""
     words: bool = False
     kinds: tuple[PlaceKind, ...] = ()
@@ -152,8 +154,8 @@ STATEMENT_TYPES: tuple[StatementType, ...] = (
         link=link_engine.LEADS, subject="to",
     ),
     StatementType(
-        "based-at", "is based at", "its barracks, office or home, from that day",
-        about=_ACTORS, target="at", to=_of(link_engine.BASED_AT, "to"),
+        "based-at", "is based at", "its barracks, office, home or yard, from that day",
+        about=_of(link_engine.BASED_AT, "from"), target="at", to=_of(link_engine.BASED_AT, "to"),
         one=True, none="has no known base", stopped="stopped being based at", kinds=_PLACES,
         link=link_engine.BASED_AT, subject="from",
     ),
@@ -161,7 +163,7 @@ STATEMENT_TYPES: tuple[StatementType, ...] = (
     StatementType(
         "seen-at", "was seen at", "one sighting: that day or that hour, and no other",
         about=_ACTORS | entities.types_in(entities.ASSET), target="at", to=_of(link_engine.BASED_AT, "to"),
-        moment=True,
+        inverse="has a sighting of", moment=True,
     ),
     StatementType(
         "named", "is called", "a new name, from that day",
@@ -172,7 +174,7 @@ STATEMENT_TYPES: tuple[StatementType, ...] = (
     StatementType(
         ENDED, "was merged into", "disbanded, destroyed or merged into another, that day",
         about=_ORGANIZATION, target="joins", to=_ORGANIZATION,
-        one=True, none="was disbanded", name="ended",
+        one=True, none="was disbanded", name="ended", inverse="took in",
     ),
     StatementType(
         "member-of", "is a member of", "it belongs there, among others",
@@ -211,7 +213,7 @@ STATEMENT_TYPES: tuple[StatementType, ...] = (
     ),
     StatementType(
         "equipped-with", "is equipped with", "a model it was seen with, or lost",
-        about=_ORGANIZATION, target="joins", to=entities.types_in(entities.CLASS),
+        about=_ORGANIZATION, target="joins", to=entities.types_in(entities.CLASS), inverse="equips",
     ),
 )
 

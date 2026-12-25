@@ -55,6 +55,16 @@ def relation_types() -> list[dict[str, Any]]:
             # draws the field because the verb declares it, never because an edge
             # happens to carry one.
             "qualifier": entry.qualifier,
+            # The only words it takes, when they change how the edge is read: each with
+            # its name in a menu, the sentence it makes and the types it is said of. The
+            # first is the edge that says none.
+            "qualifiers": [
+                {"value": value, "name": name, "label": label, "about": sorted(about)}
+                for value, name, label, about in (
+                    ("", entry.unqualified, entry.label, entry.from_types),
+                    *((value, value.capitalize(), label, about) for value, label, about in entry.qualifiers),
+                )
+            ] if entry.qualifiers else [],
             "from_media_kinds": sorted(entry.from_media_kinds),
             "to_media_kinds": sorted(entry.to_media_kinds),
         }
@@ -73,6 +83,12 @@ def statement_types() -> list[dict[str, Any]]:
     two ends. ``link`` is the relation saying the same with no date, ``subject`` which of
     its ends the Claim's subject is, and ``both`` when it reads the same from either.
 
+    ``words`` is whether ``value`` may say what the tie is, in anybody's words; ``kinds``
+    are the only ones it takes instead, each with its own reading. ``inverse_label`` is
+    how it reads from its other end, where no ``link`` says it. ``stopped`` is how it
+    reads on the day it stopped (`ends`), empty when it takes no such day. ``moment`` is
+    for a sighting, which holds on its own day alone.
+
     Declared above ``/{case_id}`` so the literal path wins.
     """
     return [
@@ -80,6 +96,7 @@ def statement_types() -> list[dict[str, Any]]:
             "states": entry.states,
             "name": entry.called,
             "label": entry.label,
+            "inverse_label": entry.inverse,
             "hint": entry.hint,
             "about": sorted(entry.about),
             "target": entry.target,
@@ -89,6 +106,16 @@ def statement_types() -> list[dict[str, Any]]:
             "link": entry.link,
             "subject": entry.subject,
             "both": entry.both,
+            "words": entry.words,
+            "stopped": entry.stopped,
+            "moment": entry.moment,
+            "kinds": [
+                {
+                    "value": kind.value, "label": kind.label, "stopped": kind.stopped,
+                    "one": kind.one, "none": kind.none, "about": sorted(kind.about),
+                }
+                for kind in entry.kinds
+            ],
         }
         for entry in statement_engine.STATEMENT_TYPES
     ]

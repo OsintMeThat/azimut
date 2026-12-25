@@ -222,7 +222,7 @@ answer by omission (`tests/test_entities.py`).
 | `domain` | identifier | subject | ✅ | analyst | hostname in the label; `registrar?` | no |
 | `ip` | identifier | subject | ✅ | analyst | address in the label; legacy read-only `network?`; `asn?`, `provider?` | no |
 | `network` | identifier | subject | ✅ | analyst | network/CIDR in the label; `asn?`, `provider?`, `country?` | no |
-| `claim` | claim | subject | ✅ | analyst | `count`, `condition`, `states?`, `value?` (what it states between two things, §3), `when`, `when_zone`, `time_role`, `confidence`, `method`, `verbatim` | no |
+| `claim` | claim | subject | ✅ | analyst | `count`, `condition`, `states?`, `value?`, `ends?` (what it states between two things, §3), `when`, `when_zone`, `time_role`, `confidence`, `method`, `verbatim` | no |
 
 Every row is created by something: the tool-born ones by the save that produces them,
 the analyst's own from the board's **New entity**, which builds its form out of the
@@ -640,7 +640,7 @@ a narrowing can only remove a type, never smuggle one in from elsewhere.
 | `part-of` | organization → organization | internal organizational containment | ✅ |
 | `member-of` | person/organization → organization | membership, not internal containment | ✅ |
 | `leads` | person → organization | commands or runs it; membership is its own statement | ✅ |
-| `based-at` | person/organization → place | its barracks, office or home, never a visit | ✅ |
+| `based-at` | person/organization/vehicle/vessel/aircraft → place | its barracks, office, home or yard, never a visit; which rides on the edge | ✅ |
 | `parent-of` | person → person | one line of a family tree | ✅ |
 | `partner-of` | person → person | a couple, married or not; what kind rides on the edge | ✅ |
 | `uses` | person/organization → asset/identifier | drives, runs or carries it, whoever owns it | ✅ |
@@ -686,19 +686,22 @@ once.
 
 ### What kind of tie ✅
 
-`associated-with` and `partner-of` declare a `qualifier` (`RelationType.qualifier`),
-and the analyst's answer is stored on the edge as `links.nature` — "sister",
-"employer", "business partner" on the first, "married", "engaged" on the second. Three rules, and they are what keep one field from becoming a note on
-everything:
+Seven verbs declare a `qualifier` (`RelationType.qualifier`): `associated-with`,
+`partner-of`, `member-of`, `owns`, `uses`, `leads` and `based-at`. The analyst's answer is
+stored on the edge as `links.nature`: "sister", "married", "accountant", "60 %",
+"acting". Three rules keep one field from becoming a note on everything:
 
 - **The qualifier belongs to the verb, never to the edge.** Empty means this verb takes
   none, exactly as `ratable: false` means it takes no grade, and the API refuses one
   anywhere else. A note every edge could carry would leave nothing saying what an edge
   *is*. Giving one to another verb later is a word in the registry.
-- **Free text, and deliberately not a closed list.** Maintaining a taxonomy of human
-  relationships is a project of its own, and the first case needing "former
-  sister-in-law" breaks it. Capped at 120 characters (`links.MAX_QUALIFIER`): reasoning
-  that runs to sentences is a Claim, which has a field for it.
+- **Free text, except where the word changes how the tie is read.** Maintaining a
+  taxonomy of human relationships is a project of its own, and the first case needing
+  "former sister-in-law" breaks it. Capped at 200 characters (`links.MAX_QUALIFIER`):
+  reasoning that runs to sentences is a Claim, which has a field for it. `based-at` is
+  the exception (`RelationType.qualifiers`): `home` and `work` for a person, `site` for an
+  organization, or none for a base, each its own reading (*lives at*, *works at*, *has a
+  site at*), because a wall reads each on its own.
 - **It leaves with the verb.** Rewording the edge to one that takes no qualifier clears
   it, or the edge would privately hold "sister" while stating that one unit is part of
   another.
@@ -726,7 +729,8 @@ claim(states: part-of, when: 2026-03-14, confidence: probable)
 |---|---|---|---|---|
 | `part-of` | organization | `joins` organization | yes | `part-of` |
 | `led-by` | organization | `joins` person | yes | `leads`, from the other end |
-| `based-at` | person/organization | `at` place | yes | `based-at` |
+| `based-at` | person/organization/vehicle/vessel/aircraft | `at` place, with `value` for `home`, `work` or `site` | one base and one home; workplaces and sites several | `based-at` |
+| `seen-at` | person/organization/asset | `at` place | holds on its own day or hour alone | |
 | `named` | person/organization | `value`, the new name | yes | |
 | `ended` | organization | none, or `joins` the organization it was merged into | yes | |
 | `member-of` | person/organization | `joins` organization | no | `member-of` |
@@ -739,7 +743,19 @@ claim(states: part-of, when: 2026-03-14, confidence: probable)
 
 `engine/statements.py` is that table, served as `GET /api/cases/statement-types`, and
 refuses a statement whose ends do not fit in a sentence saying what does. A Claim with no
-`states` is every other Claim, and takes neither `joins` nor `value`.
+`states` is every other Claim, and takes neither `joins`, `value` nor `ends`.
+
+- **`value` is what the tie is in its own words**, the ones its undated twin keeps in
+  `nature`: the new name of `named`, a kind of place, or anything up to 200 characters for
+  `led-by`, `member-of`, `partner-of`, `associated-with`, `owns` and `uses`.
+- **Its sentence writes itself.** Filed with no words of its own, the Claim is called what
+  its fields say (*Radko Vescar lives at Sarne barracks*), and `store/sentences.py` writes
+  it again when either end is renamed or merged, or when the Claim changes. One somebody
+  typed is left as typed. `statementReading.fixture.json` holds the server's sentence and
+  the form's to the same rows.
+- **`ends` says the day it stopped**, when it began not being known: `when` is that day,
+  and the tie holds up to it and no later. Refused with an interval, which already says
+  when it began, and on `named`, `ended`, `seen-at` and `equipped-with`.
 
 - **A missing other end is an answer**, where a thing has one at a time: *no known leader
   from that day*. Anywhere else it is refused. So an end is never taken off by its
@@ -750,7 +766,8 @@ refuses a statement whose ends do not fit in a sentence saying what does. A Clai
   one of, the last to start holds, and an interval gives way again to what was true
   before it. A source that says otherwise is a Claim of its own that `contradicts` the
   first: the surer of the two holds, and neither when they are level, which is shown as
-  disputed. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the
+  disputed. A later one rated lower than one that says something else and still held is
+  read, and disputed too. One ruled out silences the undated tie between the same two. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the
   same for what the server writes; `day.fixture.json` holds the two together.
 - **Being under nobody is not an end.** A `part-of` with no other end says a unit left its
   parent. `ended` says it no longer exists: disbanded with nothing else, merged with
@@ -843,7 +860,7 @@ subjects it settled.
 
 A `claim` is a statement node. It points `about` at subjects, `at` at places and
 `cites` at evidence, and `joins` its other end when it states a tie (above). The Claim
-holds `count`, `condition`, `states`, `value`, `when`, `time_role`, `confidence`,
+holds `count`, `condition`, `states`, `value`, `ends`, `when`, `time_role`, `confidence`,
 `method` and `verbatim`; its connectors carry none of those values. This keeps one statement at one confidence even when it has several subjects,
 places or sources.
 
@@ -1231,6 +1248,11 @@ puts the analyst's own output back on screen. Three calls the table does not sho
 - **Every verb lands in exactly one lens**, which is a test (`tests/test_graph.py`):
   a verb in none is unreachable, a verb in two is an ambiguity the analyst would have
   to resolve.
+
+**A dated tie is drawn as the tie**, in whichever reading draws that relation. The Claim
+is the edge between its two ends, and several saying one tie are one edge, which names
+them and counts what they rest on (`statements`). One that also contradicts another, holds
+another up or says where stays the node it was, and so does one asked for by hand.
 
 Narrowing the verbs never hides a subject: a node with no edge in the chosen lens is
 an answer, it is what nobody has connected yet. What a lens does take out is a whole

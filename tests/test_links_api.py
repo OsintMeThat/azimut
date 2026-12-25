@@ -1193,9 +1193,10 @@ def test_what_kind_of_tie_belongs_to_the_verb_and_not_to_the_edge(client):
         f"/api/cases/{cid}/links",
         json={"from_id": one["id"], "to_id": two["id"], "type": "associated-with"},
     ).json()
-    member = client.post(
+    army = case.add_entity("organization", "An army", {}, by="user")
+    inside = client.post(
         f"/api/cases/{cid}/links",
-        json={"from_id": one["id"], "to_id": unit["id"], "type": "member-of"},
+        json={"from_id": unit["id"], "to_id": army["id"], "type": "part-of"},
     ).json()
 
     def qualify(link_id, value):
@@ -1208,11 +1209,12 @@ def test_what_kind_of_tie_belongs_to_the_verb_and_not_to_the_edge(client):
     assert qualify(tie["id"], None).json().get("nature") is None
     assert qualify(tie["id"], "employer").json()["nature"] == "employer"
     assert qualify(tie["id"], "   ").json().get("nature") is None
-    # a word, not a notes box
-    assert qualify(tie["id"], "x" * 200).status_code == 400
-    # and no other verb accepts one
-    assert qualify(member["id"], "sister").status_code == 400
-    assert "nature" not in Case.open(cid).get_link(member["id"])
+    # a few words, not a notes box
+    assert qualify(tie["id"], "x" * 200).status_code == 200
+    assert qualify(tie["id"], "x" * 201).status_code == 400
+    # and a verb that is the whole of what it says accepts none
+    assert qualify(inside["id"], "sister").status_code == 400
+    assert "nature" not in Case.open(cid).get_link(inside["id"])
 
 
 def test_rewording_a_tie_into_another_verb_takes_its_qualifier_with_it(client):
@@ -1221,21 +1223,59 @@ def test_rewording_a_tie_into_another_verb_takes_its_qualifier_with_it(client):
     another."""
     cid = _new_case(client, "Reworded tie")
     case = Case.open(cid)
-    person = case.add_entity("person", "First", {}, by="user")
-    unit = case.add_entity("organization", "A unit", {}, by="user")
+    one = case.add_entity("organization", "A unit", {}, by="user")
+    two = case.add_entity("organization", "Another", {}, by="user")
 
     tie = client.post(
         f"/api/cases/{cid}/links",
-        json={"from_id": person["id"], "to_id": unit["id"], "type": "associated-with"},
+        json={"from_id": one["id"], "to_id": two["id"], "type": "associated-with"},
     ).json()
-    client.patch(f"/api/cases/{cid}/links/{tie['id']}", json={"nature": "employer"})
+    client.patch(f"/api/cases/{cid}/links/{tie['id']}", json={"nature": "its reserve"})
+    # another verb that takes words of any kind keeps them: they are still true of it
+    kept = client.patch(f"/api/cases/{cid}/links/{tie['id']}", json={"type": "member-of"})
+    assert kept.json()["nature"] == "its reserve"
 
     reworded = client.patch(
-        f"/api/cases/{cid}/links/{tie['id']}", json={"type": "member-of"}
+        f"/api/cases/{cid}/links/{tie['id']}", json={"type": "part-of"}
     )
     assert reworded.status_code == 200
     assert "nature" not in reworded.json()
     assert "nature" not in Case.open(cid).get_link(tie["id"])
+
+
+def test_what_a_place_is_to_somebody_is_one_of_three_words(client):
+    """A home, a workplace, a site: a word the wall reads apart, so no other is taken, and
+    each is said of whom it can be."""
+    cid = _new_case(client, "Homes")
+    case = Case.open(cid)
+    person = case.add_entity("person", "Ilse Marr", {}, by="user")["id"]
+    firm = case.add_entity("organization", "Marr Freight", {}, by="user")["id"]
+    place = case.add_entity("place", "4 Quay Street", {"lat": 1.0, "lon": 2.0}, by="user")["id"]
+
+    def post(who, nature):
+        return client.post(
+            f"/api/cases/{cid}/links", json={"from_id": who, "to_id": place, "type": "based-at", "nature": nature}
+        )
+
+    home = post(person, "home")
+    assert home.json()["nature"] == "home"
+    assert post(firm, "site").json()["nature"] == "site"
+    for who, nature, reason in ((person, "office", "home, work, site"), (firm, "home", "“lives at” is not said of “Marr Freight”")):
+        refused = post(who, nature)
+        assert refused.status_code == 400
+        assert reason in refused.json()["detail"]
+    link = f"/api/cases/{cid}/links/{home.json()['id']}"
+    assert client.patch(link, json={"nature": None}).json().get("nature") is None
+
+    row = next(entry for entry in client.get("/api/cases/relation-types").json() if entry["type"] == "based-at")
+    assert row["qualifier"]
+    assert row["qualifiers"] == [
+        {"value": "", "name": "Base", "label": "is based at",
+         "about": ["aircraft", "organization", "person", "vehicle", "vessel"]},
+        {"value": "home", "name": "Home", "label": "lives at", "about": ["person"]},
+        {"value": "work", "name": "Work", "label": "works at", "about": ["person"]},
+        {"value": "site", "name": "Site", "label": "has a site at", "about": ["organization"]},
+    ]
 
 
 def test_a_family_line_cannot_loop_and_a_couple_is_stated_once(client):
