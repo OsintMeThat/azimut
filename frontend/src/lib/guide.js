@@ -1287,10 +1287,17 @@ export const PAGES = {
     lead: 'The case’s people and forces on one canvas, read at any day.',
     shot: 'wall',
     marks: [
-      { anchor: 'tab.wall', title: 'The wall', text: 'A free wall of cards, an order of battle or a family tree. A case keeps as many walls as you want.' },
+      { anchor: 'wall.readings', title: 'Three readings', text: 'People is a free wall of cards, Order of battle the units under their commands, Family tree parents and couples.' },
+      { anchor: 'wall.find', title: 'Find or add', text: 'Type a name, or paste a list of units with its indents. What the case holds comes first.' },
+      { anchor: 'wall.picture', title: 'Picture', text: 'Writes the wall as a PNG, an SVG or a PDF, with names, faces and homes hidden if you ask.' },
+      { anchor: 'wall.share', title: 'Share', text: 'Hands the wall over as a file with phones, plates and homes kept back, or compares one you were sent before it enters.' },
+      { anchor: 'wall.days', title: 'The days', text: 'Drag it, or type a day or a year, to see who led, who was where and what was lost by then.' },
     ],
     tips: [
+      { title: 'Tie two cards', text: 'Pull a card’s dot onto another and type what ties them.' },
+      { title: 'How do we know?', text: 'Press a card, then one of its ties, to see its sources and what says otherwise.' },
       { title: 'One case, several walls', text: 'What a card says is the case’s, so a correction shows on every wall. Where it lies is each wall’s own.' },
+      { title: 'From a proof', text: 'Who or what is seen, in Geo Proof, counts a wreck in the losses of the unit that had it.' },
     ],
   },
   sheet: {

@@ -24,6 +24,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { CAMERA, CAMERA_PLACE, CHANNEL, GLACIER_POINT, PORT_PAIR, TERMINAL } from './demo.mjs';
 import { AIRBASE, AREAS, MARKS, MAX_CLOUD, PASSES, REFERENCE, ROUTINE } from './airbase.mjs';
 import { liftAnchors } from './extension.mjs';
+import { buildWall } from './wall.mjs';
 
 const TOOLS = { width: 1000, height: 700 };
 const WIDE = { width: 1100, height: 720 };
@@ -4007,6 +4008,25 @@ export const STAGES = [
       // the drawing settles after the page does: wait for it, then fit it to the frame
       await page.waitForTimeout(3000);
       await seen(page, '[data-guide="graph.canvas"]').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('0');
+    },
+  },
+  {
+    // a case of its own, opened from the case menu; the next picture is back in the demo case
+    shot: 'wall',
+    window: WIDE,
+    settle: 1500,
+    async run({ go, page }) {
+      await go('board');
+      const { name, wall } = await buildWall(page);
+      await go('board');
+      await page.locator('.topbar button[title="Switch case"]').click();
+      await page.locator('.topbar').getByText(name, { exact: true }).click();
+      await page.waitForTimeout(1200);
+      await page.getByRole('button', { name: 'Case', exact: true }).first().click();
+      await page.getByRole('tab', { name: 'Wall' }).or(page.getByRole('button', { name: 'Wall', exact: true })).first().click();
+      await page.getByRole('button', { name: `Open ${wall}` }).click();
+      await page.waitForTimeout(2000);
       await page.keyboard.press('0');
     },
   },
