@@ -56,13 +56,13 @@ export function leadOf({ states, way, nature }) {
   const lead = LEADS_IN[states]?.[way === 'in' ? 1 : 0] ?? '';
   return { lead, after: words };
 }
-export const noneOf = (states) => NONE[states] ?? 'None known';
+export const noneOf = (states, nature = null) => (states === 'based-at' && nature === 'home' ? 'No known home' : NONE[states] ?? 'None known');
 
 /** A line of history in words: `{ lead, other, name, after }`, the name between the two. */
 export function lineOf(line, attrs = {}) {
   if (line.states === 'named') return { lead: 'Called', name: line.value };
   if (line.states === 'ended' && line.way === 'out') return { lead: endWords({ condition: line.condition, target: line.other, attrs }), other: line.other };
-  if (!line.other) return { lead: noneOf(line.states) };
+  if (!line.other) return { lead: noneOf(line.states, line.nature) };
   const { lead, after } = leadOf(line);
   return { lead, other: line.other, after };
 }
@@ -202,8 +202,11 @@ export function seenOf(facts, id) {
 export function sightRows(facts, id, proofs = []) {
   const said = seenOf(facts, id);
   const resting = new Set(said.flatMap((row) => tieOf(facts, 'statement', row.id).cites));
+  // the same place on the same day is said already
+  const known = new Set(said.map((row) => `${row.place} ${row.day}`));
   const read = proofs.filter((proof) => proof.seen && proof.when && !resting.has(proof.id)).flatMap((proof) => proof.places
-    .map((place) => ({ key: `${proof.id} ${place.id}`, proof, who: id, place: place.id, label: place.label, when: proof.when, day: dayOf(proof.when) ?? spanOf(proof.when)?.[0] ?? null })));
+    .map((place) => ({ key: `${proof.id} ${place.id}`, proof, who: id, place: place.id, label: place.label, when: proof.when, day: dayOf(proof.when) ?? spanOf(proof.when)?.[0] ?? null })))
+    .filter((row) => !known.has(`${row.place} ${row.day}`));
   return [...said, ...read].sort((a, b) => (b.day ?? -Infinity) - (a.day ?? -Infinity));
 }
 

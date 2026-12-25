@@ -1398,8 +1398,9 @@ describe('Proof Composer — what the proof says about itself', () => {
     expect(side.indexOf('<span>Date</span>')).toBeGreaterThan(side.indexOf('<span>Description</span>'));
   });
 
-  it('says both are optional, rather than leaving the `!` above to imply it', () => {
-    expect(side.match(/class="meta-optional">optional</g)).toHaveLength(2);
+  it('says each is optional, rather than leaving the `!` above to imply it', () => {
+    // the description, the date, and who or what is seen
+    expect(side.match(/class="meta-optional">optional</g)).toHaveLength(3);
   });
 
   it('edits the date in one field that writes the case\'s temporal profile', () => {
@@ -1651,7 +1652,7 @@ describe('Proof Composer scene', () => {
 
   it('never sends the scene with a save, and writes the held one, or the one its frames found, after it', () => {
     const save = bodyOfFn('performSave');
-    expect(save).toContain('spec: toSpec(proof),');
+    expect(save).toContain('spec: { ...toSpec(proof), seen: seenSent },');
     expect(save).not.toMatch(/scene:/);
     // every save, so an older proof made by hand takes its scene up when it is saved
     expect(save.indexOf('await scene.flush();')).toBeGreaterThan(save.indexOf('savedName = result.name;'));

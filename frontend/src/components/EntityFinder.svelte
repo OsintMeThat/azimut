@@ -16,6 +16,7 @@
   import { entityLabel } from '../lib/entityTypes.svelte.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { folderOf } from '../lib/folderTree.js';
+  import { tick } from 'svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -90,8 +91,11 @@
       });
   });
 
+  // once more after the menu around it has moved to the end of the page: a field moved is blurred
   $effect(() => {
-    input?.focus();
+    const field = input;
+    field?.focus();
+    void tick().then(() => field?.isConnected && field.focus());
   });
 
   const day = (at) => {

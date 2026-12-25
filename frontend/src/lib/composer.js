@@ -13,6 +13,7 @@ import {
 import { ICON_SIZE_DEFAULT } from './proofIcons.js';
 import { isPageMark } from './pageMarks.js';
 import { proofFontId } from './proofFonts.js';
+import { normalizeSeen } from './proofSeen.js';
 import { normalizeWatermarks } from './proofWatermark.js';
 import { normaliseAttribution } from './copernicusCredit.js';
 
@@ -1499,6 +1500,9 @@ export function toSpec(proof) {
     // the first point's zone, resolved on save, so moving the point moves the day.
     whenZone: proof.when?.trim() && proof.whenZone ? proof.whenZone : null,
     description: proof.description?.trim() ? proof.description.trim() : null,
+    // Who and what the proof shows, by entity. The case answers for the list and the save
+    // sends it whole, an empty one included (`tools/proof/proofSeen.svelte.js`).
+    ...(proof.seen?.length ? { seen: normalizeSeen(proof.seen) } : {}),
     // What the plate's footer prints. `footer` is the credit line itself;
     // `footerText` is whether it prints at all, and `footerCoords` whether the
     // proof's points print above it. Coordinates are off unless asked: they are

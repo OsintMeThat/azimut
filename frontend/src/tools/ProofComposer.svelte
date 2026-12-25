@@ -56,6 +56,9 @@
   import ProofSideTabs from './proof/ProofSideTabs.svelte';
   import { needsWords, proofNeeds, shownTab, sideTabs } from './proof/sideTabs.js';
   import { ProofScene } from './proof/proofScene.svelte.js';
+  import ProofSeen from './proof/ProofSeen.svelte';
+  import { ProofSeenList } from './proof/proofSeen.svelte.js';
+  import { normalizeSeen, seenSaid } from '../lib/proofSeen.js';
   import { footageOf, frameOrigin, panelFrames, readHandoff, readStatedScene, sceneBadges, sceneColor, videoName } from '../lib/proofScene.js';
   import { PROOF_SCENE_HELP } from '../lib/proofSceneHelp.js';
   import { frameSaveName, sourceStem } from '../lib/inspect.js';
@@ -247,6 +250,8 @@
     // Case files the proof rests on without composing them, brought in from a stated
     // source address. They join the chain on save, and the point with it.
     material: [],
+    // Who and what the proof shows (`tools/proof/proofSeen.svelte.js`).
+    seen: [],
     footerCoords: false, // whether the plate prints the proof's points
     footerText: true, // whether the plate prints its credit line
     footerCredits: false, // whether the panels' imagery credits follow that line
@@ -550,6 +555,11 @@
   $effect(() => {
     const id = tiesCase, panels = untiedPanels;
     untrack(() => readTies(id, panels));
+  });
+  // Who and what the proof shows, the case answering for the list.
+  const seen = new ProofSeenList({
+    proof, caseId: () => caseState.current?.id, changed: () => (dirty = true),
+    proofId: async () => (savedName ? (await lookupEntity(caseState.current?.id, specAttr('proof'), specPath('proof', savedName)).catch(() => null))?.id ?? null : null),
   });
   const scene = new ProofScene({
     api,
@@ -1452,6 +1462,7 @@
     proof.whenZone = typeof spec.whenZone === 'string' && spec.whenZone ? spec.whenZone : null;
     proof.description = typeof spec.description === 'string' ? spec.description : '';
     proof.material = normalizeMaterial(spec.material);
+    proof.seen = normalizeSeen(spec.seen);
     proof.captionSize = style.captionSize;
     proof.legendSize = style.legendSize;
     proof.footerSize = style.footerSize;
@@ -1945,6 +1956,7 @@
       return; // deleted or renamed: the case read again says so
     }
     const shown = shownProof(saved);
+    if (here()) followSeen(saved.seen);
     if (!here() || held?.name !== name || held.shown === shown) return;
     if (inHand()) return rereadSoon(1000);
     if (dirty && !over) {
@@ -1963,6 +1975,12 @@
     layAgain(spec);
     held = { name, shown };
     void redrawPicture(saved);
+  }
+
+  /** What the case says is seen in the proof now: a row left as it was follows it, quietly. */
+  function followSeen(rows) {
+    seen.answer(rows);
+    if (!dirty) savedSnapshot = docSnapshot();
   }
 
   /**
@@ -2315,6 +2333,7 @@
     pictureBehind = false;
     toldOver = '';
     scene.reset();
+    seen.reset();
     gathered.reset();
     footage.key = null;
     footage.reading = false;
@@ -7498,10 +7517,11 @@
         .map((name) => ({ name, entry: pasteAssets.get(name) }))
         .filter(({ entry }) => entry?.pending && entry.data)
         .map(({ name, entry }) => ({ name, data: entry.data }));
+      const seenSent = seen.asked();
       const result = await api.post(`/api/cases/${c.id}/proofs`, {
         rename_from: savedName,
         title: proof.title,
-        spec: toSpec(proof),
+        spec: { ...toSpec(proof), seen: seenSent },
         png_base64: dataUrl.split(',')[1],
         assets,
       });
@@ -7511,6 +7531,7 @@
       }
       savedName = result.name;
       proof.title = result.title;
+      const seenLeft = seen.answer(result.seen?.rows, seenSent);
       dirty = false;
       savedSnapshot = docSnapshot();
       pictureBehind = false;
@@ -7534,6 +7555,7 @@
       // The date went onto the footage as a statement of its own. Never asked —
       // dating a proof is dating what it rests on — but never silent either.
       if (result.dated?.length) toast(datedLabel(result.dated), 'ok', 2600);
+      for (const line of seenSaid(result.seen, seenLeft)) toast(line, 'info', 4200);
       // Corrected coordinates take the old point back. The place stays on the map
       // until the analyst says otherwise, so it is a question, not a cleanup.
       orphanOffer = result.orphans?.length ? result.orphans : null;
@@ -7729,6 +7751,7 @@
     // What the proof states about its video, read as the spec holds it; never sent back
     // with a save (lib/composer.toSpec), only through its own route.
     scene.load(spec.scene);
+    seen.load(spec.seen);
     proof.sources = statedSources(spec.sources ?? spec.source ?? null);
     // Both are completed off the entity on the way out of the API, so a date or a
     // sentence edited from Details opens here as the case's answer rather than as
@@ -8795,6 +8818,17 @@
                 {/if}
               </div>
             {/if}
+          </div>
+
+          <!-- Who or what the picture shows. After the date, which is what dates the
+               equipment counted here. -->
+          <div class="meta-field">
+            <div class="meta-head">
+              <Icon name="user" size={13} />
+              <span>Who or what is seen</span>
+              <span class="meta-optional">optional</span>
+            </div>
+            <ProofSeen {seen} rows={proof.seen} caseId={caseState.current?.id} when={proof.when} ensure={ensureCase} />
           </div>
         </div>
 

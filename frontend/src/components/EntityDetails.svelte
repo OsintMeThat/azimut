@@ -58,6 +58,8 @@
   import EntityTime from './EntityTime.svelte';
   import EntitySummary from './EntitySummary.svelte';
   import NoteCitations from './NoteCitations.svelte';
+  import ShownIn from './ShownIn.svelte';
+  import { SEEN_TYPES } from '../lib/proofSeen.js';
   import { citeInNote } from '../lib/notes/noteDock.svelte.js';
 
   let {
@@ -901,6 +903,8 @@
         {#if canRelate || canMention || claimRelations.length || hasRelations || lineageCount || placedPoints.length}
           <section class="connections">
             <div class="card-head connections-head"><h3>Connections</h3></div>
+
+            {#if SEEN_TYPES.includes(entity.type)}<ShownIn caseId={caseState.current.id} entityId={entity.id} />{/if}
 
             <!-- Read off the chain rather than stored: the label says what the rows
                  offer, and each row names what placed it, because the relation to the
