@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { mount, unmount } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { begin, button, claim, held, press, sent, settle, text, type, whenOf } from './wallCase.fixture.js';
+
+vi.mock('../../lib/api.js', async () => ({ api: (await import('./wallCase.fixture.js')).api, ApiError: Error }));
+
+const { createWall } = await import('../../lib/wall/state.svelte.js');
+const { emptySpec } = await import('../../lib/wall/spec.js');
+const { default: WallCard } = await import('./WallCard.svelte');
+const { default: WallGaps } = await import('./card/WallGaps.svelte');
+
+let app = [];
+let wall;
+async function show({ day = '2026-03-20', pick = null, canvas = null, gaps = false } = {}) {
+  held.spec = { ...emptySpec(), day };
+  wall = createWall();
+  wall.state.caseId = 'c1';
+  await wall.open('North');
+  app = [mount(WallCard, { target: document.body, props: { wall, canvas } })];
+  if (gaps) app.push(mount(WallGaps, { target: document.body, props: { wall, canvas } }));
+  if (pick) wall.pick(...pick);
+  await settle();
+}
+beforeEach(begin);
+afterEach(async () => {
+  for (const one of app) await unmount(one);
+  app = [];
+  document.body.innerHTML = '';
+});
+
+describe('the card of what is picked', () => {
+  it('reads a unit at the day, and asks for what nobody said', async () => {
+    await show({ pick: ['entity', 'bde'] });
+    expect(text()).toContain('Led by Radko Vescar');
+    expect(text()).toContain('Under no known unit');
+    expect(text()).toContain('No known base');
+    await press('No known base');
+    // a base asked for is a base: only the place is left to say
+    expect(document.querySelector('.tie-form [aria-checked="true"]').textContent).toBe('Based there');
+    expect(button('Add', document.querySelector('.tie-form .acts')).title).toBe('Say which place first');
+  });
+
+  it('saves a field as it is left, one step of Undo', async () => {
+    await show({ pick: ['entity', 'radko'] });
+    await type('Role', 'General');
+    expect(held.entities.radko.attrs.role).toBe('General');
+    await wall.undo();
+    await settle();
+    expect(document.querySelector('[aria-label="Role"]').value).toBe('Colonel');
+  });
+
+  it('closes on Escape, and offers the way to another card only where there is one', async () => {
+    const way = vi.fn();
+    await show({ pick: ['entity', 'radko'], canvas: { way } });
+    await press('Way to…');
+    expect(way).toHaveBeenCalledWith('radko');
+    document.querySelector('.wall-card').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(document.querySelector('.wall-card')).toBe(null);
+    await unmount(app.pop());
+    wall.pick('entity', 'radko');
+    app.push(mount(WallCard, { target: document.body, props: { wall } }));
+    await settle();
+    expect(text()).toContain('Radko');
+    expect(text()).not.toContain('Way to…');
+  });
+
+  it('says how a unit ended, and asks nothing more of it', async () => {
+    held.statements = [claim('end', 'ended', 'bde', { when: whenOf('2026-03-03') })];
+    await show({ pick: ['entity', 'bde'] });
+    expect(document.querySelector('.ended').textContent.replace(/\s+/g, ' ').trim()).toBe('Disbanded 3 Mar 2026');
+    expect(text()).not.toContain('No known base');
+  });
+});
+
+describe('where somebody is, and where they were seen', () => {
+  beforeEach(() => {
+    held.links.push({ id: 'l2', type: 'based-at', from: 'ilen', to: 'osk', nature: 'home', confidence: null, status: 'confirmed' });
+    held.statements = [claim('s1', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:22'), cites: ['page'] })];
+    held.entities.ilen.proofs = 2;
+    held.proofs.ilen = [
+      { id: 'page', type: 'proof', label: 'Kiln crossing proof', attrs: { spec: 'proofs/a.json', thumb: null }, when: '2026-03-14', places: [{ id: 'kiln', label: 'Kiln crossing' }], seen: true },
+      { id: 'other', type: 'proof', label: 'Depot gate', attrs: { spec: 'proofs/b.json', thumb: null }, when: '2026-03-16', places: [{ id: 'osk', label: 'Osk depot' }], seen: true },
+    ];
+  });
+
+  it('lists a home as a home, and each sighting once, the last first', async () => {
+    await show({ pick: ['entity', 'ilen'] });
+    expect(text()).toContain('Lives at Osk depot');
+    const seen = document.querySelector('[aria-label="Seen"]');
+    // the proof cited by the sighting adds nothing, the other is read in without being filed
+    expect([...seen.querySelectorAll('li b')].map((one) => one.textContent)).toEqual(['Osk depot', 'Kiln crossing']);
+    expect(text(seen)).toContain('14 Mar 2026, 09:22');
+    expect(document.querySelectorAll('[aria-label="Proofs"] li')).toHaveLength(2);
+    expect(sent('post', 'claims')).toEqual([]);
+  });
+});
+
+describe('an undated tie', () => {
+  it('becomes a statement on its first date, says so nowhere, and Undo brings the tie back', async () => {
+    await show({ pick: ['link', 'l1'] });
+    expect(text()).toContain('How do we know?');
+    await type('Since when', '14/03/2026');
+    expect(held.links).toEqual([]);
+    expect(held.statements[0]).toMatchObject({ states: 'led-by', about: 'bde', joins: 'radko', confidence: 'probable', when: { start: '2026-03-14' } });
+    expect(text()).toContain('since 14 Mar 2026');
+    await wall.undo();
+    await settle();
+    expect(held.links).toHaveLength(1);
+    expect(held.statements).toEqual([]);
+  });
+
+  it('offers today only as a press, never as a day already put in', async () => {
+    await show({ day: null, pick: ['link', 'l1'] });
+    expect(document.querySelector('[aria-label="Since when"]').value).toBe('');
+    await press('By today, start not known');
+    expect(held.statements[0].when.raw).toMatch(/^\d{4}-\d{2}-\d{2}~$/);
+  });
+});
+
+describe('how it is known', () => {
+  beforeEach(() => {
+    held.links = [];
+    held.statements = [claim('s1', 'led-by', 'bde', { joins: 'radko', when: whenOf('2026-03-14'), cites: ['post', 'page'] }), claim('s2', 'led-by', 'bde', { joins: 'ilen', when: whenOf('2026-03-14'), contradicts: ['s1'], cites: ['post'] })];
+  });
+
+  it('counts two sources of one hand once, with what says otherwise beside them', async () => {
+    await show({ pick: ['statement', 's1'] });
+    expect(text()).toContain('Both from Tamsin Rook, counted once');
+    expect(text(document.querySelector('[aria-label="What says otherwise"]'))).toContain('Ilen Corin leads 41st Brigade');
+  });
+
+  it('rates it in one press, and unrates it in another', async () => {
+    await show({ pick: ['statement', 's1'] });
+    await press('Certain');
+    expect(held.statements[0].confidence).toBe('certain');
+    await press('Certain');
+    expect(held.statements[0].confidence).toBe(null);
+  });
+});
+
+describe('what the wall does not know', () => {
+  it('lists its gaps, each opening the card it is about', async () => {
+    await show({ gaps: true });
+    await press('gap');
+    const list = document.querySelector('[aria-label="Gaps"]');
+    expect(text(list)).toContain('41st Brigade has no known base');
+    expect(text(list)).toContain('Radko Vescar leads 41st Brigade');
+    await press('has no known base');
+    expect(wall.state.sel).toEqual({ kind: 'entity', id: 'bde' });
+  });
+
+  it('sets two sightings side by side, and one press says which holds', async () => {
+    held.statements = [claim('one', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:10'), cites: ['post'] }), claim('two', 'seen-at', 'ilen', { at: 'osk', when: whenOf('2026-03-14T09:22'), cites: ['page'] })];
+    await show({ gaps: true });
+    await press('gap');
+    await press('twelve minutes and 37 km apart');
+    expect(text()).toContain('Twelve minutes and 37 km apart');
+    expect([...document.querySelectorAll('.where b')].map((one) => one.textContent)).toEqual(['Kiln crossing', 'Osk depot']);
+    await press('This one holds', document.querySelectorAll('.wall-card .part')[1]);
+    expect(held.statements.map((one) => one.confidence)).toEqual(['possible', 'probable']);
+    expect(held.statements[1].contradicts).toEqual(['one']);
+    expect(wall.state.sel).toEqual({ kind: 'statement', id: 'two' });
+  });
+
+  it('leaves two sightings as they are, and does not ask again', async () => {
+    held.statements = [claim('one', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:10') }), claim('two', 'seen-at', 'ilen', { at: 'osk', when: whenOf('2026-03-14T09:22') })];
+    await show({ gaps: true, pick: ['apart', 'one two'] });
+    await press('Cannot tell yet');
+    expect(wall.state.spec.show.apart).toEqual(['one two']);
+    await press('gap');
+    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('apart');
+    expect(held.statements.map((one) => one.confidence)).toEqual([null, null]);
+  });
+});

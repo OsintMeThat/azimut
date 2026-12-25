@@ -1,0 +1,124 @@
+/**
+ * A case in memory for the tests of the Wall's card, its forms and its picture: what the routes
+ * they use answer, kept from one act to the next, and the few gestures a test makes.
+ */
+import { flushSync, tick } from 'svelte';
+import { expect } from 'vitest';
+import { RELATIONS, STATEMENTS } from '../../lib/wall/people.fixture.js';
+
+/** The case, as the routes the card uses answer for it. */
+export const held = { entities: {}, links: [], statements: [], sources: {}, proofs: {}, dates: [], calls: [] };
+const CLAIM = { label: '', joins: null, at: null, value: null, when: null, count: null, condition: null, confidence: null, method: null, verbatim: null, cites: [], contradicts: [], status: 'confirmed', by: 'user' };
+const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: type === 'person' ? [{ key: 'role', label: 'Role', kind: 'text' }, { key: 'aliases', label: 'Also known as', kind: 'text' }] : [] }));
+let count = 0;
+export const whenOf = (raw, ends) => (raw ? { raw, start: ends ? null : raw.slice(0, 10), end: ends ? raw.slice(0, 10) : raw.split('/')[1] ?? null } : null);
+const fields = (body) => ({
+  ...('states' in body ? { states: body.states } : {}), ...('about' in body ? { about: body.about[0] } : {}), ...('joins' in body ? { joins: body.joins[0] ?? null } : {}), ...('at' in body ? { at: body.at[0] ?? null } : {}),
+  ...Object.fromEntries(['value', 'cites', 'confidence', 'count', 'condition', 'method', 'verbatim', 'status'].filter((key) => key in body).map((key) => [key, body[key]])),
+  ...('when' in body ? { when: whenOf(body.when, body.ends) } : {}),
+});
+const answer = async (method, path, body) => {
+  held.calls.push([method, path, body]);
+  if (path.includes('relation-types')) return RELATIONS;
+  if (path.includes('statement-types')) return STATEMENTS;
+  if (path.includes('entity-types')) return TYPES;
+  if (path.includes('-types')) return [];
+  if (path.endsWith('/walls/scene')) return { entities: held.entities, links: held.links, statements: held.statements, sources: held.sources, outside: {}, truncated: false };
+  if (path.endsWith('/walls')) return method === 'post' ? { name: 'North', title: 'North', revision: 2 } : [];
+  if (path.includes('/walls/')) return { name: 'North', title: 'North', revision: 1, spec: held.spec };
+  if (path.endsWith('/proofs')) return held.proofs[path.split('/').at(-2)] ?? [];
+  if (path.endsWith('/images')) return { images: [] };
+  if (path.endsWith('/file-dates') || path.includes('/dates')) return held.dates;
+  if (path.includes('/catalog/entities')) {
+    const { searchParams } = new URL(path, 'http://case');
+    const types = searchParams.get('type')?.split(',') ?? [];
+    return { items: [...Object.values(held.entities), ...Object.values(held.sources)].filter((one) => (!types.length || types.includes(one.type)) && one.label.toLowerCase().includes((searchParams.get('q') ?? '').toLowerCase())) };
+  }
+  if (path.endsWith('/entities')) {
+    const made = { id: `new${++count}`, status: 'confirmed', picture: null, proofs: 0, attrs: {}, ...body };
+    held.entities = { ...held.entities, [made.id]: made };
+    return made;
+  }
+  if (path.endsWith('/timeline/claims')) {
+    const claim = { ...CLAIM, id: `cla${++count}`, ...fields(body) };
+    held.statements = [...held.statements, claim];
+    return { entity: { id: claim.id, type: 'claim', label: '', attrs: {} } };
+  }
+  if (path.includes('/timeline/claims/')) {
+    held.statements = held.statements.map((claim) => (path.endsWith(`/${claim.id}`) ? { ...claim, ...fields(body) } : claim));
+    return {};
+  }
+  if (path.endsWith('/links')) {
+    const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' };
+    if (body.type === 'contradicts') held.statements = held.statements.map((claim) => (claim.id === body.from_id ? { ...claim, contradicts: [...claim.contradicts, body.to_id] } : claim));
+    else held.links = [...held.links, link];
+    return link;
+  }
+  if (path.includes('/links/')) {
+    const id = path.split('/').at(-1);
+    if (method === 'del') held.links = held.links.filter((link) => link.id !== id);
+    else held.links = held.links.map((link) => (link.id === id ? { ...link, ...body } : link));
+    return {};
+  }
+  if (path.includes('/entities/') && method === 'patch') {
+    const id = path.split('/').at(-1);
+    held.entities = { ...held.entities, [id]: { ...held.entities[id], ...body, attrs: { ...held.entities[id].attrs, ...body.attrs } } };
+    return held.entities[id];
+  }
+  if (path.includes('/entities/') && method === 'del') {
+    const id = path.split('/').at(-1);
+    held.statements = held.statements.filter((claim) => claim.id !== id);
+    return { trash: `group-${id}` };
+  }
+  return {};
+};
+export const api = Object.fromEntries(['get', 'post', 'patch', 'put', 'del'].map((method) => [method, (path, body) => answer(method, path, body)]));
+
+export const thing = (id, type, label, more = {}) => ({ id, type, label, attrs: {}, status: 'confirmed', picture: null, proofs: 0, ...more });
+export const claim = (id, states, about, more) => ({ ...CLAIM, id, states, about, ...more });
+export const settle = async () => {
+  for (let i = 0; i < 8; i += 1) {
+    await new Promise((done) => setTimeout(done));
+    await tick();
+    flushSync();
+  }
+};
+export const text = (at = document.querySelector('.wall-card')) => at?.textContent.replace(/\s+/g, ' ') ?? '';
+export const button = (words, at = document) => [...at.querySelectorAll('button')].find((one) => one.textContent.trim().replace(/\s+/g, ' ').includes(words) || one.getAttribute('aria-label')?.includes(words));
+export const press = async (words, at) => {
+  const one = button(words, at);
+  expect(one, `no button says “${words}”`).toBeTruthy();
+  one.click();
+  await settle();
+};
+export const type = async (label, words) => {
+  const field = document.querySelector(`[aria-label="${label}"]`);
+  field.focus();
+  field.value = words;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  field.dispatchEvent(new FocusEvent('blur'));
+  field.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
+  await settle();
+};
+/** One of the case picked in the finder called `label`, or, when it has none of that name, a new one. */
+export const choose = async (label, name) => {
+  const box = document.querySelector(`[role="dialog"][aria-label="${label}"]`);
+  const field = box.querySelector('input');
+  field.value = name;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+};
+export const sent = (method, part) => held.calls.filter(([one, path]) => one === method && path.includes(part));
+
+export const begin = () => Object.assign(held, {
+  entities: {
+    radko: thing('radko', 'person', 'Radko Vescar', { attrs: { role: 'Colonel' } }), ilen: thing('ilen', 'person', 'Ilen Corin'), bde: thing('bde', 'organization', '41st Brigade', { attrs: { echelon: 'brigade', arm: 'mechanized' } }),
+    kiln: thing('kiln', 'place', 'Kiln crossing', { point: { lat: 48, lon: 37 } }), osk: thing('osk', 'place', 'Osk depot', { point: { lat: 48.33, lon: 37 } }),
+  },
+  links: [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'confirmed' }],
+  statements: [], sources: { post: { id: 'post', type: 'social-post', label: 'A post', by: 'Tamsin Rook', at: '2026-03-14' }, page: { id: 'page', type: 'proof', label: 'Kiln crossing proof', by: '@tamsin rook', at: '2026-03-15' } },
+  proofs: {}, dates: [], calls: [],
+});

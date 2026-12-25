@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { STATES } from './day.js';
+import { lineWords, sentence } from './words.js';
+
+describe('a statement of the wall as a sentence', () => {
+  it('names the parent, then the child', () => {
+    expect(sentence('parent-of', 'Hedda Corvane', 'Ilse Corvane')).toBe('Hedda Corvane is a parent of Ilse Corvane');
+  });
+
+  it('says there is none when the other end is missing', () => {
+    expect(sentence('led-by', '41st Brigade', '')).toBe('41st Brigade has no known leader');
+    expect(sentence('part-of', '3rd Battalion', '')).toBe('3rd Battalion is no longer under any unit');
+  });
+
+  it('counts a loss, and one nobody counted', () => {
+    expect(sentence('equipped-with', '41st Brigade', 'Flatbed', { count: 2, condition: 'destroyed' })).toBe('41st Brigade lost 2 × Flatbed');
+    expect(sentence('equipped-with', '41st Brigade', 'Flatbed', { condition: 'damaged' })).toBe('41st Brigade had damaged Flatbed');
+  });
+
+  it('tells a unit destroyed from one disbanded or merged', () => {
+    expect(sentence('ended', '3rd Battalion', '', { condition: 'destroyed' })).toBe('3rd Battalion was destroyed');
+    expect(sentence('ended', '3rd Battalion', '')).toBe('3rd Battalion was disbanded');
+    expect(sentence('ended', '3rd Battalion', '5th Battalion')).toBe('3rd Battalion was merged into 5th Battalion');
+  });
+
+  it('has words of its own for everything a statement may say', () => {
+    for (const states of Object.keys(STATES)) {
+      expect(sentence(states, 'One', 'Two'), states).not.toBe('One: Two');
+    }
+  });
+});
+
+describe('the words written on a line', () => {
+  it('are few, and never a slug', () => {
+    expect(lineWords('member-of')).toBe('member of');
+    expect(lineWords('some-new-verb')).toBe('some new verb');
+  });
+
+  it('are the analyst’s own once there are some', () => {
+    const said = [['associated-with', 'brother of'], ['partner-of', 'married'], ['member-of', 'accountant'], ['member-of', 'driver for'], ['leads', 'acting'], ['owns', '60 %'], ['uses', 'drives'], ['uses', 'on Sundays'],
+      ['based-at', 'home'], ['based-at', 'work'], ['based-at', 'site'], ['based-at', null]].map(([type, own]) => lineWords(type, own));
+    expect(said).toEqual(['brother of', 'married to', 'accountant at', 'driver for', 'leads, acting', 'owns 60 %', 'drives', 'uses, on Sundays', 'lives at', 'works at', 'has a site at', 'based at']);
+  });
+});

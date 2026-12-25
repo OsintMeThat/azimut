@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import fixture from './day.fixture.json';
+import { dayOf, readFacts } from './day.js';
+import { gapsOf } from './gaps.js';
+
+const scene = (extra = {}) => ({ entities: {}, links: [], statements: [], sources: {}, ...extra });
+const org = (id, label, attrs = {}) => [id, { id, type: 'organization', label, attrs, status: 'confirmed' }];
+const claim = (id, states, about, more) => ({ id, states, about, joins: null, at: null, value: null, when: null, cites: [], contradicts: [], status: 'confirmed', ...more });
+const texts = (gaps, kind) => gaps.filter((gap) => gap.kind === kind).map((gap) => gap.text);
+const DAY = dayOf('2026-03-20');
+
+describe('what the wall does not know', () => {
+  it('says both answers when two disagree, once, and opens the one drawn', () => {
+    const gaps = gapsOf(readFacts(fixture.scene), DAY);
+    expect(texts(gaps, 'disputed')).toContain('5th Battalion is part of 12th Brigade, or 5th Battalion is part of 41st Brigade');
+    expect(gaps.filter((gap) => gap.text.startsWith('5th Battalion is part of 12th Brigade, or'))).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ kind: 'disputed', pick: { kind: expect.stringMatching(/link|statement/) } });
+  });
+
+  it('names a unit with no known leader or base, the largest first, and a whole army only for its leader', () => {
+    const facts = readFacts(scene({
+      entities: Object.fromEntries([org('bn', '3rd Battalion', { echelon: 'battalion' }), org('bde', '41st Brigade', { echelon: 'brigade' }), org('army', 'Orsenian Army'), org('firm', 'Halven Freight'),
+        ['oren', { id: 'oren', type: 'person', label: 'Oren Falk', attrs: {}, status: 'confirmed' }]]),
+      links: [{ id: 'a', type: 'part-of', from: 'bde', to: 'army', status: 'confirmed' }, { id: 'b', type: 'leads', from: 'oren', to: 'bn', status: 'confirmed' }],
+    }));
+    expect(texts(gapsOf(facts, DAY), 'unknown')).toEqual(['41st Brigade has no known leader or base', '3rd Battalion has no known base', 'Orsenian Army has no known leader']);
+  });
+
+  it('says since when there is none', () => {
+    const gaps = texts(gapsOf(readFacts(fixture.scene), dayOf('2026-06-10')), 'unknown');
+    expect(gaps).toEqual(expect.arrayContaining(['41st Brigade has no known leader since 6 Jun 2026']));
+  });
+
+  it('lists a count nobody dated and what rests on nothing', () => {
+    const facts = readFacts(scene({
+      entities: Object.fromEntries([org('bde', '41st Brigade'), ['fb', { id: 'fb', type: 'equipment-type', label: 'Flatbed', attrs: {}, status: 'confirmed' }]]),
+      statements: [claim('one', 'equipped-with', 'bde', { joins: 'fb', count: 2, condition: 'destroyed', cites: ['s'] }), claim('two', 'equipped-with', 'bde', { joins: 'fb', when: { start: '2026-03-14' } })],
+      sources: { s: { id: 's', by: 'Tamsin' } },
+    }));
+    const gaps = gapsOf(facts, DAY);
+    expect(texts(gaps, 'undated')).toEqual(['41st Brigade lost 2 × Flatbed']);
+    expect(texts(gaps, 'source')).toEqual(['41st Brigade has Flatbed']);
+  });
+
+  it('counts a source that was deleted as none', () => {
+    const rows = { entities: Object.fromEntries([org('a', 'A'), org('b', 'B')]), statements: [claim('s1', 'part-of', 'a', { joins: 'b', cites: ['gone'] })] };
+    expect(texts(gapsOf(readFacts(scene(rows)), DAY), 'source')).toEqual(['A is part of B']);
+    expect(texts(gapsOf(readFacts(scene({ ...rows, sources: { gone: { id: 'gone' } } })), DAY), 'source')).toEqual([]);
+  });
+
+  it('says when a source denies what nobody rated, and lets a rating settle it', () => {
+    const facts = (confidence) => readFacts(scene({
+      entities: Object.fromEntries([org('a', 'A'), org('b', 'B')]), sources: { s: { id: 's' } },
+      statements: [claim('s1', 'part-of', 'a', { joins: 'b', cites: ['s'], confidence }), claim('s2', 'part-of', 'a', { joins: 'b', cites: ['s'], confidence: 'refuted', contradicts: ['s1'] })],
+    }));
+    expect(texts(gapsOf(facts(null), DAY), 'disputed')).toEqual(['A is part of B, and a source denies it']);
+    expect(texts(gapsOf(facts('probable'), DAY), 'disputed')).toEqual([]);
+  });
+
+  it('names two sightings too far apart until somebody says nobody can tell', () => {
+    const facts = readFacts(scene({
+      entities: Object.fromEntries([['ilen', { id: 'ilen', type: 'person', label: 'Ilen Corin', attrs: {}, status: 'confirmed' }],
+        ['a', { id: 'a', type: 'place', label: 'Kiln crossing', attrs: {}, point: { lat: 48, lon: 37 } }], ['b', { id: 'b', type: 'place', label: 'Osk depot', attrs: {}, point: { lat: 48.33, lon: 37 } }]]),
+      statements: [claim('one', 'seen-at', 'ilen', { at: 'a', when: { raw: '2026-03-14T09:10', start: '2026-03-14', end: null } }), claim('two', 'seen-at', 'ilen', { at: 'b', when: { raw: '2026-03-14T09:22', start: '2026-03-14', end: null } })],
+    }));
+    const gaps = gapsOf(facts, DAY);
+    expect(gaps[0]).toMatchObject({ kind: 'apart', text: 'Ilen Corin, twelve minutes and 37 km apart', pick: { kind: 'apart', id: 'one two' }, at: 'ilen' });
+    // a sighting is of its day, and what it rests on is asked for ever after
+    expect(texts(gaps, 'source')).toHaveLength(2);
+    expect(texts(gapsOf(facts, DAY, { told: ['one two'] }), 'apart')).toEqual([]);
+    expect(texts(gapsOf(facts, dayOf('2026-03-13')), 'apart')).toEqual([]);
+  });
+
+  it('asks who somebody unknown is', () => {
+    const who = (id, label) => [id, { id, type: 'person', label, attrs: {}, status: 'confirmed' }];
+    const facts = readFacts(scene({ entities: Object.fromEntries([who('x', 'Unknown person'), who('y', 'Ilen Corin')]) }));
+    expect(gapsOf(facts, DAY)).toEqual([{ key: 'unnamed:x', kind: 'unnamed', text: 'Who is Unknown person?', pick: { kind: 'entity', id: 'x' }, at: 'x' }]);
+  });
+
+  it('has nothing to say of an empty wall, nor of what waits or is ruled out', () => {
+    expect(gapsOf(readFacts(scene()), DAY)).toEqual([]);
+    const facts = readFacts(scene({
+      entities: Object.fromEntries([org('a', 'A'), org('b', 'B')]),
+      statements: [claim('s1', 'member-of', 'a', { joins: 'b', status: 'suggested' }), claim('s2', 'member-of', 'a', { joins: 'b', confidence: 'refuted' })],
+    }));
+    expect(gapsOf(facts, DAY)).toEqual([]);
+  });
+});

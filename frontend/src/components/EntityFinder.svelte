@@ -28,12 +28,15 @@
     order = '',
     placeholder = 'Search the case…',
     label = 'Search the case',
+    /** What is typed, for a caller that offers to file it when the case has none. */
+    query = $bindable(''),
     onpick,
+    /** Enter on a name nothing in the case has. */
+    onnone,
     onclose,
   } = $props();
 
   const PAGE = 30;
-  let query = $state('');
   let kind = $state('');
   let mediaKind = $state('');
   let rows = $state([]);
@@ -131,7 +134,8 @@
     } else if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      pick(shown[active]);
+      if (!shown.length && !loading && query.trim()) onnone?.();
+      else pick(shown[active]);
     } else if (event.key === 'Escape' && onclose) {
       event.preventDefault();
       event.stopPropagation();
