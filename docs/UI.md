@@ -1173,11 +1173,13 @@ wall's own (`lib/wall/spec.js`).
 - **A place says what it is**: its kind, else whose home or base, else its address, then its
   coordinates.
 - **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
-  it says so and can be kept as a new one. Undo covers the facts and the layout alike.
-- **A wall is left whole.** What was changed is saved first; a wall that cannot be saved stays open
-  with *Retry*, and the page or the case asks before it goes. An act of several steps stops at its
-  next one, says what it had filed, and its Undo takes that back. What was typed on a card is
-  saved to its end first.
+  it says so and can be kept as a new one. Undo covers the facts and the layout alike. What is
+  done by hand while a list is being filed has its own Undo, and Undo waits for what is still
+  being filed.
+- **A wall is left whole.** What was changed is saved first; a wall that cannot be saved stays
+  open with *Retry*, and the page or the case asks before it goes. An act of several steps stops
+  at the next thing it had to file, says what it had filed, and its Undo takes that back; one
+  already filed whole is put on the wall. What was typed on a card is saved to its end first.
 - **An Undo the server could not answer waits** for another try; one the case refuses is taken off
   the list and said. A tie the case held already is never deleted by an Undo.
 - **A name entered leaves the field at once**, in Find or add and in every `+` box, so the next can
