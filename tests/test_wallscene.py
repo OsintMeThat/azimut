@@ -289,6 +289,23 @@ def test_the_list_counts_each_wall_s_own_units(client, world):
     assert {row["name"]: (row["units"], row["family"]) for row in rows} == {"All": (4, 0), "Part": (2, 0), "Kin": (0, 2)}
 
 
+def test_a_reading_nobody_chose_the_start_of_starts_from_the_cards(client, world):
+    world.add("organization", "12th", "3rd bn")
+    world.add("person", "Ana", "Bor")
+    world.tie("3rd bn", "part-of", "12th")
+    world.tie("Ana", "parent-of", "Bor")
+    cards = {world.ids[name]: {"x": 0, "y": 0} for name in ("12th", "Ana")}
+    rows = {}
+    for view in ("people", "orbat", "family"):
+        made = client.post(f"/api/cases/{world.case.id}/walls", json={"title": view, "spec": {"view": view, "people": {"cards": cards}}})
+        assert made.status_code == 200, made.text
+    for row in client.get(f"/api/cases/{world.case.id}/walls").json():
+        rows[row["name"]] = (row["cards"], row["units"], row["family"])
+    assert rows == {"people": (2, 0, 0), "orbat": (2, 2, 0), "family": (2, 0, 2)}
+    asked = re.search(r"export function sceneAsk.*?\n}", (FRONT / "spec.js").read_text(encoding="utf-8"), re.S)
+    assert asked and "view !== 'orbat' ? forces : [...cards]" in asked[0] and "view !== 'family' ?" in asked[0]
+
+
 def test_what_an_entity_is_tied_to_is_named_by_label(client, world):
     world.add("person", "Radko", "mila", "Oren", "Ivo")
     world.add("organization", "12th", "41st")

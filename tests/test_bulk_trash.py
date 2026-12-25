@@ -73,6 +73,43 @@ def test_the_route_refuses_a_selection_holding_an_unknown_row(client):
     assert client.get(f"/api/cases/{case_id}/trash").json()["items"] == 0
 
 
+def test_a_large_selection_reads_the_graph_no_more_than_a_small_one(tmp_workspace, monkeypatch):
+    """A wall's file taken back out is thousands of rows in one act."""
+    case = Case.create("Large selection")
+    people = [case.add_entity("person", f"Person {n}", {}, by="user")["id"] for n in range(12)]
+    asked = {"snapshot": 0, "batch": 0}
+    for name in asked:
+        real = getattr(Case, name)
+        monkeypatch.setattr(Case, name, lambda self, *args, _name=name, _real=real: (asked.update({_name: asked[_name] + 1}), _real(self, *args))[1])
+
+    delete_entities_deep(case, people[:1])
+    few = dict(asked)
+    assert delete_entities_deep(case, people[1:])["deleted"] == people[1:]
+    assert few["batch"] == 1 and asked == {name: count * 2 for name, count in few.items()}
+
+
+def test_a_delete_that_fails_half_way_leaves_everything(tmp_workspace, monkeypatch):
+    case = Case.create("Half way")
+    first = case.create_note("First", "", "one")
+    second = case.create_note("Second", "", "two")
+    case.add_link(second["id"], first["id"], "mentions", by="user")
+    real = Case.remove_entity
+
+    def stop(self, entity_id):
+        if entity_id == second["id"]:
+            raise RuntimeError("the disk went away")
+        real(self, entity_id)
+
+    monkeypatch.setattr(Case, "remove_entity", stop)
+    with pytest.raises(RuntimeError, match="the disk went away"):
+        delete_entities_deep(case, [first["id"], second["id"]])
+
+    assert {row["id"] for row in case.list_entities()} == {first["id"], second["id"]}
+    assert [link["type"] for link in case.links_of(first["id"])] == ["mentions"]
+    assert case.resolve_inside(first["attrs"]["path"]).read_text(encoding="utf-8") == "one"
+    assert case.list_trash() == []
+
+
 def test_recovery_rolls_back_an_interrupted_delete(tmp_workspace):
     case = Case.create("Interrupted delete")
     note = case.create_note("Note", "", "kept")

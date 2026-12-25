@@ -31,6 +31,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: what each one offers.
 FEATURES = (
     "capture-locate-option",
+    "dated-ties",
     "fit-check",
     "measure-scene",
     "osa-export",
@@ -40,6 +41,7 @@ FEATURES = (
     "road-sweep",
     "skyline-rank",
     "tiles-no-climb",
+    "walls",
 )
 
 #: The port this run serves on, set by `launcher.serve` before the app is built.
@@ -124,6 +126,10 @@ class BulkBodyLimit:
         ("POST", ("walls", "scene"), "walls", "MAX_SCENE_BODY_BYTES"),
         ("PUT", ("walls", "*", "thumb"), "walls", "MAX_THUMB_BODY_BYTES"),
         ("POST", ("walls", "*", "figure"), "walls", "MAX_FIGURE_BODY_BYTES"),
+        ("POST", ("walls", "bring"), "wallexchange", "MAX_BRING_BODY_BYTES"),
+        ("POST", ("walls", "bring", "plan"), "wallexchange", "MAX_BRING_BODY_BYTES"),
+        ("POST", ("walls", "bring", "redo"), "wallexchange", "MAX_BRING_BODY_BYTES"),
+        ("POST", ("walls", "bring", "undo"), "wallexchange", "MAX_UNDO_BODY_BYTES"),
         ("POST", ("landmarks",), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("PUT", ("landmarks", "*"), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
@@ -267,8 +273,10 @@ class ProgramWrites:
         ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
         ("notes", "figure"), ("notes", "infographic"),
         ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
-        # what a wall shows, read from the case
-        ("walls", "scene"),
+        # what a wall shows, read from the case, and a file compared with it
+        ("walls", "scene"), ("walls", "bring", "plan"),
+        # a file for somebody else, as an export is: the case is as it was
+        ("walls", "*", "send"),
         # computing only, nothing kept in the case (docs/PROGRAMS.md)
         ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
         ("horizon", "finds", "rank", "*", "cancel"),
@@ -520,8 +528,9 @@ def create_app() -> FastAPI:
     app.include_router(plates.router)
     app.include_router(mapplates.router)
     app.include_router(figures.router)
-    from .api import walls  # the people, the forces and the families of a case, read at a day
+    from .api import wallexchange, walls  # the people, the forces and the families of a case, read at a day
 
+    app.include_router(wallexchange.router)  # its fixed words before the names of `walls`
     app.include_router(walls.router)
     app.include_router(sheets.router)
     # The one sheet road that fetches bytes, so its own module and its own job.

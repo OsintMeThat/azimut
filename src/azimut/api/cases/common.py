@@ -73,17 +73,13 @@ def delete_entities_deep(case: Case, entity_ids: list[str], *, give_back: bool =
             places, posed = satellite_engine.proof_leaving(case, proof_id, leaving=proofs)
             entity_ids = [*entity_ids, *places]
             also_links += [link for link in posed if link not in also_links]
-        going_by_id: dict[str, dict[str, Any]] = {}
-        tombstoned: set[str] = set()
-        for entity_id in dict.fromkeys(entity_ids):
-            plan = link_engine.plan_delete(case, entity_id)
-            target = case.get_entity(entity_id)
-            if target is None:
-                raise CaseError(f"entity '{entity_id}' not found")
-            for entity in (target, *plan["cascade"]):
-                going_by_id[entity["id"]] = entity
-            tombstoned.update(entity["id"] for entity in plan["tombstone"])
-        going = list(going_by_id.values())
+        # Planned over the whole action at once: one reading of the graph, however many go.
+        targets = list(dict.fromkeys(entity_ids))
+        plan = link_engine.plan_delete_many(case, targets)
+        held = {entity["id"]: entity for entity in case.entities_by_ids(targets)}
+        going = [*(held[entity_id] for entity_id in targets), *plan["cascade"]]
+        going_by_id: dict[str, dict[str, Any]] = {entity["id"]: entity for entity in going}
+        tombstoned = {entity["id"] for entity in plan["tombstone"]}
 
         # Shared Detect areas must not leave surviving routines with broken references.
         # Read their stored references under the case lock, without taking the
@@ -131,17 +127,19 @@ def delete_entities_deep(case: Case, entity_ids: list[str], *, give_back: bool =
 
         group = trash_engine.send(case, going, scars, also=also_links)
         try:
-            for survivor_id, lost_sources in losses.items():
-                link_engine.add_tombstones(
-                    case,
-                    survivor_id,
-                    [link_engine.tombstone_of(source) for source in lost_sources],
-                )
-            for entity in going:
-                if case.get_entity(entity["id"]) is not None:
-                    case.remove_entity(entity["id"])
-            for link in also_links or []:
-                case.remove_link(link["id"])
+            # one transaction for the rows: a selection of thousands is one write, not thousands
+            with case.batch():
+                for survivor_id, lost_sources in losses.items():
+                    link_engine.add_tombstones(
+                        case,
+                        survivor_id,
+                        [link_engine.tombstone_of(source) for source in lost_sources],
+                    )
+                for entity in going:
+                    if case.get_entity(entity["id"]) is not None:
+                        case.remove_entity(entity["id"])
+                for link in also_links or []:
+                    case.remove_link(link["id"])
             trash_engine.commit(case, group["id"])
         except Exception:
             trash_engine.rollback(case, group["id"])

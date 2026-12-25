@@ -172,7 +172,9 @@ def _landmarks(data: dict[str, Any]) -> Iterator[Lean]:
 def _wall(data: dict[str, Any]) -> Iterator[Lean]:
     # A unit under one of its forces, a side or a fold is not named by the wall: the force is.
     spec = data.get("spec")
-    for part, key, how in _ON_A_WALL if isinstance(spec, dict) else ():
+    if not isinstance(spec, dict):
+        return
+    for part, key, how in _ON_A_WALL:
         held = spec.get(part)
         ids = held.get(key) if isinstance(held, dict) else None
         for ident in dict.fromkeys(ids if isinstance(ids, (list, dict)) else []):

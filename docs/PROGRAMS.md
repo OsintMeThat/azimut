@@ -18,9 +18,10 @@ and a Horizon search's `check`, which write. Nor does one that answers
 a question about the case (`entities/redirects`, `catalog/events`, `scenes/ties`, a
 sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions,
 or only computes (`horizon/finds/try`, `horizon/finds/rank` with its `estimate` and its
-`cancel`, `inspect/measure-scene`), nor a library's export for reading
-(`libraries/{library_id}/export`, its `check` and its `cancel`), whose zip is an export
-and no case state. A download (`POST .../media/download`) says so again when its job has
+`cancel`, `inspect/measure-scene`), nor reads a wall (`walls/scene`, and `walls/bring/plan`,
+which compares a file), nor writes a file out of the case: a library's export for reading
+(`libraries/{library_id}/export`, its `check` and its `cancel`) and a wall sent
+(`walls/{name}/send`). A download (`POST .../media/download`) says so again when its job has
 filed the file.
 
 A program that changes what a proof shows (`POST .../proofs` without `png_base64`) leaves its
@@ -305,6 +306,45 @@ What it can't tell: with three or four pairs a wrong place can predict well; the
 warnings say when the misses are large beside the gap between neighbouring things, or
 when exchanging two things does as well.
 
+## Dated ties
+
+`dated-ties`. A claim may state one tie between two of the case's entities, from a day on:
+who a unit answers to, who led it, where it was based, what it was called. A wall reads any
+day from these, and the later answer replaces the earlier one.
+
+`GET /api/cases/statement-types` lists what can be stated: `{states, name, label, hint, about,
+target, to, one, none, link, subject, both, words, kinds, stopped, moment}`. `about` and `to`
+are the types each end may be, `target` the field the other end goes in (`joins`, `at` or
+`value`). `one` means a thing has one answer at a time (`part-of`, `led-by`, `based-at`,
+`named`, `ended`). All of those but `named` may leave the other end out, which states `none`:
+"has no known leader". `link` is the undated tie saying the same, and `both` a tie read alike
+from either end. `words` takes a few words on what the tie is ("accountant", "60 %"), `kinds`
+only the ones listed, `stopped` can say the day it stopped, and `moment` is a sighting
+(`seen-at`), which holds on its own day alone. `inverse_label` is how the tie reads from its
+other end, where no `link` says it.
+
+- `POST /api/cases/{case_id}/timeline/claims` and `PATCH .../timeline/claims/{claim_id}` take
+  `states`, `joins` (one entity id), `value` and, on a `POST`, `status`: `confirmed`, or
+  `suggested` for a proposal the analyst keeps or drops. The place of a `based-at` or a
+  `seen-at` goes in `at`. `ended` takes in `joins` what the unit was merged into, or nothing,
+  and `condition` `destroyed` alone. What does not fit answers 400 with a sentence. A claim
+  without `states` is what it always was.
+- `value` is the new name of a `named`, the words of a tie that takes some, and for a
+  `based-at` `home` or `work` of a person, `site` of an organization, or nothing for the base.
+  Each is an answer of its own: a new workplace leaves the home where it was.
+- `ends` true says `when` is the day the tie stopped, when nobody says when it began.
+- `statement` may be left out of a claim that `states` something: the sentence is written from
+  its fields, and follows a name corrected later.
+- The ends of such a claim change through that `PATCH` alone: adding, retyping or deleting one
+  of its connectors by `/links` answers 400, and so does an `entities` `POST` of a claim whose
+  tie needs an end.
+- `POST /api/cases/{case_id}/links` files the undated ties, with two optional fields: `status`,
+  as above, and `nature`, the same words as `value`, on `leads`, `member-of`, `partner-of`,
+  `associated-with`, `owns`, `uses` and `based-at`.
+  `leads`, `based-at`, `parent-of`, `partner-of` and `uses` are ties of their own. A
+  `parent-of` that would make somebody their own ancestor is refused, dated ones counted.
+- Deleting either end of a dated tie deletes its claim too, listed in the delete's preview.
+
 ## Who a proof shows
 
 `proof-seen`. A proof names who and what is seen in it, and files the case's ties from that.
@@ -323,6 +363,39 @@ when exchanging two things does as well.
   of these claims cites the proof there and counts nothing twice.
 - `GET .../entities/{entity_id}/proofs` lists the proofs somebody or something is seen in, the
   last first, with their day and place.
+
+## Walls
+
+`walls`. A wall lays out people, units and families of the case and reads them at a day. Its
+file holds the layout alone: every tie on it is one of the case's, so a program that files a
+tie or a dated claim changes every wall showing its ends.
+
+| Route | |
+|---|---|
+| `GET /api/cases/{case_id}/walls` | The walls, the last changed first: `{name, title, view, cards, units, family, updated_at, thumb}`, the three middle ones counts. |
+| `GET .../walls/{name}` | `{name, title, revision, updated_at, spec, thumb}`. `spec` is the layout: `view` (`people`, `orbat` or `family`), `day` (null follows today), the `people`'s `cards` `{entity id: {x, y, auto}}`, `groups`, `free` notes (a `theory` may say its `state`: `open`, `leading` or `dropped`) and `lines`, the `orbat`'s `roots`, `sides`, `loose` and `order`, and the `family`'s `roots`. |
+| `POST .../walls` | `{title, spec, name?, revision?}`: a new wall, or the one named. A `revision` other than the current answers 409, so read, change, save. A field of `spec` the server does not know is left out; a list past its bound answers 422. |
+| `POST .../walls/{name}/duplicate`, `DELETE .../walls/{name}` | Same cards, its own layout; the wall to the Trash, its people and units staying. |
+| `POST .../walls/scene` | `{members, roots, family}`, entity ids: everything a wall shows of them with no day applied, `{entities, links, statements, sources, outside, moved, truncated}`. `roots` brings every unit under those named, `family` the relatives, `outside` counts what each is tied to beyond the answer. A statement's `when` is `{raw, start, end, approx}`, `start` null for a tie known by the day it stopped, the hour of a sighting staying in `raw`. It reads, and works with no wall saved. |
+| `GET .../walls/around/{entity_id}` | What one entity is tied to, by name. |
+
+### Sending and bringing in
+
+A wall leaves as a file and a file is compared with the case before any of it enters.
+
+| Route | |
+|---|---|
+| `POST .../walls/{name}/send/preview` | `{format, version?, keep}`: `format` `wall` (an `.azimut-wall`), `units` or `ties` (CSV), `gedcom` (`version` `5.5.1` or `7.0`) or `ftm`; `keep` `{identifiers, homes, notes, births, sources}`, true for what stays in the case, all but `sources` unless told otherwise. Answers what the file would hold and, in `left`, how much is kept back, and writes nothing. |
+| `POST .../walls/{name}/send` | The same with `sender` and `word`: writes the file where views are exported, and answers `{file, path, bytes}`. |
+| `POST .../walls/bring/plan` | A multipart `file` (`.azimut-wall`, CSV, TSV, XLSX, GEDCOM or FollowTheMoney, told by what it holds) and `asked`, JSON: `matches` `{their id: case id, or null for a new one}`, `sender`, and for a table `kind`, `roles`, `encoding` and `tab`. Answers `lines`, each `new`, `same` or `clash` with both sides, and a `digest`. A field that differs, a birth for one, takes `mine` or `theirs`, and the other goes to the entity's note. |
+| `POST .../walls/bring` | The same with that `digest` and `choices` `{line id: add, leave, mine, theirs or both}`. A `clash` or an `unsure` match left open answers 422, a case that changed since 409. Everything enters in one go, citing the file as its source, and the answer's `receipt` is what `walls/bring/undo` takes back. |
+
+`identifiers` are phones, e-mails, accounts, plates and their like, `homes` the places somebody
+lives with who was seen there. What would give one away stays too, whole: a quote, a note, a
+name, a source's title or address, a photo.
+
+A program proposes and the analyst decides: which side of a `clash` is right, and whether two
+people are one, are theirs to answer.
 
 ## Plugins
 

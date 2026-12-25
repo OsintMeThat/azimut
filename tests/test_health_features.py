@@ -16,8 +16,8 @@ from azimut import server
 
 #: Every announced feature, sorted, as `/api/health` answers it. Never drop a name a
 #: released MCP server may read.
-PINNED = ["capture-locate-option", "fit-check", "measure-scene", "osa-export", "osa-import", "plugins",
-          "proof-seen", "road-sweep", "skyline-rank", "tiles-no-climb"]
+PINNED = ["capture-locate-option", "dated-ties", "fit-check", "measure-scene", "osa-export", "osa-import", "plugins",
+          "proof-seen", "road-sweep", "skyline-rank", "tiles-no-climb", "walls"]
 
 Spec = dict[str, Any]
 
@@ -49,6 +49,9 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
         "locate" in _body(spec, f"/api/cases/{{case_id}}/satellite/{route}")
         for route in CAPTURE_ROUTES
     ),
+    "dated-ties": lambda spec: "get" in spec["paths"]["/api/cases/statement-types"]
+    and {"states", "value", "ends", "joins", "at", "status"} <= _body(spec, "/api/cases/{case_id}/timeline/claims")
+    and {"nature", "status"} <= _body(spec, "/api/cases/{case_id}/links"),
     "fit-check": lambda spec: {"pairs", "mirror"} <= _body(spec, "/api/geo/fit-check"),
     "measure-scene": lambda spec: {"path", "things", "lens", "mask"} <= _body(spec, "/api/cases/{case_id}/inspect/measure-scene"),
     "osa-export": lambda spec: {"proof", "author"} <= _query(spec, "/api/cases/{case_id}/osa")
@@ -68,6 +71,11 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
     and "get" in spec["paths"]["/api/cases/{case_id}/horizon/finds/rank/{rank}"]
     and "post" in spec["paths"]["/api/cases/{case_id}/horizon/finds/rank/{rank}/cancel"],
     "tiles-no-climb": lambda spec: "climb" in _query(spec, TILE),
+    "walls": lambda spec: {"title", "spec", "name", "revision"} <= _body(spec, "/api/cases/{case_id}/walls")
+    and {"members", "roots", "family"} <= _body(spec, "/api/cases/{case_id}/walls/scene")
+    and {"format", "keep"} <= _body(spec, "/api/cases/{case_id}/walls/{name}/send")
+    and {"file", "asked"} <= _body(spec, "/api/cases/{case_id}/walls/bring")
+    and "post" in spec["paths"]["/api/cases/{case_id}/walls/bring/undo"],
 }
 
 

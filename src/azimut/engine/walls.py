@@ -354,15 +354,13 @@ def rows(case: Case) -> list[dict[str, Any]]:
     from . import wallscene
 
     kept = [(name, saved) for name in names(case) if (saved := read(case, name)) is not None]
-    trees = wallscene.sizes(case, {
-        name: {"units": _ids(saved, "orbat", "roots") + _ids(saved, "orbat", "loose"), "family": _ids(saved, "family", "roots")}
-        for name, saved in kept
-    })
+    asked = {name: asks(saved["spec"]) for name, saved in kept}
+    trees = wallscene.sizes(case, {name: {"units": roots, "family": family} for name, (_, roots, family) in asked.items()})
     out = [{
         "name": name,
         "title": saved.get("title") or name,
         "view": saved["spec"].get("view") or "people",
-        "cards": len((saved["spec"].get("people") or {}).get("cards") or {}),
+        "cards": len(asked[name][0]),
         "units": trees[name]["units"],
         "family": trees[name]["family"],
         "updated_at": saved.get("updated_at"),
@@ -372,6 +370,18 @@ def rows(case: Case) -> list[dict[str, Any]]:
     return out
 
 
-def _ids(saved: dict[str, Any], part: str, key: str) -> list[str]:
-    held = (saved["spec"].get(part) or {}).get(key)
-    return [ident for ident in held if isinstance(ident, str)] if isinstance(held, list) else []
+def asks(spec: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    """What a wall reads of the case: its cards, its forces and its family.
+
+    A tree nobody chose the start of is read from the cards while it is the one on screen, as
+    the browser asks for it (`sceneAsk`, `lib/wall/spec.js`).
+    """
+    cards = _ids(spec, "people", "cards")
+    roots = list(dict.fromkeys([*_ids(spec, "orbat", "roots"), *_ids(spec, "orbat", "loose")]))
+    family = _ids(spec, "family", "roots")
+    return cards, roots or (cards if spec.get("view") == "orbat" else []), family or (cards if spec.get("view") == "family" else [])
+
+
+def _ids(spec: dict[str, Any], part: str, key: str) -> list[str]:
+    held = (spec.get(part) or {}).get(key)
+    return [ident for ident in held if isinstance(ident, str)] if isinstance(held, (list, dict)) else []

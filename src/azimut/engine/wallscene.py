@@ -94,8 +94,7 @@ def when_of(raw: Any, *, ends: bool = False, moment: bool = False) -> dict[str, 
         end = _civil(last.raw, last=True) if last is not None else None
     except (TemporalError, ValueError):
         return None
-    ends = (value.start,) if value.end is None else (value.start, value.end)
-    coarse = any(one.precision in ("month", "year") for one in ends)
+    coarse = any(one.precision in ("month", "year") for one in (value.start, value.end) if one is not None)
     return {"raw": value.raw, "start": start, "end": end, "approx": value.approximate or value.uncertain or coarse}
 
 
@@ -237,13 +236,14 @@ def _moved(case: Case, ids: list[str]) -> dict[str, str]:
 def sizes(case: Case, walls: dict[str, dict[str, list[str]]]) -> dict[str, dict[str, int]]:
     """How many units and relatives each wall draws, for the list: one walk for all of them."""
     out = {name: {"units": 0, "family": 0} for name in walls}
-    kinds: tuple[tuple[str, list[str], Step], ...] = (("units", [PART_OF], _below), ("family", [PARENT_OF, PARTNER_OF], _kin))
-    for key, types, step in kinds:
+    kinds: tuple[tuple[str, str, list[str], Step], ...] = (
+        ("units", "organization", [PART_OF], _below), ("family", "person", [PARENT_OF, PARTNER_OF], _kin))
+    for key, type_, types, step in kinds:
         wanted = list(dict.fromkeys(ident for asked in walls.values() for ident in asked[key]))
         if not wanted:
             continue
         moved = _moved(case, wanted)
-        live = {row["id"] for row in case.entities_by_ids([moved.get(ident, ident) for ident in wanted])}
+        live = {row["id"] for row in case.entities_by_ids([moved.get(ident, ident) for ident in wanted]) if row["type"] == type_}
         starts = [ident for ident in dict.fromkeys(moved.get(one, one) for one in wanted) if ident in live]
         reached, _ = _walk(Reader(case), starts, types, step, MAX_ENTITIES * 2)
         for name, asked in walls.items():
