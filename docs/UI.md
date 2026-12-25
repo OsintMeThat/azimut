@@ -260,14 +260,16 @@ presses *Read the guide* on it, which opens the guide on its start page.
   the rail means: what Azimut is, the rail drawn as the sequence it is, a field that
   names the first case, and the cases already in the workspace when there are any.
   Beside *Take the tour*, **Open the example case** makes the fictional example case and
-  opens it on its notes (see *The example case* under Notebook).
+  opens it on its notes (see *The example case* under Notebook), and **Bring a case back**
+  opens one saved from another computer (see *Saving a case online*).
 - **The guide opens over the tools** (`components/GuideDialog.svelte`, data in
   `lib/guide.js`), from the `?` in the topbar on the tool being stood in, from Home on
   its start, from Settings on its own page. The tool underneath does not move, and
   Escape closes it. A menu on the left reads in the order somebody arriving needs it:
   **Start here** and the **Capture extension** (in tabs of its own: installing it, its
   capture over a map, its tools drawn over a map, and a table of where it works, Street
-  View included), then **journeys** (a goal walked across
+  View included), **Save a case online** (saving, bringing back, two people on one case),
+  then **journeys** (a goal walked across
   the tools, from first steps to the advanced: a photo or a video geolocated from its
   import to the published thread, through the scene it is marked as, the To-do, the pill
   and the leads on the map; a layer of your own drawn, a proof put on it and shared; a
@@ -1539,8 +1541,8 @@ remembered per workspace for the current session. Reloading restores the default
 The switcher creates, renames, opens and deletes cases. The menu leads with the
 list, since switching is what it is opened for: search on top, cases and scratch
 sessions in one scrolling list, and every action in a one-line footer — **New
-case** labelled, then import, open folder, export, Export OSA and close as icons, each with
-its tooltip. The Case Doctor shield sits with those case-level actions. A case
+case** labelled, then import, *Bring a case back*, open folder, export, Export OSA and close as
+icons, each with its tooltip. The Case Doctor shield sits with those case-level actions. A case
 whose database cannot be opened stays in the list with **Needs attention** and
 its own Doctor button, so repairing it does not require opening it first.
 Five stacked verbs no longer push the list below the fold.
@@ -1588,6 +1590,64 @@ file already placed in that case's `media/` folder. A stale Timeline index can b
 rebuilt from Claims and media metadata. A rename cut short names what it was renaming
 (*Proof “Depot” to “Fuel depot”*), and **Finish rename** completes it or says why it
 still cannot, a file held open by another program say.
+
+## Saving a case online
+
+### Bringing a case back
+
+**Bring a case back** stands beside Import case in the switcher's footer, on the front door
+after *Open the example case*, and under *Start a scratch session* wherever a tool says no
+case is open. The dialog (`components/saves/BringCase.svelte`, `lib/bringCase.svelte.js`)
+reads the chosen place and lists the cases there: by name and with a picture when this
+computer holds their key, *A locked case* otherwise, each with its number of saves and when
+the last one landed. A case already on this computer says so and has its own **Open**. With no
+place chosen it asks for one first, and **Another folder…** looks in a folder somebody shared
+without choosing it. On GitHub no list row asks for its pictures: that would be a request
+nobody pressed for.
+
+A locked case shows a mosaic of shuffled tiles, never its own pictures, since those are sealed
+too (`CoverMosaic.svelte`, `assets/saves/locked.webp`, credited in
+`assets/example/CREDITS.md`). The right password puts them together into the case's
+pictures; with less motion asked for, they are simply there. Alone in its place, a locked case
+goes straight to its password. Then come its name, what the save holds and its saves, the
+latest that can be opened picked. **Bring it back** makes a new case beside the others and
+opens it. An older save, or one of a case already here, lands as a separate copy that follows
+nothing, and the line over the press says which.
+
+What stops it is one sentence with what to do about it: a wrong password, a save made with a
+newer Azimut (**Update Azimut** opens Settings › System), one still arriving (**Look again**,
+the password kept), a place that is gone. Fetching shows how much has come and **Stop** leaves
+nothing behind. The dialog can be put away meanwhile: a toast says the case is back and
+opens it on a press, so nothing being read is replaced.
+
+### Two people on one case
+
+When somebody else saved while this computer had work of its own, **Put together** opens a
+view over the whole tool area (`components/saves/JoinWork.svelte`), its rail and top bar still
+there. The title names them (*Heron worked on this case too*), or says the other version is the
+analyst's own from another computer, or that *Somebody else* saved without a name. Under it,
+what comes in by itself, in pictures and counts, and each file or record renamed because both
+used one name.
+
+**One question for each thing both changed**, drawn as what it is (`JoinQuestion.svelte`): a
+position on a map with both points, their distance and the line between them, on the app's own
+engine and keyless imagery (`JoinPlaces.svelte`); a note's passage with the words that differ
+and the ones around them; two pictures side by side, with **Look closer** to put one over the
+other and flip; values in a table with a column each; something deleted on one side and
+changed on the other, whose answers say what they do (*Leave it out*, *Keep it, with your
+changes*). Each answer names its person, and **Keep both** shows where both can stay. A browser
+that cannot draw a map asks the same question with the two positions in figures.
+
+One or two questions stand together. From three on, a list on the left holds them all with the
+answer each was given, one is asked at a time (*2 of 9*), an answer moves to the next one still
+open, and **All mine** or **All Heron's** answers the rest at once. `1` takes yours, `2` theirs,
+`3` both, and the up and down arrows walk the list.
+
+**Put together** stays off until every question has its answer. *Later*, Escape or another
+tool of the rail leaves the view and changes nothing; the answers are kept until the page is
+reloaded, and one whose question changed meanwhile is asked again. Applying saves the
+analyst's version first, reads the case again and closes; the save button then counts what the
+two versions made together, which is this computer's until it is saved.
 
 ## Workspace folder
 
