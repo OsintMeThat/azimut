@@ -200,7 +200,7 @@ describe('TemporalTargetPicker', () => {
     expect(names(root)).toEqual(['Old warehouse']);
   });
 
-  it('recovers from a failed search with an empty result', async () => {
+  it('says the case could not be searched, never that it holds nothing', async () => {
     serve(() => Promise.reject(new Error('offline')));
     const root = open({ selected: [], locked: [] });
 
@@ -208,6 +208,7 @@ describe('TemporalTargetPicker', () => {
     expect(root.textContent).toContain('Searching…');
     await settle();
 
-    expect(root.textContent).toContain('Nothing of this kind in the case yet');
+    expect(root.textContent).toContain('The case could not be searched. Type again to retry.');
+    expect(root.textContent).not.toContain('Nothing of this kind in the case yet');
   });
 });
