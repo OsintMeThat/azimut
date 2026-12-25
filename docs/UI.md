@@ -1348,9 +1348,10 @@ with *Names of people* and can be ticked alone: it takes out where somebody live
 position, photo and the words of the tie, wherever they are written, and the photos cut from
 one of its own or cited by a sighting there. What is hidden is decided by the server
 (`engine/wallhidden.py`), for the picture and for a sent wall alike, and names cover
-everybody in the case under every name they are held by. Nothing can be saved, copied or put
+everybody in the case under every name they are held by, with their accounts, phones, emails
+and plates. Nothing can be saved, copied or put
 in a note while the page is being drawn again. The dialog says that a name or an address
-written on a photo, or spelled another way, is not found.
+written on a photo, spelled another way or with another ending, is not found.
 
 **Geo Proof says who or what is seen** (`tools/proof/ProofSeen.svelte`), under the date in
 the Proof tab. A person or a unit is a name. A vehicle or a model also takes whose it is,
@@ -1371,17 +1372,21 @@ sit under *For other programs*, each saying what it loses. Under *Keep to yourse
 plates and accounts, homes, private notes and the birth dates of the living stay unless let
 out, since a file that has left cannot be called back, and so does any quote, name or photo
 found to give one away; the names of the sources are the one switch that starts off. The day
-a *parent of* was said stays with the birth date of a living child.
+a *parent of* was said stays with the birth date of a living child, with the words that tell
+it, the date of a name given that day, and that day wherever a quote writes it. A photo whose
+own title says a home, a witness or a number stays too.
 
-Whoever told a statement is *Witness 1* in the file, by a switch of its own that shows when
-somebody did, and a quote naming them stays. The names of groups stay with the private
+Whoever told a statement is *Witness 1* in the file, by a switch of its own that shows as
+soon as the case cites somebody. The name of anybody the case cites stays, title and file
+name included, and so does a photo of them when they have no card. The names of groups stay with the private
 notes. Where the case knows a newer answer that is not in the file, the older one leaves
 with the day it ended, nobody named, and *Inside* counts them; in *Units* that cell stays
 blank.
 
 **Bring in** compares a file with the case before any of it enters. A table first has its
 columns said, and *Dates read as* when no date tells whether the day or the month comes
-first. A number that is part of a model's name is no count. A list is pasted instead of a file: its text and how it is read stand side by
+first. A number that is part of a model's name is no count, and a comma parts two
+models only where a count follows it. A list is pasted instead of a file: its text and how it is read stand side by
 side, then it is compared like a table. What is under a unit belongs to it; somebody under
 somebody is their child on the Family tree only. Then, in order: *Is it the same?*, a
 doubtful match with its reason, answered in one press or by finding the right one; *They
