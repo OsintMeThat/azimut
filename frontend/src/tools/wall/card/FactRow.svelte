@@ -62,14 +62,15 @@
     {#if on || put}<button type="button" class="go" aria-label={put ? `Put ${name} on the wall` : `Open the card of ${name}`} title={put ? 'Put it on the wall' : 'Open its card'} onclick={go}><Icon name={put ? 'plus' : 'arrowRight'} size={13} /></button>{/if}
   </div>
   {#if open && tie}
-    <!-- on another day the line may be another tie: nothing half written of the first goes on it -->
-    {#key tieKey(tie.id)}
+    <!-- on another day the line may be another tie: nothing half written of the first goes on it,
+         and a list of one keeps the tie it was of for what is still to be saved -->
+    {#each [tie] as one (tieKey(one.id))}
       <div class="more">
-        <TieTurn {wall} {tie} />
-        <KnowHow {wall} {tie} />
-        <TieActs {wall} {tie} />
+        <TieTurn {wall} tie={one} />
+        <KnowHow {wall} tie={one} />
+        <TieActs {wall} tie={one} />
       </div>
-    {/key}
+    {/each}
   {/if}
 </div>
 

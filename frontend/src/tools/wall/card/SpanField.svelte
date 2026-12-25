@@ -10,7 +10,8 @@
   import { dateText, isCoarse } from '../../../lib/wall/cardFacts.js';
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { inTurn } from '../../../lib/wall/inTurn.js';
-  import { untrack } from 'svelte';
+  import { toast } from '../../../lib/state.svelte.js';
+  import { onDestroy, untrack } from 'svelte';
 
   let {
     /** The stored date: '', one day, or `A/B`. */
@@ -98,17 +99,26 @@
     if (id === 'in' && /^\d{4}-\d{2}-\d{2}/.test(from)) start = from.slice(0, 7);
     tell();
   }
-  const save = inTurn(async () => {
+  let gone = false;
+  onDestroy(() => { gone = true; });
+  /** The date the save just before kept, which the value may not read yet. */
+  let kept = null;
+  const save = inTurn(async (first) => {
+    if (first) kept = null;
     if (!touched || !onsave) return;
     tell();
     if (error || !reads?.valid) return;
     const sent = [way, start, end];
-    if (changed) {
+    const [when, stopped] = [next, stops];
+    if (kept === null ? changed : kept !== heldAs(when, stopped)) {
       saving = true;
       try {
-        await onsave(next || null, { ends: stops });
+        await onsave(when || null, { ends: stopped });
+        kept = heldAs(when, stopped);
       } catch (e) {
-        error = e.message;
+        // its card is shut: the reason has nowhere else to be read
+        if (gone) toast(e.message, 'danger');
+        else error = e.message;
         return;
       } finally {
         saving = false;

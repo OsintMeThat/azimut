@@ -36,7 +36,7 @@
     const { states, way } = offer;
     offer = null;
     try {
-      await wall.together(`Tied ${entities.length} cards to ${other.label}`, async () => {
+      await wall.together(`Tied ${entities.length} cards to ${other.label}`, async (wall) => {
         let end = other;
         if (!end.id) {
           const made = await wall.addEntity({ type: other.type, label: other.label });

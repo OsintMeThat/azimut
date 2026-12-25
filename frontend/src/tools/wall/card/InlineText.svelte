@@ -2,8 +2,11 @@
   /**
    * A line of text read as text and edited where it stands: pressed, it is a field; left, it is
    * saved. Enter saves, Escape puts back what was there. A save the case refuses keeps what was
-   * typed and says why, and what is typed while one is on its way stays.
+   * typed and says why, and what is typed while one is on its way stays. Its card shut meanwhile,
+   * it is saved all the same, and a refusal is said in a message.
    */
+  import { onDestroy } from 'svelte';
+  import { toast } from '../../../lib/state.svelte.js';
   import { inTurn } from '../../../lib/wall/inTurn.js';
 
   let { value = '', label, placeholder = '', lines = 1, required = '', title = undefined, onsave } = $props();
@@ -12,11 +15,16 @@
   let error = $state('');
   const shown = $derived(draft ?? value ?? '');
 
-  const save = inTurn(async () => {
+  let gone = false;
+  onDestroy(() => { gone = true; });
+  /** What the save just before kept, which the value may not read yet. */
+  let kept = null;
+  const save = inTurn(async (first) => {
+    if (first) kept = null;
     if (draft === null) return;
     const typed = draft;
     const next = typed.trim();
-    if (next === (value ?? '').trim()) {
+    if (next === (kept ?? value ?? '').trim()) {
       draft = null;
       error = '';
       return;
@@ -28,9 +36,11 @@
     error = '';
     try {
       await onsave?.(next);
+      kept = next;
       if (draft === typed) draft = null;
     } catch (e) {
-      error = e.message;
+      if (gone) toast(e.message, 'danger');
+      else error = e.message;
     }
   });
   function key(event) {

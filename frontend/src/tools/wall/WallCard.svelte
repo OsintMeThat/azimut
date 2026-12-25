@@ -55,8 +55,9 @@
   <aside class="wall-card" data-over="right" aria-label={name} onkeydown={key}>
     <button type="button" class="close" aria-label="Close" title="Close, Esc" onclick={close}><Icon name="x" size={14} /></button>
     <div class="inside">
-      {#if entity}{#key entity.id}<EntityCard {wall} {canvas} {entity} />{/key}
-      {:else if tie}{#key tieKey(tie.id)}<TieCard {wall} {canvas} {tie} />{/key}
+      <!-- a list of one: a card that goes keeps the thing it was of, so that what it still has to save is written there -->
+      {#if entity}{#each [entity] as one (one.id)}<EntityCard {wall} {canvas} entity={one} />{/each}
+      {:else if tie}{#each [tie] as one (tieKey(one.id))}<TieCard {wall} {canvas} tie={one} />{/each}
       {:else if pair?.every(Boolean)}{#key picked.id}<ApartCard {wall} {canvas} {pair} />{/key}
       {:else}<ManyCard {wall} {canvas} entities={several} />{/if}
     </div>

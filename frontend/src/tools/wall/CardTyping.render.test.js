@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { begin, button, choose, claim, held, press, sent, settle, text, thing, type, whenOf } from './wallCase.fixture.js';
 
 /** Holds the requests `shut` names until `open`. */
-const gate = { test: null, open: null, wait: null, answer: null };
+const gate = { test: null, open: null, wait: null, answer: null, left: null };
 const shut = (test) => {
   gate.test = test;
   gate.wait = new Promise((done) => { gate.open = () => { gate.test = null; done(); }; });
@@ -27,6 +27,8 @@ const { emptySpec } = await import('../../lib/wall/spec.js');
 const { uiState } = await import('../../lib/state.svelte.js');
 const { MAYBE_SAME } = await import('../../lib/wall/peopleOffers.js');
 const { loadRelationTypes } = await import('../../lib/relations.svelte.js');
+const { addSource, change, correct, remove, reread } = await import('../../lib/wall/cardActs.js');
+const { tieOf } = await import('../../lib/wall/cardFacts.js');
 const { default: WallCard } = await import('./WallCard.svelte');
 const { default: MoveUnit } = await import('./orbat/MoveUnit.svelte');
 const { default: TieWords } = await import('./people/TieWords.svelte');
@@ -87,7 +89,7 @@ async function refuses(form, label, filed) {
 beforeEach(begin);
 afterEach(async () => {
   gate.open?.();
-  gate.answer = null;
+  gate.answer = gate.left = null;
   uiState.toasts = [];
   for (const app of apps) await unmount(app);
   apps = [];
@@ -241,6 +243,20 @@ describe('two statements of one kind between the same two', () => {
     expect(text()).toContain('since 1 Jan 2025');
     expect(document.querySelector('.contrary')).toBe(null);
   });
+
+  it('are each given what was typed on it, though the day turned that line into the other', async () => {
+    await open('radko', '2020-06-01');
+    await press('41st Brigade');
+    shut((method) => method === 'patch');
+    await type('Since when', '02/01/2020');
+    await type('Since when', '03/01/2020');
+    wall.setDay(Math.floor(Date.UTC(2025, 5, 1) / 86_400_000));
+    await settle();
+    expect(text()).toContain('since 1 Jan 2025');
+    gate.open();
+    await settle();
+    expect(held.statements.map((row) => [row.id, row.when.raw])).toEqual([['first', '2020-01-03/2021-01-01'], ['second', '2025-01-01']]);
+  });
 });
 
 it('a tie dated from its card stays the card it was', async () => {
@@ -311,6 +327,157 @@ describe('typed while the case is saving', () => {
   });
 });
 
+/**
+ * One field of each kind saved twice before the first save is over. Each is opened by `on`, writes at
+ * `at`, and `other` is the next one of its kind.
+ */
+const TWICE = [
+  { label: 'Name', on: ['entity', 'radko'], other: ['entity', 'ilen'], at: '/entities/radko', typed: ['Radko V.', 'Radko J. Vescar'], reads: (body) => body.label },
+  { label: 'Role', on: ['entity', 'radko'], other: ['entity', 'ilen'], at: '/entities/radko', typed: ['General', 'General of the 41st'], reads: (body) => body.attrs.role },
+  { label: 'Other names', on: ['entity', 'radko'], other: ['entity', 'ilen'], at: '/entities/radko', typed: ['Rado', 'Rado, Vesco'], reads: (body) => body.attrs.aliases },
+  { label: 'Where is it?', on: ['entity', 'kiln'], other: ['entity', 'osk'], at: '/entities/kiln', typed: ['48.1, 37', '48.2, 37'], reads: (body) => `${body.attrs.lat}, ${body.attrs.lon}` },
+  { label: 'Kind of place', on: ['entity', 'kiln'], other: ['entity', 'osk'], at: '/entities/kiln', typed: ['bridge', 'railway bridge'], reads: (body) => body.attrs.kind },
+  { label: 'Give or take, in metres', on: ['entity', 'kiln'], other: ['entity', 'osk'], at: '/entities/kiln', typed: ['50', '500'], reads: (body) => String(body.attrs.radius_m) },
+  { label: 'Since when', on: ['statement', 'm1'], other: ['statement', 'm2'], at: '/claims/m1', typed: ['02/01/2020', '03/01/2020'], reads: (body) => body.when.split('-').reverse().join('/') },
+  { label: 'In what way', on: ['statement', 'm1'], other: ['statement', 'm2'], at: '/claims/m1', typed: ['driver', 'driver of the staff car'], reads: (body) => body.value },
+  { label: 'Why it is believed', on: ['statement', 'm1'], other: ['statement', 'm2'], at: '/claims/m1', typed: ['his patch', 'his patch, seen twice'], reads: (body) => body.method },
+  { label: 'Its words', on: ['statement', 'm1'], other: ['statement', 'm2'], at: '/claims/m1', typed: ['one of ours', 'one of ours since spring'], reads: (body) => body.verbatim },
+  { label: 'How many', on: ['statement', 'k1'], other: ['statement', 'k2'], at: '/claims/k1', typed: ['2', '20'], reads: (body) => String(body.count) },
+];
+const AWAY = [
+  ['another card opened meanwhile', (one) => picks(...one.other)],
+  ['its card shut meanwhile', () => picks(null)],
+  ['the wall left meanwhile', async () => { gate.left = wall.leave(); await settle(); }],
+];
+describe.each(AWAY)('typed twice before the case has answered, %s', (_, away) => {
+  beforeEach(() => {
+    held.entities.tank = thing('tank', 'equipment-type', 'T-90M');
+    for (const id of ['kiln', 'osk']) held.entities[id].attrs = { radius_m: 5 };
+    held.links = [];
+    const since = { joins: 'bde', cites: ['post'], when: whenOf('2020-01-01') };
+    held.statements = [claim('m1', 'member-of', 'radko', since), claim('m2', 'member-of', 'ilen', since),
+      ...['k1', 'k2'].map((id) => claim(id, 'equipped-with', 'bde', { joins: 'tank', count: 9 }))];
+  });
+
+  it.each(TWICE)('$label is written as it was last, where it was typed', async (one) => {
+    await open(one.on);
+    shut((method) => method === 'patch');
+    for (const words of one.typed) await type(one.label, words);
+    await away(one);
+    gate.open();
+    await gate.left;
+    await settle();
+    const wrote = sent('patch', '/cases/').filter(([, path]) => !path.includes('/walls/'));
+    expect(wrote.map(([, path, body]) => [path.slice(-one.at.length), one.reads(body)])).toEqual(one.typed.map((words) => [one.at, words]));
+    expect(uiState.toasts).toEqual([]);
+  });
+
+  it('a tie with no date is dated once, then corrected', async () => {
+    held.links = [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'confirmed' }];
+    held.statements = held.statements.slice(1);
+    await open(['link', 'l1']);
+    shut((method, path) => method === 'post' && path.endsWith('/timeline/claims'));
+    await type('Since when', '02/01/2020');
+    await type('Since when', '03/01/2020');
+    await away({ other: ['statement', 'm2'] });
+    gate.open();
+    await gate.left;
+    await settle();
+    expect(held.links).toEqual([]);
+    expect(held.statements.filter((row) => !['m2', 'k1', 'k2'].includes(row.id)).map((row) => [row.states, row.about, row.joins, row.when.raw])).toEqual([['led-by', 'bde', 'radko', '2020-01-03']]);
+    expect(uiState.toasts).toEqual([]);
+  });
+
+  it('an hour is put on the clock of its place first', async () => {
+    held.statements.push(claim('seen', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14') }));
+    await open(['statement', 'seen']);
+    shut((method, path) => path.startsWith('/api/geo/zone') || method === 'patch');
+    await type('When', '14/03/2026 09:20');
+    await away({ other: ['statement', 'm2'] });
+    gate.open();
+    await gate.left;
+    await settle();
+    expect(held.statements.at(-1).when.raw).toMatch(/^2026-03-14T09:20/);
+  });
+});
+
+describe('a line left again while it is being saved', () => {
+  it('goes back to what it was when that is what was typed last', async () => {
+    held.links = [];
+    held.statements = [claim('m1', 'member-of', 'radko', { joins: 'bde', when: whenOf('2020-01-01') })];
+    await open(['statement', 'm1']);
+    shut((method) => method === 'patch');
+    for (const words of ['driver', '']) await type('In what way', words);
+    for (const words of ['02/01/2020', '01/01/2020']) await type('Since when', words);
+    gate.open();
+    await settle();
+    expect(held.statements[0]).toMatchObject({ value: null, when: { raw: '2020-01-01' } });
+  });
+
+  it('says why it was refused though its card is shut', async () => {
+    held.links = [];
+    held.statements = [claim('m1', 'member-of', 'radko', { joins: 'bde', when: whenOf('2020-01-01') })];
+    gate.answer = (method) => { if (method === 'patch') throw new Error('The case refused'); };
+    for (const [label, words] of [['In what way', 'driver'], ['Since when', '02/01/2020']]) {
+      await open(['statement', 'm1']);
+      shut((method) => method === 'patch');
+      await type(label, words);
+      await picks(null);
+      gate.open();
+      await settle();
+      expect(uiState.toasts.map((one) => one.message)).toEqual(['The case refused']);
+      uiState.toasts = [];
+      await unmount(apps.pop());
+    }
+  });
+});
+
+describe('several things asked of one tie before the case has answered', () => {
+  const drawn = () => tieOf(wall.facts, 'link', 'l1');
+
+  it('are said of one statement, each source with the last', async () => {
+    await open(['link', 'l1']);
+    const tie = drawn();
+    shut((method) => method === 'post');
+    const asked = [change(wall, tie, { when: '2020-01-01' }), addSource(wall, tie, 'post'), addSource(wall, tie, 'page'), change(wall, tie, { nature: 'acting' })];
+    await settle();
+    gate.open();
+    await Promise.all(asked);
+    expect([held.links, held.statements]).toMatchObject([[], [{ states: 'led-by', joins: 'radko', cites: ['post', 'page'], value: 'acting', when: { raw: '2020-01-01' } }]]);
+    expect(held.statements).toHaveLength(1);
+  });
+
+  it('are asked of the one it was corrected to', async () => {
+    await open(['link', 'l1']);
+    const tie = drawn();
+    await Promise.all([correct(wall, tie, { id: 'ilen', type: 'person', label: 'Ilen Corin' }), change(wall, tie, { confidence: 3 })]);
+    expect(held.links).toMatchObject([{ type: 'leads', from: 'ilen', to: 'bde', confidence: 3 }]);
+  });
+
+  it('are asked of it still when one of them was refused', async () => {
+    await open(['link', 'l1']);
+    const tie = drawn();
+    gate.answer = (method, path) => { if (path.endsWith('/timeline/claims')) throw new Error('The case refused'); };
+    const [dated, rated] = await Promise.allSettled([change(wall, tie, { when: '2020-01-01' }), change(wall, tie, { confidence: 3 })]);
+    expect([dated.reason.message, rated.status]).toEqual(['The case refused', 'fulfilled']);
+    expect(held.links).toMatchObject([{ id: 'l1', confidence: 3 }]);
+  });
+});
+
+it('a tie taken away slowly leaves the card opened since', async () => {
+  for (const words of ['Delete from the case', 'Drop']) {
+    held.links = [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'suggested' }];
+    await open(['link', 'l1']);
+    shut((method) => method === 'del');
+    await press(words);
+    await picks('entity', 'osk');
+    gate.open();
+    await settle();
+    expect([held.links, wall.state.sel]).toEqual([[], { kind: 'entity', id: 'osk' }]);
+    await unmount(apps.pop());
+  }
+});
+
 it('a tie of which only the end is known, said another way, still ends that day', async () => {
   held.links = [];
   held.statements = [claim('m1', 'member-of', 'radko', { joins: 'bde', when: whenOf('2024-05-01', true) })];
@@ -333,6 +500,71 @@ it('a tie with its own words is turned round, and one Undo turns it back', async
   await wall.undo();
   await settle();
   expect(reads()).toEqual([['associated-with', 'ilen', 'uncle of', 'radko']]);
+});
+
+describe('a tie turned round', () => {
+  const [first, second] = [['part-of', 'bde', 'div', 'attached', 2, 'confirmed'], ['part-of', 'div', 'bde', 'attached', 2, 'confirmed']];
+  const under = () => held.links.map(({ type, from, to, nature, confidence, status }) => [type, from, to, nature, confidence, status]);
+  const turn = () => reread(wall, tieOf(wall.facts, 'link', 'p1'), { states: 'part-of', subject: 'div', target: 'bde', value: 'attached' });
+  const begun = () => { held.links = [{ id: 'p1', type: 'part-of', from: 'bde', to: 'div', nature: 'attached', confidence: 2, status: 'confirmed' }]; };
+  beforeEach(() => {
+    held.entities.div = thing('div', 'organization', '9th Division');
+    begun();
+  });
+
+  it.each([['the wall stays open', null], ['the wall is left as the first goes', 'del'], ['the wall is left as the second is filed', 'post']])('is one tie of the case, refused or not: %s', async (_, slow) => {
+    for (const refused of [false, true]) {
+      begun();
+      await open(['link', 'p1']);
+      if (slow) shut((method, path) => method === slow && path.includes('/links'));
+      let loop = refused;
+      gate.answer = (method, path) => {
+        if (!loop || method !== 'post' || !path.endsWith('/links')) return null;
+        loop = false;
+        throw new Error('A loop of command');
+      };
+      const turned = turn().then(() => 'turned', (e) => e.message);
+      await settle();
+      const left = slow ? wall.leave() : null;
+      await settle();
+      gate.open?.();
+      expect(await turned).toBe(refused ? 'A loop of command' : 'turned');
+      await left;
+      await settle();
+      expect(under()).toEqual([refused ? first : second]);
+      if (!slow) expect(wall.state.sel).toEqual({ kind: 'link', id: held.links[0].id });
+      await unmount(apps.pop());
+    }
+  });
+
+  it('goes back and round again with Undo and Redo, and a proposal stays one', async () => {
+    // nobody rated what nobody kept yet
+    Object.assign(held.links[0], { status: 'suggested', confidence: null });
+    const [proposed, turned] = [first, second].map((one) => [...one.slice(0, 4), null, one === first ? 'suggested' : 'confirmed']);
+    await open(['link', 'p1']);
+    await turn();
+    await settle();
+    expect(under()).toEqual([turned]);
+    for (const [way, one] of [['undo', proposed], ['redo', turned], ['undo', proposed]]) {
+      await wall[way]();
+      await settle();
+      expect(under()).toEqual([one]);
+    }
+    await remove(wall, tieOf(wall.facts, 'link', held.links[0].id));
+    expect(under()).toEqual([]);
+    await wall.undo();
+    expect(under()).toEqual([proposed]);
+  });
+
+  it('leaves the card opened since', async () => {
+    await open(['link', 'p1']);
+    shut((method) => method === 'del');
+    const turned = turn();
+    await picks('entity', 'osk');
+    gate.open();
+    await turned;
+    expect(wall.state.sel).toEqual({ kind: 'entity', id: 'osk' });
+  });
 });
 
 it('a position read slowly is of the place it was typed on, whatever is picked since', async () => {

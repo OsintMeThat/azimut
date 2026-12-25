@@ -4,7 +4,7 @@
   import { isRatable, relationReading } from '../../../lib/relations.svelte.js';
   import { toast } from '../../../lib/state.svelte.js';
   import { entityLabel } from '../../../lib/entityTypes.svelte.js';
-  import { change, keep, refuse } from '../../../lib/wall/cardActs.js';
+  import { change, keep, refuse, shutCard } from '../../../lib/wall/cardActs.js';
   import { endWords, leadOf, noneOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { isOn, putter } from '../../../lib/wall/known.js';
   import { MAYBE_SAME } from '../../../lib/wall/peopleOffers.js';
@@ -77,7 +77,7 @@
   <section class="part waiting">
     <p>Proposed{tie.by ? ` by ${tie.by}` : ''}, not kept yet.</p>
     <button type="button" class="btn btn-sm btn-primary" onclick={() => told(keep(wall, tie))}><Icon name="check" size={13} />Keep</button>
-    <button type="button" class="btn btn-sm" onclick={() => told(refuse(wall, tie).then(() => wall.pick(null)))}>Drop</button>
+    <button type="button" class="btn btn-sm" onclick={() => told(refuse(wall, tie).then(() => shutCard(wall, tie)))}>Drop</button>
   </section>
 {/if}
 

@@ -32,8 +32,8 @@ function desk() {
   const write = (name, answer) => (...given) => { done.push([name, ...given]); return Promise.resolve(answer); };
   const wall = {
     state: { caseId: 'c1', sel: null, scene: SCENE, spec: {} }, facts, nameOf: (id) => SCENE.entities[id]?.label ?? '', entity: (id) => SCENE.entities[id] ?? null,
-    say: write('say', { id: 'made' }), tie: write('tie', { id: 'tied' }), untie: write('untie'), patchTie: write('patchTie'), patchClaim: write('patchClaim'),
-    drop: write('drop'), addEntity: write('addEntity', { id: 'new' }), pick: write('pick'), together: (label, go) => { done.push(['together', label]); return go(); },
+    say: write('say', { id: 'made' }), tie: write('tie', { id: 'tied' }), turnTie: write('turnTie', { id: 'tied' }), untie: write('untie'), patchTie: write('patchTie'), patchClaim: write('patchClaim'),
+    drop: write('drop'), addEntity: write('addEntity', { id: 'new' }), pick: write('pick'), together: (label, go) => { done.push(['together', label]); return go(wall); },
     act: async (label, go) => { const { value, ...back } = await go({ case: '/api/cases/c1' }); wall.last = back; return value; },
   };
   const of = (kind, id) => tieOf(facts, kind, id);
@@ -63,6 +63,15 @@ describe('an undated tie given a date or a source', () => {
     await change(held.wall, held.link('knows'), { confidence: 1 });
     await change(held.wall, held.link('knows'), { nature: ' cousins ' });
     expect(held.writes()).toEqual([['patchTie', 'knows', { confidence: 1 }], ['patchTie', 'knows', { nature: 'cousins' }]]);
+  });
+});
+
+describe('the day a tie stopped', () => {
+  it('is said where it is or was one, so that every other date is kept as it was', async () => {
+    await change(held.wall, held.claim('led'), { when: '2026-03-15', ends: false });
+    await change(held.wall, held.claim('led'), { when: '2026-03-15', ends: true });
+    await change(held.wall, held.claim('under'), { when: '2026-05-04', ends: false });
+    expect(held.writes().map(([, , body]) => body)).toEqual([{ when: '2026-03-15' }, { when: '2026-03-15', ends: true }, { when: '2026-05-04', ends: false }]);
   });
 });
 
@@ -138,20 +147,9 @@ describe('another reading of the same two', () => {
     ]);
   });
 
-  it('turns one round by taking the first away before, since the case holds one between two', async () => {
-    const turned = { states: 'part-of', subject: 'army', target: 'bde', value: null };
-    await reread(held.wall, held.link('part'), turned);
-    expect(held.writes()).toEqual([
-      ['untie', 'part'], ['tie', { type: 'part-of', from: 'army', to: 'bde', nature: null, confidence: 3 }], ['pick', 'link', 'tied'],
-    ]);
-    // refused, the first is filed again
-    held = desk();
-    const { tie } = held.wall;
-    held.wall.tie = (link) => (link.from === 'army' ? Promise.reject(new Error('a loop')) : tie(link));
-    await expect(reread(held.wall, held.link('part'), turned)).rejects.toThrow('a loop');
-    expect(held.writes()).toEqual([
-      ['untie', 'part'], ['tie', { type: 'part-of', from: 'bde', to: 'army', nature: null, confidence: 3 }], ['pick', 'link', 'tied'],
-    ]);
+  it('turns one round in one act, since the case holds one between two', async () => {
+    await reread(held.wall, held.link('part'), { states: 'part-of', subject: 'army', target: 'bde', value: null });
+    expect(held.writes()).toEqual([['turnTie', 'part', { type: 'part-of', from: 'army', to: 'bde', nature: null, confidence: 3 }], ['pick', 'link', 'tied']]);
   });
 
   it('never takes away the one the case answers with', async () => {

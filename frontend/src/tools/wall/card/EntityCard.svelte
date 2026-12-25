@@ -137,7 +137,7 @@
   /** Where a place is, in any form the app reads; emptied, nobody knows. */
   function locate(text) {
     const { id: place, label } = entity;
-    return wall.together(`Edited ${label}`, async () => {
+    return wall.together(`Edited ${label}`, async (wall) => {
       const { lat, lon } = text ? await readPosition(text) : { lat: null, lon: null };
       return wall.patchEntity(place, { attrs: { lat, lon } });
     });

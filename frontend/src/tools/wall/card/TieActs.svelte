@@ -2,7 +2,7 @@
   /** The two phrases a tie ends with, as every card does: off this wall, or out of the case. */
   import Icon from '../../../components/Icon.svelte';
   import { toast } from '../../../lib/state.svelte.js';
-  import { remove } from '../../../lib/wall/cardActs.js';
+  import { remove, shutCard } from '../../../lib/wall/cardActs.js';
   import { takeTieOff, tieDrawn } from '../../../lib/wall/takeOff.js';
 
   let {
@@ -12,7 +12,7 @@
   } = $props();
 
   /** Its card goes with it: closed first, it would forget which tie it was. */
-  const drop = () => remove(wall, tie).then(() => { if (foot) wall.pick(null); }).catch((e) => toast(e.message, 'danger'));
+  const drop = () => remove(wall, tie).then(() => { if (foot) shutCard(wall, tie); }).catch((e) => toast(e.message, 'danger'));
 </script>
 
 <div class:foot>

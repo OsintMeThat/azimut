@@ -47,8 +47,7 @@
   let adder = $state();
 
   const save = (patch) => change(wall, tie, patch);
-  /** The day it stopped is said only where it is one, so that every other date is kept as it was. */
-  const dated = (when, { ends }) => save({ when, ...(ends || endsOnly(tie.when) ? { ends } : {}) });
+  const dated = (when, { ends }) => save({ when, ends });
   async function tell(promise) {
     try {
       return await promise;

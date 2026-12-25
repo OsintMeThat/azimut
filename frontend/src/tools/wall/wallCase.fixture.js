@@ -86,7 +86,7 @@ const answer = async (method, path, body) => {
     const same = held.links.find(({ type, from, to }) => type === body.type
       && ((from === body.from_id && to === body.to_id) || (['associated-with', 'partner-of'].includes(type) && from === body.to_id && to === body.from_id)));
     if (same) return same;
-    const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' };
+    const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: body.status ?? 'confirmed' };
     if (body.type === 'contradicts') against.set(link.id, [body.from_id, body.to_id]);
     if (body.type === 'contradicts') held.statements = held.statements.map((claim) => (claim.id === body.from_id ? { ...claim, contradicts: [...claim.contradicts, body.to_id] } : claim));
     else held.links = [...held.links, link];
@@ -100,7 +100,7 @@ const answer = async (method, path, body) => {
       held.statements = held.statements.map((claim) => (claim.id === from ? { ...claim, contradicts: claim.contradicts.filter((one) => one !== to) } : claim));
     }
     else held.links = held.links.map((link) => (link.id === id ? { ...link, ...body } : link));
-    return {};
+    return held.links.find((link) => link.id === id) ?? {};
   }
   if (path.includes('/entities/') && method === 'patch') {
     const id = path.split('/').at(-1);
