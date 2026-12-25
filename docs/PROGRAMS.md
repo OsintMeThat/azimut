@@ -322,7 +322,8 @@ It may stop a run (`POST .../online/cancel`).
 Another person's work can change any part of a case at once, and a write sent while it comes in waits
 for it, a few seconds at most as a rule. `changed` is published when it is in,
 and a record both had changed takes a `revision` past the two, so a program that read before it
-gets the usual 409 and reads again.
+gets the usual 409 and reads again. A note's text has no `revision`: read it again after `changed`
+before writing it whole.
 
 ## Dated ties
 
