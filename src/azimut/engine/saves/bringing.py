@@ -98,12 +98,7 @@ def unlock(place: Place, vault: str, password: str | None) -> dict[str, Any]:
     store = open_store(place)
     try:
         listing = store.listing(vault)
-        raws = []
-        for save in history.record_ids(listing):
-            try:
-                raws.append(history.raw_record(store, vault, save))
-            except SaveError:
-                continue
+        raws = list(history.raw_records(store, vault, listing).values())
         if not raws:
             raise SaveError("there is no save of this case here any more")
         headers = sorted((fmt.read_header(raw) for raw in raws if _readable_header(raw)), key=lambda one: one.at,

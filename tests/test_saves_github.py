@@ -159,6 +159,61 @@ def test_a_cut_save_does_not_show_and_the_next_one_sends_the_rest(fake, small, m
     assert bringing.unlock(PLACE, link.read(small).vault, PASSWORD)["saves"][0]["arrived"]
 
 
+@pytest.fixture()
+def unheard(monkeypatch):
+    """The next record reaches GitHub, and neither its answer nor the look that follows comes back."""
+    real = github.GitHubStore.put
+    left = [True]
+
+    def put(self, vault, name, source, progress=None):
+        real(self, vault, name, source, progress)
+        if name.endswith(fmt.SAVE_SUFFIX) and left:
+            left.pop()
+            raise PlaceGone("could not reach GitHub")
+
+    monkeypatch.setattr(github.GitHubStore, "put", put)
+
+
+def test_a_first_save_that_arrived_unheard_is_the_one_the_next_press_goes_on_from(fake, small, unheard):
+    with pytest.raises(PlaceGone):
+        save(small, first=True)
+    assert link.read(small) is None and len(fake.of()) == 1
+    done = save(small, first=True)
+    assert done["sent"] == 0 and done["files"] == done["expected"] and len(fake.of()) == 1
+    held = link.read(small)
+    assert held.base == done["save"] and not saving.unsaved(small, held)
+    assert status.look(small) == {"theirs": None, "error": ""}
+
+
+@pytest.mark.parametrize("looked", [True, False])
+def test_a_save_that_arrived_unheard_is_never_offered_as_somebody_elses(fake, small, request, looked):
+    first = save(small, first=True)
+    request.getfixturevalue("unheard")
+    (small.path / "new.txt").write_text("a", encoding="utf-8")
+    with pytest.raises(PlaceGone):
+        save(small)
+    assert link.read(small).base == first["save"]  # until it is known, the case stands where it stood
+    (small.path / "newer.txt").write_text("b", encoding="utf-8")
+    if looked:
+        said = status.state(small, ask=True)
+        assert said["theirs"] is None and said["last"]["id"] != first["save"] and said["due"] is not None
+    save(small)
+    saves = bringing.unlock(PLACE, link.read(small).vault, PASSWORD)["saves"]
+    assert [len(one["parents"]) for one in saves] == [1, 1, 0] and saves[1]["parents"] == [first["save"]]
+
+
+def test_a_save_never_heard_of_is_forgotten_once_the_case_stands_elsewhere(fake, small, request):
+    first = save(small, first=True)
+    request.getfixturevalue("unheard")
+    (small.path / "new.txt").write_text("a", encoding="utf-8")
+    with pytest.raises(PlaceGone):
+        save(small)
+    assert link.expected(small, PLACE) is not None
+    assert link.expected(small, Place("github", repo="kestrel/elsewhere")) is None
+    link.change(small, also=("b" * 12,))
+    assert link.expected(small, PLACE) is None and link.read(small).base == first["save"]
+
+
 def test_a_draft_a_reader_cannot_see_is_a_save_still_arriving(fake, small, monkeypatch):
     packs(small, monkeypatch)
     fake.uploads = [None, None, *["dead"] * 3]

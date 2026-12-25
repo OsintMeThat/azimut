@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ...workspace import ensure_dir
@@ -17,6 +18,9 @@ from .format import NewerSave, Record, SaveError
 from .stores import Store, Stored
 
 logger = logging.getLogger(__name__)
+
+#: How many records are read at once: each is small, and a long history is two requests a save.
+AT_ONCE = 6
 
 
 def record_ids(listing: Mapping[str, Stored]) -> list[str]:
@@ -43,14 +47,29 @@ def raw_record(store: Store, vault: str, save: str, cache: Path | None = None) -
     return raw
 
 
+def raw_records(store: Store, vault: str, listing: Mapping[str, Stored],
+                cache: Path | None = None) -> dict[str, bytes]:
+    """Every record of a vault that can be read, by save."""
+    def one(save: str) -> bytes | None:
+        try:
+            return raw_record(store, vault, save, cache)
+        except SaveError as exc:
+            logger.info("a save could not be read: %s", exc)
+            return None
+
+    saves = record_ids(listing)
+    with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="saves-read") as pool:
+        return {save: raw for save, raw in zip(saves, pool.map(one, saves), strict=True) if raw is not None}
+
+
 def records(store: Store, vault: str, key: bytes, listing: Mapping[str, Stored],
             cache: Path | None = None) -> dict[str, Record]:
     """Every save of a vault this key opens. One that is damaged, half there or from a newer Azimut
     is left out here and never hides the others; `newer` says when one asks for an update."""
     out: dict[str, Record] = {}
-    for save in record_ids(listing):
+    for save, raw in raw_records(store, vault, listing, cache).items():
         try:
-            record = fmt.open_record(raw_record(store, vault, save, cache), key)
+            record = fmt.open_record(raw, key)
         except SaveError as exc:
             # A copy cut while it was being synced is read again next time.
             if cache is not None:

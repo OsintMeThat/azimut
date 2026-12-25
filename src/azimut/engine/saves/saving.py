@@ -11,6 +11,8 @@ from __future__ import annotations
 import base64
 import io
 import shutil
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -25,7 +27,7 @@ from .changes import Changes, State
 from .format import SavedFile, SaveError, Tree
 from .link import Link
 from .runs import Run
-from .stores import Place, open_store
+from .stores import Place, Store, Stored, open_store
 
 if TYPE_CHECKING:
     from ...workspace import Case
@@ -102,13 +104,21 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
     packer: packing.Packer | None = None
     try:
         run.step("reading")
+        listing = store.listing(vault)
+        late = landed_late(case, where, key, store, listing)
+        if late is not None:
+            held = replace(late, lock=lock)
+            link.write(case, held)
         files = scan.snapshot(case, work, run.add)
         before = base_state(case, held) if held is not None else None
         changed = change_engine.between(before, state_of(files)) if before is not None else None
         if held is not None and changed is not None and not changed and len(held.parents) == 1:
-            raise SaveError("everything is saved already")
+            if late is None:
+                raise SaveError("everything is saved already")
+            sent.path.unlink(missing_ok=True)
+            return {"save": late.base, "at": late.base_at, "files": len(files), "expected": len(files), "sent": 0,
+                    "size": sum(one.size for one in files.values())}
 
-        listing = store.listing(vault)
         known = _known(case, held, sent, listing)
         fresh = {path: one for path, one in files.items() if one.sha256 not in known}
         weight = {one.sha256: one.size for one in fresh.values()}
@@ -150,6 +160,9 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
 
         run.step("checking")
         opened = fmt.open_record(record.read_bytes(), key)
+        # kept before the record goes: it may arrive though nobody hears of it (`landed_late`)
+        link.expect(case, Link(vault=vault, place=where, lock=lock, base=record_id, base_at=at, base_by=by,
+                               base_mine=True, watch=held.watch if held is not None else False), tree, database)
         store.put(vault, record.name, record)
         listing = store.listing(vault)
         if record.name not in listing or not history.arrived(opened, listing):
@@ -158,8 +171,7 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         cache = link.folder(case) / "records"
         ensure_dir(cache)
         shutil.copyfile(record, cache / record.name)
-        link.stand_on(case, Link(vault=vault, place=where, lock=lock, base=record_id, base_at=at, base_by=by,
-                                 base_mine=True, watch=held.watch if held is not None else False), tree, database)
+        link.settle(case)
         sent.path.unlink(missing_ok=True)
         return {"save": record_id, "at": at, "files": len(tree.files), "expected": len(files),
                 "sent": packer.bytes, "size": data["size"]}
@@ -168,6 +180,22 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
             packer.abandon()
         store.close()
         shutil.rmtree(work, ignore_errors=True)
+
+
+def landed_late(case: "Case", place: Place, key: bytes, store: Store, listing: Mapping[str, Stored]) -> Link | None:
+    """Stand on a save of this case that reached its place though Azimut did not hear of it: the
+    network went down on its answer, or the computer did. None when there is no such save."""
+    late = link.expected(case, place)
+    if late is None or fmt.save_name(late.base) not in listing:
+        return None
+    try:
+        record = fmt.open_record(history.raw_record(store, late.vault, late.base), key)
+    except SaveError:
+        return None
+    if not history.arrived(record, listing):
+        return None
+    link.settle(case, late)
+    return late
 
 
 def _start(case: "Case", password: str) -> tuple[str, bytes, dict[str, Any]]:
@@ -183,7 +211,7 @@ def _start(case: "Case", password: str) -> tuple[str, bytes, dict[str, Any]]:
     return vault, key, lock
 
 
-def _known(case: "Case", held: Link | None, sent: packing.Sent, listing: Any) -> dict[str, SavedFile]:
+def _known(case: "Case", held: Link | None, sent: packing.Sent, listing: Mapping[str, Stored]) -> dict[str, SavedFile]:
     """The files already in the place, by hash. A pack that is not there whole any more counts for
     nothing, so what it held is sent again."""
     out: dict[str, SavedFile] = {}
@@ -199,7 +227,7 @@ def _known(case: "Case", held: Link | None, sent: packing.Sent, listing: Any) ->
     return out
 
 
-def _packs(tree: Tree, listing: Any, made: dict[str, int]) -> dict[str, int]:
+def _packs(tree: Tree, listing: Mapping[str, Stored], made: dict[str, int]) -> dict[str, int]:
     used = {stretch.pack for one in tree.files.values() for stretch in one.at}
     return {pack: made[pack] if pack in made else listing[fmt.pack_name(pack)].size for pack in used}
 

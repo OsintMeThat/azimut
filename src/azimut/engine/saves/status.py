@@ -51,6 +51,7 @@ def _theirs(case: "Case", held: Link) -> tuple[dict[str, Any] | None, str]:
     store = open_store(held.place)
     try:
         listing = store.listing(held.vault)
+        held = saving.landed_late(case, held.place, key, store, listing) or held
         records = history.records(store, held.vault, key, listing, link.folder(case) / "records")
     finally:
         store.close()
@@ -103,6 +104,8 @@ def state(case: "Case", *, ask: bool = False, opened: bool = False) -> dict[str,
     if held is None:
         said["contents"] = {"entries": changes.contents(case.db_path), "bytes": size(case)}
         return said
+    around = look(case) if ask or (opened and held.watch) or held.place.kind == "folder" else looked(case.id)
+    held = link.read(case) or held  # a save it did not hear of may have been found there
     said["last"] = {"id": held.base, "at": held.base_at, "by": held.base_by, "mine": held.base_mine}
     said["watch"] = held.watch
     said["together"] = len(held.parents) > 1
@@ -115,7 +118,6 @@ def state(case: "Case", *, ask: bool = False, opened: bool = False) -> dict[str,
     if said["due"] is None and said["together"]:
         said["due"] = changes.Changes(other=True).said()
     said["remind"] = said["due"] is not None and overdue(held.base_at)
-    around = look(case) if ask or (opened and held.watch) or held.place.kind == "folder" else looked(case.id)
     said["theirs"] = around["theirs"]
     said["error"] = said["error"] or around["error"]
     return said

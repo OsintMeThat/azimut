@@ -6,6 +6,8 @@
                        case stands on (`base`) and any other save it was put together from (`also`)
     <save id>.json     that save's file list (`format.Tree`)
     <save id>.db       that save's database, so what changed is said without asking the place
+    next.json          the link once the save on its way is known to be in its place, with the saves
+                       the case stood on when it left (`after`)
     records/           the records already read, sealed as they are, so each is fetched once
     hashes.json        the hashes already taken, by path, size and time
     sent.json          what an interrupted save had already sent (`saving`)
@@ -23,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ... import layout
-from ...workspace import ensure_dir, write_text_atomic
+from ...workspace import _replace_with_retry, ensure_dir, write_text_atomic
 from .format import SAVE_ID, VAULT_ID, Tree
 from .stores import Place
 
@@ -66,12 +68,19 @@ def work(case: "Case") -> Path:
 
 
 def read(case: "Case") -> Link | None:
+    return _read(folder(case) / "link.json")[0]
+
+
+def _read(path: Path) -> tuple[Link | None, dict[str, Any]]:
+    """A link and all its file says."""
     try:
-        data = json.loads((folder(case) / "link.json").read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
+        return None, {}
+    return (_link(data), data) if isinstance(data, dict) else (None, {})
+
+
+def _link(data: dict[str, Any]) -> Link | None:
     place = Place.read(data.get("place"))
     vault, base, lock = data.get("vault"), data.get("base"), data.get("lock")
     if (place is None or not isinstance(vault, str) or not VAULT_ID.match(vault) or not isinstance(base, str)
@@ -86,10 +95,14 @@ def read(case: "Case") -> Link | None:
 
 def write(case: "Case", link: Link) -> None:
     ensure_dir(folder(case))
+    _write(folder(case) / "link.json", link)
+
+
+def _write(path: Path, link: Link, **more: Any) -> None:
     said = {"vault": link.vault, "place": link.place.said(), "lock": link.lock, "base": link.base,
             "base_at": link.base_at, "base_by": link.base_by, "base_mine": link.base_mine,
-            "also": list(link.also), "watch": link.watch}
-    write_text_atomic(folder(case) / "link.json", json.dumps(said, indent=2) + "\n")
+            "also": list(link.also), "watch": link.watch, **more}
+    write_text_atomic(path, json.dumps(said, indent=2) + "\n")
 
 
 def change(case: "Case", **fields: Any) -> Link | None:
@@ -109,13 +122,39 @@ def forget(case: "Case") -> None:
 def stand_on(case: "Case", link: Link, tree: Tree, database: Path) -> None:
     """Make ``link.base`` the save this case stands on, with its file list and its database.
     ``database`` is moved."""
-    home = folder(case)
+    expect(case, link, tree, database)
+    settle(case)
+
+
+def expect(case: "Case", link: Link, tree: Tree, database: Path) -> None:
+    """Get ``link`` ready for `settle`, which waits until its save is known to be in its place: the
+    case stands where it stood until then. ``database`` is moved."""
+    home, held = folder(case), read(case)
     ensure_dir(home)
     write_text_atomic(home / f"{link.base}.json", tree.dump().decode("utf-8"))
     shutil.move(str(database), str(home / f"{link.base}.db"))
-    write(case, link)
+    _write(home / "next.json", link, after=held.parents if held is not None else [])
+
+
+def expected(case: "Case", place: Place) -> Link | None:
+    """The save that left for ``place`` and was never heard of again, unless the case stands
+    elsewhere since."""
+    held = read(case)
+    link, said = _read(folder(case) / "next.json")
+    if link is None or link.place != place or said.get("after") != (held.parents if held is not None else []):
+        return None
+    return link if held is None else replace(link, lock=held.lock, watch=held.watch)
+
+
+def settle(case: "Case", link: Link | None = None) -> None:
+    """Stand on the save that was expected, as ``link`` when it was given one since."""
+    home = folder(case)
+    if link is not None:
+        _write(home / "next.json", link)
+    _replace_with_retry(home / "next.json", home / "link.json")
+    base = _read(home / "link.json")[0]
     for path in home.iterdir():
-        if path.suffix in (".json", ".db") and SAVE_ID.match(path.stem) and path.stem != link.base:
+        if path.suffix in (".json", ".db") and SAVE_ID.match(path.stem) and base is not None and path.stem != base.base:
             path.unlink(missing_ok=True)
 
 
