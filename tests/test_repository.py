@@ -843,6 +843,50 @@ def test_a_counted_ordering_costs_one_index_search_per_row_of_its_types(repo):
         repo.page_entities(order="-events")
 
 
+def test_a_link_asked_by_its_end_never_reads_every_link_of_its_type(repo, monkeypatch):
+    """Every claim has an `about` link, so a query answered by type walks as many rows as the
+    case has claims, once for each claim filed. One that names an end is answered by it."""
+    asked: dict[str, None] = {}
+    opened = repo._sqlite._open
+
+    def listening():
+        conn = opened()
+        conn.set_trace_callback(lambda sql: asked.setdefault(sql))
+        return conn
+
+    monkeypatch.setattr(repo._sqlite, "_open", listening)
+    ada, bea, cid = (repo.add_entity("person", name, by="user")["id"] for name in ("Ada", "Bea", "Cid"))
+    firm = repo.add_entity("organization", "Firm", by="user")["id"]
+    page = repo.add_entity("bookmark", "A page", by="user")["id"]
+    claims = [
+        repo.save_temporal_claim(
+            entity_id=None, label="Said", attrs={"states": states}, by="user",
+            connectors={"about": [who], "joins": [other], "at": [], "cites": [page]},
+        )["entity"]["id"]
+        for states, who, other in (("member-of", ada, firm), ("parent-of", bea, cid))
+    ]
+    repo.save_temporal_claim(
+        entity_id=claims[0], label="Said", attrs={"states": "member-of"}, by="user", connectors={"about": [cid]},
+    )
+    repo.add_link(ada, bea, "parent-of", by="user", unique=True)
+    repo.add_link(ada, firm, "member-of", by="user", unique=True)
+    repo.sync_links(claims[0], "cites", [page, claims[1]], by="user")
+    repo.merge_entities(
+        ada, bea, survivor_attrs={}, survivor_status="confirmed", old_key=None, by="user", dry_run=True,
+    )
+
+    monkeypatch.undo()
+    reads = [
+        sql for sql in asked
+        if sql.lstrip().upper().startswith("SELECT") and "links" in sql and ("from_id = '" in sql or "to_id = '" in sql)
+    ]
+    assert len({sql.split(" WHERE ")[0] for sql in reads}) >= 4
+    with repo._sqlite._connect() as conn:
+        for sql in reads:
+            plan = " | ".join(row[-1] for row in conn.execute("EXPLAIN QUERY PLAN " + sql))
+            assert "idx_links_type" not in plan, f"{sql}: {plan}"
+
+
 def test_an_ordered_page_reads_the_case_in_order_and_pages_without_repeating(repo):
     """The ordering covers the whole case rather than the page, and the cursor keys
     on the sort plus the row's own seat, so the second page starts where the first

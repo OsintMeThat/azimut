@@ -143,7 +143,7 @@ def _reaches(conn: sqlite3.Connection, start: str, target: str, type_: str) -> b
             continue
         seen.add(current)
         for row in conn.execute(
-            "SELECT to_id, prov_status, confidence FROM links WHERE from_id = ? AND type = ?",
+            "SELECT to_id, prov_status, confidence FROM links WHERE from_id = ? AND +type = ?",
             (current, type_),
         ):
             if descent and (row["prov_status"] == "suggested" or row["confidence"] == link_engine.REFUTED):
@@ -159,8 +159,8 @@ def _stated_children(conn: sqlite3.Connection, person_id: str) -> list[str]:
         row["child"] for row in conn.execute(
             "SELECT child.to_id AS child, claim.attrs_json AS attrs_json"
             " FROM links AS parent JOIN entities AS claim ON claim.id = parent.from_id"
-            " JOIN links AS child ON child.from_id = claim.id AND child.type = ?"
-            " WHERE parent.to_id = ? AND parent.type = ? AND claim.type = 'claim'"
+            " JOIN links AS child ON child.from_id = claim.id AND +child.type = ?"
+            " WHERE parent.to_id = ? AND +parent.type = ? AND claim.type = 'claim'"
             " AND claim.prov_status != 'suggested'",
             (link_engine.JOINS, person_id, link_engine.ABOUT),
         )
@@ -188,7 +188,7 @@ def _statement_refusal(
         return ""
     other_type = link_engine.JOINS if row["type"] == link_engine.ABOUT else link_engine.ABOUT
     other = conn.execute(
-        "SELECT to_id FROM links WHERE from_id = ? AND type = ?", (row["from_id"], other_type)
+        "SELECT to_id FROM links WHERE from_id = ? AND +type = ?", (row["from_id"], other_type)
     ).fetchone()
     if other is None or other["to_id"] == merged_id:
         return ""
@@ -257,7 +257,7 @@ def merge_rows(
         if start == end:
             loops.append(link)
         elif conn.execute(
-            "SELECT 1 FROM links WHERE from_id = ? AND to_id = ? AND type = ? AND id != ?"
+            "SELECT 1 FROM links WHERE from_id = ? AND +to_id = ? AND +type = ? AND id != ?"
             " AND confidence IS ? AND nature IS ? AND prov_status = ? AND prov_by = ? AND prov_source IS ?",
             (start, end, row["type"], row["id"], row["confidence"], row["nature"], row["prov_status"], row["prov_by"], row["prov_source"]),
         ).fetchone() is not None:

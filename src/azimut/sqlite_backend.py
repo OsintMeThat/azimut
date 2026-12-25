@@ -331,6 +331,9 @@ CREATE INDEX idx_entities_folder ON entities(folder);
 -- of the ORDER BY: an index on the bare column cannot serve a NOCASE sort.
 CREATE INDEX idx_entities_label  ON entities(label COLLATE NOCASE);
 CREATE INDEX idx_entities_filed  ON entities(prov_at);
+-- `type` holds a couple of dozen values, so its index is for a read of a whole type. With no
+-- statistics SQLite takes it for `from_id = ? AND type = ?` too, and reads every link of the
+-- type: a query that names an end asks for `+type = ?`, which keeps that index out of it.
 CREATE INDEX idx_links_from ON links(from_id);
 CREATE INDEX idx_links_to   ON links(to_id);
 CREATE INDEX idx_links_type ON links(type);
@@ -3113,7 +3116,7 @@ class SqliteCase:
                     existing_links = {
                         row["to_id"]: row
                         for row in conn.execute(
-                            "SELECT * FROM links WHERE from_id = ? AND type = ?",
+                            "SELECT * FROM links WHERE from_id = ? AND +type = ?",
                             (claim_id, type_),
                         ).fetchall()
                     }
@@ -3203,7 +3206,7 @@ class SqliteCase:
                     raise CaseError(f"entity '{eid}' not found")
             if unique:
                 existing = conn.execute(
-                    "SELECT * FROM links WHERE from_id = ? AND to_id = ? AND type = ?"
+                    "SELECT * FROM links WHERE from_id = ? AND +to_id = ? AND +type = ?"
                     " ORDER BY rowid LIMIT 1",
                     (from_id, to_id, type_),
                 ).fetchone()
@@ -3255,7 +3258,7 @@ class SqliteCase:
             existing = {
                 r["to_id"]: r
                 for r in conn.execute(
-                    "SELECT * FROM links WHERE from_id = ? AND type = ?", (from_id, type_)
+                    "SELECT * FROM links WHERE from_id = ? AND +type = ?", (from_id, type_)
                 )
             }
             # Drop edges no longer wanted; leave the survivors untouched so their
@@ -3279,7 +3282,7 @@ class SqliteCase:
                     )
             self._touch(conn)
             rows = conn.execute(
-                "SELECT * FROM links WHERE from_id = ? AND type = ? ORDER BY rowid",
+                "SELECT * FROM links WHERE from_id = ? AND +type = ? ORDER BY rowid",
                 (from_id, type_),
             ).fetchall()
             return [self._link(r) for r in rows]
