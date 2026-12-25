@@ -115,7 +115,22 @@ export async function installWallFixture(page, start = {}) {
     },
   });
 
-  const bringBack = (entry) => { if (entry.link) held.links.push(entry.link); else { held.entities.set(entry.entity.id, entry.entity); held.links.push(...entry.links); if (entry.claim) held.statements.push(entry.claim); } };
+  /** Out of the case in one group, their ties with them, and back whole. */
+  const discard = (ids) => {
+    const group = id('trash');
+    const links = held.links.filter((link) => ids.includes(link.from) || ids.includes(link.to));
+    const claims = held.statements.filter((one) => ids.includes(one.id));
+    held.trash.set(group, { entities: ids.map((one) => held.entities.get(one)).filter(Boolean), links, claims });
+    for (const one of ids) held.entities.delete(one);
+    held.links = held.links.filter((link) => !links.includes(link));
+    held.statements = held.statements.filter((one) => !claims.includes(one));
+    return { deleted: ids, trash: group };
+  };
+  const bringBack = ({ entities = [], links, claims = [] }) => {
+    for (const entity of entities) held.entities.set(entity.id, entity);
+    held.links.push(...links);
+    held.statements.push(...claims);
+  };
   await on('/entities', {
     POST: ({ route, body }) => {
       const { lat, lon } = body.attrs ?? {};
@@ -132,17 +147,9 @@ export async function installWallFixture(page, start = {}) {
       held.entities.set(last, { ...now, ...body, attrs });
       return json(route, held.entities.get(last));
     },
-    DELETE: ({ route, last }) => {
-      const group = id('trash');
-      const touching = held.links.filter((link) => link.from === last || link.to === last);
-      const claim = held.statements.find((one) => one.id === last);
-      held.trash.set(group, { entity: held.entities.get(last) ?? { id: last, type: 'claim' }, links: touching, claim });
-      held.entities.delete(last);
-      held.links = held.links.filter((link) => !touching.includes(link));
-      held.statements = held.statements.filter((one) => one !== claim);
-      return json(route, { deleted: [last], trash: group });
-    },
+    DELETE: ({ route, last }) => json(route, discard([last])),
   });
+  await on('/entities/delete', { POST: ({ route, body }) => json(route, discard(body.ids)) });
   await on('/trash/*/restore', { POST: ({ route, url }) => { bringBack(held.trash.get(url.pathname.split('/').at(-2))); return json(route, { restored: 1 }); } });
   await on('/links', {
     POST: ({ route, body }) => {
