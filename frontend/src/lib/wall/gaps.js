@@ -58,8 +58,7 @@ export function gapsOf(facts, day, { told = [] } = {}) {
   const name = (id) => nameAt(facts, id, day) || scene.entities[id]?.label || 'somebody';
   const says = (held) => {
     const claim = held.statement && scene.statements.find((row) => row.id === held.statement);
-    // a tie with no date says what a place is to somebody in its own words
-    return sentence(held.states, name(held.subject), STATES[held.states].target === 'value' ? held.target : held.target ? name(held.target) : '', claim || { value: held.states === 'based-at' ? held.value : null });
+    return sentence(held.states, name(held.subject), STATES[held.states].target === 'value' ? held.target : held.target ? name(held.target) : '', claim || { value: held.value });
   };
   const found = Object.fromEntries(GAP_KINDS.map(({ kind }) => [kind, []]));
   const held = heldOn(facts, day);

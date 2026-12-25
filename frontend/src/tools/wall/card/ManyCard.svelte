@@ -30,7 +30,7 @@
   let menu = $state(false);
   let offer = $state(null);
 
-  const says = (tie) => (tie.states ? sentence(tie.states, wall.nameOf(tie.subject), wall.nameOf(tie.target), tie) : `${wall.nameOf(tie.subject)} ${relationReading(tie.type)} ${wall.nameOf(tie.target)}`);
+  const says = (tie) => (tie.states ? sentence(tie.states, wall.nameOf(tie.subject), wall.nameOf(tie.target), { ...tie, value: tie.nature }) : `${wall.nameOf(tie.subject)} ${relationReading(tie.type)} ${wall.nameOf(tie.target)}`);
   async function tieAll(other) {
     const { states, way } = offer;
     offer = null;

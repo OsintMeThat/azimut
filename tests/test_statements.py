@@ -376,6 +376,20 @@ def test_a_written_sentence_follows_what_it_is_made_of(client, wall):
     assert changed.json()["label"] == "41st Mechanized Brigade is led by Radko Vescar" == reads()
 
 
+def test_a_tie_in_its_own_words_follows_a_name_from_either_end(client, wall):
+    made = client.post(wall.claims, json={
+        "states": "associated-with", "about": [wall["oren"]], "joins": [wall["radko"]], "value": "brother of",
+    }).json()["entity"]
+    assert made["label"] == "Oren Falk, brother of Radko Vescar"
+    for who, label, reads in (
+        ("radko", "Radko Vescari", "Oren Falk, brother of Radko Vescari"),
+        ("oren", "Oren Falke", "Oren Falke, brother of Radko Vescari"),
+    ):
+        answer = client.patch(f"/api/cases/{wall.case_id}/entities/{wall[who]}", json={"label": label})
+        assert answer.status_code == 200, answer.text
+        assert Case.open(wall.case_id).get_entity(made["id"])["label"] == reads
+
+
 def test_a_typed_sentence_is_left_as_typed_until_it_is_given_back(client, wall):
     claim = wall.said(
         statement="Falk took the 41st over", states="led-by", about=[wall["b41"]], joins=[wall["oren"]],

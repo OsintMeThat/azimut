@@ -7,7 +7,7 @@
 const SAYS = {
   'part-of': (who, target) => (target ? `${who} is part of ${target}` : `${who} is no longer under any unit`),
   'led-by': (who, target) => (target ? `${target} leads ${who}` : `${who} has no known leader`),
-  'based-at': (who, target, { value }) => (target ? `${who} ${{ home: 'lives at', work: 'works at', site: 'has a site at' }[value] ?? 'is based at'} ${target}` : `${who} has left its ${value === 'home' ? 'home' : 'base'}`),
+  'based-at': (who, target, { value }) => (target ? `${who} ${{ home: 'lives at', work: 'works at', site: 'has a site at' }[value] ?? 'is based at'} ${target}` : `${who} has no known ${value === 'home' ? 'home' : 'base'}`),
   'seen-at': (who, target) => `${who} was seen at ${target}`,
   named: (who, target) => `${who} is now called ${target}`,
   ended: (who, target, { condition }) => `${who} was ${condition === 'destroyed' ? 'destroyed' : target ? `merged into ${target}` : 'disbanded'}`,
@@ -21,6 +21,12 @@ const SAYS = {
 
 const LOST = { destroyed: 'lost', damaged: 'had damaged', abandoned: 'left behind' };
 
+/** Words that already lead to the other name, "brother of", and those that are a verb, "works with". */
+const LEADING_ON = /\s(?:of|to|with|by|for|at|in|from|near)$/i;
+const A_VERB = /^\p{L}+(?<!s)s\s(?!of\b)/iu;
+/** A loose tie in its own words, "Radko Vescar, brother of Oren Falk", or '' when they do not lead to a name. */
+export const ownReading = (states, who, target, value) => (states === 'associated-with' && LEADING_ON.test(value ?? '') ? `${who}${A_VERB.test(value) ? '' : ','} ${value} ${target}` : '');
+
 /** Whose `value` is words of its own, said after the rest: "owns Halven Freight, 60 %". */
 const WORDED = new Set(['led-by', 'member-of', 'partner-of', 'associated-with', 'owns', 'uses']);
 
@@ -29,6 +35,8 @@ export function sentence(states, who, target, { count = null, condition = null, 
     const many = count ? `${count} × ${target}` : target;
     return LOST[condition] ? `${who} ${LOST[condition]} ${many}` : `${who} has ${many}`;
   }
+  const own = target && ownReading(states, who, target, value);
+  if (own) return own;
   const said = SAYS[states]?.(who, target, { condition, value }) ?? `${who}: ${target}`;
   return value && target && WORDED.has(states) ? `${said}, ${value}` : said;
 }

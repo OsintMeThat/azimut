@@ -24,6 +24,7 @@ anywhere is corrected in it (``store/sentences.py``). One somebody typed is thei
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -235,6 +236,11 @@ def stated_by(entity: Mapping[str, Any] | None) -> StatementType | None:
     return statement_type((entity.get("attrs") or {}).get(STATES))
 
 
+#: Words of a tie that already lead to its other end, "brother of", and those that are a verb, "works with".
+_LEADING_ON = re.compile(r"\s(?:of|to|with|by|for|at|in|from|near)$", re.IGNORECASE)
+_A_VERB = re.compile(r"[^\W\d_]+(?<!s)s\s(?!of\b)", re.IGNORECASE)
+
+
 #: What became of a model it was seen with, around how many.
 _LOST = {"destroyed": "lost {}", "damaged": "had {} damaged", "abandoned": "abandoned {}"}
 
@@ -256,6 +262,9 @@ def reading(
     form: StatementType | PlaceKind = entry.kind(value) or entry
     if not other:
         return f"{subject} {form.none or form.label}"
+    if entry.states == link_engine.ASSOCIATED_WITH and not ends and _LEADING_ON.search(value):
+        # said in its own words: "Radko Vescar, brother of Oren Falk"
+        return f"{subject}{'' if _A_VERB.match(value) else ','} {value} {other}"
     words = f", {value}" if entry.words and value else ""
     return f"{subject} {form.stopped if ends and form.stopped else form.label} {other}{words}"
 

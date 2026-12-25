@@ -23,6 +23,11 @@ describe('a statement of the wall as a sentence', () => {
     expect(sentence('ended', '3rd Battalion', '5th Battalion')).toBe('3rd Battalion was merged into 5th Battalion');
   });
 
+  it('says a loose tie in its own words when they lead to the other name', () => {
+    const said = (value) => sentence('associated-with', 'Ilen Corin', 'Oren Falk', { value });
+    expect([said('brother of'), said('works with'), said('cousins'), said(null)]).toEqual(['Ilen Corin, brother of Oren Falk', 'Ilen Corin works with Oren Falk', 'Ilen Corin is tied to Oren Falk, cousins', 'Ilen Corin is tied to Oren Falk']);
+  });
+
   it('has words of its own for everything a statement may say', () => {
     for (const states of Object.keys(STATES)) {
       expect(sentence(states, 'One', 'Two'), states).not.toBe('One: Two');

@@ -10,6 +10,7 @@
  * the vocabulary is code, not case data, so it never changes under an open tab.
  */
 import { api } from './api.js';
+import { ownReading } from './wall/words.js';
 
 const registry = $state({ types: [], levels: [], statements: [] });
 let pending = null;
@@ -126,6 +127,8 @@ export function statementReading(states, subject, other, { condition = '', value
     return `${subject} ${LOST[condition]?.(what) ?? `is equipped with ${what}`}`;
   }
   if (!other) return `${subject} ${(statementKind(states, value) ?? entry).none || statementWords(states, { value })}`;
+  const own = ends ? '' : ownReading(states, subject, other, value);
+  if (own) return own;
   const words = entry.words && value ? `, ${value}` : '';
   return `${subject} ${statementWords(states, { value, ends })} ${other}${words}`;
 }
