@@ -115,7 +115,7 @@
 </div>
 
 <style>
-  .span { display: grid; gap: 6px; }
+  .span { display: grid; gap: 6px; font-size: var(--fs-sm); }
   .part { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
   .part.bare { display: block; }
   .way { padding: 5px 16px 5px 0; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; }

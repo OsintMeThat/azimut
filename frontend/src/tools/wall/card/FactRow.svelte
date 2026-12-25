@@ -12,6 +12,7 @@
   import Look from './Look.svelte';
   import SureDots from './SureDots.svelte';
   import TieActs from './TieActs.svelte';
+  import TieTurn from './TieTurn.svelte';
 
   let {
     wall, canvas = null,
@@ -61,6 +62,7 @@
   </div>
   {#if open && tie}
     <div class="more">
+      <TieTurn {wall} {tie} />
       <KnowHow {wall} {tie} />
       <TieActs {wall} {tie} />
     </div>

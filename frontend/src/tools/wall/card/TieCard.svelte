@@ -13,6 +13,7 @@
   import KnowHow from './KnowHow.svelte';
   import Look from './Look.svelte';
   import TieActs from './TieActs.svelte';
+  import TieTurn from './TieTurn.svelte';
   import TieReading from './TieReading.svelte';
   import MergeSubjects from '../../../components/MergeSubjects.svelte';
 
@@ -63,6 +64,7 @@
   </h2>
   {#if target}{@render end(target)}{/if}
 </header>
+<div class="turn"><TieTurn {wall} {tie} /></div>
 
 {#if waiting}
   <section class="part waiting">
@@ -90,6 +92,7 @@
 {#if merging}<MergeSubjects caseId={wall.state.caseId} entity={subject} initialOther={target} onclose={() => (merging = false)} onmerged={(result) => told(merged(result))} />{/if}
 
 <style>
+  .turn:not(:empty) { margin-top: 10px; }
   header { display: flex; align-items: flex-start; gap: 10px; padding-inline-end: 24px; }
   .end { flex: none; padding: 0; border-radius: var(--r-md); cursor: pointer; }
   .end:disabled { cursor: default; }

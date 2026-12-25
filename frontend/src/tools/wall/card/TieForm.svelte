@@ -97,12 +97,14 @@
   const left = untrack(() => leavesDraft(wall, of, () => (other || none || typed || words.trim() || source
     ? { ...$state.snapshot({ part: 'tie', other, none, kind, words, how, when, ends, source, typed }), offer: asked } : null)));
 
-  /** Named, the hand goes to what is asked next, from which Enter files it. */
+  /** Named, the hand goes to what is asked next, from which Enter files it: since when, where somebody holds it. */
   async function chosen(who) {
     other = who;
     none = false;
     await tick();
-    (node?.querySelector('[role="radiogroup"]:not(:has([aria-checked="true"])) button') ?? node?.querySelector('input'))?.focus();
+    const next = ['[role="radiogroup"]:not(:has([aria-checked="true"])) button', held && !said && '.when input', 'input'].map((one) => one && node?.querySelector(one)).find(Boolean);
+    next?.focus();
+    next?.select?.();
   }
 
   async function file() {
@@ -160,7 +162,7 @@
     {#if disagrees}
       <p class="note">{heldName} stays, with this beside it: two answers over the same days.</p>
     {:else}
-      <SpanField mode={rule.moment ? 'day' : 'span'} value={when} {ends} said={sentenceSo} placeholder={rule.moment ? '14 Mar 2026 09:20' : ''} onchange={(next, more) => { when = next ?? ''; ({ ends } = more); }} />
+      <div class="when"><SpanField mode={rule.moment ? 'day' : 'span'} value={when} {ends} said={sentenceSo} placeholder={rule.moment ? '14 Mar 2026 09:20' : ''} onchange={(next, more) => { when = next ?? ''; ({ ends } = more); }} /></div>
       <LikelyDays {wall} cites={source ? [source] : []} value={when} hour={rule.moment} since={!rule.moment} onpick={(day) => { when = day; ends = false; }} />
       {#if held}
         <p class="note">{#if before}{heldName} until {isCoarse(when.split('/')[0]) ? dayWords(when, before) : dayText(before - 1)}.{:else}Since when? {heldName} holds until then.{/if}</p>

@@ -115,9 +115,11 @@ describe('a new commander', () => {
     held.statements = [claim('led', 'led-by', 'bde', { joins: 'radko', when: whenOf('2026-01-10') })];
     await open('entity', 'bde');
     await press('Led by Radko Vescar');
-    expect([...document.querySelectorAll('.fact .right button')].map((one) => one.textContent.trim())).toEqual(['Somebody else since…', 'Wrong name? Correct it']);
+    // first on the line that opens, above how it is known
+    expect([...document.querySelectorAll('.fact .more button')].slice(0, 2).map((one) => one.textContent.trim())).toEqual(['Somebody else since…', 'Wrong name? Correct it']);
     await press('Somebody else since…');
     await choose('Who leads it?', 'Ilen');
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Since when');
     await type('Since when', '18/03/2026', form());
     expect(text(form())).toContain('Radko Vescar until 17 Mar 2026.');
     await press('Add', form().querySelector('.acts'));
