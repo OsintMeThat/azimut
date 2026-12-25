@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
-import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, readFacts, sureness, today, treeAt, turnsOf } from './day.js';
+import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, placesAt, readFacts, sightingsOf, sureness, today, treeAt, turnsOf } from './day.js';
 
 const facts = readFacts(fixture.scene);
 const sorted = (list) => [...list].sort();
+const iso = (day) => (day === null ? null : isoOf(day));
 
 describe('days', () => {
   it('reads a day and writes it back, and refuses anything else', () => {
@@ -24,23 +25,32 @@ describe('the shared reading', () => {
     if (ask.held === null) return expect(at).toBeNull();
     expect(at.target).toBe(ask.target);
     if (ask.how) expect(endAt(facts, ask.subject, dayOf(ask.day)).how).toBe(ask.how);
-    for (const key of ['link', 'statement', 'disputed']) if (key in ask) expect(at[key]).toBe(ask[key]);
+    if (ask.rivals) expect(sorted(at.rivals.map((rival) => rival.statement ?? rival.link))).toEqual(sorted(ask.rivals));
+    for (const key of ['link', 'statement', 'disputed', 'value']) if (key in ask) expect(at[key]).toBe(ask[key]);
   });
 
   it.each(fixture.all)('every $states of $subject on $day', (ask) => {
-    const held = heldAll(facts, ask.states, ask.subject, dayOf(ask.day));
+    const held = heldAll(facts, ask.states, ask.subject, dayOf(ask.day), ask.kind);
     expect(sorted(held.map((entry) => entry.target))).toEqual(sorted(ask.targets));
     if (ask.disputed) expect(sorted(held.filter((entry) => entry.disputed).map((entry) => entry.target))).toEqual(sorted(ask.disputed));
+    if (ask.values) expect(sorted(held.map((entry) => entry.value))).toEqual(sorted(ask.values));
     if (ask.statements) expect(sorted(held.map((entry) => entry.statement))).toEqual(sorted(ask.statements));
   });
 
   it.each(fixture.kit)('the equipment of $subject on $day', (ask) => {
-    expect(kitAt(facts, ask.subject, dayOf(ask.day))).toEqual(ask.rows.map((row) => expect.objectContaining(row)));
+    expect(kitAt(facts, ask.subject, dayOf(ask.day))).toEqual(ask.rows.map((row) => expect.objectContaining('seenOn' in row ? { ...row, seenOn: dayOf(row.seenOn) } : row)));
+  });
+
+  it.each(fixture.places)('where $subject is on $day', (ask) => {
+    expect(placesAt(facts, ask.subject, dayOf(ask.day)).map((at) => [at.value, at.target, at.disputed])).toEqual(ask.rows);
+  });
+
+  it.each(fixture.sightings)('where $subject was seen', (ask) => {
+    expect(sightingsOf(facts, ask.subject).map((at) => [at.target, iso(at.day), iso(at.until), at.raw, at.disputed])).toEqual(ask.rows);
   });
 
   it.each(fixture.history)('$states of $subject through time', (ask) => {
-    const day = (value) => (value === null ? null : isoOf(value));
-    expect(historyOf(facts, ask.states, ask.subject).map((span) => [day(span.from), day(span.to), span.target])).toEqual(ask.spans);
+    expect(historyOf(facts, ask.states, ask.subject).map((span) => [iso(span.from), iso(span.to), span.target])).toEqual(ask.spans);
   });
 
   it.each(fixture.children)('what $of holds on $day', (ask) => {
