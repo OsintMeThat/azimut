@@ -8,13 +8,13 @@
    * so a button is here only while something answers it. The zoom stands apart at the foot, where
    * a map has it. The panels are cards over the wall: the ground between them is still the wall's.
    */
-  import { tick } from 'svelte';
   import BackButton from '../../components/BackButton.svelte';
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import Icon from '../../components/Icon.svelte';
   import { shortcut } from '../../lib/keys.js';
   import { toast } from '../../lib/state.svelte.js';
-  import { VIEWS } from '../../lib/wall/spec.js';
+  import { holdsKeys } from '../../lib/wall/keys.js';
+  import { rowReadings, VIEWS } from '../../lib/wall/spec.js';
   import WallGaps from './card/WallGaps.svelte';
   import { copyWall } from './people/copyWall.js';
   import FindBox from './people/FindBox.svelte';
@@ -43,14 +43,11 @@
   // -- its name, and the others ------------------------------------------------------------
 
   let naming = $state(null);
-  let nameField = $state();
   let walls = $state(false);
   let wallsButton = $state();
-  async function name() {
+  function name() {
     walls = false;
     naming = held.title;
-    await tick();
-    nameField?.select();
   }
   function named() {
     const wanted = naming;
@@ -74,12 +71,14 @@
       if (row.kind === 'here') {
         wall.pick('entity', row.entity.id);
         canvas?.reveal(row.entity.id);
+      } else if (row.kind === 'many' && canvas?.list) {
+        await canvas.list(row.lines);
       } else if (canvas?.place) {
         await canvas.place(row);
       } else if (row.kind === 'case') {
         await canvas?.add(row.entity.id);
       } else {
-        const names = row.kind === 'many' ? row.lines.map((label) => ({ type: row.type, label, attrs: {} })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
+        const names = row.kind === 'many' ? row.lines.map(({ type, label, attrs }) => ({ type, label, attrs })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
         await wall.together(names.length > 1 ? `Added ${names.length} cards` : `Added ${names[0].label}`, async () => {
           for (const one of names) await canvas?.add((await wall.addEntity(one)).id);
         });
@@ -91,6 +90,8 @@
 
   let shows = $state(false);
   let showButton = $state();
+  /** The tools said in words where the bar has the room, and here at any width. */
+  const worded = $derived((canvas?.tools ?? []).filter((tool) => tool.words));
   const undrawn = $derived(show.sure ?? []);
   const LEVELS = [{ id: 'less', label: 'Simple' }, { id: 'usual', label: 'Usual' }, { id: 'all', label: 'Everything' }];
   const level = $derived(show.level ?? 'usual');
@@ -107,12 +108,13 @@
     <BackButton label="Walls" title="Back to the walls of this case" onclick={onhome} />
     <span class="rule"></span>
     {#if naming !== null}
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="naming" autofocus bind:this={nameField} bind:value={naming} maxlength="200" aria-label="Name of the wall" onblur={named}
-        onkeydown={(event) => {
-          if (event.key === 'Enter') { event.preventDefault(); named(); }
-          if (event.key === 'Escape') { event.stopPropagation(); naming = null; }
-        }} />
+      <span use:holdsKeys>
+        <input class="naming" bind:value={naming} maxlength="200" aria-label="Name of the wall" onblur={named}
+          onkeydown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); named(); }
+            if (event.key === 'Escape') { event.stopPropagation(); naming = null; }
+          }} />
+      </span>
     {:else}
       <button type="button" class="title" title="Rename “{held.title}”" onclick={name}><span dir="auto">{held.title}</span></button>
     {/if}
@@ -145,8 +147,8 @@
     {#if canvas?.tools?.length}
       <span class="rule"></span>
       {#each canvas.tools as tool (tool.id)}
-        <button type="button" class="act" class:on={tool.on} title={tool.title} aria-label={tool.name ?? tool.title} aria-pressed={tool.on} disabled={tool.disabled} onclick={(event) => doing(() => tool.run(event))}>
-          <Icon name={tool.icon} size={15} />
+        <button type="button" class="act" class:worded={tool.words} class:on={tool.on} title={tool.title} aria-label={tool.name ?? tool.title} aria-pressed={tool.on} disabled={tool.disabled} onclick={(event) => doing(() => tool.run(event))}>
+          <Icon name={tool.icon} size={15} />{#if tool.words}<span>{tool.words}</span>{/if}
         </button>
       {/each}
     {/if}
@@ -183,7 +185,7 @@
       <div class="fm-head">Other walls</div>
       {#each held.list.filter((row) => row.name !== held.name).slice(0, 30) as row (row.name)}
         <button type="button" class="fm-item" role="menuitem" onclick={() => go(() => wall.open(row.name))}>
-          <Icon name={VIEWS.find((one) => one.id === row.view)?.icon ?? 'wall'} size={14} /><span class="fm-grow" dir="auto">{row.title}</span>
+          <Icon name={rowReadings(row)[0].view.icon} size={14} /><span class="fm-grow" dir="auto">{row.title}</span>
         </button>
       {/each}
     {/if}
@@ -224,6 +226,12 @@
         <span class="tick">{#if on}<Icon name="check" size={13} />{/if}</span><span class="fm-grow">{one.label}</span>
       </button>
     {/each}
+    {#if worded.length}
+      <div class="fm-sep" role="separator"></div>
+      {#each worded as tool (tool.id)}
+        <button type="button" class="fm-item" disabled={tool.disabled} onclick={(event) => { shows = false; void doing(() => tool.run(event)); }}><Icon name={tool.icon} size={14} /><span class="fm-grow">{tool.words}</span></button>
+      {/each}
+    {/if}
     {#if canvas?.more?.length}
       <div class="fm-sep" role="separator"></div>
       {#each canvas.more as one (one.label)}
@@ -371,6 +379,9 @@
     padding: 0 10px;
     color: var(--text-1);
   }
+  .act.worded {
+    padding: 0 8px;
+  }
   .reading {
     position: relative;
     display: inline-flex;
@@ -484,6 +495,14 @@
   }
   .off .sample {
     opacity: 0.4;
+  }
+  @container wall-room (max-width: 1500px) {
+    .act.worded {
+      padding: 0;
+    }
+    .act.worded span {
+      display: none;
+    }
   }
   @container wall-room (max-width: 1270px) {
     .act.wide span {

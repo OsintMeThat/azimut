@@ -63,7 +63,7 @@
       {/if}
     </div>
     <b dir="auto">{name}</b>
-    {#if name !== under}<small class:mono={entity.point} dir="auto">{under}</small>{/if}
+    {#if name !== under}<small class:mono={/^-?\d+\.\d{4},/.test(under)} dir="auto">{under}</small>{/if}
   </div>
 {:else if shape === 'picture'}
   <div class="picture">

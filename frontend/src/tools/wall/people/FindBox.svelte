@@ -5,17 +5,20 @@
    * the kind it looks like, or of the one pressed.
    *
    * Used by the bar, and at a point of the People wall where a tie was let go or the ground was
-   * double-pressed (`floating` false: the list is then always open under the field). Rows of the
-   * case can also be dragged onto the wall.
+   * double-pressed (`floating` false: the list is then always open under the field, which takes the
+   * keyboard as it opens). Rows of the case can also be dragged onto the wall.
    */
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from '../../../components/Icon.svelte';
   import { api } from '../../../lib/api.js';
   import { buildCatalogQuery } from '../../../lib/catalog.js';
   import { entityLabel, typeIcon } from '../../../lib/entityTypes.svelte.js';
   import { entityFor } from '../../../lib/wall/peopleCards.js';
+  import { holdsKeys } from '../../../lib/wall/keys.js';
+  import { textOf } from '../../../lib/wall/lines.js';
   import { offers } from '../../../lib/wall/peopleFind.js';
   import Face from '../Face.svelte';
+  import LinesRead from '../orbat/LinesRead.svelte';
 
   let {
     caseId,
@@ -26,10 +29,11 @@
     placeholder = 'Find or add',
     label = 'Find or add on the wall',
     floating = true,
-    autofocus = false,
     /** What it opens with: text dropped or pasted on the wall. */
     initial = '',
-    /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … })`, answers a promise. */
+    /** Whether a name is typed in it: what it stands in then stays through a press elsewhere. */
+    written = $bindable(false),
+    /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … })` (`peopleFind.offers`), answers a promise. */
     onpick,
     onclose = null,
   } = $props();
@@ -47,6 +51,8 @@
   let looking = Promise.resolve();
   const id = $props.id();
 
+  $effect(() => { written = Boolean(query.trim()); });
+
   const shown = $derived(open || !floating);
   const rows = $derived(offers({ query, here: onWall, found, takes, notes: takes.includes('note') }));
   const now = $derived(Math.min(active, rows.length - 1));
@@ -54,7 +60,11 @@
   export function focus() {
     input?.focus();
     input?.select();
+    start();
   }
+  onMount(() => { if (!floating) start(); });
+  /** At a point of the wall it is what is typed in next, whatever held the keyboard. */
+  const holds = (node) => (floating ? undefined : holdsKeys(node));
 
   /** What the case holds by that name. Kept as a promise: an Enter that comes first waits for it. */
   function look(delay = 0) {
@@ -67,7 +77,10 @@
         const page = await api.get(buildCatalogQuery(caseId, { types, query: term || undefined, limit: 40, order: term ? undefined : '-created', previews: true }));
         if (turn !== seq) return;
         const held = new Set(onWall.map((entity) => entity.id));
-        found = (page.items ?? []).filter((entity) => !held.has(entity.id)).slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
+        const rest = (page.items ?? []).filter((entity) => !held.has(entity.id));
+        // with nothing typed, who comes before what: people and units, then what is theirs, then files
+        if (!term) rest.sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type));
+        found = rest.slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
       } catch {
         // a new card can still be made
         if (turn === seq) found = [];
@@ -109,6 +122,7 @@
     await look();
     // the next name can be typed at once
     input?.focus();
+    open = true;
   }
 
   async function onkeydown(event) {
@@ -153,10 +167,11 @@
   }
   function pasted(event) {
     // several lines pasted are several names, where a field would join them into one
-    const text = event.clipboardData?.getData('text/plain') ?? '';
+    const text = textOf(event.clipboardData);
     if (!/\n./.test(text.trim())) return;
     event.preventDefault();
-    query = text.trim();
+    // the first line keeps its indent: it says what the others are under
+    query = text.replace(/^(?:[^\S\n]*\n)+|\s+$/g, '').slice(0, 20000);
     typed();
   }
 
@@ -164,13 +179,12 @@
   const heads = $derived(rows.map((row, i) => (i && told(rows[i - 1]) === told(row) ? null : row.kind === 'case' && !query.trim() ? 'In the case, not on this wall' : told(row))));
 </script>
 
-<div class="find" class:floating role="search" bind:this={box} {onfocusout}>
+<div class="find" class:floating role="search" bind:this={box} {onfocusout} use:holds>
   <div class="field" class:busy>
     <Icon name={floating ? 'search' : 'plus'} size={14} />
-    <!-- svelte-ignore a11y_autofocus -->
-    <input bind:this={input} bind:value={query} {autofocus} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
-      maxlength="4000" aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}
-      onfocus={start} onpointerdown={start} oninput={typed} onpaste={pasted} {onkeydown} />
+    <input bind:this={input} bind:value={query} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
+      maxlength="20000" aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}
+      onpointerdown={start} oninput={typed} onpaste={pasted} {onkeydown} />
     {#if floating && !query}<kbd>/</kbd>{/if}
   </div>
   {#if shown}
@@ -181,7 +195,7 @@
         {#if row.kind === 'here' || row.kind === 'case'}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1"
             draggable={row.kind === 'case' && floating} ondragstart={(event) => event.dataTransfer.setData('text/plain', row.entity.id)}
-            title={row.kind === 'case' ? 'Put it on the wall' : 'Show it'} onpointermove={() => (active = i)} onclick={() => take(row)}>
+            title={row.kind === 'case' ? 'Put it on the wall' : 'Show it'} onclick={() => take(row)}>
             <Face entity={row.entity} size={26} />
             <span class="name" dir="auto">{row.entity.label}</span>
             <span class="type">{entityLabel(row.entity.type)}</span>
@@ -189,13 +203,13 @@
           </button>
         {:else if row.unknown}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1"
-            title="Somebody seen and not named yet: rename the card once you know" onpointermove={() => (active = i)} onclick={() => take(row)}>
+            title="Somebody seen and not named yet: rename the card once you know" onclick={() => take(row)}>
             <span class="glyph"><strong>?</strong></span>
             <span class="name">Somebody unknown</span><span class="type">Named later</span><Icon name="enter" size={13} />
           </button>
         {:else if row.kind === 'new'}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1"
-            onpointermove={() => (active = i)} onclick={() => take(row)}>
+            onclick={() => take(row)}>
             <span class="glyph"><Icon name={typeIcon(row.type)} size={15} /></span>
             <span class="name">{entityLabel(row.type)} <strong dir="auto">{row.label}</strong></span>
             <Icon name="enter" size={13} />
@@ -212,12 +226,12 @@
         {:else if row.kind === 'many'}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1" onclick={() => take(row)}>
             <span class="glyph"><Icon name="stack" size={15} /></span>
-            <span class="name">Add these {row.lines.length} names</span><Icon name="enter" size={13} />
+            <span class="name">Add these {row.lines.length}</span><Icon name="enter" size={13} />
           </button>
-          <p class="hint">{row.lines.slice(0, 4).join(', ')}{row.lines.length > 4 ? '…' : ''}</p>
+          <div class="read"><LinesRead lines={row.lines} /></div>
         {:else}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1"
-            title="Only on this wall, never a fact of the case" onpointermove={() => (active = i)} onclick={() => take(row)}>
+            title="Only on this wall, never a fact of the case" onclick={() => take(row)}>
             <span class="glyph"><Icon name="note" size={15} /></span>
             <span class="name">Note <strong dir="auto">{row.text}</strong></span><Icon name="enter" size={13} />
           </button>
@@ -303,7 +317,11 @@
     text-align: left;
     cursor: pointer;
   }
-  .row.active {
+  .read {
+    margin: 2px 4px 4px;
+  }
+  .row.active,
+  .row:hover {
     background: var(--bg-3);
   }
   .row > :global(svg) {
@@ -311,7 +329,8 @@
     color: var(--text-3);
     opacity: 0;
   }
-  .row.active > :global(svg) {
+  .row.active > :global(svg),
+  .row:hover > :global(svg) {
     opacity: 1;
   }
   .glyph {

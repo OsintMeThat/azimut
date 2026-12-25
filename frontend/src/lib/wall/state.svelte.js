@@ -11,13 +11,17 @@
  * reads the wall again, does here again what was done here (`specMerge.js`) and saves the two
  * together. A wall deleted meanwhile is `gone`: what it held stays on screen, to be kept as a
  * new one or let go.
+ *
+ * A wall opens on something: never kept in a reading that has nothing while another has cards
+ * (`shownIn`), and one left with nothing on it at all goes (`dropBare`).
  */
 import { api } from '../api.js';
 import { createAutosave } from '../autosave.svelte.js';
-import { restoreGroup } from '../trash.js';
+import { deletedToast, restoreGroup } from '../trash.js';
 import { reloadCaseSoon, toast } from '../state.svelte.js';
 import { dayOf, heldAt, isoOf, nameAt, readFacts, readKnown, STATES, today } from './day.js';
-import { emptySpec, followed, fullSpec, sceneAsk } from './spec.js';
+import { familyShown, forcesShown } from './seeds.js';
+import { emptySpec, followed, fullSpec, isBare, sceneAsk, VIEWS } from './spec.js';
 import { carry, same } from './specMerge.js';
 import { sentence } from './words.js';
 
@@ -67,6 +71,8 @@ export function createWall() {
   let revision = null;
   /** The layout as the case last kept it, to tell what was changed here from what was elsewhere. */
   let kept = null;
+  /** The walls made here since the page was loaded, which nobody else has seen. */
+  const made = new Set();
   let asked = 0;
   /** Where a write goes, held from its first word to its last: the case may change under it. */
   const here = () => ({
@@ -103,9 +109,25 @@ export function createWall() {
 
   const autosave = createAutosave({ write: () => write(here()) });
 
+  /**
+   * The reading a wall is kept and opened in: the one on screen, or, while that one has nothing,
+   * one that has cards. `there` counts only what the case still holds.
+   */
+  function shownIn(there = () => true) {
+    const { spec } = wall;
+    const has = {
+      people: () => spec.people.free.length > 0 || Object.keys(spec.people.cards).some(there),
+      orbat: () => { const { roots, loose } = forcesShown(facts, spec); return [...roots, ...loose].some(there); },
+      family: () => familyShown(facts, spec).roots.some(there),
+    };
+    return has[spec.view]?.() ? spec.view : VIEWS.find(({ id }) => has[id]())?.id ?? spec.view;
+  }
+  /** The layout as it is sent to be kept. */
+  const toKeep = () => ({ ...plain(wall.spec), view: shownIn() });
+
   async function write(at, joined = 0) {
     if (!at.name || wall.status === 'gone') return;
-    const spec = plain(wall.spec);
+    const spec = toKeep();
     try {
       const saved = await api.post(at.walls, { title: wall.title, name: at.name, revision, spec });
       if (!still(at)) return;
@@ -159,10 +181,38 @@ export function createWall() {
     kept = null;
     sceneText = '';
     renamed.clear();
+    looked.clear();
+  }
+
+  /** The readings already looked at since the wall was opened: the first look chooses where to stand. */
+  const looked = new Set();
+  const firstLook = (view) => !looked.has(view) && Boolean(looked.add(view));
+
+  /**
+   * A wall left with nothing on it is not kept. The case's copy is read first: what another tab
+   * put on it stays. One that held something, or was here before, says so and can be brought back.
+   */
+  async function dropBare() {
+    if (wall.status !== 'ready' || !isBare(wall.spec)) return;
+    const { name, title } = wall;
+    const at = here();
+    const quiet = made.has(name) && !wall.undos.length && !wall.redos.length;
+    try {
+      const now = await api.get(`${at.walls}/${encodeURIComponent(name)}`);
+      if (!still(at) || now.revision !== revision || !isBare(fullSpec(now.spec))) return;
+      autosave.cancel();
+      const answer = await api.del(`${at.walls}/${encodeURIComponent(name)}`);
+      made.delete(name);
+      if (at.id === wall.caseId) wall.list = wall.list.filter((row) => row.name !== name);
+      if (!quiet) deletedToast(at.id, answer, title);
+    } catch {
+      // it stays in the list, where it can be deleted by hand
+    }
   }
 
   async function open(name) {
     await autosave.flush();
+    if (name !== wall.name) await dropBare();
     letGo();
     const at = here();
     wall.status = 'opening';
@@ -175,6 +225,12 @@ export function createWall() {
       kept = plain(wall.spec);
       revision = saved.revision;
       await read();
+      if (!still(at)) return;
+      const view = shownIn((id) => Boolean(wall.scene.entities[id]));
+      if (view !== wall.spec.view) {
+        wall.spec.view = view;
+        await read();
+      }
       if (still(at)) wall.status = 'ready';
     } catch (e) {
       if (!still(at)) return;
@@ -224,7 +280,9 @@ export function createWall() {
   /** A new wall, kept in the case at once: `{ title, view }`, and `spec` to start from. */
   async function create({ title = 'Wall', view = 'people', spec = null } = {}) {
     await autosave.flush();
+    await dropBare();
     const saved = await api.post(here().walls, { title, spec: spec ?? emptySpec(view) });
+    made.add(saved.name);
     await open(saved.name);
     await refresh();
     return saved.name;
@@ -238,9 +296,10 @@ export function createWall() {
     if (name === wall.name) {
       if (wanted === wall.title) return;
       await autosave.flush();
-      const spec = plain(wall.spec);
+      const spec = toKeep();
       const saved = await api.post(at.walls, { title: wanted, name, revision, spec });
       if (!still(at)) return;
+      if (made.delete(name)) made.add(saved.name);
       Object.assign(wall, { name: saved.name, title: saved.title });
       revision = saved.revision;
       kept = spec;
@@ -279,11 +338,12 @@ export function createWall() {
   /** The page is closing: what is still unsaved goes with it, if the browser lets it. */
   function closing() {
     if (!autosave.pending || !wall.name || wall.status === 'gone') return;
-    api.post(here().walls, { title: wall.title, name: wall.name, revision, spec: plain(wall.spec) }, { keepalive: true }).catch(() => {});
+    api.post(here().walls, { title: wall.title, name: wall.name, revision, spec: toKeep() }, { keepalive: true }).catch(() => {});
   }
 
   async function leave() {
     if (wall.status !== 'gone') await autosave.flush();
+    await dropBare();
     autosave.cancel();
     letGo();
   }
@@ -451,11 +511,15 @@ export function createWall() {
     });
   }
 
-  /** Change an entity's name or fields: `patchEntity(id, { label?, attrs? })`, an attr null to clear it. */
+  /**
+   * Change an entity's name, fields or kind: `patchEntity(id, { label?, attrs?, type? })`, an attr
+   * null to clear it. A kind its ties or its photos do not fit is refused with why.
+   */
   function patchEntity(id, patch) {
     const now = wall.scene.entities[id];
     const before = {};
     if ('label' in patch) before.label = now?.label;
+    if ('type' in patch) before.type = now?.type;
     if (patch.attrs) before.attrs = Object.fromEntries(Object.keys(patch.attrs).map((key) => [key, now?.attrs?.[key] ?? null]));
     return act(`Edited ${now?.label ?? 'a card'}`, async (at) => {
       const put = (body) => api.patch(`${at.case}/entities/${id}`, body);
@@ -629,6 +693,8 @@ export function createWall() {
     },
     /** Show a day while the bar moves, without keeping it; null puts the wall's own back. */
     peekDay(value) { wall.peek = value; },
+    /** True the first time a reading is looked at since the wall was opened. */
+    firstLook,
     enter, refresh, open, create, rename, copy, rescue, remove, leave, closing, reload, hold, keepThumb,
     retrySave: () => autosave.flush(),
     edit, look, undo, redo, act, together,

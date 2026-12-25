@@ -96,6 +96,21 @@ export function isBare(spec, view = null) {
 }
 
 /**
+ * What each reading of a wall of the list holds, by the row the server gives: `[{ view, count,
+ * words }]`, the reading it opens in first and never one with nothing in it while another has.
+ */
+export function rowReadings(row) {
+  const say = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const held = {
+    people: [row.cards, 'card', 'cards'], orbat: [row.units, 'unit', 'units'], family: [row.family, 'person', 'people'],
+  };
+  const all = VIEWS.map((view) => ({ view, count: held[view.id][0] ?? 0, words: say(...held[view.id]) })).filter((one) => one.count > 0);
+  const own = VIEWS.find((view) => view.id === row.view) ?? VIEWS[0];
+  if (!all.length) return [{ view: own, count: 0, words: 'Empty' }];
+  return [...all.filter((one) => one.view === own), ...all.filter((one) => one.view !== own)];
+}
+
+/**
  * A layout once some of its entities were made one with another: `moved` says what each is now.
  * A card the wall already held stands where it was, and takes the lines and groups of the other.
  */

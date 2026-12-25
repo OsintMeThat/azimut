@@ -11,10 +11,10 @@
    * This file is only the room: the bar over it, the canvas of the reading on screen, the days,
    * and the panel of what is picked. `lib/wall/state.svelte.js` holds the open wall. A canvas
    * keeps clear of what floats over it by reading each panel's `data-over` (`camera.svelte.js`);
-   * one standing under the bar takes its top from `--wall-top`.
+   * one standing under the bar takes its top from `--wall-top`. The page loaded again comes back
+   * to the wall that was open in this tab of the browser.
    */
   import { onDestroy, untrack } from 'svelte';
-  import DayChip from './wall/DayChip.svelte';
   import Icon from '../components/Icon.svelte';
   import NoCase from '../components/NoCase.svelte';
   import WallHome from './wall/WallHome.svelte';
@@ -71,13 +71,40 @@
     const id = caseId;
     void caseState.rev;
     untrack(async () => {
+      const asked = Boolean(uiState.openWall);
       try {
         await wall.enter(id);
         if (wall.state.name) await wall.reload();
+        else if (id && !asked) await comeBack(id);
       } catch (error) {
         say(error);
       }
     });
+  });
+
+  // -- the wall that was open before the page was loaded again -----------------------------
+
+  const placeOf = (id) => `azimut-wall-open:${id}`;
+  /** The browser may refuse to keep anything: the tab then opens on the case's walls. */
+  function remembered(id, ...name) {
+    try {
+      if (!name.length) return sessionStorage.getItem(placeOf(id));
+      if (name[0]) sessionStorage.setItem(placeOf(id), name[0]);
+      else sessionStorage.removeItem(placeOf(id));
+    } catch {
+      // nothing kept
+    }
+    return null;
+  }
+  async function comeBack(id) {
+    const name = remembered(id);
+    if (!name || wall.state.caseId !== id || wall.state.name || wall.state.status !== 'idle') return;
+    if (wall.state.list.some((row) => row.name === name)) await wall.open(name);
+    else remembered(id, null);
+  }
+  $effect(() => {
+    if (wall.state.status === 'ready' && wall.state.name) remembered(wall.state.caseId, wall.state.name);
+    else if (wall.state.status === 'gone') remembered(wall.state.caseId, null);
   });
   // the wall as a picture, for the note being written beside it
   offerPuts('wall', () => (open && canvas?.drawing ? [wallFigure({ wall, draw: () => wallPicture({ wall, drawing: canvas.drawing(), theme: 'light' }) })] : []));
@@ -147,6 +174,7 @@
   /** Back to the case's walls, the last picture on its way first. */
   async function home() {
     clearTimeout(quiet);
+    remembered(caseId, null);
     await Promise.race([portray(), new Promise((done) => setTimeout(done, 900))]);
     await wall.leave();
     await wall.refresh(caseId).catch(say);
@@ -163,7 +191,8 @@
   /** The room's own keys. What a card or a line takes is its canvas's. */
   function onkeydown(event) {
     if (uiState.tool !== 'wall' || !open || event.defaultPrevented || overlayHoldsKeys() || fromPlugin(event)) return;
-    if (takesTyping(keyTarget(event))) return;
+    // a menu or a box of the wall open over it has the keys first
+    if (takesTyping(keyTarget(event)) || document.querySelector('.float-menu')) return;
     const chord = event.key.toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (chord === 'z' || chord === 'y')) {
       event.preventDefault();
@@ -188,7 +217,6 @@
       {#if open}
         <WallBar bind:this={bar} bind:height={barHeight} {wall} {canvas} onhome={home} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
         <Canvas {wall} oncanvas={(answers) => (canvas = answers)} onfind={() => bar?.find()} />
-        <DayChip {wall} />
         <div class="beside" hidden={canvas?.asking}><WallCard {wall} {canvas} /></div>
         {#if wall.state.status === 'gone'}
           <div class="gone" role="alertdialog" aria-label="This wall was deleted elsewhere">

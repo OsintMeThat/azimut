@@ -67,11 +67,10 @@ test('a newcomer adds two people, ties them, dates the tie, takes it back, and f
   await page.keyboard.press('Control+Shift+z');
   await expect(page.locator('.tag')).toHaveCount(1);
 
-  // the page opened again: the wall is in the list, with its cards where they were
+  // the page loaded again comes back to the wall, with its cards where they were
   await saved(held, (spec) => Object.keys(spec?.people.cards ?? {}).length === 2);
   const before = await card(page, 'Ilen Vescar').boundingBox();
   await page.reload();
-  await page.getByRole('button', { name: 'Open People and links' }).click();
   await expect(card(page, 'Ilen Vescar')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar', exact: true })).toBeVisible();
   const after = await card(page, 'Ilen Vescar').boundingBox();
@@ -93,14 +92,23 @@ test('a tie let go on the ground asks who stands there, and a card off the wall 
   await openWalls(page);
   await page.getByRole('button', { name: 'Open North' }).click();
   const ilse = card(page, 'Ilse Corvane');
+  await expect(ilse).toBeVisible();
+  // the field of the bar has the keyboard, as after a name was added
+  await page.keyboard.press('/');
+  await expect(page.getByRole('combobox', { name: 'Find or add on the wall' })).toBeFocused();
   const at = await middle(ilse);
   await pull(page, ilse, { x: at.x + 330, y: at.y + 40 });
 
-  // the case holds her already: she is offered before a new one
+  // the keyboard is in it, wherever it was, and the case holds her already: she is offered before a new one
   const who = page.getByRole('combobox', { name: 'Name of the card' });
-  await who.fill('quill');
+  await expect(who).toBeFocused();
+  await page.keyboard.type('quill');
   await expect(page.getByRole('option').first()).toContainText('Quillmere Archive');
   await who.press('Enter');
+  // nothing is chosen yet: a second Enter files nothing
+  await expect(page.getByRole('option', { name: 'is a member of' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  expect(held.links).toHaveLength(0);
   await page.getByRole('option', { name: 'is a member of' }).click();
   await expect(page.getByRole('button', { name: 'Ilse Corvane member of Quillmere Archive' })).toBeVisible();
   expect(held.links.map((link) => [link.type, link.from, link.to])).toEqual([['member-of', 'per_a001', 'org_c001']]);
@@ -163,4 +171,55 @@ test('the panel steps aside while the other card of a way is asked for', async (
   await card(page, 'Hedda Corvane').click();
   await expect(page.getByRole('region', { name: 'The way from Ilse Corvane to Hedda Corvane' })).toBeVisible();
   await expect(panel).toBeVisible();
+});
+
+test('a tie is filed with the words and the day typed, from the keyboard alone', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 }, per_b001: { x: 400, y: 0 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  await pull(page, card(page, 'Ilse Corvane'), await middle(card(page, 'Hedda Corvane')));
+  const words = page.getByRole('dialog', { name: 'How they are tied' });
+  await expect(words.getByRole('textbox', { name: 'How they are tied, in your words' })).toBeFocused();
+  await page.keyboard.type('owes money to');
+  // a press on the ground drops nothing
+  await page.mouse.click(700, 650);
+  await expect(words.getByRole('textbox', { name: 'How they are tied, in your words' })).toHaveValue('owes money to');
+  await words.getByLabel('Since when').click();
+  await page.keyboard.type('2012');
+  await page.keyboard.press('Enter');
+  await expect(words).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ilse Corvane owes money to Hedda Corvane', exact: true })).toBeVisible();
+  expect(held.statements).toMatchObject([{ states: 'associated-with', value: 'owes money to', when: { raw: '2012' } }]);
+});
+
+test('a wall opens where its names can be read, and one with nothing on it is not kept', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const entities = Array.from({ length: 60 }, (_, i) => ({ id: `per_${String(i).padStart(4, '0')}`, type: 'person', label: `Somebody ${i}` }));
+  const cards = Object.fromEntries(entities.map(({ id }, i) => [id, { x: (i % 10) * 420, y: Math.floor(i / 10) * 260 }]));
+  const links = [3, 4, 41, 52, 53].map((i) => ({ id: `lnk_t${i}`, type: 'associated-with', from: 'per_0044', to: entities[i].id }));
+  const held = await installWallFixture(page, { entities, links, walls: [{ name: 'North', spec: { ...spec(cards), view: 'family' } }] });
+  await openWalls(page);
+  await expect(page.getByText(/^People · 60 cards/)).toBeVisible();
+  await page.getByRole('button', { name: 'Open North' }).click();
+  const most = card(page, 'Somebody 44');
+  await expect(most).toBeInViewport();
+  const letters = () => most.locator('b').first().evaluate((name) => name.getBoundingClientRect().height / name.offsetHeight * parseFloat(getComputedStyle(name).fontSize));
+  expect(await letters()).toBeGreaterThanOrEqual(11);
+  // all of it, one press away
+  await page.keyboard.press('0');
+  await expect(card(page, 'Somebody 0,')).toBeInViewport();
+  await expect(card(page, 'Somebody 59')).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Walls', exact: true }).click();
+  for (let i = 0; i < 2; i += 1) {
+    await page.getByRole('button', { name: /People and links/ }).first().click();
+    await expect(page.getByRole('combobox', { name: 'Name of the first card' })).toBeFocused();
+    await page.getByRole('button', { name: 'Walls', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
+  }
+  expect([...held.walls.keys()]).toEqual(['North']);
+  // left for the list, the page loaded again stays on the list
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
 });

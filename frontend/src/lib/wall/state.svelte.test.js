@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from './day.fixture.json';
 import { dayOf } from './day.js';
-import { emptySpec, followed, fullSpec, isBare, sceneAsk } from './spec.js';
+import { emptySpec, followed, fullSpec, isBare, rowReadings, sceneAsk } from './spec.js';
 
 const calls = [];
 const answers = {};
@@ -15,7 +15,8 @@ const reply = (method) => vi.fn(async (path, body) => {
 vi.mock('../api.js', () => ({ api: { get: reply('get'), post: reply('post'), patch: reply('patch'), put: reply('put'), del: reply('del') } }));
 const toast = vi.fn();
 vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), toast: (...words) => toast(...words) }));
-vi.mock('../trash.js', () => ({ restoreGroup: vi.fn(async (caseId, group) => calls.push(['restore', group])) }));
+const deleted = vi.fn();
+vi.mock('../trash.js', () => ({ restoreGroup: vi.fn(async (caseId, group) => calls.push(['restore', group])), deletedToast: (...words) => deleted(...words) }));
 const { createWall } = await import('./state.svelte.js');
 
 const refuse = (status, message) => () => { throw Object.assign(new Error(message), { status }); };
@@ -31,6 +32,7 @@ async function opened() {
 
 beforeEach(() => {
   toast.mockClear();
+  deleted.mockClear();
   calls.length = 0;
   for (const key of Object.keys(answers)) delete answers[key];
   const spec = emptySpec('orbat');
@@ -272,7 +274,110 @@ describe('two cards made one', () => {
   });
 });
 
+describe('what a wall opens on', () => {
+  const kept = (change) => {
+    const spec = emptySpec('family');
+    change(spec);
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 'r1', spec };
+  };
+
+  it('is a reading that has cards, when it was left on one that has none', async () => {
+    kept((spec) => { spec.orbat.roots = ['army']; });
+    const wall = await opened();
+    expect(wall.state.spec.view).toBe('orbat');
+    kept((spec) => { spec.people.cards = { bn3: { x: 0, y: 0 } }; });
+    expect((await opened()).state.spec.view).toBe('people');
+    // what left the case is not something to open on
+    kept((spec) => { spec.view = 'people'; spec.people.cards = { nobody: { x: 0, y: 0 } }; spec.orbat.roots = ['army']; });
+    expect((await opened()).state.spec.view).toBe('orbat');
+    // nothing anywhere: the reading it was made for
+    kept(() => {});
+    expect((await opened()).state.spec.view).toBe('family');
+  });
+
+  it('is never kept as a reading with nothing in it, which the screen still shows', async () => {
+    const wall = await opened();
+    wall.look((spec) => { spec.view = 'family'; });
+    await wall.retrySave();
+    expect(sent('post', '/walls').findLast(([, path]) => path === '/walls')[2].spec.view).toBe('orbat');
+    expect(wall.state.spec.view).toBe('family');
+    wall.look((spec) => { spec.family.roots = ['radko']; });
+    await wall.retrySave();
+    expect(sent('post', '/walls').findLast(([, path]) => path === '/walls')[2].spec.view).toBe('family');
+  });
+
+  it('is chosen on the first look at each reading, and left alone after', async () => {
+    const wall = await opened();
+    expect([wall.firstLook('people'), wall.firstLook('people'), wall.firstLook('orbat')]).toEqual([true, false, true]);
+    await wall.open('North');
+    expect(wall.firstLook('people')).toBe(true);
+  });
+});
+
+describe('a wall with nothing on it', () => {
+  const bare = (more = {}) => { answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 'r1', spec: emptySpec(), ...more }; };
+
+  it('is not kept once it is left, and says so only when somebody may miss it', async () => {
+    bare();
+    answers['post /api/cases/c1/walls'] = { name: 'North', title: 'North', revision: 'r1' };
+    const wall = createWall();
+    wall.state.caseId = 'c1';
+    await wall.create({ title: 'North' });
+    await wall.leave();
+    expect(sent('del', '/walls/North')).toHaveLength(1);
+    expect(deleted).not.toHaveBeenCalled();
+
+    // here before this page was: the way back is offered
+    const older = await opened();
+    older.state.list = [{ name: 'North' }, { name: 'South' }];
+    await older.leave();
+    expect(sent('del', '/walls/North')).toHaveLength(1);
+    expect(deleted).toHaveBeenCalledWith('c1', expect.anything(), 'North');
+    expect(older.state.list).toEqual([{ name: 'South' }]);
+  });
+
+  it('goes when another is opened or made, and its name is free again', async () => {
+    bare();
+    const wall = await opened();
+    await wall.create({ title: 'North' });
+    expect(calls.filter(([how]) => how !== 'get').map(([how, path]) => `${how} ${path}`).slice(0, 2)).toEqual(['del /walls/North', 'post /walls']);
+  });
+
+  it('stays when somebody put a card on it meanwhile, when it holds a note, and when it is opened again', async () => {
+    bare();
+    const wall = await opened();
+    await wall.open('North');
+    expect(sent('del', '/walls')).toHaveLength(0);
+    const theirs = emptySpec();
+    theirs.people.cards.radko = { x: 0, y: 0 };
+    bare({ revision: 'r9', spec: theirs });
+    await wall.leave();
+    expect(sent('del', '/walls')).toHaveLength(0);
+
+    const noted = emptySpec();
+    noted.people.free = [{ id: 'f1', kind: 'note', text: 'Who paid?', x: 0, y: 0 }];
+    bare({ spec: noted });
+    await (await opened()).leave();
+    expect(sent('del', '/walls')).toHaveLength(0);
+  });
+});
+
+it('changes what a card is, and Undo makes it what it was', async () => {
+  const wall = await opened();
+  await wall.patchEntity('radko', { type: 'account' });
+  await wall.undo();
+  expect(sent('patch', '/entities/radko').map(([, , body]) => body)).toEqual([{ type: 'account' }, { type: 'person' }]);
+});
+
 describe('what a wall keeps', () => {
+  it('counts what every reading holds, the one it opens in first', () => {
+    const said = (row) => rowReadings({ cards: 0, units: 0, family: 0, ...row }).map((one) => `${one.view.id} ${one.words}`);
+    expect(said({ view: 'orbat', cards: 6, units: 24 })).toEqual(['orbat 24 units', 'people 6 cards']);
+    expect(said({ view: 'family', units: 1 })).toEqual(['orbat 1 unit']);
+    expect(said({ view: 'family', cards: 1, family: 1 })).toEqual(['family 1 person', 'people 1 card']);
+    expect(said({ view: 'family' })).toEqual(['family Empty']);
+  });
+
   it('fills what an older wall leaves out', () => {
     const spec = fullSpec({ view: 'people', people: { cards: { a: { x: 1, y: 2 } } } });
     expect(spec.people.groups).toEqual([]);

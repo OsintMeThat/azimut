@@ -11,7 +11,7 @@ const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
-  if (path.endsWith('entity-types')) return [{ type: 'person', label: 'person', mergeable: true, fields: [] }];
+  if (path.endsWith('entity-types')) return ['person', 'organization', 'vehicle', 'account', 'phone', 'place'].map((type) => ({ type, label: type, mergeable: true, retypable: type !== 'place', fields: [] }));
   if (path.includes('-types')) return [];
   if (path.includes('/merge-preview')) return { fields: { kept: {}, added: {}, conflicts: [] }, links: { moved: 0, twins: 0, loops: 0 }, images: {}, pins: {}, views: [], sheets: 0, notes: 0 };
   if (path.endsWith('/catalog/summary')) return { by_type: Object.values(held.entities).reduce((all, one) => ({ ...all, [one.type]: (all[one.type] ?? 0) + 1 }), {}) };
@@ -30,6 +30,8 @@ const answer = async (method, path, body) => {
   }
   if (path.endsWith('/entities')) return (held.entities[`new${++count}`] = { id: `new${count}`, status: 'confirmed', ...body });
   if (path.endsWith('/links')) { const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' }; held.links.push(link); return link; }
+  if (path.includes('/entities/') && method === 'patch') return Object.assign(held.entities[path.split('/').at(-1)], body);
+  if (path.includes('/entities/') && method === 'del') { delete held.entities[path.split('/').at(-1)]; return { trash: 'g1', deleted: ['x'] }; }
   if (method === 'patch') { const link = held.links.find((one) => path.endsWith(one.id)); return Object.assign(link, body); }
   return held.saved ?? {};
 };
@@ -44,7 +46,6 @@ const { uiState } = await import('../../lib/state.svelte.js');
 const { default: People } = await import('./People.svelte');
 const { default: WallHome } = await import('./WallHome.svelte');
 const { default: WallBar } = await import('./WallBar.svelte');
-const { default: DayChip } = await import('./DayChip.svelte');
 const { default: FindBox } = await import('./people/FindBox.svelte');
 
 const person = (id, label, more = {}) => ({ id, type: 'person', label, attrs: {}, status: 'confirmed', ...more });
@@ -315,6 +316,217 @@ describe('a theory', () => {
   });
 });
 
+const rowsIn = (box) => [...box.querySelectorAll('[role="option"]')];
+const box = (label) => document.querySelector(`[role="dialog"][aria-label="${label}"]`);
+const type = async (field, text) => {
+  field.value = text;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((done) => setTimeout(done, 200));
+  await settle();
+};
+const at = (target, kind, x, y, more = {}) => target.dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...more }));
+/** Pull the dot of a card to a point of the window. */
+async function pullTo(name, x, y) {
+  const dot = document.querySelector(`[data-card][aria-label^="${name}"] .dot`);
+  at(dot, 'pointerdown', 10, 10);
+  at(window, 'pointermove', x - 5, y - 5);
+  at(window, 'pointermove', x, y);
+  at(window, 'pointerup', x, y);
+  await settle();
+}
+
+describe('a box the wall opens', () => {
+  it('takes the keyboard from whatever has it, and gives it back', async () => {
+    await show(two());
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    await pullTo('Radko Vescar', 900, 600);
+    const field = document.querySelector('[aria-label="Name of the card"]');
+    expect(document.activeElement).toBe(field);
+    press('Escape', {}, field);
+    await settle();
+    expect(document.querySelector('[aria-label="Name of the card"]')).toBe(null);
+    // to the card the pull came from: the hand is there now
+    expect(document.activeElement.getAttribute('aria-label')).toMatch(/^Radko Vescar/);
+  });
+
+  it('files nothing on Enter until something is typed or an arrow pressed', async () => {
+    await show(two());
+    await tieFromKeys();
+    const field = box('How they are tied').querySelector('input');
+    expect(document.activeElement).toBe(field);
+    expect(rowsIn(words()).some((row) => row.getAttribute('aria-selected') === 'true')).toBe(false);
+    press('Enter', {}, field);
+    await settle();
+    expect(held.links).toHaveLength(0);
+    expect(words()).toBeTruthy();
+    press('ArrowDown', {}, field);
+    await settle();
+    press('Enter', {}, field);
+    await settle();
+    expect(held.links).toMatchObject([{ type: 'parent-of', from: 'p1', to: 'p2' }]);
+  });
+
+  it('keeps what is typed through a press elsewhere, and Enter in the day files it', async () => {
+    await show(two());
+    await tieFromKeys();
+    await type(words().querySelector('input'), 'owes money to');
+    at(document.body, 'pointerdown', 5, 5);
+    await settle();
+    expect(words().querySelector('input').value).toBe('owes money to');
+    const day = words().querySelector('[aria-label="Since when"]');
+    day.focus();
+    await type(day, '12/03/2026');
+    press('Enter', {}, day);
+    await settle();
+    expect(held.statements).toMatchObject([{ states: 'associated-with', about: 'p1', joins: 'p2', value: 'owes money to', when: { raw: '2026-03-12' } }]);
+    expect(words()).toBe(null);
+  });
+
+  it('keeps the words a kind of tie was meant by', async () => {
+    held.entities.p2 = { id: 'p2', type: 'organization', label: 'Halven Freight', attrs: {}, status: 'confirmed' };
+    await show(two());
+    await tieFromKeys();
+    const field = words().querySelector('input');
+    await type(field, 'works for');
+    expect(rowsIn(words())[0].textContent).toContain('is a member of');
+    expect(rowsIn(words())[0].textContent).toContain('“works for”');
+    press('Enter', {}, field);
+    await settle();
+    expect(held.links).toMatchObject([{ type: 'member-of', from: 'p1', to: 'p2', nature: 'works for' }]);
+    expect(document.querySelector('.tag .said').textContent).toBe('works for');
+  });
+});
+
+describe('what a wall opens on', () => {
+  const many = () => {
+    const spec = emptySpec();
+    for (let i = 0; i < 40; i += 1) {
+      held.entities[`q${i}`] = person(`q${i}`, `Somebody ${i}`);
+      spec.people.cards[`q${i}`] = { x: (i % 10) * 420, y: Math.floor(i / 10) * 300 };
+    }
+    held.links = [1, 2, 3, 12, 14].map((i) => ({ id: `t${i}`, type: 'associated-with', from: 'q33', to: `q${i}`, nature: null, confidence: null, status: 'confirmed' }));
+    return spec;
+  };
+  /** Where the wall is looked at from is kept once it has come to rest. */
+  const rest = async () => { await new Promise((done) => setTimeout(done, 200)); await settle(); };
+  it('is its most tied card, at a size its names are read at, and all of it is one press away', async () => {
+    await show(many());
+    await rest();
+    expect(wall.state.spec.camera.people.k).toBeCloseTo(0.71, 5);
+    const drawn = canvas.drawing().cards.find((card) => card.id === 'q33');
+    const { x, y } = wall.state.spec.camera.people;
+    expect(Math.abs(drawn.x + drawn.w / 2 - x) * 0.71).toBeLessThan(600);
+    expect(Math.abs(drawn.y + drawn.h / 2 - y) * 0.71).toBeLessThan(350);
+    // the keyboard may still be on the button that zoomed in
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
+    press('0', {}, button);
+    await new Promise((done) => setTimeout(done, 900));
+    await settle();
+    expect(wall.state.spec.camera.people.k).toBeLessThan(0.4);
+  });
+  it('is where it was left, unless that shows almost nobody or is too far to read', async () => {
+    const spec = many();
+    spec.camera.people = { x: 500, y: 200, k: 1 };
+    await show(spec);
+    await rest();
+    expect(wall.state.spec.camera.people).toMatchObject({ x: 500, y: 200, k: 1 });
+    await unmount(app);
+    document.body.innerHTML = '';
+    spec.camera.people = { x: 90000, y: 200, k: 1 };
+    await show(spec);
+    await rest();
+    expect(Math.abs(wall.state.spec.camera.people.x)).toBeLessThan(5000);
+  });
+  it('keeps no place while it is empty, and goes to the first cards that come from elsewhere', async () => {
+    await show();
+    await rest();
+    expect(wall.state.spec.camera.people).toBeUndefined();
+    await wall.edit('Brought in', (spec) => { spec.people.cards = { p1: { x: 7000, y: 5000 }, p2: { x: 7400, y: 5000 } }; });
+    await settle();
+    await rest();
+    expect(wall.state.spec.camera.people.x).toBeGreaterThan(6500);
+  });
+});
+
+describe('a menu of the wall', () => {
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')];
+  const said = () => items().map((one) => one.textContent.trim());
+  it('ends with what leaves the wall, then what leaves the case, for a card and for a tie', async () => {
+    held.links = [{ id: 'l1', type: 'parent-of', from: 'p1', to: 'p2', confidence: null, status: 'confirmed' }];
+    await loadEntityTypes();
+    await show(two());
+    at(document.querySelector('[data-card]'), 'contextmenu', 40, 40);
+    await settle();
+    expect(said().slice(-2)).toEqual([expect.stringMatching(/^Take off this wall/), 'Delete from the case']);
+    press('Escape');
+    await settle();
+    at(document.querySelector('.tag .words'), 'contextmenu', 40, 40);
+    await settle();
+    expect(said().slice(-2)).toEqual([expect.stringMatching(/^Take off this wall/), 'Delete from the case']);
+  });
+
+  it('deletes a card from the case once asked again, which Undo brings back', async () => {
+    await loadEntityTypes();
+    await show(two());
+    at(document.querySelector('[data-card][aria-label^="Ilen"]'), 'contextmenu', 40, 40);
+    await settle();
+    items().find((one) => one.textContent.includes('Delete from the case')).click();
+    await settle();
+    expect(held.entities.p2).toBeTruthy();
+    [...document.querySelectorAll('.modal button, [role="dialog"] button, [role="alertdialog"] button')].find((one) => /^Delete/.test(one.textContent.trim())).click();
+    await settle();
+    expect(held.entities.p2).toBeUndefined();
+    expect(wall.canUndo).toBe(true);
+  });
+
+  it('changes what a card is, through the case', async () => {
+    await loadEntityTypes();
+    await show(two());
+    at(document.querySelector('[data-card][aria-label^="Ilen"]'), 'contextmenu', 40, 40);
+    await settle();
+    items().find((one) => one.textContent.includes('Change kind')).click();
+    await settle();
+    expect(said()).not.toContain('person');
+    items().find((one) => one.textContent.trim() === 'account').click();
+    await settle();
+    expect(held.calls.find(([method, path]) => method === 'patch' && path.endsWith('/entities/p2'))[2]).toEqual({ type: 'account' });
+    expect(cardsOn()[1]).toMatch(/^Ilen Vescar, account/);
+  });
+});
+
+it('says why laying out moved nothing, and lays them all out if asked', async () => {
+  held.links = [{ id: 'l1', type: 'parent-of', from: 'p1', to: 'p2', confidence: null, status: 'confirmed' }];
+  const spec = two();
+  delete spec.people.cards.p2.auto;
+  await show(spec);
+  await canvas.tools.find((tool) => tool.id === 'tidy').run();
+  await settle();
+  expect(document.body.textContent).toContain('You placed every card here yourself, so none was moved.');
+  expect(wall.state.spec.people.cards).toEqual({ p1: { x: 0, y: 0 }, p2: { x: 300, y: 0 } });
+  [...document.querySelectorAll('button')].find((one) => one.textContent.includes('Lay them all out')).click();
+  await settle();
+  expect(wall.state.spec.people.cards.p2).not.toEqual({ x: 300, y: 0 });
+  expect(document.body.textContent).not.toContain('You placed every card');
+  await wall.undo();
+  expect(wall.state.spec.people.cards.p2).toEqual({ x: 300, y: 0 });
+});
+
+it('makes each line of a list what its words look like, and takes what the case holds already', async () => {
+  await show(two());
+  const { offers } = await import('../../lib/wall/peopleFind.js');
+  held.entities.p3 = person('p3', 'Hedda Corvane');
+  const [row] = offers({ query: 'Hedda Corvane\nQuill Holdings\nHV 2207\n+00 555 0142', here: [], found: [], takes: canvas.takes });
+  await canvas.place(row);
+  await settle();
+  const made = Object.values(held.entities).filter((entity) => !['p1', 'p2'].includes(entity.id));
+  expect(made.map((entity) => [entity.type, entity.label])).toEqual([['person', 'Hedda Corvane'], ['organization', 'Quill Holdings'], ['vehicle', 'HV 2207'], ['phone', '+00 555 0142']]);
+  expect(Object.keys(wall.state.spec.people.cards)).toHaveLength(6);
+  await wall.undo();
+  expect(Object.keys(wall.state.spec.people.cards)).toHaveLength(2);
+});
+
 describe('the bar over a wall', () => {
   let bar;
   beforeEach(async () => {
@@ -335,6 +547,28 @@ describe('the bar over a wall', () => {
     expect(uiState.toasts.map((one) => one.message)).toContain('What you change about people and units changes on every wall.');
   });
 
+  it('hands a list with its indents to a reading that reads them', async () => {
+    const lists = [];
+    await unmount(bar);
+    bar = mount(WallBar, { target: document.body, props: { wall, canvas: { ...canvas, takes: ['organization'], drawing: () => ({ cards: [] }), list: async (lines) => lists.push(lines), tools: [{ id: 'fold', icon: 'chevronUp', title: 'Fold all', words: 'Fold all', run: () => {} }] } } });
+    await settle();
+    const field = document.querySelector('.finder input');
+    field.focus();
+    const pasted = new Event('paste', { bubbles: true, cancelable: true });
+    pasted.clipboardData = { getData: (kind) => (kind === 'text/plain' ? '4th Army\n  41st Brigade\n    3rd Battalion\n  12th Brigade' : ''), types: ['text/plain'] };
+    field.dispatchEvent(pasted);
+    await new Promise((done) => setTimeout(done, 200));
+    await settle();
+    press('Enter', {}, field);
+    await settle();
+    expect(lists).toHaveLength(1);
+    expect(lists[0].map((line) => [line.label, line.under])).toEqual([['4th Army', null], ['41st Brigade', 0], ['3rd Battalion', 1], ['12th Brigade', 0]]);
+    // what an arrow alone does not say, the eye menu does
+    document.querySelector('[aria-label="What is shown"]')?.click();
+    await settle();
+    expect([...document.querySelectorAll('.fm-item')].map((one) => one.textContent.trim())).toContain('Fold all');
+  });
+
   it('offers three levels and the past ties, and lights the eye when something is left out', async () => {
     const eye = document.querySelector('[aria-label="What is shown"]');
     expect(eye.classList.contains('on')).toBe(false);
@@ -348,31 +582,27 @@ describe('the bar over a wall', () => {
   });
 });
 
-describe('the day a wall is read at', () => {
-  it('is said over it, and one press comes back to today', async () => {
-    await show(two());
-    const chip = mount(DayChip, { target: document.body, props: { wall } });
-    await settle();
-    expect(document.querySelector('.then')).toBe(null);
-    wall.setDay(dayOf('2016-09-03'));
-    await settle();
-    expect(document.querySelector('.then').textContent).toContain('On 3 Sep 2016');
-    document.querySelector('.then button').click();
-    await settle();
-    expect(document.querySelector('.then')).toBe(null);
-    expect(wall.state.spec.day).toBe(null);
-    await unmount(chip);
-  });
-});
-
 describe('find or add', () => {
+  it('lists who is in the case before what was filed about them, while nothing is typed', async () => {
+    held.entities = { b1: { id: 'b1', type: 'bookmark', label: 'Town register' }, v1: { id: 'v1', type: 'vehicle', label: 'HV 2207' }, p1: person('p1', 'Radko Vescar') };
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle', 'bookmark'], floating: false, onpick: async () => {} } });
+    await new Promise((done) => setTimeout(done, 200));
+    await settle();
+    expect(rowsIn(document).map((row) => row.querySelector('.name').textContent).slice(0, 3)).toEqual(['Radko Vescar', 'HV 2207', 'Town register']);
+  });
+
+
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {
     held.entities = {};
     const picked = [];
     app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization'], onpick: async (row) => picked.push(row) } });
     await settle();
     const field = document.querySelector('input');
+    // given the keyboard back by a box that closes it stays shut: a press, or a letter, opens its list
     field.focus();
+    await settle();
+    expect(document.querySelector('.offers')).toBe(null);
+    field.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     await settle();
     expect(document.querySelector('.offers').textContent).toContain('Somebody unknown');
     press('Enter', {}, field);
@@ -403,6 +633,13 @@ describe('the walls of a case', () => {
     await home();
     expect([...document.querySelectorAll('.start strong')].map((one) => one.textContent)).toEqual(['From this case', 'People and links', 'Order of battle', 'Family tree']);
     expect(document.querySelector('.whole small').textContent).toBe('2 people, laid out by their ties.');
+  });
+
+  it('counts what the other readings hold too, and never opens on an empty one', async () => {
+    held.entities = {};
+    held.walls = [{ name: 'Front', title: 'Front', view: 'family', cards: 6, units: 24, family: 0, updated_at: null, thumb: null }];
+    await home();
+    expect(document.querySelector('.meta').textContent.trim()).toMatch(/^People · 6 cards, 24 units/);
   });
 
   it('lists the walls with what is on them', async () => {

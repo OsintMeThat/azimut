@@ -4,7 +4,6 @@
    * with their picture. A case that already holds people and units offers them laid out by their
    * ties (`lib/wall/peopleStart.js`): the first wall is then never an empty one.
    */
-  import { tick } from 'svelte';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import ContextMenu from '../../components/ContextMenu.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -14,7 +13,8 @@
   import { caseState, toast } from '../../lib/state.svelte.js';
   import { deletedToast, RESTORABLE } from '../../lib/trash.js';
   import { caseHolds, fromTheCase } from '../../lib/wall/peopleStart.js';
-  import { VIEWS } from '../../lib/wall/spec.js';
+  import { holdsKeys } from '../../lib/wall/keys.js';
+  import { rowReadings } from '../../lib/wall/spec.js';
   import { copyWall } from './people/copyWall.js';
   import StartDrawing from './people/StartDrawing.svelte';
 
@@ -71,11 +71,7 @@
   const startEmpty = ({ view, title }) => start(view, () => wall.create({ title, view }));
   const startFromCase = () => start('case', async () => wall.create({ title: caseState.current?.name || 'People and links', view: 'people', spec: await fromTheCase(caseId) }));
 
-  async function name(row) {
-    naming = { name: row.name, text: row.title };
-    await tick();
-    document.getElementById('wall-naming')?.select();
-  }
+  const name = (row) => { naming = { name: row.name, text: row.title }; };
   async function named() {
     const now = naming;
     if (!now) return;
@@ -101,7 +97,7 @@
     menu = {
       at, title: row.title, items: [
         { label: 'Open', icon: 'wall', run: () => open(row) },
-        { label: 'Rename', icon: 'edit', run: () => void name(row) },
+        { label: 'Rename', icon: 'edit', run: () => name(row) },
         { label: 'Make a copy', icon: 'copy', title: 'Same cards, its own layout: to try a theory on', run: () => void doing(() => copyWall(wall, row.name)) },
         'sep',
         { label: 'Delete', icon: 'trash', danger: true, title: 'The people, units and ties on it stay in the case', run: () => void askRemove(row) },
@@ -110,11 +106,6 @@
   }
   const open = (row) => void doing(() => wall.open(row.name));
 
-  const reading = (row) => VIEWS.find((view) => view.id === row.view) ?? VIEWS[0];
-  function counted(row) {
-    const [count, one, many] = row.view === 'orbat' ? [row.units, 'unit', 'units'] : row.view === 'family' ? [row.family, 'person', 'people'] : [row.cards, 'card', 'cards'];
-    return count ? `${count} ${count === 1 ? one : many}` : 'Empty';
-  }
 </script>
 
 <div class="home">
@@ -149,7 +140,8 @@
       <h2 id="wall-list">Walls of this case</h2>
       <ul class="walls">
         {#each list as row (row.name)}
-          {@const view = reading(row)}
+          {@const readings = rowReadings(row)}
+          {@const { view } = readings[0]}
           <li class="one" oncontextmenu={(event) => openMenu(event, row)}>
             <button type="button" class="open" onclick={() => open(row)} aria-label="Open {row.title}">
               <span class="picture" class:bare={!row.thumb}>
@@ -162,15 +154,16 @@
             </button>
             <div class="foot">
               {#if naming?.name === row.name}
-                <!-- svelte-ignore a11y_autofocus -->
-                <input id="wall-naming" class="input" autofocus aria-label="Name of the wall" maxlength="200" bind:value={naming.text} onblur={named}
-                  onkeydown={(event) => {
-                    if (event.key === 'Enter') { event.preventDefault(); void named(); }
-                    if (event.key === 'Escape') { event.stopPropagation(); naming = null; }
-                  }} />
+                <div class="naming" use:holdsKeys>
+                  <input class="input" aria-label="Name of the wall" maxlength="200" bind:value={naming.text} onblur={named}
+                    onkeydown={(event) => {
+                      if (event.key === 'Enter') { event.preventDefault(); void named(); }
+                      if (event.key === 'Escape') { event.stopPropagation(); naming = null; }
+                    }} />
+                </div>
               {:else}
                 <span class="name" title={row.title} dir="auto">{row.title}</span>
-                <span class="meta"><Icon name={view.icon} size={12} />{view.label} · {counted(row)} · {timeAgo(row.updated_at)}</span>
+                <span class="meta"><Icon name={view.icon} size={12} />{view.label} · {readings.map((one) => one.words).join(', ')} · {timeAgo(row.updated_at)}</span>
               {/if}
               <button type="button" class="more" title="Rename, copy or delete" aria-label="More on {row.title}" aria-haspopup="menu" onclick={(event) => openMenu(event, row)}>
                 <Icon name="more" size={15} />
@@ -321,9 +314,11 @@
     min-height: 56px;
     padding: 9px 8px 10px 12px;
   }
-  .foot .input {
+  .naming {
     position: relative;
     z-index: 1;
+    grid-row: span 2;
+    min-width: 0;
   }
   .name {
     overflow: hidden;

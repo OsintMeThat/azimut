@@ -12,6 +12,7 @@
    * is in the hand only what touches it is worked out again (`boxes`, `routes`).
    */
   import { onDestroy, tick, untrack } from 'svelte';
+  import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import ContextMenu from '../../components/ContextMenu.svelte';
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -19,23 +20,28 @@
   import { lookupEntity } from '../../lib/catalog.js';
   import { listenForPaste } from '../../lib/clipboardPaste.js';
   import { carriesEntities, carriesOutsideFiles, droppedEntities, leftZone } from '../../lib/drag.js';
-  import { entityLabel } from '../../lib/entityTypes.svelte.js';
+  import { entityLabel, entityTypes, typeIcon } from '../../lib/entityTypes.svelte.js';
   import { fromPlugin, keyTarget, takesTyping } from '../../lib/keyTarget.js';
   import { shortcut } from '../../lib/keys.js';
   import { uploadFiles } from '../../lib/mediaImport.js';
   import { overlayHoldsKeys } from '../../lib/overlayStack.js';
   import { toast, uiState } from '../../lib/state.svelte.js';
+  import { RESTORABLE } from '../../lib/trash.js';
   import { around, CLICK_SLOP, createCamera, touch } from '../../lib/wall/camera.svelte.js';
   import { keep, onItsClock, refuse } from '../../lib/wall/cardActs.js';
   import { LEVELS, sideOf } from '../../lib/wall/cardFacts.js';
   import { endAt, isoOf, nameAt } from '../../lib/wall/day.js';
-  import { cardsOf, coreOf, familyColour, freeSpot, linesIn, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap } from '../../lib/wall/peopleCards.js';
+  import { holdsKeys } from '../../lib/wall/keys.js';
+  import { linesIn } from '../../lib/wall/lines.js';
+  import { openingOf } from '../../lib/wall/opening.js';
+  import { APART, cardsOf, coreOf, familyColour, freeSpot, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap, standOff } from '../../lib/wall/peopleCards.js';
   import { drawLine, frames as framesOf, groupUp, moveTo, ownId, regroup, takeOff } from '../../lib/wall/peopleEdits.js';
   import { tidy } from '../../lib/wall/peopleLayout.js';
+  import { heldOf } from '../../lib/wall/peopleFind.js';
   import { besideTie, createPlaces } from '../../lib/wall/peoplePlaces.svelte.js';
   import { isUnknown } from '../../lib/wall/peopleFace.js';
-  import { along, curve, detours, lanes, seats, tiesAt, weighed } from '../../lib/wall/peopleTies.js';
-  import { leadersAt, underName } from '../../lib/wall/peopleUnder.js';
+  import { along, curve, detours, lanes, linesOf, seats, tiesAt, weighed, wordRoom } from '../../lib/wall/peopleTies.js';
+  import { homesAt, leadersAt, underName } from '../../lib/wall/peopleUnder.js';
   import { wayBetween } from '../../lib/wall/peopleWay.js';
   import { dayNeeded, filed } from '../../lib/wall/peopleWords.js';
   import Around from './people/Around.svelte';
@@ -86,10 +92,10 @@
   /** What each card says that day. */
   const faces = $derived.by(() => {
     const [facts, day] = [wall.facts, wall.day];
-    const leaders = leadersAt(facts, day);
+    const [leaders, homes] = [leadersAt(facts, day), homesAt(facts, day)];
     return new Map(cards.filter((card) => card.entity).map(({ id, entity, shape }) => [id, {
       name: nameAt(facts, id, day) || entity.label,
-      under: underName(entity, { facts, day, leaders }),
+      under: underName(entity, { facts, day, leaders, homes }),
       side: shape === 'unit' ? sideOf(facts, spec, id, day) : 'unknown',
       ended: entity.type === 'organization' && Boolean(endAt(facts, id, day)),
       family: familyColour(entity.type),
@@ -166,17 +172,16 @@
   const near = $derived(camera.k > 0.38);
   /** Lines, rings and words are drawn larger the further off they are seen, in steps: a value that
       moved with every notch of the wheel would redraw every card. */
-  const fine = $derived(camera.k > 0.82 ? 1 : camera.k > 0.6 ? 1.25 : camera.k > 0.4 ? 1.6 : camera.k > 0.24 ? 2.2 : 3.2);
+  const fine = $derived(camera.k > 0.88 ? 1 : camera.k > 0.6 ? 1.25 : camera.k > 0.4 ? 1.6 : camera.k > 0.24 ? 2.2 : 3.2);
   const wordy = $derived(near && level !== 'less');
-  /** The words of a tie and the two days it held between, whole. */
-  const WORDS_MOST = 290;
-  const wordWidth = (large) => ({ tie }) => Math.min(WORDS_MOST, tie.words.length * 6 + (tie.waiting ? 92 : tie.confidence ? 50 : 24)) * large;
+  /** The room the words of a tie take at that size, on the lines they are written on. */
+  const wordSize = (large) => ({ tie }) => { const { w, h } = wordRoom(tie); return { w: w * large, h: h * large }; };
   let lastSeats = new Map();
   let lastTags = new Map();
   const tags = $derived.by(() => {
     if (!wordy) return [];
     // in the hand, words stay at their share of the line; they find a clear seat once it is set down
-    if (!held.size) lastSeats = seats(shownRoutes, shown, wordWidth(Math.min(fine, 1.6)), 22 * Math.min(fine, 1.6));
+    if (!held.size) lastSeats = seats(shownRoutes, shown, wordSize(Math.min(fine, 1.6)));
     const out = new Map();
     for (const route of shownRoutes) {
       if (!route.tie.words) continue;
@@ -194,20 +199,57 @@
 
   // -- where it is looked at from ----------------------------------------------------------
 
+  /** From this zoom up a name is read: 11 pixels, as large as it is drawn from there. */
+  const READ = 0.71;
   let looked = false;
   $effect(() => {
     if (looked || !camera.width || !camera.height) return;
     looked = true;
-    untrack(() => { if (!camera.restore(spec.camera.people)) fit({ now: true }); });
+    untrack(() => {
+      const kept = spec.camera.people;
+      // back from another reading the eye is where it was; a wall just opened is one that can be read
+      if (!wall.firstLook('people')) return void (camera.restore(kept) || fit({ now: true }));
+      if (!(kept?.k >= READ && camera.restore(kept) && inSight() >= Math.min(2, cards.length))) first();
+    });
   });
+  /** The whole wall. */
   function fit({ now = false } = {}) {
     camera.fit(around(cards, 8) ?? { x: -300, y: -200, w: 600, h: 400 }, null, { now });
   }
-  // kept with the next save: looking about is not a change to the wall
+  /** The first look at it: whole when its names can be read so, else about the card with the most ties. */
+  function first() {
+    const whole = around(cards, 8);
+    if (!whole) return fit({ now: true });
+    const ends = new Map();
+    for (const { from, to } of allTies) for (const id of [from, to]) ends.set(id, (ends.get(id) ?? 0) + 1);
+    const on = cards.reduce((most, card) => ((ends.get(card.id) ?? 0) > (ends.get(most.id) ?? 0) ? card : most));
+    camera.restore(openingOf({ whole, on, size: { width: camera.width, height: camera.height }, covered: camera.covered(), least: READ }));
+  }
+  /** How many cards have their middle on screen, clear of what lies over the wall. */
+  function inSight() {
+    const over = camera.covered();
+    return cards.filter((card) => {
+      const at = camera.toScreen(card.x + card.w / 2, card.y + card.h / 2);
+      return at.x > over.l && at.y > over.t && at.x < camera.width - over.r && at.y < camera.height - over.b;
+    }).length;
+  }
+  // cards brought in on an empty wall from elsewhere, a file or another tab: the eye goes to them
+  let had = 0;
+  $effect(() => {
+    const now = cards.length;
+    if (!looked) return;
+    untrack(() => { if (!had && now && !inSight()) first(); });
+    had = now;
+  });
+  // kept with the next save: looking about is not a change to the wall, and an empty one shows nothing
   $effect(() => {
     void camera.x; void camera.y; void camera.k;
     if (camera.moving || !looked || !camera.width) return;
-    untrack(() => { spec.camera.people = camera.place(); });
+    const some = cards.length > 0;
+    untrack(() => {
+      if (some) spec.camera.people = camera.place();
+      else if (spec.camera.people) delete spec.camera.people;
+    });
   });
   /** The middle of what no panel covers, in world units. */
   function middle() {
@@ -235,9 +277,10 @@
 
   /**
    * Put entities on the wall: near `at` when given, else where the eye is. `by` is the card they
-   * are brought in by, which they come out of. Answers their ids.
+   * are brought in by, which they come out of, `off` the one they are about to be tied to. Answers
+   * their ids.
    */
-  async function add(what, { at = null, by = null, hand = false } = {}) {
+  async function add(what, { at = null, by = null, hand = false, off = null } = {}) {
     const list = [what].flat().map(known);
     const ids = list.map(({ id }) => id);
     const missing = list.filter(({ id }) => !(id in people.cards));
@@ -254,7 +297,8 @@
     const spots = new Map();
     for (const entity of missing) {
       const size = sizeOf({ shape: entity.type ? shapeOf(entity, spec) : 'person' });
-      const spot = freeSpot(centre, size, taken, hand ? 6 : 44);
+      const other = off && boxes.get(off);
+      const spot = freeSpot(other ? standOff(other, centre, size) : centre, size, taken, hand ? 6 : APART);
       taken.push({ ...spot, ...size });
       spots.set(entity.id, spot);
       if (from) origins.set(entity.id, { x: from.x, y: from.y });
@@ -284,15 +328,18 @@
   }
 
   /** What was typed or picked in the field, set at a point of the wall. Answers the card it is. */
-  async function place(row, at = null, { hand = Boolean(at) } = {}) {
+  async function place(row, at = null, { hand = Boolean(at), off = null } = {}) {
     if (row.kind === 'here') return row.entity.id;
     if (row.kind === 'note') return write('note', { at, text: row.text });
-    if (row.kind === 'case') return (await add(row.entity, { at, hand }))[0];
-    const made = row.kind === 'many' ? row.lines.map((label) => ({ type: row.type, label, attrs: {} })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
-    return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${made[0].label}`, async () => {
+    if (row.kind === 'case') return (await add(row.entity, { at, hand, off }))[0];
+    const { type, label, attrs } = row;
+    const made = row.kind === 'many' ? row.lines : [{ type, label, attrs }];
+    // what the case already holds of a list is put on the wall, not made twice
+    const known = row.kind === 'many' ? await heldOf(caseId, made) : [];
+    return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${label}`, async () => {
       const entities = [];
-      for (const one of made) entities.push(await wall.addEntity(one));
-      return (await add(entities, { at, hand: hand && entities.length === 1 }))[0];
+      for (const [i, one] of made.entries()) entities.push(known[i] ?? await wall.addEntity({ type: one.type, label: one.label, attrs: one.attrs }));
+      return (await add(entities, { at, hand: hand && entities.length === 1, off }))[0];
     });
   }
 
@@ -304,14 +351,20 @@
     if (mine.length) toast(`${mine.length > 1 ? `${mine.length} cards are` : `${name} is`} off this wall, and still in the case.`, 'info', 6000, { label: 'Undo', onClick: () => wall.undo() });
   }
 
+  /** Why laying out moved nothing, and whether the cards placed by hand can be laid out too: `{ why, rest }`. */
+  let stands = $state.raw(null);
   /** Lay out what the app placed, or what is picked, around what a hand placed. */
   async function tidyUp({ whole = false } = {}) {
+    stands = null;
+    if (!cards.length) return;
     const movable = new Set(whole ? cards.map((card) => card.id) : many.length > 1 ? many : cards.filter((card) => people.cards[card.id]?.auto).map((card) => card.id));
-    if (!movable.size) {
-      if (cards.length) toast('You placed every card here yourself. Pick the ones to lay out again, or lay out them all.', 'info', 9000, { label: 'Lay out all', onClick: () => tidyUp({ whole: true }) });
+    const spots = tidy(cards, allTies, movable);
+    if (!cards.some(({ id, x, y }) => spots.has(id) && (spots.get(id).x !== x || spots.get(id).y !== y))) {
+      const rest = !whole && movable.size < cards.length;
+      const why = !movable.size ? 'You placed every card here yourself, so none was moved.' : rest ? 'The others already stand by their ties. Those you placed were not moved.' : 'They already stand by their ties.';
+      stands = { why, rest };
       return;
     }
-    const spots = tidy(cards, allTies, movable);
     await wall.edit(movable.size === cards.length ? 'Laid out the wall' : `Laid out ${movable.size === 1 ? 'a card' : `${movable.size} cards`}`, (next) => moveTo(next, spots, { auto: true }));
     await tick();
     fit();
@@ -321,7 +374,7 @@
 
   /** A tie being drawn: `{ from, at: { x, y }, over, sticky }`, `sticky` once the pointer let go. */
   let pulling = $state(null);
-  /** The two cards whose tie waits for its words: `{ from, to, at, line, ties }`. */
+  /** The two cards whose tie waits for its words: `{ from, to, at, line, ties, again? }`, `again` what the case refused. */
   let asking = $state.raw(null);
   /** The field open at a point: `{ at, page, from?, text? }`. */
   let adding = $state.raw(null);
@@ -349,18 +402,25 @@
       ties: allTies.filter((tie) => tie.kind !== 'line' && same(tie)),
     };
   }
-  function answer({ held: already, reading, when }) {
-    const { from, to, line } = asking;
+  function answer({ held: already, reading, when, text: typed = '' }) {
+    const asked = asking;
+    const { from, to, line } = asked;
     asking = null;
     if (already) return wall.pick(already.kind, already.id);
     if (from.type && to.type && reading.kind !== 'wall') {
       const { link, statement } = filed(reading, from, to, when);
       return doing(async () => {
-        if (link) return void await wall.tie(link);
-        // an hour at a place is on that place's clock
-        const { id } = await wall.say({ ...statement, ...(statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {}) });
-        // a sighting is worth its source: its card asks for it
-        if (reading.moment) wall.pick('statement', id);
+        try {
+          if (link) return void await wall.tie(link);
+          // an hour at a place is on that place's clock
+          const { id } = await wall.say({ ...statement, ...(statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {}) });
+          // a sighting is worth its source: its card asks for it
+          if (reading.moment) wall.pick('statement', id);
+        } catch (error) {
+          // refused, it is asked again with what was typed
+          if (!asking && (typed || when)) asking = { ...asked, again: { text: typed, when } };
+          throw error;
+        }
       });
     }
     // a line with a side is read by its colour, and needs no words
@@ -429,6 +489,8 @@
     if (event.button) return;
     event.preventDefault();
     event.stopPropagation();
+    // the keyboard goes where the hand is, and comes back here from the box the tie opens
+    event.currentTarget.closest('[data-card]')?.focus({ preventScroll: true });
     pulling = { from, at: camera.toWorld(event.clientX, event.clientY), over: null, sticky: false };
     track(event, {
       move: (point) => (pulling = { ...pulling, at: point, over: cardUnder(point)?.id ?? null }),
@@ -442,11 +504,13 @@
     if (box) pulling = { from: id, at: { x: box.x + box.w + 60, y: box.y + box.h / 2 }, over: null, sticky: true };
   }
 
+  /** A name is typed in the field open on the wall. */
+  let nameTyped = $state(false);
   async function added(row) {
     const { at, from } = adding;
     adding = null;
     await doing(async () => {
-      const id = await place(row, at);
+      const id = await place(row, at, { off: from });
       if (!id) return;
       await tick();
       if (from) ask(from, id);
@@ -593,10 +657,8 @@
     wall.pickMany([]);
     void rename(id);
   }
-  async function rename(id) {
+  function rename(id) {
     naming = { id, text: people.groups.find((one) => one.id === id)?.name ?? '' };
-    await tick();
-    host?.querySelector('.group-name input')?.select();
   }
   function named() {
     const now = naming;
@@ -613,13 +675,36 @@
 
   // -- menus -------------------------------------------------------------------------------
 
+  // the last two of every menu, in this order: what leaves the wall, then what leaves the case
   const OFF = { label: 'Take off this wall', icon: 'eyeOff', keys: shortcut('Del'), title: 'It stays in the case, and on your other walls' };
+  const GONE = { label: 'Delete from the case', icon: 'trash', danger: true, title: 'It leaves the case, and every wall it is on' };
+  /** The cards asked to be deleted from the case: `{ ids, name }`, `busy` once it is on its way. */
+  let deleting = $state.raw(null);
+  const askDelete = (ids) => (deleting = { ids, name: ids.length > 1 ? `${ids.length} cards` : nameOf(ids[0]) });
+  async function destroy() {
+    const { ids, name } = deleting;
+    deleting = { ...deleting, busy: true };
+    await doing(async () => {
+      clear();
+      await wall.together(`Deleted ${name}`, async () => { for (const id of ids) await wall.drop(id, `Deleted ${nameOf(id)}`); });
+      toast(ids.length > 1 ? `Deleted ${name}. Undo brings them back.` : `Deleted “${name}”. Undo brings it back.`, 'info');
+    });
+    deleting = null;
+  }
+  /** What a card can be instead, once filed as the wrong thing. The case refuses what would lose a tie, and says which. */
+  const kindsFor = (entity) => (entityTypes().find((one) => one.type === entity?.type)?.retypable ? entityTypes().filter((one) => one.retypable && one.type !== entity.type && TAKES.includes(one.type)) : []);
+  function openKinds(at, entity) {
+    menu = { at, title: `${nameOf(entity.id)} is…`, items: kindsFor(entity).map((one) => ({ label: one.label, icon: typeIcon(one.type), title: one.hint, run: () => void doing(() => wall.patchEntity(entity.id, { type: one.type })) })) };
+  }
+  /** Where the last menu was opened, for the one it leads to. */
+  let menuAt = null;
   function openMenu(event, title, items) {
     event.preventDefault();
     event.stopPropagation();
     // from the keyboard there is no pointer: the menu opens at what holds the focus
     const box = event.currentTarget.getBoundingClientRect();
-    menu = { at: event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + 12, y: box.top + 12 }, title, items };
+    menuAt = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + 12, y: box.top + 12 };
+    menu = { at: menuAt, title, items };
   }
   function cardMenu(event, id) {
     if (many.length > 1 && many.includes(id)) {
@@ -627,6 +712,7 @@
         { label: 'Group them', icon: 'square', keys: 'G', run: () => void group([...many]) },
         { label: 'Lay them out', icon: 'wand', run: () => void tidyUp() },
         'sep', { ...OFF, run: () => lift([...many]) },
+        ...(many.some((one) => !freeCard(one)) ? [{ ...GONE, run: () => askDelete(many.filter((one) => !freeCard(one))) }] : []),
       ]);
     }
     const free = freeCard(id);
@@ -637,9 +723,11 @@
       ...(free || cards.length < 3 ? [] : [{ label: 'Way to…', icon: 'graph', keys: 'W', title: 'How it leads to another card, and the weakest tie on the way', run: () => startWay(id) }]),
       ...(outside[id] ? [{ label: `Bring in what it is tied to (${outside[id]})`, icon: 'plus', run: () => openBeyond(id) }] : []),
       ...(mine ? [{ label: `Take out of ${mine.name || 'its group'}`, icon: 'x', run: () => void leave(id) }] : []),
+      ...(!free && kindsFor(wall.entity(id)).length ? [{ label: 'Change kind…', icon: 'swap', title: 'Its name, its ties and its place on the wall stay', run: () => openKinds(menuAt, wall.entity(id)) }] : []),
       ...(free?.kind === 'theory' ? ['sep', ...THEORY_STATES.filter((one) => one.id !== (free.state ?? 'open')).map((one) => ({ label: one.act, icon: one.icon, title: one.title, run: () => stand(id, one.id) }))] : []),
       'sep',
-      free ? { label: 'Delete', icon: 'trash', keys: shortcut('Del'), danger: true, run: () => lift([id]) } : { ...OFF, run: () => lift([id]) },
+      ...(free ? [{ label: 'Delete', icon: 'trash', keys: shortcut('Del'), danger: true, run: () => lift([id]) }]
+        : [{ ...OFF, run: () => lift([id]) }, { ...GONE, run: () => askDelete([id]) }]),
     ]);
   }
   function tieMenu(event, tie) {
@@ -652,9 +740,9 @@
     return openMenu(event, `${nameOf(tie.from)} ${tie.words} ${nameOf(tie.to)}`, [
       ...(tie.waiting ? [{ label: 'Keep it', icon: 'check', run: () => doing(() => keep(wall, tie)) }, { label: 'Drop it', icon: 'x', run: () => doing(() => refuse(wall, tie)) }, 'sep'] : []),
       { label: 'Open its card', icon: 'arrowRight', title: 'Since when, how sure, and what it rests on', run: () => wall.pick(tie.kind, tie.id) },
-      { ...OFF, label: 'Leave it out of this wall', run: () => leaveOut(tie) },
       'sep',
-      { label: 'Delete from the case', icon: 'trash', danger: true, run: () => doing(() => (tie.kind === 'link' ? wall.untie(tie.id) : wall.drop(tie.id, 'Deleted a statement'))) },
+      { ...OFF, run: () => leaveOut(tie) },
+      { ...GONE, run: () => doing(() => (tie.kind === 'link' ? wall.untie(tie.id) : wall.drop(tie.id, 'Deleted a statement'))) },
     ]);
   }
   const groupMenu = (event, frame) => openMenu(event, frame.name || 'Group', [
@@ -726,7 +814,7 @@
   }
   /** Names one a line are so many cards; anything else opens the field with it, to say what it is. */
   function typedText(text, at) {
-    if (text?.trim()) adding = { at, page: onPage(at), text: linesIn(text) ? text.trim() : text.trim().replace(/\s+/g, ' ').slice(0, 2000) };
+    if (text?.trim()) adding = { at, page: onPage(at), text: linesIn(text) ? text : text.trim().replace(/\s+/g, ' ').slice(0, 2000) };
   }
   $effect(() => {
     if (uiState.tool !== 'wall') return;
@@ -751,6 +839,7 @@
 
   function giveUp() {
     if (escape) escape();
+    else if (stands) stands = null;
     else if (pulling) pulling = null;
     else if (way) way = null;
     else if (many.length || sel) clear();
@@ -771,15 +860,16 @@
     else pickCard(on);
   }
   function onkeydown(event) {
-    if (uiState.tool !== 'wall' || event.defaultPrevented || overlayHoldsKeys() || fromPlugin(event)) return;
+    if (uiState.tool !== 'wall' || event.defaultPrevented || overlayHoldsKeys() || document.querySelector('.float-menu') || fromPlugin(event)) return;
     const target = keyTarget(event);
     if (takesTyping(target)) return;
     if (event.key === 'Escape') {
       if (giveUp()) event.preventDefault();
       return;
     }
-    // a panel's own buttons and lists keep their keys
-    if (target !== document.body && !host?.contains(target)) return;
+    // a panel's own buttons and lists keep their keys, but for how far off the wall is seen
+    const zooms = ['0', '+', '=', '-'].includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (target !== document.body && !host?.contains(target) && !zooms) return;
     const on = target.closest?.('[data-card]')?.dataset.card ?? null;
     const picked = many.length ? [...many] : sel?.kind === 'entity' || sel?.kind === 'free' ? [sel.id] : on ? [on] : [];
     const letter = event.key.toLowerCase();
@@ -818,7 +908,7 @@
   function drawing() {
     const list = [...boxes.values()];
     const lines = [...routes.values()];
-    const share = seats(lines, list, wordWidth(1));
+    const share = seats(lines, list, ({ tie }) => wordRoom(tie, [tie.words]));
     const zones = frames.map(({ id, x, y, w, h, name, tint }) => ({ id, x, y, w, h, title: name, side: null, tint }));
     return {
       box: around([...list, ...zones], 24),
@@ -895,6 +985,12 @@
   const pickTie = (tie) => (tie.kind === 'line' ? ask(tie.from, tie.to, tie.id) : wall.pick(tie.kind, tie.id));
   const STANDING = { open: 'Reopened a theory', leading: 'Put a theory ahead', dropped: 'Dropped a theory' };
   const stand = (id, state) => void wall.edit(STANDING[state], (next) => { const one = next.people.free.find((it) => it.id === id); if (one) one.state = state; });
+  /** A press on the wall takes the keyboard back from a field: the next key is then the wall's, never a letter of a name. */
+  function takeKeys(event) {
+    stands = null;
+    const on = document.activeElement;
+    if (on !== event.target && takesTyping(on)) on.blur();
+  }
   const quiet = (event) => event.stopPropagation();
   /** A press on something of the wall, left button only: the right one opens its menu. */
   const mine = (event) => event.button || event.stopPropagation();
@@ -905,7 +1001,7 @@
 <!-- the ground takes the press; every act on it is also in a menu, a button or a key -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_static_element_interactions -->
 <div class="people" class:grabbing={camera.moving && !held.size} class:pulling={Boolean(pulling)} bind:this={host} use:camera.watch role="application" aria-label="People and links"
-  onpointerdown={pressGround} onpointermove={hover} onpointerleave={() => (hovered = null)}
+  onpointerdowncapture={takeKeys} onpointerdown={pressGround} onpointermove={hover} onpointerleave={() => (hovered = null)}
   ondblclick={(event) => { adding = { at: camera.toWorld(event.clientX, event.clientY), page: { x: event.clientX, y: event.clientY } }; }}
   oncontextmenu={groundMenu} ondragover={dragover} ondragleave={(event) => { if (leftZone(event)) dropping = false; }} ondrop={drop}
   onscroll={() => host.scrollTo(0, 0)}>
@@ -915,9 +1011,8 @@
         style:--tint={frame.tint ? `var(--graph-${frame.tint})` : 'var(--text-3)'}>
         <div class="group-name">
           {#if naming?.id === frame.id}
-            <!-- svelte-ignore a11y_autofocus -->
-            <input autofocus bind:value={naming.text} maxlength="200" aria-label="Name of the group" onpointerdown={quiet} ondblclick={quiet} onblur={named}
-              onkeydown={(event) => { event.stopPropagation(); if (event.key === 'Enter') named(); if (event.key === 'Escape') naming = null; }} />
+            <span use:holdsKeys><input bind:value={naming.text} maxlength="200" aria-label="Name of the group" onpointerdown={quiet} ondblclick={quiet} onblur={named}
+              onkeydown={(event) => { event.stopPropagation(); if (event.key === 'Enter') named(); if (event.key === 'Escape') naming = null; }} /></span>
           {:else}
             <button type="button" title="Drag it to move the group, press it to rename" oncontextmenu={(event) => groupMenu(event, frame)} ondblclick={quiet}
               onpointerdown={(event) => { if (event.button) return; event.stopPropagation(); drag(event, frame.ids, () => void rename(frame.id)); }}
@@ -971,12 +1066,12 @@
 
     {#each tags as { route, x, y } (route.key)}
       {@const { tie } = route}
-      <div class="tag sure{tie.confidence ?? 0}" class:waiting={tie.waiting} class:own={tie.kind === 'line'} class:pro={tie.side > 0} class:con={tie.side < 0} class:past={tie.past} class:dim={lit && !lit.ties.has(tie.key)}
+      <div class="tag sure{tie.confidence ?? 0}" class:two={linesOf(tie.words).length > 1} class:waiting={tie.waiting} class:own={tie.kind === 'line'} class:pro={tie.side > 0} class:con={tie.side < 0} class:past={tie.past} class:dim={lit && !lit.ties.has(tie.key)}
         class:picked={sel?.id === tie.id} style:transform="translate({x}px, {y}px) translate(-50%, -50%)">
         <button type="button" class="words" tabindex="-1" aria-label="{nameOf(tie.from)} {tie.words} {nameOf(tie.to)}" title={tie.seen ? 'Seen there once: it says nothing of the day after' : tie.past ? 'Over by this day' : tie.disputed ? 'Another statement says otherwise' : undefined}
           onpointerdown={mine} ondblclick={quiet} oncontextmenu={(event) => tieMenu(event, tie)} onclick={() => pickTie(tie)}>
           {#if tie.disputed}<Icon name="alert" size={11} />{/if}
-          <span class="said" dir="auto">{tie.words}</span>
+          <span class="said" dir="auto">{#each linesOf(tie.words) as line, i (i)}{#if i}{' '}<br />{/if}{line}{/each}</span>
           {#if tie.confidence > 0 && !tie.waiting}<span class="dots" aria-hidden="true">{#each [1, 2, 3] as step (step)}<i class:on={tie.confidence >= step}></i>{/each}</span>{/if}
         </button>
         {#if tie.waiting}
@@ -994,6 +1089,12 @@
 {#if bare && !adding}
   <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={(row) => doing(async () => { const id = await place(row); await tick(); if (id && row.kind !== 'note') onfind?.(); })}
     onall={(laid) => doing(async () => { await wall.edit('Laid out the case', (next) => { next.people.cards = laid.people.cards; }); await tick(); fit(); })} />
+{:else if stands}
+  <div class="foot" data-over="bottom" role="status" aria-label="Why nothing was laid out">
+    <span>{stands.why}</span>
+    {#if stands.rest}<button type="button" class="btn btn-sm btn-primary" title="Those you placed too. Undo puts them back" onclick={() => tidyUp({ whole: true })}><Icon name="wand" size={13} />Lay them all out</button>{/if}
+    <button type="button" class="none" title="Leave them as they are (Esc)" aria-label="Leave them as they are" onclick={() => (stands = null)}><Icon name="x" size={14} /></button>
+  </div>
 {:else if way?.to}
   <WayStrip from={nameOf(way.from)} to={nameOf(way.to)} {steps} {nameOf} onshow={reveal} onpick={pickTie} onclose={() => (way = null)} />
 {:else if many.length > 1}
@@ -1001,7 +1102,7 @@
     <span>{many.length} picked</span>
     <button type="button" class="btn btn-sm" title="Frame them under a name (G)" onclick={() => group([...many])}><Icon name="square" size={13} />Group</button>
     <button type="button" class="btn btn-sm" title="Lay them out by their ties" onclick={() => tidyUp()}><Icon name="wand" size={13} />Lay out</button>
-    <button type="button" class="btn btn-sm" title="They stay in the case ({shortcut('Del')})" onclick={() => lift([...many])}><Icon name="eyeOff" size={13} />Take off the wall</button>
+    <button type="button" class="btn btn-sm" title="They stay in the case ({shortcut('Del')})" onclick={() => lift([...many])}><Icon name="eyeOff" size={13} />Take off this wall</button>
     <button type="button" class="none" title="Pick nothing (Esc)" aria-label="Pick nothing" onclick={clear}><Icon name="x" size={14} /></button>
   </div>
 {:else if hint}
@@ -1009,16 +1110,20 @@
 {/if}
 
 {#if adding}
-  <FloatingMenu at={adding.page} width={330} role="dialog" label={adding.from ? `Who ${nameOf(adding.from)} is tied to` : 'Add a card'} onclose={() => (adding = null)}>
-    <FindBox {caseId} takes={TAKES} floating={false} autofocus initial={adding.text ?? ''} here={() => [...boxes.values()].map((box) => box.entity).filter((entity) => entity && entity.id !== adding?.from)}
+  <FloatingMenu at={adding.page} width={330} role="dialog" label={adding.from ? `Who ${nameOf(adding.from)} is tied to` : 'Add a card'} stays={nameTyped} onclose={() => (adding = null)}>
+    <FindBox bind:written={nameTyped} {caseId} takes={TAKES} floating={false} initial={adding.text ?? ''} here={() => [...boxes.values()].map((box) => box.entity).filter((entity) => entity && entity.id !== adding?.from)}
       placeholder={adding.from ? `Who is ${nameOf(adding.from)} tied to?` : 'A name, an account, a plate, coordinates…'} label="Name of the card" onpick={added} onclose={() => (adding = null)} />
   </FloatingMenu>
 {/if}
-{#if asking}{#key asking}<TieWords from={asking.from} to={asking.to} ties={asking.ties} at={asking.at} day={spec.day ?? ''} needs={(reading) => dayNeeded(reading, asking.from, asking.to, wall.facts)}
+{#if asking}{#key asking}<TieWords from={asking.from} to={asking.to} ties={asking.ties} at={asking.at} again={asking.again ?? null} day={spec.day ?? ''} needs={(reading) => dayNeeded(reading, asking.from, asking.to, wall.facts)}
   onpick={answer} onsame={asking.line ? null : askSame} onclose={() => (asking = null)} />{/key}{/if}
 {#if same}<MergeSubjects {caseId} entity={same.entity} initialOther={same.other} onclose={() => (same = null)} onmerged={madeOne} />{/if}
 {#if beyond}<Around {caseId} card={beyond.card} at={beyond.at} onWall={new Set(Object.keys(people.cards))} onbring={bring} onclose={() => (beyond = null)} />{/if}
 <ContextMenu {menu} label="Wall" onclose={() => (menu = null)} />
+{#if deleting}
+  <ConfirmDialog title={deleting.ids.length > 1 ? `Delete ${deleting.name}?` : `Delete “${deleting.name}”?`} message={deleting.ids.length > 1 ? 'They leave the case, and every wall they are on.' : 'It leaves the case, and every wall it is on.'}
+    restorable={RESTORABLE} impact={{ caseId, ids: deleting.ids }} confirmLabel="Delete" tone="danger" busy={Boolean(deleting.busy)} onconfirm={destroy} oncancel={() => (deleting = null)} />
+{/if}
 
 <style>
   .people {
@@ -1231,6 +1336,11 @@
     height: 100%;
     color: inherit;
     cursor: pointer;
+  }
+  .tag.two {
+    height: calc(35px * min(var(--fine), 1.6));
+    line-height: 1.2;
+    text-align: center;
   }
   .words {
     gap: 6px;

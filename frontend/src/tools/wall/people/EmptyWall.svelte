@@ -36,7 +36,7 @@
 <section class="empty-wall" aria-label="Start this wall">
   <h3>Who is this wall about?</h3>
   <p>Type a name and press Enter: a person, a unit, an account, a plate, a place.</p>
-  <div class="box"><FindBox {caseId} {takes} floating={false} autofocus placeholder="Name of the first card" label="Name of the first card" {onpick} /></div>
+  <div class="box"><FindBox {caseId} {takes} floating={false} placeholder="Name of the first card" label="Name of the first card" {onpick} /></div>
   {#if count > 1}
     <button type="button" class="btn" disabled={laying} aria-busy={laying} onclick={all}>
       <Icon name="wand" size={14} />{laying ? 'Laying them out…' : `Lay out the ${count} people and units of the case`}
