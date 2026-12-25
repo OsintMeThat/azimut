@@ -5,7 +5,7 @@
    * A person or a unit is a name and nothing else. A model or a vehicle also says whose it is,
    * how many and in what state, which the case dates by the proof and counts for the unit.
    */
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { entityLabel } from '../../lib/entityTypes.svelte.js';
   import { asksOf, MODEL, SEEN_NEW, SEEN_STATES, SEEN_TYPES, seenWords, states } from '../../lib/proofSeen.js';
@@ -63,8 +63,9 @@
 
   async function picked({ key, field }, what) {
     try {
-      if (key) await seen.name(key, field, what);
-      else if ((await seen.add(what)) === null) toast(`${what.label} is already in the list.`, 'info', 1800);
+      const done = key ? await seen.name(key, field, what) : await seen.add(what);
+      if (done === null) toast(`${what.label} is already in the list.`, 'info', 1800);
+      if (done === false && what) toast(`${what.label} is in the case, and not in this proof: another one was open.`, 'info', 4200);
     } catch (e) {
       toast(e.message, 'danger');
     }
@@ -76,8 +77,12 @@
     const typed = field.value.trim();
     const value = typed === '' && !field.validity.badInput ? null : Number(typed);
     wrong = { ...wrong, [row.key]: value !== null && !(Number.isInteger(value) && value > 0 && value <= 1_000_000) };
+    seen.miscount(row.key, wrong[row.key]);
     if (!wrong[row.key] && value !== row.count) seen.set(row.key, { count: value });
   }
+
+  // the words of a count that is none go with the field, so nothing of them holds a save back
+  onDestroy(() => { for (const key of Object.keys(wrong)) seen.miscount(key, false); });
 
   const asked = $derived(picking?.field ? asksOf(cards[rows.find((row) => row.key === picking.key)?.entity]?.type) : null);
 </script>

@@ -13,10 +13,12 @@ const { default: ProofSeen } = await import('./ProofSeen.svelte');
 
 let app;
 let proof;
+let list;
 async function show(when = '2026-03-12', ensure = async () => {}) {
   const open = $state({ seen: [], when });
   proof = open;
   const seen = new ProofSeenList({ proof, caseId: () => 'c1', changed: () => {} });
+  list = seen;
   app = mount(ProofSeen, { target: document.body, props: { seen, caseId: 'c1', ensure, get rows() { return proof.seen; }, get when() { return proof.when; } } });
   await settle();
 }
@@ -56,6 +58,10 @@ it('a person is a name; equipment also says whose it is, how many and in what st
   await type('How many T-90M', '2.5');
   expect(said()).toContain('How many is a whole number, or nothing.');
   expect(proof.seen[1].count).toBe(3);
+  // the count it had is not the one on screen: the proof is not saved with it
+  expect(() => list.asked()).toThrow('How many T-90M is a whole number, or nothing.');
+  await type('How many T-90M', '2');
+  expect(list.asked().at(-1)).toMatchObject({ entity: 'tank', count: 2 });
   await press('Take Radko Vescar off the list');
   expect(proof.seen.map((row) => row.entity)).toEqual(['tank']);
 });

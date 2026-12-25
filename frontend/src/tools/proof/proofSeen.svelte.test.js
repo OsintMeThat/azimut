@@ -52,6 +52,44 @@ describe('the list of what the proof open shows', () => {
     expect(proof.seen.map((one) => one.entity)).toEqual(['e9', 'tank', 'tank']);
   });
 
+  it('writes nothing in a proof opened while the case was filing a name', async () => {
+    const { proof, seen, changed } = make();
+    let answer;
+    const filing = () => { answers['post /api/cases/c1/entities'] = () => new Promise((done) => { answer = () => done({ id: 'e9', type: 'organization', label: '9th Regiment' }); }); };
+    seen.load([row('a', 'tank')]);
+    filing();
+    const added = seen.add({ type: 'organization', label: '9th Regiment' });
+    await settled();
+    // the rows of the next proof may have the same keys
+    seen.load([row('a', 'jeep')]);
+    answer();
+    expect(await added).toBe(false);
+    filing();
+    const named = seen.name('a', 'of', { type: 'organization', label: '9th Regiment' });
+    await settled();
+    seen.load([row('a', 'jeep')]);
+    answer();
+    expect(await named).toBe(false);
+    expect(proof.seen).toEqual([row('a', 'jeep')]);
+    expect(changed).not.toHaveBeenCalled();
+    expect(await seen.name('a', 'of', { id: 'bde', type: 'organization', label: '41st Brigade' })).toBe(true);
+    expect(proof.seen[0].of).toBe('bde');
+  });
+
+  it('sends nothing while a count typed is no count', () => {
+    const { seen } = make();
+    seen.load([row('a', 'tank', { count: 3 })]);
+    seen.cards = { tank: { id: 'tank', label: 'T-90M' } };
+    seen.miscount('a', true);
+    expect(() => seen.asked()).toThrow('How many T-90M is a whole number, or nothing.');
+    seen.miscount('a', false);
+    expect(seen.asked()).toHaveLength(1);
+    // gone with its row, or with its proof
+    seen.miscount('a', true);
+    seen.load([row('b', 'tank')]);
+    expect(seen.asked()).toHaveLength(1);
+  });
+
   it('brings the model a vehicle is known to be', async () => {
     const { proof, seen } = make();
     answers['get /api/cases/c1/walls/around/truck'] = { items: [{ id: 'bde', type: 'organization' }, { id: 'hilux', type: 'equipment-type', label: 'Hilux' }] };

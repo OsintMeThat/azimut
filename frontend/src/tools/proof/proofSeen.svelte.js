@@ -20,8 +20,12 @@ export class ProofSeenList {
   #was = $state.raw({});
   #dated = $state.raw({});
   #reading = 0;
+  /** Counts the proofs opened: what was asked for one is not written in the next. */
+  #opened = 0;
   /** The rows changed since the proof was opened: only those are asked about. */
   #touched = new Set();
+  /** The rows whose count, as typed, is no count. */
+  #miscounted = new Set();
 
   /** `proof` is the composer's document; `changed` marks it as holding work to save. */
   constructor({ proof, caseId, changed, proofId = () => null }) {
@@ -45,7 +49,9 @@ export class ProofSeenList {
   }
 
   #forget() {
+    this.#opened += 1;
     this.#touched.clear();
+    this.#miscounted.clear();
     this.asks = {};
   }
 
@@ -102,8 +108,16 @@ export class ProofSeenList {
     this.#dated = datesOf(rows);
   }
 
-  /** What the save sends. */
+  /** Whether how many was typed on a row and cannot be read. */
+  miscount(key, wrong) {
+    if (wrong) this.#miscounted.add(key);
+    else this.#miscounted.delete(key);
+  }
+
+  /** What the save sends. Refused while a count on screen is not the one it would file. */
   asked() {
+    const wrong = this.proof.seen.find((row) => this.#miscounted.has(row.key));
+    if (wrong) throw new Error(`How many ${this.cards[wrong.entity]?.label ?? 'are seen'} is a whole number, or nothing.`);
     return askedSeen(this.proof.seen, this.#was);
   }
 
@@ -119,11 +133,16 @@ export class ProofSeenList {
     return left;
   }
 
-  /** List one, picked in the case or typed and filed now: `{ id }` or `{ type, label }`. */
+  /**
+   * List one, picked in the case or typed and filed now: `{ id }` or `{ type, label }`. Answers its
+   * key, null when it is listed already, and false when another proof was opened meanwhile.
+   */
   async add(picked) {
+    const [caseId, opened] = [this.caseId(), this.#opened];
     const entity = await this.#filed(picked);
     const row = newRow(entity.id);
-    if (THINGS.includes(entity.type)) row.model = await this.#modelOf(entity.id);
+    if (THINGS.includes(entity.type)) row.model = await this.#modelOf(caseId, entity.id);
+    if (opened !== this.#opened) return false;
     const twice = this.proof.seen.some((held) => held.entity === entity.id) && !asksOf(entity.type)?.count;
     if (!twice) {
       this.proof.seen = [...this.proof.seen, row];
@@ -132,10 +151,13 @@ export class ProofSeenList {
     return twice ? null : row.key;
   }
 
-  /** Say whose it is, or what model: `field` is `of` or `model`, `picked` null to unsay it. */
+  /** Say whose it is, or what model: `field` is `of` or `model`, `picked` null to unsay it. False as `add`. */
   async name(key, field, picked) {
+    const opened = this.#opened;
     const entity = picked && (await this.#filed(picked));
+    if (opened !== this.#opened) return false;
     this.set(key, { [field]: entity?.id ?? null });
+    return true;
   }
 
   /** Say something else of a row: the loss it was the same as is then asked again. */
@@ -160,8 +182,8 @@ export class ProofSeenList {
     return entity;
   }
 
-  async #modelOf(id) {
-    const { items } = await api.get(`/api/cases/${this.caseId()}/walls/around/${id}`).catch(() => ({ items: [] }));
+  async #modelOf(caseId, id) {
+    const { items } = await api.get(`/api/cases/${caseId}/walls/around/${id}`).catch(() => ({ items: [] }));
     const model = items.find((item) => item.type === 'equipment-type');
     if (model) this.cards = { ...this.cards, [model.id]: model };
     return model?.id ?? null;
