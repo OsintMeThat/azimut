@@ -59,16 +59,16 @@ def test_atomic_create_returns_a_normalized_claim_and_connectors(client):
 
 def test_a_bad_connector_rolls_back_the_whole_claim(client):
     case_id = _case(client)
-    person = _entity(client, case_id, "person", "Witness")
+    office = _entity(client, case_id, "organization", "Port office")
 
     refused = client.post(
         f"/api/cases/{case_id}/timeline/claims",
-        json={"statement": "Invalid evidence", "cites": [person["id"]]},
+        json={"statement": "Invalid evidence", "cites": [office["id"]]},
     )
 
     assert refused.status_code == 400
     entities = Case.open(case_id).list_entities()
-    assert [entity["type"] for entity in entities] == ["person"]
+    assert [entity["type"] for entity in entities] == ["organization"]
 
 
 def test_a_line_creates_the_subjects_it_names_with_its_claim(client):
@@ -126,9 +126,10 @@ def test_a_line_creates_the_subjects_it_names_with_its_claim(client):
         ({"slot": "about", "type": "claim", "label": "Another"}, "cannot be a 'claim'"),
         ({"slot": "about", "type": "unheard-of", "label": "X"}, "cannot be a 'unheard-of'"),
         ({"slot": "about", "type": "person", "label": "   "}, "needs a name"),
-        # A person is not evidence: the vocabulary refuses the seat, after the
-        # subject was written, and the whole line goes back.
-        ({"slot": "cites", "type": "person", "label": "Witness"}, ""),
+        # What an organization says was published, and the page is the evidence: the
+        # vocabulary refuses the seat, after the subject was written, and the whole
+        # line goes back.
+        ({"slot": "cites", "type": "organization", "label": "Port office"}, ""),
     ],
 )
 def test_a_new_subject_the_line_cannot_create_leaves_nothing(client, entry, reason):
