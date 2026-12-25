@@ -61,13 +61,14 @@
 {/if}
 
 <style>
-  .pair { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-height: 160px; }
+  /* as tall as its pictures, and no taller than what is left of the window */
+  .pair { display: grid; flex: 0 1 auto; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: 14px; min-height: 160px; }
   .picture { display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 0; text-align: left; }
-  .picture img, .none { flex: 1; width: 100%; height: 0; min-height: 120px; object-fit: contain; object-position: 0 0; }
+  .picture img { flex: 0 1 auto; width: 100%; min-height: 0; object-fit: contain; object-position: 0 0; }
   .none { color: var(--text-2); font-size: var(--fs-sm); }
   .picture:hover small { color: var(--text-1); }
   .picture:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-  small { overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  small { flex: none; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
   .on small, .on:hover small { color: var(--picked, var(--accent)); font-weight: 600; }
   .no img { opacity: 0.35; }
   .under { display: flex; gap: 24px; }
@@ -76,7 +77,8 @@
   .look:hover { color: var(--text-1); }
   .look:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-  .over { position: fixed; inset: 0; z-index: 900; background: #0c0c0c; }
+  /* over the top bar (1200) too: the pictures take the whole window */
+  .over { position: fixed; inset: 0; z-index: 1250; background: #0c0c0c; }
   .over:focus { outline: none; }
   .over img { position: absolute; inset: 24px 24px 64px; width: calc(100% - 48px); height: calc(100% - 88px); object-fit: contain; visibility: hidden; }
   .over img.shown { visibility: visible; }

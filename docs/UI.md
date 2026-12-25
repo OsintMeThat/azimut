@@ -1193,6 +1193,30 @@ wall's own (`lib/wall/spec.js`).
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
   measured. Names, lines and rings are drawn larger the further off they are seen, in steps.
 
+### Making a wall
+
+**The bar puts things on the wall.** Under the top bar stands a button for each thing the reading
+takes: *Force* and *Unit*, *Person* and its relatives, or the kinds of card of People, then *Note*
+and *Paste a list*. Pressed, it opens the box that creates; dragged onto the wall, it says where
+the new one would go and opens the box there. Beside it is who the next one is for. An empty wall
+says what it is about over the same first buttons, and a press twice or the right button on the
+ground offers them there.
+
+**The box creates, it does not search** (`tools/wall/make/`). It has the name, then what the kind
+asks: the size and the kind of a unit, ticked off its name before it is filed, a force's side and
+crest, a job, a plate, a birth. Enter files it and the field is free for the next, each waiting its
+turn. *Is it this one?* shows only when the name looks like one the case has, and *Take one the
+case already has* lists the others at its foot. When Enter would take the one of the case its
+button says so, with *Create another* beside it. Docked from the bar, it stands at the left and
+the wall steps aside; asked from a card it stands by that card. While it is open a press on the
+wall says where the next one goes, with what is typed kept.
+
+**Notes stand in the three readings** and are the wall's own. In the order of battle one is on a
+card, at the head of a force or on its own, and the wall makes room for it; in the tree it stands
+by somebody and goes with them. A press writes in it, a drag puts it on another card or on none.
+
+**A wall seen whole stays whole** as it grows, for as long as it can be read.
+
 ### Order of battle, family tree and the bar of days
 
 **The order of battle is read off the case, never drawn.** The wall says which forces to
@@ -1222,24 +1246,32 @@ what was saved. Unfold all and Fold all are in the bar, in words when it has the
 in the eye menu. A wall opens whole when its names can be read, else on its first force at
 11 px, the whole one press away.
 
-**One press adds a unit** over, beside or under a card, by the `+` at its edges, its menu or
-its panel. Enter files the typed name, its size and kind read off it, and the box stays open
-for the next. It says when Enter takes the one the case has: a battalion or smaller of
-another command is another unit, a larger one is moved, and a move asks since when. A unit of
-the case put over another moves there from the day asked. The first box of an empty wall
-stays while more is typed in it, and a moment after.
+**A unit is added where it goes**: by *Add a unit* at the foot of each force, *+ Unit* on a
+card, the bar, or a press twice on the ground of a force. Over it and beside it are in its
+menu. After a force, what is typed next goes in it. A battalion or smaller of another command
+is another unit, a larger one is moved, and that asks since when. A unit of the case put over
+another moves there from the day asked.
 
-**A list is pasted whole** in the first box, the `+` box or Find or add. Spaces, tabs,
+**A force has its crest** at its head, a unit on its card. The `+` on a force without one, *Add
+its crest* in either's menu, a picture dropped on either or pasted with it picked give it, and
+the box of a new force takes one too. It is the card's picture in the case, so every wall shows
+it, and Picture draws it.
+
+**A list is pasted whole** in the box, in Find or on the wall itself. Spaces, tabs,
 bullets and numbers are read as what stands under what (`lib/wall/lines.js`), shown as a
 tree before it is filed, and one Undo takes it back. In a family tree what is indented is a
 child. A list has 200 names at most; a longer one, or one with a sentence in it, says so and
 is cut nowhere. Several lines that are no list make a note or nothing, never one card.
 
-**A card dragged onto another command** says where it would land while it is held, then asks
-since when. The day is filled in only on a wall read on a past day; on today the likely days
-are one press away. "It was never under 3rd Brigade" corrects the tie with no date. Between
-two cards the drop only changes the order, which is the wall's own. "Move under…" in the
-menu does the same without a mouse.
+**A card dragged onto another command goes there at once**, and the message offers *Since when?*
+and *Undo*. When the case dates where it stood, or has it under a command this wall does not
+show, since when is asked first and nothing moves before. The day is filled in only on a wall
+read on a past day; on today the likely days are one press away. "It was never under 3rd
+Brigade" corrects the tie with no date. While it is held the wall says where it would land:
+under a card or in a force, at the edge of a card before or after it, on open ground a force of
+its own, or *Under no command*. A force is carried by its name, and let go at the edge of another
+it stands before or after it. The order is the wall's own. The menu does all of it without a
+mouse.
 
 **The family tree** puts partners side by side and their children under them, somebody with
 two partners between the two, so half brothers and sisters read at a glance. It starts from
@@ -1248,7 +1280,10 @@ faint once it is over; "Past ties" leaves those out. A parent nobody knows is a 
 adds one, and a brother or a sister known only by the words of a tie stands beside the other
 under "Parents unknown", with nothing created. Two parents at most stand over somebody; a third
 is refused, except where two are said to be the same one. It folds by the same rule, from the
-youngest, and whoever nothing ties there any more goes with the fold.
+youngest, and whoever nothing ties there any more goes with the fold. *+ Parent*, *+ Partner* and
+*+ Child* stand on a card, and the bar has them, with *Brother or sister*, for whoever is picked.
+Somebody dragged onto another is tied to them, by the top of the card a parent, by its sides a
+partner, lower a child, never against what the tree says already.
 
 **The bar of days** is at the foot of the three readings, and only once something is dated.
 Each change is a mark, red for a loss or a death; its right end is today. Dragged, played,
@@ -1263,8 +1298,9 @@ foot is tinted and holds **Back to today**.
 Every menu ends with **Take off this wall**, then **Delete from the case**, which asks
 first.
 
-**From the keyboard:** the arrows go from card to card, Space folds, Delete takes a unit off
-the wall, `0` or `F` shows it all. On the bar the arrows turn a day, Page Up and Page Down
+**From the keyboard:** the arrows go from card to card, `+` adds under the one in hand, Space
+folds, Delete takes a unit off the wall or deletes a note, `=` and `-` zoom, `0` or `F` shows it
+all. On the bar the arrows turn a day, Page Up and Page Down
 thirty, Home and End its two ends.
 
 ### The card, the gaps and the picture
@@ -1669,16 +1705,16 @@ opens it on a press, so nothing being read is replaced.
 ### Two people on one case
 
 When somebody else saved while this computer had work of its own, **Put together** opens a
-view over the whole tool area (`components/saves/JoinWork.svelte`), its rail and top bar still
-there. The title names them (*Heron worked on this case too*), or says the other version is the
+view over the whole tool area and Scout (`components/saves/JoinWork.svelte`), its rail and top
+bar still there. The title names them (*Heron worked on this case too*), or says the other version is the
 analyst's own from another computer, or that *Somebody else* saved without a name. Under it,
 what comes in by itself, in pictures and counts, and each file or record renamed because both
 used one name.
 
 **One question for each thing both changed**, drawn as what it is (`JoinQuestion.svelte`): a
 position on a map with both points, their distance and the line between them, on the app's own
-engine and keyless imagery (`JoinPlaces.svelte`); a note's passage with the words that differ
-and the ones around them; two pictures side by side, with **Look closer** to put one over the
+engine and keyless imagery (`JoinPlaces.svelte`); a note's passage between the ones around it,
+the words both have stepped back so those that differ stand out; two pictures side by side, with **Look closer** to put one over the
 other and flip; values in a table with a column each; something deleted on one side and
 changed on the other, whose answers say what they do (*Leave it out*, *Keep it, with your
 changes*). Each answer names its person, and **Keep both** shows where both can stay. A browser

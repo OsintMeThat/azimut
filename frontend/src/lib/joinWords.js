@@ -82,11 +82,19 @@ export function question(choice, who) {
 
 const subject = (label, inside = false) => (label === 'You' ? (inside ? 'you' : 'You') : label === 'Them' ? (inside ? 'they' : 'They') : label);
 
-/** A passage as it reads on the page: a link to something of the case is the name it goes by, and the marks of headings and bold are gone. */
+/** A passage as it reads on the page: a link to something of the case is the name it goes by, and Markdown's marks are gone or drawn. */
 export const passage = (text) => String(text ?? '')
   .replace(/!?\[\[[a-z-]+:[^\]|]*\|([^\]]*)\]\]/g, '$1')
+  .replace(/^(?:>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '')
   .replace(/^#{1,6}[ \t]+/gm, '')
+  .replace(/^([ \t]*)[-*+][ \t]+(?:\[([ xX])\][ \t]+)?/gm, (_, indent, box) => `${indent}${box === undefined ? '•' : box === ' ' ? '☐' : '☑'} `)
   .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2');
+
+/** A `text` choice as it reads; where only the marks differ (a word made bold), as it is written. */
+export function readable(said) {
+  const read = passage(said.mine) === passage(said.theirs) ? (text) => String(text ?? '') : passage;
+  return { ...said, before: read(said.before), mine: read(said.mine), theirs: read(said.theirs), after: read(said.after) };
+}
 
 const LONGEST = 400; // words compared one by one; past it only the shared start and end are found
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api.js', () => ({ api: { get: vi.fn(async () => []) } }));
-const { answerRest, answersKept, apart, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, passage, question, removedAnswer,
+const { answerRest, answersKept, apart, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, passage, question, readable, removedAnswer,
   renamedWords, sides, unanswered } = await import('./joinWords.js');
 
 const heron = sides({ by: 'Heron' }, 'Kestrel');
@@ -55,7 +55,14 @@ describe('a question', () => {
   it('reads a passage as the page shows it', () => {
     expect(passage('By [[entity:e_1|@harbor_watch]], see ![[media:e_2|quay.jpg]] [1].')).toBe('By @harbor_watch, see quay.jpg [1].');
     expect(passage('# Shoreline\n\n**Two** launches, #7 and 2 ** 3.')).toBe('Shoreline\n\nTwo launches, #7 and 2 ** 3.');
+    expect(passage('- A bridge\n  - [x] seen\n- [ ] dated\n\n> [!confirmed] The bridge is\n> at 33.7, -118.2.')).toBe('• A bridge\n  ☑ seen\n☐ dated\n\nThe bridge is\nat 33.7, -118.2.');
     expect(passage(undefined)).toBe('');
+  });
+
+  it('shows the marks themselves where nothing else differs', () => {
+    const said = { kind: 'text', before: '# Quay', mine: 'It was **gone**.', theirs: 'It was gone.', after: '' };
+    expect(readable(said)).toEqual(said);
+    expect(readable({ ...said, theirs: 'It was **there**.' })).toMatchObject({ before: 'Quay', mine: 'It was gone.', theirs: 'It was there.' });
   });
 
   it('sets the words that differ apart from the ones both have', () => {

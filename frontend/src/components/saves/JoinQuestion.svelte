@@ -4,7 +4,7 @@
    * wordings, two pictures, two values, or one side's deletion against the other's change. The
    * press is always on the thing itself, and each answer names who made it.
    */
-  import { apart, passage, question, removedAnswer } from '../../lib/joinWords.js';
+  import { apart, question, readable, removedAnswer } from '../../lib/joinWords.js';
   import { joinPictureUrl } from '../../lib/savesApi.js';
   import JoinLine from './JoinLine.svelte';
   import JoinPictures from './JoinPictures.svelte';
@@ -13,10 +13,7 @@
 
   let { choice, who, caseId, plan, answer = '', at = '', disabled = false, onanswer } = $props();
 
-  const show = $derived.by(() => {
-    const said = choice.show ?? {};
-    return said.kind === 'text' ? { ...said, before: passage(said.before), mine: passage(said.mine), theirs: passage(said.theirs), after: passage(said.after) } : said;
-  });
+  const show = $derived(choice.show?.kind === 'text' ? readable(choice.show) : (choice.show ?? {}));
   const wordings = $derived(show.kind === 'text' ? apart(show.mine.trim(), show.theirs.trim()) : null);
   const heading = $props.id();
   const SIDES = ['mine', 'theirs'];
@@ -39,11 +36,11 @@
                   both={choice.options.includes('both')} />
   {:else if show.kind === 'text'}
     <div class="text" class:long>
-      {#if show.before?.trim()}<p dir="auto">{show.before.trimEnd()}</p>{/if}
+      {#if show.before?.trim()}<p dir="auto">{show.before.trim()}</p>{/if}
       {#each SIDES as side (side)}
         <JoinLine {side} {who} {answer} struck {onanswer} title="Keep this wording">{#if show[side].trim()}{#each wordings[side] as piece, i (i)}<span class:same={piece.same}>{piece.text}</span>{/each}{:else}<em>without this passage</em>{/if}</JoinLine>
       {/each}
-      {#if show.after?.trim()}<p class="after" dir="auto">{show.after.trimStart()}</p>{/if}
+      {#if show.after?.trim()}<p class="after" dir="auto">{show.after.trim()}</p>{/if}
     </div>
   {:else if show.kind === 'removed'}
     <div class="short">
