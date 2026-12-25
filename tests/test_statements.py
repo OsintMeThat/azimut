@@ -639,6 +639,36 @@ def test_deleting_an_end_never_leaves_a_statement_the_server_would_refuse(client
         assert _restore(client, wall, group).status_code == 200
 
 
+def test_a_statement_comes_back_in_the_names_of_the_day(client, wall):
+    """An end renamed or merged while the claim was in the Trash is named as it is now, in
+    the card, the search and the Timeline. A sentence somebody typed is theirs."""
+    base = f"/api/cases/{wall.case_id}"
+
+    def written(**body):
+        return client.post(wall.claims, json=body).json()["entity"]
+
+    own = written(states="led-by", about=[wall["bn3"]], joins=[wall["radko"]], when="2026-03-14")
+    assert own["label"] == "3rd Battalion is led by Radko Vescar"
+    typed = wall.said(statement="Vescar has the 3rd", states="led-by", about=[wall["bn3"]], joins=[wall["radko"]])["entity"]["id"]
+    moved = written(states="part-of", about=[wall["bn3"]], joins=[wall["b41"]])["id"]
+    groups = [_delete(client, wall, one) for one in (own["id"], typed, moved)]
+
+    assert client.patch(f"{base}/entities/{wall['radko']}", json={"label": "Radko Veskar"}).status_code == 200
+    assert client.post(f"{base}/entities/{wall['b12']}/merge", json={"other": wall["b41"]}).status_code == 200
+    for group in groups:
+        assert _restore(client, wall, group).status_code == 200
+
+    def label(claim_id):
+        return wall.case.get_entity(claim_id)["label"]
+
+    assert label(own["id"]) == "3rd Battalion is led by Radko Veskar"
+    assert label(moved) == "3rd Battalion is part of 12th Brigade"
+    assert label(typed) == "Vescar has the 3rd"
+    assert own["id"] in {row["id"] for row in wall.case.page_entities(query="Veskar")["items"]}
+    shown = client.get(f"{base}/timeline?limit=50").json()["items"]
+    assert [row["label"] for row in shown if row["owner_id"] == own["id"]] == [label(own["id"])]
+
+
 def test_a_statement_comes_back_whole_or_as_an_ordinary_claim(client, wall):
     claim = wall.said(states="part-of", about=[wall["bn3"]], joins=[wall["b41"]], when="2026-03-14")["entity"]["id"]
     nobody = wall.said(states="led-by", about=[wall["bn3"]])["entity"]["id"]

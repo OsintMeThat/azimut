@@ -3868,6 +3868,17 @@ class SqliteCase:
 
         return self._write(op)
 
+    def own_sentences(self, claim_ids: list[str]) -> list[str]:
+        with self._connect() as conn:
+            return sentence_store.own(conn, claim_ids)
+
+    def write_sentences(self, claim_ids: list[str]) -> None:
+        def op(conn: sqlite3.Connection) -> None:
+            sentence_store.write(conn, claim_ids)
+            self._touch(conn)
+
+        self._write(op)
+
     # -- durable jobs (thumbnail and background-job model) -----------------
 
     def enqueue_job(

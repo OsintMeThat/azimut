@@ -154,6 +154,9 @@ def send(
             "files": files,
             "slots": slots_for(files),
             "tombstones": tombstones,
+            # Whose words follow the names in them: an end renamed or merged while the
+            # Claim waits here is named as it is on the day it comes back.
+            "written": case.own_sentences([e["id"] for e in entities if statement_engine.stated_by(e)]),
         }
         group = case.add_trash_group(
             group_id,
@@ -422,6 +425,8 @@ def _restore_records(case: Case, group: dict[str, Any]) -> dict[str, int]:
     lost = set(_lost_ends(case, payload))
     result = case.reinsert(entities, list(payload.get("links") or []))
     result["claims_untied"] = _untie_the_lost(case, entities, lost)
+    if payload.get("written"):
+        case.write_sentences(payload["written"])
     result.update(case.reinsert_entity_images(list(payload.get("entity_images") or [])))
     result["analysis_views"] = case.reinsert_analysis_views(
         list(payload.get("analysis_views") or [])

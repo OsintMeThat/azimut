@@ -513,6 +513,12 @@ class CaseStore:
     ) -> dict[str, int]:
         return self._graph().reinsert(entities, links)
 
+    def own_sentences(self, claim_ids: list[str]) -> list[str]:
+        return self._graph().own_sentences(claim_ids)
+
+    def write_sentences(self, claim_ids: list[str]) -> None:
+        self._graph().write_sentences(claim_ids)
+
     # -- merges and redirects ----------------------------------------------
 
     def merge_entities(

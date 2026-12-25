@@ -641,6 +641,14 @@ class CaseRepository(Protocol):
         whose two endpoints still exist."""
         ...
 
+    def own_sentences(self, claim_ids: list[str]) -> list[str]:
+        """Which of these Claims carry the sentence their fields make, not a typed one."""
+        ...
+
+    def write_sentences(self, claim_ids: list[str]) -> None:
+        """Word these Claims by the names their two ends have today."""
+        ...
+
     # -- merges and redirects ----------------------------------------------
 
     def merge_entities(
