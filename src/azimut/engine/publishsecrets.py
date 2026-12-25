@@ -1,7 +1,9 @@
 """The credentials Azimut publishes with, kept on this machine and nowhere else.
 
 A WordPress application password and a GitHub token write to the analyst's own
-site; a Cloudflare API token reads how many read it (`engine/sitestats.py`). Each is
+site; a Cloudflare API token reads how many read it (`engine/sitestats.py`); a second
+GitHub token, kept apart because the first is limited to the public repository of that
+site, reaches the private one cases are saved in (`engine/saves/github.py`). Each is
 a live credential, so it lives in a file of its own, ``publishing.json`` beside
 ``settings.json`` (``config.settings_dir()``): owner-only (0600), written whole or
 not at all, and never in a settings backup, for the reason ``cookies.txt`` stays
@@ -25,7 +27,7 @@ from typing import Any
 from .. import config
 
 #: Each service and the one field its secret is kept under.
-FIELDS = {"wordpress": "password", "github": "token", "cloudflare": "token"}
+FIELDS = {"wordpress": "password", "github": "token", "cloudflare": "token", "github-saves": "token"}
 #: How long a secret may be: an application password is 24 letters and digits with
 #: spaces, a GitHub or Cloudflare token under a hundred characters.
 MAX_SECRET = 256

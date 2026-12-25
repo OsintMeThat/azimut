@@ -34,7 +34,8 @@ def look(case: "Case") -> dict[str, Any]:
     if held is None:
         return {"theirs": None, "error": ""}
     try:
-        found = {"theirs": _theirs(case, held), "error": ""}
+        theirs, notice = _theirs(case, held)
+        found = {"theirs": theirs, "error": notice}
     except (SaveError, OSError) as exc:
         found = {"theirs": None, "error": str(exc) if isinstance(exc, SaveError) else "the place could not be read"}
     with _turn:
@@ -42,7 +43,8 @@ def look(case: "Case") -> dict[str, Any]:
     return found
 
 
-def _theirs(case: "Case", held: Link) -> dict[str, Any] | None:
+def _theirs(case: "Case", held: Link) -> tuple[dict[str, Any] | None, str]:
+    """The latest save this case does not hold, and what its place has to say."""
     key = keys.read(held.vault)
     if key is None:
         raise SaveError("this computer does not hold this case's key any more; give its password again")
@@ -54,7 +56,7 @@ def _theirs(case: "Case", held: Link) -> dict[str, Any] | None:
         store.close()
     tip = history.ahead(records, held.parents)
     if tip is None:
-        return None
+        return None, store.notice
     between = history.since(records, tip, held.parents)
     made = changes.merged([one.data.get("things") or [] for one in between]).said()
     pictures: list[str] = []
@@ -68,7 +70,7 @@ def _theirs(case: "Case", held: Link) -> dict[str, Any] | None:
         "saves": len(between),
         # it did not start from the save this case stands on: both sides have work of their own
         "apart": held.base not in history.ancestry(records, [tip.id]),
-    }
+    }, store.notice
 
 
 def looked(case_id: str) -> dict[str, Any]:

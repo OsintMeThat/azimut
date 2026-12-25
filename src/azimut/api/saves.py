@@ -117,7 +117,7 @@ def save(case_id: str, body: Save) -> dict[str, Any]:
             if place is None:
                 raise SaveError("choose where to save first")
             fmt.check_password(body.password or "")
-            open_store(place).close()  # said now rather than after the case is read
+            open_store(place, writing=True).close()  # said now rather than after the case is read
         elif body.password and keys.read(held.vault) is None:
             keys.keep(held.vault, fmt.unlock_key(held.lock, body.password, held.vault))
 

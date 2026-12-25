@@ -97,7 +97,7 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
             raise SaveError("choose where to save first")
         vault, key, lock = _start(case, password or "")
         where = place
-    store = open_store(where)
+    store = open_store(where, writing=True)
     sent = packing.Sent(link.folder(case) / "sent.json", vault)
     packer: packing.Packer | None = None
     try:

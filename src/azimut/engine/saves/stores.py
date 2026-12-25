@@ -76,6 +76,8 @@ class PlaceGone(SaveError):
 
 class Store(Protocol):
     place: Place
+    #: What the analyst should know of the place though it answers, "" for nothing.
+    notice: str
 
     def vaults(self) -> dict[str, dict[str, Stored]]:
         """Every vault of the place with its files."""
@@ -103,6 +105,8 @@ def _when(stamp: float) -> str:
 
 class FolderStore:
     """A folder on this computer, which a drive's own app may send on."""
+
+    notice = ""
 
     def __init__(self, place: Place) -> None:
         self.place = place
@@ -197,10 +201,11 @@ def _copy(src: Any, dst: Any, progress: Progress | None) -> None:
             progress(len(chunk))
 
 
-def open_store(place: Place) -> Store:
-    """The store of a place. Nothing is sent by opening one."""
+def open_store(place: Place, *, writing: bool = False) -> Store:
+    """The store of a place. Nothing is sent by opening one; ``writing`` refuses at once a place a
+    save would be refused by, a repository that is public."""
     if place.kind == "folder":
         return FolderStore(place)
     from .github import GitHubStore
 
-    return GitHubStore(place)
+    return GitHubStore(place, writing=writing)

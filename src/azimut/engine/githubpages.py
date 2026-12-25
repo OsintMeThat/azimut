@@ -76,9 +76,11 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, TypeVar
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
@@ -86,6 +88,8 @@ import httpx
 from .. import __version__
 from . import notes_web
 from . import site as site_engine
+
+T = TypeVar("T")
 
 API = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -301,6 +305,19 @@ class Answer:
             return None
 
 
+@contextmanager
+def reaching() -> Iterator[None]:
+    """What the network stopped, said as a `GitHubError` of status 0."""
+    try:
+        yield
+    except httpx.TimeoutException as exc:
+        raise GitHubError("GitHub did not answer in time. Try again in a moment.") from exc
+    except httpx.ConnectError as exc:
+        raise GitHubError("Azimut could not reach GitHub. Check this computer's connection.") from exc
+    except httpx.HTTPError as exc:
+        raise GitHubError("GitHub could not be reached.") from exc
+
+
 class GitHub:
     """GitHub's REST API, reached with the analyst's token.
 
@@ -319,9 +336,14 @@ class GitHub:
     def call(self, method: str, path: str, *, body: Any = None, query: Mapping[str, str] | None = None,
              doing: str = "", accept: str = "", cap: int = MAX_ANSWER) -> Answer:
         """One request, retried while GitHub asks for a pause this task can still afford."""
+        return self.patiently(lambda: self._call(method, path, body=body, query=query, doing=doing, accept=accept,
+                                                 cap=cap))
+
+    def patiently(self, ask: Callable[[], T]) -> T:
+        """``ask`` again after each pause GitHub asks for, while this task's patience lasts."""
         while True:
             try:
-                return self._call(method, path, body=body, query=query, doing=doing, accept=accept, cap=cap)
+                return ask()
             except RateLimited as limited:
                 wait = limited.wait
                 if wait is None or self.waited + wait > self.patience:
@@ -346,9 +368,12 @@ class GitHub:
                 method, body = "GET", None
         raise GitHubError("GitHub sent Azimut round in redirects.")
 
-    def _send(self, method: str, url: str, body: Any, headers: dict[str, str], cap: int) -> Answer:
-        try:
-            request = self.http.build_request(method, url, json=body, headers=headers)
+    def _send(self, method: str, url: str, body: Any, headers: dict[str, str], cap: int,
+              content: Iterator[bytes] | None = None) -> Answer:
+        """``body`` goes as JSON; ``content`` instead sends bytes as they are read, under a
+        `Content-Length` the caller gives (`saves.github`)."""
+        with reaching():
+            request = self.http.build_request(method, url, json=body, content=content, headers=headers)
             response = self.http.send(request, stream=True)
             try:
                 kept = bytearray()
@@ -358,12 +383,6 @@ class GitHub:
                         raise TooLarge("GitHub answered with more than Azimut reads at once.")
             finally:
                 response.close()
-        except httpx.TimeoutException as exc:
-            raise GitHubError("GitHub did not answer in time. Try again in a moment.") from exc
-        except httpx.ConnectError as exc:
-            raise GitHubError("Azimut could not reach GitHub. Check this computer's connection.") from exc
-        except httpx.HTTPError as exc:
-            raise GitHubError("GitHub could not be reached.") from exc
         if method in ("POST", "PUT", "PATCH", "DELETE"):
             self.writes += 1
         return Answer(response.status_code, response.headers, bytes(kept))
@@ -481,6 +500,8 @@ class Repository:
     default_branch: str
     #: What GitHub says the repository weighs, history included, in bytes (it says KiB); None for none.
     size: int | None = None
+    #: Whether the account the token signs in as may write there; None when GitHub does not say.
+    push: bool | None = None
 
 
 @dataclass
@@ -512,11 +533,12 @@ def repository(gh: GitHub, owner: str, repo: str) -> Repository | None:
     except NotFound:
         return None
     branch = body.get("default_branch")
-    size = body.get("size")
+    size, push = body.get("size"), _part(body.get("permissions")).get("push")
     return Repository(full_name=str(body.get("full_name") or f"{owner}/{repo}")[:200],
                       private=bool(body.get("private")),
                       default_branch=branch if isinstance(branch, str) and BRANCH.match(branch) else "",
-                      size=size * 1024 if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None)
+                      size=size * 1024 if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None,
+                      push=push if isinstance(push, bool) else None)
 
 
 def pages(gh: GitHub, owner: str, repo: str) -> Pages | None:
