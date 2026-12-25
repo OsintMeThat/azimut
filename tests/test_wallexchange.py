@@ -704,7 +704,7 @@ def _file(body: dict, *, files: dict[str, bytes] | None = None, manifest: dict |
     (_file({}, manifest={"version": 2}), "newer Azimut"),
     (_file({}, manifest={"files": {"wall.json": {"sha256": "0" * 64}}}), "damaged"),
     (_file({"a": [[[[[[[[[[[[[[[]]]]]]]]]]]]]]]}), "damaged"),
-])
+], ids=["no zip", "another format", "a newer version", "another part", "nested without end"])  # the bytes hold the time they were made
 def test_a_file_that_is_not_one_says_so(data, says):
     with pytest.raises(ExchangeError, match=says):
         wallexchange_file.read(data)
@@ -768,7 +768,7 @@ def _broken(**change) -> bytes:
     (_broken(entities={"id": "\ud800"}, ties={"from": "\ud800"}, statements={"about": "\ud800"}), "a.azimut-wall"),
     (b'{"id":"\\ud800","schema":"Person","properties":{"name":["Oona Velt"]}}', "a.ftm.json"),
     (("0 HEAD\n0 @I1@ INDI\n1 NAME Oona /Velt/\n1 BIRT\n2 DATE " + "BET 1900 AND " * 3000 + "1901\n0 TRLR\n").encode(), "a.ged"),
-])
+], ids=["a list as how sure", "a table as how sure", "no field as it should be", "half a letter in a wall", "half a letter in FollowTheMoney", "a range in a range"])
 def test_a_field_that_is_not_what_it_should_be_loses_nothing_else(south, data, filename):
     plan = south.plan(data, filename=filename)
     assert line(plan, "Oona Velt", kind="thing")["state"] == "new"

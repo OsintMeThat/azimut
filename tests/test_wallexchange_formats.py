@@ -274,18 +274,18 @@ def test_homes_sightings_words_and_ends_come_back_from_a_table_and_from_ftm():
     assert worded(ftm.read(ftm.write(parcel))) == held
 
 
-@pytest.mark.parametrize("words", ["BET " + "BET 1900 AND " * 3000 + "1901", "FROM BET 1900 AND 1901 TO 1902", "BET AND"])
+@pytest.mark.parametrize("words", ["BET " + "BET 1900 AND " * 3000 + "1901", "FROM BET 1900 AND 1901 TO 1902", "BET AND"], ids=["three thousand", "two", "none"])
 def test_a_range_in_a_range_is_no_date(words):
     assert gedcom.date_in(words)[1]  # said to be lost, and no crash
 
 
 def test_a_note_broken_in_many_lines_is_joined_once():
-    lines = 150_000
-    body = "0 HEAD\n0 @I1@ INDI\n1 NAME Ilse Corvane\n1 NOTE First\n" + "2 CONT more words\n" * lines + "2 CONC , and\nloose\n0 TRLR\n"
+    lines, words = 250_000, "said to have moved in the spring"
+    body = "0 HEAD\n0 @I1@ INDI\n1 NAME Ilse Corvane\n1 NOTE First\n" + f"2 CONT {words}\n" * lines + "2 CONC , and\nloose\n0 TRLR\n"
     began = time.process_time()
     records = gedcom._records(body)
-    assert time.process_time() - began < 5  # joined line by line it took over ten times that
-    assert records[1].one("NOTE") == "First" + "\nmore words" * lines + ", and\nloose"
+    assert time.process_time() - began < 5  # half a second; joined line by line, the time grows with the square
+    assert records[1].one("NOTE") == "First" + f"\n{words}" * lines + ", and\nloose"
 
 
 def test_a_home_is_a_residence_in_a_family_file():
