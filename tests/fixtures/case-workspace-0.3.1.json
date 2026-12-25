@@ -1,5 +1,23 @@
 {
  "claims": {
+  "3rd Battalion moved to the 12th": {
+   "attrs": {
+    "states": "part-of",
+    "when": "2026-03-14"
+   },
+   "connectors": {
+    "about": [
+     "organization:3rd Battalion"
+    ],
+    "cites": [
+     "media:photo"
+    ],
+    "joins": [
+     "organization:12th Brigade"
+    ]
+   },
+   "status": null
+  },
   "Changed: Levelled yard": {
    "attrs": {
     "detection": "run/patch-0-1",
@@ -76,6 +94,23 @@
    },
    "status": null
   },
+  "Milo Vescar stopped being a member of Northwind Shipping, accountant": {
+   "attrs": {
+    "ends": true,
+    "states": "member-of",
+    "value": "accountant",
+    "when": "2026-04-30"
+   },
+   "connectors": {
+    "about": [
+     "person:Milo Vescar"
+    ],
+    "joins": [
+     "organization:Northwind Shipping"
+    ]
+   },
+   "status": null
+  },
   "Night strike on the quay": {
    "attrs": {
     "confidence": "refuted",
@@ -87,6 +122,28 @@
     ],
     "at": [
      "place:Tower"
+    ]
+   },
+   "status": null
+  },
+  "Northwind Shipping had 1 × Handysize bulker damaged": {
+   "attrs": {
+    "condition": "damaged",
+    "count": 1,
+    "seen_in": "proof:Convoy proof",
+    "seen_key": "hit",
+    "states": "equipped-with",
+    "time_role": "observed"
+   },
+   "connectors": {
+    "about": [
+     "organization:Northwind Shipping"
+    ],
+    "cites": [
+     "proof:Convoy proof"
+    ],
+    "joins": [
+     "equipment-type:Handysize bulker"
     ]
    },
    "status": null
@@ -120,6 +177,53 @@
    },
    "status": null
   },
+  "Radko Vescar leads the 3rd": {
+   "attrs": {
+    "states": "led-by",
+    "when": "2026-01-05"
+   },
+   "connectors": {
+    "about": [
+     "organization:3rd Battalion"
+    ],
+    "joins": [
+     "person:Radko Vescar"
+    ]
+   },
+   "status": null
+  },
+  "Radko Vescar lives at Sarne barracks": {
+   "attrs": {
+    "states": "based-at",
+    "value": "home",
+    "when": "2025-09/2026-02"
+   },
+   "connectors": {
+    "about": [
+     "person:Radko Vescar"
+    ],
+    "at": [
+     "place:Sarne barracks"
+    ]
+   },
+   "status": null
+  },
+  "Radko Vescar was seen at Sarne barracks": {
+   "attrs": {
+    "states": "seen-at",
+    "when": "2026-03-02T09:40:00",
+    "when_zone": "Europe/Kyiv"
+   },
+   "connectors": {
+    "about": [
+     "person:Radko Vescar"
+    ],
+    "at": [
+     "place:Sarne barracks"
+    ]
+   },
+   "status": null
+  },
   "Recruitment announced": {
    "attrs": {
     "confidence": "possible",
@@ -135,12 +239,69 @@
    },
    "status": null
   },
+  "Renamed": {
+   "attrs": {
+    "states": "named",
+    "value": "Guards Battalion",
+    "when": "2026-05-09"
+   },
+   "connectors": {
+    "about": [
+     "organization:3rd Battalion"
+    ]
+   },
+   "status": null
+  },
   "Second convoy suggested": {
    "attrs": {
     "confidence": "possible",
     "when": "2026-08-06"
    },
    "connectors": {},
+   "status": null
+  },
+  "The 3rd is at Sarne": {
+   "attrs": {
+    "states": "based-at",
+    "when": "2026-02"
+   },
+   "connectors": {
+    "about": [
+     "organization:3rd Battalion"
+    ],
+    "at": [
+     "place:Sarne barracks"
+    ]
+   },
+   "status": null
+  },
+  "The 41st was merged": {
+   "attrs": {
+    "states": "ended",
+    "when": "2026-06-01"
+   },
+   "connectors": {
+    "about": [
+     "organization:41st Brigade"
+    ],
+    "joins": [
+     "organization:12th Brigade"
+    ]
+   },
+   "status": null
+  },
+  "Tilda is Milo's mother": {
+   "attrs": {
+    "states": "parent-of"
+   },
+   "connectors": {
+    "about": [
+     "person:Tilda Maren"
+    ],
+    "joins": [
+     "person:Milo Vescar"
+    ]
+   },
    "status": null
   },
   "Two Handysize bulkers berthed at Quay 4": {
@@ -155,6 +316,22 @@
     ],
     "at": [
      "place:Tower"
+    ]
+   },
+   "status": null
+  },
+  "Two bulkers lost": {
+   "attrs": {
+    "condition": "destroyed",
+    "count": 2,
+    "states": "equipped-with"
+   },
+   "connectors": {
+    "about": [
+     "organization:3rd Battalion"
+    ],
+    "joins": [
+     "equipment-type:Handysize bulker"
     ]
    },
    "status": null
@@ -199,6 +376,28 @@
  "detect_claim": "claim:Changed: Levelled yard",
  "events": {
   "rows": [
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": "2026-03-14T00:00:00.000000Z",
+    "id": "temporal:claim:claim:3rd Battalion moved to the 12th",
+    "kind": "claim",
+    "label": "3rd Battalion moved to the 12th",
+    "latest": "2026-03-15T00:00:00.000000Z",
+    "owner_id": "claim:3rd Battalion moved to the 12th",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-03-14",
+    "sources": [
+     "media:photo"
+    ],
+    "status": "confirmed",
+    "subjects": [
+     "organization:3rd Battalion"
+    ],
+    "time_role": null
+   },
    {
     "category": "statement",
     "confidence": null,
@@ -311,6 +510,26 @@
    },
    {
     "category": "statement",
+    "confidence": null,
+    "earliest": "2026-04-30T00:00:00.000000Z",
+    "id": "temporal:claim:claim:Milo Vescar stopped being a member of Northwind Shipping, accountant",
+    "kind": "claim",
+    "label": "Milo Vescar stopped being a member of Northwind Shipping, accountant",
+    "latest": "2026-05-01T00:00:00.000000Z",
+    "owner_id": "claim:Milo Vescar stopped being a member of Northwind Shipping, accountant",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-04-30",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "person:Milo Vescar"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
     "confidence": "refuted",
     "earliest": "2026-08-03T19:10:00.000000Z",
     "id": "temporal:claim:claim:Night strike on the quay",
@@ -330,6 +549,28 @@
      "structure:Quay 4 warehouse"
     ],
     "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": null,
+    "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+    "kind": "claim",
+    "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+    "latest": null,
+    "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+    "parse_error": null,
+    "places": [],
+    "precision": null,
+    "raw": null,
+    "sources": [
+     "proof:Convoy proof"
+    ],
+    "status": "confirmed",
+    "subjects": [
+     "organization:Northwind Shipping"
+    ],
+    "time_role": "observed"
    },
    {
     "category": "statement",
@@ -378,6 +619,70 @@
    },
    {
     "category": "statement",
+    "confidence": null,
+    "earliest": "2026-01-05T00:00:00.000000Z",
+    "id": "temporal:claim:claim:Radko Vescar leads the 3rd",
+    "kind": "claim",
+    "label": "Radko Vescar leads the 3rd",
+    "latest": "2026-01-06T00:00:00.000000Z",
+    "owner_id": "claim:Radko Vescar leads the 3rd",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-01-05",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "organization:3rd Battalion"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": "2025-09-01T00:00:00.000000Z",
+    "id": "temporal:claim:claim:Radko Vescar lives at Sarne barracks",
+    "kind": "claim",
+    "label": "Radko Vescar lives at Sarne barracks",
+    "latest": "2026-03-01T00:00:00.000000Z",
+    "owner_id": "claim:Radko Vescar lives at Sarne barracks",
+    "parse_error": null,
+    "places": [
+     "place:Sarne barracks"
+    ],
+    "precision": "month",
+    "raw": "2025-09/2026-02",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "person:Radko Vescar"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": "2026-03-02T07:40:00.000000Z",
+    "id": "temporal:claim:claim:Radko Vescar was seen at Sarne barracks",
+    "kind": "claim",
+    "label": "Radko Vescar was seen at Sarne barracks",
+    "latest": "2026-03-02T07:40:01.000000Z",
+    "owner_id": "claim:Radko Vescar was seen at Sarne barracks",
+    "parse_error": null,
+    "places": [
+     "place:Sarne barracks"
+    ],
+    "precision": "second",
+    "raw": "2026-03-02T09:40:00",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "person:Radko Vescar"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
     "confidence": "possible",
     "earliest": "2026-07-01T00:00:00.000000Z",
     "id": "temporal:claim:claim:Recruitment announced",
@@ -395,6 +700,26 @@
     "status": "confirmed",
     "subjects": [
      "account:@harbourwatch"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": "2026-05-09T00:00:00.000000Z",
+    "id": "temporal:claim:claim:Renamed",
+    "kind": "claim",
+    "label": "Renamed",
+    "latest": "2026-05-10T00:00:00.000000Z",
+    "owner_id": "claim:Renamed",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-05-09",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "organization:3rd Battalion"
     ],
     "time_role": null
    },
@@ -418,6 +743,68 @@
    },
    {
     "category": "statement",
+    "confidence": null,
+    "earliest": "2026-02-01T00:00:00.000000Z",
+    "id": "temporal:claim:claim:The 3rd is at Sarne",
+    "kind": "claim",
+    "label": "The 3rd is at Sarne",
+    "latest": "2026-03-01T00:00:00.000000Z",
+    "owner_id": "claim:The 3rd is at Sarne",
+    "parse_error": null,
+    "places": [
+     "place:Sarne barracks"
+    ],
+    "precision": "month",
+    "raw": "2026-02",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "organization:3rd Battalion"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": "2026-06-01T00:00:00.000000Z",
+    "id": "temporal:claim:claim:The 41st was merged",
+    "kind": "claim",
+    "label": "The 41st was merged",
+    "latest": "2026-06-02T00:00:00.000000Z",
+    "owner_id": "claim:The 41st was merged",
+    "parse_error": null,
+    "places": [],
+    "precision": "day",
+    "raw": "2026-06-01",
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "organization:41st Brigade"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": null,
+    "id": "temporal:claim:claim:Tilda is Milo's mother",
+    "kind": "claim",
+    "label": "Tilda is Milo's mother",
+    "latest": null,
+    "owner_id": "claim:Tilda is Milo's mother",
+    "parse_error": null,
+    "places": [],
+    "precision": null,
+    "raw": null,
+    "sources": [],
+    "status": "suggested",
+    "subjects": [
+     "person:Tilda Maren"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
     "confidence": "possible",
     "earliest": null,
     "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -435,6 +822,26 @@
     "status": "confirmed",
     "subjects": [
      "equipment-type:Handysize bulker"
+    ],
+    "time_role": null
+   },
+   {
+    "category": "statement",
+    "confidence": null,
+    "earliest": null,
+    "id": "temporal:claim:claim:Two bulkers lost",
+    "kind": "claim",
+    "label": "Two bulkers lost",
+    "latest": null,
+    "owner_id": "claim:Two bulkers lost",
+    "parse_error": null,
+    "places": [],
+    "precision": null,
+    "raw": null,
+    "sources": [],
+    "status": "confirmed",
+    "subjects": [
+     "organization:3rd Battalion"
     ],
     "time_role": null
    },
@@ -486,7 +893,7 @@
     "time_role": "observed"
    }
   ],
-  "undated": 2,
+  "undated": 5,
   "unplaced": 1
  },
  "filed_note": "# Witness\n\nSaw [[entity:vessel:MV Aurora|MV Aurora]] leave.\n",
@@ -600,6 +1007,28 @@
       "category": "statement",
       "confidence": null,
       "earliest": null,
+      "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "kind": "claim",
+      "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+      "latest": null,
+      "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [
+       "proof:Convoy proof"
+      ],
+      "status": "confirmed",
+      "subjects": [
+       "organization:Northwind Shipping"
+      ],
+      "time_role": "observed"
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
       "id": "temporal:claim:claim:Owner changed the flag",
       "kind": "claim",
       "label": "Owner changed the flag",
@@ -683,6 +1112,26 @@
      },
      {
       "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Tilda is Milo's mother",
+      "kind": "claim",
+      "label": "Tilda is Milo's mother",
+      "latest": null,
+      "owner_id": "claim:Tilda is Milo's mother",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "suggested",
+      "subjects": [
+       "person:Tilda Maren"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
       "confidence": "possible",
       "earliest": null,
       "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -700,6 +1149,26 @@
       "status": "confirmed",
       "subjects": [
        "equipment-type:Handysize bulker"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Two bulkers lost",
+      "kind": "claim",
+      "label": "Two bulkers lost",
+      "latest": null,
+      "owner_id": "claim:Two bulkers lost",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "confirmed",
+      "subjects": [
+       "organization:3rd Battalion"
       ],
       "time_role": null
      },
@@ -751,7 +1220,7 @@
       "time_role": "observed"
      }
     ],
-    "undated": 2,
+    "undated": 5,
     "unplaced": 1
    },
    "media": {
@@ -896,6 +1365,28 @@
       "category": "statement",
       "confidence": null,
       "earliest": null,
+      "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "kind": "claim",
+      "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+      "latest": null,
+      "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [
+       "proof:Convoy proof"
+      ],
+      "status": "confirmed",
+      "subjects": [
+       "organization:Northwind Shipping"
+      ],
+      "time_role": "observed"
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
       "id": "temporal:claim:claim:Owner changed the flag",
       "kind": "claim",
       "label": "Owner changed the flag",
@@ -979,6 +1470,26 @@
      },
      {
       "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Tilda is Milo's mother",
+      "kind": "claim",
+      "label": "Tilda is Milo's mother",
+      "latest": null,
+      "owner_id": "claim:Tilda is Milo's mother",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "suggested",
+      "subjects": [
+       "person:Tilda Maren"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
       "confidence": "possible",
       "earliest": null,
       "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -996,6 +1507,26 @@
       "status": "confirmed",
       "subjects": [
        "equipment-type:Handysize bulker"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Two bulkers lost",
+      "kind": "claim",
+      "label": "Two bulkers lost",
+      "latest": null,
+      "owner_id": "claim:Two bulkers lost",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "confirmed",
+      "subjects": [
+       "organization:3rd Battalion"
       ],
       "time_role": null
      },
@@ -1047,7 +1578,7 @@
       "time_role": "observed"
      }
     ],
-    "undated": 2,
+    "undated": 5,
     "unplaced": 1
    },
    "media": {
@@ -1126,6 +1657,28 @@
       "category": "statement",
       "confidence": null,
       "earliest": null,
+      "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "kind": "claim",
+      "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+      "latest": null,
+      "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [
+       "proof:Convoy proof"
+      ],
+      "status": "confirmed",
+      "subjects": [
+       "organization:Northwind Shipping"
+      ],
+      "time_role": "observed"
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
       "id": "temporal:claim:claim:Owner changed the flag",
       "kind": "claim",
       "label": "Owner changed the flag",
@@ -1169,6 +1722,26 @@
      },
      {
       "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Tilda is Milo's mother",
+      "kind": "claim",
+      "label": "Tilda is Milo's mother",
+      "latest": null,
+      "owner_id": "claim:Tilda is Milo's mother",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "suggested",
+      "subjects": [
+       "person:Tilda Maren"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
       "confidence": "possible",
       "earliest": null,
       "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -1186,6 +1759,26 @@
       "status": "confirmed",
       "subjects": [
        "equipment-type:Handysize bulker"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Two bulkers lost",
+      "kind": "claim",
+      "label": "Two bulkers lost",
+      "latest": null,
+      "owner_id": "claim:Two bulkers lost",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "confirmed",
+      "subjects": [
+       "organization:3rd Battalion"
       ],
       "time_role": null
      },
@@ -1237,7 +1830,7 @@
       "time_role": "observed"
      }
     ],
-    "undated": 2,
+    "undated": 5,
     "unplaced": 1
    }
   },
@@ -1336,6 +1929,28 @@
       "category": "statement",
       "confidence": null,
       "earliest": null,
+      "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "kind": "claim",
+      "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+      "latest": null,
+      "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [
+       "proof:Convoy proof"
+      ],
+      "status": "confirmed",
+      "subjects": [
+       "organization:Northwind Shipping"
+      ],
+      "time_role": "observed"
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
       "id": "temporal:claim:claim:Owner changed the flag",
       "kind": "claim",
       "label": "Owner changed the flag",
@@ -1419,6 +2034,26 @@
      },
      {
       "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Tilda is Milo's mother",
+      "kind": "claim",
+      "label": "Tilda is Milo's mother",
+      "latest": null,
+      "owner_id": "claim:Tilda is Milo's mother",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "suggested",
+      "subjects": [
+       "person:Tilda Maren"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
       "confidence": "possible",
       "earliest": null,
       "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -1436,6 +2071,26 @@
       "status": "confirmed",
       "subjects": [
        "equipment-type:Handysize bulker"
+      ],
+      "time_role": null
+     },
+     {
+      "category": "statement",
+      "confidence": null,
+      "earliest": null,
+      "id": "temporal:claim:claim:Two bulkers lost",
+      "kind": "claim",
+      "label": "Two bulkers lost",
+      "latest": null,
+      "owner_id": "claim:Two bulkers lost",
+      "parse_error": null,
+      "places": [],
+      "precision": null,
+      "raw": null,
+      "sources": [],
+      "status": "confirmed",
+      "subjects": [
+       "organization:3rd Battalion"
       ],
       "time_role": null
      },
@@ -1487,7 +2142,7 @@
       "time_role": "observed"
      }
     ],
-    "undated": 2,
+    "undated": 5,
     "unplaced": 1
    },
    "media": {
@@ -1594,7 +2249,10 @@
    }
   },
   "Fleet graph": [
+   "organization:12th Brigade",
+   "organization:3rd Battalion",
    "organization:3rd Harbour Brigade",
+   "organization:41st Brigade",
    "organization:Northwind Shipping",
    "structure:Quay 4 warehouse",
    "vessel:MV Aurora"
@@ -1769,9 +2427,12 @@
    "vessel:MV Aurora"
   ],
   "brigade": [
-   "organization:3rd Harbour Brigade"
+   "organization:12th Brigade",
+   "organization:3rd Harbour Brigade",
+   "organization:41st Brigade"
   ],
   "handy bulker": [
+   "claim:Northwind Shipping had 1 × Handysize bulker damaged",
    "claim:Two Handysize bulkers berthed at Quay 4",
    "equipment-type:Handysize bulker"
   ]
@@ -1793,14 +2454,15 @@
    "notebook": 1,
    "post-card": 1,
    "post-composer": 2,
-   "proof-composer": 3,
+   "proof-composer": 4,
    "satellite": 2,
    "sheet": 3,
-   "user": 23
+   "user": 40,
+   "wall": 2
   },
   "by_status": {
-   "confirmed": 62,
-   "suggested": 2
+   "confirmed": 81,
+   "suggested": 3
   },
   "by_type": {
    "account": 2,
@@ -1810,7 +2472,7 @@
    "analysis-zones": 1,
    "bookmark": 1,
    "capture": 1,
-   "claim": 13,
+   "claim": 24,
    "collage": 1,
    "compare-session": 1,
    "equipment-type": 1,
@@ -1819,19 +2481,20 @@
    "library": 1,
    "map-layer": 1,
    "map-plate": 1,
-   "media": 15,
+   "media": 16,
    "network": 1,
    "note": 3,
-   "organization": 2,
-   "person": 1,
-   "place": 2,
+   "organization": 5,
+   "person": 4,
+   "place": 3,
    "post": 2,
    "proof": 2,
    "publication": 1,
    "sheet": 2,
    "social-post": 1,
    "structure": 1,
-   "vessel": 1
+   "vessel": 1,
+   "wall": 1
   },
   "confirmed": {
    "by_folder": {
@@ -1845,7 +2508,7 @@
     "analysis-zones": 1,
     "bookmark": 1,
     "capture": 1,
-    "claim": 12,
+    "claim": 22,
     "collage": 1,
     "compare-session": 1,
     "equipment-type": 1,
@@ -1854,48 +2517,49 @@
     "library": 1,
     "map-layer": 1,
     "map-plate": 1,
-    "media": 15,
+    "media": 16,
     "network": 1,
     "note": 3,
-    "organization": 2,
-    "person": 1,
-    "place": 2,
+    "organization": 5,
+    "person": 4,
+    "place": 3,
     "post": 2,
     "proof": 2,
     "publication": 1,
     "sheet": 2,
     "social-post": 1,
     "structure": 1,
-    "vessel": 1
+    "vessel": 1,
+    "wall": 1
    },
-   "unfiled": 61
+   "unfiled": 80
   },
-  "countable": 1,
+  "countable": 3,
   "lacks": {
-   "assessment": 6,
-   "source": 6
+   "assessment": 17,
+   "source": 15
   },
   "linked_to": {
    "account": 4,
    "bookmark": 3,
-   "capture": 13,
-   "claim": 14,
-   "equipment-type": 2,
+   "capture": 14,
+   "claim": 22,
+   "equipment-type": 5,
    "inspect-session": 1,
-   "media": 32,
+   "media": 34,
    "network": 1,
    "note": 4,
-   "organization": 3,
-   "person": 4,
-   "place": 10,
+   "organization": 13,
+   "person": 15,
+   "place": 14,
    "post": 6,
-   "proof": 5,
+   "proof": 8,
    "sheet": 3,
    "structure": 4,
-   "vessel": 7
+   "vessel": 8
   },
-  "total": 64,
-  "unlinked": 16
+  "total": 84,
+  "unlinked": 17
  },
  "views": {
   "Actors frozen": {
@@ -1919,11 +2583,21 @@
     },
     "snapshot": {
      "entities": [
+      "organization:12th Brigade",
+      "organization:3rd Battalion",
       "organization:3rd Harbour Brigade",
+      "organization:41st Brigade",
       "organization:Northwind Shipping",
-      "person:A. Nadeau"
+      "person:A. Nadeau",
+      "person:Milo Vescar",
+      "person:Radko Vescar",
+      "person:Tilda Maren"
      ],
-     "links": [],
+     "links": [
+      "organization:3rd Battalion part-of organization:41st Brigade",
+      "person:Radko Vescar parent-of person:Milo Vescar",
+      "person:Radko Vescar partner-of person:Tilda Maren"
+     ],
      "timeline_items": [],
      "timeline_tracks": {}
     },
@@ -2173,6 +2847,28 @@
        "category": "statement",
        "confidence": null,
        "earliest": null,
+       "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "kind": "claim",
+       "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+       "latest": null,
+       "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [
+        "proof:Convoy proof"
+       ],
+       "status": "confirmed",
+       "subjects": [
+        "organization:Northwind Shipping"
+       ],
+       "time_role": "observed"
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
        "id": "temporal:claim:claim:Owner changed the flag",
        "kind": "claim",
        "label": "Owner changed the flag",
@@ -2256,6 +2952,26 @@
       },
       {
        "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Tilda is Milo's mother",
+       "kind": "claim",
+       "label": "Tilda is Milo's mother",
+       "latest": null,
+       "owner_id": "claim:Tilda is Milo's mother",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "suggested",
+       "subjects": [
+        "person:Tilda Maren"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
        "confidence": "possible",
        "earliest": null,
        "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -2273,6 +2989,26 @@
        "status": "confirmed",
        "subjects": [
         "equipment-type:Handysize bulker"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Two bulkers lost",
+       "kind": "claim",
+       "label": "Two bulkers lost",
+       "latest": null,
+       "owner_id": "claim:Two bulkers lost",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "confirmed",
+       "subjects": [
+        "organization:3rd Battalion"
        ],
        "time_role": null
       },
@@ -2348,11 +3084,14 @@
        "temporal:claim:claim:Harbour master called in",
        "temporal:claim:claim:Material of Bridge proof was taken",
        "temporal:claim:claim:Night strike on the quay",
+       "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
        "temporal:claim:claim:Owner changed the flag",
        "temporal:claim:claim:Quay 4 warehouse burned",
        "temporal:claim:claim:Recruitment announced",
        "temporal:claim:claim:Second convoy suggested",
+       "temporal:claim:claim:Tilda is Milo's mother",
        "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
+       "temporal:claim:claim:Two bulkers lost",
        "temporal:claim:claim:Vessel seen leaving around the first",
        "temporal:claim:claim:Where was the photo taken?"
       ],
@@ -2597,6 +3336,28 @@
        "category": "statement",
        "confidence": null,
        "earliest": null,
+       "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "kind": "claim",
+       "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+       "latest": null,
+       "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [
+        "proof:Convoy proof"
+       ],
+       "status": "confirmed",
+       "subjects": [
+        "organization:Northwind Shipping"
+       ],
+       "time_role": "observed"
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
        "id": "temporal:claim:claim:Owner changed the flag",
        "kind": "claim",
        "label": "Owner changed the flag",
@@ -2680,6 +3441,26 @@
       },
       {
        "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Tilda is Milo's mother",
+       "kind": "claim",
+       "label": "Tilda is Milo's mother",
+       "latest": null,
+       "owner_id": "claim:Tilda is Milo's mother",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "suggested",
+       "subjects": [
+        "person:Tilda Maren"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
        "confidence": "possible",
        "earliest": null,
        "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -2697,6 +3478,26 @@
        "status": "confirmed",
        "subjects": [
         "equipment-type:Handysize bulker"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Two bulkers lost",
+       "kind": "claim",
+       "label": "Two bulkers lost",
+       "latest": null,
+       "owner_id": "claim:Two bulkers lost",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "confirmed",
+       "subjects": [
+        "organization:3rd Battalion"
        ],
        "time_role": null
       },
@@ -2754,11 +3555,14 @@
        "temporal:claim:claim:Harbour master called in",
        "temporal:claim:claim:Material of Bridge proof was taken",
        "temporal:claim:claim:Night strike on the quay",
+       "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
        "temporal:claim:claim:Owner changed the flag",
        "temporal:claim:claim:Quay 4 warehouse burned",
        "temporal:claim:claim:Recruitment announced",
        "temporal:claim:claim:Second convoy suggested",
+       "temporal:claim:claim:Tilda is Milo's mother",
        "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
+       "temporal:claim:claim:Two bulkers lost",
        "temporal:claim:claim:Vessel seen leaving around the first",
        "temporal:claim:claim:Where was the photo taken?"
       ]
@@ -2928,6 +3732,48 @@
      "timeline_items": [
       {
        "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "kind": "claim",
+       "label": "Northwind Shipping had 1 × Handysize bulker damaged",
+       "latest": null,
+       "owner_id": "claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [
+        "proof:Convoy proof"
+       ],
+       "status": "confirmed",
+       "subjects": [
+        "organization:Northwind Shipping"
+       ],
+       "time_role": "observed"
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Tilda is Milo's mother",
+       "kind": "claim",
+       "label": "Tilda is Milo's mother",
+       "latest": null,
+       "owner_id": "claim:Tilda is Milo's mother",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "suggested",
+       "subjects": [
+        "person:Tilda Maren"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
        "confidence": "possible",
        "earliest": null,
        "id": "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
@@ -2945,6 +3791,26 @@
        "status": "confirmed",
        "subjects": [
         "equipment-type:Handysize bulker"
+       ],
+       "time_role": null
+      },
+      {
+       "category": "statement",
+       "confidence": null,
+       "earliest": null,
+       "id": "temporal:claim:claim:Two bulkers lost",
+       "kind": "claim",
+       "label": "Two bulkers lost",
+       "latest": null,
+       "owner_id": "claim:Two bulkers lost",
+       "parse_error": null,
+       "places": [],
+       "precision": null,
+       "raw": null,
+       "sources": [],
+       "status": "confirmed",
+       "subjects": [
+        "organization:3rd Battalion"
        ],
        "time_role": null
       },
@@ -2976,7 +3842,10 @@
      ],
      "timeline_tracks": {
       "events": [
+       "temporal:claim:claim:Northwind Shipping had 1 × Handysize bulker damaged",
+       "temporal:claim:claim:Tilda is Milo's mother",
        "temporal:claim:claim:Two Handysize bulkers berthed at Quay 4",
+       "temporal:claim:claim:Two bulkers lost",
        "temporal:claim:claim:Where was the photo taken?"
       ]
      }
