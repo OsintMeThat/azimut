@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageDraw
 
 from azimut.sqlite_backend import SqliteCase
 
@@ -173,6 +174,65 @@ def test_computer_upload_stays_out_of_media_library_and_deletes_private_files(cl
     assert removed.json()["images"][0]["primary"] is True
     assert client.get(f"/files/{case_id}/{private['path']}").status_code == 404
     assert client.get(f"/files/{case_id}/{private['thumbnail']}").status_code == 404
+
+
+def _crest(mode: str) -> bytes:
+    """A disc on nothing, as a crest found online comes: with an alpha channel, or with one of its
+    colours said to be clear."""
+    picture = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    ImageDraw.Draw(picture).ellipse((8, 8, 40, 40), fill=(30, 90, 60, 255))
+    buffer, said = io.BytesIO(), {}
+    if mode == "palette":
+        picture, said = picture.convert("P", palette=Image.Palette.ADAPTIVE, colors=8), {"transparency": 0}
+        said["transparency"] = picture.getpixel((0, 0))
+    elif mode == "colour":
+        flat = Image.new("RGB", (48, 48), (255, 0, 255))
+        flat.paste(picture.convert("RGB"), mask=picture.getchannel("A"))
+        picture, said = flat, {"transparency": (255, 0, 255)}
+    picture.save(buffer, "PNG", **said)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("mode", ["alpha", "palette", "colour"])
+def test_a_crest_keeps_no_ground_wherever_it_is_shown(client, mode):
+    """Written as JPEG, its clear ground came out as a black square on every light wall."""
+    case_id = _case(client, f"Crest {mode}")
+    unit = _entity(client, case_id, "organization", "Third battalion")
+    sent = client.post(f"/api/cases/{case_id}/entities/{unit['id']}/images/upload", files={"file": ("crest.png", _crest(mode), "image/png")})
+    assert sent.status_code == 200, sent.text
+    image = sent.json()["images"][0]
+    for rel in (image["path"], image["thumbnail"]):
+        served = client.get(f"/files/{case_id}/{rel}")
+        assert (served.status_code, served.headers["content-type"]) == (200, "image/webp")
+        with Image.open(io.BytesIO(served.content)) as picture:
+            assert picture.mode == "RGBA"
+            assert picture.getpixel((1, 1))[3] < 20 and picture.getpixel((24, 24))[3] > 235
+
+    # what draws it by its thumbnail, and a snapshot that keeps it inside itself
+    node = next(node for node in client.get(f"/api/cases/{case_id}/graph").json()["nodes"] if node["id"] == unit["id"])
+    assert node["thumb"] == image["thumbnail"]
+    view = client.post(f"/api/cases/{case_id}/analysis-views", json={"name": "Units", "mode": "snapshot", "surface": "board", "spec": {
+        "query": {"filter": {"types": ["organization"]}, "terms": {"type": "organization"}, "label": "Units"},
+        "board": {"order": "label"}, "timeline": {"from": None, "to": None, "field": None}}})
+    assert view.status_code == 200, view.text
+    assert view.json()["spec"]["snapshot"]["entities"][0]["thumb"].startswith("data:image/webp;base64,")
+
+    # deleted with its unit and back with it, then taken off for good
+    group = client.delete(f"/api/cases/{case_id}/entities/{unit['id']}").json()["trash"]
+    assert client.get(f"/files/{case_id}/{image['path']}").status_code == 404
+    assert client.post(f"/api/cases/{case_id}/trash/{group}/restore").status_code == 200
+    assert client.get(f"/files/{case_id}/{image['path']}").status_code == 200
+    assert client.delete(f"/api/cases/{case_id}/entities/{unit['id']}/images/{image['id']}").status_code == 200
+    assert client.get(f"/files/{case_id}/{image['thumbnail']}").status_code == 404
+
+
+def test_an_opaque_picture_with_an_alpha_channel_is_still_a_jpeg(client):
+    case_id = _case(client, "Screenshot")
+    unit = _entity(client, case_id, "organization", "Third battalion")
+    buffer = io.BytesIO()
+    Image.new("RGBA", (48, 36), (10, 20, 30, 255)).save(buffer, "PNG")
+    sent = client.post(f"/api/cases/{case_id}/entities/{unit['id']}/images/upload", files={"file": ("shot.png", buffer.getvalue(), "image/png")})
+    assert sent.json()["images"][0]["path"].endswith(".jpg")
 
 
 def test_catalog_and_graph_use_the_primary_photo_thumbnail(client):

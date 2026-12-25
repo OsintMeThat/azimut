@@ -3,7 +3,8 @@
 An image chosen from the Media Library stays a reference to that existing
 media. An image added from the computer is different: it is normalized into a
 private presentation file owned by the entity and never enters the Media
-Library or the media browse index.
+Library or the media browse index. It is written as JPEG, or as WebP when part
+of it is transparent: a crest has no ground of its own, and stands on the wall's.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, BinaryIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .. import layout
+from .. import errors, layout
 from ..repository import CaseRepository
 from ..workspace import Case, CaseError, _new_id, _replace_with_retry, ensure_dir
 from . import entities
@@ -58,23 +59,24 @@ def _title(filename: str | None) -> str:
     return (Path(name).stem.strip() or "Photo")[:300]
 
 
-def _write_photo(
-    source: BinaryIO,
-    photo_path: Path,
-    thumb_path: Path,
-) -> None:
-    photo_tmp = photo_path.with_name(f".{uuid.uuid4().hex}.tmp.jpg")
-    thumb_tmp = thumb_path.with_name(f".{uuid.uuid4().hex}.tmp.jpg")
+def upright(opened: Image.Image) -> Image.Image:
+    """An opened picture turned the way it is looked at, in RGBA when part of it is
+    transparent and in RGB otherwise."""
+    photo = ImageOps.exif_transpose(opened)
+    if photo.has_transparency_data:
+        clear = photo.convert("RGBA")
+        least = clear.getchannel("A").getextrema()[0]
+        if isinstance(least, (int, float)) and least < 255:
+            return clear
+    return photo.convert("RGB")
+
+
+def _read_photo(source: BinaryIO) -> Image.Image:
     try:
         with Image.open(source) as opened:
-            photo = ImageOps.exif_transpose(opened).convert("RGB")
+            photo = upright(opened)
             photo.thumbnail((PHOTO_MAX, PHOTO_MAX), Image.Resampling.LANCZOS)
-            thumb = photo.copy()
-            thumb.thumbnail((THUMB_MAX, THUMB_MAX), Image.Resampling.LANCZOS)
-            photo.save(photo_tmp, "JPEG", quality=90, optimize=True)
-            thumb.save(thumb_tmp, "JPEG", quality=82, optimize=True)
-        _replace_with_retry(photo_tmp, photo_path)
-        _replace_with_retry(thumb_tmp, thumb_path)
+            return photo
     except (
         OSError,
         SyntaxError,
@@ -83,16 +85,31 @@ def _write_photo(
         Image.DecompressionBombWarning,
         UnidentifiedImageError,
     ) as exc:
-        photo_tmp.unlink(missing_ok=True)
-        thumb_tmp.unlink(missing_ok=True)
-        photo_path.unlink(missing_ok=True)
-        thumb_path.unlink(missing_ok=True)
         raise CaseError("the selected file is not a readable image") from exc
-    except BaseException:
-        photo_tmp.unlink(missing_ok=True)
-        thumb_tmp.unlink(missing_ok=True)
-        photo_path.unlink(missing_ok=True)
-        thumb_path.unlink(missing_ok=True)
+
+
+def _suffix(photo: Image.Image) -> str:
+    return ".webp" if photo.mode == "RGBA" else ".jpg"
+
+
+def _write_photo(photo: Image.Image, photo_path: Path, thumb_path: Path) -> None:
+    """The photo and its small copy, both or neither."""
+    thumb = photo.copy()
+    thumb.thumbnail((THUMB_MAX, THUMB_MAX), Image.Resampling.LANCZOS)
+    tmps = [path.with_name(f".{uuid.uuid4().hex}.tmp{path.suffix}") for path in (photo_path, thumb_path)]
+    try:
+        for picture, tmp, quality in ((photo, tmps[0], 90), (thumb, tmps[1], 82)):
+            if picture.mode == "RGBA":
+                picture.save(tmp, "WEBP", quality=quality)
+            else:
+                picture.save(tmp, "JPEG", quality=quality, optimize=True)
+        for tmp, path in zip(tmps, (photo_path, thumb_path)):
+            _replace_with_retry(tmp, path)
+    except BaseException as exc:
+        for path in (*tmps, photo_path, thumb_path):
+            path.unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise CaseError(f"the photo could not be written: {errors.explain(exc)}") from exc
         raise
 
 
@@ -105,14 +122,15 @@ def import_photo(
     """Store a bounded private photo without creating a Media entity or row."""
     with case.lock:
         _target(case, entity_id)
+        photo = _read_photo(source)
         image_id = _new_id("i")
-        photo_rel = layout.entity_image_rel(image_id)
-        thumb_rel = layout.entity_image_thumb_rel(image_id)
+        photo_rel = layout.entity_image_rel(image_id, _suffix(photo))
+        thumb_rel = layout.entity_image_thumb_rel(image_id, _suffix(photo))
         ensure_dir(layout.entity_images(case.path))
         ensure_dir(layout.entity_image_thumbs(case.path))
         photo_path = case.resolve_inside(photo_rel)
         thumb_path = case.resolve_inside(thumb_rel)
-        _write_photo(source, photo_path, thumb_path)
+        _write_photo(photo, photo_path, thumb_path)
         try:
             case.add_entity_image_file(
                 entity_id, image_id, photo_rel, thumb_rel, _title(filename)

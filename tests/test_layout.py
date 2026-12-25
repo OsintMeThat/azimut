@@ -89,8 +89,8 @@ def _tool_relative(slug: int, media: int) -> dict[str, int]:
         "sidecar": len(layout.sidecar_rel(f"media/{longest_media}")),
         "download scratch": len("media/.dl/") + layout.DOWNLOAD_ID_LENGTH + 1 + media,
         "thumbnail": len("media/.thumbs/") + THUMB_NAME,
-        "entity photo": len(layout.entity_image_rel("i_0123456789")),
-        "entity photo thumbnail": len(layout.entity_image_thumb_rel("i_0123456789")),
+        "entity photo": len(layout.entity_image_rel("i_0123456789", ".webp")),
+        "entity photo thumbnail": len(layout.entity_image_thumb_rel("i_0123456789", ".webp")),
         "note": len(layout.note_rel(longest_folder, longest_name)),
         # named by the note's id and the text's SHA-256, never by a title
         "note edition text": len(layout.note_edition_text_rel("e_0123456789", "0" * 64)),

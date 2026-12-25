@@ -716,7 +716,7 @@ def test_export_import_round_trip_keeps_entity_photo_galleries(bundle_case):
     media_id = uploaded["entity"]["id"]
     bundle_case.add_entity_images(subject["id"], [media_id])
     pixels = BytesIO()
-    Image.new("RGB", (80, 60), (30, 60, 90)).save(pixels, "PNG")
+    Image.new("RGBA", (80, 60), (30, 60, 90, 0)).save(pixels, "PNG")  # a crest, kept as WebP
     pixels.seek(0)
     direct = entity_images.import_photo(
         bundle_case, organization["id"], pixels, "logo.png"
@@ -734,8 +734,9 @@ def test_export_import_round_trip_keeps_entity_photo_galleries(bundle_case):
     assert [(image["id"], image["direct"], image["primary"]) for image in private_gallery] == [
         (direct["id"], True, True)
     ]
-    assert imported.resolve_inside(private_gallery[0]["path"]).is_file()
-    assert imported.resolve_inside(private_gallery[0]["thumbnail"]).is_file()
+    for rel in (private_gallery[0]["path"], private_gallery[0]["thumbnail"]):
+        with Image.open(imported.resolve_inside(rel)) as picture:
+            assert (picture.format, picture.mode) == ("WEBP", "RGBA")
 
 
 def test_export_import_round_trip_keeps_the_analysts_free_zone(bundle_case):

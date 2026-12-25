@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from ..workspace import CaseError
 from . import graph
 from . import statements as statement_engine
 from . import links as link_engine
@@ -49,6 +50,8 @@ MAX_ENTITIES = 3000
 MAX_ASKED = 5000
 #: How many of the things tied to one entity are named at once.
 MAX_AROUND = 200
+#: The heaviest file of the library a card draws as it is rather than by its thumbnail.
+_CREST_BYTES = 1024 * 1024
 
 PART_OF, MEMBER_OF, ASSOCIATED_WITH = link_engine.PART_OF, link_engine.MEMBER_OF, link_engine.ASSOCIATED_WITH
 LEADS, BASED_AT, PARENT_OF, PARTNER_OF, NAMED = "leads", "based-at", "parent-of", "partner-of", "named"
@@ -533,17 +536,29 @@ def rests_on(case: Case, reader: Reader) -> tuple[dict[str, list[str]], dict[str
 
 def _pictures(case: Case, rows: list[dict[str, Any]]) -> dict[str, str]:
     """The small picture of each entity that has one: its own photo's or its file's. A photo
-    whose thumbnail is not made yet answers itself, so a face is never missing."""
+    whose thumbnail is not made yet answers itself, so a face is never missing, and so does a
+    small file of the library that may be a crest: its thumbnail is a JPEG, black behind it."""
     found = graph._previews(case, rows)
-    bare = [row["id"] for row in rows if row["id"] not in found and row["type"] not in ("media", "capture")]
-    photos = [image for image in case.entity_images_touching(bare) if image["primary"] and image["entity_id"] not in found]
+    faced = [row["id"] for row in rows if row["type"] not in ("media", "capture")]
+    photos = [image for image in case.entity_images_touching(faced) if image["primary"]]
     files = {row["id"]: (row.get("attrs") or {}).get("path")
              for row in case.entities_by_ids([image["media_id"] for image in photos if image["media_id"]])}
     for image in photos:
         path = image["path"] or files.get(image["media_id"])
-        if path:
+        if path and (image["entity_id"] not in found or (not image["path"] and _may_be_clear(case, path))):
             found[image["entity_id"]] = path
     return found
+
+
+def _may_be_clear(case: Case, rel: str) -> bool:
+    """Whether a picture of the library may have no ground of its own, and is light enough to be
+    drawn as it is."""
+    if not rel.casefold().endswith((".png", ".webp", ".gif")):
+        return False
+    try:
+        return case.resolve_inside(rel).stat().st_size <= _CREST_BYTES
+    except (CaseError, OSError):
+        return False
 
 
 def _proofs(case: Case, reader: Reader, held: list[str], cites: dict[str, list[str]]) -> dict[str, int]:

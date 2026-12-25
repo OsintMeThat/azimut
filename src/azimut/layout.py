@@ -466,12 +466,12 @@ def entity_image_thumbs(root: Path) -> Path:
     return entity_images(root) / ".thumbs"
 
 
-def entity_image_rel(image_id: str) -> str:
-    return f"{DATA_DIR}/{ENTITY_IMAGES_DIR}/{image_id}.jpg"
+def entity_image_rel(image_id: str, suffix: str) -> str:
+    return f"{DATA_DIR}/{ENTITY_IMAGES_DIR}/{image_id}{suffix}"
 
 
-def entity_image_thumb_rel(image_id: str) -> str:
-    return f"{DATA_DIR}/{ENTITY_IMAGES_DIR}/.thumbs/{image_id}.jpg"
+def entity_image_thumb_rel(image_id: str, suffix: str) -> str:
+    return f"{DATA_DIR}/{ENTITY_IMAGES_DIR}/.thumbs/{image_id}{suffix}"
 
 
 def notes_file(root: Path) -> Path:

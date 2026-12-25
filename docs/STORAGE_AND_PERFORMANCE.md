@@ -251,7 +251,7 @@ carry enough information to detect staleness.
 | Case name, storage version, to-do lists, work folder, link-pass mark, OSA id | `case.json` | Small manifest, atomically replaced; the mark is how far the link pass has read; the OSA id is minted by the first OSA export that succeeds, and kept in `case.db` too so a restored manifest keeps it |
 | Entities, links and folders | `case.db` | Transactional and versioned |
 | Entity photo galleries | `case.db` (`entity_images`) | Ordered private photos or Media references, with one primary |
-| Private entity photo bytes | `.data/entity-images/` | Bounded JPEG plus dedicated thumbnail; never indexed as media |
+| Private entity photo bytes | `.data/entity-images/` | Bounded JPEG, or WebP when part of it is transparent, plus dedicated thumbnail; never indexed as media |
 | Entity labels and notes | `case.db` | Indexed for catalog search; file-backed labels mirror their filename stem |
 | Media visible name | Media filename stem | Mirrored as `title` to the sidecar, graph and browse index |
 | Media notes and folder | Media sidecar | Mirrored to the graph and browse index |
