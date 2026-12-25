@@ -17,32 +17,28 @@
 
   let gone = false;
   onDestroy(() => { gone = true; });
-  /** What the save just before kept, which the value may not read yet. */
+  const refused = (why) => { if (gone) toast(why, 'danger'); else error = why; };
+  /** What the save just before kept, which the field was not told yet when it was left. */
   let kept = null;
-  const save = inTurn(async (first) => {
+  const save = inTurn(async ({ typed, held }, first) => {
     if (first) kept = null;
-    if (draft === null) return;
-    const typed = draft;
     const next = typed.trim();
-    if (next === (kept ?? value ?? '').trim()) {
-      draft = null;
+    if (next === (kept ?? held).trim()) {
+      if (draft === typed) draft = null;
       error = '';
       return;
     }
-    if (!next && required) {
-      error = required;
-      return;
-    }
+    if (!next && required) return refused(required);
     error = '';
     try {
       await onsave?.(next);
       kept = next;
       if (draft === typed) draft = null;
     } catch (e) {
-      if (gone) toast(e.message, 'danger');
-      else error = e.message;
+      refused(e.message);
     }
   });
+  const left = () => { if (draft !== null) void save({ typed: draft, held: value ?? '' }); };
   function key(event) {
     if (event.key === 'Enter' && (lines === 1 || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
@@ -59,10 +55,10 @@
 <span class="inline" class:long={lines > 1}>
   {#if lines > 1}
     <textarea class="field" rows={lines} dir="auto" aria-label={label} aria-invalid={Boolean(error)} {placeholder} {title} value={shown}
-      oninput={(event) => (draft = event.currentTarget.value)} onblur={save} onkeydown={key}></textarea>
+      oninput={(event) => (draft = event.currentTarget.value)} onblur={left} onkeydown={key}></textarea>
   {:else}
     <input class="field" type="text" dir="auto" autocomplete="off" aria-label={label} aria-invalid={Boolean(error)} {placeholder} {title} value={shown}
-      oninput={(event) => (draft = event.currentTarget.value)} onblur={save} onkeydown={key} />
+      oninput={(event) => (draft = event.currentTarget.value)} onblur={left} onkeydown={key} />
   {/if}
   {#if error}<span class="bad" role="alert">{error}</span>{/if}
 </span>

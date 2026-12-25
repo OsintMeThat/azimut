@@ -153,17 +153,17 @@
       <Face {entity} size={60} />
     {/if}
     <div class="names">
-      <h2><InlineText value={entity.label} label="Name" required="A card needs a name." onsave={(label) => wall.patchEntity(id, { label })} /></h2>
+      <h2><InlineText value={entity.label} label="Name" required="A card needs a name." onsave={(label) => wall.patchEntity(entity.id, { label })} /></h2>
       {#if name !== entity.label}<p class="then">Called <b dir="auto">{name}</b> at this day</p>{/if}
       {#if has('role')}
-        <p><InlineText value={entity.attrs?.role ?? ''} label="Role" placeholder="Rank, job or role" onsave={(role) => wall.patchEntity(id, { attrs: { role: role || null } })} /></p>
+        <p><InlineText value={entity.attrs?.role ?? ''} label="Role" placeholder="Rank, job or role" onsave={(role) => wall.patchEntity(entity.id, { attrs: { role: role || null } })} /></p>
       {:else if unit}
         <p class="kind">{unitKind(entity.attrs?.arm, entity.attrs?.echelon) || [armLabel(entity.attrs?.arm), echelonLabel(entity.attrs?.echelon)].filter(Boolean).join(', ') || 'Unit'}</p>
       {:else}
         <p class="kind">{entityLabel(entity.type)}</p>
       {/if}
       {#if has('aliases')}
-        <p class="aka"><InlineText value={entity.attrs?.aliases ?? ''} label="Other names" placeholder="Other names" onsave={(aliases) => wall.patchEntity(id, { attrs: { aliases: aliases || null } })} /></p>
+        <p class="aka"><InlineText value={entity.attrs?.aliases ?? ''} label="Other names" placeholder="Other names" onsave={(aliases) => wall.patchEntity(entity.id, { attrs: { aliases: aliases || null } })} /></p>
       {/if}
     </div>
     {#if unit && entity.picture}<Face {entity} size={34} />{/if}

@@ -19,25 +19,24 @@ export const allSaved = () => Promise.allSettled([...saving]);
 
 /**
  * The saves of one field, one after the other. A field left again while its last save is on its way
- * is saved once more after it, so that nothing typed meanwhile is lost, nor filed twice. `save` is
- * told whether it is the first of them.
+ * is saved once more after it, so that nothing typed meanwhile is lost, nor filed twice: the last of
+ * what it was left with. `save(asked, first)` has all it needs in `asked`, since the field may be
+ * gone by then; `first` says that no other of the same run went before it.
  */
 export function inTurn(save) {
   let going = null;
-  let again = false;
-  return function run() {
+  let waiting = null;
+  return function run(asked) {
     if (going) {
-      again = true;
+      waiting = { asked };
       return going;
     }
     going = follow((async () => {
       try {
-        let first = true;
-        do {
-          again = false;
-          await save(first);
-          first = false;
-        } while (again);
+        for (let one = { asked, first: true }; one; one = waiting) {
+          waiting = null;
+          await save(one.asked, Boolean(one.first));
+        }
       } finally {
         going = null;
       }

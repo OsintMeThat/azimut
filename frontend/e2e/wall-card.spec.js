@@ -94,6 +94,38 @@ test('a tie gets its day, a source and another that says otherwise', async ({ pa
   expect(held.statements).toHaveLength(1);
 });
 
+test('what is typed twice while the case is slow stays with its own tie, another card opened or none', async ({ page }) => {
+  const since = (id, about, raw) => ({ id, states: 'member-of', about, joins: 'brigade', at: null, value: null, label: '', when: { raw, start: raw, end: null, approx: false }, confidence: 'certain', cites: [], contradicts: [], status: 'confirmed' });
+  const held = await install(page, { links: [], statements: [since('cla_radko', 'radko', '2020-01-01'), since('cla_ilen', 'ilen', '2025-01-01')] });
+  let open;
+  await page.route(`**/api/cases/${CASE_ID}/timeline/claims/*`, async (route) => {
+    if (route.request().method() === 'PATCH') await open;
+    return route.fallback();
+  });
+  const days = () => held.statements.map((claim) => claim.when.raw);
+  const panel = (name) => page.getByRole('complementary', { name });
+  for (const [first, second, away] of [
+    ['05/01/2021', '05/01/2022', async () => {
+      await cardOf(page, 'Ilen Corin').click();
+      await panel('Ilen Corin').getByRole('button', { name: /41st Brigade/ }).first().click();
+      await expect(panel('Ilen Corin').getByLabel('Since when')).toHaveValue('01/01/2025');
+    }],
+    ['05/01/2023', '05/01/2024', () => panel('Radko Vescar').getByRole('button', { name: 'Close' }).click()],
+  ]) {
+    let release;
+    open = new Promise((done) => { release = done; });
+    await cardOf(page, 'Radko Vescar').click();
+    await panel('Radko Vescar').getByRole('button', { name: /41st Brigade/ }).first().click();
+    const field = panel('Radko Vescar').getByLabel('Since when');
+    await field.fill(first);
+    await field.press('Enter');
+    await field.fill(second);
+    await away();
+    release();
+    await expect.poll(days).toEqual([second.split('/').reverse().join('-'), '2025-01-01']);
+  }
+});
+
 test('the gaps name what is missing and open the card it is about', async ({ page }) => {
   await install(page, { links: [] });
   // a leader nobody named is found out, not settled: it is counted in the list alone

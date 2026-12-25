@@ -372,6 +372,18 @@ describe.each(AWAY)('typed twice before the case has answered, %s', (_, away) =>
     expect(uiState.toasts).toEqual([]);
   });
 
+  it('a line put back to what it was is written so', async () => {
+    await open(['statement', 'm1']);
+    shut((method) => method === 'patch');
+    for (const words of ['driver', '']) await type('In what way', words);
+    for (const words of ['02/01/2020', '01/01/2020']) await type('Since when', words);
+    await away({ other: ['statement', 'm2'] });
+    gate.open();
+    await gate.left;
+    await settle();
+    expect(held.statements[0]).toMatchObject({ value: null, when: { raw: '2020-01-01' } });
+  });
+
   it('a tie with no date is dated once, then corrected', async () => {
     held.links = [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'confirmed' }];
     held.statements = held.statements.slice(1);
@@ -401,20 +413,8 @@ describe.each(AWAY)('typed twice before the case has answered, %s', (_, away) =>
   });
 });
 
-describe('a line left again while it is being saved', () => {
-  it('goes back to what it was when that is what was typed last', async () => {
-    held.links = [];
-    held.statements = [claim('m1', 'member-of', 'radko', { joins: 'bde', when: whenOf('2020-01-01') })];
-    await open(['statement', 'm1']);
-    shut((method) => method === 'patch');
-    for (const words of ['driver', '']) await type('In what way', words);
-    for (const words of ['02/01/2020', '01/01/2020']) await type('Since when', words);
-    gate.open();
-    await settle();
-    expect(held.statements[0]).toMatchObject({ value: null, when: { raw: '2020-01-01' } });
-  });
-
-  it('says why it was refused though its card is shut', async () => {
+describe('a line whose card is shut while it is being saved', () => {
+  it('says why it was refused', async () => {
     held.links = [];
     held.statements = [claim('m1', 'member-of', 'radko', { joins: 'bde', when: whenOf('2020-01-01') })];
     gate.answer = (method) => { if (method === 'patch') throw new Error('The case refused'); };
@@ -532,7 +532,8 @@ describe('a tie turned round', () => {
       await left;
       await settle();
       expect(under()).toEqual([refused ? first : second]);
-      if (!slow) expect(wall.state.sel).toEqual({ kind: 'link', id: held.links[0].id });
+      // refused, nothing was done: there is nothing to undo
+      if (!slow) expect([wall.state.sel, wall.state.undos.length]).toEqual([{ kind: 'link', id: held.links[0].id }, refused ? 0 : 1]);
       await unmount(apps.pop());
     }
   });

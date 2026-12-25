@@ -10,16 +10,17 @@ const settled = () => new Promise((done) => setTimeout(done));
 it('saves once more after the one on its way, however many times the field was left', async () => {
   const { open, save } = gated();
   const run = inTurn(save);
-  const first = run();
-  void run();
-  void run();
+  const first = run('one');
+  void run('two');
+  void run('three');
   expect(save).toHaveBeenCalledTimes(1);
   open[0].done();
   await settled();
   expect(save).toHaveBeenCalledTimes(2);
   open[1].done();
   await first;
-  expect(save).toHaveBeenCalledTimes(2);
+  // each with what the field held as it was left, the last of what waited
+  expect(save.mock.calls).toEqual([['one', true], ['three', false]]);
   // the next one goes by itself
   void run();
   expect(save).toHaveBeenCalledTimes(3);

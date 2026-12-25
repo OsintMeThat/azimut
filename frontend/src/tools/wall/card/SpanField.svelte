@@ -54,7 +54,6 @@
   const stops = $derived(now === 'until' && Boolean(from));
   const touched = $derived(way !== null || start !== null || end !== null);
   const reads = $derived([from, to].every((part) => validateTemporalValue(part).valid) ? validateTemporalValue(next) : null);
-  const changed = $derived(next !== (value ?? '') || stops !== Boolean(ends && value));
   const reading = $derived(mode !== 'bare' && (touched || onchange) && reads?.valid && next ? [said, dateText(next, { ends: stops, once: mode === 'day' })].filter(Boolean).join(', ') : '');
 
   const heldAs = (when, stopped) => `${when ?? ''} ${Boolean(stopped)}`;
@@ -101,16 +100,11 @@
   }
   let gone = false;
   onDestroy(() => { gone = true; });
-  /** The date the save just before kept, which the value may not read yet. */
+  /** The date the save just before kept, which the field was not told yet when it was left. */
   let kept = null;
-  const save = inTurn(async (first) => {
+  const save = inTurn(async ({ typed, when, stopped, held }, first) => {
     if (first) kept = null;
-    if (!touched || !onsave) return;
-    tell();
-    if (error || !reads?.valid) return;
-    const sent = [way, start, end];
-    const [when, stopped] = [next, stops];
-    if (kept === null ? changed : kept !== heldAs(when, stopped)) {
+    if (heldAs(when, stopped) !== (kept ?? held)) {
       saving = true;
       try {
         await onsave(when || null, { ends: stopped });
@@ -125,13 +119,18 @@
       }
     }
     // what was typed meanwhile is the next save's
-    if (sent.every((one, i) => one === [way, start, end][i])) clear();
+    if (typed.every((one, i) => one === [way, start, end][i])) clear();
   });
+  function keep() {
+    if (!touched || !onsave) return;
+    tell();
+    if (!error && reads?.valid) void save({ typed: [way, start, end], when: next, stopped: stops, held: heldAs(value, ends && value) });
+  }
   const left = (event) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) void save();
+    if (!event.currentTarget.contains(event.relatedTarget)) keep();
   };
   const key = (event) => {
-    if (event.key === 'Enter' && event.target.tagName === 'INPUT') void save();
+    if (event.key === 'Enter' && event.target.tagName === 'INPUT') keep();
   };
 </script>
 
