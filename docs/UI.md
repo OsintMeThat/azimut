@@ -1179,8 +1179,8 @@ wall's own (`lib/wall/spec.js`).
   next one, says what it had filed, and its Undo takes that back.
 - **An Undo the server could not answer waits** for another try; one the case refuses is taken off
   the list and said. A tie the case held already is never deleted by an Undo.
-- **A name entered in Find or add leaves the field at once**, so the next can be typed while the
-  first is filed.
+- **A name entered leaves the field at once**, in Find or add and in every `+` box, so the next can
+  be typed while the first is filed. They wait their turn, and one refused comes back with the reason.
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
   measured. Names, lines and rings are drawn larger the further off they are seen, in steps.
 
@@ -1216,12 +1216,15 @@ in the eye menu. A wall opens whole when its names can be read, else on its firs
 **One press adds a unit** over, beside or under a card, by the `+` at its edges, its menu or
 its panel. Enter files the typed name, its size and kind read off it, and the box stays open
 for the next. It says when Enter takes the one the case has: a battalion or smaller of
-another command is another unit, a larger one is moved, and a move asks since when.
+another command is another unit, a larger one is moved, and a move asks since when. A unit of
+the case put over another moves there from the day asked. The first box of an empty wall
+stays while more is typed in it, and a moment after.
 
 **A list is pasted whole** in the first box, the `+` box or Find or add. Spaces, tabs,
 bullets and numbers are read as what stands under what (`lib/wall/lines.js`), shown as a
 tree before it is filed, and one Undo takes it back. In a family tree what is indented is a
-child.
+child. A list has 200 names at most; a longer one, or one with a sentence in it, says so and
+is cut nowhere. Several lines that are no list make a note or nothing, never one card.
 
 **A card dragged onto another command** says where it would land while it is held, then asks
 since when. The day is filled in only on a wall read on a past day; on today the likely days
@@ -1234,7 +1237,9 @@ two partners between the two, so half brothers and sisters read at a glance. It 
 whoever was picked and follows every parent, child and partner. A couple carries its years,
 faint once it is over; "Past ties" leaves those out. A parent nobody knows is a `?` that
 adds one, and a brother or a sister known only by the words of a tie stands beside the other
-under "Parents unknown", with nothing created. It folds by the same rule, from the youngest.
+under "Parents unknown", with nothing created. Two parents at most stand over somebody; a third
+is refused, except where two are said to be the same one. It folds by the same rule, from the
+youngest, and whoever nothing ties there any more goes with the fold.
 
 **The bar of days** is at the foot of the three readings, and only once something is dated.
 Each change is a mark, red for a loss or a death; its right end is today. Dragged, played,
