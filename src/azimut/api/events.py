@@ -33,6 +33,9 @@ decide whether the nudge is about the thing it is holding:
                   plugin, an analyst's agent (`server.ProgramWrites`). The tab reads
                   the case again, once for a burst
 
+``online``        what is saved of a case changed: a save ended, or its saves are no longer
+                  followed (`api/saves.py`)
+
 The first three are the ones the analyst cannot see happening, so the app says so
 out loud when they arrive; the rest are quiet and only refresh what they name. The
 grid pair carries the file's ``revision`` because a surface that has just written

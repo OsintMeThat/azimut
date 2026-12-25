@@ -1,0 +1,283 @@
+"""Save online: a case's saves, their progress, and one brought back.
+
+The work is `engine/saves/`; these routes start it, follow it and hand its answers to the page.
+Everything that sends a case away, or changes one from a place, is the analyst's own press in the
+app: a program writing through the API is refused (`analysts_press`). Reading what a save would do
+is open to it.
+
+`GET /api/cases/{case_id}/online` never reaches the network, unless the analyst ticked *Look when
+this case opens* for that case; `POST …/online/look` is the press that does.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from ..engine.saves import bringing, format as fmt, keys, link, places, runs, saving, status
+from ..engine.saves.format import NewerSave, SaveError, WrongPassword
+from ..engine.saves.stores import Place, PlaceGone, open_store
+from . import events
+from .cases.common import get_case
+
+
+def analysts_press(request: Request) -> None:
+    """Sending a case away is never a program's decision: not an agent's, not a plugin's."""
+    if events.from_program(request.headers.keys()):
+        raise HTTPException(status_code=403, detail="saving a case online is the analyst's own press in Azimut")
+
+
+case_router = APIRouter(prefix="/api/cases/{case_id}/online", tags=["saves"])
+router = APIRouter(prefix="/api/saves", tags=["saves"])
+PRESS = [Depends(analysts_press)]
+
+
+def refused(exc: SaveError) -> HTTPException:
+    code = 403 if isinstance(exc, WrongPassword) else 409 if isinstance(exc, (runs.Busy, NewerSave, PlaceGone)) else 400
+    return HTTPException(status_code=code, detail=str(exc))
+
+
+def tell(case_id: str) -> None:
+    """The button of every tab showing this case reads its state again."""
+    events.publish({"type": "online", "case_id": case_id})
+
+
+class Password(BaseModel):
+    password: str = Field(min_length=1, max_length=fmt.MAX_PASSWORD)
+
+
+class Save(BaseModel):
+    #: Only for the first save of a case, and again when this computer lost its key.
+    password: str | None = Field(default=None, max_length=fmt.MAX_PASSWORD)
+
+
+class Watch(BaseModel):
+    watch: bool
+
+
+class OpenOlder(BaseModel):
+    save: str = Field(pattern=fmt.SAVE_ID.pattern)
+
+
+class PlaceBody(BaseModel):
+    kind: str = Field(pattern="^(folder|github)$")
+    path: str = Field(default="", max_length=1000)
+    repo: str = Field(default="", max_length=200)
+
+    def place(self) -> Place:
+        found = Place.read(self.model_dump())
+        if found is None:
+            raise HTTPException(status_code=400, detail="choose where to save first")
+        return found
+
+
+class Look(BaseModel):
+    #: Another place than the chosen one, for a case saved elsewhere.
+    place: PlaceBody | None = None
+
+
+class Unlock(Look):
+    vault: str = Field(pattern=fmt.VAULT_ID.pattern)
+    #: Absent for a case whose key this computer holds.
+    password: str | None = Field(default=None, max_length=fmt.MAX_PASSWORD)
+
+
+class Bring(BaseModel):
+    vault: str = Field(pattern=fmt.VAULT_ID.pattern)
+    save: str = Field(pattern=fmt.SAVE_ID.pattern)
+
+
+# -- one case ------------------------------------------------------------------------------------
+
+
+@case_router.get("")
+def read_state(case_id: str) -> dict[str, Any]:
+    return status.state(get_case(case_id))
+
+
+@case_router.post("/look", dependencies=PRESS)
+def look(case_id: str) -> dict[str, Any]:
+    """Ask the place what is new, GitHub included."""
+    return status.state(get_case(case_id), ask=True)
+
+
+@case_router.post("/save", dependencies=PRESS)
+def save(case_id: str, body: Save) -> dict[str, Any]:
+    """Start a save and answer its run. The first one of a case takes its password and goes to the
+    chosen place."""
+    case = get_case(case_id)
+    if case.is_scratch:
+        raise HTTPException(status_code=409, detail="name this session as a case first, then save it")
+    held = link.read(case)
+    place = places.chosen()
+    try:
+        if held is None:
+            if place is None:
+                raise SaveError("choose where to save first")
+            fmt.check_password(body.password or "")
+            open_store(place).close()  # said now rather than after the case is read
+        elif body.password and keys.read(held.vault) is None:
+            keys.keep(held.vault, fmt.unlock_key(held.lock, body.password, held.vault))
+
+        def work(run: runs.Run) -> dict[str, Any]:
+            try:
+                return saving.save(case, run, place=place, password=body.password, by=places.my_name())
+            finally:
+                status.forget(case.id)
+                tell(case.id)
+
+        run = runs.start("save", work, case_id=case.id)
+    except SaveError as exc:
+        raise refused(exc) from exc
+    return run.said()
+
+
+@case_router.post("/cancel")
+def cancel(case_id: str) -> dict[str, Any]:
+    run = runs.of_case(get_case(case_id).id)
+    if run is None or run.state != "running":
+        raise HTTPException(status_code=404, detail="nothing is running for this case")
+    runs.cancel(run)
+    return run.said()
+
+
+@case_router.get("/history")
+def history(case_id: str) -> dict[str, Any]:
+    """The saves of this case, the latest first, from its place."""
+    case = get_case(case_id)
+    held = link.read(case)
+    if held is None:
+        return {"saves": []}
+    try:
+        said = bringing.unlock(held.place, held.vault, None)
+    except SaveError as exc:
+        raise refused(exc) from exc
+    return {"saves": [{**one, "here": one["id"] in held.parents} for one in said["saves"]]}
+
+
+@case_router.post("/open", dependencies=PRESS)
+def open_older(case_id: str, body: OpenOlder) -> dict[str, Any]:
+    """Bring one save of this case back beside it, as a copy that follows nothing."""
+    case = get_case(case_id)
+    held = link.read(case)
+    if held is None:
+        raise HTTPException(status_code=409, detail="this case is not saved online")
+    try:
+        said = bringing.unlock(held.place, held.vault, None)
+        one = next((one for one in said["saves"] if one["id"] == body.save), None)
+        if one is None:
+            raise SaveError("that save is not there any more")
+        name = f"{case.read().get('name') or case.id} ({one['at'][:16].replace('T', ' ').replace(':', '.')})"
+        run = runs.start("bring", lambda run: bringing.bring(run, held.vault, body.save, name=name[:120], follow=False))
+    except SaveError as exc:
+        raise refused(exc) from exc
+    return run.said()
+
+
+@case_router.put("/password", dependencies=PRESS)
+def change_password(case_id: str, body: Password) -> dict[str, str]:
+    """Lock the next saves with another password; this computer's key is what allows it."""
+    try:
+        saving.change_password(get_case(case_id), body.password)
+    except SaveError as exc:
+        raise refused(exc) from exc
+    return {"status": "changed"}
+
+
+@case_router.put("/watch", dependencies=PRESS)
+def watch(case_id: str, body: Watch) -> dict[str, bool]:
+    """Whether to look in the place each time this case opens, for one on the network."""
+    if link.change(get_case(case_id), watch=body.watch) is None:
+        raise HTTPException(status_code=409, detail="this case is not saved online")
+    return {"watch": body.watch}
+
+
+@case_router.put("/place", dependencies=PRESS)
+def move_place(case_id: str, body: PlaceBody) -> dict[str, Any]:
+    """Follow this case's saves where they stand now: its drive's folder moved, or its repository
+    was renamed. The saves themselves are moved by whoever moved them."""
+    case, place = get_case(case_id), body.place()
+    held = link.read(case)
+    if held is None:
+        raise HTTPException(status_code=409, detail="this case is not saved online")
+    try:
+        store = open_store(place)
+        try:
+            if fmt.save_name(held.base) not in store.listing(held.vault):
+                raise SaveError("this case's saves are not there")
+        finally:
+            store.close()
+    except SaveError as exc:
+        raise refused(exc) from exc
+    link.change(case, place=place)
+    return status.state(case)
+
+
+@case_router.delete("", dependencies=PRESS)
+def stop(case_id: str) -> dict[str, str]:
+    """Stop following. The saves stay in their place, and their password still opens them."""
+    case = get_case(case_id)
+    runs.settle(case.id)
+    link.forget(case)
+    status.forget(case.id)
+    tell(case.id)
+    return {"status": "stopped"}
+
+
+# -- a place, and a case brought back from it ----------------------------------------------------
+
+
+def _place(body: Look) -> Place:
+    place = body.place.place() if body.place is not None else places.chosen()
+    if place is None:
+        raise HTTPException(status_code=409, detail="choose where your cases are saved first")
+    return place
+
+
+@router.post("/look", dependencies=PRESS)
+def look_in_place(body: Look) -> dict[str, Any]:
+    """The cases saved in a place."""
+    place = _place(body)
+    try:
+        return {"place": status.place_said(place), "cases": bringing.look(place)}
+    except SaveError as exc:
+        raise refused(exc) from exc
+
+
+@router.post("/unlock", dependencies=PRESS)
+def unlock(body: Unlock) -> dict[str, Any]:
+    """Open one with its password: its name, its previews and its saves."""
+    try:
+        return {"vault": body.vault, **bringing.unlock(_place(body), body.vault, body.password)}
+    except SaveError as exc:
+        raise refused(exc) from exc
+
+
+@router.post("/bring", dependencies=PRESS)
+def bring(body: Bring) -> dict[str, Any]:
+    """Bring a save of an opened case back, as a case beside the others."""
+    try:
+        bringing.opened(body.vault)
+        return runs.start("bring", lambda run: bringing.bring(run, body.vault, body.save)).said()
+    except SaveError as exc:
+        raise refused(exc) from exc
+
+
+@router.get("/runs/{run_id}")
+def read_run(run_id: str) -> dict[str, Any]:
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="that run is not known any more")
+    return run.said()
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: str) -> dict[str, Any]:
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="that run is not known any more")
+    runs.cancel(run)
+    return run.said()
+

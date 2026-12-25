@@ -119,6 +119,9 @@ NOT_BUNDLED = {
     f"{layout.LAYERS_DIR}/{layout.LAYER_CACHE_DIR}": (
         "a map layer's parsed copy is rebuilt from its snapshot"
     ),
+    # Where this machine saves the case and what it last saved (`engine/saves/`): another
+    # machine has its own, and a bundle is not one of its saves.
+    f"{layout.DATA_DIR}/{layout.SAVES_DIR}": "the saves of a case are followed by each machine on its own",
     # A 0.3.0 session kept as it was, for the machine that merged it to undo by
     # hand; the work it became is what travels.
     f"{layout.INSPECT_DIR}/.v1": "a pre-0.3.1 session copy stays on the machine that merged it",
@@ -1355,6 +1358,85 @@ def _install_running_job(db_path: Path, job: dict[str, Any]) -> None:
         conn.commit()
 
 
+def land(
+    case: Case,
+    staging: Path,
+    old: Path,
+    *,
+    name: str,
+    declared_schema: int,
+    origin_case_id: str,
+    job: dict[str, Any] | None = None,
+    received: bool = True,
+) -> Case:
+    """Turn a staged case folder, every file already checked, into the case ``case`` was the shell of.
+
+    The shell is moved to ``old`` and dropped once the case opens; the caller puts it back
+    when this raises. ``received`` is a case from somebody else, whose followed layers stop
+    being read when switched on. A bundle's import and a save brought back (`engine/saves/bringing.py`)
+    both end here.
+    """
+    # The staging directory is a case shell, not a case yet, so it is
+    # addressed through `layout` against its own root rather than through a
+    # `Case`.
+    staged_manifest = layout.manifest(staging)
+    staged_db = layout.extracted_database(staging)
+    if not staged_manifest.is_file() or not staged_db.is_file():
+        raise BundleError("the bundle does not contain a complete case")
+    manifest = json.loads(staged_manifest.read_text(encoding="utf-8"))
+    manifest["name"] = name
+    manifest["updated_at"] = _now()
+    staged_manifest.write_bytes(_json_bytes(manifest))
+    _prepare_import_database(
+        staged_db,
+        media_dir=layout.media(staging),
+        declared_schema=declared_schema,
+        origin_case_id=origin_case_id,
+        name=name,
+    )
+    # The jobs stayed behind, so a search that was under way would wait forever.
+    from . import horizon_finds
+
+    horizon_finds.settle_carried(
+        layout.tool_root(staging) / layout.HORIZON_DIR / layout.HORIZON_FINDS_DIR
+    )
+    if job is not None:
+        _install_running_job(staged_db, job)
+    layout.mark_import_scaffold(case.path)
+    case.path.rename(old)
+    # Unmarked before it takes the case's place, never after: a crash between the
+    # two must leave a staging folder to sweep, not a finished case marked.
+    layout.unmark_import_scaffold(staging)
+    staging.rename(case.path)
+    imported = Case.open(case.id)
+    # After the open, because opening is what migrates a case from an older
+    # release: a `.inspect/` created here first would sit in the way of the
+    # `inspect/` that step still has to rename. A ZIP carries no empty
+    # directories, so this is also what gives the case the ones it is born
+    # with — through `ensure_dir`, so the dot-directories are hidden.
+    ensure_dir(layout.data_dir(imported.path))
+    for directory in layout.content_dirs(imported.path):
+        ensure_dir(directory)
+    from . import maplayers, thumbnails
+
+    if received:
+        # A followed layer re-read on first switch-on would call the sender's server.
+        maplayers.receive(imported)
+
+    for item in imported.list_media_items():
+        if item.get("kind") in thumbnails.THUMBNAILED_KINDS:
+            if job is None:
+                thumbnails.enqueue(imported, item["path"])
+            else:
+                imported.enqueue_job(
+                    thumbnails.THUMB_KIND,
+                    key=item["path"],
+                    payload={"path": item["path"]},
+                )
+    shutil.rmtree(old)
+    return imported
+
+
 def import_into(
     case: Case,
     source: Path,
@@ -1395,65 +1477,15 @@ def import_into(
         except UndeclaredState as exc:
             raise _refusal(header, str(exc)) from exc
         decrypted.unlink(missing_ok=True)
-        # The staging directory is a case shell, not a case yet, so it is
-        # addressed through `layout` against its own root rather than through a
-        # `Case`.
-        staged_manifest = layout.manifest(staging)
-        staged_db = layout.extracted_database(staging)
-        if not staged_manifest.is_file() or not staged_db.is_file():
-            raise BundleError("the bundle does not contain a complete case")
         name = case.read().get("name", imported_name(verified["case_name"]))
-        manifest = json.loads(staged_manifest.read_text(encoding="utf-8"))
-        manifest["name"] = name
-        manifest["updated_at"] = _now()
-        staged_manifest.write_bytes(_json_bytes(manifest))
-        _prepare_import_database(
-            staged_db,
-            media_dir=layout.media(staging),
+        said = {"left_out": left_out[:MAX_FLAGGED_LISTED], "left_out_count": len(left_out)}
+        imported = land(
+            case, staging, old,
+            name=name,
             declared_schema=verified["case_db_schema"],
             origin_case_id=str(verified.get("origin_case_id") or ""),
-            name=name,
+            job={**job, "payload": {**(job.get("payload") or {}), **said}} if job is not None else None,
         )
-        # The jobs stayed behind, so a search that was under way would wait forever.
-        from . import horizon_finds
-
-        horizon_finds.settle_carried(
-            layout.tool_root(staging) / layout.HORIZON_DIR / layout.HORIZON_FINDS_DIR
-        )
-        if job is not None:
-            said = {"left_out": left_out[:MAX_FLAGGED_LISTED], "left_out_count": len(left_out)}
-            _install_running_job(staged_db, {**job, "payload": {**(job.get("payload") or {}), **said}})
-        layout.mark_import_scaffold(case.path)
-        case.path.rename(old)
-        # Unmarked before it takes the case's place, never after: a crash between the
-        # two must leave a staging folder to sweep, not a finished case marked.
-        layout.unmark_import_scaffold(staging)
-        staging.rename(case.path)
-        imported = Case.open(case.id)
-        # After the open, because opening is what migrates a case from an older
-        # release: a `.inspect/` created here first would sit in the way of the
-        # `inspect/` that step still has to rename. A ZIP carries no empty
-        # directories, so this is also what gives the case the ones it is born
-        # with — through `ensure_dir`, so the dot-directories are hidden.
-        ensure_dir(layout.data_dir(imported.path))
-        for directory in layout.content_dirs(imported.path):
-            ensure_dir(directory)
-        from . import maplayers, thumbnails
-
-        # A followed layer re-read on first switch-on would call the sender's server.
-        maplayers.receive(imported)
-
-        for item in imported.list_media_items():
-            if item.get("kind") in thumbnails.THUMBNAILED_KINDS:
-                if job is None:
-                    thumbnails.enqueue(imported, item["path"])
-                else:
-                    imported.enqueue_job(
-                        thumbnails.THUMB_KIND,
-                        key=item["path"],
-                        payload={"path": item["path"]},
-                    )
-        shutil.rmtree(old)
         return {"case_id": imported.id, "name": name, "origin_case_id": verified["origin_case_id"],
                 "left_out": left_out}
     except BaseException:

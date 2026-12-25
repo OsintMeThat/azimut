@@ -953,6 +953,13 @@ class Case(CaseStore):
 
         workqueue.wait_until_idle()
 
+    def _settle_saves(self) -> None:
+        """Stop a save of this case in progress: it reads the folder about to move, and the
+        next press takes up where it stopped."""
+        from .engine.saves import runs
+
+        runs.settle(self.id)
+
     def promote(self, name: str) -> "Case":
         """Move a scratch case to the workspace root under a proper name."""
         if not self.is_scratch:
@@ -960,6 +967,7 @@ class Case(CaseStore):
         parent = config.cases_dir()
         parent.mkdir(parents=True, exist_ok=True)
         dest = _free_case_path(parent, name)
+        self._settle_saves()
         self._settle_background_work()
         shutil.move(str(self.path), str(dest))
         promoted = Case(dest)
@@ -967,6 +975,7 @@ class Case(CaseStore):
         return promoted
 
     def delete(self) -> None:
+        self._settle_saves()
         self._settle_background_work()
         shutil.rmtree(self.path)
 

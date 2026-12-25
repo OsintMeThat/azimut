@@ -89,6 +89,9 @@ NOTE_EDITIONS_DIR = ".editions"
 #: The case database. Hidden because it is the one file whose loss costs
 #: everything, and the one someone deletes to reclaim space.
 DATA_DIR = ".data"
+#: Where this machine's saves of the case stand (`engine/saves/`): the place they go to, the
+#: last one's file list and database, and the hashes already taken. Under `DATA_DIR`.
+SAVES_DIR = "saves"
 #: Presentation photos imported directly into an entity. They are deliberately
 #: outside ``media/``: adding a portrait or logo must not create evidence in the
 #: Media Library. The database records their paths and the entity owns them.

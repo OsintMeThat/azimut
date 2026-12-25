@@ -56,6 +56,12 @@ logger = logging.getLogger(__name__)
 SETTINGS_SCHEMA = 1
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    # Where Save online sends a case (engine/saves/places.py): {"kind": "folder", "path"} or
+    # {"kind": "github", "repo"}, empty until chosen; the name the analyst signs their saves
+    # with, and after how many days unsaved work is recalled (0 never).
+    "saves_place": {},
+    "saves_name": "",
+    "saves_remind": 3,
     "analyzers": [],  # portable custom recipes shared by all cases
     # The Copernicus layer Detect's radar methods read: one the user added to
     # their configuration with Sentinel-1 as its source. Empty until found.

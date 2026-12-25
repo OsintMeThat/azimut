@@ -37,6 +37,7 @@ from .. import config, errors, layout
 from ..workspace import ensure_dir
 from . import workspacelock
 from .bundles import disk_reserve
+from .saves import runs as save_runs
 
 logger = logging.getLogger(__name__)
 
@@ -574,6 +575,7 @@ def _step_settle(move: Move, workqueue: Any) -> None:
     copy walks past it is a file the verification would then reject.
     """
     move.step = "settling"
+    save_runs.settle_all()  # a save in progress reads the cases about to be copied
     workqueue.start_workers = False
     if not workqueue.wait_until_idle(timeout=30.0):
         raise MoveError("background work is still running; try again in a moment")
