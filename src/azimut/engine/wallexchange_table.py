@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
 from typing import Any
 
 from . import echelon, sheetxlsx, sheets, statements, wallday
@@ -119,19 +118,16 @@ def write(parcel: Parcel, kind: str) -> bytes:
     return sheets.to_csv(columns, [[safe(cell) for cell in row] for row in body]).encode(sheets.CSV_ENCODING)
 
 
-def _on(parcel: Parcel) -> int:
-    today = wallday.day_of(datetime.now(timezone.utc).date().isoformat())
-    day = wallday.day_of(parcel.day)
-    assert today is not None
-    return today if day is None else day
-
-
 def _units(parcel: Parcel) -> tuple[list[str], list[list[str]]]:
-    facts, day = wallday.read_facts(parcel.scene()), _on(parcel)
+    facts, day = wallday.read_facts(parcel.scene()), parcel.on()
     arms = dict(entity_engine.UNIT_ARMS)
 
     def named(ident: str | None) -> str:
         return wallday.name_at(facts, ident, day) if ident else ""
+
+    def held(states: str, ident: str) -> dict[str, Any]:
+        """The answer that day, none when it names something that is not in this file."""
+        return {} if (states, ident) in parcel.elsewhere else wallday.held_at(facts, states, ident, day) or {}
 
     def models(kit: Iterable[Mapping[str, Any]], key: str) -> str:
         return "; ".join(f"{row[key]} {named(row['type'])}" for row in kit if row[key])
@@ -142,7 +138,7 @@ def _units(parcel: Parcel) -> tuple[list[str], list[list[str]]]:
         above: str | None = ident
         while above and above not in seen and above not in parcel.sides:
             seen.add(above)
-            above = (wallday.held_at(facts, "part-of", above, day) or {}).get("target")
+            above = held("part-of", above).get("target")
         return _SIDE_WORDS.get(parcel.sides.get(above or "", ""), "")
 
     def since(over: Mapping[str, Any]) -> str:
@@ -152,16 +148,16 @@ def _units(parcel: Parcel) -> tuple[list[str], list[list[str]]]:
 
     out = []
     for ident, thing in parcel.things.items():
-        if thing["type"] != "organization" or wallday.held_at(facts, "ended", ident, day):
+        if thing["type"] != "organization" or ("ended", ident) in parcel.elsewhere or held("ended", ident):
             continue
-        over, leads = wallday.held_at(facts, "part-of", ident, day), wallday.held_at(facts, "led-by", ident, day)
+        over = held("part-of", ident)
         kit, attrs = wallday.kit_at(facts, ident, day), thing["attrs"]
         cells = {
             "name": named(ident), "arm": arms.get(attrs.get("arm"), ""), "echelon": attrs.get("echelon") or "",
-            "side": side(ident), "parent": named((over or {}).get("target")),
-            "leader": named((leads or {}).get("target")), "seen": models(kit, "seen"), "lost": models(kit, "lost"),
+            "side": side(ident), "parent": named(over.get("target")),
+            "leader": named(held("led-by", ident).get("target")), "seen": models(kit, "seen"), "lost": models(kit, "lost"),
             "since": since(over) if over else "",
-            "sure": _SURE_WORDS.get(RATED.get((over or {}).get("confidence") or 0, ""), ""),
+            "sure": _SURE_WORDS.get(RATED.get(over.get("confidence") or 0, ""), ""),
         }
         out.append([cells[role] for role in _WRITTEN])
     return [label for role, label in ROLES[UNITS] if role in _WRITTEN], out

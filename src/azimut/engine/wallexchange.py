@@ -36,7 +36,7 @@ from PIL import Image, ImageOps
 from ..workspace import CaseError
 from . import entities as entity_engine
 from . import links as link_engine
-from . import statements, walls, wallscene
+from . import statements, wallday, walls, wallscene
 from .media import is_address
 from .statements import StatementType
 from .temporal import TemporalError, parse_temporal
@@ -161,6 +161,9 @@ class Parcel:
     pictures: dict[str, bytes] = field(default_factory=dict)
     #: Whose side each unit is on, where the file says.
     sides: dict[str, str] = field(default_factory=dict)
+    #: `{(states, thing)}` whose answer on the wall's day names something that does not leave. The
+    #: one before it is past, and a file read as it stands that day must not say it holds.
+    elsewhere: set[tuple[str, str]] = field(default_factory=set)
     #: What was not read or not sent, by the words it is said in.
     left: Counter[str] = field(default_factory=Counter)
 
@@ -282,6 +285,13 @@ class Parcel:
             **{key: attrs.get(key) for key in SAID},
         })
         return True
+
+    def on(self) -> int:
+        """The day it is read at: the wall's own, or today for one left on today."""
+        today = wallday.day_of(datetime.now(timezone.utc).date().isoformat())
+        day = wallday.day_of(self.day)
+        assert today is not None
+        return today if day is None else day
 
     def end_of(self, statement: Mapping[str, Any]) -> str | None:
         return statement.get("joins") or statement.get("at")
@@ -406,8 +416,27 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
                 **{key: own.get(key) for key in ("when", "ends", "when_zone", "time_role", "count", "condition", "confidence")},
                 value=home.words(own.get("value")), **words,
             )
+    _superseded(parcel, shown)
     parcel.spec = _layout(spec, parcel, keep, home)
     return parcel
+
+
+def _superseded(parcel: Parcel, shown: Mapping[str, Any]) -> None:
+    """Note what the case no longer holds on the wall's day though the file still says it: who took
+    over has no card, or is kept back."""
+    facts, day = wallday.read_facts(shown), parcel.on()
+    sent = {(one["states"], one["about"]) for one in parcel.statements}
+    sent |= {(rule.states, tie[rule.subject]) for tie in parcel.ties for rule in wallday.STATES.values() if rule.subject and rule.link == tie["type"]}
+    for states, rule in wallday.STATES.items():
+        if not rule.one or rule.target == "value":
+            continue
+        for ident, thing in parcel.things.items():
+            if states == wallscene.BASED_AT and thing["type"] == "person":
+                continue  # a home and a base are two answers, and neither takes the other's place
+            target = (wallday.held_at(facts, states, ident, day) or {}).get("target")
+            if target and target not in parcel.things:
+                parcel.elsewhere.add((states, ident))
+    parcel.left["newer answers naming what is not in this file"] += len(parcel.elsewhere & sent)
 
 
 def _ends(one: Mapping[str, Any], things: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:

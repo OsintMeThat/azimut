@@ -190,9 +190,69 @@ def test_a_proposal_nobody_kept_never_leaves(north):
     assert "Somebody proposed" not in {thing["label"] for thing in parcel.things.values()}
 
 
+#: Every shape a wall leaves in.
+FORMATS = ("wall", "units", "ties", "gedcom", "ftm")
+
+# -- what is not on the wall: read for the day, and never sent ----------------------------
+
+
+@pytest.fixture
+def crossed(north):
+    """A wall of a battalion and who led it, while the case names who does now, where, and on what word."""
+    north.add("person", "Ilse Marn", role="Major")
+    north.add("place", "Quarry gate", lat=48.4, lon=11.2)
+    north.add("organization", "Reserve pool", echelon="Brigade")
+    north.add("bookmark", "A roll of names", url="https://example.org/roll", author="@clerk")
+    north.say("led-by", "3rd Battalion", joins="Ilse Marn", when="2026-03-10", cites=["A roll of names"], verbatim="Marn signs for it", method="A roll")
+    north.say("based-at", "3rd Battalion", at="Quarry gate", when="2026-03-12", cites=["A roll of names"])
+    north.say("part-of", "3rd Battalion", joins="Reserve pool", when="2026-03-18")
+    north.tie("Radko Vescar", "associated-with", "Ilse Marn", nature="schoolmate")
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "Radko Vescar", "41st Brigade", "Merrow barracks")}
+    north.crossed = north.wall("Third", {"view": "people", "day": "2026-03-20", "people": {"cards": cards}})
+    return north
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_what_has_no_card_on_the_wall_never_leaves_with_it(crossed, format_):
+    scene = crossed.scene(members=[crossed.ids[one] for one in ("3rd Battalion", "Radko Vescar", "41st Brigade", "Merrow barracks")])
+    far = scene["beyond"]
+    assert {row["label"] for row in far["entities"].values()} >= {"Ilse Marn", "Quarry gate", "Reserve pool"} and far["sources"]
+    data = crossed.send(crossed.crossed, format=format_, keep={"sources": False, "notes": False, "births": False, "identifiers": False, "homes": False})
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            data = b"\n".join(archive.read(name) for name in archive.namelist() if name.endswith(".json"))
+    text = data.decode("utf-8-sig")
+    assert "Radko" in text or format_ == "units"
+    for kept in ("Marn", "Quarry", "Reserve", "schoolmate", "roll", "@clerk", *far["entities"], *far["sources"], *(row["id"] for row in (*far["links"], *far["statements"]))):
+        assert kept not in text, kept
+
+
+def test_a_table_read_as_it_stands_does_not_give_back_who_was_replaced(crossed):
+    body = {"format": "units"}
+    told = crossed.post(f"walls/{crossed.crossed}/send/preview", body)
+    rows = [dict(zip(told["table"]["columns"], row)) for row in told["table"]["rows"]]
+    third = next(row for row in rows if row["Name"] == "3rd Battalion")
+    # somebody with no card leads it since the 10th, and it left the 41st on the 18th
+    assert (third["Leader"], third["Part of"], third["Since"], third["How sure"]) == ("", "", "", "")
+    left = {row["what"]: row["count"] for row in told["left"]}
+    assert left["newer answers naming what is not in this file"] == 3
+    # before that day, the wall's own answers hold
+    crossed.earlier = crossed.wall("Third before", {"view": "people", "day": "2026-03-05", "people": {"cards": {
+        crossed.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "Radko Vescar", "41st Brigade")}}})
+    told = crossed.post(f"walls/{crossed.earlier}/send/preview", body)
+    rows = [dict(zip(told["table"]["columns"], row)) for row in told["table"]["rows"]]
+    assert next(row for row in rows if row["Name"] == "3rd Battalion")["Leader"] == "Radko Vescar"
+    assert "newer answers naming what is not in this file" not in {row["what"] for row in told["left"]}
+
+
+def test_a_unit_merged_into_one_off_the_wall_is_in_no_table(crossed):
+    crossed.say("ended", "41st Brigade", joins="Reserve pool", when="2026-03-01")
+    told = crossed.post(f"walls/{crossed.crossed}/send/preview", {"format": "units"})
+    assert [row[0] for row in told["table"]["rows"]] == ["3rd Battalion"]
+
+
 # -- numbers and homes: a file that has left cannot be called back ------------------------
 
-FORMATS = ("wall", "units", "ties", "gedcom", "ftm")
 #: What would lead to somebody: a number, a plate, an account, the street, where it is.
 NUMBERS = ("7946", "0958", "ab12", "ab 12", "oona_v")
 HOMES = ("merrow street", "48.21", "11.61")
