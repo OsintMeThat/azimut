@@ -142,7 +142,7 @@
         <h4>Hide in the file</h4>
         <label class="keep">
           <input type="checkbox" bind:checked={hideNames} onchange={() => { if (hideNames) hideHomes = true; }} />
-          <span>Names of people<small>Their accounts, phones and emails too</small></span>
+          <span>Names of people<small>Their accounts, phones, emails and plates too</small></span>
         </label>
         <label class="keep">
           <input type="checkbox" bind:checked={hideHomes} />

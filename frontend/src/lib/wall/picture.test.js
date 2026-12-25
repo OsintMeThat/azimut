@@ -133,6 +133,49 @@ describe('the wall as a picture', () => {
     expect(read.mock.calls.map(([src, { blurred }]) => [src.includes('radko'), blurred]).filter(([lead]) => lead)).toEqual([[true, false], [true, true]]);
   });
 
+  it('covers a home in the name of who leads a unit, names shown', async () => {
+    const wall = wallAt('2016-01-01');
+    wall.state.spec.view = 'orbat';
+    wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, man: person('man', 'Man of 8 Tannery Lane', { attrs: { role: 'Keeper' } }) }, links: [{ id: 'l', type: 'leads', from: 'man', to: 'bde', confidence: 2, nature: null, status: 'confirmed' }], statements: [] };
+    wall.facts = readFacts(wall.state.scene);
+    const drawing = { ...DRAWING, zones: [], edges: [], cards: [at('bde', 400, { kind: 'unit', w: 280, h: 92, under: 'Man of 8 Tannery Lane' })] };
+    const ask = answering(['8 Tannery Lane']);
+    const page = await wallPicture({ wall, drawing, read, known: new Map(), homes: false, ask });
+    expect(ask.mock.calls[0][1].words).toContain('Man of 8 Tannery Lane');
+    expect(page.svg).not.toContain('Tannery');
+    expect(page.svg).toContain('>Man of •••<');
+  });
+
+  it('paints a card whose name is hidden in no colour of its own', async () => {
+    const bare = (label, type = 'person') => ({ id: 'x', type, label, attrs: {}, status: 'confirmed', picture: null });
+    const pageOf = async (label, { type, kind = type, more, words = [label], ...how } = {}) => {
+      const wall = wallAt();
+      const scene = { ...SCENE, entities: { x: bare(label, type) }, links: [], statements: [] };
+      Object.assign(wall.state, { scene });
+      wall.facts = readFacts(scene);
+      return (await wallPicture({ wall, drawing: { ...DRAWING, zones: [], edges: [], cards: [{ ...at('x', 0, more), kind }] }, title: 'Ring', ask: answering(words), ...how })).svg;
+    };
+    expect(await pageOf('Radko Vescar')).not.toBe((await pageOf('Ilen Corin')).replace('Ilen Corin', 'Radko Vescar').replace('>IC<', '>RV<'));
+    expect(await pageOf('Radko Vescar', { names: false })).toBe(await pageOf('Ilen Corin', { names: false }));
+    // somebody the case has no name for either, and a unit named after one
+    expect(await pageOf('K', { names: false, words: [] })).toBe(await pageOf('Ilen Corin', { names: false }));
+    const unit = (label, word) => pageOf(label, { type: 'organization', kind: 'person', names: false, words: [word] });
+    expect(await unit('Vescar Shipping', 'Vescar')).toBe(await unit('Corin Shipping', 'Corin'));
+    const home = (label) => pageOf(label, { homes: false, words: [label.slice(7)] });
+    expect(await home('Man of 8 Tannery Lane')).toBe(await home('Man of 3 Quay Road'));
+  });
+
+  it('paints who leads a unit in no colour of their own, their name hidden', async () => {
+    const pageOf = async (label) => {
+      const wall = wallAt('2016-01-01');
+      wall.state.spec.view = 'orbat';
+      wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, radko: person('radko', label) }, links: [{ id: 'l', type: 'leads', from: 'radko', to: 'bde', confidence: 2, nature: null, status: 'confirmed' }], statements: [] };
+      wall.facts = readFacts(wall.state.scene);
+      return (await wallPicture({ wall, drawing: { ...DRAWING, zones: [], edges: [], cards: [at('bde', 400, { kind: 'unit', w: 280, h: 92, under: label })] }, read, known: new Map(), title: 'Ring', names: false, ask: answering([label]) })).svg;
+    };
+    expect(await pageOf('Radko Vescar')).toBe(await pageOf('Ilen Corin'));
+  });
+
   it('blurs a face in the picture written, and leaves a crest', async () => {
     read.mockClear();
     const page = await draw({ faces: false });

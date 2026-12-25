@@ -64,7 +64,7 @@ function open(props = {}, name = 'North', sources = {}) {
     open: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     create: vi.fn(async () => 'Brought in'),
-    together: (_label, go) => go(),
+    together: (_label, go) => go(wall),
     act: async (_label, go) => (await go({ walls: '/api/cases/c1/walls' })).value,
     edit: async (_label, change) => change(spec),
   };
@@ -127,6 +127,16 @@ describe('sending a wall', () => {
     expect(box.checked).toBe(true);
     await press(box);
     expect(sentAt('/send/preview').keep).toMatchObject({ witnesses: false, sources: false });
+  });
+
+  it('asks about them too where only the case cites somebody, and goes on asking once let out', async () => {
+    answers({ '/send/preview': { ...TOLD, heard: true } });
+    open();
+    await settle();
+    const box = () => all('.keep').find((one) => one.textContent.includes('Names of witnesses'))?.querySelector('input');
+    await press(box());
+    expect(sentAt('/send/preview').keep.witnesses).toBe(false);
+    expect(box().checked).toBe(false);
   });
 
   it('says the ends it was given, and the title it leaves with', async () => {

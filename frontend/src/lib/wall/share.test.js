@@ -65,6 +65,8 @@ describe('what a wall is sent as', () => {
     const ids = (sources) => keepsFor({ sources }).map((one) => one.id);
     expect(ids({ a: { type: 'bookmark' } })).not.toContain('witnesses');
     expect(ids({ a: { type: 'bookmark' }, b: { type: 'person' } })).toContain('witnesses');
+    // or in a statement of the case that is not here, whose teller the title may name
+    expect(keepsFor({ sources: {} }, true).map((one) => one.id)).toContain('witnesses');
     // asked or not, their names stay until they are let out
     expect(keptAtFirst()).toEqual({ identifiers: true, homes: true, notes: true, births: true, witnesses: true, sources: false });
   });
@@ -125,7 +127,7 @@ describe('bringing it in', () => {
     const steps = [];
     return {
       steps, day: 20_000, state: { caseId: 'c1', name: 'North', spec },
-      together: (_label, go) => go(),
+      together(_label, go) { return go(this); },
       act: async (_label, go) => { const done = await go({ walls: '/api/cases/c1/walls' }); steps.push(done); return done.value; },
       edit: async (_label, change) => change(spec),
     };

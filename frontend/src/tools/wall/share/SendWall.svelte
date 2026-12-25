@@ -24,6 +24,7 @@
   let sender = $state(lastSender());
   let word = $state('');
   let told = $state(null);
+  let heard = $state(false);
   let error = $state('');
   let saving = $state(false);
   let destination = $state(null);
@@ -31,7 +32,7 @@
   let others = $state(false);
 
   const formats = $derived(formatsFor(wall.state.scene));
-  const keeps = $derived(keepsFor(wall.state.scene));
+  const keeps = $derived(keepsFor(wall.state.scene, heard));
   const near = $derived(formats.filter((one) => !one.other || others || one.id === format));
   const at = $derived(`/api/cases/${encodeURIComponent(wall.state.caseId)}/walls/${encodeURIComponent(wall.state.name)}/send`);
   const body = $derived({ format, version, keep: { ...keep } });
@@ -46,7 +47,7 @@
     const mine = ++turn;
     // what was moved a moment ago is saved before it is listed
     wall.retrySave().catch(() => {}).then(() => api.post(path, asks)).then(
-      (answer) => { if (mine === turn) [told, error] = [answer, '']; },
+      (answer) => { if (mine === turn) [told, heard, error] = [answer, answer.heard, '']; },
       (e) => { if (mine === turn) [told, error] = [null, e.message]; },
     );
   });

@@ -29,10 +29,12 @@ export const KEEPS = Object.freeze([
   { id: 'sources', label: 'Names of the sources', hint: 'Also their addresses, their quotes and how each was worked out' },
 ]);
 
-export const keepsFor = (scene) => KEEPS.filter((one) => !one.cites || Object.values(scene?.sources ?? {}).some((source) => source.type === one.cites));
+/** The switches worth showing. `heard`: whether the case cites somebody, whose name a title may hold
+ * though nothing on this wall rests on them. */
+export const keepsFor = (scene, heard = false) => KEEPS.filter((one) => !one.cites || heard || Object.values(scene?.sources ?? {}).some((source) => source.type === one.cites));
 
 /** What no hiding finds, said wherever something can be hidden. */
-export const NOT_FOUND = 'A name or an address written on a photo, or spelled another way, is not found.';
+export const NOT_FOUND = 'A name or an address written on a photo, spelled another way or with another ending, is not found.';
 
 export const keptAtFirst = () => Object.fromEntries(KEEPS.map(({ id }) => [id, id !== 'sources']));
 
@@ -159,7 +161,7 @@ export const broughtIn = (name) => `Brought in ${name}`;
  * once the case holds them: what fails after that is only their place on the wall. */
 export async function bringIn(wall, file, answers, name, landed = () => {}) {
   const { sender, reading, matches } = answers;
-  return wall.together(broughtIn(name), async () => {
+  return wall.together(broughtIn(name), async (wall) => {
     const brought = await wall.act(broughtIn(name), async (at) => {
       const done = await api.post(`${at.walls}/bring`, sending(file, asked(answers)));
       landed(done);

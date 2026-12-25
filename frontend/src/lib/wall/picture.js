@@ -45,14 +45,18 @@ async function hiding(written, { caseId, cards, names, homes, ask }) {
   return written((text) => (text ? covered.get(String(text)) ?? HIDDEN : text), { places, ties, shared, photos });
 }
 
+/** A name where nothing of it is hidden, else nothing: its letters and the tint made from it tell it too. */
+const openly = (name, hide) => (hide(name) === name ? name : '');
+
 /** Under this height a unit's card has no room for who leads it, on screen as here. */
 const TALL = 80;
-/** Who leads a unit that day, as its card shows them: `{ name, label, role, type, path, picture }`. */
-function leaderOf({ facts, day, state }, id, names, hide, homes) {
-  const leader = state.scene.entities[heldAt(facts, 'led-by', id, day)?.target];
-  if (!leader) return null;
-  return { name: names ? leader.label : null, label: leader.label, role: hide(leader.attrs?.role ?? ''), type: leader.type, path: homes?.photos.has(leader.id) ? null : leader.picture ?? null, picture: null };
-}
+/** Who leads a unit that day. */
+const leaderAt = ({ facts, day, state }, id) => state.scene.entities[heldAt(facts, 'led-by', id, day)?.target] ?? null;
+/** Them as the unit's card shows them: `{ name, label, role, type, path, picture }`. */
+const asLeader = (leader, names, hide, homes) => ({
+  name: names ? hide(leader.label) : null, label: names ? openly(leader.label, hide) : '', role: hide(leader.attrs?.role ?? ''),
+  type: leader.type, path: homes?.photos.has(leader.id) ? null : leader.picture ?? null, picture: null,
+});
 
 /** What each card of the drawing says: `Map(id → …)`, as `pictureDraw.wallPage` reads it. `homes` is what of it would show one. */
 export function cardsOfDrawing(wall, drawing, { names = true, homes = null, hide = (text) => text } = {}) {
@@ -69,13 +73,15 @@ export function cardsOfDrawing(wall, drawing, { names = true, homes = null, hide
     if (homes?.places.has(box.id)) return [box.id, { name: null, label: '', under: '', type: entity.type, letters: '', icon: null, family: entityFamily(entity.type) ?? 'place', path: null, picture: null, sure: entity.status !== 'suggested' }];
     const end = entity.type === 'organization' ? endOf(facts, box.id, day) : null;
     const told = box.name ?? wall.nameOf(box.id);
-    const lead = spec.view === 'orbat' && !end && box.h >= TALL && spec.show?.level !== 'less' ? leaderOf(wall, box.id, names, hide, homes) : null;
-    const under = box.under && box.under !== lead?.label ? box.under : lead ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : box.under ?? (end ? `${end.words}${end.target ? ` ${wall.nameOf(end.target)}` : ''}` : box.kind === 'unit' ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : '');
+    const leader = spec.view === 'orbat' && !end && box.h >= TALL && spec.show?.level !== 'less' ? leaderAt(wall, box.id) : null;
+    const covered = !names && PRIVATE.has(entity.type);
+    const label = covered ? '' : openly(entity.label, hide);
+    const under = box.under && box.under !== leader?.label ? box.under : leader ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : box.under ?? (end ? `${end.words}${end.target ? ` ${wall.nameOf(end.target)}` : ''}` : box.kind === 'unit' ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : '');
     return [box.id, {
-      name: !names && PRIVATE.has(entity.type) ? null : hide(told), label: entity.label, under: homes?.shared.has(box.id) ? '' : hide(under), type: entity.type,
-      letters: isUnknown(entity) ? '?' : NAMED.has(entity.type) && hide(entity.label) === entity.label ? initials(entity.label) : '', icon: NAMED.has(entity.type) ? null : paths[entityIcon(entity)],
+      name: covered ? null : hide(told), label, under: homes?.shared.has(box.id) ? '' : hide(under), type: entity.type,
+      letters: isUnknown(entity) ? '?' : NAMED.has(entity.type) ? initials(label) : '', icon: NAMED.has(entity.type) ? null : paths[entityIcon(entity)],
       family: entityFamily(entity.type) ?? 'actor', path: homes?.photos.has(box.id) ? null : entity.picture ?? null, picture: null,
-      lead, side: sideOf(facts, spec, box.id, day), arm: entity.attrs?.arm ?? null, echelon: entity.attrs?.echelon ?? null,
+      lead: leader && asLeader(leader, names, hide, homes), side: sideOf(facts, spec, box.id, day), arm: entity.attrs?.arm ?? null, echelon: entity.attrs?.echelon ?? null,
       sure: entity.status !== 'suggested', gone: box.gone ?? Boolean(end), placed: entity.type === 'place' ? Boolean(entity.point) : undefined,
     }];
   }));

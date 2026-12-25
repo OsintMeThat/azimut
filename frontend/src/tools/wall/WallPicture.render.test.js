@@ -100,6 +100,6 @@ describe('the picture of a wall', () => {
     expect(document.body.textContent).not.toContain('is not found');
     box('Homes').click();
     await settle();
-    expect(document.querySelector('.how').textContent).toContain('A name or an address written on a photo, or spelled another way, is not found.');
+    expect(document.querySelector('.how').textContent).toContain('A name or an address written on a photo, spelled another way or with another ending, is not found.');
   });
 });
