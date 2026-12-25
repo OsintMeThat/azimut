@@ -214,19 +214,19 @@ def _kin(reader: Reader, person: str, ties: Ties) -> Iterable[str]:
 
 
 #: What a tie's own words call a brother or a sister (`lib/wall/familyTree.js` holds the same).
-SIBLINGS = frozenset("""
+SIBLINGS = frozenset(map(fold, """
   brother brothers sister sisters sibling siblings twin twins halfbrother halfsister
   frere freres soeur soeurs jumeau jumelle jumeaux demifrere demisoeur hermano hermana hermanos hermanas gemelo gemela
   bruder schwester geschwister zwilling halbbruder halbschwester fratello sorella fratelli gemello gemella irmao irma irmaos
-  brat siostra broer zus tweeling брат сестра братья сестры близнец сводный брати близнюк اخ اخت شقيق شقيقه توام אח אחות
-""".split())
-_BY_MARRIAGE = re.compile(r"in[- ]law|beau|belle|cunad|schwag|schwieger|cognat|cunhad|step|stief")
+  brat siostra broer zus tweeling брат сестра братья сестры близнец брати близнюк اخ اخت شقيق شقيقة شقيقه توام אח אחות
+""".split()))
+_BY_MARRIAGE = re.compile(r"in[- ]law|beau|belle|cunad|schwag|schwieger|cognat|cunhad|step|stief|сводн")
 
 
 def sibling_words(words: Any) -> bool:
     """Whether a tie's words say brother or sister, a half one included and one by marriage not."""
     said = re.sub(r"(half|demi)[- ]", r"\1", fold(words).replace("œ", "oe"))
-    return not _BY_MARRIAGE.search(said) and not SIBLINGS.isdisjoint(said.split())
+    return not _BY_MARRIAGE.search(said) and not SIBLINGS.isdisjoint(re.findall(r"[^\W\d_]+", said))
 
 
 def _sibling(tie: str, words: Any) -> bool:

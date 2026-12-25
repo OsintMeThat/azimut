@@ -209,11 +209,11 @@ def test_a_brother_is_told_by_the_same_words_as_in_the_browser():
     source = (FRONT / "familyTree.js").read_text(encoding="utf-8")
     listed = re.search(r"const SIBLINGS = new Set\(`(.*?)`", source, re.S)
     marriage = re.search(r"const BY_MARRIAGE = /(.*?)/;", source)
-    assert listed and set(listed.group(1).split()) == wallscene.SIBLINGS
+    assert listed and set(map(wallscene.fold, listed.group(1).split())) == wallscene.SIBLINGS
     assert marriage and marriage.group(1) == wallscene._BY_MARRIAGE.pattern
-    for words in ("brother of", "Half-sister of", "frère de", "sœur", "hermana de", "брат", "twin of"):
+    for words in ("brother of", "Half-sister of", "frère de", "sœur", "hermana de", "брат", "شقيقة", "twin of"):
         assert wallscene.sibling_words(words), words
-    for words in ("brother-in-law of", "beau-frère de", "cousin of", "accountant", "", None):
+    for words in ("brother-in-law of", "beau-frère de", "сводный брат", "cousin of", "accountant", "", None):
         assert not wallscene.sibling_words(words), words
 
 
