@@ -1176,7 +1176,8 @@ wall's own (`lib/wall/spec.js`).
   it says so and can be kept as a new one. Undo covers the facts and the layout alike.
 - **A wall is left whole.** What was changed is saved first; a wall that cannot be saved stays open
   with *Retry*, and the page or the case asks before it goes. An act of several steps stops at its
-  next one, says what it had filed, and its Undo takes that back.
+  next one, says what it had filed, and its Undo takes that back. What was typed on a card is
+  saved to its end first.
 - **An Undo the server could not answer waits** for another try; one the case refuses is taken off
   the list and said. A tie the case held already is never deleted by an Undo.
 - **A name entered leaves the field at once**, in Find or add and in every `+` box, so the next can
@@ -1303,7 +1304,8 @@ words it is refused with the words it has, to be changed, or the second one date
 
 **A search the case could not answer says so**, and Enter then files no second card of a
 name the case may hold. What is typed in a line while it is being saved stays, and is saved
-after it.
+after it, on the thing it was typed on, even when its card is shut, another is opened or the
+wall is left.
 
 **No day is filled in on Today.** On a past day the forms open on the day read. On Today the
 field is empty, with one press per likely day under it: the source's own, and *By today,
