@@ -1252,7 +1252,14 @@ thirty, Home and End its two ends.
 `tools/wall/card/`): a person, a unit, a thing, a place, a tie, a statement, or several
 cards at once. It reads at the wall's day and is edited where it is read: each field is
 saved as it is left, one step of Undo. A unit with no known leader or base says so in the
-place where the answer would stand, and the line is the button that gives it.
+place where the answer would stand, and the line is the button that gives it. *Unit under
+it* opens the box of the order of battle, where names are typed one after the other. Dates
+are written as the case knows them: 2012, never 1 Jan 2012. Every card and every tie ends
+with *Take off this wall*, then *Delete from the case*.
+
+**A box of the panel opens with the keyboard in it** and gives it back as it closes. Enter
+takes nothing nobody chose, and files a form from any of its fields. A form left for another
+card is there again on return, until it is filed or cancelled (`lib/wall/drafts.js`).
 
 **A card says what the case knows, not only what the wall shows.** A leader, a base, a home
 or a sighting with no card of its own is named all the same, with its sources, and in People
@@ -1266,9 +1273,15 @@ that nobody is known.
 **A tie opens in place under "How do we know?"**: how sure in one press, since when, why,
 and its sources with their picture, author, day and reliability. Two sources by the same
 hand are counted once and the line says so. What says otherwise stands under them with its
-own sources. *Add a source* cites something of the case or a pasted link; *Something says
-otherwise* files the opposing statement and the contradiction. A source opens where it
-lives: a proof in Geo Proof, a video in the viewer, a post on its card.
+own sources. *Add a source* cites something of the case, somebody who said it (*Told by Rosa
+Kemper*, counted as their own hand) or the page whose address is typed, and never offers the
+tie itself; *Something says otherwise* files the opposing statement and the contradiction. A
+source opens where it lives: a proof in Geo Proof, a video in the viewer, a post on its
+card. One said to be wrong with nothing behind it reads *Said to be wrong, no source yet*.
+
+**A tie opened from a card says first what it became**: *Somebody else since…*, *Another
+unit since…* or *Somewhere else since…*, which keeps the days of the one before. *Wrong
+name? Correct it* changes the name where it stands, its dates and sources kept.
 
 **Nobody is asked whether a tie is dated.** The case keeps a tie as a relation, which
 carries no date and no source, or as a statement, which carries both. The card shows one
@@ -1285,7 +1298,9 @@ the place.
 a person, *Based there*, *Has a site there* or *Seen there* for a unit. Seen there takes its
 day and says nothing of where they live. *No known home* and *No known base* are answers
 too, from a day. *Seen* lists the sightings, the last first, with the proofs that show them
-at a place and a day read in and filed nowhere.
+at a place and a day read in and filed nowhere. A place says *Where is it?* until it is
+located, in any form of coordinates the app reads or a map link, and what kind of place it
+is. Located, it counts in what is too far apart.
 
 **A second answer asks which it is**: *It changed* ends the first one the day before, *A
 source says otherwise* keeps both over the same days. A loss of the same model within a week
@@ -1293,9 +1308,11 @@ of one already counted asks *Already counted?*, and the same one only gains a so
 
 **Gaps** (`lib/wall/gaps.js`) lists in short sentences what disagrees, two sightings too far
 apart for the time between them, somebody unknown, a unit with no known leader or base, a
-count nobody dated and what has no source. Each opens the card it is about. It is a count of
-questions and never a score, and it waits while a hand moves through the days. It reads what
-the case knows, like the cards.
+count nobody dated and what has no source. Each opens the card it is about. The button
+counts only what is to be settled, answers that disagree and sightings too far apart, *2 to
+settle*, and says *To check* when there is nothing. The list opens under the bar with those
+first and the rest folded by kind, each with its count, and it waits while a hand moves
+through the days. It reads what the case knows, like the cards.
 
 **Two sightings too far apart** stand side by side with their sources: *Twelve minutes and
 36 km apart*, whether the places are on the wall or not, and *Put both places on the wall*
@@ -1308,7 +1325,9 @@ title, the day read, a legend of what is drawn and the Azimut mark. A theory kee
 stands, one dropped struck through. *Names of people* and *Faces* are hidden in the file
 itself: a bar in place of the name wherever it is written, ties and notes included, and the
 photo blurred before it is written. The file's name says the view, the day and what is
-hidden, so that a page to publish never writes over the one that is kept.
+hidden, so that a page to publish never writes over the one that is kept. *Homes* is ticked
+with *Names of people* and can be ticked alone: it takes out where somebody lives, its name,
+position, photo and the words of the tie, wherever they are written.
 
 **Geo Proof says who or what is seen** (`tools/proof/ProofSeen.svelte`), under the date in
 the Proof tab. A person or a unit is a name. A vehicle or a model also takes whose it is,
