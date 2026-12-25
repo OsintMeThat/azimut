@@ -1,6 +1,6 @@
 /**
  * What the wall does not know at the day read: what disagrees, two sightings too far apart, a
- * count nobody dated, a unit with no known leader or base, somebody nobody named, a tie that says
+ * unit that ends up under itself, a count nobody dated, a unit with no known leader or base, somebody nobody named, a tie that says
  * nothing of where it comes from.
  *
  * Short sentences, each naming the card to open, in the order they are worth looking at.
@@ -17,6 +17,7 @@ import { sentence } from './words.js';
 export const GAP_KINDS = Object.freeze([
   { kind: 'disputed', label: 'Two answers', settle: true },
   { kind: 'apart', label: 'Too far apart', settle: true },
+  { kind: 'ring', label: 'Under itself', settle: true },
   { kind: 'undated', label: 'Counts with no date' },
   { kind: 'unknown', label: 'No known leader or base' },
   { kind: 'unnamed', label: 'Somebody unknown' },
@@ -97,6 +98,23 @@ export function gapsOf(facts, day, { told = [], on = () => true, whole = true } 
     const pick = { kind: 'statement', id: claim.id };
     if (!claim.when) found.undated.push({ text, pick });
     if (!claim.cites?.length) found.source.push({ text, pick });
+  }
+
+  // who is part of whom, followed up: a unit met again is under itself, and each ring is said once
+  const over = new Map(held.filter((one) => one.states === 'part-of' && one.target).map((one) => [one.subject, one]));
+  const walked = new Set();
+  for (const start of over.keys()) {
+    const path = [];
+    for (let id = start; over.has(id) && !walked.has(id); id = over.get(id).target) {
+      walked.add(id);
+      path.push(id);
+    }
+    const first = path.indexOf(over.get(path.at(-1))?.target);
+    if (first < 0) continue;
+    const ring = path.slice(first);
+    const through = ring.slice(1).map(name);
+    const text = through.length ? `${name(ring[0])} ends up under itself, through ${through.join(' and ')}` : `${name(ring[0])} is said to be part of itself`;
+    found.ring.push({ text, pick: pickOf(over.get(ring[0])) });
   }
 
   const above = new Set();

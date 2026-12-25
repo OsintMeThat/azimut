@@ -95,7 +95,7 @@ describe('the bar', () => {
     expect(marks[1].x).toBeGreaterThan(300);
   });
 
-  it.each([['2026-03-01', '2026-03-12', 900, '1 Mar'], ['2026-01-10', '2026-12-20', 900, 'Feb'], ['2024-11-01', '2026-12-20', 900, '2025'], ['1920-01-01', '2026-12-20', 900, '1930']])('writes under it what fits, from %s to %s', (from, to, width, label) => {
+  it.each([['2026-03-01', '2026-03-12', 900, '1 Mar'], ['2026-01-10', '2026-12-20', 900, 'Feb'], ['2024-11-01', '2026-12-20', 900, '2025'], ['1920-01-01', '2026-12-20', 900, '1930'], ['0040-01-01', '0090-12-20', 900, '50']])('writes under it what fits, from %s to %s', (from, to, width, label) => {
     const span = { from: day(from), to: day(to) };
     const ticks = ticksOf(span, width);
     expect(ticks.map((tick) => tick.label)).toContain(label);

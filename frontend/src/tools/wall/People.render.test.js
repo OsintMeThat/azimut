@@ -16,6 +16,7 @@ function shut(test) {
 const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
   if (held.gate?.test(method, path)) await held.gate.wait;
+  if (held.down?.test(path)) throw new Error('No answer.');
   if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
@@ -766,6 +767,33 @@ describe('find or add', () => {
     await settle();
     expect(picked).toEqual([]);
     expect(uiState.toasts.map((one) => one.message)).toEqual(['Not added: Ilse Corvane.']);
+  });
+
+  it('says the case could not be searched, and asks again before a name is filed as new', async () => {
+    uiState.toasts = [];
+    held.entities = { a1: person('a1', 'Ilse Corvane') };
+    const picked = [];
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization'], onpick: async (row) => picked.push(`${row.kind} ${row.label ?? row.entity.label}`) } });
+    await settle();
+    const field = document.querySelector('input');
+    const look = async () => {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((done) => setTimeout(done, 200));
+      await settle();
+    };
+    held.down = /catalog/;
+    field.value = 'Ilse Corvane';
+    await look();
+    expect(document.querySelector('.offers').textContent).toContain('The case could not be searched.');
+    press('Enter', {}, field);
+    await settle();
+    expect(picked).toEqual([]);
+    expect(field.value).toBe('Ilse Corvane');
+    expect(uiState.toasts.map((one) => one.message)).toEqual(['No answer.']);
+    held.down = null;
+    press('Enter', {}, field);
+    await settle();
+    expect(picked).toEqual(['case Ilse Corvane']);
   });
 
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {

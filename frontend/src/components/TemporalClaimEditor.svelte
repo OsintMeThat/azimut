@@ -1,5 +1,6 @@
 <script>
   /** One editor for creating or revising a Temporal Claim from Time or Timeline. */
+  import { untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import {
     loadRelationTypes, relationQualifier, statementChoices, statementKind, statementReading, statementType,
@@ -54,8 +55,9 @@
   /** What the tie is in its own words: the new name, a kind of place, *accountant*. */
   let value = $state('');
   let ends = $state(false);
-  let count = $state('');
-  let condition = $state('');
+  // What the entry line read shows in the fields a tie of that kind has.
+  let count = $state(untrack(() => initialFacts?.count ?? ''));
+  let condition = $state(untrack(() => initialFacts?.condition ?? ''));
   let tying = $state(false);
   let loading = $state(false);
   let saving = $state(false);
@@ -84,7 +86,16 @@
     return one ? 'Leave it empty when there is none from that day' : tie.hint;
   });
 
-  const counted = () => (states === 'equipped-with' && Number(count) >= 1 ? Math.floor(Number(count)) : null);
+  /** The field holds something that is no number, which it answers as nothing at all. */
+  let noNumber = $state(false);
+  const wrongCount = $derived(states === 'equipped-with' && (noNumber || ((count ?? '') !== '' && !(Number.isInteger(Number(count)) && Number(count) >= 1))));
+  const counted = () => (states === 'equipped-with' && count ? Number(count) : null);
+  /** What the entry line read and no field of the form shows. */
+  const carried = $derived(item ? [] : [
+    initialFacts?.count != null && states !== 'equipped-with' ? `${initialFacts.count} counted` : '',
+    initialFacts?.condition && states !== 'equipped-with' && states !== 'ended' ? initialFacts.condition : '',
+    ...initialCreate.map((entry) => `${entry.label} (new)`),
+  ].filter(Boolean));
 
   function choose(key) {
     const choice = statable.find((entry) => entry.key === key);
@@ -92,7 +103,7 @@
     if (!choice && !statement.trim()) statement = reads;
     states = choice?.states ?? '';
     value = choice?.value ?? '';
-    condition = '';
+    condition = (!item && initialFacts?.condition) || '';
     ends = false;
     joins = [];
   }
@@ -168,7 +179,7 @@
 
   async function save() {
     const text = statement.trim();
-    if (!(text || reads) || !whenValid || saving) return;
+    if (!(text || reads) || !whenValid || wrongCount || saving) return;
     saving = true;
     const body = {
       // None for a tie: the server writes it from what the claim states.
@@ -197,7 +208,8 @@
       body.ends = (tie?.stopped && ends) || null;
       // a count and a state are of what it said before: they leave with it
       if (states === 'equipped-with' || item) body.count = counted();
-      if (states === 'equipped-with' || states === 'ended') body.condition = condition || null;
+      if (states === 'equipped-with') body.condition = condition || null;
+      else if (states === 'ended') body.condition = condition === 'destroyed' ? condition : null;
       else if (item) body.condition = null;
     }
     try {
@@ -268,16 +280,7 @@
     <small class="help">{CONFIDENCE_HELP[confidence]}</small>
   </div>
 
-  {#if !item && (initialFacts?.count != null || initialFacts?.condition || initialCreate.length)}
-    <p class="carried">
-      Filed with it:
-      {[
-        initialFacts?.count != null ? `${initialFacts.count} counted` : '',
-        initialFacts?.condition ? initialFacts.condition : '',
-        ...initialCreate.map((entry) => `${entry.label} (new)`),
-      ].filter(Boolean).join(' · ')}
-    </p>
-  {/if}
+  {#if carried.length}<p class="carried">Filed with it: {carried.join(' · ')}</p>{/if}
 
   <section class="connections">
     <TemporalTargetPicker
@@ -336,7 +339,9 @@
           <div class="two-cols">
             <label>
               <span class="modal-label">How many</span>
-              <input class="input" type="number" min="1" step="1" placeholder="Seen, not counted" bind:value={count} />
+              <input class="input" type="number" min="1" step="1" placeholder="Seen, not counted" bind:value={count}
+                oninput={(event) => (noNumber = Boolean(event.currentTarget.validity?.badInput))} aria-invalid={wrongCount || undefined} />
+              {#if wrongCount}<small class="help" role="alert">How many is a whole number, or nothing.</small>{/if}
             </label>
             <label>
               <span class="modal-label">Condition</span>
@@ -382,7 +387,7 @@
 
   <div class="actions">
     <button class="btn btn-ghost" onclick={oncancel}>Cancel</button>
-    <button class="btn btn-primary" disabled={!(statement.trim() || reads) || !whenValid || saving || loading} onclick={save}>
+    <button class="btn btn-primary" disabled={!(statement.trim() || reads) || !whenValid || wrongCount || saving || loading} onclick={save}>
       {saving ? 'Saving…' : item ? 'Update claim' : 'Add event'}
     </button>
   </div>

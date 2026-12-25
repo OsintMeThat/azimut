@@ -219,6 +219,7 @@ describe('the family through the years', () => {
   });
 
   it('reads a date with parts of it missing', () => {
+    expect(rangeOf('0050')).toEqual({ from: day('0050-01-01'), to: day('0050-12-31') });
     expect(rangeOf('1951')).toEqual({ from: day('1951-01-01'), to: day('1951-12-31') });
     expect(rangeOf('1952-02~')).toEqual({ from: day('1952-02-01'), to: day('1952-02-29') });
     expect(rangeOf('1951-03-04')).toEqual({ from: day('1951-03-04'), to: day('1951-03-04') });

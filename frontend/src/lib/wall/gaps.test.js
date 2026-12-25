@@ -35,7 +35,20 @@ describe('what the wall does not know', () => {
   });
 
   it('asks to settle only what disagrees, and puts it first', () => {
-    expect(GAP_KINDS.map(({ kind, settle = false }) => [kind, settle])).toEqual([['disputed', true], ['apart', true], ['undated', false], ['unknown', false], ['unnamed', false], ['source', false]]);
+    expect(GAP_KINDS.map(({ kind, settle = false }) => [kind, settle])).toEqual([['disputed', true], ['apart', true], ['ring', true], ['undated', false], ['unknown', false], ['unnamed', false], ['source', false]]);
+  });
+
+  it('says once that units end up under themselves, on the days they do', () => {
+    const rows = (when) => scene({
+      entities: Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => org(id, id.toUpperCase()))),
+      links: [{ id: 'l1', type: 'part-of', from: 'a', to: 'b', status: 'confirmed' }, { id: 'l2', type: 'part-of', from: 'd', to: 'a', status: 'confirmed' }],
+      statements: [claim('s1', 'part-of', 'b', { joins: 'c', when: { start: '2026-01-01' } }), claim('s2', 'part-of', 'c', { joins: 'a', when: { start: when } })],
+    });
+    const gaps = gapsOf(readFacts(rows('2026-02-01')), DAY).filter((gap) => gap.kind === 'ring');
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0].text).toMatch(/^([ABC]) ends up under itself, through [ABC] and [ABC]$/);
+    expect(gaps[0].pick.id).toMatch(/^(l1|s1|s2)$/);
+    expect(texts(gapsOf(readFacts(rows('2026-04-01')), DAY), 'ring')).toEqual([]);
   });
 
   it('lists a count nobody dated and what rests on nothing', () => {

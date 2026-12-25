@@ -233,5 +233,6 @@ describe('days in words', () => {
     expect(spanOf('2026')).toEqual([at('2026-01-01'), at('2026-12-31')]);
     expect(spanOf('2026-03-14/2026-05')).toEqual([at('2026-03-14'), at('2026-05-31')]);
     expect(spanOf('')).toBe(null);
+    expect(spanOf('0050')).toEqual([at('0050-01-01'), at('0050-12-31')]);
   });
 });

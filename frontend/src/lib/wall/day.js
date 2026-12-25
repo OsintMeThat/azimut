@@ -36,15 +36,17 @@
 
 const DAY_MS = 86400000;
 
+/** A day of the calendar as a number, the month from 0 and running over as `Date` has it. `Date.UTC` takes a year under 100 for one of the 1900s. */
+export const dayAt = (year, month, date = 1) => Math.round(new Date(0).setUTCFullYear(year, month, date) / DAY_MS);
+
 /** A `YYYY-MM-DD` day as a number, null for anything else, a day no calendar has included. */
 export function dayOf(iso) {
   const at = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''));
   if (!at) return null;
   const [year, month, date] = at.slice(1).map(Number);
-  // `Date.UTC` takes a year under 100 for one of the 1900s
-  const time = new Date(0).setUTCFullYear(year, month - 1, date);
-  const read = new Date(time);
-  return year && read.getUTCMonth() === month - 1 && read.getUTCDate() === date ? Math.round(time / DAY_MS) : null;
+  const day = dayAt(year, month - 1, date);
+  const read = new Date(day * DAY_MS);
+  return year && read.getUTCMonth() === month - 1 && read.getUTCDate() === date ? day : null;
 }
 
 /** A day number as `YYYY-MM-DD`. */

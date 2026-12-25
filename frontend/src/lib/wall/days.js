@@ -6,7 +6,7 @@
  * people of a family with their births and deaths. A wall with nothing dated has no change, and
  * then no bar.
  */
-import { heldAt, historyOf, isoOf, nameAt, STATES, turnsOf } from './day.js';
+import { dayAt, heldAt, historyOf, isoOf, nameAt, STATES, turnsOf } from './day.js';
 import { formatTemporalValue } from '../timeline.js';
 import { dayText, isCoarse } from './cardFacts.js';
 import { readKin } from './family.js';
@@ -154,7 +154,6 @@ export function marksOf(changes, { from, to }, width, gap = 16) {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const utc = (year, month, day = 1) => Math.round(Date.UTC(year, month, day) / 86400000);
 
 /** What is written under the bar, as close as it reads: `[{ day, label, strong }]`, `strong` for a year among months. */
 export function ticksOf({ from, to }, width, least = 58) {
@@ -173,14 +172,14 @@ export function ticksOf({ from, to }, width, least = 58) {
   }
   const months = [1, 2, 3, 6].find((step) => step * 30 * perDay >= least);
   if (months) {
-    for (let i = month - (month % months); utc(year, i) <= to; i += months) {
-      const at = new Date(Date.UTC(year, i));
-      put(utc(year, i), at.getUTCMonth() ? MONTHS[at.getUTCMonth()] : String(at.getUTCFullYear()), !at.getUTCMonth());
+    for (let i = month - (month % months); dayAt(year, i) <= to; i += months) {
+      const at = new Date(dayAt(year, i) * 86400000);
+      put(dayAt(year, i), at.getUTCMonth() ? MONTHS[at.getUTCMonth()] : String(at.getUTCFullYear()), !at.getUTCMonth());
     }
     return out;
   }
   const years = [1, 2, 5, 10, 20, 50, 100].find((step) => step * 365 * perDay >= least) ?? 200;
-  for (let at = Math.ceil(year / years) * years; utc(at, 0) <= to; at += years) put(utc(at, 0), String(at));
+  for (let at = Math.ceil(year / years) * years; dayAt(at, 0) <= to; at += years) put(dayAt(at, 0), String(at));
   return out;
 }
 

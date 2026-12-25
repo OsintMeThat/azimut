@@ -49,6 +49,8 @@
   /** The row Enter takes: the first once something is typed, none before, so that a stray Enter adds nobody. */
   let active = $state(untrack(() => (initial.trim() ? 0 : -1)));
   let found = $state.raw([]);
+  /** The case could not be asked what it holds. */
+  let failed = $state(false);
   let onWall = $state.raw([]);
   /** The names entered and not filed yet, the one on its way first. */
   let waiting = $state.raw([]);
@@ -92,20 +94,16 @@
   /** At a point of the wall it is what is typed in next, whatever held the keyboard. */
   const holds = (node) => (floating ? undefined : holdsKeys(node));
 
-  /** What the case holds by a name and the wall does not. None when it cannot be asked: a new card can still be made. */
+  /** What the case holds by a name and the wall does not. Throws when it cannot be asked: a name it may hold is not filed as new unsaid. */
   async function search(term) {
     if (!caseId || term.includes('\n')) return [];
     const types = takes.filter((type) => type !== 'note' || term);
-    try {
-      const page = await api.get(buildCatalogQuery(caseId, { types, query: term || undefined, limit: 40, order: term ? undefined : '-created', previews: true }));
-      const held = new Set(onWall.map((entity) => entity.id));
-      const rest = (page.items ?? []).filter((entity) => !held.has(entity.id));
-      // with nothing typed, who comes before what: people and units, then what is theirs, then files
-      if (!term) rest.sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type));
-      return rest.slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
-    } catch {
-      return [];
-    }
+    const page = await api.get(buildCatalogQuery(caseId, { types, query: term || undefined, limit: 40, order: term ? undefined : '-created', previews: true }));
+    const held = new Set(onWall.map((entity) => entity.id));
+    const rest = (page.items ?? []).filter((entity) => !held.has(entity.id));
+    // with nothing typed, who comes before what: people and units, then what is theirs, then files
+    if (!term) rest.sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type));
+    return rest.slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
   }
   /** The same for what is typed now, `delay` after the last letter. */
   async function look(delay = 0) {
@@ -113,8 +111,9 @@
     const term = query.trim();
     await new Promise((done) => setTimeout(done, delay));
     if (turn !== seq) return;
-    const answer = await search(term);
-    if (turn === seq) [found, foundFor] = [answer, term];
+    const answer = await search(term).catch(() => null);
+    // not asked, Enter asks again before it files (`foundFor`)
+    if (turn === seq) [found, foundFor, failed] = [answer ?? [], answer && term, !answer];
   }
 
   function start() {
@@ -166,13 +165,14 @@
         if (row) await onpick(row);
       } catch (error) {
         toast(error.message, 'danger');
+        row = null;
       } finally {
         filing = false;
         waiting = waiting.slice(1);
       }
       if (gone) return;
       if (!row) {
-        // nothing it could be: it is given back, unless the next name is there by now
+        // nothing it could be, or refused: it is given back, unless the next name is there by now
         if (query || waiting.length) notAdded([words]);
         else query = words;
       }
@@ -276,6 +276,7 @@
     <div class="offers" id="{id}-list" role="listbox" aria-label={label}>
       {#if floating && !query.trim()}<p class="hint" role="presentation">Type a name: a person, a unit, an account, a plate, coordinates…</p>{/if}
       {#if why}<p class="hint" role="status">{why}</p>{/if}
+      {#if failed}<p class="hint" role="status">The case could not be searched. It may hold this name already.</p>{/if}
       {#each rows as row, i (row.key)}
         {#if heads[i]}<div class="head" role="presentation">{heads[i]}</div>{/if}
         {#if row.kind === 'here' || row.kind === 'case'}

@@ -185,6 +185,24 @@ describe('the claim form', () => {
     expect(post.mock.calls[2][1]).toMatchObject({ statement: 'Three lost', states: 'equipped-with', count: 3, condition: 'destroyed' });
   });
 
+  it('shows the count the entry line read in the field of the tie, and holds a half back', async () => {
+    await show({ subject: UNIT, initialFacts: { count: 3, condition: 'destroyed' } });
+    expect(target.querySelector('.carried').textContent).toContain('3 counted · destroyed');
+    button('Date a tie').click();
+    await settle();
+    await choose(target.querySelector('.tie select'), 'equipped-with');
+    expect(target.querySelector('.carried')).toBe(null);
+    const count = target.querySelector('.tie input[type="number"]');
+    expect(count.value).toBe('3');
+    await write(target.querySelector('#temporal-statement'), 'Some lost');
+    await write(count, '2.5');
+    expect(target.querySelector('.tie [role="alert"]').textContent).toBe('How many is a whole number, or nothing.');
+    expect(button('Add event').disabled).toBe(true);
+    await write(count, '2');
+    await save('Add event');
+    expect(post.mock.lastCall[1]).toMatchObject({ states: 'equipped-with', count: 2, condition: 'destroyed' });
+  });
+
   it('takes the count and the state away with the tie they were of', async () => {
     const link = (type, entity) => ({ direction: 'out', link: { type }, entity });
     chain = {

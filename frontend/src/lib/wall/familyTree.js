@@ -11,7 +11,7 @@
  * a brother or a sister stands beside the other: under the parents of that one when they are
  * known, else under parents nobody knows (`ghost`), of which nothing is filed.
  */
-import { dayOf, heldAll } from './day.js';
+import { dayAt, dayOf, heldAll } from './day.js';
 import { fold } from './echelon.js';
 
 const pairOf = (a, b) => (a < b ? `${a} ${b}` : `${b} ${a}`);
@@ -23,7 +23,7 @@ export function rangeOf(raw) {
   const [first, last] = [read(ends[0]), read(ends.at(-1))];
   if (!first || !last) return null;
   const from = dayOf(`${first[1]}-${first[2] ?? '01'}-${first[3] ?? '01'}`);
-  const to = last[3] ? dayOf(last[0]) : Math.round(Date.UTC(Number(last[1]), last[2] ? Number(last[2]) : 12, 0) / 86400000);
+  const to = last[3] ? dayOf(last[0]) : dayAt(Number(last[1]), last[2] ? Number(last[2]) : 12, 0);
   return { from, to };
 }
 const born = (entity) => rangeOf(entity?.attrs?.born)?.from ?? null;

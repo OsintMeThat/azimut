@@ -9,7 +9,7 @@ describe('temporal Claim editor', () => {
     expect(editor).toContain("import TemporalInput from './TemporalInput.svelte'");
     expect(editor).toContain('<TemporalInput\n    id="temporal-when"');
     expect(editor).toContain('onvaliditychange={(reading) => (whenValid = reading.valid)}');
-    expect(editor).toContain('!whenValid || saving || loading');
+    expect(editor).toContain('!whenValid || wrongCount || saving || loading');
     expect(editor).toContain("api.post(`/api/cases/${caseId}/timeline/claims`, body)");
     expect(editor).toContain("api.patch(`/api/cases/${caseId}/timeline/claims/${item.owner_id}`, body)");
   });

@@ -7,7 +7,7 @@
  * writes: `lib/wall/cardActs.js` does.
  */
 import { formatTemporalValue } from '../timeline.js';
-import { dayOf, heldAll, heldAt, historyOf, isoOf, placesAt, sightingsOf, STATES, sureness } from './day.js';
+import { dayAt, dayOf, heldAll, heldAt, historyOf, isoOf, placesAt, sightingsOf, STATES, sureness } from './day.js';
 
 /** How sure, on both of the case's scales: a tie takes the number, a statement the word. */
 export const LEVELS = Object.freeze([
@@ -418,8 +418,7 @@ export function spanOf(raw) {
   if (!raw) return null;
   const [first, last = first] = raw.replace(/[~?%]/g, '').split('/');
   const [year, month] = [Number(last.slice(0, 4)), Number(last.slice(5, 7)) || 12];
-  const end = last.length >= 10 ? last : new Date(Date.UTC(year, month, 0)).toISOString();
-  return [dayOf(`${first}-01-01`.slice(0, 10)), dayOf(end)];
+  return [dayOf(`${first}-01-01`.slice(0, 10)), last.length >= 10 ? dayOf(last) : dayAt(year, month, 0)];
 }
 /** Whether a stored date says a month or a year and no day. */
 export const isCoarse = (raw) => /^\d{4}(-\d{2})?[~?%]?$/.test(String(raw ?? ''));

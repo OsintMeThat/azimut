@@ -1298,13 +1298,19 @@ name? Correct it* changes the name where it stands, its dates and sources kept.
 **Nobody is asked whether a tie is dated.** The case keeps a tie as a relation, which
 carries no date and no source, or as a statement, which carries both. The card shows one
 form for both, and the first date or source files the statement in the relation's place
-(`lib/wall/cardActs.js`).
+(`lib/wall/cardActs.js`). Two cards hold one undated tie of a kind: said again in other
+words it is refused with the words it has, to be changed, or the second one dated.
+
+**A search the case could not answer says so**, and Enter then files no second card of a
+name the case may hold. What is typed in a line while it is being saved stays, and is saved
+after it.
 
 **No day is filled in on Today.** On a past day the forms open on the day read. On Today the
 field is empty, with one press per likely day under it: the source's own, and *By today,
 start not known*. *Since*, *Until* and *Some time in* say what is known, and the sentence
-that will be read stands under the field. An hour somebody was seen is read on the clock of
-the place.
+that will be read stands under the field. A date that cannot be read, or a count that is no
+whole number, holds its form back, button and Enter alike. An hour somebody was seen is read
+on the clock of the place.
 
 **A place always asks what it is to them**: *Lives there*, *Works there* or *Seen there* for
 a person, *Based there*, *Has a site there* or *Seen there* for a unit. Seen there takes its
@@ -1319,9 +1325,9 @@ source says otherwise* keeps both over the same days. A loss of the same model w
 of one already counted asks *Already counted?*, and the same one only gains a source.
 
 **Gaps** (`lib/wall/gaps.js`) lists in short sentences what disagrees, two sightings too far
-apart for the time between them, somebody unknown, a unit with no known leader or base, a
-count nobody dated and what has no source. Each opens the card it is about. The button
-counts only what is to be settled, answers that disagree and sightings too far apart, *2 to
+apart for the time between them, units that end up under themselves, somebody unknown, a unit
+with no known leader or base, a count nobody dated and what has no source. Each opens the
+card it is about. The button counts only what is to be settled, the first three, *2 to
 settle*, and says *To check* when there is nothing. The list opens under the bar with those
 first and the rest folded by kind, each with its count, and it waits while a hand moves
 through the days. It reads what the case knows, like the cards.
@@ -1339,7 +1345,12 @@ itself: a bar in place of the name wherever it is written, ties and notes includ
 photo blurred before it is written. The file's name says the view, the day and what is
 hidden, so that a page to publish never writes over the one that is kept. *Homes* is ticked
 with *Names of people* and can be ticked alone: it takes out where somebody lives, its name,
-position, photo and the words of the tie, wherever they are written.
+position, photo and the words of the tie, wherever they are written, and the photos cut from
+one of its own or cited by a sighting there. What is hidden is decided by the server
+(`engine/wallhidden.py`), for the picture and for a sent wall alike, and names cover
+everybody in the case under every name they are held by. Nothing can be saved, copied or put
+in a note while the page is being drawn again. The dialog says that a name or an address
+written on a photo, or spelled another way, is not found.
 
 **Geo Proof says who or what is seen** (`tools/proof/ProofSeen.svelte`), under the date in
 the Proof tab. A person or a unit is a name. A vehicle or a model also takes whose it is,
@@ -1359,7 +1370,8 @@ and *People and ties* are tables, shown as they will be written; GEDCOM and Foll
 sit under *For other programs*, each saying what it loses. Under *Keep to yourself*, phones,
 plates and accounts, homes, private notes and the birth dates of the living stay unless let
 out, since a file that has left cannot be called back, and so does any quote, name or photo
-found to give one away; the names of the sources are the one switch that starts off.
+found to give one away; the names of the sources are the one switch that starts off. The day
+a *parent of* was said stays with the birth date of a living child.
 
 Whoever told a statement is *Witness 1* in the file, by a switch of its own that shows when
 somebody did, and a quote naming them stays. The names of groups stay with the private
@@ -1368,16 +1380,21 @@ with the day it ended, nobody named, and *Inside* counts them; in *Units* that c
 blank.
 
 **Bring in** compares a file with the case before any of it enters. A table first has its
-columns said. A list is pasted instead of a file: its text and how it is read stand side by
+columns said, and *Dates read as* when no date tells whether the day or the month comes
+first. A number that is part of a model's name is no count. A list is pasted instead of a file: its text and how it is read stand side by
 side, then it is compared like a table. What is under a unit belongs to it; somebody under
 somebody is their child on the Family tree only. Then, in order: *Is it the same?*, a
 doubtful match with its reason, answered in one press or by finding the right one; *They
 disagree*, yours beside theirs with date, certainty and source, or both kept as two
 statements that contradict each other (a birth keeps one, the other goes in the note); what
-is new, ticked; what the case has and the file completes; what it already holds, folded.
+is new, ticked; what the case has and the file completes; what it already holds, folded. What the file rules
+out is a disagreement only where the case holds that same tie, and what the case ruled out
+comes unticked.
 Nothing can be brought in while a line is to be decided. It lands on this wall, beside what
 is there, or on a new one, everything citing the sender as its source, and one Undo takes
-all of it back. An Undo or Redo that takes a moment says what it is doing.
+all of it back. An Undo or Redo that takes a moment says what it is doing. What cannot be
+written after the facts, a picture on a full disk, is counted, and the same Undo takes the
+rest back.
 
 ### The same ties in the other tabs
 
@@ -1385,7 +1402,9 @@ all of it back. An Undo or Redo that takes a moment says what it is doing.
 opens one menu of what a claim may state, *lives at*, *works at* and *was seen at* among
 them, then asks for the other end, the tie's own words where it takes some, and *It stopped
 that day*. Left empty, the sentence writes itself and follows a corrected name; a typed one
-stays as typed, until it is emptied.
+stays as typed, until it is emptied. Deleting a place takes the sightings made there with it,
+as it takes who was based there, and a statement back from the Trash is worded with the
+names its two ends have today.
 
 Details shows the tie under **States**, with *Change*, a cross and *Untie*. On the Graph the
 claims of one pair are one line between the two, never extra nodes: its panel lists each
