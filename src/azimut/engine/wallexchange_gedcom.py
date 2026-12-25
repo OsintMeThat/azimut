@@ -30,7 +30,7 @@ from .. import __version__
 from . import links as link_engine
 from .temporal import parse_temporal
 from .wallexchange import RATED, ExchangeError, Parcel, line, temporal, text, web
-from .wallexchange_keep import HOME
+from .wallhidden import HOME
 from .wallexchange_table import state
 
 MAX_FILE_BYTES = 40 * 1024 * 1024

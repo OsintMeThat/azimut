@@ -4,6 +4,7 @@ comparison made before anything is written, and the one press that takes it back
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -17,8 +18,9 @@ from PIL import Image
 from azimut.engine import wallday, wallexchange, wallexchange_file, wallscene
 from azimut.engine import wallexchange_compare as compare
 from azimut.engine.wallexchange import ExchangeError, Parcel
-from azimut.engine.wallexchange_keep import Keep, Withheld
+from azimut.engine.wallexchange_keep import Keep
 from azimut.engine.wallexchange_land import land
+from azimut.engine.wallhidden import Traces
 from azimut.workspace import Case
 
 
@@ -571,8 +573,97 @@ def test_a_unit_s_base_is_no_home_and_a_person_s_is_unless_said_otherwise(north)
     ("Lost 12 of its 40 vehicles, 300 men", False), ("The 41st, the 12th and the 3rd", False), ("48.30, 11.70", False),
 ])
 def test_what_is_written_like_a_number_is_one_known_here_or_not(words, gives):
-    assert Withheld(numbers=True).tells(words) is gives
-    assert not Withheld().tells(words)
+    assert Traces(numbers=True).tells(words) is gives
+    assert not Traces().tells(words)
+
+
+#: What `secret` keeps back, as somebody reading the file would look for it.
+KEPT = ("marn", "ivo", "dunmere", "2019", "1990", "elm", "low road", "0770", "٠٧٧٠", "ab123cd", "ab-123", "ab 123", "rosak", "48.12", "11.54",
+        "48°", "family house", "front door")
+
+
+@pytest.fixture
+def secret(client):
+    """A wall whose title, names, fields, ties and quotes all say something that stays home."""
+    desk = Desk(client, "Secret desk")
+    desk.add("person", "Ivo Marn", aliases="Kestrel")  # told it, and has no card
+    desk.say("named", "Ivo Marn", value="Ivo Dunmere", when="2024")
+    desk.add("person", "Rosa Kemper", born="1990-05-12", role="Driver for Ivo Marn", aliases="Friend of Marn", notes="Ring ٠٧٧٠ ١٢٣ ٤٥٦٧")
+    desk.add("person", "Milo Kemper")
+    desk.add("organization", "9th Company", aliases="Told by I. Dunmere")
+    desk.add("organization", "1st Battalion")
+    desk.add("place", "12 Elm Street, Merrow", lat=48.12345, lon=11.54321)
+    desk.add("place", "Depot", lat=48.5, lon=11.9)
+    desk.add("structure", "Family house", kind="house", address="3 Low Road, Merrow")
+    desk.add("phone", "0770 123 4567")
+    desk.add("vehicle", "White van", plate="AB-123-CD")
+    desk.add("account", "@rosak", platform="Telegram", url="https://t.me/rosak")
+    desk.tie("Rosa Kemper", "based-at", "12 Elm Street, Merrow", nature="home")
+    desk.tie("Rosa Kemper", "owns", "Family house")
+    desk.tie("Rosa Kemper", "uses", "White van", nature="AB 123 CD, as Marn wrote")
+    desk.tie("Rosa Kemper", "associated-with", "Milo Kemper", nature="Both at Low Road")
+    quotes = ["Marn saw her", "Kestrel, by phone", "Dunmere told me", "٠٧٧٠١٢٣٤٥٦٧", "at 48°07'24.4\"N 11°32'35.6\"E", "?lat=48.12345&lon=11.54321", "!3d48.12345!4d11.54321"]
+    for day, quote in enumerate(quotes, 1):
+        desk.say("member-of", "Rosa Kemper", joins="9th Company", when=f"2026-01-{day:02d}", cites=["Ivo Marn"], verbatim=quote)
+    desk.say("parent-of", "Rosa Kemper", joins="Milo Kemper", when="2019-07-08")
+    desk.home = desk.say("seen-at", "Rosa Kemper", at="12 Elm Street, Merrow", when="2026-02-01")
+    desk.quay = desk.say("seen-at", "Rosa Kemper", at="Depot", when="2026-02-01")
+    desk.case.add_link(desk.quay, desk.home, "contradicts", by="user")
+    cards = {ident: {"x": 0, "y": 0} for name, ident in desk.ids.items() if name != "Ivo Marn"}
+    desk.name = desk.wall("What Ivo Marn told me", {
+        "people": {"cards": cards, "free": [{"id": "f_1", "text": "Dunmere again", "x": 0, "y": 0}], "groups": [{"id": "g_1", "name": "Round Marn", "of": [desk.ids["Rosa Kemper"]]}]},
+        "orbat": {"roots": [desk.ids["9th Company"]]}, "family": {"roots": [desk.ids["Rosa Kemper"]]},
+        "show": {"apart": [" ".join(sorted((desk.home, desk.quay)))]},
+    })
+    return desk
+
+
+@pytest.mark.parametrize("notes", [True, False])
+@pytest.mark.parametrize("format_", FORMATS)
+def test_nothing_kept_back_is_in_a_file_nor_in_its_name(secret, format_, notes):
+    body = {"format": format_, "keep": {"notes": notes}}
+    told = secret.post(f"walls/{secret.name}/send/preview", body)
+    data = secret.send(secret.name, **body)
+    said = f"{told['file']}\n{told['title']}\n{_words(data)}".casefold()
+    assert [one for one in KEPT if one in said] == []
+    raw = zipfile.ZipFile(io.BytesIO(data)).read("wall.json") if format_ == "wall" else data
+    kept = ("Ivo Marn", "12 Elm Street, Merrow", "Family house", "0770 123 4567", "@rosak")
+    assert [ident for ident in (*(secret.ids[name] for name in kept), secret.home, secret.id) if ident.encode() in raw] == []
+    assert ("rosa kemper" in said and "depot" in said) or format_ in ("units", "gedcom")
+    assert {"what": "names of witnesses", "count": 1} in told["left"] and {"what": "birth dates of the living", "count": 2} in told["left"]
+
+
+def test_what_is_let_out_of_it_leaves(secret):
+    """So that the wall above does say all of it, and only the switches keep it."""
+    keep = {"sources": False, "witnesses": False, "notes": False, "births": False, "identifiers": False, "homes": False}
+    told = _words(secret.send(secret.name, keep=keep))
+    assert [one for one in ("marn", "dunmere", "2019-07-08", "1990-05-12", "elm street", "low road", "٠٧٧٠", "ab-123-cd", "rosak", "48.12345", "family house") if one not in told] == []
+    parcel = wallexchange_file.read(secret.send(secret.name, keep=keep))
+    assert parcel.spec["show"]["apart"] == [" ".join(sorted((secret.home, secret.quay)))]
+    assert [one["contradicts"] for one in parcel.statements if one["id"] == secret.quay] == [[secret.home]]
+
+
+def test_a_photo_leaves_by_no_other_card(lived):
+    """The home's photo is the face of who lives there, a cut of it, or what a sighting there rests on; the car's is a proof."""
+    def shot(title: str, tint: int) -> str:
+        made = lived._ok(lived.client.post(f"/api/cases/{lived.id}/media/upload", files={"file": (f"{title}.jpg", _jpeg(color=(tint, 60, 40)), "image/jpeg")}))
+        lived.ids[title] = made["entity"]["id"]
+        return lived.ids[title]
+
+    front, crop, seen = (shot(title, tint) for title, tint in (("front", 10), ("crop", 60), ("seen", 110)))
+    lived.tie("front", "located-at", "14 Merrow Street")
+    lived.case.add_link(crop, front, "derived-from", by="tool")
+    lived.say("seen-at", "Hedda Velt", at="14 Merrow Street", when="2026-03-20", cites=["seen"])
+    lived.post(f"entities/{lived.ids['Oona Velt']}/images", {"media_ids": [front]})
+    png = io.BytesIO()
+    Image.new("RGB", (30, 20), (9, 120, 30)).save(png, "PNG")
+    lived.post("proofs", {"title": "Car at the gate", "spec": {"panels": [], "seen": [{"key": "r1", "entity": lived.ids["The grey car"]}]},
+                          "png_base64": base64.b64encode(png.getvalue()).decode()})
+    proof = next(row["id"] for row in lived.case.list_entities() if row["type"] == "proof")
+    wall = lived.wall("Photos", {"people": {"cards": {ident: {"x": 0, "y": 0} for ident in (front, crop, seen, proof, lived.ids["Oona Velt"])}}})
+    assert not wallexchange_file.read(lived.send(wall)).pictures
+    assert {"what": "photos that would show one", "count": 5} in lived.post(f"walls/{wall}/send/preview", {})["left"]
+    assert len(wallexchange_file.read(lived.send(wall, keep={"homes": False, "identifiers": False})).pictures) == 5
 
 
 def test_a_wall_read_from_its_cards_leaves_with_what_it_shows(north):

@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import errors, layout
 from ..engine import artifacts as artifact_engine
-from ..engine import inspectwork, mapplates, snapshots, walls, wallscene
+from ..engine import inspectwork, mapplates, snapshots, wallhidden, walls, wallscene
 from ..engine import media as media_engine
 from ..workspace import CaseError
 from .cases import delete_by_path, get_case
@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api", tags=["walls"])
 #: Read by `server.BulkBodyLimit` before each of these bodies is parsed.
 MAX_WALL_BODY_BYTES = walls.MAX_SPEC_CHARS + 100_000
 MAX_SCENE_BODY_BYTES = 1_500_000
+MAX_HIDE_BODY_BYTES = 6_000_000
 MAX_THUMB_BODY_BYTES = inspectwork.MAX_THUMB_BYTES + 100_000
 MAX_FIGURE_BODY_BYTES = mapplates.MAX_PAGE_BYTES + 100_000
 
@@ -53,6 +54,16 @@ class SceneIn(BaseModel):
     family: list[EntityId] = Field(default_factory=list, max_length=wallscene.MAX_ASKED)
 
 
+class HideIn(BaseModel):
+    """What a picture of a wall writes, and which of it is to be hidden."""
+
+    names: bool = False
+    homes: bool = False
+    #: The cards on the page: what is answered of a card is of one of these.
+    cards: list[EntityId] = Field(default_factory=list, max_length=wallscene.MAX_ASKED)
+    words: list[Annotated[str, Field(max_length=10_000)]] = Field(default_factory=list, max_length=30_000)
+
+
 def refused(exc: walls.WallError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=str(exc))
 
@@ -72,6 +83,14 @@ def list_walls(case_id: str) -> list[dict[str, Any]]:
 def read_scene(case_id: str, body: SceneIn) -> dict[str, Any]:
     """Everything a wall shows, with no day applied. It reads, and keeps nothing."""
     return wallscene.scene(get_case(case_id), body.members, body.roots, body.family)
+
+
+@router.post("/cases/{case_id}/walls/hide")
+def hide_in_picture(case_id: str, body: HideIn) -> dict[str, Any]:
+    """The words of a wall's picture with the names of people or their homes covered, and the
+    cards and ties it must not draw. A wall sent as a file is told by the same reading
+    (`engine/wallhidden.py`). It reads, and keeps nothing."""
+    return wallhidden.hide(get_case(case_id), body.words, body.cards, names=body.names, homes=body.homes)
 
 
 @router.get("/cases/{case_id}/walls/around/{entity_id}")

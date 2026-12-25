@@ -124,6 +124,7 @@ class BulkBodyLimit:
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
         ("POST", ("walls",), "walls", "MAX_WALL_BODY_BYTES"),
         ("POST", ("walls", "scene"), "walls", "MAX_SCENE_BODY_BYTES"),
+        ("POST", ("walls", "hide"), "walls", "MAX_HIDE_BODY_BYTES"),
         ("PUT", ("walls", "*", "thumb"), "walls", "MAX_THUMB_BODY_BYTES"),
         ("POST", ("walls", "*", "figure"), "walls", "MAX_FIGURE_BODY_BYTES"),
         ("POST", ("walls", "bring"), "wallexchange", "MAX_BRING_BODY_BYTES"),
@@ -273,8 +274,8 @@ class ProgramWrites:
         ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
         ("notes", "figure"), ("notes", "infographic"),
         ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
-        # what a wall shows, read from the case, and a file compared with it
-        ("walls", "scene"), ("walls", "bring", "plan"),
+        # what a wall shows, read from the case, what its picture hides, and a file compared with it
+        ("walls", "scene"), ("walls", "hide"), ("walls", "bring", "plan"),
         # a file for somebody else, as an export is: the case is as it was
         ("walls", "*", "send"),
         # computing only, nothing kept in the case (docs/PROGRAMS.md)

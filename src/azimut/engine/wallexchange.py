@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from io import BytesIO
@@ -343,11 +343,11 @@ def redrawn(data: bytes, side: int = PICTURE_SIDE) -> bytes | None:
 # -- what leaves -------------------------------------------------------------------------
 
 
-def _living(attrs: Mapping[str, Any], today: date) -> bool:
+def _living(attrs: Mapping[str, Any], born: Any, today: date) -> bool:
     """Whether a birth date is somebody's still alive, as far as the case says."""
-    if not attrs.get("born") or attrs.get("died"):
+    if not born or attrs.get("died"):
         return False
-    year = re.match(r"\d{4}", str(attrs["born"]))
+    year = re.match(r"\d{4}", str(born))
     return year is None or today.year - int(year[0]) < LIVING_YEARS
 
 
@@ -359,12 +359,67 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
     spec = walls.followed(case, saved["spec"])
     shown = wallscene.scene(case, *walls.asks(spec))
     home = withheld(case, keep, shown)
-    parcel = Parcel("wall", title=str(saved.get("title") or walls.stem_of(name)), day=spec.get("day"), sides=dict(spec["orbat"]["sides"]), left=home.left)
-    parcel.title = home.words(parcel.title) or "Wall"
+    parcel = Parcel("wall", day=spec.get("day"), sides=dict(spec["orbat"]["sides"]), left=home.left)
     today = datetime.now(timezone.utc).date()
     if shown["truncated"]:
         parcel.left["cards past the first 3,000"] += 1
 
+    going, pictures = _going(case, parcel, shown, home)
+    said = _leaving(parcel, shown, home, going)
+    cited = {ident: shown["sources"][ident] for one in said for ident in one["cites"] if ident in shown["sources"]}
+    if keep.witnesses:  # before a word is written, since any card may name one
+        unnamed(case, home, [ident for ident, source in cited.items() if source["type"] == "person"], going)
+    parcel.title = home.words(str(saved.get("title") or walls.stem_of(name))) or "Wall"
+    for ident, entity in going.items():
+        attrs = dict(entity["attrs"])
+        if keep.births and entity["type"] == "person" and _living(attrs, attrs.get("born"), today):
+            del attrs["born"]
+            parcel.left["birth dates of the living"] += 1
+        if keep.notes and attrs.pop("notes", None):
+            parcel.left["private notes"] += 1
+        if keep.sources:  # how a place was found can name who found it
+            attrs = {key: value for key, value in attrs.items() if key not in ("method", "verbatim")}
+        kind = entity_engine.entity_type(entity["type"])
+        parcel.add_thing(ident, entity["type"], home.label(entity["label"], kind.label if kind else "Card"), home.attrs(entity["type"], attrs))
+        if ident in pictures and ident in parcel.things:
+            parcel.pictures[ident] = pictures[ident]
+
+    names = _named(parcel, cited, keep, home)
+    ties: dict[str, dict[str, Any]] = {}
+    for tie in shown["links"]:
+        if tie["status"] != "confirmed":
+            parcel.left["suggestions nobody kept yet"] += 1
+        elif tie["from"] in parcel.things and tie["to"] in parcel.things:
+            if tie["id"] in home.homes.ties:
+                parcel.left["homes"] += 1
+            elif parcel.add_tie(tie["type"], tie["from"], tie["to"], confidence=tie["confidence"], nature=home.words(tie["nature"])):
+                ties[tie["id"]] = parcel.ties[-1]
+    told = {row["id"]: row for row in case.entities_by_ids([one["id"] for one in said])}
+    for one in said:
+        # a quote or a method can name what the switch keeps back, and so can the claim's own words
+        own, cites = told[one["id"]]["attrs"], one["cites"]
+        words = {} if keep.sources else {key: home.words(one[key], cites) for key in ("method", "verbatim")}
+        if not keep.sources and one["label"] != statements.sentence(own, _ends(one, shown["entities"])):
+            words["label"] = home.words(one["label"], cites)  # another writes itself, under the reader's own names
+        dated = {key: own.get(key) for key in ("when", "ends", "when_zone", "time_role")}
+        if keep.births and one["states"] == link_engine.PARENT_OF and one["joins"] and _living(shown["entities"][one["joins"]]["attrs"], own.get("when"), today):
+            dated = {}  # the day somebody became a parent is the day the child was born
+            parcel.left["birth dates of the living"] += 1
+        parcel.add_statement(
+            one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
+            cites=[names[ident] for ident in cites if ident in names], contradicts=[ident for ident in one["contradicts"] if ident in told],
+            **{key: own.get(key) for key in ("count", "condition", "confidence")}, **dated,
+            value=home.words(own.get("value"), cites), **words,
+        )
+    settle(parcel, shown, ties)
+    parcel.spec = _layout(spec, parcel, keep, home)
+    return parcel
+
+
+def _going(case: Case, parcel: Parcel, shown: Mapping[str, Any], home: Withheld) -> tuple[dict[str, dict[str, Any]], dict[str, bytes]]:
+    """The cards that leave, and the picture of each that has one to show."""
+    going: dict[str, dict[str, Any]] = {}
+    pictures: dict[str, bytes] = {}
     for ident, entity in shown["entities"].items():
         if ident in home.cards:
             continue
@@ -378,68 +433,29 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
         if not travels(entity["type"]) and (entity["type"] not in PICTURED or picture is None):
             parcel.left["cards that only open in this case"] += 1
             continue
-        attrs = dict(entity["attrs"])
-        if keep.births and entity["type"] == "person" and _living(attrs, today):
-            del attrs["born"]
-            parcel.left["birth dates of the living"] += 1
-        if keep.notes and attrs.pop("notes", None):
-            parcel.left["private notes"] += 1
-        if keep.sources:  # how a place was found can name who found it
-            attrs = {key: value for key, value in attrs.items() if key not in ("method", "verbatim")}
-        kind = entity_engine.entity_type(entity["type"])
-        parcel.add_thing(ident, entity["type"], home.label(entity["label"], kind.label if kind else "Card"), home.attrs(entity["type"], attrs))
+        going[ident] = entity
         if picture is not None:
-            parcel.pictures[ident] = picture
-
-    said = _leaving(parcel, shown, home)
-    names = _named(case, parcel, shown, keep, home, dict.fromkeys(ident for one in said for ident in one["cites"]))
-    ties: dict[str, dict[str, Any]] = {}
-    for tie in shown["links"]:
-        if tie["status"] != "confirmed":
-            parcel.left["suggestions nobody kept yet"] += 1
-        elif tie["from"] in parcel.things and tie["to"] in parcel.things:
-            if tie["id"] in home.ties:
-                parcel.left["homes"] += 1
-            elif parcel.add_tie(tie["type"], tie["from"], tie["to"], confidence=tie["confidence"], nature=home.words(tie["nature"])):
-                ties[tie["id"]] = parcel.ties[-1]
-    told = {row["id"]: row for row in case.entities_by_ids([one["id"] for one in said])}
-    for one in said:
-        # a quote or a method can name what the switch keeps back, and so can the claim's own words
-        own, cites = told[one["id"]]["attrs"], one["cites"]
-        words = {} if keep.sources else {key: home.words(one[key], cites) for key in ("method", "verbatim")}
-        if not keep.sources and one["label"] != statements.sentence(own, _ends(one, shown["entities"])):
-            words["label"] = home.words(one["label"], cites)  # another writes itself, under the reader's own names
-        parcel.add_statement(
-            one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
-            cites=[names[ident] for ident in cites if ident in names], contradicts=one["contradicts"],
-            **{key: own.get(key) for key in ("when", "ends", "when_zone", "time_role", "count", "condition", "confidence")},
-            value=home.words(own.get("value"), cites), **words,
-        )
-    settle(parcel, shown, ties)
-    parcel.spec = _layout(spec, parcel, keep, home)
-    return parcel
+            pictures[ident] = picture
+    return going, pictures
 
 
-def _leaving(parcel: Parcel, shown: Mapping[str, Any], home: Withheld) -> list[dict[str, Any]]:
+def _leaving(parcel: Parcel, shown: Mapping[str, Any], home: Withheld, going: Collection[str]) -> list[dict[str, Any]]:
     """The statements that leave: those of which every end does."""
     out = []
     for one in shown["statements"]:
         if one["status"] != "confirmed":
             parcel.left["suggestions nobody kept yet"] += 1
-        elif all(end in parcel.things for end in (one["about"], one["joins"], one["at"]) if end):
-            if one["id"] in home.ties:
+        elif all(end in going for end in (one["about"], one["joins"], one["at"]) if end):
+            if one["id"] in home.homes.ties:
                 parcel.left["homes"] += 1
             else:
                 out.append(one)
     return out
 
 
-def _named(case: Case, parcel: Parcel, shown: Mapping[str, Any], keep: Keep, home: Withheld, cited: Iterable[str]) -> dict[str, str]:
+def _named(parcel: Parcel, sources: Mapping[str, Mapping[str, Any]], keep: Keep, home: Withheld) -> dict[str, str]:
     """Put in the sources of what leaves, and no other: `{id in the case: id in the file}`."""
-    sources = {ident: shown["sources"][ident] for ident in cited if ident in shown["sources"]}
     people = [ident for ident, source in sources.items() if source["type"] == "person"]
-    if keep.witnesses:
-        unnamed(case, home, people, parcel.things)
     names: dict[str, str] = {}
     for at, (ident, source) in enumerate(sources.items(), 1):
         names[ident] = f"q{at}"
@@ -488,8 +504,12 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
     def only(ids: Iterable[str]) -> list[str]:
         return [ident for ident in ids if ident in ends]
 
+    show = dict(spec["show"])
+    if isinstance(show.get("apart"), list):  # pairs of sightings, by the ids of the two
+        said = {one["id"] for one in parcel.statements}
+        show["apart"] = [pair for pair in show["apart"] if said.issuperset(str(pair).split())]
     return {
-        **spec,
+        **spec, "show": show,
         "people": {
             "cards": {ident: card for ident, card in people["cards"].items() if ident in held},
             "groups": [{**group, "name": home.words(group["name"]), "of": only(group["of"])} for group in groups if only(group["of"])],

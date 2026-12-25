@@ -18,8 +18,8 @@ and a Horizon search's `check`, which write. Nor does one that answers
 a question about the case (`entities/redirects`, `catalog/events`, `scenes/ties`, a
 sheet's `media`, `pictures` and `points`), draws a note's chart or compares its editions,
 or only computes (`horizon/finds/try`, `horizon/finds/rank` with its `estimate` and its
-`cancel`, `inspect/measure-scene`), nor reads a wall (`walls/scene`, and `walls/bring/plan`,
-which compares a file), nor writes a file out of the case: a library's export for reading
+`cancel`, `inspect/measure-scene`), nor reads a wall (`walls/scene`, `walls/hide`, and
+`walls/bring/plan`, which compares a file), nor writes a file out of the case: a library's export for reading
 (`libraries/{library_id}/export`, its `check` and its `cancel`) and a wall sent
 (`walls/{name}/send`). A download (`POST .../media/download`) says so again when its job has
 filed the file.
@@ -384,6 +384,7 @@ tie or a dated claim changes every wall showing its ends.
 | `POST .../walls` | `{title, spec, name?, revision?}`: a new wall, or the one named. A `revision` other than the current answers 409, so read, change, save. A field of `spec` the server does not know is left out; a list past its bound answers 422. |
 | `POST .../walls/{name}/duplicate`, `DELETE .../walls/{name}` | Same cards, its own layout; the wall to the Trash, its people and units staying. |
 | `POST .../walls/scene` | `{members, roots, family}`, entity ids: everything a wall shows of them with no day applied, `{entities, links, statements, sources, outside, beyond, moved, truncated}`. `roots` brings every unit under those named, `family` the relatives, `outside` counts what each is tied to beyond the answer. `beyond` is `{entities, links, statements, sources}`: what the case says of these with things that are not among them, one step out and under the same bound of 3,000, so that a unit somebody else leads since is not read as still led by the first. An entity there has `proofs` null; a tie or a statement has `after`, how many of `links` or `statements` come before it, since the last filed of two as good is the one that holds; and a statement of the answer that contradicts one of these is given again there, naming it, with no `after`. Who else is at a place, or has a model, is there only for one named in `members`. The wall draws, sends and pictures none of it. A statement's `when` is `{raw, start, end, approx}`, `start` null for a tie known by the day it stopped, the hour of a sighting staying in `raw`. It reads, and works with no wall saved. |
+| `POST .../walls/hide` | `{words, cards, names, homes}`: for a picture that hides the `names` of people, the `homes` they live in, or both. Answers the `words` it writes, what is hidden covered by `•••` under every name and writing the case has for it, and among its `cards`, entity ids, the `places` and `photos` to leave out, the `ties` that say somebody lives there, and the places that are `shared` with a unit or a workplace and stay. A sent wall is told by the same reading. It writes nothing. |
 | `GET .../walls/around/{entity_id}` | What one entity is tied to, by name. |
 
 ### Sending and bringing in

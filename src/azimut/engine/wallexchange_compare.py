@@ -35,7 +35,7 @@ from . import echelon, entity_images, statements, wallday, wallscene
 from . import entities as entity_engine
 from . import links as link_engine
 from .wallexchange import PICTURED, RATED, SAID, STATED, ExchangeError, Parcel
-from .wallexchange_keep import NEAR_M, NUMBERS, Point, handle_of, metres, point_of
+from .wallhidden import NEAR_M, NUMBERS, Point, handle_of, metres, point_of
 
 if TYPE_CHECKING:
     from ..workspace import Case
@@ -586,7 +586,7 @@ def _over(mine: Mine, said: Said, about: str, held: Any, when: Mapping[str, Any]
 def _held_on(mine: Mine, states: str, about: str, day: int, kind: str | None) -> dict[str, Any] | None:
     """What the case answers that day, a home by the home and a base by the base."""
     if states == link_engine.BASED_AT:
-        return next((at for at in wallday.places_at(mine.facts, about, day) if at["value"] == kind), None)
+        return wallday._one(mine.facts, states, about, day, kind)  # one at a time, "no known base" included
     return wallday.held_at(mine.facts, states, about, day)
 
 
