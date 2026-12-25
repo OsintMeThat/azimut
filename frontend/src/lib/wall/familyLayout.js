@@ -20,17 +20,18 @@ const sum = (list) => list.reduce((total, value) => total + value, 0);
 /** Who stands together, in what order: `Map(person → [person])`, one list to a knot. */
 function knotsOf(people, unions, kidsOf) {
   const own = new Map([...people].map((id) => [id, [id]]));
-  /** Whether one descends from the other: they cannot stand in one row. */
-  const under = (from, to, seen = new Set()) => {
-    for (const kid of kidsOf.get(from) ?? []) if (kid === to || (!seen.has(kid) && under(kid, to, seen.add(kid)))) return true;
-    return false;
+  /** Whether a knot stands over another, by its children and all who stand beside them: the two cannot share a row. */
+  const over = (top, low) => {
+    const down = new Set([top]);
+    for (const knot of down) for (const id of knot) for (const kid of kidsOf.get(id) ?? []) down.add(own.get(kid));
+    return down.has(low);
   };
   // a couple before two parents nothing else ties, so that a couple is never the one pulled apart
   for (const union of [...unions].sort((a, b) => Number(Boolean(b.tie)) - Number(Boolean(a.tie)))) {
     if (!union.b) continue;
     const [left, right] = [own.get(union.a), own.get(union.b)];
     if (left === right) continue;
-    if (left.some((id) => right.some((other) => under(id, other) || under(other, id)))) continue;
+    if (over(left, right) || over(right, left)) continue;
     const joined = join(left, right, union);
     for (const id of joined) own.set(id, joined);
   }
@@ -107,7 +108,8 @@ export function settleRow(items) {
  * [{ id, kind: 'couple' | 'child' | 'other', from, to, points, … }], box }`.
  *
  *   people   who is drawn, in the order they are met (`Set` or list)
- *   unions   `readUnions`' couples and their children
+ *   unions   `readUnions`' couples and their children; one of them left out of `people` is `away`,
+ *            which is not a parent nobody knows
  *   others   who else is said to be a parent
  *   order    `(a, b)` sorting brothers and sisters, eldest first
  */
@@ -116,7 +118,7 @@ export function layoutFamily({ people, unions, others = [], order = () => 0 }) {
   if (!all.size) return { cards: new Map(), lines: [], unions: [], box: null };
   const drawn = unions
     .map((union) => ({ ...union, kids: union.kids.filter((kid) => all.has(kid.id)).sort((x, y) => order(x.id, y.id)) }))
-    .map((union) => (union.b && !all.has(union.b) ? { ...union, b: null, tie: null } : !all.has(union.a) && all.has(union.b) ? { ...union, a: union.b, b: null, tie: null } : union))
+    .map((union) => (union.b && !all.has(union.b) ? { ...union, b: null, tie: null, away: true } : !all.has(union.a) && all.has(union.b) ? { ...union, a: union.b, b: null, tie: null, away: true } : union))
     .filter((union) => all.has(union.a) && (union.kids.length || (union.b && union.tie)));
   const kidsOf = new Map();
   for (const { a, b, kids } of drawn) for (const parent of [a, b]) if (parent) kidsOf.set(parent, [...(kidsOf.get(parent) ?? []), ...kids.map((kid) => kid.id)]);
@@ -297,7 +299,7 @@ export function layoutFamily({ people, unions, others = [], order = () => 0 }) {
     const points = !b ? null : side ? [[near.x + near.w, a.y + a.h / 2], [far.x, a.y + a.h / 2]]
       : [[near.x + near.w / 2 + 14, near.y + near.h], [near.x + near.w / 2 + 14, Math.max(a.y, b.y) + PERSON.h + 13], [far.x + far.w / 2 - 14, Math.max(a.y, b.y) + PERSON.h + 13], [far.x + far.w / 2 - 14, far.y + far.h]];
     if (points) lines.push({ id: `couple ${union.id}`, kind: 'couple', from: near.id, to: far.id, points, union: union.id });
-    return { ...union, points, mid: { x, y: side ? a.y + a.h / 2 : Math.max(a.y, b?.y ?? 0) + PERSON.h }, unknown: b ? null : { x, y: a.y + a.h + UNKNOWN } };
+    return { ...union, points, mid: { x, y: side ? a.y + a.h / 2 : Math.max(a.y, b?.y ?? 0) + PERSON.h }, unknown: b || union.away ? null : { x, y: a.y + a.h + UNKNOWN } };
   });
   const byId = new Map(couples.map((union) => [union.id, union]));
   for (const { union, other, row: over, lane } of buses) {

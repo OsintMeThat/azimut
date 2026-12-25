@@ -84,7 +84,9 @@ export function foldedOf({ order, folds = {}, opened = new Set(), zoom }) {
 
 /** What to open so that a unit shows: every command above it that is folded. */
 export function above(forest, id) {
-  const out = [];
-  for (let node = forest.nodes.get(forest.nodes.get(id)?.parent); node; node = forest.nodes.get(node.parent)) out.push(node.id);
-  return out;
+  const out = new Set();
+  const over = (one) => forest.nodes.get(forest.nodes.get(one)?.parent);
+  // two units each said to be under the other would go round for ever
+  for (let node = over(id); node && node.id !== id && !out.has(node.id); node = over(node.id)) out.add(node.id);
+  return [...out];
 }

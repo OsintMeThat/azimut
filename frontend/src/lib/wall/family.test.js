@@ -126,6 +126,19 @@ describe('a family laid out', () => {
     expect(drawn.map((line) => line.kind)).toEqual(['couple', 'child']);
   });
 
+  it('stands nobody in the row of their own child, however they married', () => {
+    // luc's father married the daughter of luc's wife
+    const { cards: small } = open(clan({ a: '1940', luc: '1960', vera: '1945', ilse: '1965' }, ['a>luc', 'luc+vera', 'vera>ilse', 'ilse+a']));
+    expect(small.get('luc').y).toBeGreaterThan(small.get('a').y);
+    expect(small.get('ilse').y).toBeGreaterThan(small.get('vera').y);
+  });
+
+  it('takes the couple among three people said to be the parents', () => {
+    const { kin } = clan({ kid: '1980', a: '1950', b: '1951', c: '1952' }, ['a>kid', 'b>kid', 'c>kid', 'b+c']);
+    expect(kin.unions.find((union) => union.kids.length)).toMatchObject({ a: 'b', b: 'c', tie: { target: expect.any(String) } });
+    expect(kin.others).toMatchObject([{ parent: 'a', child: 'kid' }]);
+  });
+
   it('never lays one card over another, whatever the family', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const roll = dice(seed);
@@ -236,6 +249,22 @@ describe('a family folded', () => {
   it('opens the way to somebody folded away', () => {
     expect(above(sample.kin.tree, 'noor')).toEqual(['ilse', 'edric', 'hedda']);
   });
+
+  it('takes away whoever only the partner of somebody gone ties here, and leaves one with a child of their own', () => {
+    const { kin } = clan({ hedda: '1924', edric: '1951', vera: '1960', oren: '1961', ilse: '1984' }, ['hedda>edric', 'edric+vera', 'vera+oren']);
+    expect([...hiddenBy(kin, new Set(['hedda']))].sort()).toEqual(['edric', 'oren', 'vera']);
+    const other = clan({ hedda: '1924', edric: '1951', vera: '1960', ilse: '1984' }, ['hedda>edric', 'edric+vera', 'vera>ilse']);
+    expect([...hiddenBy(other.kin, new Set(['hedda']))]).toEqual(['edric']);
+    // two who only have a child together: folded with it, the other one has no line left here
+    const apart = clan({ edric: '1951', vera: '1960', petra: '1992' }, ['edric>petra', 'vera>petra']);
+    expect([...hiddenBy(apart.kin, new Set(['edric']))].sort()).toEqual(['petra', 'vera']);
+    expect(open(clan({ edric: '1951', vera: '1960', petra: '1992' }, ['edric>petra', 'vera>petra'], [], { folds: { edric: true } })).inside.get('edric')).toMatchObject({ units: 2 });
+  });
+
+  it('asks for no other parent where that one is only folded away', () => {
+    const { unions } = layoutFamily({ people: ['vera', 'ilse'], unions: [{ id: 'edric vera', a: 'edric', b: 'vera', kids: [{ id: 'ilse' }], tie: null }] });
+    expect(unions).toMatchObject([{ a: 'vera', b: null, unknown: null }]);
+  });
 });
 
 it('keeps a row in order, each as near its wish as the others allow', () => {
@@ -251,8 +280,8 @@ it('keeps a row in order, each as near its wish as the others allow', () => {
 describe('a brother or a sister known by the tie’s words alone', () => {
   const brother = (from, to, words = 'brother of') => ({ states: 'associated-with', about: from, joins: to, value: words });
   it('reads the words, whatever their language, and not those of a marriage', () => {
-    expect(['brother of', 'Half-sister of', 'frère de', 'sœur', 'hermana de', 'брат', 'twin of'].map(siblingWords)).toEqual(Array(7).fill(true));
-    expect(['brother-in-law of', 'beau-frère de', 'cousin of', 'accountant', '', null].map(siblingWords)).toEqual(Array(6).fill(false));
+    expect(['brother of', 'Half-sister of', 'frère de', 'sœur', 'hermana de', 'брат', 'twin of', 'شقيقة'].map(siblingWords)).toEqual(Array(8).fill(true));
+    expect(['brother-in-law of', 'beau-frère de', 'cousin of', 'accountant', 'сводный брат', '', null].map(siblingWords)).toEqual(Array(7).fill(false));
   });
 
   it('stands beside the other under parents nobody knows', () => {
@@ -281,5 +310,32 @@ describe('a brother or a sister known by the tie’s words alone', () => {
     expect(plan.unions).toHaveLength(1);
     expect(plan.unions[0].kids.find((kid) => kid.id === 'radko')).toMatchObject({ beside: 'oren' });
     expect(plan.lines.find((line) => line.to === 'radko')).toMatchObject({ kind: 'child', beside: 'oren' });
+  });
+
+  it('names the one each is said to be a brother of, not another further on', () => {
+    const { unions } = clan({ josse: '1950', oren: '1980', radko: '1984', ilen: '1986' }, ['josse>oren'], [brother('radko', 'oren'), brother('ilen', 'radko')]).kin;
+    expect(unions[0].kids.map((kid) => [kid.id, kid.beside ?? null])).toEqual([['oren', null], ['radko', 'oren'], ['ilen', 'radko']]);
+  });
+
+  it('stands nobody under themselves, whatever the words say', () => {
+    // called the brother of a grandchild, then of a child of the couple she is in
+    const old = clan({ josse: '1950', oren: '1980', radko: '2004' }, ['josse>oren', 'oren>radko'], [brother('josse', 'radko')]);
+    expect(old.kin.tree.nodes.get('josse').parent).toBe(null);
+    const own = clan({ josse: '1950', oren: '1980' }, ['josse>oren'], [brother('josse', 'oren')]);
+    expect(own.kin.unions.map((union) => union.kids.map((kid) => kid.id))).toEqual([['oren']]);
+    for (let seed = 1; seed <= 80; seed++) {
+      const roll = dice(seed);
+      const people = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`p${i}`, '']));
+      const ties = new Set(Array.from({ length: 11 }, (_, i) => `p${roll(i + 1)}>p${i + 1}`));
+      const said = Array.from({ length: 6 }, () => [roll(12), roll(12)]).filter(([a, b]) => a !== b).map(([a, b]) => brother(`p${a}`, `p${b}`));
+      const { kin } = clan(people, [...ties], said);
+      for (const id of kin.people) {
+        const over = new Set();
+        for (let up = kin.tree.nodes.get(id).parent; up; up = kin.tree.nodes.get(up)?.parent) {
+          expect(over.has(up), `seed ${seed}: ${id} under ${up} twice`).toBe(false);
+          over.add(up);
+        }
+      }
+    }
   });
 });

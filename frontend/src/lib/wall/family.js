@@ -61,8 +61,11 @@ function knownFor(facts, { people, parents }, others) {
   return out;
 }
 
-/** Who is folded away with some people: their children, all after them, and the partners only they tie here. */
-export function hiddenBy({ tree, parents, partners, unions }, folded) {
+/**
+ * Who is folded away with some people: their children, all after them, and whoever nothing ties
+ * here any more: a partner, the other parent of a child gone, and their own partners with them.
+ */
+export function hiddenBy({ people, tree, parents, partners, kids, siblings }, folded) {
   const gone = new Set();
   const take = (id) => {
     if (gone.has(id)) return;
@@ -70,15 +73,23 @@ export function hiddenBy({ tree, parents, partners, unions }, folded) {
     for (const unit of tree.nodes.get(id).units) take(unit.id);
   };
   for (const id of folded) for (const unit of tree.nodes.get(id)?.units ?? []) take(unit.id);
-  const beside = new Map();
-  for (const { a, b } of unions) {
-    if (!b) continue;
-    beside.set(a, (beside.get(a) ?? new Set()).add(b));
-    beside.set(b, (beside.get(b) ?? new Set()).add(a));
-  }
-  for (const [id, own] of beside) {
-    if (gone.has(id) || parents.get(id)?.length) continue;
-    if ([...own, ...(partners.get(id)?.keys() ?? [])].every((other) => gone.has(other))) gone.add(id);
+  const after = new Set(gone);
+  const kinOf = (id) => [...(kids.get(id) ?? []), ...(siblings.get(id) ?? [])];
+  const stands = (id) => folded.has(id) || parents.get(id)?.length || kinOf(id).some((other) => !after.has(other));
+  const met = new Set(gone);
+  for (const start of people) {
+    if (met.has(start)) continue;
+    const together = new Set([start]);
+    let cut = false;
+    for (const id of together) {
+      met.add(id);
+      cut ||= kinOf(id).length > 0;
+      for (const other of partners.get(id)?.keys() ?? []) {
+        if (after.has(other)) cut = true;
+        else together.add(other);
+      }
+    }
+    if (cut && ![...together].some(stands)) for (const id of together) gone.add(id);
   }
   return gone;
 }

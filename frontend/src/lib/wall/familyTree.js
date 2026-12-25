@@ -34,8 +34,8 @@ const died = (entity) => rangeOf(entity?.attrs?.died)?.to ?? null;
 const SIBLINGS = new Set(`brother brothers sister sisters sibling siblings twin twins halfbrother halfsister
   frere freres soeur soeurs jumeau jumelle jumeaux demifrere demisoeur hermano hermana hermanos hermanas gemelo gemela
   bruder schwester geschwister zwilling halbbruder halbschwester fratello sorella fratelli gemello gemella irmao irma irmaos
-  brat siostra broer zus tweeling брат сестра братья сестры близнец сводный брати близнюк اخ اخت شقيق شقيقه توام אח אחות`.split(/\s+/));
-const BY_MARRIAGE = /in[- ]law|beau|belle|cunad|schwag|schwieger|cognat|cunhad|step|stief/;
+  brat siostra broer zus tweeling брат сестра братья сестры близнец брати близнюк اخ اخت شقيق شقيقة شقيقه توام אח אחות`.split(/\s+/).map(fold));
+const BY_MARRIAGE = /in[- ]law|beau|belle|cunad|schwag|schwieger|cognat|cunhad|step|stief|сводн/;
 export function siblingWords(words) {
   const said = fold(words ?? '').replace(/œ/g, 'oe').replace(/half[- ]/g, 'half').replace(/demi[- ]/g, 'demi');
   return Boolean(said) && !BY_MARRIAGE.test(said) && said.split(/[^\p{L}]+/u).some((word) => SIBLINGS.has(word));
@@ -135,12 +135,11 @@ export function readUnions({ people, parents, partners, siblings = new Map() }) 
   };
   const others = [];
   for (const child of people) {
-    const [first, ...rest] = parents.get(child) ?? [];
-    if (!first) continue;
-    const against = (row) => first.rivals.some((rival) => rival.subject === row.id) || row.rivals.some((rival) => rival.subject === first.id);
-    const second = rest.find((row) => !against(row)) ?? null;
+    const rows = parents.get(child) ?? [];
+    if (!rows.length) continue;
+    const [first, second] = bothOf(rows, partners);
     of(first.id, second?.id ?? null).kids.push({ ...lessSure(first, second), id: child });
-    for (const row of rest) if (row !== second) others.push({ ...row, parent: row.id, child });
+    for (const row of rows) if (row !== first && row !== second) others.push({ ...row, parent: row.id, child });
   }
   for (const [id, own] of partners) {
     for (const [other, row] of own) Object.assign(of(id, other), { tie: row, since: row.since, until: row.until });
@@ -149,30 +148,53 @@ export function readUnions({ people, parents, partners, siblings = new Map() }) 
   return { unions: [...unions.values()], others };
 }
 
-/** Put whoever is only called a brother or a sister beside them. */
+/** Of all who are said to be somebody's parents the two drawn: the surest, and of those as sure, two who were together. */
+function bothOf(rows, partners) {
+  const sure = (row) => (row ? (row.disputed ? 0 : 10) + row.confidence : -1);
+  const against = (one, other) => one.rivals.some((rival) => rival.subject === other.id) || other.rivals.some((rival) => rival.subject === one.id);
+  const together = ([one, other]) => Number(Boolean(other && partners.get(one.id)?.has(other.id)));
+  return rows.filter((row) => sure(row) === sure(rows[0]))
+    .flatMap((one) => [...rows.filter((other) => other !== one && !against(one, other)), null].map((other) => [one, other]))
+    .sort((x, y) => sure(y[1]) - sure(x[1]) || together(y) - together(x))[0];
+}
+
+/**
+ * Put whoever is only called a brother or a sister beside the one they are called so of, and those
+ * said of them in turn. Words place nobody under themselves: said of their own descendant, they
+ * place nothing.
+ */
 function placeSiblings(people, siblings, unions) {
   const under = new Map([...unions.values()].flatMap((union) => union.kids.map((kid) => [kid.id, union])));
   const kid = (id, beside) => ({ id, beside, confidence: 0, disputed: false, rivals: [] });
-  const met = new Set();
+  const siblingsOf = (id) => [...(siblings.get(id) ?? [])].filter((other) => people.has(other));
+  /** Whether the two of a couple are this person, or come after them. */
+  const after = (union, id) => {
+    const over = new Set([union]);
+    for (const { a, b } of over) {
+      if (a === id || b === id) return true;
+      for (const head of [a, b]) if (under.has(head)) over.add(under.get(head));
+    }
+    return false;
+  };
+  const known = [...people].filter((id) => under.has(id));
+  for (const id of known) {
+    const union = under.get(id);
+    for (const other of siblingsOf(id)) {
+      if (under.has(other) || after(union, other)) continue;
+      union.kids.push(kid(other, id));
+      under.set(other, union);
+      known.push(other);
+    }
+  }
   for (const start of people) {
-    if (met.has(start) || !siblings.has(start)) continue;
-    const group = [];
-    const next = [start];
-    while (next.length) {
-      const id = next.shift();
-      if (met.has(id) || !people.has(id)) continue;
-      met.add(id);
-      group.push(id);
-      next.push(...(siblings.get(id) ?? []));
-    }
-    const known = group.find((id) => under.has(id));
-    const alone = group.filter((id) => !under.has(id));
-    if (known) {
-      for (const id of alone) under.get([...siblings.get(id)].find((other) => under.has(other)) ?? known).kids.push(kid(id, known));
-    } else if (alone.length > 1) {
-      const id = `parents of ${alone[0]}`;
-      unions.set(id, { id, a: id, b: null, kids: alone.map((each) => kid(each, alone.find((other) => other !== each))), tie: null, since: null, until: null, ghost: true });
-    }
+    if (under.has(start)) continue;
+    const group = new Set([start]);
+    for (const id of group) for (const other of siblingsOf(id)) if (!under.has(other)) group.add(other);
+    if (group.size < 2) continue;
+    const id = `parents of ${start}`;
+    const union = { id, a: id, b: null, kids: [...group].map((each) => kid(each, siblingsOf(each).find((other) => group.has(other)))), tie: null, since: null, until: null, ghost: true };
+    unions.set(id, union);
+    for (const each of group) under.set(each, union);
   }
 }
 /** Of a child's two ties the line shows the less sure, so that it never says more than it knows. */

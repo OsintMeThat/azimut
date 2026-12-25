@@ -29,6 +29,13 @@ const order = (said, units = UNITS) => {
   return foldOrder(forcesAt(readTree(facts), spec, day('2026-09-24')), readLives(facts));
 };
 
+it('finds its way up once, even in a ring', () => {
+  let asked = 0;
+  const nodes = { a: { id: 'a', parent: 'b' }, b: { id: 'b', parent: 'a' } };
+  const get = (id) => { if ((asked += 1) > 50) throw new Error('round and round'); return nodes[id]; };
+  expect(above({ nodes: { get } }, 'a')).toEqual(['b']);
+});
+
 describe('the folding rule', () => {
   it('folds nothing while the whole tree fits at a size that reads', () => {
     expect(plan({ room: { w: 1600, h: 900 } })).toEqual([]);
