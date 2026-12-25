@@ -64,10 +64,28 @@ def raw_records(store: Store, vault: str, listing: Mapping[str, Stored],
 
 def records(store: Store, vault: str, key: bytes, listing: Mapping[str, Stored],
             cache: Path | None = None) -> dict[str, Record]:
-    """Every save of a vault this key opens. One that is damaged, half there or from a newer Azimut
-    is left out here and never hides the others; `newer` says when one asks for an update."""
+    """Every save of a vault this key opens."""
+    return opened(raw_records(store, vault, listing, cache), vault, key, cache)
+
+
+def newer(raws: Mapping[str, bytes]) -> dict[str, str]:
+    """The saves made with an Azimut whose saves this one cannot read, and which Azimut that is."""
+    out: dict[str, str] = {}
+    for save, raw in raws.items():
+        try:
+            fmt.read_header(raw)
+        except NewerSave as exc:
+            out[save] = exc.version
+        except SaveError:
+            continue
+    return out
+
+
+def opened(raws: Mapping[str, bytes], vault: str, key: bytes, cache: Path | None = None) -> dict[str, Record]:
+    """Those this key opens. One that is damaged, half there or from a newer Azimut is left out here
+    and never hides the others; `newer` says when one asks for an update."""
     out: dict[str, Record] = {}
-    for save, raw in raw_records(store, vault, listing, cache).items():
+    for save, raw in raws.items():
         try:
             record = fmt.open_record(raw, key)
         except SaveError as exc:
@@ -132,12 +150,3 @@ def since(records_: Mapping[str, Record], tip: Record, held: Iterable[str]) -> l
     missing = ancestry(records_, [tip.id]) - known
     return sorted((records_[save] for save in missing if save in records_), key=lambda one: one.at)
 
-
-def meeting(records_: Mapping[str, Record], held: Iterable[str], tip: Record) -> str | None:
-    """The save both sides started from: the latest one that ``held`` and ``tip`` both came from."""
-    shared = ancestry(records_, held) & ancestry(records_, [tip.id]) & set(records_)
-    behind: set[str] = set()
-    for save in shared:
-        behind |= ancestry(records_, records_[save].parents)
-    found = [records_[save] for save in shared - behind]
-    return max(found, key=lambda one: one.at).id if found else None

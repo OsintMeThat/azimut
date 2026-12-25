@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from ..engine.saves import bringing, format as fmt, keys, link, places, runs, saving, status
 from ..engine.saves.format import NewerSave, SaveError, WrongPassword
 from ..engine.saves.stores import Place, PlaceGone, open_store
+from ..workspace import Case
 from . import events
 from .cases.common import get_case
 
@@ -32,6 +33,8 @@ def analysts_press(request: Request) -> None:
 case_router = APIRouter(prefix="/api/cases/{case_id}/online", tags=["saves"])
 router = APIRouter(prefix="/api/saves", tags=["saves"])
 PRESS = [Depends(analysts_press)]
+#: What a program is told of a trouble with the place.
+SEEN_IN_AZIMUT = "something is wrong with this case's saves; Azimut says what beside the case's name"
 
 
 def refused(exc: SaveError) -> HTTPException:
@@ -95,11 +98,25 @@ class Bring(BaseModel):
 @case_router.get("")
 def read_state(case_id: str, request: Request, opened: bool = False) -> dict[str, Any]:
     program = events.from_program(request.headers.keys())
-    said = status.state(get_case(case_id), opened=opened and not program)
-    if program and said["place"] is not None:
-        # a drive's folder can be named after the analyst's account
-        said["place"] = {"kind": said["place"]["kind"], "name": said["place"]["name"]}
-    return said
+    case = get_case(case_id)
+    said = status.state(case, opened=opened and not program)
+    return _for_program(case, said) if program else said
+
+
+def _quiet(run: dict[str, Any]) -> dict[str, Any]:
+    return {**run, "error": SEEN_IN_AZIMUT if run["error"] else ""}
+
+
+def _for_program(case: Case, said: dict[str, Any]) -> dict[str, Any]:
+    """The state without where the case goes: a drive's folder can be named after the analyst's
+    account, and a sentence about what went wrong names that folder."""
+    held = link.read(case)
+    place = held.place if held is not None else places.chosen()
+    if place is not None:
+        said["place"] = {"kind": place.kind, "name": places.service(place) or "a folder"}
+    if said["run"] is not None:
+        said["run"] = _quiet(said["run"])
+    return {**said, "error": SEEN_IN_AZIMUT if said["error"] else ""}
 
 
 @case_router.post("/look", dependencies=PRESS)
@@ -230,7 +247,8 @@ def move_place(case_id: str, body: PlaceBody) -> dict[str, Any]:
 def stop(case_id: str) -> dict[str, str]:
     """Stop following. The saves stay in their place, and their password still opens them."""
     case = get_case(case_id)
-    runs.settle(case.id)
+    if not runs.settle(case.id):
+        raise HTTPException(status_code=409, detail="a save of this case is still being written; try again in a moment")
     link.forget(case)
     status.forget(case.id)
     tell(case.id)
@@ -277,11 +295,11 @@ def bring(body: Bring) -> dict[str, Any]:
 
 
 @router.get("/runs/{run_id}")
-def read_run(run_id: str) -> dict[str, Any]:
+def read_run(run_id: str, request: Request) -> dict[str, Any]:
     run = runs.get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="that run is not known any more")
-    return run.said()
+    return _quiet(run.said()) if events.from_program(request.headers.keys()) else run.said()
 
 
 @router.post("/runs/{run_id}/cancel")

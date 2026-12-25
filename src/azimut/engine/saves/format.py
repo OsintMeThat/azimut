@@ -42,9 +42,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from ... import __version__
 from ...workspace import CaseError
-from .. import updates
 
 FORMAT = 1
 SAVE_SUFFIX = ".azs"
@@ -300,10 +298,6 @@ def readable(record: Record, *, db_schema: int, case_schema: int) -> bool:
     db, case = record.data.get("db_schema"), record.data.get("case_schema")
     return (isinstance(db, int) and 1 <= db <= db_schema
             and isinstance(case, int) and 1 <= case <= case_schema)
-
-
-def made_by_newer(record: Record) -> bool:
-    return updates.is_newer(record.header.azimut, __version__)
 
 
 # -- the packs -------------------------------------------------------------------------------

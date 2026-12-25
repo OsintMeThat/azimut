@@ -575,7 +575,8 @@ def _step_settle(move: Move, workqueue: Any) -> None:
     copy walks past it is a file the verification would then reject.
     """
     move.step = "settling"
-    save_runs.settle_all()  # a save in progress reads the cases about to be copied
+    if not save_runs.settle_all():  # a save in progress reads the cases about to be copied
+        raise MoveError("a case is still being saved; try again in a moment")
     workqueue.start_workers = False
     if not workqueue.wait_until_idle(timeout=30.0):
         raise MoveError("background work is still running; try again in a moment")

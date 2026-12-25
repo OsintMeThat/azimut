@@ -964,7 +964,8 @@ class Case(CaseStore):
         next press takes up where it stopped."""
         from .engine.saves import runs
 
-        runs.settle(self.id)
+        if not runs.settle(self.id):
+            raise CaseError("a save of this case is still being written; try again in a moment")
 
     def promote(self, name: str) -> "Case":
         """Move a scratch case to the workspace root under a proper name."""

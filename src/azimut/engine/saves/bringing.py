@@ -99,7 +99,8 @@ def unlock(place: Place, vault: str, password: str | None) -> dict[str, Any]:
     store = open_store(place)
     try:
         listing = store.listing(vault)
-        raws = list(history.raw_records(store, vault, listing).values())
+        read = history.raw_records(store, vault, listing)
+        raws = list(read.values())
         if not raws:
             raise SaveError("there is no save of this case here any more")
         headers = sorted((fmt.read_header(raw) for raw in raws if _readable_header(raw)), key=lambda one: one.at,
@@ -120,11 +121,15 @@ def unlock(place: Place, vault: str, password: str | None) -> dict[str, Any]:
         if not records:
             raise WrongPassword()
         with _turn:
-            _opened[vault] = Vault(place=place, key=key, lock=headers[0].lock, records=records, listing=listing)
+            # the lock of a save this key opened: a file put there by somebody else has its own say
+            lock = history.latest_first(records)[0].header.lock
+            _opened[vault] = Vault(place=place, key=key, lock=lock, records=records, listing=listing)
             _opened.move_to_end(vault)
             while len(_opened) > 8:
                 _opened.popitem(last=False)
-        return describe(records, listing)
+        said_ = describe(records, listing)
+        said_["saves"] = [*newer_said(read, listing), *said_["saves"]]
+        return said_
     finally:
         store.close()
 
@@ -178,6 +183,17 @@ def said(record: Record, listing: Mapping[str, Stored]) -> dict[str, Any]:
     }
 
 
+def newer_said(raws: Mapping[str, bytes], listing: Mapping[str, Stored]) -> list[dict[str, Any]]:
+    """The saves only a newer Azimut reads, as `said` shows the others, the latest first: whoever
+    follows the case has to be told there is one, and which Azimut opens it."""
+    found: list[dict[str, Any]] = [{
+        "id": save, "at": listing[fmt.save_name(save)].at, "by": "", "mine": False, "azimut": version,
+        "readable": False, "arrived": True, "parents": [], "contents": {}, "changes": None,
+        "files": 0, "size": 0, "sent": 0,
+    } for save, version in history.newer(raws).items()]
+    return sorted(found, key=lambda one: str(one["at"]), reverse=True)
+
+
 def describe(records: Mapping[str, Record], listing: Mapping[str, Stored]) -> dict[str, Any]:
     ordered = history.latest_first(records)
     latest = ordered[0]
@@ -197,7 +213,10 @@ def opened(vault: str) -> Vault:
 
 def pictures(vault: str, save: str) -> list[str]:
     """The small previews of what one save brought, or of the whole case for one that brought it whole."""
-    data = opened(vault).records[save].data
+    record = opened(vault).records.get(save)
+    if record is None:
+        return []  # one only a newer Azimut reads
+    data = record.data
     shown = data.get("news" if data.get("changes") else "cover")
     return [f"data:image/jpeg;base64,{one}" for one in shown if isinstance(one, str)] if isinstance(shown, list) else []
 

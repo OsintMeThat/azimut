@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -17,6 +19,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, config, errors
 from .engine import workspacelock, workspacemove
+from .workspace import Case, CaseError
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +240,65 @@ class BulkBodyLimit:
             return {"type": "http.request", "body": bytes(body), "more_body": False}
 
         await self.app(scope, replay, send)
+
+
+class CaseGate:
+    """A page's write to a case waits while a save is brought into it, and is refused when the page
+    read the case before that (`engine/saves/gate.py`, which says why)."""
+
+    #: A page's upload may be long; past this one waiting gives up and says so.
+    PATIENCE = 180.0
+    SAID = ("another save was brought into this case since this window read it; "
+            "reload the window, then do this again")
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    @staticmethod
+    def case_of(scope: Scope) -> str | None:
+        """The case a write goes into, or None when this is no write to a case."""
+        if scope["type"] != "http" or scope.get("method") not in ProgramWrites.METHODS:
+            return None
+        parts = str(scope.get("path", "")).strip("/").split("/")
+        if len(parts) < 3 or parts[:2] != ["api", "cases"] or not parts[2]:
+            return None
+        if len(parts) == 3:  # its name; deleting the case stops what is brought into it
+            return parts[2] if scope["method"] == "PATCH" else None
+        # its saves are what closes the gate, and a read is nothing to refuse
+        return None if parts[3] == "online" or ProgramWrites.only_reads(scope["method"], parts) else parts[2]
+
+    @staticmethod
+    def _outdated(case_id: str, given: str) -> bool:
+        from .engine.saves import gate
+
+        try:
+            return gate.outdated(Case.locate(case_id), given)
+        except CaseError:
+            return False  # the route says there is no such case
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from .engine.saves import gate
+
+        case_id = self.case_of(scope)
+        if case_id is None:
+            await self.app(scope, receive, send)
+            return
+        until = time.monotonic() + self.PATIENCE
+        while not gate.enter(case_id):
+            if time.monotonic() > until:
+                refusal = JSONResponse(status_code=409, content={"detail": "a save is being brought into this case"})
+                await refusal(scope, receive, send)
+                return
+            await asyncio.sleep(0.05)
+        try:
+            given = next((value.decode("latin-1") for name, value in scope.get("headers", [])
+                          if name.lower() == gate.HEADER), None)
+            if given is not None and await run_in_threadpool(self._outdated, case_id, given):
+                await JSONResponse(status_code=412, content={"detail": self.SAID})(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+        finally:
+            gate.leave(case_id)
 
 
 class ProgramWrites:
@@ -627,6 +689,8 @@ def create_app() -> FastAPI:
     app.add_middleware(BulkBodyLimit)
     # A program's write to a case tells the open tabs to read it again.
     app.add_middleware(ProgramWrites)
+    # A save being brought into a case holds the writes to it.
+    app.add_middleware(CaseGate)
     # last, so it wraps everything: refuse non-loopback Host / cross-origin web
     install_local_guard(app)
 

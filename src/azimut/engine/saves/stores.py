@@ -1,8 +1,9 @@
 """Where the sealed files go, behind one contract.
 
 A `Store` holds vaults, a vault holds files by name, and a file is only ever added: nothing here
-renames, rewrites or deletes one. `FolderStore` keeps each vault in a folder of its own, inside the
-folder the analyst chose; `github.GitHubStore` keeps it in the releases of a private repository.
+renames, rewrites or deletes one, but for what a crash left half written (`FolderStore._sweep`).
+`FolderStore` keeps each vault in a folder of its own, inside the folder the analyst chose;
+`github.GitHubStore` keeps it in the releases of a private repository.
 
 A drive's own app may still be sending or receiving a file, so what a listing says is what is there
 now, and the caller compares sizes before it trusts a save to be whole (`history.arrived`).
@@ -13,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,6 +32,9 @@ Progress = Callable[[int], None]
 COPY = 1024 * 1024
 #: What a file of a vault is called; anything else in the folder is none of ours.
 STORED = re.compile(rf"^(?:[0-9a-f]{{12}}{re.escape(SAVE_SUFFIX)}|[0-9a-f]{{20}}{re.escape(PACK_SUFFIX)})$")
+#: A file on its way into a folder, and how old one is before it is taken for a crash's.
+PART = re.compile(r"^~[0-9a-f]{32}\.part$")
+LEFT = 86_400
 #: A drive's app and a file manager both show the folder; this says what it is.
 README = "What these are.txt"
 README_TEXT = """These folders hold cases saved from Azimut. Each one is a case, locked with
@@ -154,11 +159,21 @@ class FolderStore:
             except OSError:
                 pass  # a note for whoever opens the folder, never a reason to refuse a save
 
+    def _sweep(self, folder: Path) -> None:
+        """Take away what a save cut by a crash left half written. One left a day ago is nobody's."""
+        for part in folder.glob("~*.part"):
+            try:
+                if PART.match(part.name) and time.time() - part.stat().st_mtime > LEFT:
+                    part.unlink()
+            except OSError:
+                continue
+
     def put(self, vault: str, name: str, source: Path, progress: Progress | None = None) -> None:
         target = self._file(vault, name)
         size = source.stat().st_size
         try:
             target.parent.mkdir(exist_ok=True)
+            self._sweep(target.parent)
             usage = shutil.disk_usage(target.parent)
             if usage.total and size + disk_reserve(usage.total) > usage.free:
                 raise SaveError(f"there is not enough room left in {self.root}")

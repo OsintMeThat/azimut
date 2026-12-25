@@ -18,7 +18,9 @@ import pytest
 
 from azimut import layout
 from azimut.engine import workqueue
-from azimut.engine.saves import bringing, changes, format as fmt, history, keys, link, packing, runs, saving, scan
+from azimut.engine.saves import (
+    bringing, changes, format as fmt, history, keys, link, packing, runs, saving, scan, status,
+)
 from azimut.engine.saves.stores import STORED, FolderStore, Place
 from azimut.workspace import Case
 
@@ -237,6 +239,70 @@ def test_a_cut_save_does_not_show_and_the_next_one_goes_on(small, place, monkeyp
     assert travelled(copy) == travelled(small)
 
 
+def test_two_equal_files_stay_apart_when_one_is_written_while_the_save_goes(small, place, monkeypatch):
+    twins = [small.path / name for name in ("a.txt", "b.txt")]
+    for path in twins:
+        path.write_text("the same text", encoding="utf-8")
+    real = scan.snapshot
+
+    def snapshot(case, work, step=None):
+        found = real(case, work, step)
+        twins[0].write_text("written while it was saved", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(scan, "snapshot", snapshot)
+    save(small, place, PASSWORD)
+    copy = bring(place, link.read(small).vault, name="Copy")
+    assert (copy.path / "b.txt").read_text(encoding="utf-8") == "the same text"
+
+
+def test_what_a_system_drops_in_a_folder_is_nobodys_work(small, place):
+    save(small, place, PASSWORD)
+    for folder in (small.path, small.tool_root / "media"):
+        for name in (".DS_Store", "Thumbs.db", "desktop.ini"):
+            (folder / name).write_bytes(b"x")
+    assert not saving.unsaved(small, link.read(small))
+    (small.path / "new.txt").write_text("a", encoding="utf-8")
+    save(small)
+    assert not [path for path in link.base_tree(small, link.read(small)).files if "Store" in path or "umbs" in path]
+
+
+@pytest.mark.parametrize("name", [".PLUGINS/scout/run.py", f"{layout.DATA_DIR}/SAVES/link.json",
+                                  f"{layout.DATA_DIR}/Saves/join/apply/plan.json", f"{layout.TRASH_DIR.title()}/x",
+                                  "Exports/sent.pdf"])
+def test_what_stays_here_is_told_as_windows_and_macos_read_a_name(name):
+    one = fmt.SavedFile(1, "0" * 64, False, ())
+    assert not scan.travels(name)
+    with pytest.raises(fmt.SaveError, match="damaged"):
+        bringing.check_tree(fmt.Tree(files={scan.MANIFEST: one, scan.DATABASE: one, f"azimut/{name}": one}))
+
+
+def test_what_a_crash_left_half_written_is_taken_away_the_next_day(small, place):
+    save(small, place, PASSWORD)
+    folder = Path(place.path) / link.read(small).vault
+    old, fresh, other = (folder / name for name in (f"~{'a' * 32}.part", f"~{'b' * 32}.part", "~notes.part"))
+    for path in (old, fresh, other):
+        path.write_bytes(b"half")
+    for path in (old, other):
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+    (small.path / "new.txt").write_text("a", encoding="utf-8")
+    save(small)
+    assert not old.exists() and fresh.exists() and other.exists()
+
+
+def test_a_look_that_finds_the_save_before_it_ends_takes_nothing_from_it(small, place, monkeypatch):
+    real = FolderStore.put
+
+    def put(self, vault, name, source, progress=None):
+        real(self, vault, name, source, progress)
+        if name.endswith(fmt.SAVE_SUFFIX):
+            assert saving.landed_late(small, place, keys.read(vault), self, self.listing(vault)) is not None
+
+    monkeypatch.setattr(FolderStore, "put", put)
+    done = save(small, place, PASSWORD)
+    assert link.read(small).base == done["save"] and not saving.unsaved(small, link.read(small))
+
+
 def test_a_pack_lost_from_the_place_is_sent_again(small, place):
     save(small, place, PASSWORD)
     vault = link.read(small).vault
@@ -315,6 +381,34 @@ def test_a_newer_format_says_so_before_the_password(small, place, monkeypatch):
         bringing.unlock(place, link.read(small).vault, PASSWORD)
 
 
+def test_a_save_only_a_newer_azimut_reads_is_said_beside_the_case(small, place, monkeypatch):
+    save(small, place, PASSWORD)
+    held, folder = link.read(small), Path(place.path) / link.read(small).vault
+    with monkeypatch.context() as newer:
+        newer.setattr(fmt, "FORMAT", 2)
+        header = fmt.Header(vault=held.vault, save="b" * 12, at="2027-03-01T10:00:00Z", azimut="9.9.0", lock=held.lock)
+        (folder / fmt.save_name("b" * 12)).write_bytes(fmt.seal_record(keys.read(held.vault), header, {}))
+    theirs = status.look(small)["theirs"]
+    assert theirs["readable"] is False and theirs["azimut"] == "9.9.0" and theirs["saves"] == 1
+    said = bringing.unlock(place, held.vault, PASSWORD)
+    assert [one["readable"] for one in said["saves"]] == [False, True] and said["name"] == "Saltmere"
+    assert bringing.pictures(held.vault, "b" * 12) == []
+
+
+def test_a_record_put_there_by_somebody_else_never_locks_the_next_saves(small, place):
+    save(small, place, PASSWORD)
+    vault = link.read(small).vault
+    lock = fmt.lock_key(os.urandom(32), "another password", vault)
+    header = fmt.Header(vault=vault, save="f" * 12, at="2099-01-01T00:00:00Z", azimut="0.4.0", lock=lock)
+    (Path(place.path) / vault / fmt.save_name("f" * 12)).write_bytes(fmt.seal_record(os.urandom(32), header, {}))
+    small.delete()
+    copy = bring(place, vault)
+    (copy.path / "new.txt").write_text("a", encoding="utf-8")
+    made = save(copy)["save"]
+    raw = (Path(place.path) / vault / fmt.save_name(made)).read_bytes()
+    assert fmt.unlock_key(fmt.read_header(raw).lock, PASSWORD, vault) == keys.read(vault)
+
+
 def test_another_password_for_the_next_saves(small, place):
     save(small, place, PASSWORD)
     saving.change_password(small, "a pier at noon")
@@ -381,7 +475,7 @@ def test_two_saves_from_one_start_are_two_tips():
     a, b, c, d = (letter * 12 for letter in "abcd")
     saves = {a: record(a, at=1), b: record(b, a, at=2), c: record(c, a, at=3)}
     assert [one.id for one in history.tips(saves)] == [c, b]
-    assert history.ahead(saves, [b]).id == c and history.meeting(saves, [b], saves[c]) == a
+    assert history.ahead(saves, [b]).id == c
     saves[d] = record(d, b, c, at=4)
     assert [one.id for one in history.tips(saves)] == [d]
     assert history.ahead(saves, [d]) is None

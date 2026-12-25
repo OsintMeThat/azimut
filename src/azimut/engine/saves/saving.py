@@ -146,7 +146,8 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
                 saved = packer.add(one.source, path)
                 if saved is None:
                     continue  # gone since it was listed
-                known[saved.sha256] = known[one.sha256] = saved
+                # by what was read, never by what was listed: it may have changed in between
+                known[saved.sha256] = saved
             tree.files[path] = saved
         packer.finish()
 
@@ -176,9 +177,9 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         run.step("checking")
         opened = fmt.open_record(record.read_bytes(), key)
         # kept before the record goes: it may arrive though nobody hears of it (`landed_late`)
-        link.expect(case, Link(vault=vault, place=where, lock=lock, base=record_id, base_at=at, base_by=by,
-                               base_mine=True, watch=held.watch if held is not None else False, named=named),
-                    tree, database)
+        made = Link(vault=vault, place=where, lock=lock, base=record_id, base_at=at, base_by=by, base_mine=True,
+                    watch=held.watch if held is not None else False, named=named)
+        link.expect(case, made, tree, database)
         store.put(vault, record.name, record)
         listing = store.listing(vault)
         if record.name not in listing or not history.arrived(opened, listing):
@@ -187,7 +188,7 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         cache = link.folder(case) / "records"
         ensure_dir(cache)
         shutil.copyfile(record, cache / record.name)
-        link.settle(case)
+        link.settle(case, made)
         sent.path.unlink(missing_ok=True)
         return {"save": record_id, "at": at, "files": len(tree.files), "expected": len(files),
                 "sent": packer.bytes, "size": data["size"]}

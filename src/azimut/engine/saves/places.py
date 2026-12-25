@@ -412,12 +412,21 @@ def remind_days() -> int:
 # -- a place in the analyst's words --------------------------------------------------------------------
 
 
+def _parts(path: str) -> list[str]:
+    return [part for part in path.replace("\\", "/").split("/") if part]
+
+
 def label(place: Place) -> str:
     """"Google Drive", "GitHub", or the folder's own name. Read from the path alone: this is asked at
     every look at a case, and a drive's folder may be slow to answer."""
+    return service(place) or next(reversed(_parts(place.path)), place.path)
+
+
+def service(place: Place) -> str:
+    """The drive a place is in, "" for a folder of no drive Azimut knows."""
     if place.kind == "github":
         return "GitHub"
-    parts = [part for part in place.path.replace("\\", "/").split("/") if part]
+    parts = _parts(place.path)
     for index, part in enumerate(parts):
         name = unicodedata.normalize("NFC", part)
         if name == "CloudStorage" and index + 1 < len(parts):
@@ -438,7 +447,7 @@ def label(place: Place) -> str:
             return NEXTCLOUD
         if name == "pCloudDrive":
             return PCLOUD
-    return parts[-1] if parts else place.path
+    return ""
 
 
 def where(place: Place) -> str:

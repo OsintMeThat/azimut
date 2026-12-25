@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ... import workspace
 from ...engine import notelinks
 from ...engine import reveal as reveal_engine
+from ...engine.saves import gate
 from ...workspace import Case, CaseError
 from .common import get_case
 
@@ -106,7 +107,8 @@ def read_case(case_id: str) -> dict[str, Any]:
     case = get_case(case_id)
     # notes written before a save restated their citations get them now, once
     notelinks.restate_once(case)
-    return {"id": case.id, "scratch": case.is_scratch, **case.overview()}
+    # the stamp is read before the rest: were a save brought in between, the page would read it again
+    return {"stamp": gate.stamp(case), "id": case.id, "scratch": case.is_scratch, **case.overview()}
 
 @router.post("/{case_id}/promote")
 def promote_case(case_id: str, body: PromoteCase) -> dict[str, Any]:
@@ -127,7 +129,10 @@ def rename_case(case_id: str, body: CreateCase) -> dict[str, Any]:
 
 @router.delete("/{case_id}")
 def delete_case(case_id: str) -> dict[str, str]:
-    get_case(case_id).delete()
+    try:
+        get_case(case_id).delete()
+    except CaseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"status": "deleted"}
 
 @router.post("/{case_id}/reveal")

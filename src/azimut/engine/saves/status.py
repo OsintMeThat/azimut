@@ -52,12 +52,15 @@ def _theirs(case: "Case", held: Link) -> tuple[dict[str, Any] | None, str]:
     try:
         listing = store.listing(held.vault)
         held = saving.landed_late(case, held.place, key, store, listing) or held
-        records = history.records(store, held.vault, key, listing, link.folder(case) / "records")
+        cache = link.folder(case) / "records"
+        raws = history.raw_records(store, held.vault, listing, cache)
+        records = history.opened(raws, held.vault, key, cache)
     finally:
         store.close()
     tip = history.ahead(records, held.parents)
     if tip is None:
-        return None, store.notice
+        newer = bringing.newer_said(raws, listing)
+        return ({**newer[0], "saves": len(newer), "apart": True} if newer else None), store.notice
     between = history.since(records, tip, held.parents)
     made = changes.merged([one.data.get("things") or [] for one in between]).said()
     pictures: list[str] = []

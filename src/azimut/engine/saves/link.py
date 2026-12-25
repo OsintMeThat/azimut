@@ -126,7 +126,7 @@ def stand_on(case: "Case", link: Link, tree: Tree, database: Path) -> None:
     """Make ``link.base`` the save this case stands on, with its file list and its database.
     ``database`` is moved."""
     expect(case, link, tree, database)
-    settle(case)
+    settle(case, link)
 
 
 def expect(case: "Case", link: Link, tree: Tree, database: Path) -> None:
@@ -149,11 +149,11 @@ def expected(case: "Case", place: Place) -> Link | None:
     return link if held is None else replace(link, lock=held.lock, watch=held.watch)
 
 
-def settle(case: "Case", link: Link | None = None) -> None:
-    """Stand on the save that was expected, as ``link`` when it was given one since."""
+def settle(case: "Case", link: Link) -> None:
+    """Stand on the save that was expected. Done twice, by the save itself and by a look that found it
+    first, it changes nothing."""
     home = folder(case)
-    if link is not None:
-        _write(home / "next.json", link)
+    _write(home / "next.json", link)
     _replace_with_retry(home / "next.json", home / "link.json")
     base = _read(home / "link.json")[0]
     for path in home.iterdir():

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ... import layout
-from ...workspace import CaseError, ensure_dir, write_text_atomic
+from ...workspace import _OS_JUNK, CaseError, ensure_dir, write_text_atomic
 from .. import bundles, horizon_finds
 from . import link
 from .format import MAX_FILES, SaveError
@@ -54,16 +54,25 @@ class Found(NamedTuple):
     sha256: str
 
 
+_LEFT = tuple(bundles._portable_member_key(left) for left in NOT_SAVED)
+
+
 def travels(rel: str) -> bool:
-    """Whether a path under ``azimut/`` is part of a save."""
-    return not any(rel == left or rel.startswith(left + "/") for left in NOT_SAVED)
+    """Whether a path under ``azimut/`` is part of a save, by the name Windows and macOS give it."""
+    key = bundles._portable_member_key(rel)
+    return not any(key == left or key.startswith(left + "/") for left in _LEFT)
+
+
+def junk(name: str) -> bool:
+    """What a system drops in any folder it shows, which is nobody's work."""
+    return name.casefold() in _OS_JUNK
 
 
 def _walk(entries: Iterable[Path], base: Path, keep: Callable[[str], bool]) -> Iterator[tuple[str, Path, Any]]:
     for entry in sorted(entries):
         rel = entry.relative_to(base).as_posix()
         # a write in flight stands under a dotted `.tmp` name beside its target (`write_text_atomic`)
-        if not keep(rel) or (entry.name.startswith(".") and entry.name.endswith(".tmp")):
+        if not keep(rel) or junk(entry.name) or (entry.name.startswith(".") and entry.name.endswith(".tmp")):
             continue
         status = bundles._live_read(entry.lstat)
         if status is None:

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
 
 from azimut import config
 from azimut.engine import workqueue
-from azimut.engine.saves import format as fmt, places, status
+from azimut.engine.saves import format as fmt, places, runs, status
 from azimut.engine.saves.stores import Place
 
 import fullcase
@@ -164,3 +165,42 @@ def test_unsaved_work_is_recalled_after_the_days_chosen(monkeypatch, client, cas
     config.update_settings(lambda settings: settings.update(saves_remind=0))
     assert not status.overdue("2020-01-01T00:00:00Z")
     assert not status.overdue("not a date")
+
+
+def test_a_program_never_reads_where_the_case_goes(client, case_id, tmp_path):
+    folder = tmp_path / "GoogleDrive-kestrel@example.org"
+    folder.mkdir()
+    places.choose(Place("folder", path=str(folder)))
+    saved(client, case_id)
+    folder.rename(tmp_path / "moved")
+    run = client.post(f"/api/cases/{case_id}/online/save", json={}).json()
+    ended(client, run)
+    program = {"headers": {"x-azimut-plugin": "scout"}}
+    state = client.get(f"/api/cases/{case_id}/online", **program)
+    assert state.json()["error"] and state.json()["run"]["error"] and state.json()["place"]["name"] == "a folder"
+    answers = [state, client.get(f"/api/saves/runs/{run['id']}", **program)]
+    assert not [one for one in answers if "kestrel" in one.text or str(tmp_path) in one.text]
+    assert str(folder) in client.get(f"/api/cases/{case_id}/online").json()["error"], "the analyst reads which one"
+
+
+def test_a_case_being_written_is_neither_deleted_nor_unfollowed(client, case_id, place, monkeypatch):
+    saved(client, case_id)
+    going, end = threading.Event(), threading.Event()
+
+    def deaf(run):
+        going.set()
+        end.wait(30)
+        return {}
+
+    run = runs.start("get", deaf, case_id=case_id)
+    assert going.wait(10)
+    monkeypatch.setattr(runs.settle, "__defaults__", (0.1,))
+    try:
+        for path in (f"/api/cases/{case_id}/online", f"/api/cases/{case_id}"):
+            answer = client.delete(path)
+            assert answer.status_code == 409 and "still being written" in answer.json()["detail"], path
+        assert client.get(f"/api/cases/{case_id}/online").json()["linked"]
+    finally:
+        end.set()
+    assert runs.wait(run, 10)
+    assert client.delete(f"/api/cases/{case_id}").status_code == 200

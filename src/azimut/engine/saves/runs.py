@@ -119,18 +119,19 @@ def wait(run: Run, timeout: float = 60.0) -> bool:
     return run._ended.wait(timeout)
 
 
-def settle(case_id: str, timeout: float = 30.0) -> None:
-    """Stop the run of a case about to be moved or deleted, and wait for it to let go."""
+def settle(case_id: str, timeout: float = 30.0) -> bool:
+    """Stop the run of a case about to be moved or deleted, wait for it to let go, and say whether
+    it did: one that is writing in the case finishes that first."""
     run = of_case(case_id)
-    if run is not None and run.state == "running":
-        cancel(run)
-        wait(run, timeout)
+    if run is None or run.state != "running":
+        return True
+    cancel(run)
+    return wait(run, timeout)
 
 
-def settle_all(timeout: float = 30.0) -> None:
+def settle_all(timeout: float = 30.0) -> bool:
     with _lock:
         going = [one for one in _runs.values() if one.state == "running"]
     for run in going:
         cancel(run)
-    for run in going:
-        wait(run, timeout)
+    return all([wait(run, timeout) for run in going])
