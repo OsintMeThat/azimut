@@ -11,7 +11,9 @@ const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
+  if (path.endsWith('entity-types')) return [{ type: 'person', label: 'person', mergeable: true, fields: [] }];
   if (path.includes('-types')) return [];
+  if (path.includes('/merge-preview')) return { fields: { kept: {}, added: {}, conflicts: [] }, links: { moved: 0, twins: 0, loops: 0 }, images: {}, pins: {}, views: [], sheets: 0, notes: 0 };
   if (path.endsWith('/catalog/summary')) return { by_type: Object.values(held.entities).reduce((all, one) => ({ ...all, [one.type]: (all[one.type] ?? 0) + 1 }), {}) };
   if (path.includes('/catalog/entities')) return { items: Object.values(held.entities) };
   if (path.endsWith('/walls/scene')) {
@@ -37,6 +39,7 @@ const { createWall } = await import('../../lib/wall/state.svelte.js');
 const { dayOf } = await import('../../lib/wall/day.js');
 const { emptySpec } = await import('../../lib/wall/spec.js');
 const { loadRelationTypes } = await import('../../lib/relations.svelte.js');
+const { loadEntityTypes } = await import('../../lib/entityTypes.svelte.js');
 const { uiState } = await import('../../lib/state.svelte.js');
 const { default: People } = await import('./People.svelte');
 const { default: WallHome } = await import('./WallHome.svelte');
@@ -140,6 +143,22 @@ describe('the People wall', () => {
     await settle();
     expect(held.links).toMatchObject([{ type: 'parent-of', from: 'p1', to: 'p2' }]);
     expect(document.querySelector('.tag .said').textContent).toBe('parent of');
+  });
+
+  it('makes two cards one, keeping the one with a name', async () => {
+    await loadEntityTypes();
+    held.entities.p1 = person('p1', 'Unidentified officer');
+    await show(two());
+    const [first, second] = document.querySelectorAll('[data-card]');
+    first.focus();
+    press('t', {}, first);
+    await settle();
+    second.focus();
+    press('Enter', {}, second);
+    await settle();
+    [...document.querySelectorAll('[role="option"]')].find((one) => one.textContent.includes('is the same person')).click();
+    await settle();
+    expect(document.querySelector('.survivors .chosen strong').textContent).toBe('Ilen Vescar');
   });
 
   it('takes a picked card off the wall and never out of the case', async () => {

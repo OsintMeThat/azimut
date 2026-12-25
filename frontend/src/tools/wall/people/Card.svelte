@@ -11,11 +11,13 @@
   let { shape, entity, name, under = '', side = 'unknown', ended = false } = $props();
 
   const attrs = $derived(entity.attrs ?? {});
+  /** The largest a portrait's name is written before its longest word would be cut in two. */
+  const fit = $derived(Math.max(0.8, Math.min(1.5, 15.2 / Math.max(1, ...String(name ?? '').split(/[\s-]+/).map((word) => word.length)))));
   const plate = $derived(entity.type === 'vehicle' ? attrs.plate : entity.type === 'aircraft' ? attrs.registration : entity.type === 'vessel' ? attrs.imo && `IMO ${attrs.imo}` : null);
 </script>
 
 {#if shape === 'person'}
-  <div class="person" class:bare={!entity.picture}>
+  <div class="person" class:bare={!entity.picture} style:--fit={fit}>
     <div class="portrait"><Face {entity} fill /></div>
     <div class="words"><b dir="auto">{name}</b>{#if under}<small dir="auto">{under}</small>{/if}</div>
   </div>
@@ -139,6 +141,9 @@
   }
   .person .words small {
     color: rgba(255, 255, 255, 0.78);
+  }
+  .person b {
+    font-size: calc(12.5px * min(var(--far), var(--fit)));
   }
   .bare .portrait {
     bottom: 34%;

@@ -47,6 +47,9 @@
   /** The reading that waits for its day, and why. */
   let waiting = $state.raw(null);
   const loose = $derived(!from.type || !to.type);
+  /** Words that may be written of the other card, by what it is. */
+  const SUCH = { person: 'brother of, owes money to…', organization: 'works for, founded…', place: 'works at, visited…', vehicle: 'drives, rents…' };
+  const placeholder = $derived(!loose && SUCH[to.type] ? `Pick, or write it: ${SUCH[to.type]}` : 'Pick, or write it');
   const offers = $derived(tieOffers({ from, to, text, ties, loose, same: Boolean(onsame) }));
   const count = $derived(offers.rows.length + (offers.own ? 1 : 0));
   const now = $derived(Math.min(active, count - 1));
@@ -108,7 +111,7 @@
   {:else}
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" autofocus bind:value={text} oninput={() => (active = 0)} onkeydown={key} maxlength="200" aria-label="How they are tied, in your words"
-      placeholder={loose ? 'Pick, or write it' : 'Pick, or write it: brother of, drives…'} autocomplete="off" />
+      {placeholder} autocomplete="off" />
     <div class="rows" role="listbox" aria-label="Ways to tie them">
       {#each offers.rows as row, i (row.id)}
         {#if row.id === 'same' && i}<div class="fm-sep" role="separator"></div>{/if}

@@ -33,7 +33,8 @@
   import { drawLine, frames as framesOf, groupUp, moveTo, ownId, regroup, takeOff } from '../../lib/wall/peopleEdits.js';
   import { tidy } from '../../lib/wall/peopleLayout.js';
   import { besideTie, createPlaces } from '../../lib/wall/peoplePlaces.svelte.js';
-  import { along, curve, lanes, seats, tiesAt, weighed } from '../../lib/wall/peopleTies.js';
+  import { isUnknown } from '../../lib/wall/peopleFace.js';
+  import { along, curve, detours, lanes, seats, tiesAt, weighed } from '../../lib/wall/peopleTies.js';
   import { leadersAt, underName } from '../../lib/wall/peopleUnder.js';
   import { wayBetween } from '../../lib/wall/peopleWay.js';
   import { dayNeeded, filed } from '../../lib/wall/peopleWords.js';
@@ -138,13 +139,19 @@
   const undrawn = $derived(new Set(show.sure ?? []));
   const ties = $derived(undrawn.size ? allTies.filter((tie) => tie.kind === 'line' || tie.waiting || tie.id === sel?.id || !undrawn.has(tie.confidence)) : allTies);
   const laneOf = $derived(lanes(ties));
+  /** What goes round a card in its way. Worked out once the cards are set down, not at every step of the hand. */
+  let lastBends = new Map();
+  const bends = $derived.by(() => {
+    void places.tick;
+    return held.size || places.moving ? lastBends : (lastBends = detours(ties, boxes, laneOf));
+  });
   let lastRoutes = new Map();
   const routes = $derived.by(() => {
     const out = new Map();
     for (const tie of ties) {
       const [a, b] = [boxes.get(tie.from), boxes.get(tie.to)];
       if (!a || !b) continue;
-      const lane = laneOf.get(tie.key);
+      const lane = laneOf.get(tie.key) + (bends.get(tie.key) ?? 0);
       const had = lastRoutes.get(tie.key);
       out.set(tie.key, had?.tie === tie && had.a === a && had.b === b && had.lane === lane ? had : { key: tie.key, tie, a, b, lane, ...curve(coreOf(a), coreOf(b), lane) });
     }
@@ -370,7 +377,9 @@
   function askSame() {
     const { from, to } = asking;
     asking = null;
-    same = { entity: wall.entity(from.id), other: wall.entity(to.id) };
+    const [one, two] = [wall.entity(from.id), wall.entity(to.id)];
+    // the one with a name is the one to keep
+    same = isUnknown(one) && !isUnknown(two) ? { entity: two, other: one } : { entity: one, other: two };
   }
   function madeOne({ merge, survivor }) {
     const other = survivor.id === same.entity.id ? same.other : same.entity;
@@ -1349,6 +1358,13 @@
   .card-at.picked .skin,
   .card-at.over .skin {
     box-shadow: 0 0 0 calc(2.5px * var(--fine)) var(--accent), 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
+  /* what is under another card is reached by pointing at it, and the words stay above both */
+  .card-at:hover,
+  .card-at:focus-visible,
+  .card-at.picked,
+  .tag {
+    z-index: 1;
   }
   .card-at.held {
     z-index: 2;

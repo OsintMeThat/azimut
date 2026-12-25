@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dayOf, readFacts } from './day.js';
-import { along, curve, lanes, pastYears, rim, seats, tiesAt, weighed } from './peopleTies.js';
+import { along, curve, detours, lanes, pastYears, rim, seats, tiesAt, weighed } from './peopleTies.js';
 import { emptySpec } from './spec.js';
 
 const entity = (id, type, label) => [id, { id, type, label, attrs: {}, status: 'confirmed' }];
@@ -125,5 +125,29 @@ describe('the curve of a tie', () => {
     const route = { key: 'r', ...curve(a, b) };
     expect(seats([route], [a, b], () => 60).get('r')).toBe(0.5);
     expect(seats([route], [a, b, { x: 215, y: 0, w: 70, h: 60 }], () => 60).get('r')).not.toBe(0.5);
+  });
+  it('puts words over other words sooner than over a card, whose words they would seem to be', () => {
+    const [one, two] = [{ key: '1', ...curve(a, b) }, { key: '2', ...curve(a, b) }];
+    // one free spot along the line, and two ties that want it
+    const wall = [{ x: 100, y: -40, w: 160, h: 140 }, { x: 330, y: -40, w: 70, h: 140 }];
+    const at = seats([one, two], wall, () => 60);
+    expect(at.get('1')).toBe(at.get('2'));
+    expect(along(one, at.get('1')).x).toBeGreaterThan(290 - 1);
+  });
+  it('goes round a card that stands between the two, and nowhere else', () => {
+    const boxes = new Map([a, b, { x: 215, y: -20, w: 70, h: 100 }].map((box, i) => [`c${i}`, { ...box, id: `c${i}` }]));
+    const ties = [{ key: 'long', from: 'c0', to: 'c1' }, { key: 'near', from: 'c0', to: 'c2' }];
+    const laneOf = lanes(ties);
+    const aside = detours(ties, boxes, laneOf);
+    expect([...aside.keys()]).toEqual(['long']);
+    const route = curve(a, b, aside.get('long'));
+    for (let i = 0; i <= 50; i += 1) {
+      const at = along(route, i / 50);
+      expect(at.x > 215 && at.x < 285 && at.y > -20 && at.y < 80).toBe(false);
+    }
+  });
+  it('leaves a line straight when no way round is worth it', () => {
+    const boxes = new Map([a, { ...b, x: 170 }, { x: 105, y: -400, w: 60, h: 900 }].map((box, i) => [`c${i}`, { ...box, id: `c${i}` }]));
+    expect(detours([{ key: 'k', from: 'c0', to: 'c1' }], boxes, new Map()).size).toBe(0);
   });
 });

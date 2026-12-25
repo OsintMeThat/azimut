@@ -32,6 +32,8 @@ export function createPlaces() {
 
   return {
     get tick() { return tick; },
+    /** Whether a card is still on its way. Asked with `tick`. */
+    get moving() { return goals.size > 0; },
     /** Where a card is now. */
     of: (id) => at.get(id) ?? null,
     /** Where the wall keeps its cards: a new one appears there, or comes from where `from(id)` says. */

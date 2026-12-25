@@ -9,6 +9,7 @@
  */
 import { dayText, spanText } from './cardFacts.js';
 import { heldAll, heldAt, historyOf, isoOf, kitAt, dayOf, placesAt, sightingsOf, STATES, sureness } from './day.js';
+import { coreOf } from './peopleCards.js';
 import { lineWords } from './words.js';
 
 /** Ties that say how a file or a statement was made, never who is who. */
@@ -233,27 +234,78 @@ export function lanes(ties) {
   return out;
 }
 
-const SHARES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
 const CELL = 240;
 
-/** Where the words of each tie sit along it, clear of the cards and of each other when they can be. `tall` is how tall they are. */
-export function seats(routes, boxes, widthOf, tall = 22) {
-  const grid = new Map();
-  const cells = (box, visit) => {
+/** Boxes filed by where they are, so that what stands in a spot is asked of its neighbours only. */
+function gridOf(boxes) {
+  const cells = new Map();
+  /** Every square of the ground a box touches, until `visit` answers true. */
+  const over = (box, visit) => {
     for (let i = Math.floor(box.x / CELL); i <= Math.floor((box.x + box.w) / CELL); i += 1) {
-      for (let j = Math.floor(box.y / CELL); j <= Math.floor((box.y + box.h) / CELL); j += 1) if (visit(`${i} ${j}`)) return true;
+      for (let j = Math.floor(box.y / CELL); j <= Math.floor((box.y + box.h) / CELL); j += 1) if (visit(i * 100003 + j)) return true;
     }
     return false;
   };
-  const put = (box) => void cells(box, (key) => { const list = grid.get(key); if (list) list.push(box); else grid.set(key, [box]); });
-  const taken = (box) => cells(box, (key) => grid.get(key)?.some((other) => box.x < other.x + other.w && box.x + box.w > other.x && box.y < other.y + other.h && box.y + box.h > other.y));
+  const put = (box) => void over(box, (key) => { const list = cells.get(key); if (list) list.push(box); else cells.set(key, [box]); });
   for (const box of boxes) put(box);
+  return {
+    put,
+    /** Whether something stands there, `from` and `to` being let through. */
+    taken: (box, from = null, to = null) => over(box, (key) => cells.get(key)?.some((other) => box.x < other.x + other.w && box.x + box.w > other.x && box.y < other.y + other.h && box.y + box.h > other.y
+      && (from === null || (other.id !== from && other.id !== to)))),
+  };
+}
+
+/** How many lanes aside a line goes round a card, the least first, to either side. */
+const ROUND = [1.6, -1.6, 2.4, -2.4, 3.2, -3.2, 4.2, -4.2, 5.4, -5.4];
+/** Room left between a line and a card it passes, and how often along the line that is looked at. */
+const AIR = 6;
+const PACE = 40;
+
+/**
+ * The ties whose line would run under a card that is not one of its two, and how many lanes aside
+ * each goes to pass beside it: `Map(key → lanes)`. A line that nothing frees is left as it was.
+ */
+export function detours(ties, boxes, laneOf) {
+  const grid = gridOf(boxes.values());
+  const out = new Map();
+  for (const tie of ties) {
+    const [a, b] = [boxes.get(tie.from), boxes.get(tie.to)];
+    if (!a || !b) continue;
+    const [from, to] = [coreOf(a), coreOf(b)];
+    const lane = laneOf.get(tie.key) ?? 0;
+    const crossed = (aside) => {
+      const route = curve(from, to, lane + aside);
+      const steps = Math.max(4, Math.min(60, Math.ceil((Math.hypot(route.c.x - route.p.x, route.c.y - route.p.y) + Math.hypot(route.q.x - route.c.x, route.q.y - route.c.y)) / PACE)));
+      for (let i = 1; i < steps; i += 1) {
+        const at = along(route, i / steps);
+        if (grid.taken({ x: at.x - AIR, y: at.y - AIR, w: AIR * 2, h: AIR * 2 }, tie.from, tie.to)) return true;
+      }
+      return false;
+    };
+    if (!crossed(0)) continue;
+    // a short line is never bent into a loop
+    const most = Math.hypot(b.x + b.w / 2 - a.x - a.w / 2, b.y + b.h / 2 - a.y - a.h / 2) * 0.45;
+    const aside = ROUND.find((one) => Math.abs(one) * BOW <= most && !crossed(one));
+    if (aside) out.set(tie.key, aside);
+  }
+  return out;
+}
+
+const SHARES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
+
+/** Where the words of each tie sit along it, clear of the cards and of each other when they can be. `tall` is how tall they are. */
+export function seats(routes, boxes, widthOf, tall = 22) {
+  const cards = gridOf(boxes);
+  const words = gridOf([]);
   const out = new Map();
   for (const route of routes) {
     const w = widthOf(route);
     const box = (share) => { const at = along(route, share); return { x: at.x - w / 2, y: at.y - tall / 2, w, h: tall }; };
-    const share = SHARES.find((one) => !taken(box(one))) ?? 0.5;
-    put(box(share));
+    const clear = SHARES.filter((one) => !cards.taken(box(one)));
+    // over other words sooner than over a card, whose words they would seem to be
+    const share = clear.find((one) => !words.taken(box(one))) ?? clear[0] ?? 0.5;
+    words.put(box(share));
     out.set(route.key, share);
   }
   return out;
