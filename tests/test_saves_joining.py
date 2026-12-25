@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
+from contextlib import closing
 from urllib.parse import quote, unquote
 
 import pytest
 
 from azimut.api import events
-from azimut.engine import workqueue
+from azimut.engine import bundles, workqueue
 from azimut.engine.saves import applying, format as fmt, joining, link, places, runs, saving, scan
 from azimut.workspace import Case
 
@@ -492,3 +494,147 @@ def test_a_program_cannot_bring_a_case_in(client, pair):
             headers={"x-azimut-plugin": "scout"},
         )
         assert answer.status_code == 403, path
+
+
+# -- one thing under two ids ---------------------------------------------------------------------------
+
+
+def test_a_merge_on_one_side_is_followed_by_what_the_other_wrote(pair):
+    one, two = pair
+    twin, spare = one.add("vessel", "Marigold (2)"), one.add("vessel", "Marigold (3)")
+    one.save()
+    two.get()
+    for each in (twin, spare):
+        one.call("POST", f"entities/{one.ship}/merge", json={"other": each})
+    note = two.note("Sighting", f"[[entity:{twin}|Marigold (2)]] at the quay.\n")
+    two.tie(twin, "based-at", one.quay)
+    two.edit(spare, attrs={"notes": "another hull"})
+    one.save()
+    two.save()
+
+    # what the other one said of it since is not folded in behind anybody's back
+    seen = one.join("mine")
+    assert [(one_["name"], one_["show"]) for one_ in seen["choices"]] == [
+        ("Marigold (3)", {"kind": "removed", "by": "mine"})
+    ]
+    sound(one.case)
+    assert one.named("vessel") == ["Marigold"]
+    ties = {(link_["from"], link_["type"]) for link_ in one.case.list_links() if link_["to"] == one.quay}
+    assert (one.ship, "based-at") in ties
+    assert {link_["to"] for link_ in one.case.list_links() if link_["from"] == note} == {one.ship}
+    one.save()
+    two.get()
+    alike(one.case, two.case)
+
+
+def test_two_relations_that_cannot_stand_together_are_a_question(pair):
+    one, two = pair
+    north, south = one.add("organization", "North"), one.add("organization", "South")
+    one.save()
+    two.get()
+    here, there = one.tie(north, "part-of", south), two.tie(south, "part-of", north)
+    one.save()
+    two.save()
+    seen = one.look()
+    assert len(seen["choices"]) == 1 and seen["choices"][0]["options"] == ["mine", "theirs"]
+    joining.apply(one.case, run(), seen["plan"], {seen["choices"][0]["id"]: "theirs"})
+    held = {link_["id"] for link_ in one.case.list_links()}
+    assert there in held and here not in held
+
+
+# -- what is refused, with nothing changed -------------------------------------------------------------
+
+
+def refused(who: Analyst, match: str, act) -> None:
+    before = state(who.case)
+    with pytest.raises(fmt.SaveError, match=match):
+        act()
+    assert state(who.case) == before and not applying.pending(who.case)
+
+
+def test_yours_is_saved_first(pair):
+    one, two = pair
+    two.edit(one.quay, label="North quay")
+    two.save()
+    one.edit(one.ship, label="Marigold II")
+    refused(one, "save your own work first", one.look)
+    refused(one, "save your own work first", one.get)
+    one.save()
+    refused(one, "look at what comes in first", one.get)
+    # worked in between the look and the press
+    seen = one.look()
+    one.edit(one.ship, label="Marigold III")
+    refused(one, "the case changed since", lambda: joining.apply(one.case, run(), seen["plan"], {}))
+    one.save()
+    one.join()
+    sound(one.case)
+    assert one.named("place") == ["North quay"] and one.named("vessel") == ["Marigold III"]
+
+
+def test_a_file_held_by_another_program_puts_everything_back(pair, monkeypatch):
+    """What Windows answers when a picture being replaced is open somewhere."""
+    one, two = pair
+    two.proof("Harbour", one.path(one.photo), (0, 0, 200))
+    two.edit(one.quay, label="North quay")
+    two.save()
+    seen = one.look()
+    real = applying._replace_with_retry
+
+    def held(source, target):
+        if source.name == "Harbour.png":  # the live one, on its way out
+            raise PermissionError(13, "in use", str(target))
+        real(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(applying, "_replace_with_retry", held)
+        refused(one, "Harbour.png", lambda: joining.apply(one.case, run(), seen["plan"], {}))
+    joining.apply(one.case, run(), seen["plan"], {})  # closed since: the same press goes through
+    one.rests()
+    sound(one.case)
+    alike(one.case, two.case)
+
+
+def test_a_save_that_cannot_be_trusted_is_not_brought_in(pair, monkeypatch):
+    one, two = pair
+    two.edit(one.quay, label="North quay")
+    clean = bundles._clean_database
+
+    def saved(change: str) -> None:
+        """Their next save, its database changed on the way by somebody who knows the password."""
+
+        def tampered(live, target):
+            clean(live, target)
+            with closing(sqlite3.connect(target)) as conn, conn:
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute("PRAGMA writable_schema = ON")
+                conn.execute(change)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(bundles, "_clean_database", tampered)
+            two.save()
+
+    saved("CREATE TRIGGER boo AFTER INSERT ON entities BEGIN DELETE FROM links; END")
+    refused(one, "damaged", one.look)
+    two.edit(one.quay, label="South quay")
+    saved("UPDATE links SET to_id = 'e_nobody' WHERE rowid = (SELECT MIN(rowid) FROM links)")
+    refused(one, "damaged", one.look)
+    two.edit(one.quay, label="East quay")
+    with monkeypatch.context() as patched:
+        patched.setattr(saving, "CASE_SCHEMA", saving.CASE_SCHEMA - 1)
+        two.save()
+    refused(one, "Heron has to update Azimut", one.look)
+    two.edit(one.quay, label="West quay")
+    two.save()
+    one.get()
+    assert one.named("place") == ["West quay"]
+
+
+def test_a_tree_that_names_a_file_outside_the_case_is_refused(pair, monkeypatch):
+    one, two = pair
+    (two.case.path / "deed.txt").write_text("deed\n", encoding="utf-8")
+    dump = fmt.Tree.dump
+    monkeypatch.setattr(fmt.Tree, "dump", lambda self: dump(self).replace(b'"deed.txt"', b'"../d.txt"'))
+    two.save()
+    monkeypatch.setattr(fmt.Tree, "dump", dump)
+    refused(one, "outside|name|path", one.look)
+    assert not (one.case.path.parent / "d.txt").exists()
