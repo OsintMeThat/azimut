@@ -159,8 +159,10 @@ FAMILY_READS: dict[str, str] = {
 #: characters is a field nobody fills — the reason those two exist at all.
 #:
 #: `timezone` is an IANA zone name, the one a date beside it was stated in.
+#:
+#: `flag` is something said or left unsaid: true, or absent.
 ATTR_KINDS: tuple[str, ...] = (
-    "text", "longtext", "number", "url", "geojson", "choice", "temporal", "timezone",
+    "text", "longtext", "number", "url", "geojson", "choice", "temporal", "timezone", "flag",
 )
 
 #: Longest a declared text field may be. Generous: `verbatim` quotes a source and
@@ -258,6 +260,7 @@ CLAIM_STATES: tuple[tuple[str, str], ...] = (
     ("part-of", "is part of"),
     ("led-by", "is led by"),
     ("based-at", "is based at"),
+    ("seen-at", "was seen at"),
     ("named", "is called"),
     ("ended", "ended"),
     ("member-of", "is a member of"),
@@ -796,7 +799,7 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                 kind="choice", options=ASSET_CONDITIONS,
             ),
             # A dated tie is a Claim that says which one it states, rather than a verb
-            # with a date on it (ONTOLOGY §3). Both fields only mean something beside
+            # with a date on it (ONTOLOGY §3). These three only mean something beside
             # the two ends, so the generated form leaves them to the connections.
             Attr(
                 "states", "States",
@@ -804,8 +807,13 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                 kind="choice", options=CLAIM_STATES, form=False,
             ),
             Attr(
-                "value", "New name",
-                hint="the name the subject takes from that day",
+                "value", "In its own words",
+                hint="the new name, the kind of place, or what the tie is: accountant, brother",
+                form=False,
+            ),
+            Attr(
+                "ends", "Stopped then", kind="flag",
+                hint="the date is the day the tie stopped, and nobody says when it began",
                 form=False,
             ),
             Attr(
@@ -1068,6 +1076,11 @@ def _check_text(attr: Attr, value: Any) -> None:
         raise CaseError(f"'{attr.key}' is longer than {MAX_TEXT} characters")
 
 
+def _check_flag(attr: Attr, value: Any) -> None:
+    if not isinstance(value, bool):
+        raise CaseError(f"'{attr.key}' is said or left out")
+
+
 def _check_number(attr: Attr, value: Any) -> None:
     # bool is an int in Python, and `True` metres is not a radius.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -1267,4 +1280,5 @@ _CHECKS: dict[str, Callable[[Attr, Any], None]] = {
     "choice": _check_choice,
     "temporal": _check_temporal,
     "timezone": _check_timezone,
+    "flag": _check_flag,
 }

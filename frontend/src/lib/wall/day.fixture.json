@@ -169,6 +169,60 @@
     "label": "Mirel Dask",
     "attrs": {},
     "status": "confirmed"
+   },
+   "pavel": {
+    "type": "person",
+    "label": "Pavel Orsk",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "nadia": {
+    "type": "person",
+    "label": "Nadia Brenk",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "quay": {
+    "type": "place",
+    "label": "14 Quay Street",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "mill": {
+    "type": "place",
+    "label": "Mill Lane",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "press": {
+    "type": "place",
+    "label": "Owlgate offices",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "yard": {
+    "type": "place",
+    "label": "Tessel yard",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "b9": {
+    "type": "organization",
+    "label": "9th Brigade",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "van": {
+    "type": "vehicle",
+    "label": "White van",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "bn6": {
+    "type": "organization",
+    "label": "6th Battalion",
+    "attrs": {},
+    "status": "confirmed"
    }
   },
   "links": [
@@ -323,6 +377,78 @@
     "to": "b12",
     "confidence": 3,
     "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l18",
+    "type": "based-at",
+    "from": "pavel",
+    "to": "quay",
+    "confidence": 2,
+    "nature": "home",
+    "status": "confirmed"
+   },
+   {
+    "id": "l19",
+    "type": "based-at",
+    "from": "pavel",
+    "to": "press",
+    "confidence": null,
+    "nature": "work",
+    "status": "confirmed"
+   },
+   {
+    "id": "l20",
+    "type": "based-at",
+    "from": "owlgate",
+    "to": "press",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l21",
+    "type": "based-at",
+    "from": "nadia",
+    "to": "quay",
+    "confidence": null,
+    "nature": "home",
+    "status": "confirmed"
+   },
+   {
+    "id": "l22",
+    "type": "part-of",
+    "from": "b9",
+    "to": "army",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l23",
+    "type": "member-of",
+    "from": "nadia",
+    "to": "owlgate",
+    "confidence": null,
+    "nature": "accountant",
+    "status": "confirmed"
+   },
+   {
+    "id": "l24",
+    "type": "part-of",
+    "from": "bn6",
+    "to": "b9",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l25",
+    "type": "leads",
+    "from": "nadia",
+    "to": "b9",
+    "confidence": 3,
+    "nature": "acting",
     "status": "confirmed"
    }
   ],
@@ -894,6 +1020,494 @@
      "s27"
     ],
     "status": "confirmed"
+   },
+   {
+    "id": "s29",
+    "label": "s29",
+    "states": "based-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "yard",
+    "value": "work",
+    "when": {
+     "raw": "2024-05-01",
+     "start": "2024-05-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s30",
+    "label": "s30",
+    "states": "based-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "mill",
+    "value": "home",
+    "when": {
+     "raw": "2025-09-01",
+     "start": "2025-09-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s31",
+    "label": "s31",
+    "states": "based-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "press",
+    "value": "work",
+    "when": {
+     "raw": "2025-12-31",
+     "start": null,
+     "end": "2025-12-31",
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s32",
+    "label": "s32",
+    "states": "based-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "sarne",
+    "value": null,
+    "when": {
+     "raw": "2025-01-10",
+     "start": "2025-01-10",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s33",
+    "label": "s33",
+    "states": "based-at",
+    "about": "owlgate",
+    "joins": null,
+    "at": "yard",
+    "value": "site",
+    "when": {
+     "raw": "2020-01-01",
+     "start": "2020-01-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s34",
+    "label": "s34",
+    "states": "based-at",
+    "about": "nadia",
+    "joins": null,
+    "at": "quay",
+    "value": "home",
+    "when": null,
+    "confidence": "refuted",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s35",
+    "label": "s35",
+    "states": "seen-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "kolm",
+    "value": null,
+    "when": {
+     "raw": "2026-03-14T09:10",
+     "start": "2026-03-14",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s36",
+    "label": "s36",
+    "states": "seen-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "sarne",
+    "value": null,
+    "when": {
+     "raw": "2026-03-14T09:22",
+     "start": "2026-03-14",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s35"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s37",
+    "label": "s37",
+    "states": "seen-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "yard",
+    "value": null,
+    "when": {
+     "raw": "2026-02",
+     "start": "2026-02-01",
+     "end": "2026-02-28",
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s38",
+    "label": "s38",
+    "states": "seen-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "mill",
+    "value": null,
+    "when": null,
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s39",
+    "label": "s39",
+    "states": "seen-at",
+    "about": "pavel",
+    "joins": null,
+    "at": "quay",
+    "value": null,
+    "when": {
+     "raw": "2026-03-15",
+     "start": "2026-03-15",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "refuted",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s40",
+    "label": "s40",
+    "states": "seen-at",
+    "about": "van",
+    "joins": null,
+    "at": "kolm",
+    "value": null,
+    "when": {
+     "raw": "2026-03-14",
+     "start": "2026-03-14",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s41",
+    "label": "s41",
+    "states": "seen-at",
+    "about": "van",
+    "joins": null,
+    "at": "yard",
+    "value": null,
+    "when": {
+     "raw": "2026-03-13",
+     "start": "2026-03-13",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s40"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s42",
+    "label": "s42",
+    "states": "part-of",
+    "about": "b9",
+    "joins": "army",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-04-30",
+     "start": null,
+     "end": "2026-04-30",
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s43",
+    "label": "s43",
+    "states": "member-of",
+    "about": "nadia",
+    "joins": "owlgate",
+    "at": null,
+    "value": "accountant",
+    "when": {
+     "raw": "2025-06-30",
+     "start": null,
+     "end": "2025-06-30",
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s44",
+    "label": "s44",
+    "states": "part-of",
+    "about": "bn6",
+    "joins": "b9",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "refuted",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s45",
+    "label": "s45",
+    "states": "led-by",
+    "about": "b9",
+    "joins": "mirel",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-02-01",
+     "start": "2026-02-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s46",
+    "label": "s46",
+    "states": "led-by",
+    "about": "b9",
+    "joins": "oren",
+    "at": null,
+    "value": "acting",
+    "when": {
+     "raw": "2026-03-01",
+     "start": "2026-03-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s47",
+    "label": "s47",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-02-01",
+     "start": "2026-02-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 10,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s48",
+    "label": "s48",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-02-20",
+     "start": "2026-02-20",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 3,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s49",
+    "label": "s49",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-04-01",
+     "start": "2026-04-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 8,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s50",
+    "label": "s50",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-04-01",
+     "start": "2026-04-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": 1,
+    "condition": "abandoned",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s51",
+    "label": "s51",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-01",
+     "start": "2026-05-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s52",
+    "label": "s52",
+    "states": "equipped-with",
+    "about": "bn6",
+    "joins": "tank",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": null,
+    "count": 1,
+    "condition": "damaged",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
    }
   ]
  },
@@ -1053,6 +1667,103 @@
    "target": null,
    "statement": "s26",
    "how": "disbanded"
+  },
+  {
+   "why": "the home and the base are two answers, and the one that started last is given",
+   "states": "based-at",
+   "subject": "pavel",
+   "day": "2024-12-31",
+   "target": "quay",
+   "link": "l18",
+   "value": "home"
+  },
+  {
+   "states": "based-at",
+   "subject": "pavel",
+   "day": "2025-01-10",
+   "target": "sarne",
+   "statement": "s32",
+   "value": null
+  },
+  {
+   "why": "a surer home does not dispute a base, nor the other way round",
+   "states": "based-at",
+   "subject": "pavel",
+   "day": "2025-09-01",
+   "target": "mill",
+   "statement": "s30",
+   "value": "home",
+   "disputed": false
+  },
+  {
+   "why": "a home ruled out takes the undated one with it",
+   "states": "based-at",
+   "subject": "nadia",
+   "day": "2026-01-01",
+   "held": null
+  },
+  {
+   "why": "until that day, and nothing after, whatever the undated tie says",
+   "states": "part-of",
+   "subject": "b9",
+   "day": "2026-04-30",
+   "target": "army",
+   "statement": "s42"
+  },
+  {
+   "states": "part-of",
+   "subject": "b9",
+   "day": "2026-05-01",
+   "held": null
+  },
+  {
+   "why": "a statement that rules a tie out takes the undated one between the same two",
+   "states": "part-of",
+   "subject": "bn6",
+   "day": "2026-01-01",
+   "held": null
+  },
+  {
+   "why": "a later word less sure than what it replaces is drawn, and disputed",
+   "states": "led-by",
+   "subject": "b9",
+   "day": "2026-02-15",
+   "target": "mirel",
+   "statement": "s45",
+   "disputed": true,
+   "rivals": [
+    "l25"
+   ]
+  },
+  {
+   "why": "one nobody rated is not disputed for that alone",
+   "states": "led-by",
+   "subject": "b9",
+   "day": "2026-03-01",
+   "target": "oren",
+   "statement": "s46",
+   "value": "acting",
+   "disputed": false
+  },
+  {
+   "states": "led-by",
+   "subject": "b9",
+   "day": "2026-01-01",
+   "target": "nadia",
+   "link": "l25",
+   "value": "acting"
+  },
+  {
+   "why": "the leader of July is less sure than the finding that nobody leads it",
+   "states": "led-by",
+   "subject": "b41",
+   "day": "2026-07-15",
+   "target": "oren",
+   "disputed": true,
+   "rivals": [
+    "l4",
+    "s3"
+   ]
   }
  ],
  "all": [
@@ -1141,6 +1852,72 @@
     "ilse"
    ],
    "disputed": []
+  },
+  {
+   "why": "somebody works in two places, and left one",
+   "states": "based-at",
+   "kind": "work",
+   "subject": "pavel",
+   "day": "2025-12-31",
+   "targets": [
+    "press",
+    "yard"
+   ]
+  },
+  {
+   "states": "based-at",
+   "kind": "work",
+   "subject": "pavel",
+   "day": "2026-01-01",
+   "targets": [
+    "yard"
+   ]
+  },
+  {
+   "why": "until that day alone, whatever the undated tie says",
+   "states": "member-of",
+   "subject": "nadia",
+   "day": "2025-06-30",
+   "targets": [
+    "owlgate"
+   ],
+   "values": [
+    "accountant"
+   ]
+  },
+  {
+   "states": "member-of",
+   "subject": "nadia",
+   "day": "2025-07-01",
+   "targets": []
+  },
+  {
+   "why": "a sighting holds on its own day or interval, and an undated one on none",
+   "states": "seen-at",
+   "subject": "pavel",
+   "day": "2026-03-14",
+   "targets": [
+    "kolm",
+    "sarne"
+   ],
+   "disputed": [
+    "kolm",
+    "sarne"
+   ]
+  },
+  {
+   "states": "seen-at",
+   "subject": "pavel",
+   "day": "2026-02-28",
+   "targets": [
+    "yard"
+   ]
+  },
+  {
+   "states": "seen-at",
+   "subject": "pavel",
+   "day": "2026-03-15",
+   "targets": []
   }
  ],
  "kit": [
@@ -1191,6 +1968,65 @@
      "destroyed": 1,
      "damaged": 0,
      "lost": 1
+    }
+   ]
+  },
+  {
+   "why": "what was counted after a loss was not among the lost",
+   "subject": "bn6",
+   "day": "2026-06-01",
+   "rows": [
+    {
+     "type": "tank",
+     "seen": 8,
+     "seenOn": "2026-04-01",
+     "destroyed": 4,
+     "damaged": 1,
+     "abandoned": 1,
+     "lost": 5,
+     "since": {
+      "destroyed": 1,
+      "damaged": 0,
+      "abandoned": 1,
+      "lost": 2
+     }
+    }
+   ]
+  },
+  {
+   "subject": "bn6",
+   "day": "2026-03-01",
+   "rows": [
+    {
+     "type": "tank",
+     "seen": 10,
+     "seenOn": "2026-02-01",
+     "lost": 3,
+     "since": {
+      "destroyed": 3,
+      "damaged": 0,
+      "abandoned": 0,
+      "lost": 3
+     }
+    }
+   ]
+  },
+  {
+   "why": "with no count, everything lost is since",
+   "subject": "army",
+   "day": "2026-06-01",
+   "rows": [
+    {
+     "type": "ifv",
+     "seen": null,
+     "seenOn": null,
+     "lost": 1,
+     "since": {
+      "destroyed": 1,
+      "damaged": 0,
+      "abandoned": 0,
+      "lost": 1
+     }
     }
    ]
   }
@@ -1265,6 +2101,23 @@
      null
     ]
    ]
+  },
+  {
+   "why": "until alone, it runs from no known day",
+   "states": "part-of",
+   "subject": "b9",
+   "spans": [
+    [
+     null,
+     "2026-04-30",
+     "army"
+    ],
+    [
+     "2026-05-01",
+     null,
+     null
+    ]
+   ]
   }
  ],
  "children": [
@@ -1284,6 +2137,122 @@
    "of": "b41",
    "units": [
     "bn3"
+   ]
+  }
+ ],
+ "places": [
+  {
+   "why": "the home, the base, then the places of work",
+   "subject": "pavel",
+   "day": "2025-12-31",
+   "rows": [
+    [
+     "home",
+     "mill",
+     false
+    ],
+    [
+     null,
+     "sarne",
+     false
+    ],
+    [
+     "work",
+     "yard",
+     false
+    ],
+    [
+     "work",
+     "press",
+     false
+    ]
+   ]
+  },
+  {
+   "subject": "pavel",
+   "day": "2024-01-01",
+   "rows": [
+    [
+     "home",
+     "quay",
+     false
+    ],
+    [
+     "work",
+     "press",
+     false
+    ]
+   ]
+  },
+  {
+   "why": "a company's seat and its sites",
+   "subject": "owlgate",
+   "day": "2026-01-01",
+   "rows": [
+    [
+     null,
+     "press",
+     false
+    ],
+    [
+     "site",
+     "yard",
+     false
+    ]
+   ]
+  },
+  {
+   "subject": "nadia",
+   "day": "2026-01-01",
+   "rows": []
+  }
+ ],
+ "sightings": [
+  {
+   "why": "newest first, by the hour within a day; what is ruled out is left out, and no day comes last",
+   "subject": "pavel",
+   "rows": [
+    [
+     "sarne",
+     "2026-03-14",
+     null,
+     "2026-03-14T09:22",
+     true
+    ],
+    [
+     "kolm",
+     "2026-03-14",
+     null,
+     "2026-03-14T09:10",
+     true
+    ],
+    [
+     "yard",
+     "2026-02-01",
+     "2026-02-28",
+     "2026-02",
+     false
+    ],
+    [
+     "mill",
+     null,
+     null,
+     "",
+     false
+    ]
+   ]
+  },
+  {
+   "why": "a surer sighting denies one it contradicts, whatever their days",
+   "subject": "van",
+   "rows": [
+    [
+     "yard",
+     "2026-03-13",
+     null,
+     "2026-03-13",
+     false
+    ]
    ]
   }
  ]

@@ -22,7 +22,11 @@ def _day(iso: str) -> int:
 
 
 def _said(row: dict) -> str:
-    return " ".join(str(row.get(key, "")) for key in ("states", "subject", "of", "day"))
+    return " ".join(str(row.get(key, "")) for key in ("states", "kind", "subject", "of", "day"))
+
+
+def _iso(day: int | None) -> str | None:
+    return None if day is None else wallday.iso_of(day)
 
 
 def test_a_day_is_read_and_written_back():
@@ -39,9 +43,11 @@ def test_the_one_answer_of_a_day(ask):
         assert held is None
         return
     assert held is not None and held["target"] == ask["target"]
-    for key in ("link", "statement", "disputed"):
+    for key in ("link", "statement", "value", "disputed"):
         if key in ask:
             assert held[key] == ask[key]
+    if "rivals" in ask:
+        assert sorted(rival["statement"] or rival["link"] for rival in held["rivals"]) == sorted(ask["rivals"])
 
 
 def test_how_a_unit_ended():
@@ -56,27 +62,40 @@ def test_how_a_unit_ended():
 
 @pytest.mark.parametrize("ask", FIXTURE["all"], ids=_said)
 def test_every_answer_of_a_day(ask):
-    held = wallday.held_all(FACTS, ask["states"], ask["subject"], _day(ask["day"]))
+    held = wallday.held_all(FACTS, ask["states"], ask["subject"], _day(ask["day"]), ask.get("kind"))
     assert sorted(row["target"] for row in held) == sorted(ask["targets"])
     if "disputed" in ask:
         assert sorted(row["target"] for row in held if row["disputed"]) == sorted(ask["disputed"])
     if "statements" in ask:
         assert sorted((row["statement"] for row in held), key=str) == sorted(ask["statements"], key=str)
+    if "values" in ask:
+        assert [row["value"] for row in held] == ask["values"]
+
+
+@pytest.mark.parametrize("ask", FIXTURE["places"], ids=_said)
+def test_every_place_and_what_it_is_to_them(ask):
+    rows = wallday.places_at(FACTS, ask["subject"], _day(ask["day"]))
+    assert [[row["value"], row["target"], row["disputed"]] for row in rows] == ask["rows"]
+
+
+@pytest.mark.parametrize("ask", FIXTURE["sightings"], ids=_said)
+def test_every_sighting_newest_first(ask):
+    rows = wallday.sightings_of(FACTS, ask["subject"])
+    assert [
+        [row["target"], _iso(row["day"]), _iso(row["until"]), row["raw"], row["disputed"]] for row in rows
+    ] == ask["rows"]
 
 
 @pytest.mark.parametrize("ask", FIXTURE["kit"], ids=_said)
 def test_what_a_unit_had_and_lost(ask):
-    rows = wallday.kit_at(FACTS, ask["subject"], _day(ask["day"]))
+    rows = [{**row, "seenOn": _iso(row["seenOn"])} for row in wallday.kit_at(FACTS, ask["subject"], _day(ask["day"]))]
     assert [{key: row[key] for key in want} for row, want in zip(rows, ask["rows"], strict=True)] == ask["rows"]
 
 
 @pytest.mark.parametrize("ask", FIXTURE["history"], ids=_said)
 def test_a_tie_through_time(ask):
-    def iso(day):
-        return None if day is None else wallday.iso_of(day)
-
     spans = wallday.history_of(FACTS, ask["states"], ask["subject"])
-    assert [[iso(span["from"]), iso(span["to"]), span["target"]] for span in spans] == ask["spans"]
+    assert [[_iso(span["from"]), _iso(span["to"]), span["target"]] for span in spans] == ask["spans"]
 
 
 @pytest.mark.parametrize("ask", FIXTURE["children"], ids=_said)
@@ -120,6 +139,8 @@ def test_a_day_is_read_by_the_same_list_of_statements_in_both():
         entry.states: {
             "target": entry.target, "one": str(entry.one).lower(), "link": entry.link or "null",
             "subject": entry.subject or "null", **({"both": "true"} if entry.both else {}),
+            **({"several": " ".join(kind.value for kind in entry.kinds if not kind.one)} if entry.kinds else {}),
+            **({"moment": "true"} if entry.moment else {}),
         }
         for entry in statements.STATEMENT_TYPES
     }

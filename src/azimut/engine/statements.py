@@ -16,6 +16,10 @@ from that day*. Anywhere else it is a mistake, and refused. So a statement never
 an end by accident: it leaves with either of the two things it ties, as a relation does
 (``links.plan_delete_many``), and an end is changed by restating it, never by taking the
 connector off.
+
+**Its words write themselves.** A tie filed with no sentence of its own is given the one
+its fields make (:func:`reading`), and that sentence follows them: a name corrected
+anywhere is corrected in it (``store/sentences.py``). One somebody typed is theirs.
 """
 
 from __future__ import annotations
@@ -31,9 +35,14 @@ from . import links as link_engine
 if TYPE_CHECKING:
     from ..repository import CaseRepository
 
-#: The Claim field naming the tie, and the one holding the name it gives.
+#: The Claim fields: the tie, its own words (a new name, a kind of place, what somebody
+#: does there), and whether the date is the day it stopped.
 STATES = "states"
 VALUE = "value"
+ENDS = "ends"
+
+#: Longest a Claim's sentence may be, typed or written here.
+MAX_SENTENCE = 300
 
 #: The one that says how a thing finished, and the only condition it may carry.
 ENDED = "ended"
@@ -42,6 +51,23 @@ DESTROYED = "destroyed"
 _ACTORS = entities.types_in(entities.ACTOR)
 _ORGANIZATION = frozenset({"organization"})
 _PERSON = frozenset({"person"})
+
+
+@dataclass(frozen=True)
+class PlaceKind:
+    """What a place is to whoever is based there: the ``value`` that says so, and how it
+    reads. ``one`` when they have one at a time, so a later home replaces the home and
+    leaves the base, while somebody works in several places until it is said they left."""
+
+    value: str
+    label: str
+    stopped: str
+    about: frozenset[str]
+    none: str = ""
+
+    @property
+    def one(self) -> bool:
+        return bool(self.none)
 
 
 @dataclass(frozen=True)
@@ -59,6 +85,11 @@ class StatementType:
     ends the Claim's subject is. ``both`` when the tie reads the same from either end.
 
     ``name`` is what a picker calls it, where the sentence does not name it.
+
+    ``stopped`` is how it reads on the day it stopped, for a Claim that ``ends`` it: what
+    has no such day has none. ``words`` is whether ``value`` says what the tie is, in the
+    analyst's words (*accountant*, *brother*, *60 %*); ``kinds`` closes that list instead.
+    ``moment`` is for what holds on its own day alone: somewhere it was seen.
     """
 
     states: str
@@ -73,10 +104,22 @@ class StatementType:
     subject: str | None = None
     both: bool = False
     name: str = ""
+    stopped: str = ""
+    words: bool = False
+    kinds: tuple[PlaceKind, ...] = ()
+    moment: bool = False
 
     @property
     def called(self) -> str:
         return self.name or self.label
+
+    def kind(self, value: Any) -> PlaceKind | None:
+        return next((kind for kind in self.kinds if kind.value == value), None)
+
+    def is_one(self, value: Any = "") -> bool:
+        """Whether a thing has one of these at a time, for this kind of place."""
+        kind = self.kind(value)
+        return kind.one if kind else self.one
 
 
 def _of(verb: str, end: str) -> frozenset[str]:
@@ -86,25 +129,39 @@ def _of(verb: str, end: str) -> frozenset[str]:
     return spec.from_types if end == "from" else spec.to_types
 
 
+#: The kinds of place, worded as the undated link's (`links.PLACE_KINDS`) are.
+_STOPPED = {"home": "stopped living at", "work": "stopped working at", "site": "left its site at"}
+_PLACES = tuple(
+    PlaceKind(value, label, _STOPPED[value], about, none="has no known home" if value == "home" else "")
+    for value, label, about in link_engine.PLACE_KINDS
+)
+
+
 #: In the order a picker offers them.
 STATEMENT_TYPES: tuple[StatementType, ...] = (
     StatementType(
         "part-of", "is part of", "the unit or company it sits inside, from that day",
         about=_ORGANIZATION, target="joins", to=_ORGANIZATION,
-        one=True, none="is under no known organization",
+        one=True, none="is under no known organization", stopped="stopped being part of",
         link=link_engine.PART_OF, subject="from",
     ),
     StatementType(
         "led-by", "is led by", "who commands or runs it, from that day",
         about=_ORGANIZATION, target="joins", to=_PERSON,
-        one=True, none="has no known leader",
+        one=True, none="has no known leader", stopped="stopped being led by", words=True,
         link=link_engine.LEADS, subject="to",
     ),
     StatementType(
         "based-at", "is based at", "its barracks, office or home, from that day",
         about=_ACTORS, target="at", to=_of(link_engine.BASED_AT, "to"),
-        one=True, none="has no known base",
+        one=True, none="has no known base", stopped="stopped being based at", kinds=_PLACES,
         link=link_engine.BASED_AT, subject="from",
+    ),
+    # One sighting, which says nothing of the day after: the only tie that never holds on.
+    StatementType(
+        "seen-at", "was seen at", "one sighting: that day or that hour, and no other",
+        about=_ACTORS | entities.types_in(entities.ASSET), target="at", to=_of(link_engine.BASED_AT, "to"),
+        moment=True,
     ),
     StatementType(
         "named", "is called", "a new name, from that day",
@@ -120,31 +177,36 @@ STATEMENT_TYPES: tuple[StatementType, ...] = (
     StatementType(
         "member-of", "is a member of", "it belongs there, among others",
         about=_ACTORS, target="joins", to=_ORGANIZATION,
+        stopped="stopped being a member of", words=True,
         link=link_engine.MEMBER_OF, subject="from",
     ),
     StatementType(
         "parent-of", "is a parent of", "one line of the family tree",
-        about=_PERSON, target="joins", to=_PERSON,
+        about=_PERSON, target="joins", to=_PERSON, stopped="stopped being a parent of",
         link=link_engine.PARENT_OF, subject="from",
     ),
     StatementType(
         "partner-of", "is the partner of", "a couple, married or not",
         about=_PERSON, target="joins", to=_PERSON,
+        stopped="stopped being the partner of", words=True,
         link=link_engine.PARTNER_OF, subject="from", both=True,
     ),
     StatementType(
         "associated-with", "is associated with", "a tie of any other kind between two of them",
         about=_ACTORS, target="joins", to=_ACTORS,
+        stopped="stopped being associated with", words=True,
         link=link_engine.ASSOCIATED_WITH, subject="from", both=True,
     ),
     StatementType(
         "owns", "owns", "ownership rather than use",
         about=_ACTORS, target="joins", to=_of(link_engine.OWNS, "to"),
+        stopped="stopped owning", words=True,
         link=link_engine.OWNS, subject="from",
     ),
     StatementType(
         "uses", "uses", "drives, runs or carries it, whoever owns it",
         about=_ACTORS, target="joins", to=_of(link_engine.USES, "to"),
+        stopped="stopped using", words=True,
         link=link_engine.USES, subject="from",
     ),
     StatementType(
@@ -171,13 +233,48 @@ def stated_by(entity: Mapping[str, Any] | None) -> StatementType | None:
     return statement_type((entity.get("attrs") or {}).get(STATES))
 
 
-def reading(entry: StatementType, subject: str, other: str, condition: str = "") -> str:
-    """The statement as a sentence, in the words every surface uses."""
+#: What became of a model it was seen with, around how many.
+_LOST = {"destroyed": "lost {}", "damaged": "had {} damaged", "abandoned": "abandoned {}"}
+
+
+def reading(
+    entry: StatementType, subject: str, other: str, condition: str = "", *,
+    value: str = "", count: int | None = None, ends: bool = False,
+) -> str:
+    """The statement as a sentence, in the words every surface uses.
+
+    ``frontend/src/lib/relations.svelte.js`` writes the same one while a form is filled
+    (`statementReading`), held to these by ``statementReading.fixture.json``.
+    """
     if entry.states == ENDED and condition == DESTROYED:
         return f"{subject} was destroyed"
+    if entry.states in COUNTS_ITS_OTHER_END and other:
+        what = f"{count} × {other}" if count else other
+        return f"{subject} {_LOST.get(condition, 'is equipped with {}').format(what)}"
+    form: StatementType | PlaceKind = entry.kind(value) or entry
     if not other:
-        return f"{subject} {entry.none or entry.label}"
-    return f"{subject} {entry.label} {other}"
+        return f"{subject} {form.none or form.label}"
+    words = f", {value}" if entry.words and value else ""
+    return f"{subject} {form.stopped if ends and form.stopped else form.label} {other}{words}"
+
+
+def sentence(attrs: Mapping[str, Any], ends: Mapping[str, Sequence[Mapping[str, Any]]]) -> str:
+    """The sentence a Claim's fields and its two ends make, or ``""`` when it states no tie.
+
+    ``ends`` as :func:`check` takes it, each entity with its ``label``.
+    """
+    entry = statement_type(attrs.get(STATES))
+    about = ends.get("about") or ()
+    if entry is None or not about:
+        return ""
+    value = str(attrs.get(VALUE) or "").strip()
+    held = () if entry.target == "value" else ends.get(entry.target) or ()
+    other = value if entry.target == "value" else str(held[0]["label"]) if held else ""
+    count = attrs.get("count")
+    return reading(
+        entry, str(about[0]["label"]), other, str(attrs.get("condition") or ""),
+        value=value, count=int(count) if count else None, ends=bool(attrs.get(ENDS)),
+    )[:MAX_SENTENCE]
 
 
 # -- what may be stated -------------------------------------------------------
@@ -202,8 +299,8 @@ def check(attrs: Mapping[str, Any], ends: Mapping[str, Sequence[Mapping[str, Any
                 "say what the claim states between its two ends, or name the other one"
                 " among its subjects"
             )
-        if value:
-            raise CaseError(f"a new name goes with a claim that states “{_BY_STATES['named'].called}”")
+        if value or attrs.get(ENDS):
+            raise CaseError("say what the claim states: those words are of a tie between two things")
         return
     entry = statement_type(states)
     if entry is None:
@@ -222,20 +319,22 @@ def check(attrs: Mapping[str, Any], ends: Mapping[str, Sequence[Mapping[str, Any
 
     if entry.states == ENDED and attrs.get("condition") not in (None, "", DESTROYED):
         raise CaseError(f"{said} says it was destroyed, or gives no condition")
-    if entry.target != "value" and value:
-        raise CaseError(f"{said} takes no new name")
+    _check_words(entry, value, subject)
     if entry.target != "joins" and joins:
         kept = "its place" if entry.target == "at" else "the new name"
         raise CaseError(f"the other end of {said} is {kept}, not a second subject")
+    held = joins if entry.target == "joins" else places
+    if attrs.get(ENDS):
+        _check_ends(entry, attrs.get("when"), bool(held))
     if entry.target == "value":
         if not value:
             raise CaseError("say the new name the claim gives")
         return
-    held = joins if entry.target == "joins" else places
     if not held:
-        if entry.one:
+        if entry.is_one(value):
             return  # there is none from that day, which is a finding
-        raise CaseError(f"{said} needs its other end, {_one_of(entry.to)}")
+        kind = entry.kind(value)
+        raise CaseError(f"{f'“{kind.label}”' if kind else said} needs its other end, {_one_of(entry.to)}")
     if len(held) > 1:
         raise CaseError(f"{said} has one other end, and this claim names {len(held)}")
     other = held[0]
@@ -243,6 +342,36 @@ def check(attrs: Mapping[str, Any], ends: Mapping[str, Sequence[Mapping[str, Any
         raise CaseError(f"{said} ends at {_one_of(entry.to)}, and {_is(other)}")
     if other.get("id") and other.get("id") == subject.get("id"):
         raise CaseError("a claim cannot tie a thing to itself")
+
+
+def _check_words(entry: StatementType, value: str, subject: Mapping[str, Any]) -> None:
+    """What ``value`` may hold beside this tie: a name, a kind of place, its own words."""
+    if entry.target == "value" or not value:
+        return
+    if entry.kinds:
+        link_engine.check_kind(link_engine.PLACE_KINDS, value, subject)
+    elif not entry.words:
+        raise CaseError(f"“{entry.called}” takes no words of its own")
+    elif len(value) > link_engine.MAX_QUALIFIER:
+        raise CaseError(f"what the tie is takes at most {link_engine.MAX_QUALIFIER} characters")
+
+
+def _check_ends(entry: StatementType, when: Any, other: bool) -> None:
+    """A tie said to have stopped names what stopped, and the one day it did."""
+    if not entry.stopped:
+        raise CaseError(f"“{entry.called}” is not something that stops")
+    if not other:
+        raise CaseError("say what it stopped: the claim names no other end")
+    if not when:
+        raise CaseError("say the day it stopped")
+    if "/" in str(when):
+        raise CaseError("it stopped on one day: an interval already says when it began")
+
+
+def takes_words(states: Any) -> bool:
+    """Whether a Claim that states this keeps a ``value``."""
+    entry = statement_type(states)
+    return entry is not None and (entry.words or bool(entry.kinds) or entry.target == "value")
 
 
 def ends_of(case: "CaseRepository", claim_id: str) -> dict[str, list[dict[str, Any]]]:
@@ -287,7 +416,7 @@ def check_patched(
 ) -> None:
     """:func:`check_claim` for a Claim changed by the entity route, which writes its fields
     and its status and never its ends."""
-    if status is None and not {STATES, VALUE, "confidence", "condition"} & set(attrs):
+    if status is None and not {STATES, VALUE, ENDS, "when", "confidence", "condition"} & set(attrs):
         return
     claim_id = str(claim["id"])
     check_claim(
@@ -366,7 +495,7 @@ def untie(case: "CaseRepository", claim_id: str) -> None:
         if link["from"] == claim_id and link["type"] == link_engine.JOINS
     ]
     about = {str(end["id"]) for end in ends_of(case, claim_id)["about"]}
-    case.update_entity(claim_id, {"attrs": {STATES: None, VALUE: None}})
+    case.update_entity(claim_id, {"attrs": {STATES: None, VALUE: None, ENDS: None}})
     for link in joined:
         case.remove_link(link["id"])
         if link["to"] not in about:

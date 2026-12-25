@@ -175,7 +175,8 @@ def _claim_span(attrs_json: str | None) -> dict[str, Any] | None:
     return span
 
 def _claim_states(attrs_json: str | None) -> dict[str, Any]:
-    """The tie a Claim states and the name it gives (`engine/statements.py`), when it does."""
+    """The tie a Claim states, in its own words and whether it is of the day it stopped
+    (`engine/statements.py`), when it states one."""
     if not attrs_json or '"states": "' not in attrs_json:
         return {}
     try:
@@ -184,7 +185,11 @@ def _claim_states(attrs_json: str | None) -> dict[str, Any]:
         return {}
     if not isinstance(attrs, dict) or not attrs.get("states"):
         return {}
-    return {"states": attrs["states"], "value": attrs.get("value")}
+    return {
+        "states": attrs["states"], "value": attrs.get("value"),
+        # the date is the day it stopped, which a row says differently
+        **({"ends": True} if attrs.get("ends") else {}),
+    }
 
 #: Whether the entity ``file`` pictures the ground from above (`FROM_ABOVE`): a
 #: capture, or a file one of those routes made. The Timeline's two file lanes split on it.

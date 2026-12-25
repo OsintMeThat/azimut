@@ -38,6 +38,7 @@ new assets, while ``sited-at`` stays limited to a structure.
 from __future__ import annotations
 
 import mimetypes
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -223,12 +224,17 @@ class RelationType:
     heading is what keeps a pointer from being mistaken for a statement.
 
     ``qualifier`` is how a free note on the edge is *labelled*, and empty means this
-    verb takes none — the same shape as ``ratable``, and the same guard. It exists
-    for `associated-with`, where the tie is real and its nature is a word only the
+    verb takes none — the same shape as ``ratable``, and the same guard. It started
+    with `associated-with`, where the tie is real and its nature is a word only the
     analyst has: sister, employer, business partner. **It belongs to the verb, never
     to the edge.** A note every edge could carry would leave nothing saying what an
     edge *is*, and the vocabulary would drain into free text within a case or two;
     giving one to another verb later is a word here rather than a decision to retake.
+
+    ``qualifiers`` closes that list where the words change how the tie is read: a home,
+    a workplace and a site are three ways of being based somewhere (``PLACE_KINDS``).
+    Each is ``(value, words, subject types)``, the words completing the same sentence
+    as ``label``.
     """
 
     type: str
@@ -241,6 +247,7 @@ class RelationType:
     action: str = "relation"
     ratable: bool = True
     qualifier: str = ""
+    qualifiers: tuple[tuple[str, str, frozenset[str]], ...] = ()
     manual: bool = True
     from_only: frozenset[str] = frozenset()
     to_only: frozenset[str] = frozenset()
@@ -271,6 +278,15 @@ class RelationType:
         types = entities.types_in(*families)
         narrowed = types & only if only else types
         return narrowed - exclude
+
+
+#: What a place is to whoever is based there, where it is not simply their base: the
+#: word kept, the sentence it makes, and of whom it is said.
+PLACE_KINDS: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("home", "lives at", frozenset({"person"})),
+    ("work", "works at", frozenset({"person"})),
+    ("site", "has a site at", frozenset({"organization"})),
+)
 
 
 #: The relation vocabulary, in menu order. Deliberately not every type in the
@@ -309,6 +325,7 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         from_families=frozenset({entities.ACTOR}),
         to_families=frozenset({entities.ACTOR, entities.ASSET, entities.IDENTIFIER}),
         to_exclude=frozenset({"person"}),
+        qualifier="What share, or how",
     ),
     RelationType(
         PART_OF, "is part of",
@@ -326,6 +343,7 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         from_families=frozenset({entities.ACTOR}),
         to_families=frozenset({entities.ACTOR}),
         to_only=frozenset({"organization"}),
+        qualifier="What they do there",
     ),
     # Command is its own verb because it is the one membership a day asks about by
     # itself: who led this unit then. It runs person → organization, so a company's
@@ -339,6 +357,7 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         to_families=frozenset({entities.ACTOR}),
         from_only=frozenset({"person"}),
         to_only=frozenset({"organization"}),
+        qualifier="As what: acting, founder",
     ),
     # The tie between two actors that is neither containment, membership nor
     # ownership — and until this existed the vocabulary had **no** person-to-person
@@ -398,6 +417,7 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         hint="drives, runs or carries it, which says nothing of who owns it",
         from_families=frozenset({entities.ACTOR}),
         to_families=frozenset({entities.ASSET, entities.IDENTIFIER}),
+        qualifier="How they use it",
     ),
     RelationType(
         POSTED, "posted",
@@ -434,6 +454,8 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         hint="barracks, an office or a home, never where it was seen once",
         from_families=frozenset({entities.ACTOR}),
         to_families=frozenset({entities.PLACE}),
+        qualifier="What it is to them",
+        qualifiers=PLACE_KINDS,
     ),
     # Two points that belong to one site: the hangar and the runway, the camera and
     # what it filmed across the street. Without it, two geolocations on one airfield
@@ -726,7 +748,8 @@ def set_relation_type(case: CaseRepository, link_id: str, type_: str) -> dict[st
     # no surface can show and no analyst can clear — the edge would go on privately
     # holding "sister" while stating that one unit is part of another.
     patch: dict[str, Any] = {"type": type_}
-    if not spec.qualifier and link.get("nature"):
+    # The same between a closed list and free words: "home" is no kind of ownership.
+    if link.get("nature") and (not spec.qualifier or spec.qualifiers != current.qualifiers):
         patch["nature"] = None
     return case.update_link(link_id, patch)
 
@@ -791,8 +814,9 @@ def set_confidence(case: CaseRepository, link_id: str, value: int | None) -> dic
 #: Longest a qualifier may be. Short on purpose: "sister", "employer", "former
 #: business partner" are what this field is for, and a box that accepts a paragraph
 #: becomes the note on the edge that the qualifier belongs to a verb to avoid.
-#: Reasoning that runs to sentences is a Claim, which has a field for it.
-MAX_QUALIFIER = 120
+#: Reasoning that runs to sentences is a Claim, which has a field for it. A dated tie
+#: keeps its words in the Claim's ``value``, under the same ceiling.
+MAX_QUALIFIER = 200
 
 
 def set_qualifier(case: CaseRepository, link_id: str, value: str | None) -> dict[str, Any]:
@@ -817,7 +841,20 @@ def set_qualifier(case: CaseRepository, link_id: str, value: str | None) -> dict
     text = value.strip()
     if len(text) > MAX_QUALIFIER:
         raise CaseError(f"a qualifier is at most {MAX_QUALIFIER} characters")
+    if text and spec.qualifiers:
+        check_kind(spec.qualifiers, text, case.get_entity(link["from"]))
     return case.update_link(link_id, {"nature": text or None})
+
+
+def check_kind(
+    kinds: Sequence[tuple[str, str, frozenset[str]]], value: str, subject: Mapping[str, Any] | None
+) -> None:
+    """Refuse a word a closed list does not hold, or one that is not said of this subject."""
+    held = next((kind for kind in kinds if kind[0] == value), None)
+    if held is None:
+        raise CaseError(f"'{value}' is not one of {', '.join(kind[0] for kind in kinds)}")
+    if subject is not None and subject.get("type") not in held[2]:
+        raise CaseError(f"“{held[1]}” is not said of “{subject.get('label')}”")
 
 
 def remove_relation(case: CaseRepository, link_id: str) -> None:
