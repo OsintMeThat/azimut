@@ -678,7 +678,8 @@ def test_a_photo_of_what_has_no_card_here_stays(north):
     north.add("phone", "+44 20 7946 0958")
     north.add("email", "desk@merrow.example")
     north.add("vehicle", "The grey car", plate="AB 12-34")
-    cards = _photos(north, "profile", "handset", "letter", "car park", "at the gate", "harbour wall")
+    # and photos tied to nothing, whose own title says who or what is on them
+    cards = _photos(north, "profile", "handset", "letter", "car park", "at the gate", "harbour wall", "Ilen Corin on the pier", "@merrow_1 page")
     for thing, photo in (("@merrow_1", "profile"), ("+44 20 7946 0958", "handset"), ("desk@merrow.example", "letter"), ("The grey car", "car park"), ("Ilen Corin", "at the gate"),
                          ("Radko Vescar", "harbour wall")):
         north.tie(thing, "appears-in", photo)
@@ -690,9 +691,9 @@ def test_a_photo_of_what_has_no_card_here_stays(north):
         return {parcel.things[ident]["label"].removesuffix(".jpg") for ident in parcel.pictures}
 
     assert shown() == {"harbour wall"}
-    assert {"what": "photos that would show one", "count": 5} in north.post(f"walls/{wall}/send/preview", {})["left"]
-    assert shown(identifiers=False) == {"harbour wall", "profile", "handset", "letter", "car park"}
-    assert shown(witnesses=False) == {"harbour wall", "at the gate"}
+    assert {"what": "photos that would show one", "count": 7} in north.post(f"walls/{wall}/send/preview", {})["left"]
+    assert shown(identifiers=False) == {"harbour wall", "profile", "handset", "letter", "car park", "@merrow_1 page"}
+    assert shown(witnesses=False) == {"harbour wall", "at the gate", "Ilen Corin on the pier"}
 
 
 @pytest.mark.parametrize("told", ["of a home", "off the wall", "proposed", "no tie", "ruled out"])

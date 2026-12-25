@@ -194,12 +194,15 @@ def test_the_photos_that_show_a_home_are_not_drawn(ring):
         return ring.ids[title]
 
     front, crop, seen, quay = (shot(title, tint) for title, tint in (("front", 10), ("crop", 60), ("seen", 110), ("quay", 160)))
+    titled = shot("Tannery Villa at dusk", 210)  # tied to nothing
+    shot("Kos at sea", 240)
     ring.tie("front", "located-at", "Tannéry Villa, 8 Mill Lane")
     ring.case.add_link(crop, front, "derived-from", by="tool")
     ring.say("seen-at", "Radko Vescar", at="Tannéry Villa, 8 Mill Lane", when="2026-03-01", cites=["seen"])
     ring.post(f"entities/{ring.ids['Radko Vescar']}/images", {"media_ids": [crop]})
     ring.post(f"entities/{ring.ids['Ilya Kos']}/images", {"media_ids": [quay]})
-    assert set(hide(ring, homes=True)["photos"]) == {front, crop, seen, ring.ids["Radko Vescar"]}
+    assert set(hide(ring, homes=True)["photos"]) == {front, crop, seen, titled, ring.ids["Radko Vescar"]}
+    assert set(hide(ring, homes=True, names=True)["photos"]) == {front, crop, seen, titled, ring.ids["Radko Vescar"]}
     assert hide(ring, names=True)["photos"] == []
 
 

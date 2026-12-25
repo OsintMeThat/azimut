@@ -133,9 +133,10 @@ def withheld(case: Case, keep: Keep, shown: Mapping[str, Any]) -> Withheld:
         secret |= out.homes.places
     if keep.witnesses:
         secret |= _unheard(case, out, cards)
+    titled = wallhidden.titled(cards.values(), out.tells)
     if keep.births:
         out.births = wallhidden.births(case, out.traces, shown)
-    faces = wallhidden.faces(case, cards, wallhidden.pictures_of(case, secret, out.homes.ties)) - out.cards
+    faces = wallhidden.faces(case, cards, wallhidden.pictures_of(case, secret, out.homes.ties) | titled) - out.cards
     showing = {ident for ident in faces if cards[ident]["type"] in wallhidden.PICTURES}
     out.cards |= showing
     out.left["photos that would show one"] += len(showing)

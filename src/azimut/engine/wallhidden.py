@@ -23,7 +23,7 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from functools import lru_cache
@@ -650,15 +650,20 @@ def faces(case: Case, ids: Collection[str], files: Collection[str]) -> set[str]:
         image["entity_id"] for image in case.entity_images_touching(list(ids)) if image["primary"] and image["media_id"] in files}
 
 
+def titled(cards: Iterable[Mapping[str, Any]], tells: Callable[[Any], bool]) -> set[str]:
+    """The files among these cards whose own title says what they show, tied to it or not."""
+    return {card["id"] for card in cards if card["type"] in PICTURES and tells(card["label"])}
+
+
 def hide(case: Case, words: Iterable[str], cards: Collection[str], *, names: bool, homes: bool) -> dict[str, Any]:
     """What a picture of a wall may say: each of its words with what is hidden covered, and what
     of its cards and ties is not to be drawn."""
     out, held, photos = Traces(), Homes(), set[str]()
-    if names:
-        everybody(case, out, cards)
     if homes:
         held = lived_in(case, out)
-        photos = faces(case, cards, pictures_of(case, held.places, held.ties))
+        photos = faces(case, cards, pictures_of(case, held.places, held.ties) | titled(case.entities_by_ids(list(cards)), out.tells))
+    if names:  # last: a photo named after somebody is shown, or blurred, by the switch on faces
+        everybody(case, out, cards)
     on = set(cards)
     return {"words": [out.covered(one) for one in words], "places": sorted(held.places & on), "ties": sorted(held.ties),
             "shared": sorted(held.shared & on), "photos": sorted(photos)}
