@@ -250,6 +250,51 @@ CLAIM_TIME_ROLES: tuple[tuple[str, str], ...] = (
     ("valid", "Valid during"),
 )
 
+#: What a dated tie may state: the field that makes a Claim say one thing of one
+#: subject, so a day can be read from it (`engine/statements.py` holds what each one
+#: joins, and `engine/wallday.py` how a day is read). The words complete the sentence
+#: *"<subject> … <other end>"*, as a relation's do.
+CLAIM_STATES: tuple[tuple[str, str], ...] = (
+    ("part-of", "is part of"),
+    ("led-by", "is led by"),
+    ("based-at", "is based at"),
+    ("named", "is called"),
+    ("ended", "ended"),
+    ("member-of", "is a member of"),
+    ("parent-of", "is a parent of"),
+    ("partner-of", "is the partner of"),
+    ("associated-with", "is associated with"),
+    ("owns", "owns"),
+    ("uses", "uses"),
+    ("equipped-with", "is equipped with"),
+)
+
+#: What a unit fights or works as. A closed list because each one is a drawn symbol
+#: (`frontend/src/lib/wall/symbols.js`); absent is normal, and an organization that is
+#: no unit never needs it. The echelon stays free text, since every army has its own.
+UNIT_ARMS: tuple[tuple[str, str], ...] = (
+    ("infantry", "Infantry"),
+    ("mechanized", "Mechanized infantry"),
+    ("motorized", "Motorized infantry"),
+    ("armour", "Armour"),
+    ("recon", "Reconnaissance"),
+    ("artillery", "Artillery"),
+    ("rocket", "Rocket artillery"),
+    ("airdefence", "Air defence"),
+    ("antitank", "Anti-tank"),
+    ("engineer", "Engineers"),
+    ("drone", "Drones"),
+    ("aviation", "Aviation"),
+    ("naval", "Naval"),
+    ("airborne", "Airborne"),
+    ("special", "Special forces"),
+    ("supply", "Supply"),
+    ("signal", "Signals"),
+    ("medical", "Medical"),
+    ("police", "Police"),
+    ("command", "Headquarters"),
+)
+
 
 @dataclass(frozen=True)
 class Attr:
@@ -297,6 +342,11 @@ class Attr:
     #: The word shown beside a read-only value: where it comes from. Empty reads
     #: as a legacy field ("Older field").
     aside: str = ""
+    #: False for a field the generated form leaves out, because it only means
+    #: something beside the entity's connections: what a Claim ``states`` is edited
+    #: with the two ends it ties (`ClaimConnections.svelte`), and shown to nobody
+    #: whose Claim states nothing of the kind.
+    form: bool = True
 
 
 @dataclass(frozen=True)
@@ -361,6 +411,10 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
             Attr("aliases", "Other names", hint="aliases, spellings or transliterations"),
             Attr("role", "Role", hint="job, rank or public role"),
             Attr("nationality", "Nationality"),
+            Attr("born", "Born", kind="temporal",
+                 hint="the day, the month or only the year, as far as it is known"),
+            Attr("died", "Died", kind="temporal",
+                 hint="left empty for somebody living, or when nobody knows"),
         ),
         manual=True, hint="a named individual", image_gallery=True,
     ),
@@ -378,6 +432,8 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                  hint="former names, acronyms or the name in another script"),
             Attr("echelon", "Echelon",
                  hint="brigade, battalion, company: what lets an order of battle sort"),
+            Attr("arm", "Arm of service", kind="choice", options=UNIT_ARMS,
+                 hint="for a military or police unit: the symbol its card carries"),
             Attr("country", "Country"),
         ),
     ),
@@ -616,6 +672,10 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
     # The analyst's own order to read the notes in: shelves of notes, never the notes themselves.
     EntityType("library", "Library", DOCUMENT, "library", ANNEX,
                hint="the case's notes on shelves, in the order they are read"),
+    # Which people and units stand where on a wall, and how it is folded: a layout over the case's
+    # own entities, ties and dated statements, never a fact of its own.
+    EntityType("wall", "Wall", DOCUMENT, "wall", ANNEX,
+               hint="people, units and their ties laid out to be read at a day: a wall, an order of battle, a family tree"),
     EntityType("analysis-zones", "Area group", DOCUMENT, "polygon", ANNEX,
                hint="an ordered group of case areas used in Detect"),
     EntityType("analysis-area", "Area", DOCUMENT, "mapArea", ANNEX,
@@ -686,6 +746,7 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
         attrs=(
             Attr("aliases", "Other names",
                  hint="local, older or transliterated names, so a search finds either"),
+            Attr("kind", "Kind of place", hint="what stands there: barracks, airfield, home"),
             # Darwin Core's rule, kept verbatim: this is the radius of the smallest
             # circle containing the whole location, not a standard deviation — so
             # two analysts write the same number. And **zero is not valid**: an
@@ -733,6 +794,19 @@ ENTITY_TYPES: tuple[EntityType, ...] = (
                 "condition", "Condition",
                 hint="the state at the moment this claim describes",
                 kind="choice", options=ASSET_CONDITIONS,
+            ),
+            # A dated tie is a Claim that says which one it states, rather than a verb
+            # with a date on it (ONTOLOGY §3). Both fields only mean something beside
+            # the two ends, so the generated form leaves them to the connections.
+            Attr(
+                "states", "States",
+                hint="the tie this claim dates between its subject and its other end",
+                kind="choice", options=CLAIM_STATES, form=False,
+            ),
+            Attr(
+                "value", "New name",
+                hint="the name the subject takes from that day",
+                form=False,
             ),
             Attr(
                 "when", "When", kind="temporal",

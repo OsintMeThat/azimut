@@ -8,7 +8,12 @@ wildcard escape or an id-set ceiling is fixed once, for every caller.
 from __future__ import annotations
 
 import sqlite3
-from typing import Iterator
+from typing import Iterable, Iterator
+
+
+def _quoted(words: Iterable[str]) -> str:
+    """A list of words the code owns, written into a statement: never a value a caller sent."""
+    return ", ".join(f"'{word}'" for word in words)
 
 
 def _like_contains(term: str) -> str:

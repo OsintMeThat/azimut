@@ -17,6 +17,7 @@ from ...engine import graph as graph_engine
 from ...engine import links as link_engine
 from ...engine import sheetpromote as promote_engine
 from ...engine import retype as retype_engine
+from ...engine import statements as statement_engine
 from ...engine import merge as merge_engine
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
@@ -59,6 +60,39 @@ def relation_types() -> list[dict[str, Any]]:
         }
         for entry in link_engine.RELATION_TYPES
     ]
+
+@router.get("/statement-types")
+def statement_types() -> list[dict[str, Any]]:
+    """What a Claim may state between two things, so a day can be read from it
+    (ONTOLOGY §3): the ties of the vocabulary, dated.
+
+    ``about`` is the types it may be said of, ``target`` where its other end is kept
+    (`joins`, `at` or `value`) and ``to`` the types that end may be. ``one`` is whether a
+    thing has one at a time, and only then may the other end be missing, which reads as
+    ``none``. ``name`` is what a picker calls it and ``label`` how it reads between its
+    two ends. ``link`` is the relation saying the same with no date, ``subject`` which of
+    its ends the Claim's subject is, and ``both`` when it reads the same from either.
+
+    Declared above ``/{case_id}`` so the literal path wins.
+    """
+    return [
+        {
+            "states": entry.states,
+            "name": entry.called,
+            "label": entry.label,
+            "hint": entry.hint,
+            "about": sorted(entry.about),
+            "target": entry.target,
+            "to": sorted(entry.to),
+            "one": entry.one,
+            "none": entry.none,
+            "link": entry.link,
+            "subject": entry.subject,
+            "both": entry.both,
+        }
+        for entry in statement_engine.STATEMENT_TYPES
+    ]
+
 
 @router.get("/graph-lenses")
 def graph_lenses() -> dict[str, Any]:
@@ -152,6 +186,9 @@ def entity_types() -> list[dict[str, Any]]:
                     "editable": attr.editable,
                     # Where a read-only value comes from; empty for a legacy field.
                     "aside": attr.aside,
+                    # False for a field edited beside the entity's connections, so the
+                    # generated form leaves it out (`Attr.form`).
+                    "form": attr.form,
                     # Heads this field and the ones after it that share it; empty
                     # means the field stands on its own label. On the field rather
                     # than on the type because a Claim separates what it states,

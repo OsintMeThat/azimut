@@ -12,6 +12,7 @@ import pytest
 from azimut.engine import artifacts
 from azimut.engine import entities
 from azimut.engine import links as link_engine
+from azimut.engine import sheetpromote
 from azimut.sqlite_backend import SQLITE_SCHEMA
 from azimut.workspace import CASE_SCHEMA, Case, CaseError
 
@@ -103,8 +104,8 @@ def test_the_legacy_ip_network_field_is_read_only(client):
 
 def test_a_field_that_opens_a_subject_says_what_heads_it(client):
     """A place's four precision fields are all about how tightly the point is pinned,
-    which is worth saying once above them; its other names come first, bare, because
-    they are not. A vessel's registration numbers are just its own fields, so they
+    which is worth saying once above them; its other names and what stands there come
+    first, bare, because they are not. A vessel's registration numbers are just its own fields, so they
     head nothing — and the panel renders them bare.
 
     The heading is on the field rather than on the type because one type can hold two
@@ -114,12 +115,12 @@ def test_a_field_that_opens_a_subject_says_what_heads_it(client):
 
     heads = {attr["key"]: attr["group"] for attr in rows["place"]["attrs"]}
     assert heads == {
-        "aliases": "", "radius_m": "How precise", "footprint": "", "verbatim": "", "method": "",
+        "aliases": "", "kind": "", "radius_m": "How precise", "footprint": "", "verbatim": "", "method": "",
     }
-    assert [attr["key"] for attr in rows["place"]["attrs"]][:2] == ["aliases", "radius_m"]
+    assert [attr["key"] for attr in rows["place"]["attrs"]][:3] == ["aliases", "kind", "radius_m"]
     assert {attr["group"] for attr in rows["vessel"]["attrs"]} == {""}
     assert [attr["group"] for attr in rows["claim"]["attrs"]] == [
-        "What it states", "", "When", "", "", "Reasoning", "", "",
+        "What it states", "", "", "", "When", "", "", "Reasoning", "", "",
     ]
 
 
@@ -394,6 +395,18 @@ def test_the_new_verbs_keep_the_approved_endpoint_matrix():
     assert by_type["part-of"].to_types == frozenset({"organization"})
     assert by_type["member-of"].from_types == frozenset({"person", "organization"})
     assert by_type["member-of"].to_types == frozenset({"organization"})
+    assert by_type["leads"].from_types == frozenset({"person"})
+    assert by_type["leads"].to_types == frozenset({"organization"})
+    assert by_type["parent-of"].from_types == by_type["parent-of"].to_types == frozenset({"person"})
+    assert by_type["partner-of"].from_types == by_type["partner-of"].to_types == frozenset({"person"})
+    assert by_type["uses"].from_types == entities.types_in(entities.ACTOR)
+    assert by_type["uses"].to_types == entities.types_in(entities.ASSET, entities.IDENTIFIER)
+    assert by_type["based-at"].from_types == entities.types_in(entities.ACTOR)
+    assert by_type["based-at"].to_types == frozenset({"place"})
+    assert by_type["joins"].from_types == frozenset({"claim"})
+    assert by_type["joins"].to_types == entities.types_in(
+        entities.ACTOR, entities.CLASS, entities.ASSET, entities.IDENTIFIER
+    )
     assert by_type["in-network"].from_types == frozenset({"ip", "network"})
     assert by_type["in-network"].to_types == frozenset({"network"})
     assert by_type["instance-of"].from_types == entities.types_in(entities.ASSET)
@@ -408,15 +421,18 @@ def test_a_pair_offers_only_the_verbs_the_registry_allows():
     """`pair_verbs` is the type-only endpoint check, asked before either entity exists.
 
     Two ordered pairs, two different answers: a media may be *at* a place or *show*
-    one, and a person may only be a member of an organization, own it, or be tied to
-    it. `part-of` is absent on purpose — it runs organization to organization, so a
+    one, and a person may only be a member of an organization, lead it, own it, or be
+    tied to it. `part-of` is absent on purpose — it runs organization to organization, so a
     person is never *part of* one.
     """
     assert [s.type for s in link_engine.pair_verbs("media", "place")] == [
         "located-at", "depicts",
     ]
     assert [s.type for s in link_engine.pair_verbs("person", "organization")] == [
-        "owns", "member-of", "associated-with",
+        "owns", "member-of", "leads", "associated-with",
+    ]
+    assert [s.type for s in link_engine.pair_verbs("person", "person")] == [
+        "associated-with", "parent-of", "partner-of",
     ]
     assert [s.type for s in link_engine.pair_verbs("organization", "organization")] == [
         "owns", "part-of", "member-of", "associated-with",
@@ -424,11 +440,14 @@ def test_a_pair_offers_only_the_verbs_the_registry_allows():
     assert [s.type for s in link_engine.pair_verbs("structure", "place")] == ["sited-at"]
 
 
-def test_a_person_and_a_point_have_no_verb_between_them():
-    """The witness case for a promotion that maps coordinates onto a column of people:
-    the vocabulary joins them by nothing, so the pair is never offered and a latitude
-    never lands on a person as a field nothing shows or edits."""
-    assert link_engine.pair_verbs("person", "place") == ()
+def test_an_actor_and_a_point_are_only_joined_by_where_it_is_based():
+    """Where somebody was seen is a dated statement, so the one verb a column of people
+    and a column of coordinates may take is the standing one, and only by choice: a
+    row's own point still finds none (`sheetpromote.place_verb`)."""
+    assert [s.type for s in link_engine.pair_verbs("person", "place")] == ["based-at"]
+    assert [s.type for s in link_engine.pair_verbs("vehicle", "place")] == []
+    assert sheetpromote.place_verb("person") is None
+    assert sheetpromote.place_verb("organization") is None
     assert link_engine.pair_verbs("place", "media") == ()
 
 
@@ -713,7 +732,7 @@ def test_mentions_are_a_separate_action_from_relations(client):
     assert rows["mentions"]["group"] == "Mentions"
     assert rows["mentions"]["ratable"] is False
     assert {type_ for type_, row in rows.items() if row["action"] == "claim"} == {
-        "about", "at", "cites", "contradicts"
+        "about", "joins", "at", "cites", "contradicts"
     }
     assert rows["owns"]["ratable"] is True
 
@@ -1038,3 +1057,50 @@ def test_a_subject_can_be_found_by_its_other_names(client, type_):
     for term in ("кіров", "αλφα", "nord star"):
         found = client.get(f"/api/cases/{cid}/catalog/entities", params={"q": term}).json()["items"]
         assert [entity["id"] for entity in found] == [made.json()["id"]], term
+
+
+# -- a person's years, a unit's arm, what stands at a place --------------------
+
+
+def test_a_person_carries_their_years_as_far_as_they_are_known(client):
+    cid = _new_case(client, "Years")
+    made = client.post(
+        f"/api/cases/{cid}/entities",
+        json={"type": "person", "label": "Ilse Marr", "attrs": {"born": "1962", "died": "2019-04-02"}},
+    )
+    assert made.status_code == 200
+    refused = client.patch(
+        f"/api/cases/{cid}/entities/{made.json()['id']}", json={"attrs": {"born": "around the war"}}
+    )
+    assert refused.status_code == 400
+
+
+def test_a_unit_says_its_arm_from_a_closed_list_and_a_place_what_it_is(client):
+    cid = _new_case(client, "Arms")
+
+    def post(type_, attrs):
+        return client.post(f"/api/cases/{cid}/entities", json={"type": type_, "label": "One", "attrs": attrs})
+
+    assert post("organization", {"arm": "mechanized", "echelon": "Bde"}).status_code == 200
+    assert post("organization", {"arm": "cavalry"}).status_code == 400
+    assert post("place", {"lat": 1.0, "lon": 2.0, "kind": "barracks"}).status_code == 200
+    assert [key for key, _ in entities.UNIT_ARMS] == [
+        "infantry", "mechanized", "motorized", "armour", "recon", "artillery", "rocket",
+        "airdefence", "antitank", "engineer", "drone", "aviation", "naval", "airborne",
+        "special", "supply", "signal", "medical", "police", "command",
+    ]
+
+
+def test_what_a_claim_states_is_left_to_its_connections(client):
+    """The generated form serves every claim, and an ordinary one states no tie: the two
+    fields are declared, checked and searchable, and the form leaves them out."""
+    rows = {row["type"]: row for row in client.get("/api/cases/entity-types").json()}
+    fields = {field["key"]: field for field in rows["claim"]["attrs"]}
+
+    assert fields["states"]["form"] is False and fields["value"]["form"] is False
+    assert fields["count"]["form"] is True
+    assert [option["value"] for option in fields["states"]["options"]] == [
+        "part-of", "led-by", "based-at", "named", "member-of", "parent-of", "partner-of",
+        "associated-with", "owns", "uses", "equipped-with",
+    ]
+    assert entities.search_values("claim", {"value": "Guards Brigade"}) == ["Guards Brigade"]

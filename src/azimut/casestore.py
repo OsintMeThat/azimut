@@ -285,6 +285,9 @@ class CaseStore:
     ) -> list[dict[str, Any]]:
         return self._graph().links_among(ids, types=types)
 
+    def tying_claims(self, ids: list[str]) -> list[dict[str, Any]]:
+        return self._graph().tying_claims(ids)
+
     def links_touching(
         self,
         ids: list[str],

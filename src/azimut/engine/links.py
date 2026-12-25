@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from ..repository import CaseRepository
+from ..repository import CaseRepository, EntityStatus
 from ..workspace import CaseError
 from . import entities
 
@@ -93,10 +93,10 @@ FROM_ABOVE: tuple[str, ...] = ("satellite", "screenshot", "compare")
 #: A picture of a saved Horizon view is the app's render of the terrain from the
 #: eye: produced here, so held back with the rest, but seen from the ground, not
 #: from above, so it stays off the imagery lane. So are a Map plate's page, its days
-#: side by side or its export (`mapplates.SOURCE_TYPE`), and a Graph or Timeline
-#: reading drawn as a picture (`api/analysis_views.FIGURE_SOURCE`): a note's Add
+#: side by side or its export (`mapplates.SOURCE_TYPE`), a wall's picture, and a Graph
+#: or Timeline reading drawn as a picture (`api/analysis_views.FIGURE_SOURCE`): a note's Add
 #: files them, and they are the case's own drawings, not material it gathered.
-PRODUCED_HERE: tuple[str, ...] = (*MADE_HERE, *FROM_ABOVE, "horizon", "map-plate", "analysis-view")
+PRODUCED_HERE: tuple[str, ...] = (*MADE_HERE, *FROM_ABOVE, "horizon", "map-plate", "wall", "analysis-view")
 
 #: Exact artifact contract. These are not ordinary relations: producing tools
 #: record them, and the pair decides delete behaviour. A file path resolving to an
@@ -137,17 +137,28 @@ MENTIONS = "mentions"
 ABOUT = "about"
 AT = "at"
 CITES = "cites"
+JOINS = "joins"
 CONTRADICTS = "contradicts"
+LEADS = "leads"
+BASED_AT = "based-at"
+PARENT_OF = "parent-of"
+PARTNER_OF = "partner-of"
+USES = "uses"
 
-#: What a statement is built out of: its subjects, its place, its evidence. The
-#: verbs a source folds across (``engine/graph._fold``) and the ones the Claim
-#: editor owns. ``contradicts`` is deliberately **not** here: it joins two
-#: statements to each other rather than a statement to what it rests on, so a
-#: fold that walked it would collapse an argument into a citation.
-CLAIM_CONNECTION_TYPES = (ABOUT, AT, CITES)
+#: What a statement is built out of: its subjects, the other end of what it states,
+#: its place, its evidence. The verbs a source folds across (``engine/graph._fold``)
+#: and the ones the Claim editor owns. ``contradicts`` is deliberately **not** here:
+#: it joins two statements to each other rather than a statement to what it rests on,
+#: so a fold that walked it would collapse an argument into a citation.
+CLAIM_CONNECTION_TYPES = (ABOUT, JOINS, AT, CITES)
+
+#: The verbs that stack, and so may not close on themselves: a unit inside itself, a
+#: person their own ancestor, a statement resting on what rests on it. Read by the
+#: check below and by a merge (``store/merges.py``), which can close one by accident.
+CYCLE_TYPES = (PART_OF, IN_NETWORK, CITES, PARENT_OF)
 
 #: Pointers a record holds at another: a document's mention, a claim's subject,
-#: place or source. They belong to the record holding them, so deleting it takes
+#: other end, place or source. They belong to the record holding them, so deleting it takes
 #: them along the way a proof takes its panels, while deleting what they point at
 #: leaves that record pointing at nothing (`engine/uses.py`).
 POINTER_TYPES = (MENTIONS, *CLAIM_CONNECTION_TYPES)
@@ -239,6 +250,13 @@ class RelationType:
     to_media_kinds: frozenset[str] = frozenset()
 
     @property
+    def symmetric(self) -> bool:
+        """Whether both readings are one sentence: a couple, two people who know each
+        other, two points on one site. Such an edge is stated once, whichever end it
+        was drawn from."""
+        return bool(self.inverse_label) and self.inverse_label == self.label
+
+    @property
     def from_types(self) -> frozenset[str]:
         return self._resolve(self.from_families, self.from_only, self.from_exclude)
 
@@ -309,6 +327,19 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         to_families=frozenset({entities.ACTOR}),
         to_only=frozenset({"organization"}),
     ),
+    # Command is its own verb because it is the one membership a day asks about by
+    # itself: who led this unit then. It runs person → organization, so a company's
+    # director and a battalion's commander are one reading. Who commands from which day
+    # is a Claim that states it (`engine/statements.py`), like every dated tie.
+    RelationType(
+        LEADS, "leads",
+        inverse_label="is led by",
+        hint="commands or runs it, where a member only belongs to it",
+        from_families=frozenset({entities.ACTOR}),
+        to_families=frozenset({entities.ACTOR}),
+        from_only=frozenset({"person"}),
+        to_only=frozenset({"organization"}),
+    ),
     # The tie between two actors that is neither containment, membership nor
     # ownership — and until this existed the vocabulary had **no** person-to-person
     # verb at all: `owns` refuses a person as its object, `member-of` and `part-of`
@@ -335,6 +366,39 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         to_families=frozenset({entities.ACTOR}),
         qualifier="How they are tied",
     ),
+    # Family is two verbs, and a tree is drawn from them alone: a generation is
+    # `parent-of`, a couple is `partner-of`. Siblings, cousins and grandparents follow
+    # from the first, so stating them would hold one fact twice; a tie the case knows
+    # without its line ("his cousin") stays `associated-with` and its own words.
+    RelationType(
+        PARENT_OF, "is a parent of",
+        inverse_label="is a child of",
+        hint="by birth or adoption, one line of the family tree",
+        from_families=frozenset({entities.ACTOR}),
+        to_families=frozenset({entities.ACTOR}),
+        from_only=frozenset({"person"}),
+        to_only=frozenset({"person"}),
+    ),
+    RelationType(
+        PARTNER_OF, "is the partner of",
+        inverse_label="is the partner of",
+        hint="a couple, married or not",
+        from_families=frozenset({entities.ACTOR}),
+        to_families=frozenset({entities.ACTOR}),
+        from_only=frozenset({"person"}),
+        to_only=frozenset({"person"}),
+        qualifier="What kind of couple",
+    ),
+    # What `owns` says it is not: the car somebody drives, the account a company runs,
+    # the rifle a guard carries. Kept apart because the difference is the finding as
+    # often as not: a car driven every day and registered to somebody else.
+    RelationType(
+        USES, "uses",
+        inverse_label="is used by",
+        hint="drives, runs or carries it, which says nothing of who owns it",
+        from_families=frozenset({entities.ACTOR}),
+        to_families=frozenset({entities.ASSET, entities.IDENTIFIER}),
+    ),
     RelationType(
         POSTED, "posted",
         inverse_label="was posted by",
@@ -360,6 +424,16 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         from_families=frozenset({entities.ASSET}),
         to_families=frozenset({entities.PLACE}),
         from_only=frozenset({"structure"}),
+    ),
+    # Where a unit has its barracks, a company its office, a person their home. The
+    # standing address of an actor, as `sited-at` is a structure's: being seen somewhere
+    # one day is a Claim, and so is having moved in from a day.
+    RelationType(
+        BASED_AT, "is based at",
+        inverse_label="is the base of",
+        hint="barracks, an office or a home, never where it was seen once",
+        from_families=frozenset({entities.ACTOR}),
+        to_families=frozenset({entities.PLACE}),
     ),
     # Two points that belong to one site: the hangar and the runway, the camera and
     # what it filmed across the street. Without it, two geolocations on one airfield
@@ -439,6 +513,21 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         action="claim",
         ratable=False,
     ),
+    # The other end of a dated tie: *3rd Battalion is part of → 41st Brigade, from 14
+    # March* is `about` the battalion and `joins` the brigade. A connector of its own
+    # rather than a second `about`, because the two ends are not alike: which one moved
+    # is what the statement says. A place keeps `at`, which already means it.
+    RelationType(
+        JOINS, "ties it to",
+        inverse_label="is tied by claim",
+        hint="the other end of the tie the claim states",
+        from_families=frozenset({entities.CLAIM}),
+        to_families=frozenset({
+            entities.ACTOR, entities.CLASS, entities.ASSET, entities.IDENTIFIER,
+        }),
+        action="claim",
+        ratable=False,
+    ),
     RelationType(
         AT, "places it at",
         inverse_label="is a claim location",
@@ -461,7 +550,9 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         # question is the same one — what does this rest on — and the inverse reading
         # was already written for it.
         to_families=frozenset({entities.DOCUMENT, entities.COLLECTED, entities.CLAIM}),
-        to_only=frozenset({"bookmark", "note", "proof", "media", "capture", "claim"}),
+        to_only=frozenset({
+            "bookmark", "note", "proof", "media", "capture", "claim", "social-post", "publication",
+        }),
         action="claim",
         ratable=False,
     ),
@@ -531,22 +622,47 @@ def pair_verbs(
 
 
 def add_relation(
-    case: CaseRepository, from_id: str, to_id: str, type_: str, *, by: str
+    case: CaseRepository,
+    from_id: str,
+    to_id: str,
+    type_: str,
+    *,
+    by: str,
+    status: EntityStatus = "confirmed",
 ) -> dict[str, Any]:
     """State one relation between two entities, as the analyst's own claim.
 
-    ``status`` is always ``confirmed``: a suggestion is what a tool proposes for
-    review (ONTOLOGY §4), so an analyst clicking "relate these" would have
+    ``confirmed`` unless the caller says otherwise: a suggestion is what a program
+    proposes for review (ONTOLOGY §4), so an analyst clicking "relate these" has
     nothing left to review. Chain types are refused — a derivation is recorded by
     the save that produced it, never asserted after the fact — and so is any pair
-    the registry has no reading for. Repeats are idempotent rather than stacked.
+    the registry has no reading for.
+
+    Repeats are idempotent rather than stacked, a symmetric verb read from its other
+    end included. Stating by hand what a program had proposed confirms the proposal;
+    proposing what is already stated changes nothing.
     """
     spec = _statable(type_)
     if from_id == to_id:
         raise CaseError("an entity cannot relate to itself")
     _check_endpoints(case, spec, from_id, to_id)
-    _check_relation_cycle(case, spec.type, from_id, to_id)
-    return case.add_link(from_id, to_id, type_, by=by, unique=True)
+    if status == "confirmed" or spec.type != PARENT_OF:
+        # A line of descent only proposed closes nothing (`check_descent`): confirming it asks.
+        _check_relation_cycle(case, spec.type, from_id, to_id)
+    link = None
+    if spec.symmetric:
+        link = next(
+            (
+                held for held in case.links_of(to_id)
+                if held["type"] == type_ and held["from"] == to_id and held["to"] == from_id
+            ),
+            None,
+        )
+    if link is None:
+        link = case.add_link(from_id, to_id, type_, by=by, status=status, unique=True)
+    if status == "confirmed" and link["provenance"]["status"] == "suggested":
+        return confirm_relation(case, str(link["id"]))
+    return link
 
 
 def check_relation_target(
@@ -628,6 +744,8 @@ def confirm_relation(case: CaseRepository, link_id: str) -> dict[str, Any]:
     link = case.get_link(link_id)
     if link is None:
         raise CaseError(f"link '{link_id}' not found")
+    if link["type"] == PARENT_OF and link.get("confidence") != REFUTED:
+        check_descent(case, link["from"], link["to"], ignore=link_id)
     for endpoint in (link["from"], link["to"]):
         entity = case.get_entity(endpoint)
         if entity is not None and entity["provenance"]["status"] == "suggested":
@@ -664,6 +782,9 @@ def set_confidence(case: CaseRepository, link_id: str, value: int | None) -> dic
             raise CaseError(f"confidence must be one of {list(CONFIDENCE_STATES)}, or nothing")
     if link["provenance"]["status"] == "suggested":
         raise CaseError("confirm this relation before rating it")
+    if link["type"] == PARENT_OF and link.get("confidence") == REFUTED and value != REFUTED:
+        # Ruled out, it closed nothing; the case may have stated the other way since.
+        check_descent(case, link["from"], link["to"], ignore=link_id)
     return case.update_link(link_id, {"confidence": value})
 
 
@@ -725,6 +846,10 @@ def confirm_incident_relations(case: CaseRepository, entity_id: str) -> None:
     as a finding. One hop only — accepting a photo's own point is a reading of
     that photo, not a licence to accept whatever that point was separately
     proposed to be.
+
+    A proposed Claim at the far end is left waiting, with its edge: accepting a unit
+    says nothing of what was proposed about it, and accepting one statement says
+    nothing of the one it contradicts. Each is read and kept on its own.
     """
     for link in case.links_of(entity_id):
         if link["provenance"]["status"] != "suggested":
@@ -732,6 +857,8 @@ def confirm_incident_relations(case: CaseRepository, entity_id: str) -> None:
         far = link["to"] if link["from"] == entity_id else link["from"]
         neighbour = case.get_entity(far)
         if neighbour is not None and neighbour["provenance"]["status"] == "suggested":
+            if neighbour["type"] == "claim":
+                continue
             case.update_entity(far, {"status": "confirmed"})
         case.update_link(link["id"], {"status": "confirmed"})
 
@@ -787,15 +914,18 @@ def _check_relation_cycle(
     """Keep the verbs that **stack** from closing on themselves.
 
     Ownership and membership can contain real cross-holdings, so only the relations
-    whose meaning stacks are checked: strict containment, and a statement resting on
-    another. *A because B, B because A* is circular reasoning rather than a shape a
+    whose meaning stacks are checked: strict containment, descent, and a statement
+    resting on another. *A because B, B because A* is circular reasoning rather than a shape a
     case may hold — where two statements contradicting each other is an open question
     and is deliberately left unchecked (`contradicts`).
 
     Walking `cites` costs nothing on the material end: only a claim may cite, so a
     bookmark or a media has no outgoing edge of this type and the walk stops on it.
     """
-    if type_ not in (PART_OF, IN_NETWORK, CITES):
+    if type_ not in CYCLE_TYPES:
+        return
+    if type_ == PARENT_OF:
+        check_descent(case, from_id, to_id)
         return
     frontier = [to_id]
     seen: set[str] = set()
@@ -811,6 +941,51 @@ def _check_relation_cycle(
             for link in case.links_of(current)
             if link["type"] == type_ and link["from"] == current
         )
+
+
+def check_descent(
+    case: CaseRepository, parent_id: str, child_id: str, *, ignore: str = ""
+) -> None:
+    """Refuse a parent who is already their child's descendant, however far down.
+
+    Descent is stated two ways, by a relation or by a Claim that states it with a date
+    or a source (``engine/statements.py``), and the line runs through both. One that is
+    ruled out or only proposed states nothing yet, so it closes nothing; confirming it
+    asks again. ``ignore`` is the relation or the Claim being changed.
+    """
+    frontier = [child_id]
+    seen: set[str] = set()
+    while frontier:
+        current = frontier.pop()
+        if current == parent_id:
+            raise CaseError("nobody can be their own ancestor")
+        if current in seen:
+            continue
+        seen.add(current)
+        frontier.extend(_children(case, current, ignore))
+
+
+def _children(case: CaseRepository, person_id: str, ignore: str) -> list[str]:
+    out: list[str] = []
+    for link in case.links_of(person_id):
+        if link["provenance"]["status"] == "suggested" or link.get("confidence") == REFUTED:
+            continue
+        if link["type"] == PARENT_OF and link["from"] == person_id and link["id"] != ignore:
+            out.append(str(link["to"]))
+        elif link["type"] == ABOUT and link["to"] == person_id and link["from"] != ignore:
+            claim = case.get_entity(link["from"]) or {}
+            attrs = claim.get("attrs") or {}
+            if (
+                attrs.get("states") != PARENT_OF
+                or attrs.get("confidence") == "refuted"
+                or (claim.get("provenance") or {}).get("status") == "suggested"
+            ):
+                continue
+            out.extend(
+                str(end["to"]) for end in case.links_of(link["from"])
+                if end["type"] == JOINS and end["from"] == link["from"]
+            )
+    return out
 
 
 def _now() -> str:
@@ -1211,8 +1386,28 @@ def plan_delete(case: CaseRepository, entity_id: str) -> dict[str, list[dict[str
     ``derived-from``, which is the whole point: outputs outlive their sources.
     ``tombstone`` lists the artifacts that survive with a scar, computed over
     everything about to go, not just the entity that was asked for.
+
+    A Claim that states a tie goes with either of the two things it ties
+    (:func:`_ends_a_tie`), as a relation does. One merely about something stays, and
+    loses that subject.
     """
     return plan_delete_many(case, [entity_id])
+
+
+def _ends_a_tie(link: dict[str, Any], claim: dict[str, Any]) -> bool:
+    """Whether this connector is one of the two ends a Claim ties together.
+
+    Without it the statement would read as *there is none from that day*, which nobody
+    said (``engine/statements.py``).
+    """
+    if link["type"] not in (ABOUT, JOINS, AT) or claim["type"] != "claim":
+        return False
+    states = (claim.get("attrs") or {}).get("states")
+    if not states:
+        return False
+    # `at` is an end only of the tie that has a place for one; anywhere else it says
+    # where the statement was seen to be true.
+    return link["type"] != AT or states == BASED_AT
 
 
 def plan_delete_many(
@@ -1236,7 +1431,9 @@ def plan_delete_many(
     # graph of tens of thousands of edges is one pass, not one pass per row.
     holders: dict[str, list[str]] = {}
     for link in data["links"]:
-        if link["type"] in CASCADE_TYPES and link["from"] in by_id:
+        if link["from"] in by_id and (
+            link["type"] in CASCADE_TYPES or _ends_a_tie(link, by_id[link["from"]])
+        ):
             holders.setdefault(link["to"], []).append(link["from"])
 
     doomed = list(targets)

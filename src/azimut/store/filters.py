@@ -16,9 +16,10 @@ from functools import lru_cache
 from typing import Any
 
 from ..engine import timeline as timeline_engine
+from ..engine.links import CLAIM_CONNECTION_TYPES
 from ..engine.textfold import fold_text
 from ..workspace import CaseError
-from .sql import _like_contains, _like_prefix, _marks
+from .sql import _like_contains, _like_prefix, _marks, _quoted
 
 
 #: How many distinct values a field may hold before a select stops being a way to
@@ -296,7 +297,7 @@ def _entity_filters(
             "SELECT 1 FROM links temporal_scope"
             " WHERE temporal_scope.from_id = temporal_match.owner_id"
             f" AND temporal_scope.to_id = {alias}.id"
-            " AND temporal_scope.type IN ('about', 'at', 'cites'))))"
+            f" AND temporal_scope.type IN ({_quoted(CLAIM_CONNECTION_TYPES)}))))"
         )
         params.extend((temporal_since, temporal_until, *categories))
     return ((" WHERE " + " AND ".join(where)) if where else "", params)

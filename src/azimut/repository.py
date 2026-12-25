@@ -250,6 +250,10 @@ class CaseRepository(Protocol):
         without inventing the node at the far end."""
         ...
 
+    def tying_claims(self, ids: list[str]) -> list[dict[str, Any]]:
+        """The Claims that state a tie of any of these entities, at either end."""
+        ...
+
     def links_touching(
         self,
         ids: list[str],

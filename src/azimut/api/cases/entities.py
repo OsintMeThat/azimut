@@ -6,6 +6,7 @@ what it was derived from, where it sits, what it counts.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -16,6 +17,7 @@ from ...engine import links as link_engine
 from ...engine import merge as merge_engine
 from ...engine import retype as retype_engine
 from ...engine import satellite as satellite_engine
+from ...engine import statements as statement_engine
 from ...engine import tally as tally_engine
 from ...repository import EntityStatus
 from ...workspace import CaseError
@@ -90,6 +92,13 @@ def entity_twin(
             return {"entity": case.get_entity(entity_id)}
     return {"entity": None}
 
+def _check_statement(check: Callable[[], None]) -> None:
+    """What a Claim states, refused with a 400 as any other malformed field is."""
+    try:
+        check()
+    except CaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 @router.post("/{case_id}/entities")
 def add_entity(case_id: str, body: EntityIn) -> dict[str, Any]:
     case = get_case(case_id)
@@ -101,6 +110,9 @@ def add_entity(case_id: str, body: EntityIn) -> dict[str, Any]:
             str(attrs.get("folder", "")).strip(),
             str(attrs.get("content", "")),
         )
+    if body.type == "claim":
+        # A tie needs its two ends, which only `/timeline/claims` files with it.
+        _check_statement(lambda: statement_engine.check(body.attrs, {}))
     entity = case.add_entity(body.type, body.label, body.attrs, by="user", status=body.status)
     if body.type in MAPPED_TYPES:
         events.publish({"type": "saved", "case_id": case.id})
@@ -131,6 +143,8 @@ def update_entity(case_id: str, entity_id: str, body: EntityPatch) -> dict[str, 
                 body.attrs,
                 current=current.get("attrs") or {},
             )
+        if current["type"] == "claim":
+            _check_statement(lambda: statement_engine.check_patched(case, current, body.attrs or {}, body.status))
         if retyped:
             patch["attrs"] = retype_engine.retained_fields(current, str(body.type), body.attrs or {})
         try:

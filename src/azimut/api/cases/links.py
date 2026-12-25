@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictInt
 
 from ...engine import links as link_engine
+from ...engine import statements as statement_engine
 from ...repository import EntityStatus
 from ...workspace import CaseError
 from .common import get_case
@@ -25,6 +26,12 @@ class LinkIn(BaseModel):
     from_id: str = Field(min_length=1, max_length=64)
     to_id: str = Field(min_length=1, max_length=64)
     type: str = Field(min_length=1, max_length=40)
+    #: `suggested` files it as a proposal the analyst keeps or drops, which is how a
+    #: program states a relation it has not been asked to decide.
+    status: EntityStatus = "confirmed"
+    #: What kind of tie, for a verb that takes one (`RelationType.qualifier`).
+    nature: str | None = Field(default=None, max_length=link_engine.MAX_QUALIFIER)
+
 
 class LinkPatch(BaseModel):
     status: EntityStatus | None = None
@@ -45,11 +52,15 @@ class LinkPatch(BaseModel):
 
 @router.post("/{case_id}/links")
 def create_link(case_id: str, body: LinkIn) -> dict[str, Any]:
-    """State one relation by hand. Confirmed, and only from the registry."""
+    """State one relation, only from the registry. Confirmed, or proposed for review."""
+    case = get_case(case_id)
     try:
-        return link_engine.add_relation(
-            get_case(case_id), body.from_id, body.to_id, body.type, by="user"
-        )
+        statement_engine.check_connector(case, body.from_id, body.to_id, body.type)
+        with case.batch():
+            link = link_engine.add_relation(
+                case, body.from_id, body.to_id, body.type, by="user", status=body.status
+            )
+            return link_engine.set_qualifier(case, link["id"], body.nature) if body.nature else link
     except CaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -77,6 +88,8 @@ def update_link(case_id: str, link_id: str, body: LinkPatch) -> dict[str, Any]:
         if link is None:
             raise HTTPException(status_code=404, detail=f"link '{link_id}' not found")
         if body.type is not None and body.type != link["type"]:
+            statement_engine.check_kept(case, link)
+            statement_engine.check_connector(case, link["from"], link["to"], body.type)
             link = link_engine.set_relation_type(case, link_id, body.type)
         if body.status == "confirmed":
             link = link_engine.confirm_relation(case, link_id)
@@ -96,9 +109,11 @@ def remove_link(case_id: str, link_id: str) -> dict[str, str]:
     statement are the same gesture; a derivation is neither, and is refused with a
     400 rather than dropped without its tombstone."""
     case = get_case(case_id)
-    if case.get_link(link_id) is None:
+    link = case.get_link(link_id)
+    if link is None:
         raise HTTPException(status_code=404, detail=f"link '{link_id}' not found")
     try:
+        statement_engine.check_kept(case, link)
         link_engine.remove_relation(case, link_id)
     except CaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -12,7 +12,9 @@ import json
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from typing import Any
 
+from ..engine.links import CLAIM_CONNECTION_TYPES
 from ..workspace import CaseError, _parse_cursor
+from .sql import _quoted
 
 
 #: How a catalog page may be ordered, beyond the insertion order it defaults to.
@@ -28,14 +30,14 @@ from ..workspace import CaseError, _parse_cursor
 #: entities filed in the same second, or two people with one name — so the rowid
 #: breaks it. That is what makes "newest first" an answer about the case rather than
 #: about the hundred rows a table happened to have loaded.
-#: How many Claims name an entity through a connector (`about`, `at` or `cites`),
+#: How many Claims name an entity through a connector (`links.CLAIM_CONNECTION_TYPES`),
 #: which is what the Board's "Most noted" reads: the subjects the analyst keeps
 #: writing about come first. Correlated on the outer ``entities`` row, and distinct
 #: per Claim, since one Claim placing *and* citing a thing is one event about it.
 EVENTS_SQL = (
     "(SELECT COUNT(DISTINCT n.from_id) FROM links n JOIN entities c ON c.id = n.from_id"
     " WHERE n.to_id = entities.id AND c.type = 'claim'"
-    " AND n.type IN ('about', 'at', 'cites'))"
+    f" AND n.type IN ({_quoted(CLAIM_CONNECTION_TYPES)}))"
 )
 
 _PAGE_ORDERS: dict[str, tuple[str, str, bool]] = {

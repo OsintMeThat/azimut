@@ -65,12 +65,13 @@ from .store.rows import (
     _MEDIA_CATEGORY_SQL,
     _UNUSED_SQL,
     _claim_span,
+    _claim_states,
     _entity_search_text,
     _folder_of,
     _normalise_media_item,
     _replace_exact,
 )
-from .store.sql import _SCOPE, _chunks, _like_contains, _marks, _scope_table
+from .store.sql import _SCOPE, _chunks, _like_contains, _marks, _quoted, _scope_table
 from .store.temporal import (
     _rebuild_temporal_projection_conn,
     _sync_entity_temporal,
@@ -351,6 +352,16 @@ CREATE INDEX idx_temporal_kind   ON temporal_items(kind);
 # `running`; it finishes `ready` or, past its retry budget, `failed`; an explicit
 # cancel makes it `cancelled`. An interrupted `running` job (a crash mid-work) is
 # recovered on open back to `queued` or `failed` per its retry count.
+#: What a Claim is built out of, as a statement asks for it.
+_CLAIM_CONNECTORS = _quoted(link_engine.CLAIM_CONNECTION_TYPES)
+#: Which connectors a Timeline track's relation reads. The other end of a dated tie is a
+#: subject here: a brigade's track shows the battalions that joined it.
+_TRACK_CONNECTORS = {
+    "about": (link_engine.ABOUT, link_engine.JOINS),
+    "place": (link_engine.AT,),
+    "source": (link_engine.CITES,),
+}
+
 _JOB_TERMINAL = frozenset({"ready", "failed", "cancelled"})
 # Set in a running keyed job's payload by a second enqueue: run once more at the end.
 _RERUN = "_rerun"
@@ -1207,6 +1218,26 @@ class SqliteCase:
         """
         return self._links_in(ids, types=types, touching=False)
 
+    def tying_claims(self, ids: list[str]) -> list[dict[str, Any]]:
+        """The Claims that state a tie of any of these entities, whichever end each is.
+
+        Asked of the ends rather than of the Claims, so a Claim a cut view left out is
+        still found through the two things it ties (`engine/graph._tie`).
+        """
+        found: dict[str, dict[str, Any]] = {}
+        connectors = [link_engine.ABOUT, link_engine.JOINS, link_engine.AT]
+        with self._connect() as conn:
+            for chunk in _chunks(list(dict.fromkeys(ids))):
+                rows = conn.execute(
+                    "SELECT * FROM entities WHERE type = 'claim'"
+                    " AND COALESCE(json_extract(attrs_json, '$.states'), '') != ''"
+                    " AND id IN (SELECT from_id FROM links"
+                    f" WHERE to_id IN ({_marks(chunk)}) AND type IN ({_marks(connectors)}))",
+                    [*chunk, *connectors],
+                ).fetchall()
+                found.update((row["id"], self._entity(row)) for row in rows)
+        return list(found.values())
+
     def links_touching(
         self,
         ids: list[str],
@@ -1482,7 +1513,7 @@ class SqliteCase:
             " SELECT DISTINCT n.to_id, n.from_id FROM links n"
             " JOIN entities c ON c.id = n.from_id"
             f" WHERE n.to_id IN ({marks}) AND c.type = 'claim'"
-            " AND n.type IN ('about', 'at', 'cites'))"
+            f" AND n.type IN ({_CLAIM_CONNECTORS}))"
         )
         dated = (
             " FROM named JOIN temporal_items t ON t.owner_id = named.cid"
@@ -2456,7 +2487,7 @@ class SqliteCase:
                 "SELECT 1 FROM links temporal_link"
                 " WHERE temporal_link.from_id = t.owner_id"
                 " AND temporal_link.to_id = ?"
-                " AND temporal_link.type IN ('about', 'at', 'cites')))"
+                f" AND temporal_link.type IN ({_CLAIM_CONNECTORS})))"
             )
             params.extend((entity_id, entity_id))
         # A proof's date is stated for the footage it rests on, as a Claim about that
@@ -2525,12 +2556,8 @@ class SqliteCase:
             )
             match = entity_clause.removeprefix(" WHERE ") or "1"
             relation_types = {
-                "about": ("about",),
-                "place": ("at",),
-                "source": ("cites",),
-                "owner": (),
-                "any": ("about", "at", "cites"),
-            }.get(relation_key, ("about", "at", "cites"))
+                "owner": (), "any": link_engine.CLAIM_CONNECTION_TYPES, **_TRACK_CONNECTORS,
+            }.get(relation_key, link_engine.CLAIM_CONNECTION_TYPES)
             reaches = ["scope_entity.id = t.owner_id"] if relation_key in {"any", "owner"} else []
             if relation_types:
                 reaches.append(
@@ -2545,13 +2572,12 @@ class SqliteCase:
                 f"({match}) AND ({' OR '.join(reaches)}))"
             )
             params.extend(entity_params)
-        elif relation in {"about", "place", "source"}:
-            connector = {"about": "about", "place": "at", "source": "cites"}[relation]
+        elif relation in _TRACK_CONNECTORS:
             where.append(
                 "EXISTS (SELECT 1 FROM links track_link"
-                " WHERE track_link.from_id = t.owner_id AND track_link.type = ?)"
+                " WHERE track_link.from_id = t.owner_id"
+                f" AND track_link.type IN ({_quoted(_TRACK_CONNECTORS[relation])}))"
             )
-            params.append(connector)
         if query.get("collected_only") is True:
             # The Media Library's switch, on a track: the files the case produced
             # itself stay off it. The one a reading is focused on shows whatever made
@@ -2594,6 +2620,8 @@ class SqliteCase:
         return {
             # where in a video a dated proof's Claim is about (`api/proofs.py`)
             **({"span": span} if span else {}),
+            # what a dated tie states, with its other end beside its subject
+            **_claim_states(row["claim_attrs"]),
             "id": row["id"],
             "owner_id": row["owner_id"],
             "authority": row["authority"],
@@ -2617,9 +2645,11 @@ class SqliteCase:
             "owner_type": row["owner_type"],
             "produced_here": bool(row["produced_here"]),
             "subjects": [entry["id"] for entry in joined.get("about", [])],
+            "joins": [entry["id"] for entry in joined.get("joins", [])],
             "places": [entry["id"] for entry in joined.get("at", [])],
             "sources": [entry["id"] for entry in joined.get("cites", [])],
             "subject_entities": joined.get("about", []),
+            "joined_entities": joined.get("joins", []),
             "place_entities": joined.get("at", []),
             "source_entities": joined.get("cites", []),
         }
@@ -2757,7 +2787,7 @@ class SqliteCase:
                     " FROM links temporal_link JOIN entities target"
                     " ON target.id = temporal_link.to_id"
                     f" WHERE temporal_link.from_id IN ({placeholders})"
-                    " AND temporal_link.type IN ('about', 'at', 'cites')"
+                    f" AND temporal_link.type IN ({_CLAIM_CONNECTORS})"
                     " ORDER BY temporal_link.rowid",
                     owner_ids,
                 ).fetchall():
@@ -3037,6 +3067,13 @@ class SqliteCase:
                 )
                 provenance = {"by": by, "at": now, "status": status}
             folder_store.register(conn, _folder_of(attrs))
+            if existing is not None and status == "suggested" and existing["prov_status"] != status:
+                # Back to a proposal, and so are the edges that say what it is about.
+                conn.execute(
+                    "UPDATE links SET prov_status = ? WHERE from_id = ?"
+                    f" AND type IN ({_CLAIM_CONNECTORS})",
+                    (status, claim_id),
+                )
 
             if connectors is not None:
                 for type_, raw_targets in connectors.items():
@@ -3095,7 +3132,7 @@ class SqliteCase:
             self._touch(conn)
             links = conn.execute(
                 "SELECT * FROM links WHERE from_id = ?"
-                " AND type IN ('about', 'at', 'cites') ORDER BY rowid",
+                f" AND type IN ({_CLAIM_CONNECTORS}) ORDER BY rowid",
                 (claim_id,),
             ).fetchall()
             return {"entity": entity, "links": [self._link(row) for row in links]}

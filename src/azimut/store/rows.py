@@ -16,6 +16,7 @@ from ..engine import entities as entity_engine
 from ..engine import links as link_engine
 from ..engine import mapsites
 from ..engine.textfold import fold_text
+from .sql import _quoted
 
 
 def _folder_of(attrs: dict[str, Any] | None) -> str | None:
@@ -128,10 +129,6 @@ _PRODUCED_HERE_SQL = (
     + ")"
 )
 
-def _quoted(types: tuple[str, ...]) -> str:
-    return ", ".join(f"'{type_}'" for type_ in types)
-
-
 #: Media rows nothing leans on, as far as the graph and the entity photos say: the half
 #: of `engine/uses.py` a query can ask. The other half, the records outside the graph,
 #: arrives as the `temp.used_refs` table the caller fills. The rule and why each part
@@ -157,7 +154,7 @@ _PRODUCED_HERE_ROW_SQL = (
 )
 
 #: A timeline row's owner's attributes when it is a Claim, read for its ``span``
-#: (`_claim_span`), and nothing for every other row.
+#: (`_claim_span`) and the tie it states (`_claim_states`), and nothing for every other row.
 _CLAIM_ATTRS_ROW_SQL = "CASE WHEN e.type = 'claim' THEN e.attrs_json END"
 
 
@@ -176,6 +173,18 @@ def _claim_span(attrs_json: str | None) -> dict[str, Any] | None:
     if not isinstance(span, dict) or not isinstance(span.get("moments"), list):
         return None
     return span
+
+def _claim_states(attrs_json: str | None) -> dict[str, Any]:
+    """The tie a Claim states and the name it gives (`engine/statements.py`), when it does."""
+    if not attrs_json or '"states": "' not in attrs_json:
+        return {}
+    try:
+        attrs = json.loads(attrs_json)
+    except ValueError:
+        return {}
+    if not isinstance(attrs, dict) or not attrs.get("states"):
+        return {}
+    return {"states": attrs["states"], "value": attrs.get("value")}
 
 #: Whether the entity ``file`` pictures the ground from above (`FROM_ABOVE`): a
 #: capture, or a file one of those routes made. The Timeline's two file lanes split on it.

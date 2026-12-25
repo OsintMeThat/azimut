@@ -140,7 +140,7 @@ to one clause — no full stop, no em-dash, under a hundred characters.
 | `class` | a model the case counts with, never one particular object | `equipment-type` |
 | `identifier` | a handle on a system | `account`, `email`, `phone`, `domain`, `ip`, `network` |
 | `collected` | bytes gathered into the case rather than written, so one may depict a place | `media`, `capture`, `social-post` |
-| `document` | it is read rather than gathered: made or consulted | `proof`, `post`, `note`, `sheet`, `inspect-session`, `collage`, `map-plate`, `compare-session`, `horizon-view`, `horizon-find`, `landmark-search`, `library`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run`, `bookmark`, `publication` |
+| `document` | it is read rather than gathered: made or consulted | `proof`, `post`, `note`, `sheet`, `inspect-session`, `collage`, `map-plate`, `compare-session`, `horizon-view`, `horizon-find`, `landmark-search`, `library`, `wall`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run`, `bookmark`, `publication` |
 | `place` | a point, never a thing | `place` |
 | `claim` | a statement about the graph, carrying its own reasoning | `claim` |
 
@@ -169,7 +169,7 @@ picture of the case is about it. The line that matters is between the first two 
 |---|---|---|---|
 | `subject` | the case is about it | `person`, `organization`, `vehicle`, `vessel`, `aircraft`, `structure`, `equipment-type`, `account`, `email`, `phone`, `domain`, `ip`, `network`, `media`, `place`, `claim` | a node |
 | `attestation` | a wrapper around something the case already holds | `bookmark`, `publication`, `proof`, `capture`, `social-post` | folded into the edge that carries its provenance, drawn or not (below) |
-| `annex` | consulted rather than seen, hanging off one node | `note`, `sheet`, `inspect-session`, `collage`, `compare-session`, `horizon-view`, `horizon-find`, `landmark-search`, `library`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run` | out of the case readings, drawn by **My work** |
+| `annex` | consulted rather than seen, hanging off one node | `note`, `sheet`, `inspect-session`, `collage`, `compare-session`, `horizon-view`, `horizon-find`, `landmark-search`, `library`, `wall`, `map-layer`, `analysis-zones`, `analysis-area`, `analysis-follow-up`, `analysis-run` | out of the case readings, drawn by **My work** |
 | `deliverable` | what the case produced | `post`, `map-plate` | out of the case readings, drawn by **My work** |
 
 A bookmark stays drawn because it is not a leaf: *this account posted it, this
@@ -188,7 +188,7 @@ answer by omission (`tests/test_entities.py`).
 | `media` | collected | subject | ✅ | media-library | `path`, `sha256`, `source_url?`; a figure filed for a note also `plate_spec`/`plate_day`/`plate_step` (a Map plate page, sidecar source `map-plate`) or `analysis_view`/`analysis_surface` (a Timeline or Graph reading, source `analysis-view`), and `view_key` for reuse | yes (+ sidecar) |
 | `capture` | collected | attestation | ✅ | satellite | `coords`, `lat`, `lon`, `plus_code`, `zoom`, `bearing`, `path`, `geo?` | yes (image) |
 | `social-post` | collected | attestation | ✅ | note (`/post`) | `spec` (json): the words, who posted it, when, its pictures as media paths; `url`, `post_key`, `site`, `handle`, `author`, `posted_at`, `archive_url?` | yes (spec + profile picture and video stills) |
-| `place` | place | subject | ✅ | satellite, ingest, enrich, map layers | `aliases?`, `coords`, `lat`, `lon`, `plus_code`, `zoom`, `bearing`, `notes?`, `geo?`, `source_url?`, `site?`, `enrich_coord_key?`, `layer_origin?`, plus the precision fields below | no (a point) |
+| `place` | place | subject | ✅ | satellite, ingest, enrich, map layers | `aliases?`, `coords`, `lat`, `lon`, `plus_code`, `zoom`, `bearing`, `kind?` (barracks, airfield, home), `notes?`, `geo?`, `source_url?`, `site?`, `enrich_coord_key?`, `layer_origin?`, plus the precision fields below | no (a point) |
 | `proof` | document | attestation | ✅ | proof-composer | `spec` (json), `path` (png), `imagery_credits` (read-only, written by each save), `posted_url` (where the analyst published it; a report links the proof there), `published_url` (read-only: the post an imported proof's picture came from) | yes |
 | `post` | document | deliverable | ✅ | post-composer | `draft` (json) | yes |
 | `inspect-session` | document | annex | ✅ | inspect | `spec` (json), one per file | yes |
@@ -199,6 +199,7 @@ answer by omission (`tests/test_entities.py`).
 | `horizon-find` | document | annex | ✅ | horizon | `spec` (json): the question (photo, trace, area, setup) and the places scored | yes |
 | `landmark-search` | document | annex | ✅ | landmarks | `spec` (json): the picture, lens, clues, area and the best places found | yes |
 | `library` | document | annex | ✅ | notebook | `spec` (json): shelves of notes in a reading order, each by hand or following a folder | yes |
+| `wall` | document | annex | ✅ | wall | `spec` (json), `thumb?` (webp): people, units and their ties laid out to be read at a day. It names entities by id and holds no fact: every tie on it is a relation or a dated statement of the case (§3) | yes (spec + preview) |
 | `map-layer` | document | annex | ✅ | map layers | `spec` (json), `format`, `source_url?` | yes (spec + snapshot + icons) |
 | `analysis-area` | document | annex | ✅ | detect | `spec` (json): a named, coloured area routines share | yes (`.analysis/areas-<id>.json`) |
 | `analysis-zones` | document | annex | ✅ | detect | `spec` (json): an ordered group of shared area IDs; older shape sets migrate on read | yes (`.analysis/zones-<id>.json`) |
@@ -208,8 +209,8 @@ answer by omission (`tests/test_entities.py`).
 | `sheet` | document | annex | ✅ | sheet | `path` (csv) | yes (CSV + sidecar) |
 | `bookmark` | document | attestation | ✅ | capture extension, Archive every link | `url`, `fetched_at?`, `author?`, `published_at?`, `archive_url?`, `archived_at?`, `reliability?`, `page_title?`, `page_title_tried?` (who put the page up and its day, typed in Details or the day read back from its copy by Archive every link with the page's own title) | no (a URL) |
 | `publication` | document | attestation | ✅ | analyst (Board › Work) | `author?`, `publisher?`, `year?`, `medium?` (Book, Report, Journal article, Chapter), `url?`, `archive_url?`: a book or a report a note cites by a mention, listed under Books and reports | no (a record) |
-| `person` | actor | subject | ✅ | analyst | `aliases`, `role`, `nationality` | no |
-| `organization` | actor | subject | ✅ | analyst | `aliases`, `echelon`, `country` | no |
+| `person` | actor | subject | ✅ | analyst | `aliases`, `role`, `nationality`, `born`, `died` (each a day, a month or a year) | no |
+| `organization` | actor | subject | ✅ | analyst | `aliases`, `echelon`, `arm` (`entities.UNIT_ARMS`: the symbol a unit's card carries), `country` | no |
 | `vehicle` | asset | subject | ✅ | analyst | `plate`, `make`, `model`, `colour`, `condition` | no |
 | `vessel` | asset | subject | ✅ | analyst | `aliases`, `imo`, `mmsi`, `flag`, `kind`, `condition` | no |
 | `aircraft` | asset | subject | ✅ | analyst | `registration`, `icao24`, `model`, `condition` | no |
@@ -221,7 +222,7 @@ answer by omission (`tests/test_entities.py`).
 | `domain` | identifier | subject | ✅ | analyst | hostname in the label; `registrar?` | no |
 | `ip` | identifier | subject | ✅ | analyst | address in the label; legacy read-only `network?`; `asn?`, `provider?` | no |
 | `network` | identifier | subject | ✅ | analyst | network/CIDR in the label; `asn?`, `provider?`, `country?` | no |
-| `claim` | claim | subject | ✅ | analyst | `count`, `condition`, `when`, `when_zone`, `time_role`, `confidence`, `method`, `verbatim` | no |
+| `claim` | claim | subject | ✅ | analyst | `count`, `condition`, `states?`, `value?` (what it states between two things, §3), `when`, `when_zone`, `time_role`, `confidence`, `method`, `verbatim` | no |
 
 Every row is created by something: the tool-born ones by the save that produces them,
 the analyst's own from the board's **New entity**, which builds its form out of the
@@ -488,7 +489,9 @@ statement is counted apart and never inside a total, since a candidate eliminate
 the opposite of one observed; an absent `count` stays *seen, not counted* rather than
 becoming one; and **nothing is totalled across subjects**, because a number that sits
 on the node and not on `about` may belong to two of them and adding it would spend the
-one statement twice. Grouping *above* the subject is what the vocabulary cannot do
+one statement twice. A statement that ties two things (§3) counts the one its number is
+of: *this unit is equipped with twelve of these* adds to the model's row and never to
+the unit's (`statements.COUNTS_ITS_OTHER_END`). Grouping *above* the subject is what the vocabulary cannot do
 yet: no verb says one `equipment-type` is a variant of another, so three T-72 variants
 stay three rows. Whether that verb is worth minting is a question this reading exists
 to answer rather than to presume.
@@ -636,7 +639,12 @@ a narrowing can only remove a type, never smuggle one in from elsewhere.
 | `owns` | person/organization → organization/asset/identifier | strict ownership, never membership or mere control | ✅ |
 | `part-of` | organization → organization | internal organizational containment | ✅ |
 | `member-of` | person/organization → organization | membership, not internal containment | ✅ |
-| `associated-with` | actor → actor | a tie that is none of the three above; what kind it is rides on the edge | ✅ |
+| `leads` | person → organization | commands or runs it; membership is its own statement | ✅ |
+| `based-at` | person/organization → place | its barracks, office or home, never a visit | ✅ |
+| `parent-of` | person → person | one line of a family tree | ✅ |
+| `partner-of` | person → person | a couple, married or not; what kind rides on the edge | ✅ |
+| `uses` | person/organization → asset/identifier | drives, runs or carries it, whoever owns it | ✅ |
+| `associated-with` | actor → actor | a tie none of the others says; what kind it is rides on the edge | ✅ |
 | `posted` | account → media/bookmark | the account published the content or URL | ✅ |
 | `appears-in` | actor/asset/identifier → image/video media or capture | the entity or a recognizable representation is visible | ✅ |
 | `sited-at` | structure → place | a permanent site, never a dated presence | ✅ |
@@ -645,14 +653,16 @@ a narrowing can only remove a type, never smuggle one in from elsewhere.
 | `in-network` | IP/network → network | an address or subnet belongs inside the network | ✅ |
 | `same-image-as` | image media → image media | a machine perceptual-hash match | ✅ |
 | `about` | claim → actor/asset/equipment-type/identifier/place/media/capture | what the statement concerns | ✅ |
+| `joins` | claim → actor/asset/equipment-type/identifier | the other end of the tie the statement states | ✅ |
 | `at` | claim → place | where the statement puts its subject | ✅ |
-| `cites` | claim → bookmark/note/proof/media/capture/claim | what the statement rests on | ✅ |
+| `cites` | claim → bookmark/note/proof/media/capture/social-post/publication/claim | what the statement rests on | ✅ |
 | `contradicts` | claim → claim | the two statements cannot both hold | ✅ |
 | `mentions` | note/post/proof/bookmark/sheet → any other declared entity | the document refers to the entity | ✅ |
 
 Every manual connector is validated by the API and offered only by its own picker.
-`same-image-as` is machine-only. `part-of`, `in-network`, `cites` and the derivation
-chain refuse cycles. Self-links are refused for every type.
+`same-image-as` is machine-only. `part-of`, `in-network`, `parent-of`, `cites` and the
+derivation chain refuse cycles; for `parent-of` the line is followed through the
+statements that say it too (below). Self-links are refused for every type.
 
 Every label completes the sentence *"<from> … <to>"*, which fixes the direction:
 `appears-in` runs subject → file, because a person appears in a video. `owns` may
@@ -664,20 +674,21 @@ battalions through `part-of`, a person belongs to an organization through
 battle queryable; a military unit is an `organization`, and `attrs.echelon` sorts the
 tree.
 
-**And `associated-with` is the fourth, for the tie that is none of them.** Until it
+**And `associated-with` is the tie that is none of them.** Until it
 existed the vocabulary had no person-to-person verb at all — `owns` refuses a person
 as its object, `member-of` and `part-of` both end at an organization — so stating that
 two people are connected, which is the first thing a case does, cost a whole Claim
-node. It runs `actor → actor` and no wider: opened to identifiers and assets it becomes
+node. `parent-of` and `partner-of` say the two ties a family tree is drawn from; a
+brother is somebody with the same parent, or an association that says so. It runs `actor → actor` and no wider: opened to identifiers and assets it becomes
 the verb that swallows the rest, and a registry where one entry answers everything says
 nothing. It is symmetric, so both readings are the same word and a picker offers it
 once.
 
 ### What kind of tie ✅
 
-`associated-with` declares a `qualifier` (`RelationType.qualifier`), and the analyst's
-answer is stored on the edge as `links.nature` — "sister", "employer", "business
-partner". Three rules, and they are what keep one field from becoming a note on
+`associated-with` and `partner-of` declare a `qualifier` (`RelationType.qualifier`),
+and the analyst's answer is stored on the edge as `links.nature` — "sister",
+"employer", "business partner" on the first, "married", "engaged" on the second. Three rules, and they are what keep one field from becoming a note on
 everything:
 
 - **The qualifier belongs to the verb, never to the edge.** Empty means this verb takes
@@ -697,10 +708,58 @@ tell *unstated* from *stated as empty*. The graph writes it on the line —
 `is associated with (sister)` — because the verb alone is the thin half of the
 statement.
 
-**No verb carries a date.** `sited-at` is a permanent site, not a visit. A person's
-whereabouts at a time, or a unit reassigned between corps, is a statement with a
-reason and sources, so its `when` and `time_role` belong on a claim node rather than
-an edge.
+### A dated tie ✅
+
+**No verb carries a date.** `sited-at` is a permanent site, not a visit, and `part-of`
+is not an order of battle on one day. A battalion moved between two brigades is a
+statement with a reason and sources, so it is a Claim, and the Claim says which tie it
+dates: `states` names it, `about` holds its subject and `joins` its other end.
+
+```
+claim(states: part-of, when: 2026-03-14, confidence: probable)
+   ├── about ──▶ organization "3rd Battalion"
+   ├── joins ──▶ organization "41st Brigade"
+   └── cites ──▶ media (the video)
+```
+
+| `states` | `about` | Other end | One at a time | The same, undated |
+|---|---|---|---|---|
+| `part-of` | organization | `joins` organization | yes | `part-of` |
+| `led-by` | organization | `joins` person | yes | `leads`, from the other end |
+| `based-at` | person/organization | `at` place | yes | `based-at` |
+| `named` | person/organization | `value`, the new name | yes | |
+| `ended` | organization | none, or `joins` the organization it was merged into | yes | |
+| `member-of` | person/organization | `joins` organization | no | `member-of` |
+| `parent-of` | person, the parent | `joins` person, the child | no | `parent-of` |
+| `partner-of` | person | `joins` person | no | `partner-of` |
+| `associated-with` | person/organization | `joins` person/organization | no | `associated-with` |
+| `owns` | person/organization | `joins`, whatever `owns` takes | no | `owns` |
+| `uses` | person/organization | `joins` asset/identifier | no | `uses` |
+| `equipped-with` | organization | `joins` equipment-type, with `count`, and `condition` for a loss | no | |
+
+`engine/statements.py` is that table, served as `GET /api/cases/statement-types`, and
+refuses a statement whose ends do not fit in a sentence saying what does. A Claim with no
+`states` is every other Claim, and takes neither `joins` nor `value`.
+
+- **A missing other end is an answer**, where a thing has one at a time: *no known leader
+  from that day*. Anywhere else it is refused. So an end is never taken off by its
+  connector, and the statement goes with either of the two things it ties, as a relation
+  does. Restored from the Trash after one of them went for good, it comes back an ordinary
+  Claim that states no tie.
+- **`when` is a day, from then on, or an interval, between the two.** Of a tie a thing has
+  one of, the last to start holds, and an interval gives way again to what was true
+  before it. A source that says otherwise is a Claim of its own that `contradicts` the
+  first: the surer of the two holds, and neither when they are level, which is shown as
+  disputed. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the
+  same for what the server writes; `day.fixture.json` holds the two together.
+- **Being under nobody is not an end.** A `part-of` with no other end says a unit left its
+  parent. `ended` says it no longer exists: disbanded with nothing else, merged with
+  `joins`, destroyed with `condition: destroyed`. A person does not end, they have `died`.
+- **A line of descent is one line.** Nobody can be their own ancestor through relations
+  and statements read together. One ruled out or only proposed closes nothing.
+- **A program proposes, the analyst keeps.** A Claim, a relation and an entity can each be
+  filed `suggested`; a proposal moves nothing on a wall. Keeping a unit does not keep what
+  was proposed about it: each statement is read and kept on its own.
 
 **`mentions` is a pointer, not a derivation.** A document *refers to* something,
 where `derived-from` says the file was built from it; both may sit on the same pair,
@@ -783,9 +842,9 @@ subjects it settled.
 ### The claim, and how sure it is ✅
 
 A `claim` is a statement node. It points `about` at subjects, `at` at places and
-`cites` at evidence. The Claim holds `count`, `condition`, `when`, `time_role`,
-`confidence`, `method` and `verbatim`; its three connectors carry none of those
-values. This keeps one statement at one confidence even when it has several subjects,
+`cites` at evidence, and `joins` its other end when it states a tie (above). The Claim
+holds `count`, `condition`, `states`, `value`, `when`, `time_role`, `confidence`,
+`method` and `verbatim`; its connectors carry none of those values. This keeps one statement at one confidence even when it has several subjects,
 places or sources.
 
 **`cites` also reaches another claim ✅**, because an intermediate conclusion is what
@@ -813,7 +872,7 @@ more than it says:
 | `refuted` | checked and eliminated |
 | absent | not assessed |
 
-The Claim editor owns `about`, `at`, `cites` and `contradicts`; they never appear
+The Claim editor owns `about`, `joins`, `at`, `cites` and `contradicts`; they never appear
 under **Add relation** and cannot be reworded into another action. Competing
 candidates are separate Claims, which is how each gets its own confidence — the
 former `exclusive` checkbox tried to do that on connectors instead and is no longer
@@ -821,7 +880,7 @@ offered, though existing `exclusive` attributes stay readable.
 
 ### What stands against a statement ✅
 
-`contradicts` runs claim → claim and is the fourth verb of that action. It exists
+`contradicts` runs claim → claim and is the last verb of that action. It exists
 because `refuted` records that a statement is dead and names nothing that killed it:
 the case kept the verdict and lost the argument. Eliminating a candidate is half the
 work of a geolocation — twelve are checked and eleven ruled out — and each of those
@@ -834,7 +893,7 @@ grade.
   each other is not a loop to refuse, it is what an open question looks like, and it
   reads the same in both directions — so the Claim editor lists the rows under one
   heading without sorting them by direction.
-- **Not ratable**, like the three connectors above: how strongly each side is held is
+- **Not ratable**, like the connectors above: how strongly each side is held is
   already on each Claim, and a third grade on the edge between them is exactly the
   mixture three separate assessments exist to prevent.
 - **It is not a claim connector** (`links.CLAIM_CONNECTION_TYPES`). Those say what a
@@ -923,7 +982,8 @@ leaves a gap rather than voiding the layout, and the picture it exports is a
   invalidate a dependent session.
 - Relations are not chain types. Deleting either endpoint removes the edge but
   never cascades and never leaves a tombstone: a claim nobody has looked at must
-  not decide what a delete destroys.
+  not decide what a delete destroys. A Claim that states a tie between two things goes
+  with either of them, since what is left would state something else.
 - Exact-byte duplicates never produce `same-image-as`: import deduplicates them
   on SHA-256 before perceptual hashing runs.
 - **A note files its chain from its own body, on every save.** The Markdown names
@@ -953,7 +1013,7 @@ understands and what the API will mint, not what a case may hold.
 ### Relations
 
 Everything outside the two chain types is a semantic connector: an ordinary
-relation, a mention, or one of the three Claim connectors. `engine/links.py` holds
+relation, a mention, or one of the Claim connectors. `engine/links.py` holds
 the one registry — how each type reads, the types either end accepts and which UI
 action owns it — and `GET /api/cases/relation-types` serves it to every surface.
 It answers with resolved type lists, so a client never has to know what a family is.
@@ -1152,10 +1212,10 @@ joins and a type by its role, so adding either places it with no edit there:
 
 | Lens | Verbs | Derived by | Nodes |
 |---|---|---|---|
-| Everything | all 20 | the whole registry | the case |
-| Subjects | `owns`, `part-of`, `member-of`, `associated-with`, `posted`, `appears-in`, `instance-of`, `in-network`, `same-image-as` | an analyst's relation that is not geography | the case |
-| Ground | `located-at`, `depicts`, `sited-at`, `same-site-as` | a relation whose object is a `place` | the case |
-| Statements | `about`, `at`, `cites`, `contradicts` | `action = "claim"` | the case |
+| Everything | all 26 | the whole registry | the case |
+| Subjects | `owns`, `part-of`, `member-of`, `leads`, `parent-of`, `partner-of`, `uses`, `associated-with`, `posted`, `appears-in`, `instance-of`, `in-network`, `same-image-as` | an analyst's relation that is not geography | the case |
+| Ground | `located-at`, `depicts`, `sited-at`, `based-at`, `same-site-as` | a relation whose object is a `place` | the case |
+| Statements | `about`, `joins`, `at`, `cites`, `contradicts` | `action = "claim"` | the case |
 | My work | `derived-from`, `depends-on`, `mentions` | the chain types, plus `action = "mention"` | everything |
 
 "The case" is the `subject` and `attestation` roles; **My work** is the switch that
@@ -1185,6 +1245,17 @@ with an empty picture.
 A **free type** the vocabulary has never heard of has no role, so a reading states
 what it *excludes* rather than what it keeps: an allowlist resolved from the registry
 would silently drop an entity nobody agreed to drop.
+
+### A dated tie is drawn as the tie ✅
+
+A Claim that states a tie between two drawn things is **one edge between them**, worded
+and pointed as the relation it dates: *3rd Battalion is part of 41st Brigade*
+(`engine/graph._tie`, whole-case view and its snapshots). A reading draws it with that
+relation, so a unit's brigade is in Subjects and its base on the Ground, where the Claim
+itself has no edge. Claims saying the same tie are one line, which lists them with their
+days and gives any of them back as a node. Two things keep one a node: no other end, and
+a connection the line cannot say, such as a place, a Claim it contradicts or one that
+rests on it. A tie ruled out or only proposed is a line of its own.
 
 ### The wrapper is an edge ✅
 

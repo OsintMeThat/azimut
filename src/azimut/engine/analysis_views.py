@@ -20,6 +20,7 @@ from typing import Any, cast
 
 from ..repository import EntityStatus
 from ..workspace import Case, CaseError
+from .links import CLAIM_CONNECTION_TYPES
 from .temporal import TemporalError, window_bound
 
 VERSION = 1
@@ -629,7 +630,7 @@ def snapshot_page(
         claims = {row.get("id") for row in captured if row.get("type") == "claim"}
         named: dict[str, set[str]] = {}
         for link in snapshot.get("links") or []:
-            if link.get("type") in {"about", "at", "cites"} and link.get("from") in claims:
+            if link.get("type") in CLAIM_CONNECTION_TYPES and link.get("from") in claims:
                 named.setdefault(str(link.get("to")), set()).add(str(link.get("from")))
         # Stable, so rows naming the same count keep the order they were captured in.
         rows.sort(

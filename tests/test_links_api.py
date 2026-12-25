@@ -1236,3 +1236,51 @@ def test_rewording_a_tie_into_another_verb_takes_its_qualifier_with_it(client):
     assert reworded.status_code == 200
     assert "nature" not in reworded.json()
     assert "nature" not in Case.open(cid).get_link(tie["id"])
+
+
+def test_a_family_line_cannot_loop_and_a_couple_is_stated_once(client):
+    """Nobody is their own ancestor, however long the way round; and a couple read
+    from its other end is the same couple, not a second one."""
+    cid = _new_case(client, "A family")
+    case = Case.open(cid)
+    ilse, milo, ana = (case.add_entity("person", name, {}, by="user")["id"] for name in ("Ilse Marr", "Milo Marr", "Ana Marr"))
+
+    def post(from_id, to_id, type_):
+        return client.post(f"/api/cases/{cid}/links", json={"from_id": from_id, "to_id": to_id, "type": type_})
+
+    assert post(ilse, milo, "parent-of").status_code == 200
+    assert post(milo, ana, "parent-of").status_code == 200
+    refused = post(ana, ilse, "parent-of")
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "nobody can be their own ancestor"
+
+    couple = post(ilse, ana, "partner-of").json()
+    assert post(ana, ilse, "partner-of").json()["id"] == couple["id"]
+    assert len([link for link in case.links_of(ana) if link["type"] == "partner-of"]) == 1
+    said = client.patch(f"/api/cases/{cid}/links/{couple['id']}", json={"nature": "married"})
+    assert said.json()["nature"] == "married"
+
+
+def test_a_program_proposes_a_relation_and_stating_it_by_hand_confirms_it(client):
+    """`suggested` waits for the analyst. Drawing the same tie by hand is the yes, and a
+    proposal never takes a confirmed tie back to waiting."""
+    cid = _new_case(client, "Proposed tie")
+    case = Case.open(cid)
+    leader = case.add_entity("person", "Radko Vescar", {}, by="user")["id"]
+    unit = client.post(
+        f"/api/cases/{cid}/entities",
+        json={"type": "organization", "label": "41st Brigade", "status": "suggested"},
+    ).json()
+    assert unit["provenance"]["status"] == "suggested"
+    ask = {"from_id": leader, "to_id": unit["id"], "type": "leads"}
+
+    proposed = client.post(f"/api/cases/{cid}/links", json={**ask, "status": "suggested"}).json()
+    assert proposed["provenance"]["status"] == "suggested"
+
+    stated = client.post(f"/api/cases/{cid}/links", json=ask).json()
+    assert stated["id"] == proposed["id"]
+    assert stated["provenance"]["status"] == "confirmed"
+    assert case.get_entity(unit["id"])["provenance"]["status"] == "confirmed"
+
+    again = client.post(f"/api/cases/{cid}/links", json={**ask, "status": "suggested"}).json()
+    assert again["provenance"]["status"] == "confirmed"

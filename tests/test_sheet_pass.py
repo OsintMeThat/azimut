@@ -427,24 +427,24 @@ def test_a_point_column_is_an_end_a_join_can_reach(client):
 
 def test_a_column_the_registry_cannot_join_to_a_point_is_refused(client):
     """The other half of the same rule: the vocabulary puts a structure on the ground and
-    a unit nowhere, so the pair is not offered and asking anyway is refused at the door."""
+    a vehicle nowhere, so the pair is not offered and asking anyway is refused at the door."""
     case_id = make_case(client)
     sheet = import_sheet(
         client,
         case_id,
-        "Site,Unit,Coordinates\nBridge,3rd Brigade,\"48.5, 35.1\"\n",
+        "Site,Truck,Coordinates\nBridge,White tipper,\"48.5, 35.1\"\n",
         title="Sites",
     )
 
     answer = send(
         client, case_id, sheet,
         subject={"column": "Site", "type": "structure"},
-        values=[{"column": "Unit", "type": "organization"}],
+        values=[{"column": "Truck", "type": "vehicle"}],
         point="Coordinates",
-        joins=[{"from": "Unit", "to": "Coordinates", "verb": "sited-at"}],
+        joins=[{"from": "Truck", "to": "Coordinates", "verb": "sited-at"}],
     )
     assert answer.status_code == 422
-    assert "joins a organization to a place by nothing" in answer.json()["detail"]
+    assert "joins a vehicle to a place by nothing" in answer.json()["detail"]
     assert entities(case_id, "structure") == []
 
 
