@@ -3,14 +3,19 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RELATIONS, STATEMENTS } from '../lib/wall/people.fixture.js';
 
-/** Two cases with a wall each, `failing` once their disk is full. */
-const held = { calls: [], failing: false };
+/** Two cases with a wall each, `failing` once their disk is full, `made` what is filed in them, held back by `gate`. */
+const held = { calls: [], failing: false, made: {}, gate: null, bare: false };
 const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
   if (path.includes('-types')) return [];
-  if (path.endsWith('/walls/scene')) return { entities: { p1: { id: 'p1', type: 'person', label: 'Radko Vescar', attrs: {}, status: 'confirmed' } }, links: [], statements: [], sources: {}, outside: {}, truncated: false };
+  if (path.endsWith('/entities') && method === 'post') {
+    await held.gate;
+    const id = `new${Object.keys(held.made).length}`;
+    return (held.made[id] = { id, attrs: {}, status: 'confirmed', ...body });
+  }
+  if (path.endsWith('/walls/scene')) return { entities: { p1: { id: 'p1', type: 'person', label: 'Radko Vescar', attrs: {}, status: 'confirmed' }, ...held.made }, links: [], statements: [], sources: {}, outside: {}, truncated: false };
   if (path.endsWith('/walls') && method === 'post') {
     if (held.failing) throw Object.assign(new Error('disk full'), { status: 500 });
     return { name: 'North', title: 'North', revision: 2 };
@@ -18,7 +23,7 @@ const answer = async (method, path, body) => {
   if (path.endsWith('/walls')) return [{ name: 'North', title: 'North', view: 'people', cards: 1, units: 0, family: 0, updated_at: null, thumb: null }];
   if (path.endsWith('/walls/North')) {
     const spec = emptySpec();
-    spec.people.cards = { p1: { x: 0, y: 0 } };
+    if (!held.bare) spec.people.cards = { p1: { x: 0, y: 0 } };
     return { name: 'North', title: 'North', revision: 1, spec };
   }
   if (path.endsWith('/catalog/summary')) return { by_type: {} };
@@ -54,7 +59,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
   sessionStorage.clear();
   drawn = Promise.resolve(new Blob(['png']));
-  Object.assign(held, { calls: [], failing: false });
+  Object.assign(held, { calls: [], failing: false, made: {}, gate: null, bare: false });
   uiState.toasts = [];
   uiState.tool = 'wall';
   caseState.current = { id: 'c1', name: 'c1' };
@@ -107,6 +112,29 @@ it('keeps the case open when the wall turns out not to be saved as it is left, a
   expect(await openCase('c2')).toBe(true);
   await settle();
   expect([store.state.caseId, store.state.name]).toEqual(['c2', null]);
+});
+
+it('goes on in the field of the bar with what was typed after the first name of an empty wall', async () => {
+  held.bare = true;
+  await store.open('North');
+  await settle();
+  let land;
+  held.gate = new Promise((done) => (land = done));
+  const field = () => document.querySelector('input[aria-label="Name of the first card"]');
+  const write = (words) => { field().value = words; field().dispatchEvent(new Event('input', { bubbles: true })); };
+  for (const words of ['Ilse Corvane', 'Oren Falk']) {
+    write(words);
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+  }
+  write('Til');
+  await settle();
+  land();
+  await settle();
+  await settle();
+  expect(Object.values(held.made).map((one) => one.label)).toEqual(['Ilse Corvane', 'Oren Falk']);
+  const bar = document.querySelector('input[aria-label="Find or add on the wall"]');
+  expect([field(), bar.value, document.activeElement === bar]).toEqual([null, 'Til', true]);
 });
 
 it('takes what a wall opened from elsewhere was to show to no other wall', async () => {

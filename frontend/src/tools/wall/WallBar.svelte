@@ -35,7 +35,7 @@
   const failed = $derived(wall.saving.status === 'error');
 
   let finder = $state();
-  export const find = () => finder?.focus();
+  export const find = (rest = null) => finder?.focus(rest);
 
   const say = (error) => toast(error.message, 'danger');
   const doing = (go) => Promise.resolve().then(go).catch(say);

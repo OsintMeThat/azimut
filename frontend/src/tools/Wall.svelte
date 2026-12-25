@@ -240,7 +240,7 @@
       <Ground />
       {#if open}
         <WallBar bind:this={bar} bind:height={barHeight} {wall} {canvas} onhome={home} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
-        <Canvas {wall} oncanvas={(answers) => (canvas = answers)} onfind={() => bar?.find()} />
+        <Canvas {wall} oncanvas={(answers) => (canvas = answers)} onfind={(rest) => bar?.find(rest)} />
         <div class="beside" hidden={canvas?.asking}><WallCard {wall} {canvas} /></div>
         {#if wall.state.status === 'gone'}
           <div class="gone" role="alertdialog" aria-label="This wall was deleted elsewhere">

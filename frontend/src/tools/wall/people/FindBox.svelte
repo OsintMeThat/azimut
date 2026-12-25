@@ -2,17 +2,19 @@
   /**
    * Find or add: type a name, and Enter does the obvious (`lib/wall/peopleFind.js`). What is on
    * the wall is shown, what the case holds is put on it, and a name nobody has becomes a card of
-   * the kind it looks like, or of the one pressed.
+   * the kind it looks like, or of the one pressed. A name entered leaves the field at once and is
+   * filed in its turn, so that the next one can be typed over it.
    *
    * Used by the bar, and at a point of the People wall where a tie was let go or the ground was
    * double-pressed (`floating` false: the list is then always open under the field, which takes the
    * keyboard as it opens). Rows of the case can also be dragged onto the wall.
    */
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import Icon from '../../../components/Icon.svelte';
   import { api } from '../../../lib/api.js';
   import { buildCatalogQuery } from '../../../lib/catalog.js';
   import { entityLabel, typeIcon } from '../../../lib/entityTypes.svelte.js';
+  import { toast } from '../../../lib/state.svelte.js';
   import { entityFor } from '../../../lib/wall/peopleCards.js';
   import { holdsKeys } from '../../../lib/wall/keys.js';
   import { textOf } from '../../../lib/wall/lines.js';
@@ -38,6 +40,8 @@
     /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … })` (`peopleFind.offers`), answers a promise. */
     onpick,
     onclose = null,
+    /** Called with `{ waiting, typed }`, the names not filed yet, when the box goes. Answers true when another field takes them (`focus`). */
+    onrest = null,
   } = $props();
 
   let query = $state(untrack(() => initial));
@@ -46,14 +50,16 @@
   let active = $state(untrack(() => (initial.trim() ? 0 : -1)));
   let found = $state.raw([]);
   let onWall = $state.raw([]);
-  let busy = $state(false);
+  /** The names entered and not filed yet, the one on its way first. */
+  let waiting = $state.raw([]);
   let input = $state();
   let box = $state();
   let seq = 0;
-  let looking = Promise.resolve();
+  /** The name `found` answers. */
+  let foundFor = null;
   const id = $props.id();
 
-  $effect(() => { written = Boolean(query.trim()); });
+  $effect(() => { written = Boolean(query.trim()) || waiting.length > 0; });
 
   const shown = $derived(open || !floating);
   const rows = $derived(offers({ query, here: onWall, found, takes, notes: takes.includes('note') }));
@@ -72,36 +78,43 @@
     return () => (live = false);
   });
 
-  export function focus() {
+  /** Take the keyboard, and what another field left behind (`onrest`). */
+  export function focus(rest = null) {
     input?.focus();
     input?.select();
     start();
+    if (!rest) return;
+    for (const words of rest.waiting) enter(words, () => rowOf(words));
+    query = rest.typed;
+    if (query) typed();
   }
   onMount(() => { if (!floating) start(); });
   /** At a point of the wall it is what is typed in next, whatever held the keyboard. */
   const holds = (node) => (floating ? undefined : holdsKeys(node));
 
-  /** What the case holds by that name. Kept as a promise: an Enter that comes first waits for it. */
-  function look(delay = 0) {
+  /** What the case holds by a name and the wall does not. None when it cannot be asked: a new card can still be made. */
+  async function search(term) {
+    if (!caseId || term.includes('\n')) return [];
+    const types = takes.filter((type) => type !== 'note' || term);
+    try {
+      const page = await api.get(buildCatalogQuery(caseId, { types, query: term || undefined, limit: 40, order: term ? undefined : '-created', previews: true }));
+      const held = new Set(onWall.map((entity) => entity.id));
+      const rest = (page.items ?? []).filter((entity) => !held.has(entity.id));
+      // with nothing typed, who comes before what: people and units, then what is theirs, then files
+      if (!term) rest.sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type));
+      return rest.slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
+    } catch {
+      return [];
+    }
+  }
+  /** The same for what is typed now, `delay` after the last letter. */
+  async function look(delay = 0) {
     const turn = ++seq;
     const term = query.trim();
-    const types = takes.filter((type) => type !== 'note' || term);
-    looking = new Promise((done) => setTimeout(done, delay)).then(async () => {
-      if (turn !== seq || !caseId || term.includes('\n')) return;
-      try {
-        const page = await api.get(buildCatalogQuery(caseId, { types, query: term || undefined, limit: 40, order: term ? undefined : '-created', previews: true }));
-        if (turn !== seq) return;
-        const held = new Set(onWall.map((entity) => entity.id));
-        const rest = (page.items ?? []).filter((entity) => !held.has(entity.id));
-        // with nothing typed, who comes before what: people and units, then what is theirs, then files
-        if (!term) rest.sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type));
-        found = rest.slice(0, 12).map((entity) => ({ ...entity, picture: entity.thumb ?? null }));
-      } catch {
-        // a new card can still be made
-        if (turn === seq) found = [];
-      }
-    });
-    return looking;
+    await new Promise((done) => setTimeout(done, delay));
+    if (turn !== seq) return;
+    const answer = await search(term);
+    if (turn === seq) [found, foundFor] = [answer, term];
   }
 
   function start() {
@@ -121,26 +134,68 @@
     void look(140);
   }
 
-  async function take(row, { type = null } = {}) {
-    if (!row || busy) return;
-    busy = true;
-    try {
-      const going = onpick(type ? { ...row, ...entityFor(row.label, type) } : row);
-      query = '';
-      active = -1;
-      await going;
-    } finally {
-      busy = false;
-    }
-    if (row.kind === 'here' || !floating) return void close();
+  const take = (row, { type = null } = {}) => enter(query, () => (type ? { ...row, ...entityFor(row.label, type) } : row));
+  /** What Enter takes for a name, as the wall and the case are once its turn comes. */
+  async function rowOf(words, at = 0) {
     onWall = here();
-    await look();
-    // the next name can be typed at once
-    input?.focus();
-    open = true;
+    const answer = await search(words.trim());
+    if (gone) return null;
+    const list = offers({ query: words, here: onWall, found: answer, takes, notes: takes.includes('note') });
+    return list[Math.min(at, list.length - 1)];
   }
 
-  async function onkeydown(event) {
+  const notAdded = (names) => toast(`Not added: ${names.map((words) => words.trim().split('\n')[0]).join(', ')}.`, 'danger');
+  let turn = Promise.resolve();
+  let filing = false;
+  let gone = false;
+  /** One more to file, `pick` answering the row it is. The field is free for the next one at once. */
+  function enter(words, pick) {
+    waiting = [...waiting, words];
+    seq += 1; // what was being looked for is this one's
+    query = '';
+    active = -1;
+    open = false;
+    [found, foundFor] = [[], null];
+    turn = turn.then(async () => {
+      if (gone) return;
+      let row = null;
+      try {
+        row = await pick();
+        if (gone) return;
+        filing = true;
+        if (row) await onpick(row);
+      } catch (error) {
+        toast(error.message, 'danger');
+      } finally {
+        filing = false;
+        waiting = waiting.slice(1);
+      }
+      if (gone) return;
+      if (!row) {
+        // nothing it could be: it is given back, unless the next name is there by now
+        if (query || waiting.length) notAdded([words]);
+        else query = words;
+      }
+      if (waiting.length) return;
+      onWall = here();
+      // the next one is being typed already
+      if (query) return void typed();
+      if (row.kind === 'here' || !floating) return void close();
+      await look();
+      if (gone || query || waiting.length) return;
+      input?.focus();
+      open = true;
+    });
+    return turn;
+  }
+  onDestroy(() => {
+    gone = true;
+    seq += 1; // nothing more is looked for
+    const rest = { waiting: waiting.slice(filing ? 1 : 0), typed: query };
+    if (!onrest?.(rest) && rest.waiting.length) notAdded(rest.waiting);
+  });
+
+  function onkeydown(event) {
     // the key that comes to this field, pressed again in it, is not the start of a name
     if (event.key === '/' && !query) return void event.preventDefault();
     // a list is taken or let go whole: a letter starts another name in its place
@@ -158,11 +213,14 @@
       document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      const wanted = query;
-      const at = active;
+      const [words, at] = [query, active];
       if (at < 0) return;
-      await looking;
-      if (wanted === query) void take(rows[Math.min(at, rows.length - 1)]);
+      const known = foundFor === words.trim() || words.includes('\n');
+      const row = rows[now];
+      // nothing to take of it: why is said under the field
+      if (known && !row) return;
+      // one behind another may be the same name again: what it is then is asked in its turn
+      void enter(words, known && (at > 0 || !waiting.length) ? () => row : () => rowOf(words, at));
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -207,7 +265,7 @@
 </script>
 
 <div class="find" class:floating role="search" bind:this={box} {onfocusout} use:holds>
-  <div class="field" class:busy>
+  <div class="field" class:busy={waiting.length > 0}>
     <Icon name={floating ? 'search' : 'plus'} size={14} />
     <input bind:this={input} bind:value={() => (names ? `${names[0]} and ${names.length - 1} more` : query), (value) => (query = value)} readonly={Boolean(names)} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
       aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}

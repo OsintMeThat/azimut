@@ -343,6 +343,20 @@
     });
   }
 
+  /** What was typed after the first name while its card was on its way: the field of the bar goes on with it. */
+  let typedNext = null;
+  const ours = untrack(() => wall.mark());
+  function goesOn(rest) {
+    typedNext = rest;
+    return ours();
+  }
+  const firstCard = (row) => doing(async () => {
+    const id = await place(row);
+    await tick();
+    if (id && (row.kind !== 'note' || typedNext?.typed || typedNext?.waiting.length)) onfind?.(typedNext);
+    typedNext = null;
+  });
+
   /** The case laid out on the wall, once it is read: `laid` is what `fromTheCase` answers. */
   function layOut(laid) {
     const here = wall.mark();
@@ -1114,7 +1128,7 @@
 </div>
 
 {#if bare && !adding}
-  <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={(row) => doing(async () => { const id = await place(row); await tick(); if (id && row.kind !== 'note') onfind?.(); })}
+  <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={firstCard} onrest={goesOn}
     onall={layOut} />
 {:else if stands}
   <div class="foot" data-over="bottom" role="status" aria-label="Why nothing was laid out">

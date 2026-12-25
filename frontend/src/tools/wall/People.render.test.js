@@ -706,6 +706,68 @@ describe('find or add', () => {
     expect(document.querySelector('.lines')).toBe(null);
   });
 
+  it('files each name in its turn while the next is typed over it, the same one twice as one', async () => {
+    held.entities = {};
+    const picked = [];
+    let land;
+    const onpick = (row) => { picked.push(`${row.kind} ${row.label ?? row.entity.label}`); if (row.kind === 'new') held.entities.a1 = person('a1', row.label); return new Promise((done) => (land = done)); };
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization'], onpick } });
+    await settle();
+    const field = document.querySelector('input');
+    const write = (words) => { field.value = words; field.dispatchEvent(new Event('input', { bubbles: true })); };
+    for (const words of ['Ilse Corvane', 'Ilse Corvane']) {
+      write(words);
+      press('Enter', {}, field);
+      flushSync();
+      expect(field.value).toBe('');
+    }
+    write('Ra');
+    await settle();
+    expect(picked).toEqual(['new Ilse Corvane']);
+    land();
+    await settle();
+    expect(picked).toEqual(['new Ilse Corvane', 'case Ilse Corvane']);
+    land();
+    await settle();
+    expect(field.value).toBe('Ra');
+  });
+
+  it('says which names were not added when its wall is left before their turn', async () => {
+    uiState.toasts = [];
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: () => new Promise(() => {}) } });
+    await settle();
+    const field = document.querySelector('input');
+    for (const words of ['Ilse Corvane', 'Oren Falk', 'Tilda Quist']) {
+      field.value = words;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      press('Enter', {}, field);
+      await settle();
+    }
+    await unmount(app);
+    app = null;
+    expect(uiState.toasts.map((one) => one.message)).toEqual(['Not added: Oren Falk, Tilda Quist.']);
+  });
+
+  it('asks nothing more of a wall that is gone, and says the name it was still looking for', async () => {
+    uiState.toasts = [];
+    const picked = [];
+    let left = false;
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', onpick: (row) => picked.push(row), get takes() { if (left) throw new Error('no canvas'); return ['person']; } } });
+    await settle();
+    const field = document.querySelector('input');
+    field.value = 'Ilse Corvane';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    press('Enter', {}, field);
+    await Promise.resolve();
+    const going = unmount(app);
+    left = true;
+    await going;
+    app = null;
+    await settle();
+    expect(picked).toEqual([]);
+    expect(uiState.toasts.map((one) => one.message)).toEqual(['Not added: Ilse Corvane.']);
+  });
+
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {
     held.entities = {};
     const picked = [];
