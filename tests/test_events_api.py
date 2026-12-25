@@ -472,6 +472,8 @@ def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
         "scenes/ties",
         # a file sent out is written beside the other exports, never in the case
         "walls/bring/plan",
+        # the words of a picture with its names covered, told and not kept
+        "walls/hide",
         "walls/scene",
         "walls/{name}/send",
         "walls/{name}/send/preview",
