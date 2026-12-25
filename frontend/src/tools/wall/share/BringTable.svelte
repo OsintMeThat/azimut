@@ -23,7 +23,7 @@
       </select></label>
     {/if}
     {#if table.encodings}
-      <label title="Change it when letters come out wrong">Letters<select class="select" value={table.encoding} onchange={(event) => onchange({ encoding: event.currentTarget.value, roles: null })}>
+      <label title="Change it when letters come out wrong">Letters read as<select class="select" value={table.encoding} onchange={(event) => onchange({ encoding: event.currentTarget.value, roles: null })}>
         {#each table.encodings as one (one.id)}<option value={one.id}>{one.label}</option>{/each}
       </select></label>
     {/if}

@@ -90,9 +90,9 @@ _TYPES = {
 }
 
 #: The encodings offered when a table's letters come out wrong, the first being what was found.
-ENCODINGS = (("utf-8", "Unicode"), ("cp1252", "Western Europe"), ("cp1250", "Central Europe"), ("cp1251", "Cyrillic"),
-             ("koi8-r", "Cyrillic, KOI8"), ("cp1253", "Greek"), ("cp1254", "Turkish"), ("cp1255", "Hebrew"), ("cp1256", "Arabic"),
-             ("shift_jis", "Japanese"), ("gb18030", "Chinese"), ("euc_kr", "Korean"), ("utf-16", "Unicode, 16 bits"))
+ENCODINGS = (("utf-8", "Any alphabet"), ("cp1252", "Western Europe"), ("cp1250", "Central Europe"), ("cp1251", "Cyrillic"),
+             ("koi8-r", "Cyrillic, older"), ("cp1253", "Greek"), ("cp1254", "Turkish"), ("cp1255", "Hebrew"), ("cp1256", "Arabic"),
+             ("shift_jis", "Japanese"), ("gb18030", "Chinese"), ("euc_kr", "Korean"), ("utf-16", "Any alphabet, older"))
 _COMMON = {"cp1251": "оеаинтсрвлкмд", "koi8-r": "оеаинтсрвлкмд", "cp1256": "ابلمنتريوهد", "cp1253": "αειοντσρκλ", "cp1255": "יוהלאמרבת"}
 
 #: What a spreadsheet runs instead of showing.
