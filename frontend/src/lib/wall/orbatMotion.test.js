@@ -59,6 +59,19 @@ describe('what moved travels', () => {
     expect(paths.b[0].d).toBe('M0 10L42 10Q50 10 58 10L200 10');
   });
 
+  it('keeps it out when the same drawing is asked for again on the way', () => {
+    const bent = line([[0, 10], [50, 10], [200, 10]]);
+    motion.to(boxes({ x: 200, y: 0 }), bent);
+    run(0);
+    run(50);
+    motion.to(boxes({ x: 200, y: 0 }), bent);
+    expect(motion.at('b').x).toBeLessThan(200);
+    expect(paths.b[0].style.opacity).toBe('0');
+    run(0);
+    run(100);
+    expect([motion.at('b').x, paths.b[0].style.opacity]).toEqual([200, '']);
+  });
+
   it('puts a line in place at once when neither end moved', () => {
     motion.to(boxes({ x: 100, y: 0 }), line([[0, 20], [100, 20]]));
     expect(paths.b[0].d).toBe('M0 20L100 20');

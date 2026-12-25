@@ -14,8 +14,6 @@ const ease = (t) => 1 - (1 - t) ** 3;
 const between = (a, b, t) => a + (b - a) * t;
 const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const apart = (a, b) => Math.abs(a.x - b.x) > NEAR || Math.abs(a.y - b.y) > NEAR;
-const alike = (a, b) => a.length === b.length;
-const same = (a, b) => alike(a, b) && a.every(([x, y], i) => Math.abs(x - b[i][0]) + Math.abs(y - b[i][1]) <= NEAR);
 
 /** `card(id)` and `lines(id)` find what is drawn now: an element, and the paths of a line. */
 export function createMotion({ card, lines, lasts = LASTS }) {
@@ -30,8 +28,10 @@ export function createMotion({ card, lines, lasts = LASTS }) {
     const el = card(id);
     if (el) el.style.transform = `translate(${at.x}px, ${at.y}px)`;
   };
+  /** One not `shown` is drawn nowhere yet: asked for again on the way, it still waits for its cards. */
   const putLine = (id, points, shown = true) => {
-    ways.set(id, points);
+    if (shown) ways.set(id, points);
+    else ways.delete(id);
     for (const el of lines(id) ?? []) {
       el.setAttribute('d', pathOf(points));
       el.style.opacity = shown ? '' : '0';
@@ -82,12 +82,10 @@ export function createMotion({ card, lines, lasts = LASTS }) {
     ways = new Map();
     for (const { id, from: start, to: end, points } of edges) {
       const from = before.get(id);
-      ways.set(id, points);
-      if (from && same(from, points)) {
+      if (!away.has(start) && !away.has(end)) {
         putLine(id, points);
-      } else if (!away.has(start) && !away.has(end)) {
-        putLine(id, points);
-      } else if (from && alike(from, points)) {
+      } else if (from?.length === points.length) {
+        ways.set(id, from);
         next.lines.push({ id, from, to: points });
       } else {
         next.late.push({ id, to: points });

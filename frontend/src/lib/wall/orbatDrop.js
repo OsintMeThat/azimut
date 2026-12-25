@@ -19,6 +19,8 @@ const holds = (box, x, y) => x >= box.x && x <= box.x + box.w && y >= box.y && y
  */
 export function dropAt(drawing, forest, unit, x, y) {
   const node = forest.nodes.get(unit);
+  // a turn of the days took it off the wall while it was in hand
+  if (!node) return null;
   const own = new Set([unit, ...[...below(node)].map((each) => each.id)]);
   for (const card of drawing.cards.values()) {
     if (!holds(card, x, y)) continue;

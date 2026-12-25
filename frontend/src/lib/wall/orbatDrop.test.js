@@ -48,6 +48,10 @@ describe('where a dragged unit lands', () => {
     const own = zone('army');
     expect(dropAt(drawing, forest, 'corps', own.x + 4, own.y + 4)).toBe(null);
   });
+
+  it('goes nowhere once a turn of the days took it off the wall', () => {
+    expect(on('gone', 'b2')).toBe(null);
+  });
 });
 
 it('puts a unit before another of its command, or last', () => {
