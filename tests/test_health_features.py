@@ -16,7 +16,8 @@ from azimut import server
 
 #: Every announced feature, sorted, as `/api/health` answers it. Never drop a name a
 #: released MCP server may read.
-PINNED = ["capture-locate-option", "fit-check", "measure-scene", "osa-export", "osa-import", "plugins", "road-sweep", "skyline-rank", "tiles-no-climb"]
+PINNED = ["capture-locate-option", "fit-check", "measure-scene", "osa-export", "osa-import", "plugins",
+          "proof-seen", "road-sweep", "skyline-rank", "tiles-no-climb"]
 
 Spec = dict[str, Any]
 
@@ -57,6 +58,8 @@ PROBES: dict[str, Callable[[Spec], bool]] = {
     "plugins": lambda spec: "get" in spec["paths"]["/api/plugins"]
     and "post" in spec["paths"]["/api/plugins/install"]
     and "post" in spec["paths"]["/api/plugins/{plugin_id}/enable"],
+    "proof-seen": lambda spec: {"unit", "model", "when", "proof"} <= _query(spec, "/api/cases/{case_id}/losses-near")
+    and "get" in spec["paths"]["/api/cases/{case_id}/entities/{entity_id}/proofs"],
     "road-sweep": lambda spec: {"area", "scene", "limit", "download"} <= _body(spec, "/api/landmarks/sweep")
     and {"area", "scene"} <= _body(spec, "/api/landmarks/sweep/estimate")
     and "get" in spec["paths"]["/api/landmarks/sweep/{sweep_id}"]

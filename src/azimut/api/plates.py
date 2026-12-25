@@ -1,4 +1,4 @@
-"""REST API for analysis plates: the Graph or the Timeline, written out as a page.
+"""REST API for analysis plates: the Graph, the Timeline or a Wall, written out as a page.
 
 A plate is what an analysis reading looks like once it has left the tab — the drawing
 plus the lens, the question, the window, the clock and the legend it was read under.
@@ -15,7 +15,8 @@ nothing here touches the graph, the Trash or a bundle.
 generator emits no script, no event handler and no remote reference, so a body carrying
 one is not ours; it is refused rather than filed. The file is never re-read or rendered
 by Azimut, but it is written where the analyst opens documents, and an SVG a browser
-opens is a document a browser executes.
+opens is a document a browser executes. The one thing it may hold is a picture written
+into it, the faces of a Wall: each is read back as the small raster it says it is.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import errors, layout
-from ..engine import exportdir
+from ..engine import exportdir, mapplates
 from ..engine import reveal as reveal_engine
 from .cases import get_case
 
@@ -69,11 +70,24 @@ _FORBIDDEN = (
 )
 
 
+#: A picture written into the page: the address of an ``<image>``, and nothing but a PNG
+#: or a JPEG in base64.
+_PICTURE = re.compile(
+    r"(<image\b[^<>]*?\shref=\")data:image/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})(?=\")"
+)
+MAX_PICTURES = 400
+MAX_PICTURE_BYTES = 1_500_000
+MAX_PICTURE_PIXELS = 2048 * 2048
+
+#: The longest side of a PDF's page, an A3's. The page takes the picture's own shape.
+PDF_EDGE_MM = 420.0
+
+
 class PlateIn(BaseModel):
-    """One serialised reading, and what to call it."""
+    """One serialised reading, and what to call it. A PDF is made from its ``png``."""
 
     filename: str = Field(min_length=1, max_length=120)
-    format: str = Field(default="svg", pattern="^(svg|png)$")
+    format: str = Field(default="svg", pattern="^(svg|png|pdf)$")
     svg: str = ""
     png: str = ""
     #: False for a name that does not tell two exports apart. Compare names its
@@ -89,13 +103,50 @@ def _clean_svg(markup: str) -> bytes:
         raise HTTPException(status_code=413, detail="the plate is too large to write")
     if not text.startswith("<svg"):
         raise HTTPException(status_code=422, detail="that is not an SVG plate")
+    written = _without_pictures(text)
     for pattern in _FORBIDDEN:
-        if pattern.search(text):
+        if pattern.search(written):
             raise HTTPException(
                 status_code=422,
                 detail="a plate carries no script, no embedded document and no remote reference",
             )
     return text.encode("utf-8")
+
+
+def _without_pictures(text: str) -> str:
+    """The markup with the pictures written into it taken out, each checked first.
+
+    What is left is held to the same refusals as any plate, so an address this did not
+    read as a picture is refused there with the rest.
+    """
+    held = 0
+
+    def check(found: re.Match[str]) -> str:
+        nonlocal held
+        held += 1
+        try:
+            if held > MAX_PICTURES:
+                raise mapplates.ExportError("too many pictures")
+            raw = base64.b64decode(found[3], validate=True)
+            image = mapplates.opened(raw, max_bytes=MAX_PICTURE_BYTES, max_pixels=MAX_PICTURE_PIXELS)
+            if image.format != found[2].upper():
+                raise mapplates.ExportError("not the picture it says it is")
+            image.verify()
+        except Exception as exc:  # Pillow raises what each format's reader raises
+            raise HTTPException(status_code=422, detail="a picture in the plate cannot be read") from exc
+        return f"{found[1]}#"
+
+    return _PICTURE.sub(check, text)
+
+
+def _pdf_of(png: bytes, title: str) -> bytes:
+    """One page of the picture's own shape, its longest side an A3's."""
+    try:
+        image = mapplates.picture(png, max_bytes=MAX_PNG_BYTES, max_pixels=mapplates.MAX_PAGE_PIXELS)
+    except mapplates.ExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    scale = PDF_EDGE_MM / max(image.size)
+    return mapplates.pdf_bytes(image, image.width * scale, image.height * scale, title)
 
 
 def _clean_png(encoded: str) -> bytes:
@@ -122,8 +173,13 @@ def write_plate(case_id: str, body: PlateIn) -> dict[str, Any]:
     and neither is a plate that asked not to be.
     """
     case = get_case(case_id)
-    data = _clean_png(body.png) if body.format == "png" else _clean_svg(body.svg)
     stem = layout.slugify(body.filename, "plate")
+    if body.format == "svg":
+        data = _clean_svg(body.svg)
+    else:
+        data = _clean_png(body.png)
+        if body.format == "pdf":
+            data = _pdf_of(data, stem)
     filename = f"{stem}.{body.format}"
     try:
         destination = exportdir.destination(KIND, case.path)

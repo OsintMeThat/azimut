@@ -39,6 +39,7 @@ from ..engine import links as link_engine
 from ..engine import localtime
 from ..engine import media as media_engine
 from ..engine import proofimport as import_engine
+from ..engine import proofseen, sightings
 from ..engine import renames as rename_engine
 from ..engine import reveal as reveal_engine
 from ..engine import satellite as satellite_engine
@@ -293,6 +294,7 @@ def _proof_thumb(case: Case, name: str, data: bytes | None = None) -> str | None
 #: What moves in a spec without its page moving (frontend ``proof/shownProof.js``).
 _NOT_DRAWN = frozenset({
     "azimut_proof", "title", "scene", "created_at", "updated_at", "thumb", "whenZoneStated", "picture_behind",
+    proofseen.SEEN, proofseen.LEFT,
 })
 
 
@@ -570,8 +572,26 @@ def load_proof(case_id: str, name: str) -> dict[str, Any]:
         opened["whenZoneStated"] = (held if isinstance(held, str) and held else None) or (
             implied if opened.get("when") else None
         )
+        # Who and what it shows, as the links and the Claims say it now.
+        opened.pop(proofseen.LEFT, None)
+        opened[proofseen.SEEN] = proofseen.read(case, proof["id"], spec)
         return opened
     return spec
+
+
+@router.get("/cases/{case_id}/entities/{entity_id}/proofs")
+def proofs_showing(case_id: str, entity_id: str) -> list[dict[str, Any]]:
+    """The proofs a person, a unit or a thing is seen in, the last first, with their day and place."""
+    case = get_case(case_id)
+    if case.get_entity(entity_id) is None:
+        raise HTTPException(status_code=404, detail="entity not found")
+    return sightings.proofs_of(case, entity_id)
+
+
+@router.get("/cases/{case_id}/losses-near")
+def losses_near(case_id: str, unit: str, model: str, when: str = "", proof: str | None = None) -> list[dict[str, Any]]:
+    """What a unit already lost of a model within a week of a day: asked before a proof counts it again."""
+    return sightings.losses_near(get_case(case_id), unit, model, when.strip(), but=proof)
 
 
 @router.post("/cases/{case_id}/proofs/{name}/export")
@@ -734,6 +754,11 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
     when_zone = zone if when else None
     description = _stated_description(body.spec)
     credits = imagery_credits(body.spec)
+    # A save that does not name who is seen, a program's or an import's, changes none of it.
+    try:
+        seen_asked = proofseen.clean(body.spec[proofseen.SEEN]) if proofseen.SEEN in body.spec else None
+    except proofseen.BadSeen as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     # The export too, and for a stronger reason: the rename below moves the proof
     # to its new name, so a payload refused after that point would leave it renamed
     # by a save that answered an error.
@@ -799,8 +824,14 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         if png_rel:
             spec["thumb"] = thumb_rel
         spec.pop("picture_behind", None)
+        # What the proof filed of who it shows stays as it was until the links below are.
+        before = _stored_spec(spec_path)
+        for key in (proofseen.SEEN, proofseen.LEFT):
+            spec.pop(key, None)
+            if key in before:
+                spec[key] = before[key]
         if png_bytes is None and case.resolve_inside(layout.proof_export_rel(name)).is_file():
-            behind = _picture_behind(_stored_spec(spec_path), spec)
+            behind = _picture_behind(before, spec)
             if behind:
                 spec["picture_behind"] = behind
 
@@ -902,6 +933,8 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         spec=spec,
     )
 
+    seen = _file_seen(case, entity_id, spec_path, before, seen_asked, when=when, zone=when_zone)
+
     place, released = _place_for(case, entity_id, spec)
     # The markers showing this proof in the analyst's layers say what it says now:
     # its description, day and sources, and the footage behind it is the same marker.
@@ -928,9 +961,36 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         # The files this save stated the date for, so the composer can say so. A
         # save that writes into the graph announces it; it just does not ask.
         "dated": dated,
+        # Who and what the proof shows as the case holds it after this save, and what it did.
+        "seen": {"rows": seen.rows, "filed": seen.filed, "dated": seen.dated, "trashed": seen.trashed},
         # points this save moved off that nothing holds any more; the composer asks
         "orphans": [{"id": e["id"], "label": e["label"]} for e in released],
     }
+
+
+def _file_seen(
+    case: Case,
+    proof_id: str,
+    spec_path: Path,
+    before: dict[str, Any],
+    asked: list[dict[str, Any]] | None,
+    *,
+    when: str,
+    zone: str | None,
+) -> proofseen.Filed:
+    """File who and what the proof shows, and keep in its spec what was filed."""
+    with case.lock:
+        fields, done = proofseen.save(
+            case, proof_id, before, asked,
+            when=when, zone=zone, drop=lambda claim_id: delete_entity_deep(case, claim_id),
+        )
+        # read again: its scene is written through its own route
+        spec = _stored_spec(spec_path)
+        kept = {key: value for key, value in spec.items() if key not in (proofseen.SEEN, proofseen.LEFT)}
+        wanted = {**kept, **{key: value for key, value in fields.items() if value}}
+        if wanted != spec:
+            _write_spec(spec_path, wanted)
+    return done
 
 
 #: The attribute that binds the dating statement below to the proof that made it.

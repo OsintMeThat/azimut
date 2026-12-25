@@ -211,3 +211,69 @@ def test_the_reveal_route_takes_no_path_from_the_browser(client, monkeypatch):
     assert response.status_code == 200, response.text
     assert opened and opened[0].endswith("exports")
     assert response.json()["path"] == opened[0]
+
+
+def _raster(kind: str = "JPEG", size=(40, 30)) -> str:
+    data = io.BytesIO()
+    Image.new("RGB", size, (90, 120, 150)).save(data, kind)
+    return base64.b64encode(data.getvalue()).decode("ascii")
+
+
+def _with_picture(address: str, tag: str = "image") -> str:
+    return SVG.replace("<circle", f'<{tag} x="0" y="0" width="40" height="30" href="{address}"/><circle')
+
+
+def test_a_wall_s_faces_are_written_into_its_page(client):
+    case_id = _case(client)
+    for kind in ("png", "jpeg"):
+        markup = _with_picture(f"data:image/{kind};base64,{_raster(kind.upper())}")
+        response = _write(client, case_id, svg=markup)
+        assert response.status_code == 200, response.text
+        assert (exports_of(case_id) / response.json()["file"]).read_text(encoding="utf-8") == markup
+
+
+def test_nothing_else_gets_in_as_a_picture(client, monkeypatch):
+    """The pictures let through are small rasters read back as what they say they are."""
+    case_id = _case(client)
+    inner = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>").decode()
+    refused = [
+        f"data:image/svg+xml;base64,{inner}",
+        f"data:text/html;base64,{inner}",
+        f"data:image/png;base64,{inner}",  # not a picture at all
+        f"data:image/png;base64,{_raster('JPEG')}",  # a picture of another kind
+        f"data:image/gif;base64,{_raster('GIF')}",
+        f"data:image/png;base64,{_raster('PNG')[:40]}",  # cut short
+        "data:image/png,plain",
+        "https://example.com/x.png",
+        "//example.com/x.png",
+        "file:///etc/hostname",
+    ]
+    for address in refused:
+        response = _write(client, case_id, svg=_with_picture(address))
+        assert response.status_code == 422, address[:50]
+    good = f"data:image/jpeg;base64,{_raster()}"
+    # only the address of an image: no other element takes one
+    assert _write(client, case_id, svg=_with_picture(good, "a")).status_code == 422
+    # and a page holding one is refused for all the rest as any other
+    assert _write(client, case_id, svg=_with_picture(good).replace("<circle", '<circle onload="x()"')).status_code == 422
+    assert not list(exports_of(case_id).glob("*")) if exports_of(case_id).is_dir() else True
+
+    with monkeypatch.context() as small:
+        small.setattr(plates, "MAX_PICTURE_PIXELS", 100)
+        assert _write(client, case_id, svg=_with_picture(good)).status_code == 422
+    monkeypatch.setattr(plates, "MAX_PICTURES", 1)
+    assert _write(client, case_id, svg=_with_picture(good).replace("<circle", f'<image href="{good}"/><circle')).status_code == 422
+
+
+def test_a_pdf_plate_is_one_page_of_the_picture_s_shape(client):
+    case_id = _case(client)
+
+    response = _write(client, case_id, format="pdf", png=_png(), svg="")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["file"].endswith(".pdf")
+    data = (exports_of(case_id) / response.json()["file"]).read_bytes()
+    assert data.startswith(b"%PDF-")
+    # 40 x 30 pixels: an A3's long side, and three quarters of it
+    assert b"/MediaBox [0 0 1190.55 892.91]" in data
+    assert _write(client, case_id, format="pdf", png="", svg="").status_code == 422

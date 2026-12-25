@@ -305,6 +305,25 @@ What it can't tell: with three or four pairs a wrong place can predict well; the
 warnings say when the misses are large beside the gap between neighbouring things, or
 when exchanging two things does as well.
 
+## Who a proof shows
+
+`proof-seen`. A proof names who and what is seen in it, and files the case's ties from that.
+
+- `POST /api/cases/{case_id}/proofs` takes `seen` in its `spec`: the whole list, up to 60 rows
+  `{key, entity, of?, model?, count?, condition?, same?}`. `key` is the program's own name for
+  the row, kept from one save to the next. `entity` is a person, a unit, a vehicle or a model
+  of equipment, tied to the proof by `mentions`. `of` is whose it is and `condition`
+  `destroyed`, `damaged` or `abandoned`: a model with either is filed as a dated claim taking
+  the proof's date and citing it. A row left out is taken back with what it filed, and a `spec`
+  without `seen` changes none of it, so read the list, change it, save it whole.
+- The answer's `seen` is `{rows, filed, dated, trashed}`: the rows as the case has them, and how
+  many claims were filed, given the proof's new date or sent to the Trash.
+- `GET .../losses-near?unit=&model=&when=&proof=` lists what the unit already lost of that model
+  within a week of the day, `proof` leaving out the one being saved. A row whose `same` names one
+  of these claims cites the proof there and counts nothing twice.
+- `GET .../entities/{entity_id}/proofs` lists the proofs somebody or something is seen in, the
+  last first, with their day and place.
+
 ## Plugins
 
 `plugins`. A plugin is a module Azimut loads once it is installed and switched on: its
