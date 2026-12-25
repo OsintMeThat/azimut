@@ -62,6 +62,14 @@
   --graph-place: #7fb069;
   --graph-claim: #cf8ba0;
 
+  /* Whose side a unit is on, on the Wall's order of battle: the four families a
+     map symbol has, blue, red, green and yellow, quieted. A unit's frame says it
+     again by its shape, so the colour is never alone in saying it. */
+  --side-friend: #74cbea;
+  --side-hostile: #f0837c;
+  --side-neutral: #93d293;
+  --side-unknown: #e2d06c;
+
   /* Timeline categories. Status and selection still use their own tokens. */
   --timeline-statement: #50bda8;
   --timeline-media: #7896f0;
@@ -176,6 +184,11 @@
   --graph-place: #4a7f36;
   --graph-claim: #a35470;
 
+  --side-friend: #1f7ea3;
+  --side-hostile: #c0443b;
+  --side-neutral: #3c8a45;
+  --side-unknown: #8f7a12;
+
   --timeline-statement: #1f7669;
   --timeline-media: #4264b5;
   --timeline-activity: #76539d;
@@ -246,6 +259,10 @@
   --danger-soft: rgba(217, 112, 112, 0.12);
   --info: #6f9fd8;
   --info-soft: rgba(111, 159, 216, 0.12);
+  --side-friend: #74cbea;
+  --side-hostile: #f0837c;
+  --side-neutral: #93d293;
+  --side-unknown: #e2d06c;
   --timeline-statement: #50bda8;
   --timeline-media: #7896f0;
   --timeline-activity: #a487d1;
