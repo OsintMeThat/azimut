@@ -1186,11 +1186,12 @@ is long. A zone and each command keep the room of their fullest day, so a day mo
 changed and nothing beside.
 
 **Nothing folds while it all fits** at a readable size. When it does not, the smallest and
-calmest levels fold first: few losses, nothing new, nothing disputed. What a hand opened or
-folded stays so and is saved with the wall. A folded unit keeps in sight how many it holds,
-what they lost, and a dot when something inside is new or disputed. A search, a gap or a day
-that changes something inside opens the branch for a look, without touching what was saved.
-Unfold all and Fold all are in the bar.
+calmest levels fold first: few losses, nothing new, nothing disputed. A fold that would draw
+nothing bigger is left open: a wall too wide gains nothing from a shorter list. What a hand
+opened or folded stays so and is saved with the wall. A folded unit keeps in sight how many
+it holds, what they lost, and a dot when something inside is new or disputed. A search, a
+gap or a day that changes something inside opens the branch for a look, without touching
+what was saved. Unfold all and Fold all are in the bar.
 
 **One press adds a unit** over, beside or under a card, by the `+` at its edges or its menu.
 Enter files the typed name, its size and kind read off it and shown first, and the box stays

@@ -84,12 +84,23 @@ describe('the folding rule', () => {
     expect(at('2026-01-01')).toEqual(at('2026-09-24'));
   });
 
-  it('stops at the first count that fits, and folds all it may when none does', () => {
+  it('stops at the first count that fits', () => {
     const asked = [];
-    const fits = (folded) => { asked.push(folded.size); return folded.size >= 3; };
-    expect([...foldedOf({ order: ['a', 'b', 'c', 'd', 'e'], fits })]).toEqual(['a', 'b', 'c']);
+    const zoom = (folded) => { asked.push(folded.size); return folded.size >= 3 ? 0.8 : 0.4; };
+    expect([...foldedOf({ order: ['a', 'b', 'c', 'd', 'e'], zoom })]).toEqual(['a', 'b', 'c']);
     expect(asked.length).toBeLessThan(6);
-    expect([...foldedOf({ order: ['a', 'b'], fits: () => false })]).toEqual(['a', 'b']);
-    expect([...foldedOf({ order: [], fits: () => false })]).toEqual([]);
+    expect([...foldedOf({ order: [], zoom: () => 0.1 })]).toEqual([]);
+  });
+
+  it('folds only while it draws the wall bigger, when nothing makes it fit', () => {
+    const zoom = (folded) => [0.3, 0.4, 0.5, 0.5, 0.5][folded.size];
+    expect([...foldedOf({ order: ['a', 'b', 'c', 'd'], zoom })]).toEqual(['a', 'b']);
+    expect([...foldedOf({ order: ['a', 'b'], zoom: () => 0.69 })]).toEqual([]);
+    expect([...foldedOf({ order: ['a', 'b'], folds: { c: true }, zoom: () => 0.2 })]).toEqual(['c']);
+  });
+
+  it('folds nothing on a wall that is only too wide', () => {
+    const row = Object.fromEntries(['p', 'q', 'r', 's', 't', 'u'].flatMap((id) => [[id, ['army', 'brigade']], [`${id}1`, [id, 'battalion']], [`${id}2`, [`${id}1`, 'company']]]));
+    expect(plan({ units: { army: [null], ...row }, said: [], room: { w: 900, h: 900 } })).toEqual([]);
   });
 });

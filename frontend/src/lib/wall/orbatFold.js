@@ -3,8 +3,10 @@
  *
  * Nothing folds while the whole tree fits on screen at a size that reads. When it does not, the
  * smallest levels fold first, and of a level the calmest: nothing disputed, nothing new, few
- * losses. It stops as soon as the rest fits. What the analyst folded or opened stays so whatever
- * the room, and what a search, a gap or a turn of the day opened is open until it is folded again.
+ * losses. It stops as soon as the rest fits, and before a fold that would draw nothing bigger: a
+ * wall too wide gains nothing from a shorter list. What the analyst folded or opened stays so
+ * whatever the room, and what a search, a gap or a turn of the day opened is open until it is
+ * folded again.
  *
  * The choice looks at everything the case dates, never at the day being read: turning the days
  * must not fold and unfold the wall under its reader. The family tree folds by the same rule.
@@ -13,6 +15,11 @@ import { below, NEWS } from './orbatTree.js';
 
 /** The smallest a wall is drawn and still read, as a zoom. */
 export const READABLE = 0.7;
+/** A fold that brings the drawing no nearer to that than this is not worth hiding anybody for. */
+const WORTH = 0.95;
+
+/** How large a drawing of this box is shown whole in the room, as a zoom. */
+export const zoomIn = (room, box) => (room && box ? Math.min(room.w / box.w, room.h / box.h) : Infinity);
 
 /** The room a canvas has for a tree, by steps: a window made a little narrower folds nothing. Null before it is measured. */
 export function roomOf({ width, height } = {}) {
@@ -56,17 +63,20 @@ export function foldOrder(forest, lives) {
 /**
  * The folded units, as a Set. `folds` is the wall's own (`true` folded, `false` opened by hand),
  * `opened` what was opened for the reader meanwhile, `order` what may fold by itself in turn, and
- * `fits(folded)` whether the wall drawn so is read whole.
+ * `zoom(folded)` how large the wall drawn so is when it is seen whole (`zoomIn`).
  */
-export function foldedOf({ order, folds = {}, opened = new Set(), fits }) {
+export function foldedOf({ order, folds = {}, opened = new Set(), zoom }) {
   const byHand = new Set(Object.keys(folds).filter((id) => folds[id] === true && !opened.has(id)));
-  if (fits(byHand)) return byHand;
+  const open = zoom(byHand);
+  if (open >= READABLE) return byHand;
   const turn = order.filter((id) => !(id in folds) && !opened.has(id));
   const upTo = (count) => new Set([...byHand, ...turn.slice(0, count)]);
+  const enough = Math.min(READABLE, zoom(upTo(turn.length)) * WORTH);
+  if (open >= enough) return byHand;
   let [low, high] = [1, turn.length];
   while (low < high) {
     const middle = (low + high) >> 1;
-    if (fits(upTo(middle))) high = middle;
+    if (zoom(upTo(middle)) >= enough) high = middle;
     else low = middle + 1;
   }
   return upTo(Math.min(low, turn.length));

@@ -5,7 +5,7 @@
  * The plan is made again when the case, the wall's own choices or the window change; a day costs
  * only its drawing, so dragging the days stays smooth on a wall of hundreds.
  */
-import { foldedOf, foldOrder, READABLE } from './orbatFold.js';
+import { foldedOf, foldOrder, zoomIn } from './orbatFold.js';
 import { layoutOrbat, reserveOf } from './orbatLayout.js';
 import { forcesAt, sample } from './orbatTree.js';
 
@@ -24,12 +24,8 @@ export function readDays(tree, spec, today) {
 
 /** `{ folded: Set, reserve }`. `room` is the canvas in pixels, `{ w, h }`, null to fold only what is folded by hand. */
 export function planOrbat({ tree, days, lives, spec, opened = new Set(), room = null, sites = null }) {
-  const fits = (folded) => {
-    if (!room) return true;
-    const { box } = layoutOrbat({ forest: days.full, tree, folded, sites });
-    return !box || (box.w * READABLE <= room.w && box.h * READABLE <= room.h);
-  };
-  const folded = foldedOf({ order: room ? foldOrder(days.full, lives) : [], folds: spec.orbat.folds, opened, fits });
+  const zoom = (folded) => (room ? zoomIn(room, layoutOrbat({ forest: days.full, tree, folded, sites }).box) : Infinity);
+  const folded = foldedOf({ order: room ? foldOrder(days.full, lives) : [], folds: spec.orbat.folds, opened, zoom });
   return { folded, reserve: reserveOf({ forests: days.forests, tree, roots: spec.orbat.roots, folded, sites }) };
 }
 

@@ -10,7 +10,7 @@
 import { turnsOf } from './day.js';
 import { layoutFamily } from './familyLayout.js';
 import { isHere, isLate, isMade, isOver, livesOf, rangeOf, readFamily, readUnions } from './familyTree.js';
-import { foldedOf, foldOrder, READABLE } from './orbatFold.js';
+import { foldedOf, foldOrder, zoomIn } from './orbatFold.js';
 
 /** The family around some people: `readFamily`, `readUnions`, `livesOf` and the ties below each. */
 export function readKin(facts, roots) {
@@ -99,12 +99,8 @@ export function planFamily({ kin, spec, opened = new Set(), room = null }) {
     const nobody = unions.filter(({ ghost, kids }) => ghost && kids.some((kid) => !away.has(kid.id))).map((union) => union.a);
     return layoutFamily({ people: [...[...people].filter((id) => !away.has(id)), ...nobody], unions, others, order });
   };
-  const fits = (folded) => {
-    if (!room) return true;
-    const { box } = draw(folded);
-    return !box || (box.w * READABLE <= room.w && box.h * READABLE <= room.h);
-  };
-  const folded = foldedOf({ order: room ? foldOrder(tree, known) : [], folds: spec.family.folds, opened, fits });
+  const zoom = (folded) => (room ? zoomIn(room, draw(folded).box) : Infinity);
+  const folded = foldedOf({ order: room ? foldOrder(tree, known) : [], folds: spec.family.folds, opened, zoom });
   const latest = Math.max(...[...known.values()].flatMap((one) => one.turns), -Infinity);
   const inside = new Map();
   for (const id of folded) {
