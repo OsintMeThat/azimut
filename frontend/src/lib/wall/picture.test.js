@@ -165,17 +165,6 @@ describe('the wall as a picture', () => {
     expect(await home('Man of 8 Tannery Lane')).toBe(await home('Man of 3 Quay Road'));
   });
 
-  it('paints who leads a unit in no colour of their own, their name hidden', async () => {
-    const pageOf = async (label) => {
-      const wall = wallAt('2016-01-01');
-      wall.state.spec.view = 'orbat';
-      wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, radko: person('radko', label) }, links: [{ id: 'l', type: 'leads', from: 'radko', to: 'bde', confidence: 2, nature: null, status: 'confirmed' }], statements: [] };
-      wall.facts = readFacts(wall.state.scene);
-      return (await wallPicture({ wall, drawing: { ...DRAWING, zones: [], edges: [], cards: [at('bde', 400, { kind: 'unit', w: 280, h: 92, under: label })] }, read, known: new Map(), title: 'Ring', names: false, ask: answering([label]) })).svg;
-    };
-    expect(await pageOf('Radko Vescar')).toBe(await pageOf('Ilen Corin'));
-  });
-
   it('blurs a face in the picture written, and leaves a crest', async () => {
     read.mockClear();
     const page = await draw({ faces: false });

@@ -52,9 +52,9 @@ const openly = (name, hide) => (hide(name) === name ? name : '');
 const TALL = 80;
 /** Who leads a unit that day. */
 const leaderAt = ({ facts, day, state }, id) => state.scene.entities[heldAt(facts, 'led-by', id, day)?.target] ?? null;
-/** Them as the unit's card shows them: `{ name, label, role, type, path, picture }`. */
+/** Them as the unit's card shows them: `{ name, role, type, path, picture }`. */
 const asLeader = (leader, names, hide, homes) => ({
-  name: names ? hide(leader.label) : null, label: names ? openly(leader.label, hide) : '', role: hide(leader.attrs?.role ?? ''),
+  name: names ? hide(leader.label) : null, role: hide(leader.attrs?.role ?? ''),
   type: leader.type, path: homes?.photos.has(leader.id) ? null : leader.picture ?? null, picture: null,
 });
 
