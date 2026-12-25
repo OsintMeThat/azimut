@@ -232,7 +232,7 @@ export const SLIDE_LOOK = [
 ];
 export const SLIDE_CONTENT = [
   'title', 'panels', 'pastes', 'published', 'shapes', 'notes', 'legendOrder', 'points', 'sources', 'material',
-  'when', 'whenZone', 'description',
+  'when', 'whenZone', 'description', 'seen',
 ];
 
 /**

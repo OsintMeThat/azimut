@@ -5,6 +5,7 @@
    */
   import Icon from '../../../components/Icon.svelte';
   import { api } from '../../../lib/api.js';
+  import { carriesOutsideFiles } from '../../../lib/drag.js';
   import { reloadCaseSoon, toast } from '../../../lib/state.svelte.js';
   import { workDone } from '../../../lib/supportAsk.svelte.js';
   import { many } from '../../../lib/wall/cardFacts.js';
@@ -132,14 +133,15 @@
   }
 
   function drop(event) {
+    if (!carriesOutsideFiles(event)) return;
     event.preventDefault();
     over = false;
-    void take(event.dataTransfer?.files?.[0]);
+    void take(event.dataTransfer.files[0]);
   }
 </script>
 
 <div class="bring" role="group" aria-label="Bring in a file"
-     ondragover={(event) => { event.preventDefault(); over = true; }}
+     ondragover={(event) => { if (!carriesOutsideFiles(event)) return; event.preventDefault(); over = true; }}
      ondragleave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) over = false; }} ondrop={drop}>
   {#if step === 'drop'}
     <div class="drop" class:over>

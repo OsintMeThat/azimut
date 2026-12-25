@@ -17,7 +17,7 @@ describe('the case on the rail', () => {
     expect(caseButton).toBeGreaterThan(rule);
     expect(theme).toBeGreaterThan(caseButton);
     expect(markup.slice(markup.indexOf('<nav class="rail">'), markup.indexOf('</nav>'))).not.toContain('openSupport');
-    expect(markup).toContain('title="The case: its Timeline, Board, Graph and Sheet"');
+    expect(markup).toContain('title="The case: its Timeline, Board, Graph, Wall and Sheet"');
   });
 
   it('leaves the topbar to the case switcher', () => {

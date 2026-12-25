@@ -750,7 +750,7 @@
 
   /** Something typed a save could not keep, since a save needs a panel. */
   const typedFacts = () => proof.points.some((one) => String(one.coords ?? '').trim())
-    || !!proof.description.trim() || !!proof.when.trim();
+    || !!proof.description.trim() || !!proof.when.trim() || proof.seen.length > 0;
 
   /**
    * Let the slide on screen go, as moving to another one does: nothing to keep goes at

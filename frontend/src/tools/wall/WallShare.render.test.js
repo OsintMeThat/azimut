@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { PAGE_DRAG } from '../../lib/drag.js';
 import { emptySpec } from '../../lib/wall/spec.js';
 
 const post = vi.fn();
@@ -227,6 +228,21 @@ describe('bringing one in', () => {
     expect(wall.create).toHaveBeenCalledWith({ title: 'Front north', view: 'orbat' });
     expect(wall.remove).toHaveBeenCalledWith('Brought in');
     expect(post.mock.calls.filter(([path]) => path.endsWith('/bring/plan'))).toHaveLength(2);
+  });
+
+  it('takes a file dropped from outside, never a picture dragged from the page', async () => {
+    answers({ '/bring/plan': plan([OREN]) });
+    open({ start: 'bring' });
+    const drop = async (types) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      event.dataTransfer = { types, files: [new File(['x'], 'North.azimut-wall')] };
+      document.querySelector('.bring').dispatchEvent(event);
+      await settle();
+    };
+    await drop(['Files', PAGE_DRAG]);
+    expect(post).not.toHaveBeenCalled();
+    await drop(['Files']);
+    expect(sentAt('/bring/plan')).toBeTruthy();
   });
 
   it('has the columns of a table said before it is compared', async () => {

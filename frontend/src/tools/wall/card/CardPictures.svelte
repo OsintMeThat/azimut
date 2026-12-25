@@ -7,6 +7,7 @@
   import ContextMenu from '../../../components/ContextMenu.svelte';
   import Icon from '../../../components/Icon.svelte';
   import MediaViewer from '../../../components/MediaViewer.svelte';
+  import { carriesOutsideFiles } from '../../../lib/drag.js';
   import { fileUrl } from '../../../lib/fileUrl.js';
   import { caseState, reloadCaseSoon, toast } from '../../../lib/state.svelte.js';
   import { api } from '../../../lib/api.js';
@@ -91,9 +92,9 @@
 </script>
 
 <div class="strip" role="group" aria-label="Pictures" class:over
-  ondragover={(event) => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); event.stopPropagation(); over = true; } }}
+  ondragover={(event) => { if (carriesOutsideFiles(event)) { event.preventDefault(); event.stopPropagation(); over = true; } }}
   ondragleave={() => (over = false)}
-  ondrop={(event) => { if (!event.dataTransfer?.files?.length) return; event.preventDefault(); event.stopPropagation(); over = false; files(event.dataTransfer.files); }}>
+  ondrop={(event) => { if (!carriesOutsideFiles(event) || !event.dataTransfer.files.length) return; event.preventDefault(); event.stopPropagation(); over = false; files(event.dataTransfer.files); }}>
   {#each shown as image (image.id)}
     <button type="button" class="shot" class:crest aria-label={`Look at ${image.title ?? image.filename ?? 'the picture'}`} title="Open it, right-click for more"
       onclick={() => (viewing = image.id)} oncontextmenu={(event) => pictureMenu(event, image)}>
