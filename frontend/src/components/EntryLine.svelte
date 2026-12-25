@@ -1,7 +1,7 @@
 <script module>
   import { entityFamily } from '../lib/entityTypes.svelte.js';
   import { relationOptions } from '../lib/relations.svelte.js';
-  import { SEAT_ORDER, quickClaimSeat } from '../lib/quickClaim.js';
+  import { quickClaimSeat, seatOrder } from '../lib/quickClaim.js';
 
   /**
    * Where this entity sits on a Claim filed from it, or null when it has no seat.
@@ -15,12 +15,12 @@
     );
   }
 
-  /** Every seat the vocabulary gives an entity on a Claim, most specific first. A
+  /** Every seat the vocabulary gives an entity on a Claim, most likely first. A
    *  Claim is only ever cited: `about` a Claim is a second date for the same event. */
   export function seatsFor(entity) {
     if (!entity) return [];
     if (entity.type === 'claim') return ['cites'];
-    return SEAT_ORDER.filter((verb) =>
+    return seatOrder(entityFamily(entity.type)).filter((verb) =>
       relationOptions('claim', entity, 'claim').some((o) => o.type === verb && o.direction === 'out'));
   }
 

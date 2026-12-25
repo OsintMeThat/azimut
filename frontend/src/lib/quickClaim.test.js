@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { claimActionTitle, composeClaimStatement, quickClaimBody, quickClaimSeat } from './quickClaim.js';
+import { claimActionTitle, composeClaimStatement, quickClaimBody, quickClaimSeat, seatOrder } from './quickClaim.js';
 
 // What the relation registry answers for a Claim's three connectors, per type,
 // as `engine/links.py` declares them.
 const ACCEPTS = {
   'equipment-type': ['about'],
   vehicle: ['about'],
-  person: ['about'],
+  person: ['about', 'cites'],
   account: ['about'],
   place: ['about', 'at'],
   media: ['about', 'cites'],
@@ -38,6 +38,11 @@ describe('quickClaimSeat', () => {
     expect(seatOf('media', 'collected').slot).toBe('cites');
     expect(seatOf('proof', 'document').slot).toBe('cites');
     expect(seatOf('claim', 'claim').slot).toBe('cites');
+  });
+
+  it('puts a person on what it is about, though they can be who told it', () => {
+    expect(seatOf('person', 'actor').slot).toBe('about');
+    expect(seatOrder('actor')).toEqual(['about', 'cites']);
   });
 
   it('gives no seat where the vocabulary has none', () => {

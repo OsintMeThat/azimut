@@ -48,7 +48,7 @@ const verb = (type, to) => ({ type, label: type, action: 'claim', manual: true, 
 const RELATIONS = [
   verb('about', SUBJECTS),
   verb('at', ['place']),
-  verb('cites', ['media', 'claim']),
+  verb('cites', ['media', 'claim', 'person']),
 ];
 
 const KHARKIV = { id: 'place-k', type: 'place', label: 'Kharkiv', attrs: { lat: 49.99, lon: 36.23 } };
@@ -649,7 +649,7 @@ describe('help where it is needed', () => {
     await settle();
 
     const kinds = [...target.querySelectorAll('[aria-label="Kinds"] button')].map((chip) => chip.textContent.trim());
-    expect(kinds).toEqual(['All', 'Media1', 'Claim1']);
+    expect(kinds).toEqual(['All', 'Person1', 'Media1', 'Claim1']);
     const finder = get.mock.calls.map(([url]) => url).filter((url) => url.includes('/catalog/entities')).at(-1);
     expect(finder).toContain('order=-created');
     expect(finder).toContain('previews=true');

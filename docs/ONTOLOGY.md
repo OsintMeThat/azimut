@@ -655,7 +655,7 @@ a narrowing can only remove a type, never smuggle one in from elsewhere.
 | `about` | claim → actor/asset/equipment-type/identifier/place/media/capture | what the statement concerns | ✅ |
 | `joins` | claim → actor/asset/equipment-type/identifier | the other end of the tie the statement states | ✅ |
 | `at` | claim → place | where the statement puts its subject | ✅ |
-| `cites` | claim → bookmark/note/proof/media/capture/social-post/publication/claim | what the statement rests on | ✅ |
+| `cites` | claim → bookmark/note/proof/media/capture/social-post/publication/claim/person | what the statement rests on; a person is who told it | ✅ |
 | `contradicts` | claim → claim | the two statements cannot both hold | ✅ |
 | `mentions` | note/post/proof/bookmark/sheet → any other declared entity | the document refers to the entity | ✅ |
 
@@ -881,6 +881,13 @@ more than it says:
 - **Nothing propagates.** A `probable` statement may carry a `certain` one: the verb
   makes the path visible, and how strongly each end is held stays the analyst's, which
   is the rule the three assessments already follow.
+
+**And a person ✅**, who told it: a witness is somebody of the case, so *told by Ilen Corin*
+is this verb and no other. Each one is a source of their own. Only a person: what an
+organization or an account says was published, and the page is what the claim cites. A form
+that seats an entity on a new claim still puts a person on what it is `about`; saying they
+are its source is a press of its own. A wall sent to somebody keeps the name back
+(`engine/wallexchange_keep.py`).
 
 | Claim `attrs.confidence` | Reads as |
 |---|---|

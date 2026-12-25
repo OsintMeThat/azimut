@@ -89,7 +89,7 @@
         exclude={[...lockedIds, ...selectedIds]}
         order={relationType === 'cites' ? '-created' : ''}
         label={`Find ${label.toLowerCase()}`}
-        placeholder={relationType === 'cites' ? 'Find a file, capture, proof, page or note…' : relationType === 'at' ? 'Find a place…' : 'Find a person, a group, an object…'}
+        placeholder={relationType === 'cites' ? 'Find a file, capture, proof, page, note or person…' : relationType === 'at' ? 'Find a place…' : 'Find a person, a group, an object…'}
         onpick={add}
         onclose={() => (open = false)}
       />

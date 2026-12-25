@@ -8,14 +8,15 @@
  */
 
 /**
- * The connectors an entity can take a seat on, most specific first.
+ * The connectors an entity can take a seat on, most likely first, by its family.
  *
  * A place can be what a statement is `about` as well as where it happened, and a
  * video can be its subject as well as its evidence. Filed from the place or the
  * video, the everyday reading is the second one — *seen here*, *seen in this* — so
- * `at` and `cites` are tried before `about`.
+ * `at` and `cites` are tried before `about`. A person can be who told it, and is what
+ * it is about all the same until somebody says otherwise.
  */
-export const SEAT_ORDER = ['at', 'cites', 'about'];
+export const seatOrder = (family) => (family === 'actor' ? ['about', 'cites'] : ['at', 'cites', 'about']);
 
 /**
  * Where an entity goes on a Claim filed from it, and which of the statement's own
@@ -28,7 +29,7 @@ export const SEAT_ORDER = ['at', 'cites', 'about'];
  * a state a model's instances or a named object can be in.
  */
 export function quickClaimSeat(family, accepts) {
-  const slot = SEAT_ORDER.find((verb) => accepts(verb)) ?? null;
+  const slot = seatOrder(family).find((verb) => accepts(verb)) ?? null;
   if (!slot) return null;
   return {
     slot,

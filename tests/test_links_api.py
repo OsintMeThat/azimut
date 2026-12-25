@@ -913,6 +913,34 @@ def test_a_statement_may_rest_on_another_statement(client):
     assert post(video["id"], model["id"]).status_code == 400
 
 
+def test_a_statement_may_be_told_by_somebody(client):
+    """A witness is a person of the case, cited like any source and one source each. What an
+    organization or an account says was published, so its page is cited, never itself."""
+    cid = _new_case(client, "Told by somebody")
+    case = Case.open(cid)
+    unit = case.add_entity("organization", "Third battalion", {}, by="user")
+    witness = case.add_entity("person", "A witness", {}, by="user")
+    account = case.add_entity("account", "@channel", {}, by="user")
+    told = client.post(f"/api/cases/{cid}/timeline/claims", json={
+        "statement": "Seen in the north", "about": [unit["id"]], "cites": [witness["id"]],
+        "create": [{"slot": "cites", "type": "person", "label": "Somebody else who was there"}],
+    })
+    assert told.status_code == 200, told.text
+    claim = told.json()["entity"]["id"]
+    assert witness["id"] in {link["to"] for link in case.links_of(claim) if link["type"] == "cites"}
+
+    for source in (unit, account):
+        refused = client.post(f"/api/cases/{cid}/links", json={"from_id": claim, "to_id": source["id"], "type": "cites"})
+        assert refused.status_code == 400, source["type"]
+
+    # the Timeline names them among its sources, the graph counts one source each
+    page = client.get(f"/api/cases/{cid}/timeline").json()
+    row = next(item for item in page["items"] if item["owner_id"] == claim)
+    assert {entry["label"] for entry in row["source_entities"]} == {"A witness", "Somebody else who was there"}
+    drawn = client.get(f"/api/cases/{cid}/graph").json()
+    assert next(node for node in drawn["nodes"] if node["id"] == claim)["rests"]["sources"] == 2
+
+
 def test_reasoning_may_not_close_on_itself(client):
     """A because B, B because A is circular reasoning, not a shape a case may hold.
 

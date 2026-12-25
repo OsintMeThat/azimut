@@ -566,7 +566,7 @@ RELATION_TYPES: tuple[RelationType, ...] = (
     RelationType(
         CITES, "cites",
         inverse_label="supports claim",
-        hint="the evidence the claim relies on",
+        hint="the evidence the claim relies on, or who told it",
         from_families=frozenset({entities.CLAIM}),
         # A statement rests on material, and it may rest on **another statement**: an
         # intermediate conclusion is what the next one is built out of. Without it a
@@ -575,9 +575,13 @@ RELATION_TYPES: tuple[RelationType, ...] = (
         # naming the loss. It is `cites` rather than a verb of its own because the
         # question is the same one — what does this rest on — and the inverse reading
         # was already written for it.
-        to_families=frozenset({entities.DOCUMENT, entities.COLLECTED, entities.CLAIM}),
+        #
+        # And it may rest on **somebody's word**: a witness is a person of the case, so
+        # "told by" is this verb reaching them. Only a person: what an organization or an
+        # account says was published somewhere, and that page is what the claim cites.
+        to_families=frozenset({entities.DOCUMENT, entities.COLLECTED, entities.CLAIM, entities.ACTOR}),
         to_only=frozenset({
-            "bookmark", "note", "proof", "media", "capture", "claim", "social-post", "publication",
+            "bookmark", "note", "proof", "media", "capture", "claim", "social-post", "publication", "person",
         }),
         action="claim",
         ratable=False,

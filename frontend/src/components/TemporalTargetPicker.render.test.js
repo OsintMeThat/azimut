@@ -155,7 +155,7 @@ describe('TemporalTargetPicker', () => {
     click(root, 'Add');
     await settle();
     expect(pageCalls()[0]).toBe('/api/cases/case-1/catalog/entities?limit=30&type=place%2Cmedia&order=-created&previews=true');
-    expect(root.querySelector('input[type="search"]').placeholder).toBe('Find a file, capture, proof, page or note…');
+    expect(root.querySelector('input[type="search"]').placeholder).toBe('Find a file, capture, proof, page, note or person…');
   });
 
   it('filters media formats on the server rather than only the loaded page', async () => {
