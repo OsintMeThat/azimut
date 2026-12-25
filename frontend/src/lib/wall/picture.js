@@ -5,11 +5,14 @@
  * is hidden in the file: a face is blurred in its pixels before it is written, and a name is not
  * written at all, neither on its card nor in the words of another.
  */
+import { paths } from '../../components/Icon.svelte';
 import { slugify } from '../naming.js';
+import { entityIcon } from '../entityIcon.js';
 import { entityFamily } from '../entityTypes.svelte.js';
 import { fileUrl } from '../fileUrl.js';
 import { dayText, endOf, sideOf, tieOf } from './cardFacts.js';
-import { STATES } from './day.js';
+import { heldAt, STATES } from './day.js';
+import { initials, isUnknown } from './peopleFace.js';
 import { unitKind } from './symbols.js';
 import { touches, wallPage } from './pictureDraw.js';
 
@@ -18,6 +21,8 @@ export const VIEWS = Object.freeze({ people: 'People and links', orbat: 'Order o
 const PRIVATE = new Set(['person', 'account', 'phone', 'email']);
 /** Crests are drawn as they are: everything else may show a face. */
 const CREST = new Set(['organization', 'equipment-type']);
+/** Those a name says; the others are told by what they are (`tools/wall/Face.svelte`). */
+const NAMED = new Set(['person', 'organization', 'account']);
 const HIDDEN = '•••';
 /** A picture is written at twice its size on a card, small enough for a wall of hundreds of them. */
 const EDGE = 260;
@@ -39,6 +44,15 @@ export function hider(entities) {
   return (text) => (text ? String(text).replace(any, HIDDEN).replace(/•••(?:[\s.'-]+•••)+/g, HIDDEN) : text);
 }
 
+/** Under this height a unit's card has no room for who leads it, on screen as here. */
+const TALL = 80;
+/** Who leads a unit that day, as its card shows them: `{ name, label, role, type, path, picture }`. */
+function leaderOf({ facts, day, state }, id, names, hide) {
+  const leader = state.scene.entities[heldAt(facts, 'led-by', id, day)?.target];
+  if (!leader) return null;
+  return { name: names ? leader.label : null, label: leader.label, role: hide(leader.attrs?.role ?? ''), type: leader.type, path: leader.picture ?? null, picture: null };
+}
+
 /** What each card of the drawing says: `Map(id → …)`, as `pictureDraw.wallPage` reads it. */
 export function cardsOfDrawing(wall, drawing, { names = true, hide = (text) => text } = {}) {
   const { facts, day } = wall;
@@ -46,17 +60,19 @@ export function cardsOfDrawing(wall, drawing, { names = true, hide = (text) => t
   const free = new Map((spec.people?.free ?? []).map((card) => [card.id, card]));
   return new Map(drawing.cards.map((box) => {
     const own = free.get(box.id);
-    if (own) return [box.id, { free: own.kind, name: hide(own.text) }];
+    if (own) return [box.id, { free: own.kind, name: hide(own.text), state: own.state }];
     const entity = scene.entities[box.id];
     // a label the canvas draws for nobody of the case: the parents of known siblings, not known
     if (!entity) return [box.id, { name: hide(box.name ?? ''), ghost: true }];
     const end = entity.type === 'organization' ? endOf(facts, box.id, day) : null;
     const told = box.name ?? wall.nameOf(box.id);
-    const under = box.under ?? (end ? `${end.words}${end.target ? ` ${wall.nameOf(end.target)}` : ''}` : box.kind === 'unit' ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : '');
+    const lead = spec.view === 'orbat' && !end && box.h >= TALL && spec.show?.level !== 'less' ? leaderOf(wall, box.id, names, hide) : null;
+    const under = box.under && box.under !== lead?.label ? box.under : lead ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : box.under ?? (end ? `${end.words}${end.target ? ` ${wall.nameOf(end.target)}` : ''}` : box.kind === 'unit' ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : '');
     return [box.id, {
       name: !names && PRIVATE.has(entity.type) ? null : hide(told), label: entity.label, under: hide(under), type: entity.type,
+      letters: isUnknown(entity) ? '?' : NAMED.has(entity.type) ? initials(entity.label) : '', icon: NAMED.has(entity.type) ? null : paths[entityIcon(entity)],
       family: entityFamily(entity.type) ?? 'actor', path: entity.picture ?? null, picture: null,
-      side: sideOf(facts, spec, box.id, day), arm: entity.attrs?.arm ?? null, echelon: entity.attrs?.echelon ?? null,
+      lead, side: sideOf(facts, spec, box.id, day), arm: entity.attrs?.arm ?? null, echelon: entity.attrs?.echelon ?? null,
       sure: entity.status !== 'suggested', gone: box.gone ?? Boolean(end), placed: entity.type === 'place' ? Boolean(entity.point) : undefined,
     }];
   }));
@@ -88,7 +104,7 @@ export async function readPicture(src, { blurred = false } = {}) {
 
 /** The pictures the page needs, read at most a few at a time; one that will not read is left out. */
 export async function readPictures(caseId, cards, { faces = true, read = readPicture, known = new Map() } = {}) {
-  const wanted = [...cards.values()].filter((card) => card.path);
+  const wanted = [...cards.values()].flatMap((card) => [card, card.lead]).filter((card) => card?.path);
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let card = wanted.pop(); card; card = wanted.pop()) {
       const blurred = !faces && !CREST.has(card.type);
@@ -122,19 +138,19 @@ export async function wallPicture({ wall, drawing, region = null, theme = 'dark'
   const cards = await readPictures(caseId, cardsOfDrawing(wall, drawing, { names, hide }), { faces, read, known });
   const told = names ? drawing : {
     ...drawing,
-    zones: drawing.zones.map((zone) => ({ ...zone, title: hide(zone.title) })),
+    zones: drawing.zones.map((zone) => ({ ...zone, title: hide(zone.title), under: hide(zone.under) })),
     edges: drawing.edges.map((edge) => ({ ...edge, label: hide(edge.label) })),
   };
   const said = hide(title?.trim() || 'Wall');
   const day = dayText(wall.day);
   const page = wallPage({
-    drawing: told, region, cards, theme, title: said, both: evenly(wall.facts),
+    drawing: told, region, cards, theme, title: said, both: evenly(wall.facts), forces: spec.view === 'orbat',
     lines: [`${VIEWS[spec.view] ?? 'Wall'}, on ${day}`, !names || !faces ? `${[!names && 'Names', !faces && 'faces'].filter(Boolean).join(' and ').replace(/^./, (first) => first.toUpperCase())} hidden` : ''],
   });
   return { ...page, title: said, filename: slugify([said.replaceAll(HIDDEN, '').trim() || 'Wall', day].join(' '), 'Wall') };
 }
 
-/** The small picture the list of walls shows, or null when there is nothing to draw. */
+/** The small picture the list of walls shows, a PNG the case keeps smaller, or null when there is nothing to draw. */
 export async function wallThumb({ wall, drawing, theme = 'dark', width = 480, height = 300 }) {
   if (!drawing?.cards?.length || !drawing.box) return null;
   const cards = await readPictures(wall.state.caseId, cardsOfDrawing(wall, drawing));
@@ -142,12 +158,12 @@ export async function wallThumb({ wall, drawing, theme = 'dark', width = 480, he
   const scale = Math.max(drawing.box.w / width, drawing.box.h / height);
   const [w, h] = [width * scale, height * scale];
   const region = { x: drawing.box.x - (w - drawing.box.w) / 2, y: drawing.box.y - (h - drawing.box.h) / 2, w, h };
-  const { svg } = wallPage({ drawing, region, cards, theme, bare: true, both: evenly(wall.facts) });
+  const { svg } = wallPage({ drawing, region, cards, theme, bare: true, both: evenly(wall.facts), forces: wall.state.spec.view === 'orbat' });
   const image = new Image();
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   await image.decode();
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = [width, height];
   canvas.getContext('2d').drawImage(image, 0, 0, width, height);
-  return new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.82));
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
 }

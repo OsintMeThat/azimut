@@ -32,6 +32,27 @@ describe('the wall as a page', () => {
     expect(page().svg).not.toMatch(/var\(--/);
   });
 
+  it('heads a force inside its ground, and names a group on the edge of its own', () => {
+    const drawing = { ...DRAWING, zones: [{ id: 'z', x: 0, y: -20, w: 420, h: 190, title: 'Orsenian Army', under: '13 units · 19 lost', side: 'hostile', tint: null }] };
+    const at = (made) => Number([...doc(made).querySelectorAll('text')].find((one) => one.textContent.includes('Orsenian Army')).getAttribute('y'));
+    expect(at(page({ drawing, forces: true }))).toBeGreaterThan(0);
+    expect(at(page({ drawing }))).toBeLessThan(-10);
+    expect(page({ drawing, forces: true }).svg).toContain('19 lost</tspan>');
+  });
+
+  it('writes the role of who leads whole or not at all', () => {
+    const led = (role) => page({ drawing: { ...DRAWING, cards: [card('u', 0, { kind: 'unit', w: 270, h: 90 })], edges: [] }, cards: new Map([['u', says('3rd Battalion', { type: 'organization', side: 'hostile', lead: { name: 'Oren Falk', label: 'Oren Falk', role, type: 'person', picture: null } })]]) }).svg;
+    expect(led('Major')).toContain('Oren Falk · Major');
+    const long = led('Acting deputy commander for the rear area');
+    expect(long).toContain('Oren Falk<');
+    expect(long).not.toContain('Acting');
+  });
+
+  it('writes what a unit lost in the colour of a loss', () => {
+    const made = page({ drawing: { ...DRAWING, cards: [card('u', 0, { kind: 'unit', w: 270, h: 90 })], edges: [] }, cards: new Map([['u', says('3rd Battalion', { type: 'organization', under: '36 seen · 10 lost', side: 'hostile' })]]) });
+    expect(made.svg).toContain(`<tspan fill="${PAINT.dark.danger}">10 lost</tspan>`);
+  });
+
   it('carries the Azimut mark, in the ink of its theme', () => {
     const { west, east } = MARK;
     for (const theme of ['dark', 'light']) {

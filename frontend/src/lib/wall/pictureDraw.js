@@ -8,7 +8,7 @@
 import { signatureMarkup } from '../brandMark.js';
 import { bidiIsolate } from '../bidi.js';
 import { escapeXml, PLATE_FONT, round } from '../plate.js';
-import { hueOf, initials } from './peopleFace.js';
+import { hueOf } from './peopleFace.js';
 import { blend, SIDE_COLOURS, SYMBOL_BOX, symbolMarkup, symbolPaint } from './symbols.js';
 
 /** The app's own tokens for each theme; `pictureDraw.test.js` holds them to `app.css`. */
@@ -136,7 +136,7 @@ export const touches = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y
  * part of the wall to draw, all of it without. `both(edge)` answers whether a tie reads the same
  * from either end. Answers `{ svg, width, height }`.
  */
-export function wallPage({ drawing, region = null, cards, theme = 'dark', title = '', lines = [], both = () => false, bare = false }) {
+export function wallPage({ drawing, region = null, cards, theme = 'dark', title = '', lines = [], both = () => false, forces = false, bare = false }) {
   const paint = PAINT[theme] ?? PAINT.dark;
   const sides = SIDE_COLOURS[theme] ?? SIDE_COLOURS.dark;
   const box = region ?? drawing.box ?? { x: 0, y: 0, w: LEAST, h: 200 };
@@ -165,6 +165,11 @@ export function wallPage({ drawing, region = null, cards, theme = 'dark', title 
     ...shown.map((card) => cardMarkup(card, cards.get(card.id) ?? {}, { paint, sides, theme, clip })),
     ...edges.filter((edge) => touches({ x: edge.lx - 100, y: edge.ly - 11, w: 200, h: 22 }, box)).map((edge) => labelMarkup(edge, paint)),
     ...zones.filter((zone) => zone.title).map((zone) => {
+      // a force is a heading inside its ground, a group on a free wall a label on its edge
+      if (forces) {
+        return text(cut(zone.title, zone.w - 36, 19, true), zone.x + 18, zone.y + 34, { size: 19, bold: true, fill: paint['text-1'] })
+          + (zone.under ? tally(zone.under, zone.x + 18, zone.y + 38, zone.w - 36, 12, paint, false) : '');
+      }
       const said = cut(zone.title, zone.w - 44, 11.5, true);
       const w = wordsWidth(said, 11.5, true) + 18;
       return rect(zone.x + 12, zone.y - 12, w, 23, { rx: 11.5, fill: paint['bg-1'], stroke: blend(paint['text-3'], paint['bg-1'], 0.6) })
@@ -242,14 +247,26 @@ function words(said, x, y, room, size, paint, { bold = false, most = 1, middle =
   return { svg, bottom: at + 2 };
 }
 
-/** The picture of a card in a box, or what stands for it: a symbol, the letters of a name. */
+/** The picture of a card in a box, or what stands for it: the letters of a name, the icon of a thing. */
 function face(card, x, y, w, h, { paint, clip }, circle = false) {
   const shape = circle ? `<circle${attrs({ cx: x + w / 2, cy: y + h / 2, r: Math.min(w, h) / 2 })}/>` : rect(x, y, w, h, { rx: 7 });
   if (card.picture) return `<image${attrs({ x, y, width: w, height: h, preserveAspectRatio: 'xMidYMid slice', 'clip-path': clip(shape), href: card.picture })}/>`;
   const tint = tintOf(card.label ?? card.name, paint[`graph-${card.family}`] ?? paint['graph-actor']);
-  const letters = card.name === null ? '' : initials(card.name);
+  const ground = shape.replace('/>', `${attrs({ fill: blend(tint, paint['bg-1'], 0.2) })}/>`);
+  if (card.icon) {
+    const scale = (Math.min(w, h) * 0.56) / 24;
+    return ground + path(card.icon, { fill: 'none', stroke: tint, 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', transform: `translate(${round(x + w / 2 - 12 * scale)} ${round(y + h / 2 - 12 * scale)}) scale(${round(scale)})` });
+  }
+  const letters = card.name === null ? '' : card.letters ?? '';
   const size = Math.min(w, h) * (letters.length > 2 ? 0.3 : 0.4);
-  return shape.replace('/>', `${attrs({ fill: blend(tint, paint['bg-1'], 0.2) })}/>`) + text(letters, x + w / 2, y + h / 2 + size * 0.36, { size, bold: true, fill: tint, anchor: 'middle' });
+  return ground + text(letters, x + w / 2, y + h / 2 + size * 0.36, { size, bold: true, fill: tint, anchor: 'middle' });
+}
+
+/** What a unit had, its losses in the colour of a loss: "36 seen · 10 lost". */
+function tally(said, x, y, room, size, paint, gone) {
+  const lost = !gone && said ? /^(.*?)(\d[\d ,.]* lost)$/.exec(said) : null;
+  if (!lost || wordsWidth(said, size) > room) return words(said, x, y, room, size, paint, { fill: gone ? paint.danger : undefined }).svg;
+  return text(said, x, y + size * 1.22, { size, fill: paint['text-2'] }).replace(escapeXml(lost[2]), `<tspan fill="${paint.danger}">${escapeXml(lost[2])}</tspan>`);
 }
 
 function cardMarkup(box, card, { paint, sides, theme, clip }) {
@@ -257,7 +274,7 @@ function cardMarkup(box, card, { paint, sides, theme, clip }) {
   if (card.free) return freeMarkup(box, card, paint);
   if (card.ghost) {
     return rect(x, y, w, h, { rx: Math.min(8, h / 2), fill: paint['bg-0'], stroke: blend(paint['text-1'], paint['bg-0'], 0.3), 'stroke-dasharray': '4 4' })
-      + text(cut(card.name, w - 12, 11), x + w / 2, y + h / 2 + 3.8, { size: 11, fill: paint['text-2'], anchor: 'middle' });
+      + text(cut(card.name, w - 8, 11), x + w / 2, y + h / 2 + 3.8, { size: 11, fill: paint['text-2'], anchor: 'middle' });
   }
   const shape = box.shape ?? (box.kind === 'unit' ? 'unit' : box.kind);
   const line = card.sure === false ? '5 4' : undefined;
@@ -296,14 +313,20 @@ function cardMarkup(box, card, { paint, sides, theme, clip }) {
       out.push(face(card, left, y + (h - size) / 2, size, size, draw, pill || shape === 'person'));
       left += size + 9;
     } else left += 7;
+    const lead = card.lead ?? null;
     const crest = unit && card.picture ? 28 : 0;
-    const room = x + w - left - 10 - (crest ? crest + 5 : 0);
+    const shot = lead?.picture ? h - 18 : 0;
+    const room = x + w - left - 10 - (crest ? crest + 5 : 0) - (shot ? shot * 0.86 + 5 : 0);
     const two = Boolean(card.under);
-    const most = h > 70 ? 2 : 1;
-    const high = wrap(card.name ?? '', room, 13, { bold: true, most }).length * 15.9 + (two ? 14 : 0);
+    const most = h > 70 && !lead ? 2 : 1;
+    const high = wrap(card.name ?? '', room, 13, { bold: true, most }).length * 15.9 + (two ? 14 : 0) + (lead ? 15 : 0);
     const name = words(card.name, left, y + (h - high) / 2 - 1, room, 13, paint, { bold: shape !== 'chip', most, strike: card.gone, fill: paint['text-1'] });
-    out.push(name.svg, words(card.under ?? '', left, name.bottom, room, 11, paint, { fill: card.gone ? paint.danger : undefined }).svg);
-    if (crest) out.push(face(card, x + w - crest - 8, y + (h - crest) / 2, crest, crest, draw));
+    // a role that has no room whole is left out: the name says who it is
+    const ranked = lead && [lead.name, lead.role].filter(Boolean).join(' · ');
+    const who = lead ? words(lead.name === null || wordsWidth(ranked, 11.5) <= room ? lead.name && ranked : lead.name, left, name.bottom, room, 11.5, paint) : name;
+    out.push(name.svg, lead ? who.svg : '', tally(card.under ?? '', left, who.bottom, room, 11, paint, card.gone));
+    if (shot) out.push(face(lead, x + w - shot * 0.86 - 9, y + 9, shot * 0.86, shot, draw));
+    if (crest) out.push(face(card, x + w - crest - 8 - (shot ? shot * 0.86 + 5 : 0), y + (h - crest) / 2, crest, crest, draw));
   }
   if (box.folded?.count) {
     const said = `${box.folded.count} under it${box.folded.lost ? ` · ${box.folded.lost} lost` : ''}`;
@@ -313,16 +336,20 @@ function cardMarkup(box, card, { paint, sides, theme, clip }) {
   return out.join('');
 }
 
+/** Where a theory stands, as its card says it: one that was dropped never leaves the wall as a live one. */
+const STANDS = { open: 'Theory', leading: 'Theory, the likeliest so far', dropped: 'Theory, dropped' };
+
 function freeMarkup({ x, y, w, h }, card, paint) {
   const theory = card.free === 'theory';
-  const ink = theory ? paint['text-1'] : NOTE.ink;
+  const dropped = theory && card.state === 'dropped';
+  const ink = dropped ? paint['text-3'] : theory ? paint['text-1'] : NOTE.ink;
   const size = theory ? 13.5 : 12.5;
   const lines = wrap(card.name, w - 28, size, { bold: theory, most: Math.max(1, Math.floor((h - (theory ? 34 : 20)) / 18)) });
   return rect(x, y, w, h, theory
-    ? { rx: 8, fill: blend(paint.accent, paint['bg-1'], 0.07), stroke: blend(paint.accent, paint['bg-1'], 0.7), 'stroke-width': 1.5 }
+    ? { rx: 8, fill: dropped ? paint['bg-1'] : blend(paint.accent, paint['bg-1'], 0.07), stroke: dropped ? paint['text-3'] : blend(paint.accent, paint['bg-1'], 0.7), 'stroke-width': 1.5 }
     : { rx: 2, fill: NOTE.paper })
-    + (theory ? text('Theory', x + 13, y + 19, { size: 10.5, bold: true, fill: paint.accent }) : '')
-    + lines.map((line, i) => text(line, x + 14, y + (theory ? 38 : 25) + i * 18, { size, bold: theory, fill: ink })).join('');
+    + (theory ? text(STANDS[card.state] ?? STANDS.open, x + 13, y + 19, { size: 10.5, bold: true, fill: dropped ? ink : paint.accent }) : '')
+    + lines.map((line, i) => text(line, x + 14, y + (theory ? 38 : 25) + i * 18, { size, bold: theory, fill: ink, strike: dropped })).join('');
 }
 
 // -- the legend ------------------------------------------------------------------------------

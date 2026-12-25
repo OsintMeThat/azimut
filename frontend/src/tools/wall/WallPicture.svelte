@@ -253,8 +253,10 @@
     min-width: 0;
     min-height: 0;
   }
+  /* the whole page in the room there is, until it is pressed */
   .sheet {
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
     padding: 14px;
@@ -264,10 +266,12 @@
     background: var(--bg-0);
   }
   .sheet.near {
+    display: block;
     overflow: auto;
   }
   .sheet button {
     display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     min-width: 0;
     min-height: 0;
@@ -277,10 +281,11 @@
     cursor: zoom-in;
   }
   .sheet.near button {
-    place-items: start;
+    display: block;
     cursor: zoom-out;
   }
   .sheet img {
+    width: auto;
     max-width: 100%;
     height: auto;
     max-height: 100%;

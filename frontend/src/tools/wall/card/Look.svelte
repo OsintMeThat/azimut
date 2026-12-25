@@ -20,6 +20,6 @@
 
 <style>
   /* the frame is drawn with room for the size above it: let out of its box, it lines up with the faces */
-  .look { display: grid; flex: none; place-items: center; width: var(--size); height: var(--size); }
+  .look { display: grid; flex: none; place-content: center; width: var(--size); height: var(--size); }
   .look :global(svg) { overflow: visible; }
 </style>

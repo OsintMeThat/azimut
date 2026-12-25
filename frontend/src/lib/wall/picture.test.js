@@ -32,7 +32,7 @@ describe('the wall as a picture', () => {
   it('says the day it was read at, on the page and in the name of the file', async () => {
     const page = await draw();
     expect(page.svg).toContain('People and links, on 3 Sep 2016');
-    expect(page.filename).toContain('3-Sep-2016');
+    expect(page.filename).toBe('Harbour ring 3 Sep 2016');
     expect(page.title).toBe('Harbour ring');
   });
 
@@ -43,12 +43,48 @@ describe('the wall as a picture', () => {
     expect(page.svg).toContain('Names hidden');
   });
 
+  it('shows who leads a unit of the order of battle, hidden with the names and the faces', async () => {
+    const wall = wallAt('2016-01-01');
+    wall.state.spec.view = 'orbat';
+    wall.state.scene = { ...SCENE, links: [{ id: 'l', type: 'leads', from: 'radko', to: 'bde', confidence: 2, nature: null, status: 'confirmed' }], statements: [] };
+    wall.facts = readFacts(wall.state.scene);
+    const drawing = { ...DRAWING, zones: [{ id: 'bde', x: 380, y: -80, w: 320, h: 260, title: 'Orsenian Army', side: 'hostile', tint: null }], cards: [at('bde', 400, { kind: 'unit', w: 280, h: 92, under: 'Radko Vescar' })], edges: [] };
+    read.mockClear();
+    const page = await wallPicture({ wall, drawing, read, known: new Map() });
+    expect(page.svg.match(/Radko Vescar/g)).toHaveLength(1);
+    expect(page.svg).toContain('Mechanized');
+    expect(page.svg).toContain('base64,FACE');
+    const hidden = await wallPicture({ wall, drawing, read, known: new Map(), names: false, faces: false });
+    expect(hidden.svg).not.toContain('Radko');
+    expect(read.mock.calls.map(([src, { blurred }]) => [src.includes('radko'), blurred]).filter(([lead]) => lead)).toEqual([[true, false], [true, true]]);
+  });
+
   it('blurs a face in the picture written, and leaves a crest', async () => {
     read.mockClear();
     const page = await draw({ faces: false });
     expect(read.mock.calls.map(([src, { blurred }]) => [src.includes('crest'), blurred]).sort()).toEqual([[false, true], [false, true], [true, false]]);
     expect(page.svg.match(/base64,BLUR/g)).toHaveLength(2);
     expect(page.svg.match(/base64,FACE/g)).toHaveLength(1);
+  });
+
+  it('stands a thing by its icon, somebody by their letters, and nobody known by a question', () => {
+    const wall = wallAt();
+    const bare = { attrs: {}, status: 'confirmed', picture: null };
+    wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, who: { id: 'who', type: 'person', label: 'Unknown person', ...bare }, van: { id: 'van', type: 'vehicle', label: 'White van', ...bare } } };
+    const cards = cardsOfDrawing(wall, { ...DRAWING, cards: [at('radko', 0), at('who', 200), at('van', 400)] });
+    expect([...cards.values()].map(({ letters, icon }) => [letters, Boolean(icon)])).toEqual([['RV', false], ['?', false], ['', true]]);
+  });
+
+  it('never shows a theory that was dropped as a live one', async () => {
+    const wall = wallAt();
+    const theory = (state) => {
+      wall.state.spec.people.free = [{ id: 'n1', kind: 'theory', text: 'It was the van', x: 0, y: 0, state }];
+      return wallPicture({ wall, drawing: DRAWING, read, known: new Map() });
+    };
+    expect((await theory()).svg).toMatch(/>Theory</);
+    const dropped = (await theory('dropped')).svg;
+    expect(dropped).toContain('Theory, dropped');
+    expect(dropped).toMatch(/line-through[^>]*>It was/);
   });
 
   it('says how a unit ended under its name, once it has', () => {
