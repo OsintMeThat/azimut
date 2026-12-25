@@ -1174,6 +1174,13 @@ wall's own (`lib/wall/spec.js`).
   coordinates.
 - **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
   it says so and can be kept as a new one. Undo covers the facts and the layout alike.
+- **A wall is left whole.** What was changed is saved first; a wall that cannot be saved stays open
+  with *Retry*, and the page or the case asks before it goes. An act of several steps stops at its
+  next one, says what it had filed, and its Undo takes that back.
+- **An Undo the server could not answer waits** for another try; one the case refuses is taken off
+  the list and said. A tie the case held already is never deleted by an Undo.
+- **A name entered in Find or add leaves the field at once**, so the next can be typed while the
+  first is filed.
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
   measured. Names, lines and rings are drawn larger the further off they are seen, in steps.
 
