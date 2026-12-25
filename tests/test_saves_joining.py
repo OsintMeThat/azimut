@@ -68,6 +68,22 @@ def test_what_the_other_side_saved_comes_in(pair):
 # -- both worked, and nothing is asked -------------------------------------------------------------
 
 
+def test_a_second_note_of_one_title_is_filed_the_same_in_both(pair):
+    """Its file takes the plain name once the first one is gone, which is no work of the other's."""
+    one, two = pair
+    first, other = one.note("Quay", "The first."), one.note("Quay", "The second.")
+    one.save()
+    two.get()
+    assert one.path(other).endswith("Quay-2.md")
+    one.drop(first)
+    one.edit(other, attrs={"notes": "seen twice"})
+    assert one.path(other).endswith("Quay.md")
+    one.save()
+    two.get()
+    alike(one.case, two.case)
+    assert not saving.unsaved(two.case, link.read(two.case))
+
+
 def test_two_people_at_different_things_are_asked_nothing(pair):
     one, two = pair
     # the same place in two fields, the same note in two passages

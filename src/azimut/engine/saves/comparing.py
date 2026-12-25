@@ -433,9 +433,11 @@ class _Joining:
             "folder",
             quiet=lambda _: True,
         )
-        for one in (here, there):
-            if (one["label"], _folder(one)) == (label, folder):
-                return Name(str(label), main_of(one))
+        so = [main_of(one) for one in (here, there) if (one["label"], _folder(one)) == (label, folder)]
+        if len(so) == 2:  # its file alone moved: the app numbers a second note of one title
+            return Name(str(label), meet.taken(ABSENT if was is None else main_of(was), *so))
+        if so:
+            return Name(str(label), so[0])
         source = there if label == there["label"] else here
         return Name(str(label), layout.note_rel(str(folder), PurePosixPath(main_of(source)).stem))
 

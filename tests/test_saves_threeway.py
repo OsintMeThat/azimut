@@ -350,6 +350,15 @@ def test_a_question_shows_or_counts_every_difference():
     assert seen.mark != ask(drawn, Clash("notes", "text", "noon", "dawn"), pictures=pictures).mark
 
 
+def test_a_note_whose_file_alone_moved_goes_where_it_went_whoever_presses():
+    """The app files a second note of one title as "Quay-2", and as "Quay" once the first is gone."""
+    blobs = Blobs()
+    was, now = (case_of(blobs, ("e_1", "note", "Quay", {"path": f"notes/{name}.md"})) for name in ("Quay-2", "Quay"))
+    for mine, theirs in ((was, now), (now, was)):
+        joined = comparing.join(was, mine, theirs, blobs, later="theirs")
+        assert main_of(joined.side.entities["e_1"]) == "notes/Quay.md" and not joined.choices
+
+
 def test_an_answer_kept_on_a_deletion_falls_when_the_thing_moves_on():
     blobs = Blobs()
     start = case_of(blobs, ("e_1", "place", "Quay", {}))
