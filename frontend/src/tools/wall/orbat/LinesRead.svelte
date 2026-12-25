@@ -1,7 +1,8 @@
 <script>
   /**
    * A pasted list as it was read, before anything is filed: each line under the one it goes under,
-   * with the sign of its size and kind, and which of them the case already holds.
+   * with the sign of its size and kind, and which of them the case already holds. An organization
+   * whose name says neither may be a company: it takes no military sign.
    */
   import Icon from '../../../components/Icon.svelte';
   import { typeIcon } from '../../../lib/entityTypes.svelte.js';
@@ -25,8 +26,8 @@
 
 <ul class="lines" aria-label="As it is read">
   {#each lines as { label, type, attrs }, i (i)}
-    <li style:--deep={Math.min(depths[i], 8)} aria-level={depths[i] + 1} title={type === 'organization' ? unitKind(attrs.arm, attrs.echelon) || 'No size or kind read off its name' : undefined}>
-      {#if type === 'organization'}<UnitSymbol side={side ?? 'unknown'} arm={attrs.arm ?? null} echelon={attrs.echelon ?? null} size={22} />{:else}<span class="kind"><Icon name={typeIcon(type)} size={13} /></span>{/if}
+    <li style:--deep={Math.min(depths[i], 8)} aria-level={depths[i] + 1} title={type === 'organization' ? unitKind(attrs?.arm, attrs?.echelon) || 'No size or kind read off its name' : undefined}>
+      {#if attrs?.arm || attrs?.echelon}<UnitSymbol side={side ?? 'unknown'} arm={attrs.arm ?? null} echelon={attrs.echelon ?? null} size={22} />{:else}<span class="kind"><Icon name={typeIcon(type)} size={13} /></span>{/if}
       <span class="name" dir="auto">{label}</span>
       {#if held[i]}<small>in the case</small>{/if}
     </li>

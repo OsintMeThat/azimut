@@ -11,12 +11,18 @@
   import Face from '../Face.svelte';
   import UnitSymbol from '../UnitSymbol.svelte';
 
-  let { card = null, all = null, side = null, loose = false, empty = false, picked = false, aimed = false, show, onpick, onside, onadd, onmenu } = $props();
+  let { card = null, all = null, side = null, loose = false, empty = false, /** How wide it is drawn. */ w = 0, picked = false, aimed = false, show, onpick, onside, onadd, onmenu } = $props();
+
+  /** A letter of the name, and what stands beside it at the head: the crest, the side, the menu. */
+  const LETTER = 9.2;
+  const TAKEN = 178;
 
   let button = $state();
   let open = $state(false);
   const named = $derived(SIDES.find((one) => one.id === side)?.label ?? 'Side');
   const sum = $derived(sumOf(loose ? null : all, show.kit));
+  /** Too long for one line beside its buttons, its name takes two. */
+  const long = $derived(Boolean(card) && card.name.length * LETTER > w - TAKEN);
   const under = $derived(show.lead && card?.leader ? card.leader.label : '');
 </script>
 
@@ -27,8 +33,8 @@
     {:else}
       <button type="button" class="who" aria-pressed={picked} oncontextmenu={onmenu} onclick={onpick}>
         <Face entity={card.entity} size={38} />
-        <span class="names">
-          <span class="name" class:gone={card.gone} dir="auto">{card.name}</span>
+        <span class="names" class:long>
+          <span class="name" class:gone={card.gone} dir="auto" title={long ? card.name : undefined}>{card.name}</span>
           <small dir="auto">{[card.ended, sum, under].filter(Boolean).join(' · ')}</small>
         </span>
       </button>
@@ -74,6 +80,16 @@
   h3, .name { margin: 0; overflow: hidden; font-size: 17px; font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
   h3 { font-size: 14px; }
   .name { max-width: calc(100% - 104px); }
+  .long .name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: 14.5px;
+    line-height: 1.14;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .who:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .name.gone { text-decoration: line-through; }
   small { overflow: hidden; color: var(--text-2); font-size: 12px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
@@ -83,5 +99,8 @@
   .more { padding: 0 5px; }
   .first { margin: 8px 16px; }
   :global(.far) .name { font-size: 24px; }
+  /* from afar its name alone is read, over the room of both lines */
+  :global(.far) .long .name { max-width: calc(100% - 84px); font-size: 20px; line-height: 1.06; }
+  :global(.far) .long small { display: none; }
   :global(.far) h3 { font-size: 20px; }
 </style>

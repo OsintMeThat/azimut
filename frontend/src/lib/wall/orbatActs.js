@@ -74,7 +74,7 @@ async function standsUnder(wall, id) {
   return held && { ...held, name: held.target ? facts.scene.entities[held.target]?.label ?? '' : '' };
 }
 
-const parentBy = (forest, { where, by }) => (where === 'under' ? by : forest.nodes.get(by)?.parent ?? null);
+const parentBy = (forest, { where, by }) => (where === 'under' ? by : forest?.nodes.get(by)?.parent ?? null);
 
 /**
  * What adding a unit of the case by another would take it from: `{ parent, from }`, `from` a name
@@ -91,17 +91,18 @@ export async function movesFrom(wall, forest, unit, { where, by }) {
 /**
  * Add a unit by another, `where` 'under' it, 'beside' it or 'over' it. Its tie carries no date:
  * the unit was simply not on the wall. One that stands elsewhere is moved instead (`movesFrom`,
- * `moveUnit`), since a move has a day. Answers its id.
+ * `moveUnit`), since a move has a day. `forest` may be null for a unit put under another, which
+ * a wall drawing no order of battle can do too. Answers its id.
  */
 export function addUnit(wall, forest, unit, { where, by }) {
-  const node = forest.nodes.get(by);
-  const near = { id: by, label: wall.nameOf(by) || node.label };
+  const node = forest?.nodes.get(by);
+  const near = { id: by, label: wall.nameOf(by) || node?.label || '' };
   if (where === 'over') return putOver(wall, node, near, unit);
   const parent = parentBy(forest, { where, by });
   if (!parent) return forest.forces.some((force) => force.id === by) ? addForce(wall, unit) : addLoose(wall, unit);
   return wall.together(`Added ${unit.label}`, async () => {
     const made = await filed(wall, unit);
-    const to = { id: parent, label: wall.nameOf(parent) || forest.nodes.get(parent).label };
+    const to = { id: parent, label: wall.nameOf(parent) || forest?.nodes.get(parent)?.label || '' };
     // new units come with what is under this one: the forces drawn from the cards are kept
     await forces(wall, `Added ${unit.label}`, (orbat) => { orbat.hidden = without(orbat.hidden, made.id); });
     if (!unit.id || (await standsUnder(wall, made.id))?.target !== parent) await join(wall, { states: 'part-of', id: made.id, other: to });
@@ -151,8 +152,8 @@ export const reorder = (wall, forest, parent, unit, next) =>
  * and the sources it had. `next` is the unit it stands before, undefined to leave the order alone.
  * `label` names a unit the wall does not hold yet.
  */
-export function moveUnit(wall, forest, unit, { to, when = null, mistake = false, next, label = wall.nameOf(unit) || forest.nodes.get(unit)?.label || 'a unit' }) {
-  const other = to ? { id: to, label: wall.nameOf(to) || forest.nodes.get(to)?.label || '' } : null;
+export function moveUnit(wall, forest, unit, { to, when = null, mistake = false, next, label = wall.nameOf(unit) || forest?.nodes.get(unit)?.label || 'a unit' }) {
+  const other = to ? { id: to, label: wall.nameOf(to) || forest?.nodes.get(to)?.label || '' } : null;
   return wall.together(other ? `Moved ${label} to ${other.label}` : `Took ${label} out of its command`, async () => {
     const tie = commandTie(wall, unit);
     if (!mistake) await join(wall, { states: 'part-of', id: unit, other, when });

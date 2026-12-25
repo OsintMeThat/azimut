@@ -85,8 +85,11 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await page.mouse.up();
   const since = page.getByRole('dialog', { name: 'Since when' });
   await expect(since.getByLabel('Since when')).toHaveValue('');
-  await since.getByLabel('Since when').fill('14/03/2026');
-  await since.getByRole('button', { name: 'Move it' }).click();
+  // the hand is already in the date: typed at once, a "/" is a "/" and not the wall's search
+  await expect(since.getByLabel('Since when')).toBeFocused();
+  await page.keyboard.type('14/03/2026');
+  await page.keyboard.press('Enter');
+  await expect(since).toHaveCount(0);
   await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
   expect(held.statements).toMatchObject([{ states: 'part-of', when: { start: '2026-03-14' } }]);
 
@@ -100,6 +103,16 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await expect(day).toHaveAttribute('aria-valuetext', '14 Mar 2026. 2nd Battalion is part of 12th Brigade');
   await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
 
+  // a year is read at its end, and the foot says the wall is not read today
+  await typed.fill('2025');
+  await expect(page.getByText('At the end of 2025')).toBeVisible();
+  await stands(page, '2nd Battalion', '41st Brigade', '12th Brigade');
+  const back = page.getByRole('region', { name: 'Days' }).getByRole('button', { name: 'Back to today' });
+  await back.click();
+  await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
+  await expect(back).toBeHidden();
+  await typed.fill('14/03/2026');
+
   // folded, saved, and the same after the page is opened again
   await card(page, '41st Brigade').hover();
   await page.getByRole('button', { name: 'Fold 41st Brigade' }).click();
@@ -107,13 +120,36 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await expect(page.getByRole('button', { name: 'Unfold 41st Brigade' })).toHaveText('1');
   await expect.poll(() => [Object.values(spec(held).orbat.folds), spec(held).day]).toEqual([[true], '2026-03-14']);
   await page.reload();
-  await page.getByRole('button', { name: 'Open Order of battle' }).click();
   await expect(card(page, '2nd Battalion')).toBeVisible();
   await expect(card(page, '1st Battalion')).toHaveCount(0);
   await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
   await expect(day).toHaveAttribute('aria-valuetext', /14 Mar 2026/);
   await page.getByRole('button', { name: 'Unfold 41st Brigade' }).click();
   await expect(card(page, '1st Battalion')).toBeVisible();
+});
+
+test('a brigade pasted with its indents is shown as it is read, filed in one go and taken back in one', async ({ page }) => {
+  const held = await install(page);
+  await page.getByRole('button', { name: /Order of battle/ }).click();
+  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toBeFocused();
+  await page.getByRole('searchbox', { name: 'Add a unit' }).evaluate((field, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    field.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: data }));
+  }, '41st Brigade\n\t1st Battalion\n\t\tA Company\n\t2nd Battalion\n\t\tA Company');
+  await expect(page.getByRole('list', { name: 'As it is read' }).getByRole('listitem')).toHaveText(['41st Brigade', '1st Battalion', 'A Company', '2nd Battalion', 'A Company']);
+  expect(held.entities.size).toBe(0);
+  await expect(page.getByRole('button', { name: 'Add 5 units' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(card(page, 'A Company')).toHaveCount(2);
+  await expect(page.getByRole('region', { name: '41st Brigade' })).toBeVisible();
+  const [battalion, company] = [await box(page, '1st Battalion'), await card(page, 'A Company').first().boundingBox()];
+  expect(company.y).toBeGreaterThan(battalion.y);
+  expect(held.links.filter((link) => link.type === 'part-of')).toHaveLength(4);
+
+  await page.locator('[data-card]').first().focus();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByText('Which force is this about?')).toBeVisible();
 });
 
 test('a family of three generations is built from one name, and folded from the keyboard', async ({ page }) => {
@@ -144,7 +180,6 @@ test('a family of three generations is built from one name, and folded from the 
   await expect(page.locator('[data-card]:focus')).toContainText(/Josse|Hedda/);
   await expect.poll(() => Object.values(spec(held)?.family.folds ?? {})).toEqual([true]);
   await page.reload();
-  await page.getByRole('button', { name: 'Open Family tree' }).click();
   await expect(card(page, 'Tilda Falk')).toBeVisible();
   await expect(card(page, 'Ilse Falk')).toHaveCount(0);
 });

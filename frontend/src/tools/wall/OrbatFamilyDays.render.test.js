@@ -3,7 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The case as the wall's routes answer for it: the whole of it is the scene. */
-const held = {};
+const held = { catalog: [] };
 let count = 0;
 const answer = async (method, path, body) => {
   held.calls.push([method, path.replace('/api/cases/c1', ''), body]);
@@ -22,7 +22,8 @@ const answer = async (method, path, body) => {
   }
   if (method === 'patch') return Object.assign(held.scene.links.find((link) => path.endsWith(link.id)) ?? {}, body);
   if (path.endsWith('/walls/North')) return held.saved;
-  if (path.includes('/catalog/entities')) return { items: [] };
+  if (path.includes('/catalog/entities')) return { items: held.catalog };
+  if (method === 'del') return { trash: 'g1' };
   return path.includes('-types') ? [] : {};
 };
 vi.mock('../../lib/api.js', () => ({ api: Object.fromEntries(['get', 'post', 'patch', 'put', 'del'].map((method) => [method, (path, body) => answer(method, path, body)])), ApiError: Error }));
@@ -61,10 +62,16 @@ const cards = () => [...document.querySelectorAll('[data-card]')].map((card) => 
 const card = (name) => [...document.querySelectorAll('[data-card]')].find((one) => one.getAttribute('aria-label').startsWith(name));
 const button = (name) => [...document.querySelectorAll('button')].find((one) => (one.getAttribute('aria-label') ?? one.textContent.trim()) === name);
 const wrote = (path) => held.calls.filter(([method, at]) => method === 'post' && at === path).map(([, , body]) => body);
+/** What a press outside every box does to them. */
+const elsewhere = () => window.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+const paste = (field, text) => field.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: (kind) => (kind === 'text/plain' ? text : '') } }));
+const menuOn = (name) => card(name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+const items = () => [...document.querySelectorAll('[role="menuitem"]')];
 const type = (field, text) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); };
 
 beforeEach(() => {
   held.calls = [];
+  held.catalog = [];
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
 });
@@ -159,6 +166,167 @@ describe('the order of battle', () => {
     expect(wall.state.spec.orbat.folds).toEqual({ b41: true });
   });
 
+  it('reads a list pasted in the first box, shows it, and files it as one step of Undo', async () => {
+    const sample = army();
+    sample.scene.links = [];
+    await show(sample, [Orbat], emptySpec('orbat'));
+    paste(document.querySelector('.start input'), 'Kolm Guard\n  1st Assault Brigade\n    A Company\n  2nd Assault Brigade');
+    await settle();
+    expect([...document.querySelectorAll('.lines li')].map((line) => [line.getAttribute('aria-level'), line.textContent.trim()])).toEqual([['1', 'Kolm Guard'], ['2', '1st Assault Brigade'], ['3', 'A Company'], ['2', '2nd Assault Brigade']]);
+    // a name with no size or kind in it may be a company's: it takes no military sign
+    expect([...document.querySelectorAll('.lines li')].map((line) => Boolean(line.querySelector('.kind')))).toEqual([true, false, false, false]);
+    expect(wrote('/entities')).toEqual([]);
+    // Enter files what is shown
+    expect(document.activeElement).toBe(button('Add 4 units'));
+    // corrected first, it is read again
+    button('Change it').click();
+    await settle();
+    expect(document.activeElement.tagName).toBe('TEXTAREA');
+    type(document.activeElement, 'Kolm Guard\n  1st Assault Brigade\n    A Company');
+    await settle();
+    button('Read it again').click();
+    await settle();
+    button('Add 3 units').click();
+    await settle();
+    await settle();
+    expect(wrote('/entities').map((body) => body.label)).toEqual(['Kolm Guard', '1st Assault Brigade', 'A Company']);
+    expect(wrote('/links')).toHaveLength(2);
+    expect(wall.state.undos).toHaveLength(1);
+    expect(cards()).toEqual(['1st Assault Brigade, brigade', 'A Company, company']);
+  });
+
+  it('files a list from the bar, and takes what the case has for what it is', async () => {
+    const sample = army();
+    held.catalog = Object.values(sample.scene.entities);
+    await show(sample, [Orbat]);
+    await canvas.list([{ label: '41st Brigade', type: 'organization', attrs: {}, under: null }, { label: '2nd Battalion', type: 'organization', attrs: {}, under: 0 }, { label: '3rd Battalion', type: 'organization', attrs: { echelon: 'battalion' }, under: 0 }]);
+    await settle();
+    expect(wrote('/entities').map((body) => body.label)).toEqual(['3rd Battalion']);
+    expect(wrote('/links')).toMatchObject([{ to_id: 'b41' }]);
+    expect(card('3rd Battalion')).toBeTruthy();
+    expect(canvas.tools.map((tool) => tool.words)).toEqual(['Unfold all', 'Fold all']);
+  });
+
+  it('keeps what is typed in its box through a press elsewhere, and shuts an empty one', async () => {
+    await show(army(), [Orbat]);
+    button('Add a unit under it: 12th Brigade').click();
+    await settle();
+    const field = document.querySelector('.float-menu input');
+    expect(document.activeElement).toBe(field);
+    type(field, '9th Batt');
+    await settle();
+    elsewhere();
+    await settle();
+    expect(document.querySelector('.float-menu input').value).toBe('9th Batt');
+    type(field, '');
+    await settle();
+    elsewhere();
+    await settle();
+    expect(document.querySelector('.float-menu')).toBe(null);
+  });
+
+  it('takes a small unit of another command for another one, and asks of a larger', async () => {
+    const sample = army();
+    held.catalog = Object.values(sample.scene.entities);
+    sample.spec.day = '2026-02-01';
+    await show(sample, [Orbat]);
+    button('Add a unit under it: 12th Brigade').click();
+    await settle();
+    const enter = async (text) => {
+      const field = document.querySelector('.float-menu input');
+      type(field, text);
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await settle();
+    };
+    await enter('2nd Battalion');
+    expect(wrote('/entities')).toMatchObject([{ label: '2nd Battalion', attrs: { echelon: 'battalion' } }]);
+    expect(wrote('/links')).toMatchObject([{ to_id: 'b12' }]);
+    await enter('41st brigade');
+    expect(document.querySelector('.move').textContent).toContain('The case has it under Orsenian Army.');
+    expect(document.activeElement).toBe(document.querySelector('.move input'));
+    expect(wrote('/entities')).toHaveLength(1);
+    button('Another 41st brigade').click();
+    await settle();
+    expect(wrote('/entities')).toMatchObject([{}, { label: '41st brigade', attrs: { echelon: 'brigade' } }]);
+    // the box waits for the next name
+    await enter('9th Battalion');
+    expect(wrote('/entities')).toHaveLength(3);
+  });
+
+  it('says before Enter whether it takes the one of the case or files a new one', async () => {
+    const sample = army();
+    held.catalog = Object.values(sample.scene.entities);
+    await show(sample, [Orbat]);
+    button('Add a unit under it: 12th Brigade').click();
+    await settle();
+    const said = async (text) => {
+      type(document.querySelector('.float-menu input'), text);
+      await new Promise((resolve) => setTimeout(resolve, 230));
+      await settle();
+      const box = document.querySelector('.float-menu');
+      return [box.textContent.includes('Enter takes the one the case has.'), Boolean(box.querySelector('.new .key'))];
+    };
+    expect(await said('41st Brigade')).toEqual([true, false]);
+    expect(await said('2nd Battalion')).toEqual([false, true]);
+    expect(await said('77th Brigade')).toEqual([false, true]);
+  });
+
+  it('moves a unit by a day typed as its box opens, and Enter', async () => {
+    await show(army(), [Orbat]);
+    menuOn('2nd Battalion');
+    await settle();
+    items().find((one) => one.textContent.includes('Take out of 41st Brigade')).click();
+    await settle();
+    const field = document.querySelector('.move input');
+    expect(document.activeElement).toBe(field);
+    type(field, '02/06/2026');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    expect(wrote('/timeline/claims')).toMatchObject([{ states: 'part-of', about: ['n2'], joins: [], when: '2026-06-02' }]);
+    expect(document.querySelector('.move')).toBe(null);
+    expect(document.activeElement).toBe(card('2nd Battalion'));
+  });
+
+  it('ends the menu of a unit with the two ways of taking it away, and asks before the case loses it', async () => {
+    await show(army(), [Orbat]);
+    menuOn('2nd Battalion');
+    await settle();
+    expect(items().slice(-2).map((one) => one.querySelector('span')?.textContent ?? one.textContent)).toEqual([expect.stringContaining('Take off this wall'), expect.stringContaining('Delete from the case')]);
+    items().at(-1).click();
+    await settle();
+    expect(held.calls.filter(([method]) => method === 'del')).toEqual([]);
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('Delete “2nd Battalion”?');
+    [...document.querySelectorAll('[role="alertdialog"] button')].find((one) => one.textContent.trim() === 'Delete').click();
+    await settle();
+    expect(held.calls.filter(([method]) => method === 'del').map(([, path]) => path)).toEqual(['/entities/n2']);
+    expect(wall.undoLabel).toBe('Deleted 2nd Battalion');
+  });
+
+  it('gives a force the two lines its name needs beside its buttons', async () => {
+    const sample = orbatCase({ long: [null, null, '41st Mechanized Brigade of the North'], short: [null, null, 'Guard'], n1: ['long', 'battalion', '1st Battalion'] });
+    await show(sample, [Orbat]);
+    const names = Object.fromEntries([...document.querySelectorAll('.names')].map((one) => [one.querySelector('.name').textContent, one.classList.contains('long')]));
+    expect(names).toEqual({ '41st Mechanized Brigade of the North': true, Guard: false });
+  });
+
+  it('opens at a size its names can be read at, on the first force, the whole a press away', async () => {
+    const units = {};
+    for (let force = 0; force < 10; force += 1) {
+      units[`f${force}`] = [null, null, `Force ${force}`];
+      for (let i = 0; i < 6; i += 1) units[`b${force}${i}`] = [`f${force}`, 'brigade', `${force}${i}th Brigade`];
+    }
+    await show(orbatCase(units), [Orbat]);
+    const size = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector('.world').style.transform)[1]);
+    expect(13.5 * size()).toBeGreaterThan(11);
+    expect(card('00th Brigade')).toBeTruthy();
+    expect(card('95th Brigade')).toBeUndefined();
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true });
+    canvas.fit();
+    await settle();
+    expect(size()).toBeLessThan(0.82);
+    expect(card('95th Brigade')).toBeTruthy();
+  });
+
   it('asks since when a unit is taken out of its command, with no day filled in on today', async () => {
     await show(army(), [Orbat]);
     card('2nd Battalion').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
@@ -234,6 +402,24 @@ describe('the family tree', () => {
   });
 });
 
+describe('a family typed or pasted', () => {
+  it('reads who is indented as a child of the line above, and ends its menu as a unit’s does', async () => {
+    const sample = orbatCase({}, []);
+    await show(sample, [Family], emptySpec('family'));
+    paste(document.querySelector('.start input'), 'Josse Falk\n\tEdric Falk\n\tTilda Falk');
+    await settle();
+    expect(document.querySelector('.how').textContent).toContain('is a child of the line above it');
+    button('Add 3 people').click();
+    await settle();
+    await settle();
+    expect(wrote('/links').map((body) => body.type)).toEqual(['parent-of', 'parent-of']);
+    expect(cards().sort()).toEqual(['Edric Falk', 'Josse Falk', 'Tilda Falk']);
+    menuOn('Tilda Falk');
+    await settle();
+    expect(items().slice(-2).map((one) => one.textContent)).toEqual([expect.stringContaining('Take off this wall'), expect.stringContaining('Delete from the case')]);
+  });
+});
+
 describe('the bar of days', () => {
   const day = () => document.querySelector('[role="slider"]');
   it('stays away while nothing is dated', async () => {
@@ -254,9 +440,40 @@ describe('the bar of days', () => {
     await settle();
     expect(wall.state.spec.day).toBe('2026-03-13');
     expect(document.querySelector('.said').textContent).toContain('20 Feb 2026');
-    button('Today').click();
+    expect(document.querySelector('.days').className).toContain('then');
+    button('Back to today').click();
     await settle();
     expect(wall.state.spec.day).toBe(null);
+    expect(document.querySelector('.days').className).not.toContain('then');
+    expect(button('Back to today').disabled).toBe(true);
+  });
+
+  it('reads a year or a month typed at its end, and says so', async () => {
+    await show(army(), [WallDays]);
+    const field = document.querySelector('.when input');
+    const said = () => document.querySelector('.when small').textContent;
+    for (const [text, day, words] of [['2016', '2016-12-31', 'At the end of 2016'], ['Mar 2016', '2016-03-31', 'At the end of Mar 2016'], ['14/03/2016', '2016-03-14', 'No change that day']]) {
+      type(field, text);
+      await settle();
+      expect([wall.state.spec.day, said(), field.value]).toEqual([day, words, text]);
+    }
+    // this year is not over: it is read today
+    type(field, `${new Date().getFullYear()}`);
+    await settle();
+    expect([wall.state.spec.day, said()]).toEqual([null, 'Today']);
+    type(field, 'soon');
+    await settle();
+    expect(document.querySelector('.when [aria-invalid="true"]')).toBeTruthy();
+  });
+
+  it('says the day of a reading with nothing dated in it, and the way back', async () => {
+    const sample = orbatCase(UNITS);
+    sample.spec.day = '2016-12-31';
+    await show(sample, [WallDays]);
+    expect(document.querySelector('.said').textContent).toContain('Nothing dated here');
+    button('Back to today').click();
+    await settle();
+    expect(document.querySelector('.days')).toBe(null);
   });
 
   it('picks the statement a change comes from', async () => {

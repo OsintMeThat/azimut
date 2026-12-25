@@ -65,6 +65,12 @@ describe('adding units', () => {
     expect(wall.state.undos).toHaveLength(2);
   });
 
+  it('hangs one under another with no order of battle drawn', async () => {
+    const under = await addUnit(wall, null, { label: '9th Battalion' }, { where: 'under', by: 'b41' });
+    expect(wrote('post', '/links')).toEqual([{ from_id: under, to_id: 'b41', type: 'part-of' }]);
+    expect(await movesFrom(wall, null, { id: 'bn3', label: '3rd Battalion' }, { where: 'under', by: 'b12' })).toMatchObject({ parent: 'b12' });
+  });
+
   it('tells what a unit of the case would be taken from, whether the wall holds it or not', async () => {
     const bn3 = { id: 'bn3', label: '3rd Battalion' };
     expect(await movesFrom(wall, forest(), bn3, { where: 'under', by: 'b12' })).toEqual({ parent: 'b12', from: wall.nameOf('b41') });

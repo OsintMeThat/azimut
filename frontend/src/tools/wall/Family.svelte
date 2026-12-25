@@ -16,6 +16,7 @@
   import { placesAt } from '../../lib/wall/day.js';
   import { familyAt, kinOffers, planFamily, readKin } from '../../lib/wall/family.js';
   import { addFamily, addKin, leaveFamily } from '../../lib/wall/familyActs.js';
+  import { addPeople, heldLines } from '../../lib/wall/orbatLines.js';
   import { readFamily, yearsOf } from '../../lib/wall/familyTree.js';
   import { dropProposal, keepProposal, setFold, setFolds } from '../../lib/wall/orbatActs.js';
   import { above, foldOrder, roomOf } from '../../lib/wall/orbatFold.js';
@@ -23,6 +24,7 @@
   import { familyShown, kinOf } from '../../lib/wall/seeds.js';
   import KinCard from './family/KinCard.svelte';
   import AddCard from './orbat/AddCard.svelte';
+  import DeleteOne from './orbat/DeleteOne.svelte';
   import StartTree from './orbat/StartTree.svelte';
   import TreeCanvas from './orbat/TreeCanvas.svelte';
 
@@ -138,9 +140,21 @@
     await reveal(id);
     if (!adding) sheet?.regain(id);
   }
+  /** People pasted as a list (`linesIn`'s lines), each a child of the one it stands under. */
+  const lists = {
+    held: (lines) => heldLines(wall, lines, { type: 'person' }),
+    add: async (lines, held, onstep) => {
+      const ids = await addPeople(wall, lines, held, { onstep });
+      await tick();
+      sheet?.open(ids);
+    },
+  };
+  /** A name typed in the box, which a press elsewhere does not throw away. */
+  let dirty = $state(false);
   function shut() {
     const id = adding?.by;
     adding = null;
+    dirty = false;
     sheet?.regain(id);
   }
 
@@ -148,6 +162,8 @@
 
   let menu = $state.raw(null);
   let answering = $state.raw(null);
+  /** `{ id, name }`: somebody to delete from the case, once asked. */
+  let deleting = $state.raw(null);
 
   function openMenu(event, id) {
     event.preventDefault();
@@ -165,9 +181,10 @@
         { label: 'Add a brother or sister', icon: 'plus', run: () => ask('sibling', id, where) },
         holds(id) && 'sep',
         holds(id) && { label: isFolded(id) ? 'Unfold their children' : 'Fold their children', icon: isFolded(id) ? 'chevronDown' : 'chevronUp', keys: 'Space', run: () => fold(id, !isFolded(id)) },
+        'sep',
         // the last family would come back by itself from the cards of the wall
-        (others.length > 0 || !kinOf(facts, wall.state.spec).length) && 'sep',
-        (others.length > 0 || !kinOf(facts, wall.state.spec).length) && { label: 'Take this family off the wall', icon: 'eyeOff', title: 'The case keeps them', run: () => { wall.pick(null); void leaveFamily(wall, id, own); } },
+        (others.length > 0 || !kinOf(facts, wall.state.spec).length) && { label: 'Take off this wall', icon: 'eyeOff', title: 'With their family. The case keeps them', run: () => { wall.pick(null); void leaveFamily(wall, id, own); } },
+        { label: 'Delete from the case', icon: 'trash', danger: true, run: () => (deleting = { id, name: nameOf(id) }) },
       ].filter(Boolean),
     };
   }
@@ -242,11 +259,12 @@
   }
 
   const TOOLS = $derived([
-    { id: 'unfold', icon: 'chevronDown', title: 'Unfold all', disabled: !plan.folded.size, run: () => foldAll(false) },
-    { id: 'fold', icon: 'chevronUp', title: 'Fold all', disabled: !foldable.some((id) => !plan.folded.has(id)), run: () => foldAll(true) },
+    { id: 'unfold', icon: 'chevronDown', title: 'Unfold all', words: 'Unfold all', disabled: !plan.folded.size, run: () => foldAll(false) },
+    { id: 'fold', icon: 'chevronUp', title: 'Fold all', words: 'Fold all', disabled: !foldable.some((id) => !plan.folded.has(id)), run: () => foldAll(true) },
   ]);
   untrack(() => oncanvas({
     reveal, add: bring,
+    list: async (lines) => lists.add(lines, await lists.held(lines)),
     fit: (ids = null) => sheet?.fit(ids),
     zoom: (factor) => sheet?.zoom(factor),
     visible: () => sheet?.camera.visible(),
@@ -284,8 +302,8 @@
 
 <TreeCanvas bind:this={sheet} {wall} part="family" label="Family tree" {boxes} {lines} whole={room ? plan.box : null} first={spec.family.roots[0] ?? null} {lit} {card} {line} {onkey} onground={() => wall.pick(null)}>
   {#if bare}
-    <StartTree title="Whose family is this?" words="Pick somebody of the case, with their parents, partners and children, or type a new name.">
-      <AddCard caseId={wall.state.caseId} type="person" fresh={[wall.state.scene, wall.state.redos]} onadd={async (person) => { await addFamily(wall, person); }} />
+    <StartTree title="Whose family is this?" words="Pick somebody of the case, with their parents, partners and children, type a new name, or paste a list: what is indented is a child of the line above it.">
+      <AddCard caseId={wall.state.caseId} type="person" fresh={[wall.state.scene, wall.state.redos]} {lists} onadd={async (person) => { await addFamily(wall, person); }} />
     </StartTree>
   {/if}
 </TreeCanvas>
@@ -293,8 +311,8 @@
 <ContextMenu {menu} onclose={() => (menu = null)} />
 
 {#if adding}
-  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column onclose={shut}>
-    <AddCard caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} onadd={add} onclose={shut}>
+  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column stays={dirty} onclose={shut}>
+    <AddCard caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} bind:dirty onadd={add} onclose={shut}>
       {#if adding.mates?.length}
         <div class="mates" role="radiogroup" aria-label="With whom">
           {#each [...adding.mates, { id: null }] as one (one.id)}
@@ -304,6 +322,9 @@
       {/if}
     </AddCard>
   </FloatingMenu>
+{/if}
+{#if deleting}
+  <DeleteOne {wall} {...deleting} onclose={() => { const { id } = deleting; deleting = null; sheet?.regain(id); }} />
 {/if}
 {#if answering && offers.get(answering.id)?.length}
   <FloatingMenu anchor={answering.anchor} width={300} role="dialog" label="Proposed for {nameOf(answering.id)}" onclose={() => (answering = null)}>

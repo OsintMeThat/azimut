@@ -4,11 +4,13 @@
    *
    * A wall read on a past day offers that day; on today the field stays empty, with the likely
    * days a press away, since a day filled in goes unread. A mistake corrects the tie itself, which
-   * keeps the dates and the sources it had.
+   * keeps the dates and the sources it had. The keyboard is in the date as the box opens: a day
+   * typed and Enter move the unit.
    */
   import DateField from '../../../components/DateField.svelte';
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { dayRead } from '../../../lib/wall/cardFacts.js';
+  import { holdsKeys } from '../../../lib/wall/keys.js';
   import LikelyDays from '../card/LikelyDays.svelte';
 
   let {
@@ -19,7 +21,11 @@
     dated = false,
     /** Whether the tie it leaves is on this wall, and can be corrected from it. */
     here = true,
+    /** Whether a date was typed and not used yet. */
+    dirty = $bindable(false),
     onmove,
+    /** The unit it was taken for by its name is another one: null when that cannot be. */
+    onanother = null,
     onclose,
   } = $props();
 
@@ -49,22 +55,25 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="move" onkeydown={(event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && readable) setTimeout(() => move({ when: when || null })); }}>
+<div class="move" use:holdsKeys onkeydown={(event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && readable) setTimeout(() => move({ when: when || null })); }}>
   <p>
     {#if to}<b dir="auto">{unit}</b> under <b dir="auto">{to}</b>{:else}<b dir="auto">{unit}</b> leaves <b dir="auto">{from}</b>{/if}
   </p>
-  <div class="since"><span>Since</span><DateField value={when} calendar reading={false} label="Since when" placeholder={needed ? 'dd/mm/yyyy' : 'not known'} onchange={(next) => { when = next; error = ''; }} /></div>
+  {#if from && !here}<p class="now">The case has it under <bdi>{from}</bdi>.</p>{/if}
+  <div class="since"><span>Since</span><DateField value={when} calendar reading={false} label="Since when" placeholder={needed ? 'dd/mm/yyyy' : 'not known'} onchange={(next) => { when = next; dirty = Boolean(next); error = ''; }} /></div>
   <LikelyDays {wall} value={when} onpick={(day) => { when = day; error = ''; }} />
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
     <button type="button" class="btn btn-sm btn-primary" disabled={busy || !readable} onclick={() => move({ when: when || null })}>{to ? 'Move it' : 'Take it out'}</button>
     {#if from && here}<button type="button" class="btn btn-sm" disabled={busy} title="Corrects the tie, with no date. It keeps its sources" onclick={() => move({ mistake: true })}>It was never under {from}</button>{/if}
+    {#if onanother}<button type="button" class="btn btn-sm" disabled={busy} title="It has the same name and is not the same unit" onclick={() => onanother().catch((e) => (error = e.message))}>Another {unit}</button>{/if}
   </div>
 </div>
 
 <style>
   .move { display: grid; gap: 9px; padding: 8px; font-size: var(--fs-sm); }
   p { margin: 0; overflow-wrap: anywhere; }
+  .now { margin-top: -5px; color: var(--text-2); font-size: var(--fs-xs); }
   .since { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
   .since span { padding-top: 5px; color: var(--text-2); font-size: var(--fs-xs); }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }

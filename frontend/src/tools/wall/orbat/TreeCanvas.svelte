@@ -9,6 +9,7 @@
    */
   import { onMount, tick, untrack } from 'svelte';
   import { around, createCamera, touch } from '../../../lib/wall/camera.svelte.js';
+  import { openingOf } from '../../../lib/wall/opening.js';
   import { createMotion } from '../../../lib/wall/orbatMotion.js';
   import { pathOf } from '../../../lib/wall/orbatLayout.js';
   import { nextCard } from '../../../lib/wall/peopleCards.js';
@@ -26,6 +27,8 @@
     whole = null,
     /** The card the keyboard is on when nothing is picked. */
     first = null,
+    /** The box it opens on when the whole is too large to be read. */
+    start = first,
     card,
     zone,
     line,
@@ -121,7 +124,7 @@
 
   let placed = false;
   let touched = false;
-  /** Opened with no place kept, it goes on showing the whole while the case is still coming in. */
+  /** Opened with no place kept, it goes on finding its place while the case is still coming in. */
   let settling = 0;
   const COMING = 2000;
   $effect(() => {
@@ -129,10 +132,11 @@
     untrack(() => {
       if (!placed) {
         placed = true;
-        if (look.restore(wall.state.spec.camera?.[part])) return;
+        // a place kept from when the wall held other cards may show none of these
+        if (look.restore(wall.state.spec.camera?.[part]) && boxes.some((box) => isCard(box) && touch(box, look.visible()))) return;
         settling = performance.now();
       }
-      if (performance.now() - settling < COMING) fit(null, { now: true, least: 0.4 });
+      if (performance.now() - settling < COMING) open([start]);
       else settling = 0;
     });
   });
@@ -151,6 +155,11 @@
   /** See the whole of it, or some cards. */
   export function fit(ids = null, options = {}) {
     look.fit(ids ? around(boxesOf(ids), 12) : whole, null, options);
+  }
+  /** See some of it at the size it is read at, or the whole when that can be read. */
+  export function open(ids) {
+    const { width, height } = look;
+    if (whole && width && height) look.restore(openingOf({ whole, on: around(boxesOf(ids), 12) ?? whole, size: { width, height }, covered: look.covered() }));
   }
   /** Bring cards in view, closer when they could not be read from where one stands. */
   export function reveal(ids, options = {}) {
