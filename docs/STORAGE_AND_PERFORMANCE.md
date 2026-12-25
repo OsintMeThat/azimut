@@ -637,6 +637,7 @@ next.json         # the same for a save on its way, until it is known to be in i
 records/          # the records read so far, still sealed
 hashes.json       # each file's hash, by path, size and time
 sent.json         # what an interrupted save had sent, so the next one sends the rest
+stamp             # changed each time a save is brought into the case, for the pages that read it before
 work/             # files on their way, emptied at each run
 join/             # what another person's save brings, fetched and checked, until it is in the case
 ```
@@ -675,8 +676,15 @@ Nothing is swapped, since on Windows a video being watched would hold the folder
 2. `join/apply/plan.json` is written last. A cut before it leaves the case as it was.
 3. The files that change are renamed aside and the new ones into place, then every row goes in one
    transaction, which is what makes the case the joined one. A file held by another program puts
-   back what had moved and says which.
+   back what had moved and says which. When one cannot even be put back, the plan stays and the next
+   opening finishes it.
 4. The case stands on the other save, and on its own last one until the result is saved.
+
+An editor sends a whole note or a whole composition, so a page that read the case before would
+write its old copy over what came in. The case therefore has a stamp, which every write of a page
+names (`X-Azimut-Case-Stamp`); one from before is refused with 412 and the page reads the case
+again (`engine/saves/gate.py`, `server.CaseGate`, `lib/caseStamp.js`). While the case is written,
+the writes under way finish first and the others wait.
 
 A cut after the plan is finished by the next `Case.open`, or by the next start. The Trash, the
 jobs, what undoes a merge and `exports/` are never looked at.

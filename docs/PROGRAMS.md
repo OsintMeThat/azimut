@@ -315,10 +315,12 @@ place, listing, opening or following a case's saves, the password, and every rou
 program here too.
 
 It may read where a case stands: `GET /api/cases/{case_id}/online` answers what is left to save, the
-last save, and the place by its kind and name alone, and for a program never reaches the network.
+last save, and the place by its kind and its service alone (*Google Drive*, *GitHub*, *a folder*), and
+for a program never reaches the network nor says what went wrong with the place.
 It may stop a run (`POST .../online/cancel`).
 
-Another person's work can change any part of a case at once. `changed` is published when it is in,
+Another person's work can change any part of a case at once, and a write sent while it comes in waits
+for it, a few seconds at most as a rule. `changed` is published when it is in,
 and a record both had changed takes a `revision` past the two, so a program that read before it
 gets the usual 409 and reads again.
 

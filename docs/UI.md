@@ -1657,7 +1657,9 @@ so closing the panel or reloading the page stops nothing, and it is followed aga
 
 *Get it* and *Put together* write in the case, so unsaved work in an open tool is asked about first, as
 when changing case (`CaseChangeGuard`, `askBeforeReplacing`), and the case is then read again as opening
-it does (`reopenCase`). An older save has **Open beside**, a case of its own that follows nothing.
+it does (`reopenCase`). The tools rest, dimmed, while *Get it* goes. Another window on the same case reads
+it again too, asking first about its own unsaved work; kept, that work can be copied and no longer saved.
+An older save has **Open beside**, a case of its own that follows nothing.
 
 **Options**, at the foot, holds what is seldom touched (`SaveOptions.svelte`): another password for the
 next saves, which shuts nobody out since the case's key stays the same; where its saves are, and saying
@@ -1724,6 +1726,9 @@ One or two questions stand together. From three on, a list on the left holds the
 answer each was given, one is asked at a time (*2 of 9*), an answer moves to the next one still
 open, and **All mine** or **All Heron's** answers the rest at once. `1` takes yours, `2` theirs,
 `3` both, and the up and down arrows walk the list.
+
+Where an answer decides more than the question shows, the passages of a note after the first, a line
+under it says how many.
 
 **Put together** stays off until every question has its answer. *Later*, Escape or another
 tool of the rail leaves the view and changes nothing; the answers are kept until the page is
