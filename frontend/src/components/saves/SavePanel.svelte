@@ -150,7 +150,7 @@
 {#snippet to()}
   <span class="to">To
     {#if view === 'first'}
-      <button class="quiet" title="Save somewhere else than {place?.where}" onclick={() => go('place')}>{place?.name}</button>
+      <button class="quiet" data-guide="saves.place" title="Save somewhere else than {place?.where}" onclick={() => go('place')}>{place?.name}</button>
     {:else}
       <span title={place?.where}>{place?.name}</span>
     {/if}
@@ -223,7 +223,7 @@
       <h3>Save this case online</h3>
       <p>{contentWords(now.contents?.entries)}, with every link.</p>
       <form onsubmit={(event) => { event.preventDefault(); void save(); }}>
-        <SavePassword bind:password />
+        <div data-guide="saves.password"><SavePassword bind:password /></div>
         <p class="small stays">Exports, the Trash and Scout’s files stay on this computer.</p>
         {@render open()}
         <div class="end">

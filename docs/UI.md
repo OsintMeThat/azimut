@@ -6,7 +6,7 @@ phasing lives in [SPEC.md](SPEC.md).
 ## Layout anatomy
 
 ```
-┌ topbar: rose+wordmark (home) · case switcher · geolocating pill · (spacer) · Tip · Go to · Add event · guide mark · settings gear · sidebar toggle ┐
+┌ topbar: rose+wordmark (home) · case switcher · save button · geolocating pill · (spacer) · Tip · Go to · Add event · guide mark · settings gear · sidebar toggle ┐
 ├ rail: Sources · Examine · Map · Compose · ── · Case · … · theme ┬ tab strip (several tools only) ┬ case sidebar ┤
 │                                                                │ tool canvas                    │              │
 └────────────────────────────────────────────────────────────────┴────────────────────────────────┴──────────────┘
@@ -1592,6 +1592,52 @@ rebuilt from Claims and media metadata. A rename cut short names what it was ren
 still cannot, a file held open by another program say.
 
 ## Saving a case online
+
+**The save button** stands beside the case's name, flat like the bar (`components/saves/SaveButton.svelte`):
+a tray and a slip, the slip in the tray once everything is saved and over it while something waits.
+It says one thing, the first of these that is true (`buttonWords`, `lib/saveWords.js`): how far a run
+is, with a thin line at the bar's foot; *Save online* for a case never saved; *Heron saved 19:53*,
+*Save mine too* or *Put together with Heron* when somebody else saved; *4 to save*; *Saved 18:42*.
+Past the reminder's days it adds *since Monday* and the count takes the accent, and nothing pops up.
+A scratch session has no save button: *Keep as case…* in the switcher comes first.
+
+The state is one store (`lib/saves.svelte.js`). It is read as the case opens, as the window comes back
+to the front, on the server's nudges, three seconds after the page's own first write since a save, and
+every two minutes while the tab is in sight. None of these reaches a network: GitHub is asked by
+*Look for new saves*, or as the case opens where the analyst ticked it. A run belongs to the server,
+so closing the panel or reloading the page stops nothing, and it is followed again.
+
+**The panel** under it (`SavePanel.svelte`) has one press, and the pictures it is about:
+
+| Then | What it shows |
+|---|---|
+| First save | What the case holds, its password typed twice or shown, where it goes and its size. Exports, the Trash and Scout's files stay on this computer |
+| Something to save | Since when, what changed in words and pictures, and what goes |
+| Saving | The step, how much has gone, **Stop**. What went already serves the next save |
+| Saved | Every file counted against what the case held, then the saves there are |
+| Somebody else saved | From whom, when, what is in it: **Get it**, or **Save mine too** first when something here waits, or **Put together** |
+| It cannot be got yet | A save still arriving, or one made with a newer Azimut, named with the way to update |
+| A trouble | One sentence, and its press: the place chosen again, Settings for the token, the password once more, or a new look |
+
+*Get it* and *Put together* write in the case, so unsaved work in an open tool is asked about first, as
+when changing case (`CaseChangeGuard`, `askBeforeReplacing`), and the case is then read again as opening
+it does (`reopenCase`). An older save has **Open beside**, a case of its own that follows nothing.
+
+**Options**, at the foot, holds what is seldom touched (`SaveOptions.svelte`): another password for the
+next saves, which shuts nobody out since the case's key stays the same; where its saves are, and saying
+they moved; *Look when this case opens*, for GitHub alone; and stopping, which leaves the saves there.
+
+### Where cases go
+
+Settings › Storage › **Case saves** and the panel's first question are one component
+(`SavePlaces.svelte`): the drives whose own app keeps a folder on this computer, each with its path; the
+usual one that is missing, greyed; **Another folder**, through the export folders' picker; **GitHub**, a
+private repository and its token, with the steps and the pages they happen on
+(`lib/savePlacesHelp.js`) and how two or three people set it up. In Settings a choice is kept as it is
+made, and with it *Your name on the saves* and *Remind me after* (3 days, a week, never). In the panel
+the first drive found is offered, GitHub where there is none, and **Use this place** keeps it. GitHub is
+asked at that press or at **Check**, and chosen only once it answers. A case already saved stays where
+it is.
 
 ### Bringing a case back
 
