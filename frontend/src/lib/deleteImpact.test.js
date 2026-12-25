@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  NAMED_TOOLS,
   fetchImpact,
   impactBlocked,
   impactBody,
@@ -21,6 +23,12 @@ const ANSWER = {
 };
 
 describe('the request', () => {
+  it('names every tool the server previews a delete of', () => {
+    const route = readFileSync(new URL('../../../src/azimut/api/impact.py', import.meta.url), 'utf8');
+    const known = route.match(/^Tool = Literal\[([^\]]*)\]/m)[1].match(/"[a-z]+"/g).map((one) => one.slice(1, -1));
+    expect([...NAMED_TOOLS].sort()).toEqual(known.sort());
+  });
+
   it('sends only what was named, once each, and no tool the server does not know', () => {
     expect(
       impactBody({
