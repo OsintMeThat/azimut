@@ -170,7 +170,7 @@ def _rewind_hidden_layout(case: Case) -> None:
 #: them at the case root where they never were.
 POST_WRAPPER_DIRS = frozenset({
     "sheets", ".compare", ".horizon", ".analysis", ".layers", ".collages", ".mapplates", ".posts", ".landmarks",
-    ".libraries",
+    ".libraries", ".walls",
 })
 
 

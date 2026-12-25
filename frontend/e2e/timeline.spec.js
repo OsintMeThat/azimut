@@ -251,7 +251,7 @@ async function openTimeline(page, { clock, ...options } = {}) {
 test('draws a clear chronology with density, uncertainty and an inspector', async ({ page }, testInfo) => {
   const fixture = await openTimeline(page);
 
-  await expect(page.locator('.tabstrip').getByRole('button')).toHaveText(['Timeline', 'Board', 'Graph', 'Sheet']);
+  await expect(page.locator('.tabstrip').getByRole('button')).toHaveText(['Timeline', 'Board', 'Graph', 'Wall', 'Sheet']);
   // the files where the analyst dated them, over what the analyst dated
   await expect(page.locator('.track-label strong')).toHaveText(['Media', 'Events']);
   // no inspector before a pick, and no whole-case strip while the window is the case
