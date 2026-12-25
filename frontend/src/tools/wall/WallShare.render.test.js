@@ -11,6 +11,7 @@ import { emptySpec } from '../../lib/wall/spec.js';
 const post = vi.fn();
 const get = vi.fn(async () => ({ items: [], export_dirs: { views: '' } }));
 const toast = vi.fn();
+const undone = vi.fn();
 vi.mock('../../lib/api.js', () => ({ api: { get, post, put: vi.fn(), del: vi.fn() } }));
 vi.mock('../../lib/state.svelte.js', () => ({ toast, dismissToast: vi.fn(), reloadCaseSoon: vi.fn(), caseState: { current: { id: 'c1' } }, uiState: {} }));
 vi.mock('../../lib/supportAsk.svelte.js', () => ({ workDone: vi.fn() }));
@@ -58,7 +59,8 @@ function open(props = {}, name = 'North', sources = {}) {
     state: { caseId: 'c1', name, title: 'Front north', spec, scene: { entities: { a: { type: 'person' }, b: { type: 'organization' } }, sources } },
     day: 20_000,
     retrySave: vi.fn(async () => {}),
-    undo: vi.fn(),
+    undoLast: vi.fn(() => undone),
+    mark: () => () => wall.state.name !== 'Another',
     open: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     create: vi.fn(async () => 'Brought in'),
@@ -228,6 +230,35 @@ describe('bringing one in', () => {
     expect(wall.create).toHaveBeenCalledWith({ title: 'Front north', view: 'orbat' });
     expect(wall.remove).toHaveBeenCalledWith('Brought in');
     expect(post.mock.calls.filter(([path]) => path.endsWith('/bring/plan'))).toHaveLength(2);
+  });
+
+  it('keeps the new wall, and its Undo, when the case holds the file and only the wall fails', async () => {
+    answers({ '/bring/plan': plan([OREN]), '/bring': { ...LANDED, layout: { ...LANDED.layout, place: ['x1'] } }, '/walls/scene': new Error('The case could not be read') });
+    const onclose = vi.fn();
+    open({ onclose }, null);
+    await bring();
+    await press(last());
+    expect(wall.create).toHaveBeenCalled();
+    expect(wall.remove).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Brought in, but not all of it could be put on the wall: The case could not be read'), 'warn', 8000, expect.objectContaining({ label: 'Undo' }));
+    toast.mock.calls.at(-1)[3].onClick();
+    expect(wall.undoLast).toHaveBeenCalledWith('Brought in North.azimut-wall');
+    expect(undone).toHaveBeenCalled();
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it('touches no wall opened meanwhile', async () => {
+    answers({ '/bring/plan': plan([OREN]) });
+    open({}, null);
+    await bring();
+    const [answered] = [post.getMockImplementation()];
+    post.mockImplementation(async (path, body) => {
+      if (!path.endsWith('/bring')) return answered(path, body);
+      wall.state.name = 'Another';
+      throw new Error('that did not work');
+    });
+    await press(last());
+    expect(wall.remove).not.toHaveBeenCalled();
   });
 
   it('takes a file dropped from outside, never a picture dragged from the page', async () => {

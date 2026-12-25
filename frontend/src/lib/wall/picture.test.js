@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dayOf, readFacts } from './day.js';
-import { homesOf } from './homes.js';
-import { cardsOfDrawing, hider, onScreen, readPictures, wallPicture, wholeOf } from './picture.js';
+import { cardsOfDrawing, onScreen, readPictures, wallPicture, wholeOf } from './picture.js';
 import { emptySpec } from './spec.js';
 
 const person = (id, label, more = {}) => ({ id, type: 'person', label, attrs: {}, status: 'confirmed', picture: `images/${id}.png`, ...more });
@@ -28,7 +27,12 @@ function wallAt(day = '2016-09-03') {
   return wall;
 }
 const read = vi.fn(async (src, { blurred }) => `data:image/jpeg;base64,${blurred ? 'BLUR' : 'FACE'}`);
-const draw = (more) => wallPicture({ wall: wallAt(), drawing: DRAWING, read, known: new Map(), ...more });
+/** The case, asked what the page may say (`engine/wallhidden.py`): these words covered, and this not to be drawn. */
+const answering = (words = [], held = {}) => vi.fn(async (_path, body) => ({
+  words: body.words.map((text) => words.reduce((said, word) => said.replaceAll(word, '•••'), text)), places: [], ties: [], shared: [], photos: [], ...held,
+}));
+const NAMES = ['Radko Vescar', 'Ilen Corin', 'Vescar', 'Kestrel', 'Ilen'];
+const draw = (more) => wallPicture({ wall: wallAt(), drawing: DRAWING, read, known: new Map(), ask: answering(NAMES), ...more });
 
 describe('the wall as a picture', () => {
   it('says the day it was read at, on the page and in the name of the file', async () => {
@@ -46,14 +50,39 @@ describe('the wall as a picture', () => {
   });
 
   it('hides names everywhere they are written: cards, ties, notes, groups, the title', async () => {
-    const page = await draw({ names: false, title: 'The Vescar ring' });
+    const ask = answering(NAMES);
+    const page = await draw({ names: false, title: 'The Vescar ring', ask });
+    const [path, body] = ask.mock.calls[0];
+    expect(path).toBe('/api/cases/c1/walls/hide');
+    expect(body).toMatchObject({ names: true, homes: false, cards: ['radko', 'ilen', 'bde'] });
     for (const said of ['Radko', 'Vescar', 'Kestrel', 'Ilen', 'Corin']) expect(`${page.svg} ${page.filename} ${page.title}`).not.toContain(said);
     expect(page.svg).toContain('41st Brigade');
     expect(page.svg).toContain('Names hidden');
   });
 
+  it('asks for every word it writes, and writes none the case did not answer', async () => {
+    const wall = wallAt();
+    wall.state.spec.view = 'orbat';
+    wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, radko: person('radko', 'Radko Vescar', { attrs: { role: 'Colonel' } }) }, links: [{ id: 'l', type: 'leads', from: 'radko', to: 'bde', confidence: 2, nature: null, status: 'confirmed' }], statements: [] };
+    wall.facts = readFacts(wall.state.scene);
+    const drawing = { ...DRAWING, zones: [{ ...DRAWING.zones[0], under: 'Since March' }], cards: [at('bde', 400, { kind: 'unit', w: 280, h: 92 }), at('n1', 0), at('gone', 200, { kind: 'person', name: 'Their parents' })] };
+    const ask = answering();
+    await draw({ wall, drawing, names: false, title: 'Ring', ask });
+    expect(ask.mock.calls[0][1].words).toEqual(expect.arrayContaining(['Around Vescar', 'Since March', 'seen with Kestrel', 'Ask Ilen about the kiln', '41st Brigade', 'Colonel', 'Their parents', 'Ring']));
+    const page = await draw({ wall, drawing, names: false, title: 'Ring', ask: async () => ({ words: [], places: [], ties: [], shared: [], photos: [] }) });
+    for (const said of ['Vescar', 'March', 'Kestrel', 'kiln', '41st', 'Colonel', 'parents', 'Ring']) expect(`${page.svg.split('</style>').at(-1)} ${page.filename} ${page.title}`, said).not.toContain(said);
+  });
+
+  it('draws nothing when the case cannot be asked', async () => {
+    await expect(draw({ homes: false, ask: async () => { throw new Error('not running'); } })).rejects.toThrow('not running');
+    const ask = answering();
+    await draw({ ask });
+    expect(ask).not.toHaveBeenCalled(); // nothing hidden, nothing asked
+  });
+
   it('hides where somebody lives: the place, its position, its picture, the tie, and a note that names it', async () => {
     const wall = wallAt();
+    const ask = answering(['8 Tannery Lane', '-41.6032, 62.9817'], { places: ['lane'], ties: ['h'], photos: ['ilen'] });
     const lane = { id: 'lane', type: 'place', label: '8 Tannery Lane', attrs: {}, status: 'confirmed', picture: 'images/house.png', point: { lat: -41.6032, lon: 62.9817 } };
     const scene = { ...SCENE, entities: { ...SCENE.entities, lane }, links: [...SCENE.links, { id: 'h', type: 'based-at', from: 'ilen', to: 'lane', nature: 'home', confidence: null, status: 'confirmed' }] };
     Object.assign(wall.state, { scene });
@@ -64,13 +93,14 @@ describe('the wall as a picture', () => {
       edges: [...DRAWING.edges, { ...DRAWING.edges[0], id: 'h', from: 'ilen', to: 'lane', label: 'lives at' }],
     };
     read.mockClear();
-    const page = await wallPicture({ wall, drawing, read, known: new Map(), homes: false, title: 'Around 8 Tannery Lane' });
-    for (const said of ['Tannery', '41.60', '62.98', 'lives at', 'house.png']) expect(`${page.svg} ${page.filename} ${page.title} ${read.mock.calls}`).not.toContain(said);
+    const page = await wallPicture({ wall, drawing, read, ask, known: new Map(), homes: false, title: 'Around 8 Tannery Lane' });
+    // the photo in her card was taken there
+    for (const said of ['Tannery', '41.60', '62.98', 'lives at', 'house.png', 'ilen.png']) expect(`${page.svg} ${page.filename} ${page.title} ${read.mock.calls}`).not.toContain(said);
     // who it is, and that they have a place, is not hidden by this switch
     expect(page.svg).toContain('Ilen');
     expect(page.svg).toContain('Homes hidden');
     expect(page.filename).toBe('Around 3 Sep 2016 Homes hidden');
-    expect((await wallPicture({ wall, drawing, read, known: new Map(), names: false, homes: false, faces: false })).filename).toBe('Harbour ring 3 Sep 2016 Names, homes and faces hidden');
+    expect((await wallPicture({ wall, drawing, read, ask, known: new Map(), names: false, homes: false, faces: false })).filename).toBe('Harbour ring 3 Sep 2016 Names, homes and faces hidden');
     // shown when nothing is hidden, so that the switch is what hides it
     const whole = (await wallPicture({ wall, drawing, read, known: new Map() })).svg;
     for (const said of ['Tannery', '-41.60', 'lives at']) expect(whole).toContain(said);
@@ -83,7 +113,7 @@ describe('the wall as a picture', () => {
       links: [{ id: 'b1', type: 'based-at', from: 'bde', to: 'osk', status: 'confirmed' }, { id: 'b2', type: 'based-at', from: 'ilen', to: 'osk', status: 'confirmed' }, { id: 'b3', type: 'based-at', from: 'bde', to: 'kolm', status: 'confirmed' }] };
     Object.assign(wall.state, { scene });
     wall.facts = readFacts(scene);
-    const cards = cardsOfDrawing(wall, { ...DRAWING, cards: [at('osk', 0, { under: 'Home of Ilen Corin' }), at('kolm', 200, { under: 'Base of 41st Brigade' })] }, { homes: homesOf(wall.facts) });
+    const cards = cardsOfDrawing(wall, { ...DRAWING, cards: [at('osk', 0, { under: 'Home of Ilen Corin' }), at('kolm', 200, { under: 'Base of 41st Brigade' })] }, { homes: { places: new Set(), ties: new Set(['b2']), shared: new Set(['osk']), photos: new Set() } });
     expect([...cards.values()].map(({ name, under }) => [name, under])).toEqual([['Osk barracks', ''], ['Kolm yard', 'Base of 41st Brigade']]);
   });
 
@@ -98,7 +128,7 @@ describe('the wall as a picture', () => {
     expect(page.svg.match(/Radko Vescar/g)).toHaveLength(1);
     expect(page.svg).toContain('Mechanized');
     expect(page.svg).toContain('base64,FACE');
-    const hidden = await wallPicture({ wall, drawing, read, known: new Map(), names: false, faces: false });
+    const hidden = await wallPicture({ wall, drawing, read, known: new Map(), names: false, faces: false, ask: answering(NAMES) });
     expect(hidden.svg).not.toContain('Radko');
     expect(read.mock.calls.map(([src, { blurred }]) => [src.includes('radko'), blurred]).filter(([lead]) => lead)).toEqual([[true, false], [true, true]]);
   });
@@ -117,6 +147,11 @@ describe('the wall as a picture', () => {
     wall.state.scene = { ...SCENE, entities: { ...SCENE.entities, who: { id: 'who', type: 'person', label: 'Unknown person', ...bare }, van: { id: 'van', type: 'vehicle', label: 'White van', ...bare } } };
     const cards = cardsOfDrawing(wall, { ...DRAWING, cards: [at('radko', 0), at('who', 200), at('van', 400)] });
     expect([...cards.values()].map(({ letters, icon }) => [letters, Boolean(icon)])).toEqual([['RV', false], ['?', false], ['', true]]);
+    // letters say a name too
+    const yard = { ...bare, id: 'yard', type: 'organization', label: 'Vescar Shipping' };
+    wall.state.scene.entities.yard = yard;
+    const covered = cardsOfDrawing(wall, { ...DRAWING, cards: [at('yard', 0)] }, { hide: (text) => text.replaceAll('Vescar', '•••') }).get('yard');
+    expect([covered.name, covered.letters]).toEqual(['••• Shipping', '']);
   });
 
   it('never shows a theory that was dropped as a live one', async () => {
@@ -163,15 +198,6 @@ describe('what is on screen', () => {
     const [plain, page] = [await draw(), await draw({ drawing: over })];
     expect(page.height - plain.height).toBe(Math.round(-y));
     expect(onScreen(over, { x: 0, y: -100, w: 900, h: 200 })).toEqual({ x: 0, y: -100, w: 700, h: 200 });
-  });
-});
-
-describe('names taken out of words', () => {
-  it('takes the whole and the parts, and no word that only holds one', () => {
-    const hide = hider([{ label: 'Radko Vescar', attrs: { aliases: 'Kestrel' } }, { label: 'Ann Lee', attrs: {} }]);
-    expect(hide('Radko Vescar met Kestrel')).toBe('••• met •••');
-    expect(hide('Vescar’s annex at Leeds')).toBe('•••’s annex at Leeds');
-    expect(hide('')).toBe('');
   });
 });
 

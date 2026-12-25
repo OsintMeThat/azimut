@@ -13,6 +13,7 @@
   import { workDone } from '../../lib/supportAsk.svelte.js';
   import { wallFigure } from '../../lib/wall/figure.js';
   import { onScreen, wallPicture } from '../../lib/wall/picture.js';
+  import { NOT_FOUND } from '../../lib/wall/share.js';
 
   let { wall, canvas, onclose } = $props();
 
@@ -48,13 +49,17 @@
 
   /** The pictures already read, kept from one look to the next. */
   const known = new Map();
+  /** What the page is asked to be, and what the one on screen was: until the two are one, nothing leaves. */
+  const asked = $derived(JSON.stringify([whole, theme, hideNames, hideHomes, hideFaces, title]));
+  let drawn = $state('');
+  const ready = $derived(Boolean(page) && drawn === asked);
   let turn = 0;
   $effect(() => {
     if (bare) return;
-    const mine = ++turn;
+    const [mine, how] = [++turn, asked];
     wallPicture({ wall, drawing, region: whole ? null : part, theme, names: !hideNames, homes: !hideHomes, faces: !hideFaces, title, known }).then(
-      (made) => { if (mine === turn) [page, error] = [made, '']; },
-      (e) => { if (mine === turn) error = `The picture could not be drawn: ${e.message}`; },
+      (made) => { if (mine === turn) [page, drawn, error] = [made, how, '']; },
+      (e) => { if (mine === turn) [drawn, error] = ['', `The picture could not be drawn: ${e.message}`]; },
     );
   });
   $effect(() => {
@@ -73,7 +78,7 @@
 
   /** One of the ways out at a time; the picture on screen is the one that leaves. */
   async function leaveBy(way, go) {
-    if (!page || busy) return;
+    if (!ready || busy) return;
     busy = way;
     try {
       await go(page);
@@ -137,6 +142,7 @@
           <input type="checkbox" bind:checked={hideFaces} />
           <span>Faces<small>Every photo is blurred, crests stay</small></span>
         </label>
+        {#if hideNames || hideHomes}<p class="hint">{NOT_FOUND}</p>{/if}
         <h4>Kind of file</h4>
         {@render choice('Kind of file', FORMATS, format, (id) => (format = id))}
         <p class="hint">{hint}</p>
@@ -159,9 +165,9 @@
             <button type="button" class="btn btn-ghost btn-sm" onclick={() => (picking = true)}>Change</button>
           </span>
           <span class="room"></span>
-          <button type="button" class="btn" disabled={!page || Boolean(busy)} onclick={copy}><Icon name="copy" size={13} /> {busy === 'copy' ? 'Copying…' : 'Copy'}</button>
-          {#if figure}<PutInNote offer={figure} class="btn" role="button" icon={false} onput={onclose} />{/if}
-          <button type="button" class="btn btn-primary" disabled={!page || Boolean(busy)} onclick={save}>{busy === 'save' ? 'Saving…' : 'Save the file'}</button>
+          <button type="button" class="btn" disabled={!ready || Boolean(busy)} onclick={copy}><Icon name="copy" size={13} /> {busy === 'copy' ? 'Copying…' : 'Copy'}</button>
+          {#if figure}<PutInNote offer={figure} class="btn" role="button" icon={false} disabled={!ready} onput={onclose} />{/if}
+          <button type="button" class="btn btn-primary" disabled={!ready || Boolean(busy)} onclick={save}>{busy === 'save' ? 'Saving…' : 'Save the file'}</button>
         </footer>
       </div>
     </div>

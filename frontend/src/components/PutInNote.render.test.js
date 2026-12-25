@@ -35,6 +35,11 @@ function row(props) {
 }
 
 describe('Put in “…”', () => {
+  it('waits when what it offers is not ready', () => {
+    unpin = pinNote({ caseId: 'c1', noteId: 'n1', title: 'Port strike', editor: {} });
+    expect(row({ disabled: true }).disabled).toBe(true);
+  });
+
   it('is not there when no note is pinned', () => {
     expect(row()).toBeNull();
   });

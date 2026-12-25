@@ -31,6 +31,9 @@ export const KEEPS = Object.freeze([
 
 export const keepsFor = (scene) => KEEPS.filter((one) => !one.cites || Object.values(scene?.sources ?? {}).some((source) => source.type === one.cites));
 
+/** What no hiding finds, said wherever something can be hidden. */
+export const NOT_FOUND = 'A name or an address written on a photo, or spelled another way, is not found.';
+
 export const keptAtFirst = () => Object.fromEntries(KEEPS.map(({ id }) => [id, id !== 'sources']));
 
 export const formatsFor = (scene) => {
@@ -149,12 +152,17 @@ async function saying(words, go) {
   }
 }
 
-/** Bring the lines kept into the case, and onto the wall, as one step of Undo. */
-export async function bringIn(wall, file, answers, name) {
+/** What its step of Undo is called. */
+export const broughtIn = (name) => `Brought in ${name}`;
+
+/** Bring the lines kept into the case, and onto the wall, as one step of Undo. `landed` is called
+ * once the case holds them: what fails after that is only their place on the wall. */
+export async function bringIn(wall, file, answers, name, landed = () => {}) {
   const { sender, reading, matches } = answers;
-  return wall.together(`Brought in ${name}`, async () => {
-    const landed = await wall.act(`Brought in ${name}`, async (at) => {
+  return wall.together(broughtIn(name), async () => {
+    const brought = await wall.act(broughtIn(name), async (at) => {
       const done = await api.post(`${at.walls}/bring`, sending(file, asked(answers)));
+      landed(done);
       let { receipt } = done;
       let back = null;
       return {
@@ -169,7 +177,7 @@ export async function bringIn(wall, file, answers, name) {
         },
       };
     });
-    const { layout } = landed;
+    const { layout } = brought;
     const spare = layout.place.filter((id) => !wall.state.spec.people.cards[id]);
     if (spare.length) {
       // laid out by their ties, as a wall started from the case is
@@ -182,7 +190,7 @@ export async function bringIn(wall, file, answers, name) {
       spec.view = layout.view;
       if (bare) spec.day ??= layout.day;
     });
-    return landed;
+    return brought;
   });
 }
 

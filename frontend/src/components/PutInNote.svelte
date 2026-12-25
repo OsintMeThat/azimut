@@ -13,7 +13,7 @@
   import { pinned, putInNote, shortTitle } from '../lib/notes/putInNote.svelte.js';
   import Icon from './Icon.svelte';
 
-  let { offer, class: className = 'fm-item', role = 'menuitem', named = false, say = '', icon = true, onput = () => {} } = $props();
+  let { offer, class: className = 'fm-item', role = 'menuitem', named = false, say = '', icon = true, disabled = false, onput = () => {} } = $props();
 
   const target = $derived(pinned.current);
   const what = $derived(named && offer?.label ? `${offer.label.charAt(0).toLowerCase()}${offer.label.slice(1)} ` : '');
@@ -28,7 +28,7 @@
 </script>
 
 {#if target && offer}
-  <button type="button" class={className} {role} title={offer.hint || `Put it in the note on the side`} data-put={offer.id}
+  <button type="button" class={className} {role} {disabled} title={offer.hint || `Put it in the note on the side`} data-put={offer.id}
     onclick={press}>
     {#if icon}<Icon name="note" size={13} />{/if}<span class="fm-grow">{words} “{shortTitle(target.title)}”</span>
   </button>

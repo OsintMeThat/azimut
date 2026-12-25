@@ -9,8 +9,8 @@
   import { reloadCaseSoon, toast } from '../../../lib/state.svelte.js';
   import { workDone } from '../../../lib/supportAsk.svelte.js';
   import { many } from '../../../lib/wall/cardFacts.js';
-  import { linesIn, textOf } from '../../../lib/wall/lines.js';
-  import { asked, bringIn, kept, listFile, sending, undecided } from '../../../lib/wall/share.js';
+  import { linesIn, textOf, whyNoList } from '../../../lib/wall/lines.js';
+  import { asked, bringIn, broughtIn, kept, listFile, sending, undecided } from '../../../lib/wall/share.js';
   import { isBare } from '../../../lib/wall/spec.js';
   import LinesRead from '../orbat/LinesRead.svelte';
   import BringLines from './BringLines.svelte';
@@ -21,7 +21,7 @@
   let file = $state.raw(null);
   /** What the server answered of it (`walls/bring/plan`). */
   let plan = $state.raw(null);
-  /** How the analyst corrected its reading: `{ kind, roles, encoding, tab }`. */
+  /** How the analyst corrected its reading: `{ kind, roles, encoding, tab, day_first }`. */
   let reading = $state({});
   let matches = $state({});
   let choices = $state({});
@@ -84,7 +84,7 @@
     const text = textOf(event.clipboardData);
     if (!text.trim()) return event.clipboardData?.files?.[0] && void take(event.clipboardData.files[0]);
     event.preventDefault();
-    [pasted, step, error] = [text.slice(0, 40_000), 'list', ''];
+    [pasted, step, error] = [text, 'list', ''];
   }
   /** Into the box itself: a list of a page keeps the indents its plain text lost. */
   function pasteInto(event) {
@@ -104,24 +104,32 @@
     if (busy || left) return;
     busy = true;
     const before = wall.state.name;
-    let made = null;
+    const back = () => ({ label: 'Undo', onClick: wall.undoLast(broughtIn(plan.file)) });
+    let [made, landed, here] = [null, false, wall.mark()];
     try {
       if (where === 'new') made = await wall.create({ title: plan.title || 'Brought in', view: plan.view });
-      const done = await bringIn(wall, file, { reading, matches, choices, digest: plan.digest, sender: sender.trim() }, plan.file);
+      here = wall.mark();
+      const done = await bringIn(wall, file, { reading, matches, choices, digest: plan.digest, sender: sender.trim() }, plan.file, () => { landed = true; });
       const skipped = done.skipped.reduce((sum, row) => sum + row.count, 0);
       const { things, facts } = done.counts;
       const came = things || facts ? `Brought in ${many(things, 'new card')} and ${many(facts, 'tie')}` : 'On the wall, with nothing new for the case';
-      toast([came, skipped && `${skipped} left out`].filter(Boolean).join(', '), 'ok', 6000, {
-        label: 'Undo', onClick: () => void wall.undo(),
-      });
+      toast([came, skipped && `${skipped} left out`].filter(Boolean).join(', '), 'ok', 6000, back());
       reloadCaseSoon();
       workDone();
       onclose?.();
       // a new wall goes to its first cards by itself
       if (!made) requestAnimationFrame(() => canvas?.fit?.());
     } catch (e) {
+      if (landed) {
+        // the case holds it, so the wall it came to stays, and the one press that takes it back
+        // (one that was left meanwhile has said so itself)
+        if (here()) toast(`Brought in, but not all of it could be put on the wall: ${e.message}`, 'warn', 8000, back());
+        reloadCaseSoon();
+        onclose?.();
+        return;
+      }
       // nothing came in, so the wall made for it goes too
-      if (made) {
+      if (made && here()) {
         await wall.remove(made).catch(() => {});
         if (before) await wall.open(before).catch(() => {});
       }
@@ -156,9 +164,9 @@
   {:else if step === 'list'}
     <div class="list">
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea class="input" aria-label="The list" bind:value={pasted} maxlength="40000" spellcheck="false" dir="auto" autofocus onpaste={pasteInto}
+      <textarea class="input" aria-label="The list" bind:value={pasted} spellcheck="false" dir="auto" autofocus onpaste={pasteInto}
                 placeholder={'41st Mechanized Brigade\n    1st Battalion\n        A Company\n    2nd Battalion'}></textarea>
-      {#if list}<LinesRead lines={list} />{:else}<p class="calm">{pasted.trim() ? 'One name on each line, two at least, and no sentences.' : 'One name on each line. What is indented goes under the line above it.'}</p>{/if}
+      {#if list}<LinesRead lines={list} />{:else}<p class="calm">{pasted.trim() ? whyNoList(pasted) : 'One name on each line. What is indented goes under the line above it.'}</p>{/if}
     </div>
     {#if error}<p class="wrong" role="alert">{error}</p>{/if}
     <footer>

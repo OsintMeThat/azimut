@@ -10,7 +10,7 @@
   import { revealPlates } from '../../../lib/plateExport.js';
   import { toast } from '../../../lib/state.svelte.js';
   import { workDone } from '../../../lib/supportAsk.svelte.js';
-  import { endsText, formatsFor, keepsFor, keptAtFirst, leftText, sizeText } from '../../../lib/wall/share.js';
+  import { endsText, formatsFor, keepsFor, keptAtFirst, leftText, NOT_FOUND, sizeText } from '../../../lib/wall/share.js';
   import { many } from '../../../lib/wall/cardFacts.js';
 
   let { wall, onclose } = $props();
@@ -54,10 +54,10 @@
   async function save() {
     if (saving) return;
     saving = true;
+    const { caseId } = wall.state;
     try {
       try { localStorage.setItem(NAMED, sender.trim()); } catch { /* this browser keeps nothing */ }
       const done = await api.post(at, { ...body, sender: sender.trim(), word: word.trim() });
-      const { caseId } = wall.state;
       toast(`${done.file} saved in ${destinationLabel(destination ?? '')}`, 'ok', 5200, {
         label: 'Show',
         onClick: () => revealPlates(caseId).catch((e) => toast(e.message, 'warn')),
@@ -100,6 +100,7 @@
         <span>{one.label}<small>{one.hint}</small></span>
       </label>
     {/each}
+    {#if keep.identifiers || keep.homes || keep.witnesses}<p class="limits">{NOT_FOUND}</p>{/if}
   </div>
 
   <div class="what">
@@ -222,11 +223,15 @@
     font-weight: 600;
   }
   .kind small,
-  .keep small {
+  .keep small,
+  .limits {
     display: block;
     color: var(--text-2);
     font-size: var(--fs-xs);
     line-height: 1.35;
+  }
+  .limits {
+    margin: 10px 0 0;
   }
   .more {
     display: flex;
