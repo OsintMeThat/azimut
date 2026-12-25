@@ -260,6 +260,29 @@ def test_a_layer_marker_following_an_entity_is_named(client):
     assert _touched(_impact(client, cid, ids=[place["id"]])) == {"Front": ["1 marker follows it"]}
 
 
+def test_what_names_an_entity_by_the_id_it_had_before_a_merge_is_named_too(client):
+    """A wall or a layer written before the merge still holds the absorbed record's id, and
+    shows the survivor. Deleting the survivor takes a card and a marker from them."""
+    cid = _case(client)
+    base = f"/api/cases/{cid}"
+
+    def add(type_, label, **attrs):
+        return client.post(f"{base}/entities", json={"type": type_, "label": label, "attrs": attrs}).json()["id"]
+
+    kept, absorbed, once = add("person", "Rosa Kemper"), add("person", "Rosa K."), add("person", "R. Kemper")
+    tower, twin = add("place", "Tower", lat=48.85, lon=2.29), add("place", "The tower", lat=48.8501, lon=2.2901)
+    wall = client.post(f"{base}/walls", json={"title": "Kempers", "spec": {"people": {"cards": {once: {"x": 0, "y": 0}}}}})
+    assert wall.status_code == 200, wall.text
+    layer = client.post(f"{base}/map-layers/editable", json={"title": "Front"}).json()["name"]
+    client.post(f"{base}/map-layers/{layer}/links", json={"items": [{"id": twin, "lat": 48.8501, "lon": 2.2901}]})
+
+    # one absorbed by another that is absorbed in turn
+    for survivor, other in ((absorbed, once), (kept, absorbed), (tower, twin)):
+        assert client.post(f"{base}/entities/{survivor}/merge", json={"other": other}).status_code == 200
+    assert _touched(_impact(client, cid, ids=[kept])) == {"Kempers": ["has a card of it"]}
+    assert _touched(_impact(client, cid, ids=[tower])) == {"Front": ["1 marker follows it"]}
+
+
 def test_an_entity_photo_uses_the_file(client):
     cid = _case(client)
     a = _upload(client, cid, "a.png")

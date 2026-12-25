@@ -583,7 +583,9 @@ def impact(case: "Case", entity_ids: list[str], paths: list[str] | None = None) 
         if row.get("media_id") in doomed and owner not in doomed and owner in by_id:
             lean(owner, _summary(by_id[owner]), "uses it as a photo")
 
-    targets = set(doomed) | {p for p in paths or [] if p}
+    # A record written before a merge names the entity by the id it had then.
+    before = {old for old, now in case.entity_redirects().items() if now["id"] in doomed}
+    targets = doomed | before | {p for p in paths or [] if p}
     targets |= {path for i in doomed if (path := link_engine.artifact_path(by_id[i]))}
     for holder, held in _records(case):
         if held.target not in targets:
