@@ -36,7 +36,7 @@ describe('what comes in by itself', () => {
   });
 
   it('is listed past the pictures already shown', () => {
-    expect(comingWords(coming, 5)).toEqual(['and 7 pictures and videos, 1 proof and 3 places']);
+    expect(comingWords(coming, 5)).toEqual(['and 7 pictures, 1 proof and 3 places']);
     expect(comingWords({ entries: [{ type: 'media', added: 5, changed: 0, removed: 0 }] }, 5)).toEqual([]);
     expect(comingWords({ entries: [{ type: 'note', added: 0, changed: 2, removed: 1 }], links: 3 }, 0)).toEqual(['2 notes changed, 1 note deleted, 3 links changed']);
     expect(comingWords(null)).toEqual([]);
