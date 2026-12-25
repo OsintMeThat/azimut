@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js';
   import { entityFields, entityLabel } from '../lib/entityTypes.svelte.js';
   import { relationVerb } from '../lib/relations.svelte.js';
+  import { isUnknown } from '../lib/wall/peopleFace.js';
   import EntityFinder from './EntityFinder.svelte';
   import Modal from './Modal.svelte';
 
@@ -20,9 +21,12 @@
   const fieldName = (key) => entityFields(entity.type).find((field) => field.key === key)?.label ?? ({ notes: 'Notes', folder: 'Folder' }[key] ?? key);
   const visible = (fields) => Object.entries(fields ?? {}).filter(([key]) => !key.startsWith('_'));
 
+  /** The one with a name stays, then the older. */
   function choose(candidate) {
     other = candidate;
-    keepId = (candidate.provenance?.at ?? '') < (entity.provenance?.at ?? '') ? candidate.id : entity.id;
+    const [here, there] = [isUnknown(entity), isUnknown(candidate)];
+    if (here !== there) keepId = here ? candidate.id : entity.id;
+    else keepId = (candidate.provenance?.at ?? '') < (entity.provenance?.at ?? '') ? candidate.id : entity.id;
   }
   onMount(() => { if (initialOther) choose(initialOther); });
   $effect(() => {
@@ -66,7 +70,7 @@
           <button class="choice" class:chosen={survivor.id === candidate.id} aria-pressed={survivor.id === candidate.id} disabled={saving} onclick={() => (keepId = candidate.id)}>
             <small>{survivor.id === candidate.id ? 'Keep' : 'Merge into the other'}</small>
             <strong dir="auto">{candidate.label}</strong>
-            <span>Created {candidate.provenance?.at?.slice(0, 10) ?? 'date unknown'}</span>
+            {#if candidate.provenance?.at}<span>Created {candidate.provenance.at.slice(0, 10)}</span>{/if}
           </button>
         {/each}
       </div>

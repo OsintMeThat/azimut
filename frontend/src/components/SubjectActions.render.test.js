@@ -87,6 +87,17 @@ describe('merge preview', () => {
     expect(post).toHaveBeenCalledWith('/api/cases/case/entities/newer/merge', { other: 'older' });
     expect(merged).toHaveBeenCalled();
   });
+  it('keeps the one with a name, however old the other is, and says no date it was not given', async () => {
+    get.mockResolvedValue(preview);
+    const nobody = { id: 'seen', label: 'Unknown person 2', type: 'person', attrs: {}, provenance: { at: '2020-01-01' } };
+    const named = { id: 'named', label: 'Ada Lindqvist', type: 'person', attrs: {} };
+    await open(MergeSubjects, { entity: named, initialOther: nobody });
+    expect(get).toHaveBeenLastCalledWith('/api/cases/case/entities/named/merge-preview?other=seen');
+    expect([...document.querySelectorAll('.choice')].map((node) => node.textContent.includes('Created'))).toEqual([false, true]);
+    unmount(component); document.body.innerHTML = '';
+    await open(MergeSubjects, { entity: nobody, initialOther: named });
+    expect(get).toHaveBeenLastCalledWith('/api/cases/case/entities/named/merge-preview?other=seen');
+  });
   it('blocks a preview with incompatible relations', async () => {
     get.mockResolvedValue({ ...preview, refused: [{ type: 'part-of', reason: 'would form a cycle' }] });
     await open(MergeSubjects, { initialOther: other });
