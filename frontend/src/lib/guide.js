@@ -25,6 +25,7 @@
  * says where that lands and `tip` adds what helps. A journey that starts from a photo
  * or a video changes what differs for a video under the step's `video`.
  */
+import { SAVES_SHARED } from './savePlacesHelp.js';
 import { CASE_WORKSPACE, TOOL_LABELS, WORKSPACES } from './workspaces.js';
 
 /** The full guide to Find, in the repository: what it does well, where it fails and how to use it. */
@@ -85,7 +86,7 @@ export const PAGES = {
       { title: 'Tip, with the heart', text: 'It opens Support & feedback: a tip on Ko-fi, the Discord or a problem to report.' },
       { title: 'Light or dark', text: 'The button at the foot of the rail switches the theme.' },
       { title: 'Where your files live', text: 'Azimut owns the azimut/ directory inside a case and leaves the rest of the folder alone.' },
-      { title: 'Share a case', text: 'In the case menu, Export this case… writes one file, with a password if you want, and Import case… opens one. Azimut is for one person on one computer, so a case moves between people as that file.' },
+      { title: 'Share a case', text: 'Save online, beside the case’s name, keeps it for your other computers and for two or three people. To hand over one file, Export this case… in the case menu writes it and Import case… opens it.' },
       { title: 'What reaches the internet', text: 'Only an action that needs it reaches out, plus a check at start for new versions, of Azimut on GitHub and of the two downloaders on PyPI, which Settings turns off.' },
     ],
   },
@@ -140,6 +141,73 @@ export const PAGES = {
     tips: [
       { title: 'Measuring needs a flat map', text: 'Street View, a tilted 3D view or a globe zoomed far out keep the reference windows but refuse to measure, and say why.' },
       { title: 'The panel moves', text: 'Drag it by its header, and fold it to see the whole map.' },
+    ],
+  },
+  // Saving online comes in tabs (SAVES_TABS): saving, bringing back, two people on one case.
+  saves: {
+    title: 'Save a case online',
+    icon: 'inbox',
+    lead: 'One press sends the open case, locked with a password, to a drive of yours or to GitHub. Nothing leaves this computer without that press.',
+    shot: 'saves',
+    marks: [
+      {
+        anchor: 'saves.button',
+        title: 'Save online',
+        text: 'When the case was last saved, how much is left to save, and who else saved it.',
+        opens: {
+          shot: 'saves-first',
+          lead: 'The first time, choose where your cases go, then a password for this one.',
+          marks: [
+            { anchor: 'saves.password', title: 'Its password', text: 'One per case, 8 characters or more. Azimut never writes it down, and without it nobody opens the saves, not even you.' },
+            { anchor: 'saves.place', title: 'Where it goes', text: 'The place you chose, for every case. Press it to choose another.' },
+            { anchor: 'saves.press', title: 'Save', text: 'The first save sends the whole case, the next ones only what changed.' },
+          ],
+        },
+      },
+      { anchor: 'saves.panel', title: 'What changed', text: 'Everything done since the last save, in words and pictures.' },
+      { anchor: 'saves.press', title: 'Save', text: 'Sends what changed. You can go on working, and stop it at any time.' },
+      { anchor: 'saves.options', title: 'Options', text: 'Another password, the place its saves are in, and stopping.' },
+    ],
+    tips: [
+      { title: 'What goes', text: 'The whole case folder: media, notes, proofs, every link, and your own files beside azimut/.' },
+      { title: 'What never goes', text: 'Finished exports, the Trash, Scout’s files, your settings and your keys.' },
+      { title: 'Choosing a drive', text: 'Azimut finds the folder that Google Drive, OneDrive, Dropbox and others keep on your computer, and saves there. The drive’s own app does the sending, so leave the computer on until it has.' },
+      { title: 'Without a drive', text: 'A free GitHub account and a private repository do, with nothing to install. The steps are where you choose the place, and in Settings, Storage.' },
+      { title: 'What the place sees', text: 'Locked files, their sizes and when they came. Never a name, a picture or a word of the case.' },
+      { title: 'A new password shuts nobody out', text: 'It locks the next saves only. Whoever knew the old one can still open this case’s saves, new ones included. It is for a password you forgot, on a computer that still has the case.' },
+    ],
+  },
+  'saves-back': {
+    lead: 'Bring a case back, in the case menu and on Home with no case open, opens a saved case on another computer.',
+    shot: 'saves-back',
+    marks: [
+      { anchor: 'bring.case', title: 'The case', text: 'Its name and pictures show once its password is given.' },
+      { anchor: 'bring.saves', title: 'Its saves', text: 'The latest is picked. An older one opens as a separate copy.' },
+      { anchor: 'bring.go', title: 'Bring it back', text: 'Makes it a case here, beside the others. Nothing on this computer is replaced.' },
+    ],
+    tips: [
+      { title: 'From a folder somebody shared', text: 'Another folder… looks there without changing where your own cases go.' },
+      { title: 'Still arriving', text: 'The drive has not brought every file yet. Look again once it has.' },
+      { title: 'Made with a newer Azimut', text: 'Update Azimut to open it. A newer Azimut opens every older save.' },
+    ],
+  },
+  'saves-two': {
+    lead: 'Two or three people can work on one case, each on their own computer, by saving it to the same place.',
+    shot: 'saves-two',
+    marks: [
+      { anchor: 'join.said', title: 'What comes in by itself', text: 'Everything only one of you touched is kept, from both sides.' },
+      { anchor: 'join.question', title: 'What you both changed', text: 'One question for each, showing both versions. Press the one to keep, or keep both where that can be.' },
+      { anchor: 'join.later', title: 'Later', text: 'Changes nothing. Both versions stay saved.' },
+      { anchor: 'join.go', title: 'Put together', text: 'On once every question has an answer. Your version is saved first, so this can be undone.' },
+    ],
+    tips: [
+      { title: 'Share a drive', text: 'Share the folder your cases are saved in from the drive itself, and give the case’s password. Each of you chooses that folder as the place.' },
+      { title: 'Share on GitHub', text: `Each of you makes a token of your own. ${SAVES_SHARED} The steps are where you choose the place, under For two or three.` },
+      { title: 'Get it', text: 'When you changed nothing since, the other’s work comes into your case in one press.' },
+      { title: 'Put together, then save', text: 'The case made of both is yours until you save it. The other person then gets it.' },
+      { title: 'Say who you are', text: 'Settings, Storage takes the name your saves carry.' },
+      { title: 'Two versions of Azimut', text: 'An older Azimut may not open what a newer one saved. It then says which version to install, so update both.' },
+      { title: 'Somebody who should stop reading it', text: 'Take away their access to the folder or the repository, since a new password would not. What they already have stays with them.' },
     ],
   },
   // Settings comes in tabs (SETTINGS_TABS), one per section of the screen.
@@ -359,17 +427,18 @@ export const PAGES = {
     tips: [{ title: 'Not in the backup', text: 'The settings backup carries no plugin. Install each one again on the other computer.' }],
   },
   'settings-storage': {
-    lead: 'Where the cases live, where exports go, and the backup that moves Azimut to another computer.',
+    lead: 'Where the cases live and are saved online, where exports go, and the backup that moves Azimut to another computer.',
     shot: 'settings-storage',
     marks: [
       { anchor: 'settings.workspace', title: 'Workspace folder', text: 'Where every case is kept. Pick another folder, then use it or move every case there.' },
+      { anchor: 'settings.saves', title: 'Case saves', text: 'Where Save online sends your cases, the name your saves carry, and when to be reminded.' },
       { anchor: 'settings.export-folders', title: 'Export folders', text: 'Where each kind of export is written, the case’s exports folder until you choose.' },
       { anchor: 'settings.backup', title: 'Settings backup', text: 'Settings, keys, templates, icons, fonts, your logo and signature in one file. It holds your keys, so keep it private.' },
     ],
     tips: [
       {
         title: 'Moving to another computer',
-        text: 'Copy the workspace folder across and pick it under Workspace folder, then Import backup for the settings and keys. One case alone travels with Export this case… in the case menu.',
+        text: 'Copy the workspace folder across and pick it under Workspace folder, then Import backup for the settings and keys. One case alone travels with Save online, or as a file with Export this case… in the case menu.',
       },
     ],
   },
@@ -4455,6 +4524,13 @@ export const SETTINGS_TABS = [
   { id: 'settings-system', label: 'System' },
 ];
 
+/** Saving online, read in tabs like the extension. */
+export const SAVES_TABS = [
+  { id: 'saves', label: 'Save' },
+  { id: 'saves-back', label: 'Bring back' },
+  { id: 'saves-two', label: 'Two people' },
+];
+
 /** The extension's page, in the tabs it is read in: setting it up, then using it. */
 export const EXTENSION_TABS = [
   { id: 'extension', label: 'Install' },
@@ -4787,14 +4863,14 @@ const reference = (id) => ({ id, label: REFERENCE[id].title, icon: REFERENCE[id]
 const tabbed = (id, tabs) => ({ id, label: PAGES[id].title, icon: PAGES[id].icon, kind: 'tabs', tools: tabs.map((tab) => tab.id) });
 
 /** The label of a tab, a workspace's tool or one of a tabbed page's own tabs. */
-export const tabLabel = (id) => [...EXTENSION_TABS, ...SETTINGS_TABS].find((tab) => tab.id === id)?.label ?? toolLabel(id);
+export const tabLabel = (id) => [...EXTENSION_TABS, ...SAVES_TABS, ...SETTINGS_TABS].find((tab) => tab.id === id)?.label ?? toolLabel(id);
 
 /**
  * The menu, in the order somebody arriving reads it: what a case is, then a goal walked
  * end to end, then the tools by workspace, then the reference.
  */
 export const MENU = [
-  { title: null, items: [page('start'), tabbed('extension', EXTENSION_TABS)] },
+  { title: null, items: [page('start'), tabbed('extension', EXTENSION_TABS), tabbed('saves', SAVES_TABS)] },
   {
     title: 'Tools',
     items: [...WORKSPACES, CASE_WORKSPACE].map((ws) => ({

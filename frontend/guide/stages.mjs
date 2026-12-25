@@ -24,6 +24,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { CAMERA, CAMERA_PLACE, CHANNEL, GLACIER_POINT, PORT_PAIR, TERMINAL } from './demo.mjs';
 import { AIRBASE, AREAS, MARKS, MAX_CLOUD, PASSES, REFERENCE, ROUTINE } from './airbase.mjs';
 import { liftAnchors } from './extension.mjs';
+import { DRIVES, SAVES_STAGES } from './saves.mjs';
 import { buildWall } from './wall.mjs';
 
 const TOOLS = { width: 1000, height: 700 };
@@ -37,6 +38,8 @@ const TALL = { width: 1400, height: 880 };
 const SETTINGS = { width: 1440, height: 900 };
 /** General, the longest tab, with its 3D views row too: still wider than tall. */
 const GENERAL = { width: 1440, height: 1068 };
+/** Storage, where cases are saved above the exports and the backup. */
+const STORAGE = { width: 1560, height: 1120 };
 /** Wide enough for Board's Details to open beside the rows rather than over them. */
 const ROOMY = { width: 1360, height: 800 };
 
@@ -1780,7 +1783,7 @@ export const STAGES = [
   ].map(([shot, section, last]) => ({
     shot,
     from: 'settings',
-    window: SETTINGS,
+    window: section === 'Storage' ? STORAGE : SETTINGS,
     after: false,
     focus: ['[data-guide="settings.nav"]', '.tool-header'],
     async run({ page }) {
@@ -1792,6 +1795,8 @@ export const STAGES = [
           const answer = await (await route.fetch()).json();
           await route.fulfill({ json: { ...answer, environment: false, root: '~/Azimut' } }).catch(() => {});
         });
+        // nor the drives of whoever takes the picture
+        await page.route('**/api/saves/places', (route) => route.fulfill({ json: DRIVES }).catch(() => {}));
       }
       await page.locator('[data-guide="settings.nav"] button', { hasText: section }).first().click();
       await seen(page, `[data-guide="${last}"]`).waitFor();
@@ -7056,4 +7061,5 @@ const WATERMARK_STAGE = {
   },
 };
 
-STAGES.push(...FIND_STAGES, LANDMARKS_STAGE, ...LIBRARY_STAGES, WATERMARK_STAGE);
+// Saving online changes the case and ends it in two versions, so its pictures come after every other.
+STAGES.push(...FIND_STAGES, LANDMARKS_STAGE, ...LIBRARY_STAGES, WATERMARK_STAGE, ...SAVES_STAGES);

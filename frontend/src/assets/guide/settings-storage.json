@@ -1,6 +1,6 @@
 {
-  "width": 1376,
-  "height": 856,
+  "width": 1496,
+  "height": 1076,
   "anchors": {
     "settings.workspace": {
       "x": 186,
@@ -8,15 +8,21 @@
       "w": 604,
       "h": 149
     },
-    "settings.export-folders": {
+    "settings.saves": {
       "x": 186,
       "y": 205.2,
+      "w": 604,
+      "h": 339.7
+    },
+    "settings.export-folders": {
+      "x": 186,
+      "y": 544.9,
       "w": 604,
       "h": 306
     },
     "settings.backup": {
       "x": 186,
-      "y": 511.2,
+      "y": 850.9,
       "w": 604,
       "h": 136.1
     }

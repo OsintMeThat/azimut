@@ -7,6 +7,7 @@ import {
   EXTENSION_TABS,
   FIND_DOC,
   FIXES,
+  SAVES_TABS,
   SETTINGS_TABS,
   JOURNEYS,
   KEYMAP,
@@ -95,7 +96,7 @@ describe('the guide tracks the app rather than falling behind it', () => {
   });
 
   it('pages nothing the app does not have', () => {
-    const own = new Set(['start', 'extension', 'extension-capture', 'extension-tools', ...SETTINGS_TABS.map((tab) => tab.id)]);
+    const own = new Set(['start', 'extension', 'extension-capture', 'extension-tools', ...[...SAVES_TABS, ...SETTINGS_TABS].map((tab) => tab.id)]);
     for (const id of Object.keys(PAGES)) expect(own.has(id) || TOOLS.includes(id), id).toBe(true);
   });
 
@@ -115,6 +116,20 @@ describe('the guide tracks the app rather than falling behind it', () => {
       expect(tabLabel(tab.id)).toBe(tab.label);
     }
     expect(landingFor('extension-tools')).toEqual({ item: 'extension', tool: 'extension-tools' });
+  });
+
+  it('reads saving online in tabs, and says who a new password does not shut out', () => {
+    const saves = MENU_ITEMS.find((item) => item.id === 'saves');
+    expect(saves.kind).toBe('tabs');
+    expect(saves.tools).toEqual(SAVES_TABS.map((tab) => tab.id));
+    for (const tab of SAVES_TABS) {
+      expect(PAGES[tab.id], tab.id).toBeTruthy();
+      expect(tabLabel(tab.id)).toBe(tab.label);
+    }
+    expect(landingFor('saves-two')).toEqual({ item: 'saves', tool: 'saves-two' });
+    const said = saves.tools.flatMap((id) => PAGES[id].tips.map((tip) => `${tip.title}. ${tip.text}`)).join(' ');
+    expect(said).toMatch(/A new password shuts nobody out/);
+    expect(said).toMatch(/Take away their access/);
   });
 
   it('explains Settings section by section, in the order of its own screen', () => {
