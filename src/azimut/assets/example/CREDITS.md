@@ -27,5 +27,8 @@ blurred, and the arrows NOAA drew on its before and after are painted out.
 | St. George Island, Florida, from the air in April 2017 and on 13 October 2018, after Hurricane Michael; the arrows NOAA drew are painted out | April 2017 and 13 October 2018 | NOAA, with the USGS Coastal Change Hazards team | Public domain | [Commons](https://commons.wikimedia.org/wiki/File%3ASt_George_Island_before_and_after_Hurricane_Michael_NOAA.jpg) |
 | A boat beached in the wetlands outside New Orleans East, Louisiana, after Hurricane Katrina | 7 September 2005 | Tom MacKenzie, U.S. Fish and Wildlife Service | Public domain | [Commons](https://commons.wikimedia.org/wiki/File%3ABeached_boat_%2837140270696%29.jpg) |
 
+Five of them, cut in small tiles and shuffled until nothing shows, are also what stands in place
+of a locked case's pictures in *Bring a case back* (`frontend/src/assets/saves/locked.webp`).
+
 A replacement keeps to the same rule: public domain or CC0, no face anyone could recognise, no
 name or number that points at a real person, and a line here.
