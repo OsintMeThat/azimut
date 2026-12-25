@@ -65,7 +65,7 @@ describe('a place', () => {
     const [home, , seen] = readings(ilse, flat);
     expect(filed(home, ilse, flat)).toEqual({ link: { type: 'based-at', from: 'ilse', to: 'flat', nature: 'home' } });
     expect(filed(home, ilse, flat, '2020').statement).toMatchObject({ states: 'based-at', about: 'ilse', at: 'flat', value: 'home' });
-    expect(filed(seen, ilse, flat, '2025-11-14T19:40').statement).toMatchObject({ states: 'seen-at', about: 'ilse', at: 'flat', when: '2025-11-14T19:40' });
+    expect(filed(seen, ilse, flat, '2025-11-14T19:40:00').statement).toMatchObject({ states: 'seen-at', about: 'ilse', at: 'flat', when: '2025-11-14T19:40:00' });
   });
 
   it('asks its day of a sighting, and of what a dated one would hide', () => {

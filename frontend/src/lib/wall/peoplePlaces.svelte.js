@@ -79,20 +79,23 @@ export function createPlaces() {
   };
 }
 
-/** How wide the box is that asks how two cards are tied. */
+/** How wide the box is that asks how two cards are tied, and how tall between two people. */
 export const WORDS_WIDTH = 292;
+const WORDS_TALL = 410;
 
 /**
  * Where that box opens, in the window: beside the card the line came to, on the side away from the
  * other one, so that both are still seen while their tie is worded. `from` and `to` are the two
- * cards in the window's pixels, `view` its width. Answers the point its corner goes to.
+ * cards in the window's pixels, `view` its `{ w, h }`. Answers the point its corner goes to.
  */
-export function besideTie(from, to, view, wide = WORDS_WIDTH, gap = 14) {
+export function besideTie(from, to, view, gap = 14) {
   const right = to.x + to.w + gap;
-  const left = to.x - gap - wide;
-  const [onRight, onLeft] = [right + wide <= view - 8, left >= 8];
+  const left = to.x - gap - WORDS_WIDTH;
+  const [onRight, onLeft] = [right + WORDS_WIDTH <= view.w - 8, left >= 8];
   const forward = to.x + to.w / 2 >= from.x + from.w / 2;
-  if (forward ? onRight : onRight && !onLeft) return { x: right, y: to.y };
-  if (onLeft) return { x: left, y: to.y };
-  return { x: Math.max(8, Math.min(right, view - 8 - wide)), y: Math.max(from.y + from.h, to.y + to.h) + gap };
+  // low on the screen it slides up beside the card rather than jump above it
+  const y = Math.max(8, Math.min(to.y, view.h - 8 - WORDS_TALL));
+  if (forward ? onRight : onRight && !onLeft) return { x: right, y };
+  if (onLeft) return { x: left, y };
+  return { x: Math.max(8, Math.min(right, view.w - 8 - WORDS_WIDTH)), y: Math.max(from.y + from.h, to.y + to.h) + gap };
 }

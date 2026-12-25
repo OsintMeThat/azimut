@@ -65,10 +65,13 @@ describe('where the cards are drawn', () => {
 describe('where a tie is worded', () => {
   const card = (x, y = 300) => ({ x, y, w: 130, h: 160 });
   it('beside the card the line came to, away from the other, and inside the window', () => {
-    expect(besideTie(card(200), card(500), 1366)).toEqual({ x: 644, y: 300 });
-    expect(besideTie(card(900), card(500), 1366)).toEqual({ x: 194, y: 300 });
+    const view = { w: 1366, h: 768 };
+    expect(besideTie(card(200), card(500), view)).toEqual({ x: 644, y: 300 });
+    expect(besideTie(card(900), card(500), view)).toEqual({ x: 194, y: 300 });
+    // low on the screen it slides up beside the card
+    expect(besideTie(card(200), card(500, 560), view)).toEqual({ x: 644, y: 350 });
     // no room beyond it: on its other side, else under the two
-    expect(besideTie(card(700), card(1200), 1366)).toEqual({ x: 894, y: 300 });
-    expect(besideTie(card(20), card(220, 340), 500).y).toBe(514);
+    expect(besideTie(card(700), card(1200), view)).toEqual({ x: 894, y: 300 });
+    expect(besideTie(card(20), card(220, 340), { w: 500, h: 768 }).y).toBe(514);
   });
 });

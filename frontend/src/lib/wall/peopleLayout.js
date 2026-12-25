@@ -46,6 +46,8 @@ export function spread(boxes, fixed, air = AIR) {
 const REACH = 212;
 /** A room is wider than it is tall, and so is a card's line of words. */
 const LANDSCAPE = 1.28;
+/** How much wider than tall the part of a screen a wall is read in is. */
+const ROOM = 2.2;
 /** Between two lots with nothing to do with each other. */
 const LOT = 84;
 
@@ -109,20 +111,33 @@ function laidFree(cards, links, seats) {
     }), new Set());
     return { boxes, ...around(boxes) };
   });
-  const wide = Math.max(...lots.map((lot) => lot.w), Math.sqrt(lots.reduce((sum, lot) => sum + (lot.w + LOT) * (lot.h + LOT), 0) * 2.2));
-  const out = [];
-  let [x, y, tallest] = [0, 0, 0];
+  // as wide as leaves it the largest once it is all in sight
+  let best = null;
+  let sum = 0;
   for (const lot of lots) {
-    if (x && x + lot.w > wide) {
+    sum += lot.w + (sum ? LOT : 0);
+    const rows = inRows(lots, sum);
+    if (!best || rows.size < best.size) best = rows;
+  }
+  return best.at.flatMap(({ lot, x, y }) => lot.boxes.map((box) => ({ ...box, x: box.x - lot.x + x, y: box.y - lot.y + y })));
+}
+
+/** Lots set in lines no wider than `most`: where each goes, and how large a room they ask for. */
+function inRows(lots, most) {
+  const at = [];
+  let [x, y, tallest, widest] = [0, 0, 0, 0];
+  for (const lot of lots) {
+    if (x && x + lot.w > most) {
       x = 0;
       y += tallest + LOT;
       tallest = 0;
     }
-    for (const box of lot.boxes) out.push({ ...box, x: box.x - lot.x + x, y: box.y - lot.y + y });
+    at.push({ lot, x, y });
     x += lot.w + LOT;
     tallest = Math.max(tallest, lot.h);
+    widest = Math.max(widest, x - LOT);
   }
-  return out;
+  return { at, size: Math.max(widest / ROOM, y + tallest) };
 }
 
 /**
@@ -159,7 +174,8 @@ export function tidy(cards, ties, movable) {
   const loose = all.filter((card) => !fixed.has(card.id) && !degree.get(card.id));
   if (loose.length) {
     const left = placed.length ? Math.min(...placed.map((box) => box.x)) : 0;
-    const right = Math.max(placed.length ? Math.max(...placed.map((box) => box.x + box.w)) : 0, left + 1000);
+    const room = Math.sqrt(ROOM * loose.reduce((sum, card) => sum + (card.w + AIR) * (card.h + AIR), 0));
+    const right = Math.max(placed.length ? Math.max(...placed.map((box) => box.x + box.w)) : 0, left + Math.max(1000, room));
     let x = left;
     let y = placed.length ? Math.max(...placed.map((box) => box.y + box.h)) + 72 : 0;
     let tallest = 0;

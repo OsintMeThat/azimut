@@ -70,12 +70,18 @@ export function fullSpec(spec) {
   return out;
 }
 
-/** What the server is asked to read for a wall: its cards, its forces, its family. */
+/**
+ * What the server is asked to read for a wall: its cards, its forces, its family. A tree nobody
+ * chose the start of is read from the cards (`seeds.js`), with all that stands under them or is
+ * kin to them, while it is the one on screen.
+ */
 export function sceneAsk(spec) {
+  const cards = Object.keys(spec.people.cards);
+  const forces = [...new Set([...spec.orbat.roots, ...spec.orbat.loose])];
   return {
-    members: Object.keys(spec.people.cards),
-    roots: [...new Set([...spec.orbat.roots, ...spec.orbat.loose])],
-    family: [...spec.family.roots],
+    members: cards,
+    roots: forces.length || spec.view !== 'orbat' ? forces : [...cards],
+    family: spec.family.roots.length || spec.view !== 'family' ? [...spec.family.roots] : [...cards],
   };
 }
 

@@ -26,7 +26,7 @@
   import { overlayHoldsKeys } from '../../lib/overlayStack.js';
   import { toast, uiState } from '../../lib/state.svelte.js';
   import { around, CLICK_SLOP, createCamera, touch } from '../../lib/wall/camera.svelte.js';
-  import { keep, refuse } from '../../lib/wall/cardActs.js';
+  import { keep, onItsClock, refuse } from '../../lib/wall/cardActs.js';
   import { LEVELS, sideOf } from '../../lib/wall/cardFacts.js';
   import { endAt, isoOf, nameAt } from '../../lib/wall/day.js';
   import { cardsOf, coreOf, familyColour, freeSpot, linesIn, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap } from '../../lib/wall/peopleCards.js';
@@ -161,13 +161,23 @@
       moved with every notch of the wheel would redraw every card. */
   const fine = $derived(camera.k > 0.82 ? 1 : camera.k > 0.6 ? 1.25 : camera.k > 0.4 ? 1.6 : camera.k > 0.24 ? 2.2 : 3.2);
   const wordy = $derived(near && level !== 'less');
-  const wordWidth = (large) => ({ tie }) => Math.min(230, tie.words.length * 6 + (tie.waiting ? 92 : tie.confidence ? 50 : 24)) * large;
+  /** The words of a tie and the two days it held between, whole. */
+  const WORDS_MOST = 290;
+  const wordWidth = (large) => ({ tie }) => Math.min(WORDS_MOST, tie.words.length * 6 + (tie.waiting ? 92 : tie.confidence ? 50 : 24)) * large;
   let lastSeats = new Map();
+  let lastTags = new Map();
   const tags = $derived.by(() => {
     if (!wordy) return [];
     // in the hand, words stay at their share of the line; they find a clear seat once it is set down
     if (!held.size) lastSeats = seats(shownRoutes, shown, wordWidth(Math.min(fine, 1.6)), 22 * Math.min(fine, 1.6));
-    return shownRoutes.filter((route) => route.tie.words).map((route) => ({ route, ...along(route, lastSeats.get(route.key) ?? 0.5) }));
+    const out = new Map();
+    for (const route of shownRoutes) {
+      if (!route.tie.words) continue;
+      const share = lastSeats.get(route.key) ?? 0.5;
+      const had = lastTags.get(route.key);
+      out.set(route.key, had?.route === route && had.share === share ? had : { route, share, ...along(route, share) });
+    }
+    return [...(lastTags = out).values()];
   });
 
   const frames = $derived(framesOf(people.groups, boxes, held));
@@ -328,7 +338,7 @@
     const same = (tie) => (tie.from === from && tie.to === to) || (tie.from === to && tie.to === from);
     asking = {
       from: endOf(from), to: endOf(to), line,
-      at: besideTie(pageBox(a), pageBox(b), window.innerWidth),
+      at: besideTie(pageBox(a), pageBox(b), { w: window.innerWidth, h: window.innerHeight }),
       ties: allTies.filter((tie) => tie.kind !== 'line' && same(tie)),
     };
   }
@@ -340,7 +350,8 @@
       const { link, statement } = filed(reading, from, to, when);
       return doing(async () => {
         if (link) return void await wall.tie(link);
-        const { id } = await wall.say(statement);
+        // an hour at a place is on that place's clock
+        const { id } = await wall.say({ ...statement, ...(statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {}) });
         // a sighting is worth its source: its card asks for it
         if (reading.moment) wall.pick('statement', id);
       });
@@ -1209,7 +1220,7 @@
   }
   .words {
     gap: 6px;
-    max-width: calc(230px * min(var(--fine), 1.6));
+    max-width: calc(290px * min(var(--fine), 1.6));
     padding: 0 9px;
   }
   .said {
@@ -1359,6 +1370,8 @@
     position: absolute;
     top: -9px;
     right: -9px;
+    transform: scale(min(var(--fine), 1.6));
+    transform-origin: 70% 60%;
     min-width: 24px;
     height: 19px;
     padding: 0 6px;
@@ -1382,6 +1395,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
+    transform: scale(min(var(--fine), 1.6));
     cursor: crosshair;
   }
   .dot::after {

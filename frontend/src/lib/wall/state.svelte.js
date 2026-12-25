@@ -145,7 +145,7 @@ export function createWall() {
     if (!blob || !wall.caseId) return;
     const caseId = wall.caseId;
     const form = new FormData();
-    form.append('file', blob, 'wall.webp');
+    form.append('file', blob, 'wall.png');
     await api.put(`/api/cases/${encodeURIComponent(caseId)}/walls/${encodeURIComponent(name)}/thumb`, form);
   }
 
