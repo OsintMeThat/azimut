@@ -86,10 +86,11 @@
   }
 
   /** An ordinary Claim again: its words, dates and sources stay, and what it was about and
-   *  its other end are both its subjects. A place it was stated of stays its place. */
+   *  its other end are both its subjects. A place it was stated of stays its place. How many
+   *  there were and in what state was of the tie, and its words still say so. */
   function untie() {
     const about = [subject, tie?.target === 'joins' ? other : null].filter(Boolean).map((end) => end.id);
-    return restate({ states: null, value: null, about, joins: [] });
+    return restate({ states: null, value: null, count: null, condition: null, about, joins: [] });
   }
 
   let adding = $state(null);

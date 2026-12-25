@@ -195,8 +195,10 @@
       body.joins = tie?.target === 'joins' ? joins.map((entry) => entry.id) : [];
       body.value = value.trim() || null;
       body.ends = (tie?.stopped && ends) || null;
-      if (states === 'equipped-with') body.count = counted();
+      // a count and a state are of what it said before: they leave with it
+      if (states === 'equipped-with' || item) body.count = counted();
       if (states === 'equipped-with' || states === 'ended') body.condition = condition || null;
+      else if (item) body.condition = null;
     }
     try {
       const saved = item

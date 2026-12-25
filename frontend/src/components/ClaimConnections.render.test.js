@@ -136,7 +136,7 @@ describe('a claim that states a tie', () => {
     button(target, 'Untie').click();
     await settle();
     expect(patch).toHaveBeenCalledWith('/api/cases/c/timeline/claims/cl', {
-      states: null, value: null, about: ['bn3', 'b41'], joins: [],
+      states: null, value: null, count: null, condition: null, about: ['bn3', 'b41'], joins: [],
     });
   });
 

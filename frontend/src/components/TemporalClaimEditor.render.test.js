@@ -185,6 +185,22 @@ describe('the claim form', () => {
     expect(post.mock.calls[2][1]).toMatchObject({ statement: 'Three lost', states: 'equipped-with', count: 3, condition: 'destroyed' });
   });
 
+  it('takes the count and the state away with the tie they were of', async () => {
+    const link = (type, entity) => ({ direction: 'out', link: { type }, entity });
+    chain = {
+      entity: { id: 'cl', label: 'Three lost', attrs: { states: 'equipped-with', count: 3, condition: 'destroyed' } },
+      relations: [link('about', UNIT), link('joins', BRIGADE)],
+    };
+    for (const next of ['part-of', '']) {
+      await show({ item: { owner_id: 'cl', label: 'Three lost', states: 'equipped-with' } });
+      expect(target.querySelector('.tie input[type="number"]').value).toBe('3');
+      await choose(target.querySelector('.tie select'), next);
+      if (next) await write(target.querySelector('#temporal-statement'), 'Under the 41st');
+      await save('Update claim');
+      expect(patch.mock.lastCall[1]).toMatchObject({ states: next || null, count: null, condition: null });
+    }
+  });
+
   it('opens a dated tie on what it states, and can stop stating it', async () => {
     const link = (type, entity) => ({ direction: 'out', link: { type }, entity });
     chain = {
