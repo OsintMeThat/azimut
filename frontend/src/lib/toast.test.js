@@ -16,6 +16,13 @@ describe('toast actions', () => {
     expect(uiState.toasts[0].action).toBe(action);
   });
 
+  it('says once what is already shown with its action', () => {
+    toast('Stopped halfway', 'warn', 6000, { label: 'Undo', onClick: vi.fn() });
+    toast('Stopped halfway', 'danger');
+    toast('Something else', 'danger');
+    expect(uiState.toasts.map((one) => [one.message, Boolean(one.action)])).toEqual([['Stopped halfway', true], ['Something else', false]]);
+  });
+
   it('keeps the existing auto-dismiss behavior', () => {
     vi.useFakeTimers();
     toast('Report saved as a note', 'ok', 6000);

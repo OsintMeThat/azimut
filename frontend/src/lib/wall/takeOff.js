@@ -6,6 +6,7 @@
  * People's to leave out: the other readings draw what holds.
  */
 import { isOn } from './known.js';
+import { takeOff as offPeople } from './peopleEdits.js';
 
 /** Where a card stands on the reading on screen: 'card' | 'root' | 'inside' | null when it cannot be taken off. */
 function placeOf(wall, id) {
@@ -24,9 +25,7 @@ export function takeOff(wall, id) {
   wall.pick(null);
   return wall.edit(`Took ${wall.entity(id)?.label ?? 'a card'} off`, (spec) => {
     if (spec.view === 'people') {
-      delete spec.people.cards[id];
-      spec.people.lines = spec.people.lines.filter((line) => line.from !== id && line.to !== id);
-      spec.people.groups = spec.people.groups.map((group) => ({ ...group, of: group.of.filter((one) => one !== id) })).filter((group) => group.of.length);
+      offPeople(spec, [id]);
     } else if (spec.view === 'family') {
       spec.family.roots = spec.family.roots.filter((one) => one !== id);
     } else {

@@ -13,6 +13,9 @@
    * keeps clear of what floats over it by reading each panel's `data-over` (`camera.svelte.js`);
    * one standing under the bar takes its top from `--wall-top`. The page loaded again comes back
    * to the wall that was open in this tab of the browser.
+   *
+   * Whatever here waits (a drawing, another case, a wall read) knows which wall it was about, and
+   * looks again before it does anything to the one open by then.
    */
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../components/Icon.svelte';
@@ -27,12 +30,13 @@
   import WallCard from './wall/WallCard.svelte';
   import WallShare from './wall/WallShare.svelte';
   import WallPicture from './wall/WallPicture.svelte';
+  import { holdsUnsaved } from '../lib/backButton.js';
   import { loadEntityTypes } from '../lib/entityTypes.svelte.js';
   import { fromPlugin, keyTarget, takesTyping } from '../lib/keyTarget.js';
   import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import { overlayHoldsKeys } from '../lib/overlayStack.js';
   import { loadRelationTypes } from '../lib/relations.svelte.js';
-  import { caseState, toast, uiState } from '../lib/state.svelte.js';
+  import { caseState, registerCaseChangeGuard, toast, uiState } from '../lib/state.svelte.js';
   import { dayOf } from '../lib/wall/day.js';
   import { wallFigure } from '../lib/wall/figure.js';
   import { wallPicture, wallThumb } from '../lib/wall/picture.js';
@@ -65,6 +69,17 @@
   void loadEntityTypes();
   void loadRelationTypes();
   const say = (error) => toast(error.message, 'danger');
+
+  // a wall that could not be saved is asked about before the page or the case goes. The case is left
+  // once what was being filed on the wall has landed, and stays when that is what cannot be saved
+  onDestroy(holdsUnsaved('wall', () => wall.unsaved));
+  onDestroy(registerCaseChangeGuard(async () => {
+    const told = wall.unsaved;
+    await wall.finish();
+    if (!wall.unsaved || told) return true;
+    toast('The wall could not be saved, so its case stays open.', 'warn');
+    return false;
+  }));
 
   // a case opened, left, or changed elsewhere
   $effect(() => {
@@ -111,21 +126,21 @@
   onDestroy(() => {
     withdrawNote('wall');
     clearTimeout(quiet);
-    void portray().finally(() => wall.leave());
+    void portray().finally(() => wall.leave({ anyway: true }));
   });
 
   // a wall opened from elsewhere (Files, the sidebar, a card's Details, its picture in a note), by
   // its name, at the day and in the reading that was shown there
   $effect(() => {
     const asked = uiState.openWall;
-    if (!asked || !caseId) return;
+    const id = caseId;
+    if (!asked || !id) return;
     untrack(async () => {
       uiState.openWall = null;
       const { name, pick, day, view } = typeof asked === 'string' ? { name: asked } : asked;
       try {
-        await wall.enter(caseId);
-        await wall.open(name);
-        if (!wall.state.name) return;
+        await wall.enter(id);
+        if (wall.state.caseId !== id || !(await wall.open(name))) return;
         if (view && view !== wall.state.spec.view) wall.look((spec) => { spec.view = view; });
         if (day) wall.setDay(dayOf(day));
         if (pick) wall.pick('entity', pick);
@@ -139,7 +154,8 @@
 
   let quiet = 0;
   /** What the last picture was made from, by wall. */
-  let portrayed = { name: null, text: '' };
+  let portrayed = { caseId: null, name: null, text: '' };
+  const portrays = ({ caseId, name }) => portrayed.caseId === caseId && portrayed.name === name;
   function drawn() {
     if (!canvas?.drawing || !open) return null;
     const drawing = canvas.drawing();
@@ -147,12 +163,12 @@
   }
   /** Draw the wall small and keep it, when what it shows changed since the last time. */
   async function portray() {
-    const { name } = wall.state;
-    const now = name && wall.state.status === 'ready' ? drawn() : null;
-    if (!now || (portrayed.name === name && portrayed.text === now.text)) return;
-    portrayed = { name, text: now.text };
+    const whose = { caseId: wall.state.caseId, name: wall.state.name };
+    const now = whose.name && wall.state.status === 'ready' ? drawn() : null;
+    if (!now || (portrays(whose) && portrayed.text === now.text)) return;
+    portrayed = { ...whose, text: now.text };
     try {
-      await wall.keepThumb(name, await wallThumb({ wall, drawing: now.drawing, theme: uiState.theme }));
+      await wall.keepThumb(whose, await wallThumb({ wall, drawing: now.drawing, theme: uiState.theme }));
     } catch {
       // a card with no picture says its name: nothing the analyst has to hear about
     }
@@ -166,7 +182,7 @@
     quiet = setTimeout(() => {
       // opened and only read: the picture it already has still holds
       const had = wall.state.list.find((row) => row.name === wall.state.name)?.thumb;
-      if (portrayed.name !== wall.state.name && had && !wall.canUndo) portrayed = { name: wall.state.name, text: drawn()?.text ?? '' };
+      if (!portrays(wall.state) && had && !wall.canUndo) portrayed = { caseId: wall.state.caseId, name: wall.state.name, text: drawn()?.text ?? '' };
       else void portray();
     }, 2500);
   });
@@ -174,10 +190,18 @@
   /** Back to the case's walls, the last picture on its way first. */
   async function home() {
     clearTimeout(quiet);
-    remembered(caseId, null);
+    const here = wall.mark();
+    const id = wall.state.caseId;
     await Promise.race([portray(), new Promise((done) => setTimeout(done, 900))]);
-    await wall.leave();
-    await wall.refresh(caseId).catch(say);
+    if (!here()) return;
+    try {
+      await wall.leave();
+      if (wall.state.name) return;
+      remembered(id, null);
+      await wall.refresh();
+    } catch (error) {
+      say(error);
+    }
   }
 
   async function rescue() {

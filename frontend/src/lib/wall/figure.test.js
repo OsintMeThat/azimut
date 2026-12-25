@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { dayOf } from './day.js';
 import { fileWall, wallFigure } from './figure.js';
 
-const wall = () => ({ day: dayOf('2016-09-03'), state: { caseId: 'c1', name: 'ring', spec: { view: 'people' } }, retrySave: vi.fn(async () => {}) });
+const wall = () => {
+  const one = { day: dayOf('2016-09-03'), state: { caseId: 'c1', name: 'ring', spec: { view: 'people' } }, retrySave: vi.fn(async () => {}) };
+  one.mark = () => { const { name } = one.state; return () => one.state.name === name; };
+  return one;
+};
 const PAGE = { svg: '<svg/>', width: 900, height: 600, title: 'Harbour ring', filename: 'Harbour-ring' };
 const toPng = vi.fn(async () => 'AAAA');
 const reload = vi.fn(async () => {});
@@ -32,5 +36,15 @@ describe('a wall put in a note', () => {
     const offer = wallFigure({ wall: wall(), draw, post: async () => ({ entity: 'e1' }), toPng, reload });
     expect(offer.label).toBe('This wall as a picture');
     expect(draw).not.toHaveBeenCalled();
+  });
+
+  it('is filed under the wall it was drawn from, whichever is open by then', async () => {
+    const held = wall();
+    const post = vi.fn(async () => ({ entity: 'e1' }));
+    const draw = async () => { held.state = { caseId: 'c2', name: 'other', spec: { view: 'orbat' } }; return PAGE; };
+    await wallFigure({ wall: held, draw, post, toPng, reload }).put();
+    const [url, form] = post.mock.calls[0];
+    expect([url, form.get('view')]).toEqual(['/api/cases/c1/walls/ring/figure', 'people']);
+    expect(held.retrySave).not.toHaveBeenCalled(); // the other one has its own save
   });
 });

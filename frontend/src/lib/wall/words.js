@@ -53,6 +53,13 @@ export function sentence(states, who, target, { count = null, condition = null, 
   return value && target && WORDED.has(states) ? `${said}, ${value}` : said;
 }
 
+/** An act of several steps stopped because its wall was left, and what it had filed by then: the labels of its steps. */
+export function cutShort(label, filed) {
+  const more = filed.length - 3;
+  const list = `${filed.slice(0, 3).join('; ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return `“${label}” was stopped as you left the wall. ${filed.length ? `Done in the case before that: ${list}. The rest was not.` : 'Nothing was filed in the case.'}`;
+}
+
 /**
  * A tie of the case in the few words written on its line, read from its `from` to its `to`.
  * The registry's own sentence ("is a member of") says it whole; a line has room for less.

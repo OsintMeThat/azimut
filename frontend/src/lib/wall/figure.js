@@ -14,14 +14,19 @@ async function keyOf(text) {
   return [...new Uint8Array(sum)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** File `page` (`wallPicture`) with the wall it was drawn from. Answers the note's `keep`. */
-export async function fileWall({ wall, page, signal, post = api.post, toPng = plateToPng, reload = reloadCase }) {
+/** The wall a picture is of, taken before it is drawn: another may be open by the time it is. */
+export function shownNow(wall) {
   const { caseId, name, spec } = wall.state;
-  const [day, view] = [isoOf(wall.day), spec.view];
+  return { caseId, name, day: isoOf(wall.day), view: spec.view, here: wall.mark() };
+}
+
+/** File `page` (`wallPicture`) with the wall it was drawn from (`shownNow`). Answers the note's `keep`. */
+export async function fileWall({ wall, page, signal, of = shownNow(wall), post = api.post, toPng = plateToPng, reload = reloadCase }) {
+  const { caseId, name, day, view, here } = of;
   const png = pngBlob(await toPng(page.svg, { width: page.width, height: page.height }));
   const key = await keyOf(page.svg);
   // the picture names the wall as it is saved: what was moved a moment ago is saved first
-  await wall.retrySave();
+  if (here()) await wall.retrySave();
   const form = new FormData();
   form.append('frame', png, 'wall.png');
   for (const [field, value] of Object.entries({ filename: page.filename, day, view, key, reuse: 'true' })) form.append(field, value);
@@ -36,6 +41,9 @@ export function wallFigure({ wall, draw, ...how }) {
   return readingOffer({
     label: 'This wall as a picture',
     hint: 'Its picture at the day it is read, which opens the wall there',
-    keep: async ({ signal }) => fileWall({ wall, page: await draw(), signal, ...how }),
+    keep: async ({ signal }) => {
+      const of = shownNow(wall);
+      return fileWall({ wall, of, page: await draw(), signal, ...how });
+    },
   });
 }

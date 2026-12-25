@@ -638,6 +638,7 @@ def statement_row(said: Said, cites: dict[str, list[str]], against: dict[str, li
         "at": said.at[0] if said.at else None,
         "value": attrs.get("value"),
         "when": stated_when(attrs),
+        "when_zone": attrs.get("when_zone"),
         "count": attrs.get("count"),
         "condition": attrs.get("condition"),
         "confidence": attrs.get("confidence"),

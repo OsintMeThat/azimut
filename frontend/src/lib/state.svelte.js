@@ -582,6 +582,9 @@ let toastSeq = 0;
  * `danger`, the one kind the toast styles as a failure.
  */
 export function toast(message, kind = 'info', timeout = null, action = null) {
+  // said already, with what can be done about it: whoever was waiting for it does not say it again
+  const said = action ? null : uiState.toasts.find((one) => one.action && one.message === message);
+  if (said) return said.id;
   const id = ++toastSeq;
   if (kind === 'error') kind = 'danger';
   if (timeout == null) timeout = kind === 'danger' || action ? 8000 : 3800;

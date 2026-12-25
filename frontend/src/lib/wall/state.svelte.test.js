@@ -10,16 +10,23 @@ const reply = (method) => vi.fn(async (path, body) => {
   // the closest answer given for it, so /walls/North 2 is not answered as /walls/North
   const key = Object.keys(answers).filter((start) => `${method} ${path}`.includes(start)).sort((a, b) => b.length - a.length)[0];
   const answer = answers[key];
-  return structuredClone(typeof answer === 'function' ? answer(body) : answer ?? {});
+  return structuredClone(typeof answer === 'function' ? await answer(body) : answer ?? {});
 });
 vi.mock('../api.js', () => ({ api: { get: reply('get'), post: reply('post'), patch: reply('patch'), put: reply('put'), del: reply('del') } }));
 const toast = vi.fn();
-vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), toast: (...words) => toast(...words) }));
+vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), dismissToast: vi.fn(), toast: (...words) => toast(...words) }));
 const deleted = vi.fn();
 vi.mock('../trash.js', () => ({ restoreGroup: vi.fn(async (caseId, group) => calls.push(['restore', group])), deletedToast: (...words) => deleted(...words) }));
 const { createWall } = await import('./state.svelte.js');
 
 const refuse = (status, message) => () => { throw Object.assign(new Error(message), { status }); };
+/** An answer that waits for `open()`. */
+const waiting = (answer) => {
+  let open;
+  const gate = new Promise((done) => (open = done));
+  return { open, answer: async (body) => { await gate; return typeof answer === 'function' ? answer(body) : answer; } };
+};
+const breath = () => new Promise((done) => setTimeout(done));
 const sent = (method, start) => calls.filter(([how, path]) => how === method && path.startsWith(start));
 
 async function opened() {
@@ -239,6 +246,229 @@ describe('a wall that is not only here', () => {
   });
 });
 
+describe('leaving a wall', () => {
+  /** Three people being added, the second one still on its way when `leave` is asked. */
+  async function halfway(leave) {
+    const wall = await opened();
+    Object.assign(answers, {
+      'get /api/cases/c2/walls': [],
+      'get /api/cases/c1/walls/South': { name: 'South', title: 'South', revision: 's1', spec: emptySpec() },
+      'get /api/cases/c2/walls/South': { name: 'South', title: 'South', revision: 's1', spec: emptySpec() },
+    });
+    let two = null;
+    answers['post /api/cases/c1/entities'] = (body) => {
+      if (body.label !== 'Two') return { id: body.label, ...body };
+      two = waiting({ id: 'Two', ...body });
+      return two.answer();
+    };
+    const said = vi.fn();
+    const adding = wall.together('Added 3 cards', async () => {
+      for (const label of ['One', 'Two', 'Three']) {
+        const made = await wall.addEntity({ type: 'person', label });
+        await wall.edit('Put it here', (spec) => { spec.people.cards[made.id] = { x: 0, y: 0 }; });
+      }
+    }).catch((error) => said(error.message));
+    await vi.waitFor(() => expect(two).toBeTruthy());
+    const left = leave(wall);
+    await breath();
+    two.open();
+    await adding;
+    await left;
+    return { wall, said };
+  }
+  const filed = () => calls.filter(([how, path]) => how === 'post' && path.endsWith('/entities')).map(([, path, body]) => `${path} ${body.label}`);
+
+  it.each([
+    ['for another case', async (wall) => { await wall.enter('c2'); await wall.open('South'); }, 'c2'],
+    ['for another wall', (wall) => wall.open('South'), 'c1'],
+  ])('%s stops an act of several steps, says what it filed, and takes that back where it is', async (_, leave, id) => {
+    const { wall, said } = await halfway(leave);
+    expect(filed()).toEqual(['/entities One', '/entities Two']);
+    expect([wall.state.caseId, wall.state.name, wall.state.spec.people.cards, wall.canUndo]).toEqual([id, 'South', {}, false]);
+    const words = '“Added 3 cards” was stopped as you left the wall. Done in the case before that: Added One; Added Two. The rest was not.';
+    expect(said).toHaveBeenCalledWith(words);
+    const [shown, , , undo] = toast.mock.calls.find(([, , , action]) => action);
+    expect([shown, undo.label]).toEqual([words, 'Undo']);
+    calls.length = 0;
+    await undo.onClick();
+    await undo.onClick();
+    expect(calls.filter(([how]) => how === 'del').map(([, path]) => path)).toEqual(['/entities/Two', '/entities/One']);
+    expect(wall.state.spec.people.cards).toEqual({});
+  });
+
+  it('goes back to the first case with its wall still open, when it is asked for before the other was reached', async () => {
+    const wall = await opened();
+    const saving = waiting({ name: 'North', title: 'North', revision: 'r2' });
+    answers['post /api/cases/c1/walls'] = saving.answer;
+    answers['get /api/cases/c2/walls'] = [{ name: 'Theirs' }];
+    await wall.edit('Added a card', (spec) => { spec.people.cards.radko = { x: 0, y: 0 }; });
+    const trips = [wall.enter('c2'), wall.enter('c1')];
+    saving.open();
+    await Promise.all(trips);
+    expect([wall.state.caseId, wall.state.name, wall.state.status, wall.state.list]).toEqual(['c1', 'North', 'ready', []]);
+    expect(Object.keys(wall.state.spec.people.cards)).toEqual(['radko']);
+  });
+
+  it('keeps what is changed while it is being saved', async () => {
+    const wall = await opened();
+    const saving = waiting({ name: 'North', title: 'North', revision: 'r2' });
+    answers['post /api/cases/c1/walls'] = saving.answer;
+    const put = (id) => wall.edit('Added a card', (spec) => { spec.people.cards[id] = { x: 0, y: 0 }; });
+    await put('radko');
+    const left = wall.leave();
+    await breath();
+    void put('ilen');
+    saving.open();
+    await left;
+    expect(Object.keys(sent('post', '/walls').findLast(([, path]) => path === '/walls')[2].spec.people.cards)).toEqual(['radko', 'ilen']);
+    expect(wall.state.name).toBe(null);
+  });
+
+  it('is not done while it cannot be saved, unless there is no staying: what is lost is then said', async () => {
+    const wall = await opened();
+    answers['post /api/cases/c1/walls'] = refuse(500, 'disk full');
+    await wall.edit('Added a card', (spec) => { spec.people.cards.radko = { x: 0, y: 0 }; });
+    for (const go of [() => wall.leave(), () => wall.open('South'), () => wall.create(), () => wall.copy()]) await expect(go()).rejects.toThrow('could not be saved');
+    expect([wall.state.name, wall.unsaved, Object.keys(wall.state.spec.people.cards)]).toEqual(['North', true, ['radko']]);
+    toast.mockClear();
+    answers['get /api/cases/c2/walls'] = [];
+    await wall.enter('c2');
+    expect([wall.state.caseId, wall.state.name, wall.unsaved]).toEqual(['c2', null, false]);
+    expect(toast).toHaveBeenCalledWith('What was last changed on “North” was not saved: disk full', 'danger');
+  });
+
+  it('makes no wall for somebody already gone elsewhere, and lets nothing go on to fill one', async () => {
+    const wall = await opened();
+    const making = waiting({ name: 'Wall', title: 'Wall', revision: 'w1' });
+    answers['post /api/cases/c1/walls'] = making.answer;
+    answers['get /api/cases/c2/walls'] = [];
+    const made = expect(wall.create()).rejects.toThrow('opened meanwhile');
+    await breath();
+    const gone = wall.enter('c2');
+    making.open();
+    await made;
+    await gone;
+    expect(sent('del', '/walls/Wall')).toHaveLength(1);
+    expect([wall.state.caseId, wall.state.name]).toEqual(['c2', null]);
+  });
+
+  it('files the picture of a wall under the one it was drawn from', async () => {
+    const wall = await opened();
+    answers['get /api/cases/c2/walls'] = [];
+    const whose = { caseId: 'c1', name: 'North' };
+    await wall.enter('c2');
+    await wall.keepThumb(whose, new Blob(['x']));
+    expect(calls.filter(([how]) => how === 'put').map(([, path]) => path)).toEqual(['/walls/North/thumb']);
+  });
+
+  it('tells what waits for something else whether its wall is still the one open', async () => {
+    const wall = await opened();
+    const here = wall.mark();
+    expect(here()).toBe(true);
+    await wall.open('North');
+    expect(here()).toBe(false);
+  });
+});
+
+describe('an undo that fails', () => {
+  const gone = async (wall) => { await wall.drop('radko', 'Deleted Radko'); await wall.drop('ilen', 'Deleted Ilen'); };
+
+  it('waits for another try when the server was away', async () => {
+    const wall = await opened();
+    await wall.tie({ type: 'leads', from: 'radko', to: 'army' });
+    answers['del /api/cases/c1/links'] = refuse(0, 'Azimut is not running');
+    await wall.undo();
+    expect([wall.canUndo, wall.canRedo, toast.mock.calls.at(-1)[0]]).toEqual([true, false, 'Azimut is not running']);
+    delete answers['del /api/cases/c1/links'];
+    await wall.undo();
+    expect([wall.canUndo, wall.canRedo]).toEqual([false, true]);
+  });
+
+  it('takes up an act of several steps where it stopped', async () => {
+    const wall = await opened();
+    await wall.together('Deleted 2 cards', () => gone(wall));
+    await wall.undo();
+    await wall.redo();
+    let down = true;
+    answers['del /api/cases/c1/entities/ilen'] = () => { if (down) refuse(500, 'locked')(); return { trash: 'g2' }; };
+    await wall.undo();
+    calls.length = 0;
+    await wall.redo();
+    expect([wall.canRedo, sent('del', '/entities').length]).toEqual([true, 2]);
+    down = false;
+    calls.length = 0;
+    await wall.redo();
+    expect(sent('del', '/entities').map(([, path]) => path)).toEqual(['/entities/ilen']);
+    expect([wall.canUndo, wall.canRedo]).toEqual([true, false]);
+  });
+
+  it('leaves the steps before it within reach when the case refuses it for good, and says so', async () => {
+    const wall = await opened();
+    await wall.edit('Added a card', (spec) => { spec.people.cards.radko = { x: 0, y: 0 }; });
+    await wall.tie({ type: 'leads', from: 'radko', to: 'army' });
+    answers['del /api/cases/c1/links'] = refuse(404, 'no such link');
+    await wall.undo();
+    expect(toast.mock.calls.at(-1)[0]).toBe('no such link “Tied two cards” can no longer be undone.');
+    expect(wall.undoLabel).toBe('Added a card');
+    await wall.undo();
+    expect(wall.state.spec.people.cards).toEqual({});
+  });
+
+  it('takes back the rest of an act when the case refuses one part of it', async () => {
+    const wall = await opened();
+    await wall.together('Added Ilse Corin', async () => {
+      const made = await wall.addEntity({ type: 'person', label: 'Ilse Corin' });
+      await wall.tie({ type: 'leads', from: made.id, to: 'army' });
+    });
+    answers['del /api/cases/c1/links'] = refuse(404, 'no such link');
+    await wall.undo();
+    expect(sent('del', '/entities/new')).toHaveLength(1);
+    expect(toast.mock.calls.at(-1)[0]).toBe('no such link The rest of “Added Ilse Corin” was undone.');
+    expect(wall.canUndo).toBe(false);
+  });
+});
+
+describe('the Undo of a message', () => {
+  it('takes back its own step, and nothing done since in its place', async () => {
+    const wall = await opened();
+    const put = (id) => wall.edit(`Added ${id}`, (spec) => { spec.people.cards[id] = { x: 0, y: 0 }; });
+    await put('radko');
+    const back = wall.undoLast('Added radko');
+    await put('ilen');
+    await back();
+    expect(Object.keys(wall.state.spec.people.cards)).toEqual(['radko', 'ilen']);
+    expect(toast.mock.calls.at(-1)[0]).toMatch('Something else was done since');
+    await wall.undo();
+    await back();
+    expect(wall.state.spec.people.cards).toEqual({});
+  });
+});
+
+it('takes back the nudges of a card and not the day turned between two of them', async () => {
+  const wall = await opened();
+  await wall.edit('Added a card', (spec) => { spec.people.cards.radko = { x: 0, y: 0 }; });
+  const nudge = () => wall.edit('Moved a card', (spec) => { spec.people.cards.radko.x += 8; }, { gather: 'nudge radko' });
+  await nudge();
+  wall.setDay(dayOf('2026-02-01'));
+  await nudge();
+  await wall.undo();
+  expect([wall.state.spec.people.cards.radko.x, wall.state.spec.day]).toEqual([0, '2026-02-01']);
+  await wall.redo();
+  expect([wall.state.spec.people.cards.radko.x, wall.state.spec.day]).toEqual([16, '2026-02-01']);
+});
+
+it('gives an hour corrected back with the name of its clock', async () => {
+  const seen = { ...fixture.scene.statements[0], id: 'seen', when: { raw: '2026-03-14T14:05:00+02:00', start: '2026-03-14', end: null, approx: false }, when_zone: 'Europe/Kyiv' };
+  answers['post /api/cases/c1/walls/scene'] = { ...fixture.scene, statements: [...fixture.scene.statements, seen] };
+  const wall = await opened();
+  for (const patch of [{ when: '2026-03-14T15:00:00+01:00', when_zone: 'Europe/Warsaw' }, { when: null }]) {
+    calls.length = 0;
+    await wall.patchClaim('seen', patch);
+    await wall.undo();
+    expect(sent('patch', '/timeline/claims/seen').at(-1)[2]).toEqual({ when: seen.when.raw, when_zone: 'Europe/Kyiv' });
+  }
+});
+
 describe('two cards made one', () => {
   const together = () => {
     const spec = emptySpec();
@@ -271,6 +501,21 @@ describe('two cards made one', () => {
     answers['post /api/cases/c1/entities/radko/merge'] = { merge: 'm2' };
     await wall.redo();
     expect(sent('post', '/entities/radko/merge')[0][2]).toEqual({ other: 'ilen' });
+  });
+
+  it('are two again in the order of battle and the family tree too', async () => {
+    const spec = together();
+    Object.assign(spec.orbat, { roots: ['radko', 'ilen'], sides: { radko: 'hostile', ilen: 'friend' }, folds: { ilen: true }, order: { ilen: ['x', 'y'] }, hidden: ['ilen'], loose: ['ilen'] });
+    Object.assign(spec.family, { roots: ['ilen'], folds: { ilen: true } });
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 'r1', spec };
+    const wall = await opened();
+    const { orbat, family } = JSON.parse(JSON.stringify(wall.state.spec));
+    answers['post /api/cases/c1/walls/scene'] = { ...fixture.scene, moved: { ilen: 'radko' } };
+    await wall.joined({ merge: 'm1', survivor: 'radko', other: 'ilen' });
+    expect([wall.state.spec.orbat.roots, wall.state.spec.family.roots]).toEqual([['radko'], ['radko']]);
+    answers['post /api/cases/c1/walls/scene'] = fixture.scene;
+    await wall.undo();
+    expect([wall.state.spec.orbat, wall.state.spec.family]).toEqual([orbat, family]);
   });
 });
 

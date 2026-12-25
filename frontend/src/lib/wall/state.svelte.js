@@ -14,16 +14,21 @@
  *
  * A wall opens on something: never kept in a reading that has nothing while another has cards
  * (`shownIn`), and one left with nothing on it at all goes (`dropBare`).
+ *
+ * A wall is left whole (`ready`): an act of several steps stops at its next one and says what it
+ * filed, what was changed is saved, and one that cannot be saved stays open. So a step never lands
+ * on the wall or in the case opened since. What waits for something else than the case, a drawing
+ * or a file sent, asks `mark` whether its wall is still the one open.
  */
 import { api } from '../api.js';
 import { createAutosave } from '../autosave.svelte.js';
 import { deletedToast, restoreGroup } from '../trash.js';
-import { reloadCaseSoon, toast } from '../state.svelte.js';
+import { dismissToast, reloadCaseSoon, toast } from '../state.svelte.js';
 import { dayOf, heldAt, isoOf, nameAt, readFacts, readKnown, STATES, today } from './day.js';
 import { familyShown, forcesShown } from './seeds.js';
 import { emptySpec, followed, fullSpec, isBare, sceneAsk, VIEWS } from './spec.js';
 import { carry, same } from './specMerge.js';
-import { sentence } from './words.js';
+import { cutShort, sentence } from './words.js';
 
 /**
  * What is read and never edited in place. Not a plain object, so Svelte hands it out as it is:
@@ -39,6 +44,12 @@ const plain = (value) => structuredClone($state.snapshot(value));
 const KEPT = 100;
 /** How often a save is joined with another's before saying it cannot. */
 const JOINS = 4;
+const HELD = 'The wall could not be saved, so it stays open.';
+const PASSED = 'Another wall or another case was opened meanwhile.';
+/** A step not begun because the wall is being left. */
+class Parted extends Error {}
+/** Asked again, the case would answer the same: not a server away or one that failed. */
+const refusal = (error) => error.status >= 400 && error.status < 500;
 
 export function createWall() {
   const wall = $state({
@@ -96,18 +107,36 @@ export function createWall() {
     wall.listed = true;
   }
 
-  /** Go to a case's walls, what was open elsewhere saved there first. */
-  async function enter(caseId) {
-    if (wall.caseId !== null && wall.caseId !== caseId) {
-      await leave();
+  /** The case being gone to while the open wall is put away: `{ id, done }`. */
+  let bound = null;
+  /**
+   * Go to a case's walls, what was open elsewhere put away there first. The last case asked for is
+   * the one gone to: back to the first before its wall was left, and that wall stays open.
+   */
+  function enter(caseId) {
+    if (bound?.id === caseId) return bound.done;
+    bound = null;
+    if (wall.caseId === null || wall.caseId === caseId) return refresh(caseId);
+    const trip = { id: caseId, done: null };
+    bound = trip;
+    const going = () => bound === trip;
+    trip.done = (async () => {
+      // the case is already another one: a wall that cannot be saved cannot be stayed on
+      if (await ready(going, true)) await clear();
+      if (!going()) return;
+      bound = null;
       Object.assign(wall, { list: [], listed: false });
-    }
-    await refresh(caseId);
+      made.clear();
+      await refresh(caseId);
+    })();
+    return trip.done;
   }
 
   // -- saving -------------------------------------------------------------------------
 
-  const autosave = createAutosave({ write: () => write(here()) });
+  /** A new name on its way to the case: what is saved after it goes to that one. */
+  let renaming = Promise.resolve();
+  const autosave = createAutosave({ write: async () => { await renaming; await write(here()); } });
 
   /**
    * The reading a wall is kept and opened in: the one on screen, or, while that one has nothing,
@@ -163,10 +192,12 @@ export function createWall() {
     if (scope(wall.spec) !== asks) await read().catch(() => {});
   }
 
-  /** The picture its card in the list shows, drawn by the canvas once the wall has been quiet. */
-  async function keepThumb(name, blob) {
-    if (!blob || !wall.caseId) return;
-    const caseId = wall.caseId;
+  /**
+   * The picture its card in the list shows, drawn by the canvas once the wall has been quiet. A
+   * drawing takes a while: which wall it is of is said by who drew it, not read again here.
+   */
+  async function keepThumb({ caseId, name }, blob) {
+    if (!blob || !caseId || !name) return;
     const form = new FormData();
     form.append('file', blob, 'wall.png');
     await api.put(`/api/cases/${encodeURIComponent(caseId)}/walls/${encodeURIComponent(name)}/thumb`, form);
@@ -188,54 +219,111 @@ export function createWall() {
   const looked = new Set();
   const firstLook = (view) => !looked.has(view) && Boolean(looked.add(view));
 
+  let trips = 0;
+  /** Go somewhere: answers whether that is still where the analyst is going. What was asked last is. */
+  function setOut() {
+    const trip = ++trips;
+    const { caseId } = wall;
+    return () => trip === trips && caseId === wall.caseId && !bound;
+  }
+  /** Whether the wall open now is still the one open, for what waits on something else and then writes. */
+  function mark() {
+    const at = here();
+    return () => still(at);
+  }
+
+  /**
+   * Let the open wall come to rest: an act of several steps stops at its next one, an undo ends,
+   * what was changed is saved, and what was changed meanwhile.
+   */
+  async function finish() {
+    let told = null;
+    const late = setTimeout(() => { told = toast('Finishing what was being filed…', 'info', 0); }, 700);
+    let last;
+    try {
+      do {
+        if (gathering) gathering.cut = true;
+        last = turning;
+        await Promise.allSettled([gathering?.run, last]);
+        await autosave.flush();
+      } while (gathering || turning !== last || (autosave.pending && !autosave.unsaved));
+    } finally {
+      clearTimeout(late);
+      if (told !== null) dismissToast(told);
+    }
+  }
+  /**
+   * Before a wall is left: false when somewhere else was asked for meanwhile. One that could not be
+   * saved is not left, unless there is no staying (`anyway`).
+   */
+  async function ready(going, anyway = false) {
+    await finish();
+    if (!going()) return false;
+    if (autosave.unsaved && !anyway) throw new Error(HELD);
+    return true;
+  }
+  /** Leave it, with nothing waited for since `ready`. `next` is the wall opened in its place. */
+  async function clear(next = null, then = 'idle') {
+    const bare = wall.status === 'ready' && wall.name !== next && isBare(wall.spec)
+      ? { at: here(), revision, title: wall.title, quiet: made.has(wall.name) && !wall.undos.length && !wall.redos.length } : null;
+    if (autosave.unsaved) toast(`What was last changed on “${wall.title}” was not saved: ${autosave.state.error}`, 'danger');
+    else closing(); // a change made since the last look at it goes on its own
+    autosave.cancel();
+    letGo();
+    const at = here();
+    // the list does not show it on its way out
+    wall.status = bare ? 'opening' : then;
+    if (bare) await dropBare(bare);
+    if (still(at)) wall.status = then;
+  }
+
   /**
    * A wall left with nothing on it is not kept. The case's copy is read first: what another tab
    * put on it stays. One that held something, or was here before, says so and can be brought back.
    */
-  async function dropBare() {
-    if (wall.status !== 'ready' || !isBare(wall.spec)) return;
-    const { name, title } = wall;
-    const at = here();
-    const quiet = made.has(name) && !wall.undos.length && !wall.redos.length;
+  async function dropBare({ at, revision: seen, title, quiet }) {
     try {
-      const now = await api.get(`${at.walls}/${encodeURIComponent(name)}`);
-      if (!still(at) || now.revision !== revision || !isBare(fullSpec(now.spec))) return;
-      autosave.cancel();
-      const answer = await api.del(`${at.walls}/${encodeURIComponent(name)}`);
-      made.delete(name);
-      if (at.id === wall.caseId) wall.list = wall.list.filter((row) => row.name !== name);
+      const now = await api.get(`${at.walls}/${encodeURIComponent(at.name)}`);
+      if (now.revision !== seen || !isBare(fullSpec(now.spec))) return;
+      const answer = await api.del(`${at.walls}/${encodeURIComponent(at.name)}`);
+      made.delete(at.name);
+      if (at.id === wall.caseId) wall.list = wall.list.filter((row) => row.name !== at.name);
       if (!quiet) deletedToast(at.id, answer, title);
     } catch {
       // it stays in the list, where it can be deleted by hand
     }
   }
 
+  /** Open a wall of the case. Answers whether it is the one open: false when it could not be read, or another was asked for. */
   async function open(name) {
-    await autosave.flush();
-    if (name !== wall.name) await dropBare();
-    letGo();
+    const going = setOut();
+    if (!(await ready(going))) return false;
+    await clear(name, 'opening');
+    if (!going()) return false;
     const at = here();
-    wall.status = 'opening';
     try {
       const saved = await api.get(`${at.walls}/${encodeURIComponent(name)}`);
-      if (!still(at)) return;
+      if (!still(at)) return false;
       wall.name = saved.name;
       wall.title = saved.title;
       wall.spec = fullSpec(saved.spec);
       kept = plain(wall.spec);
       revision = saved.revision;
       await read();
-      if (!still(at)) return;
+      if (!still(at)) return false;
       const view = shownIn((id) => Boolean(wall.scene.entities[id]));
       if (view !== wall.spec.view) {
         wall.spec.view = view;
         await read();
       }
-      if (still(at)) wall.status = 'ready';
+      if (!still(at)) return false;
+      wall.status = 'ready';
+      return true;
     } catch (e) {
-      if (!still(at)) return;
+      if (!still(at)) return false;
       letGo();
       wall.error = e.status === 404 ? 'This wall is no longer in the case.' : e.message;
+      return false;
     }
   }
 
@@ -277,15 +365,35 @@ export function createWall() {
     };
   }
 
-  /** A new wall, kept in the case at once: `{ title, view }`, and `spec` to start from. */
+  /**
+   * A new wall, kept in the case at once and opened: `{ title, view }`, and `spec` to start from.
+   * Refused when it is not the one open in the end, so that nothing goes on to fill another.
+   */
   async function create({ title = 'Wall', view = 'people', spec = null } = {}) {
-    await autosave.flush();
-    await dropBare();
-    const saved = await api.post(here().walls, { title, spec: spec ?? emptySpec(view) });
+    const at = here();
+    const going = setOut();
+    if (!(await ready(going))) throw new Error(PASSED);
+    // the name of one left with nothing on it is free again
+    if (wall.status === 'ready' && isBare(wall.spec)) await clear(null, 'opening');
+    let saved;
+    try {
+      saved = await api.post(at.walls, { title, spec: spec ?? emptySpec(view) });
+    } catch (e) {
+      if (going() && !wall.name) wall.status = 'idle';
+      throw e;
+    }
+    if (!going()) {
+      if (!spec) await api.del(`${at.walls}/${encodeURIComponent(saved.name)}`).catch(() => {});
+      throw new Error(PASSED);
+    }
     made.add(saved.name);
-    await open(saved.name);
-    await refresh();
+    await follow(saved.name);
     return saved.name;
+  }
+  /** Open the wall just made. */
+  async function follow(name) {
+    if (!(await open(name))) throw new Error(wall.error || PASSED);
+    await refresh();
   }
 
   /** Name a wall: the open one, or another of the list. */
@@ -296,13 +404,18 @@ export function createWall() {
     if (name === wall.name) {
       if (wanted === wall.title) return;
       await autosave.flush();
-      const spec = toKeep();
-      const saved = await api.post(at.walls, { title: wanted, name, revision, spec });
       if (!still(at)) return;
-      if (made.delete(name)) made.add(saved.name);
-      Object.assign(wall, { name: saved.name, title: saved.title });
-      revision = saved.revision;
-      kept = spec;
+      const spec = toKeep();
+      const given = (async () => {
+        const saved = await api.post(at.walls, { title: wanted, name, revision, spec });
+        if (!still(at)) return;
+        if (made.delete(name)) made.add(saved.name);
+        Object.assign(wall, { name: saved.name, title: saved.title });
+        revision = saved.revision;
+        kept = spec;
+      })();
+      renaming = given.catch(() => {});
+      await given;
     } else {
       const other = await api.get(`${at.walls}/${encodeURIComponent(name)}`);
       if (wanted === other.title) return;
@@ -313,10 +426,12 @@ export function createWall() {
 
   /** A copy to try a theory on, opened. */
   async function copy(name = wall.name) {
-    await autosave.flush();
-    const saved = await api.post(`${here().walls}/${encodeURIComponent(name)}/duplicate`);
-    await open(saved.name);
-    await refresh();
+    const at = here();
+    const going = setOut();
+    if (!(await ready(going))) throw new Error(PASSED);
+    const saved = await api.post(`${at.walls}/${encodeURIComponent(name)}/duplicate`);
+    if (!going()) throw new Error(PASSED);
+    await follow(saved.name);
   }
 
   /** A wall that was deleted elsewhere, kept as a new one with what is on screen. */
@@ -328,9 +443,14 @@ export function createWall() {
   }
 
   async function remove(name = wall.name) {
-    if (name === wall.name) autosave.cancel();
-    const answer = await api.del(`${here().walls}/${encodeURIComponent(name)}`);
-    if (name === wall.name) letGo();
+    const at = here();
+    const own = name === wall.name;
+    if (own) await finish();
+    const answer = await api.del(`${at.walls}/${encodeURIComponent(name)}`);
+    if (own && still(at)) {
+      autosave.cancel();
+      letGo();
+    }
     await refresh();
     return answer;
   }
@@ -341,51 +461,102 @@ export function createWall() {
     api.post(here().walls, { title: wall.title, name: wall.name, revision, spec: toKeep() }, { keepalive: true }).catch(() => {});
   }
 
-  async function leave() {
-    if (wall.status !== 'gone') await autosave.flush();
-    await dropBare();
-    autosave.cancel();
-    letGo();
+  /** Back to the case's walls. One that cannot be saved stays open and says so, unless left `anyway`. */
+  async function leave({ anyway = false } = {}) {
+    if (await ready(setOut(), anyway)) await clear();
   }
 
   // -- undo ---------------------------------------------------------------------------
 
-  /** What an act of several steps has done so far, one step of Undo in the end. */
+  /**
+   * The act of several steps under way, one step of Undo in the end: `{ steps, run, cut, stopped }`,
+   * `cut` once its wall is being left, `stopped` when a step was not begun for it.
+   */
   let gathering = null;
   function did(entry) {
-    if (gathering) return void gathering.push(entry);
-    wall.undos = [...wall.undos.slice(1 - KEPT), new Read(entry)];
+    if (gathering) return void gathering.steps.push(entry);
+    const last = entry instanceof Read ? entry : new Read(entry);
+    wall.undos = [...wall.undos.slice(1 - KEPT), last];
     wall.redos = [];
+  }
+  /** The answer to a step asked while its wall is being left, or null to go on. */
+  function halted() {
+    if (!gathering?.cut) return null;
+    gathering.stopped = true;
+    const answer = Promise.reject(new Parted('Not done: the wall was being left.'));
+    answer.catch(() => {}); // a move nobody waits for
+    return answer;
+  }
+
+  /** The steps of one act as one entry. A way that failed halfway is taken up where it stopped. */
+  function asOne(label, steps, at) {
+    let holding = steps.length;
+    const walk = (go) => async () => {
+      try {
+        await go();
+      } finally {
+        if (still(at)) await settle();
+        else reloadCaseSoon();
+      }
+    };
+    return new Read({
+      label,
+      /** Whether a part of it is still done. */
+      partly: () => holding > 0,
+      undo: walk(async () => {
+        let refused = null;
+        while (holding) {
+          // what the case will not take back holds up nothing of the rest
+          await steps[holding - 1].undo().catch((e) => { if (!refusal(e)) throw e; refused ??= e; });
+          holding -= 1;
+        }
+        if (refused) throw steps.length > 1 ? Object.assign(new Error(`${refused.message} The rest of “${label}” was undone.`), { status: refused.status, said: true }) : refused;
+      }),
+      redo: walk(async () => {
+        while (holding < steps.length) {
+          await steps[holding].redo();
+          holding += 1;
+        }
+      }),
+    });
   }
 
   /**
    * Several changes as one: `together('Added Ilse Corin', async () => { … })`. What was done
-   * before a step failed stays done, and is taken back as one.
+   * before a step failed stays done, and is taken back as one. So it is when the wall is left
+   * halfway: the next step is not begun, and what was filed is said, with its Undo.
    */
   async function together(label, go) {
-    if (gathering) return go();
+    if (gathering) return halted() ?? go();
     const at = here();
-    const steps = [];
-    gathering = steps;
-    const run = fly((async () => {
+    const own = { steps: [], run: null, cut: false, stopped: false };
+    gathering = own;
+    own.run = fly((async () => {
+      let value;
+      let failed = null;
       try {
-        return await go();
-      } finally {
-        gathering = null;
-        if (steps.length && still(at)) {
-          const turned = (way, list) => async () => {
-            try {
-              for (const step of list()) await step[way]();
-            } finally {
-              if (still(at)) await settle();
-            }
-          };
-          did({ label, undo: turned('undo', () => [...steps].reverse()), redo: turned('redo', () => steps) });
-          await settle();
-        }
+        value = await go();
+      } catch (e) {
+        failed = e;
       }
+      gathering = null;
+      const { steps } = own;
+      const entry = steps.length ? asOne(label, steps, at) : null;
+      if (entry && still(at)) {
+        did(entry);
+        await settle();
+      }
+      if (own.stopped) {
+        const filed = steps.filter((one) => !one.after).map((one) => one.label);
+        const said = cutShort(label, filed);
+        // whoever waited for it says the same words: they are shown once, with the way back
+        if (filed.length) toast(said, 'warn', 12000, { label: 'Undo', onClick: undoOf(entry, at) });
+        throw new Parted(said);
+      }
+      if (failed) throw failed;
+      return value;
     })());
-    return run;
+    return own.run;
   }
 
   /** The writes on their way: Undo waits for them, or it would take back the step before. */
@@ -401,21 +572,50 @@ export function createWall() {
   function step(from, to, way) {
     turning = turning.then(async () => {
       await Promise.allSettled([...flying]);
-      const entry = wall[from].at(-1);
-      if (!entry) return;
       const at = here();
+      const place = wall[from].length - 1;
+      const entry = wall[from][place];
+      if (!entry) return;
       wall[from] = wall[from].slice(0, -1);
       try {
         await entry[way]();
+        entry.undone = way === 'undo';
         if (still(at)) wall[to] = [...wall[to], entry];
       } catch (e) {
-        toast(e.message, 'danger');
+        if (!refusal(e)) {
+          // the server was away: the step waits where it was for another try
+          if (still(at)) wall[from] = [...wall[from].slice(0, place), entry, ...wall[from].slice(place)];
+          toast(e.message, 'danger');
+          return;
+        }
+        // refused each time, it would bar the steps before it
+        if (way === 'redo' && still(at) && entry.partly?.()) wall.undos = [...wall.undos, entry];
+        toast(e.said ? e.message : `${e.message} “${entry.label}” can no longer be ${way === 'undo' ? 'undone' : 'done again'}.`, 'danger');
       }
     });
     return turning;
   }
   const undo = () => step('undos', 'redos', 'undo');
   const redo = () => step('redos', 'undos', 'redo');
+
+  /**
+   * Undo for a message that stays a while: it takes back that very step, whatever was done, opened
+   * or left since. The facts of a wall that was left are still taken back, in the case they are in.
+   */
+  function undoOf(entry, at = here()) {
+    return () => {
+      if (entry?.undone) return undefined;
+      if (entry && !still(at) && !entry.after) {
+        entry.undone = true;
+        turning = turning.then(() => entry.undo()).catch((e) => toast(e.message, 'danger'));
+        return turning;
+      }
+      if (entry && still(at) && wall.undos.at(-1) === entry) return undo();
+      return void toast(still(at) ? 'Something else was done since. Undo in the bar goes back one step at a time.' : 'That wall is no longer open.');
+    };
+  }
+  /** `undoOf` the act just done, by its label. */
+  const undoLast = (label) => undoOf(!gathering && wall.undos.at(-1)?.label === label ? wall.undos.at(-1) : null);
 
   // -- the layout ---------------------------------------------------------------------
 
@@ -439,18 +639,22 @@ export function createWall() {
    * the same `gather` are one step of Undo. Answers once the scene covers what the edit added.
    */
   function edit(label, change, { gather = null } = {}) {
+    const stopped = halted();
+    if (stopped) return stopped;
+    const at = here();
     const before = plain(wall.spec);
     const after = structuredClone(before);
     change(after);
     if (same(before, after)) return Promise.resolve();
     const last = wall.undos.at(-1);
     if (gather && last?.gather === gather && !gathering) {
-      last.after = after;
+      // this change and no other: a day turned between the two is not of the gesture
+      last.after = carry(last.after, before, after);
     } else {
       const entry = { label, gather, before, after };
       did(Object.assign(entry, {
-        undo() { return moveSpec(() => carry(wall.spec, this.after, this.before)); },
-        redo() { return moveSpec(() => carry(wall.spec, this.before, this.after)); },
+        async undo() { if (still(at)) await moveSpec(() => carry(wall.spec, this.after, this.before)); },
+        async redo() { if (still(at)) await moveSpec(() => carry(wall.spec, this.before, this.after)); },
       }));
     }
     return moveSpec(() => carry(wall.spec, before, after));
@@ -468,14 +672,20 @@ export function createWall() {
    * answers `{ value, undo, redo }`; several acts made one go through `together`.
    */
   function act(label, go) {
+    const stopped = halted();
+    if (stopped) return stopped;
     const at = here();
     return fly((async () => {
       const done = await go(at);
-      const turned = (way) => async () => { await done[way](); if (still(at) && !gathering) await settle(); };
+      const turned = (way) => async () => {
+        await done[way]();
+        if (!still(at)) reloadCaseSoon();
+        else if (!gathering) await settle();
+      };
       if (still(at)) {
         did(gathering ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') });
         if (!gathering) await settle();
-      }
+      } else reloadCaseSoon();
       return done.value;
     })());
   }
@@ -618,11 +828,13 @@ export function createWall() {
   function patchClaim(id, patch) {
     const now = known.scene.statements.find((claim) => claim.id === id) ?? {};
     const was = {
-      statement: now.label, when: now.when?.raw ?? null, value: now.value ?? null, count: now.count ?? null, condition: now.condition ?? null,
+      statement: now.label, when: now.when?.raw ?? null, when_zone: now.when_zone ?? null, value: now.value ?? null, count: now.count ?? null, condition: now.condition ?? null,
       ends: Boolean(now.when && now.when.start === null), confidence: now.confidence ?? null, method: now.method ?? null, verbatim: now.verbatim ?? null, status: now.status ?? 'confirmed',
       states: now.states, about: now.about ? [now.about] : [], joins: now.joins ? [now.joins] : [], at: now.at ? [now.at] : [], cites: [...(now.cites ?? [])],
     };
-    const before = Object.fromEntries(Object.keys(patch).map((key) => [key, was[key] ?? null]));
+    // a day written again is not on the clock of the hour it was: the two go back together
+    const keys = [...Object.keys(patch), ...('when' in patch ? ['when_zone'] : [])];
+    const before = Object.fromEntries(keys.map((key) => [key, was[key] ?? null]));
     return act('Edited a statement', async (at) => {
       const put = (body) => api.patch(`${at.case}/timeline/claims/${id}`, body);
       return { value: await put(patch), undo: () => put(before), redo: () => put(patch) };
@@ -636,16 +848,14 @@ export function createWall() {
   async function joined({ merge, survivor, other, label = 'Made two cards one' }) {
     const at = here();
     const before = plain(wall.spec);
+    // the layout as the case will have it followed, in every reading: what is taken back is that
+    const after = followed(before, { [other]: survivor });
     let id = merge;
     await act(label, async () => ({
       undo: async () => {
         await api.post(`${at.case}/merges/${encodeURIComponent(id)}/undo`);
         if (!still(at)) return;
-        // both back where they were, whatever moved since
-        const { people } = wall.spec;
-        for (const one of [survivor, other]) if (before.people.cards[one]) people.cards[one] = before.people.cards[one];
-        people.lines = before.people.lines;
-        people.groups = before.people.groups;
+        carry(wall.spec, after, before);
         autosave.schedule();
       },
       redo: async () => { id = (await api.post(`${at.case}/entities/${encodeURIComponent(survivor)}/merge`, { other })).merge; },
@@ -677,6 +887,8 @@ export function createWall() {
     /** The day the wall is read at, as a number. */
     get day() { return day; },
     get saving() { return autosave.state; },
+    /** Whether the last save failed: leaving now would lose what it held. */
+    get unsaved() { return autosave.unsaved; },
     get canUndo() { return wall.undos.length > 0; },
     get canRedo() { return wall.redos.length > 0; },
     /** What Undo and Redo would take, in words. */
@@ -695,9 +907,9 @@ export function createWall() {
     peekDay(value) { wall.peek = value; },
     /** True the first time a reading is looked at since the wall was opened. */
     firstLook,
-    enter, refresh, open, create, rename, copy, rescue, remove, leave, closing, reload, hold, keepThumb,
+    enter, refresh, open, create, rename, copy, rescue, remove, leave, finish, closing, reload, hold, mark, keepThumb,
     retrySave: () => autosave.flush(),
-    edit, look, undo, redo, act, together,
+    edit, look, undo, redo, undoLast, act, together,
     addEntity, patchEntity, tie, patchTie, untie, say, patchClaim, drop, joined,
     pick,
     pickMany(ids) { wall.sel = null; wall.many = [...ids]; },

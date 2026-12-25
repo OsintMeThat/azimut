@@ -145,7 +145,7 @@ def test_a_statement_says_its_words_and_a_sighting_keeps_its_hour(world):
     world.tie("12th", "part-of", "Army")
     world.tie("Radko", "leads", "12th", nature="acting")
     world.say("left", "part-of", "12th", joins="Army", when="2026-05", ends=True)
-    world.say("filmed", "seen-at", "12th", at="Quay", when="2026-03-14T14:05:00")
+    world.say("filmed", "seen-at", "12th", at="Quay", when="2026-03-14T14:05:00", when_zone="Europe/Kyiv")
     world.say("home", "based-at", "Radko", at="Sarne", value="home")
     scene = world.scene(roots=["Army"])
     assert world.names(scene) == {"Army", "12th", "Radko", "Quay"}  # where a unit was seen comes with it
@@ -154,6 +154,8 @@ def test_a_statement_says_its_words_and_a_sighting_keeps_its_hour(world):
     # the day a tie stopped, with nothing said of when it began
     assert said["left"]["when"] == {"raw": "2026-05", "start": None, "end": "2026-05-31", "approx": True}
     assert said["filmed"]["when"] == {"raw": "2026-03-14T14:05:00", "start": "2026-03-14", "end": None, "approx": False}
+    # the clock an hour was stated on, which an Undo gives back with it
+    assert (said["filmed"]["when_zone"], said["left"]["when_zone"]) == ("Europe/Kyiv", None)
     assert (said["filmed"]["states"], said["filmed"]["at"]) == ("seen-at", world.ids["Quay"])
     assert (said["home"]["value"], said["left"]["value"]) == ("home", None)
 
