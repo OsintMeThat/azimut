@@ -48,6 +48,16 @@ describe('what a unit’s card says', () => {
     const [said] = disputes(two.facts, 'n1', day('2026-03-02'));
     expect(said).toMatch(/^Also said to be led by (Radko Vescar|Oren Falk)$/);
   });
+
+  it('names nobody who is not on the wall, neither as leading it nor as another answer', () => {
+    const { scene } = orbatCase(UNITS, [{ states: 'led-by', about: 'n1', joins: 'radko', when: '2026-03-01' }], { people });
+    const far = (id, on) => ({ ...scene.statements[0], id, joins: 'mila', when: { raw: on, start: on, end: null, approx: false }, after: 0 });
+    const facts = readFacts({ ...scene, beyond: { entities: { mila: { label: 'Mila Orre' } }, links: [], sources: {}, statements: [far('f1', '2026-03-01'), far('f2', '2026-05-01')] } });
+    const on = (iso) => cardOf(facts, readLives(facts), forcesAt(readTree(facts), orbatCase(UNITS).spec, day(iso)).nodes.get('n1'), day(iso));
+    expect(on('2026-03-02')).toMatchObject({ leader: { label: 'Radko Vescar' }, disputed: ['led-by'] });
+    expect(disputes(facts, 'n1', day('2026-03-02'))).toEqual(['Also said to be led by another, not on this wall']);
+    expect(on('2026-05-02')).toMatchObject({ leader: null, leaderless: false });
+  });
 });
 
 it('takes a unit’s side from the nearest command that has one', () => {
