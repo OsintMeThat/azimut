@@ -1034,6 +1034,7 @@ class Case(CaseStore):
             "horizon-view": ("spec", layout.horizon_view_rel, "View"),
             "map-plate": ("spec", layout.map_plate_rel, "Map plate"),
             "landmark-search": ("spec", layout.landmark_search_rel, "Landmarks search"),
+            "wall": ("spec", layout.wall_rel, "Wall"),
             "post": ("draft", layout.draft_rel, "Post"),
             "sheet": ("path", layout.sheet_rel, "Sheet"),
         }

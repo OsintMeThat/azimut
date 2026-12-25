@@ -36,6 +36,7 @@ FEATURES = (
     "osa-export",
     "osa-import",
     "plugins",
+    "proof-seen",
     "road-sweep",
     "skyline-rank",
     "tiles-no-climb",
@@ -119,6 +120,10 @@ class BulkBodyLimit:
         ("POST", ("map-plates", "export", "pictures"), "mapplates", "MAX_PICTURES_BODY_BYTES"),
         ("POST", ("map-plates", "*", "figure"), "mapplates", "MAX_EXPORT_BODY_BYTES"),
         ("POST", ("map-plates",), "mapplates", "MAX_PLATE_BODY_BYTES"),
+        ("POST", ("walls",), "walls", "MAX_WALL_BODY_BYTES"),
+        ("POST", ("walls", "scene"), "walls", "MAX_SCENE_BODY_BYTES"),
+        ("PUT", ("walls", "*", "thumb"), "walls", "MAX_THUMB_BODY_BYTES"),
+        ("POST", ("walls", "*", "figure"), "walls", "MAX_FIGURE_BODY_BYTES"),
         ("POST", ("landmarks",), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("PUT", ("landmarks", "*"), "landmarks", "MAX_SEARCH_BODY_BYTES"),
         ("POST", ("compare", "gif"), "compare", "MAX_GIF_BODY_BYTES"),
@@ -262,6 +267,8 @@ class ProgramWrites:
         ("notes", "*", "editions", "compare"), ("notes", "pdf", "diagrams"),
         ("notes", "figure"), ("notes", "infographic"),
         ("sheets", "*", "media"), ("sheets", "*", "pictures"), ("sheets", "*", "points"),
+        # what a wall shows, read from the case
+        ("walls", "scene"),
         # computing only, nothing kept in the case (docs/PROGRAMS.md)
         ("horizon", "finds", "try"), ("horizon", "finds", "rank"), ("horizon", "finds", "rank", "estimate"),
         ("horizon", "finds", "rank", "*", "cancel"),
@@ -513,6 +520,9 @@ def create_app() -> FastAPI:
     app.include_router(plates.router)
     app.include_router(mapplates.router)
     app.include_router(figures.router)
+    from .api import walls  # the people, the forces and the families of a case, read at a day
+
+    app.include_router(walls.router)
     app.include_router(sheets.router)
     # The one sheet road that fetches bytes, so its own module and its own job.
     app.include_router(sheetproofs.router)

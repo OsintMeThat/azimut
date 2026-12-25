@@ -145,6 +145,7 @@ for a case to fit under it on Windows, and names it as a warning elsewhere.
     .posts/       # posts from X or Bluesky a note draws: words, author, when; profile picture and video stills
     .landmarks/   # Landmarks searches: the photo's clues, the area, the best places found
     .libraries/   # libraries: the analyst's own orders to read the notes in, shelf by shelf
+    .walls/       # walls: which people and units stand where, folds and sides, and the preview; never a fact
     .plugins/     # each plugin's own folder, made on its first ask: never in a bundle, gone with the case
     .trash/       # deleted artifacts grouped by delete action, in numbered slots
 ```
@@ -173,7 +174,7 @@ the link-pass mark and the id an OSA export gives the case ([OSA.md](OSA.md)). I
 case without opening its database. `case.db` is the source of truth for mutable
 structured state (entities, links, folders, jobs). The files under `media/`,
 `proofs/`, `sheets/`, `.drafts/`, `.inspect/`, `.collages/`, `.compare/`, `.horizon/`, `.analysis/`,
-`.layers/`, `.mapplates/`, `.landmarks/`, `.libraries/` and `notes/` are the source of truth for their own content.
+`.layers/`, `.mapplates/`, `.landmarks/`, `.libraries/`, `.walls/` and `notes/` are the source of truth for their own content.
 
 App-wide preferences stay outside cases under `<workspace>/.azimut/settings/`:
 `settings.json`, `templates.json`, `signature.png` (the logo), `logo-original.png` (the logo as picked, while it is framed), `site-logo.png` (the website's own logo), `report-signature.png`, the icon library in `icons/` and

@@ -59,7 +59,7 @@ export function isBroughtIn(item) {
  *  where the two and the reason they differ by a capture are written down. The server
  *  filters on the same set, and this is the in-memory pass a case small enough for one
  *  page takes instead. */
-const MADE_HERE = new Set(['inspect', 'satellite', 'screenshot', 'compare', 'horizon', 'map-plate', 'analysis-view']);
+const MADE_HERE = new Set(['inspect', 'satellite', 'screenshot', 'compare', 'horizon', 'map-plate', 'wall', 'analysis-view']);
 
 /** Whether the app produced this file rather than the analyst gathering it: an
  *  extracted frame, an adjustment, a collage, a capture drawn out of tiles, a map

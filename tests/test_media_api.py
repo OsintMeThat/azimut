@@ -459,10 +459,10 @@ def test_every_route_a_file_arrives_by_is_collected_or_a_working_file(client):
     collected = client.get(url, params={"limit": 500, "collected_only": "true"}).json()
     kept = {item["path"]: (item.get("source") or {}).get("type") for item in collected["items"]}
     assert set(kept.values()) <= COLLECTED_ROUTES
-    # the two a note's Add files, by name
-    assert full.map_plate_figure not in kept and full.reading_figure not in kept
+    # the ones a note's Add files, by name
+    assert not {full.map_plate_figure, full.reading_figure, full.wall_figure} & set(kept)
     held = {item["path"] for item in everything["items"]} - set(kept)
-    assert {full.map_plate_figure, full.reading_figure} <= held
+    assert {full.map_plate_figure, full.reading_figure, full.wall_figure} <= held
     assert collected["facets"]["made_here_count"] == len(held)
 
 

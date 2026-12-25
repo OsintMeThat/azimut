@@ -222,6 +222,10 @@ def _plate(client, cid, **body):
     ]}, **body})
 
 
+def _wall(client, cid, **body):
+    return client.post(f"/api/cases/{cid}/walls", json={"spec": {"view": "people"}, **body})
+
+
 #: Each tool that saves a named record: how it is saved first, how the tool saves it
 #: again bound to the name it has, where its records are, and its entity's type.
 TOOLS = {
@@ -245,6 +249,11 @@ TOOLS = {
         lambda client, cid, photo: _plate(client, cid, title="Harbour"),
         lambda client, cid, photo, raw: _plate(client, cid, title=raw, rename_from=raw),
         layout.MAPPLATE_DIR, layout.map_plate_rel, "map-plate",
+    ),
+    "wall": (
+        lambda client, cid, photo: _wall(client, cid, title="Harbour"),
+        lambda client, cid, photo, raw: _wall(client, cid, title=raw, name=raw),
+        layout.WALLS_DIR, layout.wall_rel, "wall",
     ),
 }
 

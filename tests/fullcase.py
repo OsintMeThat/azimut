@@ -92,6 +92,9 @@ class FullCase:
     map_plate: str = ""  # a page laid out round a map of the case
     map_plate_thumb: str = ""  # its preview, which travels with it
     map_plate_figure: str = ""  # a page of it filed in the case for a note: media that names its plate
+    wall: str = ""  # a wall: cards, forces and a family, each by the case's own ids
+    wall_thumb: str = ""  # its preview, which travels with it
+    wall_figure: str = ""  # a picture of it filed in the case for a note: media that names its wall
     reading_figure: str = ""  # a Timeline reading filed as a picture, naming the snapshot that froze it
     reading_snapshot_id: str = ""  # that snapshot, stored with the case
     analyzer_zones: str = ""
@@ -134,6 +137,7 @@ class FullCase:
     layer_cache: str = ""  # the parsed copy, which does not
     person_id: str = ""
     org_id: str = ""
+    unit_id: str = ""  # a battalion whose brigade, leader, base, name and losses are dated statements
     entity_photo_id: str = ""
     entity_photo: str = ""
     entity_photo_thumb: str = ""
@@ -525,6 +529,33 @@ def build_full_case(
         )
         assert stated.status_code == 200, f"{verb}: {stated.text}"
 
+    # -- a wall: a card of a person and of a photo, one force, one family ------
+    wall = client.post(f"/api/cases/{case_id}/walls", json={"title": "Harbour people", "spec": {
+        "view": "people", "day": "2026-03-02",
+        "people": {
+            "cards": {full.person_id: {"x": 0, "y": 0}, photo_entity["id"]: {"x": 260, "y": 40}},
+            "free": [{"id": "f_1", "kind": "theory", "state": "leading", "text": "The same crew twice", "x": 120, "y": 200}],
+            "lines": [{"id": "l_1", "from": "f_1", "to": full.person_id, "text": "same boots", "side": 1}],
+        },
+        "orbat": {"roots": [full.org_id], "sides": {full.org_id: "neutral"}},
+        "family": {"roots": [full.person_id]},
+    }})
+    assert wall.status_code == 200, wall.text
+    full.wall = wall.json()["spec_path"]
+    wall_thumb = client.put(
+        f"/api/cases/{case_id}/walls/{wall.json()['name']}/thumb",
+        files={"file": ("wall.png", _png((160, 100)), "image/png")},
+    )
+    assert wall_thumb.status_code == 200, wall_thumb.text
+    full.wall_thumb = wall_thumb.json()["thumb"]
+    wall_figure = client.post(
+        f"/api/cases/{case_id}/walls/{wall.json()['name']}/figure",
+        files={"frame": ("wall.png", _png((130, 90), (240, 240, 235)), "image/png")},
+        data={"filename": "Harbour people, 2 Mar 2026", "day": "2026-03-02", "view": "people", "key": "light"},
+    )
+    assert wall_figure.status_code == 200, wall_figure.text
+    full.wall_figure = wall_figure.json()["path"]
+
     # -- proof: one panel from the case, one pasted image ---------------------
     # The clip cut for its post. The full case holds no video, so a picture stands in
     # for the file `postclips` would cut, as one stands in for the video below.
@@ -547,6 +578,9 @@ def build_full_case(
                 # a picture the proof does not compose stands in for one.
                 "scene": {"video": full.piece, "moments": [{"start": 1.0, "end": 2.5}], "draft": None,
                           "clip": {"path": full.post_clip, "start": 1.0, "end": 2.5}},
+                # Who it shows, and a model damaged, which is a statement about whose it is.
+                "seen": [{"key": "who", "entity": full.person_id},
+                         {"key": "hit", "entity": full.model_id, "of": full.org_id, "count": 1, "condition": "damaged"}],
             },
             "assets": [{"name": asset_name, "data": base64.b64encode(pasted).decode()}],
         },
@@ -752,6 +786,49 @@ def build_full_case(
             json={"from_id": full.counted_id, "to_id": to_id, "type": verb},
         )
         assert stated.status_code == 200, f"{verb}: {stated.text}"
+
+    # -- a unit through time and a family, by ties and by dated statements ------
+    # What a wall reads at a day: a battalion moved between two brigades, its leader, its
+    # base, a loss, how one of them ended, and a couple with a child, one tie of each kind.
+    full.unit_id = entity("organization", "3rd Battalion", {"echelon": "battalion", "arm": "mechanized"})
+    old_brigade, new_brigade = (
+        entity("organization", label, {"echelon": "brigade"}) for label in ("41st Brigade", "12th Brigade")
+    )
+    barracks = entity("place", "Sarne barracks", {"lat": 1.0, "lon": 2.0, "kind": "barracks"})
+    commander, partner, child = (
+        entity("person", name, {"born": born})
+        for name, born in (("Radko Vescar", "1971-05"), ("Tilda Maren", "1974"), ("Milo Vescar", "2003-02-11"))
+    )
+    for from_id, to_id, verb, more in (
+        (full.unit_id, old_brigade, "part-of", {}),
+        (commander, partner, "partner-of", {"nature": "married"}),
+        (commander, child, "parent-of", {}),
+        (commander, full.vessel_id, "uses", {}),
+        (commander, barracks, "based-at", {"nature": "work"}),
+    ):
+        stated = client.post(
+            f"/api/cases/{case_id}/links", json={"from_id": from_id, "to_id": to_id, "type": verb, **more}
+        )
+        assert stated.status_code == 200, f"{verb}: {stated.text}"
+    for statement, about, said in (
+        ("3rd Battalion moved to the 12th", full.unit_id,
+         {"states": "part-of", "joins": [new_brigade], "when": "2026-03-14", "cites": [photo_entity["id"]]}),
+        ("Radko Vescar leads the 3rd", full.unit_id, {"states": "led-by", "joins": [commander], "when": "2026-01-05"}),
+        ("The 3rd is at Sarne", full.unit_id, {"states": "based-at", "at": [barracks], "when": "2026-02"}),
+        ("Two bulkers lost", full.unit_id,
+         {"states": "equipped-with", "joins": [full.model_id], "count": 2, "condition": "destroyed"}),
+        ("Renamed", full.unit_id, {"states": "named", "value": "Guards Battalion", "when": "2026-05-09"}),
+        ("The 41st was merged", old_brigade, {"states": "ended", "joins": [new_brigade], "when": "2026-06-01"}),
+        ("Tilda is Milo's mother", partner, {"states": "parent-of", "joins": [child], "status": "suggested"}),
+        # the sentence left to the claim, which writes it from its own fields
+        ("", commander, {"states": "based-at", "at": [barracks], "value": "home", "when": "2025-09/2026-02"}),
+        ("", commander, {"states": "seen-at", "at": [barracks], "when": "2026-03-02T09:40:00", "when_zone": "Europe/Kyiv"}),
+        ("", child, {"states": "member-of", "joins": [full.org_id], "value": "accountant", "when": "2026-04-30", "ends": True}),
+    ):
+        filed = client.post(
+            f"/api/cases/{case_id}/timeline/claims", json={"statement": statement, "about": [about], **said}
+        )
+        assert filed.status_code == 200, f"{statement}: {filed.text}"
 
     grid = client.put(
         f"/api/cases/{case_id}/search-grids/north-sweep",

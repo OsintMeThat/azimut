@@ -29,6 +29,8 @@ Past the chain:
   layer is made from, a sheet's link, vocabulary word or attached file: by entity id;
 - a library's shelves: each note shelved by hand, by entity id. A shelf following a folder
   names none of the folder's notes, which stand on it because of where they were written;
+- a wall (`engine/walls.py`): each card put on it, each force and each family it draws, by
+  entity id. The units under a force are read from the case, so none of them is named;
 - a note's map (`::: map`, `engine/notes_maps.py`): the layers and the plate it draws
   by their records (the layer its card draws in among them), the ground and the
   close-ups under it and the proof a step of its own opens by entity id. Its period of
@@ -110,6 +112,15 @@ class Lean:
 # -- records outside the graph --------------------------------------------------------
 
 
+#: Where a wall names an entity, and what it is to it (`engine/walls.py`).
+_ON_A_WALL = (
+    ("people", "cards", "has a card of it"),
+    ("orbat", "roots", "draws it with its units"),
+    ("orbat", "loose", "draws it with its units"),
+    ("family", "roots", "draws its family tree"),
+)
+
+
 def _plate(data: dict[str, Any]) -> Iterator[Lean]:
     spec = data.get("spec")
     elements = spec.get("elements") if isinstance(spec, dict) else None
@@ -156,6 +167,17 @@ def _landmarks(data: dict[str, Any]) -> Iterator[Lean]:
     path = picture.get("path") if isinstance(picture, dict) else None
     if isinstance(path, str) and path:
         yield Lean(path, "reads the landmarks it shows")
+
+
+def _wall(data: dict[str, Any]) -> Iterator[Lean]:
+    # A unit under one of its forces, a side or a fold is not named by the wall: the force is.
+    spec = data.get("spec")
+    for part, key, how in _ON_A_WALL if isinstance(spec, dict) else ():
+        held = spec.get(part)
+        ids = held.get(key) if isinstance(held, dict) else None
+        for ident in dict.fromkeys(ids if isinstance(ids, (list, dict)) else []):
+            if isinstance(ident, str) and ident:
+                yield Lean(ident, how)
 
 
 def _library(data: dict[str, Any]) -> Iterator[Lean]:
@@ -243,6 +265,7 @@ _FOLDERS: tuple[tuple[str, str, Callable[[dict[str, Any]], Iterator[Lean]], str]
     (f"{layout.HORIZON_DIR}/{layout.HORIZON_FINDS_DIR}", "*.json", _find, horizon_finds.TYPE),
     (layout.LANDMARKS_DIR, "*.json", _landmarks, landmark_searches.TYPE),
     (layout.LIBRARIES_DIR, "*.json", _library, libraries.TYPE),
+    (layout.WALLS_DIR, "*.json", _wall, "wall"),
     (layout.LAYERS_DIR, "*.json", _layer, maplayers.ENTITY_TYPE),
     (f"proofs/{layout.META_DIR}", "*.json", _proof, "proof"),
     (layout.ANALYSIS_DIR, "followups-*.json", _routine, "analysis-follow-up"),

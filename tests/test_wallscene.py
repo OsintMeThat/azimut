@@ -1,0 +1,348 @@
+"""What a wall shows of its case (`engine/wallscene.py`): its people, units, ties, dated
+statements and sources, read in one answer with no day applied."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from azimut.engine import wallscene
+from azimut.workspace import Case
+
+FRONT = Path(__file__).resolve().parent.parent / "frontend" / "src" / "lib" / "wall"
+
+
+def _png(color=(200, 210, 220)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 80), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+class World:
+    """A case built straight through its repository: what a tie or a claim is, not how it is typed."""
+
+    def __init__(self, case: Case) -> None:
+        self.case = case
+        self.ids: dict[str, str] = {}
+
+    def add(self, type_: str, *names: str, status: str = "confirmed", **attrs) -> list[str]:
+        out = []
+        for name in names:
+            made = self.case.add_entity(type_, name, dict(attrs), by="user", status=status)
+            self.ids[name] = made["id"]
+            out.append(made["id"])
+        return out
+
+    def tie(self, start: str, verb: str, end: str, *, confidence=None, nature=None, status="confirmed") -> str:
+        link = self.case.add_link(self.ids[start], self.ids[end], verb, by="user", status=status)
+        patch = {key: value for key, value in (("confidence", confidence), ("nature", nature)) if value is not None}
+        if patch:
+            self.case.update_link(link["id"], patch)
+        return link["id"]
+
+    def say(self, name: str, states: str, about: str, *, joins=None, at=None, cites=(), against=(), status="confirmed", **attrs) -> str:
+        claim = self.case.add_entity("claim", name, {"states": states, **attrs}, by="user", status=status)["id"]
+        self.ids[name] = claim
+        for verb, ends in (("about", [about]), ("joins", [joins]), ("at", [at]), ("cites", cites), ("contradicts", against)):
+            for end in ends:
+                if end:
+                    self.case.add_link(claim, self.ids[end], verb, by="user")
+        return claim
+
+    def scene(self, members=(), roots=(), family=(), **more):
+        return wallscene.scene(self.case, *([self.ids[name] for name in names] for names in (members, roots, family)), **more)
+
+    def names(self, scene) -> set[str]:
+        return {row["label"] for row in scene["entities"].values()}
+
+
+@pytest.fixture
+def world(client):
+    return World(Case.open(client.post("/api/cases", json={"name": "Orsenia"}).json()["id"]))
+
+
+# -- people ------------------------------------------------------------------------------
+
+
+def test_the_cards_come_with_the_ties_between_them_and_a_count_of_the_rest(world):
+    world.add("person", "Radko", "Oren", "Mila", "Ivo")
+    world.add("vehicle", "Red van", plate="OR 12")
+    world.tie("Radko", "associated-with", "Oren", confidence=2, nature="cousins")
+    world.tie("Radko", "owns", "Red van")
+    world.tie("Radko", "associated-with", "Mila")
+    world.tie("Radko", "associated-with", "Ivo", confidence=-1)  # ruled out: nothing more to see
+    scene = world.scene(members=["Radko", "Oren", "Red van"])
+    assert world.names(scene) == {"Radko", "Oren", "Red van"}
+    assert [(row["type"], row["confidence"], row["nature"]) for row in scene["links"]] == [("associated-with", 2, "cousins"), ("owns", None, None)]
+    assert scene["outside"] == {world.ids["Radko"]: 1}
+    van = scene["entities"][world.ids["Red van"]]
+    assert (van["type"], van["attrs"]["plate"], van["status"], van["by"], van["point"], van["proofs"]) == ("vehicle", "OR 12", "confirmed", "user", None, 0)
+    assert scene["truncated"] is False
+
+
+def test_how_a_file_was_made_is_not_a_tie(world):
+    world.add("media", "clip", path="media/clip.mp4")
+    world.add("media", "frame", path="media/frame.png")
+    world.tie("frame", "derived-from", "clip")
+    world.tie("frame", "same-image-as", "clip")
+    scene = world.scene(members=["clip", "frame"])
+    assert scene["links"] == [] and scene["outside"] == {}
+
+
+def test_an_entity_that_is_gone_or_was_merged_never_breaks_a_wall(client, world):
+    radko, vescar, oren = world.add("person", "Radko", "R. Vescar", "Oren")
+    world.tie("R. Vescar", "associated-with", "Oren")
+    assert client.post(f"/api/cases/{world.case.id}/entities/{radko}/merge", json={"other": vescar}).status_code == 200
+    world.case.remove_entity(oren)
+    scene = wallscene.scene(world.case, [vescar, oren, "e_never"], ["e_never"], [vescar])
+    assert list(scene["entities"]) == [radko]
+    assert scene["moved"] == {vescar: radko}
+
+
+# -- the order of battle -----------------------------------------------------------------
+
+
+def test_a_force_brings_its_units_at_any_date_and_what_they_need_to_be_drawn(world):
+    world.add("organization", "Army", "12th", "41st", "3rd bn", "5th bn", "Depot", "Other army")
+    world.add("person", "Radko", "Falk", "Sorin")
+    world.add("place", "Sarne", lat=49.2, lon=31.4)
+    world.add("equipment-type", "T-72B3")
+    world.tie("12th", "part-of", "Army")
+    world.tie("41st", "part-of", "Army")
+    world.tie("3rd bn", "part-of", "12th")
+    world.tie("Radko", "leads", "41st")
+    world.tie("Sorin", "member-of", "3rd bn")
+    world.tie("Depot", "part-of", "Army", confidence=-1)  # ruled out: not one of its units
+    world.say("moved", "part-of", "5th bn", joins="41st", when="2026-03-14")
+    world.say("came from", "part-of", "5th bn", joins="Other army", when="2025-01-01/2026-03-13")
+    world.say("based", "based-at", "3rd bn", at="Sarne", when="2026-02")
+    world.say("lost two", "equipped-with", "12th", joins="T-72B3", count=2, condition="destroyed", when="2026-04-02")
+    world.say("no leader", "led-by", "41st", when="2026-06-06")
+    world.say("Falk took over", "led-by", "41st", joins="Falk", when="2026-07-01")
+    scene = world.scene(roots=["Army"])
+    # the unit it came from is there to say so, its own tree is not
+    assert world.names(scene) == {"Army", "12th", "41st", "3rd bn", "5th bn", "Other army", "Radko", "Falk", "Sorin", "Sarne", "T-72B3"}
+    said = {row["label"]: row for row in scene["statements"]}
+    assert set(said) == {"moved", "came from", "based", "lost two", "no leader", "Falk took over"}
+    assert (said["moved"]["about"], said["moved"]["joins"], said["moved"]["at"]) == (world.ids["5th bn"], world.ids["41st"], None)
+    assert said["based"]["at"] == world.ids["Sarne"] and said["based"]["joins"] is None
+    assert said["based"]["when"] == {"raw": "2026-02", "start": "2026-02-01", "end": None, "approx": True}
+    assert (said["lost two"]["count"], said["lost two"]["condition"]) == (2, "destroyed")
+    # a missing other end is an answer, kept as one
+    assert said["no leader"]["joins"] is None and said["no leader"]["states"] == "led-by"
+    assert scene["entities"][world.ids["Sarne"]]["point"] == {"lat": 49.2, "lon": 31.4}
+
+
+def test_a_statement_says_its_words_and_a_sighting_keeps_its_hour(world):
+    world.add("organization", "Army", "12th")
+    world.add("person", "Radko")
+    world.add("place", "Sarne", "Quay", lat=49.2, lon=31.4)
+    world.tie("12th", "part-of", "Army")
+    world.tie("Radko", "leads", "12th", nature="acting")
+    world.say("left", "part-of", "12th", joins="Army", when="2026-05", ends=True)
+    world.say("filmed", "seen-at", "12th", at="Quay", when="2026-03-14T14:05:00")
+    world.say("home", "based-at", "Radko", at="Sarne", value="home")
+    scene = world.scene(roots=["Army"])
+    assert world.names(scene) == {"Army", "12th", "Radko", "Quay"}  # where a unit was seen comes with it
+    assert [row["nature"] for row in scene["links"] if row["type"] == "leads"] == ["acting"]
+    said = {row["label"]: row for row in world.scene(members=["Radko", "Sarne"], roots=["Army"])["statements"]}
+    # the day a tie stopped, with nothing said of when it began
+    assert said["left"]["when"] == {"raw": "2026-05", "start": None, "end": "2026-05-31", "approx": True}
+    assert said["filmed"]["when"] == {"raw": "2026-03-14T14:05:00", "start": "2026-03-14", "end": None, "approx": False}
+    assert (said["filmed"]["states"], said["filmed"]["at"]) == ("seen-at", world.ids["Quay"])
+    assert (said["home"]["value"], said["left"]["value"]) == ("home", None)
+
+
+def test_a_loop_in_the_chain_of_command_ends(world):
+    world.add("organization", "A", "B", "C")
+    world.tie("A", "part-of", "B")
+    world.tie("B", "part-of", "C")
+    world.say("odd", "part-of", "C", joins="A", when="2026-01-01")
+    assert world.names(world.scene(roots=["A"])) == {"A", "B", "C"}
+
+
+def test_what_a_program_proposed_is_drawn_as_such(world):
+    world.add("organization", "Army", "12th")
+    world.add("organization", "7th", status="suggested")
+    world.tie("12th", "part-of", "Army")
+    world.tie("7th", "part-of", "Army", status="suggested")
+    scene = world.scene(roots=["Army"])
+    assert scene["entities"][world.ids["7th"]]["status"] == "suggested"
+    assert {(row["from"], row["status"]) for row in scene["links"]} == {
+        (world.ids["12th"], "confirmed"), (world.ids["7th"], "suggested")}
+
+
+# -- families ----------------------------------------------------------------------------
+
+
+def test_a_family_is_everyone_reached_by_a_parent_or_a_partner(world):
+    world.add("person", "Ana", "Bor", "Cila", "Dan", "Eva", "Friend")
+    world.tie("Ana", "parent-of", "Bor")
+    world.tie("Bor", "partner-of", "Cila", nature="married")
+    world.tie("Cila", "parent-of", "Dan")
+    world.tie("Dan", "associated-with", "Friend")
+    world.say("met", "partner-of", "Eva", joins="Dan", when="2026-01-01")
+    for start in ("Ana", "Eva"):
+        assert world.names(world.scene(family=[start])) == {"Ana", "Bor", "Cila", "Dan", "Eva"}
+    assert world.scene(family=["Ana"])["outside"] == {world.ids["Dan"]: 1}
+
+
+def test_a_parent_stated_by_a_source_is_family_too(world):
+    world.add("person", "Ana", "Bor", "Cila")
+    world.say("mother", "parent-of", "Ana", joins="Bor")
+    world.say("child", "parent-of", "Bor", joins="Cila", when="2001")
+    for start in ("Ana", "Cila"):
+        assert world.names(world.scene(family=[start])) == {"Ana", "Bor", "Cila"}
+
+
+# -- sources, pictures, proofs -----------------------------------------------------------
+
+
+def test_a_statement_carries_its_sources_and_what_it_contradicts(world):
+    world.add("organization", "12th", "41st", "3rd bn")
+    world.add("bookmark", "Post", url="https://example.org/1", author="@witness", published_at="2026-03-15", reliability="B")
+    world.add("proof", "Bridge proof", when="2026-03-14")
+    world.say("under 41st", "part-of", "3rd bn", joins="41st", cites=["Post", "Bridge proof"], confidence="probable", method="patches", verbatim="«…»")
+    world.say("under 12th", "part-of", "3rd bn", joins="12th", against=["under 41st"], confidence="possible")
+    world.say("elsewhere", "part-of", "12th", joins="41st")
+    scene = world.scene(members=["3rd bn", "12th", "41st"])
+    said = {row["label"]: row for row in scene["statements"]}
+    first, second = said["under 41st"], said["under 12th"]
+    assert first["cites"] == [world.ids["Post"], world.ids["Bridge proof"]]
+    assert (first["confidence"], first["method"], first["verbatim"]) == ("probable", "patches", "«…»")
+    assert second["contradicts"] == [world.ids["under 41st"]] and first["contradicts"] == []
+    post = scene["sources"][world.ids["Post"]]
+    assert (post["type"], post["by"], post["at"], post["reliability"], post["url"]) == ("bookmark", "@witness", "2026-03-15", "B", "https://example.org/1")
+    # the proof a statement cites counts for both units it speaks of
+    assert [scene["entities"][world.ids[name]]["proofs"] for name in ("3rd bn", "41st", "12th")] == [1, 1, 0]
+
+
+def test_a_source_that_cites_a_claim_left_out_of_the_answer_is_not_sent(world):
+    world.add("organization", "12th", "41st")
+    world.add("bookmark", "Post")
+    world.say("under 41st", "part-of", "12th", joins="41st", cites=["Post"])
+    scene = world.scene(members=["12th"])
+    assert scene["statements"] == [] and scene["sources"] == {}
+    assert scene["outside"] == {world.ids["12th"]: 1}
+
+
+def test_a_proof_tied_to_a_unit_counts_once_however_it_is_tied(world):
+    world.add("organization", "12th")
+    world.add("proof", "Bridge proof", "Second proof")
+    world.tie("Bridge proof", "mentions", "12th")
+    world.say("seen", "named", "12th", value="Guards", cites=["Bridge proof", "Second proof"])
+    scene = world.scene(members=["12th"])
+    assert scene["entities"][world.ids["12th"]]["proofs"] == 2
+    assert scene["statements"][0]["value"] == "Guards"
+
+
+def test_pictures_are_the_small_ones(client, world):
+    owner = world.case.id
+    radko, bare = world.add("person", "Radko", "Bare")
+    client.post(f"/api/cases/{owner}/entities/{radko}/images/upload", files={"file": ("p.png", _png(), "image/png")})
+    uploaded = client.post(f"/api/cases/{owner}/media/upload", files={"file": ("a.png", _png((10, 200, 10)), "image/png")}).json()
+    photo = uploaded["entity"]["id"]
+    scene = wallscene.scene(world.case, [radko, bare, photo])
+    assert scene["entities"][radko]["picture"].startswith(".data/entity-images/.thumbs/")
+    assert scene["entities"][bare]["picture"] is None
+    picture = scene["entities"][photo]["picture"]
+    assert picture is None or picture.startswith("media/.thumbs/")
+    # a face taken from a file whose preview is not made yet answers the file, never nothing
+    client.post(f"/api/cases/{owner}/entities/{bare}/images", json={"media_ids": [photo]})
+    assert wallscene.scene(world.case, [bare])["entities"][bare]["picture"]
+
+
+# -- bounds, the list, one entity's own ties ----------------------------------------------
+
+
+def test_a_wall_past_the_bound_says_so_and_keeps_the_units_before_the_people(world):
+    world.add("organization", "Army", *(f"unit {n}" for n in range(6)))
+    world.add("person", *(f"soldier {n}" for n in range(6)))
+    for n in range(6):
+        world.tie(f"unit {n}", "part-of", "Army")
+        world.tie(f"soldier {n}", "member-of", f"unit {n}")
+    scene = world.scene(roots=["Army"], limit=9)
+    assert scene["truncated"] is True
+    assert len(scene["entities"]) == 9
+    assert {f"unit {n}" for n in range(6)} <= world.names(scene)
+    assert world.scene(roots=["Army"])["truncated"] is False
+
+
+def test_the_list_counts_each_wall_s_own_units(client, world):
+    world.add("organization", "Army", "12th", "3rd bn", "Alone")
+    world.add("person", "Ana", "Bor")
+    world.tie("12th", "part-of", "Army")
+    world.say("under 12th", "part-of", "3rd bn", joins="12th")
+    world.tie("Ana", "parent-of", "Bor")
+    for title, spec in (
+        ("All", {"view": "orbat", "orbat": {"roots": [world.ids["Army"]], "loose": [world.ids["Alone"]]}}),
+        ("Part", {"view": "orbat", "orbat": {"roots": [world.ids["12th"], "e_gone"]}}),
+        ("Kin", {"view": "family", "family": {"roots": [world.ids["Bor"]]}}),
+    ):
+        assert client.post(f"/api/cases/{world.case.id}/walls", json={"title": title, "spec": spec}).status_code == 200
+    rows = client.get(f"/api/cases/{world.case.id}/walls").json()
+    assert {row["name"]: (row["units"], row["family"]) for row in rows} == {"All": (4, 0), "Part": (2, 0), "Kin": (0, 2)}
+
+
+def test_what_an_entity_is_tied_to_is_named_by_label(client, world):
+    world.add("person", "Radko", "mila", "Oren", "Ivo")
+    world.add("organization", "12th", "41st")
+    world.tie("Radko", "associated-with", "mila")
+    world.tie("Radko", "associated-with", "Oren", status="suggested")
+    world.tie("Radko", "associated-with", "Ivo", confidence=-1)
+    world.say("leads", "led-by", "41st", joins="Radko")
+    world.say("not him", "led-by", "12th", joins="Radko", confidence="refuted")
+    base = f"/api/cases/{world.case.id}/walls/around"
+    found = client.get(f"{base}/{world.ids['Radko']}").json()
+    assert [row["label"] for row in found["items"]] == ["41st", "mila"] and found["truncated"] is False
+    assert world.scene(members=["Radko"])["outside"] == {world.ids["Radko"]: 2}
+    assert set(found["items"][0]) == set(world.scene(members=["Radko"])["entities"][world.ids["Radko"]])
+    assert wallscene.around(world.case, world.ids["Radko"], limit=1)["truncated"] is True
+    assert client.get(f"{base}/e_never").status_code == 404
+
+
+@pytest.mark.parametrize(("raw", "read"), [
+    ("2026-03-14", ("2026-03-14", None, False)),
+    ("2026-03-14~", ("2026-03-14", None, True)),
+    ("2026-02/2026-04", ("2026-02-01", "2026-04-30", True)),
+    ("2024/2024-02", ("2024-01-01", "2024-02-29", True)),
+    ("2026-02-01/2026-03-13", ("2026-02-01", "2026-03-13", False)),
+    ("2026-03-14T23:30:00+03:00", ("2026-03-14", None, False)),
+    ("2026-03-14T23:30:00", ("2026-03-14", None, False)),
+    ("soon", None),
+    (None, None),
+])
+def test_a_stated_date_is_read_by_its_civil_days(raw, read):
+    found = wallscene.when_of(raw)
+    assert (found and (found["start"], found["end"], found["approx"])) == read
+
+
+@pytest.mark.parametrize(("raw", "how", "read"), [
+    ("2024-02", {"ends": True}, (None, "2024-02-29")),
+    ("2024-02-03", {"ends": True}, (None, "2024-02-03")),
+    ("2024-02", {"moment": True}, ("2024-02-01", "2024-02-29")),
+    ("2024-02-03T04:05:00", {"moment": True}, ("2024-02-03", "2024-02-03")),
+])
+def test_an_end_and_a_sighting_read_their_own_way(raw, how, read):
+    found = wallscene.when_of(raw, **how)
+    assert (found["raw"], found["start"], found["end"]) == (raw, *read)
+
+
+def test_the_answer_holds_every_field_the_browser_reads(world):
+    """`day.fixture.json` is a scene as the browser reads one: the same names, no fewer."""
+    fixture = json.loads((FRONT / "day.fixture.json").read_text(encoding="utf-8"))["scene"]
+    world.add("organization", "12th", "41st")
+    world.tie("12th", "part-of", "41st")
+    world.say("under", "part-of", "12th", joins="41st", when="2026-01-01")
+    scene = world.scene(members=["12th", "41st"])
+    assert set(fixture["links"][0]) <= set(scene["links"][0])
+    assert set(fixture["statements"][0]) <= set(scene["statements"][0])
+    assert set(next(iter(fixture["entities"].values()))) <= set(next(iter(scene["entities"].values())))
+    assert set(fixture["statements"][0]["when"]) == set(scene["statements"][0]["when"])
+    asked = re.search(r"export function sceneAsk.*?return \{(.*?)\};", (FRONT / "spec.js").read_text(encoding="utf-8"), re.S)
+    assert asked and set(re.findall(r"(\w+):", asked.group(1))) == {"members", "roots", "family"}

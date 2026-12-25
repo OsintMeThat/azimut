@@ -70,6 +70,8 @@ SEARCH_DIR = ".search"
 LANDMARKS_DIR = ".landmarks"
 #: Libraries: the analyst's own arrangements of the notes, shelf by shelf (`engine/libraries.py`).
 LIBRARIES_DIR = ".libraries"
+#: Walls: which people and units of the case stand where on one, and its preview.
+WALLS_DIR = ".walls"
 #: Posts from X or Bluesky kept for a note to draw: each one's words and who posted it,
 #: beside a folder holding its profile picture and its videos' stills.
 SOCIAL_POSTS_DIR = ".posts"
@@ -116,6 +118,7 @@ CASE_SUBDIRS = (
     SOCIAL_POSTS_DIR,
     LANDMARKS_DIR,
     LIBRARIES_DIR,
+    WALLS_DIR,
 )
 
 #: Deleted artifacts wait here, hidden at the case root. Outside `CASE_SUBDIRS`
@@ -668,6 +671,16 @@ def landmark_search_rel(name: str) -> str:
 def library_rel(stem: str) -> str:
     """A library: its shelves and the notes on them, under a stem drawn once (`engine/libraries.py`)."""
     return f"{LIBRARIES_DIR}/{stem}.json"
+
+
+def wall_rel(name: str) -> str:
+    """A wall's layout: the cards and where they lie, never a fact (`engine/walls.py`)."""
+    return f"{WALLS_DIR}/{name}.json"
+
+
+def wall_thumb_rel(name: str) -> str:
+    """The preview the walls' list shows, drawn by the browser."""
+    return f"{WALLS_DIR}/{name}.webp"
 
 
 def analysis_rel(kind: str, ident: str) -> str:

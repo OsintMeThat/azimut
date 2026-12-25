@@ -176,6 +176,8 @@ KINDS: dict[str, Kind] = {
     "landmark-search": Kind(path_attr="spec"),
     # Shelves of notes in a reading order: one file, naming the notes by id.
     "library": Kind(path_attr="spec"),
+    # A wall's layout and its preview. The people and units on it are the case's own.
+    "wall": Kind(path_attr="spec", companions=(Named(layout.wall_thumb_rel),)),
     "analysis-zones": Kind(path_attr="spec"),
     "analysis-area": Kind(path_attr="spec"),
     "analysis-follow-up": Kind(path_attr="spec"),

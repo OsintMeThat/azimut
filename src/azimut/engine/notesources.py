@@ -96,7 +96,7 @@ PLATE = "map-plate"
 READING = "analysis-view"
 #: How the day an item came into the case is said, by the route it came in by.
 ARRIVALS = {"satellite": "captured", "screenshot": "captured", "inspect": "made", "compare": "made",
-            "horizon": "made", "map-plate": "made", "analysis-view": "made"}
+            "horizon": "made", "map-plate": "made", "wall": "made", "analysis-view": "made"}
 
 #: How many days one provider's imagery names before the first and the last stand for them.
 MAX_DAYS_SAID = 4

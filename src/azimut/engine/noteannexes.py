@@ -44,7 +44,7 @@ MAP_LINK = "https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=17/{lat}/{l
 #: The tool each road into the case names, by the sidecar's `type` or the record's.
 TOOLS = {
     "proof": "Geo Proof", "inspect": "Inspect", "horizon": "Horizon", "compare": "Compare",
-    "map-plate": "Map plate", "analysis-view": "Graph and Timeline", "satellite": "Satellite",
+    "map-plate": "Map plate", "wall": "Wall", "analysis-view": "Graph and Timeline", "satellite": "Satellite",
     "screenshot": "the capture extension", "capture": "Satellite",
 }
 #: What an edition was written as, by the format its record keeps.

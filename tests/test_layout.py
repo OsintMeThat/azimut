@@ -110,6 +110,8 @@ def _tool_relative(slug: int, media: int) -> dict[str, int]:
         "horizon view": len(layout.horizon_view_rel(longest_name)),
         "horizon view preview": len(layout.horizon_thumb_rel(longest_name)),
         "landmarks search": len(layout.landmark_search_rel(longest_name)),
+        "wall": len(layout.wall_rel(longest_name)),
+        "wall preview": len(layout.wall_thumb_rel(longest_name)),
         # named by a stem drawn once, never by its title
         "library": len(layout.library_rel("library-0123456789")),
         "grid": len(layout.grid_rel(longest_name)),
