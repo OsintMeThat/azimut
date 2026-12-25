@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { STATES } from './day.js';
-import { lineWords, sentence } from './words.js';
+import { cutShort, lineWords, sentence } from './words.js';
+
+it('says what an act stopped halfway had filed, the first three by name', () => {
+  expect(cutShort('Added 6 cards', ['Added A', 'Added B', 'Added C', 'Added D', 'Added E'])).toBe('“Added 6 cards” was stopped as you left the wall. Done in the case before that: Added A; Added B; Added C and 2 more. The rest was not.');
+  expect(cutShort('Added 6 cards', [])).toBe('“Added 6 cards” was stopped as you left the wall. Nothing was filed in the case.');
+});
 
 describe('a statement of the wall as a sentence', () => {
   it('names the parent, then the child', () => {

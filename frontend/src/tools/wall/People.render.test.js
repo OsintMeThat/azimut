@@ -7,8 +7,16 @@ import { RELATIONS, STATEMENTS } from '../../lib/wall/people.fixture.js';
 const held = { entities: {}, links: [], statements: [], walls: [], calls: [] };
 const CLAIM = { label: '', count: null, condition: null, confidence: null, method: null, verbatim: null, cites: [], contradicts: [], status: 'confirmed', by: 'user' };
 let count = 0;
+/** Holds back the answers `test` picks until `open()`. */
+function shut(test) {
+  let open;
+  held.gate = { test, wait: new Promise((done) => (open = done)) };
+  return () => { held.gate = null; open(); };
+}
 const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
+  if (held.gate?.test(method, path)) await held.gate.wait;
+  if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
   if (path.endsWith('entity-types')) return ['person', 'organization', 'vehicle', 'account', 'phone', 'place'].map((type) => ({ type, label: type, mergeable: true, retypable: type !== 'place', fields: [] }));
@@ -31,6 +39,8 @@ const answer = async (method, path, body) => {
   if (path.endsWith('/entities')) return (held.entities[`new${++count}`] = { id: `new${count}`, status: 'confirmed', ...body });
   if (path.endsWith('/links')) { const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' }; held.links.push(link); return link; }
   if (path.includes('/entities/') && method === 'patch') return Object.assign(held.entities[path.split('/').at(-1)], body);
+  if (path.includes('/links/') && method === 'del') { held.links = held.links.filter((one) => !path.endsWith(one.id)); return {}; }
+  if (path.includes('/entities/') && method === 'del' && held.statements.some((one) => path.endsWith(one.id))) { held.statements = held.statements.filter((one) => !path.endsWith(one.id)); return { trash: 'g1' }; }
   if (path.includes('/entities/') && method === 'del') { delete held.entities[path.split('/').at(-1)]; return { trash: 'g1', deleted: ['x'] }; }
   if (method === 'patch') { const link = held.links.find((one) => path.endsWith(one.id)); return Object.assign(link, body); }
   return held.saved ?? {};
@@ -79,7 +89,7 @@ beforeEach(() => {
   // the canvas has a size: everything within it is drawn
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
-  Object.assign(held, { entities: { p1: person('p1', 'Radko Vescar', { attrs: { role: 'Colonel' } }), p2: person('p2', 'Ilen Vescar') }, links: [], statements: [], walls: [], calls: [], outside: {} });
+  Object.assign(held, { entities: { p1: person('p1', 'Radko Vescar', { attrs: { role: 'Colonel' } }), p2: person('p2', 'Ilen Vescar') }, links: [], statements: [], walls: [], calls: [], outside: {}, gate: null });
 });
 afterEach(async () => {
   if (app) await unmount(app);
@@ -481,6 +491,20 @@ describe('a menu of the wall', () => {
     expect(wall.canUndo).toBe(true);
   });
 
+  it('deletes a tie with the undated one it stands in for, as its card does', async () => {
+    held.links = [{ id: 'l1', type: 'parent-of', from: 'p1', to: 'p2', confidence: null, status: 'confirmed' }];
+    held.statements = [{ ...CLAIM, id: 's1', states: 'parent-of', about: 'p1', joins: 'p2', at: null, value: null, when: { raw: '2009', start: '2009-01-01', end: null, approx: true } }];
+    await show(two());
+    expect(document.querySelectorAll('.tie')).toHaveLength(1);
+    at(document.querySelector('.tag .words'), 'contextmenu', 40, 40);
+    await settle();
+    items().find((one) => one.textContent.includes('Delete from the case')).click();
+    await settle();
+    expect([held.links, held.statements]).toEqual([[], []]);
+    expect(document.querySelector('.tie')).toBe(null);
+    expect(wall.state.undos).toHaveLength(1);
+  });
+
   it('changes what a card is, through the case', async () => {
     await loadEntityTypes();
     await show(two());
@@ -493,6 +517,80 @@ describe('a menu of the wall', () => {
     await settle();
     expect(held.calls.find(([method, path]) => method === 'patch' && path.endsWith('/entities/p2'))[2]).toEqual({ type: 'account' });
     expect(cardsOn()[1]).toMatch(/^Ilen Vescar, account/);
+  });
+});
+
+it('keeps the words of a note being written while its card is out of sight', async () => {
+  const spec = two();
+  spec.people.cards.p2 = { x: 90000, y: 90000 };
+  spec.people.free = [{ id: 'n1', kind: 'note', text: '', x: 0, y: 300 }];
+  spec.camera.people = { x: 0, y: 0, k: 1 };
+  await show(spec);
+  const drawn = () => [...document.querySelectorAll('[data-card]')].map((card) => card.dataset.card);
+  expect(drawn()).toEqual(['p1', 'n1']);
+  document.querySelector('[data-card="n1"]').focus();
+  press('Enter', {}, document.querySelector('[data-card="n1"]'));
+  await settle();
+  const area = document.querySelector('textarea');
+  area.value = 'Who paid for the boat?';
+  area.dispatchEvent(new Event('input', { bubbles: true }));
+  canvas.fit(['p2']);
+  await vi.waitFor(async () => { await settle(); expect(drawn()).toEqual(['p2', 'n1']); });
+  expect(document.querySelector('textarea').value).toBe('Who paid for the boat?');
+  document.querySelector('textarea').dispatchEvent(new FocusEvent('blur'));
+  await settle();
+  expect(wall.state.spec.people.free[0].text).toBe('Who paid for the boat?');
+  // and is out of the way like any other once it is written
+  expect(drawn()).toEqual(['p2']);
+});
+
+describe('a wall left while something is waited for', () => {
+  const written = () => held.calls.filter(([method, path]) => method === 'post' && !/walls|merge|impact|parse/.test(path)).map(([, path]) => path);
+
+  it('files nobody of a pasted list in the case opened since', async () => {
+    await show(two());
+    const open = shut((method, path) => method === 'get' && path.includes('/catalog/entities'));
+    const adding = canvas.place({ kind: 'many', lines: [{ type: 'person', label: 'Oren Falk' }, { type: 'person', label: 'Hedda Corvane' }] }).then(() => 'added', (error) => error.message);
+    await settle();
+    const left = wall.enter('c2');
+    await settle();
+    open();
+    expect(await adding).toBe('“Added 2 cards” was stopped as you left the wall. Nothing was filed in the case.');
+    await left;
+    expect([written(), wall.state.caseId, wall.state.spec.people.cards]).toEqual([[], 'c2', {}]);
+  });
+
+  it('files no sighting there either, whose clock was being read', async () => {
+    held.entities.p2 = { id: 'p2', type: 'place', label: 'Sarne barracks', attrs: { lat: 48.3, lon: 37 }, point: { lat: 48.3, lon: 37 }, status: 'confirmed' };
+    await show(two());
+    await tieFromKeys();
+    choose('seen there');
+    await settle();
+    const day = words().querySelector('input[id$="-day"]');
+    day.value = '14/03/2026 14:05';
+    day.dispatchEvent(new Event('input', { bubbles: true }));
+    day.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    const open = shut((method, path) => path.startsWith('/api/geo/zone'));
+    [...words().querySelectorAll('button')].find((one) => one.textContent === 'File it').click();
+    await settle();
+    expect(held.calls.some(([, path]) => path.startsWith('/api/geo/zone'))).toBe(true);
+    await wall.enter('c2');
+    open();
+    await settle();
+    expect(written()).toEqual([]);
+    expect(uiState.toasts.at(-1).message).toBe('That tie was not filed: its wall was left first.');
+  });
+
+  it('lays nothing out on the wall opened since', async () => {
+    await show();
+    const open = shut((method, path) => path.includes('/catalog/entities'));
+    [...document.querySelectorAll('button')].find((one) => one.textContent.includes('Lay out the 2 people')).click();
+    await settle();
+    await wall.open('North');
+    open();
+    await settle();
+    expect([wall.state.name, wall.state.spec.people.cards]).toEqual(['North', {}]);
   });
 });
 
@@ -656,6 +754,32 @@ describe('the walls of a case', () => {
     held.walls = [{ name: 'Front', title: 'Front', view: 'family', cards: 6, units: 24, family: 0, updated_at: null, thumb: null }];
     await home();
     expect(document.querySelector('.meta').textContent.trim()).toMatch(/^People · 6 cards, 24 units/);
+  });
+
+  it('starts, renames and deletes nothing in the case opened since', async () => {
+    held.walls = [{ name: 'North', title: 'North', view: 'people', cards: 1, units: 0, family: 0, updated_at: null, thumb: null }];
+    await home();
+    let open = shut((method, path) => path.includes('/catalog/entities'));
+    document.querySelector('.whole').click();
+    await settle();
+    await wall.enter('c2');
+    open();
+    await settle();
+    expect(held.calls.some(([method, path]) => method === 'post' && path.endsWith('/walls'))).toBe(false);
+
+    const menu = async (words) => {
+      at(document.querySelector('li.one'), 'contextmenu', 40, 40);
+      await settle();
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent.includes(words));
+      expect(item, words).toBeTruthy();
+      item.click();
+      await settle();
+    };
+    await menu('Rename');
+    expect(document.querySelector('input[aria-label="Name of the wall"]')).toBeTruthy();
+    await wall.enter('c1');
+    await settle();
+    expect(document.querySelector('input[aria-label="Name of the wall"]')).toBe(null);
   });
 
   it('lists the walls with what is on them', async () => {

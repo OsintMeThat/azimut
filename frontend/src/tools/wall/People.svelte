@@ -28,11 +28,10 @@
   import { toast, uiState } from '../../lib/state.svelte.js';
   import { RESTORABLE } from '../../lib/trash.js';
   import { around, CLICK_SLOP, createCamera, touch } from '../../lib/wall/camera.svelte.js';
-  import { keep, onItsClock, refuse } from '../../lib/wall/cardActs.js';
-  import { LEVELS, sideOf } from '../../lib/wall/cardFacts.js';
+  import { keep, onItsClock, refuse, remove as removeTie } from '../../lib/wall/cardActs.js';
+  import { LEVELS, sideOf, tieOf } from '../../lib/wall/cardFacts.js';
   import { endAt, isoOf, nameAt } from '../../lib/wall/day.js';
   import { holdsKeys } from '../../lib/wall/keys.js';
-  import { linesIn } from '../../lib/wall/lines.js';
   import { openingOf } from '../../lib/wall/opening.js';
   import { APART, cardsOf, coreOf, familyColour, freeSpot, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap, standOff } from '../../lib/wall/peopleCards.js';
   import { drawLine, frames as framesOf, groupUp, moveTo, ownId, regroup, takeOff } from '../../lib/wall/peopleEdits.js';
@@ -137,7 +136,8 @@
     if (region && seen.x >= region.x && seen.y >= region.y && seen.x + seen.w <= region.x + region.w && seen.y + seen.h <= region.y + region.h && region.w < seen.w * 4) return region;
     return (region = camera.visible(Math.max(400, camera.width / 2)));
   });
-  const shown = $derived([...boxes.values()].filter((box) => touch(box, area) || held.has(box.id)));
+  // the note being written in stays drawn out of sight: its words are only in its field until then
+  const shown = $derived([...boxes.values()].filter((box) => touch(box, area) || held.has(box.id) || box.id === editing));
 
   /** 'less' shows who is tied to whom, 'usual' the words too, 'all' since when. */
   const level = $derived(show.level ?? 'usual');
@@ -334,12 +334,25 @@
     if (row.kind === 'case') return (await add(row.entity, { at, hand, off }))[0];
     const { type, label, attrs } = row;
     const made = row.kind === 'many' ? row.lines : [{ type, label, attrs }];
-    // what the case already holds of a list is put on the wall, not made twice
-    const known = row.kind === 'many' ? await heldOf(caseId, made) : [];
     return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${label}`, async () => {
+      // what the case already holds of a list is put on the wall, not made twice
+      const known = row.kind === 'many' ? await heldOf(caseId, made) : [];
       const entities = [];
       for (const [i, one] of made.entries()) entities.push(known[i] ?? await wall.addEntity({ type: one.type, label: one.label, attrs: one.attrs }));
       return (await add(entities, { at, hand: hand && entities.length === 1, off }))[0];
+    });
+  }
+
+  /** The case laid out on the wall, once it is read: `laid` is what `fromTheCase` answers. */
+  function layOut(laid) {
+    const here = wall.mark();
+    return doing(async () => {
+      const { cards: found } = (await laid).people;
+      if (!here()) return;
+      // a card set down meanwhile stands where it was put
+      await wall.edit('Laid out the case', (next) => { next.people.cards = { ...found, ...next.people.cards }; });
+      await tick();
+      fit();
     });
   }
 
@@ -347,8 +360,9 @@
     const mine = ids.filter((id) => !freeCard(id));
     const name = ids.length > 1 ? `${ids.length} cards` : nameOf(ids[0]) || 'a card';
     clear();
-    void wall.edit(mine.length ? `Took ${name} off the wall` : ids.length > 1 ? 'Deleted some notes' : 'Deleted a note', (next) => takeOff(next, ids));
-    if (mine.length) toast(`${mine.length > 1 ? `${mine.length} cards are` : `${name} is`} off this wall, and still in the case.`, 'info', 6000, { label: 'Undo', onClick: () => wall.undo() });
+    const label = mine.length ? `Took ${name} off the wall` : ids.length > 1 ? 'Deleted some notes' : 'Deleted a note';
+    void wall.edit(label, (next) => takeOff(next, ids));
+    if (mine.length) toast(`${mine.length > 1 ? `${mine.length} cards are` : `${name} is`} off this wall, and still in the case.`, 'info', 6000, { label: 'Undo', onClick: wall.undoLast(label) });
   }
 
   /** Why laying out moved nothing, and whether the cards placed by hand can be laid out too: `{ why, rest }`. */
@@ -409,16 +423,19 @@
     if (already) return wall.pick(already.kind, already.id);
     if (from.type && to.type && reading.kind !== 'wall') {
       const { link, statement } = filed(reading, from, to, when);
+      const here = wall.mark();
       return doing(async () => {
         try {
           if (link) return void await wall.tie(link);
           // an hour at a place is on that place's clock
-          const { id } = await wall.say({ ...statement, ...(statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {}) });
+          const clock = statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {};
+          if (!here()) throw new Error('That tie was not filed: its wall was left first.');
+          const { id } = await wall.say({ ...statement, ...clock });
           // a sighting is worth its source: its card asks for it
-          if (reading.moment) wall.pick('statement', id);
+          if (reading.moment && here()) wall.pick('statement', id);
         } catch (error) {
           // refused, it is asked again with what was typed
-          if (!asking && (typed || when)) asking = { ...asked, again: { text: typed, when } };
+          if (!asking && here() && (typed || when)) asking = { ...asked, again: { text: typed, when } };
           throw error;
         }
       });
@@ -432,22 +449,28 @@
       else drawLine(next, { from: from.id, to: to.id, text, side });
     });
   }
-  /** The two cards being made one: `{ entity, other }`. */
+  /** The two cards being made one: `{ entity, other, here }`, `here` whether their wall is still open. */
   let same = $state.raw(null);
   function askSame() {
     const { from, to } = asking;
     asking = null;
     const [one, two] = [wall.entity(from.id), wall.entity(to.id)];
     // the one with a name is the one to keep
-    same = isUnknown(one) && !isUnknown(two) ? { entity: two, other: one } : { entity: one, other: two };
+    same = { ...(isUnknown(one) && !isUnknown(two) ? { entity: two, other: one } : { entity: one, other: two }), here: wall.mark() };
   }
   function madeOne({ merge, survivor }) {
+    const { here } = same;
     const other = survivor.id === same.entity.id ? same.other : same.entity;
     same = null;
+    const said = `${other.label} and ${survivor.label} are one card now, on every wall.`;
+    // the wall open by now may be of another case: how to part them is not its to remember
+    if (!here()) return void toast(said, 'ok');
     void doing(async () => {
-      await wall.joined({ merge, survivor: survivor.id, other: other.id, label: `Made ${other.label} and ${survivor.label} one` });
+      const label = `Made ${other.label} and ${survivor.label} one`;
+      await wall.joined({ merge, survivor: survivor.id, other: other.id, label });
+      if (!here()) return;
       wall.pick('entity', survivor.id);
-      toast(`${other.label} and ${survivor.label} are one card now, on every wall.`, 'ok', 8000, { label: 'Undo', onClick: () => wall.undo() });
+      toast(said, 'ok', 8000, { label: 'Undo', onClick: wall.undoLast(label) });
     });
   }
   function cardUnder(point) {
@@ -742,7 +765,7 @@
       { label: 'Open its card', icon: 'arrowRight', title: 'Since when, how sure, and what it rests on', run: () => wall.pick(tie.kind, tie.id) },
       'sep',
       { ...OFF, run: () => leaveOut(tie) },
-      { ...GONE, run: () => doing(() => (tie.kind === 'link' ? wall.untie(tie.id) : wall.drop(tie.id, 'Deleted a statement'))) },
+      { ...GONE, run: () => doing(() => { const now = tieOf(wall.facts, tie.kind, tie.id); return now && removeTie(wall, now); }) },
     ]);
   }
   const groupMenu = (event, frame) => openMenu(event, frame.name || 'Group', [
@@ -765,9 +788,10 @@
     ]);
   }
   function leaveOut(tie) {
+    const label = 'Left a tie out of the wall';
     clear();
-    void wall.edit('Left a tie out of the wall', (next) => { next.people.hidden.push(tie.id); });
-    toast('That tie is not drawn on this wall any more. It is still in the case.', 'info', 6000, { label: 'Undo', onClick: () => wall.undo() });
+    void wall.edit(label, (next) => { next.people.hidden.push(tie.id); });
+    toast('That tie is not drawn on this wall any more. It is still in the case.', 'info', 6000, { label: 'Undo', onClick: wall.undoLast(label) });
   }
   function dropLine(id) {
     clear();
@@ -799,22 +823,25 @@
     const files = [...(event.dataTransfer?.files ?? [])];
     const { ids, paths } = droppedEntities(event);
     const text = event.dataTransfer?.getData('text/plain') ?? '';
+    const here = wall.mark();
     void doing(async () => {
       if (files.length) return bringFiles(files, at);
       if (!ids.length && !paths.length) return typedText(text, at);
       const list = [...ids, ...(await Promise.all(paths.map((path) => lookupEntity(caseId, 'path', path)))).filter(Boolean)];
-      return add(list, { at, hand: list.length === 1 });
+      return here() && add(list, { at, hand: list.length === 1 });
     });
   }
   async function bringFiles(files, at, source = '') {
+    const here = wall.mark();
     const { filed: landed, failed, duplicates } = await uploadFiles(caseId, files, source);
     for (const one of failed) toast(`${one.name}: ${one.message}`, 'danger');
-    if (landed.length) await add(landed.filter(Boolean), { at, hand: landed.length === 1 });
+    if (landed.length && !here()) toast(`${landed.length > 1 ? `${landed.length} files are` : 'The file is'} in the case, and not on the wall, which was left before.`);
+    else if (landed.length) await add(landed.filter(Boolean), { at, hand: landed.length === 1 });
     if (duplicates) toast(duplicates > 1 ? `${duplicates} of these files are already in the case. Find them by name.` : 'That file is already in the case. Find it by name.');
   }
-  /** Names one a line are so many cards; anything else opens the field with it, to say what it is. */
+  /** Names one a line are so many cards; anything else opens the field with it whole, to say what it is. */
   function typedText(text, at) {
-    if (text?.trim()) adding = { at, page: onPage(at), text: linesIn(text) ? text : text.trim().replace(/\s+/g, ' ').slice(0, 2000) };
+    if (text?.trim()) adding = { at, page: onPage(at), text: /\n/.test(text.trim()) ? text : text.trim().replace(/\s+/g, ' ') };
   }
   $effect(() => {
     if (uiState.tool !== 'wall') return;
@@ -1088,7 +1115,7 @@
 
 {#if bare && !adding}
   <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={(row) => doing(async () => { const id = await place(row); await tick(); if (id && row.kind !== 'note') onfind?.(); })}
-    onall={(laid) => doing(async () => { await wall.edit('Laid out the case', (next) => { next.people.cards = laid.people.cards; }); await tick(); fit(); })} />
+    onall={layOut} />
 {:else if stands}
   <div class="foot" data-over="bottom" role="status" aria-label="Why nothing was laid out">
     <span>{stands.why}</span>

@@ -48,6 +48,13 @@
     caseHolds(id).then((answer) => live && (held = answer), () => live && (held = null));
     return () => (live = false);
   });
+  // a name being typed, a menu, a question: each was about a wall of the case before
+  $effect(() => {
+    void caseId;
+    naming = null;
+    removing = null;
+    menu = null;
+  });
   const holds = $derived([
     held?.people && `${held.people} ${held.people === 1 ? 'person' : 'people'}`,
     held?.groups && `${held.groups} ${held.groups === 1 ? 'unit or group' : 'units and groups'}`,
@@ -69,7 +76,12 @@
     starting = null;
   }
   const startEmpty = ({ view, title }) => start(view, () => wall.create({ title, view }));
-  const startFromCase = () => start('case', async () => wall.create({ title: caseState.current?.name || 'People and links', view: 'people', spec: await fromTheCase(caseId) }));
+  const startFromCase = () => start('case', async () => {
+    const here = wall.mark();
+    const title = caseState.current?.name || 'People and links';
+    const spec = await fromTheCase(caseId);
+    if (here()) await wall.create({ title, view: 'people', spec });
+  });
 
   const name = (row) => { naming = { name: row.name, text: row.title }; };
   async function named() {
@@ -82,7 +94,11 @@
   /** In one press, unless something else in the case leans on it: the dialog then says what. */
   async function askRemove(row) {
     const target = { caseId, named: [{ tool: 'wall', name: row.name }] };
-    if (await touchesNothing(target)) await remove(row);
+    const here = wall.mark();
+    const alone = await touchesNothing(target);
+    // another case may have a wall of that name
+    if (!here()) return;
+    if (alone) await remove(row);
     else removing = { row, target };
   }
   async function remove(row) {

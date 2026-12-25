@@ -223,3 +223,54 @@ test('a wall opens where its names can be read, and one with nothing on it is no
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
 });
+
+test('leaving a wall loses no words, and a list being added stops there, says so and can be undone', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  await expect(card(page, 'Ilse Corvane')).toBeVisible();
+
+  // the note is written in while the wall is looked at elsewhere, then the wall is left
+  await page.getByRole('button', { name: 'Write a note' }).click();
+  const words = page.getByRole('textbox', { name: 'The note' });
+  await words.pressSequentially('Who paid');
+  await page.mouse.move(900, 500);
+  for (let i = 0; i < 8; i += 1) await page.mouse.wheel(700, 10);
+  await expect(card(page, 'Ilse Corvane')).toHaveCount(0);
+  await expect(words).not.toBeInViewport();
+  await page.keyboard.type(' for the boat?');
+  await page.getByRole('button', { name: 'Walls', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
+  expect(held.walls.get('North').spec.people.free.map((note) => note.text)).toEqual(['Who paid for the boat?']);
+
+  await page.getByRole('button', { name: 'Open North' }).click();
+  let asked = 0;
+  let go;
+  const second = new Promise((done) => (go = done));
+  await page.route('**/entities', async (route) => {
+    if (route.request().method() === 'POST' && (asked += 1) === 2) await second;
+    return route.fallback();
+  });
+  const field = page.getByRole('combobox', { name: 'Find or add on the wall' });
+  await field.click();
+  await field.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'Oren Falk\nTilda Quist\nJosse Marn');
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    node.dispatchEvent(event);
+  });
+  await expect(field).toHaveValue('Oren Falk and 2 more');
+  await field.press('Enter');
+  await expect.poll(() => asked).toBe(2);
+  await page.getByRole('button', { name: 'Walls', exact: true }).click();
+  go();
+  await expect(page.getByText('“Added 3 cards” was stopped as you left the wall. Done in the case before that: Added Oren Falk; Added Tilda Quist. The rest was not.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
+  const names = () => [...held.entities.values()].map((one) => one.label);
+  expect(names()).toEqual(expect.arrayContaining(['Oren Falk', 'Tilda Quist']));
+  expect(names()).not.toContain('Josse Marn');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(names).toHaveLength(PEOPLE.length);
+});

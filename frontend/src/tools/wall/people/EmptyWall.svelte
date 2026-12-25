@@ -1,7 +1,6 @@
 <script>
   /** A People wall with nobody on it: one field, and the case's own people when it has some. */
   import Icon from '../../../components/Icon.svelte';
-  import { toast } from '../../../lib/state.svelte.js';
   import { caseHolds, fromTheCase } from '../../../lib/wall/peopleStart.js';
   import FindBox from './FindBox.svelte';
 
@@ -23,13 +22,9 @@
 
   async function all() {
     laying = true;
-    try {
-      await onall(await fromTheCase(caseId));
-    } catch (error) {
-      toast(error.message, 'danger');
-    } finally {
-      laying = false;
-    }
+    // who holds the wall waits for it, and sees whether it is still that wall
+    await onall(fromTheCase(caseId));
+    laying = false;
   }
 </script>
 
