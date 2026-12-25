@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const calls = [];
 /** What each route answers: a value, a list used up one by one, or a function. */
 const answers = {};
+/** How long a followed run waits between two reads. */
+let every = 0;
 const answer = (name) => async (...args) => {
   calls.push([name, ...args]);
   const held = answers[name];
@@ -15,7 +17,7 @@ const answer = (name) => async (...args) => {
 vi.mock('./savesApi.js', async () => {
   const { followRun } = await vi.importActual('./savesApi.js');
   return {
-    followRun: (run, options) => followRun(run, { ...options, every: 0 }),
+    followRun: (run, options) => followRun(run, { ...options, every }),
     readOnline: answer('read'), lookOnline: answer('look'), startSave: answer('save'), cancelSave: answer('cancel'),
     getTheirs: answer('get'), openOlderSave: answer('older'),
   };
@@ -50,6 +52,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
   showSavesOf(null);
   calls.length = 0;
+  every = 0;
   for (const mock of [askBeforeReplacing, reopenCase, toast, notes.flushNotes, notes.letNotesGo]) mock.mockClear();
   holdStamp('c1', '');
   askBeforeReplacing.mockResolvedValue(true);
@@ -219,10 +222,11 @@ describe('a save', () => {
 
   it('is taken up again after a reload, with nothing read while it goes', async () => {
     let end = false;
+    every = 1000; // four minutes go by here
     answers.read = [{ linked: true, last: null, due: null, theirs: null, run: running() }, IDLE];
     answers.run = () => (end ? done() : running({ done: 3 }));
     showSavesOf('c1');
-    await flush(5);
+    await flush(every);
     expect(saves.run.done).toBe(3);
     await flush(QUIET_MS * 2);
     dispatch({ type: 'online', case_id: 'c1' });
@@ -230,7 +234,7 @@ describe('a save', () => {
     await flush(GATHER_MS);
     expect(reads()).toBe(1);
     end = true;
-    await flush(5);
+    await flush(every);
     expect(saves.run).toBe(null);
     expect(saves.ended.state).toBe('done');
     expect(saves.state.last.at).toBe(IDLE.last.at);

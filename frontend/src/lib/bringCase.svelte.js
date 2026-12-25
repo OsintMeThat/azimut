@@ -48,10 +48,11 @@ async function bringOne(vault, save, { name, cover = [] }) {
   bring.run = await bringSaved(vault, save);
   let run = bring.run;
   try {
-    run = await followRun(run, { step: (now) => (bring.run = now) });
+    run = await followRun(run, { step: (now) => void (bring.run = now) });
   } catch (error) {
     // the server stopped answering: what the run became is not known, so it is said as it is
-    run = bring.run = { ...bring.run, state: 'failed', error: error.message };
+    run = { ...bring.run, state: 'failed', error: error.message };
+    bring.run = run;
   }
   const here = bring.open;
   if (run.state === 'done') {

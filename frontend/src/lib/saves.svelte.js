@@ -237,7 +237,7 @@ export async function openOlder(save) {
   saves.opening = { save, run: null };
   try {
     const ended = await followRun(await openOlderSave(saves.caseId, save), {
-      step: (run) => (saves.opening = { save, run }),
+      step: (run) => void (saves.opening = { save, run }),
     });
     if (ended.state !== 'done') throw new Error(ended.error || 'It was stopped');
     await refreshCaseList().catch(() => {});

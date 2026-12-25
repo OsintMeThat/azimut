@@ -296,7 +296,7 @@ def test_a_program_reading_a_cases_state_asks_github_nothing(client, fake, monke
 
     case = client.post("/api/cases", json={"name": "Saltmere"}).json()["id"]
     heard = []
-    monkeypatch.setattr(status, "state", lambda case, *, opened=False, ask=False: heard.append(opened) or {"place": None})
+    monkeypatch.setattr(status, "state", lambda case, *, opened=False, ask=False: heard.append(opened) or {"place": None, "run": None, "error": ""})
     TestClient(client.app, base_url="http://127.0.0.1").get(f"/api/cases/{case}/online?opened=true")
     client.get(f"/api/cases/{case}/online?opened=true")
     assert heard == [False, True]
