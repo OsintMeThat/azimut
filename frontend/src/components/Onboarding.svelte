@@ -321,7 +321,7 @@
               <li><Icon name="satellite" size={15} />Find where they were shot: imagery, relief, the skyline, the sun.</li>
               <li><Icon name="proof" size={15} />Prove it, and publish the proof.</li>
             </ul>
-            <p class="local"><Icon name="lock" size={12} />Your cases stay on this computer, one folder each.</p>
+            <p class="local"><Icon name="lock" size={12} />Your cases stay on this computer, one folder each, unless you save one online.</p>
           {:else if page}
             <p class="where">
               {#if page.where}

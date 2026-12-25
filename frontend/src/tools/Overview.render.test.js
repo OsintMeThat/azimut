@@ -117,6 +117,7 @@ const downloadInPlace = vi.fn();
 vi.mock('../lib/updateSteps.js', async (importOriginal) => ({ ...(await importOriginal()), downloadInPlace }));
 
 const { default: Overview } = await import('./Overview.svelte');
+const { bring } = await import('../lib/bringCase.svelte.js');
 const { caseState, prefs, uiState, updatesState, resetOverviewFixture } = await import(
   './overview.fixture.svelte.js'
 );
@@ -469,6 +470,13 @@ describe('with no case open', () => {
     press.click();
     await settle();
     expect(openExampleCase).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the case saved from another computer beside it', async () => {
+    await open();
+    [...target.querySelectorAll('.door-foot button')].find((b) => b.textContent.trim() === 'Bring a case back').click();
+    expect(bring.open).toBe(true);
+    bring.open = false;
   });
 
   it('refuses to create a case with no name', async () => {

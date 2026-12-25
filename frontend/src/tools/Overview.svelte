@@ -23,6 +23,7 @@
   import { entityIcon, entityKindLabel } from '../lib/entityIcon.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { KOFI_URL } from '../lib/support.js';
+  import { openBringCase } from '../lib/bringCase.svelte.js';
   import { EXAMPLE_HINT, openExampleCase } from '../lib/exampleCase.js';
   import { markdownHtml } from '../lib/markdown.js';
   import { openEntity, openGuide, openNotebookHome, openTour, openWhatsNew } from '../lib/navigate.js';
@@ -450,6 +451,10 @@
             <button class="btn btn-ghost btn-sm" title={EXAMPLE_HINT} onclick={openExampleCase}>
               <Icon name="note" size={14} />
               Open the example case
+            </button>
+            <button class="btn btn-ghost btn-sm" title="Open a case saved online, from another computer or by somebody you work with" onclick={openBringCase}>
+              <Icon name="inbox" size={14} />
+              Bring a case back
             </button>
             <button class="btn btn-ghost btn-sm" onclick={() => openGuide('start')}>
               Read the guide

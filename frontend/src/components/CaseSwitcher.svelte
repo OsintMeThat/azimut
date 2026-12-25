@@ -25,6 +25,7 @@
     startBundleImport,
     waitForBundle,
   } from '../lib/bundles.js';
+  import { bring, openBringCase } from '../lib/bringCase.svelte.js';
   import { checkCase, repairCase } from '../lib/doctor.js';
   import { revealCaseFolder } from '../lib/reveal.js';
   import { formatSize } from '../lib/trash.js';
@@ -33,6 +34,7 @@
   import Modal from './Modal.svelte';
   import OsaExport from './OsaExport.svelte';
   import SearchInput from './SearchInput.svelte';
+  import BringCase from './saves/BringCase.svelte';
 
   let open = $state(false);
   let search = $state('');
@@ -536,6 +538,14 @@
           >
             <Icon name="upload" size={16} />
           </button>
+          <button
+            class="foot-btn icon"
+            title="Bring a case back…"
+            aria-label="Bring a case back…"
+            onclick={() => { open = false; openBringCase(); }}
+          >
+            <Icon name="inbox" size={16} />
+          </button>
           {#if caseState.current}
             <button
               class="foot-btn icon"
@@ -628,6 +638,10 @@
 {#if osaOpen && caseState.current}
   <OsaExport caseId={caseState.current.id} name={caseState.current.name ?? caseState.current.id}
     onclose={() => (osaOpen = false)} />
+{/if}
+
+{#if bring.open}
+  <BringCase />
 {/if}
 
 {#if bundleModal === 'export'}
