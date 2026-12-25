@@ -631,12 +631,14 @@ What this computer knows of it stands in the case, under `.data/saves/` (`engine
 
 ```text
 link.json         # the vault, the place, the locked key and the save this case stands on
+next.json         # the same for a save on its way, until it is known to be in its place
 <save id>.json    # that save's file list
 <save id>.db      # that save's database: what is left to save is counted from it, asking no place
 records/          # the records read so far, still sealed
 hashes.json       # each file's hash, by path, size and time
 sent.json         # what an interrupted save had sent, so the next one sends the rest
 work/             # files on their way, emptied at each run
+join/             # what another person's save brings, fetched and checked, until it is in the case
 ```
 
 Deleting that folder only forgets where the case is saved. A save runs in a thread of its own, one
@@ -648,6 +650,36 @@ checked against the list, the database goes through the checks of an import, and
 swapped in as an import's is (`bundles.land`). It follows its saves from then on, unless a case
 here already does or an older save was asked for. A record says the database and case schemas it
 needs: an older save is migrated as it opens, a newer one is refused with the version to update to.
+
+What is left to save is counted between the live case and the save it stands on
+(`changes.between`). What Azimut writes by itself does not count: a preview, the country of a
+point, what it reads in a picture, a relation it only suggests. The next save carries it.
+
+### Another person's work brought in
+
+`engine/saves/joining.py` compares three states: the live case, saved first, the other person's
+latest save, and the save both came from. A thing is an entity with every file it owns. What only
+one side changed is taken, and so is what both changed in different fields, passages, rows or
+cards. A question is left only where both changed the same thing, or one deleted what the other
+changed. Two things made apart under one file name are both kept, theirs renamed, and one picture
+imported by both ends as one entity (`entity_redirects`). The module's docstring holds every rule.
+
+A save made with an older case schema is refused, naming who made it: they update Azimut and save
+again. One whose database alone is older is migrated on the fetched copy.
+
+Nothing is swapped, since on Windows a video being watched would hold the folder
+(`engine/saves/applying.py`):
+
+1. Everything is fetched, checked and written beside the case, under `join/`. The case is read
+   again under its lock: any work since the comparison stops it there, with nothing changed.
+2. `join/apply/plan.json` is written last. A cut before it leaves the case as it was.
+3. The files that change are renamed aside and the new ones into place, then every row goes in one
+   transaction, which is what makes the case the joined one. A file held by another program puts
+   back what had moved and says which.
+4. The case stands on the other save, and on its own last one until the result is saved.
+
+A cut after the plan is finished by the next `Case.open`, or by the next start. The Trash, the
+jobs, what undoes a merge and `exports/` are never looked at.
 
 ## Automatic migration of legacy cases
 
