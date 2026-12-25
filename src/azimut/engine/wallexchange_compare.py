@@ -303,6 +303,8 @@ class Plan:
     against: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The case's own statement of what the file also says, by the file's id for it.
     known: dict[str, str] = field(default_factory=dict)
+    #: By line, what the case holds of the same tie with no end, where the file says when it ended.
+    open: dict[str, list[Any]] = field(default_factory=dict)
 
 
 def _said(parcel: Parcel) -> list[Said]:
@@ -537,11 +539,18 @@ def _fact_line(plan_: Plan, said: Said, telling: Mapping[tuple[str, str], list[S
         held = next((held for held, raw in alike if _agree(raw, one["when"]) and not _closer(one["when"], raw)), None)
         if held:
             return _known(line, plan_, said, held)
-        if any(_agree(raw, one["when"]) for _, raw in alike):
+        open_ = [] if entry and entry.moment else [held for held, (raw, _) in zip(same, dates) if _unended(held, raw, one, when)]
+        if over := next((held for held in open_ if _over(mine, said, str(about), held, when)), None):
+            return _known(line, plan_, said, over)
+        agreed = any(_agree(raw, one["when"]) for _, raw in alike)
+        if alike and not agreed and not one["ends"] and not (entry and entry.moment):
+            return _clash(line, plan_, said, alike[0][0], who, what)
+        if open_:
+            plan_.open[line["id"]] = open_
+            return {**line, "why": "They say when it ended"}
+        if agreed:
             return {**line, "why": "A closer date than yours"}
-        if one["ends"] or (entry and entry.moment):
-            return line
-        return _clash(line, plan_, said, alike[0][0], who, what) if alike else {**line, "why": "You have it with no date"}
+        return line if one["ends"] or (entry and entry.moment) else {**line, "why": "You have it with no date"}
     kind = one["value"] if entry and entry.kinds else None
     if entry is None or one["ends"] or not entry.is_one(kind):
         return line
@@ -554,6 +563,24 @@ def _fact_line(plan_: Plan, said: Said, telling: Mapping[tuple[str, str], list[S
         return {**line, "why": "They have what you hold, then this change"}
     held = next((held for held in entries if (held.statement, held.link) == (at["statement"], at["link"])), None)
     return _clash(line, plan_, said, held, who, what) if held else line
+
+
+def _unended(held: Any, raw: str | None, one: Mapping[str, Any], when: Mapping[str, Any] | None) -> bool:
+    """Whether the case holds this with no end where the file, of the same beginning, gives one."""
+    if held.end is not None or not when or not when["end"] or not (one["ends"] or "/" in one["when"]):
+        return False
+    return raw is None or one["ends"] or _agree(raw, one["when"])
+
+
+def _over(mine: Mine, said: Said, about: str, held: Any, when: Mapping[str, Any] | None) -> bool:
+    """Whether the case, which gives it no end, has it answered by another the day after the
+    file's: a file sent from this very case says so of who came before (`wallexchange_ends`)."""
+    entry, end = statements.statement_type(said.states), wallday.day_of((when or {}).get("end"))
+    kind = said.one["value"] if entry and entry.kinds else None
+    if entry is None or end is None or not entry.is_one(kind):
+        return False
+    last, after = (_held_on(mine, said.states, about, day, kind) for day in (end, end + 1))
+    return last is not None and after is not None and last["target"] == held.target != after["target"]
 
 
 def _held_on(mine: Mine, states: str, about: str, day: int, kind: str | None) -> dict[str, Any] | None:

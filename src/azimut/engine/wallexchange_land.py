@@ -29,9 +29,9 @@ from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
 from ..workspace import CaseError
-from . import entity_images, media, satellite, statements, trash, wallscene
+from . import echelon, entity_images, media, satellite, statements, trash, wallscene
 from . import links as link_engine
-from .wallexchange import PICTURED, RATED, RATING, SAID, ExchangeError, Parcel
+from .wallexchange import PICTURED, RATED, RATING, SAID, WITNESS, ExchangeError, Parcel, temporal
 from .wallexchange_compare import Plan, Said, noted, plan
 from .walls import MAX_ROOTS
 
@@ -92,6 +92,11 @@ class _Landing:
         """A source the file names, as one of the case: the one it already has, or a new one."""
         if ident not in self.cited:
             said = self.parcel.sources[ident]
+            if said["witness"]:
+                if (told := self._witness(ident, said)) is None:
+                    return None
+                self.cited[ident] = told
+                return told
             if not said["label"] and not said["url"]:
                 return None  # its name was kept back: the sender answers for it
             type_, known = ("bookmark", said["url"]) if said["url"] else ("publication", said["label"])
@@ -101,6 +106,30 @@ class _Landing:
                 } if said["url"] else {"author": said["by"], "year": said["at"][:4]})
             self.cited[ident] = self.filed[(type_, known)]
         return self.cited[ident]
+
+    def _witness(self, ident: str, said: Mapping[str, Any]) -> str | None:
+        """Who told it, as a person of the case: the one on their card, the only one of that name,
+        or a new one. One the file does not name is this file's own, so that "Witness 1" of two
+        files are two."""
+        if said["who"] in self.parcel.things:
+            return self.ids.get(said["who"])  # none when their card was left out: the sender answers for it
+        name = str(said["label"])
+        if WITNESS.fullmatch(name):
+            known = f"{self.sha}:{ident}"
+            filed = self.case.find_entity(attr=FILE, value=known)
+            return filed["id"] if filed else self._made("person", f"{name} ({self.parcel.title or 'a file'})", {FILE: known})
+        same = self.people.setdefault(echelon.fold(name), [])
+        if len(same) != 1:
+            same[:] = [self._made("person", name, {})]
+        return same[0]
+
+    @cached_property
+    def people(self) -> dict[str, list[str]]:
+        """The people of the case by name."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for ident, label in self.case.labels_of_type("person"):
+            out[echelon.fold(label)].append(ident)
+        return out
 
     @cached_property
     def filed(self) -> dict[tuple[str, str], str]:
@@ -202,6 +231,7 @@ class _Landing:
         if one["id"]:
             self.said[one["id"]] = claim
         if against is None:
+            self._stopped(said, about, other)
             return
         ours = against["statement"]
         if pick == "both":
@@ -215,6 +245,27 @@ class _Landing:
                 before = (self.case.get_link(against["link"]) or {}).get("confidence")
                 self.case.update_link(against["link"], {"confidence": link_engine.REFUTED})
                 self.rated[against["link"]]["confidence"] = [before, link_engine.REFUTED]
+
+    def _stopped(self, said: Said, about: str, other: str | None) -> None:
+        """Theirs says when it ended and the case's own does not: without that day the case's
+        would go on answering after it."""
+        one, entry = said.one, statements.statement_type(said.states)
+        assert entry is not None
+        for held in self.plan.open.get(f"fact:{said.at}", ()):
+            end = str(one["when"]).rpartition("/")[2]
+            if held.link:
+                if not one["ends"] and other:  # dated, theirs leaves the undated tie answering beside it
+                    attrs = {"states": said.states, "value": one["value"], "when": end, "ends": True, "confidence": one["confidence"]}
+                    rows = {**self.plan.mine.rows, **{row["id"]: row for row in self.case.entities_by_ids([about, other])}}
+                    self._claim(statements.sentence(attrs, {"about": [rows[about]], entry.target: [rows[other]]}), attrs, about,
+                                (entry.target, other), one["cites"])
+                continue
+            raw = (held.claim["when"] or {}).get("raw")
+            if raw is None:
+                self._patch(held.statement, "ends", None, True)
+                self._patch(held.statement, "when", None, end)
+            elif closed := temporal(f"{raw}/{end}"):
+                self._patch(held.statement, "when", raw, closed)
 
     def _restated(self, said: Said, about: str, target: str, link: str) -> str:
         """An undated tie of the case as a statement, so that another can contradict it."""
@@ -349,6 +400,10 @@ def view_of(parcel: Parcel) -> str:
     """The reading of a wall a file is best seen in."""
     if parcel.spec is not None:
         return str(parcel.spec["view"])
+    if parcel.kind == "list":
+        if all(thing["type"] == "organization" for thing in parcel.things.values()):
+            return "orbat"
+        return "family" if any(tie["type"] == _PARENT for tie in parcel.ties) else "people"
     return {"units": "orbat", "gedcom": "family"}.get(parcel.kind, "people")
 
 
@@ -362,7 +417,7 @@ def layout_of(landing: _Landing) -> dict[str, Any]:
     under = {one["about"] for one in parcel.statements if one["states"] == _PART_OF and one["joins"] in ids}
     under |= {tie["from"] for tie in parcel.ties if tie["type"] == _PART_OF and tie["to"] in ids}
     over = {one["joins"] for one in parcel.statements if one["states"] == _PART_OF} | {tie["to"] for tie in parcel.ties if tie["type"] == _PART_OF}
-    forces = parcel.kind == "units"
+    forces = parcel.kind == "units" or (parcel.kind == "list" and view_of(parcel) == "orbat")
     tops = [ident for ident in units if ident not in under and (forces or ident in over)]
     families = _families(parcel, ids)
     cards = [] if forces or parcel.kind == "gedcom" else [ident for ident in parcel.things if ident in ids]

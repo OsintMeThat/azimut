@@ -385,14 +385,21 @@ A wall leaves as a file and a file is compared with the case before any of it en
 
 | Route | |
 |---|---|
-| `POST .../walls/{name}/send/preview` | `{format, version?, keep}`: `format` `wall` (an `.azimut-wall`), `units` or `ties` (CSV), `gedcom` (`version` `5.5.1` or `7.0`) or `ftm`; `keep` `{identifiers, homes, notes, births, sources}`, true for what stays in the case, all but `sources` unless told otherwise. Answers what the file would hold and, in `left`, how much is kept back, and writes nothing. |
+| `POST .../walls/{name}/send/preview` | `{format, version?, keep}`: `format` `wall` (an `.azimut-wall`), `units` or `ties` (CSV), `gedcom` (`version` `5.5.1` or `7.0`) or `ftm`; `keep` `{identifiers, homes, notes, births, witnesses, sources}`, true for what stays in the case, all but `sources` unless told otherwise. Answers what the file would hold, how much is kept back in `left`, and in `ended` how many answers it gives an end to because the case knows a newer one the file does not hold. It writes nothing. |
 | `POST .../walls/{name}/send` | The same with `sender` and `word`: writes the file where views are exported, and answers `{file, path, bytes}`. |
-| `POST .../walls/bring/plan` | A multipart `file` (`.azimut-wall`, CSV, TSV, XLSX, GEDCOM or FollowTheMoney, told by what it holds) and `asked`, JSON: `matches` `{their id: case id, or null for a new one}`, `sender`, and for a table `kind`, `roles`, `encoding` and `tab`. Answers `lines`, each `new`, `same` or `clash` with both sides, and a `digest`. A field that differs, a birth for one, takes `mine` or `theirs`, and the other goes to the entity's note. |
+| `POST .../walls/bring/plan` | A multipart `file` (`.azimut-wall`, CSV, TSV, XLSX, GEDCOM, FollowTheMoney or a list, told by what it holds) and `asked`, JSON: `matches` `{their id: case id, or null for a new one}`, `sender`, and for a table `kind`, `roles`, `encoding` and `tab`. Answers `lines`, each `new`, `same` or `clash` with both sides, and a `digest`. A field that differs, a birth for one, takes `mine` or `theirs`, and the other goes to the entity's note. |
 | `POST .../walls/bring` | The same with that `digest` and `choices` `{line id: add, leave, mine, theirs or both}`. A `clash` or an `unsure` match left open answers 422, a case that changed since 409. Everything enters in one go, citing the file as its source, and the answer's `receipt` is what `walls/bring/undo` takes back. |
 
 `identifiers` are phones, e-mails, accounts, plates and their like, `homes` the places somebody
 lives with who was seen there. What would give one away stays too, whole: a quote, a note, a
-name, a source's title or address, a photo.
+name, a source's title or address, a photo. `witnesses` are the people a statement `cites`: each
+is “Witness 1” and so on in the file, and no quote names them. `notes` covers the notes and lines
+drawn on the wall and the names of its groups.
+
+A list is JSON that starts with its format: `{"format": "azimut-list", "lines": [{"label",
+"type", "attrs", "under"}]}`, `under` the place in it of the line this one stands under, or null.
+A unit is part of the nearest unit above it and a person belongs to it. With `"family": true`, a
+person under a person is their child; without it, nothing is said of the two.
 
 A program proposes and the analyst decides: which side of a `clash` is right, and whether two
 people are one, are theirs to answer.

@@ -1,9 +1,9 @@
 """What a wall sent to somebody keeps back, and what would give it away.
 
 A file that has left cannot be called back. So the numbers that single somebody out (phones,
-plates, accounts) and the places people live stay in the case unless the sender lets them out,
-each by its own switch, in every format: this is asked before a parcel is filled, and a format
-only ever writes a parcel.
+plates, accounts), the places people live and the names of those who told something stay in the
+case unless the sender lets them out, each by its own switch, in every format: this is asked
+before a parcel is filled, and a format only ever writes a parcel.
 
 **A thing kept back takes its traces with it.** A quote holding the phone's number, a note naming
 the street, a source titled after the account or the photo of the car would say what the card no
@@ -11,6 +11,10 @@ longer does. Each such words or picture is left out whole, never blanked in the 
 counted. What is looked for is every phone, plate, account and home of the case, since a quote on
 the wall may name one that is not on it, and anything written like a phone number, an e-mail
 address or a bank account, known here or not.
+
+**A witness is numbered**, "Witness 1", so that a reader still counts how many people a statement
+rests on. Somebody with a card of their own keeps it: what stays is that they are who told it, in
+the words of what cites them. Of anybody else, the name is looked for everywhere.
 
 It errs towards keeping: a person said to be based somewhere, with no word on whether they live or
 work there, counts as at home.
@@ -21,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -58,6 +62,8 @@ _LIKE_ONE = re.compile(
 #: Written with digits, and nobody's number: the address of a page, a day.
 _NOT_ONE = re.compile(r"https?://\S+|www\.\S+|(?<![\d./\-])(?:\d{4}[./\-]\d{1,2}[./\-]\d{1,2}|\d{1,2}[./\-]\d{1,2}[./\-]\d{4})(?![./\-]?\d)",
                       re.IGNORECASE)
+#: Pieces of a name that name nobody.
+_PARTICLES = frozenset({"van", "von", "der", "den", "del", "dos", "las", "los", "bin", "ben", "abu", "mrs", "the"})
 _HANDLE = re.compile(r"(?:@|/)([^\s/@?#,;:)\"']{2,})")
 _POINT = re.compile(r"(-?\d{1,2}\.\d{2,})\s*[°NS]*\s*[,;/ ]\s*(-?\d{1,3}\.\d{2,})")
 _TOKEN = re.compile(r"[0-9a-z]+")
@@ -93,6 +99,7 @@ class Keep:
     """What the sender keeps back."""
 
     sources: bool = False
+    witnesses: bool = True
     notes: bool = True
     births: bool = True
     identifiers: bool = True
@@ -111,6 +118,8 @@ class Withheld:
     numbers: bool = False
     #: The ties and statements saying where somebody lives, by id.
     ties: set[str] = field(default_factory=set)
+    #: The people cited as a source, by what each is called instead.
+    witnesses: dict[str, str] = field(default_factory=dict)
     #: What was kept back, by the words it is said in: fed as the parcel is filled.
     left: Counter[str] = field(default_factory=Counter)
     _plates: set[str] = field(default_factory=set)
@@ -118,16 +127,22 @@ class Withheld:
     _handles: set[str] = field(default_factory=set)
     _phrases: list[str] = field(default_factory=list)
     _points: list[Point] = field(default_factory=list)
+    #: What each witness may be called in what they told, folded, and the whole names of those the
+    #: file has no card of, looked for everywhere.
+    _called: dict[str, list[str]] = field(default_factory=dict)
+    _absent: list[str] = field(default_factory=list)
     #: Every home of the case, on the wall or not.
     _homes: set[str] = field(default_factory=set)
     _unnamed: Counter[str] = field(default_factory=Counter)
 
     # -- what would give one away
 
-    def tells(self, words: Any) -> bool:
-        """Whether a text holds something kept back."""
+    def tells(self, words: Any, cited: Iterable[str] = ()) -> bool:
+        """Whether a text holds something kept back. `cited` is what the statement it belongs to
+        rests on: its words may not name who told it, card or not."""
         text = str(words or "")
-        return bool(text) and ((self.numbers and self._numbered(text)) or self._placed(text))
+        names = [*self._absent, *(name for ident in cited for name in self._called.get(ident, ()))]
+        return bool(text) and ((self.numbers and self._numbered(text)) or self._placed(text) or _said_in(names, text))
 
     def _numbered(self, text: str) -> bool:
         if _LIKE_ONE.search(_NOT_ONE.sub(" ", text)):
@@ -145,10 +160,8 @@ class Withheld:
         return any(one in self._handles for one in re.findall(r"[\w.\-]*[\d_][\w.\-]*", low))
 
     def _placed(self, text: str) -> bool:
-        if self._phrases:
-            folded = f" {echelon.fold(text)} "
-            if any(f" {phrase} " in folded for phrase in self._phrases):
-                return True
+        if _said_in(self._phrases, text):
+            return True
         if self._points:
             for lat, lon in _POINT.findall(text):
                 if any(metres((float(lat), float(lon)), held) <= _WRITTEN_M for held in self._points):
@@ -157,9 +170,9 @@ class Withheld:
 
     # -- what is asked as the parcel is filled
 
-    def words(self, value: Any) -> Any:
+    def words(self, value: Any, cited: Iterable[str] = ()) -> Any:
         """A text as it may leave: itself, or nothing."""
-        if not self.tells(value):
+        if not self.tells(value, cited):
             return value
         self.left["words that would give one away"] += 1
         return ""
@@ -181,6 +194,12 @@ class Withheld:
         return {key: self.words(value) if isinstance(value, str) else value for key, value in kept.items()}
 
 
+def _said_in(phrases: list[str], text: str) -> bool:
+    """Whether a text holds one of these, each folded already."""
+    folded = f" {echelon.fold(text)} " if phrases else ""
+    return any(f" {phrase} " in folded for phrase in phrases)
+
+
 def withheld(case: Case, keep: Keep, shown: Mapping[str, Any]) -> Withheld:
     """What of a wall's scene stays, read once over the case."""
     out = Withheld(numbers=keep.identifiers)
@@ -200,6 +219,22 @@ def withheld(case: Case, keep: Keep, shown: Mapping[str, Any]) -> Withheld:
         out.left["homes"] += len(lived)
     _pictured(case, out, cards)
     return out
+
+
+def unnamed(case: Case, out: Withheld, told: list[str], sent: Collection[str]) -> None:
+    """Number the people the statements that leave were told by, in the order they come. `sent`
+    is the cards that leave: the name of one of those is on it already."""
+    rows = {row["id"]: row for row in case.entities_by_ids(told)}
+    for ident in told:
+        out.witnesses[ident] = f"Witness {len(out.witnesses) + 1}"
+        words = echelon.fold(rows[ident]["label"]).split()
+        others = re.split(r"[;,\n]", str((rows[ident].get("attrs") or {}).get("aliases") or ""))
+        names = [one for one in (" ".join(words), " ".join([*words[-1:], *words[:-1]]), *map(echelon.fold, others)) if len(one) > 2]
+        # what they told may call them by their surname alone, which elsewhere is a cousin's too
+        out._called[ident] = [*names, *(word for word in words if len(word) > 2 and word not in _PARTICLES)]
+        if ident not in sent:
+            out._absent += names
+    out.left["names of witnesses"] += len(told)
 
 
 def _numbers(case: Case, out: Withheld) -> None:

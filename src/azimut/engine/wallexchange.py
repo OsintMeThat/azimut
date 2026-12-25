@@ -31,16 +31,18 @@ from datetime import date, datetime, timezone
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from ..workspace import CaseError
 from . import entities as entity_engine
 from . import links as link_engine
 from . import statements, wallday, walls, wallscene
+from .entity_images import upright
 from .media import is_address
 from .statements import StatementType
 from .temporal import TemporalError, parse_temporal
-from .wallexchange_keep import Keep, Withheld, withheld
+from .wallexchange_ends import settle
+from .wallexchange_keep import Keep, Withheld, unnamed, withheld
 
 if TYPE_CHECKING:
     from ..workspace import Case
@@ -67,6 +69,9 @@ RATED = {3: "certain", 2: "probable", 1: "possible", -1: "refuted"}
 RATING = {word: number for number, word in RATED.items()}
 RELIABILITY = tuple(key for key, _ in entity_engine.RELIABILITY_GRADES)
 CONDITIONS = tuple(key for key, _ in entity_engine.ASSET_CONDITIONS)
+
+#: What a witness is called in a file that keeps their name back.
+WITNESS = re.compile(r"Witness \d+")
 
 #: What a statement says besides its two ends, by the claim's own fields.
 SAID = ("states", "value", "when", "ends", "when_zone", "time_role", "count", "condition", "confidence", "method", "verbatim")
@@ -140,7 +145,7 @@ def travels(type_: str) -> bool:
 class Parcel:
     """A wall's facts, out of any case. Its ids are its own: they join its parts, nothing else."""
 
-    #: What it was read from: `wall`, `gedcom`, `ftm`, or a table of `units` or `ties`.
+    #: What it was read from: `wall`, `gedcom`, `ftm`, a pasted `list`, or a table of `units` or `ties`.
     kind: str
     title: str = ""
     sender: str = ""
@@ -153,7 +158,8 @@ class Parcel:
     ties: list[dict[str, Any]] = field(default_factory=list)
     #: The shape of a scene's statements, `when` as written.
     statements: list[dict[str, Any]] = field(default_factory=list)
-    #: `{id: {label, by, at, reliability, url}}`; one whose name was kept back has no label.
+    #: `{id: {label, by, at, reliability, url, witness}}`; one whose name was kept back has no
+    #: label, and a `witness` is somebody who told it: `who` is their card in this file, if any.
     sources: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The layout, only in Azimut's own file (`walls.WallSpec`).
     spec: dict[str, Any] | None = None
@@ -161,9 +167,11 @@ class Parcel:
     pictures: dict[str, bytes] = field(default_factory=dict)
     #: Whose side each unit is on, where the file says.
     sides: dict[str, str] = field(default_factory=dict)
-    #: `{(states, thing)}` whose answer on the wall's day names something that does not leave. The
-    #: one before it is past, and a file read as it stands that day must not say it holds.
+    #: `{(states, thing)}` whose answer on the wall's day does not leave. The one before it is
+    #: past, and a file read as it stands that day must not say it holds.
     elsewhere: set[tuple[str, str]] = field(default_factory=set)
+    #: The statements given an end because the case knows what came after (`wallexchange_ends`).
+    closed: set[str] = field(default_factory=set)
     #: What was not read or not sent, by the words it is said in.
     left: Counter[str] = field(default_factory=Counter)
 
@@ -205,10 +213,13 @@ class Parcel:
             return True
         if len(self.sources) >= MAX_SOURCES:
             raise ExchangeError(f"this file holds more than {MAX_SOURCES:,} sources")
-        grade = line(said.get("reliability"), 1).upper()
+        grade, name = line(said.get("reliability"), 1).upper(), line(label)
         self.sources[ident] = {
-            "label": line(label), "by": line(said.get("by")), "at": temporal(said.get("at")) or "",
+            "label": name, "by": line(said.get("by")), "at": temporal(said.get("at")) or "",
             "reliability": grade if grade in RELIABILITY else "", "url": web(said.get("url")),
+            # a table or a family says so by the name alone
+            "witness": bool(name) and (said.get("witness") is True or bool(WITNESS.fullmatch(name))),
+            "who": line(said.get("who"), 64),
         }
         return True
 
@@ -320,8 +331,7 @@ def redrawn(data: bytes, side: int = PICTURE_SIDE) -> bytes | None:
         return None
     try:
         with Image.open(BytesIO(data)) as opened:
-            picture = ImageOps.exif_transpose(opened)
-            picture = picture.convert("RGBA" if picture.mode in ("RGBA", "LA", "P", "PA") else "RGB")
+            picture = upright(opened)
             picture.thumbnail((side, side), Image.Resampling.LANCZOS)
             out = BytesIO()
             picture.save(out, "WEBP", quality=86)
@@ -381,62 +391,68 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
         if picture is not None:
             parcel.pictures[ident] = picture
 
-    names: dict[str, str] = {}
-    for at, (ident, source) in enumerate(shown["sources"].items(), 1):
-        names[ident] = f"q{at}"
-        said = {} if keep.sources else {"by": home.words(source["by"]), "at": source["at"], "url": home.words(source["url"])}
-        parcel.add_source(names[ident], "" if keep.sources else home.words(source["label"]), reliability=source["reliability"], **said)
-    if keep.sources and names:
-        parcel.left["names of sources"] += len(names)
-
+    said = _leaving(parcel, shown, home)
+    names = _named(case, parcel, shown, keep, home, dict.fromkeys(ident for one in said for ident in one["cites"]))
+    ties: dict[str, dict[str, Any]] = {}
     for tie in shown["links"]:
         if tie["status"] != "confirmed":
             parcel.left["suggestions nobody kept yet"] += 1
         elif tie["from"] in parcel.things and tie["to"] in parcel.things:
             if tie["id"] in home.ties:
                 parcel.left["homes"] += 1
-            else:
-                parcel.add_tie(tie["type"], tie["from"], tie["to"], confidence=tie["confidence"], nature=home.words(tie["nature"]))
-    told = {row["id"]: row for row in case.entities_by_ids([one["id"] for one in shown["statements"]])}
-    for one in shown["statements"]:
-        ends = [one["about"], *(end for end in (one["joins"], one["at"]) if end)]
-        if one["status"] != "confirmed":
-            parcel.left["suggestions nobody kept yet"] += 1
-        elif all(end in parcel.things for end in ends) and one["id"] in home.ties:
-            parcel.left["homes"] += 1
-        elif all(end in parcel.things for end in ends):
-            # a quote or a method can name what the switch keeps back, and so can the claim's own words
-            own = told[one["id"]]["attrs"]
-            words = {} if keep.sources else {key: home.words(one[key]) for key in ("method", "verbatim", "label")}
-            if words.get("label") == statements.sentence(own, _ends(one, shown["entities"])):
-                words["label"] = ""  # it writes itself, under whatever names the reader has
-            parcel.add_statement(
-                one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
-                cites=[names[ident] for ident in one["cites"] if ident in names], contradicts=one["contradicts"],
-                **{key: own.get(key) for key in ("when", "ends", "when_zone", "time_role", "count", "condition", "confidence")},
-                value=home.words(own.get("value")), **words,
-            )
-    _superseded(parcel, shown)
+            elif parcel.add_tie(tie["type"], tie["from"], tie["to"], confidence=tie["confidence"], nature=home.words(tie["nature"])):
+                ties[tie["id"]] = parcel.ties[-1]
+    told = {row["id"]: row for row in case.entities_by_ids([one["id"] for one in said])}
+    for one in said:
+        # a quote or a method can name what the switch keeps back, and so can the claim's own words
+        own, cites = told[one["id"]]["attrs"], one["cites"]
+        words = {} if keep.sources else {key: home.words(one[key], cites) for key in ("method", "verbatim")}
+        if not keep.sources and one["label"] != statements.sentence(own, _ends(one, shown["entities"])):
+            words["label"] = home.words(one["label"], cites)  # another writes itself, under the reader's own names
+        parcel.add_statement(
+            one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
+            cites=[names[ident] for ident in cites if ident in names], contradicts=one["contradicts"],
+            **{key: own.get(key) for key in ("when", "ends", "when_zone", "time_role", "count", "condition", "confidence")},
+            value=home.words(own.get("value"), cites), **words,
+        )
+    settle(parcel, shown, ties)
     parcel.spec = _layout(spec, parcel, keep, home)
     return parcel
 
 
-def _superseded(parcel: Parcel, shown: Mapping[str, Any]) -> None:
-    """Note what the case no longer holds on the wall's day though the file still says it: who took
-    over has no card, or is kept back."""
-    facts, day = wallday.read_facts(shown), parcel.on()
-    sent = {(one["states"], one["about"]) for one in parcel.statements}
-    sent |= {(rule.states, tie[rule.subject]) for tie in parcel.ties for rule in wallday.STATES.values() if rule.subject and rule.link == tie["type"]}
-    for states, rule in wallday.STATES.items():
-        if not rule.one or rule.target == "value":
-            continue
-        for ident, thing in parcel.things.items():
-            if states == wallscene.BASED_AT and thing["type"] == "person":
-                continue  # a home and a base are two answers, and neither takes the other's place
-            target = (wallday.held_at(facts, states, ident, day) or {}).get("target")
-            if target and target not in parcel.things:
-                parcel.elsewhere.add((states, ident))
-    parcel.left["newer answers naming what is not in this file"] += len(parcel.elsewhere & sent)
+def _leaving(parcel: Parcel, shown: Mapping[str, Any], home: Withheld) -> list[dict[str, Any]]:
+    """The statements that leave: those of which every end does."""
+    out = []
+    for one in shown["statements"]:
+        if one["status"] != "confirmed":
+            parcel.left["suggestions nobody kept yet"] += 1
+        elif all(end in parcel.things for end in (one["about"], one["joins"], one["at"]) if end):
+            if one["id"] in home.ties:
+                parcel.left["homes"] += 1
+            else:
+                out.append(one)
+    return out
+
+
+def _named(case: Case, parcel: Parcel, shown: Mapping[str, Any], keep: Keep, home: Withheld, cited: Iterable[str]) -> dict[str, str]:
+    """Put in the sources of what leaves, and no other: `{id in the case: id in the file}`."""
+    sources = {ident: shown["sources"][ident] for ident in cited if ident in shown["sources"]}
+    people = [ident for ident, source in sources.items() if source["type"] == "person"]
+    if keep.witnesses:
+        unnamed(case, home, people, parcel.things)
+    names: dict[str, str] = {}
+    for at, (ident, source) in enumerate(sources.items(), 1):
+        names[ident] = f"q{at}"
+        if ident in home.witnesses:
+            parcel.add_source(names[ident], home.witnesses[ident], witness=True)
+        elif ident in people:
+            parcel.add_source(names[ident], home.words(source["label"]), witness=True, who=ident if ident in parcel.things else "")
+        else:
+            said = {} if keep.sources else {"by": home.words(source["by"]), "at": source["at"], "url": home.words(source["url"])}
+            parcel.add_source(names[ident], "" if keep.sources else home.words(source["label"]), reliability=source["reliability"], **said)
+    if keep.sources:
+        parcel.left["names of sources"] += len(sources) - len(people)
+    return names
 
 
 def _ends(one: Mapping[str, Any], things: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
@@ -458,10 +474,13 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
     """The wall's layout with only what leaves in it. The camera is the sender's screen."""
     held = parcel.things
     people, orbat, family = spec["people"], spec["orbat"], spec["family"]
-    free, lines = people["free"], people["lines"]
+    free, lines, groups = people["free"], people["lines"], people["groups"]
     if keep.notes:
         parcel.left["notes on the wall"] += len(free) + len(lines)
         free, lines = [], []
+        # who is framed together is the layout; what the analyst calls them is a note
+        parcel.left["names of groups"] += sum(bool(group["name"]) for group in groups)
+        groups = [{**group, "name": ""} for group in groups]
     free = [card for card in free if home.words(card["text"]) or not card["text"]]
     lines = [{**one, "text": home.words(one["text"])} for one in lines]
     ends = {*held, *(card["id"] for card in free)}
@@ -473,7 +492,7 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
         **spec,
         "people": {
             "cards": {ident: card for ident, card in people["cards"].items() if ident in held},
-            "groups": [{**group, "name": home.words(group["name"]), "of": only(group["of"])} for group in people["groups"] if only(group["of"])],
+            "groups": [{**group, "name": home.words(group["name"]), "of": only(group["of"])} for group in groups if only(group["of"])],
             "free": free, "lines": [one for one in lines if {one["from"], one["to"]} <= ends], "hidden": [],
         },
         "orbat": {
@@ -511,5 +530,8 @@ def inside(parcel: Parcel) -> list[dict[str, Any]]:
     row("source", "sources", named, len(parcel.sources))
     row("picture", "pictures", [], len(parcel.pictures))
     if parcel.spec:
-        row("note on the wall", "notes on the wall", [card["text"] for card in parcel.spec["people"]["free"]])
+        people = parcel.spec["people"]
+        row("note on the wall", "notes on the wall", [card["text"] for card in people["free"]])
+        row("line drawn on the wall", "lines drawn on the wall", [one["text"] for one in people["lines"] if one["text"]], len(people["lines"]))
+        row("group of cards", "groups of cards", [group["name"] for group in people["groups"] if group["name"]], len(people["groups"]))
     return rows

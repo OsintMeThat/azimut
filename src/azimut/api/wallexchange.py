@@ -31,6 +31,7 @@ from ..engine import wallexchange_file as wallfile
 from ..engine import wallexchange_ftm as ftm
 from ..engine import wallexchange_gedcom as gedcom
 from ..engine import wallexchange_land as landing
+from ..engine import wallexchange_list as pasted
 from ..engine import wallexchange_table as table
 from ..engine.wallexchange import ExchangeError, Parcel
 from ..workspace import Case, CaseError
@@ -55,6 +56,8 @@ class KeepIn(BaseModel):
     """What the sender keeps back."""
 
     sources: bool = False
+    #: Who told a statement: kept back, they are numbered.
+    witnesses: bool = True
     notes: bool = True
     births: bool = True
     #: Phones, plates, accounts, and whatever would give one away.
@@ -161,8 +164,10 @@ def preview_send(case_id: str, name: str, body: SendIn) -> dict[str, Any]:
     except ExchangeError as exc:
         raise refused(exc) from exc
     return {
-        "file": filename, "bytes": len(data), "loses": _loses(body.format), "table": sample,
+        "file": filename, "title": parcel.title, "bytes": len(data), "loses": _loses(body.format), "table": sample,
         "inside": [] if sample else wallexchange.inside(parcel),
+        # a table of the units on one day says no end
+        "ended": 0 if body.format == table.UNITS else sum(one["id"] in parcel.closed for one in parcel.statements),
         "left": [{"what": what, "count": count} for what, count in parcel.left.most_common() if count],
     }
 
@@ -209,6 +214,8 @@ def _format_of(data: bytes) -> str:
     head = data[:4000].replace(b"\x00", b"").lstrip(b"\xef\xbb\xbf\xff\xfe").lstrip()
     if head.startswith(b"0 HEAD"):
         return "gedcom"
+    if pasted.is_one(head):
+        return "list"
     return "ftm" if head.startswith((b"{", b"[")) else "table"
 
 
@@ -223,6 +230,8 @@ def _read(data: bytes, filename: str, asked: AskedIn) -> tuple[Parcel, dict[str,
         parcel = gedcom.read(data, filename)
     elif how == "ftm":
         parcel = ftm.read(data, filename)
+    elif how == "list":
+        parcel = pasted.read(data)
     else:
         parcel, shown = table.read(data, filename, asked.model_dump())
     parcel.sender = wallexchange.line(asked.sender, 120) or parcel.sender

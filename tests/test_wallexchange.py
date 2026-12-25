@@ -150,13 +150,17 @@ def test_what_leaves_is_listed_before_it_does(north):
     left = {row["what"]: row["count"] for row in told["left"]}
     # a birth date of somebody born in 1902 is nobody's living, the other is
     assert left["birth dates of the living"] == 1 and left["private notes"] == 1 and left["notes on the wall"] == 2
+    # who stands together is the layout, what the analyst calls them is a note
+    assert left["names of groups"] == 1 and counted["group of cards"] == 1
+    assert {"count": 1, "what": "group of cards", "names": []} in told["inside"]
+    assert (told["title"], told["ended"]) == ("Front north", 0)
     assert not list((north.case.path / "exports").glob("*"))  # a preview writes nothing
 
 
 def test_the_file_carries_only_what_was_listed(north):
     data = north.send(north.name, keep={"sources": True, "notes": True, "births": True}, sender="North desk")
     words = b"".join(zipfile.ZipFile(io.BytesIO(data)).read(name) for name in ("wall.json", "manifest.json")).decode()
-    for kept in ("1979", "Heard from a friend", "Ask Hedda", "parade", "@merrow", "marched behind", "example.org", str(north.case.path)):
+    for kept in ("1979", "Heard from a friend", "Ask Hedda", "Family", "parade", "@merrow", "marched behind", "example.org", str(north.case.path)):
         assert kept not in words, kept
     assert "1902" in words and "Radko Vescar" in words and "North desk" in words
 
@@ -168,6 +172,10 @@ def test_what_is_let_out_leaves(north):
     assert any(thing["attrs"].get("born") == "1979-04-02" for thing in parcel.things.values())
     assert [one["label"] for one in parcel.sources.values()] == ["The parade, filmed"]
     assert [card["text"] for card in parcel.spec["people"]["free"]] == ["Ask Hedda first"]
+    assert parcel.spec["people"]["groups"][0]["name"] == "Family"
+    told = north.post(f"walls/{north.name}/send/preview", {"keep": {"notes": False}})
+    named = {row["what"]: row["names"] for row in told["inside"]}
+    assert named["group of cards"] == ["Family"] and named["line drawn on the wall"] == ["knows"] and named["note on the wall"] == ["Ask Hedda first"]
     assert parcel.spec["camera"] == {}  # where the sender's screen stood is the sender's
 
 
@@ -234,15 +242,167 @@ def test_a_table_read_as_it_stands_does_not_give_back_who_was_replaced(crossed):
     third = next(row for row in rows if row["Name"] == "3rd Battalion")
     # somebody with no card leads it since the 10th, and it left the 41st on the 18th
     assert (third["Leader"], third["Part of"], third["Since"], third["How sure"]) == ("", "", "", "")
-    left = {row["what"]: row["count"] for row in told["left"]}
-    assert left["newer answers naming what is not in this file"] == 3
+    assert told["ended"] == 0  # a table of one day says no end
     # before that day, the wall's own answers hold
     crossed.earlier = crossed.wall("Third before", {"view": "people", "day": "2026-03-05", "people": {"cards": {
         crossed.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "Radko Vescar", "41st Brigade")}}})
     told = crossed.post(f"walls/{crossed.earlier}/send/preview", body)
     rows = [dict(zip(told["table"]["columns"], row)) for row in told["table"]["rows"]]
     assert next(row for row in rows if row["Name"] == "3rd Battalion")["Leader"] == "Radko Vescar"
-    assert "newer answers naming what is not in this file" not in {row["what"] for row in told["left"]}
+
+
+def _said_in_file(desk: Desk, wall: str, **keep) -> dict[str, tuple[str | None, bool | None]]:
+    """The days each statement of a wall's file gives, by what it states."""
+    return {one["states"]: (one["when"], one["ends"]) for one in wallexchange_file.read(desk.send(wall, **keep)).statements}
+
+
+def test_who_was_replaced_leaves_with_the_day_it_ended_and_no_name(crossed):
+    # Marn leads it since the 10th, it is at the gate since the 12th and in the pool since the 18th
+    told = _said_in_file(crossed, crossed.crossed)
+    assert told == {"led-by": ("2026-02/2026-03-09", None), "based-at": ("2026-03-11", True), "part-of": ("2026-03-14/2026-03-17", None)}
+    assert crossed.post(f"walls/{crossed.crossed}/send/preview", {})["ended"] == 3
+    ties = crossed.post(f"walls/{crossed.crossed}/send/preview", {"format": "ties"})
+    row = next(dict(zip(ties["table"]["columns"], row)) for row in ties["table"]["rows"] if "Radko Vescar" in row)
+    assert (row["Since"], row["Until"]) == ("2026-02", "2026-03-09") and ties["ended"] == 3
+    # the case's own statements are as they were
+    whens = {one["states"]: (one["when"] or {}).get("raw") for one in crossed.scene(members=[crossed.ids["3rd Battalion"], crossed.ids["Radko Vescar"],
+             crossed.ids["41st Brigade"], crossed.ids["Merrow barracks"]])["statements"]}
+    assert whens == {"led-by": "2026-02", "based-at": None, "part-of": "2026-03-14"}
+    # back in the case it left, none of it is news
+    assert set(states(crossed.plan(crossed.send(crossed.crossed)))) == {"same"}
+
+
+def test_an_end_is_said_as_closely_as_what_came_after_is_known(north):
+    north.add("person", "Ilse Marn")
+    north.add("organization", "7th Battalion", echelon="Battalion")
+    north.say("led-by", "3rd Battalion", joins="Ilse Marn", when="2026-04")
+    north.tie("7th Battalion", "part-of", "41st Brigade")
+    north.say("part-of", "7th Battalion", joins="12th Brigade", when="2026-05-02")
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "7th Battalion", "Radko Vescar", "41st Brigade")}
+    parcel = wallexchange_file.read(north.send(north.wall("Three", {"people": {"cards": cards}})))
+    told = {(one["states"], parcel.things[one["about"]]["label"]): (one["when"], one["ends"]) for one in parcel.statements}
+    # Marn since a month, so Vescar to the month before; an undated tie becomes the day it stopped
+    assert told[("led-by", "3rd Battalion")] == ("2026-02/2026-03", None)
+    assert told[("part-of", "7th Battalion")] == ("2026-05-01", True) and not parcel.ties
+
+
+def test_who_leads_again_after_a_stand_in_is_given_no_end(north):
+    north.add("person", "Ilse Marn")
+    north.say("led-by", "3rd Battalion", joins="Ilse Marn", when="2026-03-10/2026-03-12")
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "Radko Vescar")}
+    wall = north.wall("Stand-in", {"day": "2026-03-11", "people": {"cards": cards}})
+    assert _said_in_file(north, wall) == {"led-by": ("2026-02", None)}
+    # but the table of a day she led has no leader to name
+    row = north.post(f"walls/{wall}/send/preview", {"format": "units"})["table"]["rows"][0]
+    assert row[0] == "3rd Battalion" and "Radko Vescar" not in row
+
+
+def test_an_end_from_a_file_closes_what_the_case_holds_open(crossed, south):
+    south.add("organization", "3rd Battalion", echelon="Battalion")
+    south.add("person", "Radko Vescar")
+    south.add("organization", "41st Brigade", echelon="Brigade")
+    south.add("place", "Merrow barracks", lat=48.1, lon=11.5)
+    mine = south.say("led-by", "3rd Battalion", joins="Radko Vescar", when="2026-02")
+    south.tie("3rd Battalion", "part-of", "41st Brigade")
+    south.tie("3rd Battalion", "based-at", "Merrow barracks")
+    data, before = crossed.send(crossed.crossed), _state(south)
+    plan = south.plan(data)
+    assert {one["why"] for one in plan["lines"] if one["kind"] == "fact"} == {"They say when it ended"} and set(states(plan)) == {"new", "same"}
+    answer = south.bring(data, plan)
+    assert south.case.get_entity(mine)["attrs"]["when"] == "2026-02/2026-03-09"
+    facts = wallday.read_facts(south.scene(members=[south.ids[one] for one in ("3rd Battalion", "Radko Vescar", "41st Brigade", "Merrow barracks")]))
+
+    def held(states_: str, day: str):
+        return wallday.held_at(facts, states_, south.ids["3rd Battalion"], wallday.day_of(day))
+
+    assert held("led-by", "2026-03-01")["target"] == south.ids["Radko Vescar"] and held("led-by", "2026-04-01") is None
+    assert held("part-of", "2026-03-16")["target"] == south.ids["41st Brigade"] and held("part-of", "2026-04-01") is None
+    assert held("based-at", "2026-03-01")["target"] == south.ids["Merrow barracks"] and held("based-at", "2026-04-01") is None
+    assert set(states(south.plan(data))) == {"same"}
+    south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert _state(south) == before
+
+
+# -- who told it --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def heard(north):
+    """A battalion's leader told by somebody of the case with no card, and by somebody on the wall."""
+    north.add("person", "Ilen Corin")
+    north.say("led-by", "3rd Battalion", joins="Radko Vescar", when="2026-03", cites=["Ilen Corin", "The parade, filmed"], verbatim="Corin, Ilen: I saw him")
+    north.say("seen-at", "Radko Vescar", at="Merrow barracks", when="2026-03-15", cites=["Oren Falk"], verbatim="Oren Falk saw him at the gate")
+    north.say("seen-at", "Radko Vescar", at="Merrow barracks", when="2026-03-16", cites=["Ilen Corin"], verbatim="At the gate again, says Ilen Corin")
+    north.say("seen-at", "Radko Vescar", at="Merrow barracks", when="2026-03-17", cites=["The parade, filmed"], verbatim="Oren Falk walked beside him")
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("3rd Battalion", "Radko Vescar", "Oren Falk", "Merrow barracks")}
+    north.heard = north.wall("Third", {"people": {"cards": cards}})
+    return north
+
+
+@pytest.mark.parametrize("sources", [True, False])
+@pytest.mark.parametrize("format_", FORMATS)
+def test_a_witness_stays_unnamed_in_every_format(heard, format_, sources):
+    told = _words(heard.send(heard.heard, format=format_, keep={"notes": False, "sources": sources}))
+    assert "corin" not in told
+    if format_ in ("wall", "ties"):
+        assert "witness 1" in told and "witness 2" in told
+
+
+def test_a_witness_is_numbered_and_a_card_keeps_its_name(heard):
+    told = heard.post(f"walls/{heard.heard}/send/preview", {})
+    assert {"what": "names of witnesses", "count": 2} in told["left"]
+    parcel = wallexchange_file.read(heard.send(heard.heard))
+    by_day = {one["when"]: one for one in parcel.statements}
+
+    def cited(when: str) -> list[str]:
+        return [parcel.sources[ident]["label"] for ident in by_day[when]["cites"]]
+
+    # one person who told two things is one witness, so a reader counts them right
+    (corin,), (falk,) = cited("2026-03-16"), cited("2026-03-15")
+    assert {corin, falk} == {"Witness 1", "Witness 2"} and cited("2026-03") == [corin, "The parade, filmed"]
+    assert not any(source["who"] for source in parcel.sources.values())
+    # who told it is kept out of the words of what they told; elsewhere, somebody with a card is only somebody
+    assert [by_day[when]["verbatim"] for when in ("2026-03", "2026-03-15", "2026-03-16", "2026-03-17")] == [None, None, None, "Oren Falk walked beside him"]
+    assert "Oren Falk" in {thing["label"] for thing in parcel.things.values()}
+
+
+def test_witnesses_are_let_out_by_their_own_switch(heard):
+    parcel = wallexchange_file.read(heard.send(heard.heard, keep={"witnesses": False, "sources": True}))
+    named = {source["label"]: source["who"] for source in parcel.sources.values() if source["witness"]}
+    assert named == {"Ilen Corin": "", "Oren Falk": heard.ids["Oren Falk"]}
+    assert "" in {source["label"] for source in parcel.sources.values()}  # the page stays home by its own
+
+
+def test_a_witness_is_cited_as_somebody_of_the_case(heard, south):
+    south.add("person", "Ilen Corin")
+    data = heard.send(heard.heard, keep={"witnesses": False}, sender="North desk")
+    answer = south.bring(data, south.plan(data))
+    ids = {row["label"]: row["id"] for row in south.case.list_entities() if row["type"] == "person"}
+    assert sorted(ids) == ["Ilen Corin", "Oren Falk", "Radko Vescar"] and ids["Ilen Corin"] == south.ids["Ilen Corin"]
+    shown = south.scene(members=list(answer["layout"]["cards"]))
+    by_day = {one["when"]["raw"]: one["cites"] for one in shown["statements"] if one["when"]}
+    assert ids["Oren Falk"] in by_day["2026-03-15"] and ids["Ilen Corin"] in by_day["2026-03-16"]
+
+
+def test_an_unnamed_witness_is_somebody_of_that_file(heard, south):
+    data = heard.send(heard.heard)
+    south.bring(data, south.plan(data))
+    people = sorted(row["label"] for row in south.case.list_entities() if row["type"] == "person")
+    assert people == ["Oren Falk", "Radko Vescar", "Witness 1 (Third)", "Witness 2 (Third)"]
+    assert set(states(south.plan(data))) == {"same"}
+    # and the first witness of another file is somebody else
+    heard.say("seen-at", "Radko Vescar", at="Merrow barracks", when="2026-03-18", cites=["Ilen Corin"])
+    again = heard.send(heard.heard)
+    south.bring(again, south.plan(again))
+    assert len([row for row in south.case.list_entities() if row["label"].startswith("Witness")]) == 3
+
+
+def test_the_source_of_what_stays_home_stays_with_it(lived):
+    lived.add("bookmark", "Rent book of the street", url="https://example.org/rent")
+    lived.add("person", "Ilen Corin")
+    lived.say("based-at", "Oona Velt", at="14 Merrow Street", value="home", when="2021", cites=["Rent book of the street", "Ilen Corin"])
+    parcel = wallexchange_file.read(lived.send(lived.lived, keep={"notes": False, "witnesses": False}))
+    assert not {"Rent book of the street", "Ilen Corin"} & {source["label"] for source in parcel.sources.values()}
 
 
 def test_a_unit_merged_into_one_off_the_wall_is_in_no_table(crossed):
@@ -799,6 +959,20 @@ def test_pictures_come_with_their_cards(north, south):
     assert len(south.case.entity_images(radko)) == 1 and answer["skipped"] == []
 
 
+def test_a_crest_travels_with_no_ground_behind_it(north, south):
+    crest = Image.new("RGBA", (60, 60), (0, 0, 0, 0))
+    crest.paste((30, 90, 60, 255), (15, 15, 45, 45))
+    drawn = io.BytesIO()
+    crest.save(drawn, "PNG")
+    north._ok(north.client.post(f"/api/cases/{north.id}/entities/{north.ids['41st Brigade']}/images/upload",
+                                files={"file": ("crest.png", drawn.getvalue(), "image/png")}))
+    data = north.send(north.name)
+    south.bring(data, south.plan(data))
+    unit = next(row["id"] for row in south.case.list_entities() if row["label"] == "41st Brigade")
+    with Image.open(south.case.resolve_inside(south.case.entity_images(unit)[0]["path"])) as came:
+        assert came.convert("RGBA").getpixel((2, 2))[3] < 20
+
+
 def test_a_photo_card_comes_as_a_photo_with_its_ties(north, south):
     photo = north._ok(north.client.post(f"/api/cases/{north.id}/media/upload", files={"file": ("door.jpg", _jpeg(), "image/jpeg")}))
     ident = next(row["id"] for row in north.case.list_entities() if row["type"] == "media")
@@ -867,6 +1041,72 @@ def test_an_undo_deletes_nothing_a_file_did_not_bring(south):
     ours = south.add("person", "Ilse Corvane")
     south.post("walls/bring/undo", {"receipt": {"made": [ours, "e_nowhere"]}})
     assert south.case.get_entity(ours) is not None
+
+
+# -- a pasted list -----------------------------------------------------------------------
+
+
+def _list(lines: list[tuple[str, str, int | None]], **more) -> bytes:
+    """A list as the browser hands it over: each line's kind, name and the line it stands under."""
+    return json.dumps({"format": "azimut-list", "lines": [{"type": type_, "label": label, "under": under, "attrs": {}} for type_, label, under in lines], **more}).encode()
+
+
+UNITS = [("organization", "41st Brigade", None), ("organization", "1st Battalion", 0), ("organization", "A Company", 1),
+         ("organization", "2nd Battalion", 0), ("organization", "A Company", 3)]
+
+
+def test_a_pasted_list_is_compared_like_a_table(south):
+    south.add("organization", "41 Bde", echelon="Brigade")
+    plan = south.plan(_list(UNITS), "Pasted list")
+    assert (plan["format"], plan["title"], plan["view"], plan["table"]) == ("list", "41st Brigade, pasted list", "orbat", None)
+    # "41 Bde" is known, and each battalion has its own A Company
+    assert line(plan, "41st Brigade", kind="thing")["ours"]["label"] == "41 Bde"
+    assert sorted(one["title"] for one in plan["lines"] if one["kind"] == "fact") == [
+        "1st Battalion is part of 41 Bde", "2nd Battalion is part of 41 Bde", "A Company is part of 1st Battalion", "A Company is part of 2nd Battalion"]
+    answer = south.bring(_list(UNITS), plan, "Pasted list")
+    assert south.labels()["organization"] == ["1st Battalion", "2nd Battalion", "41 Bde", "A Company", "A Company"]
+    assert answer["layout"]["roots"] == [south.ids["41 Bde"]] and not answer["layout"]["place"]
+    assert set(states(south.plan(_list(UNITS), "Pasted list"))) == {"same"}
+    south.post("walls/bring/undo", {"receipt": answer["receipt"]})
+    assert south.labels() == {"organization": ["41 Bde"]}
+
+
+def test_what_stands_under_a_unit_belongs_to_it(south):
+    mixed = [("organization", "Kessar Group", None), ("person", "Oona Velt", 0), ("person", "Ilen Corin", 1), ("phone", "+44 20 7946 0958", 1), ("place", "The quay", None)]
+    plan = south.plan(_list(mixed), "Pasted list")
+    assert plan["title"] == "Pasted list" and plan["view"] == "people"
+    assert sorted(one["title"] for one in plan["lines"] if one["kind"] == "fact") == ["Ilen Corin is a member of Kessar Group", "Oona Velt is a member of Kessar Group"]
+    assert plan["left"] == [{"what": "indents that say no tie", "count": 1}]
+    layout = south.bring(_list(mixed), plan, "Pasted list")["layout"]
+    assert len(layout["place"]) == 5
+
+
+def test_somebody_under_somebody_is_their_child_on_a_family_only(south):
+    people = [("person", "Ilse Corvane", None), ("person", "Oona Velt", 0), ("person", "Tilda Velt", 1), ("person", "Mila Dorn", None)]
+    plan = south.plan(_list(people), "Pasted list")
+    assert plan["view"] == "people" and not [one for one in plan["lines"] if one["kind"] == "fact"]
+    plan = south.plan(_list(people, family=True), "Pasted list")
+    assert plan["view"] == "family"
+    assert sorted(one["title"] for one in plan["lines"] if one["kind"] == "fact") == ["Ilse Corvane is a parent of Oona Velt", "Oona Velt is a parent of Tilda Velt"]
+    layout = south.bring(_list(people, family=True), plan, "Pasted list")["layout"]
+    assert len(layout["family"]) == 1 and len(layout["place"]) == 4
+
+
+@pytest.mark.parametrize("data", [b'{"format": "azimut-list"}', b'{"format": "azimut-list", "lines": {}}', b'{"format": "azimut-list", "lines": [',
+                                  b'{"format":"azimut-list","lines":[' + b"[" * 100_000])
+def test_a_list_that_is_none_says_so(south, data):
+    answer = south.client.post(f"/api/cases/{south.id}/walls/bring/plan", files={"file": ("a", data)})
+    assert answer.status_code == 422 and answer.json()["detail"].startswith("this list")
+
+
+def test_a_line_that_is_nothing_loses_no_other(south):
+    lines = [7, {"type": "organization", "label": "41st Brigade", "under": True}, {"type": "claim", "label": "No", "under": 1},
+             {"type": "organization", "label": "3rd Battalion", "under": 2, "attrs": {"echelon": "Battalion", "notes": 4, "path": "/etc"}},
+             {"type": "organization", "label": "5th Battalion", "under": 9}, {"type": "organization", "label": "6th Battalion", "under": -1}]
+    plan = south.plan(json.dumps({"format": "azimut-list", "lines": lines}).encode(), "Pasted list")
+    # under a line that could not be one, it goes under the next one up
+    assert [one["title"] for one in plan["lines"] if one["kind"] == "fact"] == ["3rd Battalion is part of 41st Brigade"]
+    assert len([one for one in plan["lines"] if one["kind"] == "thing"]) == 4
 
 
 def test_a_landing_that_fails_leaves_the_case_as_it_was(north, south, monkeypatch):

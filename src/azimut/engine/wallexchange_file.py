@@ -162,7 +162,7 @@ def _parcel(body: dict[str, Any], parts: dict[str, bytes]) -> Parcel:
             parcel.pictures[ident] = redone
     for source in _rows(body.get("sources")):
         parcel.add_source(str(source.get("id") or ""), source.get("label"), by=source.get("by"), at=source.get("at"),
-                          reliability=source.get("reliability"), url=source.get("url"))
+                          reliability=source.get("reliability"), url=source.get("url"), witness=source.get("witness"), who=source.get("who"))
     for tie in _rows(body.get("ties")):
         parcel.add_tie(str(tie.get("type") or ""), str(tie.get("from") or ""), str(tie.get("to") or ""),
                        confidence=tie.get("confidence"), nature=tie.get("nature"), cites=_ids(tie.get("cites")))
