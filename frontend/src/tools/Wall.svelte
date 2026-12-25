@@ -189,7 +189,7 @@
         <WallBar bind:this={bar} bind:height={barHeight} {wall} {canvas} onhome={home} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
         <Canvas {wall} oncanvas={(answers) => (canvas = answers)} onfind={() => bar?.find()} />
         <DayChip {wall} />
-        <WallCard {wall} {canvas} />
+        <div class="beside" hidden={canvas?.asking}><WallCard {wall} {canvas} /></div>
         {#if wall.state.status === 'gone'}
           <div class="gone" role="alertdialog" aria-label="This wall was deleted elsewhere">
             <Icon name="trash" size={18} />
@@ -220,6 +220,12 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+  }
+  .beside {
+    display: contents;
+  }
+  .beside[hidden] {
+    display: none;
   }
   .room {
     position: relative;

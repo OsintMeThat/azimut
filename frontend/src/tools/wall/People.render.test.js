@@ -100,6 +100,15 @@ describe('the People wall', () => {
     expect(document.querySelector('input[role="combobox"]')).toBeTruthy();
   });
 
+  it('counts the case again once an undo is done with it', async () => {
+    await show();
+    // the wall is bare before the case is: what was brought in leaves it last
+    held.entities.p3 = person('p3', 'Hedda Corvane');
+    wall.state.redos = [...wall.state.redos];
+    await settle();
+    expect(document.body.textContent).toContain('Lay out the 3 people and units of the case');
+  });
+
   it('names each card for a screen reader, and one of them for Tab', async () => {
     await show(two());
     expect(cardsOn()).toEqual(['Radko Vescar, person, Colonel', 'Ilen Vescar, person']);
@@ -143,6 +152,24 @@ describe('the People wall', () => {
     await settle();
     expect(held.links).toMatchObject([{ type: 'parent-of', from: 'p1', to: 'p2' }]);
     expect(document.querySelector('.tag .said').textContent).toBe('parent of');
+  });
+
+  it('says so when the case has no tie between two such things, and asks no day it could not keep', async () => {
+    held.entities.p1 = { ...person('p1', 'HV 2207'), type: 'vehicle' };
+    held.entities.p2 = { ...person('p2', '@halst_41'), type: 'account' };
+    await show(two());
+    const [first, second] = document.querySelectorAll('[data-card]');
+    first.focus();
+    press('t', {}, first);
+    await settle();
+    second.focus();
+    press('Enter', {}, second);
+    await settle();
+    const menu = document.querySelector('[role="dialog"][aria-label="How they are tied"]');
+    expect(menu.querySelector('input').placeholder).toBe('Write how they are tied');
+    expect(menu.textContent).toContain('what you write stays a line of this wall');
+    expect(menu.querySelectorAll('[role="option"]')).toHaveLength(0);
+    expect(menu.querySelector('.since')).toBe(null);
   });
 
   it('makes two cards one, keeping the one with a name', async () => {
@@ -253,10 +280,14 @@ describe('the way from one card to another', () => {
     canvas.way('p1');
     await settle();
     expect(document.querySelector('.hint').textContent).toBe('Press the card to reach from Radko Vescar. Esc gives up.');
+    // the panel may cover the card to press: it steps aside until there is one
+    expect(canvas.asking).toBe(true);
+    expect(document.activeElement.dataset.card).toBe('p1');
     const last = document.querySelector('[data-card="p3"]');
     last.focus();
     press('Enter', {}, last);
     await settle();
+    expect(canvas.asking).toBe(false);
     const strip = document.querySelector('[role="region"]');
     expect([...strip.querySelectorAll('.who')].map((one) => one.textContent)).toEqual(['Radko Vescar', 'Ilen Vescar', 'Hedda Corvane']);
     expect(strip.querySelector('p').textContent).toMatch(/^2 ties\. The weakest: “works with”, /);

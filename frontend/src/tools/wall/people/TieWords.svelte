@@ -49,7 +49,9 @@
   const loose = $derived(!from.type || !to.type);
   /** Words that may be written of the other card, by what it is. */
   const SUCH = { person: 'brother of, owes money to…', organization: 'works for, founded…', place: 'works at, visited…', vehicle: 'drives, rents…' };
-  const placeholder = $derived(!loose && SUCH[to.type] ? `Pick, or write it: ${SUCH[to.type]}` : 'Pick, or write it');
+  /** The case has no tie of its own between two such things: there is nothing to pick, and no day to keep. */
+  const bare = $derived(!loose && !tieOffers({ from, to, ties, same: Boolean(onsame) }).rows.length);
+  const placeholder = $derived(bare ? 'Write how they are tied' : !loose && SUCH[to.type] ? `Pick, or write it: ${SUCH[to.type]}` : 'Pick, or write it');
   const offers = $derived(tieOffers({ from, to, text, ties, loose, same: Boolean(onsame) }));
   const count = $derived(offers.rows.length + (offers.own ? 1 : 0));
   const now = $derived(Math.min(active, count - 1));
@@ -112,7 +114,7 @@
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" autofocus bind:value={text} oninput={() => (active = 0)} onkeydown={key} maxlength="200" aria-label="How they are tied, in your words"
       {placeholder} autocomplete="off" />
-    <div class="rows" role="listbox" aria-label="Ways to tie them">
+    <div class="rows" class:bare role="listbox" aria-label="Ways to tie them">
       {#each offers.rows as row, i (row.id)}
         {#if row.id === 'same' && i}<div class="fm-sep" role="separator"></div>{/if}
         <button type="button" class="fm-item" class:active={i === now} role="option" aria-selected={i === now} disabled={undatable(row)}
@@ -128,16 +130,17 @@
           <span class="fm-grow" dir="auto">{offers.own.words}</span>
           <small>{offers.own.kind === 'case' ? 'your words' : 'this wall only'}</small>
         </button>
-        {#if !loose && offers.own.kind === 'wall'}
+        {#if !loose && !bare && offers.own.kind === 'wall'}
           <p class="fm-note">The case has no such tie between these two: it stays a line of this wall.</p>
         {/if}
       {/if}
     </div>
+    {#if bare}<p class="fm-note">The case has no tie of its own between these two: what you write stays a line of this wall.</p>{/if}
     {#if onturn}
       <div class="fm-sep" role="separator"></div>
       <button type="button" class="fm-item" onclick={onturn}><Icon name="swap" size={13} /><span class="fm-grow">Turn it round</span></button>
     {/if}
-    {#if since && !loose}
+    {#if since && !loose && !bare}
       <div class="since">
         <span>{offers.rows[now]?.moment ? 'Seen on' : 'Since'}</span>
         <DateField value={when} label={offers.rows[now]?.moment ? 'Seen on which day' : 'Since when'} placeholder="dd/mm/yyyy, if known" calendar onchange={(value) => { when = value; typed = Boolean(value); }} />
@@ -170,6 +173,10 @@
     flex: 1;
     min-height: 60px;
     overflow-y: auto;
+  }
+  .rows.bare {
+    flex: none;
+    min-height: 0;
   }
   .active:not(:disabled) {
     background: var(--bg-3);

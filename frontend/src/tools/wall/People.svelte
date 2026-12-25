@@ -406,10 +406,13 @@
     if (!boxes.has(id)) return;
     pulling = null;
     way = { from: id, to: null };
+    void focusOn(id);
   }
-  function reach(id) {
+  async function reach(id) {
     if (id === way.from) return;
     way = { ...way, to: id };
+    // the panel is back by then, and is not to cover the way
+    await tick();
     if (lit) camera.fit(around([...lit.cards].map((one) => boxes.get(one)), 30), null, { most: 1 });
   }
 
@@ -853,6 +856,8 @@
     levels: { less: 'Cards and the lines between them', usual: 'With the words on each line', all: 'And since when each holds' },
     past: true,
     way: startWay,
+    /** Whether another card is being asked for: what covers the wall steps aside, for it may cover that one. */
+    get asking() { return Boolean(pulling || asking || adding?.from || (way && !way.to)); },
     get legend() { return legend.length ? legend : null; },
     get more() {
       return hidden ? [{ label: hidden > 1 ? `Draw the ${hidden} ties left out` : 'Draw the tie left out', icon: 'link', run: () => wall.edit('Drew the ties left out', (next) => { next.people.hidden = []; }) }] : [];
@@ -987,7 +992,7 @@
 </div>
 
 {#if bare && !adding}
-  <EmptyWall {caseId} takes={TAKES} onpick={(row) => doing(async () => { const id = await place(row); await tick(); if (id && row.kind !== 'note') onfind?.(); })}
+  <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={(row) => doing(async () => { const id = await place(row); await tick(); if (id && row.kind !== 'note') onfind?.(); })}
     onall={(laid) => doing(async () => { await wall.edit('Laid out the case', (next) => { next.people.cards = laid.people.cards; }); await tick(); fit(); })} />
 {:else if way?.to}
   <WayStrip from={nameOf(way.from)} to={nameOf(way.to)} {steps} {nameOf} onshow={reveal} onpick={pickTie} onclose={() => (way = null)} />

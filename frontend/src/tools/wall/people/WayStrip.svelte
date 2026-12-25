@@ -49,7 +49,8 @@
     z-index: 20;
     bottom: 14px;
     left: 50%;
-    max-width: min(820px, calc(100% - 150px));
+    /* clear of the panel of what is picked, where there is room for both */
+    max-width: clamp(440px, calc(100% - 716px), 820px);
     padding: 9px 38px 9px 13px;
     transform: translateX(-50%);
     border: 1px solid var(--border-strong);

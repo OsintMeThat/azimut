@@ -56,7 +56,7 @@ test('a newcomer adds two people, ties them, dates the tie, takes it back, and f
   await expect(words.getByRole('option', { name: 'is a parent of' })).toBeVisible();
   await words.getByLabel('Since when').fill('12/03/2026');
   await words.getByRole('option', { name: 'works with' }).click();
-  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar', exact: true })).toBeVisible();
   expect(held.statements).toHaveLength(1);
   expect(held.statements[0]).toMatchObject({ states: 'associated-with', when: { start: '2026-03-12' } });
 
@@ -73,7 +73,7 @@ test('a newcomer adds two people, ties them, dates the tie, takes it back, and f
   await page.reload();
   await page.getByRole('button', { name: 'Open People and links' }).click();
   await expect(card(page, 'Ilen Vescar')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar', exact: true })).toBeVisible();
   const after = await card(page, 'Ilen Vescar').boundingBox();
   expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y)).toBeLessThan(6);
 });
@@ -143,4 +143,24 @@ test('cards are dragged, grouped and laid out, each a step of Undo', async ({ pa
   await expect(page.getByRole('button', { name: 'The Corvanes' })).toHaveCount(0);
   await page.keyboard.press('Control+z');
   await expect.poll(async () => Math.abs(Math.round((await middle(hedda)).x - start.x))).toBeLessThan(3);
+});
+
+test('the panel steps aside while the other card of a way is asked for', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 }, per_b001: { x: 560, y: 0 }, org_c001: { x: 0, y: 200 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  await card(page, 'Ilse Corvane').click();
+  const panel = page.locator('.wall-card');
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('w');
+  await expect(page.getByText('Press the card to reach from Ilse Corvane.')).toBeVisible();
+  await expect(panel).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeVisible();
+
+  await page.keyboard.press('w');
+  await card(page, 'Hedda Corvane').click();
+  await expect(page.getByRole('region', { name: 'The way from Ilse Corvane to Hedda Corvane' })).toBeVisible();
+  await expect(panel).toBeVisible();
 });

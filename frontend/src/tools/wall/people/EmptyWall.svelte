@@ -5,11 +5,16 @@
   import { caseHolds, fromTheCase } from '../../../lib/wall/peopleStart.js';
   import FindBox from './FindBox.svelte';
 
-  let { caseId, takes, onpick, onall } = $props();
+  let {
+    caseId, takes, onpick, onall,
+    /** What the case is counted again for: an undo empties the wall before it is done with the case. */
+    fresh = null,
+  } = $props();
 
   let held = $state(null);
   let laying = $state(false);
   $effect(() => {
+    void fresh;
     let live = true;
     caseHolds(caseId).then((answer) => live && (held = answer), () => {});
     return () => (live = false);
