@@ -1804,7 +1804,7 @@ recoverable Trash workflow.
 
 ## Timeline
 
-Timeline is the third Case tab. Its main axis is horizontal and stores its window in
+Timeline is the first Case tab. Its main axis is horizontal and stores its window in
 UTC. One searchable picker decides what the labels read, and it opens on **where the
 case is**: the zone most of the case's places stand in, read offline from their points
 (`lib/caseClock.js`) and saying how much of the case that is (`3 of 5 places`), because

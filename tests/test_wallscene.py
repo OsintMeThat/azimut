@@ -264,7 +264,7 @@ def test_a_proof_tied_to_a_unit_counts_once_however_it_is_tied(world):
     assert scene["statements"][0]["value"] == "Guards"
 
 
-def test_pictures_are_the_small_ones(client, world):
+def test_pictures_are_the_small_ones(client, world, monkeypatch):
     owner = world.case.id
     radko, bare = world.add("person", "Radko", "Bare")
     client.post(f"/api/cases/{owner}/entities/{radko}/images/upload", files={"file": ("p.png", _png(), "image/png")})
@@ -275,9 +275,12 @@ def test_pictures_are_the_small_ones(client, world):
     assert scene["entities"][bare]["picture"] is None
     picture = scene["entities"][photo]["picture"]
     assert picture is None or picture.startswith("media/.thumbs/")
-    # a face taken from a file whose preview is not made yet answers the file, never nothing
+    # a crest taken from the library is the file itself: its preview has a black ground
     client.post(f"/api/cases/{owner}/entities/{bare}/images", json={"media_ids": [photo]})
-    assert wallscene.scene(world.case, [bare])["entities"][bare]["picture"]
+    assert wallscene.scene(world.case, [bare])["entities"][bare]["picture"] == uploaded["item"]["path"]
+    # not a heavy one, which its preview stands for
+    monkeypatch.setattr(wallscene, "_CREST_BYTES", 10)
+    assert wallscene.scene(world.case, [bare])["entities"][bare]["picture"].startswith("media/.thumbs/")
 
 
 # -- what the case says of the cards with things that have none ------------------------------
@@ -346,7 +349,9 @@ def test_a_statement_of_the_wall_that_denies_one_off_it_says_so_there(world):
     assert own["contradicts"] == []  # the wall names nothing it does not hold
     again = {row["label"]: row for row in scene["beyond"]["statements"]}
     assert again["under 41st"]["contradicts"] == [world.ids["under 7th"]] and "after" not in again["under 41st"]
-    assert again["under 7th"]["after"] == 0
+    # filed within one second, the two are in the order of their ids
+    whole = [row["label"] for row in world.scene(members=["3rd bn", "41st", "7th"])["statements"]]
+    assert again["under 7th"]["after"] == int(whole.index("under 7th") > whole.index("under 41st"))
 
 
 def test_a_unit_off_the_wall_says_whether_what_the_wall_says_of_it_still_holds(world):

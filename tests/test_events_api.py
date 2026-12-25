@@ -470,6 +470,11 @@ def test_the_posts_that_say_nothing_are_the_ones_that_only_read(client):
         "notes/pdf/diagrams",
         "notes/{note_id}/editions/compare",
         "scenes/ties",
+        # a file sent out is written beside the other exports, never in the case
+        "walls/bring/plan",
+        "walls/scene",
+        "walls/{name}/send",
+        "walls/{name}/send/preview",
         "sheets/{sheet_id}/media",
         "sheets/{sheet_id}/pictures",
         "sheets/{sheet_id}/points",
