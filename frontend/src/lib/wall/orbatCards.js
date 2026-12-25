@@ -4,7 +4,7 @@
  * `lib/wall/day.js` answers, this puts the answers in a card's few lines. A thing the case does
  * not say is left out rather than filled in: no leader stated is not "no leader".
  */
-import { dayText, endOf, endWords, many, whenText } from './cardFacts.js';
+import { endOf, endWords, many, whenText } from './cardFacts.js';
 import { heldAt, nameAt } from './day.js';
 import { readEchelon } from './echelon.js';
 import { disputedAt, isNews, strengthAt } from './orbatTree.js';
@@ -52,7 +52,7 @@ export function cardOf(facts, lives, node, day) {
     kind,
     sure: !command || command.confidence !== 1,
     gone: Boolean(ended),
-    ended: ended && [ended.words, ended.target && entities[ended.target]?.label, ended.since !== null && dayText(ended.since)].filter(Boolean).join(' '),
+    ended: ended && [ended.words, ended.target && entities[ended.target]?.label, ended.on].filter(Boolean).join(' '),
     leader: led?.target ? entities[led.target] ?? null : null,
     leaderless: Boolean(led && !led.target),
     base: based?.target ? entities[based.target] ?? null : null,

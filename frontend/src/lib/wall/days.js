@@ -45,14 +45,17 @@ function unitsOf(facts, spec) {
   return out;
 }
 
+/** Whose cards a reading shows: those put by hand, the forces with all that was ever under them, or the family. */
+export function shownIn(facts, spec, view = spec.view) {
+  if (view === 'family') return readKin(facts, familyShown(facts, spec).roots).people;
+  return view === 'orbat' ? unitsOf(facts, spec) : new Set(Object.keys(spec.people.cards));
+}
+
 const KIN = new Set(['parent-of', 'partner-of']);
 /** Whose changes a reading shows: `{ about(turn), people }`, `people` those whose births it tells. */
 function scopeOf(facts, spec, view) {
-  if (view === 'family') {
-    const { people } = readKin(facts, familyShown(facts, spec).roots);
-    return { people, about: ({ states, subject, target }) => KIN.has(states) && people.has(subject) && people.has(target) };
-  }
-  const cards = view === 'orbat' ? unitsOf(facts, spec) : new Set(Object.keys(spec.people.cards));
+  const cards = shownIn(facts, spec, view);
+  if (view === 'family') return { people: cards, about: ({ states, subject, target }) => KIN.has(states) && cards.has(subject) && cards.has(target) };
   if (view === 'orbat') return { people: new Set(), about: ({ subject }) => cards.has(subject) };
   return { people: new Set(), about: ({ subject, target }) => cards.has(subject) && (target === null || cards.has(target) || !facts.scene.entities[target]) };
 }

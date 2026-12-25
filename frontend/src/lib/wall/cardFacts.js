@@ -211,8 +211,8 @@ export function sightRows(facts, id, proofs = []) {
 }
 
 /**
- * How a unit or a company ended, once it has: `{ words, target, statement, since }`, or null.
- * The words lead to the name of what it merged into when there is one.
+ * How a unit or a company ended, once it has: `{ words, target, statement, since, on }`, or null.
+ * The words lead to the name of what it merged into when there is one, `on` is the day in words.
  */
 export function endOf(facts, id, day) {
   const held = STATES.ended && heldAt(facts, 'ended', id, day);
@@ -220,8 +220,11 @@ export function endOf(facts, id, day) {
   const condition = facts.claims.get(held.statement)?.condition ?? null;
   const words = endWords({ condition, target: held.target, attrs: facts.scene.entities[id]?.attrs });
   // what it merged into may not be on the wall
-  if (held.target && !facts.scene.entities[held.target]) return { words: `${words} another`, target: null, statement: held.statement, since: held.since };
-  return { words, target: held.target, statement: held.statement, since: held.since };
+  const known = !held.target || Boolean(facts.scene.entities[held.target]);
+  return {
+    words: known ? words : `${words} another`, target: known ? held.target : null, statement: held.statement,
+    since: held.since, on: held.since === null ? '' : startWords(facts, held.since, [held.statement]),
+  };
 }
 /** "Merged into", "Destroyed", "Disbanded" for a unit, "Closed" for a company. */
 export function endWords({ condition = null, target = null, attrs = {} }) {
@@ -275,18 +278,22 @@ export function standsFor(facts, states, subject, day, value = null) {
 // -- its history -----------------------------------------------------------------------------
 
 /**
- * What changed for a thing, in order: `[{ key, day, from, to, states, way, other, value, nature,
- * statement }]`. Only dated lines: what always held is in its ties, and what was only seen once
- * is in `seenOf`. `from` is null for a tie of which only the end is known; its `day` is that end.
+ * What changed for a thing, in order: `[{ key, day, on, from, to, until, states, way, other, value,
+ * nature, statement }]`. Only dated lines: what always held is in its ties, and what was only seen
+ * once is in `seenOf`. `from` is null for a tie of which only the end is known; its `day` is that
+ * end. `on` and `until` are the two in words.
  */
 export function historyOfThing(facts, id) {
   const lines = [];
-  const add = (states, way, subject, part) => {
+  const add = (states, way, subject, part, next) => {
     const day = part.from ?? (part.statement ? part.to : null) ?? null;
     if (day === null || (way === 'in' && part.target !== id)) return;
     const value = STATES[states].target === 'value';
+    const said = [part.statement, next?.statement].filter(Boolean);
+    const until = (part.to ?? null) === null ? '' : endsWords(facts, part.to, said);
     lines.push({
       key: `${states}:${way}:${subject}:${part.statement ?? part.link}:${day}`, day, from: part.from, to: part.to ?? null, states, way,
+      on: part.from === null ? until : startWords(facts, day, said), until,
       other: way === 'in' ? subject : value ? null : part.target, value: value ? part.target : null, nature: value ? null : part.value ?? null,
       statement: part.statement ?? null, link: part.link ?? null,
       condition: part.statement ? facts.claims.get(part.statement)?.condition ?? null : null,
@@ -296,13 +303,15 @@ export function historyOfThing(facts, id) {
   const partsOf = (states, rule, subject) => {
     const several = (part) => !rule.one || (rule.several ?? '').split(' ').includes(part.value ?? '-');
     const dated = (facts.said.get(`${states} ${subject}`) ?? []).filter((entry) => entry.confidence !== -1 && several(entry));
-    return rule.one ? [...historyOf(facts, states, subject).filter((part) => !part.nothing), ...dated] : dated;
+    if (!rule.one) return dated.map((part) => [part]);
+    const through = historyOf(facts, states, subject);
+    return [...through.map((part, i) => [part, through[i + 1]]).filter(([part]) => !part.nothing), ...dated.map((part) => [part])];
   };
   for (const [states, rule] of Object.entries(STATES)) {
     if (states === 'equipped-with' || rule.moment) continue;
-    for (const part of partsOf(states, rule, id)) add(states, 'out', id, part);
+    for (const [part, next] of partsOf(states, rule, id)) add(states, 'out', id, part, next);
     if (rule.both) continue;
-    for (const subject of facers(facts, states, id)) for (const part of partsOf(states, rule, subject)) add(states, 'in', subject, part);
+    for (const subject of facers(facts, states, id)) for (const [part, next] of partsOf(states, rule, subject)) add(states, 'in', subject, part, next);
   }
   return lines.sort((a, b) => a.day - b.day || (a.to ?? Infinity) - (b.to ?? Infinity));
 }
@@ -353,6 +362,8 @@ export function sameLosses(facts, unit, type, condition, when) {
 /** The sources a tie cites, as the scene describes them; one since deleted is left out. */
 export const sourcesOf = (facts, tie) => (tie?.cites ?? []).map((id) => facts.scene.sources?.[id]).filter(Boolean);
 
+/** Whose hand a source comes from: who signs it, and for a witness, themselves. */
+export const byOf = (source) => source.by || (source.type === 'person' ? source.label : null);
 const hand = (name) => String(name ?? '').normalize('NFKC').trim().replace(/^@/, '').toLocaleLowerCase();
 
 /**
@@ -364,9 +375,9 @@ export function handsOf(sources) {
   const signed = new Map();
   let unsigned = 0;
   for (const source of sources) {
-    const key = hand(source.by);
+    const key = hand(byOf(source));
     if (!key) unsigned += 1;
-    else signed.set(key, { by: signed.get(key)?.by ?? source.by, count: (signed.get(key)?.count ?? 0) + 1 });
+    else signed.set(key, { by: signed.get(key)?.by ?? byOf(source), count: (signed.get(key)?.count ?? 0) + 1 });
   }
   return { count: sources.length, hands: signed.size, unsigned, shared: [...signed.values()].filter((row) => row.count > 1) };
 }
@@ -412,6 +423,39 @@ export function spanOf(raw) {
 }
 /** Whether a stored date says a month or a year and no day. */
 export const isCoarse = (raw) => /^\d{4}(-\d{2})?[~?%]?$/.test(String(raw ?? ''));
+
+/**
+ * The first day of a stored date, or its last with `ends`, as closely as the case knows it: "14 Mar
+ * 2026", but "Mar 2026" and "2012" where nobody said a day. `day` is that day as a number.
+ */
+export function dayWords(raw, day, { ends = false } = {}) {
+  const parts = String(raw ?? '').split('/');
+  const own = ends ? parts.at(-1) : parts[0];
+  return `${/[~?%]/.test(own) ? 'about ' : ''}${isCoarse(own) ? endWord(own) : dayText(day)}`;
+}
+const whenOf = (facts, id) => facts.claims.get(id)?.when ?? null;
+/** The day something began, in the words of whichever of these statements gives it. */
+export function startWords(facts, day, statements) {
+  const own = statements.map((id) => whenOf(facts, id)).find((when) => dayOf(when?.start) === day);
+  return own ? dayWords(own.raw, day) : dayText(day);
+}
+/** The day something stopped, the same way: what gave way to something else in 2012 held "until 2012". */
+function endsWords(facts, day, statements) {
+  const said = statements.map((id) => whenOf(facts, id));
+  const own = said.find((when) => dayOf(when?.end) === day);
+  if (own) return dayWords(own.raw, day, { ends: true });
+  const next = said.find((when) => dayOf(when?.start) === day + 1 && isCoarse(String(when.raw ?? '').split('/')[0]));
+  return next ? dayWords(next.raw, day) : dayText(day);
+}
+/** The days of a tie on its line: "since 2012", "Mar 2009 to 14 Mar 2026". */
+export function spanWords(when) {
+  const [from, to] = [dayOf(when?.start), dayOf(when?.end)];
+  if (from === null) return to === null ? '' : `until ${dayWords(when.raw, to, { ends: true })}`;
+  const first = dayWords(when.raw, from);
+  if (to === null) return `since ${first}`;
+  const last = dayWords(when.raw, to, { ends: true });
+  return first === last ? `${isCoarse(String(when.raw).split('/')[0]) ? 'in' : 'on'} ${first}` : `${first} to ${last}`;
+}
 
 /**
  * A stored date as a line reads it: "since 14 Mar 2026", "until 3 May 2026" when it only says it

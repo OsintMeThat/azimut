@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isoOf, readFacts } from './day.js';
-import { around, changesOf, marksOf, spanOf, stepsOf, ticksOf } from './days.js';
+import { around, changesOf, marksOf, shownIn, spanOf, stepsOf, ticksOf } from './days.js';
 import { day, orbatCase } from './orbat.fixture.js';
 
 const UNITS = {
@@ -28,6 +28,11 @@ describe('the changes of an order of battle', () => {
       ['2026-06-01', '1st Battalion is part of 12th Brigade'],
       ['2026-06-02', 'Radko Vescar no longer leads 41st Guards Brigade'],
     ]);
+  });
+
+  it('are of what the reading shows, each its own cards', () => {
+    expect([...shownIn(sample.facts, sample.spec, 'orbat')].sort()).toEqual(['army', 'b12', 'b41', 'n1']);
+    expect([...shownIn(sample.facts, { ...sample.spec, view: 'people' })]).toEqual([]);
   });
 
   it('are stepped through without the losses, unless there is nothing else', () => {

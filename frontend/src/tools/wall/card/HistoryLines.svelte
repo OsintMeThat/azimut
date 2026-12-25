@@ -1,6 +1,6 @@
 <script>
   /** What changed for a thing, as dated lines. A date pressed reads the wall at that day. */
-  import { dayText, historyOfThing, lineOf } from '../../../lib/wall/cardFacts.js';
+  import { historyOfThing, lineOf } from '../../../lib/wall/cardFacts.js';
 
   let { wall, id } = $props();
 
@@ -13,10 +13,10 @@
   {#each lines as line (line.key)}
     {@const said = lineOf(line, attrs)}
     <li class:on={standing(line)} class:ahead={line.day > wall.day}>
-      <button type="button" class="day" title="Read the wall at this day" onclick={() => wall.setDay(line.day)}>{dayText(line.day)}</button>
+      <button type="button" class="day" title="Read the wall at this day" onclick={() => wall.setDay(line.day)}>{line.on}</button>
       <button type="button" class="what" title={line.statement ? 'See how it is known' : 'Open it'} onclick={() => wall.pick(line.statement ? 'statement' : 'link', line.statement ?? line.link)}>
         <span>{said.lead}{#if said.other || said.name}{' '}<b dir="auto">{said.name ?? wall.nameOf(said.other)}</b>{/if}{#if said.after}, {said.after}{/if}</span>
-        {#if line.from === null}<small>until then</small>{:else if line.to !== null}<small>until {dayText(line.to)}</small>{/if}
+        {#if line.from === null}<small>until then</small>{:else if line.to !== null}<small>until {line.until}</small>{/if}
       </button>
     </li>
   {/each}

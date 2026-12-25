@@ -6,7 +6,7 @@
   import Icon from '../../../components/Icon.svelte';
   import { kitAt } from '../../../lib/wall/day.js';
   import { remove } from '../../../lib/wall/cardActs.js';
-  import { conditionWord, countsOf, dayText, many, sourcesOf, whenText } from '../../../lib/wall/cardFacts.js';
+  import { conditionWord, countsOf, many, sourcesOf, startWords, whenText } from '../../../lib/wall/cardFacts.js';
   import { toast } from '../../../lib/state.svelte.js';
   import Face from '../Face.svelte';
   import KitEdit from './KitEdit.svelte';
@@ -34,7 +34,7 @@
     if (row.seen === null) return losses(row).join(', ') || 'seen';
     const before = row.lost + row.damaged - row.since.lost - row.since.damaged;
     return [
-      `${row.seen} last seen${row.seenOn === null ? '' : ` ${dayText(row.seenOn)}`}`, ...losses(row.since, ' since'),
+      `${row.seen} last seen${row.seenOn === null ? '' : ` ${startWords(wall.facts, row.seenOn, row.statements)}`}`, ...losses(row.since, ' since'),
       before && `${before} ${row.damaged > row.since.damaged ? 'lost or damaged' : 'lost'} before`,
     ].filter(Boolean).join(', ');
   }

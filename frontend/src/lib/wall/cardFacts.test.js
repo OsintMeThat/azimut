@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
 import { dayOf, readFacts } from './day.js';
 import {
-  countsOf, dateText, endOf, endsOnly, handsText, historyOfThing, leadOf, lossWords, rowsOf, ruledOutOf, sameLosses, seenOf, sightRows, spanOf, spanText,
-  standsFor, tieOf, waitingOf, whenText,
+  countsOf, dateText, dayWords, endOf, endsOnly, handsText, historyOfThing, leadOf, lossWords, rowsOf, ruledOutOf, sameLosses, seenOf, sightRows, spanOf, spanText,
+  spanWords, standsFor, startWords, tieOf, waitingOf, whenText,
 } from './cardFacts.js';
 
 const facts = readFacts(fixture.scene);
@@ -97,6 +97,7 @@ describe('how a unit ended', () => {
     expect(endOf(facts, 'bn7', at('2026-05-22'))).toMatchObject({ words: 'Destroyed', target: null, statement: 's23' });
     expect(endOf(facts, 'bn8', at('2026-06-10'))).toMatchObject({ words: 'Merged into', target: 'bn5' });
     expect(endOf(facts, 'owlgate', at('2026-06-10'))).toMatchObject({ words: 'Closed' });
+    expect(endOf(facts, 'bn7', at('2026-05-22')).on).toBe('22 May 2026');
   });
 });
 
@@ -115,6 +116,14 @@ describe('its history', () => {
       'member-of out b41 1 Apr 2026 to 30 Apr 2026',
       'led-by in b41 1 Jul 2026 to 31 Jul 2026',
     ]);
+  });
+
+  it('says a day only where the case knows one', () => {
+    const claim = (id, joins, raw, start) => ({ id, states: 'led-by', about: 'bde', joins, at: null, value: null, when: { raw, start, end: null }, confidence: null, cites: [], contradicts: [], status: 'confirmed' });
+    const entities = Object.fromEntries([['bde', 'organization'], ['a', 'person'], ['b', 'person'], ['c', 'person']].map(([id, type]) => [id, { id, type, label: id, attrs: {}, status: 'confirmed' }]));
+    const led = readFacts({ entities, links: [], sources: {}, statements: [claim('s1', 'a', '2009', '2009-01-01'), claim('s2', 'b', '2012-03~', '2012-03-01'), claim('s3', 'c', '2014-05-06', '2014-05-06')] });
+    // the one before a month nobody knows the day of held until that month, and no further
+    expect(historyOfThing(led, 'bde').map((line) => [line.on, line.until])).toEqual([['2009', 'about Mar 2012'], ['about Mar 2012', '5 May 2014'], ['6 May 2014', '']]);
   });
 
   it('names a new name', () => {
@@ -176,9 +185,25 @@ describe('where it comes from', () => {
     expect(handsText(by('Tamsin', null))).toBe('2 sources, one with no author');
     expect(handsText(by('Tamsin'))).toBe('');
   });
+
+  it('counts a witness as their own hand', () => {
+    const rosa = { id: 'rosa', type: 'person', label: 'Rosa Kemper', by: null };
+    expect(handsText([rosa, ...by('Tamsin')])).toBe('2 different origins');
+    expect(handsText([rosa, ...by('rosa kemper')])).toBe('Both from Rosa Kemper, counted once');
+  });
 });
 
 describe('days in words', () => {
+  it('writes a year or a month as the case knows it, never as its first day', () => {
+    expect([dayWords('2012', at('2012-01-01')), dayWords('2012-03', at('2012-03-01')), dayWords('2012?', at('2012-01-01')), dayWords('2012-01-01', at('2012-01-01'))]).toEqual(['2012', 'Mar 2012', 'about 2012', '1 Jan 2012']);
+    expect(dayWords('2009/2012', at('2012-12-31'), { ends: true })).toBe('2012');
+    const span = (raw, start, end = null) => spanWords({ raw, start, end });
+    expect([span('2012', '2012-01-01'), span('2009/2012', '2009-01-01', '2012-12-31'), span('2012', '2012-01-01', '2012-12-31'), span('2012-03-04', '2012-03-04', '2012-03-04'), span('2012', null, '2012-12-31'), spanWords(null)])
+      .toEqual(['since 2012', '2009 to 2012', 'in 2012', 'on 4 Mar 2012', 'until 2012', '']);
+    // a day that comes from no date of these is that day
+    expect(startWords(facts, at('2026-03-14'), [])).toBe('14 Mar 2026');
+  });
+
   it('says since, until, between and some time in', () => {
     expect(dateText('2026-03-14')).toBe('since 14 Mar 2026');
     expect(dateText('2026-03')).toBe('since some time in Mar 2026');
