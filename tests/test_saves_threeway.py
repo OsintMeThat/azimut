@@ -142,6 +142,19 @@ def test_a_wall_keeps_what_each_pinned_on_it():
     assert people["free"][0]["text"] == "Her."
 
 
+def test_what_was_read_of_a_file_is_the_same_whoever_presses():
+    start = {"added_at": "10:00", "enrich_version": 1, "width": 40}
+    older = {**start, "thumbnail": "media/.thumbs/a.jpg"}
+    newer = {**start, "enrich_version": 2, "dhash": "0f"}
+    for mine, theirs in ((older, newer), (newer, older)):
+        said = records.sidecar(Meet(), start, mine, theirs, "")
+        assert said == {**older, **newer}, "a fact one side has stays, and a newer reading wins"
+    # one file both imported, a moment apart
+    early, late = {"added_at": "10:00", "title": "Quay"}, {"added_at": "10:02", "title": "Quay"}
+    one = records.sidecar(Meet(later="theirs", fused=True), {}, early, late, "")
+    assert one == records.sidecar(Meet(later="mine", fused=True), {}, late, early, "") == late
+
+
 # -- three states of a case, made by hand ------------------------------------------------------------
 
 
@@ -200,6 +213,19 @@ def test_one_folded_away_that_the_other_side_worked_on_is_asked_about(pier_too):
     kept = left("theirs")
     assert kept.entities["e_1"]["attrs"] == {"notes": "Two cranes."} and "e_1" not in kept.redirects
     assert ("e_2" in kept.entities) == pier_too
+
+
+@pytest.mark.parametrize("worked", [False, True])
+def test_one_folded_into_what_was_deleted_since_was_taken_away(worked):
+    """Folded into a new one, that one deleted then: nothing of it stands on that side."""
+    blobs = Blobs()
+    quay = ("e_1", "place", "Quay", {})
+    start = case_of(blobs, quay)
+    mine = case_of(blobs, redirects=[("e_1", "e_9")])
+    theirs = case_of(blobs, ("e_1", "place", "Quay", {"notes": "Two cranes."})) if worked else start
+    joined = comparing.join(start, mine, theirs, blobs, later="theirs")
+    assert [choice.name for choice in joined.choices] == (["Quay"] if worked else [])
+    assert not joined.side.redirects and bool(joined.side.entities) == worked
 
 
 # -- what a joining writes ---------------------------------------------------------------------------

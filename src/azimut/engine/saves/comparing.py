@@ -215,6 +215,8 @@ class _Joining:
             for old, row in side.redirects.items():
                 if old in side.entities or old not in other.entities or old not in self.start.entities:
                     continue
+                if row["new_id"] not in side.entities:
+                    continue  # deleted with what it was folded into
                 if self._row_changed(old, other) and self.answers.get(old) != by:
                     continue  # the other one worked on it: it is asked about, and stands until then
                 if (one := root(old)) != (two := root(row["new_id"])):

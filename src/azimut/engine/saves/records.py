@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from .. import layerediting, sheets, walls
 from .carrying import layer_document
 from .changes import SAID_OF_MEDIA
-from .threeway import Meet, Table, tables
+from .threeway import Meet, Table, same, tables
 
 #: What a record says of itself, which nobody is asked about.
 _ITSELF = frozenset({"updated_at", "created_at", "app_version", "version", "enriched_at"})
@@ -73,8 +73,9 @@ _LAYER = _quiet("index", "hidden", "period", "refresh", "title")
 
 def sidecar(meet: Meet, start: Any, mine: Any, theirs: Any, main: str) -> dict[str, Any]:
     """A media's sidecar. What Azimut read out of the file follows the file (``main``, the side it
-    was taken from); otherwise the fuller of the two stands."""
-    lead, other = (theirs, mine) if main == "theirs" else (mine, theirs)
+    was taken from). Read out of one same file, a fact only one side has stays, and of two the one
+    read since the start, or the later save's."""
+    lead, other = (theirs, mine) if (main or meet.later) == "theirs" else (mine, theirs)
     out = {}
     for key in dict.fromkeys([*lead, *other]):
         begun, here, there = (one.get(key) for one in (start, mine, theirs))
@@ -82,8 +83,12 @@ def sidecar(meet: Meet, start: Any, mine: Any, theirs: Any, main: str) -> dict[s
             found = meet.value(begun, here, there, key, quiet=lambda _: True)
         elif key in SAID_OF_MEDIA:
             found = meet.value(begun, here, there, key)
+        elif main or same(here, there):
+            found = lead.get(key)
+        elif here is None or there is None:
+            found = there if here is None else here
         else:
-            found = lead.get(key) if main or lead.get(key) is not None else other.get(key)
+            found = there if same(here, begun) else here if same(there, begun) else meet.quiet(here, there)
         if found is not None and (found != "" or key in mine or key in theirs):
             out[key] = found
     return out

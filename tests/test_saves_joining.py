@@ -527,6 +527,28 @@ def test_a_merge_on_one_side_is_followed_by_what_the_other_wrote(pair):
     alike(one.case, two.case)
 
 
+def test_what_was_folded_into_a_thing_in_the_trash_is_found_when_that_comes_back(pair):
+    """The Trash is this computer's own, with what a restore out of it needs."""
+    one, two = pair
+    twin, other = one.add("vessel", "Heron's hull"), one.add("vessel", "Marigold (2)")
+    one.save()
+    two.get()
+    one.call("POST", f"entities/{other}/merge", json={"other": twin})
+    one.drop(other)
+    two.add("place", "Pier")
+    one.save()
+    two.save()
+    assert not one.join()["choices"]
+    assert one.named("vessel") == ["Marigold"] and one.named("place") == ["Pier", "Quay"]
+    (group,) = (row["id"] for row in one.call("GET", "trash")["groups"])
+    one.call("POST", f"trash/{group}/restore")
+    assert one.call("POST", "entities/redirects", json={"ids": [twin]})["redirects"][twin]["id"] == other
+    sound(one.case)
+    one.save()
+    two.get()
+    alike(one.case, two.case)
+
+
 def test_two_relations_that_cannot_stand_together_are_a_question(pair):
     one, two = pair
     north, south = one.add("organization", "North"), one.add("organization", "South")

@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import itertools
 import random
+import sys
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 from azimut import layout
@@ -27,6 +30,26 @@ FOLDERS = ("North", "South", "North/Docks")
 KINDS = ("place", "vessel", "person", "organization", "bookmark", "account", "claim")
 VERBS = ("part-of", "located-at", "based-at", "associated-with", "owns", "member-of", "uses", "posted")
 LINES = ("Seen at dusk.", "Two masts.", "Not the same hull.", "A crane behind it.", "Checked twice.")
+
+
+class _Ticking(type(datetime)):  # type: ignore[misc]
+    def __instancecheck__(cls, one: Any) -> bool:
+        return isinstance(one, datetime)
+
+
+def ticking(monkeypatch) -> None:
+    """No two acts in one second, as between people: a fast machine would hide whatever depends on
+    which came first."""
+    ahead = itertools.count(1)
+
+    class Clock(datetime, metaclass=_Ticking):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=next(ahead))
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("azimut.") and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", Clock)
 
 
 class Hands:
@@ -320,7 +343,7 @@ class Hands:
 
 
 def held(case: Case, blobs: Blobs) -> Side:
-    """The case as it is now, as a joining reads it."""
+    """The case as it is now, with the redirects to what is in the Trash, which no save holds."""
     found = scan.files(case)
     for one in found.values():
         blobs.at(one.sha256, one.source)
@@ -395,7 +418,10 @@ def same_both_ways(start: Side, mine: Side, theirs: Side, blobs: Blobs, seed: An
     for name in ("entities", "links", "images", "pins", "views", "settings", "redirects"):
         assert getattr(one.side, name) == getattr(other.side, name), (seed, name)
     assert sorted(one.side.folders) == sorted(other.side.folders), seed
-    assert one.side.files() == other.side.files(), seed
+    here, there = one.side.files(), other.side.files()
+    apart = {path: (blobs.text(here.get(path)), blobs.text(there.get(path)))
+             for path in {*here, *there} if here.get(path) != there.get(path)}  # fmt: skip
+    assert not apart, (seed, apart)
 
 
 def bring_together(one: Analyst, two: Analyst, rng: random.Random, seed: Any) -> int:

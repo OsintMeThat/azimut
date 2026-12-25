@@ -11,7 +11,9 @@ import re
 from pathlib import PurePosixPath
 
 from azimut.engine import artifacts
-from azimut.engine.saves import link, saving
+from azimut.engine.saves import joining, link, saving
+from azimut.engine.saves.carrying import TITLED, Name, carried
+from azimut.engine.saves.sides import Blobs, Side, main_of
 
 import analysts
 import fullcase
@@ -73,3 +75,39 @@ def test_a_full_case_goes_round(client, tmp_path, monkeypatch):
         opened(who)
         whole(who.case)
         assert not saving.unsaved(who.case, link.read(who.case)), who.name
+
+
+def test_a_joining_follows_a_name_wherever_the_app_does(client, tmp_path):
+    """A joining says one state in the other's names without touching the case. Whatever a rename in the
+    app reaches, that has to reach too, or a new reference would hang after somebody else's rename."""
+    full = fullcase.build_full_case(client)
+    one, blobs = Analyst(client, full.case_id, "Kestrel"), Blobs()
+
+    def state(step: str) -> Side:
+        one.rests()
+        folder = tmp_path / step
+        folder.mkdir()
+        side = joining._read_here(one.case, folder, blobs).side
+        for held in side.files().values():
+            blobs.text(held)  # read now: the next rename moves it
+        return side
+
+    before = state("before")
+    asked = {row["type"]: ident for ident, row in before.entities.items() if main_of(row)}
+    for type_, ident in asked.items():
+        one.edit(ident, label=f"{type_} under a new name")
+    for path in (full.photo, full.social_picture):  # a file goes by its own route
+        one.call("PATCH", "media", json={"path": path, "title": f"{PurePosixPath(path).stem} under a new name"})
+    after = state("after")
+    names = {ident: Name(row["label"], main_of(row)) for ident, row in after.entities.items() if main_of(row)}
+    moved = {before.entities[one]["type"] for one, name in names.items() if name.main != main_of(before.entities[one])}
+    assert moved >= {"media", "note", "sheet", "wall", *TITLED}
+
+    def told(side: Side) -> dict[str, object]:
+        """Every file by what it says: a record's fields may be written in another order."""
+        said = {path: blobs.record(held) or blobs.text(held) or held.sha for path, held in side.files().items()}
+        return said | {name: getattr(side, name) for name in ("entities", "links", "images", "views", "settings")}
+
+    ours, theirs = told(carried(before, names, {}, blobs)), told(after)
+    assert ours.keys() == theirs.keys()
+    assert not [name for name in ours if ours[name] != theirs[name]]

@@ -15,15 +15,16 @@ from azimut.engine.saves import joining
 
 import analysts
 from analysts import alike, second
-from hands import Hands, bring_together, whole
+from hands import Hands, bring_together, ticking, whole
 
-#: More of them, or others, are run by hand: AZIMUT_SEEDS=40-90 pytest tests/test_saves_rounds.py -k seed
+#: More of them, or others, are run by hand: AZIMUT_SEEDS=40-90 pytest tests/test_saves_rounds.py -k whatever
 SEEDS = os.environ.get("AZIMUT_SEEDS", "1-4")
 
 
 @pytest.fixture(autouse=True)
 def on_two_computers(monkeypatch):
     analysts.apart(monkeypatch)
+    ticking(monkeypatch)
 
 
 def seeds() -> range:
