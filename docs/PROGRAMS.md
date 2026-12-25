@@ -306,6 +306,18 @@ What it can't tell: with three or four pairs a wrong place can predict well; the
 warnings say when the misses are large beside the gap between neighbouring things, or
 when exchanging two things does as well.
 
+## Cases saved online
+
+Sending a case away, and bringing one back, is the analyst's own press in Azimut. A program is
+refused with 403 whatever it asks: saving, looking in a place, listing, opening or following a
+case's saves, the password, and every route under `/api/saves/places`, `/place`, `/preferences` and `/github/`,
+reading included, since a drive's folder can carry the account's address. A plugin's panel is a
+program here too.
+
+It may read where a case stands: `GET /api/cases/{case_id}/online` answers what is left to save, the
+last save, and the place by its kind and name alone, and for a program never reaches the network.
+It may stop a run (`POST .../online/cancel`).
+
 ## Dated ties
 
 `dated-ties`. A claim may state one tie between two of the case's entities, from a day on:

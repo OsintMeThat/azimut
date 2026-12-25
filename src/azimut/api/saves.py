@@ -94,8 +94,9 @@ class Bring(BaseModel):
 
 @case_router.get("")
 def read_state(case_id: str, request: Request, opened: bool = False) -> dict[str, Any]:
-    said = status.state(get_case(case_id), opened=opened)
-    if said["place"] is not None and events.from_program(request.headers.keys()):
+    program = events.from_program(request.headers.keys())
+    said = status.state(get_case(case_id), opened=opened and not program)
+    if program and said["place"] is not None:
         # a drive's folder can be named after the analyst's account
         said["place"] = {"kind": said["place"]["kind"], "name": said["place"]["name"]}
     return said
@@ -151,7 +152,7 @@ def cancel(case_id: str) -> dict[str, Any]:
 PICTURED = 30
 
 
-@case_router.get("/history")
+@case_router.get("/history", dependencies=PRESS)
 def history(case_id: str) -> dict[str, Any]:
     """The saves of this case, the latest first, from its place."""
     case = get_case(case_id)

@@ -288,3 +288,15 @@ def test_a_program_chooses_nothing_and_learns_no_account(client, tmp_path):
     seen = outside.get(f"/api/cases/{case}/online")
     assert seen.status_code == 200 and "example.org" not in seen.text
     assert client.get(f"/api/cases/{case}/online").json()["place"]["path"] == str(folder)
+    assert outside.get(f"/api/cases/{case}/online/history").status_code == 403
+
+
+def test_a_program_reading_a_cases_state_asks_github_nothing(client, fake, monkeypatch):
+    from azimut.engine.saves import status
+
+    case = client.post("/api/cases", json={"name": "Saltmere"}).json()["id"]
+    heard = []
+    monkeypatch.setattr(status, "state", lambda case, *, opened=False, ask=False: heard.append(opened) or {"place": None})
+    TestClient(client.app, base_url="http://127.0.0.1").get(f"/api/cases/{case}/online?opened=true")
+    client.get(f"/api/cases/{case}/online?opened=true")
+    assert heard == [False, True]
