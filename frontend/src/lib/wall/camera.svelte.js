@@ -103,6 +103,13 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
     return out;
   }
 
+  /** The zoom a box is whole on screen at, clear of the panels. */
+  function zoomFor(box, over = covered()) {
+    const wide = Math.max(60, width - over.l - over.r - 2 * AIR);
+    const tall = Math.max(60, height - over.t - over.b - 2 * AIR);
+    return Math.min(wide / Math.max(1, box.w), tall / Math.max(1, box.h));
+  }
+
   /**
    * Bring a box whole on screen, never closer than `most` nor further than `least`: a box too
    * tall for it is then read from its top.
@@ -112,7 +119,7 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
     const over = insets ?? covered();
     const wide = Math.max(60, width - over.l - over.r - 2 * AIR);
     const tall = Math.max(60, height - over.t - over.b - 2 * AIR);
-    const scale = clamp(Math.min(wide / Math.max(1, box.w), tall / Math.max(1, box.h)), Math.max(min, least), Math.min(max, most));
+    const scale = clamp(zoomFor(box, over), Math.max(min, least), Math.min(max, most));
     const spare = (room, size) => (room - size * scale) / 2;
     go({
       k: scale,
@@ -228,7 +235,7 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
   }
 
   const ARROWS = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-  /** The keys of the canvas: + and -, the arrows. Answers whether it took the key. */
+  /** The keys of the canvas: = and -, the arrows. A reading that creates takes + first. Answers whether it took the key. */
   function key(event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
     const arrow = ARROWS[event.key];
@@ -290,7 +297,7 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
       go({ k: scale, x: width / 2 - place.x * scale, y: height / 2 - place.y * scale }, { now: true });
       return true;
     },
-    covered, fit, reveal, sees, zoomBy, panBy, wheel, drag, key, watch, stop,
+    covered, fit, reveal, sees, zoomFor, zoomBy, panBy, wheel, drag, key, watch, stop,
   };
 }
 

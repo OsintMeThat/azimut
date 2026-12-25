@@ -142,6 +142,8 @@ export function putOn(spec, layout) {
   add(orbat.roots, layout.roots.filter((id) => !orbat.loose.includes(id)));
   add(orbat.loose, layout.loose.filter((id) => !orbat.roots.includes(id)));
   add(family.roots, layout.family);
+  orbat.notes.push(...layout.pinned);
+  family.notes.push(...layout.beside);
   for (const key of ['sides', 'folds', 'order']) for (const [id, value] of Object.entries(layout[key])) orbat[key][id] ??= value;
 }
 

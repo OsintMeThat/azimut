@@ -22,3 +22,10 @@ export function hueOf(label) {
 const NOBODY_KNOWN = /^(?:unknown|unidentified|unnamed|somebody|someone|name unknown)\b/i;
 /** Whether somebody is there for having been seen, their name still to be found. */
 export const isUnknown = (entity) => entity?.type === 'person' && NOBODY_KNOWN.test(String(entity.label ?? '').trim());
+/** A name for the next one of them, told apart from those there already: "Unknown person 2". */
+export function unknownName(known) {
+  const names = new Set(known.map((entity) => entity.label));
+  let label = 'Unknown person';
+  for (let i = 2; names.has(label); i += 1) label = `Unknown person ${i}`;
+  return label;
+}

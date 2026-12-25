@@ -42,11 +42,11 @@ describe('the folding rule', () => {
   });
 
   it('folds the smallest levels first, and only as many as it takes', () => {
-    const some = plan({ room: { w: 1600, h: 360 } });
+    const some = plan({ room: { w: 1600, h: 404 } });
     expect(some.length).toBeGreaterThan(0);
     expect(some.length).toBeLessThan(4);
     expect(some.every((id) => id.startsWith('n'))).toBe(true);
-    expect(plan({ room: { w: 1600, h: 260 } })).toEqual(expect.arrayContaining(['n1', 'n2', 'n3', 'n4']));
+    expect(plan({ room: { w: 1600, h: 304 } })).toEqual(expect.arrayContaining(['n1', 'n2', 'n3', 'n4']));
   });
 
   it('takes the calmest of a level first: few losses, nothing new, nothing disputed', () => {
@@ -87,7 +87,7 @@ describe('the folding rule', () => {
   it('chooses the same whatever the day being read', () => {
     const { facts, spec } = orbatCase(UNITS, SAID, { people });
     const tree = readTree(facts);
-    const at = (on) => [...planOrbat({ tree, days: readDays(tree, spec, day(on)), lives: readLives(facts), spec, room: { w: 1600, h: 360 } }).folded];
+    const at = (on) => [...planOrbat({ tree, days: readDays(tree, spec, day(on)), lives: readLives(facts), spec, room: { w: 1600, h: 404 } }).folded];
     expect(at('2026-01-01')).toEqual(at('2026-09-24'));
   });
 

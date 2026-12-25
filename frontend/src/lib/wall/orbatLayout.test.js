@@ -34,17 +34,23 @@ function anyCase(seed) {
   }
   const said = [];
   for (let i = 0; i < count / 4; i++) said.push({ states: 'part-of', about: ids[roll(count)], joins: roll(6) ? ids[roll(count)] : null, when: `2026-0${1 + roll(9)}-1${roll(9)}` });
-  return orbatCase(units, said.filter((claim) => claim.about !== claim.joins), { orbat: { loose: ids.filter(() => roll(4) === 0) } });
+  const notes = Array.from({ length: roll(9) }, (_, i) => ({ id: `note${i}`, on: roll(4) ? ids[roll(count)] : null, text: 'Seen at the gate, twice. '.repeat(1 + roll(9)) }));
+  return orbatCase(units, said.filter((claim) => claim.about !== claim.joins), { orbat: { loose: ids.filter(() => roll(4) === 0), notes } });
 }
 
 describe('an order of battle laid out', () => {
-  it('never lays one card over another, nor a card out of its zone, whatever the tree and the day', () => {
+  it('never lays a card or a note over another, nor one out of its zone, whatever the tree and the day', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const sample = anyCase(seed);
       const draw = open(sample, { room: seed % 2 ? { w: 1200, h: 700 } : null });
       for (const on of ['2026-01-01', '2026-05-05', '2026-09-24']) {
-        const { cards, zones, forest } = draw(on);
-        expect(overlaps(cards.values()), `seed ${seed} on ${on}`).toEqual([]);
+        const { cards, zones, notes, forest, spare } = draw(on);
+        expect(overlaps([...cards.values(), ...notes]), `seed ${seed} on ${on}`).toEqual([]);
+        expect(overlaps([...zones, ...notes.filter((note) => !note.on), { id: 'spare', ...spare }]), `the ground of seed ${seed} on ${on}`).toEqual([]);
+        for (const note of notes.filter((one) => one.on)) {
+          const zone = zones.find((each) => each.id === (forest.nodes.get(note.on).depth ? cards.get(note.on).force ?? 'loose' : note.on));
+          expect(inside(note, zone), `seed ${seed}: ${note.id} in ${zone.id}`).toBe(true);
+        }
         expect(overlaps(zones), `zones of seed ${seed} on ${on}`).toEqual([]);
         for (const card of cards.values()) {
           expect(card.w).toBeGreaterThanOrEqual(CARD.least);
@@ -119,8 +125,40 @@ describe('an order of battle laid out', () => {
 
   it('gives a force with nothing in it a zone to be filled', () => {
     const { zones, box } = open(orbatCase({ army: [null] }))();
-    expect(zones).toMatchObject([{ id: 'army', empty: true }]);
-    expect(box.h).toBeGreaterThan(100);
+    const [{ foot, h }] = zones;
+    // its name, then the button that adds the first one
+    expect(foot).toBeGreaterThan(50);
+    expect(h - foot).toBeGreaterThan(40);
+    expect(box.h).toBe(h);
+  });
+
+  it('keeps the button of a force under its last unit, and room for the next force beside them', () => {
+    const { zones, cards, spare } = open(orbatCase(ARMY))();
+    for (const zone of zones) {
+      const own = [...cards.values()].filter((card) => card.force === zone.id);
+      expect(zone.y + zone.foot).toBeGreaterThan(Math.max(...own.map((card) => card.y + card.h)));
+      expect(zone.foot).toBeLessThan(zone.h);
+    }
+    expect(spare.x).toBeGreaterThan(Math.max(...zones.map((zone) => zone.x + zone.w)));
+  });
+
+  it('writes a note under its unit, at the head of its force, or under them all, and makes room for it', () => {
+    const plain = open(orbatCase(ARMY))();
+    const notes = [{ id: 'a', on: 'n1', text: 'Seen twice' }, { id: 'b', on: 'foe', text: 'Ask again' }, { id: 'c', on: null, text: 'To read' }];
+    const { cards, zones, notes: drawn, box } = open(orbatCase(ARMY, [], { orbat: { notes } }))();
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => drawn.find((note) => note.id === id));
+    const [n1, c1] = [cards.get('n1'), cards.get('c1')];
+    expect([a.x > n1.x, a.y >= n1.y + n1.h, a.y + a.h <= c1.y]).toEqual([true, true, true]);
+    expect(c1.y - plain.cards.get('c1').y).toBeGreaterThanOrEqual(a.h);
+    const foe = zones.find((zone) => zone.id === 'foe');
+    expect([b.y > foe.y, b.y + b.h <= cards.get('g1').y]).toEqual([true, true]);
+    expect(c.y).toBeGreaterThan(Math.max(...zones.map((zone) => zone.y + zone.h)));
+    expect(box.h).toBe(c.y + c.h);
+  });
+
+  it('leaves out the note of a unit folded away', () => {
+    const notes = [{ id: 'a', on: 'c1', text: 'Seen twice' }];
+    expect(open(orbatCase(ARMY, [], { orbat: { notes, folds: { n1: true } } }))().notes).toEqual([]);
   });
 
   it('moves nothing between two days but what changed and what it left or joined', () => {

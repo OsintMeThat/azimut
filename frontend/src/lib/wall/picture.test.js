@@ -133,6 +133,19 @@ describe('the wall as a picture', () => {
     expect(read.mock.calls.map(([src, { blurred }]) => [src.includes('radko'), blurred]).filter(([lead]) => lead)).toEqual([[true, false], [true, true]]);
   });
 
+  it('draws the crest of a force by its name, and the notes of the reading, hidden as any other', async () => {
+    const wall = wallAt('2016-01-01');
+    wall.state.spec.view = 'orbat';
+    wall.state.spec.orbat.notes = [{ id: 'o1', on: 'bde', text: 'Ask Ilen who led it' }];
+    const drawing = { ...DRAWING, zones: [{ id: 'bde', x: 0, y: 0, w: 320, h: 260, title: '41st Brigade', side: 'hostile', tint: null }], cards: [{ id: 'o1', kind: 'note', x: 16, y: 64, w: 220, h: 60, folded: false }], edges: [] };
+    read.mockClear();
+    const page = await wallPicture({ wall, drawing, read, known: new Map() });
+    expect(page.svg).toContain('Ask Ilen who led it');
+    expect(read.mock.calls.map(([src]) => src.includes('crest'))).toEqual([true]);
+    expect(page.svg.match(/<image/g)).toHaveLength(1);
+    expect((await wallPicture({ wall, drawing, read, known: new Map(), names: false, ask: answering(NAMES) })).svg).not.toContain('Ilen');
+  });
+
   it('covers a home in the name of who leads a unit, names shown', async () => {
     const wall = wallAt('2016-01-01');
     wall.state.spec.view = 'orbat';

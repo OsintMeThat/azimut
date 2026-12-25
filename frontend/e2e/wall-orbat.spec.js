@@ -31,10 +31,13 @@ async function install(page) {
   await page.goto('/#wall');
   return held;
 }
-/** Type names one after the other in the box that adds, and close it. */
-async function type(page, label, names) {
-  const field = page.getByRole('searchbox', { name: label });
+/** The box that creates, and its name: a wall has one open at a time. */
+const nameField = (page) => page.getByRole('textbox', { name: 'Name', exact: true });
+/** Type names one after the other in the box, which says where they go, and close it. */
+async function type(page, where, names) {
+  const field = nameField(page);
   await expect(field).toBeFocused();
+  await expect(page.locator('.make .where')).toContainText(where);
   for (const name of names) {
     await field.fill(name);
     await field.press('Enter');
@@ -43,12 +46,20 @@ async function type(page, label, names) {
   }
   if (await field.count()) await field.press('Escape');
 }
-/** The first force or the first person: the wall asks for it, with the hand already in the field. */
-async function begin(page, label, name) {
-  const field = page.getByRole('searchbox', { name: label });
-  await expect(field).toBeFocused();
-  await field.fill(name);
-  await field.press('Enter');
+/** The first force or the first person: an empty wall offers to create it. */
+async function begin(page, press, name) {
+  await page.getByRole('button', { name: press, exact: true }).click();
+  await expect(nameField(page)).toBeFocused();
+  await nameField(page).fill(name);
+  await nameField(page).press('Enter');
+}
+/** Press something and carry it onto another, by the middle of each. */
+async function carry(page, from, to) {
+  const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 - 60, b.y + b.height / 2, { steps: 6 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 });
 }
 const add = async (page, what, name) => {
   await card(page, name).hover();
@@ -64,11 +75,12 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   test.setTimeout(60_000);
   const held = await install(page);
   await page.getByRole('button', { name: /Order of battle/ }).click();
-  await begin(page, 'Add a unit', 'Orsenian Army');
-  await page.getByRole('button', { name: 'Add its first unit' }).click();
-  await type(page, 'Under Orsenian Army', ['41st Brigade', '12th Brigade']);
+  await begin(page, 'Create a force', 'Orsenian Army');
+  // what is typed next goes in it
+  await expect(page.getByText('Now its units.')).toBeVisible();
+  await type(page, 'Orsenian Army', ['41st Brigade', '12th Brigade']);
   await add(page, 'Add a unit under it', '41st Brigade');
-  await type(page, 'Under 41st Brigade', ['1st Battalion', '2nd Battalion']);
+  await type(page, '41st Brigade', ['1st Battalion', '2nd Battalion']);
   // the box shut, the keyboard is on the wall again
   await expect(page.locator('[data-card]:focus')).toContainText('41st Brigade');
   expect([...held.entities.values()].map((unit) => unit.attrs.echelon ?? null)).toEqual(['army', 'brigade', 'brigade', 'battalion', 'battalion']);
@@ -76,14 +88,13 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   // nothing is dated yet, so there is no day to read
   await expect(page.getByRole('slider', { name: 'Day', exact: true })).toHaveCount(0);
 
-  // carried onto the other brigade: it asks since when, and fills nothing in
-  const [from, to] = [await box(page, '2nd Battalion'), await box(page, '12th Brigade')];
-  await page.mouse.move(from.x + 80, from.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(to.x + 20, to.y + 30, { steps: 6 });
-  await page.mouse.move(to.x + 90, to.y + 40, { steps: 3 });
+  // carried onto the other brigade: it goes there at once, and is offered its date
+  await carry(page, card(page, '2nd Battalion'), card(page, '12th Brigade'));
   await expect(page.getByText('Under 12th Brigade')).toBeVisible();
   await page.mouse.up();
+  await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
+  expect(held.statements).toEqual([]);
+  await page.getByRole('button', { name: 'Since when?' }).click();
   const since = page.getByRole('dialog', { name: 'Since when' });
   await expect(since.getByLabel('Since when')).toHaveValue('');
   // the hand is already in the date: typed at once, a "/" is a "/" and not the wall's search
@@ -129,7 +140,7 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await expect(card(page, '1st Battalion')).toBeVisible();
 });
 
-test('names typed without a pause are each filed whole, in the first box and under a unit', async ({ page }) => {
+test('names typed without a pause are each filed whole: a force, then what is in it', async ({ page }) => {
   const held = await install(page);
   await page.route(`**/api/cases/${CASE_ID}/entities`, async (route) => {
     await new Promise((done) => setTimeout(done, 300));
@@ -143,28 +154,63 @@ test('names typed without a pause are each filed whole, in the first box and und
   };
   const labels = () => [...held.entities.values()].map((unit) => unit.label);
   await page.getByRole('button', { name: /Order of battle/ }).click();
-  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toBeFocused();
-  await typed(['Orsenian Army', 'Kolm Guard']);
-  await expect.poll(labels).toEqual(['Orsenian Army', 'Kolm Guard']);
-  // both are drawn, and the hand is still in the field for the next one
-  await typed(['Tarsk Corps']);
-  await expect.poll(labels).toEqual(['Orsenian Army', 'Kolm Guard', 'Tarsk Corps']);
-  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add its first unit' }).first().click();
-  const field = page.getByRole('searchbox', { name: 'Under Orsenian Army' });
-  await expect(field).toBeFocused();
-  await typed(['Alfa Company', 'Bravo Company', 'Charlie Company']);
-  await expect(field).toHaveValue('');
+  await page.getByRole('button', { name: 'Create a force' }).click();
+  await expect(nameField(page)).toBeFocused();
+  await typed(['Orsenian Army', 'Alfa Company', 'Bravo Company', 'Charlie Company']);
+  await expect(nameField(page)).toHaveValue('');
   await expect(card(page, 'Charlie Company')).toBeVisible();
-  expect(labels().slice(3)).toEqual(['Alfa Company', 'Bravo Company', 'Charlie Company']);
-  await expect(page.locator('[data-card]')).toHaveCount(3);
+  expect(labels()).toEqual(['Orsenian Army', 'Alfa Company', 'Bravo Company', 'Charlie Company']);
+  await expect.poll(() => held.links.filter((link) => link.type === 'part-of')).toHaveLength(3);
+  // another force has its own button
+  await page.getByRole('toolbar', { name: 'Put on the wall' }).getByRole('button', { name: 'Force' }).click();
+  await page.getByRole('radio', { name: 'Hostile' }).click();
+  await nameField(page).fill('Kolm Guard');
+  await nameField(page).press('Enter');
+  await expect(page.getByRole('region', { name: 'Kolm Guard' })).toBeVisible();
+  await expect.poll(() => [spec(held).orbat.roots.length, Object.values(spec(held).orbat.sides).at(-1)]).toEqual([2, 'hostile']);
+});
+
+test('the wall is made with the mouse: a unit from the bar, a note on it, and a crest dropped on its force', async ({ page }) => {
+  const held = await install(page);
+  await page.getByRole('button', { name: /Order of battle/ }).click();
+  await begin(page, 'Create a force', 'Orsenian Army');
+  await type(page, 'Orsenian Army', ['41st Brigade', '12th Brigade']);
+  const bar = page.getByRole('toolbar', { name: 'Put on the wall' });
+  await carry(page, bar.getByRole('button', { name: 'Unit' }), card(page, '12th Brigade'));
+  await expect(page.getByText('Under 12th Brigade')).toBeVisible();
+  await page.mouse.up();
+  await type(page, '12th Brigade', ['3rd Tank Battalion']);
+  expect([...held.entities.values()].at(-1).attrs).toMatchObject({ arm: 'armour', echelon: 'battalion' });
+
+  await carry(page, bar.getByRole('button', { name: 'Note' }), card(page, '3rd Tank Battalion'));
+  await expect(page.getByText('About 3rd Tank Battalion')).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.type('Seen twice at the bridge');
+  await page.mouse.click(1300, 420);
+  const note = page.getByRole('button', { name: 'Note: Seen twice at the bridge' });
+  await expect(note).toBeVisible();
+  const unit = [...held.entities.values()].at(-1).id;
+  await expect.poll(() => spec(held).orbat.notes.map(({ text, on }) => [text, on])).toEqual([['Seen twice at the bridge', unit]]);
+  // it takes its room: nothing is under it
+  const [paper, tank] = [await note.boundingBox(), await box(page, '3rd Tank Battalion')];
+  expect(paper.y).toBeGreaterThanOrEqual(tank.y + tank.height - 1);
+
+  const posted = page.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/images'));
+  await page.route(`**/api/cases/${CASE_ID}/entities/*/images**`, (route) => route.fulfill({ json: { images: route.request().method() === 'POST' ? [{ id: 'crest', primary: true }] : [] } }));
+  const head = await page.getByRole('region', { name: 'Orsenian Army' }).boundingBox();
+  await page.getByRole('application', { name: 'Order of battle' }).evaluate((wall, [x, y]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'eagle.png', { type: 'image/png' }));
+    for (const kind of ['dragover', 'drop']) wall.dispatchEvent(new DragEvent(kind, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }));
+  }, [head.x + 60, head.y + 20]);
+  expect((await posted).url()).toContain(spec(held).orbat.roots[0]);
 });
 
 test('a brigade pasted with its indents is shown as it is read, filed in one go and taken back in one', async ({ page }) => {
   const held = await install(page);
   await page.getByRole('button', { name: /Order of battle/ }).click();
-  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toBeFocused();
-  await page.getByRole('searchbox', { name: 'Add a unit' }).evaluate((field, text) => {
+  await page.getByRole('button', { name: 'Create a force' }).click();
+  await nameField(page).evaluate((field, text) => {
     const data = new DataTransfer();
     data.setData('text/plain', text);
     field.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: data }));
@@ -179,6 +225,8 @@ test('a brigade pasted with its indents is shown as it is read, filed in one go 
   expect(company.y).toBeGreaterThan(battalion.y);
   await expect.poll(() => held.links.filter((link) => link.type === 'part-of')).toHaveLength(4);
 
+  await page.keyboard.press('Escape');
+  await expect(nameField(page)).toHaveCount(0);
   await page.locator('[data-card]').first().focus();
   await page.keyboard.press('Control+z');
   await expect(page.getByText('Which force is this about?')).toBeVisible();
@@ -187,14 +235,14 @@ test('a brigade pasted with its indents is shown as it is read, filed in one go 
 test('a family of three generations is built from one name, and folded from the keyboard', async ({ page }) => {
   const held = await install(page);
   await page.getByRole('button', { name: /Family tree/ }).click();
-  await begin(page, 'Add somebody', 'Josse Falk');
+  await begin(page, 'Create a person', 'Josse Falk');
   await add(page, 'Add a partner', 'Josse Falk');
-  await type(page, 'A partner of Josse Falk', ['Hedda Falk']);
+  await type(page, 'Josse Falk', ['Hedda Falk']);
   await add(page, 'Add a child', 'Hedda Falk');
   await expect(page.getByRole('radio', { name: 'With Josse Falk' })).toBeChecked();
-  await type(page, 'A child of Hedda Falk', ['Edric Falk', 'Tilda Falk']);
+  await type(page, 'Hedda Falk', ['Edric Falk', 'Tilda Falk']);
   await add(page, 'Add a child', 'Edric Falk');
-  await type(page, 'A child of Edric Falk', ['Ilse Falk']);
+  await type(page, 'Edric Falk', ['Ilse Falk']);
 
   await expect.poll(async () => {
     const [josse, hedda, edric, tilda, ilse] = await Promise.all(['Josse', 'Hedda', 'Edric', 'Tilda', 'Ilse'].map(async (name) => Math.round((await box(page, `${name} Falk`)).y)));

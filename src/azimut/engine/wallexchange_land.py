@@ -448,6 +448,7 @@ def layout_of(landing: _Landing) -> dict[str, Any]:
         "place": list(dict.fromkeys(ids[ident] for ident in cards)), "groups": [], "free": [], "lines": [],
         "roots": list(dict.fromkeys(ids[ident] for ident in tops))[:MAX_ROOTS], "loose": [],
         "sides": {ids[ident]: side for ident, side in parcel.sides.items() if ident in ids}, "folds": {}, "order": {},
+        "pinned": [], "beside": [],
         "family": list(dict.fromkeys(ids[ident] for ident in families))[:MAX_ROOTS],
     }
 
@@ -490,6 +491,9 @@ def _their_layout(parcel: Parcel, ids: Mapping[str, str]) -> dict[str, Any]:
     def keyed(values: Mapping[str, Any], to: Callable[[Any], Any] = lambda value: value) -> dict[str, Any]:
         return {ids[ident]: to(value) for ident, value in values.items() if ident in ids}
 
+    def about(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**note, "id": f"n{uuid.uuid4().hex[:12]}", "on": ids.get(note["on"])} for note in notes if note["on"] is None or note["on"] in ids]
+
     return {
         "view": view_of(parcel), "day": parcel.spec["day"], "cards": keyed(people["cards"]), "place": [],
         "groups": [{**group, "id": f"g{uuid.uuid4().hex[:12]}", "of": only(group["of"])} for group in people["groups"] if only(group["of"])],
@@ -498,6 +502,7 @@ def _their_layout(parcel: Parcel, ids: Mapping[str, str]) -> dict[str, Any]:
                   for one in people["lines"] if one["from"] in held and one["to"] in held],
         "roots": only(orbat["roots"]), "loose": only(orbat["loose"]), "sides": keyed(orbat["sides"]), "folds": keyed(orbat["folds"]),
         "order": keyed(orbat["order"], only), "family": only(family["roots"]),
+        "pinned": about(orbat["notes"]), "beside": about(family["notes"]),
     }
 
 

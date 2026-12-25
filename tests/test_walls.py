@@ -85,6 +85,18 @@ def test_a_program_files_a_wall_with_no_place_for_its_cards(client, owner):
     assert save(client, owner, spec={"people": {"cards": {radko: {"x": 4}}}}).status_code == 422
 
 
+def test_notes_stand_on_the_two_drawn_readings_too(client, owner):
+    brigade = entity(client, owner, "organization", "12th Brigade")
+    spec = {"orbat": {"notes": [{"id": "n_1", "text": "Seen without its tanks", "on": brigade}, {"id": "n_2", "text": "Check the badge"}]},
+            "family": {"notes": [{"id": "n_3", "text": "Two weddings?"}]}}
+    assert save(client, owner, spec=spec).status_code == 200
+    kept = load(client, owner, "Front north").json()["spec"]
+    assert kept["orbat"]["notes"] == [{"id": "n_1", "text": "Seen without its tanks", "on": brigade}, {"id": "n_2", "text": "Check the badge", "on": None}]
+    assert kept["family"]["notes"] == [{"id": "n_3", "text": "Two weddings?", "on": None, "x": 0.0, "y": 0.0}]
+    assert save(client, owner, spec={"orbat": {"notes": [{"id": "n_1", "text": "x" * 2001}]}}).status_code == 422
+    assert save(client, owner, spec={"family": {"notes": [{"id": "n_1", "x": 1e9}]}}).status_code == 422
+
+
 def test_a_field_this_version_does_not_know_is_left_out_and_the_rest_is_kept(client, owner):
     saved = save(client, owner, spec={"view": "orbat", "later": 1, "people": {"cards": {"e_1": {"x": 1, "y": 2, "tilt": 3}}}})
     assert saved.status_code == 200, saved.text
@@ -248,7 +260,8 @@ def test_a_merged_card_is_followed_and_a_deleted_one_keeps_its_place(client, own
         "cards": {vescar: {"x": 5, "y": 6}, oren: {"x": 7, "y": 8}},
         "groups": [{"id": "g_1", "of": [vescar, oren]}],
         "lines": [{"id": "l_1", "from": vescar, "to": oren}],
-    }, "orbat": {"order": {vescar: [oren, vescar]}}, "family": {"roots": [vescar], "folds": {vescar: True}}})
+    }, "orbat": {"order": {vescar: [oren, vescar]}, "notes": [{"id": "n_1", "text": "Who feeds them?", "on": vescar}]},
+        "family": {"roots": [vescar], "folds": {vescar: True}, "notes": [{"id": "n_2", "text": "Ask the aunt", "on": oren, "x": 4, "y": 9}]}})
     merged = client.post(f"/api/cases/{owner}/entities/{radko}/merge", json={"other": vescar})
     assert merged.status_code == 200, merged.text
     client.delete(f"/api/cases/{owner}/entities/{oren}")
@@ -258,7 +271,8 @@ def test_a_merged_card_is_followed_and_a_deleted_one_keeps_its_place(client, own
     assert spec["people"]["groups"][0]["of"] == [radko, oren]
     assert (spec["people"]["lines"][0]["from"], spec["people"]["lines"][0]["to"]) == (radko, oren)
     assert spec["orbat"]["order"] == {radko: [oren, radko]}
-    assert spec["family"] == {"roots": [radko], "folds": {radko: True}}
+    assert spec["orbat"]["notes"] == [{"id": "n_1", "text": "Who feeds them?", "on": radko}]
+    assert spec["family"] == {"roots": [radko], "folds": {radko: True}, "notes": [{"id": "n_2", "text": "Ask the aunt", "on": oren, "x": 4.0, "y": 9.0}]}
 
 
 # -- its picture -------------------------------------------------------------------------

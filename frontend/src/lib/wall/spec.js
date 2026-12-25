@@ -52,8 +52,11 @@ export function emptySpec(view = 'people') {
       loose: [],
       /** The order of a parent's units where it was set by hand. */
       order: {},
+      /** Notes of this wall: `[{ id, text, on }]`, `on` the unit or the force one is about, null for one apart. */
+      notes: [],
     },
-    family: { roots: [], folds: {} },
+    /** Its notes too, `x` and `y` from the card one is `on`, or from the start of the tree. */
+    family: { roots: [], folds: {}, notes: [] },
     /** `level` 'less' | 'usual' | 'all', `past` false to leave out what ended, `sure` the confidences left out. */
     show: {},
     camera: {},
@@ -123,6 +126,7 @@ export function followed(spec, moved) {
     return out;
   };
   const { people, orbat, family } = spec;
+  const about = (notes) => (notes ?? []).map((note) => (note.on ? { ...note, on: now(note.on) } : note));
   return {
     ...spec,
     people: {
@@ -134,8 +138,8 @@ export function followed(spec, moved) {
     },
     orbat: {
       ...orbat, roots: list(orbat.roots), hidden: list(orbat.hidden), loose: list(orbat.loose),
-      sides: keyed(orbat.sides), folds: keyed(orbat.folds), order: keyed(orbat.order, list),
+      sides: keyed(orbat.sides), folds: keyed(orbat.folds), order: keyed(orbat.order, list), notes: about(orbat.notes),
     },
-    family: { ...family, roots: list(family.roots), folds: keyed(family.folds) },
+    family: { ...family, roots: list(family.roots), folds: keyed(family.folds), notes: about(family.notes) },
   };
 }

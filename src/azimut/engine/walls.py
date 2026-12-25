@@ -113,6 +113,21 @@ class Free(Placed):
     state: Literal["open", "leading", "dropped"] | None = None
 
 
+class Pinned(Kept):
+    """A note of the order of battle: beside the unit or the force it is about (`on`), or apart from them."""
+
+    id: Ident
+    text: str = Field(default="", max_length=MAX_WORDS)
+    on: Ident | None = None
+
+
+class Beside(Pinned):
+    """A note of the family tree, `x` and `y` from the card of who it is about, or from the tree's own start."""
+
+    x: At = 0.0
+    y: At = 0.0
+
+
 class Line(Kept):
     """A line that is only the wall's: 1 speaks for, -1 against, 0 neither."""
 
@@ -143,6 +158,7 @@ class Orbat(Kept):
     loose: list[Ident] = Field(default_factory=list, max_length=MAX_UNITS)
     #: A parent's units in the order they were set by hand.
     order: dict[Ident, list[Ident]] = Field(default_factory=dict, max_length=MAX_UNITS)
+    notes: list[Pinned] = Field(default_factory=list, max_length=MAX_FREE)
 
     @model_validator(mode="after")
     def _ordered(self) -> Orbat:
@@ -154,6 +170,7 @@ class Orbat(Kept):
 class Family(Kept):
     roots: list[Ident] = Field(default_factory=list, max_length=MAX_ROOTS)
     folds: dict[Ident, bool] = Field(default_factory=dict, max_length=MAX_UNITS)
+    notes: list[Beside] = Field(default_factory=list, max_length=MAX_FREE)
 
 
 def _small(value: Any, depth: int = 0) -> None:
@@ -257,6 +274,8 @@ def followed(case: Case, spec: dict[str, Any]) -> dict[str, Any]:
     ids = {*people["cards"], *orbat["roots"], *orbat["sides"], *orbat["folds"], *orbat["hidden"], *orbat["loose"],
            *orbat["order"], *family["roots"], *family["folds"]}
     ids |= {unit for units in orbat["order"].values() for unit in units}
+    pinned = [note for note in (*orbat["notes"], *family["notes"]) if note["on"]]
+    ids |= {note["on"] for note in pinned}
     moved = {old: row["id"] for old, row in case.entity_redirects(sorted(ids)).items()} if ids else {}
     if not moved:
         return full
@@ -265,6 +284,8 @@ def followed(case: Case, spec: dict[str, Any]) -> dict[str, Any]:
         group["of"] = _follow(group["of"], moved)
     for line in people["lines"]:
         line["from"], line["to"] = moved.get(line["from"], line["from"]), moved.get(line["to"], line["to"])
+    for note in pinned:
+        note["on"] = moved.get(note["on"], note["on"])
     for part, keys in ((orbat, ("sides", "folds", "order")), (family, ("folds",))):
         for key in keys:
             part[key] = _follow_keys(part[key], moved)

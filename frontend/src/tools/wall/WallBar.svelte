@@ -1,10 +1,10 @@
 <script>
   /**
-   * The bar over a wall: whose it is, how it is read, what to find or add, what was last done,
-   * what is shown, and what leaves it.
+   * The bars over a wall: whose it is, how it is read, what to find, what was last done, what is
+   * shown and what leaves it; under it, what can be put on the wall (`make/MakeBar`).
    *
-   * What a reading alone can do comes from its canvas (`{ takes, add, tools, levels, past, shows, legend,
-   * more, zoom }`),
+   * What a reading alone can do comes from its canvas (`{ takes, add, makes, tools, levels, past, shows,
+   * legend, more, zoom }`),
    * so a button is here only while something answers it. The zoom stands apart at the foot, where
    * a map has it. The panels are cards over the wall: the ground between them is still the wall's.
    */
@@ -16,6 +16,7 @@
   import { holdsKeys } from '../../lib/wall/keys.js';
   import { rowReadings, VIEWS } from '../../lib/wall/spec.js';
   import WallGaps from './card/WallGaps.svelte';
+  import MakeBar from './make/MakeBar.svelte';
   import { copyWall } from './people/copyWall.js';
   import FindBox from './people/FindBox.svelte';
 
@@ -35,7 +36,7 @@
   const failed = $derived(wall.saving.status === 'error');
 
   let finder = $state();
-  export const find = (rest = null) => finder?.focus(rest);
+  export const find = () => finder?.focus();
 
   const say = (error) => toast(error.message, 'danger');
   const doing = (go) => Promise.resolve().then(go).catch(say);
@@ -59,7 +60,7 @@
     void doing(act);
   };
 
-  // -- find or add -------------------------------------------------------------------------
+  // -- find --------------------------------------------------------------------------------
 
   /** The entities drawn by this reading now. */
   function here() {
@@ -71,17 +72,14 @@
     if (row.kind === 'here') {
       wall.pick('entity', row.entity.id);
       canvas?.reveal(row.entity.id);
+    } else if (row.kind === 'new') {
+      canvas?.create(row.label);
     } else if (row.kind === 'many' && canvas?.list) {
       await canvas.list(row.lines);
     } else if (canvas?.place) {
       await canvas.place(row);
-    } else if (row.kind === 'case') {
-      await canvas?.add(row.entity.id);
     } else {
-      const names = row.kind === 'many' ? row.lines.map(({ type, label, attrs }) => ({ type, label, attrs })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
-      await wall.together(names.length > 1 ? `Added ${names.length} cards` : `Added ${names[0].label}`, async (wall) => {
-        for (const one of names) await canvas?.add((await wall.addEntity(one)).id, { on: wall });
-      });
+      await canvas?.add(row.entity.id);
     }
   }
 
@@ -102,7 +100,8 @@
   });
 </script>
 
-<div class="bar" data-over="top" bind:clientHeight={height} data-guide="wall.bar">
+<div class="bars" data-over="top" bind:clientHeight={height}>
+<div class="bar" data-guide="wall.bar">
   <div class="panel whose">
     <BackButton label="Walls" title="Back to the walls of this case" onclick={onhome} />
     <span class="rule"></span>
@@ -164,11 +163,13 @@
     <button type="button" class="act wide" title="Hand the wall over, or bring one in" onclick={onshare} data-guide="wall.share"><Icon name="external" size={14} /><span>Share</span></button>
   </div>
 </div>
+{#if canvas?.makes?.length}<MakeBar {canvas} />{/if}
+</div>
 
 {#if canvas?.zoom}
   <div class="panel zoom" role="group" aria-label="Zoom">
-    <button type="button" class="act" title="Zoom in (+)" aria-label="Zoom in" onclick={() => canvas.zoom(1.25)}><Icon name="plus" size={15} /></button>
-    <button type="button" class="act" title="Zoom out (-)" aria-label="Zoom out" onclick={() => canvas.zoom(0.8)}><Icon name="minus" size={15} /></button>
+    <button type="button" class="act" title="Zoom in (=)" aria-label="Zoom in" onclick={() => canvas.zoom(1.25)}><Icon name="zoomIn" size={16} /></button>
+    <button type="button" class="act" title="Zoom out (-)" aria-label="Zoom out" onclick={() => canvas.zoom(0.8)}><Icon name="zoomOut" size={16} /></button>
     <button type="button" class="act" title="See the whole wall (0)" aria-label="See the whole wall" onclick={() => canvas.fit()}><Icon name="maximize" size={14} /></button>
   </div>
 {/if}
@@ -271,12 +272,18 @@
     color: var(--text-3);
     font-size: 11px;
   }
-  .bar {
+  .bars {
     position: absolute;
     z-index: 30;
     top: 12px;
     right: 12px;
     left: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    pointer-events: none;
+  }
+  .bar {
     display: flex;
     align-items: center;
     gap: 8px;

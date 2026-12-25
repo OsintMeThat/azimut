@@ -5,7 +5,7 @@
    * A wall read on a past day offers that day; on today the field stays empty, with the likely
    * days a press away, since a day filled in goes unread. A mistake corrects the tie itself, which
    * keeps the dates and the sources it had. The keyboard is in the date as the box opens: a day
-   * typed and Enter move the unit.
+   * typed and Enter move the unit. One moved already is only given its date (`later`).
    */
   import { onMount } from 'svelte';
   import DateField from '../../../components/DateField.svelte';
@@ -22,6 +22,8 @@
     dated = false,
     /** Whether the tie it leaves is on this wall, and can be corrected from it. */
     here = true,
+    /** It stands there already, with no date: this says since when. */
+    later = false,
     /** Whether a date was typed and not used yet. */
     dirty = $bindable(false),
     onmove,
@@ -35,7 +37,7 @@
   let busy = $state(false);
   let error = $state('');
   const readable = $derived(!when || validateTemporalValue(when).valid);
-  const needed = $derived(Boolean(from) || dated || !to);
+  const needed = $derived(Boolean(from) || dated || !to || later);
 
   /** An Enter meant for the box before this one files nothing here, on a day nobody has read. */
   let read = false;
@@ -63,7 +65,7 @@
   async function move(how) {
     if (busy) return;
     if (!how.mistake && !how.when && needed) {
-      error = from ? `Say since when${here ? `, or that it was never under ${from}` : ''}.` : 'Say since when: the case dates where it stood before.';
+      error = later ? 'Say since when.' : from ? `Say since when${here ? `, or that it was never under ${from}` : ''}.` : 'Say since when: the case dates where it stood before.';
       return;
     }
     busy = true;
@@ -83,13 +85,13 @@
   <p>
     {#if to}<b dir="auto">{unit}</b> under <b dir="auto">{to}</b>{:else}<b dir="auto">{unit}</b> leaves <b dir="auto">{from}</b>{/if}
   </p>
-  {#if from && !here}<p class="now">The case has it under <bdi>{from}</bdi>.</p>{/if}
+  {#if from && !here && !later}<p class="now">The case has it under <bdi>{from}</bdi>.</p>{/if}
   <div class="since"><span>Since</span><DateField value={when} calendar reading={false} label="Since when" placeholder={needed ? 'dd/mm/yyyy' : 'not known'} onchange={(next) => { when = next; dirty = Boolean(next); error = ''; }} /></div>
   <LikelyDays {wall} value={when} onpick={(day) => { when = day; error = ''; }} />
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
-    <button type="button" class="btn btn-sm btn-primary" disabled={busy || !readable} onclick={() => move({ when: when || null })}>{to ? 'Move it' : 'Take it out'}</button>
-    {#if from && here}<button type="button" class="btn btn-sm" disabled={busy} title="Corrects the tie, with no date. It keeps its sources" onclick={() => move({ mistake: true })}>It was never under {from}</button>{/if}
+    <button type="button" class="btn btn-sm btn-primary" disabled={busy || !readable} onclick={() => move({ when: when || null })}>{later ? 'Set the date' : to ? 'Move it' : 'Take it out'}</button>
+    {#if from && here && !later}<button type="button" class="btn btn-sm" disabled={busy} title="Corrects the tie, with no date. It keeps its sources" onclick={() => move({ mistake: true })}>It was never under {from}</button>{/if}
     {#if onanother}<button type="button" class="btn btn-sm" disabled={busy} title="It has the same name and is not the same unit" onclick={other}>Another {unit}</button>{/if}
   </div>
 </div>

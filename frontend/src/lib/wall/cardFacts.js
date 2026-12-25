@@ -253,12 +253,14 @@ export function waitingOf(facts, id) {
 /** Whose side a unit is on that day, as this wall says it of the force it stands under. */
 export function sideOf(facts, spec, id, day) {
   const { sides = {} } = spec?.orbat ?? {};
+  return sides[commandsOf(facts, id, day).find((unit) => sides[unit])] ?? 'unknown';
+}
+
+/** A unit and every command over it that day, the nearest first. */
+export function commandsOf(facts, id, day) {
   const seen = new Set();
-  for (let unit = id; unit && !seen.has(unit); unit = heldAt(facts, 'part-of', unit, day)?.target) {
-    if (sides[unit]) return sides[unit];
-    seen.add(unit);
-  }
-  return 'unknown';
+  for (let unit = id; unit && !seen.has(unit); unit = heldAt(facts, 'part-of', unit, day)?.target) seen.add(unit);
+  return [...seen];
 }
 
 /**

@@ -6,7 +6,7 @@
  *     - 1st Battalion                or the lines of a drawn tree ("└── "), whichever the list
  *       - A Company                  came with
  *
- * The first box of a wall, Find or add and Bring in all read a list here, so one paste is the
+ * The box that creates, the field that finds and Bring in all read a list here, so one paste is the
  * same units whichever door it came through.
  */
 import { fold, readArm, readEchelon } from './echelon.js';

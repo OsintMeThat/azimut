@@ -35,20 +35,30 @@ test('a newcomer adds two people, ties them, dates the tie, takes it back, and f
   await openWalls(page);
   await page.getByRole('button', { name: /People and links/ }).click();
 
-  // the first card: the field is already waiting
-  const field = page.getByRole('combobox', { name: 'Name of the first card' });
-  await expect(field).toBeFocused();
-  await field.fill('Radko Vescar');
-  await field.press('Enter');
+  // an empty wall says how it starts, and the field of the box has the keyboard
+  await page.getByRole('button', { name: 'Create a person' }).click();
+  const box = page.getByRole('dialog', { name: 'New person' });
+  await expect(box.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.type('Radko Vescar');
+  await page.keyboard.press('Enter');
   await expect(card(page, 'Radko Vescar')).toBeVisible();
+  await expect(box).toHaveCount(0);
 
-  // the hand is in the field of the bar already: the next name is typed at once
-  const finder = page.getByRole('combobox', { name: 'Find or add on the wall' });
-  await expect(finder).toBeFocused();
+  // the next one is dragged out of the bar, onto the ground
+  const person = await middle(page.getByRole('toolbar', { name: 'Put on the wall' }).getByRole('button', { name: 'Person' }));
+  await page.mouse.move(person.x, person.y);
+  await page.mouse.down();
+  await page.mouse.move(400, 300, { steps: 4 });
+  await page.mouse.move(980, 560, { steps: 4 });
+  await expect(page.getByRole('status').filter({ hasText: 'New person' })).toContainText('Here');
+  await page.mouse.up();
+  await expect(box.getByRole('textbox', { name: 'Name' })).toBeFocused();
   await page.keyboard.type('Ilen Vescar');
   await page.keyboard.press('Enter');
   await expect(card(page, 'Ilen Vescar')).toBeVisible();
-  await finder.press('Escape');
+  const put = await middle(card(page, 'Ilen Vescar'));
+  expect(Math.hypot(put.x - 980, put.y - 560)).toBeLessThan(60);
+  expect(held.links).toHaveLength(0);
 
   // how they are tied, and since when
   await pull(page, card(page, 'Radko Vescar'), await middle(card(page, 'Ilen Vescar')));
@@ -86,6 +96,39 @@ const spec = (cards, more = {}) => ({
   view: 'people', day: null, people: { cards, groups: [], free: [], lines: [], hidden: [], ...more }, orbat: { roots: [], sides: {}, folds: {}, hidden: [], loose: [], order: {} }, family: { roots: [], folds: {} }, show: {}, camera: {},
 });
 
+test('a new card is tied to the one picked as it is created, by the keyboard too', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 }, per_b001: { x: 520, y: 0 } }) }] });
+  await openWalls(page);
+  await page.getByRole('button', { name: 'Open North' }).click();
+  await card(page, 'Ilse Corvane').click();
+  await page.keyboard.press('+');
+  const box = page.getByRole('dialog', { name: 'New person' });
+  await expect(box.locator('.target')).toHaveText(/Ilse Corvane/);
+  await page.keyboard.type('Oren Falk');
+  await box.getByRole('button', { name: 'works with' }).click();
+  await box.getByRole('button', { name: /^Create/ }).click();
+  await expect(page.getByRole('button', { name: /^(Oren Falk works with Ilse Corvane|Ilse Corvane works with Oren Falk)$/ })).toBeVisible();
+  await expect.poll(() => held.links.map((link) => link.type)).toEqual(['associated-with']);
+
+  // a click on another card, and the next one is tied to that one
+  await page.getByRole('toolbar', { name: 'Put on the wall' }).getByRole('button', { name: 'Organization' }).click();
+  const firm = page.getByRole('dialog', { name: 'New organization' });
+  await expect(firm.locator('.target')).toHaveText(/Oren Falk/);
+  await card(page, 'Hedda Corvane').click();
+  await expect(firm.locator('.target')).toHaveText(/Hedda Corvane/);
+  await page.keyboard.type('Halven Freight');
+  await page.keyboard.press('Enter');
+  await expect(card(page, 'Halven Freight')).toBeVisible();
+  await expect.poll(() => held.links).toHaveLength(2);
+  expect([held.links[1].from, held.links[1].to]).toContain('per_b001');
+
+  // one step each
+  await page.keyboard.press('Control+z');
+  await expect(card(page, 'Halven Freight')).toHaveCount(0);
+  await expect.poll(() => held.links).toHaveLength(1);
+});
+
 test('a tie let go on the ground asks who stands there, and a card off the wall stays in the case', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   const held = await installWallFixture(page, { entities: PEOPLE, walls: [{ name: 'North', spec: spec({ per_a001: { x: 0, y: 0 } }) }] });
@@ -93,26 +136,24 @@ test('a tie let go on the ground asks who stands there, and a card off the wall 
   await page.getByRole('button', { name: 'Open North' }).click();
   const ilse = card(page, 'Ilse Corvane');
   await expect(ilse).toBeVisible();
-  // the field of the bar has the keyboard, as after a name was added
+  // the field of the bar has the keyboard, as while something is looked for
   await page.keyboard.press('/');
-  await expect(page.getByRole('combobox', { name: 'Find or add on the wall' })).toBeFocused();
+  await expect(page.getByRole('combobox', { name: 'Find on the wall and in the case' })).toBeFocused();
   const at = await middle(ilse);
   await pull(page, ilse, { x: at.x + 330, y: at.y + 40 });
 
   // the keyboard is in it, wherever it was, and the case holds her already: she is offered before a new one
-  const who = page.getByRole('combobox', { name: 'Name of the card' });
-  await expect(who).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'New person' }).getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.getByRole('toolbar', { name: 'Put on the wall' }).getByRole('button', { name: 'Organization' }).click();
+  const firm = page.getByRole('dialog', { name: 'New organization' });
   await page.keyboard.type('quill');
-  await expect(page.getByRole('option').first()).toContainText('Quillmere Archive');
-  await who.press('Enter');
-  // nothing is chosen yet: a second Enter files nothing
-  await expect(page.getByRole('option', { name: 'is a member of' })).toBeVisible();
-  await page.keyboard.press('Enter');
-  await expect.poll(() => held.links).toHaveLength(0);
-  await page.getByRole('option', { name: 'is a member of' }).click();
+  await firm.getByRole('button', { name: 'has member' }).click();
+  await firm.getByRole('button', { name: /Quillmere Archive/ }).click();
   await expect(page.getByRole('button', { name: 'Ilse Corvane member of Quillmere Archive' })).toBeVisible();
   await expect.poll(() => held.links.map((link) => [link.type, link.from, link.to])).toEqual([['member-of', 'per_a001', 'org_c001']]);
 
+  // it is picked, clear of the panel that says who it is
+  await expect(card(page, 'Quillmere Archive')).toBeFocused();
   await card(page, 'Quillmere Archive').click();
   await page.keyboard.press('Delete');
   await expect(card(page, 'Quillmere Archive')).toHaveCount(0);
@@ -214,7 +255,7 @@ test('a wall opens where its names can be read, and one with nothing on it is no
   await page.getByRole('button', { name: 'Walls', exact: true }).click();
   for (let i = 0; i < 2; i += 1) {
     await page.getByRole('button', { name: /People and links/ }).first().click();
-    await expect(page.getByRole('combobox', { name: 'Name of the first card' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Create a person' })).toBeVisible();
     await page.getByRole('button', { name: 'Walls', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Start a wall' })).toBeVisible();
   }
@@ -232,7 +273,7 @@ test('leaving a wall loses no words, and a list being added stops there, says so
   await expect(card(page, 'Ilse Corvane')).toBeVisible();
 
   // the note is written in while the wall is looked at elsewhere, then the wall is left
-  await page.getByRole('button', { name: 'Write a note' }).click();
+  await page.getByRole('toolbar', { name: 'Put on the wall' }).getByRole('button', { name: 'Note' }).click();
   const words = page.getByRole('textbox', { name: 'The note' });
   await words.pressSequentially('Who paid');
   await page.mouse.move(900, 500);
@@ -252,7 +293,7 @@ test('leaving a wall loses no words, and a list being added stops there, says so
     if (route.request().method() === 'POST' && (asked += 1) === 2) await second;
     return route.fallback();
   });
-  const field = page.getByRole('combobox', { name: 'Find or add on the wall' });
+  const field = page.getByRole('combobox', { name: 'Find on the wall and in the case' });
   await field.click();
   await field.evaluate((node) => {
     const data = new DataTransfer();

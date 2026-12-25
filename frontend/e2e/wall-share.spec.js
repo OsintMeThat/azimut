@@ -75,7 +75,7 @@ async function install(page) {
     held.links.push({ id: 'lnk_oona', type: 'partner-of', from: 'per_oona', to: 'per_radko', confidence: null, nature: 'married', status: 'confirmed', by: 'wall-import' });
     return route.fulfill({ json: {
       source: 'pub_south', receipt: { made: ['per_oona'], links: ['lnk_oona'], fields: {}, rated: {}, images: [] }, counts: { things: 1, facts: 1, matched: 1 }, skipped: [],
-      layout: { view: 'people', day: null, cards: { per_oona: at(0, 0) }, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [] },
+      layout: { view: 'people', day: null, cards: { per_oona: at(0, 0) }, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [], pinned: [], beside: [] },
     } });
   });
   await page.route(`${walls}/bring/undo`, async (route) => {

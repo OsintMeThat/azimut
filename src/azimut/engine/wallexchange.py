@@ -499,13 +499,16 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
     held = parcel.things
     people, orbat, family = spec["people"], spec["orbat"], spec["family"]
     free, lines, groups = people["free"], people["lines"], people["groups"]
+    pinned, beside = orbat["notes"], family["notes"]
     if keep.notes:
-        parcel.left["notes on the wall"] += len(free) + len(lines)
-        free, lines = [], []
+        parcel.left["notes on the wall"] += len(free) + len(lines) + len(pinned) + len(beside)
+        free, lines, pinned, beside = [], [], [], []
         # who is framed together is the layout; what the analyst calls them is a note
         parcel.left["names of groups"] += sum(bool(group["name"]) for group in groups)
         groups = [{**group, "name": ""} for group in groups]
     free = [card for card in free if home.words(card["text"]) or not card["text"]]
+    # one about somebody who stays behind says who they are by its words: it stays with them
+    pinned, beside = ([note for note in notes if home.words(note["text"]) and note["on"] in (None, *held)] for notes in (pinned, beside))
     lines = [{**one, "text": home.words(one["text"])} for one in lines]
     ends = {*held, *(card["id"] for card in free)}
 
@@ -529,8 +532,9 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
             "sides": {ident: side for ident, side in orbat["sides"].items() if ident in held},
             "folds": {ident: fold for ident, fold in orbat["folds"].items() if ident in held},
             "order": {ident: only(units) for ident, units in orbat["order"].items() if ident in held},
+            "notes": pinned,
         },
-        "family": {"roots": only(family["roots"]), "folds": {ident: fold for ident, fold in family["folds"].items() if ident in held}},
+        "family": {"roots": only(family["roots"]), "folds": {ident: fold for ident, fold in family["folds"].items() if ident in held}, "notes": beside},
         "camera": {},
     }
 
@@ -560,7 +564,8 @@ def inside(parcel: Parcel) -> list[dict[str, Any]]:
     row("picture", "pictures", [], len(parcel.pictures))
     if parcel.spec:
         people = parcel.spec["people"]
-        row("note on the wall", "notes on the wall", [card["text"] for card in people["free"]])
+        notes = (*people["free"], *parcel.spec["orbat"]["notes"], *parcel.spec["family"]["notes"])
+        row("note on the wall", "notes on the wall", [note["text"] for note in notes])
         row("line drawn on the wall", "lines drawn on the wall", [one["text"] for one in people["lines"] if one["text"]], len(people["lines"]))
         row("group of cards", "groups of cards", [group["name"] for group in people["groups"] if group["name"]], len(people["groups"]))
     return rows

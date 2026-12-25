@@ -20,8 +20,9 @@ const answer = async (method, path, body) => {
   if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
   if (path.includes('relation-types')) return RELATIONS;
   if (path.includes('statement-types')) return STATEMENTS;
-  if (path.endsWith('entity-types')) return ['person', 'organization', 'vehicle', 'account', 'phone', 'place'].map((type) => ({ type, label: type, mergeable: true, retypable: type !== 'place', fields: [] }));
+  if (path.endsWith('entity-types')) return ['person', 'organization', 'vehicle', 'account', 'phone', 'place'].map((type) => ({ type, label: type, mergeable: true, retypable: type !== 'place', image_gallery: type === 'person', fields: [] }));
   if (path.includes('-types')) return [];
+  if (path.includes('/images')) return { images: [] };
   if (path.includes('/merge-preview')) return { fields: { kept: {}, added: {}, conflicts: [] }, links: { moved: 0, twins: 0, loops: 0 }, images: {}, pins: {}, views: [], sheets: 0, notes: 0 };
   if (path.endsWith('/catalog/summary')) return { by_type: Object.values(held.entities).reduce((all, one) => ({ ...all, [one.type]: (all[one.type] ?? 0) + 1 }), {}) };
   if (path.includes('/catalog/entities')) return { items: Object.values(held.entities) };
@@ -113,7 +114,7 @@ describe('the People wall', () => {
     await show();
     expect(document.body.textContent).toContain('Who is this wall about?');
     expect(document.body.textContent).toContain('Lay out the 2 people and units of the case');
-    expect(document.querySelector('input[role="combobox"]')).toBeTruthy();
+    expect(document.querySelector('.begin input')).toBe(null);
   });
 
   it('counts the case again once an undo is done with it', async () => {
@@ -339,6 +340,10 @@ const type = async (field, text) => {
   await new Promise((done) => setTimeout(done, 200));
   await settle();
 };
+const nameField = () => document.querySelector('[role="dialog"] input[aria-label="Name"]');
+/** Whom the open box ties its card to. */
+const tiedTo = () => document.querySelector('[role="dialog"] .target b')?.textContent ?? null;
+const button = (name) => [...document.querySelectorAll('button')].find((one) => one.textContent.trim().startsWith(name));
 const at = (target, kind, x, y, more = {}) => target.dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...more }));
 /** Pull the dot of a card to a point of the window. */
 async function pullTo(name, x, y) {
@@ -356,11 +361,11 @@ describe('a box the wall opens', () => {
     const elsewhere = document.body.appendChild(document.createElement('input'));
     elsewhere.focus();
     await pullTo('Radko Vescar', 900, 600);
-    const field = document.querySelector('[aria-label="Name of the card"]');
+    const field = nameField();
     expect(document.activeElement).toBe(field);
     press('Escape', {}, field);
     await settle();
-    expect(document.querySelector('[aria-label="Name of the card"]')).toBe(null);
+    expect(nameField()).toBe(null);
     // to the card the pull came from: the hand is there now
     expect(document.activeElement.getAttribute('aria-label')).toMatch(/^Radko Vescar/);
   });
@@ -410,6 +415,306 @@ describe('a box the wall opens', () => {
     await settle();
     expect(held.links).toMatchObject([{ type: 'member-of', from: 'p1', to: 'p2', nature: 'works for' }]);
     expect(document.querySelector('.tag .said').textContent).toBe('works for');
+  });
+});
+
+describe('creating on the wall', () => {
+  const make = (id) => canvas.makes.find((one) => one.id === id).run();
+  const cardOf = (name) => document.querySelector(`[data-card][aria-label^="${name}"]`);
+  const chip = (words) => [...document.querySelectorAll('.way')].find((one) => one.textContent === words);
+  /** Type a name in the box and press Enter. */
+  async function enter(name) {
+    await type(nameField(), name);
+    press('Enter', {}, nameField());
+    await settle();
+  }
+
+  it('starts an empty wall with the box, and leaves the card picked for the next one', async () => {
+    held.entities = {};
+    await show();
+    expect(canvas.makes.map((one) => one.label)).toEqual(['Person', 'Unit', 'Organization', 'Place', 'Account', 'Phone', 'Vehicle', 'Photo', 'Note']);
+    button('Create a person').click();
+    await settle();
+    expect(document.activeElement).toBe(nameField());
+    await type(nameField(), 'Tamsin Rook');
+    // the card to come is drawn with its name where it will stand
+    expect(document.querySelector('.coming').textContent).toContain('Tamsin Rook');
+    press('Enter', {}, nameField());
+    await settle();
+    expect([nameField(), cardsOn(), canvas.whom]).toEqual([null, ['Tamsin Rook, person'], 'Tied to Tamsin Rook']);
+    expect(document.activeElement.dataset.card).toBe(wall.state.sel.id);
+    expect(held.links).toEqual([]);
+  });
+
+  it('ties a new one to the card picked in the words chosen, as one step of Undo', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    await settle();
+    expect(canvas.whom).toBe('Tied to Radko Vescar');
+    make('person');
+    await settle();
+    expect(tiedTo()).toBe('Radko Vescar');
+    expect(chip('is tied to').getAttribute('aria-pressed')).toBe('true');
+    chip('is a child of').click();
+    await enter('Hedda Vescar');
+    const [link] = held.links;
+    expect(link).toMatchObject({ type: 'parent-of', from: 'p1', to: Object.values(held.entities).find((one) => one.label === 'Hedda Vescar').id });
+    await wall.undo();
+    await settle();
+    expect([cardsOn().length, held.links]).toEqual([2, []]);
+  });
+
+  it('keeps words of your own on the tie, read for a kind the case has', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    make('organization');
+    await settle();
+    const own = document.querySelector('input[aria-label="How they are tied, in your words"]');
+    await type(own, 'employs');
+    // said of the new one, it is that he is a member of it
+    expect(chip('has member').getAttribute('aria-pressed')).toBe('true');
+    await type(own, 'pays the rent of');
+    await enter('Halven Freight');
+    expect(held.links).toMatchObject([{ type: 'associated-with', nature: 'pays the rent of', to: 'p1' }]);
+  });
+
+  it('is tied to the card pressed meanwhile, or to nobody once that is taken off', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    make('person');
+    await settle();
+    await type(nameField(), 'Oren Falk');
+    const other = cardOf('Ilen Vescar');
+    at(other, 'pointerdown', 10, 10);
+    at(window, 'pointerup', 10, 10);
+    await settle();
+    // the keyboard is back in the field, and so is the name
+    expect([tiedTo(), nameField().value, document.activeElement === nameField()]).toEqual(['Ilen Vescar', 'Oren Falk', true]);
+    expect(wall.state.sel.id).toBe('p1');
+    document.querySelector('.target button').click();
+    await settle();
+    expect(document.querySelector('.ways')).toBe(null);
+    press('Enter', {}, nameField());
+    await settle();
+    expect([cardsOn().length, held.links]).toEqual([3, []]);
+  });
+
+  it('turns into anything else the wall holds, with the name kept', async () => {
+    await show(two());
+    make('person');
+    await settle();
+    await type(nameField(), 'Sarne depot');
+    button('It is something else').click();
+    await settle();
+    const kinds = [...document.querySelectorAll('.more .pick')];
+    expect(kinds).toHaveLength(13);
+    kinds.find((one) => /structure/i.test(one.textContent)).click();
+    await settle();
+    press('Enter', {}, nameField());
+    await settle();
+    expect(Object.values(held.entities).at(-1)).toMatchObject({ type: 'structure', label: 'Sarne depot' });
+    // the bar turns it too
+    make('phone');
+    await settle();
+    make('account');
+    await settle();
+    expect(box('New account')).toBeTruthy();
+  });
+
+  it('asks a sighting for its day before anything is filed', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    make('place');
+    await settle();
+    chip('seen there').click();
+    await enter('Sarne ferry');
+    expect([box('New place').querySelector('[role="alert"]').textContent, nameField().value, cardsOn().length]).toEqual(['Give the day it was seen there first.', 'Sarne ferry', 2]);
+    const day = document.querySelector('input[aria-label="Seen on which day"]');
+    day.value = '14/03/2026';
+    for (const kind of ['input', 'change']) day.dispatchEvent(new Event(kind, { bubbles: true }));
+    await settle();
+    press('Enter', {}, nameField());
+    await settle();
+    expect(held.statements).toMatchObject([{ states: 'seen-at', about: 'p1', when: { raw: '2026-03-14' } }]);
+    // a sighting is worth its source: its card asks for it
+    expect(wall.state.sel).toEqual({ kind: 'statement', id: held.statements[0].id });
+  });
+
+  it('asks how two are tied once both are there, when no words were chosen and none go without saying', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    make('vehicle');
+    await settle();
+    expect([...document.querySelectorAll('.way')].map((one) => [one.textContent, one.getAttribute('aria-pressed')])).toEqual([['is used by', 'false'], ['is owned by', 'false']]);
+    await enter('HV 2207');
+    expect(held.links).toEqual([]);
+    expect(words().textContent).toContain('HV 2207');
+    choose('is used by');
+    await settle();
+    expect(held.links).toMatchObject([{ type: 'uses', from: 'p1' }]);
+    expect(document.activeElement.getAttribute('aria-label')).toMatch(/^HV 2207/);
+  });
+
+  it('draws a line of this wall where the case has no tie for the two, and to a theory', async () => {
+    held.entities.p1 = { ...person('p1', 'HV 2207'), type: 'vehicle' };
+    const spec = two();
+    spec.people.free = [{ id: 'th1', kind: 'theory', text: 'He sold it', x: 0, y: 400 }];
+    await show(spec);
+    wall.pick('entity', 'p1');
+    make('account');
+    await settle();
+    expect(box('New account').textContent).toContain('it stays a line of this wall');
+    await enter('@halst_41');
+    wall.pick('free', 'th1');
+    await settle();
+    expect(canvas.whom).toBe('Tied to this theory');
+    make('person');
+    await settle();
+    chip('speaks against').click();
+    await enter('Oren Falk');
+    expect(held.links).toEqual([]);
+    expect(wall.state.spec.people.lines.map((line) => [line.to, line.side])).toEqual([['p1', 0], ['th1', -1]]);
+  });
+
+  it('takes the one the case has, and says no tie of theirs twice', async () => {
+    held.entities.p3 = person('p3', 'Hedda Corvane');
+    held.links = [{ id: 'l1', type: 'parent-of', from: 'p1', to: 'p3', confidence: null, status: 'confirmed' }];
+    await show(two());
+    wall.pick('entity', 'p1');
+    make('person');
+    await settle();
+    await enter('hedda corvane');
+    expect([cardsOn().length, held.links.length]).toEqual([3, 1]);
+    expect(wall.undoLabel).toBe('Put hedda corvane on the wall');
+  });
+
+  it('gives a name the case refused back to the box, and files it at the next Enter', async () => {
+    await show(two());
+    make('person');
+    await settle();
+    held.down = /\/entities$/;
+    await enter('Tamsin Rook');
+    expect([nameField().value, box('New person').querySelector('[role="alert"]').textContent]).toEqual(['Tamsin Rook', 'No answer.']);
+    held.down = null;
+    press('Enter', {}, nameField());
+    await settle();
+    expect([nameField(), cardsOn().includes('Tamsin Rook, person')]).toEqual([null, true]);
+  });
+
+  it('makes somebody nobody named yet', async () => {
+    held.entities.p3 = person('p3', 'Unknown person');
+    await show(two());
+    make('person');
+    await settle();
+    button('The name is not known yet').click();
+    await settle();
+    expect(cardsOn()).toContain('Unknown person 2, person');
+  });
+
+  it('opens at the ground pressed twice or with the other button, and by +, where = zooms', async () => {
+    await show(two());
+    const ground = document.querySelector('.people');
+    const seen = camera();
+    press('=');
+    await settle();
+    expect([nameField(), camera() === seen]).toEqual([null, false]);
+    const first = document.querySelector('[data-card]');
+    first.focus();
+    press('+', {}, first);
+    await settle();
+    expect(tiedTo()).toBe('Radko Vescar');
+    press('Escape', {}, nameField());
+    await settle();
+    at(ground, 'dblclick', 900, 600);
+    await settle();
+    await enter('Oren Falk');
+    at(ground, 'contextmenu', 200, 600);
+    await settle();
+    [...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent.includes('New place')).click();
+    await settle();
+    document.querySelector('.target button').click();
+    await settle();
+    await enter('Sarne ferry');
+    // put there by hand, neither is the app's to lay out
+    const auto = (label) => wall.state.spec.people.cards[Object.values(held.entities).find((one) => one.label === label).id].auto;
+    expect([auto('Oren Falk'), auto('Sarne ferry')]).toEqual([undefined, undefined]);
+  });
+  const camera = () => document.querySelector('.world').style.transform;
+
+  it('comes from the end of a tie let go on the ground', async () => {
+    await show(two());
+    await pullTo('Ilen Vescar', 900, 600);
+    expect(tiedTo()).toBe('Ilen Vescar');
+    await enter('Oren Falk');
+    expect(held.links).toMatchObject([{ type: 'associated-with', to: 'p2' }]);
+  });
+
+  it('says where one dragged from the bar would go, and asks its name there', async () => {
+    await show(two());
+    const over = document.querySelector('[data-card]');
+    const { x, y } = wall.state.spec.people.cards.p1;
+    const [, dx, dy, k] = /translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(camera()).map(Number);
+    const point = [dx + (x + 20) * k, dy + (y + 20) * k];
+    expect([canvas.aim('person', ...point), over.classList.contains('over')]).toEqual(['Tied to Radko Vescar', false]);
+    await settle();
+    expect(over.classList.contains('over')).toBe(true);
+    expect([canvas.aim('photo', ...point), canvas.aim('note', ...point), canvas.aim('person', 5, 5), canvas.aim(null)]).toEqual(['On Radko Vescar', 'Here', 'Here', null]);
+    canvas.put('person', ...point);
+    await settle();
+    expect(tiedTo()).toBe('Radko Vescar');
+    canvas.put('note', 5, 5);
+    await settle();
+    expect(wall.state.spec.people.free).toHaveLength(1);
+  });
+
+  it('puts a photo from the computer on the card picked', async () => {
+    await show(two());
+    wall.pick('entity', 'p1');
+    await settle();
+    const input = document.querySelector('input[aria-label="A photo from the computer"]');
+    vi.spyOn(input, 'click').mockImplementation(() => {});
+    make('photo');
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'radko.png', { type: 'image/png' })] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(held.calls.filter(([method]) => method === 'post').map(([, path]) => path)).toContain('/api/cases/c1/entities/p1/images/upload');
+  });
+
+  it('reads a list pasted on the wall before filing it, and says why one cannot be', async () => {
+    held.entities.p3 = person('p3', 'Hedda Corvane');
+    await show(two());
+    const paste = async (text) => { document.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { files: [], items: [], types: ['text/plain'], getData: (kind) => (kind === 'text/plain' ? text : '') } })); await settle(); };
+    await paste(Array.from({ length: 212 }, (_, i) => `${i + 1}th Company`).join('\n'));
+    expect(box('Paste a list').textContent).toContain('A list has 200 names at most, this one has 212.');
+    expect(document.querySelector('.go').disabled).toBe(true);
+    await paste('Hedda Corvane\nQuill Holdings\nHV 2207');
+    expect([...document.querySelectorAll('.lines li')].map((one) => one.textContent.replace(/\s+/g, ' ').trim())).toEqual(['Hedda Corvane in the case', 'Quill Holdings', 'HV 2207']);
+    expect(document.querySelector('.go').textContent).toBe('Add 2 cards');
+    document.querySelector('.go').click();
+    await settle();
+    expect(cardsOn()).toHaveLength(5);
+    expect(box('Paste a list')).toBe(null);
+    // prose is a note, and one name opens the box of what it looks like
+    await paste('He left on Monday.\nNobody saw him come back to the depot after that.');
+    expect(wall.state.spec.people.free.map((note) => note.text)).toEqual(['He left on Monday.\nNobody saw him come back to the depot after that.']);
+    await paste('41st Brigade');
+    expect([box('New unit') && nameField().value]).toEqual(['41st Brigade']);
+  });
+
+  it('is opened by the field that finds, for a name nobody has', async () => {
+    await show(two());
+    wall.pick('entity', 'p2');
+    const bar = mount(WallBar, { target: document.body, props: { wall, canvas } });
+    await settle();
+    const field = document.querySelector('.finder input');
+    field.focus();
+    await type(field, '@halst_41');
+    expect(rowsIn(document.querySelector('.offers')).map((row) => row.textContent.trim())).toEqual(['Create “@halst_41”…']);
+    press('Enter', {}, field);
+    await settle();
+    expect(box('New account')).toBeTruthy();
+    expect([tiedTo(), nameField().value, cardsOn().length]).toEqual(['Ilen Vescar', '@halst_41', 2]);
+    await unmount(bar);
   });
 });
 
@@ -726,10 +1031,11 @@ describe('the bar over a wall', () => {
   });
 });
 
-describe('find or add', () => {
+describe('the field that finds', () => {
   it('lists who is in the case before what was filed about them, while nothing is typed', async () => {
     held.entities = { b1: { id: 'b1', type: 'bookmark', label: 'Town register' }, v1: { id: 'v1', type: 'vehicle', label: 'HV 2207' }, p1: person('p1', 'Radko Vescar') };
-    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle', 'bookmark'], floating: false, onpick: async () => {} } });
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle', 'bookmark'], onpick: async () => {} } });
+    document.querySelector('input').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     await new Promise((done) => setTimeout(done, 200));
     await settle();
     expect(rowsIn(document).map((row) => row.querySelector('.name').textContent).slice(0, 3)).toEqual(['Radko Vescar', 'HV 2207', 'Town register']);
@@ -737,11 +1043,12 @@ describe('find or add', () => {
 
   it('says which of a pasted list the case holds, and lets the list go for another name', async () => {
     held.entities = { p1: person('p1', 'Radko Vescar') };
-    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle'], floating: false, initial: 'Radko Vescar\nIlen Vescar\nHV 2207', onpick: async () => {} } });
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle'], onpick: async () => {} } });
+    const field = document.querySelector('input');
+    field.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: (kind) => (kind === 'text/plain' ? 'Radko Vescar\nIlen Vescar\nHV 2207' : '') } }));
     await new Promise((done) => setTimeout(done, 200));
     await settle();
     expect([...document.querySelectorAll('.lines li')].map((one) => one.textContent.replace(/\s+/g, ' ').trim())).toEqual(['Radko Vescar in the case', 'Ilen Vescar', 'HV 2207']);
-    const field = document.querySelector('input');
     expect(field.value).toBe('Radko Vescar and 2 more');
     press('I', {}, field);
     await settle();
@@ -749,34 +1056,52 @@ describe('find or add', () => {
     expect(document.querySelector('.lines')).toBe(null);
   });
 
-  it('files each name in its turn while the next is typed over it, the same one twice as one', async () => {
-    held.entities = {};
+  it('has each name wait its turn while the next is typed over it', async () => {
+    held.entities = { a1: person('a1', 'Ilse Corvane'), b1: person('b1', 'Hedda Corvane') };
     const picked = [];
     let land;
-    const onpick = (row) => { picked.push(`${row.kind} ${row.label ?? row.entity.label}`); if (row.kind === 'new') held.entities.a1 = person('a1', row.label); return new Promise((done) => (land = done)); };
-    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization'], onpick } });
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization'], onpick: (row) => { picked.push(row.entity.label); return new Promise((done) => (land = done)); } } });
     await settle();
     const field = document.querySelector('input');
-    const write = (words) => { field.value = words; field.dispatchEvent(new Event('input', { bubbles: true })); };
-    for (const words of ['Ilse Corvane', 'Ilse Corvane']) {
-      write(words);
+    for (const words of ['Ilse Corvane', 'Hedda Corvane']) {
+      await type(field, words);
       press('Enter', {}, field);
       flushSync();
       expect(field.value).toBe('');
     }
-    write('Ra');
-    await settle();
-    expect(picked).toEqual(['new Ilse Corvane']);
+    await type(field, 'Ra');
+    expect(picked).toEqual(['Ilse Corvane']);
     land();
     await settle();
-    expect(picked).toEqual(['new Ilse Corvane', 'case Ilse Corvane']);
+    expect(picked).toEqual(['Ilse Corvane', 'Hedda Corvane']);
     land();
     await settle();
     expect(field.value).toBe('Ra');
   });
 
+  it('hands one new name at a time to the box that creates, and gives back what was entered behind it', async () => {
+    held.entities = {};
+    uiState.toasts = [];
+    const picked = [];
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: async (row) => picked.push([row.kind, row.label]) } });
+    await settle();
+    const field = document.querySelector('input');
+    const open = shut((method, path) => path.includes('/catalog/entities'));
+    for (const words of ['Ilse Corvane', 'Oren Falk', 'Tilda Quist']) {
+      field.value = words;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      press('Enter', {}, field);
+      flushSync();
+    }
+    open();
+    await settle();
+    expect(picked).toEqual([['new', 'Ilse Corvane']]);
+    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['Oren Falk', ['Not added: Tilda Quist.']]);
+  });
+
   it('says which names were not added when its wall is left before their turn', async () => {
     uiState.toasts = [];
+    held.entities = Object.fromEntries(['Ilse Corvane', 'Oren Falk', 'Tilda Quist'].map((name, i) => [`q${i}`, person(`q${i}`, name)]));
     app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: () => new Promise(() => {}) } });
     await settle();
     const field = document.querySelector('input');
@@ -792,12 +1117,12 @@ describe('find or add', () => {
   });
 
   it('never says a name was not added once it is filed, at whatever moment the wall goes', async () => {
-    held.entities = {};
+    held.entities = { q1: person('q1', 'Orla Venn') };
     for (let steps = 0; steps < 10; steps += 1) {
       uiState.toasts = [];
       let land;
       const picked = [];
-      app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: (row) => { picked.push(row.label); return new Promise((done) => (land = done)); } } });
+      app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: (row) => { picked.push(row.entity.label); return new Promise((done) => (land = done)); } } });
       await settle();
       const field = document.querySelector('input');
       field.value = 'Orla Venn';
@@ -833,7 +1158,7 @@ describe('find or add', () => {
     expect(uiState.toasts.map((one) => one.message)).toEqual(['Not added: Ilse Corvane.']);
   });
 
-  it('says the case could not be searched, and asks again before a name is filed as new', async () => {
+  it('says the case could not be searched, and asks again before a name is taken for a new one', async () => {
     uiState.toasts = [];
     held.entities = { a1: person('a1', 'Ilse Corvane') };
     const picked = [];
@@ -860,71 +1185,43 @@ describe('find or add', () => {
     expect(picked).toEqual(['case Ilse Corvane']);
   });
 
-  it('files the next names after a step that failed with nothing typed', async () => {
+  it('goes on after a step that failed with nothing typed', async () => {
     uiState.toasts = [];
-    held.entities = {};
+    held.entities = Object.fromEntries(['Tamsin Rook', 'Oren Vask'].map((name, i) => [`q${i}`, person(`q${i}`, name)]));
     const picked = [];
-    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: async (row) => picked.push(row.label) } });
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: async (row) => picked.push(row.entity.label) } });
     await settle();
     const field = document.querySelector('input');
-    held.down = /catalog/;
     field.focus();
     press('ArrowDown', {}, field);
+    held.down = /catalog/;
     press('Enter', {}, field);
     await settle();
     held.down = null;
-    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['', ['No answer.']]);
     for (const name of ['Tamsin Rook', 'Oren Vask']) {
-      field.value = name;
-      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await type(field, name);
       press('Enter', {}, field);
       await settle();
     }
     expect([picked, field.value]).toEqual([['Tamsin Rook', 'Oren Vask'], '']);
   });
 
-  it.each([
-    ['of the bar', '.finder input', two],
-    ['of an empty wall', '.empty-wall input', emptySpec],
-  ])('gives a name the case refused back to the field %s, and files it at the next Enter', async (_, where, spec) => {
-    if (spec === emptySpec) held.entities = {};
-    await show(spec());
-    const bar = mount(WallBar, { target: document.body, props: { wall, canvas } });
-    await settle();
+  it('gives back the name of a card the wall could not take, and puts it there at the next Enter', async () => {
+    let down = true;
     uiState.toasts = [];
-    const field = document.querySelector(where);
-    field.focus();
-    field.value = 'Tamsin Rook';
-    field.dispatchEvent(new Event('input', { bubbles: true }));
+    held.entities = { p1: person('p1', 'Radko Vescar') };
+    const picked = [];
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: async (row) => { if (down) throw new Error('No answer.'); picked.push(row.entity.id); } } });
     await settle();
-    held.down = /\/entities$/;
+    const field = document.querySelector('input');
+    await type(field, 'Radko Vescar');
     press('Enter', {}, field);
     await settle();
-    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['Tamsin Rook', ['No answer.']]);
-    held.down = null;
+    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['Radko Vescar', ['No answer.']]);
+    down = false;
     press('Enter', {}, field);
     await settle();
-    expect(cardsOn()).toContain('Tamsin Rook, person');
-    await unmount(bar);
-  });
-
-  it('opens the field again where it was on the wall, with the name the case refused', async () => {
-    await show(two());
-    uiState.toasts = [];
-    const field = () => document.querySelector('input[aria-label="Name of the card"]');
-    press('n');
-    await settle();
-    field().value = 'Tamsin Rook';
-    field().dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
-    held.down = /\/entities$/;
-    press('Enter', {}, field());
-    await settle();
-    expect([field()?.value, uiState.toasts.map((one) => one.message)]).toEqual(['Tamsin Rook', ['No answer.']]);
-    held.down = null;
-    press('Enter', {}, field());
-    await settle();
-    expect([field(), cardsOn().includes('Tamsin Rook, person')]).toEqual([null, true]);
+    expect(picked).toEqual(['p1']);
   });
 
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {
@@ -939,7 +1236,7 @@ describe('find or add', () => {
     expect(document.querySelector('.offers')).toBe(null);
     field.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     await settle();
-    expect(document.querySelector('.offers').textContent).toContain('Somebody unknown');
+    expect(document.querySelector('.offers').textContent).toContain('Type a name, or paste a list of them.');
     press('Enter', {}, field);
     await settle();
     expect(picked).toEqual([]);
@@ -949,10 +1246,10 @@ describe('find or add', () => {
     await settle();
     press('Enter', {}, field);
     await settle();
-    expect(picked).toMatchObject([{ kind: 'new', type: 'person', label: 'Ilse Corvane' }]);
-    // the field waits for the next name
+    expect(picked).toEqual([{ key: 'new', kind: 'new', label: 'Ilse Corvane' }]);
+    // the box that creates has the name now, and the list of the field is shut
     expect(field.value).toBe('');
-    expect(document.activeElement).toBe(field);
+    expect(document.querySelector('.offers')).toBe(null);
   });
 });
 

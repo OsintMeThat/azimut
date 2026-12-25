@@ -167,8 +167,11 @@ export function wallPage({ drawing, region = null, cards, theme = 'dark', title 
     ...zones.filter((zone) => zone.title).map((zone) => {
       // a force is a heading inside its ground, a group on a free wall a label on its edge
       if (forces) {
-        return text(cut(zone.title, zone.w - 36, 19, true), zone.x + 18, zone.y + 34, { size: 19, bold: true, fill: paint['text-1'] })
-          + (zone.under ? tally(zone.under, zone.x + 18, zone.y + 38, zone.w - 36, 12, paint, false) : '');
+        const left = zone.x + (zone.picture ? 64 : 18);
+        const room = zone.x + zone.w - 18 - left;
+        return (zone.picture ? face(zone, zone.x + 14, zone.y + 10, 42, 42, { paint, clip }) : '')
+          + text(cut(zone.title, room, 19, true), left, zone.y + 34, { size: 19, bold: true, fill: paint['text-1'] })
+          + (zone.under ? tally(zone.under, left, zone.y + 38, room, 12, paint, false) : '');
       }
       const said = cut(zone.title, zone.w - 44, 11.5, true);
       const w = wordsWidth(said, 11.5, true) + 18;
@@ -249,10 +252,10 @@ function words(said, x, y, room, size, paint, { bold = false, most = 1, middle =
   return { svg, bottom: at + 2 };
 }
 
-/** The picture of a card in a box, or what stands for it: the letters of a name, the icon of a thing. */
+/** The picture of a card in a box, a crest whole, or what stands for it: the letters of a name, the icon of a thing. */
 function face(card, x, y, w, h, { paint, clip }, circle = false) {
   const shape = circle ? `<circle${attrs({ cx: x + w / 2, cy: y + h / 2, r: Math.min(w, h) / 2 })}/>` : rect(x, y, w, h, { rx: 7 });
-  if (card.picture) return `<image${attrs({ x, y, width: w, height: h, preserveAspectRatio: 'xMidYMid slice', 'clip-path': clip(shape), href: card.picture })}/>`;
+  if (card.picture) return `<image${attrs({ x, y, width: w, height: h, preserveAspectRatio: card.type === 'organization' ? 'xMidYMid meet' : 'xMidYMid slice', 'clip-path': clip(shape), href: card.picture })}/>`;
   const tint = tintOf(card.label ?? card.name, paint[`graph-${card.family}`] ?? paint['graph-actor']);
   const ground = shape.replace('/>', `${attrs({ fill: blend(tint, paint['bg-1'], 0.2) })}/>`);
   if (card.icon) {

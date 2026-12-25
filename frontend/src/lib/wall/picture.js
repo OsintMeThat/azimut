@@ -62,7 +62,7 @@ const asLeader = (leader, names, hide, homes) => ({
 export function cardsOfDrawing(wall, drawing, { names = true, homes = null, hide = (text) => text } = {}) {
   const { facts, day } = wall;
   const { scene, spec } = wall.state;
-  const free = new Map((spec.people?.free ?? []).map((card) => [card.id, card]));
+  const free = new Map([...(spec.people?.free ?? []), ...[spec.orbat, spec.family].flatMap((part) => part?.notes ?? []).map((note) => ({ ...note, kind: 'note' }))].map((card) => [card.id, card]));
   return new Map(drawing.cards.map((box) => {
     const own = free.get(box.id);
     if (own) return [box.id, { free: own.kind, name: hide(own.text), state: own.state }];
@@ -125,6 +125,10 @@ export async function readPictures(caseId, cards, { faces = true, read = readPic
   return cards;
 }
 
+/** The forces with what their crest is read from, for `readPictures` to give each its `picture`. */
+const crested = (zones, entities) => zones.map((zone) => ({ ...zone, type: 'organization', path: entities[zone.id]?.picture ?? null, picture: null }));
+const withCrests = (cards, zones) => new Map([...cards, ...zones.map((zone) => [`zone ${zone.id}`, zone])]);
+
 /** Whether a tie of the drawing reads the same from either end, so that it takes no arrow. */
 const evenly = (facts) => (edge) => edge.kind === 'line' || Boolean(STATES[tieOf(facts, 'statement', edge.id)?.states ?? tieOf(facts, 'link', edge.id)?.states]?.both);
 
@@ -164,13 +168,13 @@ export async function wallPicture({ wall, drawing, region = null, theme = 'dark'
   const [day, both] = [dayText(wall.day), evenly(wall.facts)];
   const written = (hide, held) => ({
     cards: cardsOfDrawing(wall, drawing, { names, homes: held, hide }),
-    zones: drawing.zones.map((zone) => ({ ...zone, title: hide(zone.title), under: hide(zone.under) })),
+    zones: crested(drawing.zones, scene.entities).map((zone) => ({ ...zone, title: hide(zone.title), under: hide(zone.under) })),
     edges: drawing.edges.map((edge) => ({ ...edge, label: held?.ties.has(edge.id) ? '' : hide(edge.label) })),
     said: hide(title?.trim() || 'Wall'),
   });
   const { cards, zones, edges, said } = names && homes ? written((text) => text, null)
     : await hiding(written, { caseId, cards: Object.keys(scene.entities), names: !names, homes: !homes, ask });
-  await readPictures(caseId, cards, { faces, read, known });
+  await readPictures(caseId, withCrests(cards, zones), { faces, read, known });
   const told = { ...drawing, box: drawing.box && wholeOf(drawing), zones, edges };
   const kept = [!names && 'names', !homes && 'homes', !faces && 'faces'].filter(Boolean);
   const hidden = kept.length ? `${kept.join(', ').replace(/, (\w+)$/, ' and $1').replace(/^./, (first) => first.toUpperCase())} hidden` : '';
@@ -188,13 +192,14 @@ export async function wallPicture({ wall, drawing, region = null, theme = 'dark'
 export async function wallThumb({ wall, drawing, theme = 'dark', width = 480, height = 300 }) {
   if (!drawing?.cards?.length || !drawing.box) return null;
   const [both, forces] = [evenly(wall.facts), wall.state.spec.view === 'orbat'];
-  const cards = await readPictures(wall.state.caseId, cardsOfDrawing(wall, drawing));
+  const [cards, zones] = [cardsOfDrawing(wall, drawing), crested(drawing.zones, wall.state.scene.entities)];
+  await readPictures(wall.state.caseId, withCrests(cards, zones));
   // the picture's own shape, the wall in its middle
   const whole = wholeOf(drawing);
   const scale = Math.max(whole.w / width, whole.h / height);
   const [w, h] = [width * scale, height * scale];
   const region = { x: whole.x - (w - whole.w) / 2, y: whole.y - (h - whole.h) / 2, w, h };
-  const { svg } = wallPage({ drawing, region, cards, theme, bare: true, both, forces });
+  const { svg } = wallPage({ drawing: { ...drawing, zones }, region, cards, theme, bare: true, both, forces });
   const image = new Image();
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   await image.decode();

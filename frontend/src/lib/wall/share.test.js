@@ -20,7 +20,7 @@ const LINES = [
   line('fact:s2', 'same'),
 ];
 const layout = (more = {}) => ({
-  view: 'people', day: null, cards: {}, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [], ...more,
+  view: 'people', day: null, cards: {}, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [], pinned: [], beside: [], ...more,
 });
 
 describe('what a file changes', () => {

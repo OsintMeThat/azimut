@@ -27,16 +27,19 @@
     folded = false,
     inside = null,
     waiting = [],
+    faded = false,
+    aimed = false,
     oncard,
+    onpress = null,
     onmenu,
-    /** `onadd('parent' | 'partner' | 'child', event)` */
+    /** `onadd('parent' | 'partner' | 'child')` */
     onadd,
     onfold,
     onwaiting,
   } = $props();
 
   const REL = { over: 'parent', beside: 'partner', under: 'child' };
-  const adds = $derived([!full && { where: 'over', title: 'Add a parent' }, { where: 'beside', title: 'Add a partner' }, { where: 'under', title: 'Add a child' }].filter(Boolean));
+  const adds = $derived([!full && { where: 'over', label: 'Parent', title: 'Add a parent' }, { where: 'beside', label: 'Partner', title: 'Add a partner' }, { where: 'under', label: 'Child', title: 'Add a child' }].filter(Boolean));
   const people = $derived(many(inside?.units ?? 0, 'person', 'people'));
   const branch = $derived(holds ? {
     folded, count: inside?.units ?? 0, news: inside?.news, disputed: inside?.disputed,
@@ -45,8 +48,8 @@
   const aloud = $derived([name, years, late && !/ to |Died/.test(years) && 'dead by that day', home && `lives in ${home}`, doubt, entity.status === 'suggested' && 'only proposed', folded && inside && `${people} folded`].filter(Boolean).join(', '));
 </script>
 
-<div class="kin" class:late class:picked class:offered={entity.status === 'suggested'}>
-  <button type="button" class="card" data-card tabindex={active ? 0 : -1} aria-label={aloud} aria-pressed={picked} title={doubt || null} onclick={oncard} oncontextmenu={onmenu}>
+<div class="kin" class:late class:picked class:faded class:aimed class:offered={entity.status === 'suggested'}>
+  <button type="button" class="card" data-card tabindex={active ? 0 : -1} aria-label={aloud} aria-pressed={picked} title={doubt || null} onclick={oncard} onpointerdown={onpress} oncontextmenu={onmenu}>
     <span class="face"><Face {entity} fill /></span>
     <span class="words" class:tight={show.homes && home}>
       <b dir="auto">{name}</b>
@@ -55,7 +58,7 @@
     </span>
   </button>
   {#if doubt}<span class="mark" title={doubt}>!</span>{/if}
-  <CardActs {name} {active} {picked} {adds} {branch} {waiting} onadd={(where, event) => onadd(REL[where], event)} {onfold} {onwaiting} />
+  <CardActs {name} {active} {picked} {adds} {branch} {waiting} onadd={(where) => onadd(REL[where])} onedit={oncard} {onmenu} {onfold} {onwaiting} />
 </div>
 
 <style>
@@ -80,6 +83,8 @@
   .card:hover { border-color: color-mix(in srgb, var(--graph-actor) 70%, transparent); }
   .card:focus-visible,
   .picked > .card { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .aimed > .card { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .faded > .card { opacity: 0.35; }
   .offered > .card { border-style: dashed; }
   .face { flex: none; align-self: stretch; width: 64px; }
   .late .face { filter: grayscale(1); opacity: 0.72; }

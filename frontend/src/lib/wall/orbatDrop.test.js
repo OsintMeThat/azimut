@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { day, orbatCase } from './orbat.fixture.js';
 import { drawOrbat, planOrbat, readDays } from './orbat.js';
-import { dropAt, orderWith } from './orbatDrop.js';
+import { dropAt, orderWith, thingAt } from './orbatDrop.js';
 import { readLives, readTree } from './orbatTree.js';
 
 const UNITS = {
@@ -40,18 +40,48 @@ describe('where a dragged unit lands', () => {
     expect(on('n1', 'n2', 0.5, 0.95)).toMatchObject({ kind: 'beside', parent: 'b1', next: null, same: true });
   });
 
-  it('goes straight under a force in its zone, and out of every command on open ground', () => {
+  it('goes straight under a force in its zone, and is a force of its own on open ground', () => {
     const other = zone('other');
     expect(dropAt(drawing, forest, 'n1', other.x + 20, other.y + other.h - 10)).toMatchObject({ kind: 'under', parent: 'other' });
-    expect(dropAt(drawing, forest, 'n1', -500, -500)).toMatchObject({ kind: 'out', parent: null });
-    expect(dropAt(drawing, forest, 'alone', -500, -500)).toBe(null);
+    expect(dropAt(drawing, forest, 'n1', -500, -500)).toMatchObject({ kind: 'force', parent: null });
+    expect(dropAt(drawing, forest, 'alone', -500, -500)).toMatchObject({ kind: 'force', parent: null });
     const own = zone('army');
     expect(dropAt(drawing, forest, 'corps', own.x + 4, own.y + 4)).toBe(null);
+  });
+
+  it('leaves every command among those under none, or where that is offered', () => {
+    const loose = drawing.zones.find((each) => each.loose);
+    expect(dropAt(drawing, forest, 'n1', loose.x + 4, loose.y + 4)).toMatchObject({ kind: 'loose', parent: null });
+    expect(dropAt(drawing, forest, 'alone', loose.x + 4, loose.y + 4)).toBe(null);
+    const offered = { x: -600, y: -600, w: 200, h: 200 };
+    expect(dropAt(drawing, forest, 'n1', -500, -500, { loose: offered })).toMatchObject({ kind: 'loose', parent: null });
+    // a force too can go there
+    expect(dropAt(drawing, forest, 'other', -500, -500, { loose: offered })).toMatchObject({ kind: 'loose' });
+  });
+
+  it('stands a force before or after another at its edge, under it in its middle, and nowhere on open ground', () => {
+    const [army, other] = [zone('army'), zone('other')];
+    const along = (id, share) => { const box = zone(id); return [box.x + box.w * share, box.y + box.h - 6]; };
+    expect(other.x).toBeGreaterThan(army.x);
+    expect(dropAt(drawing, forest, 'other', ...along('army', 0.02))).toMatchObject({ kind: 'order', next: 'army', line: { h: army.h } });
+    expect(dropAt(drawing, forest, 'army', ...along('other', 0.98))).toMatchObject({ kind: 'order', next: null });
+    // where it stands already
+    expect(dropAt(drawing, forest, 'other', ...along('army', 0.98))).toBe(null);
+    expect(dropAt(drawing, forest, 'other', ...along('army', 0.5))).toMatchObject({ kind: 'under', parent: 'army' });
+    expect(dropAt(drawing, forest, 'other', -500, -500)).toBe(null);
+    expect(dropAt(drawing, forest, 'army', army.x + 40, army.y + 10)).toBe(null);
   });
 
   it('goes nowhere once a turn of the days took it off the wall', () => {
     expect(on('gone', 'b2')).toBe(null);
   });
+});
+
+it('says what is under a point: a card before the force it stands in', () => {
+  const [card, army] = [drawing.cards.get('b1'), zone('army')];
+  expect(thingAt(drawing, card.x + 2, card.y + 2).card.id).toBe('b1');
+  expect(thingAt(drawing, army.x + 2, army.y + 2).zone.id).toBe('army');
+  expect(thingAt(drawing, -500, -500)).toBe(null);
 });
 
 it('puts a unit before another of its command, or last', () => {

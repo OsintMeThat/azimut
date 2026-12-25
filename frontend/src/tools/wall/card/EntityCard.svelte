@@ -11,7 +11,7 @@
   import { gotoPoint, openEntity } from '../../../lib/navigate.js';
   import { caseState, fmtCoords, toast, uiState } from '../../../lib/state.svelte.js';
   import { keep, refuse } from '../../../lib/wall/cardActs.js';
-  import { endOf, historyOfThing, noneOf, rowsOf, ruledOutOf, sideOf, sightRows, waitingOf } from '../../../lib/wall/cardFacts.js';
+  import { commandsOf, endOf, historyOfThing, noneOf, rowsOf, ruledOutOf, sideOf, sightRows, waitingOf } from '../../../lib/wall/cardFacts.js';
   import { offersFor } from '../../../lib/wall/cardOffers.js';
   import { holdsKeys } from '../../../lib/wall/keys.js';
   import { putter } from '../../../lib/wall/known.js';
@@ -47,6 +47,7 @@
   const facts = $derived(wall.facts);
   const unit = $derived(isUnit(entity, wall.state.spec) || (entity.type === 'organization' && facts.units.has(entity.id)));
   const name = $derived(wall.nameOf(id));
+  const side = $derived(sideOf(facts, wall.state.spec, id, wall.day));
   const rows = $derived(rowsOf(facts, id, wall.day));
   const ended = $derived(endOf(facts, id, wall.day));
   const waiting = $derived(waitingOf(facts, id));
@@ -148,7 +149,7 @@
 <header>
   <div class="who">
     {#if unit}
-      <span class="symbol"><UnitSymbol side={sideOf(facts, wall.state.spec, id, wall.day)} arm={entity.attrs?.arm ?? null} echelon={entity.attrs?.echelon ?? null} gone={Boolean(ended)} size={60} /></span>
+      <span class="symbol"><UnitSymbol {side} arm={entity.attrs?.arm ?? null} echelon={entity.attrs?.echelon ?? null} gone={Boolean(ended)} size={60} /></span>
     {:else}
       <Face {entity} size={60} />
     {/if}
@@ -298,7 +299,7 @@
     <div use:holdsKeys>{#each offers as one (one.id)}<button type="button" class="fm-item" role="menuitem" onclick={() => addTie(one)}><span class="fm-grow">{one.label}</span></button>{/each}</div>
   </FloatingMenu>
 {/if}
-{#if under}<AddUnit wall={wall.drawn} by={id} anchor={under} onadded={added} onclose={() => (under = null)} />{/if}
+{#if under}<AddUnit wall={wall.drawn} by={id} anchor={under} {side} exclude={commandsOf(facts, id, wall.day)} here={() => Object.keys(facts.scene.entities)} onadded={added} onclose={() => (under = null)} />{/if}
 {#if deleting}<DeleteOne {wall} {id} name={entity.label} onclose={() => (deleting = false)} />{/if}
 
 <style>

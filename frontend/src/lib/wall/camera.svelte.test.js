@@ -115,6 +115,18 @@ describe('the wall camera', () => {
     expect(onclick).toHaveBeenCalledTimes(1);
   });
 
+  it('says the zoom a box is whole at, clear of a panel over the wall', () => {
+    const at = camera();
+    const box = { x: 0, y: 0, w: 2000, h: 300 };
+    const free = at.zoomFor(box);
+    expect(free).toBeCloseTo((1000 - 48) / 2000, 1);
+    const panel = document.createElement('div');
+    panel.setAttribute('data-over', 'left');
+    boxed(panel, { left: 100, top: 50, width: 340, height: 600 });
+    room.append(panel);
+    expect(at.zoomFor(box)).toBeLessThan(free - 0.1);
+  });
+
   it('lands at once when the system asks for reduced motion', () => {
     reduced = true;
     const at = camera();

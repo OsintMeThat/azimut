@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isUnknown } from './peopleFace.js';
-import { heldOf, matched, offers, whyNone } from './peopleFind.js';
+import { heldOf, matched, offers } from './peopleFind.js';
 
 const one = (id, label, type = 'person', attrs = {}) => ({ id, type, label, attrs });
 const ILEN = one('per_1', 'Ilen Vescar');
@@ -10,8 +10,8 @@ const TAKES = ['person', 'organization', 'account', 'phone', 'vehicle', 'place']
 
 describe('what a typed name offers', () => {
   it('puts what is on the wall first, then the case, then a new card', () => {
-    const rows = offers({ query: 'vescar', here: [ILEN], found: [ILEN, RADKO], takes: TAKES, notes: true });
-    expect(rows.map((row) => row.key)).toEqual(['here per_1', 'case per_2', 'new', 'note']);
+    const rows = offers({ query: 'vescar', here: [ILEN], found: [ILEN, RADKO], takes: TAKES });
+    expect(rows.map((row) => row.key)).toEqual(['here per_1', 'case per_2', 'new']);
   });
 
   it('leads with a name known whole, wherever it stands', () => {
@@ -19,16 +19,8 @@ describe('what a typed name offers', () => {
     expect(rows[0]).toMatchObject({ kind: 'case', entity: RADKO });
   });
 
-  it('offers a new card of what the name looks like', () => {
-    expect(offers({ query: 'Halven Freight', takes: TAKES })[0]).toMatchObject({ kind: 'new', type: 'organization', label: 'Halven Freight' });
-    expect(offers({ query: '@halst_41', takes: TAKES })[0]).toMatchObject({ type: 'account' });
-    expect(offers({ query: '-38.3021, 71.6117', takes: TAKES })[0]).toMatchObject({ type: 'place', attrs: { lat: -38.3021, lon: 71.6117 } });
-    // a reading that holds only units makes a unit of any name
-    expect(offers({ query: 'Ilse Corvane', takes: ['organization'] })[0]).toMatchObject({ type: 'organization', others: [] });
-  });
-
-  it('takes a question for a note', () => {
-    expect(offers({ query: 'Who paid for the trucks?', takes: TAKES, notes: true }).map((row) => row.kind)).toEqual(['note', 'new']);
+  it('hands a name nobody has to the box that creates, which asks what it is', () => {
+    expect(offers({ query: ' Halven Freight ', takes: TAKES })).toEqual([{ key: 'new', kind: 'new', label: 'Halven Freight' }]);
   });
 
   it('offers a pasted list as so many cards', () => {
@@ -42,34 +34,25 @@ describe('what a typed name offers', () => {
     expect(offers({ query: 'Peter Vance\nQM 4471', takes: ['organization'] })[0].lines.map(({ type }) => type)).toEqual(['organization', 'organization']);
   });
 
-  it('makes nobody of several lines that are no list, and says why', () => {
+  it('makes nobody of several lines that are no list', () => {
     const letter = 'Dear Ilse,\nThe trucks left before the bridge was closed, and nobody saw them come back.';
     expect(offers({ query: letter, takes: TAKES })).toEqual([]);
-    expect(offers({ query: letter, takes: TAKES, notes: true })).toEqual([{ key: 'note', kind: 'note', text: letter }]);
-    expect(whyNone(letter)).toContain('reads as a sentence, not as a name.');
     const names = Array.from({ length: 212 }, (_, i) => `${i + 1}th Company`).join('\n');
     expect(offers({ query: names, takes: TAKES })).toEqual([]);
-    expect(whyNone(names)).toBe('A list has 200 names at most, this one has 212. Paste it in parts.');
-    expect([whyNone('Ilse Corvane'), whyNone('Ilse Corvane\nHedda Corvane')]).toEqual(['', '']);
-  });
-
-  it('offers no note longer than a wall keeps', () => {
-    const long = 'word '.repeat(500);
-    expect(offers({ query: long, takes: TAKES, notes: true }).map((row) => row.kind)).toEqual(['new']);
-    expect(whyNone(long, { notes: true })).toBe('A note has 2,000 characters at most, this one would have 2,499.');
   });
 
   it('shows what the case holds before anything is typed', () => {
-    expect(offers({ query: ' ', here: [ILEN], found: [ILEN, FREIGHT], takes: TAKES }).map((row) => row.key)).toEqual(['case org_1', 'unknown']);
+    expect(offers({ query: ' ', here: [ILEN], found: [ILEN, FREIGHT], takes: TAKES }).map((row) => row.key)).toEqual(['case org_1']);
   });
 
-  it('puts somebody nobody named yet on the wall, each told apart', () => {
-    expect(offers({ query: '?', takes: TAKES })).toMatchObject([{ kind: 'new', unknown: true, type: 'person', label: 'Unknown person' }]);
+  it('names somebody nobody named yet, each told apart', () => {
+    expect(offers({ query: '?', takes: TAKES })).toEqual([{ key: 'new', kind: 'new', label: 'Unknown person' }]);
     const first = one('per_9', 'Unknown person');
-    expect(offers({ query: 'unkn', here: [first], takes: TAKES }).map((row) => row.key)).toEqual(['here per_9', 'unknown']);
+    expect(offers({ query: 'unkn', here: [first], takes: TAKES }).map((row) => row.key)).toEqual(['here per_9', 'new']);
     expect(offers({ query: 'someb', here: [first], takes: TAKES }).at(-1).label).toBe('Unknown person 2');
-    expect(offers({ query: 'Somers', takes: TAKES }).map((row) => row.kind)).toEqual(['new']);
-    expect(offers({ query: '', takes: ['organization'] })).toEqual([]);
+    expect(offers({ query: 'Somers', takes: TAKES }).map((row) => row.label)).toEqual(['Somers']);
+    // a reading of forces alone has nobody of that name to make
+    expect(offers({ query: 'unknown', takes: ['organization'] }).map((row) => row.label)).toEqual(['unknown']);
     expect([isUnknown(first), isUnknown(ILEN), isUnknown(one('x', 'Unidentified officer'))]).toEqual([true, false, true]);
   });
 

@@ -7,7 +7,7 @@ import { settleFamily } from './seeds.js';
 /** The person a form answered: one the case holds, or one to file first. */
 async function filed(wall, person) {
   if (person.id) return person.id;
-  return (await wall.addEntity({ type: 'person', label: person.label, attrs: {} })).id;
+  return (await wall.addEntity({ type: 'person', label: person.label, attrs: person.attrs ?? {} })).id;
 }
 
 /** Whether the case already ties the two so. */

@@ -8,6 +8,8 @@ let filed = 0;
 let spec;
 /** What the case answers about a unit the wall does not hold. */
 let outside = null;
+/** The pictures of whichever card is asked about. */
+let pictures = [];
 const reply = (method) => vi.fn(async (path, body) => {
   const short = path.replace('/api/cases/c1', '');
   calls.push([method, short, body]);
@@ -19,6 +21,10 @@ const reply = (method) => vi.fn(async (path, body) => {
   if (method === 'post' && short === '/entities') return { id: `new${++filed}`, ...body };
   if (method === 'post' && short === '/links') return { id: `link${++filed}`, ...body };
   if (method === 'post' && short === '/timeline/claims') return { entity: { id: `claim${++filed}` } };
+  if (short.endsWith('/images') || short.endsWith('/images/upload')) {
+    if (method === 'post') pictures.push({ id: body?.media_ids?.[0] ?? `upload${pictures.length}`, primary: !pictures.length });
+    return { images: structuredClone(pictures) };
+  }
   if (method === 'del') return { trash: 'g1' };
   return {};
 });
@@ -26,7 +32,7 @@ vi.mock('../api.js', () => ({ api: { get: reply('get'), post: reply('post'), pat
 vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), toast: vi.fn() }));
 vi.mock('../trash.js', () => ({ restoreGroup: vi.fn() }));
 const { createWall } = await import('./state.svelte.js');
-const { addForce, addUnit, hide, moveOver, movesFrom, moveUnit, reorder, setFolds, shiftForce, showHidden } = await import('./orbatActs.js');
+const { addForce, addUnit, hide, lower, moveOver, placeForce, raise, setCrest, movesFrom, moveUnit, reorder, setFolds, shiftForce, showHidden } = await import('./orbatActs.js');
 
 let wall;
 const forest = () => forcesAt(readTree(wall.facts), wall.state.spec, wall.day);
@@ -43,7 +49,7 @@ beforeEach(async () => {
   calls.length = 0;
   filed = 0;
 });
-afterEach(() => { outside = null; });
+afterEach(() => { [outside, pictures] = [null, []]; });
 
 describe('adding units', () => {
   it('puts a new force on the wall, filed in the case, in one step of Undo', async () => {
@@ -54,6 +60,19 @@ describe('adding units', () => {
     expect(wall.state.undos).toHaveLength(1);
     await wall.undo();
     expect(wall.state.spec.orbat.roots).toEqual(['army', 'b7']);
+  });
+
+  it('puts a new force on the wall with its crest, still one step', async () => {
+    await addForce(wall, { label: 'Kolm Guard' }, { side: 'hostile', crest: new Blob(['x']) });
+    expect(calls.some(([method, at]) => method === 'post' && at === '/entities/new1/images/upload')).toBe(true);
+    expect(wall.state.undos).toHaveLength(1);
+  });
+
+  it('leaves the side of a force named again, unless another was said', async () => {
+    await addForce(wall, { id: 'army', label: 'Orsenian Army' }, { side: 'unknown' });
+    expect(wall.state.spec.orbat).toMatchObject({ roots: ['army', 'b7'], sides: { army: 'friend' } });
+    await addForce(wall, { id: 'army', label: 'Orsenian Army' }, { side: 'neutral' });
+    expect(wall.state.spec.orbat.sides.army).toBe('neutral');
   });
 
   it('hangs a new unit under or beside another by a tie with no date', async () => {
@@ -117,6 +136,19 @@ describe('adding units', () => {
 });
 
 describe('moving a unit', () => {
+  it('makes one a force of its own, on the side it was on', async () => {
+    await moveUnit(wall, forest(), 'b41', { to: null, force: true, side: 'friend', mistake: true });
+    expect(wall.state.spec.orbat.roots).toEqual(['army', 'b7', 'b41']);
+    expect(wall.state.spec.orbat.sides.b41).toBe('friend');
+    expect(wall.undoLabel).toBe('Made 41st Brigade a force of its own');
+    await moveUnit(wall, forest(), 'b12', { to: null, side: 'friend', mistake: true });
+    expect(wall.state.spec.orbat).toMatchObject({ loose: ['b12'], sides: { b12: 'friend' } });
+    // back under a command, it is on its side
+    await moveUnit(wall, forest(), 'b12', { to: 'b7', mistake: true });
+    expect(wall.state.spec.orbat.loose).toEqual([]);
+    expect(wall.state.spec.orbat.sides).not.toHaveProperty('b12');
+  });
+
   it('files a dated statement when it moved', async () => {
     await moveUnit(wall, forest(), 'bn3', { to: 'b12', when: '2026-04-02' });
     expect(wrote('post', '/timeline/claims')).toMatchObject([{ states: 'part-of', about: ['bn3'], joins: ['b12'], when: '2026-04-02' }]);
@@ -138,7 +170,40 @@ describe('moving a unit', () => {
   });
 });
 
+describe('a crest', () => {
+  it('is the picture the card shows, over the one it had, in one step', async () => {
+    pictures = [{ id: 'old', primary: true }];
+    await setCrest(wall, 'b41', { media: 'eagle' });
+    expect(wrote('post', '/entities/b41/images')).toEqual([{ media_ids: ['eagle'] }]);
+    expect(wrote('put', '/entities/b41/images')).toEqual(['/entities/b41/images/eagle/primary']);
+    expect(wall.undoLabel).toBe('Gave 41st Brigade a crest');
+    expect(wall.state.undos).toHaveLength(1);
+  });
+
+  it('is shown already when it is the first', async () => {
+    await setCrest(wall, 'b41', { file: new Blob(['x']) });
+    expect(wrote('put', '/entities/b41/images')).toEqual([]);
+  });
+});
+
 describe('what only this wall keeps', () => {
+  it('stands a force before another, and turns one into a unit that waits and back', async () => {
+    await placeForce(wall, 'b7', 'army');
+    expect(wall.state.spec.orbat.roots).toEqual(['b7', 'army']);
+    await placeForce(wall, 'b7', null);
+    expect(wall.state.spec.orbat.roots).toEqual(['army', 'b7']);
+    await lower(wall, 'b7');
+    expect(wall.state.spec.orbat).toMatchObject({ roots: ['army'], loose: ['b7'] });
+    await raise(wall, 'b7');
+    expect(wall.state.spec.orbat).toMatchObject({ roots: ['army', 'b7'], loose: [] });
+  });
+
+  it('lets the notes about a force go with it', async () => {
+    await wall.edit('Added a note', ({ orbat }) => { orbat.notes = [{ id: 'n1', text: 'Seen twice', on: 'b41' }, { id: 'n2', text: 'To read', on: null }, { id: 'n3', text: 'Ask', on: 'b7' }]; });
+    await hide(wall, forest(), 'b7');
+    expect(wall.state.spec.orbat.notes.map((note) => note.id)).toEqual(['n1', 'n2']);
+  });
+
   it('orders units and forces by hand', async () => {
     const [first, second] = forest().nodes.get('army').units;
     await reorder(wall, forest(), 'army', second.id, first.id);

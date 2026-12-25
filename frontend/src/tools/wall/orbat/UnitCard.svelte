@@ -4,8 +4,8 @@
    * had, who led it, what it had and lost. What is not sure is dashed, what is gone is barred,
    * and what is only proposed carries its own Keep and Drop.
    *
-   * Around the card, the few things done from it: open or fold what is under it, add a unit
-   * under, over or beside it.
+   * Around the card, the few things done from it: add a unit under it, change it, see the rest,
+   * open or fold what is under it.
    */
   import Icon from '../../../components/Icon.svelte';
   import { many } from '../../../lib/wall/cardFacts.js';
@@ -14,7 +14,8 @@
   import UnitSymbol from '../UnitSymbol.svelte';
   import CardActs from './CardActs.svelte';
 
-  const ADDS = [{ where: 'over', title: 'Add a unit over it' }, { where: 'beside', title: 'Add a unit beside it' }, { where: 'under', title: 'Add a unit under it' }];
+  /** Over it and beside it are in its menu: one button is enough to go on. */
+  const ADDS = [{ where: 'under', label: 'Unit', title: 'Add a unit under it' }];
 
   let {
     /** `cardOf` (`lib/wall/orbatCards.js`). */
@@ -117,7 +118,7 @@
       <button type="button" tabindex={tab} title="Drop this proposal" aria-label="Drop {card.name}: {offered.text}" onclick={ondrop}><Icon name="x" size={13} /></button>
     </span>
   {/if}
-  <CardActs name={card.name} {active} {picked} adds={offered ? [] : ADDS} {branch} waiting={offered ? [] : waiting} {onadd} {onfold} {onwaiting} />
+  <CardActs name={card.name} {active} {picked} adds={offered ? [] : ADDS} {branch} waiting={offered ? [] : waiting} {onadd} onedit={oncard} {onmenu} {onfold} {onwaiting} />
 </div>
 
 <style>

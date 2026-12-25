@@ -14,13 +14,12 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import ContextMenu from '../../components/ContextMenu.svelte';
-  import FloatingMenu from '../../components/FloatingMenu.svelte';
   import Icon from '../../components/Icon.svelte';
   import MergeSubjects from '../../components/MergeSubjects.svelte';
   import { lookupEntity } from '../../lib/catalog.js';
   import { listenForPaste } from '../../lib/clipboardPaste.js';
   import { carriesEntities, carriesOutsideFiles, droppedEntities, leftZone } from '../../lib/drag.js';
-  import { entityLabel, entityTypes, typeIcon } from '../../lib/entityTypes.svelte.js';
+  import { entityLabel, entityTypes, hasImageGallery, typeIcon } from '../../lib/entityTypes.svelte.js';
   import { fromPlugin, keyTarget, takesTyping } from '../../lib/keyTarget.js';
   import { shortcut } from '../../lib/keys.js';
   import { uploadFiles } from '../../lib/mediaImport.js';
@@ -28,38 +27,39 @@
   import { toast, uiState } from '../../lib/state.svelte.js';
   import { RESTORABLE } from '../../lib/trash.js';
   import { around, CLICK_SLOP, createCamera, touch } from '../../lib/wall/camera.svelte.js';
-  import { keep, onItsClock, refuse, remove as removeTie } from '../../lib/wall/cardActs.js';
+  import { addPictures, keep, onItsClock, refuse, remove as removeTie } from '../../lib/wall/cardActs.js';
   import { LEVELS, sideOf, tieOf } from '../../lib/wall/cardFacts.js';
-  import { endAt, isoOf, nameAt } from '../../lib/wall/day.js';
+  import { endAt, nameAt } from '../../lib/wall/day.js';
   import { holdsKeys } from '../../lib/wall/keys.js';
+  import { linesIn, LINES } from '../../lib/wall/lines.js';
+  import { readName, typeOf } from '../../lib/wall/making.js';
   import { openingOf } from '../../lib/wall/opening.js';
-  import { APART, cardsOf, coreOf, familyColour, freeSpot, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap, standOff } from '../../lib/wall/peopleCards.js';
+  import { APART, cardsOf, coreOf, entityFor, familyColour, freeSpot, guessType, MADE, MADE_MORE, nextCard, shapeOf, sizeOf, snap, standOff } from '../../lib/wall/peopleCards.js';
   import { drawLine, frames as framesOf, groupUp, moveTo, ownId, regroup, takeOff } from '../../lib/wall/peopleEdits.js';
   import { tidy } from '../../lib/wall/peopleLayout.js';
   import { heldOf } from '../../lib/wall/peopleFind.js';
+  import { tieOffers } from '../../lib/wall/peopleOffers.js';
   import { besideTie, createPlaces } from '../../lib/wall/peoplePlaces.svelte.js';
+  import { caseHolds, fromTheCase } from '../../lib/wall/peopleStart.js';
   import { isUnknown } from '../../lib/wall/peopleFace.js';
   import { along, curve, detours, lanes, linesOf, seats, tiesAt, weighed, wordRoom } from '../../lib/wall/peopleTies.js';
   import { homesAt, leadersAt, underName } from '../../lib/wall/peopleUnder.js';
   import { wayBetween } from '../../lib/wall/peopleWay.js';
   import { dayNeeded, filed } from '../../lib/wall/peopleWords.js';
+  import EmptyWall from './make/EmptyWall.svelte';
+  import CardActs from './orbat/CardActs.svelte';
+  import AddCard from './people/AddCard.svelte';
   import Around from './people/Around.svelte';
   import Card from './people/Card.svelte';
-  import EmptyWall from './people/EmptyWall.svelte';
-  import FindBox from './people/FindBox.svelte';
   import Note from './people/Note.svelte';
   import TieWords from './people/TieWords.svelte';
   import WayStrip from './people/WayStrip.svelte';
 
-  let {
-    wall,
-    oncanvas,
-    /** Puts the hand in the bar's field: the next name is typed there. */
-    onfind = null,
-  } = $props();
+  let { wall, oncanvas } = $props();
 
   /** What a card can be: whoever and whatever the case holds, and what shows them. */
-  const TAKES = [...MADE, ...MADE_MORE, 'network', 'media', 'capture', 'social-post', 'proof', 'publication', 'bookmark', 'collage', 'map-plate', 'horizon-view', 'note'];
+  const NAMED = [...MADE, ...MADE_MORE];
+  const TAKES = [...NAMED, 'network', 'media', 'capture', 'social-post', 'proof', 'publication', 'bookmark', 'collage', 'map-plate', 'horizon-view', 'note'];
   /** Where a theory stands: still open, ahead of the others, or given up. */
   const THEORY_STATES = [
     { id: 'open', act: 'Open it again', icon: 'help' },
@@ -78,6 +78,8 @@
   const many = $derived(wall.state.many);
   const caseId = $derived(wall.state.caseId);
   const doing = (go) => Promise.resolve().then(go).catch((error) => toast(error.message, 'danger'));
+  /** How much a note holds, as the server keeps it. */
+  const NOTE = 2000;
 
   let host = $state();
   const camera = createCamera(() => host, { min: 0.1, max: 2.6 });
@@ -337,52 +339,49 @@
     return id;
   }
 
-  /** What was typed or picked in the field, set at a point of the wall. Answers the card it is. */
-  async function place(row, at = null, { hand = Boolean(at), off = null } = {}) {
-    if (row.kind === 'here') return row.entity.id;
-    if (row.kind === 'note') return write('note', { at, text: row.text });
-    if (row.kind === 'case') return (await add(row.entity, { at, hand, off }))[0];
-    const { type, label, attrs } = row;
-    const made = row.kind === 'many' ? row.lines : [{ type, label, attrs }];
-    return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${label}`, async (wall) => {
-      // what the case already holds of a list is put on the wall, not made twice
-      const known = row.kind === 'many' ? await heldOf(caseId, made) : [];
+  /**
+   * A list on the wall, `held` being what the case has of it already, which is not made twice
+   * (`heldOf`). `tie` is what each is tied to, and how (`tieNew`).
+   */
+  function addAll(lines, held = null, tie = null, { at = null, onstep = () => {} } = {}) {
+    return wall.together(`Added ${lines.length} cards`, async (wall) => {
+      const known = held ?? await heldOf(caseId, lines);
       const entities = [];
-      for (const [i, one] of made.entries()) entities.push(known[i] ?? await wall.addEntity({ type: one.type, label: one.label, attrs: one.attrs }));
-      return (await add(entities, { at, hand: hand && entities.length === 1, off, on: wall }))[0];
+      for (const [i, { type, label, attrs }] of lines.entries()) {
+        entities.push(known[i] ?? await wall.addEntity({ type, label, attrs }));
+        onstep(i + 1);
+      }
+      const ids = await add(entities, { at, on: wall });
+      if (tie?.reading) for (const id of ids) await tieNew(wall, id, tie);
+      return ids;
     });
   }
+  /** What the field of the bar found: one of the case, or a list pasted in it. */
+  const place = (row) => (row.kind === 'many' ? addAll(row.lines) : add(row.entity));
 
-  /** What was typed after the first name while its card was on its way: the field of the bar goes on with it. */
-  let typedNext = null;
-  const ours = untrack(() => wall.mark());
-  function goesOn(rest) {
-    typedNext = rest;
-    return ours();
-  }
-  async function firstCard(row) {
-    let id = null;
-    try {
-      id = await place(row);
-      await tick();
-    } finally {
-      const rest = typedNext;
-      typedNext = null;
-      if (rest?.typed || rest?.waiting.length || (id && row.kind !== 'note')) onfind?.(rest);
-    }
-  }
-
-  /** The case laid out on the wall, once it is read: `laid` is what `fromTheCase` answers. */
-  function layOut(laid) {
+  /** How many people and units the case holds, counted while the wall is empty. */
+  let holds = $state(0);
+  $effect(() => {
+    // again after an undo: it empties the wall before it is done with the case
+    void wall.state.scene; void wall.state.redos;
+    if (!bare) return undefined;
+    let live = true;
+    caseHolds(caseId).then((held) => { if (live) holds = held.people + held.groups; }, () => {});
+    return () => (live = false);
+  });
+  let laying = $state(false);
+  /** The people and units of the case laid out on the wall. */
+  function layOut() {
     const here = wall.mark();
+    laying = true;
     return doing(async () => {
-      const { cards: found } = (await laid).people;
+      const { cards: found } = (await fromTheCase(caseId)).people;
       if (!here()) return;
       // a card set down meanwhile stands where it was put
       await wall.edit('Laid out the case', (next) => { next.people.cards = { ...found, ...next.people.cards }; });
       await tick();
       fit();
-    });
+    }).finally(() => (laying = false));
   }
 
   function lift(ids) {
@@ -419,8 +418,6 @@
   let pulling = $state(null);
   /** The two cards whose tie waits for its words: `{ from, to, at, line, ties, again? }`, `again` what the case refused. */
   let asking = $state.raw(null);
-  /** The field open at a point: `{ at, page, from?, text? }`. */
-  let adding = $state.raw(null);
   /** The card whose ties off the wall are listed. */
   let beyond = $state.raw(null);
   let menu = $state.raw(null);
@@ -433,50 +430,63 @@
     const free = freeCard(id);
     return free ? { id, type: null, label: free.text || (free.kind === 'theory' ? 'This theory' : 'This note') } : { ...wall.entity(id), label: nameOf(id) };
   }
-  function ask(from, to, line = null) {
+  const between = (from, to) => allTies.filter((tie) => tie.kind !== 'line' && ((tie.from === from && tie.to === to) || (tie.from === to && tie.to === from)));
+  function ask(from, to, line = null, again = null) {
     // a place is where the other one is, whichever of the two the line was drawn from
     if (wall.entity(from)?.type === 'place' && wall.entity(to) && wall.entity(to).type !== 'place') [from, to] = [to, from];
     const [a, b] = [boxes.get(from), boxes.get(to)];
     if (!a || !b || a === b) return;
-    const same = (tie) => (tie.from === from && tie.to === to) || (tie.from === to && tie.to === from);
     asking = {
-      from: endOf(from), to: endOf(to), line,
+      from: endOf(from), to: endOf(to), line, again,
       at: besideTie(pageBox(a), pageBox(b), { w: window.innerWidth, h: window.innerHeight }),
-      ties: allTies.filter((tie) => tie.kind !== 'line' && same(tie)),
+      ties: between(from, to),
     };
   }
-  function answer({ held: already, reading, when, text: typed = '' }) {
-    const asked = asking;
-    const { from, to, line } = asked;
-    asking = null;
-    if (already) return wall.pick(already.kind, already.id);
+  /**
+   * File a tie as it was said: the case's where it has one for the two, else a line of this wall.
+   * `on` is the wall as whoever asks has it (`together`). Answers the sighting it made, if it is one.
+   */
+  async function tieUp(on, { from, to, reading, when = null, line = null }) {
     if (from.type && to.type && reading.kind !== 'wall') {
       const { link, statement } = filed(reading, from, to, when);
+      if (link) return void await on.tie(link);
       const here = wall.mark();
-      return doing(async () => {
-        try {
-          if (link) return void await wall.tie(link);
-          // an hour at a place is on that place's clock
-          const clock = statement.at ? await onItsClock(wall, statement.when, { id: statement.at }) : {};
-          if (!here()) throw new Error('That tie was not filed: its wall was left first.');
-          const { id } = await wall.say({ ...statement, ...clock });
-          // a sighting is worth its source: its card asks for it
-          if (reading.moment && here()) wall.pick('statement', id);
-        } catch (error) {
-          // refused, it is asked again with what was typed
-          if (!asking && here() && (typed || when)) asking = { ...asked, again: { text: typed, when } };
-          throw error;
-        }
-      });
+      // an hour at a place is on that place's clock
+      const clock = statement.at ? await onItsClock(on, statement.when, { id: statement.at }) : {};
+      if (!here()) throw new Error('That tie was not filed: its wall was left first.');
+      const { id } = await on.say({ ...statement, ...clock });
+      return reading.moment ? id : undefined;
     }
     // a line with a side is read by its colour, and needs no words
     const { side = 0 } = reading;
     const text = side || reading.id === 'line' ? '' : reading.words;
-    return wall.edit(line ? 'Edited a line' : 'Drew a line', (next) => {
+    return void await on.edit(line ? 'Edited a line' : 'Drew a line', (next) => {
       const drawn = line && next.people.lines.find((one) => one.id === line);
       if (drawn) Object.assign(drawn, { text, side });
       else drawLine(next, { from: from.id, to: to.id, text, side });
     });
+  }
+  function answer({ held: already, reading, when, text: typed = '' }) {
+    const asked = asking;
+    letGo();
+    if (already) return wall.pick(already.kind, already.id);
+    const here = wall.mark();
+    return doing(async () => {
+      try {
+        const seen = await tieUp(wall, { ...asked, reading, when });
+        // a sighting is worth its source: its card asks for it
+        if (seen && here()) wall.pick('statement', seen);
+      } catch (error) {
+        // refused, it is asked again with what was typed
+        if (!asking && here() && (typed || when)) asking = { ...asked, again: { text: typed, when } };
+        throw error;
+      }
+    });
+  }
+  /** The question is answered or given up: the keyboard goes to the card the box just made, if one asked it. */
+  function letGo() {
+    asking = null;
+    void toMade();
   }
   /** The two cards being made one: `{ entity, other, here }`, `here` whether their wall is still open. */
   let same = $state.raw(null);
@@ -535,7 +545,7 @@
     pulling = null;
     if (over?.id === from) return;
     if (over) ask(from, over.id);
-    else adding = { at: point, page: onPage(point), from };
+    else create('person', { by: from, at: point });
   }
   function pull(event, from) {
     if (event.button) return;
@@ -556,27 +566,170 @@
     if (box) pulling = { from: id, at: { x: box.x + box.w + 60, y: box.y + box.h / 2 }, over: null, sticky: true };
   }
 
-  /** A name is typed in the field open on the wall. */
-  let nameTyped = $state(false);
-  async function added(row, words) {
-    const asked = adding;
-    const { at, from } = asked;
-    const here = wall.mark();
-    adding = null;
-    try {
-      const id = await place(row, at, { off: from });
-      if (!id) return;
-      await tick();
-      if (from) ask(from, id);
-      else if (row.kind === 'here') {
-        wall.pick('entity', id);
-        reveal(id);
-      } else if (row.kind !== 'note') void focusOn(id);
-    } catch (error) {
-      // refused, the field is open again where it was, with what was typed in it
-      if (here() && !adding && words.trim()) adding = { ...asked, text: words };
-      throw error;
+  // -- creating ----------------------------------------------------------------------------
+
+  /**
+   * What the box that creates is making: `{ turn, kind, by, at, hand, list }`. `by` is the card it
+   * is tied to, `at` where it stands, `hand` when somebody pointed there, and `turn` tells one
+   * opening of the box from the next.
+   */
+  let making = $state.raw(null);
+  let turns = 0;
+  let maker = $state();
+  /** The name in it, written on the card to come. */
+  let nameTyped = $state('');
+  /** One is on its way: its card takes the place drawn for it. */
+  let landing = $state(false);
+  /** The last card it made, which has the keyboard once the box is shut. */
+  let made = null;
+
+  /** The card picked, which a new one is tied to. */
+  const picked = $derived(sel && ['entity', 'free'].includes(sel.kind) && boxes.has(sel.id) ? sel.id : null);
+  /** A card in a sentence: a note or a theory has no name. */
+  const called = (id) => { const free = freeCard(id); return !free ? nameOf(id) : free.kind === 'theory' ? 'this theory' : 'this note'; };
+
+  function create(kind, { by = null, at = null, name = '', list = false } = {}) {
+    making = { turn: (turns += 1), kind, by: by && boxes.has(by) ? by : null, at: at ?? middle(), hand: Boolean(at), list };
+    nameTyped = name;
+    made = null;
+    void showPlace();
+  }
+  /** From the bar: the box already open turns to that kind, with what is typed in it. */
+  function createFrom(kind) {
+    if (!making || making.list) return create(kind, { by: picked });
+    making = { ...making, kind };
+    maker?.ready();
+    return undefined;
+  }
+  /** What was typed, pasted or dropped as text: a list is read before it is filed, a name opens the box, prose is a note. */
+  function fromText(text, { by = null, at = null } = {}) {
+    const said = String(text ?? '').trim();
+    if (!said) return undefined;
+    const many = said.includes('\n');
+    if (many && (linesIn(text, NAMED) || said.split('\n').length > LINES)) return create('person', { at, list: text });
+    if (many || guessType(said) === 'note') {
+      if (said.length > NOTE) return void toast(`A note has 2,000 characters at most, this one would have ${said.length.toLocaleString('en')}.`, 'warn');
+      return void doing(() => write('note', { at, text: said }));
     }
+    const name = said.replace(/\s+/g, ' ');
+    const { type, attrs } = entityFor(name);
+    return create(attrs.echelon ? 'unit' : type, { by, at, name });
+  }
+
+  /** Where the card to come stands, drawn until it is there: `{ entity, shape, x, y, w, h }`. */
+  const coming = $derived.by(() => {
+    if (!making || making.list) return null;
+    const { kind, by, at, hand } = making;
+    const type = typeOf(kind);
+    const entity = { type, label: nameTyped.trim(), attrs: readName(nameTyped, kind) };
+    const shape = kind === 'unit' ? 'unit' : shapeOf(entity, spec);
+    const size = sizeOf({ shape });
+    const from = by && boxes.get(by);
+    const centre = from && !hand ? { x: from.x + from.w / 2, y: from.y + from.h / 2 } : at;
+    return { entity, shape, ...freeSpot(from ? standOff(from, centre, size) : centre, size, [...boxes.values()], hand ? 6 : APART), ...size };
+  });
+  /** Once its name is entered and its card on its way, nothing more is drawn for it. */
+  const drawn = $derived(landing && !nameTyped.trim() ? null : coming);
+  /** What the box stands beside: the card to come, and the one it is tied to when that is next to it. */
+  let lastBeside = null;
+  const beside = $derived.by(() => {
+    if (!coming) return null;
+    if (!drawn) return lastBeside;
+    const from = !making.hand && making.by && boxes.get(making.by);
+    const { x, y, w } = pageBox(around(from ? [from, coming] : [coming]));
+    return (lastBeside = { left: x, right: x + w, top: y });
+  });
+  /** Bring that place in view, with the room its box takes beside it unless somebody pointed there. */
+  async function showPlace() {
+    await tick();
+    if (!coming) return;
+    const over = camera.covered();
+    if (!making.hand) over.r = Math.max(over.r, Math.min(380, camera.width / 3));
+    const from = making.by && boxes.get(making.by);
+    camera.reveal(around(from && !making.hand ? [from, coming] : [coming]), over);
+  }
+  /** While the box is open, what is pressed says whom the new one is tied to, or where it stands. */
+  function aimAt(change) {
+    making = { ...making, ...change };
+    void showPlace();
+    maker?.ready();
+  }
+
+  /** Tie a new card as its box said. Answers what is left to ask, `{ from, to, again }`, or the sighting it made. */
+  async function tieNew(on, id, { to, turned, reading, when, words }) {
+    const [from, end] = turned ? [to, endOf(id)] : [endOf(id), to];
+    const ties = between(from.id, end.id);
+    const known = reading?.kind !== 'wall' && ties.length && tieOffers({ from, to: end, ties }).rows.find((row) => row.id === reading?.id);
+    // one of the case may be tied to it already: that is not said twice, nor said again in no words
+    if (known?.held || (known && reading.type === 'associated-with' && !reading.nature)) return null;
+    const again = { text: words || (reading?.words ?? ''), when: when ?? '' };
+    if (!reading || (reading.type && !when && dayNeeded(reading, from, end, wall.facts))) return { ask: { from: from.id, to: end.id, again } };
+    try {
+      return { seen: await tieUp(on, { from, to: end, reading, when }) };
+    } catch (error) {
+      return { ask: { from: from.id, to: end.id, again }, error };
+    }
+  }
+  /** File what the box was given: the card where its place was drawn, and its tie. The box is done then. */
+  async function makeOne({ id = null, label, attrs }, tie, { kind, at, hand }) {
+    const here = wall.mark();
+    const type = typeOf(kind);
+    landing = true;
+    let left = null;
+    try {
+      made = await wall.together(id ? `Put ${label} on the wall` : `Added ${label}`, async (wall) => {
+        const entity = id ? wall.entity(id) ?? { id, type, label, attrs } : await wall.addEntity({ type, label, attrs });
+        const [card] = await add(entity, { at, hand, on: wall });
+        if (tie) left = await tieNew(wall, card, tie);
+        return card;
+      });
+    } finally {
+      landing = false;
+    }
+    if (left?.error) toast(left.error.message, 'danger');
+    // a question asked now takes no letter of the next name
+    if (left?.ask) await maker?.rests();
+    if (!here()) return 'last';
+    wall.pick(...(left?.seen ? ['statement', left.seen] : ['entity', made]));
+    if (left?.ask) ask(left.ask.from, left.ask.to, null, left.ask.again);
+    return 'last';
+  }
+  const file = $derived.by(() => {
+    if (!making || !coming) return null;
+    const as = { kind: making.kind, at: { x: coming.x + coming.w / 2, y: coming.y + coming.h / 2 }, hand: making.hand };
+    return (card, tie) => makeOne(card, tie, as);
+  });
+  async function fileAll(lines, held, tie, onstep) {
+    const { at, hand } = making;
+    const ids = await addAll(lines, held, tie, { at: hand ? at : null, onstep });
+    made = ids[0];
+    return 'last';
+  }
+  function shut() {
+    making = null;
+    if (!asking) void toMade();
+  }
+  async function toMade() {
+    const id = made;
+    made = null;
+    // its panel is open by then, and is not to cover it
+    await tick();
+    if (id && !making) await focusOn(id);
+  }
+
+  // -- photos ------------------------------------------------------------------------------
+
+  let photoInput = $state();
+  /** What a photo from the computer is for: `{ on, at }`, `on` the card it goes on, else the point it is put at. */
+  let photoFor = null;
+  const takesPhotos = (id) => Boolean(id && !freeCard(id) && hasImageGallery(wall.entity(id)?.type));
+  function askPhoto(on, at = null) {
+    photoFor = { on: takesPhotos(on) ? on : null, at };
+    photoInput.click();
+  }
+  function putPhotos(files) {
+    const { on, at } = photoFor;
+    void doing(() => (on ? addPictures(wall, on, { files }) : bringFiles(files, at ?? middle())));
   }
 
   // -- the hand ----------------------------------------------------------------------------
@@ -660,10 +813,12 @@
   function pressCard(event, id) {
     if (event.button !== 0 || editing === id) return;
     event.stopPropagation();
+    // its small buttons are pressed, not dragged
+    if (event.target.closest('.acts button')) return;
     if (way && !way.to) return reach(id);
     if (pulling?.sticky) return finish(camera.toWorld(event.clientX, event.clientY));
     const more = event.shiftKey || event.ctrlKey || event.metaKey;
-    drag(event, !more && many.includes(id) ? [...many] : [id], () => pickCard(id, more));
+    drag(event, !more && many.includes(id) ? [...many] : [id], () => (making && !making.list ? aimAt({ by: id }) : pickCard(id, more)));
   }
   function pickCard(id, more = false) {
     if (more) {
@@ -686,7 +841,8 @@
   function pressGround(event) {
     if (event.button > 1) return;
     if (pulling?.sticky) return finish(camera.toWorld(event.clientX, event.clientY));
-    if (event.button || !event.shiftKey) return camera.drag(event, { onclick: clear });
+    const onclick = making && !making.list ? (e) => aimAt({ at: camera.toWorld(e.clientX, e.clientY), hand: true }) : clear;
+    if (event.button || !event.shiftKey) return camera.drag(event, { onclick });
     const start = camera.toWorld(event.clientX, event.clientY);
     const before = [...many];
     track(event, {
@@ -777,6 +933,7 @@
     const mine = people.groups.find((one) => one.of.includes(id));
     return openMenu(event, nameOf(id).slice(0, 60) || 'Note', [
       free ? { label: 'Write in it', icon: 'edit', keys: 'Enter', run: () => (editing = id) } : { label: 'Open its card', icon: 'arrowRight', keys: 'Enter', run: () => pickCard(id) },
+      { label: 'Add one tied to it', icon: 'plus', keys: '+', run: () => create('person', { by: id }) },
       { label: 'Tie to…', icon: 'link', keys: 'T', run: () => startTie(id) },
       ...(free || cards.length < 3 ? [] : [{ label: 'Way to…', icon: 'graph', keys: 'W', title: 'How it leads to another card, and the weakest tie on the way', run: () => startWay(id) }]),
       ...(outside[id] ? [{ label: `Bring in what it is tied to (${outside[id]})`, icon: 'plus', run: () => openBeyond(id) }] : []),
@@ -814,9 +971,10 @@
   function groundMenu(event) {
     const at = event.clientX || event.clientY ? camera.toWorld(event.clientX, event.clientY) : middle();
     openMenu(event, '', [
-      { label: 'Add a card here', icon: 'plus', keys: 'N', run: () => (adding = { at, page: onPage(at) }) },
-      { label: 'Write a note', icon: 'note', run: () => void write('note', { at }) },
-      { label: 'Write a theory', icon: 'bulb', title: 'What may have happened, and what speaks for it or against it', run: () => void write('theory', { at }) },
+      ...MAKES.filter((one) => ['person', 'unit', 'organization', 'place'].includes(one.id)).map(({ id, label, icon }) => ({ label: `New ${label.toLowerCase()}`, icon, title: 'Or anything else, from its box', run: () => create(id, { by: picked, at }) })),
+      { label: 'New note', icon: 'note', title: 'Only on this wall', run: () => void write('note', { at }) },
+      { label: 'New theory', icon: 'bulb', title: 'What may have happened, and what speaks for it or against it', run: () => void write('theory', { at }) },
+      { label: 'Paste a list', icon: 'stack', run: () => create('person', { at, list: true }) },
       ...(cards.length ? ['sep',
         { label: 'Lay out the cards', icon: 'wand', run: () => void tidyUp() },
         { label: 'Pick every card', icon: 'check', keys: shortcut('Ctrl+A'), run: () => pickAll([...boxes.keys()]) }] : []),
@@ -861,7 +1019,7 @@
     const here = wall.mark();
     void doing(async () => {
       if (files.length) return bringFiles(files, at);
-      if (!ids.length && !paths.length) return typedText(text, at);
+      if (!ids.length && !paths.length) return fromText(text, { at });
       const list = [...ids, ...(await Promise.all(paths.map((path) => lookupEntity(caseId, 'path', path)))).filter(Boolean)];
       return here() && add(list, { at, hand: list.length === 1 });
     });
@@ -874,15 +1032,11 @@
     else if (landed.length) await add(landed.filter(Boolean), { at, hand: landed.length === 1 });
     if (duplicates) toast(duplicates > 1 ? `${duplicates} of these files are already in the case. Find them by name.` : 'That file is already in the case. Find it by name.');
   }
-  /** Names one a line are so many cards; anything else opens the field with it whole, to say what it is. */
-  function typedText(text, at) {
-    if (text?.trim()) adding = { at, page: onPage(at), text: /\n/.test(text.trim()) ? text : text.trim().replace(/\s+/g, ' ') };
-  }
   $effect(() => {
     if (uiState.tool !== 'wall') return;
     return listenForPaste((payload) => {
       if (payload.kind === 'image') void doing(() => bringFiles([payload.file], middle(), payload.sourceUrl));
-      else typedText(payload.text ?? payload.url, middle());
+      else fromText(payload.text ?? payload.url, { by: picked });
     });
   });
 
@@ -901,6 +1055,7 @@
 
   function giveUp() {
     if (escape) escape();
+    else if (making) maker?.leave();
     else if (stands) stands = null;
     else if (pulling) pulling = null;
     else if (way) way = null;
@@ -914,6 +1069,7 @@
   }
   function press(on) {
     if (way && !way.to) reach(on);
+    else if (making && !making.list) aimAt({ by: on });
     else if (pulling?.sticky && pulling.from !== on) {
       const { from } = pulling;
       pulling = null;
@@ -930,10 +1086,10 @@
       return;
     }
     // a panel's own buttons and lists keep their keys, but for how far off the wall is seen
-    const zooms = ['0', '+', '=', '-'].includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey;
+    const zooms = ['0', '=', '-'].includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey;
     if (target !== document.body && !host?.contains(target) && !zooms) return;
     const on = target.closest?.('[data-card]')?.dataset.card ?? null;
-    const picked = many.length ? [...many] : sel?.kind === 'entity' || sel?.kind === 'free' ? [sel.id] : on ? [on] : [];
+    const these = many.length ? [...many] : sel?.kind === 'entity' || sel?.kind === 'free' ? [sel.id] : on ? [on] : [];
     const letter = event.key.toLowerCase();
     const take = (go) => {
       event.preventDefault();
@@ -946,15 +1102,15 @@
     if (event.altKey) return;
     const toward = WAYS[event.key];
     const tie = sel && allTies.find((one) => one.id === sel.id);
-    if (toward && event.shiftKey && picked.length) take(() => nudge(picked, toward));
+    if (toward && event.shiftKey && these.length) take(() => nudge(these, toward));
     else if (toward && on) take(() => { const next = nextCard(boxes.get(on), [...boxes.values()], toward); if (next) void focusOn(next.id); });
     else if ((event.key === 'Enter' || event.key === ' ') && on) take(() => press(on));
-    else if ((event.key === 'Delete' || event.key === 'Backspace') && picked.length) take(() => lift(picked));
+    else if ((event.key === 'Delete' || event.key === 'Backspace') && these.length) take(() => lift(these));
     else if ((event.key === 'Delete' || event.key === 'Backspace') && tie) take(() => (tie.kind === 'line' ? dropLine(tie.id) : leaveOut(tie)));
-    else if (letter === 't' && picked.length === 1) take(() => startTie(picked[0]));
-    else if (letter === 'w' && picked.length === 1 && !freeCard(picked[0])) take(() => startWay(picked[0]));
+    else if (event.key === '+') take(() => create('person', { by: these.length === 1 ? these[0] : null }));
+    else if (letter === 't' && these.length === 1) take(() => startTie(these[0]));
+    else if (letter === 'w' && these.length === 1 && !freeCard(these[0])) take(() => startWay(these[0]));
     else if (letter === 'g' && many.length > 1) take(() => group([...many]));
-    else if (letter === 'n') take(() => { const at = middle(); adding = { at, page: onPage(at) }; });
     else if (letter === '0' || letter === 'f') take(() => fit());
     else camera.key(event);
   }
@@ -987,6 +1143,38 @@
     };
   }
 
+  /** What the bar puts on the wall. */
+  const MAKES = $derived([
+    ...[
+      { id: 'person', label: 'Person', icon: 'user', title: 'Somebody, named or not yet. Drag it onto the wall to say where (+)' },
+      { id: 'unit', label: 'Unit', icon: 'shield', title: 'A brigade, a company, a crew' },
+      { id: 'organization', label: 'Organization', icon: typeIcon('organization') ?? 'layers', title: 'A firm, an office, a club' },
+      { id: 'place', label: 'Place', icon: 'pin', title: 'An address, a site, coordinates' },
+      { id: 'account', label: 'Account', icon: 'at', title: 'A handle on a network' },
+      { id: 'phone', label: 'Phone', icon: 'phone', title: 'A number' },
+      { id: 'vehicle', label: 'Vehicle', icon: 'car', title: 'By its name or its plate' },
+    ].map((one) => ({ ...one, on: making?.kind === one.id && !making.list, drops: true, run: () => createFrom(one.id) })),
+    { id: 'photo', label: 'Photo', icon: 'image', title: 'From the computer, on the card picked or on the wall', apart: true, drops: true, run: () => askPhoto(picked) },
+    { id: 'note', label: 'Note', icon: 'note', title: 'Only on this wall', drops: true, run: () => write('note') },
+  ]);
+  /** The card a new one from the bar is over. */
+  let aimed = $state(null);
+  function aimNew(what, x, y) {
+    aimed = null;
+    if (!what) return null;
+    const over = what === 'note' ? null : cardUnder(camera.toWorld(x, y))?.id;
+    if (!over || (what === 'photo' && !takesPhotos(over))) return 'Here';
+    aimed = over;
+    return `${what === 'photo' ? 'On' : 'Tied to'} ${called(over)}`;
+  }
+  function putNew(what, x, y) {
+    const at = camera.toWorld(x, y);
+    const by = cardUnder(at)?.id ?? null;
+    if (what === 'note') return write('note', { at });
+    if (what === 'photo') return askPhoto(by, at);
+    return create(what, by ? { by } : { at });
+  }
+
   untrack(() => oncanvas?.({
     reveal,
     fit: (ids = null) => (ids ? camera.fit(around(ids.map((id) => boxes.get(id)).filter(Boolean), 8)) : fit()),
@@ -995,13 +1183,17 @@
     visible: () => camera.visible(),
     zoom: (factor) => camera.zoomBy(factor),
     add,
-    /** What the field of the bar was asked: a new card, one of the case, a note. */
-    place: (row) => place(row),
+    place,
+    /** A name typed in the field of the bar that nobody has: its box says what it is. */
+    create: (name) => fromText(name, { by: picked }),
     takes: TAKES,
+    get makes() { return MAKES; },
+    get whom() { return !making && picked ? `Tied to ${called(picked)}` : ''; },
+    aim: aimNew,
+    put: putNew,
     get tools() {
       return cards.length ? [
         { id: 'tidy', icon: 'wand', name: 'Lay out the cards', title: many.length > 1 ? 'Lay out the cards picked' : 'Lay out the cards by their ties. What you placed yourself stays', run: () => tidyUp() },
-        { id: 'note', icon: 'note', name: 'Write a note', title: 'A note, only on this wall', run: () => write('note') },
         { id: 'theory', icon: 'bulb', name: 'Write a theory', title: 'A theory: draw what speaks for it, and against it', run: () => write('theory') },
       ] : [];
     },
@@ -1009,7 +1201,7 @@
     past: true,
     way: startWay,
     /** Whether another card is being asked for: what covers the wall steps aside, for it may cover that one. */
-    get asking() { return Boolean(pulling || asking || adding?.from || (way && !way.to)); },
+    get asking() { return Boolean(pulling || asking || making || (way && !way.to)); },
     get legend() { return legend.length ? legend : null; },
     get more() {
       return hidden ? [{ label: hidden > 1 ? `Draw the ${hidden} ties left out` : 'Draw the tie left out', icon: 'link', run: () => wall.edit('Drew the ties left out', (next) => { next.people.hidden = []; }) }] : [];
@@ -1023,6 +1215,7 @@
   });
 
   const ghost = $derived.by(() => {
+    if (drawn && making.by && boxes.has(making.by)) return curve(coreOf(boxes.get(making.by)), coreOf(drawn)).d;
     const from = pulling && boxes.get(pulling.from);
     if (!from) return null;
     const over = pulling.over && pulling.over !== pulling.from ? boxes.get(pulling.over) : null;
@@ -1032,10 +1225,14 @@
   const hint = $derived.by(() => {
     if (way && !way.to) return `Press the card to reach from ${nameOf(way.from)}. Esc gives up.`;
     if (pulling) return pulling.sticky ? 'Press the other card, or the ground for a new one. Esc gives up.' : 'Let go on another card, or on the ground for a new one.';
-    if (!cards.length || allTies.length || adding || asking) return '';
-    return cards.length === 1 ? 'Pull the amber dot out of the card to say who it is tied to, or type another name above.' : 'Pull the amber dot of a card onto another to tie them.';
+    if (!cards.length || allTies.length || making || asking) return '';
+    return cards.length === 1 ? 'Press + for somebody tied to it, or pull its amber dot onto the wall.' : 'Pull the amber dot of a card onto another to tie them.';
   });
-  const dotsOf = (id) => (!near || pulling || held.size || editing === id ? [] : id === hovered || id === sel?.id || id === stop ? ['t', 'r', 'b', 'l'] : teaching ? ['r'] : []);
+  const quietly = $derived(!near || pulling || making || held.size > 0);
+  const inHand = (id) => id === hovered || id === sel?.id || id === stop;
+  /** Under a card its + has the place of a dot; a note and a theory have none. */
+  const dotsOf = (id) => (quietly || editing === id ? [] : inHand(id) ? (freeCard(id) ? ['t', 'r', 'b', 'l'] : ['t', 'r', 'l']) : teaching ? ['r'] : []);
+  const ADDS = [{ where: 'under', label: 'Add', title: 'Add one tied to it' }];
 
   function written(box, text) {
     editing = null;
@@ -1064,10 +1261,10 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_static_element_interactions -->
 <div class="people" class:grabbing={camera.moving && !held.size} class:pulling={Boolean(pulling)} bind:this={host} use:camera.watch role="application" aria-label="People and links"
   onpointerdowncapture={takeKeys} onpointerdown={pressGround} onpointermove={hover} onpointerleave={() => (hovered = null)}
-  ondblclick={(event) => { adding = { at: camera.toWorld(event.clientX, event.clientY), page: { x: event.clientX, y: event.clientY } }; }}
+  ondblclick={(event) => { if (!making) create('person', { by: picked, at: camera.toWorld(event.clientX, event.clientY) }); }}
   oncontextmenu={groundMenu} ondragover={dragover} ondragleave={(event) => { if (leftZone(event)) dropping = false; }} ondrop={drop}
   onscroll={() => host.scrollTo(0, 0)}>
-  <div class="world" class:moving={camera.moving} class:far={fine > 1.6} style:transform={camera.transform} style:--fine={fine}>
+  <div class="world" class:moving={camera.moving} class:tight={fine > 1.25} class:far={fine > 1.6} style:transform={camera.transform} style:--fine={fine}>
     {#each frames as frame (frame.id)}
       <div class="group" class:joins={frame.joins} style:transform="translate({frame.x}px, {frame.y}px)" style:width="{frame.w}px" style:height="{frame.h}px"
         style:--tint={frame.tint ? `var(--graph-${frame.tint})` : 'var(--text-3)'}>
@@ -1104,10 +1301,10 @@
     {#each shown as box (box.id)}
       {@const face = faces.get(box.id)}
       {@const picked = sel?.id === box.id || many.includes(box.id)}
-      <div class="card-at {box.shape} {box.free?.state ?? ''}" class:picked class:held={held.has(box.id)} class:over={pulling?.over === box.id && pulling.from !== box.id} class:source={pulling?.from === box.id}
+      <div class="card-at {box.shape} {box.free?.state ?? ''}" class:picked class:held={held.has(box.id)} class:over={(pulling?.over === box.id && pulling.from !== box.id) || aimed === box.id || making?.by === box.id} class:source={pulling?.from === box.id}
         class:waiting={box.entity?.status === 'suggested'} class:ended={face?.ended} class:fresh={fresh.has(box.id)} class:dim={lit && !lit.cards.has(box.id)} class:source-of-way={way?.from === box.id && !way.to}
         style:transform="translate({box.x}px, {box.y}px)" style:width="{box.w}px" style:height="{box.h}px" style:--family={face?.family}
-        role="button" tabindex={box.id === stopId ? 0 : -1} data-card={box.id} aria-pressed={picked}
+        role="button" tabindex={box.id === stopId ? 0 : -1} data-card={box.id} data-box={box.id} aria-pressed={picked}
         aria-label={face ? `${face.name}, ${entityLabel(box.entity.type)}${face.under ? `, ${face.under}` : ''}` : `${box.kind === 'theory' ? 'Theory' : 'Note'}: ${box.free.text}`}
         onfocus={() => (stop = box.id)} onpointerdown={(event) => pressCard(event, box.id)} oncontextmenu={(event) => cardMenu(event, box.id)}
         ondblclick={(event) => { event.stopPropagation(); if (box.kind) editing = box.id; }}>
@@ -1121,6 +1318,9 @@
         {#if outside[box.id] && near}
           <button type="button" class="beyond" tabindex="-1" title="Tied to {outside[box.id]} not on this wall: bring them in" aria-label="Tied to {outside[box.id]} not on this wall"
             onpointerdown={quiet} ondblclick={quiet} onclick={() => openBeyond(box.id)}>+{outside[box.id]}</button>
+        {/if}
+        {#if !box.kind && !quietly && inHand(box.id)}
+          <CardActs name={face.name} adds={ADDS} picked={sel?.id === box.id} onadd={() => create('person', { by: box.id })} onedit={() => pickCard(box.id)} onmenu={(event) => cardMenu(event, box.id)} />
         {/if}
         {#each dotsOf(box.id) as side (side)}<span class="dot {side}" aria-hidden="true" title="Pull onto another card to tie them" onpointerdown={(event) => pull(event, box.id)}></span>{/each}
       </div>
@@ -1142,15 +1342,23 @@
         {/if}
       </div>
     {/each}
+    {#if drawn}
+      <div class="coming {drawn.shape}" style:transform="translate({drawn.x}px, {drawn.y}px)" style:width="{drawn.w}px" style:height="{drawn.h}px" style:--family={familyColour(drawn.entity.type)} aria-hidden="true">
+        <div class="skin"><Card shape={drawn.shape} entity={drawn.entity} name={drawn.entity.label || `New ${making.kind === 'unit' ? 'unit' : entityLabel(making.kind).toLowerCase()}`} /></div>
+      </div>
+    {/if}
     {#if lasso}<div class="lasso" style:transform="translate({lasso.x}px, {lasso.y}px)" style:width="{lasso.w}px" style:height="{lasso.h}px"></div>{/if}
   </div>
 
   {#if dropping}<div class="dropping" aria-hidden="true"></div>{/if}
 </div>
 
-{#if bare && !adding}
-  <EmptyWall {caseId} fresh={[wall.state.scene, wall.state.redos]} takes={TAKES} onpick={firstCard} onrest={goesOn}
-    onall={layOut} />
+{#if bare && !making}
+  <EmptyWall title="Who is this wall about?" words="Put one card down, then what it is tied to." starts={[
+    { id: 'person', label: 'Create a person', icon: 'plus', run: () => create('person') },
+    ...(holds > 1 ? [{ id: 'case', label: laying ? 'Laying them out…' : `Lay out the ${holds} people and units of the case`, icon: 'wand', busy: laying, run: layOut }] : []),
+    { id: 'list', label: 'Paste a list', icon: 'stack', run: () => create('person', { list: true }) },
+  ]} />
 {:else if stands}
   <div class="foot" data-over="bottom" role="status" aria-label="Why nothing was laid out">
     <span>{stands.why}</span>
@@ -1171,14 +1379,16 @@
   <p class="foot hint" role="status">{hint}</p>
 {/if}
 
-{#if adding}
-  <FloatingMenu at={adding.page} width={330} role="dialog" label={adding.from ? `Who ${nameOf(adding.from)} is tied to` : 'Add a card'} stays={nameTyped} onclose={() => (adding = null)}>
-    <FindBox bind:written={nameTyped} {caseId} takes={TAKES} floating={false} initial={adding.text ?? ''} here={() => [...boxes.values()].map((box) => box.entity).filter((entity) => entity && entity.id !== adding?.from)}
-      placeholder={adding.from ? `Who is ${nameOf(adding.from)} tied to?` : 'A name, an account, a plate, coordinates…'} label="Name of the card" onpick={added} onclose={() => (adding = null)} />
-  </FloatingMenu>
+{#if making}
+  {#key making.turn}
+    <AddCard bind:this={maker} bind:name={nameTyped} {wall} kind={making.kind} to={making.by && boxes.has(making.by) ? endOf(making.by) : null} {beside} list={making.list} pressable={cards.length > 0}
+      here={() => Object.keys(people.cards)} onshow={(id) => { wall.pick('entity', id); reveal(id); }} onkind={(kind) => (making = { ...making, kind })} onadd={file} onlist={fileAll}
+      onfree={() => aimAt({ by: null })} onclose={shut} />
+  {/key}
 {/if}
+<input bind:this={photoInput} type="file" accept="image/*" multiple hidden aria-label="A photo from the computer" onchange={(event) => { const files = [...event.currentTarget.files]; event.currentTarget.value = ''; if (files.length) putPhotos(files); }} />
 {#if asking}{#key asking}<TieWords from={asking.from} to={asking.to} ties={asking.ties} at={asking.at} again={asking.again ?? null} day={spec.day ?? ''} needs={(reading) => dayNeeded(reading, asking.from, asking.to, wall.facts)}
-  onpick={answer} onsame={asking.line ? null : askSame} onclose={() => (asking = null)} />{/key}{/if}
+  onpick={answer} onsame={asking.line ? null : askSame} onclose={letGo} />{/key}{/if}
 {#if same}<MergeSubjects {caseId} entity={same.entity} initialOther={same.other} onclose={() => (same = null)} onmerged={madeOne} />{/if}
 {#if beyond}<Around {caseId} card={beyond.card} at={beyond.at} onWall={new Set(Object.keys(people.cards))} onbring={bring} onclose={() => (beyond = null)} />{/if}
 <ContextMenu {menu} label="Wall" onclose={() => (menu = null)} />
@@ -1216,6 +1426,10 @@
     will-change: transform;
   }
 
+  /* from here the small buttons of a card would hide who it is: its menu is under the right button */
+  .world.tight :global(.acts .tools) {
+    display: none;
+  }
   /* from here only the names are worth their room */
   .world.far :global(.words small) {
     display: none;
@@ -1550,6 +1764,22 @@
   .card-at.held .skin {
     box-shadow: 0 0 0 2px var(--accent), 0 14px 32px rgba(0, 0, 0, 0.42);
   }
+  /* the card to come, where it will stand */
+  .coming {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    border-radius: 7px;
+    opacity: 0.8;
+    pointer-events: none;
+  }
+  .coming .skin,
+  .coming.place .skin {
+    outline: 1.5px dashed var(--accent);
+    outline-offset: 3px;
+    box-shadow: none;
+  }
   .card-at.fresh .skin {
     animation: land 0.24s var(--ease-out);
   }
@@ -1561,6 +1791,7 @@
   }
   .beyond {
     position: absolute;
+    z-index: 4;
     top: -9px;
     right: -9px;
     transform: scale(min(var(--fine), 1.6));

@@ -40,6 +40,16 @@ describe('the wall as a page', () => {
     expect(page({ drawing, forces: true }).svg).toContain('19 lost</tspan>');
   });
 
+  it('stands the crest of a force before its name, whole', () => {
+    const zone = { id: 'z', type: 'organization', x: 0, y: -20, w: 420, h: 190, title: 'Orsenian Army', under: '13 units', side: 'hostile', tint: null };
+    const made = (picture) => doc(page({ drawing: { ...DRAWING, zones: [{ ...zone, picture }] }, forces: true }));
+    const left = (at) => Number([...at.querySelectorAll('text')].find((one) => one.textContent.includes('Orsenian Army')).getAttribute('x'));
+    const worn = made('data:image/png;base64,AAAA');
+    expect(left(worn) - left(made(null))).toBe(46);
+    expect(worn.querySelector('image').getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    expect(made(null).querySelector('image')).toBe(null);
+  });
+
   it('writes the role of who leads whole or not at all', () => {
     const led = (role) => page({ drawing: { ...DRAWING, cards: [card('u', 0, { kind: 'unit', w: 270, h: 90 })], edges: [] }, cards: new Map([['u', says('3rd Battalion', { type: 'organization', side: 'hostile', lead: { name: 'Oren Falk', label: 'Oren Falk', role, type: 'person', picture: null } })]]) }).svg;
     expect(led('Major')).toContain('Oren Falk · Major');

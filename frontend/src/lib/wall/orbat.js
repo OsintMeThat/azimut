@@ -24,13 +24,14 @@ export function readDays(tree, spec, today) {
 
 /** `{ folded: Set, reserve }`. `room` is the canvas in pixels, `{ w, h }`, null to fold only what is folded by hand. */
 export function planOrbat({ tree, days, lives, spec, opened = new Set(), room = null, sites = null }) {
-  const zoom = (folded) => (room ? zoomIn(room, layoutOrbat({ forest: days.full, tree, folded, sites }).box) : Infinity);
+  const { notes } = spec.orbat;
+  const zoom = (folded) => (room ? zoomIn(room, layoutOrbat({ forest: days.full, tree, folded, sites, notes }).box) : Infinity);
   const folded = foldedOf({ order: room ? foldOrder(days.full, lives) : [], folds: spec.orbat.folds, opened, zoom });
-  return { folded, reserve: reserveOf({ forests: days.forests, tree, roots: spec.orbat.roots, folded, sites }) };
+  return { folded, reserve: reserveOf({ forests: days.forests, tree, roots: spec.orbat.roots, folded, sites, notes }) };
 }
 
 /** One day of the plan: `layoutOrbat`'s drawing and the `forest` it is of. */
 export function drawOrbat({ tree, spec, plan, day, sites = null }) {
   const forest = forcesAt(tree, spec, day);
-  return { forest, ...layoutOrbat({ forest, tree, folded: plan.folded, sites, reserve: plan.reserve }) };
+  return { forest, ...layoutOrbat({ forest, tree, folded: plan.folded, sites, notes: spec.orbat.notes, reserve: plan.reserve }) };
 }

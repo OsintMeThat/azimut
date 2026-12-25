@@ -44,7 +44,7 @@ const TOLD = {
 };
 const LANDED = {
   layout: {
-    view: 'orbat', day: null, cards: {}, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [],
+    view: 'orbat', day: null, cards: {}, place: [], groups: [], free: [], lines: [], roots: [], loose: [], sides: {}, folds: {}, order: {}, family: [], pinned: [], beside: [],
   },
   receipt: {}, counts: { things: 1, facts: 2, matched: 1 }, skipped: [],
 };

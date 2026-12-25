@@ -242,6 +242,11 @@ describe('a unit under another', () => {
     expect(canvas.add).toHaveBeenCalledWith([expect.objectContaining({ id: made.id })], { by: 'bde' });
     // the box waits for the next one
     expect(box('Add a unit')).toBeTruthy();
+    // which is told from those of the wall, and is never the one it goes under
+    await typeIn(dialog.querySelector('input'), '3rd company');
+    expect(text(dialog.querySelector('.near'))).toContain('On the wall');
+    await typeIn(dialog.querySelector('input'), held.entities.bde.label);
+    expect(dialog.querySelector('.near')?.textContent ?? '').not.toContain(held.entities.bde.label);
   });
 });
 

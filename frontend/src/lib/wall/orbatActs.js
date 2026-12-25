@@ -5,14 +5,21 @@
  * `lib/wall/cardActs.js` holds what a unit's own card does too; this adds where the unit stands.
  */
 import { api } from '../api.js';
-import { correct, join, keep, refuse, remove } from './cardActs.js';
+import { addPictures, correct, facePicture, join, keep, readPictures, refuse, remove } from './cardActs.js';
 import { tieOf } from './cardFacts.js';
 import { heldAt, readFacts } from './day.js';
 import { orderWith } from './orbatDrop.js';
+import { below } from './orbatTree.js';
 import { settleForces } from './seeds.js';
 
 const listed = (list, id) => (list.includes(id) ? list : [...list, id]);
 const without = (list, id) => list.filter((each) => each !== id);
+/** A list with one put before another, or last. */
+const before = (list, id, next) => {
+  const rest = without(list, id);
+  const at = rest.indexOf(next);
+  return at < 0 ? [...rest, id] : [...rest.slice(0, at), id, ...rest.slice(at)];
+};
 
 /** Change which forces the wall shows: those its cards made until then become its own first. */
 const forces = (wall, label, change) => wall.edit(label, (spec) => {
@@ -34,16 +41,18 @@ export function commandTie(wall, id) {
   return tieOf(wall.known, held.statement ? 'statement' : 'link', held.statement ?? held.link);
 }
 
-/** Put a force on the wall, one of the case or a new one: `{ id?, label, attrs? }`. Answers its id. */
-export function addForce(wall, unit, { side = null } = {}) {
+/** Put a force on the wall, one of the case or a new one: `{ id?, label, attrs? }`, on a `side`, with a `crest` (a file). Answers its id. */
+export function addForce(wall, unit, { side = null, crest = null } = {}) {
   return wall.together(`Added ${unit.label}`, async (wall) => {
     const { id } = await filed(wall, unit);
     await forces(wall, `Added ${unit.label}`, (orbat) => {
       orbat.roots = listed(orbat.roots, id);
       orbat.loose = without(orbat.loose, id);
       orbat.hidden = without(orbat.hidden, id);
-      if (side) orbat.sides[id] = side;
+      // one named again keeps the side it was given
+      if (side && (side !== 'unknown' || !orbat.sides[id])) orbat.sides[id] = side;
     });
+    if (crest) await addPictures(wall, id, { files: [crest] });
     return id;
   });
 }
@@ -152,11 +161,12 @@ export const reorder = (wall, forest, parent, unit, next) =>
  * Put a unit under another command, `to` null for none. `when` is the day it holds from, a stored
  * date; `mistake` corrects instead: it was never under the other one, and the tie keeps the dates
  * and the sources it had. `next` is the unit it stands before, undefined to leave the order alone.
- * `label` names a unit the wall does not hold yet.
+ * `label` names a unit the wall does not hold yet. Under none, it waits under no command or is a
+ * `force` of its own, on the `side` it was on.
  */
-export function moveUnit(wall, forest, unit, { to, when = null, mistake = false, next, label = wall.nameOf(unit) || forest?.nodes.get(unit)?.label || 'a unit' }) {
+export function moveUnit(wall, forest, unit, { to, when = null, mistake = false, next, force = false, side = null, label = wall.nameOf(unit) || forest?.nodes.get(unit)?.label || 'a unit' }) {
   const other = to ? { id: to, label: wall.nameOf(to) || forest?.nodes.get(to)?.label || '' } : null;
-  return wall.together(other ? `Moved ${label} to ${other.label}` : `Took ${label} out of its command`, async (wall) => {
+  return wall.together(movedWords(label, other, force), async (wall) => {
     const tie = commandTie(wall, unit);
     if (!mistake) await join(wall, { states: 'part-of', id: unit, other, when });
     else if (tie && other) await correct(wall, tie, other);
@@ -165,14 +175,29 @@ export function moveUnit(wall, forest, unit, { to, when = null, mistake = false,
     await forces(wall, `Moved ${label}`, (orbat) => {
       orbat.hidden = without(orbat.hidden, unit);
       // out of every command it still belongs to the wall, on the days it stands under nobody
-      if (!to && !orbat.roots.includes(unit)) orbat.loose = listed(orbat.loose, unit);
+      if (!to) (force ? standAlone : waitAlone)(orbat, unit, side);
       if (to && mistake) {
         orbat.roots = without(orbat.roots, unit);
         orbat.loose = without(orbat.loose, unit);
       }
+      // under a command it is on its side again
+      if (to && !orbat.roots.includes(unit)) delete orbat.sides[unit];
     });
     if (next !== undefined) await reorder(wall, forest, to, unit, next);
   });
+}
+
+/** What a move is called in Undo. */
+export const movedWords = (label, to, force = false) => (to ? `Moved ${label} to ${to.label}` : force ? `Made ${label} a force of its own` : `Took ${label} out of its command`);
+function standAlone(orbat, id, side = null) {
+  orbat.loose = without(orbat.loose, id);
+  orbat.roots = listed(orbat.roots, id);
+  if (side) orbat.sides[id] ??= side;
+}
+function waitAlone(orbat, id, side = null) {
+  orbat.roots = without(orbat.roots, id);
+  orbat.loose = listed(orbat.loose, id);
+  if (side) orbat.sides[id] ??= side;
 }
 
 /** Put a unit of the case over another from a day on: it goes `to` the command that one had, and that one under it. */
@@ -213,18 +238,33 @@ export function hide(wall, forest, id) {
     // and so does the last force of a wall whose cards would bring it back
     const back = !orbat.roots.length && !orbat.loose.length && Object.keys(spec.people.cards).length;
     if (!top || back || forest.nodes.get(id)?.parent) orbat.hidden = listed(orbat.hidden, id);
+    // it comes back to a wall as a new force would: what was written about it here goes with it
+    else {
+      const gone = new Set([id, ...[...below(forest.nodes.get(id))].map((node) => node.id)]);
+      orbat.notes = orbat.notes.filter((note) => !gone.has(note.on));
+    }
   });
 }
 export const showHidden = (wall) => wall.edit('Showed the hidden units', ({ orbat }) => { orbat.hidden = []; });
 
+/** Give a force or a unit its crest, a picture of the case (`media`) or a file: the card shows it from now on. */
+export function setCrest(wall, id, { media = null, file = null }) {
+  return wall.together(`Gave ${wall.nameOf(id)} a crest`, async (wall) => {
+    const had = await readPictures(wall, id);
+    const images = await addPictures(wall, id, { ...(media && { media: [media] }), ...(file && { files: [file] }) });
+    const crest = images.find((image) => !had.some((one) => one.id === image.id)) ?? images.find((image) => image.id === media);
+    if (crest && !crest.primary) await facePicture(wall, id, crest.id, had.find((one) => one.primary)?.id);
+  });
+}
+
 export const setSide = (wall, force, side) => wall.edit('Set a side', ({ orbat }) => { orbat.sides[force] = side; });
 
-/** Make a unit under no command a force of its own. */
-export const raise = (wall, id) => forces(wall, 'Made a force of its own', (orbat) => {
-  orbat.loose = without(orbat.loose, id);
-  orbat.roots = listed(orbat.roots, id);
-});
+/** Make a unit under no command a force of its own, and a force a unit that waits for its command. */
+export const raise = (wall, id) => forces(wall, 'Made a force of its own', (orbat) => standAlone(orbat, id));
+export const lower = (wall, id) => forces(wall, 'Put under no command', (orbat) => waitAlone(orbat, id));
 
+/** Stand a force before another, or last. */
+export const placeForce = (wall, id, next) => forces(wall, 'Set the order', (orbat) => { orbat.roots = before(orbat.roots, id, next); });
 /** Move a force one place left or right. */
 export function shiftForce(wall, id, by) {
   return forces(wall, 'Set the order', (orbat) => {

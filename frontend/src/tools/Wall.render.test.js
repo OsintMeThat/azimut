@@ -114,13 +114,15 @@ it('keeps the case open when the wall turns out not to be saved as it is left, a
   expect([store.state.caseId, store.state.name]).toEqual(['c2', null]);
 });
 
-it('goes on in the field of the bar with what was typed after the first name of an empty wall', async () => {
+it('files the names entered one after the other in the box of an empty wall, and keeps the one being typed', async () => {
   held.bare = true;
   await store.open('North');
   await settle();
+  [...document.querySelectorAll('button')].find((one) => one.textContent.includes('Create a person')).click();
+  await settle();
   let land;
   held.gate = new Promise((done) => (land = done));
-  const field = () => document.querySelector('input[aria-label="Name of the first card"]');
+  const field = () => document.querySelector('[role="dialog"] input[aria-label="Name"]');
   const write = (words) => { field().value = words; field().dispatchEvent(new Event('input', { bubbles: true })); };
   for (const words of ['Ilse Corvane', 'Oren Falk']) {
     write(words);
@@ -133,15 +135,15 @@ it('goes on in the field of the bar with what was typed after the first name of 
   await settle();
   await settle();
   expect(Object.values(held.made).map((one) => one.label)).toEqual(['Ilse Corvane', 'Oren Falk']);
-  const bar = document.querySelector('input[aria-label="Find or add on the wall"]');
-  expect([field(), bar.value, document.activeElement === bar]).toEqual([null, 'Til', true]);
+  expect([field().value, document.activeElement === field()]).toEqual(['Til', true]);
 });
 
 it('puts a name filed as its wall is left on that wall, with nothing said of it', async () => {
   let land;
   held.gate = new Promise((done) => (land = done));
-  const field = document.querySelector('input[aria-label="Find or add on the wall"]');
-  field.focus();
+  [...document.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Person').click();
+  await settle();
+  const field = document.querySelector('[role="dialog"] input[aria-label="Name"]');
   field.value = 'Orla Venn';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await new Promise((done) => setTimeout(done, 200));

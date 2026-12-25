@@ -1,18 +1,17 @@
 /**
- * What a typed name offers on a wall: what is already on it, what the case holds, or a new card.
+ * What a typed name offers on a wall: what is already on it, what the case holds, or a new card,
+ * which the box that creates then asks about.
  *
  * The first row is what Enter does. A name the wall or the case knows comes before a new one, so
  * the same person is not filed twice for having been typed twice.
  */
 import { fetchAllEntities } from '../catalog.js';
 import { fold } from './echelon.js';
-import { linesIn, whyNoList } from './lines.js';
-import { entityFor, guessType, MADE, MADE_MORE } from './peopleCards.js';
+import { linesIn } from './lines.js';
+import { unknownName } from './peopleFace.js';
 
 const flat = (text) => String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/g, ' ');
 const HERE = 5;
-/** How much a note of the wall holds, as the server keeps it. */
-const NOTE = 2000;
 
 /** How well a name answers what was typed: 0 whole, 1 its start, 2 a word of it, 3 inside it; null when not. */
 export function matched(entity, query) {
@@ -33,37 +32,19 @@ export function matched(entity, query) {
 const SAID_UNKNOWN = ['unknown', 'unidentified', 'unnamed', 'somebody', 'someone'];
 const asksUnknown = (typed) => /^\?+$/.test(typed) || (typed.length > 2 && SAID_UNKNOWN.some((word) => word.startsWith(typed.toLowerCase())));
 
-/** Somebody nobody named yet, told apart from those already there: "Unknown person 2". */
-function unknownRow(known) {
-  const names = new Set(known.map((entity) => entity.label));
-  let label = 'Unknown person';
-  for (let i = 2; names.has(label); i += 1) label = `Unknown person ${i}`;
-  return { key: 'unknown', kind: 'new', unknown: true, type: 'person', label, attrs: {}, others: [] };
-}
-
-/** Why what was typed or pasted is no list, nor a note where notes are taken: a sentence, or '' when nothing stands in its way. */
-export function whyNone(query, { notes = false } = {}) {
-  const typed = String(query ?? '').trim();
-  const list = typed.includes('\n') ? whyNoList(query) : '';
-  const long = notes && typed.length > NOTE && (list || !typed.includes('\n'));
-  return [list, long && `A note has 2,000 characters at most, this one would have ${typed.length.toLocaleString('en')}.`].filter(Boolean).join(' ');
-}
-
 /**
- * The rows under the field: `[{ key, kind: 'here' | 'case' | 'new' | 'many' | 'note', … }]`.
- * `here` are the entities on the wall, `found` what the case answered, `takes` the types this
- * reading of the wall holds. Somebody unknown is a `new` row marked `unknown`. A list pasted is one
- * row, `lines` being what each of them is (`lines.js`); other text of several lines names nobody,
- * and is a note or nothing (`whyNone`).
+ * The rows under the field: `[{ key, kind: 'here' | 'case' | 'new' | 'many', … }]`. `here` are the
+ * entities on the wall, `found` what the case answered, `takes` the types this reading of the wall
+ * holds. "?" and "unknown" name somebody seen and not named yet, each told apart. A list pasted is
+ * one row, `lines` being what each of them is (`lines.js`); other text of several lines names nobody.
  */
-export function offers({ query, here = [], found = [], takes = [], notes = false }) {
+export function offers({ query, here = [], found = [], takes = [] }) {
   const typed = String(query ?? '').trim();
   const onWall = new Set(here.map((entity) => entity.id));
   const rows = [];
   const lines = linesIn(query, takes.filter((type) => type !== 'note'));
   if (lines) return [{ key: 'many', kind: 'many', lines }];
-  const note = notes && typed.length <= NOTE ? [{ key: 'note', kind: 'note', text: typed }] : [];
-  if (typed.includes('\n')) return note;
+  if (typed.includes('\n')) return [];
   if (typed) {
     here.map((entity) => ({ entity, rank: matched(entity, typed) })).filter((row) => row.rank !== null)
       .sort((a, b) => a.rank - b.rank || a.entity.label.localeCompare(b.entity.label)).slice(0, HERE)
@@ -72,20 +53,12 @@ export function offers({ query, here = [], found = [], takes = [], notes = false
   const ranked = found.filter((entity) => !onWall.has(entity.id));
   if (typed) ranked.sort((a, b) => (matched(a, typed) ?? 9) - (matched(b, typed) ?? 9));
   for (const entity of ranked) rows.push({ key: `case ${entity.id}`, kind: 'case', entity });
-  const nobody = takes.includes('person') ? unknownRow([...here, ...found]) : null;
-  if (!typed) return nobody ? [...rows, nobody] : rows;
-  if (nobody && asksUnknown(typed)) return [...rows, nobody];
-  const whole = (row) => matched(row.entity, typed) === 0;
+  if (!typed) return rows;
+  if (takes.includes('person') && asksUnknown(typed)) return [...rows, { key: 'new', kind: 'new', label: unknownName([...here, ...found]) }];
   // a name known whole leads, wherever it stands
+  const whole = (row) => matched(row.entity, typed) === 0;
   rows.sort((a, b) => Number(whole(b)) - Number(whole(a)));
-  const guess = guessType(typed);
-  const made = [...MADE, ...MADE_MORE].filter((type) => takes.includes(type));
-  if (guess === 'note') rows.push(...note);
-  if (made.length) {
-    const type = made.includes(guess) ? guess : made[0];
-    rows.push({ key: 'new', kind: 'new', ...entityFor(typed, type), others: made.filter((one) => one !== type) });
-  }
-  if (guess !== 'note') rows.push(...note);
+  rows.push({ key: 'new', kind: 'new', label: typed.slice(0, 300) });
   return rows;
 }
 

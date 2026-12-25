@@ -269,7 +269,7 @@ proof for publication.
 |------|--------------|
 | ✅ **Dates typed anywhere** | A day can be typed on layers, plates, filters and notes, and a calendar's heading goes straight to a month or a year. |
 | ✅ **Quick editor on the map** | Edit on a feature's card changes its name, day, note, icon, colour, status, source and picture there, without opening its layer. |
-| ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, sent and brought in as a file. |
+| ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, made by hand from a bar of buttons and sent or brought in as a file. |
 | ✅ **Who is seen in a proof** | Geo Proof files the people, units and vehicles a proof shows, and a loss it proves counts in the unit's. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
 | ✅ **Save online** | Saves a whole case, locked with its own password, to a folder a drive sends on or to a private GitHub repository, counts what is left to save, and brings a case back on another computer beside the ones there. |

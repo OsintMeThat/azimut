@@ -55,11 +55,11 @@ export async function heldLines(wall, lines, { type = 'organization', by = null 
   return out;
 }
 
-/** What a list would file, for its button: "Add 8 units", "Add 2 people". */
+/** What a list would file, for its button: "Add 8 units", "Add 2 people", or cards for one of several kinds (`type` null). */
 export function linesWords(lines, held = [], type = 'organization') {
   const fresh = lines.filter((_, i) => !held[i]).length;
   if (!fresh) return lines.length === 1 ? 'Put it here' : `Put these ${lines.length} here`;
-  return `Add ${type === 'person' ? many(fresh, 'person', 'people') : many(fresh, 'unit')}`;
+  return `Add ${type === 'person' ? many(fresh, 'person', 'people') : many(fresh, type ? 'unit' : 'card')}`;
 }
 
 /** File what is new and tie each line under its own. Answers the ids, in the order of the list. */

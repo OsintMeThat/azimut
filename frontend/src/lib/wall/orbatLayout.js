@@ -5,16 +5,22 @@
  * Forces stand side by side, each in its own zone, the small ones stacked in one column. Inside
  * a force the big units go in a row, wrapped when it is long; under each of them the others are
  * listed one below the other, each indented under its command, and a long list takes several
- * columns rather than one endless line. No two cards ever overlap.
+ * columns rather than one endless line. No two cards ever overlap. A note stands under the card it
+ * is about or at the head of its force, and one about nobody in a row under them all.
  *
  * A day changes what it changes and nothing beside: a zone, and in it what stands under each
  * command, keeps the room it takes on its fullest day (`reserveOf`).
  */
+import { sizeOf as cardSize } from './peopleCards.js';
 
 /** A card's width and heights, and the air about it, in world units. */
 export const CARD = Object.freeze({ w: 272, least: 150, big: 92, small: 56, tiny: 46, site: 17 });
 const GAP = Object.freeze({ x: 16, y: 8, row: 36, list: 10, inset: 18, zone: 24 });
-const ZONE = Object.freeze({ pad: 16, head: 64, empty: 56 });
+/** A zone: the air in it, its head, and the button at its foot with the air over it. */
+const ZONE = Object.freeze({ pad: 16, head: 64, foot: 34, over: 10 });
+/** Where the next force would stand, and a note about nobody. */
+const SPARE = Object.freeze({ w: 200, h: 62 });
+const NOTE = 220;
 /** A list this many cards long is not cut. */
 const LIST = 8;
 /** As many big units as stand in one row before it wraps. */
@@ -30,18 +36,32 @@ export const LOOSE = 'loose';
 
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
 
+/** The height of a note's words at a width. */
+const noteHeight = (note, w) => cardSize({ kind: 'note', text: note.text, w }).h;
+/** The notes by who they are about: `Map(id → notes)`, null for those about nobody. */
+function notesBy(notes) {
+  const out = new Map();
+  for (const note of notes) out.set(note.on ?? null, [...(out.get(note.on ?? null) ?? []), note]);
+  return out;
+}
+
 /**
  * The one drawing: `{ cards: Map(id → { id, x, y, w, h, big, parent, force }), zones: [{ id, x, y,
- * w, h, loose, empty }], edges: [{ id, from, to, points }], box }`.
+ * w, h, loose, foot }], notes: [{ id, on, x, y, w, h }], edges: [{ id, from, to, points }], spare,
+ * box }`, `foot` how far down a zone the next unit would stand, `spare` where the next force would.
  *
  *   forest    `forcesAt` of the day
  *   tree      `readTree`, for what a command ever had
  *   folded    the folded units (`lib/wall/orbatFold.js`)
  *   sites     the units whose card has a line for where it is, or null for none
+ *   notes     `[{ id, text, on }]`, `on` the unit or the force one is about, null for nobody
  *   reserve   `reserveOf`'s room, or null to draw the day at its own size
  */
-export function layoutOrbat({ forest, tree, folded = new Set(), sites = null, reserve = null }) {
-  const draw = drawing(tree, folded, sites, reserve?.under);
+export function layoutOrbat({ forest, tree, folded = new Set(), sites = null, notes = [], reserve = null }) {
+  const about = notesBy(notes);
+  const draw = drawing(tree, folded, sites, about, reserve?.under);
+  /** The notes at the head of a force, side by side in as many rows as its width asks. */
+  const headed = (id, w) => shelve(about.get(id) ?? [], w - 2 * ZONE.pad, CARD.w, 10);
   const plots = plotsOf(forest).map((plot) => {
     const body = draw.arrange(plot.units, plot.force);
     const own = sizeOf(body);
@@ -49,11 +69,36 @@ export function layoutOrbat({ forest, tree, folded = new Set(), sites = null, re
     return { ...plot, body, w: Math.max(own.w, kept?.w ?? 0), h: Math.max(own.h, kept?.h ?? 0) };
   });
   const zones = [];
-  for (const [plot, place] of settle(plots, reserve?.zones)) {
-    zones.push({ id: plot.id, ...place, loose: !plot.force, empty: !plot.units.length });
-    if (plot.body) plot.body.put(place.x + (place.w - plot.body.w) / 2, place.y + ZONE.head, null);
+  const { places, spare } = settle(plots, reserve?.zones, (id, w) => headed(id, w).h);
+  for (const [plot, place] of places) {
+    const head = headed(plot.id, place.w);
+    head.put(place.x + ZONE.pad, place.y + ZONE.head, (note) => draw.notes.push(note));
+    const top = ZONE.head + head.h;
+    zones.push({ id: plot.id, ...place, loose: !plot.force, foot: top + (plot.body ? plot.body.h + ZONE.over : 0) });
+    if (plot.body) plot.body.put(place.x + (place.w - plot.body.w) / 2, place.y + top, null);
   }
-  return { cards: draw.cards, zones, edges: draw.edges, box: boxOf(zones) };
+  const drawn = boxOf(zones);
+  shelve(about.get(null) ?? [], Math.max(drawn?.w ?? 0, 3 * NOTE), NOTE, GAP.x).put(0, drawn ? Math.max(drawn.h, spare.y + spare.h) + GAP.zone : 0, (note) => draw.notes.push(note));
+  return { cards: draw.cards, zones, notes: draw.notes, edges: draw.edges, spare, box: boxOf([...zones, ...draw.notes]) };
+}
+
+/** Notes side by side over a width, the next row under the tallest: `{ h, put(x, y, give) }`, `h` with the air under them. */
+function shelve(notes, room, w, air) {
+  const columns = Math.max(1, Math.floor((room + GAP.x) / (w + GAP.x)));
+  const rows = [];
+  for (let i = 0; i < notes.length; i += columns) {
+    const row = notes.slice(i, i + columns).map((note) => ({ id: note.id, on: note.on ?? null, w, h: noteHeight(note, w) }));
+    rows.push({ row, h: Math.max(...row.map((note) => note.h)) + air });
+  }
+  return {
+    h: sum(rows, (each) => each.h),
+    put(x, y, give) {
+      for (const { row, h } of rows) {
+        row.forEach((note, i) => give({ ...note, x: x + i * (w + GAP.x), y }));
+        y += h;
+      }
+    },
+  };
 }
 
 /**
@@ -61,7 +106,8 @@ export function layoutOrbat({ forest, tree, folded = new Set(), sites = null, re
  * → { rows, columns, w, h }) }`, the zones in the wall's own order. What stands under a command
  * widens what it stands under in turn, so the days are measured until nothing grows.
  */
-export function reserveOf({ forests, tree, roots, folded, sites = null }) {
+export function reserveOf({ forests, tree, roots, folded, sites = null, notes = [] }) {
+  const about = notesBy(notes);
   const zones = new Map();
   const under = new Map();
   let grew = true;
@@ -74,7 +120,7 @@ export function reserveOf({ forests, tree, roots, folded, sites = null }) {
   for (let pass = 0; grew && pass < 8; pass++) {
     grew = false;
     for (const forest of forests) {
-      const draw = drawing(tree, folded, sites, under, (id, size) => most(under, id, size));
+      const draw = drawing(tree, folded, sites, about, under, (id, size) => most(under, id, size));
       for (const plot of plotsOf(forest)) most(zones, plot.id, sizeOf(draw.arrange(plot.units, plot.force)));
     }
   }
@@ -90,21 +136,24 @@ function plotsOf(forest) {
 
 const sizeOf = (body) => ({
   w: Math.max(CARD.w, body?.w ?? 0) + 2 * ZONE.pad,
-  h: ZONE.head + (body?.h ?? ZONE.empty) + ZONE.pad,
+  h: ZONE.head + (body ? body.h + ZONE.over : 0) + ZONE.foot + ZONE.pad,
 });
 
-function boxOf(zones) {
-  if (!zones.length) return null;
-  const right = Math.max(...zones.map((zone) => zone.x + zone.w));
-  const bottom = Math.max(...zones.map((zone) => zone.y + zone.h));
+function boxOf(all) {
+  if (!all.length) return null;
+  const right = Math.max(...all.map((each) => each.x + each.w));
+  const bottom = Math.max(...all.map((each) => each.y + each.h));
   return { x: 0, y: 0, w: right, h: bottom };
 }
 
-/** Side by side in lines as wide as a screen is, the small ones stacked where the first stood. */
-function settle(plots, reserve) {
+/**
+ * Side by side in lines as wide as a screen is, the small ones stacked where the first stood:
+ * `{ places: [[plot, box]], spare }`. `more(id, w)` is what the notes of a force add to its height.
+ */
+function settle(plots, reserve, more) {
   // a force that is elsewhere today keeps its place for the day it comes back
   const missing = [...(reserve ?? [])].filter(([id]) => !plots.some((plot) => plot.id === id)).map(([id, size]) => ({ id, ...size, missing: true }));
-  const all = [...plots, ...missing];
+  const all = [...plots, ...missing].map((plot) => ({ ...plot, h: plot.h + more(plot.id, plot.w) }));
   if (reserve) {
     const order = new Map([...reserve.keys()].map((id, i) => [id, i]));
     all.sort((a, b) => (order.get(a.id) ?? 1e6) - (order.get(b.id) ?? 1e6));
@@ -133,9 +182,10 @@ function settle(plots, reserve) {
     y += tall + GAP.zone;
     [x, tall, line] = [0, 0, []];
   };
+  // two forces facing each other stay side by side: a line is only cut once it is well too long
+  const cut = Math.max(reach * 1.25, 2 * 1600);
   for (const tower of towers) {
-    // two forces facing each other stay side by side: a line is only cut once it is well too long
-    if (x && x + tower.w > Math.max(reach * 1.25, 2 * 1600)) close();
+    if (x && x + tower.w > cut) close();
     let top = y;
     for (const plot of tower.plots) {
       const place = { x, y: top, w: plot.w, h: plot.h };
@@ -146,17 +196,20 @@ function settle(plots, reserve) {
     x += tower.w + GAP.zone;
     tall = Math.max(tall, tower.h);
   }
+  if (x + SPARE.w > cut) close();
+  const spare = { x, y, ...SPARE };
   close();
-  return out;
+  return { places: out, spare };
 }
 
 /**
  * Everything one drawing needs: measured first, put in place after. `kept` is what stands under
  * each command at its largest, and `note(command, size)` hears how large it is this time.
  */
-function drawing(tree, folded, sites, kept = null, note = () => {}) {
+function drawing(tree, folded, sites, about = new Map(), kept = null, note = () => {}) {
   const cards = new Map();
   const edges = [];
+  const notes = [];
   const everHad = (id) => tree.under.has(id);
   const peak = (id) => tree.peak.get(id) ?? 0;
 
@@ -170,12 +223,25 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
   const card = (node, box) => cards.set(node.id, { id: node.id, parent: node.parent, force: node.force, ...box });
   const edge = (from, node, points) => from && edges.push({ id: node.id, from: from.id, to: node.id, points });
 
+  // -- what is written about a unit, under its card and clear of the line to what it commands
+
+  const words = (id, w) => sum(about.get(id) ?? [], (each) => GAP.y + noteHeight(each, w - GAP.inset));
+  function putWords(id, x, y, w) {
+    for (const each of about.get(id) ?? []) {
+      const h = noteHeight(each, w - GAP.inset);
+      notes.push({ id: each.id, on: id, x, y: y + GAP.y, w: w - GAP.inset, h });
+      y += GAP.y + h;
+    }
+  }
+
   // -- a list: one unit below the other, each command's own indented under it
 
-  const listHeight = (units) => sum(units, (node) => rowHeight(node) + GAP.y) - (units.length ? GAP.y : 0);
-  function rowHeight(node) {
+  /** How wide what stands under a card of a list is. */
+  const inner = (w) => (w - GAP.inset < CARD.least ? w : w - GAP.inset);
+  const listHeight = (units, w) => sum(units, (node) => rowHeight(node, w) + GAP.y) - (units.length ? GAP.y : 0);
+  function rowHeight(node, w) {
     const under = shown(node);
-    return heightOf(node, false) + (under.length ? GAP.y + listHeight(under) : 0);
+    return heightOf(node, false) + words(node.id, w) + (under.length ? GAP.y + listHeight(under, inner(w)) : 0);
   }
   /** `reach(node, y)` draws the line to a card of this list, its middle at `y`. */
   function putList(units, x, y, w, reach) {
@@ -183,13 +249,13 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
       const h = heightOf(node, false);
       card(node, { x, y, w, h, big: false });
       reach(node, x, y + h / 2);
+      putWords(node.id, x + GAP.inset, y + h, w);
       const under = shown(node);
       if (under.length) {
         const bottom = y + h;
-        const inset = w - GAP.inset < CARD.least ? 0 : GAP.inset;
-        putList(under, x + inset, bottom + GAP.y, w - inset, (kid, kidX, kidY) => edge(node, kid, [[x + 9, bottom], [x + 9, kidY], [kidX, kidY]]));
+        putList(under, x + w - inner(w), bottom + words(node.id, w) + GAP.y, inner(w), (kid, kidX, kidY) => edge(node, kid, [[x + 9, bottom], [x + 9, kidY], [kidX, kidY]]));
       }
-      y += rowHeight(node) + GAP.y;
+      y += rowHeight(node, w) + GAP.y;
     }
   }
 
@@ -204,7 +270,7 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
     const columns = [];
     let column = null;
     for (const node of units) {
-      const h = rowHeight(node);
+      const h = rowHeight(node, CARD.w - inset);
       if (!column || (column.h + h > cut && column.units.length)) {
         column = { units: [], h: 0 };
         columns.push(column);
@@ -231,6 +297,7 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
 
   function block(node) {
     const h = heightOf(node, true);
+    const said = words(node.id, CARD.w);
     const body = arrange(shown(node), node);
     if (body) note(node.id, { w: body.w, h: body.h });
     const room = folded.has(node.id) ? null : kept?.get(node.id);
@@ -239,12 +306,13 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
     const deep = Math.max(body?.h ?? 0, room?.h ?? 0);
     return {
       w,
-      h: h + (deep ? (list ? GAP.list : GAP.row) + deep : 0),
+      h: h + said + (deep ? (list ? GAP.list : GAP.row) + deep : 0),
       put(x, y, trunk) {
         const at = { x: x + (list ? 0 : (w - CARD.w) / 2), y, w: CARD.w, h };
         card(node, { ...at, big: true });
         trunk?.(node, [[at.x + at.w / 2, y]]);
-        body?.put(x + (list ? 0 : (w - body.w) / 2), y + h + (list ? GAP.list : GAP.row), { ...at, id: node.id });
+        putWords(node.id, at.x + (list ? GAP.inset : GAP.inset / 2), y + h, CARD.w);
+        body?.put(x + (list ? 0 : (w - body.w) / 2), y + h + said + (list ? GAP.list : GAP.row), { ...at, id: node.id });
       },
     };
   }
@@ -304,7 +372,7 @@ function drawing(tree, folded, sites, kept = null, note = () => {}) {
     };
   }
 
-  return { cards, edges, arrange };
+  return { cards, notes, edges, arrange };
 }
 
 /** A line through right angles as an SVG path, its corners rounded. */

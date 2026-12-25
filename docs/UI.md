@@ -1126,18 +1126,16 @@ wall's own (`lib/wall/spec.js`).
 
 - **It opens on ways to start, each in one press.** A case that already holds somebody
   offers itself first: its people and units laid out by their ties, with the places,
-  accounts and vehicles tied to them. The others start empty, and an empty wall is one field
-  asking who it is about. The list of walls counts the cards of every reading.
+  accounts and vehicles tied to them. The others start empty, and an empty wall says what it is
+  about over its first buttons. The list of walls counts the cards of every reading.
 - **An open wall shows something.** It opens in a reading that has cards, on its most tied
   card, with names at 11 px at least; `0` shows all of it. A reload comes back to the wall
   that was open. One left with nothing on it goes to the Trash.
-- **One field finds and adds.** What is on the wall comes first, then what the case holds,
-  then a new card of the kind the words look like (a handle, a plate, coordinates), with the
-  other kinds one press away. Enter takes the first row and leaves the field ready for the
-  next name; with nothing typed it takes nothing. Several lines pasted are shown as they are
-  read, each of the kind its words look like, those the case holds marked and taken as they
-  are, and the indents kept in the order of battle. *Somebody unknown* is a person seen and
-  not named yet, drawn with a question mark until the card is renamed.
+- **Find finds.** What is on the wall comes first and is shown, then what the case holds, put on
+  the wall by a press or dragged onto it. A name nobody has ends on *Create*, which opens the box
+  that creates with that name in it. Enter takes the first row; with nothing typed it takes
+  nothing. Several lines pasted are shown as they are read, each of the kind its words look like,
+  those the case holds marked and taken as they are, and the indents kept in the order of battle.
 - **A tie is pulled out of a card's dot** onto another, or onto the ground, which asks who
   stands there. The words come from what the case can say of the two, never a verb's slug,
   and one's own are read for a verb first ("works for" is *is a member of*). Between a thing
@@ -1188,7 +1186,7 @@ wall's own (`lib/wall/spec.js`).
   already filed whole is put on the wall. What was typed on a card is saved to its end first.
 - **An Undo the server could not answer waits** for another try; one the case refuses is taken off
   the list and said. A tie the case held already is never deleted by an Undo.
-- **A name entered leaves the field at once**, in Find or add and in every `+` box, so the next can
+- **A name entered leaves the field at once**, in Find and in the box that creates, so the next can
   be typed while the first is filed. They wait their turn, and one refused comes back with the reason.
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
   measured. Names, lines and rings are drawn larger the further off they are seen, in steps.
@@ -1204,12 +1202,14 @@ ground offers them there.
 
 **The box creates, it does not search** (`tools/wall/make/`). It has the name, then what the kind
 asks: the size and the kind of a unit, ticked off its name before it is filed, a force's side and
-crest, a job, a plate, a birth. Enter files it and the field is free for the next, each waiting its
-turn. *Is it this one?* shows only when the name looks like one the case has, and *Take one the
-case already has* lists the others at its foot. When Enter would take the one of the case its
-button says so, with *Create another* beside it. Docked from the bar, it stands at the left and
-the wall steps aside; asked from a card it stands by that card. While it is open a press on the
-wall says where the next one goes, with what is typed kept.
+crest, a job, a plate, a birth. *It is something else* has the other kinds of card, and *The name
+is not known yet* files a person drawn with a question mark until the card is renamed. Enter
+files it and the field is free for the next, each waiting its turn. *Is it this one?* shows only
+when the name looks like one the case has, and *Take one the case already has* lists the others
+at its foot. When Enter would take the one of the case its button says so, with *Create another*
+beside it. Docked from the bar, it stands at the left and the wall steps aside; asked from a card
+it stands by that card. While it is open a press on the wall says where the next one goes, with
+what is typed kept.
 
 **Notes stand in the three readings** and are the wall's own. In the order of battle one is on a
 card, at the head of a force or on its own, and the wall makes room for it; in the tree it stands

@@ -117,7 +117,9 @@ def north(client):
                    "free": [{"id": "f_1", "text": "Ask Hedda first", "x": 0, "y": 200}],
                    "lines": [{"id": "l_1", "from": "f_1", "to": desk.ids["Oren Falk"], "text": "knows"}],
                    "groups": [{"id": "g_1", "name": "Family", "of": [desk.ids["Radko Vescar"], desk.ids["Oren Falk"]]}]},
-        "orbat": {"roots": [desk.ids["41st Brigade"]], "sides": {desk.ids["41st Brigade"]: "hostile"}},
+        "orbat": {"roots": [desk.ids["41st Brigade"]], "sides": {desk.ids["41st Brigade"]: "hostile"},
+                  "notes": [{"id": "n_1", "text": "Never seen whole", "on": desk.ids["41st Brigade"]}]},
+        "family": {"notes": [{"id": "n_2", "text": "Two brothers?", "x": 5, "y": 6}]},
         "camera": {"orbat": {"x": 1, "y": 2, "k": 1}},
     })
     return desk
@@ -154,7 +156,7 @@ def test_what_leaves_is_listed_before_it_does(north):
     assert {"count": 2, "what": "people", "names": ["Radko Vescar", "Oren Falk"]} in told["inside"]
     left = {row["what"]: row["count"] for row in told["left"]}
     # a birth date of somebody born in 1902 is nobody's living, the other is
-    assert left["birth dates of the living"] == 1 and left["private notes"] == 1 and left["notes on the wall"] == 2
+    assert left["birth dates of the living"] == 1 and left["private notes"] == 1 and left["notes on the wall"] == 4
     # who stands together is the layout, what the analyst calls them is a note
     assert left["names of groups"] == 1 and counted["group of cards"] == 1
     assert {"count": 1, "what": "group of cards", "names": []} in told["inside"]
@@ -180,7 +182,7 @@ def test_what_is_let_out_leaves(north):
     assert parcel.spec["people"]["groups"][0]["name"] == "Family"
     told = north.post(f"walls/{north.name}/send/preview", {"keep": {"notes": False}})
     named = {row["what"]: row["names"] for row in told["inside"]}
-    assert named["group of cards"] == ["Family"] and named["line drawn on the wall"] == ["knows"] and named["note on the wall"] == ["Ask Hedda first"]
+    assert named["group of cards"] == ["Family"] and named["line drawn on the wall"] == ["knows"] and named["notes on the wall"] == ["Ask Hedda first", "Never seen whole", "Two brothers?"]
     assert parcel.spec["camera"] == {}  # where the sender's screen stood is the sender's
 
 
@@ -1093,6 +1095,9 @@ def test_the_sender_s_arrangement_comes_under_the_case_s_ids(north, south):
     assert layout["groups"][0]["of"] == [ids["Radko Vescar"], ids["Oren Falk"]]
     (note,), (drawn,) = layout["free"], layout["lines"]
     assert note["id"] != "f_1" and drawn["from"] == note["id"] and drawn["to"] == ids["Oren Falk"]
+    (pinned,), (beside,) = layout["pinned"], layout["beside"]
+    assert pinned["id"] != "n_1" and (pinned["text"], pinned["on"]) == ("Never seen whole", ids["41st Brigade"])
+    assert (beside["text"], beside["on"], beside["x"], beside["y"]) == ("Two brothers?", None, 5.0, 6.0)
 
 
 def test_words_ends_homes_and_sightings_come_without_loss(north, south):
