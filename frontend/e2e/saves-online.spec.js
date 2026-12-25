@@ -27,7 +27,6 @@ const bring = (page) => page.getByRole('dialog', { name: 'Bring a case back' });
 const on = (computer, path = '') => `/api/cases/${cases[computer.name]}${path}`;
 const state = (computer) => computer.ask('GET', on(computer, '/online'));
 const file = (computer, type, label, attrs) => computer.ask('POST', on(computer, '/entities'), { type, label, attrs });
-const all = (computer, type) => computer.ask('GET', on(computer, `/graph/entities?type=${type}`));
 
 async function sit(page, computer) {
   await page.addInitScript((last) => {
@@ -121,4 +120,88 @@ test('a case is saved, what changed is saved after it, and another computer brin
   await expect(button(other)).toContainText('Saved');
   [{ id: cases.heron }] = (await heron.ask('GET', '/api/cases')).filter((one) => one.name === EXAMPLE);
   expect((await state(heron)).last.id).toBe((await state(kestrel)).last.id);
+});
+
+/** What a case holds, as both people should end with it: every record, its fields, and every tie. */
+async function held(computer) {
+  const { items } = await computer.ask('GET', on(computer, '/catalog/entities?limit=500'));
+  const { links } = await computer.ask('GET', on(computer, '/graph?limit=500'));
+  return {
+    records: Object.fromEntries(items.map(({ id, type, label, attrs }) => [id, { type, label, attrs }]).sort()),
+    ties: links.map(({ from_id: from, to_id: to, type }) => `${from} ${type} ${to}`).sort(),
+    notes: (await computer.ask('GET', on(computer, '/notes'))).text,
+  };
+}
+const named = (said, label) => Object.entries(said.records).find(([, one]) => one.label === label) ?? [];
+
+test('two people change it at once, put it together, and hold the same case', async ({ page, context }) => {
+  await sit(page, kestrel);
+  const other = await context.newPage();
+  await sit(other, heron);
+  const sentence = 'The launch lies on the quay.';
+  await kestrel.ask('PUT', on(kestrel, '/notes'), { text: `# Notes\n\n${sentence}\n\nNothing else yet.\n` });
+  await page.reload();
+  await save(page);
+
+  // only one of them worked: the other gets it in one press
+  await expect(async () => {
+    await other.reload();
+    await expect(button(other)).toContainText('Kestrel', { timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
+  await button(other).click();
+  await panel(other).getByRole('button', { name: 'Get it' }).click();
+  await expect(panel(other).getByRole('heading', { name: 'You have it all' })).toBeVisible({ timeout: 60_000 });
+  await expect.poll(async () => (await heron.ask('GET', on(heron, '/notes'))).text).toContain(sentence);
+  const start = await held(kestrel);
+  expect(Object.keys(start.records).length).toBeGreaterThan(50);
+  expect(start.ties.length).toBeGreaterThan(10);
+  expect(await held(heron)).toEqual(start);
+
+  // both at once: one thing changed twice, and something new on each side
+  const [launch] = named(start, 'The launch');
+  await heron.ask('PATCH', on(heron, `/entities/${launch}`), { attrs: { lat: 29.6725, lon: -84.8641 } });
+  await heron.ask('PUT', on(heron, '/notes'), { text: `# Notes\n\n${sentence}\n\nNothing else yet.\n\nThe pier is gone.\n` });
+  await file(heron, 'place', 'The old pier', { lat: 29.6731, lon: -84.8612 });
+  await kestrel.ask('PATCH', on(kestrel, `/entities/${launch}`), { attrs: { lat: 29.6712, lon: -84.8661 } });
+  await file(kestrel, 'place', 'The quay', { lat: 29.6709, lon: -84.8667 });
+  await other.reload();
+  await save(other);
+  await page.reload();
+  await save(page, 'Save mine too');
+
+  await button(page).click();
+  await panel(page).getByRole('button', { name: 'Put together' }).click();
+  const view = page.getByRole('dialog', { name: 'Heron worked on this case too' });
+  const together = view.getByRole('button', { name: 'Put together' });
+  await expect(view.getByRole('heading', { name: 'Where is “The launch”?' })).toBeVisible({ timeout: 60_000 });
+  await expect(view).toContainText('One needs you.');
+  await expect(together).toBeDisabled();
+
+  // Later changes nothing, and the question waits
+  await page.keyboard.press('Escape');
+  await expect(view).toBeHidden();
+  expect((await held(kestrel)).records[launch].attrs.lat).toBe(29.6712);
+  await button(page).click();
+  await panel(page).getByRole('button', { name: 'Put together' }).click();
+  await expect(view.getByRole('heading', { name: 'Where is “The launch”?' })).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press('2');
+  await together.click();
+  await expect(view).toBeHidden({ timeout: 60_000 });
+  const joined = await held(kestrel);
+  expect(joined.records[launch].attrs).toMatchObject({ lat: 29.6725, lon: -84.8641 });
+  for (const label of ['The old pier', 'The quay']) expect(named(joined, label), label).toHaveLength(2);
+  expect(joined.notes).toContain('The pier is gone.');
+
+  // saved, it is the other person's to get, and nobody has anything left to say
+  await save(page);
+  await other.reload();
+  await expect(async () => {
+    await other.reload();
+    await expect(button(other)).toContainText('Kestrel', { timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
+  await button(other).click();
+  await panel(other).getByRole('button', { name: 'Get it' }).click();
+  await expect(panel(other).getByRole('heading', { name: 'You have it all' })).toBeVisible({ timeout: 60_000 });
+  expect(await held(heron)).toEqual(await held(kestrel));
+  for (const one of [kestrel, heron]) expect(await state(one)).toMatchObject({ due: null, theirs: null, error: '' });
 });
