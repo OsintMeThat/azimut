@@ -906,6 +906,10 @@
     border: 1px solid transparent;
     max-width: 380px;
   }
+  /* a long name gives way, not the marks around it */
+  .current > :global(svg) {
+    flex: none;
+  }
   .current:hover {
     background: var(--bg-2);
     border-color: var(--border);

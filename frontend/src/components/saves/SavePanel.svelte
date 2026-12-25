@@ -72,10 +72,16 @@
   });
   const listed = $derived(view === 'older' || (view === 'saved' && place?.kind === 'folder'));
 
+  /** The keyboard goes on from the panel, unless a field in it already has it. */
+  async function intoPanel() {
+    await tick();
+    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+  }
+
   onMount(() => {
     unfiled = anyUnsaved();
     if (!saves.run) void refreshSaves();
-    void tick().then(() => panel?.focus({ preventScroll: true }));
+    void intoPanel();
     return () => (saves.ended = null);
   });
 
@@ -101,15 +107,21 @@
   });
 
   /** Do one thing, and say here why it could not be done. */
-  async function act(work) {
-    if (busy) return null;
-    busy = true;
+  async function attempt(work) {
     refused = '';
     try {
       return await work();
     } catch (error) {
       refused = sentence(error?.message || 'It did not work');
       return null;
+    }
+  }
+  /** One of these at a time. A save or *Get it* holds it to its end, so what stops one goes round it. */
+  async function act(work) {
+    if (busy) return null;
+    busy = true;
+    try {
+      return await attempt(work);
     } finally {
       busy = false;
     }
@@ -130,12 +142,12 @@
   async function chosen() {
     side = '';
     await refreshSaves();
-    panel?.focus({ preventScroll: true });
+    await intoPanel();
   }
   function go(where) {
     refused = '';
     side = where;
-    void tick().then(() => panel?.focus({ preventScroll: true }));
+    void intoPanel();
   }
   function settings() {
     onclose?.();
@@ -176,7 +188,7 @@
           <span class="strip">{#each (one.pictures ?? []).slice(0, 3) as url, n (n)}<img src={url} alt="" />{/each}</span>
           {#if one.readable && one.arrived && !(k === 0 && one.here)}
             <button class="btn btn-ghost btn-sm" title="Open this save as a case of its own, beside this one"
-                    disabled={Boolean(saves.opening)} aria-busy={opening} onclick={() => act(() => openOlder(one.id))}>
+                    disabled={Boolean(saves.opening)} aria-busy={opening} onclick={() => attempt(() => openOlder(one.id))}>
               <BusyLabel busy={opening} text={saves.opening?.run?.total ? `${Math.floor(runShare(saves.opening.run) * 100)}%` : 'Opening'}>Open beside</BusyLabel>
             </button>
           {/if}
@@ -202,7 +214,7 @@
       <div class="end">
         <span class="to">You can go on working.</span>
         <button class="btn" title={run.kind === 'save' ? 'Stop here; what went already serves the next save' : 'Stop, and change nothing here'}
-                onclick={() => act(stopRun)}>Stop</button>
+                onclick={() => attempt(stopRun)}>Stop</button>
       </div>
 
     {:else if view === 'reading'}

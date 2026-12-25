@@ -190,7 +190,8 @@
 <style>
   /* A calm capsule in the bar: the accent only on its mark and its edge. */
   .geo-pill {
-    flex: 0 1 auto;
+    /* gives way before the save button beside it */
+    flex: 0 20 auto;
     min-width: 0;
     max-width: 640px;
     height: 28px;
