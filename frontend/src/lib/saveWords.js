@@ -203,7 +203,7 @@ export function saveLine(save) {
 export function troubleAsks(error, place) {
   if (/password again/.test(error)) return 'password';
   if (place?.kind === 'github') return /token/.test(error) && !/hourly/.test(error) ? 'settings' : 'again';
-  return /not there/.test(error) ? 'place' : 'again';
+  return /^the folder .* is not there/i.test(error) ? 'place' : 'again';
 }
 
 // -- the button --------------------------------------------------------------------------------

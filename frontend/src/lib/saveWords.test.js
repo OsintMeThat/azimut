@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api.js', () => ({
@@ -139,10 +140,19 @@ describe('a save of the list, and a trouble', () => {
     expect(troubleAsks("this computer does not hold this case's key any more; give its password again", folder)).toBe('password');
     expect(troubleAsks('the folder /x is not there; plug its disk in, or choose where to save again', folder)).toBe('place');
     expect(troubleAsks('the folder /x cannot be read', folder)).toBe('again');
+    expect(troubleAsks('that save is not there any more', folder)).toBe('again');
     const github = { kind: 'github' };
     expect(troubleAsks('GitHub refused the token: it may be mistyped, expired or revoked', github)).toBe('settings');
     expect(troubleAsks('GitHub did not answer in time. Try again in a moment.', github)).toBe('again');
     expect(troubleAsks("GitHub's hourly limit for this token is used up: try again at 14:00.", github)).toBe('again');
+  });
+
+  it('is read in words the engine does say', () => {
+    const engine = (name) => readFileSync(new URL(`../../../src/azimut/engine/${name}`, import.meta.url), 'utf8');
+    for (const name of ['saving', 'status', 'joining']) expect(engine(`saves/${name}.py`)).toContain('give its password again');
+    expect(engine('saves/stores.py')).toContain('the folder {self.root} is not there');
+    expect(engine('saves/github.py')).toContain('GitHub refused the token');
+    expect(engine('githubpages.py')).toContain('hourly limit for this token');
   });
 });
 
