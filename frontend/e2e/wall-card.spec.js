@@ -152,6 +152,14 @@ test('the wall leaves as a picture, a name and a home hidden in the file itself'
     entities: [...ENTITIES, home], links: [...LINKS, { id: 'lnk_home', type: 'based-at', from: 'ilen', to: 'lane', nature: 'home' }],
     walls: [{ ...WALL, spec: { ...WALL.spec, people: { ...WALL.spec.people, cards } } }],
   });
+  // what is hidden is the server's to say (`engine/wallhidden.py`)
+  const asked = [];
+  await page.route(`**/api/cases/${CASE_ID}/walls/hide`, (route) => {
+    const body = route.request().postDataJSON();
+    asked.push(body);
+    const words = body.words.map((one) => one.replace(/Radko Vescar|Ilen Corin|8 Tannery Lane|-41\.\d+, 62\.\d+/g, '•••'));
+    return route.fulfill({ json: { words, places: ['lane'], ties: ['lnk_home'], shared: [], photos: [] } });
+  });
   const written = [];
   await page.route(`**/api/cases/${CASE_ID}/plates`, (route) => {
     written.push(route.request().postDataJSON());
@@ -167,6 +175,7 @@ test('the wall leaves as a picture, a name and a home hidden in the file itself'
   await dialog.getByRole('radio', { name: 'SVG' }).click();
   await dialog.getByRole('button', { name: 'Save the file' }).click();
   await expect.poll(() => written.length).toBe(1);
+  expect(asked.at(-1)).toMatchObject({ names: true, homes: true });
   expect(written[0].format).toBe('svg');
   expect(written[0].svg).toContain('41st Brigade');
   expect(written[0].svg).toContain('20 Mar 2026');

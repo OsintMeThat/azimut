@@ -78,6 +78,24 @@ describe('the picture of a wall', () => {
     expect(outs()).toEqual([false, false, false]);
   });
 
+  it('is drawn once for a title being typed, and lets nothing out meanwhile', async () => {
+    box('Names of people').click();
+    await settle();
+    post.mockClear();
+    const field = document.querySelector('.named input');
+    for (const words of ['A', 'Ab', 'Abo', 'About them']) {
+      field.value = words;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(outs()).toEqual([true, true, true]);
+    }
+    await new Promise((done) => setTimeout(done, 260));
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1].words).toContain('About them');
+    expect(outs()).toEqual([false, false, false]);
+  });
+
   it('says what it cannot hide once something is to be hidden', async () => {
     expect(document.body.textContent).not.toContain('is not found');
     box('Homes').click();

@@ -29,6 +29,15 @@
 
   // svelte-ignore state_referenced_locally
   let title = $state(wall.state.title);
+  /** The title the page is drawn with, a moment behind the one being typed: with something hidden,
+   * each drawing has the server read the case. */
+  // svelte-ignore state_referenced_locally
+  let titled = $state(title);
+  $effect(() => {
+    const next = title;
+    const wait = setTimeout(() => { titled = next; }, 200);
+    return () => clearTimeout(wait);
+  });
   let whole = $state(true);
   let theme = $state(uiState.theme === 'light' ? 'light' : 'dark');
   let hideNames = $state(false);
@@ -50,14 +59,15 @@
   /** The pictures already read, kept from one look to the next. */
   const known = new Map();
   /** What the page is asked to be, and what the one on screen was: until the two are one, nothing leaves. */
-  const asked = $derived(JSON.stringify([whole, theme, hideNames, hideHomes, hideFaces, title]));
+  const askedWith = (words) => JSON.stringify([whole, theme, hideNames, hideHomes, hideFaces, words]);
+  const asked = $derived(askedWith(title));
   let drawn = $state('');
   const ready = $derived(Boolean(page) && drawn === asked);
   let turn = 0;
   $effect(() => {
     if (bare) return;
-    const [mine, how] = [++turn, asked];
-    wallPicture({ wall, drawing, region: whole ? null : part, theme, names: !hideNames, homes: !hideHomes, faces: !hideFaces, title, known }).then(
+    const [mine, how] = [++turn, askedWith(titled)];
+    wallPicture({ wall, drawing, region: whole ? null : part, theme, names: !hideNames, homes: !hideHomes, faces: !hideFaces, title: titled, known }).then(
       (made) => { if (mine === turn) [page, drawn, error] = [made, how, '']; },
       (e) => { if (mine === turn) [drawn, error] = ['', `The picture could not be drawn: ${e.message}`]; },
     );
