@@ -1,14 +1,14 @@
 <script>
   /**
-   * A card's picture: the entity's first photo or crest, else the letters of its name, else its
-   * type's icon. `size` in pixels; with `fill` it takes the box it is put in, whatever its shape.
+   * A card's picture: the entity's first photo or crest, else the letters of its name (a "?" for
+   * somebody nobody named yet), else its type's icon. `size` in pixels; with `fill` it takes the box it is put in, whatever its shape.
    */
   import Icon from '../../components/Icon.svelte';
   import { entityIcon } from '../../lib/entityIcon.js';
   import { entityFamily } from '../../lib/entityTypes.svelte.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { caseState } from '../../lib/state.svelte.js';
-  import { hueOf, initials } from '../../lib/wall/peopleFace.js';
+  import { hueOf, initials, isUnknown } from '../../lib/wall/peopleFace.js';
 
   let { entity, size = 40, fill = false } = $props();
 
@@ -17,7 +17,7 @@
   let failed = $state(null);
   const type = $derived(entity?.type ?? 'person');
   const picture = $derived(entity?.picture && failed !== entity.picture ? entity.picture : null);
-  const letters = $derived(NAMED.has(type) ? initials(entity?.label) : '');
+  const letters = $derived(isUnknown(entity) ? '?' : NAMED.has(type) ? initials(entity?.label) : '');
   const family = $derived(entityFamily(type) ?? 'actor');
 </script>
 

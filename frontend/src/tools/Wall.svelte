@@ -8,13 +8,18 @@
    * what is folded is each wall's own (`lib/wall/spec.js`). The bar at the foot reads the whole
    * wall at another day (`lib/wall/day.js`).
    *
-   * This file is only the room: the bar, the canvas of the reading on screen, the days, and the
-   * panel of what is picked. `lib/wall/state.svelte.js` holds the open wall.
+   * This file is only the room: the bar over it, the canvas of the reading on screen, the days,
+   * and the panel of what is picked. `lib/wall/state.svelte.js` holds the open wall. A canvas
+   * keeps clear of what floats over it by reading each panel's `data-over` (`camera.svelte.js`);
+   * one standing under the bar takes its top from `--wall-top`.
    */
   import { onDestroy, untrack } from 'svelte';
+  import DayChip from './wall/DayChip.svelte';
+  import Icon from '../components/Icon.svelte';
   import NoCase from '../components/NoCase.svelte';
   import WallHome from './wall/WallHome.svelte';
   import WallBar from './wall/WallBar.svelte';
+  import Ground from './wall/Ground.svelte';
   import People from './wall/People.svelte';
   import Orbat from './wall/Orbat.svelte';
   import Family from './wall/Family.svelte';
@@ -22,8 +27,16 @@
   import WallCard from './wall/WallCard.svelte';
   import WallShare from './wall/WallShare.svelte';
   import WallPicture from './wall/WallPicture.svelte';
-  import { createWall } from '../lib/wall/state.svelte.js';
+  import { loadEntityTypes } from '../lib/entityTypes.svelte.js';
+  import { fromPlugin, keyTarget, takesTyping } from '../lib/keyTarget.js';
+  import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
+  import { overlayHoldsKeys } from '../lib/overlayStack.js';
+  import { loadRelationTypes } from '../lib/relations.svelte.js';
   import { caseState, toast, uiState } from '../lib/state.svelte.js';
+  import { dayOf } from '../lib/wall/day.js';
+  import { wallFigure } from '../lib/wall/figure.js';
+  import { wallPicture, wallThumb } from '../lib/wall/picture.js';
+  import { createWall } from '../lib/wall/state.svelte.js';
 
   let {
     /** The open wall's state, made here unless a test hands one in. */
@@ -34,58 +47,171 @@
   const caseId = $derived(caseState.current?.id ?? null);
   const CANVAS = { people: People, orbat: Orbat, family: Family };
   const Canvas = $derived(CANVAS[wall.state.spec.view] ?? People);
+  const open = $derived(wall.state.status === 'ready' || wall.state.status === 'gone');
 
-  /** What the canvas on screen answers: `{ reveal(id), fit(ids?), drawing() }`. */
+  /** What the canvas on screen answers: `{ reveal(id), fit(ids?), drawing(), … }`. */
   let canvas = $state.raw(null);
-  /** 'share' | 'picture' | null */
+  // the wall shut, its canvas answers for nothing any more: the bar of the next one waits for its own
+  $effect.pre(() => { if (!open) canvas = null; });
+  /** 'share' | 'bring' | 'picture' | null */
   let dialog = $state(null);
+  $effect(() => {
+    void caseId;
+    dialog = null;
+  });
+  let bar = $state(null);
+  let barHeight = $state(0);
+
+  void loadEntityTypes();
+  void loadRelationTypes();
+  const say = (error) => toast(error.message, 'danger');
 
   // a case opened, left, or changed elsewhere
-  let shownCase;
   $effect(() => {
     const id = caseId;
-    caseState.rev;
+    void caseState.rev;
     untrack(async () => {
       try {
-        if (shownCase !== undefined && shownCase !== id) await wall.leave();
-        shownCase = id;
-        await wall.refresh(id);
+        await wall.enter(id);
         if (wall.state.name) await wall.reload();
-      } catch (e) {
-        toast(e.message, 'danger');
+      } catch (error) {
+        say(error);
       }
     });
   });
-  onDestroy(() => void wall.leave());
+  // the wall as a picture, for the note being written beside it
+  offerPuts('wall', () => (open && canvas?.drawing ? [wallFigure({ wall, draw: () => wallPicture({ wall, drawing: canvas.drawing(), theme: 'light' }) })] : []));
+  onDestroy(() => {
+    withdrawNote('wall');
+    clearTimeout(quiet);
+    void portray().finally(() => wall.leave());
+  });
 
-  // a wall opened from elsewhere (Files, the sidebar, a card's Details), by its name
+  // a wall opened from elsewhere (Files, the sidebar, a card's Details, its picture in a note), by
+  // its name, at the day and in the reading that was shown there
   $effect(() => {
     const asked = uiState.openWall;
     if (!asked || !caseId) return;
-    untrack(() => {
+    untrack(async () => {
       uiState.openWall = null;
-      wall.state.caseId = caseId;
-      const { name, pick } = typeof asked === 'string' ? { name: asked } : asked;
-      void wall.open(name).then(() => pick && wall.pick('entity', pick));
+      const { name, pick, day, view } = typeof asked === 'string' ? { name: asked } : asked;
+      try {
+        await wall.enter(caseId);
+        await wall.open(name);
+        if (!wall.state.name) return;
+        if (view && view !== wall.state.spec.view) wall.look((spec) => { spec.view = view; });
+        if (day) wall.setDay(dayOf(day));
+        if (pick) wall.pick('entity', pick);
+      } catch (error) {
+        say(error);
+      }
     });
   });
+
+  // -- the picture its card in the list shows ----------------------------------------------
+
+  let quiet = 0;
+  /** What the last picture was made from, by wall. */
+  let portrayed = { name: null, text: '' };
+  function drawn() {
+    if (!canvas?.drawing || !open) return null;
+    const drawing = canvas.drawing();
+    return drawing?.cards?.length ? { drawing, text: JSON.stringify([drawing.cards, drawing.edges?.length, uiState.theme]) } : null;
+  }
+  /** Draw the wall small and keep it, when what it shows changed since the last time. */
+  async function portray() {
+    const { name } = wall.state;
+    const now = name && wall.state.status === 'ready' ? drawn() : null;
+    if (!now || (portrayed.name === name && portrayed.text === now.text)) return;
+    portrayed = { name, text: now.text };
+    try {
+      await wall.keepThumb(name, await wallThumb({ wall, drawing: now.drawing, theme: uiState.theme }));
+    } catch {
+      // a card with no picture says its name: nothing the analyst has to hear about
+    }
+  }
+  $effect(() => {
+    void wall.saving.status;
+    void wall.state.scene;
+    void canvas;
+    clearTimeout(quiet);
+    if (!open) return;
+    quiet = setTimeout(() => {
+      // opened and only read: the picture it already has still holds
+      const had = wall.state.list.find((row) => row.name === wall.state.name)?.thumb;
+      if (portrayed.name !== wall.state.name && had && !wall.canUndo) portrayed = { name: wall.state.name, text: drawn()?.text ?? '' };
+      else void portray();
+    }, 2500);
+  });
+
+  /** Back to the case's walls, the last picture on its way first. */
+  async function home() {
+    clearTimeout(quiet);
+    await Promise.race([portray(), new Promise((done) => setTimeout(done, 900))]);
+    await wall.leave();
+    await wall.refresh(caseId).catch(say);
+  }
+
+  async function rescue() {
+    try {
+      await wall.rescue();
+    } catch (error) {
+      say(error);
+    }
+  }
+
+  /** The room's own keys. What a card or a line takes is its canvas's. */
+  function onkeydown(event) {
+    if (uiState.tool !== 'wall' || !open || event.defaultPrevented || overlayHoldsKeys() || fromPlugin(event)) return;
+    if (takesTyping(keyTarget(event))) return;
+    const chord = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (chord === 'z' || chord === 'y')) {
+      event.preventDefault();
+      void (chord === 'y' || event.shiftKey ? wall.redo() : wall.undo());
+    } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      bar?.find();
+    }
+  }
 </script>
 
+<svelte:window {onkeydown} onpagehide={() => wall.closing()} />
+
 {#if !caseId}
-  <NoCase />
-{:else if !wall.state.name}
-  <WallHome {wall} />
+  <NoCase icon="wall" what="lay out its people and forces, and how they are tied" />
+{:else if !open && wall.state.status !== 'opening'}
+  <WallHome {wall} onbring={() => (dialog = 'bring')} />
 {:else}
   <div class="wall" data-guide="tab.wall">
-    <WallBar {wall} {canvas} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
-    <div class="room" data-wall-room>
-      <Canvas {wall} oncanvas={(answers) => (canvas = answers)} />
-      <WallCard {wall} {canvas} />
+    <div class="room" data-wall-room style:--wall-top="{barHeight + 22}px">
+      <Ground />
+      {#if open}
+        <WallBar bind:this={bar} bind:height={barHeight} {wall} {canvas} onhome={home} onshare={() => (dialog = 'share')} onpicture={() => (dialog = 'picture')} />
+        <Canvas {wall} oncanvas={(answers) => (canvas = answers)} onfind={() => bar?.find()} />
+        <DayChip {wall} />
+        <WallCard {wall} {canvas} />
+        {#if wall.state.status === 'gone'}
+          <div class="gone" role="alertdialog" aria-label="This wall was deleted elsewhere">
+            <Icon name="trash" size={18} />
+            <h3>This wall was deleted elsewhere</h3>
+            <p>The people, units and ties on it are still in the case.</p>
+            <div class="answers">
+              <button type="button" class="btn" onclick={home}>All walls</button>
+              <button type="button" class="btn btn-primary" onclick={rescue}>Keep it as a new wall</button>
+            </div>
+          </div>
+        {/if}
+      {:else}
+        <p class="opening" role="status">Opening the wall…</p>
+      {/if}
     </div>
-    <WallDays {wall} />
+    {#if open}<WallDays {wall} />{/if}
   </div>
-  {#if dialog === 'share'}<WallShare {wall} onclose={() => (dialog = null)} />{/if}
   {#if dialog === 'picture'}<WallPicture {wall} {canvas} onclose={() => (dialog = null)} />{/if}
+{/if}
+<!-- one brought in with no wall open opens on its own: the box stays over the change -->
+{#if caseId && (dialog === 'share' || dialog === 'bring')}
+  <WallShare {wall} {canvas} start={dialog === 'bring' ? 'bring' : 'send'} onclose={() => (dialog = null)} />
 {/if}
 
 <style>
@@ -100,5 +226,53 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    background: var(--bg-0);
+    container: wall-room / inline-size;
+  }
+  .opening {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    color: var(--text-3);
+    font-size: var(--fs-sm);
+    /* a wall that opens at once never shows it */
+    animation: late 0.2s 0.35s backwards;
+  }
+  @keyframes late {
+    from { opacity: 0; }
+  }
+  .gone {
+    position: absolute;
+    z-index: 40;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    width: min(380px, calc(100% - 32px));
+    padding: 22px;
+    transform: translate(-50%, -50%);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    background: var(--bg-1);
+    box-shadow: var(--shadow-2);
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    text-align: center;
+  }
+  .gone h3 {
+    margin: 0;
+    color: var(--text-1);
+    font-size: var(--fs-md);
+  }
+  .gone p {
+    margin: 0;
+  }
+  .answers {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
   }
 </style>
