@@ -75,12 +75,13 @@ def look(place: Place) -> list[dict[str, Any]]:
                                    "name": "", "by": "", "cases": followed(vault)}
             key = keys.read(vault)
             if key is not None:
-                latest = max(saves, key=lambda save: listing[fmt.save_name(save)].at)
-                try:
-                    record = fmt.open_record(history.raw_record(store, vault, latest), key)
+                # The one that landed last, by the place's clock: only `unlock` reads them all. Two
+                # that landed in one second are both read, and what each came from tells them apart.
+                newest = {name: one for save in saves if (one := listing[name := fmt.save_name(save)]).at == last}
+                records = history.records(store, vault, key, newest)
+                if records:
+                    record = history.latest_first(records)[0]
                     row.update(known=True, name=_name(record), by=str(record.data.get("by") or ""), last_at=record.at)
-                except SaveError:
-                    pass
             out.append(row)
         return sorted(out, key=lambda row: str(row["last_at"]), reverse=True)
     finally:

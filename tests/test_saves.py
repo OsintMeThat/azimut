@@ -9,6 +9,7 @@ only what is new, and a save cut half way neither shows nor starts over.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -231,6 +232,17 @@ def test_a_save_still_arriving_is_not_brought_back(small, place):
     with pytest.raises(fmt.SaveError, match="not finished arriving"):
         bringing.bring(run(), vault, said["saves"][0]["id"])
     assert len(Case.list_all()) == 1
+
+
+def test_two_saves_landed_in_one_second_are_told_apart_by_what_they_came_from(small, place):
+    save(small, place, PASSWORD)
+    folder = Path(place.path) / link.read(small).vault
+    for name in ("Saltmere, March", "Saltmere, April"):
+        small.rename(name)
+        save(small)
+    for path in folder.glob(f"*{fmt.SAVE_SUFFIX}"):
+        os.utime(path, (1_800_000_000, 1_800_000_000))
+    assert bringing.look(place)[0]["name"] == "Saltmere, April"
 
 
 def test_a_damaged_pack_is_refused_and_leaves_no_case(small, place):
