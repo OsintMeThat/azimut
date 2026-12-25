@@ -2,13 +2,14 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const answers = vi.hoisted(() => ({ rows: [], held: null }));
+const answers = vi.hoisted(() => ({ rows: [], held: null, fails: false }));
 vi.mock('../lib/api.js', () => ({
   api: {
     get: vi.fn(async (url) => {
       if (url.includes('/catalog/summary')) return { by_type: { person: 2 } };
       const query = new URL(url, 'http://localhost').searchParams.get('q')?.toLowerCase() ?? '';
       if (answers.held) await answers.held;
+      if (answers.fails) throw new Error('The case could not be read');
       return { items: answers.rows.filter((row) => row.label.toLowerCase().includes(query)) };
     }),
   },
@@ -30,6 +31,7 @@ const marked = () => document.querySelector('[role="option"][aria-selected="true
 beforeEach(async () => {
   answers.rows = [ORLO, VESCAR];
   answers.held = null;
+  answers.fails = false;
   onpick = vi.fn();
   onnone = vi.fn();
   component = mount(EntityFinder, { target: document.body, props: { caseId: 'c', types: ['person'], onpick, onnone } });
@@ -89,6 +91,24 @@ describe('what Enter takes in the list of the case', () => {
     key('Enter');
     expect(onnone).toHaveBeenCalledOnce();
     expect(onpick).not.toHaveBeenCalled();
+  });
+
+  it('is nothing while the case could not be asked, which is said, and is not a name it lacks', async () => {
+    answers.fails = true;
+    for (const waits of [true, false]) {
+      type(waits ? 'rad' : 'radk');
+      if (waits) key('Enter');
+      await settle();
+      key('Enter');
+      expect(document.querySelector('.none').textContent).toContain('The case could not be searched.');
+    }
+    expect(onnone).not.toHaveBeenCalled();
+    expect(onpick).not.toHaveBeenCalled();
+    answers.fails = false;
+    type('rad');
+    await settle();
+    key('Enter');
+    expect(onpick).toHaveBeenCalledExactlyOnceWith(VESCAR);
   });
 
   it('is nothing again once the field is emptied', async () => {

@@ -48,6 +48,8 @@
   let rows = $state([]);
   let more = $state(false);
   let loading = $state(false);
+  /** The case did not answer: what it holds by that name is not known. */
+  let failed = $state(false);
   /** The marked row, -1 while nobody chose one. */
   let active = $state(-1);
   /** Enter pressed while the answer to what was typed is still on its way. */
@@ -83,6 +85,7 @@
     entered = false;
     if (!term) active = -1;
     loading = true;
+    failed = false;
     api
       .get(buildCatalogQuery(caseId, { types: wanted, query: term || undefined, limit: PAGE, order, previews: true,
         ...(kind === 'media' && mediaKind ? { attr: 'kind', value: mediaKind } : {}),
@@ -99,6 +102,7 @@
         if (mine !== seq) return;
         rows = [];
         loading = false;
+        failed = true;
       });
   });
 
@@ -142,7 +146,7 @@
   function enter() {
     // the rows on screen answer to what was typed before
     entered = loading && Boolean(query.trim());
-    if (entered) return;
+    if (entered || failed) return;
     if (!shown.length && query.trim()) onnone?.();
     else pick(shown[active]);
   }
@@ -226,6 +230,7 @@
     {:else}
       <li class="none">
         {#if loading}Searching…
+        {:else if failed}The case could not be searched. Type again to retry.
         {:else if query.trim()}Nothing here by that name{kind ? ` among the ${entityLabel(kind).toLowerCase()} kind` : ''}
         {:else}Nothing of this kind in the case yet{/if}
       </li>
