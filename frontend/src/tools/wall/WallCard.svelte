@@ -77,7 +77,8 @@
   .inside {
     flex: 1;
     min-width: 0;
-    padding: 13px 14px 14px;
+    /* The end of a long card scrolls clear of the compass in the window's corner. */
+    padding: 13px 14px 56px;
     overflow: hidden auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -96,6 +97,7 @@
     width: 24px;
     height: 24px;
     border-radius: var(--r-sm);
+    background: var(--bg-1);
     color: var(--text-2);
     cursor: pointer;
   }

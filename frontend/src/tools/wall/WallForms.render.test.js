@@ -35,7 +35,7 @@ afterEach(async () => {
 
 describe('a place said of somebody', () => {
   it('is asked for what it is to them, and files only that', async () => {
-    await open('ilen');
+    await open('ilen', null);
     await tie('A place');
     await choose('Which place?', 'Osk');
     expect(add().title).toBe('Say what the place is to them');
@@ -43,6 +43,16 @@ describe('a place said of somebody', () => {
     expect(add().disabled).toBe(false);
     await press('Add', form().querySelector('.acts'));
     expect(held.links.at(-1)).toMatchObject({ type: 'based-at', from: 'ilen', to: 'osk', nature: 'home' });
+  });
+
+  it('may be answered by nobody knowing it, for a home as for a base', async () => {
+    await open('ilen');
+    await tie('A place');
+    await press('No known home');
+    expect(text(form())).not.toContain('Lives there');
+    await press('Add', form().querySelector('.acts'));
+    expect(held.statements.at(-1)).toMatchObject({ states: 'based-at', about: 'ilen', at: null, value: 'home', when: { raw: '2026-03-20' } });
+    expect(text(document.querySelector('.wall-card'))).toContain('No known home');
   });
 
   it('seen there takes its day, and says nothing of where they live', async () => {
@@ -55,7 +65,7 @@ describe('a place said of somebody', () => {
     expect(add().title).toBe('Say when');
     await type('When', '14/03/2026 09:20');
     await press('Add', form().querySelector('.acts'));
-    expect(held.statements[0]).toMatchObject({ states: 'seen-at', about: 'ilen', at: 'kiln', when: { raw: '2026-03-14T09:20' } });
+    expect(held.statements[0]).toMatchObject({ states: 'seen-at', about: 'ilen', at: 'kiln', when: { raw: '2026-03-14T09:20:00+02:00' } });
     expect(held.links).toHaveLength(1);
   });
 });
@@ -87,7 +97,7 @@ describe('a second answer to what has one', () => {
 });
 
 it('a name the case does not have is filed with its tie, on Enter', async () => {
-  await open('ilen');
+  await open('ilen', null);
   await tie('Somebody they know');
   await choose('Who are they tied to?', 'Pavel Orsk');
   await type('In what way', 'brother of');

@@ -38,6 +38,9 @@ const KEPT = [['kept', 'Kept there', 'based-at', null], ['seen', 'Seen there', '
 /** `[{ id, label, states, value }]` for the type of what is placed. */
 export const placeWays = (type) => (PLACES[type] ?? KEPT).map(([id, label, states, value]) => ({ id, label, states, value }));
 
+/** The kind of place there may be none of, by its id: a home, a base. A van's or a workplace's is not said. */
+export const noPlace = (type) => ({ person: 'home', organization: 'base' })[type] ?? null;
+
 /** What to write in the words of a tie, an example of each; none for a tie that takes no words. */
 export const WORDS_FOR = Object.freeze({
   'associated-with': 'brother of, works with…', 'partner-of': 'married, engaged…', 'member-of': 'accountant, driver…',

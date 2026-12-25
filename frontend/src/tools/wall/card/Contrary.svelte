@@ -25,7 +25,15 @@
     'equipped-with': ['It is another unit’s', ['organization']],
   };
   const NONE = { 'part-of': 'It is under no unit', 'led-by': 'Nobody leads it', 'based-at': 'It has no base' };
-  const other = $derived(ELSE[tie.states]);
+  /** The same of a place, by what it is to them: there may be no known home, but a workplace is one of several. */
+  const PLACED = {
+    home: ['They live somewhere else', 'Nobody knows where they live'],
+    work: ['They work somewhere else', null],
+    site: ['Its site is somewhere else', null],
+  };
+  const placed = $derived(tie.states === 'based-at' ? PLACED[tie.nature] : null);
+  const other = $derived(ELSE[tie.states] && [placed?.[0] ?? ELSE[tie.states][0], ELSE[tie.states][1]]);
+  const nobody = $derived(placed ? placed[1] : NONE[tie.states]);
 
   let source = $state(null);
   let says = $state(null);
@@ -62,8 +70,8 @@
         {#if says?.other}<bdi>{says.other.label}</bdi>{:else}{other[0]}…{/if}
       </button>
     {/if}
-    {#if NONE[tie.states]}
-      <button type="button" class:on={says?.none} aria-pressed={Boolean(says?.none)} onclick={() => (says = { none: true })}>{NONE[tie.states]}</button>
+    {#if nobody}
+      <button type="button" class:on={says?.none} aria-pressed={Boolean(says?.none)} onclick={() => (says = { none: true })}>{nobody}</button>
     {/if}
   </div>
   {#if says?.value !== undefined}<input class="input" type="text" dir="auto" aria-label="The name it gives" placeholder="The name it gives" bind:value={named} />{/if}

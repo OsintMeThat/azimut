@@ -6,8 +6,8 @@
   import Icon from '../../../components/Icon.svelte';
   import { leadOf, many, noneOf, sourcesOf, tieOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { relationReading } from '../../../lib/relations.svelte.js';
-  import Face from '../Face.svelte';
   import KnowHow from './KnowHow.svelte';
+  import Look from './Look.svelte';
   import SureDots from './SureDots.svelte';
   import TieActs from './TieActs.svelte';
 
@@ -39,11 +39,11 @@
 <div class="fact" class:open>
   <div class="line">
     <button type="button" class="press" aria-expanded={open} onclick={ontoggle}>
-      {#if other}<Face entity={other} size={26} />{:else}<span class="nobody" aria-hidden="true">?</span>{/if}
+      {#if other}<Look {wall} entity={other} size={26} />{:else}<span class="nobody" aria-hidden="true">?</span>{/if}
       <span class="says">
         <span class="top">
           {#if row.other}{#if !bare || words.lead !== leadOf({ ...row, nature: null }).lead}<span class="lead">{words.lead}</span>{' '}{/if}<b dir="auto">{name}</b>
-          {:else}<b class="nil">{noneOf(row.states)}</b>{/if}
+          {:else}<b class="nil">{noneOf(row.states, row.nature)}</b>{/if}
         </span>
         {#if small || row.disputed}<span class="small">{small}{#if row.disputed}<em>{small ? ', ' : ''}disputed</em>{/if}</span>{/if}
       </span>

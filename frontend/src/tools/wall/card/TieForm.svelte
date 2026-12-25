@@ -10,7 +10,7 @@
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { addContrary, join } from '../../../lib/wall/cardActs.js';
   import { dateText, dayRead, noneOf, spanOf, standsFor, tieOf } from '../../../lib/wall/cardFacts.js';
-  import { placeWays, WORDS_FOR } from '../../../lib/wall/cardOffers.js';
+  import { noPlace, placeWays, WORDS_FOR } from '../../../lib/wall/cardOffers.js';
   import { heldAll, isoOf, STATES } from '../../../lib/wall/day.js';
   import { sentence } from '../../../lib/wall/words.js';
   import { untrack } from 'svelte';
@@ -42,7 +42,10 @@
 
   const label = $derived(wall.nameOf(id));
   const inward = $derived(offer.way === 'in');
-  const ways = $derived(offer.states === 'based-at' ? placeWays(inward ? other?.type : wall.entity(id)?.type) : null);
+  const type = $derived(wall.entity(id)?.type);
+  const ways = $derived(offer.states === 'based-at' ? placeWays(inward ? other?.type : type) : null);
+  /** The words of an answer that there is none, where the case can say so. */
+  const nobody = $derived(inward || !STATES[offer.states].one || (ways && !noPlace(type)) ? '' : noneOf(offer.states, ways ? noPlace(type) : null));
   const place = $derived(ways?.find((way) => way.id === kind) ?? null);
   const states = $derived(place?.states ?? offer.states);
   const value = $derived(ways ? place?.value ?? null : words.trim() || null);
@@ -53,7 +56,7 @@
   const target = $derived(inward ? id : other?.id);
   const against = $derived(ways && !place ? null : standsFor(wall.facts, states, subject, wall.day, ways ? value : null));
   const held = $derived(against?.held ?? null);
-  const heldName = $derived(held ? (held.target ? wall.nameOf(held.target) : noneOf(states)) : '');
+  const heldName = $derived(held ? (held.target ? wall.nameOf(held.target) : noneOf(states, held.value)) : '');
   /** The same tie, said already on that day: opened rather than filed twice. */
   const said = $derived.by(() => {
     if (!target || !subject || rule.moment || (ways && !place)) return null;
@@ -108,7 +111,7 @@
 <section class="tie-form" aria-label={offer.asks}>
   <h4>{offer.asks}</h4>
   <button type="button" class="who" class:set={other || none} bind:this={button} aria-haspopup="dialog" onclick={() => (picking = true)}>
-    {#if other}<bdi>{other.label}</bdi>{#if !other.id}<small>new</small>{/if}{:else if none}{noneOf(states)}{:else}Pick or type a name{/if}
+    {#if other}<bdi>{other.label}</bdi>{#if !other.id}<small>new</small>{/if}{:else if none}{noneOf(states, value)}{:else}Pick or type a name{/if}
     <Icon name="chevronDown" size={12} />
   </button>
 
@@ -152,7 +155,7 @@
 
 {#if picking}
   <PickOne caseId={wall.state.caseId} anchor={button} types={offer.types} exclude={[id]} label={offer.asks} placeholder="Search, or type a new name…"
-    also={STATES[offer.states].one && !inward ? [{ label: noneOf(offer.states), icon: 'x', run: () => { none = true; other = null; } }] : []}
+    also={nobody ? [{ label: nobody, icon: 'x', run: () => { none = true; other = null; kind = ways ? noPlace(type) : null; } }] : []}
     onpick={(picked) => { other = picked; none = false; }} onclose={() => (picking = false)} />
 {/if}
 

@@ -8,9 +8,9 @@
   import { endWords, leadOf, noneOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { MAYBE_SAME } from '../../../lib/wall/peopleOffers.js';
   import { sentence } from '../../../lib/wall/words.js';
-  import Face from '../Face.svelte';
-  import KitEdit from './KitEdit.svelte';
+    import KitEdit from './KitEdit.svelte';
   import KnowHow from './KnowHow.svelte';
+  import Look from './Look.svelte';
   import TieActs from './TieActs.svelte';
   import TieReading from './TieReading.svelte';
   import MergeSubjects from '../../../components/MergeSubjects.svelte';
@@ -25,7 +25,7 @@
     if (!tie.states) return relationReading(tie.type, 'out');
     if (tie.states === 'named') return 'called';
     if (tie.states === 'ended') return lower(endWords({ condition: tie.condition, target: tie.target, attrs: subject?.attrs }));
-    if (!tie.target) return lower(noneOf(tie.states));
+    if (!tie.target) return lower(noneOf(tie.states, tie.nature));
     return lower(leadOf({ states: tie.states, way: 'out', nature: tie.nature }).lead);
   });
   const waiting = $derived(tie.status === 'suggested');
@@ -52,13 +52,13 @@
 </script>
 
 <header>
-  {#if subject}<button type="button" class="end" aria-label={`Open the card of ${subject.label}`} onclick={() => go(subject.id)}><Face entity={subject} size={44} /></button>{/if}
+  {#if subject}<button type="button" class="end" aria-label={`Open the card of ${subject.label}`} onclick={() => go(subject.id)}><Look {wall} entity={subject} size={44} /></button>{/if}
   <h2>
     {#if tie.states === 'equipped-with'}{sentence(tie.states, wall.nameOf(tie.subject), target?.label ?? '', tie)}
     {:else}<b dir="auto">{wall.nameOf(tie.subject) || 'Somebody'}</b> <span>{#if tie.target && tie.states !== 'ended'}<TieReading {wall} {tie} words={between} />{:else}{between}{/if}</span>{#if tie.value || tie.target}{' '}<b dir="auto">{tie.value ?? (wall.nameOf(tie.target) || 'somebody no longer in the case')}</b>{/if}{/if}
     {#if tie.when}<small>{whenText(tie.when, { on: ['equipped-with', 'ended', 'seen-at'].includes(tie.states) })}</small>{/if}
   </h2>
-  {#if target}<button type="button" class="end" aria-label={`Open the card of ${target.label}`} onclick={() => go(target.id)}><Face entity={target} size={44} /></button>{/if}
+  {#if target}<button type="button" class="end" aria-label={`Open the card of ${target.label}`} onclick={() => go(target.id)}><Look {wall} entity={target} size={44} /></button>{/if}
 </header>
 
 {#if waiting}

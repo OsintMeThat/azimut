@@ -88,9 +88,10 @@
   .model.open { margin: 2px -6px 6px; padding: 0 6px; border-radius: var(--r-md); background: color-mix(in srgb, var(--bg-3) 45%, transparent); }
   .press { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 0; text-align: start; cursor: pointer; }
   .says { display: grid; flex: 1; gap: 4px; min-width: 0; }
-  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
-  .top b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .top small, .one small { flex: none; color: var(--text-2); font-size: var(--fs-xs); }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; font-size: var(--fs-sm); }
+  .top b { max-width: 100%; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .top small, .one small { color: var(--text-2); font-size: var(--fs-xs); }
+  .one small { flex: none; }
   .marks { display: flex; flex-wrap: wrap; gap: 2px; }
   .marks i { width: 9px; height: 6px; border-radius: 1px; }
   i.seen { background: color-mix(in srgb, var(--text-2) 55%, transparent); }

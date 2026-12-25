@@ -31,7 +31,7 @@ function desk() {
   const done = [];
   const write = (name, answer) => (...given) => { done.push([name, ...given]); return Promise.resolve(answer); };
   const wall = {
-    state: { caseId: 'c1', sel: null, scene: SCENE, spec: {} }, facts, nameOf: (id) => SCENE.entities[id]?.label ?? '',
+    state: { caseId: 'c1', sel: null, scene: SCENE, spec: {} }, facts, nameOf: (id) => SCENE.entities[id]?.label ?? '', entity: (id) => SCENE.entities[id] ?? null,
     say: write('say', { id: 'made' }), tie: write('tie', { id: 'tied' }), untie: write('untie'), patchTie: write('patchTie'), patchClaim: write('patchClaim'),
     drop: write('drop'), addEntity: write('addEntity', { id: 'new' }), pick: write('pick'), together: (label, go) => { done.push(['together', label]); return go(); },
     act: async (label, go) => { const { value, ...back } = await go({ case: '/api/cases/c1' }); wall.last = back; return value; },
@@ -63,6 +63,30 @@ describe('an undated tie given a date or a source', () => {
     await change(held.wall, held.link('knows'), { confidence: 1 });
     await change(held.wall, held.link('knows'), { nature: ' cousins ' });
     expect(held.writes()).toEqual([['patchTie', 'knows', { confidence: 1 }], ['patchTie', 'knows', { nature: 'cousins' }]]);
+  });
+});
+
+describe('an hour somebody was seen', () => {
+  const osk = { id: 'osk', type: 'place', label: 'Osk depot', attrs: { lat: 48.6, lon: 37.7 } };
+  const seen = (more) => join(held.wall, { states: 'seen-at', id: 'ilen', other: osk, ...more });
+
+  it('is on the clock of the place, asked of the app once', async () => {
+    api.get.mockReset().mockResolvedValue({ name: 'Europe/Kyiv' });
+    await seen({ when: '2026-03-14T09:20:00' });
+    await seen({ when: '2026-07-14T09:20:00' });
+    expect(held.writes().map(([, { at, when, when_zone }]) => [at, when, when_zone])).toEqual([
+      ['osk', '2026-03-14T09:20:00+02:00', 'Europe/Kyiv'], ['osk', '2026-07-14T09:20:00+03:00', 'Europe/Kyiv'],
+    ]);
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays as it was typed when it says its own clock, is a day, or the place is on no map', async () => {
+    await seen({ when: '2026-03-14T09:20:00Z' });
+    await seen({ when: '2026-03-14' });
+    await change(held.wall, held.claim('one'), { when: '2026-03-14T09:20:00' });
+    expect(held.writes().map(([, first, second]) => second ?? { when: first.when, zone: first.when_zone })).toEqual([
+      { when: '2026-03-14T09:20:00Z', zone: undefined }, { when: '2026-03-14', zone: undefined }, { when: '2026-03-14T09:20:00' },
+    ]);
   });
 });
 

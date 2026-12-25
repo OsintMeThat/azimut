@@ -3,18 +3,20 @@
    * What the wall does not know, behind one button: each line opens the card it is about.
    *
    * The button says how many, in words and never as a warning light: a wall full of them may
-   * be a good one. `lib/wall/gaps.js` finds them at the day read.
+   * be a good one. `lib/wall/gaps.js` finds them at the day the wall rests on: they wait while
+   * a hand is moving through the days.
    */
   import FloatingMenu from '../../../components/FloatingMenu.svelte';
   import Icon from '../../../components/Icon.svelte';
   import { many } from '../../../lib/wall/cardFacts.js';
+  import { dayOf, today } from '../../../lib/wall/day.js';
   import { GAP_KINDS, gapsOf } from '../../../lib/wall/gaps.js';
 
   let { wall, canvas = null } = $props();
 
   /** How many of a kind are listed before the rest is asked for. */
   const FIRST = 8;
-  const gaps = $derived(gapsOf(wall.facts, wall.day, { told: wall.state.spec.show.apart ?? [] }));
+  const gaps = $derived(gapsOf(wall.facts, dayOf(wall.state.spec.day) ?? today(), { told: wall.state.spec.show.apart ?? [] }));
   const groups = $derived(GAP_KINDS.map((group) => ({ ...group, gaps: gaps.filter((gap) => gap.kind === group.kind) })).filter((group) => group.gaps.length));
 
   let button = $state();

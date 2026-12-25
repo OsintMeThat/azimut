@@ -62,7 +62,7 @@ describe('the card of what is picked', () => {
     wall.pick('entity', 'radko');
     app.push(mount(WallCard, { target: document.body, props: { wall } }));
     await settle();
-    expect(text()).toContain('Radko');
+    expect(document.querySelector('.wall-card [aria-label="Name"]').value).toBe('Radko Vescar');
     expect(text()).not.toContain('Way to…');
   });
 
@@ -149,6 +149,20 @@ describe('what the wall does not know', () => {
     expect(text(list)).toContain('Radko Vescar leads 41st Brigade');
     await press('has no known base');
     expect(wall.state.sel).toEqual({ kind: 'entity', id: 'bde' });
+  });
+
+  it('keeps its list while a hand moves through the days, and reads the day it stops on', async () => {
+    held.statements = [claim('base', 'based-at', 'bde', { at: 'osk', when: whenOf('2026-04-01'), cites: ['page'] })];
+    await show({ gaps: true });
+    const said = () => document.querySelector('.gaps').textContent.trim();
+    const before = said();
+    const april = wall.day + 30;
+    wall.peekDay(april);
+    await settle();
+    expect(said()).toBe(before);
+    wall.setDay(april);
+    await settle();
+    expect(said()).not.toBe(before);
   });
 
   it('sets two sightings side by side, and one press says which holds', async () => {

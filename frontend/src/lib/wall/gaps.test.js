@@ -42,6 +42,13 @@ describe('what the wall does not know', () => {
     expect(texts(gaps, 'source')).toEqual(['41st Brigade has Flatbed']);
   });
 
+  it('says what a place is to somebody, dated or not', () => {
+    const who = ['ilen', { id: 'ilen', type: 'person', label: 'Ilen Corin', attrs: {}, status: 'confirmed' }];
+    const quay = ['quay', { id: 'quay', type: 'place', label: '14 Quay Street', attrs: {}, status: 'confirmed' }];
+    const facts = readFacts(scene({ entities: Object.fromEntries([who, quay]), links: [{ id: 'a', type: 'based-at', from: 'ilen', to: 'quay', nature: 'home', status: 'confirmed' }] }));
+    expect(texts(gapsOf(facts, DAY), 'source')).toEqual(['Ilen Corin lives at 14 Quay Street']);
+  });
+
   it('counts a source that was deleted as none', () => {
     const rows = { entities: Object.fromEntries([org('a', 'A'), org('b', 'B')]), statements: [claim('s1', 'part-of', 'a', { joins: 'b', cites: ['gone'] })] };
     expect(texts(gapsOf(readFacts(scene(rows)), DAY), 'source')).toEqual(['A is part of B']);

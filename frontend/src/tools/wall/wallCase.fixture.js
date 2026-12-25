@@ -23,6 +23,7 @@ const answer = async (method, path, body) => {
   if (path.includes('statement-types')) return STATEMENTS;
   if (path.includes('entity-types')) return TYPES;
   if (path.includes('-types')) return [];
+  if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
   if (path.endsWith('/walls/scene')) return { entities: held.entities, links: held.links, statements: held.statements, sources: held.sources, outside: {}, truncated: false };
   if (path.endsWith('/walls')) return method === 'post' ? { name: 'North', title: 'North', revision: 2 } : [];
   if (path.includes('/walls/')) return { name: 'North', title: 'North', revision: 1, spec: held.spec };

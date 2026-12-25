@@ -8,6 +8,8 @@
  * sentence is the case's own, made from what it states and kept in step with it.
  */
 import { api } from '../api.js';
+import { isTimed, withClock, writesOwnClock } from '../clock.js';
+import { pointOf, zoneAt } from '../localZone.js';
 import { endsOnly, LEVELS, pairLink } from './cardFacts.js';
 import { STATES } from './day.js';
 
@@ -47,6 +49,20 @@ async function state(wall, tie, patch = {}, next = null) {
 }
 
 /**
+ * A time said of a place is on that place's clock: `{ when, when_zone }`. A day, or a time that
+ * writes its own, stays as it was typed, and so does one at a place nobody has put on the map.
+ */
+export async function onItsClock(wall, when, place) {
+  if (!isTimed(when) || writesOwnClock(when)) return { when };
+  const known = wall.entity(place?.id) ?? place;
+  const point = known?.point ?? pointOf(known);
+  const zone = point ? await zoneAt(point) : '';
+  if (!zone) return { when };
+  const { raw, zone: stated } = withClock(when, zone);
+  return { when: raw, when_zone: stated };
+}
+
+/**
  * Change what a tie says: `{ when, ends, cites, confidence, verbatim, method, count, condition,
  * nature }`, `confidence` the number or null, `when` a stored date or null, `ends` true when that
  * is the day it stopped, `nature` the tie's own words.
@@ -57,7 +73,8 @@ export function change(wall, tie, patch) {
     const body = { ...said };
     if ('confidence' in body) body.confidence = wordOf(body.confidence);
     if (nature !== undefined) body.value = nature?.trim() || null;
-    return wall.patchClaim(tie.id, body);
+    if (!body.when || STATES[tie.states]?.target !== 'at') return wall.patchClaim(tie.id, body);
+    return onItsClock(wall, body.when, { id: tie.target }).then((clock) => wall.patchClaim(tie.id, { ...body, ...clock }));
   }
   if (!STATEMENT_ONLY.some((key) => key in said)) return wall.patchTie(tie.id, nature === undefined ? said : { ...said, nature: nature?.trim() || null });
   return wall.together('cites' in said ? 'Added a source' : 'Dated a tie', () => state(wall, tie, said));
@@ -153,8 +170,9 @@ export function join(wall, { states, way = 'out', id, other, when = null, ends =
     const subject = way === 'in' ? end : { id, label };
     const target = way === 'in' ? { id, label } : end;
     if (!when && !cites.length && target && STATES[states].link) return wall.tie({ ...linkOf(states, subject.id, target.id), nature: value });
+    const on = STATES[states].target === 'at' ? await onItsClock(wall, when, way === 'in' ? target : { ...other, id: target?.id }) : { when };
     return wall.say({
-      states, about: subject.id, ...keptAs(states, target?.id ?? null, value), when, ...(ends ? { ends: true } : {}), cites,
+      states, about: subject.id, ...keptAs(states, target?.id ?? null, value), ...on, ...(ends ? { ends: true } : {}), cites,
       aboutLabel: subject.label, targetLabel: target?.label,
     });
   });

@@ -27,10 +27,10 @@
     onchange = undefined,
   } = $props();
 
-  const WAYS = {
+  const WAYS = $derived({
     span: [{ id: 'since', label: 'Since' }, { id: 'until', label: 'Until' }, { id: 'in', label: 'Some time in' }],
     day: [{ id: 'on', label: 'On' }, { id: 'in', label: 'Some time in' }],
-  }[mode];
+  }[mode]);
   const parts = $derived(String(value ?? '').split('/'));
   let way = $state(null);
   let start = $state(null);

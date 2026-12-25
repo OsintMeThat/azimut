@@ -7,7 +7,7 @@ vi.mock('../api.js', async () => {
 });
 const { loadRelationTypes } = await import('../relations.svelte.js');
 const { loadEntityTypes } = await import('../entityTypes.svelte.js');
-const { endsFor, offersFor, placeWays, WORDS_FOR } = await import('./cardOffers.js');
+const { endsFor, noPlace, offersFor, placeWays, WORDS_FOR } = await import('./cardOffers.js');
 const { STATES } = await import('./day.js');
 beforeAll(() => Promise.all([loadRelationTypes(), loadEntityTypes()]));
 
@@ -29,6 +29,11 @@ describe('what a card may be tied to', () => {
     expect(said('person')).toEqual([['Lives there', 'based-at', 'home'], ['Works there', 'based-at', 'work'], ['Seen there', 'seen-at', null]]);
     expect(said('organization').map(([label]) => label)).toEqual(['Based there', 'Has a site there', 'Seen there']);
     expect(said('vehicle').map(([label]) => label)).toEqual(['Kept there', 'Seen there']);
+  });
+
+  it('says there is none only of what a thing has one of', () => {
+    expect(['person', 'organization', 'vehicle'].map(noPlace)).toEqual(['home', 'base', null]);
+    for (const type of ['person', 'organization']) expect(placeWays(type).map((way) => way.id)).toContain(noPlace(type));
   });
 
   it('has words only for ties the case dates', () => {
