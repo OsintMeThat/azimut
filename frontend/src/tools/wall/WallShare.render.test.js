@@ -11,7 +11,7 @@ const post = vi.fn();
 const get = vi.fn(async () => ({ items: [], export_dirs: { views: '' } }));
 const toast = vi.fn();
 vi.mock('../../lib/api.js', () => ({ api: { get, post, put: vi.fn(), del: vi.fn() } }));
-vi.mock('../../lib/state.svelte.js', () => ({ toast, reloadCaseSoon: vi.fn(), caseState: { current: { id: 'c1' } }, uiState: {} }));
+vi.mock('../../lib/state.svelte.js', () => ({ toast, dismissToast: vi.fn(), reloadCaseSoon: vi.fn(), caseState: { current: { id: 'c1' } }, uiState: {} }));
 vi.mock('../../lib/supportAsk.svelte.js', () => ({ workDone: vi.fn() }));
 const { default: WallShare } = await import('./WallShare.svelte');
 
@@ -37,7 +37,7 @@ const plan = (lines, more = {}) => ({
   lines, layout: true, view: 'orbat', left: [], ...more,
 });
 const TOLD = {
-  file: 'North.azimut-wall', bytes: 2048, loses: '', table: null, left: [{ what: 'private notes', count: 2 }],
+  file: 'North.azimut-wall', title: 'Front north', ended: 0, bytes: 2048, loses: '', table: null, left: [{ what: 'private notes', count: 2 }],
   inside: [{ count: 2, what: 'people', names: ['Radko Vescar', 'Oren Falk'] }, { count: 1, what: 'tie', names: [] }],
 };
 const LANDED = {
@@ -51,10 +51,10 @@ let live = null;
 let wall;
 let target;
 
-function open(props = {}, name = 'North') {
+function open(props = {}, name = 'North', sources = {}) {
   const spec = emptySpec('orbat');
   wall = {
-    state: { caseId: 'c1', name, title: 'Front north', spec, scene: { entities: { a: { type: 'person' }, b: { type: 'organization' } } } },
+    state: { caseId: 'c1', name, title: 'Front north', spec, scene: { entities: { a: { type: 'person' }, b: { type: 'organization' } }, sources } },
     day: 20_000,
     retrySave: vi.fn(async () => {}),
     undo: vi.fn(),
@@ -113,7 +113,25 @@ describe('sending a wall', () => {
     expect(text()).toContain('2 people');
     expect(text()).toContain('private notes (2)');
     expect(post.mock.calls.every(([path]) => path.endsWith('/send/preview'))).toBe(true);
-    expect(sentAt('/send/preview')).toEqual({ format: 'wall', version: '5.5.1', keep: { identifiers: true, homes: true, notes: true, births: true, sources: false } });
+    expect(sentAt('/send/preview')).toEqual({ format: 'wall', version: '5.5.1', keep: { identifiers: true, homes: true, notes: true, births: true, witnesses: true, sources: false } });
+    expect(text()).not.toContain('Names of witnesses');
+  });
+
+  it('asks about who told it where somebody did', async () => {
+    open({}, 'North', { s: { type: 'person', label: 'Ilen Corin' } });
+    await settle();
+    const box = all('.keep').find((one) => one.textContent.includes('Names of witnesses')).querySelector('input');
+    expect(box.checked).toBe(true);
+    await press(box);
+    expect(sentAt('/send/preview').keep).toMatchObject({ witnesses: false, sources: false });
+  });
+
+  it('says the ends it was given, and the title it leaves with', async () => {
+    answers({ '/send/preview': { ...TOLD, title: 'Wall', ended: 3 } });
+    open();
+    await settle();
+    expect(text()).toContain('Ends given for 3 answers the case knows have changed');
+    expect(document.querySelector('.pack strong').textContent).toBe('Wall');
   });
 
   it('lists again when something more is kept back', async () => {
@@ -141,6 +159,7 @@ describe('sending a wall', () => {
     await press(button('Units'));
     expect(document.querySelector('td').textContent).toBe('3rd Battalion');
     expect(text()).toContain('No sources.');
+    expect(text()).toContain('Left out: private notes (2).');
   });
 });
 
@@ -214,7 +233,7 @@ describe('bringing one in', () => {
     const table = {
       kind: 'units', columns: [{ name: 'Who', role: 'name' }, { name: 'Under', role: '' }],
       roles: [{ id: 'name', label: 'Name' }, { id: 'parent', label: 'Part of' }],
-      rows: [['3rd Battalion', '41st Brigade']], total: 1, encoding: 'utf-8', encodings: [{ id: 'utf-8', label: 'Unicode' }],
+      rows: [['3rd Battalion', '41st Brigade']], total: 1, encoding: 'utf-8', encodings: [{ id: 'utf-8', label: 'Any alphabet' }],
     };
     answers({ '/bring/plan': plan([CLASH, OREN], { format: 'units', table }) });
     open({ start: 'bring' });
@@ -226,6 +245,59 @@ describe('bringing one in', () => {
     expect(askedAt('/bring/plan')).toMatchObject({ kind: 'units', roles: ['name', 'parent'] });
     await press(button('Compare with the case'));
     expect(text()).toContain('They disagree');
+  });
+
+  const LIST = '41st Mechanized Brigade\n\t1st Battalion\n\t\tA Company\n\t2nd Battalion';
+  /** A paste as the browser gives it, on whatever holds the focus. */
+  function paste(plain, on = document.body, html = '') {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    event.clipboardData = { files: [], types: ['text/plain'], getData: (type) => (type === 'text/plain' ? plain : type === 'text/html' ? html : '') };
+    on.dispatchEvent(event);
+    return event;
+  }
+
+  it('reads a pasted list, shows it, and compares it like a table', async () => {
+    const behind = vi.fn();
+    window.addEventListener('paste', behind);
+    answers({ '/bring/plan': plan([OREN], { format: 'list', title: '41st Mechanized Brigade, pasted list', view: 'orbat' }) });
+    open({ start: 'bring' });
+    paste(LIST);
+    await settle();
+    // the wall behind does not take it as well
+    expect(behind).not.toHaveBeenCalled();
+    window.removeEventListener('paste', behind);
+    expect(document.querySelector('textarea').value).toBe(LIST);
+    expect(all('.lines li').map((one) => [one.getAttribute('aria-level'), one.querySelector('.name').textContent])).toEqual([
+      ['1', '41st Mechanized Brigade'], ['2', '1st Battalion'], ['3', 'A Company'], ['2', '2nd Battalion'],
+    ]);
+    expect(post).not.toHaveBeenCalled();
+    await press(button('Compare with the case'));
+    const sent = JSON.parse(await sentAt('/bring/plan').get('file').text());
+    expect(sent).toMatchObject({ format: 'azimut-list', family: false });
+    expect(sent.lines.map((one) => [one.label, one.type, one.under])).toEqual([
+      ['41st Mechanized Brigade', 'organization', null], ['1st Battalion', 'organization', 0], ['A Company', 'organization', 1], ['2nd Battalion', 'organization', 0],
+    ]);
+    expect(text()).toContain('1 line to bring in');
+    // what was misread is put right in the list itself
+    await press(button('The list'));
+    expect(document.querySelector('textarea').value).toBe(LIST);
+  });
+
+  it('keeps the steps of a list copied from a page', async () => {
+    open({ start: 'bring' });
+    await press(button('Or paste a list'));
+    const box = document.querySelector('textarea');
+    paste('1st Battalion\nA Company', box, '<ul><li>1st Battalion<ul><li>A Company</li></ul></li></ul>');
+    await settle();
+    expect(all('.lines li').map((one) => one.getAttribute('aria-level'))).toEqual(['1', '2']);
+  });
+
+  it('says what a list is when the text is none', async () => {
+    open({ start: 'bring' });
+    paste('Seen at the gate');
+    await settle();
+    expect(text()).toContain('One name on each line, two at least');
+    expect(button('Compare with the case').disabled).toBe(true);
   });
 
   it('says why a file could not be read', async () => {

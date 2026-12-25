@@ -10,7 +10,7 @@
   import { revealPlates } from '../../../lib/plateExport.js';
   import { toast } from '../../../lib/state.svelte.js';
   import { workDone } from '../../../lib/supportAsk.svelte.js';
-  import { formatsFor, KEEPS, keptAtFirst, sizeText } from '../../../lib/wall/share.js';
+  import { endsText, formatsFor, keepsFor, keptAtFirst, leftText, sizeText } from '../../../lib/wall/share.js';
   import { many } from '../../../lib/wall/cardFacts.js';
 
   let { wall, onclose } = $props();
@@ -31,6 +31,7 @@
   let others = $state(false);
 
   const formats = $derived(formatsFor(wall.state.scene));
+  const keeps = $derived(keepsFor(wall.state.scene));
   const near = $derived(formats.filter((one) => !one.other || others || one.id === format));
   const at = $derived(`/api/cases/${encodeURIComponent(wall.state.caseId)}/walls/${encodeURIComponent(wall.state.name)}/send`);
   const body = $derived({ format, version, keep: { ...keep } });
@@ -93,7 +94,7 @@
       </label>
     {/if}
     <h4>Keep to yourself</h4>
-    {#each KEEPS as one (one.id)}
+    {#each keeps as one (one.id)}
       <label class="keep">
         <input type="checkbox" bind:checked={keep[one.id]} />
         <span>{one.label}<small>{one.hint}</small></span>
@@ -122,7 +123,7 @@
         <article class="pack">
           <header>
             <Icon name="wall" size={26} />
-            <div><strong dir="auto">{wall.state.title}</strong><small>{told.file} · {sizeText(told.bytes)}</small></div>
+            <div><strong dir="auto">{told.title}</strong><small>{told.file} · {sizeText(told.bytes)}</small></div>
           </header>
           <div class="lists">
             <section>
@@ -137,6 +138,7 @@
                   <p><Icon name="check" size={13} />{row.count} {row.what}</p>
                 {/if}
               {/each}
+              {#if told.ended}<p title="The newer ones are not on this wall, and are not named"><Icon name="clock" size={13} />{endsText(told.ended)}</p>{/if}
             </section>
             <section>
               <h4>Left out</h4>
@@ -157,6 +159,9 @@
       {/if}
     </div>
     {#if told?.loses}<p class="loses">{told.loses}</p>{/if}
+    {#if told?.table && (told.left.length || told.ended)}
+      <p class="loses">{[told.left.length && `Left out: ${leftText(told.left)}.`, told.ended && `${endsText(told.ended)}.`].filter(Boolean).join(' ')}</p>
+    {/if}
     <footer>
       <span class="where">
         Saved in <span title={destination || undefined}>{destinationLabel(destination ?? '')}</span>

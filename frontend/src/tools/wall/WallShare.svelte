@@ -4,6 +4,7 @@
    * one in, onto a new wall.
    */
   import Modal from '../../components/Modal.svelte';
+  import { ignorePasteTarget } from '../../lib/clipboardPaste.js';
   import BringWall from './share/BringWall.svelte';
   import SendWall from './share/SendWall.svelte';
 
@@ -20,7 +21,17 @@
   // svelte-ignore state_referenced_locally
   let turned = $state(start);
   const side = $derived(open ? turned : 'bring');
+
+  let bring = $state();
+  /** What is pasted outside a field is for here, not for the wall behind. */
+  function paste(event) {
+    if (ignorePasteTarget(event.target)) return;
+    event.stopPropagation();
+    bring?.paste(event);
+  }
 </script>
+
+<svelte:window onpastecapture={paste} />
 
 <Modal title={open ? 'Share this wall' : 'Bring in a wall'} width="min(1080px, calc(100vw - 48px))" {onclose}>
   <div class="share">
@@ -34,7 +45,7 @@
       {#if side === 'send'}
         <SendWall {wall} {onclose} />
       {:else}
-        <BringWall {wall} {canvas} {onclose} />
+        <BringWall bind:this={bring} {wall} {canvas} {onclose} />
       {/if}
     </div>
   </div>

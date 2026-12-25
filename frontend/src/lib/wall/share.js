@@ -3,7 +3,7 @@
  * into (`engine/wallexchange_compare.py`), sorted, decided, and put on a wall.
  */
 import { api } from '../api.js';
-import { toast } from '../state.svelte.js';
+import { dismissToast, toast } from '../state.svelte.js';
 import { LEVELS, whenText } from './cardFacts.js';
 import { dayOf } from './day.js';
 import { laidOut } from './peopleStart.js';
@@ -18,14 +18,18 @@ export const FORMATS = Object.freeze([
 ]);
 
 /** What a sender may keep back, with what is said of each. A file that has left cannot be
- * called back, so all but the sources stay home until they are let out. */
+ * called back, so all but the sources stay home until they are let out. `cites` says what a
+ * statement of the wall must rest on for the question to come up. */
 export const KEEPS = Object.freeze([
   { id: 'identifiers', label: 'Phones, plates and accounts', hint: 'Emails and ship or aircraft numbers too, and any quote or photo that gives one' },
   { id: 'homes', label: 'Homes', hint: 'Where somebody lives, its photos, and who was seen there' },
-  { id: 'notes', label: 'Private notes', hint: 'Notes of the people and units, and the notes and lines drawn on the wall' },
+  { id: 'notes', label: 'Private notes', hint: 'Notes of the people and units, and the notes, lines and names of groups on the wall' },
   { id: 'births', label: 'Birth dates of the living', hint: 'Of whoever has no date of death here' },
+  { id: 'witnesses', label: 'Names of witnesses', hint: 'Whoever told a statement is “Witness 1”, and a quote that names them stays', cites: 'person' },
   { id: 'sources', label: 'Names of the sources', hint: 'Also their addresses, their quotes and how each was worked out' },
 ]);
+
+export const keepsFor = (scene) => KEEPS.filter((one) => !one.cites || Object.values(scene?.sources ?? {}).some((source) => source.type === one.cites));
 
 export const keptAtFirst = () => Object.fromEntries(KEEPS.map(({ id }) => [id, id !== 'sources']));
 
@@ -38,6 +42,12 @@ export function sizeText(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** What a preview says of the answers it closed: the case knows a newer one, which stays home. */
+export const endsText = (count) => (count === 1 ? 'An end given for 1 answer the case knows has changed' : `Ends given for ${count} answers the case knows have changed`);
+
+/** What stays home, in one line under a table. */
+export const leftText = (left) => left.map(({ what, count }) => (count > 1 ? `${what} (${count})` : what)).join(', ');
 
 // -- the lines of a comparison -------------------------------------------------------------
 
@@ -93,6 +103,10 @@ export function sending(file, body) {
   return form;
 }
 
+/** A pasted list (`linesIn`'s lines) as a file, to be compared like any other. `family`: read on a
+ * family, where somebody under somebody is their child (`engine/wallexchange_list.py`). */
+export const listFile = (lines, family = false) => new File([JSON.stringify({ format: 'azimut-list', family, lines })], 'Pasted list', { type: 'application/json' });
+
 // -- onto a wall -----------------------------------------------------------------------------
 
 /** Between what stood on the wall and what a file puts beside it. */
@@ -123,6 +137,18 @@ export function putOn(spec, layout) {
   for (const key of ['sides', 'folds', 'order']) for (const [id, value] of Object.entries(layout[key])) orbat[key][id] ??= value;
 }
 
+/** Say what runs when it takes a moment: hundreds of cards go out and come back in seconds. */
+async function saying(words, go) {
+  let shown = null;
+  const wait = setTimeout(() => { shown = toast(words, 'info', 0); }, 400);
+  try {
+    return await go();
+  } finally {
+    clearTimeout(wait);
+    if (shown !== null) dismissToast(shown);
+  }
+}
+
 /** Bring the lines kept into the case, and onto the wall, as one step of Undo. */
 export async function bringIn(wall, file, answers, name) {
   const { sender, reading, matches } = answers;
@@ -134,12 +160,12 @@ export async function bringIn(wall, file, answers, name) {
       return {
         value: done,
         undo: async () => {
-          back = await api.post(`${at.walls}/bring/undo`, { receipt });
+          back = await saying(`Taking ${name} back out…`, () => api.post(`${at.walls}/bring/undo`, { receipt }));
           if (back.kept) toast('Taken back, but for what was changed here since.', 'warn');
         },
         redo: async () => {
           const body = { ...reading, matches, ...(sender ? { sender } : {}), receipt, trash: back?.trash ?? null, links: back?.links ?? [] };
-          ({ receipt } = await api.post(`${at.walls}/bring/redo`, sending(file, JSON.stringify(body))));
+          ({ receipt } = await saying(`Bringing ${name} in again…`, () => api.post(`${at.walls}/bring/redo`, sending(file, JSON.stringify(body)))));
         },
       };
     });

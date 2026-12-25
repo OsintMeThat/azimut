@@ -1,15 +1,17 @@
 <script>
   /**
-   * A file brought in: read, compared with the case, decided line by line, then written in one
-   * go. The case holds none of it before that, and one Undo takes all of it back.
+   * A file or a pasted list brought in: read, compared with the case, decided line by line, then
+   * written in one go. The case holds none of it before that, and one Undo takes all of it back.
    */
   import Icon from '../../../components/Icon.svelte';
   import { api } from '../../../lib/api.js';
   import { reloadCaseSoon, toast } from '../../../lib/state.svelte.js';
   import { workDone } from '../../../lib/supportAsk.svelte.js';
   import { many } from '../../../lib/wall/cardFacts.js';
-  import { asked, bringIn, kept, sending, undecided } from '../../../lib/wall/share.js';
+  import { linesIn, textOf } from '../../../lib/wall/lines.js';
+  import { asked, bringIn, kept, listFile, sending, undecided } from '../../../lib/wall/share.js';
   import { isBare } from '../../../lib/wall/spec.js';
+  import LinesRead from '../orbat/LinesRead.svelte';
   import BringLines from './BringLines.svelte';
   import BringTable from './BringTable.svelte';
 
@@ -23,6 +25,9 @@
   let matches = $state({});
   let choices = $state({});
   let sender = $state('');
+  /** What was pasted instead of a file, as text that can still be corrected. */
+  let pasted = $state('');
+  /** 'drop' | 'list' | 'table' | 'lines' */
   let step = $state('drop');
   let where = $state('here');
   let busy = $state(false);
@@ -31,6 +36,7 @@
   let picker = $state();
 
   const open = $derived(Boolean(wall.state.name));
+  const list = $derived(step === 'list' ? linesIn(pasted) : null);
   const left = $derived(plan ? undecided(plan.lines, choices) : 0);
   const count = $derived(plan ? kept(plan.lines, choices) : 0);
 
@@ -50,7 +56,7 @@
     } catch (e) {
       if (mine !== turn) return;
       error = e.message;
-      if (step === 'drop') file = null;
+      if (!plan) file = null;
     } finally {
       if (mine === turn) busy = false;
     }
@@ -68,7 +74,24 @@
   }
   function again() {
     turn += 1;
-    [file, plan, step, error, busy] = [null, null, 'drop', '', false];
+    [file, plan, step, error, busy, pasted] = [null, null, 'drop', '', false, ''];
+  }
+
+  /** A list pasted over the box, or a file copied from a folder. */
+  export function paste(event) {
+    if (step !== 'drop' || busy) return;
+    const text = textOf(event.clipboardData);
+    if (!text.trim()) return event.clipboardData?.files?.[0] && void take(event.clipboardData.files[0]);
+    event.preventDefault();
+    [pasted, step, error] = [text.slice(0, 40_000), 'list', ''];
+  }
+  /** Into the box itself: a list of a page keeps the indents its plain text lost. */
+  function pasteInto(event) {
+    const [box, text] = [event.currentTarget, textOf(event.clipboardData)];
+    if (!/\n./.test(text)) return;
+    event.preventDefault();
+    box.setRangeText(text, box.selectionStart, box.selectionEnd, 'end');
+    pasted = box.value;
   }
 
   function match(line, id) {
@@ -93,7 +116,8 @@
       reloadCaseSoon();
       workDone();
       onclose?.();
-      requestAnimationFrame(() => canvas?.fit?.());
+      // a new wall goes to its first cards by itself
+      if (!made) requestAnimationFrame(() => canvas?.fit?.());
     } catch (e) {
       // nothing came in, so the wall made for it goes too
       if (made) {
@@ -123,9 +147,24 @@
       <strong>{busy ? 'Reading the file…' : 'Drop a file here'}</strong>
       <small>An Azimut wall, a table (CSV, TSV, XLSX), a family tree (GEDCOM) or FollowTheMoney</small>
       <button type="button" class="btn btn-primary" disabled={busy} onclick={() => picker.click()}>Choose a file</button>
+      <button type="button" class="btn btn-ghost" disabled={busy} onclick={() => ([step, error] = ['list', ''])}>Or paste a list</button>
       {#if error}<p class="wrong" role="alert">{error}</p>{/if}
     </div>
     <p class="calm">It is compared with the case first. Nothing enters before you have seen it.</p>
+  {:else if step === 'list'}
+    <div class="list">
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea class="input" aria-label="The list" bind:value={pasted} maxlength="40000" spellcheck="false" dir="auto" autofocus onpaste={pasteInto}
+                placeholder={'41st Mechanized Brigade\n    1st Battalion\n        A Company\n    2nd Battalion'}></textarea>
+      {#if list}<LinesRead lines={list} />{:else}<p class="calm">{pasted.trim() ? 'One name on each line, two at least, and no sentences.' : 'One name on each line. What is indented goes under the line above it.'}</p>{/if}
+    </div>
+    {#if error}<p class="wrong" role="alert">{error}</p>{/if}
+    <footer>
+      <button type="button" class="btn" onclick={again}>A file instead</button>
+      <span class="room"></span>
+      {#if list}<span>{many(list.length, 'line')}</span>{/if}
+      <button type="button" class="btn btn-primary" disabled={busy || !list} onclick={() => take(listFile(list, wall.state.spec?.view === 'family'))}>Compare with the case</button>
+    </footer>
   {:else}
     <header>
       <div class="named">
@@ -145,6 +184,7 @@
     <footer>
       <button type="button" class="btn" onclick={again}>Another file</button>
       {#if step === 'lines' && plan.table}<button type="button" class="btn" onclick={() => (step = 'table')}>Columns</button>{/if}
+      {#if pasted}<button type="button" class="btn" onclick={() => (step = 'list')}>The list</button>{/if}
       <span class="room"></span>
       {#if step === 'table'}
         <span>{many(plan.table.total, 'line')}</span>
@@ -199,6 +239,27 @@
   }
   .drop small {
     margin-bottom: 8px;
+    font-size: var(--fs-sm);
+  }
+  .list {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 14px;
+    min-height: 0;
+  }
+  .list textarea {
+    height: 100%;
+    min-height: 240px;
+    resize: none;
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .list .calm {
+    align-self: center;
+    padding: 0 30px;
     font-size: var(--fs-sm);
   }
   .calm {

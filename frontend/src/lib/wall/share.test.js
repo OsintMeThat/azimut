@@ -3,9 +3,10 @@ import { emptySpec } from './spec.js';
 
 const post = vi.fn();
 const toast = vi.fn();
+const dismissToast = vi.fn();
 vi.mock('../api.js', () => ({ api: { post, get: vi.fn() } }));
-vi.mock('../state.svelte.js', () => ({ toast }));
-const { answerOf, asked, bringIn, factWords, formatsFor, kept, leftOut, missing, putOn, sections, sizeText, undecided } = await import('./share.js');
+vi.mock('../state.svelte.js', () => ({ dismissToast, toast }));
+const { answerOf, asked, bringIn, endsText, factWords, formatsFor, keepsFor, kept, keptAtFirst, leftOut, leftText, listFile, missing, putOn, sections, sizeText, undecided } = await import('./share.js');
 
 const line = (id, state, more = {}) => ({
   id, state, kind: 'fact', title: id, text: '', why: '', unsure: false, needs: [], choices: [], pick: state === 'new' ? 'add' : null, ...more,
@@ -60,6 +61,19 @@ describe('what a wall is sent as', () => {
     expect(ids({ a: { type: 'vehicle' } })).toEqual(['wall', 'ties', 'ftm']);
   });
 
+  it('asks about witnesses when a statement here was told by somebody', () => {
+    const ids = (sources) => keepsFor({ sources }).map((one) => one.id);
+    expect(ids({ a: { type: 'bookmark' } })).not.toContain('witnesses');
+    expect(ids({ a: { type: 'bookmark' }, b: { type: 'person' } })).toContain('witnesses');
+    // asked or not, their names stay until they are let out
+    expect(keptAtFirst()).toEqual({ identifiers: true, homes: true, notes: true, births: true, witnesses: true, sources: false });
+  });
+
+  it('says what stays and what was given an end', () => {
+    expect(leftText([{ what: 'private notes', count: 2 }, { what: 'homes', count: 1 }])).toBe('private notes (2), homes');
+    expect([endsText(1), endsText(3)]).toEqual(['An end given for 1 answer the case knows has changed', 'Ends given for 3 answers the case knows have changed']);
+  });
+
   it('says a size', () => {
     expect([sizeText(900), sizeText(20_480), sizeText(3_250_000)]).toEqual(['900 B', '20 KB', '3.1 MB']);
   });
@@ -90,8 +104,19 @@ describe('putting it on a wall', () => {
   });
 });
 
+describe('a pasted list', () => {
+  it('goes as a file the server knows by its first words', async () => {
+    const lines = [{ label: '41st Brigade', type: 'organization', attrs: { echelon: 'brigade' }, under: null }];
+    const file = listFile(lines, true);
+    expect(file.name).toBe('Pasted list');
+    const text = await file.text();
+    expect(text.startsWith('{"format":"azimut-list"')).toBe(true);
+    expect(JSON.parse(text)).toEqual({ format: 'azimut-list', family: true, lines });
+  });
+});
+
 describe('bringing it in', () => {
-  beforeEach(() => { post.mockReset(); toast.mockReset(); });
+  beforeEach(() => { post.mockReset(); toast.mockReset(); dismissToast.mockReset(); });
   const answers = { reading: { kind: 'units' }, matches: { r: null }, choices: { x: 'mine' }, digest: 'd1', sender: 'North desk' };
   const file = new File(['x'], 'a.csv');
 
@@ -137,6 +162,37 @@ describe('bringing it in', () => {
     expect(JSON.parse(form.get('asked'))).toMatchObject({ kind: 'units', receipt: { made: ['e1'] }, trash: 'g1', links: [{ id: 'l1' }] });
     await step.undo();
     expect(post).toHaveBeenLastCalledWith('/api/cases/c1/walls/bring/undo', { receipt: { made: ['e1'], images: [1] } });
+  });
+
+  it('says what runs when taking it back takes a moment, and stops saying it', async () => {
+    vi.useFakeTimers();
+    try {
+      toast.mockReturnValue(7);
+      const landed = { layout: layout(), receipt: { made: ['e1'] }, counts: {}, skipped: [] };
+      post.mockImplementation(async (path) => (path.endsWith('/bring') ? landed : { trash: null, links: [], kept: 0, receipt: {} }));
+      const wall = store();
+      await bringIn(wall, file, answers, 'a.csv');
+      const [step] = wall.steps;
+      await step.undo(); // at once: nothing to say
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(toast).not.toHaveBeenCalled();
+      post.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ receipt: {} }), 5000)));
+      const again = step.redo();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(toast).toHaveBeenCalledWith('Bringing a.csv in again…', 'info', 0);
+      expect(dismissToast).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      await again;
+      expect(dismissToast).toHaveBeenCalledWith(7);
+      post.mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(new Error('gone')), 5000)));
+      const failed = expect(step.undo()).rejects.toThrow('gone');
+      await vi.advanceTimersByTimeAsync(5000);
+      await failed;
+      expect(toast).toHaveBeenLastCalledWith('Taking a.csv back out…', 'info', 0);
+      expect(dismissToast).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives a card with no place of its own one by its ties', async () => {
