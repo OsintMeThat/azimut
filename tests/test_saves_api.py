@@ -145,6 +145,16 @@ def test_a_place_on_the_network_is_asked_only_on_a_press(client, case_id, place,
     assert client.get(f"/api/cases/{case_id}/online").json()["last"]
     assert asked == []
 
+    # unless the analyst ticked it, and then only as the case opens
+    looks = []
+    monkeypatch.setattr(status, "look", lambda case: looks.append(case.id) or {"theirs": None, "error": ""})
+    client.get(f"/api/cases/{case_id}/online?opened=true")
+    assert client.put(f"/api/cases/{case_id}/online/watch", json={"watch": True}).json() == {"watch": True}
+    client.get(f"/api/cases/{case_id}/online")
+    assert looks == []
+    client.get(f"/api/cases/{case_id}/online?opened=true")
+    assert looks == [case_id]
+
 
 def test_unsaved_work_is_recalled_after_the_days_chosen(monkeypatch, client, case_id, place):
     assert status.overdue("2020-01-01T00:00:00Z")

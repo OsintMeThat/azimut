@@ -81,8 +81,9 @@ def forget(case_id: str) -> None:
         _looked.pop(case_id, None)
 
 
-def state(case: "Case", *, ask: bool = False) -> dict[str, Any]:
-    """Everything the button and its panel show. ``ask`` reaches a place on the network too."""
+def state(case: "Case", *, ask: bool = False, opened: bool = False) -> dict[str, Any]:
+    """Everything the button and its panel show. ``ask`` reaches a place on the network too, and so
+    does ``opened``, the case having just been opened, where the analyst ticked it."""
     held = link.read(case)
     run = runs.of_case(case.id)
     said: dict[str, Any] = {
@@ -112,7 +113,7 @@ def state(case: "Case", *, ask: bool = False) -> dict[str, Any]:
     if said["due"] is None and said["together"]:
         said["due"] = changes.Changes(other=True).said()
     said["remind"] = said["due"] is not None and overdue(held.base_at)
-    around = look(case) if ask or held.watch or held.place.kind == "folder" else looked(case.id)
+    around = look(case) if ask or (opened and held.watch) or held.place.kind == "folder" else looked(case.id)
     said["theirs"] = around["theirs"]
     said["error"] = said["error"] or around["error"]
     return said

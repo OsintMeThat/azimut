@@ -5,7 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 const get = vi.fn(async (path) => (path.startsWith('/api/cases/') ? { id: path.split('/').pop() } : []));
 const post = vi.fn(async () => ({ id: 'harbour' }));
 vi.mock('../lib/api.js', () => ({ api: { get, post } }));
-const { caseState, openCase, promoteCase } = await import('../lib/state.svelte.js');
+const { askBeforeReplacing, caseState, openCase, promoteCase } = await import('../lib/state.svelte.js');
 const { holdsUnsaved } = await import('../lib/backButton.js');
 const { default: CaseChangeGuard } = await import('./CaseChangeGuard.svelte');
 
@@ -107,5 +107,21 @@ describe('keeping a scratch session as a case', () => {
     expect(post).toHaveBeenCalledWith('/api/cases/scratch_a/promote', { name: 'Harbour' });
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(caseState.current.id).toBe('harbour');
+  });
+});
+
+describe('another save of the case brought into it', () => {
+  it('asks in its own words, and answers whether to go on', async () => {
+    stopHolding = holdsUnsaved('proof', () => true);
+    const kept = askBeforeReplacing();
+    await settle();
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('Bring the other save in?');
+    click('Keep editing');
+    expect(await kept).toBe(false);
+    const gone = askBeforeReplacing();
+    await settle();
+    click('Bring it in');
+    expect(await gone).toBe(true);
+    expect(get).not.toHaveBeenCalled();
   });
 });

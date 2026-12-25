@@ -7,7 +7,9 @@ import { api } from './api.js';
 const of = (caseId, tail = '') => `/api/cases/${encodeURIComponent(caseId)}/online${tail}`;
 
 // -- the case's own saves ---------------------------------------------------------------------
-export const readOnline = (caseId, options) => api.get(of(caseId), options);
+/** `opened` says the case was just opened, when a place on the network is asked too if the analyst ticked it. */
+export const readOnline = (caseId, { opened = false, ...options } = {}) =>
+  api.get(of(caseId, opened ? '?opened=true' : ''), options);
 export const lookOnline = (caseId) => api.post(of(caseId, '/look'), {});
 export const startSave = (caseId, password = null) => api.post(of(caseId, '/save'), { password: password || null });
 export const cancelSave = (caseId) => api.post(of(caseId, '/cancel'), {});

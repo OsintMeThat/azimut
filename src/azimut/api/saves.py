@@ -6,7 +6,7 @@ app: a program writing through the API is refused (`analysts_press`). Reading wh
 is open to it.
 
 `GET /api/cases/{case_id}/online` never reaches the network, unless the analyst ticked *Look when
-this case opens* for that case; `POST …/online/look` is the press that does.
+this case opens* for that case and it says the case was just `opened`; `POST …/online/look` is the press that does.
 """
 
 from __future__ import annotations
@@ -93,8 +93,8 @@ class Bring(BaseModel):
 
 
 @case_router.get("")
-def read_state(case_id: str) -> dict[str, Any]:
-    return status.state(get_case(case_id))
+def read_state(case_id: str, opened: bool = False) -> dict[str, Any]:
+    return status.state(get_case(case_id), opened=opened)
 
 
 @case_router.post("/look", dependencies=PRESS)

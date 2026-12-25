@@ -5,6 +5,7 @@
  * to file their outputs; one-shot mode transparently creates a scratch case
  * on first write (see ensureCase).
  */
+import { tick } from 'svelte';
 import { api } from './api.js';
 import { formatCoords as renderCoords } from './coords.js';
 import { loadWidth, saveWidth, clampWidth, loadSidebarView } from './sidebar.js';
@@ -697,6 +698,33 @@ export async function openCase(id, { asked = false } = {}) {
   } finally {
     if (run === openingCase) caseState.loading = false;
   }
+}
+
+/** Ask what holds unsaved work before the open case is replaced on disk by another save of it. */
+export function askBeforeReplacing() {
+  return leaveCurrentCase('replace');
+}
+
+/**
+ * Read the open case again as if it had just been opened, once its files and its database were
+ * replaced under it: every tool lets go of what it held, so an editor cannot write its old copy
+ * over what came in. The case is out for the length of an effect flush, never for a frame.
+ * Answers whether it is open again. The caller asked first (`askBeforeReplacing`).
+ */
+export async function reopenCase() {
+  const id = caseState.current?.id;
+  if (!id) return false;
+  const run = ++openingCase;
+  const opened = await api.get(`/api/cases/${id}`);
+  if (run !== openingCase) return false;
+  clearCaseHandoffs();
+  caseState.current = null;
+  await tick();
+  if (run !== openingCase) return false;
+  caseState.current = opened;
+  caseState.rev++;
+  await refreshCaseList().catch(() => {}); // its name and its counts came with it
+  return true;
 }
 
 /**
