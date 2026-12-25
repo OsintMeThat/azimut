@@ -373,7 +373,22 @@ class _Joining:
             for by, side in self.sides.items()
         }
         self.worded = {by: _own_words(side) for by, side in (("start", self.start), *self.sides.items())}
-        self.sides = {by: carried(side, names, ids, self.blobs) for by, side in self.sides.items()}
+        self.sides = {
+            by: self._untouched(side, carried(side, names, ids, self.blobs))
+            for by, side in self.sides.items()
+        }
+
+    def _untouched(self, read: Side, side: Side) -> Side:
+        """What a side did not touch says what it said at the start. Following a name can make it say
+        otherwise where it names a file that was gone then, and that has another one under its name since."""
+        for ident, row in read.entities.items():
+            if row == self.start_read.entities.get(ident):
+                side.entities[ident] = self.start.entities[ident]
+            was, begun = self.start_read.parts.get(ident, {}), self.start.parts.get(ident, {})
+            for role, held in read.parts.get(ident, {}).items():
+                if was.get(role) == held:
+                    side.parts[ident][role] = begun[role]
+        return side
 
     def _name(self, ident: str, was: Row | None, here: Row | None, there: Row | None) -> Name:
         if ident in self.fused:
@@ -1574,7 +1589,9 @@ class _Joining:
                 said.append({"type": str(row["type"]), "from": self.was_named[ident], "to": name.label})
         for path, target in self.paths.items():
             if target in out.loose and _path_id(path) not in self.answers:
-                said.append({"type": "file", "from": PurePosixPath(path).name, "to": PurePosixPath(target).name})
+                said.append(
+                    {"type": "file", "from": PurePosixPath(path).name, "to": PurePosixPath(target).name}
+                )
         return said
 
 

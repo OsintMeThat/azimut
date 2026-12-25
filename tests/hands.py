@@ -6,18 +6,26 @@ What a route refuses is skipped: people try things too. What a route breaks on i
 from __future__ import annotations
 
 import base64
+import hashlib
 import random
 from collections.abc import Callable
 from typing import Any
 
+from azimut import layout
+from azimut.engine import links as link_engine
+from azimut.engine.saves import comparing, joining, link, saving, scan
+from azimut.engine.saves.sides import Blobs, Held, Side, main_of, read
+from azimut.workspace import Case
+
+import analysts
 import fullcase
-from analysts import Analyst
+from analysts import Analyst, alike, sound
 
 #: Few names and few pictures, so that two people often choose the same.
 NAMES = ("Quay", "Pier", "Marigold", "Untitled", "Proof 3", "Radko Vescar")
 FOLDERS = ("North", "South", "North/Docks")
 KINDS = ("place", "vessel", "person", "organization", "bookmark", "account", "claim")
-VERBS = ("related-to", "part-of", "located-at", "based-at", "about", "at", "member-of", "same-image-as", "posted")
+VERBS = ("part-of", "located-at", "based-at", "associated-with", "owns", "member-of", "uses", "posted")
 LINES = ("Seen at dusk.", "Two masts.", "Not the same hull.", "A crane behind it.", "Checked twice.")
 
 
@@ -93,6 +101,7 @@ class Hands:
         return found and self.ask("PATCH", f"entities/{found['id']}", json={"attrs": attrs})
 
     act_say_again = act_say
+    act_say_more = act_say
 
     def act_move(self) -> Any:
         found = self.one("place")
@@ -128,9 +137,12 @@ class Hands:
         return found and self.ask("DELETE", f"links/{found['id']}")
 
     def act_merge(self) -> Any:
+        """Two things filed twice, then folded together."""
         one = self.one("place", "vessel", "person", "organization", "account")
-        other = one and self.one(one["type"])
-        return one and other and self.ask("POST", f"entities/{one['id']}/merge", json={"other": other["id"]})
+        alike = [each for each in self.who.case.list_entities() if one and each["type"] == one["type"] and each != one]
+        if one is None or not alike:
+            return None
+        return self.ask("POST", f"entities/{one['id']}/merge", json={"other": self.rng.choice(alike)["id"]})
 
     def act_state(self) -> Any:
         about, other = self.one("organization", "person", "vessel"), self.one("place")
@@ -150,13 +162,13 @@ class Hands:
     act_upload_again = act_upload
 
     def act_show(self) -> Any:
-        one, photo = self.one("place", "vessel", "person"), self.one("media")
+        one, photo = self.one("person", "organization"), self.one("media")
         return one and photo and self.ask(
             "POST", f"entities/{one['id']}/images", json={"media_ids": [photo["id"]]}
         )
 
     def act_hide(self) -> Any:
-        one = self.one("place", "vessel", "person")
+        one = self.one("person", "organization")
         held = one and (self.ask("GET", f"entities/{one['id']}/images") or {}).get("images")
         return one and held and self.ask(
             "DELETE", f"entities/{one['id']}/images/{self.rng.choice(held)['id']}"
@@ -302,3 +314,112 @@ class Hands:
             path.parent.mkdir(exist_ok=True)
             path.write_text(f"{self.rng.choice(LINES)}\n", encoding="utf-8")
         return True
+
+
+# -- what must hold whatever was done ---------------------------------------------------------------
+
+
+def held(case: Case, blobs: Blobs) -> Side:
+    """The case as it is now, as a joining reads it."""
+    found = scan.files(case)
+    for one in found.values():
+        blobs.at(one.sha256, one.source)
+    return read(case.db_path, {path: Held(one.sha256, one.size) for path, one in found.items()}
+                | {scan.MANIFEST: blobs.put(scan.manifest(case))}, blobs)  # fmt: skip
+
+
+def in_step(who: Analyst) -> bool:
+    """Save what is due, if anything is."""
+    who.rests()
+    due = saving.unsaved(who.case, link.read(who.case))
+    if due or len(link.read(who.case).parents) > 1:
+        who.save()
+        return True
+    return False
+
+
+def whole(case: Case) -> None:
+    """Sound, and every file a thing stands for is there and is the one it says."""
+    sound(case)
+    side = held(case, Blobs())
+    for ident, row in side.entities.items():
+        main = main_of(row)
+        if not main:
+            continue
+        path = case.tool_root / main
+        assert path.is_file(), (row["type"], row["label"], main)
+        if row["type"] == "media":
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == row["attrs"]["sha256"], main
+            assert (case.tool_root / layout.sidecar_rel(main)).is_file(), main
+
+
+def gone(ident: str, now: Side) -> bool:
+    seen = set()
+    while ident in now.redirects and ident not in seen:
+        seen.add(ident)
+        ident = now.redirects[ident]["new_id"]
+    return ident not in now.entities
+
+
+def nothing_lost(start: Side, mine: Side, theirs: Side, now: Side, seed: Any) -> None:
+    """Whatever is not there any more was taken away by somebody."""
+    both = {**mine.entities, **theirs.entities}
+    for ident, row in both.items():
+        removed = ident in start.entities and not (ident in mine.entities and ident in theirs.entities)
+        assert removed or not gone(ident, now), (seed, row["type"], row["label"], ident)
+
+    def stands(ident: str) -> str:
+        while ident in now.redirects:
+            ident = now.redirects[ident]["new_id"]
+        return ident
+
+    ties = {(one["from_id"], one["to_id"], one["type"]) for one in now.links.values()}
+    for ident, tie in {**mine.links, **theirs.links}.items():
+        if ident in now.links or (ident in start.links and not (ident in mine.links and ident in theirs.links)):
+            continue
+        ends = (stands(tie["from_id"]), stands(tie["to_id"]))
+        assert (
+            (*ends, tie["type"]) in ties or (*ends[::-1], tie["type"]) in ties
+            or ends[0] == ends[1] or any(end not in now.entities for end in ends)
+            or tie["type"] in link_engine.CYCLE_TYPES
+        ), (seed, tie)  # fmt: skip
+
+
+def same_both_ways(start: Side, mine: Side, theirs: Side, blobs: Blobs, seed: Any) -> None:
+    """Who presses does not change what comes of it, when nobody has anything to choose."""
+    one = comparing.join(start, mine, theirs, blobs, later=comparing.THEIRS, who="", me="")
+    other = comparing.join(start, theirs, mine, blobs, later=comparing.MINE, who="", me="")
+    assert bool(one.choices) == bool(other.choices), seed
+    if one.choices or one.renamed or other.renamed:
+        return
+    for name in ("entities", "links", "images", "pins", "views", "settings", "redirects"):
+        assert getattr(one.side, name) == getattr(other.side, name), (seed, name)
+    assert sorted(one.side.folders) == sorted(other.side.folders), seed
+    assert one.side.files() == other.side.files(), seed
+
+
+def bring_together(one: Analyst, two: Analyst, rng: random.Random, seed: Any) -> int:
+    """One puts both together, the other gets it. How many questions there were."""
+    blobs = Blobs()
+    saved = in_step(one), in_step(two)
+    mine, theirs = held(one.case, blobs), held(two.case, blobs)
+    asked = 0
+    if saved[1]:
+        seen = one.look()
+        asked = len(seen["choices"])
+        answers = {choice["id"]: rng.choice(choice["options"]) for choice in seen["choices"]}
+        shelf = joining._Shelf(one.case)
+        start = shelf.start(shelf.prepared()["recipe"], blobs)
+        same_both_ways(start, mine, theirs, blobs, seed)
+        joining.apply(one.case, analysts.run(), seen["plan"], answers)
+        one.rests()
+        whole(one.case)
+        nothing_lost(start, mine, theirs, held(one.case, blobs), seed)
+        in_step(one)
+    if link.read(one.case).base != link.read(two.case).base:
+        two.get()
+    whole(two.case)
+    alike(one.case, two.case)
+    for who in (one, two):
+        assert not saving.unsaved(who.case, link.read(who.case)), seed
+    return asked
