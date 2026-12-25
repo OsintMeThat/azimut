@@ -86,6 +86,31 @@ export function change(wall, tie, patch) {
   return wall.together('cites' in said ? 'Added a source' : 'Dated a tie', () => state(wall, tie, said));
 }
 
+/** An undated tie as the case holds it: `{ type, from, to }`. */
+const edgeOf = (tie) => (tie.states ? linkOf(tie.states, tie.subject, tie.target) : { type: tie.type, from: tie.subject, to: tie.target });
+
+/**
+ * File an undated tie in place of another. The case holds one of a kind between two and no loop of
+ * command or descent, so to be turned round the first goes before the second is filed, and is
+ * filed again when that one is refused.
+ */
+async function replace(wall, tie, link) {
+  const now = edgeOf(tie);
+  if (link.type === now.type && link.from === now.to && link.to === now.from) {
+    await wall.untie(tie.id);
+    try {
+      return await wall.tie(link);
+    } catch (e) {
+      const back = await wall.tie({ ...now, nature: tie.nature, confidence: tie.confidence });
+      wall.pick('link', back.id);
+      throw e;
+    }
+  }
+  const filed = await wall.tie(link);
+  if (filed.id !== tie.id) await wall.untie(tie.id);
+  return filed;
+}
+
 /**
  * Another reading of the same two: "is a member of" for "leads", its own words, or the same turned
  * round. The days, the sources and how sure stay, the day it stopped among them: a verb that does
@@ -102,10 +127,9 @@ export function reread(wall, tie, next) {
     // what happened on a day is only a statement: it has no undated tie to be
     if (next.states && !STATES[next.states].link) return state(wall, tie, {}, next);
     const link = next.type ? next : { ...linkOf(next.states, next.subject, next.target), nature: next.value };
-    const now = tie.states ? linkOf(tie.states, tie.subject, tie.target) : { type: tie.type, from: tie.subject, to: tie.target };
+    const now = edgeOf(tie);
     if (link.type === now.type && link.from === now.from && link.to === now.to) return wall.patchTie(tie.id, { nature: link.nature ?? null });
-    const filed = await wall.tie({ ...link, confidence: tie.confidence });
-    await wall.untie(tie.id);
+    const filed = await replace(wall, tie, { ...link, confidence: tie.confidence });
     wall.pick('link', filed.id);
     return filed;
   });
@@ -189,11 +213,7 @@ export function join(wall, { states, way = 'out', id, other, when = null, ends =
 export function correct(wall, tie, other) {
   return wall.together('Corrected a tie', async () => {
     const end = await entityOf(wall, other);
-    if (tie.kind === 'link') {
-      const filed = await wall.tie({ ...linkOf(tie.states, tie.subject, end.id), nature: tie.nature, confidence: tie.confidence });
-      await wall.untie(tie.id);
-      return filed;
-    }
+    if (tie.kind === 'link') return replace(wall, tie, { ...linkOf(tie.states, tie.subject, end.id), nature: tie.nature, confidence: tie.confidence });
     return wall.patchClaim(tie.id, { [STATES[tie.states].target]: [end.id] });
   });
 }

@@ -321,11 +321,38 @@ it('a tie of which only the end is known, said another way, still ends that day'
   expect(sent('patch', '/timeline/claims/m1').at(-1)[2]).toMatchObject({ states: 'led-by', ends: true });
 });
 
+it('a tie with its own words is turned round, and one Undo turns it back', async () => {
+  held.links = [{ id: 'kin', type: 'associated-with', from: 'ilen', to: 'radko', nature: 'uncle of', confidence: null, status: 'confirmed' }];
+  await open(['link', 'kin']);
+  const reads = () => held.links.map(({ type, from, to, nature }) => [type, from, nature, to]);
+  document.querySelector('[title="Say it another way"]').click();
+  await settle();
+  await press('Turn it round');
+  expect(reads()).toEqual([['associated-with', 'radko', 'uncle of', 'ilen']]);
+  expect(wall.state.sel).toEqual({ kind: 'link', id: held.links[0].id });
+  await wall.undo();
+  await settle();
+  expect(reads()).toEqual([['associated-with', 'ilen', 'uncle of', 'radko']]);
+});
+
+it('a position read slowly is of the place it was typed on, whatever is picked since', async () => {
+  await open('kiln');
+  shut((method, path) => path.startsWith('/api/geo/parse'));
+  await typing('Where is it?', '37U DQ 00000 53000');
+  await enter('Where is it?');
+  await picks('entity', 'osk');
+  gate.open();
+  await settle();
+  expect(sent('patch', '/entities/').map(([, path]) => path)).toEqual([`/api/cases/${wall.state.caseId}/entities/kiln`]);
+});
+
 describe('asked of the card of a case left before the answer', () => {
   /** Leave for another case while `asked` is waited for: what was written there. */
   async function leftDuring(asked, act) {
-    shut(asked);
+    let waited = 0;
+    shut((method, path) => asked(method, path) && Boolean(waited += 1));
     await act();
+    expect(waited).toBeGreaterThan(0);
     const away = wall.enter('elsewhere');
     await settle();
     gate.open();
@@ -338,7 +365,7 @@ describe('asked of the card of a case left before the answer', () => {
   it('where a place is, or the hour of a sighting, is written in no other', async () => {
     await open('kiln');
     expect(await leftDuring((method, path) => path.startsWith('/api/geo/parse'), async () => {
-      await typing('Where is it?', '48.33, 37.0');
+      await typing('Where is it?', '37U DQ 00000 53000');
       await enter('Where is it?');
     })).toEqual([]);
     held.links = [];

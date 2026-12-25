@@ -132,10 +132,32 @@ describe('another reading of the same two', () => {
   });
 
   it('files a tie again, as sure as it was', async () => {
-    await reread(held.wall, held.link('knows'), { states: 'associated-with', subject: 'radko', target: 'ilen', value: 'brother of' });
+    await reread(held.wall, held.link('leads'), { states: 'member-of', subject: 'radko', target: 'bde', value: null });
     expect(held.writes()).toEqual([
-      ['tie', { type: 'associated-with', from: 'radko', to: 'ilen', nature: 'brother of', confidence: null }], ['untie', 'knows'], ['pick', 'link', 'tied'],
+      ['tie', { type: 'member-of', from: 'radko', to: 'bde', nature: null, confidence: 2 }], ['untie', 'leads'], ['pick', 'link', 'tied'],
     ]);
+  });
+
+  it('turns one round by taking the first away before, since the case holds one between two', async () => {
+    const turned = { states: 'part-of', subject: 'army', target: 'bde', value: null };
+    await reread(held.wall, held.link('part'), turned);
+    expect(held.writes()).toEqual([
+      ['untie', 'part'], ['tie', { type: 'part-of', from: 'army', to: 'bde', nature: null, confidence: 3 }], ['pick', 'link', 'tied'],
+    ]);
+    // refused, the first is filed again
+    held = desk();
+    const { tie } = held.wall;
+    held.wall.tie = (link) => (link.from === 'army' ? Promise.reject(new Error('a loop')) : tie(link));
+    await expect(reread(held.wall, held.link('part'), turned)).rejects.toThrow('a loop');
+    expect(held.writes()).toEqual([
+      ['untie', 'part'], ['tie', { type: 'part-of', from: 'bde', to: 'army', nature: null, confidence: 3 }], ['pick', 'link', 'tied'],
+    ]);
+  });
+
+  it('never takes away the one the case answers with', async () => {
+    held.wall.tie = async () => ({ id: 'part' });
+    await correct(held.wall, held.link('part'), { id: 'army', type: 'organization', label: 'Orsenian Army' });
+    expect(held.writes()).toEqual([]);
   });
 
   it('only changes the words when that is all that is new', async () => {

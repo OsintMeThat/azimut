@@ -83,6 +83,9 @@ const answer = async (method, path, body) => {
     return {};
   }
   if (path.endsWith('/links')) {
+    const same = held.links.find(({ type, from, to }) => type === body.type
+      && ((from === body.from_id && to === body.to_id) || (['associated-with', 'partner-of'].includes(type) && from === body.to_id && to === body.from_id)));
+    if (same) return same;
     const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' };
     if (body.type === 'contradicts') against.set(link.id, [body.from_id, body.to_id]);
     if (body.type === 'contradicts') held.statements = held.statements.map((claim) => (claim.id === body.from_id ? { ...claim, contradicts: [...claim.contradicts, body.to_id] } : claim));
