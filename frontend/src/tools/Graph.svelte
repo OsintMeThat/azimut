@@ -5714,8 +5714,8 @@
           <ul class="neighbours">
             {#each said as claim (claim.id)}
               <li>
-                <button class="link-row" title="Draw the statement itself" disabled={snapshotReading} onclick={() => holdOn([claim.id])}>
-                  <span class="verb">{claim.when || 'no date'}</span>
+                <button class="link-row" title={`Draw this statement: ${claim.label}`} disabled={snapshotReading} onclick={() => holdOn([claim.id])}>
+                  <span class="verb day">{claim.when || 'no date'}</span>
                   <span>{shortLabel(claim.label, 40)}</span>
                 </button>
               </li>
@@ -6648,6 +6648,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* A long sentence gives way, never the day it is dated. */
+  .link-row .day {
+    flex: none;
   }
   /* The rest of a group is asked for from inside the group, in the accent every
      other "there is more" in this tool uses. */

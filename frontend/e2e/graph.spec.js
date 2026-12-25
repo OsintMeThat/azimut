@@ -1608,7 +1608,7 @@ const datedCase = {
       statements: {
         count: 2, sources: 1, open: ['clm-7', 'clm-8'],
         said: [
-          { id: 'clm-7', label: 'Moved to the 12th', when: '2026-03-14' },
+          { id: 'clm-7', label: '3rd Battalion stopped being part of 12th Brigade', when: '2026-03-14' },
           { id: 'clm-8', label: 'Back with the 12th', when: '' },
         ],
       },
@@ -1626,6 +1626,9 @@ test('a dated tie reads as the tie, with the days it was stated on', async ({ pa
   await expect(panel).toContainText('is part of');
   await expect(panel).toContainText('2026-03-14');
   await expect(panel).toContainText('no date');
+  // A sentence too long for the panel is cut, its day never is.
+  const day = panel.getByText('2026-03-14');
+  expect(await day.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await expect(panel).toContainText('2 statements, on 1 source');
   // The case has no such row: it is changed on its statements, not here.
   await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
