@@ -198,6 +198,13 @@ def opened(vault: str) -> Vault:
     return found
 
 
+def pictures(vault: str, save: str) -> list[str]:
+    """The small previews of what one save brought, or of the whole case for one that brought it whole."""
+    data = opened(vault).records[save].data
+    shown = data.get("news" if data.get("changes") else "cover")
+    return [f"data:image/jpeg;base64,{one}" for one in shown if isinstance(one, str)] if isinstance(shown, list) else []
+
+
 def check_tree(tree: Tree) -> None:
     """Refuse a file list that names something a case does not hold, or that this computer cannot."""
     scan.check_names(tree.files)

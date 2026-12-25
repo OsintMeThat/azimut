@@ -79,6 +79,9 @@ def test_what_is_left_to_save_then_saved_again(client, case_id, place):
     history = client.get(f"/api/cases/{case_id}/online/history").json()["saves"]
     assert [one["here"] for one in history] == [True, False]
     assert history[0]["changes"]["entries"] == [{"type": "media", "added": 1, "changed": 0, "removed": 0}]
+    # the picture it brought beside the later one, and the case's own beside the first
+    assert [len(one["pictures"]) for one in history] == [1, 1] and history[0]["pictures"] != history[1]["pictures"]
+    assert history[0]["pictures"][0].startswith("data:image/jpeg;base64,")
 
 
 def test_a_first_save_needs_a_place_and_a_password(client, case_id, tmp_path):

@@ -143,6 +143,10 @@ def cancel(case_id: str) -> dict[str, Any]:
     return run.said()
 
 
+#: The latest saves of a list that bring their pictures; an older one shows its words alone.
+PICTURED = 30
+
+
 @case_router.get("/history")
 def history(case_id: str) -> dict[str, Any]:
     """The saves of this case, the latest first, from its place."""
@@ -154,7 +158,9 @@ def history(case_id: str) -> dict[str, Any]:
         said = bringing.unlock(held.place, held.vault, None)
     except SaveError as exc:
         raise refused(exc) from exc
-    return {"saves": [{**one, "here": one["id"] in held.parents} for one in said["saves"]]}
+    return {"saves": [{**one, "here": one["id"] in held.parents,
+                       "pictures": bringing.pictures(held.vault, one["id"])[:3] if k < PICTURED else []}
+                      for k, one in enumerate(said["saves"])]}
 
 
 @case_router.post("/open", dependencies=PRESS)
