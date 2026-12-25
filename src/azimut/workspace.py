@@ -407,6 +407,10 @@ class Case(CaseStore):
     @classmethod
     def open(cls, case_id: str) -> "Case":
         case = cls.locate(case_id)
+        from .engine.saves import applying
+
+        # before anything is read: a joining that was cut is half in until it is finished
+        applying.recover(case)
         case.migrate()
         _follow_hidden_dirs(case.path)
         from .engine import renames
@@ -556,6 +560,7 @@ class Case(CaseStore):
         """
         failures: list[tuple[str, str]] = []
         from .engine import trash as trash_engine
+        from .engine.saves import applying
 
         for parent in (config.cases_dir(), config.scratch_dir()):
             if not parent.is_dir():
@@ -565,6 +570,7 @@ class Case(CaseStore):
                     continue
                 case = cls(path)
                 try:
+                    applying.recover(case)
                     case.migrate()
                     trash_engine.recover(case)
                 except Exception as exc:

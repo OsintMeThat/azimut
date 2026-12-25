@@ -542,6 +542,18 @@ def _save(case: Case, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     layerlinks.follow(case, spec["document"]["features"], rendered=False)
     # drawn as a map reads it, so the drawing is kept below and the map's read after the edit costs nothing
     parsed = drawing(spec, case)
+    settle(spec, parsed)
+    spec["updated_at"] = maplayers._now()
+    # The spec is authoritative; a missing or stale cache is rebuilt on read.
+    maplayers._write_spec(case, name, spec)
+    maplayers._write_cache(case, name, parsed["geojson"], content_sha256=render_digest(case, spec, spec["content_sha256"]))
+    return _row(case, name, spec)
+
+
+def settle(spec: dict[str, Any], parsed: dict[str, Any]) -> None:
+    """What a layer's record says of its own features: their numbers, their digest and the summary
+    its rows show, from its drawing (``parsed``). Also what a layer two people drew on needs once
+    their features stand together (`engine/saves/records.py`)."""
     # Group styles are a presentation override; individual styles stay recoverable.
     # Numbered in order as `maplayers._collection` numbers them, its legend left to the drawing.
     stored = spec["document"]["features"]
@@ -570,11 +582,6 @@ def _save(case: Case, name: str, spec: dict[str, Any]) -> dict[str, Any]:
     spec["summary"]["symbols"] = worn_symbols(spec)
     live = {group["name"] for group in _groups(spec)}
     spec["hidden"] = [group for group in spec.get("hidden", []) if group in live]
-    spec["updated_at"] = maplayers._now()
-    # The spec is authoritative; a missing or stale cache is rebuilt on read.
-    maplayers._write_spec(case, name, spec)
-    maplayers._write_cache(case, name, parsed["geojson"], content_sha256=render_digest(case, spec, spec["content_sha256"]))
-    return _row(case, name, spec)
 
 
 def _sync_title(case: Case, name: str, title: str) -> None:
