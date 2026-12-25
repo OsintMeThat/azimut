@@ -14,7 +14,8 @@
  *   - among those holding, the one that started last wins, so an attachment of two months
  *     gives way again to what was true before it;
  *   - a statement another holding one contradicts, with more confidence, does not count,
- *     whoever either is about;
+ *     whoever either is about; of two as sure and of one day, the one filed against the other
+ *     gives way to it, so that saying something says otherwise moves nobody;
  *   - nothing stated for that day leaves the undated tie, when there is one and no statement
  *     rules it out or says only when it stopped;
  *   - what is ruled out never holds, and a proposal waits: neither moves anything.
@@ -192,6 +193,19 @@ const answer = (entry, rivals) => {
 /** Whether a statement takes the undated tie of the same two with it: it rules it out, or says only when it stopped. */
 const silences = (entry) => entry.confidence === RULED_OUT || (entry.from === null && entry.to !== null);
 
+/** The one drawn among those holding, the last to start: what was filed against another as sure, of its own day, comes after it. */
+function foremost(claims) {
+  const passed = new Set();
+  let first;
+  let next = claims[0];
+  while (next && !passed.has(next)) {
+    first = next;
+    passed.add(first);
+    next = claims.find((entry) => entry.from === first.from && entry.confidence === first.confidence && first.claim.contradicts?.includes(entry.statement));
+  }
+  return first;
+}
+
 /** `heldAt` among the entries `of` takes: a home and a base are read apart. */
 function oneOf(facts, states, subject, day, of = () => true) {
   const key = keyOf(states, subject);
@@ -199,8 +213,9 @@ function oneOf(facts, states, subject, day, of = () => true) {
   const out = new Set(said.filter(silences).map((entry) => entry.target));
   const claims = standing(facts, said, day).reverse().sort(startsLast);
   const undated = (facts.base.get(key) ?? []).filter((entry) => of(entry) && entry.confidence !== RULED_OUT && !out.has(entry.target)).sort((a, b) => b.confidence - a.confidence);
-  const [first, ...rest] = [...claims, ...undated];
+  const first = foremost(claims) ?? undated[0];
   if (!first) return null;
+  const rest = [...claims, ...undated].filter((entry) => entry !== first);
   // two of one day, two that contradict each other, or a surer one the last word took the place of
   const against = (entry) => clash(facts, entry, first) || (entry.from === first.from && Boolean(entry.link) === Boolean(first.link))
     || (first.confidence > 0 && entry.confidence > first.confidence);

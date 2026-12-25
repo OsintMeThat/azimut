@@ -12,7 +12,7 @@ UTC days since 1970, and what a function answers carries the same keys as the fr
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
@@ -201,6 +201,24 @@ def _answer(entry: _Entry, rivals: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _foremost(held: Sequence[_Entry]) -> _Entry | None:
+    """The one drawn among those holding, the last to start: what was filed against another
+    as sure, of its own day, comes after it."""
+    first: _Entry | None = None
+    after = held[0] if held else None
+    passed: list[_Entry] = []
+    while after is not None and after not in passed:
+        first = after
+        passed.append(first)
+        denied = (first.claim or {}).get("contradicts") or ()
+        after = next(
+            (entry for entry in held
+             if entry.start == first.start and entry.confidence == first.confidence and entry.statement in denied),
+            None,
+        )
+    return first
+
+
 def _one(facts: Facts, states: str, subject: str, day: int, kind: str | None) -> dict[str, Any] | None:
     """The answer of one series: a tie a thing has one of, or one kind of its places."""
     key, mine = (states, subject), _lane(states, kind)
@@ -212,10 +230,10 @@ def _one(facts: Facts, states: str, subject: str, day: int, kind: str | None) ->
         key=lambda entry: -entry.confidence,
     )
     held = sorted(reversed(_standing(facts, claims, day)), key=_starts_last)
-    answers = [*held, *undated]
-    if not answers:
+    first = _foremost(held) or next(iter(undated), None)
+    if first is None:
         return None
-    first, rest = answers[0], answers[1:]
+    rest = [entry for entry in (*held, *undated) if entry is not first]
     clashing = {other.statement for other in _clashing(facts, first)}
     rivals = [
         _rival(entry, subject) for entry in rest

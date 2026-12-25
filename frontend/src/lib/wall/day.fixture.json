@@ -1508,6 +1508,50 @@
     "cites": [],
     "contradicts": [],
     "status": "confirmed"
+   },
+   {
+    "id": "s53",
+    "label": "s53",
+    "states": "led-by",
+    "about": "owlgate",
+    "joins": "josse",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-02",
+     "start": "2026-05-02",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s54",
+    "label": "s54",
+    "states": "led-by",
+    "about": "owlgate",
+    "joins": "hedda",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-02",
+     "start": "2026-05-02",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s53"
+    ],
+    "status": "confirmed"
    }
   ]
  },
@@ -1763,6 +1807,18 @@
    "rivals": [
     "l4",
     "s3"
+   ]
+  },
+  {
+   "why": "of two of one day and as sure, the one filed against the other gives way to it",
+   "states": "led-by",
+   "subject": "owlgate",
+   "day": "2026-06-01",
+   "target": "josse",
+   "statement": "s53",
+   "disputed": true,
+   "rivals": [
+    "s54"
    ]
   }
  ],
