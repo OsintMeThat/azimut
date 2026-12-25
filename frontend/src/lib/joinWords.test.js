@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api.js', () => ({ api: { get: vi.fn(async () => []) } }));
-const { answerRest, answersKept, apart, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, passage, question, readable, removedAnswer,
+const { alsoDecides, answerRest, answersKept, apart, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, passage, question, readable, removedAnswer,
   renamedWords, sides, unanswered } = await import('./joinWords.js');
 
 const heron = sides({ by: 'Heron' }, 'Kestrel');
-const place = { id: 'a', name: 'The launch', options: ['mine', 'theirs'], show: { kind: 'position' } };
-const note = { id: 'b', name: 'Shoreline', options: ['mine', 'theirs', 'both'], show: { kind: 'text' } };
+const place = { id: 'a', name: 'The launch', options: ['mine', 'theirs'], show: { kind: 'position' }, mark: 'm1' };
+const note = { id: 'b', name: 'Shoreline', options: ['mine', 'theirs', 'both'], show: { kind: 'text' }, mark: 'm2' };
 const gone = { id: 'c', name: 'Old pier', options: ['mine', 'theirs'], show: { kind: 'removed', by: 'theirs' } };
 
 describe('who the other one is', () => {
@@ -99,10 +99,18 @@ describe('a question', () => {
   });
 });
 
+describe('what a question does not show', () => {
+  it('is counted where the same answer decides it', () => {
+    expect(alsoDecides(note)).toBe('');
+    expect(alsoDecides({ ...note, more: 1 })).toBe('This answer also goes for one other passage not shown here.');
+    expect(alsoDecides({ ...gone, show: { kind: 'values' }, more: 2 })).toBe('This answer also goes for two other differences not shown here.');
+  });
+});
+
 describe('answers given before Later', () => {
-  it('come back for the same questions, not for one that moved', () => {
+  it('come back for the same questions, not for one that moved, even where it does not show', () => {
     keepAnswers('case', [place, note], { a: 'mine', b: 'both' });
-    const moved = { ...place, show: { kind: 'position', metres: 12 } };
+    const moved = { ...place, mark: 'm9' };
     expect(answersKept('case', [moved, note, gone])).toEqual({ b: 'both' });
     expect(answersKept('another', [note])).toEqual({});
     forgetAnswers('case');

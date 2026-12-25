@@ -229,4 +229,9 @@ describe('what can go wrong', () => {
     expect(document.querySelector('header').textContent).toContain('Nothing needs you.');
     expect(together().disabled).toBe(false);
   });
+
+  it('says what else an answer decides where the question shows only the first', async () => {
+    await open([{ ...NOTE, more: 2 }, PLACE]);
+    expect([...document.querySelectorAll('.more')].map((one) => one.textContent)).toEqual(['This answer also goes for two other passages not shown here.']);
+  });
 });

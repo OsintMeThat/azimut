@@ -4,7 +4,7 @@
    * wordings, two pictures, two values, or one side's deletion against the other's change. The
    * press is always on the thing itself, and each answer names who made it.
    */
-  import { apart, question, readable, removedAnswer } from '../../lib/joinWords.js';
+  import { alsoDecides, apart, question, readable, removedAnswer } from '../../lib/joinWords.js';
   import { joinPictureUrl } from '../../lib/savesApi.js';
   import JoinLine from './JoinLine.svelte';
   import JoinPictures from './JoinPictures.svelte';
@@ -82,6 +82,8 @@
     </table>
   {/if}
 
+  {#if alsoDecides(choice)}<p class="more">{alsoDecides(choice)}</p>{/if}
+
   {#if choice.options.includes('both') && show.kind !== 'picture'}
     <KeepBoth {answer} {onanswer} />
   {/if}
@@ -100,6 +102,7 @@
   .same { color: var(--text-2); }
   :global(.no) .same { color: inherit; }
   em { color: var(--text-2); font-size: var(--fs-md); font-style: normal; }
+  .more { margin: 12px 0 0; color: var(--text-1); font-size: var(--fs-sm); }
 
   table { width: 100%; max-width: 1100px; border-collapse: collapse; font-size: var(--fs-md); table-layout: fixed; }
   thead td, th[scope='row'] { width: 150px; }

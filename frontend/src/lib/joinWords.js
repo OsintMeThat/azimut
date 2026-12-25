@@ -141,6 +141,13 @@ export function apart(mine, theirs) {
   return { mine: pieces(a, sameA), theirs: pieces(b, sameB) };
 }
 
+/** What an answer decides beside what its question shows, or ''. */
+export function alsoDecides({ more = 0, show } = {}) {
+  if (!more) return '';
+  const what = show?.kind === 'text' ? 'passage' : 'difference';
+  return `This answer also goes for ${numberWord(more)} other ${what}${more === 1 ? '' : 's'} not shown here.`;
+}
+
 /** What each answer to a deletion does. */
 export function removedAnswer(choice, side, who) {
   if (choice.show.by === side) return 'Leave it out';
@@ -170,7 +177,8 @@ export function nextAsked(choices, answers, id) {
 // -- the answers given before *Later* ----------------------------------------------------------
 
 const kept = new Map();
-const mark = (choice) => `${choice.id}\n${JSON.stringify(choice.show)}`;
+/** The engine's own mark of all an answer decides, what the question does not show included. */
+const mark = (choice) => `${choice.id}\n${choice.mark}`;
 
 /** Remember what was answered, so *Later* costs nothing; a question that moved is asked again. */
 export function keepAnswers(caseId, choices, answers) {
