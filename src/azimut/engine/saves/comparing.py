@@ -324,6 +324,10 @@ class _Joining:
             if new not in out.entities and (old in self.followed or into):
                 out.entities[new] = row
                 out.parts[new] = parts
+            elif new not in out.entities and by is not None and new in self.start.entities:
+                # this side deleted one of the two and kept the other: the one thing they are stays
+                out.entities[new] = self.start.entities[new]
+                out.parts[new] = dict(self.start.parts.get(new, {}))
         out.links = {}
         for ident, link in side.links.items():
             ends = {end: known.get(link[end], link[end]) for end in ("from_id", "to_id")}
@@ -1492,7 +1496,19 @@ class _Joining:
         row = side.entities[ident]
         return statements.sentence(row["attrs"], _tied(ident, side)) or str(row["label"])
 
+    def _shared(self, out: Side) -> None:
+        """Two entities may stand for one file: it goes with the last of them, not the first."""
+        there = out.files()
+        for row in out.entities.values():
+            path = f"{layout.TOOL_DIR}/{main_of(row)}"
+            if main_of(row) and path not in there:
+                for side in self.sides.values():
+                    if (held := side.files().get(path)) is not None:
+                        out.loose[path] = held
+                        break
+
     def _finish(self, out: Side) -> None:
+        self._shared(out)
         paths = {main_of(row) for row in out.entities.values() if main_of(row)}
         for ident, row in list(out.entities.items()):
             by = THEIRS if ident in self.worded[THEIRS] else MINE

@@ -16,6 +16,10 @@ files there when the analyst presses, and reads them back when they press.
 - `saving`    makes one save;
 - `bringing`  reads the saves of a place and brings one back as a case;
 - `joining`   puts somebody else's save together with the case here;
+- `comparing` the three states of a joining, thing by thing, and what is left to ask (`sides` holds
+  a state, `threeway` meets two values, `records` two JSON files, `carrying` follows a new name,
+  `asking` words a question);
+- `applying`  writes a joining into the live case, whole or not at all;
 - `runs`      the work in progress, one at a time per case.
 
 **What never travels**: the Trash, a plugin's own folder (Scout's), the exports and the caches

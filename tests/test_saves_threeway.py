@@ -8,7 +8,8 @@ from contextlib import closing
 import pytest
 
 from azimut.engine import sheets
-from azimut.engine.saves import applying, records
+from azimut.engine.saves import applying, comparing, records
+from azimut.engine.saves.sides import Blobs, Side, _sort_files, main_of
 from azimut.engine.saves.threeway import ABSENT, Meet, same
 from azimut.sqlite_backend import SqliteCase
 
@@ -139,6 +140,66 @@ def test_a_wall_keeps_what_each_pinned_on_it():
     people = merged["spec"]["people"]
     assert set(people["cards"]) == {"e_1", "e_2", "e_3"} and people["cards"]["e_1"]["x"] == 9
     assert people["free"][0]["text"] == "Her."
+
+
+# -- three states of a case, made by hand ------------------------------------------------------------
+
+
+def case_of(blobs: Blobs, *rows: tuple, links=(), redirects=()) -> Side:
+    """A state holding ``(id, type, label, attrs)``, a file for each that stands for one."""
+    side = Side(manifest={"name": "Saltmere"})
+    for ident, type_, label, attrs in rows:
+        side.entities[ident] = {"type": type_, "label": label, "prov_by": "user", "prov_at": "2026-01-01T00:00:00Z",
+                                "prov_status": "confirmed", "prov_source": None, "attrs": dict(attrs)}  # fmt: skip
+    for number, (one, verb, other) in enumerate(links):
+        side.links[f"l_{number}"] = {"from_id": one, "to_id": other, "type": verb, "prov_by": "user",
+                                     "prov_at": "2026-01-01T00:00:00Z", "prov_status": "confirmed",
+                                     "prov_source": None, "confidence": None, "nature": None}  # fmt: skip
+    side.redirects = {old: {"new_id": new, "old_label": old, "old_key": None, "at": ""} for old, new in redirects}
+    held = {path: blobs.put(path.encode()) for row in side.entities.values() if (path := main_of(row))}
+    _sort_files(side, {f"azimut/{path}": one for path, one in held.items()})
+    return side
+
+
+def test_a_file_two_things_stand_for_stays_with_the_one_that_is_left():
+    blobs, photo = Blobs(), {"path": "media/quay.png", "sha256": "0", "kind": "image"}
+    first, other = ("e_1", "media", "Quay", photo), ("e_2", "capture", "Quay from above", photo)
+    both = case_of(blobs, first, other)
+    joined = comparing.join(both, both, case_of(blobs, other), blobs, later="theirs")
+    assert not joined.choices and set(joined.side.entities) == {"e_2"}
+    assert set(joined.side.files()) == {"azimut/media/quay.png"}
+
+
+def test_two_folded_into_one_stay_while_the_other_side_has_either():
+    blobs = Blobs()
+    quay, pier = ("e_1", "place", "Quay", {}), ("e_2", "place", "Pier", {})
+    start = case_of(blobs, quay, pier)
+    mine = case_of(blobs, pier, redirects=[("e_1", "e_2")])
+    for left in ((quay,), (pier,), (quay, pier)):
+        joined = comparing.join(start, mine, case_of(blobs, *left), blobs, later="theirs")
+        assert not joined.choices and "e_1" in joined.side.redirects
+        assert [row["label"] for row in joined.side.entities.values()] == ["Pier"], left
+    assert not comparing.join(start, mine, case_of(blobs), blobs, later="theirs").side.entities
+
+
+@pytest.mark.parametrize("pier_too", [True, False])
+def test_one_folded_away_that_the_other_side_worked_on_is_asked_about(pier_too):
+    blobs = Blobs()
+    quay, pier = ("e_1", "place", "Quay", {}), ("e_2", "place", "Pier", {})
+    worked = ("e_1", "place", "Quay", {"notes": "Two cranes."})
+    start = case_of(blobs, quay, pier)
+    mine = case_of(blobs, pier, redirects=[("e_1", "e_2")])
+    theirs = case_of(blobs, worked, *([pier] if pier_too else []))
+    (asked,) = comparing.join(start, mine, theirs, blobs, later="theirs").choices
+    assert (asked.name, asked.show) == ("Quay", {"kind": "removed", "by": "mine"})
+
+    def left(answer: str) -> Side:
+        return comparing.join(start, mine, theirs, blobs, later="theirs", answers={asked.id: answer}).side
+
+    assert {row["label"] for row in left("mine").entities.values()} == {"Pier"}
+    kept = left("theirs")
+    assert kept.entities["e_1"]["attrs"] == {"notes": "Two cranes."} and "e_1" not in kept.redirects
+    assert ("e_2" in kept.entities) == pier_too
 
 
 # -- what a joining writes ---------------------------------------------------------------------------
