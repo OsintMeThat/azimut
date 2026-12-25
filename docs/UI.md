@@ -1347,18 +1347,25 @@ and *People and ties* are tables, shown as they will be written; GEDCOM and Foll
 sit under *For other programs*, each saying what it loses. Under *Keep to yourself*, phones,
 plates and accounts, homes, private notes and the birth dates of the living stay unless let
 out, since a file that has left cannot be called back, and so does any quote, name or photo
-found to give one away; the names of the sources are the one switch that starts off. In
-*Units*, a cell whose newer answer names something that is not in the file stays blank, and
-*Left out* counts those answers.
+found to give one away; the names of the sources are the one switch that starts off.
+
+Whoever told a statement is *Witness 1* in the file, by a switch of its own that shows when
+somebody did, and a quote naming them stays. The names of groups stay with the private
+notes. Where the case knows a newer answer that is not in the file, the older one leaves
+with the day it ended, nobody named, and *Inside* counts them; in *Units* that cell stays
+blank.
 
 **Bring in** compares a file with the case before any of it enters. A table first has its
-columns said. Then, in order: *Is it the same?*, a doubtful match with its reason, answered
-in one press or by finding the right one; *They disagree*, yours beside theirs with date,
-certainty and source, or both kept as two statements that contradict each other (a birth
-keeps one, the other goes in the note); what is new, ticked; what the case has and the file
-completes; what it already holds, folded. Nothing can be brought in while a line is to be
-decided. It lands on this wall, beside what is there, or on a new one, everything citing the
-sender as its source, and one Undo takes all of it back.
+columns said. A list is pasted instead of a file: its text and how it is read stand side by
+side, then it is compared like a table. What is under a unit belongs to it; somebody under
+somebody is their child on the Family tree only. Then, in order: *Is it the same?*, a
+doubtful match with its reason, answered in one press or by finding the right one; *They
+disagree*, yours beside theirs with date, certainty and source, or both kept as two
+statements that contradict each other (a birth keeps one, the other goes in the note); what
+is new, ticked; what the case has and the file completes; what it already holds, folded.
+Nothing can be brought in while a line is to be decided. It lands on this wall, beside what
+is there, or on a new one, everything citing the sender as its source, and one Undo takes
+all of it back. An Undo or Redo that takes a moment says what it is doing.
 
 ### The same ties in the other tabs
 
