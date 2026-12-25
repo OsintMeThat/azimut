@@ -137,7 +137,7 @@ it('goes on in the field of the bar with what was typed after the first name of 
   expect([field(), bar.value, document.activeElement === bar]).toEqual([null, 'Til', true]);
 });
 
-it('does not say a name was not added when it was filed as its wall was left', async () => {
+it('puts a name filed as its wall is left on that wall, with nothing said of it', async () => {
   let land;
   held.gate = new Promise((done) => (land = done));
   const field = document.querySelector('input[aria-label="Find or add on the wall"]');
@@ -153,7 +153,9 @@ it('does not say a name was not added when it was filed as its wall was left', a
   await left;
   await settle();
   expect(Object.values(held.made).map((one) => one.label)).toEqual(['Orla Venn']);
-  expect(uiState.toasts.map((one) => one.message)).toEqual(['“Added Orla Venn” was stopped as you left the wall. Done in the case before that: Added Orla Venn. The rest was not.']);
+  expect(uiState.toasts.map((one) => one.message)).toEqual([]);
+  const [id] = Object.keys(held.made);
+  expect(held.calls.findLast(([method, path]) => method === 'post' && path.endsWith('/walls'))?.[2].spec.people.cards).toHaveProperty(id);
 });
 
 it('takes what a wall opened from elsewhere was to show to no other wall', async () => {

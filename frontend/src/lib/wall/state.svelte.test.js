@@ -463,6 +463,24 @@ describe('leaving a wall', () => {
     expect(wall.state.spec.people.cards).toEqual({});
   });
 
+  it('puts on the wall what an act had filed whole as it was left, and says nothing', async () => {
+    const wall = await opened();
+    const one = waiting((body) => ({ id: 'One', ...body }));
+    answers['post /api/cases/c1/entities'] = one.answer;
+    const adding = wall.together('Added One', async (wall) => {
+      const made = await wall.addEntity({ type: 'person', label: 'One' });
+      await wall.edit('Put it here', (spec) => { spec.people.cards[made.id] = { x: 0, y: 0 }; });
+      return made.id;
+    });
+    const left = wall.leave();
+    await breath();
+    one.open();
+    expect(await adding).toBe('One');
+    await left;
+    expect(toast).not.toHaveBeenCalled();
+    expect(Object.keys(calls.findLast(([how, path]) => how === 'post' && path.endsWith('/walls'))[2].spec.people.cards)).toEqual(['One']);
+  });
+
   it('goes back to the first case with its wall still open, when it is asked for before the other was reached', async () => {
     const wall = await opened();
     const saving = waiting({ name: 'North', title: 'North', revision: 'r2' });

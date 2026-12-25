@@ -690,8 +690,8 @@ export function createWall() {
    */
   function edit(label, change, { gather = null } = {}) {
     const own = owner();
-    const stopped = halted(own);
-    if (stopped) return stopped;
+    // left once the case holds all of it, an act still puts it on the wall: that waits for nothing
+    if (own?.stopped) return halted(own);
     const at = here();
     const before = plain(wall.spec);
     const after = structuredClone(before);
