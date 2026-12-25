@@ -294,6 +294,27 @@ describe('bringing one in', () => {
     expect(text()).toContain('They disagree');
   });
 
+  it('asks which of the day and the month comes first where the dates do not say it', async () => {
+    const table = { kind: 'units', columns: [{ name: 'Name', role: 'name' }, { name: 'Since', role: 'since' }], roles: [{ id: 'name', label: 'Name' }, { id: 'since', label: 'Since' }],
+      rows: [['3rd Battalion', '03/04/2026']], total: 1 };
+    answers({ '/bring/plan': plan([OREN], { format: 'units', table: { ...table, day_first: null } }) });
+    open({ start: 'bring' });
+    await bring(new File(['x'], 'a.csv'));
+    expect(text()).not.toContain('Dates read as');
+    await press(button('Another file'));
+    answers({ '/bring/plan': plan([OREN], { format: 'units', table: { ...table, day_first: true } }) });
+    await bring(new File(['x'], 'b.csv'));
+    const order = all('.reads label').find((label) => label.textContent.includes('Dates read as')).querySelector('select');
+    expect([order.value, all('.reads option').map((one) => one.textContent)]).toEqual(['true', expect.arrayContaining(['03/01 = 3 Jan', '03/01 = 1 Mar'])]);
+    order.value = 'false';
+    order.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(askedAt('/bring/plan')).toMatchObject({ day_first: false });
+    await press(button('Compare with the case'));
+    await press(last());
+    expect(askedAt('/walls/bring')).toMatchObject({ day_first: false });
+  });
+
   const LIST = '41st Mechanized Brigade\n\t1st Battalion\n\t\tA Company\n\t2nd Battalion';
   /** A paste as the browser gives it, on whatever holds the focus. */
   function paste(plain, on = document.body, html = '') {

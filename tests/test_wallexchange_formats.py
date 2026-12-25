@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 import zipfile
 
 import openpyxl
@@ -188,6 +189,68 @@ def test_an_empty_or_broken_table_says_so(data):
         table.read(data, "a.csv", {})
 
 
+@pytest.mark.parametrize(("cell", "reads"), [
+    ("4 x T-72B3; 2 BMP-2", [("T-72B3", 4), ("BMP-2", 2)]), ("4x T-72; 4×BMP-2; 4 × BTR-82A", [("T-72", 4), ("BMP-2", 4), ("BTR-82A", 4)]),
+    ("BMP-2 x4\nBMP-2: 3", [("BMP-2", 4), ("BMP-2", 3)]), ("3 2S19 Msta", [("2S19 Msta", 3)]), ("2х Т-72", [("Т-72", 2)]),
+    # a number of the model's own
+    ("2S19 Msta; 9K37 Buk; 2B9", [("2S19 Msta", None), ("9K37 Buk", None), ("2B9", None)]),
+    ("120 mm mortar; 120mm mortar", [("120 mm mortar", None), ("120mm mortar", None)]), ("2 120 mm mortars; 3 82-mm mortars", [("120 mm mortars", 2), ("82-mm mortars", 3)]),
+    ("120 MM MORTAR; 5 ton truck; 3 t truck", [("120 MM MORTAR", None), ("5 ton truck", None), ("3 t truck", None)]),
+    ("7.62 mm rifle; 2 7.62 mm rifles", [("7.62 mm rifle", None), ("7.62 mm rifles", 2)]),
+    ("4x4 jeep; KrAZ 6x6; 3 KrAZ 6x6; 8 x 8 truck", [("4x4 jeep", None), ("KrAZ 6x6", None), ("KrAZ 6x6", 3), ("8 x 8 truck", None)]),
+    ("4 Xenon; Lynx 2; 2 FT 17; 2 T 72", [("Xenon", 4), ("Lynx 2", None), ("FT 17", 2), ("T 72", 2)]),
+    ("4 155 howitzers; 4 × 155 howitzer", [("4 155 howitzers", None), ("155 howitzer", 4)]),
+    ("12", [("", None)]),
+])
+def test_a_number_is_a_count_only_where_it_is_not_the_model_s(cell, reads):
+    assert table._models(cell) == reads
+
+
+def test_the_models_written_in_a_table_are_read_back(client):
+    parcel = Parcel("wall")
+    parcel.add_thing("unit", "organization", "9th Company")
+    models = {"2S19 Msta": 3, "155 howitzer": 4, "120 mm mortar": 2, "4x4 jeep": 5, "BMP-2": 6, "KrAZ 6x6": 7}
+    for at, (model, count) in enumerate(models.items()):
+        parcel.add_thing(f"m{at}", "equipment-type", model)
+        parcel.add_statement("equipped-with", "unit", f"m{at}", count=count, when="2026-03")
+    back, _ = table.read(table.write(parcel, "units"), "a.csv", {})
+    assert {back.things[one["joins"]]["label"]: one["count"] for one in back.statements} == models
+
+
+def _since(dates: list[str], **asked) -> tuple[list[str | None], bool | None]:
+    """How a column of dates is read, and what is asked about it."""
+    parcel, told = table.read(("Name;Part of;Since\n" + "".join(f"Unit {n};HQ;{one}\n" for n, one in enumerate(dates))).encode(), "a.csv", asked)
+    return [one["when"] for one in parcel.statements], told["day_first"]
+
+
+@pytest.mark.parametrize(("dates", "reads"), [
+    (["03/04/2026", "03/15/2026", "about 03/09/2026", "2026-05-01", "March 2026"], ["2026-03-04", "2026-03-15", "2026-03-09~", "2026-05-01", "2026-03"]),
+    (["03/04/2026", "15/03/2026"], ["2026-04-03", "2026-03-15"]),
+    (["03.04.2026"], ["2026-04-03"]),  # dots are day first wherever they are written
+    (["04/04/2026"], ["2026-04-04"]),
+    (["2026-05-01"], ["2026-05-01"]),
+])
+def test_a_column_of_dates_says_its_own_order(dates, reads):
+    assert _since(dates) == (reads, None)
+    # its own dates say it, whatever was answered of another column
+    assert _since(dates, day_first=True)[0] == reads == _since(dates, day_first=False)[0]
+
+
+@pytest.mark.parametrize("dates", [["03/04/2026", "05-06-2026"], ["03/04/2026", "05-06-2026", "15/03/2026", "03/15/2026"]])
+def test_an_order_nothing_says_is_asked(dates):
+    read, asked = _since(dates)
+    assert read[:2] == ["2026-04-03", "2026-06-05"] and asked is True
+    read, asked = _since(dates, day_first=False)
+    assert read[:2] == ["2026-03-04", "2026-05-06"] and asked is False
+    assert read[2:] == ["2026-03-15"] * (len(dates) - 2)
+
+
+def test_one_column_s_order_is_the_first_guess_for_the_other():
+    data = b"Name,Tie,Other end,Since,Until\nIlse Corvane,member of,Kessar,03/04/2025,03/15/2026\n"
+    parcel, told = table.read(data, "a.csv", {})
+    assert [one["when"] for one in parcel.statements] == ["2025-03-04/2026-03-15"] and told["day_first"] is False
+
+
 def placed() -> Parcel:
     """Where somebody lives, works and was seen, what they do there, and a tie known by its end."""
     parcel = Parcel("wall", title="Merrow")
@@ -209,6 +272,20 @@ def test_homes_sightings_words_and_ends_come_back_from_a_table_and_from_ftm():
     held = worded(parcel)
     assert worded(table.read(table.write(parcel, "ties"), "a.csv", {})[0]) == held
     assert worded(ftm.read(ftm.write(parcel))) == held
+
+
+@pytest.mark.parametrize("words", ["BET " + "BET 1900 AND " * 3000 + "1901", "FROM BET 1900 AND 1901 TO 1902", "BET AND"])
+def test_a_range_in_a_range_is_no_date(words):
+    assert gedcom.date_in(words)[1]  # said to be lost, and no crash
+
+
+def test_a_note_broken_in_many_lines_is_joined_once():
+    lines = 150_000
+    body = "0 HEAD\n0 @I1@ INDI\n1 NAME Ilse Corvane\n1 NOTE First\n" + "2 CONT more words\n" * lines + "2 CONC , and\nloose\n0 TRLR\n"
+    began = time.process_time()
+    records = gedcom._records(body)
+    assert time.process_time() - began < 5  # joined line by line it took over ten times that
+    assert records[1].one("NOTE") == "First" + "\nmore words" * lines + ", and\nloose"
 
 
 def test_a_home_is_a_residence_in_a_family_file():

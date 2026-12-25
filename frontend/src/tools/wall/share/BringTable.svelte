@@ -4,6 +4,8 @@
 
   const KINDS = [['units', 'One line per unit'], ['ties', 'One line per tie']];
   const roles = $derived(table.columns.map((column) => column.role));
+  /** The dates of a column can be read both ways, and nothing in it says which. */
+  const asks = $derived(typeof table.day_first === 'boolean');
 
   /** One role is one column's: given to another, the first is left out. */
   function set(at, role) {
@@ -12,19 +14,25 @@
 </script>
 
 <div class="told">
-  <p>Say what each column is. The first guess comes from its heading and its cells.</p>
+  <p>Say what each column is. The first guess comes from its heading and its cells.{#if asks}{' '}The dates here do not say whether the day or the month comes first.{/if}</p>
   <div class="reads">
     <label>Table of<select class="select" value={table.kind} onchange={(event) => onchange({ kind: event.currentTarget.value, roles: null })}>
       {#each KINDS as [id, label] (id)}<option value={id}>{label}</option>{/each}
     </select></label>
     {#if table.tabs?.length > 1}
-      <label>Tab<select class="select" value={table.tab} onchange={(event) => onchange({ tab: event.currentTarget.value, roles: null })}>
+      <label>Tab<select class="select" value={table.tab} onchange={(event) => onchange({ tab: event.currentTarget.value, roles: null, day_first: null })}>
         {#each table.tabs as tab (tab)}<option value={tab}>{tab}</option>{/each}
       </select></label>
     {/if}
     {#if table.encodings}
       <label title="Change it when letters come out wrong">Letters read as<select class="select" value={table.encoding} onchange={(event) => onchange({ encoding: event.currentTarget.value, roles: null })}>
         {#each table.encodings as one (one.id)}<option value={one.id}>{one.label}</option>{/each}
+      </select></label>
+    {/if}
+    {#if asks}
+      <label title="A date with a day past the 12th would have said it">Dates read as<select class="select" value={String(table.day_first)} onchange={(event) => onchange({ day_first: event.currentTarget.value === 'true' })}>
+        <option value="true">03/01 = 3 Jan</option>
+        <option value="false">03/01 = 1 Mar</option>
       </select></label>
     {/if}
   </div>

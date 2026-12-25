@@ -10,6 +10,10 @@ analyst corrects the guess before anything is compared. Cells are read as their 
 them: a day in any language (`engine/cellread.py`), a size and a kind of unit in any army's words
 (`engine/echelon.py`), "4 x T-72B3; 2 BMP-2" as two models. What a cell says that the case has no
 word for stays as written, or is counted as not read.
+
+**A number is a count only where nothing else explains it**: "2S19 Msta" and "120 mm mortar" are
+models. **A column writes its days in one order**: a date with a 15 in it says which, and where
+none does the analyst is asked, the day first until they answer.
 """
 
 from __future__ import annotations
@@ -130,7 +134,8 @@ def _units(parcel: Parcel) -> tuple[list[str], list[list[str]]]:
         return {} if (states, ident) in parcel.elsewhere else wallday.held_at(facts, states, ident, day) or {}
 
     def models(kit: Iterable[Mapping[str, Any]], key: str) -> str:
-        return "; ".join(f"{row[key]} {named(row['type'])}" for row in kit if row[key])
+        # "3 155 howitzer" would not be read back as three of them
+        return "; ".join(f"{row[key]} {'× ' if name[:1].isdigit() else ''}{name}" for row in kit if row[key] and (name := named(row["type"])))
 
     def side(ident: str) -> str:
         """Its own, or that of the nearest unit above with one, as the wall colours it."""
@@ -286,12 +291,35 @@ def guess(columns: list[str], body: list[list[str]], kind: str = "") -> tuple[st
     return kind, roles
 
 
+_ABOUT = re.compile(r"(?:about|around|circa|ca?\.?|abt\.?|vers|env\.?|около|~)\s*(?=\d)", re.IGNORECASE)
+#: A day in digits whose year comes last: what "about" it opens with, then its two numbers.
+_NUMERIC = re.compile(rf"((?:{_ABOUT.pattern})?)(\d{{1,2}})([/.-])(\d{{1,2}})\3(\d{{4}})", re.IGNORECASE)
+
+
+def _month_first(cells: Iterable[str]) -> bool | None:
+    """Whether a column writes the month first, by the dates only one order can read. None when
+    none says it, or when they say both. Dates with dots are day first wherever they are written."""
+    dates = [(int(found[2]), found[3], int(found[4])) for cell in cells if (found := _NUMERIC.fullmatch(cell.strip()))]
+    said = {second > 12 for first, _, second in dates if (first > 12) != (second > 12)}
+    if len(said) == 1:
+        return said.pop()
+    return None if said or any(sign != "." and first != second for first, sign, second in dates) else False
+
+
+def _turned(cell: str) -> str:
+    """A date written month first, in the one order nobody reads two ways."""
+    found = _NUMERIC.fullmatch(cell.strip())
+    if found is None or int(found[2]) > 12:
+        return cell
+    return f"{found[1]}{found[5]}-{int(found[2]):02d}-{int(found[4]):02d}"
+
+
 def _day(cell: str) -> str | None:
     """A cell's date as the case writes one, `~` after one said to be about."""
     value = cell.strip()
     if held := temporal(value):
         return held
-    about = re.match(r"(?:about|around|circa|ca?\.?|abt\.?|vers|env\.?|около|~)\s*(?=\d)", value, re.IGNORECASE)
+    about = _ABOUT.match(value)
     found = read_day(value[about.end():] if about else value)
     if found is None or not found.year:
         return None
@@ -299,25 +327,45 @@ def _day(cell: str) -> str | None:
     return f"{raw}~" if about else raw
 
 
-_KIT = re.compile(r"^(\d{1,6})\s*[x×*]?\s*(\D.*)$|^(.*\S)\s*[x×*:]\s*(\d{1,6})$", re.IGNORECASE)
+#: "4 T-72B3", "4x T-72B3", "4 × 155 howitzer". The x of "4 Xenon" is a letter; the last two are Cyrillic.
+_COUNTED = re.compile(r"(\d{1,6})(?:(\s*[×*]|\s*[xXхХ](?=\s)|[xXхХ](?![^\W\d_A-ZА-Я]))\s*|\s+)(\S.*)")
+#: "BMP-2 x4", "BMP-2: 4", and not "Lynx 2".
+_COUNTED_AFTER = re.compile(r"(.*\S)\s*(?:[×*:]|(?<![^\W\d_])[xXхХ])\s*(\d{1,6})")
+#: The driven wheels of a vehicle: "4x4 jeep", "KrAZ 6 x 6".
+_WHEELS = re.compile(r"(?<![\w-])(4|6|8|10|12)(\s?)[xX×хХ]\2(2|4|6|8|10|12)(?!\w)")
+_UNITS = "mm|cm|km|kg|lbs?|ft|foot|inch|tons?|tonnes?|hp|kw|cal|caliber|calibre|мм|см|км|кг"
+#: What the number before it measures: "120 mm mortar", "3 t truck". "2 FT 17" and "2 T-72" are models.
+_MEASURE = re.compile(rf"(?:{_UNITS})(?=[\s./-]|$)|(?i:{_UNITS})(?=\.?\s+[^\W\d]|\.?$)|[mtмт](?=\s+[^\W\d])")
+#: A model that opens with a number of its own: "2S19 Msta", "120 mm mortar", "7.62 mm rifle".
+_NUMBERED = re.compile(rf"\d+[^\W\d]|\d+(?:[.,]\d+)?[\s-]*(?:{_MEASURE.pattern})")
+
+
+def _model(part: str) -> tuple[str, int | None]:
+    """A model and its count, none where the number may be the model's own."""
+    if part.isdigit():
+        return "", None
+    wheels = _WHEELS.search(part)
+    driven = part[wheels.start():wheels.end()] if wheels and int(wheels[3]) <= int(wheels[1]) else ""
+    if (found := _COUNTED.fullmatch(part)) and not (driven and part.startswith(driven)):
+        count, sign, name = found.groups()
+        # "4 × 155 howitzer" says which number counts; "4 155 howitzer" may be one number
+        if sign or (_NUMBERED.match(name) if name[0].isdigit() else not _MEASURE.match(name)):
+            return name, int(count)
+    if (found := _COUNTED_AFTER.fullmatch(part)) and not (driven and part.endswith(driven)):
+        return found[1], int(found[2])
+    return part, None
 
 
 def _models(cell: str) -> list[tuple[str, int | None]]:
     """The models a cell names, each with its count when it gives one."""
-    out: list[tuple[str, int | None]] = []
-    for part in re.split(r"[;\n]", cell):
-        if not (part := part.strip()):
-            continue
-        found = _KIT.match(part)
-        name, count = (found[2] or found[3], found[1] or found[4]) if found else (part, None)
-        out.append((name.strip(), int(count) if count else None) if not name.isdigit() else ("", None))
-    return out
+    return [_model(part.strip()) for part in re.split(r"[;\n]", cell) if part.strip()]
 
 
 def read(data: bytes, filename: str, asked: Mapping[str, Any]) -> tuple[Parcel, dict[str, Any]]:
     """The parcel a table makes, and the table as it was understood, to be corrected.
 
-    ``asked`` is what the analyst corrected: `kind`, `roles` (one per column), `encoding`, `tab`.
+    ``asked`` is what the analyst corrected: `kind`, `roles` (one per column), `encoding`, `tab`,
+    and `day_first` for the dates that can be read two ways, answered as it was read when there are any.
     """
     columns, body, how = _grid(data, filename, asked)
     kind, roles = guess(columns, body, str(asked.get("kind") or ""))
@@ -326,11 +374,16 @@ def read(data: bytes, filename: str, asked: Mapping[str, Any]) -> tuple[Parcel, 
         known = {role for role, _ in ROLES[kind]}
         roles = [role if role in known and role not in given[:at] else "" for at, role in enumerate(given)]
     parcel = Parcel(kind, title=line(filename.rsplit(".", 1)[0], 120))
-    cells = [{role: row[at].strip() for at, role in enumerate(roles) if role} for row in body]
+    orders = {at: _month_first(row[at] for row in body) for at, role in enumerate(roles) if role in ("since", "until")}
+    given = asked.get("day_first")
+    day_first = given if isinstance(given, bool) else True not in orders.values()
+    turned = {at for at, month in orders.items() if (not day_first if month is None else month)}
+    cells = [{role: (_turned(row[at]) if at in turned else row[at]).strip() for at, role in enumerate(roles) if role} for row in body]
     (_read_units if kind == UNITS else _read_ties)(parcel, cells)
     return parcel, {
         "kind": kind, "columns": [{"name": name, "role": role} for name, role in zip(columns, roles)],
-        "roles": [{"id": role, "label": label} for role, label in ROLES[kind]], "rows": body[:6], "total": len(body), **how,
+        "roles": [{"id": role, "label": label} for role, label in ROLES[kind]], "rows": body[:6], "total": len(body),
+        "day_first": day_first if None in orders.values() else None, **how,
     }
 
 
