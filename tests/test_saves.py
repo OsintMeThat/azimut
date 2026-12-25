@@ -349,6 +349,13 @@ def test_two_saves_from_one_start_are_two_tips():
     assert [one.id for one in history.since(saves, saves[d], [b])] == [c, d]
 
 
+def test_saves_are_told_in_the_order_they_were_made_whatever_the_clocks_said():
+    a, b, c, d = (letter * 12 for letter in "abcd")
+    # b was made from a on a computer whose clock is late, c in the same second as d, from it
+    saves = {b: record(b, a, at=1), a: record(a, at=5), c: record(c, d, at=9), d: record(d, b, at=9)}
+    assert [one.id for one in history.latest_first(saves)] == [c, d, b, a]
+
+
 def test_things_of_several_saves_read_as_one_change():
     made = changes.merged([
         [["media", "m1", "added"], ["note", "n1", "changed"], ["place", "p1", "removed"]],

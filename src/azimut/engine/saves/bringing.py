@@ -182,7 +182,7 @@ def said(record: Record, listing: Mapping[str, Stored]) -> dict[str, Any]:
 
 
 def describe(records: Mapping[str, Record], listing: Mapping[str, Stored]) -> dict[str, Any]:
-    ordered = sorted(records.values(), key=lambda one: one.at, reverse=True)
+    ordered = history.latest_first(records)
     latest = ordered[0]
     cover = latest.data.get("cover")
     return {"name": _name(latest), "cover": [f"data:image/jpeg;base64,{one}" for one in cover

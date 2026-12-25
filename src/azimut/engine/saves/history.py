@@ -83,6 +83,16 @@ def ancestry(records_: Mapping[str, Record], start: Iterable[str]) -> set[str]:
     return seen
 
 
+def latest_first(records_: Mapping[str, Record]) -> list[Record]:
+    """Every save, the latest first by its time, and none before one made from it: two computers'
+    clocks may differ, and two saves may share a second."""
+    def when(record: Record) -> tuple[str, int]:
+        behind = ancestry(records_, [record.id]) & set(records_)
+        return max(records_[save].at for save in behind), len(behind)
+
+    return sorted(records_.values(), key=when, reverse=True)
+
+
 def tips(records_: Mapping[str, Record]) -> list[Record]:
     """The saves nothing came from yet, the latest first."""
     behind: set[str] = set()
