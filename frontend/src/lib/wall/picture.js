@@ -6,7 +6,7 @@
  * written at all, neither on its card nor in the words of another.
  */
 import { paths } from '../../components/Icon.svelte';
-import { slugify } from '../naming.js';
+import { MAX_SLUG, slugify } from '../naming.js';
 import { entityIcon } from '../entityIcon.js';
 import { entityFamily } from '../entityTypes.svelte.js';
 import { fileUrl } from '../fileUrl.js';
@@ -143,11 +143,15 @@ export async function wallPicture({ wall, drawing, region = null, theme = 'dark'
   };
   const said = hide(title?.trim() || 'Wall');
   const day = dayText(wall.day);
+  const hidden = names && faces ? '' : `${[!names && 'Names', !faces && 'faces'].filter(Boolean).join(' and ').replace(/^./, (first) => first.toUpperCase())} hidden`;
+  // two readings of a wall, or a page to publish and one to keep, never write over each other
+  const tail = [spec.view === 'people' ? '' : VIEWS[spec.view], day, hidden].filter(Boolean).join(' ');
+  const named = [...(said.replaceAll(HIDDEN, '').trim() || 'Wall')].slice(0, MAX_SLUG - tail.length - 1).join('').trim();
   const page = wallPage({
     drawing: told, region, cards, theme, title: said, both: evenly(wall.facts), forces: spec.view === 'orbat',
-    lines: [`${VIEWS[spec.view] ?? 'Wall'}, on ${day}`, !names || !faces ? `${[!names && 'Names', !faces && 'faces'].filter(Boolean).join(' and ').replace(/^./, (first) => first.toUpperCase())} hidden` : ''],
+    lines: [`${VIEWS[spec.view] ?? 'Wall'}, on ${day}`, hidden],
   });
-  return { ...page, title: said, filename: slugify([said.replaceAll(HIDDEN, '').trim() || 'Wall', day].join(' '), 'Wall') };
+  return { ...page, title: said, filename: slugify(`${named} ${tail}`, 'Wall') };
 }
 
 /** The small picture the list of walls shows, a PNG the case keeps smaller, or null when there is nothing to draw. */

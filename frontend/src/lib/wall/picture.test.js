@@ -34,6 +34,13 @@ describe('the wall as a picture', () => {
     expect(page.svg).toContain('People and links, on 3 Sep 2016');
     expect(page.filename).toBe('Harbour ring 3 Sep 2016');
     expect(page.title).toBe('Harbour ring');
+    expect((await draw({ names: false, faces: false })).filename).toBe('Harbour ring 3 Sep 2016 Names and faces hidden');
+    const wall = wallAt();
+    wall.state.spec.view = 'family';
+    expect((await draw({ wall })).filename).toBe('Harbour ring Family tree 3 Sep 2016');
+    const long = (more) => draw({ wall, title: 'Everybody seen around the harbour between the fire and the trial', ...more }).then((made) => made.filename);
+    expect(await long({ names: false })).toMatch(/^Everybody seen.* Family tree 3 Sep 2016 Names hidden$/);
+    expect(await long()).not.toBe(await long({ faces: false }));
   });
 
   it('hides names everywhere they are written: cards, ties, notes, groups, the title', async () => {

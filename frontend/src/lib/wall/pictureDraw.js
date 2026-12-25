@@ -200,7 +200,9 @@ export function wallPage({ drawing, region = null, cards, theme = 'dark', title 
   const under = top + box.h + 20;
   const legend = legendMarkup(legendOf({ edges, shown, cards }), { paint, sides, top: under, width: width - PAD * 2 - 170 });
   const height = Math.round(under + Math.max(legend.height, 26) + PAD - 6);
-  const window = clip(rect(box.x, box.y, box.w, box.h));
+  // drawn whole, the line around a force at the edge keeps its full width
+  const edge = region ? 0 : 2;
+  const window = clip(rect(box.x - edge, box.y - edge, box.w + edge * 2, box.h + edge * 2));
   return {
     svg: [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="${escapeXml(PLATE_FONT)}">`,
