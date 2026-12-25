@@ -57,13 +57,13 @@ test('a newcomer adds two people, ties them, dates the tie, takes it back, and f
   await words.getByLabel('Since when').fill('12/03/2026');
   await words.getByRole('option', { name: 'works with' }).click();
   await expect(page.getByRole('button', { name: 'Radko Vescar works with Ilen Vescar', exact: true })).toBeVisible();
-  expect(held.statements).toHaveLength(1);
+  await expect.poll(() => held.statements).toHaveLength(1);
   expect(held.statements[0]).toMatchObject({ states: 'associated-with', when: { start: '2026-03-12' } });
 
   // one step back, and again
   await page.keyboard.press('Control+z');
   await expect(page.locator('.tag')).toHaveCount(0);
-  expect(held.statements).toHaveLength(0);
+  await expect.poll(() => held.statements).toHaveLength(0);
   await page.keyboard.press('Control+Shift+z');
   await expect(page.locator('.tag')).toHaveCount(1);
 
@@ -108,17 +108,17 @@ test('a tie let go on the ground asks who stands there, and a card off the wall 
   // nothing is chosen yet: a second Enter files nothing
   await expect(page.getByRole('option', { name: 'is a member of' })).toBeVisible();
   await page.keyboard.press('Enter');
-  expect(held.links).toHaveLength(0);
+  await expect.poll(() => held.links).toHaveLength(0);
   await page.getByRole('option', { name: 'is a member of' }).click();
   await expect(page.getByRole('button', { name: 'Ilse Corvane member of Quillmere Archive' })).toBeVisible();
-  expect(held.links.map((link) => [link.type, link.from, link.to])).toEqual([['member-of', 'per_a001', 'org_c001']]);
+  await expect.poll(() => held.links.map((link) => [link.type, link.from, link.to])).toEqual([['member-of', 'per_a001', 'org_c001']]);
 
   await card(page, 'Quillmere Archive').click();
   await page.keyboard.press('Delete');
   await expect(card(page, 'Quillmere Archive')).toHaveCount(0);
   await expect(page.getByText('Quillmere Archive is off this wall, and still in the case.')).toBeVisible();
   expect(held.entities.has('org_c001')).toBe(true);
-  expect(held.links).toHaveLength(1);
+  await expect.poll(() => held.links).toHaveLength(1);
   // the way back in is on the card it was tied to
   await expect(page.getByRole('button', { name: 'Tied to 1 not on this wall' })).toBeVisible();
 });
@@ -190,7 +190,7 @@ test('a tie is filed with the words and the day typed, from the keyboard alone',
   await page.keyboard.press('Enter');
   await expect(words).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ilse Corvane owes money to Hedda Corvane', exact: true })).toBeVisible();
-  expect(held.statements).toMatchObject([{ states: 'associated-with', value: 'owes money to', when: { raw: '2012' } }]);
+  await expect.poll(() => held.statements).toMatchObject([{ states: 'associated-with', value: 'owes money to', when: { raw: '2012' } }]);
 });
 
 test('a wall opens where its names can be read, and one with nothing on it is not kept', async ({ page }) => {

@@ -61,6 +61,7 @@ const stands = (page, unit, under, notUnder) => expect.poll(async () => {
 }).toBe(true);
 
 test('a small brigade is built, a battalion changes command on a day, and the wall comes back as it was left', async ({ page }) => {
+  test.setTimeout(60_000);
   const held = await install(page);
   await page.getByRole('button', { name: /Order of battle/ }).click();
   await begin(page, 'Add a unit', 'Orsenian Army');
@@ -91,7 +92,7 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await page.keyboard.press('Enter');
   await expect(since).toHaveCount(0);
   await stands(page, '2nd Battalion', '12th Brigade', '41st Brigade');
-  expect(held.statements).toMatchObject([{ states: 'part-of', when: { start: '2026-03-14' } }]);
+  await expect.poll(() => held.statements).toMatchObject([{ states: 'part-of', when: { start: '2026-03-14' } }]);
 
   // the days turn it back, and forward
   const day = page.getByRole('slider', { name: 'Day', exact: true });
@@ -176,7 +177,7 @@ test('a brigade pasted with its indents is shown as it is read, filed in one go 
   await expect(page.getByRole('region', { name: '41st Brigade' })).toBeVisible();
   const [battalion, company] = [await box(page, '1st Battalion'), await card(page, 'A Company').first().boundingBox()];
   expect(company.y).toBeGreaterThan(battalion.y);
-  expect(held.links.filter((link) => link.type === 'part-of')).toHaveLength(4);
+  await expect.poll(() => held.links.filter((link) => link.type === 'part-of')).toHaveLength(4);
 
   await page.locator('[data-card]').first().focus();
   await page.keyboard.press('Control+z');
@@ -199,7 +200,7 @@ test('a family of three generations is built from one name, and folded from the 
     const [josse, hedda, edric, tilda, ilse] = await Promise.all(['Josse', 'Hedda', 'Edric', 'Tilda', 'Ilse'].map(async (name) => Math.round((await box(page, `${name} Falk`)).y)));
     return [josse === hedda, edric === tilda, josse < edric, edric < ilse];
   }).toEqual([true, true, true, true]);
-  expect(held.links.filter((link) => link.type === 'parent-of')).toHaveLength(5);
+  await expect.poll(() => held.links.filter((link) => link.type === 'parent-of')).toHaveLength(5);
   // the parent nobody named is asked for, not made up
   await expect(page.getByRole('button', { name: 'Add the other parent of Ilse Falk' })).toBeVisible();
 

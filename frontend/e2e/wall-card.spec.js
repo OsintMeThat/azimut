@@ -61,7 +61,8 @@ test('a tie gets its day, a source and another that says otherwise', async ({ pa
   await since.press('Enter');
   await expect.poll(() => held.statements.length).toBe(1);
   expect(held.statements[0]).toMatchObject({ states: 'led-by', about: 'brigade', joins: 'radko', when: { start: '2026-03-14' } });
-  expect(held.links, 'the dated tie takes the place of the undated one').toHaveLength(0);
+  // filed first, then the undated one goes: two requests
+  await expect.poll(() => held.links, 'the dated tie takes the place of the undated one').toHaveLength(0);
   await expect(panel.getByText('since 14 Mar 2026').first()).toBeVisible();
 
   await panel.getByRole('button', { name: 'Add a source' }).click();
@@ -85,13 +86,13 @@ test('a tie gets its day, a source and another that says otherwise', async ({ pa
   const against = panel.getByRole('region', { name: 'What says otherwise' });
   await expect(against).toContainText('Ilen Corin');
   await expect(against).toContainText('Letter from the depot');
-  expect(held.statements).toHaveLength(2);
+  await expect.poll(() => held.statements).toHaveLength(2);
   expect(held.statements[1]).toMatchObject({ states: 'led-by', about: 'brigade', joins: 'ilen', cites: ['letter'], contradicts: [held.statements[0].id] });
 
   // one press back takes the contrary off whole
   await page.keyboard.press('Control+z');
   await expect(against).toHaveCount(0);
-  expect(held.statements).toHaveLength(1);
+  await expect.poll(() => held.statements).toHaveLength(1);
 });
 
 test('what is typed twice while the case is slow stays with its own tie, another card opened or none', async ({ page }) => {
