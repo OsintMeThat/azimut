@@ -135,7 +135,9 @@ def _units(parcel: Parcel) -> tuple[list[str], list[list[str]]]:
 
     def models(kit: Iterable[Mapping[str, Any]], key: str) -> str:
         # "3 155 howitzer" would not be read back as three of them
-        return "; ".join(f"{row[key]} {'× ' if name[:1].isdigit() else ''}{name}" for row in kit if row[key] and (name := named(row["type"])))
+        listed = [f"{row[key]} {'× ' if name[:1].isdigit() else ''}{name}" for row in kit if row[key] and (name := named(row["type"]))]
+        cell = "; ".join(listed)
+        return cell if len(_models(cell)) == len(listed) else f"{cell};"
 
     def side(ident: str) -> str:
         """Its own, or that of the nearest unit above with one, as the wall colours it."""
@@ -333,7 +335,7 @@ _COUNTED = re.compile(r"(\d{1,6})(?:(\s*[×*]|\s*[xXхХ](?=\s)|[xXхХ](?![^\W\
 _COUNTED_AFTER = re.compile(r"(.*\S)\s*(?:[×*:]|(?<![^\W\d_])[xXхХ])\s*(\d{1,6})")
 #: The driven wheels of a vehicle: "4x4 jeep", "KrAZ 6 x 6".
 _WHEELS = re.compile(r"(?<![\w-])(4|6|8|10|12)(\s?)[xX×хХ]\2(2|4|6|8|10|12)(?!\w)")
-_UNITS = "mm|cm|km|kg|lbs?|ft|foot|inch|tons?|tonnes?|hp|kw|cal|caliber|calibre|мм|см|км|кг"
+_UNITS = "mm|cm|km|kg|lbs?|ft|foot|inch|tons?|tonnes?|hp|kw|cal|caliber|calibre|wheel(?:ed|s)?|axles?|мм|см|км|кг"
 #: What the number before it measures: "120 mm mortar", "3 t truck". "2 FT 17" and "2 T-72" are models.
 _MEASURE = re.compile(rf"(?:{_UNITS})(?=[\s./-]|$)|(?i:{_UNITS})(?=\.?\s+[^\W\d]|\.?$)|[mtмт](?=\s+[^\W\d])")
 #: A model that opens with a number of its own: "2S19 Msta", "120 mm mortar", "7.62 mm rifle".
@@ -356,9 +358,26 @@ def _model(part: str) -> tuple[str, int | None]:
     return part, None
 
 
+def _parted(part: str) -> list[str]:
+    """The models one part of a cell holds. A comma parts two only where a count follows it, and is
+    left in "7,62 mm", in "1,200 rifles" and before a day."""
+    out = [""]
+    for at, piece in enumerate(part.split(",")):
+        in_a_number = not piece[:1].isspace() and re.search(r"(?<![\w-])\d+$", out[-1])
+        if at and not in_a_number and _model(piece.strip())[1] is not None and read_day(piece) is None:
+            out.append(piece)
+        else:
+            out[-1] += f",{piece}" if at else piece
+    return out
+
+
 def _models(cell: str) -> list[tuple[str, int | None]]:
-    """The models a cell names, each with its count when it gives one."""
-    return [_model(part.strip()) for part in re.split(r"[;\n]", cell) if part.strip()]
+    """The models a cell names, each with its count when it gives one. One that ends with a
+    semicolon has no other mark between them: a comma there is a model's own."""
+    parts = re.split(r"[;\n]", cell)
+    if parts[-1].strip():
+        parts = [one for part in parts for one in _parted(part)]
+    return [_model(part.strip()) for part in parts if part.strip()]
 
 
 def read(data: bytes, filename: str, asked: Mapping[str, Any]) -> tuple[Parcel, dict[str, Any]]:

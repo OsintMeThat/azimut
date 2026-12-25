@@ -201,6 +201,13 @@ def test_an_empty_or_broken_table_says_so(data):
     ("4 Xenon; Lynx 2; 2 FT 17; 2 T 72", [("Xenon", 4), ("Lynx 2", None), ("FT 17", 2), ("T 72", 2)]),
     ("4 155 howitzers; 4 × 155 howitzer", [("4 155 howitzers", None), ("155 howitzer", 4)]),
     ("12", [("", None)]),
+    # a comma parts two where a count follows it
+    ("12 T-72, 4 BMP-2", [("T-72", 12), ("BMP-2", 4)]), ("12 T-72,4 BMP-2; 3 trucks", [("T-72", 12), ("BMP-2", 4), ("trucks", 3)]),
+    ("BMP-2 x4, T-72: 3", [("BMP-2", 4), ("T-72", 3)]), ("3 2S19 Msta, 2 120 mm mortars", [("2S19 Msta", 3), ("120 mm mortars", 2)]),
+    # and never a model's own name, a number or a day
+    ("3 Msta-S, modernised", [("Msta-S, modernised", 3)]), ("4 M777, 155 mm", [("M777, 155 mm", 4)]), ("2 7,62 mm rifles", [("7,62 mm rifles", 2)]),
+    ("12,7 mm DShK", [("12,7 mm DShK", None)]), ("1,200 rifles", [("1,200 rifles", None)]), ("3 BTR, 8 wheeled", [("BTR, 8 wheeled", 3)]),
+    ("T-72, 3 May 2026", [("T-72, 3 May 2026", None)]), ("2S19, 2S3", [("2S19, 2S3", None)]),
 ])
 def test_a_number_is_a_count_only_where_it_is_not_the_model_s(cell, reads):
     assert table._models(cell) == reads
@@ -209,7 +216,7 @@ def test_a_number_is_a_count_only_where_it_is_not_the_model_s(cell, reads):
 def test_the_models_written_in_a_table_are_read_back(client):
     parcel = Parcel("wall")
     parcel.add_thing("unit", "organization", "9th Company")
-    models = {"2S19 Msta": 3, "155 howitzer": 4, "120 mm mortar": 2, "4x4 jeep": 5, "BMP-2": 6, "KrAZ 6x6": 7}
+    models = {"2S19 Msta": 3, "155 howitzer": 4, "120 mm mortar": 2, "4x4 jeep": 5, "BMP-2": 6, "KrAZ 6x6": 7, "BTR, 8 seats": 8}
     for at, (model, count) in enumerate(models.items()):
         parcel.add_thing(f"m{at}", "equipment-type", model)
         parcel.add_statement("equipped-with", "unit", f"m{at}", count=count, when="2026-03")
