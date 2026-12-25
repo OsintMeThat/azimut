@@ -16,16 +16,18 @@
 
   /** How many of a kind are listed before the rest is asked for. */
   const FIRST = 8;
-  const gaps = $derived(gapsOf(wall.facts, dayOf(wall.state.spec.day) ?? today(), { told: wall.state.spec.show.apart ?? [] }));
+  const whole = $derived(!wall.state.scene.truncated);
+  const gaps = $derived(gapsOf(wall.known, dayOf(wall.state.spec.day) ?? today(), { told: wall.state.spec.show.apart ?? [], on: (id) => Boolean(wall.entity(id)), whole }));
   const groups = $derived(GAP_KINDS.map((group) => ({ ...group, gaps: gaps.filter((gap) => gap.kind === group.kind) })).filter((group) => group.gaps.length));
 
   let button = $state();
   let open = $state(false);
-  let whole = $state([]);
+  /** The headings opened past their first lines. */
+  let opened = $state([]);
 
   function toggle() {
     open = !open;
-    whole = [];
+    opened = [];
   }
   function show(gap) {
     open = false;
@@ -42,19 +44,20 @@
 {#if open}
   <FloatingMenu anchor={button} width={330} align="end" role="dialog" label="Gaps" onclose={() => (open = false)}>
     {#each groups as group (group.kind)}
-      {@const all = whole.includes(group.kind)}
+      {@const all = opened.includes(group.kind)}
       <section aria-label={group.label}>
         <h3>{group.label}<span>{group.gaps.length}</span></h3>
         {#each all ? group.gaps : group.gaps.slice(0, FIRST) as gap (gap.key)}
           <button type="button" class="gap" onclick={() => show(gap)}><span dir="auto">{gap.text}</span><Icon name="chevronRight" size={12} /></button>
         {/each}
         {#if !all && group.gaps.length > FIRST}
-          <button type="button" class="more" onclick={() => (whole = [...whole, group.kind])}>{group.gaps.length - FIRST} more</button>
+          <button type="button" class="more" onclick={() => (opened = [...opened, group.kind])}>{group.gaps.length - FIRST} more</button>
         {/if}
       </section>
     {:else}
-      <p class="fm-note">Everything on this wall has a source, and every unit a leader and a base.</p>
+      {#if whole}<p class="fm-note">Everything on this wall has a source, and every unit a leader and a base.</p>{/if}
     {/each}
+    {#if !whole}<p class="fm-note">Not everything is read here: a wall reads 3,000 things at most. Who leads a unit or where it is based may be missing.</p>{/if}
   </FloatingMenu>
 {/if}
 

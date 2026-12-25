@@ -31,7 +31,7 @@ async function filed(wall, unit) {
 export function commandTie(wall, id) {
   const held = heldAt(wall.facts, 'part-of', id, wall.day);
   if (!held) return null;
-  return tieOf(wall.facts, held.statement ? 'statement' : 'link', held.statement ?? held.link);
+  return tieOf(wall.known, held.statement ? 'statement' : 'link', held.statement ?? held.link);
 }
 
 /** Put a force on the wall, one of the case or a new one: `{ id?, label, attrs? }`. Answers its id. */

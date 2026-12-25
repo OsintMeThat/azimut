@@ -127,3 +127,21 @@ describe('names taken out of words', () => {
     expect(hide('')).toBe('');
   });
 });
+
+it('never holds what has no card on the wall, by name or by what it did', async () => {
+  const beyond = {
+    entities: { mila: person('mila', 'Mila Orre'), osk: { id: 'osk', type: 'place', label: 'Osk depot', attrs: {}, status: 'confirmed' } }, sources: { page: { id: 'page', type: 'proof', label: 'A roll of names', by: '@clerk' } },
+    links: [{ id: 'far', type: 'associated-with', from: 'mila', to: 'radko', nature: 'schoolmate', status: 'confirmed', after: 0 }],
+    statements: [{ id: 'lead', states: 'led-by', about: 'bde', joins: 'mila', when: null, status: 'confirmed', cites: ['page'], verbatim: 'Orre signs', after: 0 }, { id: 'base', states: 'based-at', about: 'bde', at: 'osk', when: null, status: 'confirmed', cites: [], after: 0 }],
+  };
+  const scene = { ...SCENE, beyond };
+  const facts = readFacts(scene);
+  const wall = { ...wallAt('2015-01-01'), facts };
+  wall.state.scene = scene;
+  for (const view of ['people', 'orbat', 'family']) {
+    wall.state.spec.view = view;
+    const page = await draw({ wall });
+    expect(page.svg).toContain('41st Brigade');
+    for (const said of ['Mila', 'Orre', 'Osk', 'schoolmate', 'roll of names', '@clerk', 'mila', 'page', 'far']) expect(`${page.svg.replace(/base64,\w+/g, '')} ${page.filename}`, said).not.toContain(said);
+  }
+});

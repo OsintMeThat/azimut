@@ -31,14 +31,14 @@ export function underName(entity, { facts, day, leaders = new Map() }) {
   const name = (id) => nameAt(facts, id, day);
   if (entity.type === 'person') {
     const [leads] = leaders.get(entity.id) ?? [];
-    const [member] = heldAll(facts, 'member-of', entity.id, day);
-    if (attrs.role) return two(attrs.role, leads ? name(leads) : member?.target && name(member.target));
+    const member = heldAll(facts, 'member-of', entity.id, day).find((one) => name(one.target));
+    if (attrs.role) return two(attrs.role, leads ? name(leads) : member && name(member.target));
     if (leads) return `Leads ${name(leads)}`;
-    return member?.target ? name(member.target) : '';
+    return member ? name(member.target) : '';
   }
   if (entity.type === 'organization') {
     const end = endAt(facts, entity.id, day);
-    if (end) return end.into ? `Merged into ${name(end.into)}` : ENDS[end.how];
+    if (end) return end.into ? `Merged into ${name(end.into) || 'another'}` : ENDS[end.how];
     const above = heldAt(facts, 'part-of', entity.id, day)?.target;
     return (above && name(above)) || two(unitKind(attrs.arm, attrs.echelon), attrs.country);
   }

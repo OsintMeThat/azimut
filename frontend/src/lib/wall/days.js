@@ -6,7 +6,7 @@
  * people of a family with their births and deaths. A wall with nothing dated has no change, and
  * then no bar.
  */
-import { heldAt, isoOf, nameAt, STATES, turnsOf } from './day.js';
+import { heldAt, historyOf, isoOf, nameAt, STATES, turnsOf } from './day.js';
 import { formatTemporalValue } from '../timeline.js';
 import { dayText, isCoarse } from './cardFacts.js';
 import { readKin } from './family.js';
@@ -94,8 +94,22 @@ export function changesOf(facts, spec, view) {
     }
     if (states === 'equipped-with' || (STATES[states].one && begins.has(`${day} ${states} ${subject}`))) continue;
     const next = STATES[states].one ? heldAt(facts, states, subject, day) : null;
-    if (next?.target && next.target !== target) add({ ...change, text: sentence(states, who, name(next.target), { value: next.value }) });
+    if (next?.target && next.target !== target && name(next.target)) add({ ...change, text: sentence(states, who, name(next.target), { value: next.value }) });
     else if (OVER[states] && next?.target !== target) add({ ...change, text: OVER[states](who, name(target)) });
+  }
+  // somebody with no card took the place of one who has: what was drawn is over, and that is all it says
+  const elsewhere = (facts.scene.beyond?.statements ?? []).filter((claim) => STATES[claim.states]?.one && STATES[claim.states].target !== 'value' && entities[claim.about]);
+  for (const key of new Set(elsewhere.map((claim) => `${claim.states} ${claim.about}`))) {
+    const [states, subject] = key.split(' ');
+    historyOf(facts, states, subject).forEach((span, i, spans) => {
+      if (!span.target || entities[span.target] || !facts.claims.get(span.statement)?.when) return;
+      const was = spans[i - 1]?.target ?? null;
+      const ended = states === 'ended';
+      if (!(ended || entities[was]) || !about({ states, subject, target: ended ? null : was })) return;
+      const who = nameAt(facts, subject, span.from);
+      add({ day: span.from, ...onWords(facts.claims.get(span.statement).when.raw, span.from), kind: 'tie', subject, statement: spans[i - 1]?.statement ?? null,
+        text: ended ? sentence(states, who, 'another') : OVER[states](who, nameAt(facts, was, span.from)) });
+    });
   }
   for (const id of people) {
     const { label = '', attrs } = entities[id] ?? {};

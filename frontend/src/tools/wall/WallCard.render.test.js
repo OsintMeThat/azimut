@@ -12,8 +12,9 @@ const { default: WallGaps } = await import('./card/WallGaps.svelte');
 
 let app = [];
 let wall;
-async function show({ day = '2026-03-20', pick = null, canvas = null, gaps = false } = {}) {
-  held.spec = { ...emptySpec(), day };
+async function show({ day = '2026-03-20', pick = null, canvas = null, gaps = false, cards = [], view = 'people' } = {}) {
+  held.spec = { ...emptySpec(view), day };
+  for (const id of cards) held.spec.people.cards[id] = { x: 0, y: 0 };
   wall = createWall();
   wall.state.caseId = 'c1';
   await wall.open('North');
@@ -186,5 +187,76 @@ describe('what the wall does not know', () => {
     await press('gap');
     expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('apart');
     expect(held.statements.map((one) => one.confidence)).toEqual([null, null]);
+  });
+});
+
+describe('what the case names and the wall does not show', () => {
+  const canvas = {
+    reveal: vi.fn(),
+    add: vi.fn((things) => wall.edit('Put on the wall', (spec) => { for (const { id } of things) spec.people.cards[id] = { x: 0, y: 0 }; })),
+  };
+  beforeEach(() => {
+    canvas.add.mockClear();
+    held.apart = true;
+    held.statements = [
+      claim('s1', 'led-by', 'bde', { joins: 'ilen', when: whenOf('2026-03-10'), cites: ['post'] }), claim('s2', 'based-at', 'bde', { at: 'osk', when: whenOf('2026-03-01') }),
+      claim('one', 'seen-at', 'radko', { at: 'kiln', when: whenOf('2026-03-14T09:10'), cites: ['post'] }), claim('two', 'seen-at', 'radko', { at: 'osk', when: whenOf('2026-03-14T09:22'), cites: ['page'] }),
+    ];
+  });
+
+  it('is on the card by name, with its source, and one press puts it on the wall', async () => {
+    await show({ pick: ['entity', 'bde'], cards: ['bde', 'radko'], canvas });
+    expect(text()).toContain('Led by Ilen Corin');
+    expect(text()).toContain('Based at Osk depot');
+    expect(text()).not.toMatch(/No known (leader|base)/);
+    await press('Led by Ilen Corin');
+    expect(text(document.querySelector('.wall-card .more'))).toContain('A post');
+    await press('Put Ilen Corin on the wall');
+    expect(canvas.add).toHaveBeenCalledWith([expect.objectContaining({ id: 'ilen' })], { by: 'bde' });
+    expect(button('Open the card of Ilen Corin')).toBeTruthy();
+    expect(button('Put Ilen Corin on the wall')).toBeFalsy();
+  });
+
+  it('takes a day, a rating and a new answer like any other', async () => {
+    await show({ pick: ['statement', 's1'], cards: ['bde', 'radko'], canvas });
+    expect(text()).toContain('41st Brigade led by Ilen Corin');
+    expect(button('Leave it out of this wall')).toBeFalsy(); // it draws no line to leave out
+    await press('Certain');
+    expect(held.statements[0].confidence).toBe('certain');
+    await wall.undo();
+    await settle();
+    expect(held.statements[0].confidence).toBe(null);
+    await press('Put Ilen Corin on the wall');
+    expect(wall.state.spec.people.cards.ilen).toBeTruthy();
+  });
+
+  it('is in the gaps: two sightings compared with neither place there, both put on in one press', async () => {
+    await show({ gaps: true, cards: ['bde', 'radko'], canvas });
+    await press('gap');
+    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('41st Brigade has no known');
+    await press('twelve minutes and 37 km apart');
+    await press('Put both places on the wall');
+    expect(canvas.add.mock.calls[0][0].map((one) => one.id)).toEqual(['kiln', 'osk']);
+    expect(button('Put both places on the wall')).toBeFalsy();
+  });
+
+  it('offers no card where a reading takes none', async () => {
+    held.spec = null;
+    await show({ pick: ['entity', 'bde'], cards: ['bde', 'radko'], canvas, view: 'orbat' });
+    expect(text()).toContain('Led by Ilen Corin');
+    expect(button('Put Ilen Corin on the wall')).toBeFalsy();
+    expect(button('Open the card of Ilen Corin')).toBeFalsy();
+  });
+
+  it('says that not everything was read, and never that nobody is known, past what a wall holds', async () => {
+    held.statements = [];
+    held.links = [];
+    held.truncated = true;
+    await show({ gaps: true, pick: ['entity', 'bde'], cards: ['bde', 'radko'], canvas });
+    expect(text()).toContain('Not everything is read here.');
+    expect(text()).not.toContain('No known');
+    await press('No gaps');
+    expect(text(document.querySelector('[aria-label="Gaps"]'))).toContain('Not everything is read here: a wall reads 3,000 things at most.');
+    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('Everything on this wall has a source');
   });
 });

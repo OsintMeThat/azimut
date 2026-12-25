@@ -92,7 +92,7 @@ export function readAloud(card, inside = null) {
 /** What each disputed answer says, and what it is said to be instead. */
 export function disputes(facts, id, day) {
   const { entities } = facts.scene;
-  const name = (target) => (target ? entities[target]?.label ?? target : 'nobody');
+  const name = (target) => (target ? entities[target]?.label ?? 'another, not on this wall' : 'nobody');
   const WORDS = { 'part-of': 'under', 'led-by': 'led by', 'based-at': 'based at', named: 'called', ended: 'ended, into' };
   return disputedAt(facts, id, day).map((states) => {
     const at = heldAt(facts, states, id, day);

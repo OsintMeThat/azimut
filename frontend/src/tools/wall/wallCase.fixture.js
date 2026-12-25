@@ -7,7 +7,7 @@ import { expect } from 'vitest';
 import { RELATIONS, STATEMENTS } from '../../lib/wall/people.fixture.js';
 
 /** The case, as the routes the card uses answer for it. */
-export const held = { entities: {}, links: [], statements: [], sources: {}, proofs: {}, dates: [], calls: [] };
+export const held = { entities: {}, links: [], statements: [], sources: {}, proofs: {}, dates: [], calls: [], /** Only what is asked for has a card, and the rest is `beyond`. */ apart: false, truncated: false };
 const CLAIM = { label: '', joins: null, at: null, value: null, when: null, count: null, condition: null, confidence: null, method: null, verbatim: null, cites: [], contradicts: [], status: 'confirmed', by: 'user' };
 const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: type === 'person' ? [{ key: 'role', label: 'Role', kind: 'text' }, { key: 'aliases', label: 'Also known as', kind: 'text' }] : [] }));
 let count = 0;
@@ -17,6 +17,25 @@ const fields = (body) => ({
   ...Object.fromEntries(['value', 'cites', 'confidence', 'count', 'condition', 'method', 'verbatim', 'status'].filter((key) => key in body).map((key) => [key, body[key]])),
   ...('when' in body ? { when: whenOf(body.when, body.ends) } : {}),
 });
+function sceneOf({ members }) {
+  const { entities, links, statements, sources, truncated } = held;
+  if (!held.apart) return { entities, links, statements, sources, outside: {}, truncated };
+  const cards = new Set(members);
+  const [on, off] = [{}, {}];
+  for (const [id, one] of Object.entries(entities)) (cards.has(id) ? on : off)[id] = one;
+  const split = (rows, ends) => {
+    const [own, far] = [[], []];
+    for (const row of rows) {
+      const found = ends(row).filter(Boolean);
+      if (found.every((id) => on[id])) own.push(row);
+      else if (found.some((id) => on[id])) far.push({ ...row, after: own.length });
+    }
+    return [own, far];
+  };
+  const [ties, farTies] = split(links, (link) => [link.from, link.to]);
+  const [said, farSaid] = split(statements, (claim) => [claim.about, claim.joins, claim.at]);
+  return { entities: on, links: ties, statements: said, sources: {}, outside: {}, truncated, beyond: { entities: off, links: farTies, statements: farSaid, sources } };
+}
 const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
   if (path.includes('relation-types')) return RELATIONS;
@@ -24,7 +43,7 @@ const answer = async (method, path, body) => {
   if (path.includes('entity-types')) return TYPES;
   if (path.includes('-types')) return [];
   if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
-  if (path.endsWith('/walls/scene')) return { entities: held.entities, links: held.links, statements: held.statements, sources: held.sources, outside: {}, truncated: false };
+  if (path.endsWith('/walls/scene')) return sceneOf(body);
   if (path.endsWith('/walls')) return method === 'post' ? { name: 'North', title: 'North', revision: 2 } : [];
   if (path.includes('/walls/')) return { name: 'North', title: 'North', revision: 1, spec: held.spec };
   if (path.endsWith('/proofs')) return held.proofs[path.split('/').at(-2)] ?? [];
@@ -121,5 +140,5 @@ export const begin = () => Object.assign(held, {
   },
   links: [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'confirmed' }],
   statements: [], sources: { post: { id: 'post', type: 'social-post', label: 'A post', by: 'Tamsin Rook', at: '2026-03-14' }, page: { id: 'page', type: 'proof', label: 'Kiln crossing proof', by: '@tamsin rook', at: '2026-03-15' } },
-  proofs: {}, dates: [], calls: [],
+  proofs: {}, dates: [], calls: [], apart: false, truncated: false,
 });

@@ -9,6 +9,7 @@
   import { apartKey, apartWords, tooFarApart } from '../../../lib/wall/apart.js';
   import { holdOne } from '../../../lib/wall/cardActs.js';
   import { sourcesOf, whenText } from '../../../lib/wall/cardFacts.js';
+  import { isOn, putter } from '../../../lib/wall/known.js';
   import Face from '../Face.svelte';
   import SourceCard from './SourceCard.svelte';
 
@@ -40,6 +41,9 @@
     () => wall.edit('Left two sightings as they are', (spec) => { spec.show.apart = [...(spec.show.apart ?? []), key]; }),
     () => wall.pick(null),
   );
+  /** The places of the two with no card yet, put beside who was seen there. */
+  const missing = $derived([...new Set(pair.map((one) => one.target))].filter((id) => !isOn(wall, id)));
+  const put = $derived(missing.length ? putter(wall, canvas, who?.id) : null);
   function open() {
     wall.pick('entity', who.id);
     canvas?.reveal?.(who.id);
@@ -61,7 +65,7 @@
   </section>
 {/each}
 
-<footer><button type="button" class="btn btn-sm btn-ghost" disabled={busy} title="Both stay, and the gaps no longer list them" onclick={later}>Cannot tell yet</button></footer>
+<footer>{#if put}<button type="button" class="btn btn-sm" onclick={() => put(...missing).catch((e) => toast(e.message, 'danger'))}><Icon name="pin" size={13} />{missing.length > 1 ? 'Put both places on the wall' : `Put ${wall.nameOf(missing[0])} on the wall`}</button>{/if}<button type="button" class="btn btn-sm btn-ghost" disabled={busy} title="Both stay, and the gaps no longer list them" onclick={later}>Cannot tell yet</button></footer>
 {#if viewing}<MediaViewer caseId={wall.state.caseId} items={[viewing]} current={viewing.key} onclose={() => (viewing = null)} />{/if}
 
 <style>
@@ -77,5 +81,5 @@
   .where small { color: var(--text-2); font-size: var(--fs-xs); }
   ul { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; }
   p { margin: 0; color: var(--text-3); font-size: var(--fs-xs); }
-  footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 </style>

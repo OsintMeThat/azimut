@@ -60,7 +60,7 @@
     const id = /\[\[entity:([^|\]]+)/.exec(text)?.[1];
     if (id) await addSource(wall, tie, id);
   }
-  const said = (claim) => sentence(claim.states, wall.nameOf(claim.subject), STATES[claim.states].target === 'value' ? claim.value : claim.target ? wall.nameOf(claim.target) : '', { ...claim, value: claim.nature });
+  const said = (claim) => sentence(claim.states, wall.nameOf(claim.subject), STATES[claim.states].target === 'value' ? claim.value : claim.target ? wall.nameOf(claim.target) || 'another' : '', { ...claim, value: claim.nature });
 </script>
 
 <div class="how">

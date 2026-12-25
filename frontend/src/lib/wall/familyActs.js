@@ -11,7 +11,7 @@ async function filed(wall, person) {
 }
 
 /** Whether the case already ties the two so. */
-const tied = (wall, type, from, to) => wall.state.scene.links.some((link) => link.type === type && link.status !== 'suggested'
+const tied = (wall, type, from, to) => wall.known.scene.links.some((link) => link.type === type && link.status !== 'suggested'
   && ((link.from === from && link.to === to) || (type === 'partner-of' && link.from === to && link.to === from)));
 
 /** What a brother or a sister is called where no parent of theirs is known (`siblingWords` reads it back). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isoOf } from './day.js';
+import { isoOf, readFacts } from './day.js';
 import { around, changesOf, marksOf, spanOf, stepsOf, ticksOf } from './days.js';
 import { day, orbatCase } from './orbat.fixture.js';
 
@@ -97,5 +97,32 @@ describe('the bar', () => {
     const xs = ticks.map((tick) => ((tick.day - span.from) / (span.to - span.from)) * width);
     for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThan(50);
     expect(new Set(ticks.map((tick) => tick.day)).size).toBe(ticks.length);
+  });
+});
+
+describe('what somebody with no card did', () => {
+  const sample = orbatCase(UNITS, [
+    { states: 'led-by', about: 'b41', joins: 'radko', when: '2026-04-10' },
+    { states: 'based-at', about: 'b41', at: 'sarne', when: '2026-04-01' },
+  ], { orbat: { roots: ['army'] }, people: { radko: 'Radko Vescar', sarne: 'Sarne barracks' } });
+  const far = (id, states, more) => ({ id, label: '', states, about: 'b41', joins: null, at: null, value: null, when: { raw: '2026-06', start: '2026-06-01', end: null }, confidence: 'certain', cites: [], contradicts: [], status: 'confirmed', after: 2, ...more });
+  const beyond = { entities: { oren: { label: 'Oren Falk' }, kiln: { label: 'Kiln' }, b90: { label: '90th Brigade' } }, links: [], sources: {},
+    statements: [far('f1', 'led-by', { joins: 'oren' }), far('f2', 'based-at', { at: 'kiln' }), far('f3', 'ended', { joins: 'b90', when: { raw: '2026-07-01', start: '2026-07-01', end: null } })] };
+  const facts = readFacts({ ...sample.scene, beyond });
+
+  it('ends what was drawn, on its day, and names nobody', () => {
+    const changes = changesOf(facts, sample.spec, 'orbat');
+    expect(told(changes)).toEqual([
+      ['2026-04-01', '41st Brigade is based at Sarne barracks'], ['2026-04-10', 'Radko Vescar leads 41st Brigade'],
+      ['2026-06-01', 'Radko Vescar no longer leads 41st Brigade'], ['2026-06-01', '41st Brigade has left Sarne barracks'],
+      ['2026-07-01', '41st Brigade was merged into another'],
+    ]);
+    // pressed, it opens what was drawn until then
+    expect(changes[2]).toMatchObject({ on: 'Jun 2026', loose: true, statement: 's1', subject: 'b41' });
+  });
+
+  it('is not told of what the reading does not show', () => {
+    sample.spec.people.cards = { b41: {} };
+    expect(told(changesOf(facts, sample.spec, 'people')).map(([, text]) => text)).toEqual(['41st Brigade was merged into another']);
   });
 });

@@ -45,3 +45,11 @@ describe('the line under a name', () => {
     expect(at('l2', '2026-04-01')).toBe('Not located yet');
   });
 });
+
+it('names nothing that has no card', () => {
+  const statement = (id, states, about, joins) => ({ id, states, about, joins, when: { start: '2026-06-01', end: null }, status: 'confirmed', after: 9 });
+  const facts = readFacts({ ...FACTS.scene, beyond: { entities: {}, links: [], sources: {}, statements: [statement('f1', 'led-by', 'u1', 'far'), statement('f2', 'member-of', 'p1', 'far'), statement('f3', 'ended', 'u1', 'far')] } });
+  const day = dayOf('2026-06-02');
+  const says = (id) => underName(facts.scene.entities[id], { facts, day, leaders: leadersAt(facts, day) });
+  expect([says('p1'), says('p2'), says('u1')]).toEqual(['Colonel', '', 'Merged into another']);
+});

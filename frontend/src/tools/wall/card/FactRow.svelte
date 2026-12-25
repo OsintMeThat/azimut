@@ -1,11 +1,13 @@
 <script>
   /**
    * One line of a card, "Led by Radko Vescar, since 14 Mar 2026", unfolded in place into how it
-   * is known. The arrow beside the name goes to that card.
+   * is known. The arrow beside the name goes to that card, or puts it on the wall when it has none.
    */
   import Icon from '../../../components/Icon.svelte';
   import { leadOf, many, noneOf, sourcesOf, tieOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { relationReading } from '../../../lib/relations.svelte.js';
+  import { toast } from '../../../lib/state.svelte.js';
+  import { isOn, putter } from '../../../lib/wall/known.js';
   import KnowHow from './KnowHow.svelte';
   import Look from './Look.svelte';
   import SureDots from './SureDots.svelte';
@@ -30,7 +32,10 @@
   function capital(text) {
     return String(text).replace(/^(is|was|has|are) /, '').replace(/^./, (letter) => letter.toUpperCase());
   }
+  const on = $derived(Boolean(other) && isOn(wall, row.other));
+  const put = $derived(other && !on ? putter(wall, canvas, tie?.subject === row.other ? tie.target : tie?.subject) : null);
   function go() {
+    if (put) return void put(row.other).catch((e) => toast(e.message, 'danger'));
     wall.pick('entity', row.other);
     canvas?.reveal?.(row.other);
   }
@@ -51,7 +56,7 @@
       {#if row.states}<span class="count" class:zero={!sources.length} title={sources.length ? many(sources.length, 'source') : 'No source'}>{sources.length}<Icon name="paperclip" size={11} /></span>{/if}
       <span class="fold" class:open><Icon name="chevronRight" size={13} /></span>
     </button>
-    {#if other}<button type="button" class="go" aria-label={`Open the card of ${name}`} title="Open its card" onclick={go}><Icon name="arrowRight" size={13} /></button>{/if}
+    {#if on || put}<button type="button" class="go" aria-label={put ? `Put ${name} on the wall` : `Open the card of ${name}`} title={put ? 'Put it on the wall' : 'Open its card'} onclick={go}><Icon name={put ? 'plus' : 'arrowRight'} size={13} /></button>{/if}
   </div>
   {#if open && tie}
     <div class="more">

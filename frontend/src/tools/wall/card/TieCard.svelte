@@ -6,9 +6,10 @@
   import { entityLabel } from '../../../lib/entityTypes.svelte.js';
   import { change, keep, refuse } from '../../../lib/wall/cardActs.js';
   import { endWords, leadOf, noneOf, whenText } from '../../../lib/wall/cardFacts.js';
+  import { isOn, putter } from '../../../lib/wall/known.js';
   import { MAYBE_SAME } from '../../../lib/wall/peopleOffers.js';
   import { sentence } from '../../../lib/wall/words.js';
-    import KitEdit from './KitEdit.svelte';
+  import KitEdit from './KitEdit.svelte';
   import KnowHow from './KnowHow.svelte';
   import Look from './Look.svelte';
   import TieActs from './TieActs.svelte';
@@ -29,7 +30,8 @@
     return lower(leadOf({ states: tie.states, way: 'out', nature: tie.nature }).lead);
   });
   const waiting = $derived(tie.status === 'suggested');
-  const hidden = $derived(wall.state.spec.view === 'people' && !wall.state.spec.people.hidden.includes(tie.id));
+  /** It draws a line that can be left out: both its ends are cards. */
+  const drawn = $derived(wall.state.spec.view === 'people' && !wall.state.spec.people.hidden.includes(tie.id) && [tie.subject, tie.target].every((id) => id && isOn(wall, id)));
   /** A tie that only says the two may be one: settled here, whichever way it goes. */
   const maybeSame = $derived(tie.nature === MAYBE_SAME && subject && target && tie.confidence !== -1);
   let merging = $state(false);
@@ -42,6 +44,7 @@
   }
   const told = (promise) => promise.catch((e) => toast(e.message, 'danger'));
   function go(id) {
+    if (!isOn(wall, id)) return void told(putter(wall, canvas, id === tie.subject ? tie.target : tie.subject)(id));
     wall.pick('entity', id);
     canvas?.reveal?.(id);
   }
@@ -51,14 +54,20 @@
   }
 </script>
 
+{#snippet end(entity)}
+  {@const on = isOn(wall, entity.id)}
+  <button type="button" class="end" aria-label={on ? `Open the card of ${entity.label}` : `Put ${entity.label} on the wall`} title={on ? 'Open its card' : 'Put it on the wall'}
+    disabled={!on && !putter(wall, canvas)} onclick={() => go(entity.id)}><Look {wall} {entity} size={44} /></button>
+{/snippet}
+
 <header>
-  {#if subject}<button type="button" class="end" aria-label={`Open the card of ${subject.label}`} onclick={() => go(subject.id)}><Look {wall} entity={subject} size={44} /></button>{/if}
+  {#if subject}{@render end(subject)}{/if}
   <h2>
     {#if tie.states === 'equipped-with'}{sentence(tie.states, wall.nameOf(tie.subject), target?.label ?? '', tie)}
     {:else}<b dir="auto">{wall.nameOf(tie.subject) || 'Somebody'}</b> <span>{#if tie.target && tie.states !== 'ended'}<TieReading {wall} {tie} words={between} />{:else}{between}{/if}</span>{#if tie.value || tie.target}{' '}<b dir="auto">{tie.value ?? (wall.nameOf(tie.target) || 'somebody no longer in the case')}</b>{/if}{/if}
     {#if tie.when}<small>{whenText(tie.when, { on: ['equipped-with', 'ended', 'seen-at'].includes(tie.states) })}</small>{/if}
   </h2>
-  {#if target}<button type="button" class="end" aria-label={`Open the card of ${target.label}`} onclick={() => go(target.id)}><Look {wall} entity={target} size={44} /></button>{/if}
+  {#if target}{@render end(target)}{/if}
 </header>
 
 {#if waiting}
@@ -85,14 +94,15 @@
 
 <footer>
   <TieActs {wall} {tie} onremoved={() => wall.pick(null)} />
-  {#if hidden}<button type="button" class="hide" title="The case keeps it" onclick={hide}>Leave it out of this wall</button>{/if}
+  {#if drawn}<button type="button" class="hide" title="The case keeps it" onclick={hide}>Leave it out of this wall</button>{/if}
 </footer>
 {#if merging}<MergeSubjects caseId={wall.state.caseId} entity={subject} initialOther={target} onclose={() => (merging = false)} onmerged={(result) => told(merged(result))} />{/if}
 
 <style>
   header { display: flex; align-items: flex-start; gap: 10px; padding-inline-end: 24px; }
   .end { flex: none; padding: 0; border-radius: var(--r-md); cursor: pointer; }
-  .end:hover { filter: brightness(1.12); }
+  .end:disabled { cursor: default; }
+  .end:hover:enabled { filter: brightness(1.12); }
   .end:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   h2 { flex: 1; min-width: 0; margin: 0; padding-top: 2px; color: var(--text-1); font-size: 0.95rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   h2 span { color: var(--text-2); font-weight: 500; }

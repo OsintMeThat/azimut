@@ -151,3 +151,12 @@ describe('the curve of a tie', () => {
     expect(detours([{ key: 'k', from: 'c0', to: 'c1' }], boxes, new Map()).size).toBe(0);
   });
 });
+
+it('ends a tie somebody with no card took the place of, and draws nothing to them', () => {
+  const beyond = { entities: { mila: { label: 'Mila Orre' } }, links: [], sources: {}, statements: [{ ...claim('far', 'led-by', 'b41', 'mila', { when: when('2026-03-15') }), after: 1 }] };
+  const statements = [claim('s1', 'led-by', 'b41', 'radko', { when: when('2026-02-01') })];
+  const spec = onWall(['radko', 'b41']);
+  expect(short(drawn({ statements }, spec))).toEqual(['radko leads b41']);
+  expect(short(drawn({ statements, beyond }, spec, '2026-03-14'))).toEqual(['radko leads b41']);
+  expect(drawn({ statements, beyond }, spec).map((tie) => [tie.from, tie.words, tie.to, tie.past])).toEqual([['radko', 'leads, 1 Feb 2026 to 14 Mar 2026', 'b41', true]]);
+});

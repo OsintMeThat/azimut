@@ -208,9 +208,11 @@
       {#if !whole.includes(part.title) && part.rows.length > FIRST}
         <button type="button" class="more" onclick={() => (whole = [...whole, part.title])}>{part.rows.length - FIRST} more</button>
       {/if}
-      {#each missing as key (key)}
+      {#if missing.length && wall.state.scene.truncated}
+        <p class="none" title="A wall reads 3,000 things at most">Not everything is read here.</p>
+      {:else}{#each missing as key (key)}
         <button type="button" class="missing" onclick={() => (form = offer(key, key === 'based-at out' ? 'base' : null))}><span class="q" aria-hidden="true">?</span>{noneOf(key.split(' ')[0])}<small>Say it</small></button>
-      {/each}
+      {/each}{/if}
     </section>
   {/if}
 {/each}

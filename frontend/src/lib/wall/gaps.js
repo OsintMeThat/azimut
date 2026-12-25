@@ -50,9 +50,12 @@ const pickOf = (held) => (held.statement ? { kind: 'statement', id: held.stateme
 
 /**
  * `[{ key, kind, text, pick: { kind, id }, at }]`, the day a number and `at` the card to go to.
- * `told` is the sightings somebody already said nobody can tell between (`spec.show.apart`).
+ * `facts` is all the case says of the things on the wall (`wall.known`), `on` whether one of them
+ * is there: a gap is always about one that is. `whole` is false when not everything was read, and
+ * then nobody is said to have no leader and no base. `told` is the sightings somebody already said
+ * nobody can tell between (`spec.show.apart`).
  */
-export function gapsOf(facts, day, { told = [] } = {}) {
+export function gapsOf(facts, day, { told = [], on = () => true, whole = true } = {}) {
   const scene = facts?.scene;
   if (!scene) return [];
   const name = (id) => nameAt(facts, id, day) || scene.entities[id]?.label || 'somebody';
@@ -61,7 +64,7 @@ export function gapsOf(facts, day, { told = [] } = {}) {
     return sentence(held.states, name(held.subject), STATES[held.states].target === 'value' ? held.target : held.target ? name(held.target) : '', claim || { value: held.value });
   };
   const found = Object.fromEntries(GAP_KINDS.map(({ kind }) => [kind, []]));
-  const held = heldOn(facts, day);
+  const held = heldOn(facts, day).filter((one) => on(one.subject));
 
   const argued = new Set();
   for (const one of held) {
@@ -82,13 +85,14 @@ export function gapsOf(facts, day, { told = [] } = {}) {
   for (const key of facts.said.keys()) {
     if (!key.startsWith('seen-at ')) continue;
     const who = key.slice('seen-at '.length);
+    if (!on(who)) continue;
     for (const pair of tooFarApart(facts, who, { until: day, told })) {
       found.apart.push({ text: `${name(who)}, ${apartWords(pair)}`, pick: { kind: 'apart', id: pair.key }, at: who });
     }
   }
 
   for (const claim of scene.statements) {
-    if (claim.states !== 'equipped-with' || claim.status === 'suggested' || claim.confidence === 'refuted') continue;
+    if (claim.states !== 'equipped-with' || !on(claim.about) || claim.status === 'suggested' || claim.confidence === 'refuted') continue;
     const text = sentence(claim.states, name(claim.about), claim.joins ? name(claim.joins) : '', claim);
     const pick = { kind: 'statement', id: claim.id };
     if (!claim.when) found.undated.push({ text, pick });
@@ -97,7 +101,8 @@ export function gapsOf(facts, day, { told = [] } = {}) {
 
   const above = new Set();
   for (const one of held) if (one.states === 'part-of' && one.target) above.add(one.target);
-  const units = Object.entries(scene.entities).map(([id, entity]) => ({ ...entity, id })).filter((entity) => entity.type === 'organization' && entity.status !== 'suggested'
+  const here = Object.entries(scene.entities).filter(([id]) => on(id));
+  const units = !whole ? [] : here.map(([id, entity]) => ({ ...entity, id })).filter((entity) => entity.type === 'organization' && entity.status !== 'suggested'
     && (facts.units.has(entity.id) || above.has(entity.id) || entity.attrs?.echelon || entity.attrs?.arm));
   const size = (entity) => rankOf(entity.attrs?.echelon) ?? -1;
   for (const entity of units.sort((a, b) => size(b) - size(a) || a.label.localeCompare(b.label, undefined, { numeric: true }))) {
@@ -111,11 +116,13 @@ export function gapsOf(facts, day, { told = [] } = {}) {
     found.unknown.push({ text: `${name(entity.id)} has no known ${missing.join(' or ')}${since ? ` since ${dayText(since)}` : ''}`, pick: { kind: 'entity', id: entity.id } });
   }
 
-  for (const [id, entity] of Object.entries(scene.entities)) {
+  for (const [id, entity] of here) {
     if (isUnknown(entity) && entity.status !== 'suggested') found.unnamed.push({ text: `Who is ${name(id)}?`, pick: { kind: 'entity', id } });
   }
 
   for (const one of held) {
+    // with something that is not on the wall, it is its card's to say
+    if (one.target && STATES[one.states].target !== 'value' && !on(one.target)) continue;
     const tie = tieOf(facts, one.statement ? 'statement' : 'link', one.statement ?? one.link);
     if (tie && !handsOf(sourcesOf(facts, tie)).count) found.source.push({ text: says(one), pick: pickOf(one) });
   }

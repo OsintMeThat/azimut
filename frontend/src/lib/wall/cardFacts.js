@@ -217,8 +217,11 @@ export function sightRows(facts, id, proofs = []) {
 export function endOf(facts, id, day) {
   const held = STATES.ended && heldAt(facts, 'ended', id, day);
   if (!held) return null;
-  const { condition } = tieOf(facts, 'statement', held.statement) ?? {};
-  return { words: endWords({ condition, target: held.target, attrs: facts.scene.entities[id]?.attrs }), target: held.target, statement: held.statement, since: held.since };
+  const condition = facts.claims.get(held.statement)?.condition ?? null;
+  const words = endWords({ condition, target: held.target, attrs: facts.scene.entities[id]?.attrs });
+  // what it merged into may not be on the wall
+  if (held.target && !facts.scene.entities[held.target]) return { words: `${words} another`, target: null, statement: held.statement, since: held.since };
+  return { words, target: held.target, statement: held.statement, since: held.since };
 }
 /** "Merged into", "Destroyed", "Disbanded" for a unit, "Closed" for a company. */
 export function endWords({ condition = null, target = null, attrs = {} }) {

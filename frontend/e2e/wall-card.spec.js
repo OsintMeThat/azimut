@@ -25,7 +25,7 @@ const WALL = {
   },
 };
 
-/** The wall fixture, whose scene also carries what the statements cite and what contradicts them. */
+/** The wall fixture, whose statements also take what contradicts them. */
 async function install(page, start = {}) {
   const held = await installWallFixture(page, { entities: ENTITIES, links: LINKS, walls: [WALL], ...start });
   await page.route(`**/api/cases/${CASE_ID}/links`, (route) => {
@@ -33,20 +33,6 @@ async function install(page, start = {}) {
     if (body.type !== 'contradicts') return route.fallback();
     held.statements.find((claim) => claim.id === body.from_id).contradicts.push(body.to_id);
     return route.fulfill({ json: { id: 'lnk_against', type: 'contradicts', from: body.from_id, to: body.to_id } });
-  });
-  await page.route(`**/api/cases/${CASE_ID}/walls/scene`, async (route) => {
-    const shown = new Set(route.request().postDataJSON().members);
-    const statements = held.statements.filter((claim) => shown.has(claim.about) && (!claim.joins || shown.has(claim.joins)));
-    const cited = statements.flatMap((claim) => claim.cites);
-    await route.fulfill({
-      json: {
-        entities: Object.fromEntries([...shown].filter((id) => held.entities.has(id)).map((id) => [id, held.entities.get(id)])),
-        links: held.links.filter((link) => shown.has(link.from) && shown.has(link.to)),
-        statements,
-        sources: Object.fromEntries(cited.map((id) => [id, { id, type: held.entities.get(id).type, label: held.entities.get(id).label, by: null, at: null, reliability: null, picture: null }])),
-        outside: {}, moved: {}, truncated: false,
-      },
-    });
   });
   await page.route(`**/api/cases/${CASE_ID}/entities/*/proofs`, (route) => route.fulfill({ json: [] }));
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -106,6 +92,44 @@ test('the gaps name what is missing and open the card it is about', async ({ pag
   await page.getByRole('button', { name: /gaps?$/ }).click();
   await page.getByRole('button', { name: /41st Brigade.*no known leader/i }).click();
   await expect(page.getByRole('complementary', { name: '41st Brigade' })).toBeVisible();
+});
+
+test('who has no card is read by name, put on the wall in one press, and in no picture before that', async ({ page }) => {
+  const place = (id, label, lat) => ({ ...entity(id, 'place', label), point: { lat, lon: 31.4 } });
+  const said = (id, states, about, more) => ({ id, states, about, joins: null, at: null, value: null, label: '', when: null, confidence: 'certain', cites: ['page'], contradicts: [], status: 'confirmed', ...more });
+  const seen = (id, where, raw) => said(id, 'seen-at', 'ilen', { at: where, when: { raw, start: '2026-03-14', end: null, approx: false } });
+  await install(page, {
+    entities: [...ENTITIES, entity('oren', 'person', 'Oren Falk'), place('kiln', 'Kiln crossing', 48), place('osk', 'Osk depot', 48.33)],
+    statements: [
+      said('cla_oren', 'led-by', 'brigade', { joins: 'oren', when: { raw: '2026-03-16', start: '2026-03-16', end: null, approx: false } }),
+      said('cla_base', 'based-at', 'brigade', { at: 'osk' }), seen('cla_one', 'kiln', '2026-03-14T09:10'), seen('cla_two', 'osk', '2026-03-14T09:22'),
+    ],
+  });
+  await cardOf(page, '41st Brigade').click();
+  const panel = page.getByRole('complementary', { name: '41st Brigade' });
+  await expect(panel.getByRole('button', { name: /Led by Oren Falk/ }).first()).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Based at Osk depot/ }).first()).toBeVisible();
+  await expect(panel).not.toContainText('No known');
+
+  await page.getByRole('button', { name: /[Pp]icture/ }).first().click();
+  const picture = page.getByRole('dialog', { name: 'Picture of this wall' }).getByRole('img', { name: /North road/ });
+  const src = await picture.getAttribute('src');
+  const svg = await page.evaluate((url) => fetch(url).then((answer) => answer.text()), src);
+  expect(svg).toContain('41st Brigade');
+  for (const name of ['Falk', 'Osk', 'Kiln']) expect(svg).not.toContain(name);
+  await page.keyboard.press('Escape');
+
+  await panel.getByRole('button', { name: 'Put Oren Falk on the wall' }).click();
+  await expect(cardOf(page, 'Oren Falk')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(cardOf(page, 'Oren Falk')).toHaveCount(0);
+
+  // two sightings are compared with neither place on the wall, and one press puts both there
+  await page.getByRole('button', { name: /gaps?$/ }).click();
+  await page.getByRole('button', { name: /Ilen Corin.*twelve minutes and 37 km apart/ }).click();
+  await page.getByRole('button', { name: 'Put both places on the wall' }).click();
+  await expect(cardOf(page, 'Kiln crossing')).toBeVisible();
+  await expect(cardOf(page, 'Osk depot')).toBeVisible();
 });
 
 test('the wall leaves as a picture, a name hidden in the file itself', async ({ page }) => {

@@ -9,24 +9,28 @@
   import { loadEntityTypes } from '../../lib/entityTypes.svelte.js';
   import { loadRelationTypes } from '../../lib/relations.svelte.js';
   import { tieOf } from '../../lib/wall/cardFacts.js';
+  import { knownWall } from '../../lib/wall/known.js';
   import ApartCard from './card/ApartCard.svelte';
   import EntityCard from './card/EntityCard.svelte';
   import ManyCard from './card/ManyCard.svelte';
   import TieCard from './card/TieCard.svelte';
 
-  let { wall, canvas = null } = $props();
+  let { wall: held, canvas = null } = $props();
+
+  /** It answers with all the case says of what is picked, whether the other end is on the wall or not. */
+  const wall = $derived(knownWall(held));
 
   loadEntityTypes();
   loadRelationTypes();
 
   const picked = $derived(wall.state.sel);
-  const entity = $derived(picked?.kind === 'entity' ? wall.entity(picked.id) : null);
+  const entity = $derived(picked?.kind === 'entity' ? held.entity(picked.id) : null);
   const found = $derived(picked?.kind === 'link' || picked?.kind === 'statement' ? tieOf(wall.facts, picked.kind, picked.id) : null);
   /** A tie just turned into a statement reads as it was until the scene holds the new one. */
   const tie = $derived(found ?? picked?.was ?? null);
   /** Two sightings too far apart, by the ids of both. */
   const pair = $derived(picked?.kind === 'apart' ? picked.id.split(' ').map((id) => tieOf(wall.facts, 'statement', id)) : null);
-  const several = $derived(wall.state.many.map((id) => wall.entity(id)).filter(Boolean));
+  const several = $derived(wall.state.many.map((id) => held.entity(id)).filter(Boolean));
   const name = $derived(entity ? entity.label : tie ? 'A tie' : pair?.every(Boolean) ? 'Two sightings' : several.length > 1 ? `${several.length} cards` : '');
 
   $effect(() => {

@@ -58,11 +58,23 @@ export async function installWallFixture(page, start = {}) {
     const outside = {};
     const count = (a, b) => { if (shown.has(a) !== shown.has(b)) { const one = shown.has(a) ? a : b; outside[one] = (outside[one] ?? 0) + 1; } };
     for (const link of held.links) count(link.from, link.to);
+    /** The rows between two cards, and those with something that has none, each saying how many of the first it follows. */
+    const split = (rows, ends) => {
+      const [own, far] = [[], []];
+      for (const row of rows) {
+        if (both(...ends(row))) own.push(row);
+        else if (ends(row).some((one) => shown.has(one))) far.push({ ...row, after: own.length });
+      }
+      return [own, far];
+    };
+    const [links, farLinks] = split(held.links, (link) => [link.from, link.to]);
+    const [statements, farStatements] = split(held.statements, (claim) => [claim.about, claim.joins ?? claim.at]);
+    const known = (ids) => Object.fromEntries([...new Set(ids)].filter((one) => held.entities.has(one)).map((one) => [one, held.entities.get(one)]));
+    const cited = (claims) => Object.fromEntries(Object.entries(known(claims.flatMap((claim) => claim.cites ?? []))).map(([one, { type, label }]) => [one, { id: one, type, label, by: null, at: null, reliability: null, picture: null }]));
+    const away = [...farLinks.flatMap((link) => [link.from, link.to]), ...farStatements.flatMap((claim) => [claim.about, claim.joins ?? claim.at])].filter((one) => !shown.has(one));
     return {
-      entities: Object.fromEntries([...shown].map((one) => [one, held.entities.get(one)])),
-      links: held.links.filter((link) => both(link.from, link.to)),
-      statements: held.statements.filter((claim) => both(claim.about, claim.joins ?? claim.at)),
-      sources: {}, outside, truncated: false,
+      entities: known(shown), links, statements, sources: cited(statements), outside, moved: {}, truncated: false,
+      beyond: { entities: known(away), links: farLinks, statements: farStatements, sources: cited(farStatements) },
     };
   };
 

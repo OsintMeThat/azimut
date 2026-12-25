@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
-import { dayOf, readFacts } from './day.js';
+import { dayOf, readFacts, readKnown } from './day.js';
 import { gapsOf } from './gaps.js';
 
 const scene = (extra = {}) => ({ entities: {}, links: [], statements: [], sources: {}, ...extra });
@@ -11,7 +11,7 @@ const DAY = dayOf('2026-03-20');
 
 describe('what the wall does not know', () => {
   it('says both answers when two disagree, once, and opens the one drawn', () => {
-    const gaps = gapsOf(readFacts(fixture.scene), DAY);
+    const gaps = gapsOf(readKnown(readFacts(fixture.scene)), DAY);
     expect(texts(gaps, 'disputed')).toContain('5th Battalion is part of 12th Brigade, or 5th Battalion is part of 41st Brigade');
     expect(gaps.filter((gap) => gap.text.startsWith('5th Battalion is part of 12th Brigade, or'))).toHaveLength(1);
     expect(gaps[0]).toMatchObject({ kind: 'disputed', pick: { kind: expect.stringMatching(/link|statement/) } });
@@ -27,7 +27,7 @@ describe('what the wall does not know', () => {
   });
 
   it('says since when there is none', () => {
-    const gaps = texts(gapsOf(readFacts(fixture.scene), dayOf('2026-06-10')), 'unknown');
+    const gaps = texts(gapsOf(readKnown(readFacts(fixture.scene)), dayOf('2026-06-10')), 'unknown');
     expect(gaps).toEqual(expect.arrayContaining(['41st Brigade has no known leader since 6 Jun 2026']));
   });
 
@@ -91,5 +91,36 @@ describe('what the wall does not know', () => {
       statements: [claim('s1', 'member-of', 'a', { joins: 'b', status: 'suggested' }), claim('s2', 'member-of', 'a', { joins: 'b', confidence: 'refuted' })],
     }));
     expect(gapsOf(facts, DAY)).toEqual([]);
+  });
+});
+
+describe('gaps with things that have no card', () => {
+  const wall = (beyond, more = {}) => {
+    const entities = Object.fromEntries([org('bde', '41st Brigade', { echelon: 'brigade' }), ['radko', { id: 'radko', type: 'person', label: 'Radko Vescar', attrs: {}, status: 'confirmed' }]]);
+    const known = readKnown(readFacts(scene({ entities, beyond: { entities: {}, links: [], statements: [], sources: {}, ...beyond }, ...more })));
+    return (options) => gapsOf(known, DAY, { on: (id) => Boolean(entities[id]), ...options });
+  };
+  const person = (id, label) => [id, { id, type: 'person', label, attrs: {}, status: 'confirmed' }];
+  const place = (id, lat) => [id, { id, type: 'place', label: id, attrs: {}, point: { lat, lon: 37 }, status: 'confirmed' }];
+
+  it('says no leader and no base only where the case names none', () => {
+    const named = wall({ entities: Object.fromEntries([person('oren', 'Oren Falk'), place('sarne', 48)]), links: [{ id: 'a', type: 'leads', from: 'oren', to: 'bde', status: 'confirmed', after: 0 }],
+      statements: [claim('b', 'based-at', 'bde', { at: 'sarne', cites: ['p'], after: 0 })] });
+    expect(named()).toEqual([]);
+    expect(texts(wall({})(), 'unknown')).toEqual(['41st Brigade has no known leader or base']);
+    // and nothing at all of it when not everything was read
+    expect(texts(wall({})({ whole: false }), 'unknown')).toEqual([]);
+  });
+
+  it('compares two sightings with neither place on the wall', () => {
+    const seen = (id, at, hour) => claim(id, 'seen-at', 'radko', { at, when: { raw: `2026-03-14T${hour}`, start: '2026-03-14', end: null }, cites: ['p'], after: 0 });
+    const gaps = wall({ entities: Object.fromEntries([place('kiln', 48), place('osk', 49)]), statements: [seen('one', 'kiln', '10:00'), seen('two', 'osk', '10:20')] })();
+    expect(gaps.filter((gap) => gap.kind === 'apart')).toMatchObject([{ text: expect.stringMatching(/^Radko Vescar, /), at: 'radko' }]);
+  });
+
+  it('is only ever about what is on the wall', () => {
+    const far = wall({ entities: Object.fromEntries([org('far', '90th Brigade', { echelon: 'brigade' }), ['who', { id: 'who', type: 'person', label: 'Unknown 3', attrs: { unknown: true }, status: 'confirmed' }]]),
+      statements: [claim('a', 'member-of', 'radko', { joins: 'far', after: 0 }), claim('b', 'equipped-with', 'far', { joins: 'ifv', count: 3, after: 0 }), claim('c', 'member-of', 'who', { joins: 'bde', after: 0 })] });
+    expect(far().map((gap) => gap.text)).toEqual(['41st Brigade has no known leader or base']);
   });
 });

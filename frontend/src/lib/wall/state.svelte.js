@@ -16,7 +16,7 @@ import { api } from '../api.js';
 import { createAutosave } from '../autosave.svelte.js';
 import { restoreGroup } from '../trash.js';
 import { reloadCaseSoon, toast } from '../state.svelte.js';
-import { dayOf, heldAt, isoOf, nameAt, readFacts, STATES, today } from './day.js';
+import { dayOf, heldAt, isoOf, nameAt, readFacts, readKnown, STATES, today } from './day.js';
 import { emptySpec, followed, fullSpec, sceneAsk } from './spec.js';
 import { carry, same } from './specMerge.js';
 import { sentence } from './words.js';
@@ -61,6 +61,7 @@ export function createWall() {
   });
 
   const facts = $derived(readFacts(wall.scene));
+  const known = $derived(readKnown(facts));
   const day = $derived(wall.peek ?? dayOf(wall.spec.day) ?? today());
 
   let revision = null;
@@ -488,7 +489,7 @@ export function createWall() {
 
   /** Change an undated tie: `{ type?, nature?, confidence?, status? }`. */
   function patchTie(id, patch) {
-    const now = wall.scene.links.find((link) => link.id === id) ?? {};
+    const now = known.scene.links.find((link) => link.id === id) ?? {};
     const before = Object.fromEntries(Object.keys(patch).map((key) => [key, now[key] ?? null]));
     return act('Edited a tie', async (at) => {
       const put = (body) => api.patch(`${at.case}/links/${nowId(id)}`, body);
@@ -497,7 +498,7 @@ export function createWall() {
   }
 
   function untie(id) {
-    const now = { ...wall.scene.links.find((link) => link.id === id) };
+    const now = { ...known.scene.links.find((link) => link.id === id) };
     return act('Removed a tie', async (at) => {
       const drop = () => api.del(`${at.case}/links/${nowId(id)}`);
       await drop();
@@ -511,9 +512,8 @@ export function createWall() {
    */
   function claimBody({ states, about, joins = null, at = null, value = null, label = null, cites = [], ...rest }) {
     const target = STATES[states].target === 'value' ? value : joins ?? at;
-    const known = wall.scene.entities;
-    const who = nameAt(facts, about, day) || known[about]?.label || rest.aboutLabel || '';
-    const what = STATES[states].target === 'value' ? value : known[target]?.label ?? rest.targetLabel ?? '';
+    const who = nameAt(known, about, day) || rest.aboutLabel || '';
+    const what = STATES[states].target === 'value' ? value : known.scene.entities[target]?.label ?? rest.targetLabel ?? '';
     const { targetLabel: _target, aboutLabel: _about, ...fields } = rest;
     const body = {
       ...(label ? { statement: label.slice(0, 300) } : {}),
@@ -549,7 +549,7 @@ export function createWall() {
 
   /** Change a statement: any of `say`'s fields, by the names the route takes. */
   function patchClaim(id, patch) {
-    const now = wall.scene.statements.find((claim) => claim.id === id) ?? {};
+    const now = known.scene.statements.find((claim) => claim.id === id) ?? {};
     const was = {
       statement: now.label, when: now.when?.raw ?? null, value: now.value ?? null, count: now.count ?? null, condition: now.condition ?? null,
       ends: Boolean(now.when && now.when.start === null), confidence: now.confidence ?? null, method: now.method ?? null, verbatim: now.verbatim ?? null, status: now.status ?? 'confirmed',
@@ -603,8 +603,10 @@ export function createWall() {
 
   return {
     get state() { return wall; },
-    /** `readFacts` of the scene: what `lib/wall/day.js` answers from. */
+    /** `readFacts` of the scene: what `lib/wall/day.js` answers from, and what is drawn. */
     get facts() { return facts; },
+    /** The same with what the case says of things that are not on the wall, by name (`readKnown`): for the card and the gaps. */
+    get known() { return known; },
     /** The day the wall is read at, as a number. */
     get day() { return day; },
     get saving() { return autosave.state; },
