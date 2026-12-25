@@ -1,24 +1,26 @@
 <script>
   /**
-   * One source under a tie: what it is, who said it, when and what it is worth, opened where it
-   * lives. Taking it off the tie leaves it in the case.
+   * One source under a tie: what it is, who said it, when and what it is worth, or the witness who
+   * told it, opened where it lives. Taking it off the tie leaves it in the case.
    */
   import Icon from '../../../components/Icon.svelte';
   import { entityIcon } from '../../../lib/entityIcon.js';
   import { fileUrl } from '../../../lib/fileUrl.js';
   import { formatTemporalValue } from '../../../lib/timeline.js';
   import { toast } from '../../../lib/state.svelte.js';
+  import { byOf } from '../../../lib/wall/cardFacts.js';
   import { openSource, opensAs } from '../../../lib/wall/openSource.js';
   import { hueOf, initials } from '../../../lib/wall/peopleFace.js';
 
   let { caseId, source, onview = null, onremove = null } = $props();
 
   let failed = $state(false);
+  const witness = $derived(source.type === 'person');
   const day = $derived(source.at ? formatTemporalValue(String(source.at).slice(0, 10)).label : '');
   const open = () => openSource(caseId, source, { view: onview }).catch((e) => toast(e.message, 'danger'));
 </script>
 
-<li class="source" style:--hue={hueOf(source.by ?? source.label)}>
+<li class="source" style:--hue={hueOf(byOf(source) ?? source.label)}>
   {#if source.picture && !failed}
     <button type="button" class="picture" aria-label={`${opensAs(source)}: ${source.label}`} onclick={open}>
       <img src={fileUrl(caseId, source.picture)} alt="" loading="lazy" draggable="false" onerror={() => (failed = true)} />
@@ -26,11 +28,11 @@
   {/if}
   <div class="body">
     {#if !source.picture || failed}
-      <span class="mark" aria-hidden="true">{#if source.by}{initials(source.by).slice(0, 1)}{:else}<Icon name={entityIcon(source)} size={14} />{/if}</span>
+      <span class="mark" aria-hidden="true">{#if byOf(source)}{initials(byOf(source)).slice(0, 1)}{:else}<Icon name={entityIcon(source)} size={14} />{/if}</span>
     {/if}
     <div class="text">
-      <span class="title" dir="auto">{source.label}</span>
-      <span class="who">{#if source.by}<b dir="auto">{source.by}</b>{/if}{#if day}<span>{day}</span>{/if}{#if !source.by && !day}<span>No author or date given</span>{/if}</span>
+      <span class="title">{#if witness}Told by{' '}{/if}<bdi>{source.label}</bdi></span>
+      {#if !witness}<span class="who">{#if source.by}<b dir="auto">{source.by}</b>{/if}{#if day}<span>{day}</span>{/if}{#if !source.by && !day}<span>No author or date given</span>{/if}</span>{/if}
       <span class="acts">
         <button type="button" class="open" onclick={open}>{opensAs(source)}</button>
         {#if onremove}<button type="button" class="off" title="It stays in the case" onclick={onremove}>Take off</button>{/if}

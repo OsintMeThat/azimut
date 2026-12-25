@@ -9,7 +9,7 @@ import { openEntity } from '../navigate.js';
 /** What the press says, by what the source is. */
 const OPENS = {
   proof: 'Open the proof', note: 'Open the note', 'social-post': 'Open the post', publication: 'Open the document',
-  bookmark: 'Open the page', capture: 'Look at it', media: 'Look at it', claim: 'Open the statement',
+  bookmark: 'Open the page', capture: 'Look at it', media: 'Look at it', claim: 'Open the statement', person: 'Open Details',
 };
 export const opensAs = (source) => OPENS[source?.type] ?? 'Open it';
 

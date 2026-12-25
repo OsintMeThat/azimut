@@ -6,8 +6,9 @@
  */
 import { heldAt, nameAt } from './day.js';
 
-/** The same wall, answering from `wall.known`. */
+/** The same wall, answering from `wall.known`; `drawn` is the wall itself, for a box that changes what is drawn. */
 export const knownWall = (wall) => Object.create(wall, {
+  drawn: { value: wall },
   facts: { get: () => wall.known },
   entity: { value: (id) => wall.known.scene.entities[id] ?? null },
   nameOf: { value: (id) => nameAt(wall.known, id, wall.day) },
@@ -20,5 +21,5 @@ export const isOn = (wall, id) => (wall.state.spec.view === 'people' ? Boolean(w
 /** How to put things on the wall, beside the card they are read from, or null where a reading takes no card of its own. */
 export function putter(wall, canvas, by) {
   if (wall.state.spec.view !== 'people' || !canvas?.add) return null;
-  return (...ids) => canvas.add(ids.filter((id) => !isOn(wall, id)).map((id) => wall.entity(id)), { by });
+  return (...ids) => canvas.add(ids.filter((id) => !isOn(wall, id)).map((id) => wall.entity(id) ?? { id }), { by });
 }

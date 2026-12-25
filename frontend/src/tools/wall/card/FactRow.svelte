@@ -36,8 +36,9 @@
   const put = $derived(other && !on ? putter(wall, canvas, tie?.subject === row.other ? tie.target : tie?.subject) : null);
   function go() {
     if (put) return void put(row.other).catch((e) => toast(e.message, 'danger'));
-    wall.pick('entity', row.other);
-    canvas?.reveal?.(row.other);
+    const { other: id } = row;
+    wall.pick('entity', id);
+    canvas?.reveal?.(id);
   }
 </script>
 

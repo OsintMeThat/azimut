@@ -9,11 +9,13 @@
   import Icon from '../../../components/Icon.svelte';
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { addContrary, join } from '../../../lib/wall/cardActs.js';
-  import { dateText, dayRead, noneOf, spanOf, standsFor, tieOf } from '../../../lib/wall/cardFacts.js';
+  import { dayRead, dayText, dayWords, isCoarse, noneOf, spanOf, standsFor, tieOf } from '../../../lib/wall/cardFacts.js';
   import { noPlace, placeWays, WORDS_FOR } from '../../../lib/wall/cardOffers.js';
-  import { heldAll, isoOf, STATES } from '../../../lib/wall/day.js';
+  import { heldAll, STATES } from '../../../lib/wall/day.js';
+  import { leavesDraft } from '../../../lib/wall/drafts.js';
+  import { enterFiles, holdsKeys } from '../../../lib/wall/keys.js';
   import { sentence } from '../../../lib/wall/words.js';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import LikelyDays from './LikelyDays.svelte';
   import PickOne from './PickOne.svelte';
   import SourcePick from './SourcePick.svelte';
@@ -23,22 +25,31 @@
     wall, id,
     /** One of `offersFor`; `kind` names the `placeWays` it is already known to be. */
     offer,
+    /** What it held when somebody pressed elsewhere (`lib/wall/drafts.js`). */
+    draft = null,
     /** Called once it is filed. */
     ondone, onclose,
   } = $props();
 
-  let other = $state(null);
-  let none = $state(false);
-  let kind = $state(untrack(() => offer.kind ?? null));
-  let words = $state('');
-  let how = $state('changed');
-  let when = $state(untrack(() => dayRead(wall)));
-  let ends = $state(false);
-  let source = $state(null);
+  /** As it opened: by the time it closes, the panel may be another card's. */
+  const { was, of, asked } = untrack(() => ({ was: draft ?? {}, of: id, asked: offer }));
+  let other = $state(was.other ?? null);
+  let none = $state(was.none ?? false);
+  let kind = $state(was.kind ?? asked.kind ?? null);
+  let words = $state(was.words ?? '');
+  let how = $state(was.how ?? 'changed');
+  let when = $state(was.when ?? untrack(() => dayRead(wall)));
+  let ends = $state(was.ends ?? false);
+  let source = $state(was.source ?? null);
   let busy = $state(false);
   let error = $state('');
   let picking = $state(false);
+  /** What was typed in the box above and answered nothing yet: closed on it, the box keeps it. */
+  let typed = $state(was.typed ?? '');
+  /** Whether Enter or the button was pressed with something still to say. */
+  let pressed = $state(false);
   let button = $state();
+  let node = $state();
 
   const label = $derived(wall.nameOf(id));
   const inward = $derived(offer.way === 'in');
@@ -70,7 +81,7 @@
 
   /** What is still to be said, in the order it is asked. */
   const lacks = $derived.by(() => {
-    if (!other && !none) return ways ? 'Say which place first' : 'Say who first';
+    if (!other && !none) return typed ? `“${typed}” is not chosen yet` : ways ? 'Say which place first' : 'Say who first';
     if (ways && !place) return 'Say what the place is to them';
     if (disagrees) return '';
     if (!readable) return 'The date cannot be read';
@@ -81,10 +92,21 @@
   });
 
   $effect(() => {
-    if (button) picking = true;
+    if (button && !untrack(() => other || none)) picking = true;
   });
+  const left = untrack(() => leavesDraft(wall, of, () => (other || none || typed || words.trim() || source
+    ? { ...$state.snapshot({ part: 'tie', other, none, kind, words, how, when, ends, source, typed }), offer: asked } : null)));
+
+  /** Named, the hand goes to what is asked next, from which Enter files it. */
+  async function chosen(who) {
+    other = who;
+    none = false;
+    await tick();
+    (node?.querySelector('[role="radiogroup"]:not(:has([aria-checked="true"])) button') ?? node?.querySelector('input'))?.focus();
+  }
 
   async function file() {
+    pressed = true;
     if (lacks || busy) return;
     if (said) {
       wall.pick(said.statement ? 'statement' : 'link', said.statement ?? said.link);
@@ -92,6 +114,7 @@
     }
     busy = true;
     error = '';
+    left.filing();
     try {
       if (disagrees) {
         const tie = tieOf(wall.facts, held.statement ? 'statement' : 'link', held.statement ?? held.link);
@@ -99,8 +122,9 @@
       } else {
         await join(wall, { states, way: offer.way, id, other: none ? null : other, when: when || null, ends, value, cites: source ? [source.id] : [] });
       }
-      ondone?.();
+      left.close(ondone);
     } catch (e) {
+      left.failed();
       error = e.message;
     } finally {
       busy = false;
@@ -108,10 +132,11 @@
   }
 </script>
 
-<section class="tie-form" aria-label={offer.asks}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="tie-form" aria-label={offer.asks} bind:this={node} use:holdsKeys={false} onkeydown={enterFiles(file)}>
   <h4>{offer.asks}</h4>
   <button type="button" class="who" class:set={other || none} bind:this={button} aria-haspopup="dialog" onclick={() => (picking = true)}>
-    {#if other}<bdi>{other.label}</bdi>{#if !other.id}<small>new</small>{/if}{:else if none}{noneOf(states, value)}{:else}Pick or type a name{/if}
+    {#if other}<bdi>{other.label}</bdi>{#if !other.id}<small>new</small>{/if}{:else if none}{noneOf(states, value)}{:else if typed}<bdi>{typed}</bdi><small>not chosen yet</small>{:else}Pick or type a name{/if}
     <Icon name="chevronDown" size={12} />
   </button>
 
@@ -138,7 +163,7 @@
       <SpanField mode={rule.moment ? 'day' : 'span'} value={when} {ends} said={sentenceSo} placeholder={rule.moment ? '14 Mar 2026 09:20' : ''} onchange={(next, more) => { when = next ?? ''; ({ ends } = more); }} />
       <LikelyDays {wall} cites={source ? [source] : []} value={when} hour={rule.moment} since={!rule.moment} onpick={(day) => { when = day; ends = false; }} />
       {#if held}
-        <p class="note">{#if before}{heldName} until {dateText(isoOf(before - 1), { once: true }).slice(3)}.{:else}Since when? {heldName} holds until then.{/if}</p>
+        <p class="note">{#if before}{heldName} until {isCoarse(when.split('/')[0]) ? dayWords(when, before) : dayText(before - 1)}.{:else}Since when? {heldName} holds until then.{/if}</p>
       {:else if against && !when}
         <p class="note">The case knows it on other days: say since when.</p>
       {/if}
@@ -146,17 +171,17 @@
     <SourcePick caseId={wall.state.caseId} {source} onpick={(picked) => (source = picked)} />
   {/if}
 
-  {#if error}<p class="bad" role="alert">{error}</p>{/if}
+  {#if error}<p class="bad" role="alert">{error}</p>{:else if pressed && lacks}<p class="note" role="status">{lacks}.</p>{/if}
   <div class="acts">
     <button type="button" class="btn btn-sm btn-primary" disabled={Boolean(lacks) || busy} title={lacks || undefined} onclick={file}>{said ? 'Open it' : 'Add'}</button>
-    <button type="button" class="btn btn-sm btn-ghost" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>
 
 {#if picking}
   <PickOne caseId={wall.state.caseId} anchor={button} types={offer.types} exclude={[id]} label={offer.asks} placeholder="Search, or type a new name…"
     also={nobody ? [{ label: nobody, icon: 'x', run: () => { none = true; other = null; kind = ways ? noPlace(type) : null; } }] : []}
-    onpick={(picked) => { other = picked; none = false; }} onclose={() => (picking = false)} />
+    bind:query={typed} onpick={chosen} onclose={() => (picking = false)} />
 {/if}
 
 <style>

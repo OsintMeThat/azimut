@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
 import { dayOf, readFacts, readKnown } from './day.js';
-import { gapsOf } from './gaps.js';
+import { GAP_KINDS, gapsOf } from './gaps.js';
 
 const scene = (extra = {}) => ({ entities: {}, links: [], statements: [], sources: {}, ...extra });
 const org = (id, label, attrs = {}) => [id, { id, type: 'organization', label, attrs, status: 'confirmed' }];
@@ -29,6 +29,13 @@ describe('what the wall does not know', () => {
   it('says since when there is none', () => {
     const gaps = texts(gapsOf(readKnown(readFacts(fixture.scene)), dayOf('2026-06-10')), 'unknown');
     expect(gaps).toEqual(expect.arrayContaining(['41st Brigade has no known leader since 6 Jun 2026']));
+    const facts = readFacts(scene({ entities: Object.fromEntries([org('army', 'Orsenian Army'), org('bde', '41st Brigade')]), links: [{ id: 'a', type: 'part-of', from: 'bde', to: 'army', status: 'confirmed' }],
+      statements: [claim('s1', 'led-by', 'army', { when: { raw: '2012', start: '2012-01-01', end: null } })] }));
+    expect(texts(gapsOf(facts, DAY), 'unknown')).toContain('Orsenian Army has no known leader since 2012');
+  });
+
+  it('asks to settle only what disagrees, and puts it first', () => {
+    expect(GAP_KINDS.map(({ kind, settle = false }) => [kind, settle])).toEqual([['disputed', true], ['apart', true], ['undated', false], ['unknown', false], ['unnamed', false], ['source', false]]);
   });
 
   it('lists a count nobody dated and what rests on nothing', () => {

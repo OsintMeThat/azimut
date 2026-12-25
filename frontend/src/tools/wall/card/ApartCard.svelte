@@ -45,8 +45,9 @@
   const missing = $derived([...new Set(pair.map((one) => one.target))].filter((id) => !isOn(wall, id)));
   const put = $derived(missing.length ? putter(wall, canvas, who?.id) : null);
   function open() {
-    wall.pick('entity', who.id);
-    canvas?.reveal?.(who.id);
+    const { id } = who; // picked, this card and its two sightings are gone
+    wall.pick('entity', id);
+    canvas?.reveal?.(id);
   }
 </script>
 

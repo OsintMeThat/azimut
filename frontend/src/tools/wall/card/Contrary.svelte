@@ -5,6 +5,7 @@
    */
   import { addContrary } from '../../../lib/wall/cardActs.js';
   import { STATES } from '../../../lib/wall/day.js';
+  import { enterFiles, holdsKeys } from '../../../lib/wall/keys.js';
   import PickOne from './PickOne.svelte';
   import SourcePick from './SourcePick.svelte';
 
@@ -59,7 +60,8 @@
   }
 </script>
 
-<section class="contrary" aria-label="What says otherwise">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="contrary" aria-label="What says otherwise" use:holdsKeys onkeydown={enterFiles(file)}>
   <h4>What does it say?</h4>
   <div class="choices" role="group" aria-label="What it says instead">
     <button type="button" class:on={says?.denies} aria-pressed={Boolean(says?.denies)} onclick={() => (says = { denies: true })}>This is wrong</button>
@@ -75,7 +77,7 @@
     {/if}
   </div>
   {#if says?.value !== undefined}<input class="input" type="text" dir="auto" aria-label="The name it gives" placeholder="The name it gives" bind:value={named} />{/if}
-  <SourcePick caseId={wall.state.caseId} {source} exclude={tie.cites} words="Which source says so?" onpick={(picked) => (source = picked)} />
+  <SourcePick caseId={wall.state.caseId} {source} exclude={[tie.id, ...tie.cites]} words="Which source says so?" onpick={(picked) => (source = picked)} />
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
     <button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={ready ? undefined : 'Say what it says first'} onclick={file}>Add it</button>

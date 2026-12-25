@@ -1,13 +1,10 @@
 <script>
   /** What says so: one source of the case, picked under a button that then names it. */
   import Icon from '../../../components/Icon.svelte';
-  import { entityTypes } from '../../../lib/entityTypes.svelte.js';
-  import { relationOptions } from '../../../lib/relations.svelte.js';
-  import PickOne from './PickOne.svelte';
+  import SourceBox from './SourceBox.svelte';
 
-  let { caseId, source = null, exclude = [], words = 'What says so? A post, a photo, a proof', onpick } = $props();
+  let { caseId, source = null, exclude = [], words = 'What says so? A post, a photo, a witness', onpick } = $props();
 
-  const citable = $derived(entityTypes().filter((entry) => relationOptions('claim', entry.type, 'claim').some((one) => one.type === 'cites')).map((entry) => entry.type));
   let button = $state();
   let open = $state(false);
 </script>
@@ -19,7 +16,7 @@
   {#if source}<button type="button" class="btn btn-sm btn-ghost" aria-label="No source" title="No source" onclick={() => onpick(null)}><Icon name="x" size={12} /></button>{/if}
 </div>
 {#if open}
-  <PickOne {caseId} anchor={button} types={citable} make={[]} {exclude} order="-created" label={words} placeholder="A post, a proof, a file, a page…" {onpick} onclose={() => (open = false)} />
+  <SourceBox {caseId} anchor={button} {exclude} label={words} {onpick} onclose={() => (open = false)} />
 {/if}
 
 <style>

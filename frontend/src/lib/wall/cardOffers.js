@@ -57,6 +57,17 @@ export function endsFor(type, states, way) {
     .some((option) => option.type === link && (option.direction === direction || STATES[states].both))).map((entry) => entry.type);
 }
 
+/** What replaces a tie one has one of at a time, said before who it is. */
+const THEN = { 'led-by': 'Somebody else since…', 'part-of': 'Another unit since…', 'based-at': 'Somewhere else since…' };
+/** `{ words, offer }` to say what a tie became from a day on, null for one that others do not end. */
+export function nextOf(type, { states, target, nature }) {
+  if (!THEN[states] || !target) return null;
+  const way = states === 'based-at' ? placeWays(type).find((one) => one.states === states && one.value === (nature ?? null)) : null;
+  if (states === 'based-at' && (!way || (STATES[states].several ?? '').split(' ').includes(way.value ?? '-'))) return null;
+  const offer = offersFor(type).find((one) => one.id === `${states} out`);
+  return offer ? { words: THEN[states], offer: { ...offer, kind: way?.id ?? null } } : null;
+}
+
 /** `[{ id, states, way, label, asks, types }]`, the likeliest first. */
 export function offersFor(type) {
   const offers = Object.entries(ASKS).flatMap(([states, ways]) => ways.map(([label, asks], i) => {

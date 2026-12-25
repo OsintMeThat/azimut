@@ -4,23 +4,28 @@
    * is read: what matters first for its type, each line edited where it stands and unfolded into
    * how it is known.
    */
-  import ConfirmDialog from '../../../components/ConfirmDialog.svelte';
+  import { untrack } from 'svelte';
   import Icon from '../../../components/Icon.svelte';
   import { api } from '../../../lib/api.js';
   import { entityFields, entityLabel, hasImageGallery } from '../../../lib/entityTypes.svelte.js';
   import { gotoPoint, openEntity } from '../../../lib/navigate.js';
-  import { caseState, toast, uiState } from '../../../lib/state.svelte.js';
-  import { RESTORABLE } from '../../../lib/trash.js';
+  import { caseState, fmtCoords, toast, uiState } from '../../../lib/state.svelte.js';
   import { keep, refuse } from '../../../lib/wall/cardActs.js';
-  import { dayText, endOf, historyOfThing, noneOf, rowsOf, ruledOutOf, sideOf, sightRows, waitingOf } from '../../../lib/wall/cardFacts.js';
+  import { endOf, historyOfThing, noneOf, rowsOf, ruledOutOf, sideOf, sightRows, waitingOf } from '../../../lib/wall/cardFacts.js';
   import { offersFor } from '../../../lib/wall/cardOffers.js';
+  import { holdsKeys } from '../../../lib/wall/keys.js';
+  import { putter } from '../../../lib/wall/known.js';
   import { kitAt } from '../../../lib/wall/day.js';
+  import { takeDraft } from '../../../lib/wall/drafts.js';
   import { echelonLabel } from '../../../lib/wall/echelon.js';
   import { isUnit } from '../../../lib/wall/peopleCards.js';
   import { armLabel, unitKind } from '../../../lib/wall/symbols.js';
   import { takeOff, takeOffWords } from '../../../lib/wall/takeOff.js';
+  import { readPosition } from '../../../lib/wall/whereIs.js';
   import { sentence } from '../../../lib/wall/words.js';
   import Face from '../Face.svelte';
+  import AddUnit from '../orbat/AddUnit.svelte';
+  import DeleteOne from '../orbat/DeleteOne.svelte';
   import UnitSymbol from '../UnitSymbol.svelte';
   import CardPictures from './CardPictures.svelte';
   import ChangeForm from './ChangeForm.svelte';
@@ -80,15 +85,20 @@
 
   let open = $state(null);
   let whole = $state([]);
-  let form = $state(null);
-  let changing = $state(null);
-  let counting = $state(false);
+  /** The form somebody left here, with what was typed in it. */
+  const draft = untrack(() => takeDraft(wall, entity.id));
+  const left = (part) => (draft?.part === part ? draft : null);
+  let form = $state.raw(left('tie')?.offer ?? null);
+  let changing = $state(left('change')?.change ?? null);
+  let counting = $state(Boolean(left('kit')));
   let picking = $state(null);
   let adding = $state(null);
   let symbolButton = $state();
   let addButton = $state();
+  let underButton = $state();
+  /** The button the box that adds units under this one floats by. */
+  let under = $state(null);
   let deleting = $state(false);
-  let deletingNow = $state(false);
   let proofs = $state.raw([]);
   let showRuledOut = $state(false);
 
@@ -110,26 +120,24 @@
   const toggle = (key) => (open = open === key ? null : key);
   function addTie(one) {
     adding = null;
-    form = one;
+    if (one.id === 'part-of in') under = addButton;
+    else form = one;
+  }
+  /** What the box just filed is brought in view: on People, as cards of the wall. */
+  function added(ids) {
+    const put = putter(wall, canvas, id);
+    if (put) told(put(...ids));
+    else canvas?.reveal?.(ids[0]);
   }
   function details() {
     uiState.openBoardEntity = id;
     uiState.tool = 'board';
   }
   const told = (promise) => promise.catch((e) => toast(e.message, 'danger'));
-  async function destroy() {
-    deletingNow = true;
-    const { label } = entity;
-    try {
-      await wall.drop(id, `Deleted ${label}`);
-      deleting = false;
-      wall.pick(null);
-      toast(`Deleted “${label}”. Undo brings it back.`, 'info');
-    } catch (e) {
-      toast(e.message, 'danger');
-    } finally {
-      deletingNow = false;
-    }
+  /** Where a place is, in any form the app reads; emptied, nobody knows. */
+  async function locate(text) {
+    const { lat, lon } = text ? await readPosition(text) : { lat: null, lon: null };
+    return wall.patchEntity(id, { attrs: { lat, lon } });
   }
   const proposal = (tie) => sentence(tie.states ?? '', wall.nameOf(tie.subject), tie.value ?? (tie.target ? wall.nameOf(tie.target) : ''), tie);
 </script>
@@ -157,14 +165,17 @@
     </div>
     {#if unit && entity.picture}<Face {entity} size={34} />{/if}
   </div>
+  {#if entity.type === 'place'}
+    <div class="at"><span>Where is it?</span><InlineText value={entity.point ? fmtCoords(entity.point.lat, entity.point.lon) : ''} label="Where is it?" placeholder="Coordinates, or the link of a map" onsave={locate} /></div>
+  {/if}
   {#if ended}
     <button type="button" class="ended" title="See how it is known" onclick={() => wall.pick('statement', ended.statement)}>
-      {ended.words}{#if ended.target}{' '}<b dir="auto">{wall.nameOf(ended.target)}</b>{/if}{#if ended.since !== null}{' '}{dayText(ended.since)}{/if}
+      {ended.words}{#if ended.target}{' '}<b dir="auto">{wall.nameOf(ended.target)}</b>{/if}{#if ended.on}{' '}{ended.on}{/if}
     </button>
   {/if}
   {#if entity.type === 'organization'}
     <div class="acts">
-      <button type="button" class="btn btn-sm" onclick={() => (form = offer('part-of in'))}><Icon name="plus" size={13} />Unit under it</button>
+      <button type="button" class="btn btn-sm" bind:this={underButton} aria-haspopup="dialog" onclick={() => (under = under ? null : underButton)}><Icon name="plus" size={13} />Unit under it</button>
       <button type="button" class="btn btn-sm" bind:this={symbolButton} aria-haspopup="dialog" onclick={() => (picking = picking ? null : symbolButton)}><Icon name="edit" size={13} />Symbol</button>
     </div>
   {/if}
@@ -194,7 +205,7 @@
 {#if hasImageGallery(entity.type)}<section class="part"><CardPictures {wall} {entity} /></section>{/if}
 
 {#if form}
-  {#key `${form.id} ${form.kind}`}<section class="part"><TieForm {wall} {id} offer={form} ondone={() => (form = null)} onclose={() => (form = null)} /></section>{/key}
+  {#key `${form.id} ${form.kind}`}<section class="part"><TieForm {wall} {id} offer={form} draft={form === draft?.offer ? draft : null} ondone={() => (form = null)} onclose={() => (form = null)} /></section>{/key}
 {/if}
 
 {#each parts as part (part.title)}
@@ -224,7 +235,7 @@
 {#if entity.type === 'organization' && (unit || kit.length)}
   <section class="part" aria-label="Seen and lost">
     <h3>Seen and lost{#if !counting}<button type="button" class="add" title="Equipment seen with it, or lost" onclick={() => (counting = true)}><Icon name="plus" size={12} />Count</button>{/if}</h3>
-    {#if counting}<KitForm {wall} unit={id} ondone={() => (counting = false)} onclose={() => (counting = false)} />{/if}
+    {#if counting}<KitForm {wall} unit={id} draft={left('kit')} ondone={() => (counting = false)} onclose={() => (counting = false)} />{/if}
     <KitRows {wall} unit={id} />
     {#if !kit.length && !counting}<p class="none">No equipment counted by this day.</p>{/if}
   </section>
@@ -243,7 +254,7 @@
 {/if}
 
 <section class="part" aria-label="Facts">
-  <Facts {wall} {entity} without={['role', 'aliases', 'echelon', 'arm']} first={entity.type === 'person' ? ['born', 'died'] : []} />
+  <Facts {wall} {entity} without={['role', 'aliases', 'echelon', 'arm']} first={{ person: ['born', 'died'], place: ['kind'] }[entity.type] ?? []} />
 </section>
 
 {#if dated || ['person', 'organization'].includes(entity.type)}
@@ -254,7 +265,7 @@
         {#if entity.type === 'organization' && !ended}<button type="button" class="add" title="Destroyed, merged or disbanded" onclick={() => (changing = 'ended')}><Icon name="plus" size={12} />Its end</button>{/if}
       </span>{/if}
     </h3>
-    {#if changing}{#key changing}<ChangeForm {wall} {id} kind={changing} ondone={() => (changing = null)} onclose={() => (changing = null)} />{/key}{/if}
+    {#if changing}{#key changing}<ChangeForm {wall} {id} kind={changing} draft={left('change')?.change === changing ? draft : null} ondone={() => (changing = null)} onclose={() => (changing = null)} />{/key}{/if}
     {#if dated}<HistoryLines {wall} {id} />{:else if !changing}<p class="none">Nothing dated yet: give a tie its date and it lines up here.</p>{/if}
   </section>
 {/if}
@@ -281,13 +292,11 @@
 {#if picking}<SymbolPick {wall} {entity} side={sideOf(facts, wall.state.spec, id, wall.day)} anchor={picking} onclose={() => (picking = null)} />{/if}
 {#if adding}
   <FloatingMenu anchor={adding} width={236} label="Tie it to" onclose={() => (adding = null)}>
-    {#each offers as one (one.id)}<button type="button" class="fm-item" role="menuitem" onclick={() => addTie(one)}><span class="fm-grow">{one.label}</span></button>{/each}
+    <div use:holdsKeys>{#each offers as one (one.id)}<button type="button" class="fm-item" role="menuitem" onclick={() => addTie(one)}><span class="fm-grow">{one.label}</span></button>{/each}</div>
   </FloatingMenu>
 {/if}
-{#if deleting}
-  <ConfirmDialog title={`Delete “${entity.label}”?`} message="It leaves the case, and every wall it is on." restorable={RESTORABLE} impact={{ caseId: wall.state.caseId, ids: [id] }}
-    confirmLabel="Delete" tone="danger" busy={deletingNow} onconfirm={destroy} oncancel={() => (deleting = false)} />
-{/if}
+{#if under}<AddUnit wall={wall.drawn} by={id} anchor={under} onadded={added} onclose={() => (under = null)} />{/if}
+{#if deleting}<DeleteOne {wall} {id} name={entity.label} onclose={() => (deleting = false)} />{/if}
 
 <style>
   header { display: grid; gap: 9px; }
@@ -301,6 +310,8 @@
   .ended { padding: 6px 9px; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--text-1); font-size: var(--fs-sm); text-align: start; cursor: pointer; }
   .ended:hover { text-decoration: underline; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .at { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 10px; font-size: var(--fs-sm); }
+  .at > span { color: var(--text-2); font-size: var(--fs-xs); }
   .waiting { border: 1px dashed var(--border-strong); border-radius: var(--r-md); padding: 9px; margin-top: 12px; }
   .proposal { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: var(--fs-sm); }
   .proposal span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

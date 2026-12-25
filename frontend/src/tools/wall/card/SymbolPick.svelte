@@ -4,6 +4,7 @@
   import Icon from '../../../components/Icon.svelte';
   import { toast } from '../../../lib/state.svelte.js';
   import { ECHELONS, readArm, readEchelon } from '../../../lib/wall/echelon.js';
+  import { holdsKeys } from '../../../lib/wall/keys.js';
   import { ARMS, unitKind } from '../../../lib/wall/symbols.js';
   import UnitSymbol from '../UnitSymbol.svelte';
 
@@ -19,7 +20,7 @@
 </script>
 
 <FloatingMenu {anchor} width={316} role="dialog" label="Symbol" {onclose}>
-  <div class="symbols">
+  <div class="symbols" use:holdsKeys>
     {#if offer}
       <button type="button" class="fm-item said" onclick={() => put({ arm: offer.arm, echelon: offer.echelon })}>
         <UnitSymbol {side} arm={offer.arm} echelon={offer.echelon} size={30} /><span class="fm-grow">{unitKind(offer.arm, offer.echelon)}, as its name says</span>

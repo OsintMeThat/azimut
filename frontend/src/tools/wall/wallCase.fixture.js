@@ -7,9 +7,16 @@ import { expect } from 'vitest';
 import { RELATIONS, STATEMENTS } from '../../lib/wall/people.fixture.js';
 
 /** The case, as the routes the card uses answer for it. */
-export const held = { entities: {}, links: [], statements: [], sources: {}, proofs: {}, dates: [], calls: [], /** Only what is asked for has a card, and the rest is `beyond`. */ apart: false, truncated: false };
+export const held = { entities: {}, links: [], statements: [], sources: {}, proofs: {}, dates: [], calls: [], /** What the case holds of an address. */ lookup: [], /** Only what is asked for has a card, and the rest is `beyond`. */ apart: false, truncated: false };
 const CLAIM = { label: '', joins: null, at: null, value: null, when: null, count: null, condition: null, confidence: null, method: null, verbatim: null, cites: [], contradicts: [], status: 'confirmed', by: 'user' };
-const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: type === 'person' ? [{ key: 'role', label: 'Role', kind: 'text' }, { key: 'aliases', label: 'Also known as', kind: 'text' }] : [] }));
+const words = (key, label) => ({ key, label, kind: 'text' });
+const ATTRS = {
+  person: [words('role', 'Role'), words('aliases', 'Also known as')],
+  place: [words('kind', 'Kind of place'), { key: 'radius_m', label: 'Uncertainty radius (m)', kind: 'number' }, words('method', 'How this point was found')],
+};
+const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: ATTRS[type] ?? [] }));
+/** What a statement may cite, a witness and another statement among them. */
+const CITES = { type: 'cites', label: 'cites', inverse_label: 'is cited by', from_types: ['claim'], to_types: ['proof', 'social-post', 'media', 'claim', 'person'], manual: true, action: 'claim', group: '', from_media_kinds: [], to_media_kinds: [] };
 let count = 0;
 /** What each contradiction filed says: `link id → [the statement, what it contradicts]`. */
 const against = new Map();
@@ -40,11 +47,16 @@ function sceneOf({ members }) {
 }
 const answer = async (method, path, body) => {
   held.calls.push([method, path, body]);
-  if (path.includes('relation-types')) return RELATIONS;
+  if (path.includes('relation-types')) return [...RELATIONS, CITES];
   if (path.includes('statement-types')) return STATEMENTS;
   if (path.includes('entity-types')) return TYPES;
   if (path.includes('-types')) return [];
   if (path.startsWith('/api/geo/zone')) return { name: 'Europe/Kyiv' };
+  if (path.startsWith('/api/geo/parse')) {
+    if (!/\d/.test(body.text)) throw new Error('not a position');
+    return { lat: 48.33, lon: 37 };
+  }
+  if (path.includes('/sources/lookup')) return { title: 'A page', found: held.lookup };
   if (path.endsWith('/walls/scene')) return sceneOf(body);
   if (path.endsWith('/walls')) return method === 'post' ? { name: 'North', title: 'North', revision: 2 } : [];
   if (path.includes('/walls/')) return { name: 'North', title: 'North', revision: 1, spec: held.spec };
@@ -89,7 +101,9 @@ const answer = async (method, path, body) => {
   }
   if (path.includes('/entities/') && method === 'patch') {
     const id = path.split('/').at(-1);
-    held.entities = { ...held.entities, [id]: { ...held.entities[id], ...body, attrs: { ...held.entities[id].attrs, ...body.attrs } } };
+    const { lat, lon } = body.attrs ?? {};
+    const point = lat === undefined ? {} : { point: lat === null ? null : { lat, lon } };
+    held.entities = { ...held.entities, [id]: { ...held.entities[id], ...body, attrs: { ...held.entities[id].attrs, ...body.attrs }, ...point } };
     return held.entities[id];
   }
   if (path.includes('/entities/') && method === 'del') {
@@ -118,8 +132,8 @@ export const press = async (words, at) => {
   one.click();
   await settle();
 };
-export const type = async (label, words) => {
-  const field = document.querySelector(`[aria-label="${label}"]`);
+export const type = async (label, words, at = document) => {
+  const field = at.querySelector(`[aria-label="${label}"]`);
   field.focus();
   field.value = words;
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -147,5 +161,5 @@ export const begin = () => Object.assign(held, {
   },
   links: [{ id: 'l1', type: 'leads', from: 'radko', to: 'bde', nature: null, confidence: 2, status: 'confirmed' }],
   statements: [], sources: { post: { id: 'post', type: 'social-post', label: 'A post', by: 'Tamsin Rook', at: '2026-03-14' }, page: { id: 'page', type: 'proof', label: 'Kiln crossing proof', by: '@tamsin rook', at: '2026-03-15' } },
-  proofs: {}, dates: [], calls: [], apart: false, truncated: false,
+  proofs: {}, dates: [], calls: [], lookup: [], apart: false, truncated: false,
 });

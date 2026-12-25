@@ -17,6 +17,10 @@
     first = [],
   } = $props();
 
+  /** What a field is called here, where its own name is a surveyor's. */
+  const PLAIN = { radius_m: 'Give or take, in metres', method: 'How it was found' };
+  const nameOf = (field) => PLAIN[field.key] ?? field.label;
+
   const EDITED = new Set(['text', 'longtext', 'url', 'number', 'choice', 'temporal']);
   const fields = $derived(entityFields(entity.type).filter((field) => field.editable !== false && field.form !== false && EDITED.has(field.kind ?? 'text') && !without.includes(field.key)));
   const filled = (field) => entity.attrs?.[field.key] !== undefined && entity.attrs[field.key] !== null && entity.attrs[field.key] !== '';
@@ -37,33 +41,33 @@
   <dl>
     {#each shown as field (field.key)}
       <div>
-        <dt title={field.hint}>{field.label}</dt>
+        <dt title={field.hint}>{nameOf(field)}</dt>
         <dd>
           {#if field.kind === 'choice'}
-            <select class="select" aria-label={field.label} value={entity.attrs?.[field.key] ?? ''} onchange={(event) => pick(field, event.currentTarget.value)}>
+            <select class="select" aria-label={nameOf(field)} value={entity.attrs?.[field.key] ?? ''} onchange={(event) => pick(field, event.currentTarget.value)}>
               <option value="">Not known</option>
               {#each field.options ?? [] as option (option.value)}<option value={option.value}>{option.value.length <= 2 ? `${option.value}, ${option.label.toLowerCase()}` : option.label}</option>{/each}
             </select>
           {:else if field.kind === 'temporal'}
-            <SpanField mode="bare" label={field.label} value={entity.attrs?.[field.key] ?? ''} onsave={(value) => save(field.key, value)} />
+            <SpanField mode="bare" label={nameOf(field)} value={entity.attrs?.[field.key] ?? ''} onsave={(value) => save(field.key, value)} />
           {:else if field.kind === 'number'}
-            <InlineText value={filled(field) ? String(entity.attrs[field.key]) : ''} label={field.label} placeholder="Not known" onsave={(text) => number(field, text)} />
+            <InlineText value={filled(field) ? String(entity.attrs[field.key]) : ''} label={nameOf(field)} placeholder="Not known" onsave={(text) => number(field, text)} />
           {:else}
-            <InlineText lines={field.kind === 'longtext' ? 2 : 1} value={entity.attrs?.[field.key] ?? ''} label={field.label} placeholder="Not known" title={field.hint} onsave={(text) => save(field.key, text)} />
+            <InlineText lines={field.kind === 'longtext' ? 2 : 1} value={entity.attrs?.[field.key] ?? ''} label={nameOf(field)} placeholder="Not known" title={field.hint} onsave={(text) => save(field.key, text)} />
           {/if}
         </dd>
       </div>
     {/each}
   </dl>
   {#if !whole && shown.length < fields.length}
-    <button type="button" class="rest" onclick={() => (whole = true)}>{shown.length ? 'More to fill in' : 'Say more about it'}: {fields.filter((field) => !shown.includes(field)).map((field) => field.label.toLowerCase()).join(', ')}</button>
+    <button type="button" class="rest" onclick={() => (whole = true)}>{shown.length ? 'More to fill in' : 'Say more about it'}: {fields.filter((field) => !shown.includes(field)).map((field) => nameOf(field).toLowerCase()).join(', ')}</button>
   {/if}
 {/if}
 
 <style>
   dl { display: grid; gap: 3px; margin: 0; font-size: var(--fs-sm); }
   dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 10px; }
-  dt { overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; }
+  dt { color: var(--text-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
   dd { min-width: 0; margin: 0; }
   .select { width: 100%; padding: 3px 5px; font-size: var(--fs-sm); }
   .rest { overflow: hidden; width: 100%; padding: 3px 0 0; color: var(--text-3); font-size: var(--fs-xs); text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

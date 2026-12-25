@@ -7,16 +7,16 @@
  * Never a score: a wall with forty of them may be a very good one.
  */
 import { apartWords, tooFarApart } from './apart.js';
-import { dayText, endOf, handsOf, sourcesOf, tieOf } from './cardFacts.js';
+import { endOf, handsOf, sourcesOf, startWords, tieOf } from './cardFacts.js';
 import { heldAll, heldAt, nameAt, sightingsOf, STATES } from './day.js';
 import { rankOf } from './echelon.js';
 import { isUnknown } from './peopleFace.js';
 import { sentence } from './words.js';
 
-/** The headings the list reads under, in order. */
+/** The headings the list reads under, in order; `settle` for what asks for a decision, the rest being only what nobody knows. */
 export const GAP_KINDS = Object.freeze([
-  { kind: 'disputed', label: 'Two answers' },
-  { kind: 'apart', label: 'Too far apart' },
+  { kind: 'disputed', label: 'Two answers', settle: true },
+  { kind: 'apart', label: 'Too far apart', settle: true },
   { kind: 'undated', label: 'Counts with no date' },
   { kind: 'unknown', label: 'No known leader or base' },
   { kind: 'unnamed', label: 'Somebody unknown' },
@@ -112,8 +112,8 @@ export function gapsOf(facts, day, { told = [], on = () => true, whole = true } 
     const based = entity.attrs?.echelon || entity.attrs?.arm ? heldAt(facts, 'based-at', entity.id, day) : { target: true };
     const missing = [!leader?.target && 'leader', !based?.target && 'base'].filter(Boolean);
     if (!missing.length) continue;
-    const since = missing.length === 1 ? (missing[0] === 'leader' ? leader : based)?.since : null;
-    found.unknown.push({ text: `${name(entity.id)} has no known ${missing.join(' or ')}${since ? ` since ${dayText(since)}` : ''}`, pick: { kind: 'entity', id: entity.id } });
+    const { since = null, statement } = (missing.length === 1 && (missing[0] === 'leader' ? leader : based)) || {};
+    found.unknown.push({ text: `${name(entity.id)} has no known ${missing.join(' or ')}${since === null ? '' : ` since ${startWords(facts, since, [statement])}`}`, pick: { kind: 'entity', id: entity.id } });
   }
 
   for (const [id, entity] of here) {

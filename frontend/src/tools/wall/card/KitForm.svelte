@@ -4,6 +4,8 @@
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { addSource, countKit } from '../../../lib/wall/cardActs.js';
   import { CONDITIONS, dayRead, lossWords, sameLosses, sourcesOf } from '../../../lib/wall/cardFacts.js';
+  import { leavesDraft } from '../../../lib/wall/drafts.js';
+  import { enterFiles, holdsKeys } from '../../../lib/wall/keys.js';
   import { untrack } from 'svelte';
   import AlreadyCounted from './AlreadyCounted.svelte';
   import LikelyDays from './LikelyDays.svelte';
@@ -11,31 +13,36 @@
   import SourcePick from './SourcePick.svelte';
   import SpanField from './SpanField.svelte';
 
-  let { wall, unit, ondone, onclose } = $props();
+  let { wall, unit, /** What it held when somebody pressed elsewhere. */ draft = null, ondone, onclose } = $props();
 
-  let model = $state(null);
-  let source = $state(null);
-  let count = $state(1);
-  let condition = $state(null);
-  let when = $state(untrack(() => dayRead(wall)));
+  const { was, of } = untrack(() => ({ was: draft ?? {}, of: unit }));
+  let model = $state(was.model ?? null);
+  let source = $state(was.source ?? null);
+  let count = $state('count' in was ? was.count : 1);
+  let condition = $state(was.condition ?? null);
+  let when = $state(was.when ?? untrack(() => dayRead(wall)));
   let error = $state('');
   let busy = $state(false);
   let picking = $state(false);
   let modelButton = $state();
+  let typed = $state(was.typed ?? '');
   /** The loss it may be the same as, once Add was pressed. */
   let same = $state(null);
   const wrongCount = $derived(count !== null && count !== undefined && !(Number.isInteger(count) && count > 0));
   const ready = $derived(model && !wrongCount && validateTemporalValue(when).valid);
   const again = $derived(model?.id ? sameLosses(wall.facts, unit, model.id, condition, when)[0] ?? null : null);
 
+  const left = untrack(() => leavesDraft(wall, of, () => (model || typed || source || condition ? $state.snapshot({ part: 'kit', model, source, count, condition, when, typed }) : null)));
   async function run(go) {
     if (busy) return;
     busy = true;
     error = '';
+    left.filing();
     try {
       await go();
-      ondone?.();
+      left.close(ondone);
     } catch (e) {
+      left.failed();
       error = e.message;
     } finally {
       busy = false;
@@ -43,6 +50,7 @@
   }
   const tally = () => run(() => countKit(wall, unit, { model, count: count ?? null, condition, when: when || null, cites: source ? [source.id] : [] }));
   function file() {
+    if (!model) picking = true;
     if (!ready) return;
     if (again) same = again;
     else void tally();
@@ -55,10 +63,11 @@
   });
 </script>
 
-<section class="kit" aria-label="Equipment seen or lost">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="kit" aria-label="Equipment seen or lost" use:holdsKeys onkeydown={enterFiles(file)}>
   <div class="pair">
     <input class="input" type="number" min="1" step="1" aria-label="How many" title="How many, empty when nobody counted" placeholder="?" bind:value={count} aria-invalid={wrongCount} />
-    <button type="button" class="who" class:set={model} bind:this={modelButton} onclick={() => (picking = true)}>{#if model}<bdi>{model.label}</bdi>{:else}Which model?{/if}<Icon name="chevronDown" size={12} /></button>
+    <button type="button" class="who" class:set={model} bind:this={modelButton} onclick={() => (picking = true)}>{#if model}<bdi>{model.label}</bdi>{:else if typed}<bdi>{typed}</bdi>{:else}Which model?{/if}<Icon name="chevronDown" size={12} /></button>
   </div>
   <div class="ways" role="group" aria-label="In what state">
     {#each CONDITIONS as state (state.id)}<button type="button" class:on={condition === state.id} class:lost={state.id} aria-pressed={condition === state.id} onclick={() => (condition = state.id)}>{state.label}</button>{/each}
@@ -73,12 +82,12 @@
   {/if}
   <div class="acts">
     {#if !same}<button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={model ? undefined : 'Pick the model first'} onclick={file}>Add</button>{/if}
-    <button type="button" class="btn btn-sm btn-ghost" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>
 
 {#if picking}
-  <PickOne caseId={wall.state.caseId} anchor={modelButton} types={['equipment-type']} label="Which model" placeholder="Search, or type a model…" onpick={(picked) => (model = picked)} onclose={() => (picking = false)} />
+  <PickOne caseId={wall.state.caseId} anchor={modelButton} types={['equipment-type']} label="Which model" placeholder="Search, or type a model…" bind:query={typed} onpick={(picked) => (model = picked)} onclose={() => (picking = false)} />
 {/if}
 
 <style>

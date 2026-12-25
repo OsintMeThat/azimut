@@ -30,8 +30,6 @@
     return lower(leadOf({ states: tie.states, way: 'out', nature: tie.nature }).lead);
   });
   const waiting = $derived(tie.status === 'suggested');
-  /** It draws a line that can be left out: both its ends are cards. */
-  const drawn = $derived(wall.state.spec.view === 'people' && !wall.state.spec.people.hidden.includes(tie.id) && [tie.subject, tie.target].every((id) => id && isOn(wall, id)));
   /** A tie that only says the two may be one: settled here, whichever way it goes. */
   const maybeSame = $derived(tie.nature === MAYBE_SAME && subject && target && tie.confidence !== -1);
   let merging = $state(false);
@@ -47,10 +45,6 @@
     if (!isOn(wall, id)) return void told(putter(wall, canvas, id === tie.subject ? tie.target : tie.subject)(id));
     wall.pick('entity', id);
     canvas?.reveal?.(id);
-  }
-  function hide() {
-    wall.pick(null);
-    void wall.edit('Hid a tie', (spec) => { spec.people.hidden.push(tie.id); });
   }
 </script>
 
@@ -92,10 +86,7 @@
   <KnowHow {wall} {tie} />
 </section>
 
-<footer>
-  <TieActs {wall} {tie} onremoved={() => wall.pick(null)} />
-  {#if drawn}<button type="button" class="hide" title="The case keeps it" onclick={hide}>Leave it out of this wall</button>{/if}
-</footer>
+<footer><TieActs {wall} {tie} foot /></footer>
 {#if merging}<MergeSubjects caseId={wall.state.caseId} entity={subject} initialOther={target} onclose={() => (merging = false)} onmerged={(result) => told(merged(result))} />{/if}
 
 <style>
@@ -113,7 +104,5 @@
   .waiting p { width: 100%; margin: 0; font-size: var(--fs-sm); }
   .same { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .same p { width: 100%; margin: 0; font-size: var(--fs-sm); }
-  footer { display: grid; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
-  .hide { justify-self: start; padding: 0; color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
-  .hide:hover { color: var(--text-1); text-decoration: underline; }
+  footer { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 </style>

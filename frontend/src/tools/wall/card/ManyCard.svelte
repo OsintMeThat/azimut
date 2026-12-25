@@ -6,6 +6,7 @@
   import { join } from '../../../lib/wall/cardActs.js';
   import { many, rowsOf, tieOf } from '../../../lib/wall/cardFacts.js';
   import { offersFor } from '../../../lib/wall/cardOffers.js';
+  import { holdsKeys } from '../../../lib/wall/keys.js';
   import { sentence } from '../../../lib/wall/words.js';
   import { relationReading } from '../../../lib/relations.svelte.js';
   import Face from '../Face.svelte';
@@ -68,7 +69,7 @@
 {/if}
 {#if menu}
   <FloatingMenu anchor={button} width={236} label="Tie them all to" onclose={() => (menu = false)}>
-    {#each offers as one (one.id)}<button type="button" class="fm-item" role="menuitem" onclick={() => { menu = false; offer = one; }}><span class="fm-grow">{one.label}</span></button>{/each}
+    <div use:holdsKeys>{#each offers as one (one.id)}<button type="button" class="fm-item" role="menuitem" onclick={() => { menu = false; offer = one; }}><span class="fm-grow">{one.label}</span></button>{/each}</div>
   </FloatingMenu>
 {:else if offer}
   <PickOne caseId={wall.state.caseId} anchor={button} types={offer.types} exclude={[...ids]} label={offer.asks} placeholder="Search, or type a new name…" onpick={tieAll} onclose={() => (offer = null)} />

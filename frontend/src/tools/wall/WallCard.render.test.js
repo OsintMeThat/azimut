@@ -141,21 +141,53 @@ describe('how it is known', () => {
   });
 });
 
+/** The list behind the button of what is to be settled or found out, opened and closed. */
+const toCheck = () => document.querySelector('[role="dialog"][aria-label="To check"]');
+const check = async () => { document.querySelector('.gaps').click(); await settle(); };
+
 describe('what the wall does not know', () => {
-  it('lists its gaps, each opening the card it is about', async () => {
-    await show({ gaps: true });
-    await press('gap');
-    const list = document.querySelector('[aria-label="Gaps"]');
-    expect(text(list)).toContain('41st Brigade has no known base');
-    expect(text(list)).toContain('Radko Vescar leads 41st Brigade');
-    await press('has no known base');
+  const cards = ['bde', 'radko', 'ilen'];
+  const sightings = () => { held.statements = [claim('one', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:10'), cites: ['post'] }), claim('two', 'seen-at', 'ilen', { at: 'osk', when: whenOf('2026-03-14T09:22'), cites: ['page'] })]; };
+
+  it('is folded by kind and counted nowhere but there, each line opening the card it is about', async () => {
+    await show({ gaps: true, cards });
+    // a leader with no source and no known base are nothing to settle
+    expect(document.querySelector('.gaps').textContent.trim()).toBe('To check');
+    await check();
+    expect([...toCheck().querySelectorAll('h3')].map((one) => text(one))).toEqual(['No known leader or base1', 'No source1']);
+    expect(text(toCheck())).not.toContain('41st Brigade has no known base');
+    await press('No source', toCheck());
+    expect(text(toCheck())).toContain('Radko Vescar leads 41st Brigade');
+    await press('No known leader or base', toCheck());
+    await press('has no known base', toCheck());
     expect(wall.state.sel).toEqual({ kind: 'entity', id: 'bde' });
+  });
+
+  it('counts what is to be settled, and opens the list on it', async () => {
+    sightings();
+    held.links = [];
+    held.statements.push(claim('led', 'led-by', 'bde', { joins: 'radko', when: whenOf('2026-01-10'), cites: ['post'] }), claim('other', 'led-by', 'bde', { joins: 'ilen', when: whenOf('2026-01-10'), cites: ['page'] }));
+    await show({ gaps: true, cards });
+    expect(document.querySelector('.gaps').textContent.trim()).toBe('2 to settle');
+    await check();
+    const [first, second, ...others] = [...toCheck().querySelectorAll('section')];
+    expect(text(first)).toContain(' leads 41st Brigade, or ');
+    expect(text(second)).toContain('twelve minutes and 37 km apart');
+    expect(others.map((one) => one.querySelector('button').getAttribute('aria-expanded'))).toEqual(['false']);
+  });
+
+  it('has nothing to say of a reading with nothing on it', async () => {
+    await show({ gaps: true });
+    expect(document.querySelector('.gaps').textContent.trim()).toBe('To check');
+    await check();
+    expect(text(toCheck()).trim()).toBe('Nothing on this reading yet.');
   });
 
   it('keeps its list while a hand moves through the days, and reads the day it stops on', async () => {
     held.statements = [claim('base', 'based-at', 'bde', { at: 'osk', when: whenOf('2026-04-01'), cites: ['page'] })];
-    await show({ gaps: true });
-    const said = () => document.querySelector('.gaps').textContent.trim();
+    await show({ gaps: true, cards });
+    await check();
+    const said = () => text(toCheck());
     const before = said();
     const april = wall.day + 30;
     wall.peekDay(april);
@@ -167,9 +199,9 @@ describe('what the wall does not know', () => {
   });
 
   it('sets two sightings side by side, and one press says which holds', async () => {
-    held.statements = [claim('one', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:10'), cites: ['post'] }), claim('two', 'seen-at', 'ilen', { at: 'osk', when: whenOf('2026-03-14T09:22'), cites: ['page'] })];
-    await show({ gaps: true });
-    await press('gap');
+    sightings();
+    await show({ gaps: true, cards });
+    await press('1 to settle');
     await press('twelve minutes and 37 km apart');
     expect(text()).toContain('Twelve minutes and 37 km apart');
     expect([...document.querySelectorAll('.where b')].map((one) => one.textContent)).toEqual(['Kiln crossing', 'Osk depot']);
@@ -180,17 +212,24 @@ describe('what the wall does not know', () => {
     await wall.undo();
     await settle();
     expect(held.statements.map((one) => one.confidence)).toEqual([null, null]);
-    await press('gap');
-    expect(text(document.querySelector('[aria-label="Gaps"]'))).toContain('twelve minutes and 37 km apart');
+    await press('1 to settle');
+    expect(text(toCheck())).toContain('twelve minutes and 37 km apart');
+  });
+
+  it('opens who was seen from the two sightings', async () => {
+    sightings();
+    await show({ pick: ['apart', 'one two'], cards });
+    await press('Open the card of Ilen Corin');
+    expect(wall.state.sel).toEqual({ kind: 'entity', id: 'ilen' });
   });
 
   it('leaves two sightings as they are, and does not ask again', async () => {
     held.statements = [claim('one', 'seen-at', 'ilen', { at: 'kiln', when: whenOf('2026-03-14T09:10') }), claim('two', 'seen-at', 'ilen', { at: 'osk', when: whenOf('2026-03-14T09:22') })];
-    await show({ gaps: true, pick: ['apart', 'one two'] });
+    await show({ gaps: true, cards, pick: ['apart', 'one two'] });
     await press('Cannot tell yet');
     expect(wall.state.spec.show.apart).toEqual(['one two']);
-    await press('gap');
-    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('apart');
+    await check();
+    expect(text(toCheck())).not.toContain('apart');
     expect(held.statements.map((one) => one.confidence)).toEqual([null, null]);
   });
 });
@@ -225,7 +264,7 @@ describe('what the case names and the wall does not show', () => {
   it('takes a day, a rating and a new answer like any other', async () => {
     await show({ pick: ['statement', 's1'], cards: ['bde', 'radko'], canvas });
     expect(text()).toContain('41st Brigade led by Ilen Corin');
-    expect(button('Leave it out of this wall')).toBeFalsy(); // it draws no line to leave out
+    expect(button('Take off this wall')).toBeFalsy(); // it draws no line to leave out
     await press('Certain');
     expect(held.statements[0].confidence).toBe('certain');
     await wall.undo();
@@ -237,8 +276,8 @@ describe('what the case names and the wall does not show', () => {
 
   it('is in the gaps: two sightings compared with neither place there, both put on in one press', async () => {
     await show({ gaps: true, cards: ['bde', 'radko'], canvas });
-    await press('gap');
-    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('41st Brigade has no known');
+    await press('1 to settle');
+    expect(text(toCheck())).not.toContain('41st Brigade has no known');
     await press('twelve minutes and 37 km apart');
     await press('Put both places on the wall');
     expect(canvas.add.mock.calls[0][0].map((one) => one.id)).toEqual(['kiln', 'osk']);
@@ -260,8 +299,8 @@ describe('what the case names and the wall does not show', () => {
     await show({ gaps: true, pick: ['entity', 'bde'], cards: ['bde', 'radko'], canvas });
     expect(text()).toContain('Not everything is read here.');
     expect(text()).not.toContain('No known');
-    await press('No gaps');
-    expect(text(document.querySelector('[aria-label="Gaps"]'))).toContain('Not everything is read here: a wall reads 3,000 things at most.');
-    expect(text(document.querySelector('[aria-label="Gaps"]'))).not.toContain('Everything on this wall has a source');
+    await check();
+    expect(text(toCheck())).toContain('Not everything is read here: a wall reads 3,000 things at most.');
+    expect(text(toCheck())).not.toContain('Everything here has a source');
   });
 });

@@ -7,19 +7,22 @@
   import { validateTemporalValue } from '../../../lib/timeline.js';
   import { endUnit, rename } from '../../../lib/wall/cardActs.js';
   import { dayRead, endWords } from '../../../lib/wall/cardFacts.js';
+  import { leavesDraft } from '../../../lib/wall/drafts.js';
+  import { enterFiles, holdsKeys } from '../../../lib/wall/keys.js';
   import { untrack } from 'svelte';
   import LikelyDays from './LikelyDays.svelte';
   import PickOne from './PickOne.svelte';
   import SourcePick from './SourcePick.svelte';
   import SpanField from './SpanField.svelte';
 
-  let { wall, id, kind, ondone, onclose } = $props();
+  let { wall, id, kind, /** What it held when somebody pressed elsewhere. */ draft = null, ondone, onclose } = $props();
 
-  let named = $state('');
-  let how = $state('disbanded');
-  let into = $state(null);
-  let when = $state(untrack(() => dayRead(wall)));
-  let source = $state(null);
+  const { was, of, asked } = untrack(() => ({ was: draft ?? {}, of: id, asked: kind }));
+  let named = $state(was.named ?? '');
+  let how = $state(was.how ?? 'disbanded');
+  let into = $state(was.into ?? null);
+  let when = $state(was.when ?? untrack(() => dayRead(wall)));
+  let source = $state(was.source ?? null);
   let error = $state('');
   let busy = $state(false);
   let picking = $state(false);
@@ -27,16 +30,19 @@
   const plain = $derived(endWords({ attrs: wall.entity(id)?.attrs }));
   const ready = $derived(validateTemporalValue(when).valid && (kind === 'named' ? named.trim() && when : how !== 'merged' || into));
 
+  const left = untrack(() => leavesDraft(wall, of, () => (named.trim() || into || source ? $state.snapshot({ part: 'change', change: asked, named, how, into, when, source }) : null)));
   async function file() {
     if (!ready || busy) return;
     busy = true;
     error = '';
+    left.filing();
     const cites = source ? [source.id] : [];
     try {
       if (kind === 'named') await rename(wall, id, { value: named.trim(), when, cites });
       else await endUnit(wall, id, { destroyed: how === 'destroyed', into: how === 'merged' ? into : null, when: when || null, cites });
-      ondone?.();
+      left.close(ondone);
     } catch (e) {
+      left.failed();
       error = e.message;
     } finally {
       busy = false;
@@ -44,10 +50,10 @@
   }
 </script>
 
-<section class="change" aria-label={kind === 'named' ? 'A new name' : 'How it ended'}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="change" aria-label={kind === 'named' ? 'A new name' : 'How it ended'} use:holdsKeys onkeydown={enterFiles(file)}>
   {#if kind === 'named'}
-    <!-- svelte-ignore a11y_autofocus -->
-    <input class="input" type="text" dir="auto" autofocus aria-label="Its new name" placeholder="Its new name" bind:value={named} onkeydown={(event) => event.key === 'Enter' && file()} />
+    <input class="input" type="text" dir="auto" aria-label="Its new name" placeholder="Its new name" bind:value={named} />
   {:else}
     <div class="ways" role="group" aria-label="How it ended">
       <button type="button" class:on={how === 'disbanded'} aria-pressed={how === 'disbanded'} onclick={() => (how = 'disbanded')}>{plain}</button>
@@ -61,7 +67,7 @@
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
     <button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={kind === 'named' && !when ? 'Say since when it is called so' : undefined} onclick={file}><Icon name="check" size={13} />Add</button>
-    <button type="button" class="btn btn-sm btn-ghost" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>
 {#if picking}
