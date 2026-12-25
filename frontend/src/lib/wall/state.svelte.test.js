@@ -121,7 +121,7 @@ describe('undo', () => {
 
   it('makes one step of a card filed, put on the wall and tied', async () => {
     const wall = await opened();
-    await wall.together('Added Ilse Corin', async () => {
+    await wall.together('Added Ilse Corin', async (wall) => {
       const made = await wall.addEntity({ type: 'person', label: 'Ilse Corin' });
       await wall.edit('Put it here', (spec) => { spec.people.cards[made.id] = { x: 10, y: 10 }; });
       await wall.tie({ type: 'leads', from: made.id, to: 'army' });
@@ -138,7 +138,7 @@ describe('undo', () => {
 
   it('reads the case again once after several facts taken back as one, and after they are done again', async () => {
     const wall = await opened();
-    await wall.together('Chose between two', async () => {
+    await wall.together('Chose between two', async (wall) => {
       await wall.patchClaim('s1', { confidence: 'possible' });
       await wall.tie({ type: 'contradicts', from: 's2', to: 's1' });
     });
@@ -194,7 +194,7 @@ describe('undo', () => {
   it('puts a tie right towards one the case held already, and Undo gives back the wrong one alone', async () => {
     const wall = await opened();
     answers['post /api/cases/c1/links'] = fixture.scene.links.find((link) => link.id === 'l7');
-    await wall.together('Corrected a tie', async () => {
+    await wall.together('Corrected a tie', async (wall) => {
       await wall.tie({ type: 'part-of', from: 'bn5', to: 'b41', confidence: 2 });
       await wall.untie('l6');
     });
@@ -389,6 +389,13 @@ describe('what is done by hand while an act of several steps runs', () => {
     expect(labels(wall.state.undos)).toEqual(['Tied two cards']);
   });
 
+  it('is told apart by the wall each act is given: none asks its steps of the wall itself', () => {
+    const sources = import.meta.glob(['./*.js', '!./*.test.js', '../../tools/wall/**/*.svelte'], { query: '?raw', import: 'default', eager: true });
+    const asks = Object.entries(sources).flatMap(([file, text]) => text.split('\n').filter((line) => /\bwall\.together\(/.test(line)).map((line) => `${file} ${line.trim()}`));
+    expect(asks.length).toBeGreaterThan(20);
+    expect(asks.filter((line) => !line.includes('(wall) =>'))).toEqual([]);
+  });
+
   it('stops with every act under way when the wall is left, and is saved', async () => {
     const wall = await opened();
     const one = await running(wall, 'Added 2 cards', ['One', 'Two', 'Never'], 'Two');
@@ -422,7 +429,7 @@ describe('leaving a wall', () => {
       return two.answer();
     };
     const said = vi.fn();
-    const adding = wall.together('Added 3 cards', async () => {
+    const adding = wall.together('Added 3 cards', async (wall) => {
       for (const label of ['One', 'Two', 'Three']) {
         const made = await wall.addEntity({ type: 'person', label });
         await wall.edit('Put it here', (spec) => { spec.people.cards[made.id] = { x: 0, y: 0 }; });
@@ -546,7 +553,7 @@ describe('an undo that fails', () => {
 
   it('takes up an act of several steps where it stopped', async () => {
     const wall = await opened();
-    await wall.together('Deleted 2 cards', () => gone(wall));
+    await wall.together('Deleted 2 cards', (wall) => gone(wall));
     await wall.undo();
     await wall.redo();
     let down = true;
@@ -576,7 +583,7 @@ describe('an undo that fails', () => {
 
   it('takes back the rest of an act when the case refuses one part of it', async () => {
     const wall = await opened();
-    await wall.together('Added Ilse Corin', async () => {
+    await wall.together('Added Ilse Corin', async (wall) => {
       const made = await wall.addEntity({ type: 'person', label: 'Ilse Corin' });
       await wall.tie({ type: 'leads', from: made.id, to: 'army' });
     });

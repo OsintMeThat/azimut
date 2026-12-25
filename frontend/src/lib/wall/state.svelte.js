@@ -497,8 +497,7 @@ export function createWall() {
    * of, and asked of the wall itself it is one of its own.
    */
   let asking = null;
-  let ambient = null;
-  const owner = () => { const act = asking ?? ambient; return act && !act.over ? act : null; };
+  const owner = () => (asking && !asking.over ? asking : null);
   function askedBy(act, go) {
     const was = asking;
     asking = act;
@@ -575,19 +574,17 @@ export function createWall() {
    */
   async function together(label, go) {
     const outer = owner();
-    if (outer) return halted(outer) ?? askedBy(null, () => go(outer === asking ? this : inside(outer, this)));
+    if (outer) return halted(outer) ?? askedBy(null, () => go(this));
     const at = here();
     const own = { label, steps: [], over: false, cut: false, stopped: false };
     return fly(own, async () => {
       let value;
       let failed = null;
-      if (!go.length) ambient = own;
       try {
         value = await go(inside(own, this));
       } catch (e) {
         failed = e;
       }
-      if (ambient === own) ambient = null;
       own.over = true;
       const { steps } = own;
       const entry = steps.length ? asOne(label, steps, at) : null;

@@ -749,6 +749,28 @@ describe('find or add', () => {
     expect(uiState.toasts.map((one) => one.message)).toEqual(['Not added: Oren Falk, Tilda Quist.']);
   });
 
+  it('never says a name was not added once it is filed, at whatever moment the wall goes', async () => {
+    held.entities = {};
+    for (let steps = 0; steps < 10; steps += 1) {
+      uiState.toasts = [];
+      let land;
+      const picked = [];
+      app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: (row) => { picked.push(row.label); return new Promise((done) => (land = done)); } } });
+      await settle();
+      const field = document.querySelector('input');
+      field.value = 'Orla Venn';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      press('Enter', {}, field);
+      await settle();
+      expect(picked).toEqual(['Orla Venn']);
+      land();
+      for (let i = 0; i < steps; i += 1) await Promise.resolve();
+      await unmount(app);
+      app = null;
+      expect([steps, uiState.toasts]).toEqual([steps, []]);
+    }
+  });
+
   it('asks nothing more of a wall that is gone, and says the name it was still looking for', async () => {
     uiState.toasts = [];
     const picked = [];
