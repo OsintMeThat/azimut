@@ -1222,6 +1222,79 @@ reduced motion nothing travels and Play goes from change to change.
 the wall, `0` or `F` shows it all. On the bar the arrows turn a day, Page Up and Page Down
 thirty, Home and End its two ends.
 
+### The card, the gaps and the picture
+
+**Picking anything opens its card** on the right (`tools/wall/WallCard.svelte`, its parts in
+`tools/wall/card/`): a person, a unit, a thing, a place, a tie, a statement, or several
+cards at once. It reads at the wall's day and is edited where it is read: each field is
+saved as it is left, one step of Undo. A unit with no known leader or base says so in the
+place where the answer would stand, and the line is the button that gives it.
+
+**A card says what the case knows, not only what the wall shows.** A leader, a base, a home
+or a sighting with no card of its own is named all the same, with its sources, and in People
+a plus beside it puts it on the wall, next to the card it is read from. What has no card
+also decides: when somebody else has taken a unit over since, the line to the first is past,
+the bar of days marks the day, and nothing is drawn, sent or pictured of the second
+(`readFacts` and `readKnown` in `lib/wall/day.js`, `beyond` in the scene). A wall reads
+3,000 things at most, and past that a card says *Not everything is read here* rather than
+that nobody is known.
+
+**A tie opens in place under "How do we know?"**: how sure in one press, since when, why,
+and its sources with their picture, author, day and reliability. Two sources by the same
+hand are counted once and the line says so. What says otherwise stands under them with its
+own sources. *Add a source* cites something of the case or a pasted link; *Something says
+otherwise* files the opposing statement and the contradiction. A source opens where it
+lives: a proof in Geo Proof, a video in the viewer, a post on its card.
+
+**Nobody is asked whether a tie is dated.** The case keeps a tie as a relation, which
+carries no date and no source, or as a statement, which carries both. The card shows one
+form for both, and the first date or source files the statement in the relation's place
+(`lib/wall/cardActs.js`).
+
+**No day is filled in on Today.** On a past day the forms open on the day read. On Today the
+field is empty, with one press per likely day under it: the source's own, and *By today,
+start not known*. *Since*, *Until* and *Some time in* say what is known, and the sentence
+that will be read stands under the field. An hour somebody was seen is read on the clock of
+the place.
+
+**A place always asks what it is to them**: *Lives there*, *Works there* or *Seen there* for
+a person, *Based there*, *Has a site there* or *Seen there* for a unit. Seen there takes its
+day and says nothing of where they live. *No known home* and *No known base* are answers
+too, from a day. *Seen* lists the sightings, the last first, with the proofs that show them
+at a place and a day read in and filed nowhere.
+
+**A second answer asks which it is**: *It changed* ends the first one the day before, *A
+source says otherwise* keeps both over the same days. A loss of the same model within a week
+of one already counted asks *Already counted?*, and the same one only gains a source.
+
+**Gaps** (`lib/wall/gaps.js`) lists in short sentences what disagrees, two sightings too far
+apart for the time between them, somebody unknown, a unit with no known leader or base, a
+count nobody dated and what has no source. Each opens the card it is about. It is a count of
+questions and never a score, and it waits while a hand moves through the days. It reads what
+the case knows, like the cards.
+
+**Two sightings too far apart** stand side by side with their sources: *Twelve minutes and
+36 km apart*, whether the places are on the wall or not, and *Put both places on the wall*
+adds them. *This one holds* rates the other down and files the contradiction, *Cannot tell
+yet* leaves both and stops asking. Nothing says it is impossible.
+
+**Picture** (`tools/wall/WallPicture.svelte`) writes the reading open as PNG, SVG or PDF,
+copies it or puts it in a note: all of it or what is on screen, light or dark, with the
+title, the day read, a legend of what is drawn and the Azimut mark. A theory keeps where it
+stands, one dropped struck through. *Names of people* and *Faces* are hidden in the file
+itself: a bar in place of the name wherever it is written, ties and notes included, and the
+photo blurred before it is written. The file's name says the view, the day and what is
+hidden, so that a page to publish never writes over the one that is kept.
+
+**Geo Proof says who or what is seen** (`tools/proof/ProofSeen.svelte`), under the date in
+the Proof tab. A person or a unit is a name. A vehicle or a model also takes whose it is,
+how many and in what state, and is filed as a statement dated by the proof and citing it,
+which counts it in the unit's losses. It works before the first save, follows Undo, and a
+new date on the proof says how many statements it moves before the save. The case stays the
+truth: what is taken off in Details is gone from the list, and a statement filed elsewhere
+is listed and never rewritten. Details and the card list the proofs somebody is **Shown
+in**, with thumbnails.
+
 ### Sending a wall and bringing one in
 
 **Send** lists what the file holds and what is kept back, read from the very bytes that will
@@ -1231,7 +1304,9 @@ and *People and ties* are tables, shown as they will be written; GEDCOM and Foll
 sit under *For other programs*, each saying what it loses. Under *Keep to yourself*, phones,
 plates and accounts, homes, private notes and the birth dates of the living stay unless let
 out, since a file that has left cannot be called back, and so does any quote, name or photo
-found to give one away; the names of the sources are the one switch that starts off.
+found to give one away; the names of the sources are the one switch that starts off. In
+*Units*, a cell whose newer answer names something that is not in the file stays blank, and
+*Left out* counts those answers.
 
 **Bring in** compares a file with the case before any of it enters. A table first has its
 columns said. Then, in order: *Is it the same?*, a doubtful match with its reason, answered
