@@ -71,10 +71,12 @@ it('puts what waits in words, on the unit it is about', () => {
     { states: 'led-by', about: 'b41', joins: 'radko', when: '2026-03-01', status: 'suggested' },
     { states: 'equipped-with', about: 'n1', joins: 'b12', count: 3, condition: 'destroyed', status: 'suggested' },
     { states: 'part-of', about: 'n1', joins: null, status: 'suggested' },
+    { states: 'led-by', about: 'army', joins: null, at: 'radko', status: 'suggested' }, // where it was said is not who leads
   ], { people });
   scene.links.push({ id: 'offer', type: 'leads', from: 'oren', to: 'b12', status: 'suggested' });
   const waiting = proposalsOf(readFacts(scene));
   expect(waiting.get('b41').map((one) => one.text)).toEqual(['Led by Radko Vescar, since 1 Mar 2026']);
   expect(waiting.get('n1').map((one) => one.text)).toEqual(['3 × 12th Brigade destroyed', 'Under nobody']);
+  expect(waiting.get('army')).toMatchObject([{ target: null, text: 'No known leader' }]);
   expect(waiting.get('b12')).toMatchObject([{ kind: 'link', id: 'offer', text: 'Led by Oren Falk' }]);
 });

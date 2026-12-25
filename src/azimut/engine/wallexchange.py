@@ -414,7 +414,7 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
             dated = {}  # as is the day of a first name
             parcel.left["birth dates of the living"] += 1
         parcel.add_statement(
-            one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
+            one["states"], one["about"], wallscene.other_end(one["states"], one["joins"], one["at"]), ident=one["id"],
             cites=[names[ident] for ident in cites if ident in names], contradicts=[ident for ident in one["contradicts"] if ident in told],
             **{key: own.get(key) for key in ("count", "condition", "confidence")}, **dated,
             value=home.words(own.get("value"), cites), **words,
@@ -453,7 +453,7 @@ def _leaving(parcel: Parcel, shown: Mapping[str, Any], home: Withheld, going: Co
     for one in shown["statements"]:
         if one["status"] != "confirmed":
             parcel.left["suggestions nobody kept yet"] += 1
-        elif all(end in going for end in (one["about"], one["joins"], one["at"]) if end):
+        elif all(end in going for end in (one["about"], wallscene.other_end(one["states"], one["joins"], one["at"])) if end):
             if one["id"] in home.homes.ties:
                 parcel.left["homes"] += 1
             else:
@@ -480,8 +480,8 @@ def _named(parcel: Parcel, sources: Mapping[str, Mapping[str, Any]], keep: Keep,
 
 
 def _ends(one: Mapping[str, Any], things: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
-    """A statement's ends as `statements.sentence` reads them."""
-    return {key: [things[one[key]]] for key in ("about", "joins", "at") if one[key]}
+    """A statement's ends as `statements.sentence` reads them. Where it happened may have no card."""
+    return {key: [things[one[key]]] for key in ("about", "joins", "at") if one[key] in things}
 
 
 def _picture(case: Case, rel: str | None) -> bytes | None:

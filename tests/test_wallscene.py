@@ -384,6 +384,42 @@ def test_who_else_is_at_a_place_is_asked_only_of_a_place_put_on_the_wall(world):
     assert beyond(world.scene(members=["Sarne"], roots=["Army"]))[0] == {"Other"}
 
 
+@pytest.mark.parametrize("members", [(), ("The church",)])
+def test_a_tie_is_on_the_wall_with_its_two_ends_wherever_it_happened(world, members):
+    """A wedding names where it was, and a birth too: neither is a card the tie waits for."""
+    world.add("person", "Radko", "Mila", "Ivo")
+    world.add("place", "The church", "The ward")
+    world.add("bookmark", "Register")
+    world.say("wed", "partner-of", "Radko", joins="Mila", at="The church", value="married", when="1955-04-30", cites=["Register"])
+    world.say("born", "parent-of", "Mila", joins="Ivo", at="The ward", when="1957-02-11")
+    scene = world.scene(members=members, family=["Radko"])
+    assert world.names(scene) == {"Radko", "Mila", "Ivo", *members}
+    said = {row["label"]: row for row in scene["statements"]}
+    assert set(said) == {"wed", "born"} and beyond(scene) == (set(), set(), set())
+    # the place is still said, so that a statement written again keeps it
+    assert (said["wed"]["joins"], said["wed"]["at"]) == (world.ids["Mila"], world.ids["The church"])
+    assert {row["label"] for row in scene["sources"].values()} == {"Register"}
+    # nor is anybody tied to it by that
+    assert scene["outside"] == {} and [row["label"] for row in wallscene.around(world.case, world.ids["Radko"])["items"]] == ["Mila"]
+    assert wallscene.around(world.case, world.ids["The church"])["items"] == []
+
+
+def test_a_tie_waits_for_its_other_end_and_for_a_place_only_when_that_is_it(world):
+    world.add("person", "Radko", "Mila")
+    world.add("organization", "12th")
+    world.add("place", "The church", "Sarne")
+    world.say("wed", "partner-of", "Radko", joins="Mila", at="The church", when="1955-04-30")
+    world.say("seen", "seen-at", "Radko", at="Sarne", when="1955-05-02")
+    world.say("nobody leads it", "led-by", "12th", at="The church", when="1955-06-01")
+    scene = world.scene(members=["Radko", "12th"])
+    assert [row["label"] for row in scene["statements"]] == ["nobody leads it"]
+    names, _, said = beyond(scene)
+    assert said == {"wed", "seen"} and names == {"Mila", "Sarne"}
+    assert scene["outside"] == {world.ids["Radko"]: 2}
+    # a place on the wall does not bring in the couple that was married there
+    assert beyond(world.scene(members=["The church"])) == (set(), set(), set())
+
+
 def test_the_bound_is_one_for_what_is_on_the_wall_and_off_it(world):
     world.add("organization", "12th")
     world.add("person", *(f"soldier {n}" for n in range(6)), "Radko")

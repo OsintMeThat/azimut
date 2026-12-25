@@ -9,6 +9,8 @@ them, and the sources those statements rest on. The browser works out any day fr
 
 A statement is a Claim whose `states` names a tie: `about` one thing, `joins` or `at` the
 other end, or a `value`. One that says there is no other end is an answer too, and is kept.
+A tie between two people may also say `at` which place it happened: that is no end of it, so it
+is given with its couple, and its `at` may name a place the answer does not hold.
 
 **What it reads is bounded by the wall, not by the case.** Each level of a tree is a few reads
 over the whole level, never one per unit, and nothing walks the entities the wall is not about.
@@ -32,7 +34,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ..workspace import CaseError
 from . import graph
@@ -63,6 +65,7 @@ _HEAVY = ("footprint", "_retained_fields")
 RULED_OUT = link_engine.REFUTED
 
 Ties = dict[str, list[dict[str, Any]]]
+_End = TypeVar("_End")
 
 
 def drawn_types() -> list[str]:
@@ -465,8 +468,8 @@ def around(case: Case, entity_id: str, *, limit: int = MAX_AROUND) -> dict[str, 
     others = {other for link in reader.level([ident], drawn_types()) if status_of(link) == "confirmed" and counts(link)
               for other in (link["from"], link["to"])}
     for said in reader.stated(ident):
-        if _holds(said):
-            others.update(ends_of(said))
+        if _holds(said) and ident in (ends := ends_of(said)):
+            others.update(ends)
     others.discard(ident)
     rows = sorted(case.entities_by_ids(list(others)), key=lambda row: (str(row["label"]).casefold(), row["id"]))
     shown = rows[:limit]
@@ -478,9 +481,16 @@ def around(case: Case, entity_id: str, *, limit: int = MAX_AROUND) -> dict[str, 
             "truncated": len(rows) > limit}
 
 
+def other_end(states: Any, joins: _End, at: _End) -> _End:
+    """Which of the two holds a statement's other end. A place is one only of a tie to a place: of
+    a wedding it says where it was, and the couple is on the wall whether that place is or not."""
+    entry = statement_engine.statement_type(states)
+    return at if entry is not None and entry.target == AT else joins
+
+
 def ends_of(said: Said) -> tuple[str, ...]:
     """What a statement is about, and its other end when it names one."""
-    return (*said.about[:1], *said.joins[:1], *said.at[:1])
+    return (*said.about[:1], *other_end(said.states, said.joins, said.at)[:1])
 
 
 def _holds(said: Said) -> bool:

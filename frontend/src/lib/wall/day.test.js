@@ -174,6 +174,15 @@ describe('what a day needs beside the ties', () => {
   it('knows where every kind of statement keeps its other end', () => {
     expect(Object.values(STATES).every((rule) => ['joins', 'at', 'value'].includes(rule.target))).toBe(true);
   });
+
+  it('dates a wedding by its couple, its place on the wall or not', () => {
+    const entities = Object.fromEntries(['anton', 'lena'].map((id) => [id, { id, label: id }]));
+    const wed = { id: 'wed', states: 'partner-of', about: 'anton', joins: 'lena', at: 'chapel', value: 'married', when: { raw: '1955-04-30', start: '1955-04-30', end: null } };
+    const read = readFacts({ entities, links: [], statements: [wed] });
+    for (const [one, other] of [['anton', 'lena'], ['lena', 'anton']]) expect(heldAll(read, 'partner-of', one, dayOf('1960-01-01'))).toMatchObject([{ target: other, since: dayOf('1955-04-30') }]);
+    expect(placesAt(read, 'anton', dayOf('1960-01-01'))).toEqual([]);
+    expect(turnsOf(read)).toMatchObject([{ statement: 'wed', subject: 'anton', target: 'lena' }]);
+  });
 });
 
 describe('what the case says of a thing with others that have no card', () => {

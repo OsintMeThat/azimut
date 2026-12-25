@@ -5,7 +5,7 @@
  * not say is left out rather than filled in: no leader stated is not "no leader".
  */
 import { endOf, endWords, many, whenText } from './cardFacts.js';
-import { heldAt, nameAt } from './day.js';
+import { heldAt, nameAt, STATES } from './day.js';
 import { readEchelon } from './echelon.js';
 import { disputedAt, isNews, strengthAt } from './orbatTree.js';
 import { armLabel, unitKind } from './symbols.js';
@@ -120,7 +120,7 @@ export function proposalsOf(facts) {
   }
   for (const claim of facts.waiting.statements) {
     if (!claim.about || !PROPOSED.has(claim.states)) continue;
-    add(claim.about, { kind: 'statement', id: claim.id, states: claim.states, target: claim.joins ?? claim.at ?? null, value: claim.value ?? null, when: claim.when, count: claim.count, condition: claim.condition });
+    add(claim.about, { kind: 'statement', id: claim.id, states: claim.states, target: (STATES[claim.states].target === 'at' ? claim.at : claim.joins) ?? null, value: claim.value ?? null, when: claim.when, count: claim.count, condition: claim.condition });
   }
   return out;
 }

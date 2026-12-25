@@ -240,6 +240,55 @@ def test_what_has_no_card_on_the_wall_never_leaves_with_it(crossed, format_):
         assert kept not in text, kept
 
 
+@pytest.fixture
+def wedded(north):
+    """A couple and their child, each told with where it was: a chapel with no card, and somebody's home."""
+    for name, born in (("Anton Reck", "1931"), ("Lena Reck", "1933"), ("Pavel Reck", "1957")):
+        north.add("person", name, born=born)
+    north.add("place", "Quarry chapel", lat=48.4, lon=11.2)
+    north.add("place", "3 Orchard Lane", kind="home", lat=48.5, lon=11.3)
+    north.say("partner-of", "Anton Reck", joins="Lena Reck", at="Quarry chapel", value="married", when="1955-04-30", cites=["The parade, filmed"])
+    north.tie("Anton Reck", "parent-of", "Pavel Reck")
+    north.say("parent-of", "Lena Reck", joins="Pavel Reck", at="3 Orchard Lane")
+    north.say("led-by", "41st Brigade", at="Quarry chapel", when="1955-06-01")
+    return north
+
+
+def _family_wall(desk: Desk, *more: str) -> str:
+    cards = {desk.ids[one]: {"x": 0, "y": 0} for one in ("41st Brigade", *more)}
+    return desk.wall("The Recks", {"view": "family", "people": {"cards": cards}, "family": {"roots": [desk.ids["Anton Reck"]]}})
+
+
+@pytest.mark.parametrize("on_it", [(), ("Quarry chapel", "3 Orchard Lane")])
+def test_a_wedding_leaves_with_its_couple_wherever_it_was(wedded, south, on_it):
+    data = wedded.send(_family_wall(wedded, *on_it))
+    parcel = wallexchange_file.read(data)
+    name = {ident: thing["label"] for ident, thing in parcel.things.items()}
+    assert {(one["states"], name[one["about"]], name.get(one["joins"]), one["when"]) for one in parcel.statements} == {
+        ("partner-of", "Anton Reck", "Lena Reck", "1955-04-30"), ("parent-of", "Lena Reck", "Pavel Reck", None),
+        ("led-by", "41st Brigade", None, "1955-06-01"),  # nobody known: the chapel is not who leads it
+    }
+    assert [source["label"] for source in parcel.sources.values()] == ["The parade, filmed"]
+    # the home stays, on the wall or not, and a place with no card is not named
+    told = _words(data)
+    assert "orchard" not in told and ("chapel" in told) == bool(on_it)
+    plan = south.plan(data)
+    south.bring(data, plan)
+    theirs = {row["label"]: row["id"] for row in south.case.list_entities()}
+    (wed,) = (one for one in south.scene(family=[theirs["Anton Reck"]])["statements"] if one["states"] == "partner-of")
+    assert (wed["joins"], wed["when"]["raw"]) == (theirs["Lena Reck"], "1955-04-30")
+
+
+@pytest.mark.parametrize("version", ["5.5.1", "7.0"])
+@pytest.mark.parametrize("on_it", [(), ("Quarry chapel", "3 Orchard Lane")])
+def test_a_family_file_dates_a_wedding_wherever_it_was(wedded, version, on_it):
+    told = wedded.send(_family_wall(wedded, *on_it), format="gedcom", version=version).decode("utf-8-sig").splitlines()
+    wed = told.index("1 MARR")
+    assert told[wed + 1] == "2 DATE 30 APR 1955" and told[wed + 2].startswith("2 SOUR @S")
+    # one family, the child in it
+    assert sum(row.endswith(" FAM") for row in told) == 1 and sum(row.startswith("1 CHIL") for row in told) == 1
+
+
 def test_a_table_read_as_it_stands_does_not_give_back_who_was_replaced(crossed):
     body = {"format": "units"}
     told = crossed.post(f"walls/{crossed.crossed}/send/preview", body)

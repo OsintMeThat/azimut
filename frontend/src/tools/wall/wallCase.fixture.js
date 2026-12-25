@@ -42,7 +42,7 @@ function sceneOf({ members }) {
     return [own, far];
   };
   const [ties, farTies] = split(links, (link) => [link.from, link.to]);
-  const [said, farSaid] = split(statements, (claim) => [claim.about, claim.joins, claim.at]);
+  const [said, farSaid] = split(statements, (claim) => [claim.about, claim.joins ?? claim.at]);
   return { entities: on, links: ties, statements: said, sources: {}, outside: {}, truncated, beyond: { entities: off, links: farTies, statements: farSaid, sources } };
 }
 const answer = async (method, path, body) => {
