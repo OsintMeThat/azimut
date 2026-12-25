@@ -20,7 +20,7 @@ in `frontend/src/lib/workspaces.js` and appear as tabs, never as new rail entrie
 | Workspace | Tools today | Future tools land here |
 |---|---|---|
 | **Home** (the mark) | Overview | |
-| **Case** (rail, under the stages) | Timeline, Board, Graph, Sheet | v5: Orchestrator |
+| **Case** (rail, under the stages) | Timeline, Board, Graph, Wall, Sheet | v5: Orchestrator |
 | **Sources** | Media Library, Files, Reverse Search | Channel Monitor, Evidence Locker |
 | **Examine** | Inspect, Collage | Edit Provenance, OCR, Image Compare, Hints, Sky Clock, audio |
 | **Map** | Satellite, Compare, Detect, Horizon, Landmarks, Coords & Sky | Event layers, Ground Imagery, OSM Query, Map Board |
@@ -1113,6 +1113,150 @@ single root to expand from. Expansion is the drill-down.
 - **Full screen** gives the drawing every row the browser chrome was holding, which is
   what a case of a few hundred nodes is read at. The toolbar comes with it, so the
   picture can still be steered, and Esc gives the window back. As in the Timeline.
+
+## Wall
+
+The case's people and forces on one canvas, read three ways at one day. **People** is a free
+wall of cards tied to each other, **Order of battle** the units under their commands, **Family
+tree** parents and couples. A case keeps as many walls as wanted: what a card or a tie says is
+the case's and shows on all of them, where it lies, what is framed and what is folded is that
+wall's own (`lib/wall/spec.js`).
+
+- **It opens on ways to start, each in one press.** A case that already holds somebody offers
+  itself first: its people and units laid out by their ties, with the places, accounts and
+  vehicles tied to them. The others start empty, and an empty wall is one field asking who it is
+  about.
+- **One field finds and adds.** What is on the wall comes first, then what the case holds, then a
+  new card of the kind the words look like (a handle, a plate, coordinates), with the other kinds
+  one press away. Enter takes the first row and leaves the field ready for the next name; with
+  nothing typed it takes nothing. Several lines pasted are several cards. *Somebody unknown* is a
+  person seen and not named yet, drawn with a question mark until the card is renamed.
+- **A tie is pulled out of a card's dot** onto another, or onto the ground, which asks who stands
+  there. The words come from what the case can say of the two, never a verb's slug, and one's own
+  are read for a verb first ("works for" is *is a member of*). Between a thing and a place it asks
+  which it is: *lives there*, *works there*, *based there*, *kept there*, or *seen there*, which
+  needs its day because it says nothing of the day after. Words that no verb takes stay a line of
+  this wall, and say so.
+- **A tie is undated unless it has to be dated.** It asks for a day when the case already dates one
+  like it, with *By today, start not known* for when nobody knows. The day the wall is read at is
+  proposed only when that is not today.
+- **The line says how sure it is**: thick, thin, dashed, or struck when ruled out, and dotted for a
+  sighting. What ended before the day is drawn faint with its years, the last of each kind between
+  two cards, unless it holds again. Proposals wait dashed with Keep and Drop. A line that would run
+  under somebody else's card goes round it where there is room.
+- **Taking a card off never deletes anybody.** The card, the button and the message all say it
+  stays in the case; the "+4" on what is left brings it back. A tie can be left out of one wall the
+  same way, and the Show menu counts those left out and draws them again.
+- **Notes and theories are the wall's own.** A theory counts what is drawn for it and against it,
+  says when nothing speaks against it yet, and is open, the likeliest so far, or dropped, which
+  strikes it and keeps it.
+- **Way to…** lights the shortest way between two cards, the surest of those as short, and names
+  its weakest tie, which is what the whole of it is worth. While another card is asked for, the
+  panel steps aside, for it may cover that card.
+- **Two cards of one kind can be one.** *Is the same person* opens the merge the Details use, keeps
+  the one with a name and is one step of Undo; *may be the same person* files a possible tie whose
+  card can make them one later.
+- **Lay out moves what the app placed, never what a hand did**, unless those are picked or it is
+  asked for them all. Tied cards stand close, the long side lies flat, and what has nothing to do
+  with the rest is set beside it.
+- **The day is said over the wall whenever it is not today**, on the three readings, with one press
+  back.
+- **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
+  it says so and can be kept as a new one. Undo covers the facts and the layout alike.
+- A card has its size before it is drawn, so only what is on screen is drawn and nothing is
+  measured. Names, lines and rings are drawn larger the further off they are seen, in steps.
+
+### Order of battle, family tree and the bar of days
+
+**The order of battle is read off the case, never drawn.** The wall says which forces to
+show, on whose side, in what order and what is folded; who stands under whom on the day read
+comes from the case. Each force has a zone with its crest, its name that day and its sum,
+and its side is the wall's own (Friendly, Hostile, Neutral, Unknown). A unit's card holds
+its symbol, its name that day, its leader and rank, what was seen and lost with a bar of
+what is left, and its base at the Everything level. A symbol says the side by its frame and
+its colour, the kind by its mark and the size by the sign over it (`lib/wall/symbols.js`);
+an organization with no size or kind, a company or an association, keeps its crest instead.
+Not confirmed is dashed, gone is struck through with what became of it, disputed carries a
+`!` whose title says who says otherwise, and what changed in the last month a small blue
+dot.
+
+**Big units stand in a row, the others are listed under them.** Brigades and above go side
+by side and wrap; battalions and companies go one below the other, in columns when the list
+is long. A zone and each command keep the room of their fullest day, so a day moves what
+changed and nothing beside.
+
+**Nothing folds while it all fits** at a readable size. When it does not, the smallest and
+calmest levels fold first: few losses, nothing new, nothing disputed. What a hand opened or
+folded stays so and is saved with the wall. A folded unit keeps in sight how many it holds,
+what they lost, and a dot when something inside is new or disputed. A search, a gap or a day
+that changes something inside opens the branch for a look, without touching what was saved.
+Unfold all and Fold all are in the bar.
+
+**One press adds a unit** over, beside or under a card, by the `+` at its edges or its menu.
+Enter files the typed name, its size and kind read off it and shown first, and the box stays
+open for the next. One that stands elsewhere is moved instead, and a move asks since when.
+
+**A card dragged onto another command** says where it would land while it is held, then asks
+since when. The day is filled in only on a wall read on a past day; on today the likely days
+are one press away. "It was never under 3rd Brigade" corrects the tie with no date. Between
+two cards the drop only changes the order, which is the wall's own. "Move under…" in the
+menu does the same without a mouse.
+
+**The family tree** puts partners side by side and their children under them, somebody with
+two partners between the two, so half brothers and sisters read at a glance. It starts from
+whoever was picked and follows every parent, child and partner. A couple carries its years,
+faint once it is over; "Past ties" leaves those out. A parent nobody knows is a `?` that
+adds one, and a brother or a sister known only by the words of a tie stands beside the other
+under "Parents unknown", with nothing created. It folds by the same rule, from the youngest.
+
+**The bar of days** is at the foot of the three readings, and only once something is dated.
+Each change is a mark, red for a loss or a death; its right end is today. Dragged, played,
+typed or stepped with the arrows beside it, it names in words what changed that day, each
+name a press from its statement. A change the case only knows to a month or a year is said
+so ("2012", "after Mar 2026"), never as a first of January. Nothing is written while the
+hand is on it. Cards walk to their new place, and what changed is ringed for a moment; under
+reduced motion nothing travels and Play goes from change to change.
+
+**From the keyboard:** the arrows go from card to card, Space folds, Delete takes a unit off
+the wall, `0` or `F` shows it all. On the bar the arrows turn a day, Page Up and Page Down
+thirty, Home and End its two ends.
+
+### Sending a wall and bringing one in
+
+**Send** lists what the file holds and what is kept back, read from the very bytes that will
+be written and again at each change, and writes it where analysis views are exported:
+nothing is sent. An *Azimut wall* carries ties, dates, sources, pictures and layout; *Units*
+and *People and ties* are tables, shown as they will be written; GEDCOM and FollowTheMoney
+sit under *For other programs*, each saying what it loses. Under *Keep to yourself*, phones,
+plates and accounts, homes, private notes and the birth dates of the living stay unless let
+out, since a file that has left cannot be called back, and so does any quote, name or photo
+found to give one away; the names of the sources are the one switch that starts off.
+
+**Bring in** compares a file with the case before any of it enters. A table first has its
+columns said. Then, in order: *Is it the same?*, a doubtful match with its reason, answered
+in one press or by finding the right one; *They disagree*, yours beside theirs with date,
+certainty and source, or both kept as two statements that contradict each other (a birth
+keeps one, the other goes in the note); what is new, ticked; what the case has and the file
+completes; what it already holds, folded. Nothing can be brought in while a line is to be
+decided. It lands on this wall, beside what is there, or on a new one, everything citing the
+sender as its source, and one Undo takes all of it back.
+
+### The same ties in the other tabs
+
+**A dated tie is stated once and read everywhere.** The claim form's *Date a tie or a name*
+opens one menu of what a claim may state, *lives at*, *works at* and *was seen at* among
+them, then asks for the other end, the tie's own words where it takes some, and *It stopped
+that day*. Left empty, the sentence writes itself and follows a corrected name; a typed one
+stays as typed, until it is emptied.
+
+Details shows the tie under **States**, with *Change*, a cross and *Untie*. On the Graph the
+claims of one pair are one line between the two, never extra nodes: its panel lists each
+with its day, never cut, and *Show the N statements* draws them. That line has no *Remove*,
+because it is changed on its claims. The Timeline names the other end under the words that
+join them, *IS PART OF*, *LIVES AT*, and a frozen view keeps them.
+
+Undated, the same tie is a relation: the picker and Connections ask which kind of place it
+is (*Base*, *Home*, *Work*, *Site*), or take a few words, up to 200 characters.
 
 ## Case sidebar
 

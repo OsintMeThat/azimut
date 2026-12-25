@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from . import graph
 from . import statements as statement_engine
 from . import links as link_engine
+from .echelon import fold
 from .temporal import TemporalError, parse_temporal
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ MAX_ASKED = 5000
 #: How many of the things tied to one entity are named at once.
 MAX_AROUND = 200
 
-PART_OF, MEMBER_OF = link_engine.PART_OF, link_engine.MEMBER_OF
+PART_OF, MEMBER_OF, ASSOCIATED_WITH = link_engine.PART_OF, link_engine.MEMBER_OF, link_engine.ASSOCIATED_WITH
 LEADS, BASED_AT, PARENT_OF, PARTNER_OF = "leads", "based-at", "parent-of", "partner-of"
 #: What a claim says it of, and the other end of what it says.
 ABOUT, JOINS, AT = link_engine.ABOUT, "joins", link_engine.AT
@@ -191,13 +192,34 @@ def _below(reader: Reader, unit: str, ties: Ties) -> Iterable[str]:
 
 
 def _kin(reader: Reader, person: str, ties: Ties) -> Iterable[str]:
-    """The parents, children and partners of one person, by a tie or a statement."""
+    """The parents, children and partners of one person, by a tie or a statement, and the
+    brothers and sisters a tie's own words name."""
     for link in ties.get(person, ()):
-        if link["type"] in (PARENT_OF, PARTNER_OF) and counts(link):
+        if (link["type"] in (PARENT_OF, PARTNER_OF) or _sibling(link["type"], link.get("nature"))) and counts(link):
             yield link["to"] if link["from"] == person else link["from"]
     for said in reader.stated(person):
-        if said.states in (PARENT_OF, PARTNER_OF):
+        if said.states in (PARENT_OF, PARTNER_OF) or _sibling(said.states, said.attrs.get("value")):
             yield from (one for one in [*said.about[:1], *said.joins[:1]] if one != person)
+
+
+#: What a tie's own words call a brother or a sister (`lib/wall/familyTree.js` holds the same).
+SIBLINGS = frozenset("""
+  brother brothers sister sisters sibling siblings twin twins halfbrother halfsister
+  frere freres soeur soeurs jumeau jumelle jumeaux demifrere demisoeur hermano hermana hermanos hermanas gemelo gemela
+  bruder schwester geschwister zwilling halbbruder halbschwester fratello sorella fratelli gemello gemella irmao irma irmaos
+  brat siostra broer zus tweeling брат сестра братья сестры близнец сводный брати близнюк اخ اخت شقيق شقيقه توام אח אחות
+""".split())
+_BY_MARRIAGE = re.compile(r"in[- ]law|beau|belle|cunad|schwag|schwieger|cognat|cunhad|step|stief")
+
+
+def sibling_words(words: Any) -> bool:
+    """Whether a tie's words say brother or sister, a half one included and one by marriage not."""
+    said = re.sub(r"(half|demi)[- ]", r"\1", fold(words).replace("œ", "oe"))
+    return not _BY_MARRIAGE.search(said) and not SIBLINGS.isdisjoint(said.split())
+
+
+def _sibling(tie: str, words: Any) -> bool:
+    return tie == ASSOCIATED_WITH and bool(words) and sibling_words(words)
 
 
 Step = Callable[[Reader, str, Ties], Iterable[str]]
@@ -237,7 +259,7 @@ def sizes(case: Case, walls: dict[str, dict[str, list[str]]]) -> dict[str, dict[
     """How many units and relatives each wall draws, for the list: one walk for all of them."""
     out = {name: {"units": 0, "family": 0} for name in walls}
     kinds: tuple[tuple[str, str, list[str], Step], ...] = (
-        ("units", "organization", [PART_OF], _below), ("family", "person", [PARENT_OF, PARTNER_OF], _kin))
+        ("units", "organization", [PART_OF], _below), ("family", "person", [PARENT_OF, PARTNER_OF, ASSOCIATED_WITH], _kin))
     for key, type_, types, step in kinds:
         wanted = list(dict.fromkeys(ident for asked in walls.values() for ident in asked[key]))
         if not wanted:

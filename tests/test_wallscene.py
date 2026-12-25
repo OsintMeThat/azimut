@@ -192,6 +192,29 @@ def test_a_family_is_everyone_reached_by_a_parent_or_a_partner(world):
     assert world.scene(family=["Ana"])["outside"] == {world.ids["Dan"]: 1}
 
 
+def test_a_brother_known_by_the_words_of_a_tie_is_family_too(world):
+    world.add("person", "Ana", "Bor", "Cila", "Dan", "Eva")
+    world.tie("Ana", "associated-with", "Bor", nature="sister of")
+    world.say("said", "associated-with", "Cila", joins="Bor", value="half-brother of")
+    world.tie("Ana", "associated-with", "Dan", nature="brother-in-law of")
+    world.tie("Ana", "associated-with", "Eva", nature="brother of", confidence=-1)
+    for start in ("Ana", "Cila"):
+        assert world.names(world.scene(family=[start])) == {"Ana", "Bor", "Cila"}
+    assert wallscene.sizes(world.case, {"kin": {"units": [], "family": [world.ids["Ana"]]}})["kin"]["family"] == 3
+
+
+def test_a_brother_is_told_by_the_same_words_as_in_the_browser():
+    source = (FRONT / "familyTree.js").read_text(encoding="utf-8")
+    listed = re.search(r"const SIBLINGS = new Set\(`(.*?)`", source, re.S)
+    marriage = re.search(r"const BY_MARRIAGE = /(.*?)/;", source)
+    assert listed and set(listed.group(1).split()) == wallscene.SIBLINGS
+    assert marriage and marriage.group(1) == wallscene._BY_MARRIAGE.pattern
+    for words in ("brother of", "Half-sister of", "frère de", "sœur", "hermana de", "брат", "twin of"):
+        assert wallscene.sibling_words(words), words
+    for words in ("brother-in-law of", "beau-frère de", "cousin of", "accountant", "", None):
+        assert not wallscene.sibling_words(words), words
+
+
 def test_a_parent_stated_by_a_source_is_family_too(world):
     world.add("person", "Ana", "Bor", "Cila")
     world.say("mother", "parent-of", "Ana", joins="Bor")
