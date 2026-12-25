@@ -408,6 +408,29 @@ describe('case request ownership', () => {
     expect(state.caseState.loading).toBe(false);
   });
 
+  it('keeps the stamp its tools read the case with, and says when another save came into it', async () => {
+    const { heldStamp } = await import('./caseStamp.js');
+    const { onEvent } = await import('./events.js');
+    const heard = [];
+    onEvent('replaced', (event) => heard.push(event));
+    api.get.mockResolvedValue({ id: 'case-a', name: 'Case A', stamp: '' });
+    await state.openCase('case-a');
+    await state.reloadCase();
+    expect(heard).toEqual([]);
+
+    api.get.mockResolvedValue({ id: 'case-a', name: 'Case A, joined', stamp: 's1' });
+    await state.reloadCase();
+    expect(state.caseState.current.name).toBe('Case A, joined');
+    expect(heard).toEqual([{ type: 'replaced', case_id: 'case-a', stamp: 'none' }]);
+    expect(heldStamp('case-a')).toBe('none'); // the tools still hold what they read
+
+    await state.openCase('case-a');
+    expect(heldStamp('case-a')).toBe('s1');
+    api.get.mockResolvedValue({ id: 'case-a', name: 'Case A', stamp: 's2' });
+    await state.reopenCase();
+    expect(heldStamp('case-a')).toBe('s2');
+  });
+
   it('drops every handoff meant for the case being left behind', async () => {
     // Switching cases and closing one share this list. Written out twice they
     // drifted, and an `openProof` queued in case A was spent against case B.

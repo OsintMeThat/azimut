@@ -21,18 +21,18 @@ vi.mock('./savesApi.js', async () => {
   };
 });
 vi.mock('./api.js', () => ({ api: { get: answer('run') } }));
-const unsaved = vi.fn(() => false);
-vi.mock('./backButton.js', () => ({ anyUnsaved: unsaved }));
 const askBeforeReplacing = vi.fn(async () => true);
 const reopenCase = vi.fn(async () => true);
-const reloadCase = vi.fn(async () => {});
 const toast = vi.fn();
 const openCase = vi.fn(async () => true);
 const refreshCaseList = vi.fn(async () => {});
-vi.mock('./state.svelte.js', () => ({ askBeforeReplacing, openCase, refreshCaseList, reopenCase, reloadCase, toast }));
+vi.mock('./state.svelte.js', () => ({ askBeforeReplacing, openCase, refreshCaseList, reopenCase, toast }));
+const notes = { flushNotes: vi.fn(async () => {}), letNotesGo: vi.fn(() => []) };
+vi.mock('./notes/noteDoc.svelte.js', () => notes);
 vi.mock('./trash.js', () => ({ formatSize: (bytes) => `${bytes} B` }));
 
 const { dispatch } = await import('./events.js');
+const { heldStamp, holdStamp } = await import('./caseStamp.js');
 const {
   CHANGED_MS, FRONT_MS, GATHER_MS, QUIET_MS, WROTE_MS, closeJoin, getIt, joined, openJoin, openOlder, refreshSaves, saveNow, saves, showSavesOf,
   stopRun, watchSaves,
@@ -50,9 +50,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
   showSavesOf(null);
   calls.length = 0;
-  for (const mock of [askBeforeReplacing, reopenCase, reloadCase, toast, unsaved]) mock.mockClear();
+  for (const mock of [askBeforeReplacing, reopenCase, toast, notes.flushNotes, notes.letNotesGo]) mock.mockClear();
+  holdStamp('c1', '');
   askBeforeReplacing.mockResolvedValue(true);
-  unsaved.mockReturnValue(false);
   Object.assign(answers, { read: DUE, look: IDLE, save: running(), run: done(), cancel: running(), get: running({ kind: 'get' }) });
   stop = watchSaves();
 });
@@ -324,25 +324,45 @@ describe('somebody else’s save', () => {
     expect(reopenCase).not.toHaveBeenCalled();
   });
 
-  it('asks again about work begun while it came, and never twice about the same', async () => {
+  it('writes what a note was waiting to, and has nothing edited until the case is there again', async () => {
     showSavesOf('c1');
     await flush();
     answers.run = done({ kind: 'get' });
-    unsaved.mockReturnValueOnce(false).mockReturnValue(true);
-    askBeforeReplacing.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    let during;
+    reopenCase.mockImplementationOnce(async () => (during = saves.taking));
+    notes.flushNotes.mockImplementationOnce(async () => expect(calls.some(([name]) => name === 'get')).toBe(false));
     await Promise.all([getIt(), flush(5)]);
-    expect(askBeforeReplacing).toHaveBeenCalledTimes(2);
-    expect(reopenCase).not.toHaveBeenCalled();
-    expect(reloadCase).toHaveBeenCalledTimes(1);
+    expect(notes.flushNotes).toHaveBeenCalledWith('c1');
+    expect([during, saves.taking]).toEqual([true, false]);
 
-    askBeforeReplacing.mockClear();
-    unsaved.mockReset();
-    unsaved.mockReturnValue(true);
-    answers.get = running({ id: 'r2', kind: 'get' });
-    answers.run = done({ id: 'r2', kind: 'get' });
+    answers.get = new Error('a save of this case is already running');
+    await expect(getIt()).rejects.toThrow('already running');
+    expect(saves.taking).toBe(false);
+  });
+
+  it('lets go of the case it was bringing a save into when another opens', async () => {
+    showSavesOf('c1');
+    await flush();
+    answers.run = running({ kind: 'get' });
+    const going = getIt();
+    await flush(5);
+    expect(saves.taking).toBe(true);
+    showSavesOf('c2');
+    expect(saves.taking).toBe(false);
+    answers.run = done({ kind: 'get' });
+    await Promise.all([going, flush(50)]);
+    expect(reopenCase).not.toHaveBeenCalled();
+  });
+
+  it('gives back the words a note never wrote rather than put the old note over the new one', async () => {
+    showSavesOf('c1');
+    await flush();
+    answers.run = done({ kind: 'get' });
+    notes.letNotesGo.mockReturnValueOnce(['The tide had turned.']);
     await Promise.all([getIt(), flush(5)]);
-    expect(askBeforeReplacing).toHaveBeenCalledTimes(1);
-    expect(reopenCase).toHaveBeenCalledTimes(1);
+    const [said, , , action] = toast.mock.calls.at(-1);
+    expect(said).toMatch(/just typed in a note/);
+    expect(action.label).toBe('Copy it');
   });
 
   it('does not take the case’s short absence for a close', async () => {
@@ -371,6 +391,51 @@ describe('somebody else’s save', () => {
     expect(reopenCase).toHaveBeenCalledTimes(1);
     closeJoin();
     expect(saves.joinOpen).toBe(false);
+  });
+});
+
+describe('a save another window brought in', () => {
+  const replaced = (stamp = heldStamp('c1')) => dispatch({ type: 'replaced', case_id: 'c1', stamp });
+
+  it('reads the case again, once', async () => {
+    showSavesOf('c1');
+    await flush();
+    dispatch({ type: 'replaced', case_id: 'c2', stamp: 'none' });
+    replaced('an older one');
+    await flush();
+    expect(reopenCase).not.toHaveBeenCalled();
+    replaced();
+    replaced();
+    await flush();
+    expect(reopenCase).toHaveBeenCalledTimes(1);
+    expect(askBeforeReplacing).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks about unsaved work, and does not ask again once it is kept', async () => {
+    showSavesOf('c1');
+    await flush();
+    askBeforeReplacing.mockResolvedValueOnce(false);
+    replaced();
+    await flush();
+    replaced();
+    await flush();
+    expect(askBeforeReplacing).toHaveBeenCalledTimes(1);
+    expect(reopenCase).not.toHaveBeenCalled();
+    showSavesOf(null);
+    showSavesOf('c1');
+    replaced();
+    await flush();
+    expect(reopenCase).toHaveBeenCalledTimes(1);
+  });
+
+  it('is left to the window that brings it in while that is this one', async () => {
+    showSavesOf('c1');
+    await flush();
+    await openJoin();
+    replaced();
+    await flush();
+    expect(reopenCase).not.toHaveBeenCalled();
+    closeJoin();
   });
 });
 

@@ -5,7 +5,7 @@ const put = vi.fn();
 vi.mock('../api.js', () => ({ api: { get: (...a) => get(...a), put: (...a) => put(...a) } }));
 
 const {
-  SAVE_DELAY, adoptSaved, differing, editNote, flush, noteReady, openCopy, openNote, releaseNote,
+  SAVE_DELAY, adoptSaved, differing, editNote, flush, flushNotes, letNotesGo, noteReady, openCopy, openNote, releaseNote,
   REREAD_GATHER_MS, rereadOpenNotes, rereadOpenNotesSoon, resetOpenNotes, takeBack,
 } = await import('./noteDoc.svelte.js');
 
@@ -210,5 +210,32 @@ describe('two editors on one note', () => {
     expect(differing('The mast is red.', 'The mast is dark red.')).toEqual({ from: 12, to: 12, insert: 'dark ' });
     expect(differing('abc', '')).toEqual({ from: 0, to: 3, insert: '' });
     expect(differing('aaa', 'aa')).toEqual({ from: 2, to: 3, insert: '' });
+  });
+});
+
+describe('a case about to be read again whole', () => {
+  it('writes what every note of it was waiting to', async () => {
+    get.mockResolvedValue({ text: 'As found.' });
+    put.mockResolvedValue({});
+    const [one, other] = [openNote('c1', 'n1'), openNote('c2', 'n1')];
+    await Promise.all([noteReady(one), noteReady(other)]);
+    editNote(one, 'As found. Later.');
+    editNote(other, 'Elsewhere.');
+    put.mockClear();
+    await flushNotes('c1');
+    expect(put.mock.calls.map(([path]) => path)).toEqual(['/api/cases/c1/notes/n1']);
+    expect(one.saved).toBe(true);
+  });
+
+  it('never writes an old note over the one that came in, and answers what was typed', async () => {
+    get.mockResolvedValue({ text: 'As found.' });
+    const [typed, still] = [openNote('c1', 'n1'), openNote('c1', 'n2')];
+    await Promise.all([noteReady(typed), noteReady(still)]);
+    editNote(typed, 'As found. Typed since.');
+    put.mockClear();
+    expect(letNotesGo('c1')).toEqual(['As found. Typed since.']);
+    await Promise.all([releaseNote(typed), releaseNote(still)]);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY * 2);
+    expect(put).not.toHaveBeenCalled();
   });
 });

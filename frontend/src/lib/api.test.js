@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from './api.js';
+import { holdStamp } from './caseStamp.js';
 import { onEvent } from './events.js';
 
 function answers(status, body) {
@@ -133,5 +134,37 @@ describe('the page writing in a case', () => {
     await expect(api.post('/api/cases/quay/notes', {})).rejects.toThrow();
     stop();
     expect(heard).toEqual(['north quay']);
+  });
+});
+
+describe('the stamp of a case', () => {
+  const sent = () => fetch.mock.calls.at(-1)[1].headers['X-Azimut-Case-Stamp'];
+
+  it('goes with every write to a case this window read, and with nothing else', async () => {
+    answers(200, {});
+    await api.put('/api/cases/dune/notes/n1', { text: 'a' });
+    expect(sent()).toBeUndefined();
+    holdStamp('dune', '');
+    await api.put('/api/cases/dune/notes/n1', { text: 'a' });
+    expect(sent()).toBe('none');
+    holdStamp('dune', 'a1b2');
+    await api.del('/api/cases/dune/entities/e1');
+    expect(sent()).toBe('a1b2');
+    await api.get('/api/cases/dune/notes/n1');
+    expect(sent()).toBeUndefined();
+    await api.post('/api/cases/dune/online/save', {});
+    expect(sent()).toBeUndefined();
+    await api.post('/api/cases/reef/entities', {});
+    expect(sent()).toBeUndefined();
+  });
+
+  it('says so when another save came into the case since', async () => {
+    const heard = [];
+    const stop = onEvent('replaced', (event) => heard.push(event));
+    holdStamp('dune', 'a1b2');
+    answers(412, { detail: 'another save was brought into this case since this window read it' });
+    await expect(api.put('/api/cases/dune/notes/n1', { text: 'a' })).rejects.toThrow('another save was brought');
+    expect(heard).toEqual([{ type: 'replaced', case_id: 'dune', stamp: 'a1b2' }]);
+    stop();
   });
 });

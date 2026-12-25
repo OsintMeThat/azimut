@@ -11,11 +11,13 @@
  * while a save runs: the run is followed instead, to its end, whether the panel is open or not, and
  * taken up again after a reload. A run is the server's: leaving the case or the page stops nothing.
  */
-import { anyUnsaved } from './backButton.js';
+import { heldStamp } from './caseStamp.js';
+import { copyText } from './clipboard.js';
 import { onEvent } from './events.js';
+import { flushNotes, letNotesGo } from './notes/noteDoc.svelte.js';
 import { cancelSave, followRun, getTheirs, lookOnline, openOlderSave, readOnline, startSave } from './savesApi.js';
 import { sentence } from './saveWords.js';
-import { askBeforeReplacing, openCase, refreshCaseList, reloadCase, reopenCase, toast } from './state.svelte.js';
+import { askBeforeReplacing, openCase, refreshCaseList, reopenCase, toast } from './state.svelte.js';
 
 export const saves = $state({
   /** The case the rest is about, or null: no case open, or a scratch session. */
@@ -34,6 +36,8 @@ export const saves = $state({
   opening: null,
   panelOpen: false,
   joinOpen: false,
+  /** Another save is on its way into the case, which nothing is written in meanwhile. */
+  taking: false,
 });
 
 /** Nudges about the case are gathered this long into one read. */
@@ -54,6 +58,8 @@ let reading = null;
 let readAt = 0;
 /** Set while the open case is read again whole, so its short absence is not taken for a close. */
 let reopening = false;
+/** The case whose analyst kept an unsaved work rather than read what another window brought in. */
+let kept = null;
 
 /**
  * Read the case's state again. `look` asks its place too, over the network for one that is there,
@@ -109,9 +115,10 @@ export function showSavesOf(caseId) {
   if (reopening || id === saves.caseId) return;
   following = null;
   Object.assign(saves, {
-    caseId: id, state: null, run: null, ended: null, failed: '', looking: false, panelOpen: false, joinOpen: false,
+    caseId: id, state: null, run: null, ended: null, failed: '', looking: false, panelOpen: false, joinOpen: false, taking: false,
   });
   readAt = 0;
+  kept = null;
   if (id) void refreshSaves({ opened: true });
 }
 
@@ -145,6 +152,7 @@ export function watchSaves() {
     onEvent('changed', (event) => ofCase(event) && readBy(Math.max(Date.now() + GATHER_MS, readAt + CHANGED_MS))),
     // "Saved" stops being true at the first write; how many more there are can wait for the quiet read,
     // and so can a write that turned out to change nothing
+    onEvent('replaced', (event) => ofCase(event) && event.stamp === heldStamp(event.case_id) && void takenElsewhere()),
     onEvent('wrote', (event) => {
       if (!ofCase(event) || !saves.state?.linked || saves.state.due) return;
       const moment = Math.max(Date.now() + WROTE_MS, wroteBy + CHANGED_MS);
@@ -245,26 +253,29 @@ export async function openOlder(save) {
 /**
  * Bring the newer save into this case, then read the case again the way opening it does: an editor
  * still holding the old copy would write it back over what came. Unsaved work is asked about first,
- * and again if some was begun meanwhile. Throws when it could not start.
+ * what a note still had to write is written, and nothing is edited until the case is there again
+ * (`taking`, App). Throws when it could not start.
  */
 export async function getIt() {
   const id = saves.caseId;
   if (!id) return null;
   saves.ended = null;
   if (!(await askBeforeReplacing()) || saves.caseId !== id) return null;
-  const agreed = anyUnsaved();
-  const run = await getTheirs(id);
-  if (saves.caseId !== id) return null;
-  const ended = await follow(run);
-  if (ended?.state === 'done' && saves.caseId === id) await readCaseAgain(!agreed && anyUnsaved());
-  return ended;
+  saves.taking = true;
+  try {
+    await flushNotes(id);
+    const run = await getTheirs(id);
+    if (saves.caseId !== id) return null;
+    const ended = await follow(run);
+    if (ended?.state === 'done' && saves.caseId === id) await readCaseAgain();
+    return ended;
+  } finally {
+    if (saves.caseId === id) saves.taking = false;
+  }
 }
 
-async function readCaseAgain(ask) {
-  if (ask && !(await askBeforeReplacing())) {
-    await reloadCase(); // the lists are new and the editor keeps what the analyst kept
-    return;
-  }
+async function readCaseAgain() {
+  const typed = letNotesGo(saves.caseId);
   reopening = true;
   try {
     await reopenCase();
@@ -272,6 +283,26 @@ async function readCaseAgain(ask) {
     toast(error?.message || 'Could not read the case again', 'danger');
   } finally {
     reopening = false;
+  }
+  if (typed.length) {
+    toast('Another save came into this case. What you had just typed in a note is not in it.', 'info', 30_000, {
+      label: 'Copy it', onClick: () => copyText(typed.join('\n\n')),
+    });
+  }
+}
+
+/**
+ * Another window brought a save into this case: the tools of this one still hold what it was, and
+ * the server refuses what they write (`caseStamp.js`). The case is read again, once its unsaved
+ * work was asked about. Kept, that work can still be copied, and each write says to reload.
+ */
+async function takenElsewhere() {
+  const id = saves.caseId;
+  if (saves.taking || saves.joinOpen || reopening || kept === id) return;
+  kept = id;
+  if ((await askBeforeReplacing()) && saves.caseId === id) {
+    await readCaseAgain();
+    kept = null;
   }
 }
 
@@ -292,6 +323,6 @@ export function closeJoin() {
 
 /** Both versions are one now. Nothing could be edited behind that window, so nothing is asked. */
 export async function joined() {
-  await readCaseAgain(false);
+  await readCaseAgain();
   await refreshSaves();
 }

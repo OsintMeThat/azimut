@@ -32,10 +32,17 @@ async function show(caseId) {
 
 /**
  * Bring one save back and follow it to its end. Answers the ended run: `done` once the case is
- * open, or in the list when the dialog was put away meanwhile.
+ * open, or in the list when the dialog was put away meanwhile. A second press is the same one.
  */
-export async function startBringing(vault, save, { name, cover = [] }) {
-  if (bring.run?.state === 'running') return bring.run;
+export function startBringing(vault, save, said) {
+  going ??= bringOne(vault, save, said).finally(() => (going = null));
+  return going;
+}
+
+/** The case being brought, from the press to its end. */
+let going = null;
+
+async function bringOne(vault, save, { name, cover = [] }) {
   bring.name = name;
   bring.cover = cover;
   bring.run = await bringSaved(vault, save);

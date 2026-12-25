@@ -7,6 +7,8 @@
  */
 import { tick } from 'svelte';
 import { api } from './api.js';
+import { heldStamp, holdStamp, movedOn } from './caseStamp.js';
+import { dispatch } from './events.js';
 import { formatCoords as renderCoords } from './coords.js';
 import { loadWidth, saveWidth, clampWidth, loadSidebarView } from './sidebar.js';
 import { loadTheme, saveTheme, applyTheme } from './theme.js';
@@ -692,6 +694,13 @@ export async function openCase(id, { asked = false } = {}) {
     // Case reads can finish out of order. Only the latest choice may become current,
     // or a slow first click can put its case back after a faster second one opened.
     if (run !== openingCase) return false;
+    // opened again after another save came into it: the tools let go of what they held first
+    if (caseState.current?.id === id && movedOn(id, opened.stamp)) {
+      caseState.current = null;
+      await tick();
+      if (run !== openingCase) return false;
+    }
+    holdStamp(id, opened.stamp);
     caseState.current = opened;
     rememberCase(id);
     return true;
@@ -721,6 +730,7 @@ export async function reopenCase() {
   caseState.current = null;
   await tick();
   if (run !== openingCase) return false;
+  holdStamp(id, opened.stamp);
   caseState.current = opened;
   caseState.rev++;
   await refreshCaseList().catch(() => {}); // its name and its counts came with it
@@ -793,6 +803,9 @@ export async function reloadCase() {
   ) return;
   caseState.current = reloaded;
   caseState.rev++;
+  // another save came into it, brought in from another window: the lists are the new ones, and the
+  // tools still hold the old (`saves.svelte.js` reads the case again whole)
+  if (movedOn(id, reloaded.stamp)) dispatch({ type: 'replaced', case_id: id, stamp: heldStamp(id) });
 }
 
 /** How long the nudges about the open case are gathered into one read of it, and the

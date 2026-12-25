@@ -146,7 +146,9 @@ describe('a locked case', () => {
     await show('A locked case');
     await type('tide');
     await says('Lands beside your other cases.');
-    click(button('Bring it back'));
+    const press = button('Bring it back');
+    press.click();
+    press.click(); // twice in one go is one press
     await settle(() => expect(bring.open).toBe(false));
     expect(posted('/api/saves/bring')).toEqual([{ vault: 'v1', save: 's2' }]);
     expect(calls.get).toHaveBeenCalledWith('/api/cases/strait');

@@ -1,4 +1,5 @@
 /** Thin fetch wrapper for the local Azimut API. */
+import { STAMP_HEADER, heldStamp } from './caseStamp.js';
 import { dispatch } from './events.js';
 
 /** A case's own routes, but for its saves online, which change nothing in it. */
@@ -51,6 +52,11 @@ async function request(method, path, body, opts = {}) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
+  // the server nudges the page about a program's writes alone: this is the page's own
+  const wrote = method === 'GET' ? null : CASE_ROUTE.exec(path);
+  const caseId = wrote && decodeURIComponent(wrote[1]);
+  const stamp = caseId ? heldStamp(caseId) : undefined;
+  if (stamp) init.headers[STAMP_HEADER] = stamp;
   let res;
   try {
     res = await fetch(path, { ...fetchOptions, ...init });
@@ -69,11 +75,11 @@ async function request(method, path, body, opts = {}) {
     } catch {
       /* non-json error body */
     }
+    // another save was brought into the case since this window read it
+    if (res.status === 412 && stamp) dispatch({ type: 'replaced', case_id: caseId, stamp });
     throw new ApiError(res.status, detail);
   }
-  // The server nudges the page about a program's writes alone: this is the page's own.
-  const wrote = method === 'GET' ? null : CASE_ROUTE.exec(path);
-  if (wrote) dispatch({ type: 'wrote', case_id: decodeURIComponent(wrote[1]) });
+  if (caseId) dispatch({ type: 'wrote', case_id: caseId });
   if (bytes) return { data: await res.arrayBuffer(), headers: res.headers };
   if (res.status === 204) return null;
   return res.json();

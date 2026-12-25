@@ -627,7 +627,8 @@
   </header>
   {/if}
 
-  <div class="main">
+  <!-- nothing is edited while another save comes into the case: it would be refused, or lost -->
+  <div class="main" inert={saves.taking} class:taking={saves.taking}>
     {#if !bare}
     <nav class="rail" use:ink={'y'}>
       {#each WORKSPACES as ws (ws.id)}
@@ -876,7 +877,9 @@
     flex: 1;
     display: flex;
     min-height: 0;
+    transition: opacity var(--motion-pop) var(--ease);
   }
+  .main.taking { opacity: 0.45; cursor: progress; }
   .rail {
     position: relative;
     width: var(--rail-w);

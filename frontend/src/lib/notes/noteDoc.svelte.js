@@ -231,6 +231,27 @@ export async function rereadOpenNotes(caseId) {
   }));
 }
 
+/** Write now what is waiting in every note of a case open here. */
+export async function flushNotes(caseId) {
+  await Promise.all([...open.values()].filter((doc) => doc.caseId === caseId).map(flush));
+}
+
+/**
+ * Give up what was typed in a case's notes and never written, before the case is read again whole:
+ * written then, it would be the old note put over the one that came in. Answers those texts.
+ */
+export function letNotesGo(caseId) {
+  const left = [];
+  for (const doc of open.values()) {
+    if (doc.caseId !== caseId || doc.elsewhere || doc.saved) continue;
+    const state = internals.get(doc);
+    clearTimeout(state.timer);
+    [state.timer, state.waiting] = [null, null];
+    left.push(doc.text);
+  }
+  return left;
+}
+
 /** Text the server has just written (a task ticked from outside), shown without writing it again. */
 export function adoptSaved(doc, text) {
   const state = internals.get(doc);
