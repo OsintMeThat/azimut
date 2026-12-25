@@ -92,13 +92,16 @@ The entity/link schema has existed since v1. Full vocabulary lives in
   | class | equipment-type |
   | identifier | account, email, phone, domain, ip, network |
   | collected | media, capture |
-  | document | proof, post, note, sheet, inspect-session, collage, compare-session, horizon-view, horizon-find, map-layer, map-plate, analysis-* (Detect), bookmark |
+  | document | proof, post, note, sheet, inspect-session, collage, compare-session, horizon-view, horizon-find, map-layer, map-plate, wall, analysis-* (Detect), bookmark |
   | place | place |
   | claim | claim |
 
-- **Links**: typed directed edges (owns, part-of, member-of, associated-with, posted,
+- **Links**: typed directed edges (owns, uses, part-of, leads, member-of, based-at, parent-of,
+  partner-of, associated-with, posted,
   appears-in, sited-at, instance-of, in-network, located-at, depicts, same-image-as,
   about, at, cites, contradicts, …) plus free-typed labels.
+- **A dated tie is a claim**: no link carries a date, so *3rd Battalion was part of 41st
+  Brigade from 14 March* is a claim that `states` it, with its sources, certainty and count.
 - **Provenance on everything**: which tool/action, source, when and review status
   (`confirmed` by analyst vs `suggested` by a tool).
 - **Assessment stays separate**: a Claim carries its confidence; a ratable ordinary
@@ -266,6 +269,8 @@ proof for publication.
 |------|--------------|
 | ✅ **Dates typed anywhere** | A day can be typed on layers, plates, filters and notes, and a calendar's heading goes straight to a month or a year. |
 | ✅ **Quick editor on the map** | Edit on a feature's card changes its name, day, note, icon, colour, status, source and picture there, without opening its layer. |
+| ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, sent and brought in as a file. |
+| ✅ **Who is seen in a proof** | Geo Proof files the people, units and vehicles a proof shows, and a loss it proves counts in the unit's. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
 
 ---
@@ -311,7 +316,6 @@ supplies, since a ridge ends the day well before the flat horizon does.
 |------|--------------|
 | **Quick notes** | A shortcut anywhere keeps a text, a link or an image in a pile to sort, each then turned into a person, an event, a place or a lead. |
 | **Subject page** | One page per person, unit or vehicle: pictures, other names, accounts, relations, dates, map, media and sources, with what disagrees and what is missing. |
-| **Investigation board** | One canvas read two ways: a free wall of people and cards, or an order of battle as a tree, at a chosen date, with echelons, symbols, commanders and counted equipment. |
 | **Place page** | One page per place: its imagery by date, the media, proofs and events there, what the map's layers hold around it, and what is still missing. |
 | **Sound** | A video's sound seen as a wave and a spectrum: the delay between a flash and its bang read as a distance, a shot's crack and boom, and clips of one event lined up by ear. |
 | **Search in every case** | One search over a whole case, then over all of them: where an account, a name or a place was already seen. |
