@@ -1,0 +1,35 @@
+{
+ "why": [
+  "One reading of a size and of a kind of unit, shared by lib/wall/echelon.js and engine/echelon.py.",
+  "`echelon` and `arm` give the key each text reads to; null means it is not known and stays as typed.",
+  "`rank` is the size as a number, smallest first."
+ ],
+ "rank": { "section": 0, "platoon": 1, "company": 2, "battalion": 3, "regiment": 4, "brigade": 5, "division": 6, "corps": 7, "army": 8 },
+ "echelon": [
+  ["brigade", "brigade"], ["Brigade", "brigade"], ["Bde", "brigade"], ["BDE.", "brigade"], ["bn.", "battalion"], ["Bn", "battalion"],
+  ["Battalion tactical group", "battalion"], ["Brigade combat team", "brigade"], ["Regt", "regiment"], ["Coy", "company"], ["Battery", "company"],
+  ["Co.", "company"], ["Troop", "company"], ["Squadron", "battalion"], ["Plt", "platoon"], ["Detachment", "platoon"], ["Section", "section"],
+  ["Army corps", "corps"], ["Corps d’armée", "corps"], ["Corpo d'armata", "corps"], ["Cuerpo de Ejército", "corps"], ["Armeekorps", "corps"], ["Army", "army"],
+  ["brigada", "brigade"], ["Régiment", "regiment"], ["Bataillon", "battalion"], ["Compagnie", "company"], ["Batalhão", "battalion"], ["Pelotão", "platoon"],
+  ["Sección", "platoon"], ["Zug", "platoon"], ["Pułk", "regiment"], ["pulk", "regiment"], ["Dywizja", "division"], ["Dywizjon", "battalion"], ["Zászlóalj", "battalion"],
+  ["Tümen", "division"], ["Tugay", "brigade"], ["Bölük", "company"], ["kår", "corps"], ["Trung doan", "regiment"],
+  ["Бригада", "brigade"], ["Батальон", "battalion"], ["батальйон", "battalion"], ["Дивизия", "division"], ["Дивизион", "battalion"], ["дивізія", "division"],
+  ["Полк", "regiment"], ["Рота", "company"], ["Взвод", "platoon"], ["Армейский корпус", "corps"], ["Армия", "army"],
+  ["لواء", "brigade"], ["كتيبة", "battalion"], ["فرقة", "division"], ["فوج", "regiment"], ["גדוד", "battalion"], ["חטיבה", "brigade"],
+  ["旅", "brigade"], ["集团军", "army"], ["師団", "division"], ["여단", "brigade"], ["Τάγμα", "battalion"], ["Ταξιαρχία", "brigade"],
+  ["X", "brigade"], ["xx", "division"], ["XXX", "corps"], ["II", "battalion"], ["III", "regiment"], ["I", "company"], ["III Corps", "corps"],
+  ["Air defence battery", "company"], ["Mechanized brigade", "brigade"],
+  ["Army group", null], ["Front", null], ["Air Force", null], ["Squad", null], ["Četa", null], ["Group", null], ["Cell", null], ["Branch office", null],
+  ["Battalion of the 4th Brigade", null], ["4", null], ["?", null], ["  ", null], ["", null], [null, null]
+ ],
+ "arm": [
+  ["Infantry", "infantry"], ["5th Rifle Battalion", "infantry"], ["41st Mechanized Brigade", "mechanized"], ["Mechanised infantry", "mechanized"], ["Motorized infantry", "motorized"],
+  ["Tank Battalion", "armour"], ["Armored", "armour"], ["Armoured infantry", "mechanized"], ["Armoured reconnaissance", "recon"], ["Recce", "recon"],
+  ["Artillery", "artillery"], ["Rocket artillery", "rocket"], ["Air defence artillery", "airdefence"], ["Anti-tank company", "antitank"], ["Antitank", "antitank"],
+  ["Engineers", "engineer"], ["Drone Platoon", "drone"], ["UAV", "drone"], ["Army aviation", "aviation"], ["Air Assault Brigade", "airborne"], ["Airborne artillery", "artillery"],
+  ["Naval infantry", "naval"], ["Special Forces", "special"], ["Logistics", "supply"], ["Signals", "signal"], ["Field hospital", "medical"], ["Military Police", "police"], ["Brigade HQ", "command"],
+  ["Мотострелковая бригада", "motorized"], ["Танковый полк", "armour"], ["артилерійська бригада", "artillery"], ["зенитно-ракетный дивизион", "airdefence"], ["Десантно-штурмова бригада", "airborne"],
+  ["Panzergrenadier", "mechanized"], ["Fallschirmjäger", "airborne"], ["Génie", "engineer"], ["Artillería", "artillery"], ["مشاة", "infantry"],
+  ["Kessar Group", null], ["Finance", null], ["", null], [null, null]
+ ]
+}

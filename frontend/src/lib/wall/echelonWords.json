@@ -1,0 +1,60 @@
+{
+ "why": [
+  "Words a size of unit (`echelons`) and a kind of unit (`arms`) are written with, lower case and without accents or marks,",
+  "as `fold` in lib/wall/echelon.js leaves them. `words` count anywhere in what was typed, the longest first; `whole` only when they are all of it;",
+  "`nothing` are the longer names that hold one of the words and mean something else. Of several arms named, the last in this order wins:",
+  "it runs from the general to the particular, so mechanized infantry is mechanized.",
+  "Left out on purpose, as two armies mean two sizes by them: squad (read as nothing), \"ceta\", \"団\" alone, \"軍\", \"group\".",
+  "src/azimut/engine/echelon_words.json is the same file, byte for byte."
+ ],
+ "order": ["section", "platoon", "company", "battalion", "regiment", "brigade", "division", "corps", "army"],
+ "echelons": {
+  "words": {
+   "section": ["section"],
+   "platoon": ["platoon", "plt", "detachment", "peloton", "pluton", "plotone", "pelotao", "seccion", "zug", "vod", "deling", "joukkue", "szakasz", "takim", "peleton", "взвод", "vzvod", "διμοιρια", "فصيلة", "فصيل", "دسته", "מחלקה", "排", "小隊", "소대", "trung doi"],
+   "company": ["company", "coy", "battery", "troop", "compagnie", "cie", "escadron", "batterie", "compania", "companhia", "compagnia", "bateria", "escuadron", "esquadrao", "schwadron", "kompanie", "kompania", "kompani", "kompagni", "kompaniya", "komppania", "kompi", "companie", "rota", "satnija", "szazad", "boluk", "рота", "сотня", "батарея", "sotnia", "sotnya", "λοχος", "سرية", "سريه", "بطارية", "گروهان", "פלוגה", "סוללה", "连", "連", "中隊", "중대", "dai doi"],
+   "battalion": ["battalion", "bn", "btn", "squadron", "batallion", "bataillon", "btl", "batallon", "batalhao", "battaglione", "bataljon", "batalion", "batalyon", "bataljun", "abteilung", "dywizjon", "divizion", "prapor", "bojna", "pataljoona", "zaszloalj", "tabur", "батальон", "батальйон", "батальјон", "бат", "дивизион", "дивизіон", "дивізіон", "ταγμα", "كتيبة", "كتيبه", "گردان", "גדוד", "营", "營", "大隊", "대대", "tieu doan"],
+   "regiment": ["regiment", "regt", "rgt", "reggimento", "regimiento", "regimento", "regimen", "regemente", "regimentti", "rykmentti", "resimen", "resimeni", "pulk", "pułk", "pluk", "puk", "pukovnija", "polk", "ezred", "alay", "полк", "пук", "συνταγμα", "فوج", "هنگ", "團", "团", "連隊", "연대", "trung doan"],
+   "brigade": ["brigade", "bde", "brig", "brigada", "brigata", "brigad", "brygada", "brigaden", "brigadas", "prikaati", "dandar", "tugay", "tugayi", "бригада", "бриг", "ταξιαρχια", "لواء", "تيپ", "تیپ", "חטיבה", "旅", "旅団", "여단", "lu doan"],
+   "division": ["division", "divisie", "divisione", "divisao", "divizie", "diviziya", "divize", "divizia", "divizija", "dywizja", "divisi", "divisioona", "hadosztaly", "tumen", "tumeni", "дивизия", "дивизија", "дивизія", "дивізія", "μεραρχια", "فرقة", "فرقه", "لشکر", "لشكر", "אוגדה", "师", "師", "師団", "사단", "su doan"],
+   "corps": ["corps", "army corps", "armeekorps", "korps", "legerkorps", "corps d armee", "corps darmee", "corpo d armata", "corpo d armee", "cuerpo de ejercito", "corpo de exercito", "corpo do exercito", "corp de armata", "korpus", "armejski korpus", "zbor", "sbor", "kar", "armeijakunta", "hadtest", "kolordu", "корпус", "армейский корпус", "армійський корпус", "σωμα στρατου", "فيلق", "سپاه", "سپاه پاسداران", "גיס", "军", "軍団", "군단", "quan doan"],
+   "army": ["army", "field army", "armee", "leger", "ejercito", "exercito", "armata", "armia", "armija", "armiya", "arme", "armeija", "hadsereg", "ordu", "ordusu", "армия", "армія", "армија", "στρατια", "جيش", "ارتش", "集团军", "集團軍"]
+  },
+  "whole": {
+   "company": ["i", "co", "cy", "kp", "ro", "р"],
+   "battalion": ["ii", "bat", "б"],
+   "regiment": ["iii", "rgmt", "п"],
+   "brigade": ["x", "bg", "бр"],
+   "division": ["xx", "div"],
+   "corps": ["xxx", "ak"],
+   "army": ["xxxx"],
+   "platoon": ["pl", "ooo"],
+   "section": ["sec", "sect", "oo"]
+  },
+  "nothing": ["army group", "groupe d armees", "heeresgruppe", "группа армий", "група армій", "front", "фронт", "air force", "naval division", "squad"]
+ },
+ "arms": {
+  "words": {
+   "command": ["headquarters", "hq", "command post", "command", "staff", "etat major", "stab", "kommando stab", "estado mayor", "штаб", "командование", "командування", "قيادة"],
+   "infantry": ["infantry", "inf", "rifle", "jager", "infanterie", "infanteria", "fanteria", "infantaria", "piechota", "пехота", "пехотный", "пехотная", "стрелковый", "стрелковая", "стрілецький", "стрілецька", "піхотний", "піхотна", "مشاة", "חיר"],
+   "motorized": ["motorized", "motorised", "motor rifle", "motor", "motorisee", "motorise", "motorizada", "motorizado", "motorizzata", "zmotoryzowana", "мотострелковый", "мотострелковая", "мотопехотный", "мотопехотная", "мотопіхотний", "мотопіхотна"],
+   "mechanized": ["mechanized", "mechanised", "mech", "armoured infantry", "armored infantry", "panzergrenadier", "mecanisee", "mecanise", "mecanizada", "mecanizado", "meccanizzata", "meccanizzato", "mechanisiert", "zmechanizowana", "zmechanizowany", "механизированный", "механизированная", "механізований", "механізована", "ميكانيكي", "ميكانيكية"],
+   "armour": ["armour", "armor", "armoured", "armored", "tank", "tanks", "panzer", "blinde", "blindee", "chars", "blindada", "blindado", "corazzata", "corazzato", "pancerna", "pancerny", "танковый", "танковая", "танковий", "танкова", "مدرع", "مدرعة", "دبابات"],
+   "naval": ["naval", "navy", "fleet", "maritime", "marine", "морской", "флот", "морський", "بحرية"],
+   "airborne": ["airborne", "parachute", "paratrooper", "air assault", "vdv", "fallschirmjager", "parachutiste", "paracaidista", "paracadutisti", "powietrznodesantowa", "десантный", "десантная", "воздушно десантный", "воздушно десантная", "десантно штурмовая", "десантно штурмовой", "десантний", "десантна", "десантно штурмова", "مظليين", "مظلات"],
+   "aviation": ["aviation", "helicopter", "air", "aviacion", "aviazione", "heeresflieger", "авиационный", "авиационная", "вертолетный", "авіаційний", "авіаційна", "طيران"],
+   "special": ["special forces", "special operations", "special purpose", "commando", "commandos", "spetsnaz", "sof", "forces speciales", "kommando", "спецназ", "спецназа", "специального назначения", "спеціального призначення", "спеціальних операцій", "قوات خاصة"],
+   "artillery": ["artillery", "howitzer", "field artillery", "artillerie", "artilleria", "artiglieria", "artilharia", "artyleria", "артиллерийский", "артиллерийская", "артиллерия", "артилерійський", "артилерійська", "артилерія", "гаубичный", "مدفعية"],
+   "rocket": ["rocket", "rocket artillery", "mlrs", "missile", "raketen", "реактивный", "реактивная", "реактивна", "ракетный", "ракетная", "ракетна", "راجمات", "صواريخ"],
+   "airdefence": ["air defence", "air defense", "anti aircraft", "antiaircraft", "flak", "flugabwehr", "sam", "defense aerienne", "defensa aerea", "difesa aerea", "зенитный", "зенитная", "зенітний", "зенітна", "зенитно ракетный", "зенитно ракетная", "пво", "ппо", "دفاع جوي"],
+   "antitank": ["anti tank", "antitank", "anti armor", "anti armour", "panzerjager", "panzerabwehr", "antichar", "antitanque", "controcarro", "противотанковый", "противотанковая", "протитанковий", "протитанкова"],
+   "recon": ["recon", "reconnaissance", "recce", "scout", "cavalry", "aufklarung", "aufklarungs", "reconocimiento", "ricognizione", "rozpoznawczy", "rozpoznawcza", "разведывательный", "разведывательная", "разведка", "розвідувальний", "розвідувальна", "استطلاع"],
+   "engineer": ["engineer", "engineers", "engineering", "sapper", "sappers", "pioneer", "pionier", "genie", "ingenieros", "genio", "inzynieryjny", "saper", "саперный", "саперная", "инженерный", "инженерная", "саперний", "інженерний", "інженерна", "هندسة"],
+   "drone": ["drone", "drones", "uav", "uas", "unmanned", "unmanned systems", "fpv", "беспилотный", "беспилотных", "беспилотных систем", "бпла", "безпілотний", "безпілотних", "безпілотних систем", "طائرات مسيرة", "مسيرات"],
+   "supply": ["supply", "logistics", "logistic", "sustainment", "transport", "logistique", "logistik", "logistica", "nachschub", "материального обеспечения", "матобеспечения", "логистики", "логістики", "матеріального забезпечення", "امداد"],
+   "signal": ["signal", "signals", "communications", "transmissions", "fernmelde", "transmisiones", "trasmissioni", "lacznosci", "связи", "звязку", "اشارة"],
+   "medical": ["medical", "field hospital", "hospital", "medic", "medics", "sante", "medico", "sanitats", "sanidad", "медицинский", "медицинская", "медицинский отряд", "медичний", "медична", "طبية"],
+   "police": ["police", "military police", "gendarmerie", "gendarme", "mp", "policia", "polizia", "polizei", "полиция", "поліція", "жандармерия", "شرطة"]
+  }
+ }
+}
