@@ -7,14 +7,18 @@
  * follows what it was given.
  */
 
-/** Every tie of a kind the case states and does not rule out, as `[subject, target]`, whatever its days. */
-function pairs(facts, states) {
+import { readEchelon } from './echelon.js';
+import { siblingWords } from './familyTree.js';
+import { armLabel } from './symbols.js';
+
+/** Every tie of a kind the case states and does not rule out, as `[subject, target]`, whatever its days; `words` keeps those it accepts. */
+function pairs(facts, states, words = null) {
   const out = [];
   for (const map of [facts.base, facts.said]) {
     for (const [key, entries] of map) {
       if (!key.startsWith(`${states} `)) continue;
       const subject = key.slice(states.length + 1);
-      for (const { target, confidence } of entries) if (target && target !== subject && confidence >= 0) out.push([subject, target]);
+      for (const { target, confidence, value } of entries) if (target && target !== subject && confidence >= 0 && (!words || words(value))) out.push([subject, target]);
     }
   }
   return out;
@@ -49,16 +53,25 @@ export function forcesOf(facts, spec) {
   return [...out].filter((id) => facts.scene.entities[id] && !spec.orbat.hidden.includes(id));
 }
 
-/** The people on the wall with a parent, a child or a partner on it too, in the order they were put. */
+/** The units on the wall tied to no other: they stand under no command, with a place of their own. */
+export function aloneOf(facts, spec) {
+  const tied = new Set(pairs(facts, 'part-of').flat());
+  return Object.keys(spec.people.cards).filter((id) => {
+    const { type, attrs } = facts.scene.entities[id] ?? {};
+    return type === 'organization' && !tied.has(id) && !spec.orbat.hidden.includes(id) && Boolean(armLabel(attrs?.arm) || readEchelon(attrs?.echelon));
+  });
+}
+
+/** The people on the wall with a parent, a child, a partner, a brother or a sister, in the order they were put. */
 export function kinOf(facts, spec) {
-  const tied = new Set([...pairs(facts, 'parent-of'), ...pairs(facts, 'partner-of')].flat());
+  const tied = new Set([...pairs(facts, 'parent-of'), ...pairs(facts, 'partner-of'), ...pairs(facts, 'associated-with', siblingWords)].flat());
   return Object.keys(spec.people.cards).filter((id) => tied.has(id) && facts.scene.entities[id]);
 }
 
 /** The order of battle as it is drawn: the wall's own forces, or those its cards make. */
 export function forcesShown(facts, spec) {
   const { orbat } = spec;
-  return orbat.roots.length || orbat.loose.length ? orbat : { ...orbat, roots: forcesOf(facts, spec) };
+  return orbat.roots.length || orbat.loose.length ? orbat : { ...orbat, roots: forcesOf(facts, spec), loose: aloneOf(facts, spec) };
 }
 export function familyShown(facts, spec) {
   const { family } = spec;
@@ -67,7 +80,8 @@ export function familyShown(facts, spec) {
 
 /** Make what is shown the wall's own, inside an edit of its spec. */
 export function settleForces(facts, spec) {
-  spec.orbat.roots = [...forcesShown(facts, spec).roots];
+  const { roots, loose } = forcesShown(facts, spec);
+  Object.assign(spec.orbat, { roots: [...roots], loose: [...loose] });
 }
 export function settleFamily(facts, spec) {
   spec.family.roots = [...familyShown(facts, spec).roots];

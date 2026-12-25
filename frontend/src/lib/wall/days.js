@@ -7,6 +7,8 @@
  * then no bar.
  */
 import { heldAt, isoOf, nameAt, STATES, turnsOf } from './day.js';
+import { formatTemporalValue } from '../timeline.js';
+import { dayText, isCoarse } from './cardFacts.js';
 import { readKin } from './family.js';
 import { rangeOf } from './familyTree.js';
 import { readTree } from './orbatTree.js';
@@ -55,8 +57,17 @@ function scopeOf(facts, spec, view) {
   return { people: new Set(), about: ({ subject, target }) => cards.has(subject) && (target === null || cards.has(target) || !facts.scene.entities[target]) };
 }
 
+/** When a change happened, as closely as the case knows: `{ on, loose }`, "14 Mar 2026", or "Mar 2026" and "2012", `loose`. */
+function onWords(raw, day, ends = false) {
+  const parts = String(raw ?? '').split('/');
+  const own = ends ? parts.at(-1) : parts[0];
+  const about = /[~?%]/.test(own);
+  if (!isCoarse(own)) return { on: `${about ? 'about ' : ''}${dayText(day)}`, loose: about };
+  return { on: `${ends ? 'after ' : about ? 'about ' : ''}${formatTemporalValue(own.replace(/[~?%]/g, '')).label}`, loose: true };
+}
+
 /**
- * Every dated change of a reading, the first first: `[{ day, kind, subject, statement, text }]`.
+ * Every dated change of a reading, the first first: `[{ day, on, loose, kind, subject, statement, text }]`.
  * `kind` is 'tie', 'loss', 'count', 'seen', 'birth' or 'death'. What a tie's end gives way to is
  * said rather than the end: "3rd Battalion is part of 12th Brigade" again.
  */
@@ -76,7 +87,7 @@ export function changesOf(facts, spec, view) {
     const claim = facts.claims.get(statement);
     const name = (id) => (STATES[states].target === 'value' ? id : id ? nameAt(facts, id, day) || entities[id]?.label || '' : '');
     const who = nameAt(facts, subject, ends || states !== 'named' ? day : day - 1);
-    const change = { day, subject, statement, kind: states === 'equipped-with' ? (LOST.has(claim.condition) ? 'loss' : 'count') : states === 'seen-at' ? 'seen' : 'tie' };
+    const change = { day, ...onWords(claim.when?.raw, day, ends), subject, statement, kind: states === 'equipped-with' ? (LOST.has(claim.condition) ? 'loss' : 'count') : states === 'seen-at' ? 'seen' : 'tie' };
     if (!ends) {
       add({ ...change, text: sentence(states, who, name(target), claim) });
       continue;
@@ -89,8 +100,8 @@ export function changesOf(facts, spec, view) {
   for (const id of people) {
     const { label = '', attrs } = entities[id] ?? {};
     const [born, died] = [rangeOf(attrs?.born), rangeOf(attrs?.died)];
-    if (born) add({ day: born.from, kind: 'birth', subject: id, statement: null, text: `${label} is born` });
-    if (died) add({ day: died.to, kind: 'death', subject: id, statement: null, text: `${label} dies` });
+    if (born) add({ day: born.from, ...onWords(attrs.born, born.from), kind: 'birth', subject: id, statement: null, text: `${label} is born` });
+    if (died) add({ day: died.to, ...onWords(attrs.died, died.to), kind: 'death', subject: id, statement: null, text: `${label} dies` });
   }
   return out.sort((a, b) => a.day - b.day);
 }

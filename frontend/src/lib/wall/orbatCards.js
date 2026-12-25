@@ -16,12 +16,24 @@ export function sideOf(forest, sides, id) {
   return null;
 }
 
+/** What a unit is by its size and its kind, read once: the words of a size are many, the days more. */
+const known = new WeakMap();
+function whatOf(entity) {
+  if (!entity) return { isUnit: false, kind: '' };
+  if (!known.has(entity)) {
+    const { arm, echelon } = entity.attrs ?? {};
+    known.set(entity, { isUnit: Boolean(armLabel(arm) || readEchelon(echelon)), kind: unitKind(arm, echelon) });
+  }
+  return known.get(entity);
+}
+
 /**
  * A unit's card: `{ id, name, arm, echelon, isUnit, kind, sure, gone, ended, leader, leaderless,
  * base, seen, lost, confidence, disputed, news, loop }`. `isUnit` is whether anything says it has
  * a symbol to draw; `leader` and `base` are entities; `leaderless` is a stated absence.
  */
 export function cardOf(facts, lives, node, day) {
+  const { isUnit, kind } = whatOf(facts.scene.entities[node.id]);
   const { entities } = facts.scene;
   const { id } = node;
   const entity = entities[id];
@@ -36,8 +48,8 @@ export function cardOf(facts, lives, node, day) {
     name: nameAt(facts, id, day) || node.label,
     arm: attrs.arm ?? null,
     echelon: attrs.echelon ?? null,
-    isUnit: Boolean(armLabel(attrs.arm) || readEchelon(attrs.echelon)),
-    kind: unitKind(attrs.arm, attrs.echelon),
+    isUnit,
+    kind,
     sure: !command || command.confidence !== 1,
     gone: Boolean(ended),
     ended: ended && [ended.words, ended.target && entities[ended.target]?.label, ended.since !== null && dayText(ended.since)].filter(Boolean).join(' '),
@@ -55,6 +67,11 @@ export function cardOf(facts, lives, node, day) {
 
 /** Equipment in few words: "96 seen · 25 lost", or nothing when nobody counted. */
 export const strengthWords = ({ seen, lost }) => [seen !== null && `${seen} seen`, lost > 0 && `${lost} lost`].filter(Boolean).join(' · ');
+
+/** What a force holds in all, "13 units · 179 seen · 19 lost", or what the units under no command are (`all` null). */
+export const sumOf = (all, kit = true) => (all
+  ? [all.units > 0 && many(all.units, 'unit'), kit && strengthWords(all)].filter(Boolean).join(' · ')
+  : 'Under nothing known that day');
 
 /** A card read aloud: "41st Brigade, mechanized infantry brigade, led by Radko Vescar, 70 seen, 20 lost, 5 units folded". */
 export function readAloud(card, inside = null) {

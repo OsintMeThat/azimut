@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFacts } from './day.js';
 import { orbatCase } from './orbat.fixture.js';
-import { familyShown, forcesOf, forcesShown, kinOf, settleForces } from './seeds.js';
+import { aloneOf, familyShown, forcesOf, forcesShown, kinOf, settleForces } from './seeds.js';
+import { sceneAsk } from './spec.js';
 
-const UNITS = { army: [null, null, 'Orsenian Army'], b41: ['army', 'brigade'], n1: ['b41', 'battalion'], n2: ['b41', 'battalion'], guard: [null, 'brigade'], g1: ['guard', 'battalion'], alone: [null, 'battalion'] };
+const UNITS = { army: [null, null, 'Orsenian Army'], b41: ['army', 'brigade'], n1: ['b41', 'battalion'], n2: ['b41', 'battalion'], guard: [null, 'brigade'], g1: ['guard', 'battalion'], alone: [null, 'battalion'], freight: [null] };
 /** A wall with cards and no force of its own. */
 function walled(cards, said = [], options = {}) {
   const sample = orbatCase(UNITS, said, options);
@@ -40,6 +41,21 @@ describe('an order of battle nobody chose the forces of', () => {
   });
 });
 
+it('gives a unit tied to nothing a place under no command, and leaves out what is no unit', () => {
+  const { facts, spec } = walled(['alone', 'n1', 'freight']);
+  expect(aloneOf(facts, spec)).toEqual(['alone']);
+  settleForces(facts, spec);
+  expect([spec.orbat.roots, spec.orbat.loose]).toEqual([['army'], ['alone']]);
+});
+
+it('has the case read what stands under the cards and who is kin to them, for the reading that starts from them', () => {
+  const { spec } = walled(['n1', 'g1']);
+  expect(sceneAsk({ ...spec, view: 'orbat' })).toEqual({ members: ['n1', 'g1'], roots: ['n1', 'g1'], family: [] });
+  expect(sceneAsk({ ...spec, view: 'family' })).toEqual({ members: ['n1', 'g1'], roots: [], family: ['n1', 'g1'] });
+  expect(sceneAsk({ ...spec, view: 'people' })).toEqual({ members: ['n1', 'g1'], roots: [], family: [] });
+  expect(sceneAsk({ ...spec, view: 'orbat', orbat: { ...spec.orbat, roots: ['army'] } }).roots).toEqual(['army']);
+});
+
 it('starts a family from the people on the wall somebody of it is kin to', () => {
   const sample = walled(['josse', 'hedda', 'oren'], [
     { states: 'parent-of', about: 'josse', joins: 'hedda' },
@@ -47,4 +63,12 @@ it('starts a family from the people on the wall somebody of it is kin to', () =>
   ], { people: { josse: 'Josse', hedda: 'Hedda', oren: 'Oren Falk' } });
   expect(kinOf(sample.facts, sample.spec)).toEqual(['josse', 'hedda']);
   expect(familyShown(sample.facts, sample.spec).roots).toEqual(['josse', 'hedda']);
+});
+
+it('counts a brother said in words as kin, and a friend as none', () => {
+  const sample = walled(['josse', 'oren', 'radko'], [
+    { states: 'associated-with', about: 'josse', joins: 'oren', value: 'brother of' },
+    { states: 'associated-with', about: 'josse', joins: 'radko', value: 'friend of' },
+  ], { people: { josse: 'Josse', oren: 'Oren Falk', radko: 'Radko Vescar' } });
+  expect(kinOf(sample.facts, sample.spec)).toEqual(['josse', 'oren']);
 });

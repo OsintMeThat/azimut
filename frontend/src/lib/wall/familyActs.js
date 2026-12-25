@@ -25,7 +25,11 @@ export function addKin(wall, person, { rel, of }) {
   return wall.together(`Added ${person.label}`, async () => {
     const id = await filed(wall, person);
     // whoever is added comes with the family: one drawn from the wall's cards becomes its own first
-    await wall.edit(`Added ${person.label}`, (spec) => settleFamily(wall.facts, spec));
+    await wall.edit(`Added ${person.label}`, (spec) => {
+      settleFamily(wall.facts, spec);
+      // words alone bring nobody with a family: a brother is on the wall by his own name
+      if (rel === 'sibling' && !spec.family.roots.includes(id)) spec.family.roots.push(id);
+    });
     if (rel === 'sibling') {
       if (id !== of[0]) await wall.tie({ type: 'associated-with', from: id, to: of[0], nature: SIBLING });
       return id;

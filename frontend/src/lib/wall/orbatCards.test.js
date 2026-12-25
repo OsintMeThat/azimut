@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardOf, disputes, proposalsOf, readAloud, sideOf, strengthWords } from './orbatCards.js';
+import { cardOf, disputes, proposalsOf, readAloud, sideOf, strengthWords, sumOf } from './orbatCards.js';
 import { readFacts } from './day.js';
 import { day, orbatCase } from './orbat.fixture.js';
 import { forcesAt, readLives, readTree } from './orbatTree.js';
@@ -27,6 +27,9 @@ describe('what a unit’s card says', () => {
     const march = card(sample, 'b41', '2026-03-21');
     expect(march).toMatchObject({ name: '41st Guards Brigade', leader: { label: 'Radko Vescar' }, seen: 70, lost: 20, news: true });
     expect(strengthWords(march)).toBe('70 seen · 20 lost');
+    expect(sumOf({ units: 3, seen: 70, lost: 0 })).toBe('3 units · 70 seen');
+    expect(sumOf({ units: 3, seen: 70, lost: 0 }, false)).toBe('3 units');
+    expect(sumOf(null)).toBe('Under nothing known that day');
     expect(card(sample, 'b41', '2026-04-02')).toMatchObject({ leader: null, leaderless: true });
   });
 

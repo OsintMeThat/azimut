@@ -59,6 +59,20 @@ it('tells the births, the deaths and the couples of a family', () => {
   ]);
 });
 
+it('says when no closer than the case does: a year or a month is not its first day', () => {
+  const sample = orbatCase({}, [
+    { states: 'partner-of', about: 'josse', joins: 'hedda', when: '1948-06/1970' },
+    { states: 'parent-of', about: 'josse', joins: 'edric' },
+  ], { people: { josse: 'Josse', hedda: 'Hedda', edric: 'Edric' } });
+  sample.scene.statements[0].when = { raw: '1948-06/1970', start: '1948-06-01', end: '1970-12-31', approx: true };
+  Object.assign(sample.scene.entities.josse.attrs, { born: '1920', died: '1990-05-04' });
+  Object.assign(sample.scene.entities.hedda.attrs, { born: '1922~' });
+  sample.spec.family.roots = ['josse'];
+  expect(changesOf(sample.facts, sample.spec, 'family').map(({ on, loose }) => [on, loose])).toEqual([
+    ['1920', true], ['about 1922', true], ['Jun 1948', true], ['after 1970', true], ['4 May 1990', false],
+  ]);
+});
+
 describe('the bar', () => {
   const at = (...days) => days.map((iso) => ({ day: day(iso), kind: 'tie', text: iso }));
   it('reaches today when the last change is near it, and stops after it when it is long past', () => {

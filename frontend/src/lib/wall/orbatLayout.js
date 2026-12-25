@@ -12,7 +12,7 @@
  */
 
 /** A card's width and heights, and the air about it, in world units. */
-export const CARD = Object.freeze({ w: 256, least: 150, big: 92, small: 56, tiny: 46, site: 17 });
+export const CARD = Object.freeze({ w: 272, least: 150, big: 92, small: 56, tiny: 46, site: 17 });
 const GAP = Object.freeze({ x: 16, y: 8, row: 36, list: 10, inset: 18, zone: 24 });
 const ZONE = Object.freeze({ pad: 16, head: 64, empty: 56 });
 /** A list this many cards long is not cut. */

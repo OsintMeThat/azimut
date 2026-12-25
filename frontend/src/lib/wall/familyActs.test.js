@@ -54,6 +54,8 @@ it('says a brother or a sister in words while no parent is known, and creates no
   await addKin(wall, { label: 'Oren Falk' }, { rel: 'sibling', of: ['hedda'] });
   expect(ties()).toEqual([['associated-with', 'new1', 'hedda', 'brother or sister of']]);
   expect(calls.filter(([method, path]) => method === 'post' && path === '/entities')).toHaveLength(1);
+  // the wall asks for them by name: no parent brings them with the family
+  expect(wall.state.spec.family.roots).toEqual(['edric', 'new1']);
 });
 
 it('makes the family drawn from the cards the wall’s own once somebody is added to it', async () => {
