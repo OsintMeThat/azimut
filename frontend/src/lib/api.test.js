@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from './api.js';
+import { onEvent } from './events.js';
 
 function answers(status, body) {
   vi.stubGlobal(
@@ -115,5 +116,22 @@ describe('headers a caller adds', () => {
     expect(posted).toMatchObject({ method: 'POST', signal, body: '{"lat":1,"lon":2}' });
     expect(posted.headers).toEqual({ 'X-Azimut-Plugin': 'scout', 'Content-Type': 'application/json' });
     expect(deleted).toMatchObject({ method: 'DELETE', headers: { 'X-Azimut-Plugin': 'scout' } });
+  });
+});
+
+describe('the page writing in a case', () => {
+  it('is told to whoever follows the case, and reads, saves online and refusals are not', async () => {
+    const heard = [];
+    const stop = onEvent('wrote', (event) => heard.push(event.case_id));
+    const answer = (status) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => ({}) }));
+    answer(200);
+    await api.put('/api/cases/north%20quay/notes/n1', {});
+    await api.get('/api/cases/quay/notes');
+    await api.post('/api/cases/quay/online/save', {});
+    await api.put('/api/settings/prefs', {});
+    answer(409);
+    await expect(api.post('/api/cases/quay/notes', {})).rejects.toThrow();
+    stop();
+    expect(heard).toEqual(['north quay']);
   });
 });

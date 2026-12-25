@@ -27,9 +27,11 @@ export function sentence(text) {
 
 // -- what a case holds, and what changed in it --------------------------------------------------
 
-/** The kinds whose word is not their label with an s: one, several, and several read as a stock. */
+/** The kinds whose word is not their label with an s: one, several. The server says a media that is
+ *  not a picture as what it is (`engine/saves/changes.py`). */
 const NOUNS = {
-  media: ['picture or video', 'pictures or videos', 'pictures and videos'],
+  media: ['picture', 'pictures'],
+  audio: ['recording', 'recordings'],
   file: ['other file', 'other files'],
   'analysis-view': ['saved view', 'saved views'],
   person: ['person', 'people'],
@@ -55,17 +57,16 @@ function nouns(type) {
   return [word, plural(word)];
 }
 
-/** "3 proofs", "1 IP address". `stock` counts what a case holds rather than what moved in it. */
-export function thingWords(type, n, { stock = false } = {}) {
-  const [one, many, held = many] = nouns(type);
-  return count(n, one, stock ? held : many);
+/** "3 proofs", "1 IP address". */
+export function thingWords(type, n) {
+  return count(n, ...nouns(type));
 }
 
 /** What an analyst names first when asked what is in a case. */
-const FIRST = ['media', 'proof', 'note', 'place', 'person'];
+const FIRST = ['media', 'video', 'proof', 'note', 'place', 'person'];
 
 /**
- * What a case holds: "22 pictures and videos, 3 proofs, 4 notes and 31 more things".
+ * What a case holds: "22 pictures, 3 videos, 4 proofs and 31 more things".
  * `contents` is `{type: count}`; `most` is how many kinds are named before the rest is counted.
  */
 export function contentWords(contents, { most = 4 } = {}) {
@@ -74,7 +75,7 @@ export function contentWords(contents, { most = 4 } = {}) {
   rows.sort(([a, x], [b, y]) => rank(a) - rank(b) || y - x || a.localeCompare(b));
   const named = rows.length > most + 1 ? rows.slice(0, most) : rows;
   const rest = rows.slice(named.length).reduce((sum, [, n]) => sum + n, 0);
-  const parts = named.map(([type, n]) => thingWords(type, n, { stock: true }));
+  const parts = named.map(([type, n]) => thingWords(type, n));
   if (rest) parts.push(`${rest} more things`);
   return parts.length ? listed(parts) : 'Nothing yet';
 }
@@ -82,7 +83,7 @@ export function contentWords(contents, { most = 4 } = {}) {
 const VERBS = [['added', 'added'], ['changed', 'changed'], ['removed', 'deleted']];
 
 /**
- * What changed, as the server counts it (`Said`): "2 pictures or videos added, 1 proof and 1 note
+ * What changed, as the server counts it (`Said`): "2 pictures added, 1 proof and 1 note
  * changed". The kinds that count most come first, and past `most` of them the rest is one number.
  */
 export function changeWords(said, { most = 6 } = {}) {
@@ -174,13 +175,35 @@ export function stageWords(run, placeName = '') {
   }
 }
 
+/** "in Google Drive", "on GitHub", "" for a place with no name. */
+export function placeSaid(name) {
+  return name ? `${name === 'GitHub' ? 'on' : 'in'} ${name}` : '';
+}
+
 /** What a finished save says: every file counted against what the case held. */
 export function savedWords(result, placeName = '') {
   const files = result?.files ?? 0;
   const expected = result?.expected ?? files;
-  const where = placeName ? ` in ${placeName}` : '';
+  const where = placeName ? ` ${placeSaid(placeName)}` : '';
   if (files === expected) return `${files === 1 ? 'The 1 file is' : `All ${files} files are`}${where}, checked.`;
   return `${files} of ${expected} files are${where}, checked. The rest went while the case was read: save again for them.`;
+}
+
+/** The line under one save of the list: "Everything, 412 MB", "4 changes, 9 MB". */
+export function saveLine(save) {
+  const size = save?.sent >= 1024 ? `, ${sizeSaid(save.sent)}` : '';
+  return `${save?.changes ? count(save.changes.count ?? 0, 'change', 'changes') : 'Everything'}${size}`;
+}
+
+/**
+ * What a trouble with the place asks of the analyst: the case's `password` once more on this
+ * computer, the `settings` that hold GitHub's token, the `place` chosen again, or only to look
+ * `again`, for a network or a disk that comes back by itself.
+ */
+export function troubleAsks(error, place) {
+  if (/password again/.test(error)) return 'password';
+  if (place?.kind === 'github') return /token/.test(error) && !/hourly/.test(error) ? 'settings' : 'again';
+  return /not there/.test(error) ? 'place' : 'again';
 }
 
 // -- the button --------------------------------------------------------------------------------

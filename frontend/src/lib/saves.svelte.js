@@ -13,9 +13,9 @@
  */
 import { anyUnsaved } from './backButton.js';
 import { onEvent } from './events.js';
-import { cancelSave, followRun, getTheirs, lookOnline, readOnline, startSave } from './savesApi.js';
+import { cancelSave, followRun, getTheirs, lookOnline, openOlderSave, readOnline, startSave } from './savesApi.js';
 import { sentence } from './saveWords.js';
-import { askBeforeReplacing, reloadCase, reopenCase, toast } from './state.svelte.js';
+import { askBeforeReplacing, openCase, refreshCaseList, reloadCase, reopenCase, toast } from './state.svelte.js';
 
 export const saves = $state({
   /** The case the rest is about, or null: no case open, or a scratch session. */
@@ -30,6 +30,8 @@ export const saves = $state({
   failed: '',
   /** The place is being asked on a press. */
   looking: false,
+  /** An older save on its way beside the case: `{ save, run }`, or null. */
+  opening: null,
   panelOpen: false,
   joinOpen: false,
 });
@@ -38,6 +40,8 @@ export const saves = $state({
 export const GATHER_MS = 400;
 /** A program writing without a pause has the case read again no closer than this. */
 export const CHANGED_MS = 20_000;
+/** The page's own first write since a save shows this long after. */
+export const WROTE_MS = 3000;
 /** Coming back to the window twice in a moment is one coming back. */
 export const FRONT_MS = 15_000;
 /** The quiet read while the window is in sight. */
@@ -137,6 +141,9 @@ export function watchSaves() {
   const stops = [
     onEvent('online', (event) => ofCase(event) && readBy(Date.now() + GATHER_MS)),
     onEvent('changed', (event) => ofCase(event) && readBy(Math.max(Date.now() + GATHER_MS, readAt + CHANGED_MS))),
+    // "Saved" stops being true at the first write; how many more there are can wait for the quiet read
+    onEvent('wrote', (event) => ofCase(event) && saves.state?.linked && !saves.state.due
+      && readBy(Math.max(Date.now() + WROTE_MS, readAt + CHANGED_MS))),
   ];
   const quiet = setInterval(() => readIfOlder(QUIET_MS), 10_000);
   window.addEventListener('focus', front);
@@ -206,6 +213,24 @@ export async function saveNow(password = null) {
 /** Stop the run going on. What a save had sent already serves the next one. */
 export async function stopRun() {
   if (saves.caseId && saves.run) await cancelSave(saves.caseId);
+}
+
+/** Open an older save as a case of its own, beside this one, and say when it is there. Throws when
+ *  it could not start. */
+export async function openOlder(save) {
+  if (saves.opening || !saves.caseId) return;
+  saves.opening = { save, run: null };
+  try {
+    const ended = await followRun(await openOlderSave(saves.caseId, save), {
+      step: (run) => (saves.opening = { save, run }),
+    });
+    if (ended.state !== 'done') throw new Error(ended.error || 'It was stopped');
+    await refreshCaseList().catch(() => {});
+    const { case_id: id, name } = ended.result;
+    toast(`“${name}” is beside this case`, 'ok', null, { label: 'Open', onClick: () => openCase(id) });
+  } finally {
+    saves.opening = null;
+  }
 }
 
 // -- somebody else's work --------------------------------------------------------------------------

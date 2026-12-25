@@ -71,6 +71,9 @@
   import DetectActivity from './components/DetectActivity.svelte';
   import GeolocatingPill from './components/GeolocatingPill.svelte';
   import PlateActivity from './components/PlateActivity.svelte';
+  import SaveButton from './components/saves/SaveButton.svelte';
+  import JoinWork from './components/saves/JoinWork.svelte';
+  import { closeJoin, joined, saves } from './lib/saves.svelte.js';
   import { plateExport } from './lib/plate/exportRun.svelte.js';
   import WorkspaceStopped from './components/WorkspaceStopped.svelte';
   import NoteBar from './components/NoteBar.svelte';
@@ -538,6 +541,8 @@
     <div class="case-group" data-guide="start.case">
       <CaseSwitcher />
     </div>
+    <!-- how that case stands with its saves online, and the way to them -->
+    <SaveButton />
     <!-- the scene the case is geolocating, beside the case it belongs to -->
     <GeolocatingPill />
     <div class="spacer"></div>
@@ -732,6 +737,9 @@
   <SupportDialog onclose={() => (supportOpen = false)} />
 {/if}
 <CaseChangeGuard />
+{#if !bare && saves.joinOpen && saves.caseId}
+  <JoinWork caseId={saves.caseId} onclose={closeJoin} onjoined={joined} />
+{/if}
 <Toasts />
 {#if !solo}
   <ScoutBubble />

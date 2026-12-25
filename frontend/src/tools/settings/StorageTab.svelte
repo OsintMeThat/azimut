@@ -1,10 +1,11 @@
 <script>
   /**
-   * Where the workspace lives, where each export lands, how the app's own
-   * state moves to another machine, and the frame reader Landmarks downloaded.
+   * Where the workspace lives, where cases are saved online, where each export lands, how the
+   * app's own state moves to another machine, and the frame reader Landmarks downloaded.
    */
   import Icon from '../../components/Icon.svelte';
   import WorkspaceFolder from '../../components/WorkspaceFolder.svelte';
+  import SavePlaces from '../../components/saves/SavePlaces.svelte';
   import FrameReaderStorage from './FrameReaderStorage.svelte';
   import { CASE_FOLDER_LABEL } from '../../lib/exportDest.js';
 
@@ -20,6 +21,12 @@
 </script>
 
 <WorkspaceFolder onchange={(status) => (about.workspace_root = status.root)} />
+
+<section class="group" data-guide="settings.saves">
+  <h3>Case saves</h3>
+  <p class="note">Save online sends a case here, locked with its own password. A case already saved stays where it is.</p>
+  <SavePlaces />
+</section>
 
 <section class="group" data-guide="settings.export-folders">
   <h3>Export folders</h3>

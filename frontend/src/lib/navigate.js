@@ -481,6 +481,12 @@ export function openPluginSettings() {
   uiState.tool = 'settings';
 }
 
+/** Open Settings on Storage, where the place cases are saved online is chosen. */
+export function openStorageSettings() {
+  uiState.settingsTab = 'storage';
+  uiState.tool = 'settings';
+}
+
 /** Open Settings on System, where an issue is reported with what the app knows. */
 export function openIssueReport() {
   uiState.settingsTab = 'system';

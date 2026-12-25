@@ -17,7 +17,7 @@ vi.mock('./savesApi.js', async () => {
   return {
     followRun: (run, options) => followRun(run, { ...options, every: 0 }),
     readOnline: answer('read'), lookOnline: answer('look'), startSave: answer('save'), cancelSave: answer('cancel'),
-    getTheirs: answer('get'),
+    getTheirs: answer('get'), openOlderSave: answer('older'),
   };
 });
 vi.mock('./api.js', () => ({ api: { get: answer('run') } }));
@@ -27,12 +27,14 @@ const askBeforeReplacing = vi.fn(async () => true);
 const reopenCase = vi.fn(async () => true);
 const reloadCase = vi.fn(async () => {});
 const toast = vi.fn();
-vi.mock('./state.svelte.js', () => ({ askBeforeReplacing, reopenCase, reloadCase, toast }));
+const openCase = vi.fn(async () => true);
+const refreshCaseList = vi.fn(async () => {});
+vi.mock('./state.svelte.js', () => ({ askBeforeReplacing, openCase, refreshCaseList, reopenCase, reloadCase, toast }));
 vi.mock('./trash.js', () => ({ formatSize: (bytes) => `${bytes} B` }));
 
 const { dispatch } = await import('./events.js');
 const {
-  CHANGED_MS, FRONT_MS, GATHER_MS, QUIET_MS, closeJoin, getIt, joined, openJoin, refreshSaves, saveNow, saves, showSavesOf,
+  CHANGED_MS, FRONT_MS, GATHER_MS, QUIET_MS, WROTE_MS, closeJoin, getIt, joined, openJoin, openOlder, refreshSaves, saveNow, saves, showSavesOf,
   stopRun, watchSaves,
 } = await import('./saves.svelte.js');
 
@@ -70,6 +72,22 @@ describe('when it is read', () => {
     expect(saves.state.due.count).toBe(4);
     showSavesOf(null);
     expect(saves.state).toBe(null);
+  });
+
+  it('stops saying Saved soon after the page writes in the case, and leaves the count to the quiet read', async () => {
+    answers.read = [IDLE, DUE];
+    showSavesOf('c1');
+    await flush(CHANGED_MS);
+    dispatch({ type: 'wrote', case_id: 'c2' });
+    for (let k = 0; k < 4; k++) dispatch({ type: 'wrote', case_id: 'c1' });
+    await flush(WROTE_MS - 1);
+    expect(reads()).toBe(1);
+    await flush(1);
+    expect(reads()).toBe(2);
+    expect(saves.state.due.count).toBe(4);
+    dispatch({ type: 'wrote', case_id: 'c1' });
+    await flush(CHANGED_MS * 2);
+    expect(reads()).toBe(2);
   });
 
   it('makes one read of a burst of nudges, and none of another case’s', async () => {
@@ -337,5 +355,39 @@ describe('somebody else’s save', () => {
     expect(reopenCase).toHaveBeenCalledTimes(1);
     closeJoin();
     expect(saves.joinOpen).toBe(false);
+  });
+});
+
+describe('an older save opened beside the case', () => {
+  const beside = { kind: 'bring', case_id: null, result: { case_id: 'c9', name: 'Saltmere (2026-12-24 18.42)' } };
+
+  it('follows it, reads the list of cases again and offers to open it', async () => {
+    showSavesOf('c1');
+    await flush();
+    Object.assign(answers, { older: running({ kind: 'bring' }), run: done(beside) });
+    const going = openOlder('s4');
+    await flush();
+    expect(saves.run).toBe(null); // it is not the case's own run: saving stays possible
+    await flush(50);
+    await going;
+    expect(calls).toContainEqual(['older', 'c1', 's4']);
+    expect(refreshCaseList).toHaveBeenCalled();
+    const [said, , , press] = toast.mock.calls.at(-1);
+    expect(said).toBe('“Saltmere (2026-12-24 18.42)” is beside this case');
+    press.onClick();
+    expect(openCase).toHaveBeenCalledWith('c9');
+    expect(saves.opening).toBe(null);
+  });
+
+  it('says why it could not, and can be asked again', async () => {
+    showSavesOf('c1');
+    await flush();
+    Object.assign(answers, { older: running({ kind: 'bring' }), run: done({ state: 'failed', error: 'the disk is full' }) });
+    const said = expect(openOlder('s4')).rejects.toThrow('the disk is full');
+    expect(saves.opening).toMatchObject({ save: 's4' });
+    await flush(50);
+    await said;
+    expect(saves.opening).toBe(null);
+    expect(toast).not.toHaveBeenCalled();
   });
 });

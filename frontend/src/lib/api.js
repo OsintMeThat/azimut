@@ -1,4 +1,8 @@
 /** Thin fetch wrapper for the local Azimut API. */
+import { dispatch } from './events.js';
+
+/** A case's own routes, but for its saves online, which change nothing in it. */
+const CASE_ROUTE = /^\/api\/cases\/([^/?]+)\/(?!online\b)/;
 
 /**
  * Read a FastAPI error body into one line.
@@ -67,6 +71,9 @@ async function request(method, path, body, opts = {}) {
     }
     throw new ApiError(res.status, detail);
   }
+  // The server nudges the page about a program's writes alone: this is the page's own.
+  const wrote = method === 'GET' ? null : CASE_ROUTE.exec(path);
+  if (wrote) dispatch({ type: 'wrote', case_id: decodeURIComponent(wrote[1]) });
   if (bytes) return { data: await res.arrayBuffer(), headers: res.headers };
   if (res.status === 204) return null;
   return res.json();

@@ -12,8 +12,8 @@ vi.mock('./api.js', () => ({
 
 const { loadEntityTypes } = await import('./entityTypes.svelte.js');
 const {
-  buttonWords, changeWords, contentWords, numberWord, runShare, runWords, savedWords, saveLabel, sentence, stageWords,
-  thingWords, whenSaid, whoSaid,
+  buttonWords, changeWords, contentWords, numberWord, runShare, runWords, savedWords, saveLabel, saveLine, sentence,
+  placeSaid, stageWords, thingWords, troubleAsks, whenSaid, whoSaid,
 } = await import('./saveWords.js');
 
 beforeAll(() => loadEntityTypes());
@@ -27,13 +27,13 @@ const NOW = new Date(2026, 11, 25, 20, 0); // a Friday
 describe('what a case holds', () => {
   it('names the pictures, proofs and notes first and counts the rest', () => {
     expect(contentWords({ 'map-layer': 9, note: 4, media: 22, proof: 3 }))
-      .toBe('22 pictures and videos, 3 proofs, 4 notes and 9 map layers');
+      .toBe('22 pictures, 3 proofs, 4 notes and 9 map layers');
     expect(contentWords({ 'map-layer': 9, note: 4, media: 22, proof: 3, place: 12, claim: 2, library: 1 }))
-      .toBe('22 pictures and videos, 3 proofs, 4 notes, 12 places and 12 more things');
+      .toBe('22 pictures, 3 proofs, 4 notes, 12 places and 12 more things');
   });
 
   it('counts one, several and none', () => {
-    expect(contentWords({ media: 1, library: 2, person: 2 })).toBe('1 picture or video, 2 people and 2 libraries');
+    expect(contentWords({ media: 1, library: 2, person: 2 })).toBe('1 picture, 2 people and 2 libraries');
     expect(contentWords({ media: 0 })).toBe('Nothing yet');
     expect(contentWords(null)).toBe('Nothing yet');
     expect(thingWords('person', 1)).toBe('1 person');
@@ -47,13 +47,13 @@ describe('what a case holds', () => {
 describe('what changed', () => {
   it('groups by what was done to it', () => {
     expect(changeWords(said([row('media', 2), row('note', 0, 1), row('proof', 0, 1)])))
-      .toBe('2 pictures or videos added, 1 note and 1 proof changed');
+      .toBe('2 pictures added, 1 note and 1 proof changed');
     expect(changeWords(said([row('place', 1, 0, 3)], { links: 1 }))).toBe('1 place added, 3 places deleted, 1 link changed');
   });
 
   it('stops naming kinds past a few', () => {
     const many = ['media', 'proof', 'note', 'place', 'person', 'claim', 'capture', 'library'].map((type) => row(type, 2));
-    expect(changeWords(said(many), { most: 3 })).toBe('2 pictures or videos, 2 proofs, 2 notes and 10 more added');
+    expect(changeWords(said(many), { most: 3 })).toBe('2 pictures, 2 proofs, 2 notes and 10 more added');
   });
 
   it('says something when only the case itself moved, and nothing when nothing did', () => {
@@ -109,15 +109,55 @@ describe('a run', () => {
     expect(stageWords(run('checking', 0, 0))).toBe('Checking that everything arrived');
   });
 
+  it('reads the same when the save had arrived before and nothing had to go', () => {
+    expect(savedWords({ files: 214, expected: 214, sent: 0 }, 'OneDrive')).toBe('All 214 files are in OneDrive, checked.');
+  });
+
   it('counts the files saved against those expected', () => {
     expect(savedWords({ files: 214, expected: 214 }, 'Google Drive')).toBe('All 214 files are in Google Drive, checked.');
-    expect(savedWords({ files: 212, expected: 214 }, 'GitHub')).toMatch(/^212 of 214 files are in GitHub, checked\./);
+    expect(savedWords({ files: 212, expected: 214 }, 'GitHub')).toMatch(/^212 of 214 files are on GitHub, checked\./);
   });
 
   it('puts a size on the press only when it says something', () => {
     expect(saveLabel(9 * 1024 * 1024)).toBe('Save 9 MB');
     expect(saveLabel(4000)).toBe('Save');
     expect(saveLabel(0)).toBe('Save');
+  });
+});
+
+describe('a save of the list, and a trouble', () => {
+  it('says what a save carried', () => {
+    const mb = 1024 * 1024;
+    expect(saveLine({ changes: null, sent: 412 * mb })).toBe('Everything, 412 MB');
+    expect(saveLine({ changes: { count: 4 }, sent: 9 * mb })).toBe('4 changes, 9 MB');
+    expect(saveLine({ changes: { count: 1 }, sent: 0 })).toBe('1 change');
+  });
+
+  it('knows what each trouble asks for', () => {
+    const folder = { kind: 'folder' };
+    // the words are the server's (`engine/saves/status.py`)
+    expect(troubleAsks("this computer does not hold this case's key any more; give its password again", folder)).toBe('password');
+    expect(troubleAsks('the folder /x is not there; plug its disk in, or choose where to save again', folder)).toBe('place');
+    expect(troubleAsks('the folder /x cannot be read', folder)).toBe('again');
+    const github = { kind: 'github' };
+    expect(troubleAsks('GitHub refused the token: it may be mistyped, expired or revoked', github)).toBe('settings');
+    expect(troubleAsks('GitHub did not answer in time. Try again in a moment.', github)).toBe('again');
+    expect(troubleAsks("GitHub's hourly limit for this token is used up: try again at 14:00.", github)).toBe('again');
+  });
+});
+
+describe('a media', () => {
+  it('is said as what it is', () => {
+    expect(changeWords(said([row('media', 2), row('video', 1), row('audio', 0, 1)])))
+      .toBe('2 pictures and 1 video added, 1 recording changed');
+    expect(contentWords({ media: 22, video: 3, proof: 4 })).toBe('22 pictures, 3 videos and 4 proofs');
+  });
+});
+
+describe('a place', () => {
+  it('is somewhere files are in, and a site they are on', () => {
+    expect([placeSaid('Google Drive'), placeSaid('GitHub'), placeSaid('')]).toEqual(['in Google Drive', 'on GitHub', '']);
+    expect(savedWords({ files: 3, expected: 3 }, 'GitHub')).toBe('All 3 files are on GitHub, checked.');
   });
 });
 
