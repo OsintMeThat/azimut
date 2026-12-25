@@ -23,7 +23,7 @@ from azimut.engine import wallexchange_compare as compare
 from azimut.engine.wallexchange import ExchangeError, Parcel
 from azimut.engine.wallexchange_keep import Keep
 from azimut.engine.wallexchange_land import land
-from azimut.engine.wallhidden import Traces
+from azimut.engine.wallhidden import HIDDEN, Traces
 from azimut.workspace import Case
 
 
@@ -582,7 +582,16 @@ def test_what_is_written_like_a_number_is_one_known_here_or_not(words, gives):
 
 #: What `secret` keeps back, as somebody reading the file would look for it.
 KEPT = ("marn", "ivo", "dunmere", "2019", "1990", "elm", "low road", "0770", "٠٧٧٠", "ab123cd", "ab-123", "ab 123", "rosak", "48.12", "11.54",
-        "48°", "family house", "front door")
+        "48°", "48 07", "480724", "9321483", "235012345", "8 july", "july 8", "family house", "front door")
+#: Quotes that each say some of it in a writing of its own. A picture of the wall hides them too.
+QUOTES = (
+    "Marn saw her", "Kestrel, by phone", "Dunmere told me", "#IvoMarn, twice", "in IvoMarn.jpg", "ivomarn again", "Marn2026", "https://example.org/?q=Ivo%20Marn",
+    "٠٧٧٠١٢٣٤٥٦٧", "tel07701234567", "plateAB123CD", "on board IMO9321483", "MMSI235012345", "posted by rosak that night", "by @Rosak",
+    "at 48°07'24.4\"N 11°32'35.6\"E", "at 48 07 24.4 N 11 32 35.6 E", "at 480724N 0113236E", "?lat=48.12345&lon=11.54321", "!3d48.12345!4d11.54321",
+    "https://maps.example/?q=48.12345%2C11.54321", "near #ElmStreet",
+)
+#: The birth of a living child, for which a picture has no switch.
+BORN = ("the day he was born, 8 July 2019", "July 8th, 2019", "on 08/07/2019, a Monday")
 
 
 @pytest.fixture
@@ -601,14 +610,15 @@ def secret(client):
     desk.add("phone", "0770 123 4567")
     desk.add("vehicle", "White van", plate="AB-123-CD")
     desk.add("account", "@rosak", platform="Telegram", url="https://t.me/rosak")
+    desk.add("vessel", "The ferry", imo="9321483", mmsi="235012345")
     desk.tie("Rosa Kemper", "based-at", "12 Elm Street, Merrow", nature="home")
     desk.tie("Rosa Kemper", "owns", "Family house")
     desk.tie("Rosa Kemper", "uses", "White van", nature="AB 123 CD, as Marn wrote")
     desk.tie("Rosa Kemper", "associated-with", "Milo Kemper", nature="Both at Low Road")
-    quotes = ["Marn saw her", "Kestrel, by phone", "Dunmere told me", "٠٧٧٠١٢٣٤٥٦٧", "at 48°07'24.4\"N 11°32'35.6\"E", "?lat=48.12345&lon=11.54321", "!3d48.12345!4d11.54321"]
-    for day, quote in enumerate(quotes, 1):
+    for day, quote in enumerate((*QUOTES, *BORN), 1):
         desk.say("member-of", "Rosa Kemper", joins="9th Company", when=f"2026-01-{day:02d}", cites=["Ivo Marn"], verbatim=quote)
-    desk.say("parent-of", "Rosa Kemper", joins="Milo Kemper", when="2019-07-08")
+    desk.say("parent-of", "Rosa Kemper", joins="Milo Kemper", when="2019-07-08", label="Milo came on 8 July 2019", verbatim="born 2019-07-08 at noon")
+    desk.say("named", "Milo Kemper", value="Milo Dorn", when="2019-07-08")
     desk.home = desk.say("seen-at", "Rosa Kemper", at="12 Elm Street, Merrow", when="2026-02-01")
     desk.quay = desk.say("seen-at", "Rosa Kemper", at="Depot", when="2026-02-01")
     desk.case.add_link(desk.quay, desk.home, "contradicts", by="user")
@@ -616,7 +626,7 @@ def secret(client):
     desk.name = desk.wall("What Ivo Marn told me", {
         "people": {"cards": cards, "free": [{"id": "f_1", "text": "Dunmere again", "x": 0, "y": 0}], "groups": [{"id": "g_1", "name": "Round Marn", "of": [desk.ids["Rosa Kemper"]]}]},
         "orbat": {"roots": [desk.ids["9th Company"]]}, "family": {"roots": [desk.ids["Rosa Kemper"]]},
-        "show": {"apart": [" ".join(sorted((desk.home, desk.quay)))]},
+        "show": {"apart": [" ".join(sorted((desk.home, desk.quay)))], "past": True, "level": "less", "note": "Ivo Marn", "names": ["Ivo Marn"]},
     })
     return desk
 
@@ -633,7 +643,13 @@ def test_nothing_kept_back_is_in_a_file_nor_in_its_name(secret, format_, notes):
     kept = ("Ivo Marn", "12 Elm Street, Merrow", "Family house", "0770 123 4567", "@rosak")
     assert [ident for ident in (*(secret.ids[name] for name in kept), secret.home, secret.id) if ident.encode() in raw] == []
     assert ("rosa kemper" in said and "depot" in said) or format_ in ("units", "gedcom")
-    assert {"what": "names of witnesses", "count": 1} in told["left"] and {"what": "birth dates of the living", "count": 2} in told["left"]
+    assert {"what": "names of witnesses", "count": 1} in told["left"] and {"what": "birth dates of the living", "count": 3} in told["left"]
+
+
+def test_a_picture_of_the_wall_says_none_of_it_either(secret):
+    told = secret.post("walls/hide", {"names": True, "homes": True, "cards": list(secret.ids.values()), "words": [*QUOTES, "What Ivo Marn told me"]})
+    assert [(one, said) for said in told["words"] for one in KEPT if one in said.casefold()] == []
+    assert all(HIDDEN in said for said in told["words"])
 
 
 def test_what_is_let_out_of_it_leaves(secret):
@@ -641,9 +657,103 @@ def test_what_is_let_out_of_it_leaves(secret):
     keep = {"sources": False, "witnesses": False, "notes": False, "births": False, "identifiers": False, "homes": False}
     told = _words(secret.send(secret.name, keep=keep))
     assert [one for one in ("marn", "dunmere", "2019-07-08", "1990-05-12", "elm street", "low road", "٠٧٧٠", "ab-123-cd", "rosak", "48.12345", "family house") if one not in told] == []
+    assert [quote for quote in (*QUOTES, *BORN) if json.dumps(quote, ensure_ascii=False)[1:-1].casefold() not in told] == []
     parcel = wallexchange_file.read(secret.send(secret.name, keep=keep))
-    assert parcel.spec["show"]["apart"] == [" ".join(sorted((secret.home, secret.quay)))]
+    assert parcel.spec["show"] == {"apart": [" ".join(sorted((secret.home, secret.quay)))], "past": True, "level": "less", "note": "Ivo Marn"}
     assert [one["contradicts"] for one in parcel.statements if one["id"] == secret.quay] == [[secret.home]]
+
+
+def _photos(desk: Desk, *titles: str) -> dict[str, dict[str, int]]:
+    """Photos of the case, as the cards of a wall."""
+    for at, title in enumerate(titles):
+        made = desk._ok(desk.client.post(f"/api/cases/{desk.id}/media/upload", files={"file": (f"{title}.jpg", _jpeg(color=(at * 40, 60, 40)), "image/jpeg")}))
+        desk.ids[title] = made["entity"]["id"]
+    return {desk.ids[title]: {"x": 0, "y": 0} for title in titles}
+
+
+def test_a_photo_of_what_has_no_card_here_stays(north):
+    """An account, a phone, an address and a car in the case, not on the wall, and somebody who told something."""
+    north.add("person", "Ilen Corin")
+    north.add("account", "@merrow_1")
+    north.add("phone", "+44 20 7946 0958")
+    north.add("email", "desk@merrow.example")
+    north.add("vehicle", "The grey car", plate="AB 12-34")
+    cards = _photos(north, "profile", "handset", "letter", "car park", "at the gate", "harbour wall")
+    for thing, photo in (("@merrow_1", "profile"), ("+44 20 7946 0958", "handset"), ("desk@merrow.example", "letter"), ("The grey car", "car park"), ("Ilen Corin", "at the gate"),
+                         ("Radko Vescar", "harbour wall")):
+        north.tie(thing, "appears-in", photo)
+    north.say("led-by", "3rd Battalion", joins="Radko Vescar", when="2026-03", cites=["Ilen Corin"])
+    wall = north.wall("Photos", {"people": {"cards": {**cards, north.ids["3rd Battalion"]: {"x": 0, "y": 0}}}})
+
+    def shown(**keep) -> set[str]:
+        parcel = wallexchange_file.read(north.send(wall, keep=keep))
+        return {parcel.things[ident]["label"].removesuffix(".jpg") for ident in parcel.pictures}
+
+    assert shown() == {"harbour wall"}
+    assert {"what": "photos that would show one", "count": 5} in north.post(f"walls/{wall}/send/preview", {})["left"]
+    assert shown(identifiers=False) == {"harbour wall", "profile", "handset", "letter", "car park"}
+    assert shown(witnesses=False) == {"harbour wall", "at the gate"}
+
+
+@pytest.mark.parametrize("told", ["of a home", "off the wall", "proposed", "no tie", "ruled out"])
+def test_a_witness_of_what_stays_home_is_named_nowhere(client, told):
+    desk = Desk(client, "Told")
+    desk.add("person", "Ivo Marn")
+    desk.add("person", "Rosa Kemper", aliases="Friend of Ivo Marn", role="Told Ivo Marn")
+    desk.add("organization", "9th Company")
+    desk.add("organization", "7th Company")
+    desk.add("place", "12 Elm Lane", lat=48.1, lon=11.4)
+    desk.say("member-of", "Rosa Kemper", joins="9th Company", when="2026-01", verbatim="As Marn said")
+    if told == "of a home":
+        desk.say("based-at", "Rosa Kemper", at="12 Elm Lane", value="home", when="2026-01", cites=["Ivo Marn"])
+    elif told == "off the wall":
+        desk.say("led-by", "7th Company", joins="Rosa Kemper", when="2026-01", cites=["Ivo Marn"])
+    elif told == "proposed":
+        desk.say("led-by", "9th Company", joins="Rosa Kemper", when="2026-01", cites=["Ivo Marn"], status="suggested")
+    elif told == "no tie":
+        desk.say(None, "Rosa Kemper", label="Rosa cooks", cites=["Ivo Marn"])
+    else:
+        desk.say("led-by", "7th Company", joins="Rosa Kemper", when="2026-01", cites=["Ivo Marn"], confidence="refuted")
+    cards = {desk.ids[one]: {"x": 0, "y": 0} for one in ("Rosa Kemper", "9th Company", "12 Elm Lane")}
+    wall = desk.wall("What Ivo Marn told me", {"people": {"cards": cards}})
+    for format_ in FORMATS:
+        shown = desk.post(f"walls/{wall}/send/preview", {"format": format_})
+        assert "marn" not in f"{shown['file']} {shown['title']} {_words(desk.send(wall, format=format_))}".casefold(), format_
+        # nobody who told something is in the file, so nobody is numbered, and the switch is there to let the name out
+        assert "names of witnesses" not in {row["what"] for row in shown["left"]} and shown["heard"]
+    assert desk.post(f"walls/{wall}/send/preview", {"keep": {"witnesses": False}})["title"] == "What Ivo Marn told me"
+
+
+def test_a_handle_that_is_somebody_s_name_leaves_them_theirs(north):
+    """Accounts are called after people: only what says it is one is held back."""
+    radko = north.ids["Radko Vescar"]
+    for label in ("@vescar", "Radko Vescar", "oren_falk", "@quayline"):
+        north.add("account", label, platform="Telegram")
+    north.ids["Radko Vescar"] = radko
+    north.say("member-of", "Radko Vescar", joins="41st Brigade", when="2026-03-01", verbatim="Vescar was there")
+    north.say("member-of", "Radko Vescar", joins="41st Brigade", when="2026-03-02", verbatim="posted by @vescar")
+    north.say("member-of", "Radko Vescar", joins="41st Brigade", when="2026-03-03", verbatim="posted by quayline")
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("41st Brigade", "Oren Falk", "Radko Vescar")}
+    parcel = wallexchange_file.read(north.send(north.wall("Round Vescar", {"people": {"cards": cards}})))
+    assert {thing["label"] for thing in parcel.things.values()} == {"41st Brigade", "Oren Falk", "Radko Vescar"} and parcel.title == "Round Vescar"
+    assert {one["when"]: one["verbatim"] for one in parcel.statements} == {"2026-03-01": "Vescar was there", "2026-03-02": None, "2026-03-03": None}
+
+
+@pytest.mark.parametrize(("born", "when", "leaves"), [
+    ("2019-07-08", "2019-07-08", None), ("2019-07-08", "2019-07", None), ("2019", "2019-09-01", None), ("2019-07-08", "2024-09-01", "2024-09-01"),
+    ("1902-07-08", "1902-07-08", "1902-07-08"),
+])
+def test_what_somebody_was_first_told_by_is_not_dated(north, born, when, leaves):
+    north.add("person", "Milo Dorn", born=born)
+    north.say("named", "Milo Dorn", value="Milo Falk", when=when)
+    north.say("parent-of", "Oren Falk", joins="Milo Dorn", label=f"Milo, born in {born[:4]}", verbatim=f"He came in {born[:4]}", method="His word")
+    north.say("seen-at", "Oren Falk", at="Merrow barracks", when=when)  # that day is nobody else's secret
+    cards = {north.ids[one]: {"x": 0, "y": 0} for one in ("Milo Dorn", "Oren Falk", "Merrow barracks")}
+    said = {one["states"]: one for one in wallexchange_file.read(north.send(north.wall("Falks", {"people": {"cards": cards}}))).statements}
+    assert said["named"]["when"] == leaves and said["seen-at"]["when"] == when
+    old = born[:4] == "1902"
+    assert (said["parent-of"]["verbatim"], said["parent-of"]["label"]) == ((f"He came in {born[:4]}", f"Milo, born in {born[:4]}") if old else (None, ""))
+    assert said["parent-of"]["method"] == "His word"
 
 
 def test_a_photo_leaves_by_no_other_card(lived):

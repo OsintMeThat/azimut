@@ -15,7 +15,11 @@ anything written like a phone number, an e-mail address or a bank account, known
 **A witness is numbered**, "Witness 1", so that a reader still counts how many people a statement
 rests on. Somebody with a card of their own keeps it: what stays is that they are who told it, in
 the words of what cites them. Of anybody else, the name is looked for everywhere, in the wall's
-title and on every card.
+title and on every card, and a photo of them stays. That is everybody the case cites, since what
+rests on them may stay home and a title still name them.
+
+**A birth date is a day like another**, so it is also what a parent was told by, a first name's
+date and "born on 8 July" in a quote.
 
 It errs towards keeping: a person said to be based somewhere, with no word on whether they live or
 work there, counts as at home.
@@ -29,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import wallhidden
-from .wallhidden import NUMBERED, NUMBERS, Homes, Traces
+from .wallhidden import NUMBERED, NUMBERS, Homes, Span, Traces
 
 if TYPE_CHECKING:
     from ..workspace import Case
@@ -59,6 +63,8 @@ class Withheld:
     homes: Homes = field(default_factory=Homes)
     #: The people cited as a source, by what each is called instead.
     witnesses: dict[str, str] = field(default_factory=dict)
+    #: When each of the living was born.
+    births: dict[str, list[Span]] = field(default_factory=dict)
     #: What was kept back, by the words it is said in: fed as the parcel is filled.
     left: Counter[str] = field(default_factory=Counter)
     #: What no words of the file may hold.
@@ -73,6 +79,12 @@ class Withheld:
         """Whether a text holds something kept back. `cited` is what the statement it belongs to
         rests on: its words may not name who told it, card or not."""
         return any(one.tells(words) for one in (self.traces, self._absent, *(self._called[ident] for ident in cited if ident in self._called)))
+
+    def born(self, ident: str | None, when: Any) -> bool:
+        """Whether a date is the one somebody living was born on, or the month or year of it."""
+        told = self.births.get(ident or "")
+        span = wallhidden.opens(when) if told else None
+        return span is not None and any(span[0] <= last and first <= span[1] for first, last in told or ())
 
     # -- what is asked as the parcel is filled
 
@@ -119,6 +131,10 @@ def withheld(case: Case, keep: Keep, shown: Mapping[str, Any]) -> Withheld:
         out.cards |= lived
         out.left["homes"] += len(lived)
         secret |= out.homes.places
+    if keep.witnesses:
+        secret |= _unheard(case, out, cards)
+    if keep.births:
+        out.births = wallhidden.births(case, out.traces, shown)
     faces = wallhidden.faces(case, cards, wallhidden.pictures_of(case, secret, out.homes.ties)) - out.cards
     showing = {ident for ident in faces if cards[ident]["type"] in wallhidden.PICTURES}
     out.cards |= showing
@@ -127,19 +143,26 @@ def withheld(case: Case, keep: Keep, shown: Mapping[str, Any]) -> Withheld:
     return out
 
 
-def unnamed(case: Case, out: Withheld, told: list[str], sent: Mapping[str, Mapping[str, Any]]) -> None:
-    """Number the people the statements that leave were told by, in the order they come. `sent`
-    is the cards that leave: the name of one of those is on it already."""
-    rows = {row["id"]: row for row in case.entities_by_ids(told)}
+def _unheard(case: Case, out: Withheld, cards: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """Look for the names of everybody the case cites. Answers those with no card in the file: the
+    name of one who has a card is on it already."""
+    told = wallhidden.tellers(case)
     later = wallhidden.later_names(case, told)
+    on = {ident: card for ident, card in cards.items() if card["type"] == "person" and card["status"] == "confirmed"}
     # a surname alone may be that of somebody on the wall
-    theirs = {word for card in sent.values() if card["type"] == "person" for word in wallhidden.words_of(card["label"])}
-    for ident in told:
-        out.witnesses[ident] = f"Witness {len(out.witnesses) + 1}"
-        names = wallhidden.names_of(rows[ident], later)
-        out._called[ident] = Traces()
-        out._called[ident].called(names)
-        if ident not in sent:
+    theirs = {word for card in on.values() for word in wallhidden.words_of(card["label"])}
+    for row in case.entities_by_ids(told):
+        names = wallhidden.names_of(row, later)
+        out._called[row["id"]] = Traces()
+        out._called[row["id"]].called(names)
+        if row["id"] not in on:
             out.traces.called(names, parts=False)
             out._absent.called(names, but=theirs)
-    out.left["names of witnesses"] += len(told)
+    return set(told) - set(on)
+
+
+def number_witnesses(out: Withheld, told: Iterable[str]) -> None:
+    """Number the people the statements that leave were told by, in the order they come."""
+    for ident in told:
+        out.witnesses[ident] = f"Witness {len(out.witnesses) + 1}"
+    out.left["names of witnesses"] += len(out.witnesses)

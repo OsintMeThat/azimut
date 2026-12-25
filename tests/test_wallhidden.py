@@ -43,6 +43,15 @@ def names(*labels: str, **how) -> Traces:
     ("Unknown driver", "The driver of the lorry", "The driver of the lorry"),
     ("Agent 12", "12 lorries", "12 lorries"),
     ("Ilen Corin", "", ""),
+    # one word made of several, and one that is of itself
+    ("Ivo Marn", "#IvoMarn saw IvoMarn.jpg by ivomarn", "#••• saw •••.jpg by •••"),
+    ("Ivo Marn", "IVOMarn or MarnIvo in Marn2026 and gate_IvoMarnAtNight", "••• or ••• in •••2026 and gate_•••AtNight"),
+    ("Donald Reed", "The McDonald house, Donald in it", "The McDonald house, ••• in it"),
+    ("Li Na", "LiFePO4 cells, of Li", "LiFePO4 cells, of •••"),
+    # as an address escapes it, one in another too
+    ("Ivo Marn", "https://example.org/?q=Ivo%20Marn&by=me", "https://example.org/?q=•••&by=me"),
+    ("José Marn", "?a=Jos%C3%A9%2520Marn, 100% of it", "?a=•••, 100% of it"),
+    ("José Marn", "?a=Jos%E9", "?a=•••"),
 ])
 def test_a_name_is_covered_where_it_stands(name, text, shown):
     assert names(name).covered(text) == shown
@@ -63,6 +72,9 @@ HOME = {"label": "Tannéry Villa, 8 Mill Lane, New Merrow", "attrs": {"lat": -41
     ("41°36'11.5\"S 62°58'54.1\"E", True), ("41º 36.19′ S, 62º 58.90′ E", True), ("https://maps.example/?lat=-41.6032&lon=62.9817", True),
     ("https://maps.example/x!3d-41.6032!4d62.9817", True), ("https://maps.example/@-41.6032,62.9817,17z", True),
     ("٤١٫٦٠٣٢, ٦٢٫٩٨١٧", True), ("４１.６０３２, ６２.９８１７", True), ("41G PU 98300 93150", False),
+    ("https://maps.example/search/?api=1&query=-41.6032%2C62.9817", True), ("?u=https%3A%2F%2Fmaps.example%2F%3Fll%3D-41.6032%252C62.9817", True),
+    ("41 36 11.5 S 62 58 54.1 E", True), ("S 41 36 11.5, E 62 58 54.1", True), ("41 36.19 S 62 58.90 E", True), ("413612S 0625854E", True), ("41deg36'11.5\"S 62deg58'54.1\"E", True),
+    ("41 36 11.5 and 62 58 54.1", False), ("48 07 24 N 11 27 24 E", False),
     ("41.6032 kg and then 62.9817 kg of it, which is", True), ("48.3300, 37.0000", False), ("41.6032", False), ("On 12.05.2026, 41.60 l", False),
 ])
 def test_a_home_is_found_by_its_name_its_street_and_its_position(text, tells):
@@ -86,11 +98,39 @@ def test_a_home_is_found_by_its_grid_reference():
     ("phone", "+33 6 12 34 56 78", "０６１２３４５６７８", "•••"),
     ("phone", "+33 6 12 34 56 78", "06\u200b12\u200b34\u200b56\u200b78", "•••"),
     ("account", "https://t.me/merrow_1", "see @Merrow_1!", "see @•••!"),
+    ("account", "@quayline", "posted by quayline, says QuayLine", "posted by •••, says •••"),
+    ("account", "@quayline", "quayline.jpg, quayline2", "•••.jpg, •••2"),
+    ("account", "Kiln Monitor", "the Kiln Monitor, a monitor", "the •••, a monitor"),
+    ("phone", "+33 6 12 34 56 78", "tel0612345678 or WhatsApp+33612345678", "tel••• or WhatsApp+•••"),
+    ("email", "ivo.marn@mail.example", "ivo.marn @ mail.example", "•••"),
 ])
 def test_a_number_is_found_however_it_is_written(type_, row, text, shown):
     out = Traces()
     out.number(type_, {"label": row})
     assert out.covered(text) == shown
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("IMO9321483", "IMO•••"), ("imo 9 321 483", "imo •••"), ("MMSI235012345", "MMSI•••"), ("mmsi:235012345", "mmsi:•••"), ("IMO9321484", "IMO9321484"),
+])
+def test_a_ship_is_found_by_its_numbers(text, shown):
+    out = Traces()
+    out.number("vessel", {"label": "The ferry", "attrs": {"imo": "9321483", "mmsi": "235012345"}})
+    assert out.covered(text) == shown
+
+
+@pytest.mark.parametrize(("text", "tells"), [
+    ("8 July 2019", True), ("July 8th, 2019", True), ("8 JUL 2019", True), ("le 8 juillet 2019 à midi", True), ("8 июля 2019", True), ("2019-07-08", True),
+    ("08/07/2019", True), ("7/8/2019", True), ("8.7.2019", True), ("2019年7月8日", True), ("20190708", True),
+    ("9 July 2019", False), ("July 2019", False), ("8 July", False), ("8 July 2018", False), ("in 2019, 8 of them", False),
+])
+def test_a_birth_day_is_found_however_it_is_written(text, tells):
+    out = Traces()
+    out.day(("2019-07-08", "2019-07-08"))
+    assert out.tells(text) is tells
+    month = Traces()
+    month.day(("2019-07-01", "2019-07-31"))
+    assert not month.tells(text)
 
 
 @pytest.mark.parametrize(("plate", "text"), [("AB-123-CD", "ab123cd"), ("А123ВС77", "a 123 bc 77"), ("١٢٣٤٥ بغداد", "12345 بغداد")])

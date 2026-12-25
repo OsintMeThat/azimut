@@ -27,7 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
@@ -36,13 +36,13 @@ from PIL import Image
 from ..workspace import CaseError
 from . import entities as entity_engine
 from . import links as link_engine
-from . import statements, wallday, walls, wallscene
+from . import statements, wallday, wallhidden, walls, wallscene
 from .entity_images import upright
 from .media import is_address
 from .statements import StatementType
 from .temporal import TemporalError, parse_temporal
 from .wallexchange_ends import settle
-from .wallexchange_keep import Keep, Withheld, unnamed, withheld
+from .wallexchange_keep import Keep, Withheld, number_witnesses, withheld
 
 if TYPE_CHECKING:
     from ..workspace import Case
@@ -56,8 +56,6 @@ PICTURE_SIDE = 1024
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
 MAX_LABEL = 300
 MAX_VALUE = 4_000
-#: Without a date of death, somebody born longer ago than this is not counted as living.
-LIVING_YEARS = 110
 
 #: Cards that travel as their picture: the file they stand for stays in its case.
 PICTURED = ("media", "capture", "proof")
@@ -356,14 +354,6 @@ def redrawn(data: bytes, side: int = PICTURE_SIDE) -> bytes | None:
 # -- what leaves -------------------------------------------------------------------------
 
 
-def _living(attrs: Mapping[str, Any], born: Any, today: date) -> bool:
-    """Whether a birth date is somebody's still alive, as far as the case says."""
-    if not born or attrs.get("died"):
-        return False
-    year = re.match(r"\d{4}", str(born))
-    return year is None or today.year - int(year[0]) < LIVING_YEARS
-
-
 def pack(case: Case, name: str, keep: Keep) -> Parcel:
     """One wall's parcel: what it shows, less what is kept back. `left` says how much that is."""
     saved = walls.read(case, name)
@@ -373,19 +363,18 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
     shown = wallscene.scene(case, *walls.asks(spec))
     home = withheld(case, keep, shown)
     parcel = Parcel("wall", day=spec.get("day"), sides=dict(spec["orbat"]["sides"]), left=home.left)
-    today = datetime.now(timezone.utc).date()
     if shown["truncated"]:
         parcel.left["cards past the first 3,000"] += 1
 
     going, pictures = _going(case, parcel, shown, home)
     said = _leaving(parcel, shown, home, going)
     cited = {ident: shown["sources"][ident] for one in said for ident in one["cites"] if ident in shown["sources"]}
-    if keep.witnesses:  # before a word is written, since any card may name one
-        unnamed(case, home, [ident for ident, source in cited.items() if source["type"] == "person"], going)
+    if keep.witnesses:
+        number_witnesses(home, [ident for ident, source in cited.items() if source["type"] == "person"])
     parcel.title = home.words(str(saved.get("title") or walls.stem_of(name))) or "Wall"
     for ident, entity in going.items():
         attrs = dict(entity["attrs"])
-        if keep.births and entity["type"] == "person" and _living(attrs, attrs.get("born"), today):
+        if keep.births and entity["type"] == "person" and attrs.get("born") and wallhidden.living(attrs, attrs["born"]):
             del attrs["born"]
             parcel.left["birth dates of the living"] += 1
         if keep.notes and attrs.pop("notes", None):
@@ -415,8 +404,14 @@ def pack(case: Case, name: str, keep: Keep) -> Parcel:
         if not keep.sources and one["label"] != statements.sentence(own, _ends(one, shown["entities"])):
             words["label"] = home.words(one["label"], cites)  # another writes itself, under the reader's own names
         dated = {key: own.get(key) for key in ("when", "ends", "when_zone", "time_role")}
-        if keep.births and one["states"] == link_engine.PARENT_OF and one["joins"] and _living(shown["entities"][one["joins"]]["attrs"], own.get("when"), today):
-            dated = {}  # the day somebody became a parent is the day the child was born
+        child = shown["entities"][one["joins"]]["attrs"] if one["states"] == link_engine.PARENT_OF and one["joins"] else None
+        if keep.births and child is not None and wallhidden.living(child, own.get("when") or child.get("born")):
+            # the day somebody became a parent is the day the child was born, and the words may say which
+            told_of = [key for key, value in words.items() if re.search(r"\d", str(value or ""))]
+            parcel.left["birth dates of the living"] += len(told_of)
+            words.update(dict.fromkeys(told_of, ""))
+        if any(home.born(ident, own.get("when")) for ident in (one["about"], one["joins"])):
+            dated = {}  # as is the day of a first name
             parcel.left["birth dates of the living"] += 1
         parcel.add_statement(
             one["states"], one["about"], one["joins"] or one["at"], ident=one["id"],
@@ -517,10 +512,11 @@ def _layout(spec: dict[str, Any], parcel: Parcel, keep: Keep, home: Withheld) ->
     def only(ids: Iterable[str]) -> list[str]:
         return [ident for ident in ids if ident in ends]
 
-    show = dict(spec["show"])
-    if isinstance(show.get("apart"), list):  # pairs of sightings, by the ids of the two
+    # its switches: a program can write anything else there, and nothing says what
+    show: dict[str, Any] = {key: value for key, value in spec["show"].items() if isinstance(value, (int, float, str)) and not home.tells(value)}
+    if isinstance(apart := spec["show"].get("apart"), list):  # pairs of sightings, by the ids of the two
         said = {one["id"] for one in parcel.statements}
-        show["apart"] = [pair for pair in show["apart"] if said.issuperset(str(pair).split())]
+        show["apart"] = [pair for pair in apart if said.issuperset(str(pair).split())]
     return {
         **spec, "show": show,
         "people": {

@@ -25,7 +25,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import errors, layout
-from ..engine import exportdir, wallexchange, walls
+from ..engine import exportdir, wallexchange, wallhidden, walls
 from ..engine import wallexchange_compare as compare
 from ..engine import wallexchange_file as wallfile
 from ..engine import wallexchange_ftm as ftm
@@ -168,6 +168,8 @@ def preview_send(case_id: str, name: str, body: SendIn) -> dict[str, Any]:
     return {
         "file": filename, "title": parcel.title, "bytes": len(data), "loses": _loses(body.format), "table": sample,
         "inside": [] if sample else wallexchange.inside(parcel),
+        # whether there is a witness's name to keep back or to let out
+        "heard": bool(wallhidden.tellers(case)),
         # a table of the units on one day says no end
         "ended": 0 if body.format == table.UNITS else sum(one["id"] in parcel.closed for one in parcel.statements),
         "left": [{"what": what, "count": count} for what, count in parcel.left.most_common() if count],
