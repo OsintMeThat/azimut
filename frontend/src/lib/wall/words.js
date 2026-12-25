@@ -7,9 +7,12 @@
 const SAYS = {
   'part-of': (who, target) => (target ? `${who} is part of ${target}` : `${who} is no longer under any unit`),
   'led-by': (who, target) => (target ? `${target} leads ${who}` : `${who} has no known leader`),
-  'based-at': (who, target) => (target ? `${who} is based at ${target}` : `${who} has left its base`),
+  'based-at': (who, target, { value }) => (target ? `${who} ${{ home: 'lives at', work: 'works at', site: 'has a site at' }[value] ?? 'is based at'} ${target}` : `${who} has left its ${value === 'home' ? 'home' : 'base'}`),
+  'seen-at': (who, target) => `${who} was seen at ${target}`,
   named: (who, target) => `${who} is now called ${target}`,
+  ended: (who, target, { condition }) => `${who} was ${condition === 'destroyed' ? 'destroyed' : target ? `merged into ${target}` : 'disbanded'}`,
   'member-of': (who, target) => `${who} belongs to ${target}`,
+  'parent-of': (who, target) => `${who} is a parent of ${target}`,
   'partner-of': (who, target) => `${who} is the partner of ${target}`,
   'associated-with': (who, target) => `${who} is tied to ${target}`,
   owns: (who, target) => `${who} owns ${target}`,
@@ -18,10 +21,42 @@ const SAYS = {
 
 const LOST = { destroyed: 'lost', damaged: 'had damaged', abandoned: 'left behind' };
 
-export function sentence(states, who, target, { count = null, condition = null } = {}) {
+/** Whose `value` is words of its own, said after the rest: "owns Halven Freight, 60 %". */
+const WORDED = new Set(['led-by', 'member-of', 'partner-of', 'associated-with', 'owns', 'uses']);
+
+export function sentence(states, who, target, { count = null, condition = null, value = null } = {}) {
   if (states === 'equipped-with') {
     const many = count ? `${count} × ${target}` : target;
     return LOST[condition] ? `${who} ${LOST[condition]} ${many}` : `${who} has ${many}`;
   }
-  return SAYS[states]?.(who, target) ?? `${who}: ${target}`;
+  const said = SAYS[states]?.(who, target, { condition, value }) ?? `${who}: ${target}`;
+  return value && target && WORDED.has(states) ? `${said}, ${value}` : said;
+}
+
+/**
+ * A tie of the case in the few words written on its line, read from its `from` to its `to`.
+ * The registry's own sentence ("is a member of") says it whole; a line has room for less.
+ */
+const ON_A_LINE = {
+  'part-of': 'part of', 'member-of': 'member of', leads: 'leads', 'based-at': 'based at', 'associated-with': 'tied to',
+  'parent-of': 'parent of', 'partner-of': 'partner of', owns: 'owns', uses: 'uses', 'appears-in': 'seen in', posted: 'posted',
+  'located-at': 'recorded at', depicts: 'shows', 'sited-at': 'sited at', 'same-site-as': 'same site', 'instance-of': 'is a',
+  'in-network': 'in network', 'same-image-as': 'same image', mentions: 'mentions', 'equipped-with': 'has', ended: 'merged into', 'seen-at': 'seen at',
+};
+const PLACES = { home: 'lives at', work: 'works at', site: 'has a site at' };
+const COUPLES = { married: 'married to', engaged: 'engaged to', divorced: 'divorced from', separated: 'separated from' };
+const JOINED = /(?:^|\s)(?:at|of|in|for|with|by|to|from)$/i;
+/** The same once a tie has words of its own ("accountant", "60 %", "brother of"). */
+const OWN_WORDS = {
+  'based-at': (own) => PLACES[own] ?? ON_A_LINE['based-at'],
+  'partner-of': (own) => COUPLES[own.toLowerCase()] ?? own,
+  'member-of': (own) => (JOINED.test(own) ? own : `${own} at`),
+  leads: (own) => `leads, ${own}`,
+  owns: (own) => (/^\d/.test(own) ? `owns ${own}` : `owns, ${own}`),
+  uses: (own) => (/^\p{L}+s$/u.test(own.split(' ')[0]) ? own : `uses, ${own}`),
+};
+export function lineWords(type, own = null) {
+  const said = String(own ?? '').trim();
+  if (said) return OWN_WORDS[type]?.(said) ?? said;
+  return ON_A_LINE[type] ?? String(type).replace(/-/g, ' ');
 }

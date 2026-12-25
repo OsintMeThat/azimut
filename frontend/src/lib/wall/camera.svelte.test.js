@@ -133,6 +133,14 @@ describe('the wall camera', () => {
     expect(again.toWorld(700, 450)).toEqual({ x: 800, y: 420 });
     expect(again.restore({})).toBe(false);
   });
+
+  it('says whether a box is wholly in sight, clear of the panels', () => {
+    const at = camera();
+    const seen = at.visible(0);
+    expect(at.sees({ x: seen.x + 200, y: seen.y + 200, w: 60, h: 60 })).toBe(true);
+    expect(at.sees({ x: seen.x + seen.w - 20, y: seen.y + 200, w: 60, h: 60 })).toBe(false);
+    expect(at.sees(null)).toBe(false);
+  });
 });
 
 describe('boxes', () => {

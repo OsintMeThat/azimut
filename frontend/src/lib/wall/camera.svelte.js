@@ -140,6 +140,13 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
     if (to.x !== from.x || to.y !== from.y || to.k !== from.k) go(to, { now });
   }
 
+  /** Whether a box is whole on screen, clear of the panels. */
+  function sees(box) {
+    if (!box || !(width && height)) return false;
+    const over = covered();
+    return box.x * k + x >= over.l && box.y * k + y >= over.t && (box.x + box.w) * k + x <= width - over.r && (box.y + box.h) * k + y <= height - over.b;
+  }
+
   /** Zoom by a factor about a point of the canvas in pixels, its middle when none is given. */
   function zoomBy(factor, at = null, { now = false } = {}) {
     const px = at?.x ?? width / 2;
@@ -283,7 +290,7 @@ export function createCamera(host, { min = 0.2, max = 2.4 } = {}) {
       go({ k: scale, x: width / 2 - place.x * scale, y: height / 2 - place.y * scale }, { now: true });
       return true;
     },
-    covered, fit, reveal, zoomBy, panBy, wheel, drag, key, watch, stop,
+    covered, fit, reveal, sees, zoomBy, panBy, wheel, drag, key, watch, stop,
   };
 }
 

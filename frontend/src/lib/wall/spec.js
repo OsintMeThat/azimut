@@ -30,7 +30,10 @@ export function emptySpec(view = 'people') {
       cards: {},
       /** `[{ id, name, of: [card or free id], tint }]` */
       groups: [],
-      /** Cards that are only the wall's: `[{ id, kind: 'note' | 'theory', text, x, y, w }]` */
+      /**
+       * Cards that are only the wall's: `[{ id, kind: 'note' | 'theory', text, x, y, w, state }]`,
+       * a theory's `state` 'open' (or none), 'leading' or 'dropped'.
+       */
       free: [],
       /** Lines that are only the wall's: `[{ id, from, to, text, side }]`, `side` 1 for, -1 against, 0 neither */
       lines: [],
@@ -51,6 +54,7 @@ export function emptySpec(view = 'people') {
       order: {},
     },
     family: { roots: [], folds: {} },
+    /** `level` 'less' | 'usual' | 'all', `past` false to leave out what ended, `sure` the confidences left out. */
     show: {},
     camera: {},
   };
@@ -83,4 +87,34 @@ export function isBare(spec, view = null) {
     family: !spec.family.roots.length,
   };
   return view ? bare[view] : Object.values(bare).every(Boolean);
+}
+
+/**
+ * A layout once some of its entities were made one with another: `moved` says what each is now.
+ * A card the wall already held stands where it was, and takes the lines and groups of the other.
+ */
+export function followed(spec, moved) {
+  const now = (id) => moved[id] ?? id;
+  const list = (ids) => [...new Set((ids ?? []).map(now))];
+  const keyed = (map, value = (it) => it) => {
+    const out = {};
+    for (const [id, one] of Object.entries(map ?? {})) if (!(now(id) in out) || !(id in moved)) out[now(id)] = value(one);
+    return out;
+  };
+  const { people, orbat, family } = spec;
+  return {
+    ...spec,
+    people: {
+      ...people,
+      cards: keyed(people.cards),
+      groups: people.groups.map((group) => ({ ...group, of: list(group.of) })),
+      // a line between the two has nothing left to join
+      lines: people.lines.map((line) => ({ ...line, from: now(line.from), to: now(line.to) })).filter((line) => line.from !== line.to),
+    },
+    orbat: {
+      ...orbat, roots: list(orbat.roots), hidden: list(orbat.hidden), loose: list(orbat.loose),
+      sides: keyed(orbat.sides), folds: keyed(orbat.folds), order: keyed(orbat.order, list),
+    },
+    family: { ...family, roots: list(family.roots), folds: keyed(family.folds) },
+  };
 }
