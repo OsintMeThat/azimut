@@ -341,8 +341,15 @@ other end, where no `link` says it.
 - `POST /api/cases/{case_id}/links` files the undated ties, with two optional fields: `status`,
   as above, and `nature`, the same words as `value`, on `leads`, `member-of`, `partner-of`,
   `associated-with`, `owns`, `uses` and `based-at`.
+  Two entities hold one tie of a type. Proposing it again leaves a confirmed one as it is,
+  its words included, so read `nature` and `provenance.status` in the answer. Stating it
+  confirmed in other words answers 400 with the ones it has: change them with a `PATCH`, or
+  file the second as a dated claim.
   `leads`, `based-at`, `parent-of`, `partner-of` and `uses` are ties of their own. A
   `parent-of` that would make somebody their own ancestor is refused, dated ones counted.
+- A `PATCH` of a confirmed link, claim or entity with `status: "suggested"` beside another
+  field answers 400: file the proposal as a new record. `suggested` alone puts it back to
+  waiting.
 - Deleting either end of a dated tie deletes its claim too, listed in the delete's preview.
 
 ## Who a proof shows

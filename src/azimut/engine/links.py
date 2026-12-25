@@ -659,6 +659,7 @@ def add_relation(
     *,
     by: str,
     status: EntityStatus = "confirmed",
+    nature: str | None = None,
 ) -> dict[str, Any]:
     """State one relation between two entities, as the analyst's own claim.
 
@@ -671,10 +672,15 @@ def add_relation(
     Repeats are idempotent rather than stacked, a symmetric verb read from its other
     end included. Stating by hand what a program had proposed confirms the proposal;
     proposing what is already stated changes nothing.
+
+    ``nature`` says what kind of tie it is (:func:`set_qualifier`). One edge holds one
+    answer, so other words on a tie already stated are never written over the first:
+    a proposal leaves them as they were, and a second statement is refused.
     """
     spec = _statable(type_)
     if from_id == to_id:
         raise CaseError("an entity cannot relate to itself")
+    said = (nature or "").strip()
     _check_endpoints(case, spec, from_id, to_id)
     if status == "confirmed" or spec.type != PARENT_OF:
         # A line of descent only proposed closes nothing (`check_descent`): confirming it asks.
@@ -690,9 +696,27 @@ def add_relation(
         )
     if link is None:
         link = case.add_link(from_id, to_id, type_, by=by, status=status, unique=True)
-    if status == "confirmed" and link["provenance"]["status"] == "suggested":
-        return confirm_relation(case, str(link["id"]))
-    return link
+    if link["provenance"]["status"] == "suggested":
+        if status == "confirmed":
+            link = confirm_relation(case, str(link["id"]))
+    elif status == "suggested":
+        return link
+    elif said and link.get("nature"):
+        if spec.qualifiers:
+            check_kind(spec.qualifiers, said, case.get_entity(from_id))
+        _check_same_words(spec, str(link["nature"]), said)
+        return link
+    return set_qualifier(case, str(link["id"]), said) if said else link
+
+
+def _check_same_words(spec: RelationType, held: str, said: str) -> None:
+    """Refuse a second statement of one tie in other words, naming the words it holds."""
+    if said.casefold() == held.casefold():
+        return
+    words = next((name for value, name, _ in spec.qualifiers if value == held), held)
+    raise CaseError(
+        f"those two already hold that relation, as “{words}”: change its words, or date the second one"
+    )
 
 
 def check_relation_target(

@@ -25,6 +25,7 @@ from .. import events
 from .common import (
     MAPPED_TYPES,
     _check_attrs,
+    check_proposal,
     delete_entities_deep,
     delete_entity_deep,
     get_case,
@@ -125,6 +126,7 @@ def update_entity(case_id: str, entity_id: str, body: EntityPatch) -> dict[str, 
         current = case.get_entity(entity_id)
         if current is None:
             raise HTTPException(status_code=404, detail=f"entity '{entity_id}' not found")
+        check_proposal(current, body)
         patch = {k: v for k, v in body.model_dump().items() if v is not None}
         retyped = body.type is not None and body.type != current["type"]
         if retyped:

@@ -1056,7 +1056,9 @@ It answers with resolved type lists, so a client never has to know what a family
 - **Relations stay editable** from any surface that shows them. Correcting the
   reading keeps the edge — same id, same provenance — since only the verb was
   wrong; the same validation applies, plus a refusal to collapse onto a relation the
-  pair already holds. Removal is one gesture whatever the status: dismissing a
+  pair already holds. Stating again what a pair holds is the same edge, and in other
+  words it is refused with the ones it has; a proposal changes nothing of a confirmed
+  one. Removal is one gesture whatever the status: dismissing a
   proposal and retracting an accepted statement are the same act on the graph. A
   chain edge is refused there, because dropping a derivation would lose it without
   the tombstone the delete rules depend on.

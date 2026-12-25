@@ -16,6 +16,7 @@ import json
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import BaseModel
 
 from ...engine import entities as entity_engine
 from ...engine import links as link_engine
@@ -38,6 +39,21 @@ def get_case(case_id: str) -> Case:
         return Case.open(case_id)
     except CaseError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+def check_proposal(record: dict[str, Any], body: BaseModel) -> None:
+    """Refuse a proposal written over what the analyst confirmed.
+
+    ``suggested`` alone puts a record back to waiting, which is the Undo of a Keep. With
+    anything else beside it, a program's version would take the place of the analyst's.
+    """
+    if (
+        getattr(body, "status", None) == "suggested"
+        and record["provenance"]["status"] != "suggested"
+        and len(body.model_fields_set) > 1
+    ):
+        raise HTTPException(
+            status_code=400, detail="this is confirmed: file the proposal as a new one beside it"
+        )
 
 def delete_entities_deep(case: Case, entity_ids: list[str], *, give_back: bool = True) -> dict[str, Any]:
     """Delete one UI action and everything that cannot outlive its targets.

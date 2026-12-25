@@ -20,7 +20,13 @@ from ...engine import statements as statement_engine
 from ...engine import timeline as timeline_engine
 from ...repository import EntityStatus
 from ...workspace import Case, CaseError
-from .common import _check_attrs, _timeline_bound, delete_entity_deep, get_case
+from .common import (
+    _check_attrs,
+    _timeline_bound,
+    check_proposal,
+    delete_entity_deep,
+    get_case,
+)
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
@@ -518,6 +524,7 @@ def update_temporal_claim(
         raise HTTPException(status_code=404, detail=f"entity '{claim_id}' not found")
     if current["type"] != "claim":
         raise HTTPException(status_code=400, detail=f"entity '{claim_id}' is not a Claim")
+    check_proposal(current, body)
     if "statement" in body.model_fields_set and body.statement is None:
         raise HTTPException(status_code=400, detail="a Claim statement cannot be empty")
     statement = (body.statement or "").strip()

@@ -1352,3 +1352,80 @@ def test_a_program_proposes_a_relation_and_stating_it_by_hand_confirms_it(client
 
     again = client.post(f"/api/cases/{cid}/links", json={**ask, "status": "suggested"}).json()
     assert again["provenance"]["status"] == "confirmed"
+
+
+def test_a_proposal_never_rewrites_the_tie_the_analyst_stated(client):
+    """One edge holds one answer. A program proposing another leaves the words as they
+    are, and a second statement in other words is refused with the ones it holds."""
+    cid = _new_case(client, "Two answers")
+    case = Case.open(cid)
+    person = case.add_entity("person", "Ilse Marr", {}, by="user")["id"]
+    house = case.add_entity("place", "12 Quay Street", {"lat": 1.0, "lon": 2.0}, by="user")["id"]
+    firm = case.add_entity("organization", "Marr Freight", {}, by="user")["id"]
+
+    def post(to_id, type_, **more):
+        return client.post(f"/api/cases/{cid}/links", json={"from_id": person, "to_id": to_id, "type": type_, **more})
+
+    def held(link_id):
+        link = case.get_link(link_id)
+        return link["provenance"]["status"], link.get("nature")
+
+    home = post(house, "based-at", nature="home").json()["id"]
+    proposed = post(house, "based-at", nature="work", status="suggested")
+    assert proposed.status_code == 200
+    assert proposed.json()["id"] == home and proposed.json()["nature"] == "home"
+    assert held(home) == ("confirmed", "home")
+
+    # said twice alike it is one tie, said otherwise it is refused and nothing moves
+    assert post(house, "based-at", nature="home").json()["id"] == home
+    assert post(house, "based-at").json()["nature"] == "home"
+    refused = post(house, "based-at", nature="work")
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == (
+        "those two already hold that relation, as “lives at”: change its words, or date the second one"
+    )
+    assert held(home) == ("confirmed", "home")
+
+    # a tie stated with no words keeps none that somebody else proposed
+    member = post(firm, "member-of").json()["id"]
+    assert post(firm, "member-of", nature="accountant", status="suggested").json().get("nature") is None
+    assert held(member) == ("confirmed", None)
+    assert post(firm, "member-of", nature="Accountant").json()["nature"] == "Accountant"
+    assert post(firm, "member-of", nature=" accountant ").json()["nature"] == "Accountant"
+
+    # what nobody has kept yet is still a proposal: refined, then stated in the analyst's words
+    owns = post(firm, "owns", nature="40 %", status="suggested").json()["id"]
+    assert post(firm, "owns", nature="50 %", status="suggested").json()["nature"] == "50 %"
+    assert held(owns) == ("suggested", "50 %")
+    assert post(firm, "owns", nature="60 %").json()["id"] == owns
+    assert held(owns) == ("confirmed", "60 %")
+
+
+def test_a_proposal_is_not_written_over_a_confirmed_record(client):
+    """`suggested` alone takes a Keep back. Beside a change, it would put a program's
+    version where the analyst's stood, so the change is refused whole."""
+    cid = _new_case(client, "Held")
+    case = Case.open(cid)
+    person = case.add_entity("person", "Ilse Marr", {}, by="user")["id"]
+    firm = case.add_entity("organization", "Marr Freight", {}, by="user")["id"]
+    tie = client.post(
+        f"/api/cases/{cid}/links", json={"from_id": person, "to_id": firm, "type": "owns", "nature": "60 %"}
+    ).json()["id"]
+    claim = client.post(
+        f"/api/cases/{cid}/timeline/claims", json={"states": "owns", "about": [person], "joins": [firm], "value": "60 %"}
+    ).json()["entity"]["id"]
+    routes = [
+        (f"links/{tie}", {"nature": "40 %"}, lambda: case.get_link(tie)),
+        (f"timeline/claims/{claim}", {"value": "40 %"}, lambda: case.get_entity(claim)),
+        (f"entities/{person}", {"label": "Ilse Voss"}, lambda: case.get_entity(person)),
+    ]
+    for route, change, read in routes:
+        before = read()
+        refused = client.patch(f"/api/cases/{cid}/{route}", json={**change, "status": "suggested"})
+        assert refused.status_code == 400, route
+        assert refused.json()["detail"] == "this is confirmed: file the proposal as a new one beside it"
+        assert read() == before, route
+        # taken back to waiting, it is a proposal again and may be reworded as one
+        assert client.patch(f"/api/cases/{cid}/{route}", json={"status": "suggested"}).status_code == 200, route
+        assert client.patch(f"/api/cases/{cid}/{route}", json={**change, "status": "suggested"}).status_code == 200, route
+        assert read()["provenance"]["status"] == "suggested", route
