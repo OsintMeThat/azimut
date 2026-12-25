@@ -97,7 +97,7 @@
     position: relative;
     display: flex;
     flex: 0 1 auto;
-    min-width: 0;
+    min-width: 56px;
     height: 100%;
     align-items: center;
     /* nearer the case's name than the bar's own gap: it speaks of that case */

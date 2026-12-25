@@ -538,7 +538,7 @@
       <Logo size={27} />
       <span class="brand-name"><Wordmark height={13} /></span>
     </button>
-    <div class="case-group" data-guide="start.case">
+    <div class="case-group" data-guide="start.case" style:--letters={Math.min(14, caseState.current?.name?.length ?? 14)}>
       <CaseSwitcher />
     </div>
     <!-- how that case stands with its saves online, and the way to them -->
@@ -853,6 +853,15 @@
   .case-group {
     display: flex;
     align-items: center;
+    /* a full bar shortens the case's name first, then the pill's label, then the save button's words */
+    flex: 0 10000 auto;
+    /* its marks and the start of a long name: never wider than a short one, or a gap would show */
+    min-width: calc(73px + var(--letters) * 0.7ch);
+  }
+  @media (max-width: 1080px) {
+    .case-group {
+      min-width: 78px;
+    }
   }
   .topbar-active {
     color: var(--text-1);

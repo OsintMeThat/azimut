@@ -190,9 +190,9 @@
 <style>
   /* A calm capsule in the bar: the accent only on its mark and its edge. */
   .geo-pill {
-    /* gives way before the save button beside it */
-    flex: 0 20 auto;
-    min-width: 0;
+    /* a full bar shortens its label, never the time, the counts and the acts */
+    flex: 0 1000 auto;
+    min-width: 480px;
     max-width: 640px;
     height: 28px;
     display: inline-flex;
@@ -216,6 +216,7 @@
     padding: 0 6px 0 10px;
     border-radius: 14px 0 0 14px;
     color: inherit;
+    overflow: hidden;
   }
   .geo-scene:hover {
     background: var(--bg-2);
@@ -319,15 +320,23 @@
     background: var(--bg-2);
   }
   /* a narrower window keeps the time, the count and the two acts */
-  @media (max-width: 1240px) {
+  @media (max-width: 1500px) {
+    .geo-pill {
+      min-width: 395px;
+    }
     .geo-what {
       display: none;
     }
+  }
+  @media (max-width: 1240px) {
     .geo-label {
       max-width: 120px;
     }
   }
   @media (max-width: 1080px) {
+    .geo-pill {
+      min-width: 312px;
+    }
     .geo-make-words {
       display: none;
     }

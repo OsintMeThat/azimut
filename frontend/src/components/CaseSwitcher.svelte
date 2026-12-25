@@ -429,6 +429,7 @@
   {#if caseState.current?.scratch}
     <button
       class="btn btn-primary btn-sm"
+      title="Make a case of this session, which can then be saved online"
       onclick={() => {
         modal = 'promote';
         nameInput = '';
@@ -891,6 +892,7 @@
   .switcher {
     position: relative;
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 10px;
   }
@@ -904,6 +906,7 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     border: 1px solid transparent;
+    min-width: 0;
     max-width: 380px;
   }
   /* a long name gives way, not the marks around it */
