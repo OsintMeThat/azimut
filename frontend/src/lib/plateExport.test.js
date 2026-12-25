@@ -39,6 +39,12 @@ describe('writing a plate out', () => {
     });
   });
 
+  it('sends the pixels a PDF is made of', async () => {
+    await writePlate('case-a', PLATE, { format: 'pdf', toPng: async () => PNG64 });
+
+    expect(post).toHaveBeenCalledWith('/api/cases/case-a/plates', { filename: PLATE.filename, format: 'pdf', png: PNG64 });
+  });
+
   it('asks for the folder without naming it', async () => {
     await revealPlates('case-a');
     expect(post).toHaveBeenCalledWith('/api/cases/case-a/plates/reveal');

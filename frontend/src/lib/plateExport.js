@@ -33,12 +33,12 @@ export function plateToPng(svg, { width, height }) {
   return rasterise(svg, { width, height, scale: PLATE_SCALE, maxEdge: PLATE_MAX_EDGE });
 }
 
-/** Write the plate into the destination saved for analysis views. */
+/** Write the plate into the destination saved for analysis views: `svg`, or `png` and `pdf` from its raster. */
 export async function writePlate(caseId, plate, { format = 'svg', toPng = plateToPng } = {}) {
   const { svg, width, height, filename } = plate;
-  const body = format === 'png'
-    ? { filename, format, png: await toPng(svg, { width, height }) }
-    : { filename, format, svg };
+  const body = format === 'svg'
+    ? { filename, format, svg }
+    : { filename, format, png: await toPng(svg, { width, height }) };
   return api.post(`/api/cases/${caseId}/plates`, body);
 }
 

@@ -119,6 +119,17 @@ export function drawSignature(ctx, right, middle, {
   return width;
 }
 
+/** The same lockup as SVG markup, for a picture kept as vectors: its right edge at `right`, centred on `middle`. */
+export function signatureMarkup(right, middle, { height, ink = INK_ON_DARK } = {}) {
+  const unit = height / MARK_SIZE;
+  const left = right - signatureWidth(height);
+  const word = (WORD_HEIGHT * unit) / WORD_BOX.height;
+  const at = (value) => Math.round(value * 1000) / 1000;
+  const letters = LETTERS.map(({ d, dx, join }) => `<path d="${d}" transform="translate(${dx} 0)"${join ? ` stroke-linejoin="${join}"` : ''}/>`).join('');
+  return `<g transform="translate(${at(left)} ${at(middle - height / 2)}) scale(${at(height / 24)})"><path d="${MARK.west}" fill="${ink}"/><path d="${MARK.east}" fill="${AMBER}"/></g>`
+    + `<g transform="translate(${at(left + (MARK_SIZE + GAP) * unit - WORD_BOX.x * word)} ${at(middle - (WORD_HEIGHT * unit) / 2 - WORD_BOX.y * word)}) scale(${at(word)})" fill="none" stroke="${ink}" stroke-width="15">${letters}</g>`;
+}
+
 /** The seven letter paths, in wordmark units: the halo under all of them first, then the ink. */
 function strokeLetters(ctx, pathOf, ink, halo, haloWidth = 1) {
   const letters = (strokeStyle, lineWidth, join) => {

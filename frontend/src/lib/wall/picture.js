@@ -1,0 +1,153 @@
+/**
+ * The wall as a picture: what goes on the page, the faces read and blurred, the file.
+ *
+ * The drawing is the canvas's own (`drawing()`), written out by `pictureDraw.js`. What is hidden
+ * is hidden in the file: a face is blurred in its pixels before it is written, and a name is not
+ * written at all, neither on its card nor in the words of another.
+ */
+import { slugify } from '../naming.js';
+import { entityFamily } from '../entityTypes.svelte.js';
+import { fileUrl } from '../fileUrl.js';
+import { dayText, endOf, sideOf, tieOf } from './cardFacts.js';
+import { STATES } from './day.js';
+import { unitKind } from './symbols.js';
+import { touches, wallPage } from './pictureDraw.js';
+
+export const VIEWS = Object.freeze({ people: 'People and links', orbat: 'Order of battle', family: 'Family tree' });
+/** Whose name says who somebody is. */
+const PRIVATE = new Set(['person', 'account', 'phone', 'email']);
+/** Crests are drawn as they are: everything else may show a face. */
+const CREST = new Set(['organization', 'equipment-type']);
+const HIDDEN = '•••';
+/** A picture is written at twice its size on a card, small enough for a wall of hundreds of them. */
+const EDGE = 260;
+const BLURRED = 9;
+
+/** Takes the names of people out of any words: whole, and each part of them long enough to tell. */
+export function hider(entities) {
+  const parts = new Set();
+  for (const entity of entities) {
+    for (const name of [entity.label, ...String(entity.attrs?.aliases ?? '').split(/[,;\n]/)]) {
+      const said = String(name ?? '').trim();
+      if (said.length > 1) parts.add(said);
+      for (const word of said.split(/[\s,()"“”]+/)) if ([...word].length > 3) parts.add(word);
+    }
+  }
+  if (!parts.size) return (text) => text;
+  const escaped = [...parts].sort((a, b) => b.length - a.length).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const any = new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+  return (text) => (text ? String(text).replace(any, HIDDEN).replace(/•••(?:[\s.'-]+•••)+/g, HIDDEN) : text);
+}
+
+/** What each card of the drawing says: `Map(id → …)`, as `pictureDraw.wallPage` reads it. */
+export function cardsOfDrawing(wall, drawing, { names = true, hide = (text) => text } = {}) {
+  const { facts, day } = wall;
+  const { scene, spec } = wall.state;
+  const free = new Map((spec.people?.free ?? []).map((card) => [card.id, card]));
+  return new Map(drawing.cards.map((box) => {
+    const own = free.get(box.id);
+    if (own) return [box.id, { free: own.kind, name: hide(own.text) }];
+    const entity = scene.entities[box.id];
+    // a label the canvas draws for nobody of the case: the parents of known siblings, not known
+    if (!entity) return [box.id, { name: hide(box.name ?? ''), ghost: true }];
+    const end = entity.type === 'organization' ? endOf(facts, box.id, day) : null;
+    const told = box.name ?? wall.nameOf(box.id);
+    const under = box.under ?? (end ? `${end.words}${end.target ? ` ${wall.nameOf(end.target)}` : ''}` : box.kind === 'unit' ? unitKind(entity.attrs?.arm, entity.attrs?.echelon) : '');
+    return [box.id, {
+      name: !names && PRIVATE.has(entity.type) ? null : hide(told), label: entity.label, under: hide(under), type: entity.type,
+      family: entityFamily(entity.type) ?? 'actor', path: entity.picture ?? null, picture: null,
+      side: sideOf(facts, spec, box.id, day), arm: entity.attrs?.arm ?? null, echelon: entity.attrs?.echelon ?? null,
+      sure: entity.status !== 'suggested', gone: box.gone ?? Boolean(end), placed: entity.type === 'place' ? Boolean(entity.point) : undefined,
+    }];
+  }));
+}
+
+/** One picture of the case as data: cut to a small size, or blurred beyond recognition. */
+export async function readPicture(src, { blurred = false } = {}) {
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  image.src = src;
+  await image.decode();
+  const [w, h] = [image.naturalWidth || image.width, image.naturalHeight || image.height];
+  const scale = Math.min(1, EDGE / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  if (blurred) {
+    // a handful of pixels is all that is kept: nothing can bring the face back from them
+    const tiny = document.createElement('canvas');
+    [tiny.width, tiny.height] = [Math.max(1, Math.round((w / Math.max(w, h)) * BLURRED)), Math.max(1, Math.round((h / Math.max(w, h)) * BLURRED))];
+    tiny.getContext('2d').drawImage(image, 0, 0, tiny.width, tiny.height);
+    context.imageSmoothingEnabled = true;
+    context.drawImage(tiny, 0, 0, canvas.width, canvas.height);
+  } else context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.86);
+}
+
+/** The pictures the page needs, read at most a few at a time; one that will not read is left out. */
+export async function readPictures(caseId, cards, { faces = true, read = readPicture, known = new Map() } = {}) {
+  const wanted = [...cards.values()].filter((card) => card.path);
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let card = wanted.pop(); card; card = wanted.pop()) {
+      const blurred = !faces && !CREST.has(card.type);
+      const key = `${blurred ? 'blurred ' : ''}${card.path}`;
+      if (!known.has(key)) known.set(key, await read(fileUrl(caseId, card.path), { blurred }).catch(() => null));
+      card.picture = known.get(key);
+    }
+  }));
+  return cards;
+}
+
+/** Whether a tie of the drawing reads the same from either end, so that it takes no arrow. */
+const evenly = (facts) => (edge) => edge.kind === 'line' || Boolean(STATES[tieOf(facts, 'statement', edge.id)?.states ?? tieOf(facts, 'link', edge.id)?.states]?.both);
+
+/** The part of the wall that is on screen, no wider than what is drawn there; null when nothing is. */
+export function onScreen(drawing, visible) {
+  if (!visible || !drawing?.box) return null;
+  const [x, y] = [Math.max(visible.x, drawing.box.x), Math.max(visible.y, drawing.box.y)];
+  const [w, h] = [Math.min(visible.x + visible.w, drawing.box.x + drawing.box.w) - x, Math.min(visible.y + visible.h, drawing.box.y + drawing.box.h) - y];
+  const region = { x, y, w, h };
+  return w > 0 && h > 0 && drawing.cards.some((card) => touches(card, region)) ? region : null;
+}
+
+/**
+ * The page of a wall: `{ svg, width, height, title, filename }`. `region` is the part to draw, all of it
+ * without. `names` and `faces` false hide them. `known` keeps the pictures read between two calls.
+ */
+export async function wallPicture({ wall, drawing, region = null, theme = 'dark', names = true, faces = true, title = wall.state.title, read, known }) {
+  const { scene, spec, caseId } = wall.state;
+  const hide = names ? (text) => text : hider(Object.values(scene.entities).filter((entity) => PRIVATE.has(entity.type)));
+  const cards = await readPictures(caseId, cardsOfDrawing(wall, drawing, { names, hide }), { faces, read, known });
+  const told = names ? drawing : {
+    ...drawing,
+    zones: drawing.zones.map((zone) => ({ ...zone, title: hide(zone.title) })),
+    edges: drawing.edges.map((edge) => ({ ...edge, label: hide(edge.label) })),
+  };
+  const said = hide(title?.trim() || 'Wall');
+  const day = dayText(wall.day);
+  const page = wallPage({
+    drawing: told, region, cards, theme, title: said, both: evenly(wall.facts),
+    lines: [`${VIEWS[spec.view] ?? 'Wall'}, on ${day}`, !names || !faces ? `${[!names && 'Names', !faces && 'faces'].filter(Boolean).join(' and ').replace(/^./, (first) => first.toUpperCase())} hidden` : ''],
+  });
+  return { ...page, title: said, filename: slugify([said.replaceAll(HIDDEN, '').trim() || 'Wall', day].join(' '), 'Wall') };
+}
+
+/** The small picture the list of walls shows, or null when there is nothing to draw. */
+export async function wallThumb({ wall, drawing, theme = 'dark', width = 480, height = 300 }) {
+  if (!drawing?.cards?.length || !drawing.box) return null;
+  const cards = await readPictures(wall.state.caseId, cardsOfDrawing(wall, drawing));
+  // the picture's own shape, the wall in its middle
+  const scale = Math.max(drawing.box.w / width, drawing.box.h / height);
+  const [w, h] = [width * scale, height * scale];
+  const region = { x: drawing.box.x - (w - drawing.box.w) / 2, y: drawing.box.y - (h - drawing.box.h) / 2, w, h };
+  const { svg } = wallPage({ drawing, region, cards, theme, bare: true, both: evenly(wall.facts) });
+  const image = new Image();
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [width, height];
+  canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.82));
+}

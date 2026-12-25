@@ -1,0 +1,38 @@
+/**
+ * A wall as a picture in a note: its page filed as a PNG of the case, which remembers the wall,
+ * the day and the reading it shows, so that the note opens the wall there (`wall.opener.js`).
+ */
+import { api } from '../api.js';
+import { readingOffer } from '../notes/readingFigure.js';
+import { plateToPng, pngBlob } from '../plateExport.js';
+import { isoOf } from './day.js';
+
+/** The same drawing is the same picture: a second press cites the one filed before. */
+async function keyOf(text) {
+  const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(sum)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** File `page` (`wallPicture`) with the wall it was drawn from. Answers the note's `keep`. */
+export async function fileWall({ wall, page, signal, post = api.post, toPng = plateToPng }) {
+  const { caseId, name, spec } = wall.state;
+  const [day, view] = [isoOf(wall.day), spec.view];
+  const png = pngBlob(await toPng(page.svg, { width: page.width, height: page.height }));
+  const key = await keyOf(page.svg);
+  // the picture names the wall as it is saved: what was moved a moment ago is saved first
+  await wall.retrySave();
+  const form = new FormData();
+  form.append('frame', png, 'wall.png');
+  for (const [field, value] of Object.entries({ filename: page.filename, day, view, key, reuse: 'true' })) form.append(field, value);
+  const filed = await post(`/api/cases/${encodeURIComponent(caseId)}/walls/${encodeURIComponent(name)}/figure`, form, signal ? { signal } : undefined);
+  return { entity: { id: filed.entity }, label: page.title, fresh: !filed.reused, width: page.width, height: page.height };
+}
+
+/** The wall offered to a pinned note. `draw()` answers its page, asked when it is put. */
+export function wallFigure({ wall, draw, ...how }) {
+  return readingOffer({
+    label: 'This wall as a picture',
+    hint: 'Its picture at the day it is read, which opens the wall there',
+    keep: async ({ signal }) => fileWall({ wall, page: await draw(), signal, ...how }),
+  });
+}
