@@ -50,6 +50,9 @@ describe('the ties drawn on a day', () => {
     expect(drawn({ statements }, spec, '2026-03-20', { show: { past: false }, picked: 's1' })).toHaveLength(1);
     expect(short(drawn({ statements }, spec, '2010-01-01'))).toEqual(['ilen married to luc']);
     expect(pastYears(null, dayOf('2018-02-01'))).toBe('until 2018');
+    // another took its place in 2012, which is all the case says
+    expect(pastYears(dayOf('2009-01-01'), dayOf('2011-12-31'), '2009', dayOf('2012-01-01'))).toBe('2009 to 2012');
+    expect(pastYears(null, dayOf('2011-12-31'), '', dayOf('2012-01-01'))).toBe('until 2012');
     expect(pastYears(dayOf('2012-01-01'), dayOf('2012-12-31'), '2012')).toBe('2012');
   });
 
@@ -58,7 +61,7 @@ describe('the ties drawn on a day', () => {
       claim('s3', 'member-of', 'luc', 'b41', { when: when('2010-01-01', '2012-01-01') }), claim('s4', 'member-of', 'luc', 'b41', { when: when('2020-01-01') })];
     const entities = Object.fromEntries([entity('b9', 'organization', '9th Brigade'), entity('b12', 'organization', '12th Brigade'), entity('b41', 'organization', '41st Brigade'), entity('luc', 'person', 'Luc Ammery')]);
     expect(drawn({ statements, entities }, onWall(['b9', 'b12', 'b41', 'luc'])).map((tie) => [tie.from, tie.words, tie.to, tie.past])).toEqual([
-      ['b12', 'part of', 'b9', false], ['luc', 'member of', 'b41', false], ['b12', 'part of, 2014 to 2019', 'b41', true],
+      ['b12', 'part of', 'b9', false], ['luc', 'member of', 'b41', false], ['b12', 'part of, 2014 to 2020', 'b41', true],
     ]);
   });
 
@@ -171,6 +174,17 @@ describe('the curve of a tie', () => {
     const at = seats([one, two], wall, () => ({ w: 60, h: 22 }));
     expect(at.get('1')).toBe(at.get('2'));
     expect(along(one, at.get('1')).x).toBeGreaterThan(290 - 1);
+  });
+  it('seats first the words that have one place to go, and slides the others along their line', () => {
+    const long = { key: 'long', wide: 60, ...curve(a, b) };
+    const middle = along(long, 0.5);
+    // a short tie that crosses it half way, between two cards that leave its words one spot
+    const [over, under] = [{ x: middle.x - 40, y: middle.y - 84, w: 80, h: 70 }, { x: middle.x - 40, y: middle.y + 14, w: 80, h: 70 }];
+    const short = { key: 'short', wide: 120, ...curve(over, under) };
+    const at = seats([long, short], [a, b, over, under], (route) => ({ w: route.wide, h: 22 }));
+    const [one, two] = [along(long, at.get('long')), along(short, at.get('short'))];
+    expect(at.get('short')).toBe(0.5);
+    expect(Math.abs(one.x - two.x) >= 90 || Math.abs(one.y - two.y) >= 22).toBe(true);
   });
   it('goes round a card that stands between the two, and nowhere else', () => {
     const boxes = new Map([a, b, { x: 215, y: -20, w: 70, h: 100 }].map((box, i) => [`c${i}`, { ...box, id: `c${i}` }]));

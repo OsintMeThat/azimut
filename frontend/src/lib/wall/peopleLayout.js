@@ -249,8 +249,8 @@ export function tidy(cards, ties, movable) {
     const room = tie.words ? roomFor(tie) : null;
     const met = pairs.get(pair);
     if (met) {
-      // the longest of several, which are drawn side by side
-      if (room && !(met.room?.w >= room.w)) met.room = room;
+      // several are drawn side by side, so their words stand one over the other
+      if (room) met.room = met.room ? { w: Math.max(met.room.w, room.w), h: met.room.h + room.h } : room;
       continue;
     }
     pairs.set(pair, { from, to, room });

@@ -559,8 +559,11 @@ describe('the bar over a wall', () => {
     field.dispatchEvent(pasted);
     await new Promise((done) => setTimeout(done, 200));
     await settle();
+    // four names, not one word made of them
+    expect([field.value, field.readOnly]).toEqual(['4th Army and 3 more', true]);
     press('Enter', {}, field);
     await settle();
+    expect([field.value, field.readOnly]).toEqual(['', false]);
     expect(lists).toHaveLength(1);
     expect(lists[0].map((line) => [line.label, line.under])).toEqual([['4th Army', null], ['41st Brigade', 0], ['3rd Battalion', 1], ['12th Brigade', 0]]);
     // what an arrow alone does not say, the eye menu does
@@ -591,6 +594,19 @@ describe('find or add', () => {
     expect(rowsIn(document).map((row) => row.querySelector('.name').textContent).slice(0, 3)).toEqual(['Radko Vescar', 'HV 2207', 'Town register']);
   });
 
+  it('says which of a pasted list the case holds, and lets the list go for another name', async () => {
+    held.entities = { p1: person('p1', 'Radko Vescar') };
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person', 'organization', 'vehicle'], floating: false, initial: 'Radko Vescar\nIlen Vescar\nHV 2207', onpick: async () => {} } });
+    await new Promise((done) => setTimeout(done, 200));
+    await settle();
+    expect([...document.querySelectorAll('.lines li')].map((one) => one.textContent.replace(/\s+/g, ' ').trim())).toEqual(['Radko Vescar in the case', 'Ilen Vescar', 'HV 2207']);
+    const field = document.querySelector('input');
+    expect(field.value).toBe('Radko Vescar and 2 more');
+    press('I', {}, field);
+    await settle();
+    expect([field.value, field.readOnly]).toEqual(['I', false]);
+    expect(document.querySelector('.lines')).toBe(null);
+  });
 
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {
     held.entities = {};

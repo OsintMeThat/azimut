@@ -25,12 +25,17 @@ export function statedAs(type) {
 }
 const verbOf = (states) => STATES[states]?.link ?? states;
 
-/** When a tie that is over held: "2009 to 2018", or its days when a year says too little and `raw`, its own date, says more. */
-export function pastYears(since, until, raw = '') {
+/**
+ * When a tie that is over held: "2009 to 2018", or its days when a year says too little and `raw`,
+ * its own date, says more. One that gave way to another ends the year that one began (`next`, its
+ * day): the case says "in 2012", never that the last of 2011 was its end.
+ */
+export function pastYears(since, until, raw = '', next = null) {
   const year = (day) => (day === null ? null : isoOf(day).slice(0, 4));
   if (until === null) return '';
-  if (since === null) return `until ${year(until)}`;
-  if (year(since) !== year(until)) return `${year(since)} to ${year(until)}`;
+  const end = year(next ?? until);
+  if (since === null) return `until ${end}`;
+  if (year(since) !== end) return `${year(since)} to ${end}`;
   return isCoarse(raw.split('/')[0]) ? year(since) : spanText(since, until);
 }
 /** When something was seen somewhere: "seen 14 Nov 2025, 19:40". */
@@ -142,8 +147,9 @@ export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
       return add({ ...base, disputed: entry.disputed });
     }
     // it says when it stopped, or another took its place
-    const until = days.until ?? (rule.one ? spans(row.states, row.about).get(row.id) : null) ?? null;
-    if (until !== null && until < day) ended({ ...base, until, past: true, words: [words, pastYears(days.since, until, row.when?.raw)].filter(Boolean).join(', ') }, pair);
+    const gave = days.until === null && rule.one ? spans(row.states, row.about).get(row.id) ?? null : null;
+    const until = days.until ?? gave;
+    if (until !== null && until < day) ended({ ...base, until, past: true, words: [words, pastYears(days.since, until, row.when?.raw, gave === null ? null : gave + 1)].filter(Boolean).join(', ') }, pair);
     else if (row.id === picked) add({ ...base, past: true });
   };
   for (const row of scene.statements ?? []) if (row.status !== 'suggested') claim(row, false);
@@ -347,16 +353,21 @@ const SHARES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
 export function seats(routes, boxes, sizeOf) {
   const cards = gridOf(boxes);
   const words = gridOf([]);
-  const out = new Map();
-  for (const route of routes) {
+  const asked = routes.map((route) => {
     const { w, h } = sizeOf(route);
     const box = (share) => { const at = along(route, share); return { x: at.x - w / 2, y: at.y - h / 2, w, h }; };
-    const clear = SHARES.filter((one) => !cards.taken(box(one)));
-    // over other words sooner than over a card, whose words they would seem to be; with no clear seat, where they hide least
-    const share = clear.find((one) => !words.taken(box(one))) ?? clear[0]
-      ?? SHARES.map((one) => ({ one, hides: cards.under(box(one)) })).reduce((least, at) => (at.hides < least.hides - 1 ? at : least)).one;
+    return { key: route.key, box, clear: SHARES.filter((one) => !cards.taken(box(one))) };
+  });
+  // those with the fewest places to go choose first: the words of a long line can still slide along it
+  asked.sort((a, b) => a.clear.length - b.clear.length);
+  const least = (shares, hides) => shares.map((one) => ({ one, by: hides(one) })).reduce((best, at) => (at.by < best.by - 1 ? at : best)).one;
+  const out = new Map();
+  for (const { key, box, clear } of asked) {
+    // over other words sooner than over a card, whose words they would seem to be
+    const share = clear.find((one) => !words.taken(box(one)))
+      ?? (clear.length ? least(clear, (one) => words.under(box(one))) : least(SHARES, (one) => cards.under(box(one))));
     words.put(box(share));
-    out.set(route.key, share);
+    out.set(key, share);
   }
   return out;
 }

@@ -133,7 +133,7 @@
 
   {#if canvas?.takes?.length}
     <div class="panel finder" data-guide="wall.find">
-      <FindBox bind:this={finder} caseId={held.caseId} takes={canvas.takes} {here} onpick={found} />
+      <FindBox bind:this={finder} caseId={held.caseId} takes={canvas.takes} held={canvas.list ? null : undefined} {here} onpick={found} />
     </div>
   {/if}
 

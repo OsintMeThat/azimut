@@ -16,7 +16,7 @@
   import { entityFor } from '../../../lib/wall/peopleCards.js';
   import { holdsKeys } from '../../../lib/wall/keys.js';
   import { textOf } from '../../../lib/wall/lines.js';
-  import { offers } from '../../../lib/wall/peopleFind.js';
+  import { heldOf, offers } from '../../../lib/wall/peopleFind.js';
   import Face from '../Face.svelte';
   import LinesRead from '../orbat/LinesRead.svelte';
 
@@ -33,6 +33,8 @@
     initial = '',
     /** Whether a name is typed in it: what it stands in then stays through a press elsewhere. */
     written = $bindable(false),
+    /** What the case already holds of a pasted list, line by line, or null for a reading that finds it by itself. */
+    held = (lines) => heldOf(caseId, lines),
     /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … })` (`peopleFind.offers`), answers a promise. */
     onpick,
     onclose = null,
@@ -56,6 +58,18 @@
   const shown = $derived(open || !floating);
   const rows = $derived(offers({ query, here: onWall, found, takes, notes: takes.includes('note') }));
   const now = $derived(Math.min(active, rows.length - 1));
+
+  const list = $derived(rows[0]?.kind === 'many' ? rows[0].lines : null);
+  /** The names of a pasted list, which a field of one line would run together. */
+  const names = $derived(query.includes('\n') ? list?.map((line) => line.label) ?? query.split('\n').map((line) => line.trim()).filter(Boolean) : null);
+  let known = $state.raw([]);
+  $effect(() => {
+    known = [];
+    if (!list || !held) return;
+    let live = true;
+    untrack(() => held(list)).then((answer) => live && (known = answer), () => {});
+    return () => (live = false);
+  });
 
   export function focus() {
     input?.focus();
@@ -128,6 +142,13 @@
   async function onkeydown(event) {
     // the key that comes to this field, pressed again in it, is not the start of a name
     if (event.key === '/' && !query) return void event.preventDefault();
+    // a list is taken or let go whole: a letter starts another name in its place
+    const letter = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (names && (letter || event.key === 'Backspace' || event.key === 'Delete')) {
+      event.preventDefault();
+      query = letter ? event.key.trim() : '';
+      return void typed();
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       start();
@@ -168,7 +189,12 @@
   function pasted(event) {
     // several lines pasted are several names, where a field would join them into one
     const text = textOf(event.clipboardData);
-    if (!/\n./.test(text.trim())) return;
+    if (!/\n./.test(text.trim())) {
+      if (!names) return;
+      event.preventDefault();
+      query = text.trim();
+      return void typed();
+    }
     event.preventDefault();
     // the first line keeps its indent: it says what the others are under
     query = text.replace(/^(?:[^\S\n]*\n)+|\s+$/g, '').slice(0, 20000);
@@ -182,7 +208,7 @@
 <div class="find" class:floating role="search" bind:this={box} {onfocusout} use:holds>
   <div class="field" class:busy>
     <Icon name={floating ? 'search' : 'plus'} size={14} />
-    <input bind:this={input} bind:value={query} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
+    <input bind:this={input} bind:value={() => (names ? `${names[0]} and ${names.length - 1} more` : query), (value) => (query = value)} readonly={Boolean(names)} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
       maxlength="20000" aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}
       onpointerdown={start} oninput={typed} onpaste={pasted} {onkeydown} />
     {#if floating && !query}<kbd>/</kbd>{/if}
@@ -228,7 +254,7 @@
             <span class="glyph"><Icon name="stack" size={15} /></span>
             <span class="name">Add these {row.lines.length}</span><Icon name="enter" size={13} />
           </button>
-          <div class="read"><LinesRead lines={row.lines} /></div>
+          <div class="read"><LinesRead lines={row.lines} held={known} /></div>
         {:else}
           <button type="button" class="row" class:active={i === now} id="{id}-{i}" role="option" aria-selected={i === now} tabindex="-1"
             title="Only on this wall, never a fact of the case" onclick={() => take(row)}>
