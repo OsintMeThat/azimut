@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import stat
 import time
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -36,6 +38,9 @@ NOT_SAVED: dict[str, str] = {
 }
 
 MANIFEST = f"{layout.TOOL_DIR}/case.json"
+#: How far the pass that proposes relations has read (`engine/proposals.py`). It moves in the manifest
+#: with no work of the analyst's, so a save carries it in its database, where it is not compared.
+MARK = "link_pass"
 DATABASE = f"{layout.TOOL_DIR}/{layout.DATA_DIR}/case.db"
 
 #: A file written this recently may change again under the same time stamp, so its hash is not kept.
@@ -165,9 +170,25 @@ def files(case: "Case", step: Callable[[int], None] | None = None) -> dict[str, 
 # -- the whole case at one moment --------------------------------------------------------------
 
 
+def mark(database: Path) -> dict[str, Any] | None:
+    """The `MARK` a save's database carries."""
+    with closing(sqlite3.connect(database)) as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (MARK,)).fetchone()
+    found = json.loads(row[0]) if row is not None else None
+    return found if isinstance(found, dict) else None
+
+
+def _carry_mark(database: Path, found: dict[str, Any] | None) -> None:
+    """Written in the copy a save sends, never in the live database."""
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute("DELETE FROM meta WHERE key = ?", (MARK,))
+        if found is not None:
+            conn.execute("INSERT INTO meta(key, value) VALUES(?, ?)", (MARK, json.dumps(found, sort_keys=True)))
+
+
 def manifest(case: "Case") -> bytes:
-    """The manifest as it is saved: without the time stamp every write moves."""
-    data = {key: value for key, value in case.read().items() if key != "updated_at"}
+    """The manifest as it is saved: without what is written in it with no work of the analyst's."""
+    data = {key: value for key, value in case.read().items() if key not in ("updated_at", MARK)}
     return (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
 
 
@@ -180,6 +201,7 @@ def snapshot(case: "Case", work: Path, step: Callable[[int], None] | None = None
     try:
         # The database first: a file written meanwhile is then newer than its row, never missing.
         bundles._clean_database(case.db_path, database)
+        _carry_mark(database, case.link_pass())
         said.write_bytes(manifest(case))
         out = files(case, step)
     except CaseError as exc:

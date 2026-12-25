@@ -11,6 +11,7 @@ out: only somebody with the case's password can have written a save.
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 import uuid
@@ -259,6 +260,9 @@ def bring(run: Run, vault: str, save: str, *, name: str = "", follow: bool = Tru
         shutil.copyfile(staging / scan.DATABASE, kept)
         try:
             run.step("opening")
+            if (mark := scan.mark(kept)) is not None:
+                said = json.loads((staging / scan.MANIFEST).read_text(encoding="utf-8"))
+                (staging / scan.MANIFEST).write_text(json.dumps({**said, scan.MARK: mark}), encoding="utf-8")
             landed = bundles.land(case, staging, old, name=str(case.read().get("name")), origin_case_id="",
                                   declared_schema=int(record.data["db_schema"]), received=False)
             scan.seed(landed, {path: one.sha256 for path, one in tree.files.items()
