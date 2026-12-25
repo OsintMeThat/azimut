@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import io
 import shutil
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from PIL import Image
 from ... import __version__
 from ...sqlite_backend import SQLITE_SCHEMA
 from ...workspace import CASE_SCHEMA, _now, ensure_dir
+from .. import enrich, proposals
 from . import changes as change_engine
 from . import format as fmt
 from . import history, keys, link, packing, scan
@@ -32,6 +34,8 @@ from .stores import Place, Store, Stored, open_store
 if TYPE_CHECKING:
     from ...workspace import Case
 
+#: Seconds a save waits for what filing a picture starts, so its facts go with it.
+FILING = 10.0
 COVER_PICTURES = 5
 COVER_SIDE = 240
 
@@ -82,6 +86,16 @@ def cover(case: "Case", thumbs: list[str] | None = None) -> list[str]:
     return out
 
 
+def _filed(case: "Case", run: Run) -> None:
+    """Wait a little for what is being read in the files just added."""
+    until = time.monotonic() + FILING
+    while time.monotonic() < until and any(
+            case.list_jobs(kind=kind, state=state) for kind in (enrich.ENRICH_KIND, proposals.KIND)
+            for state in ("queued", "running")):
+        run.check()
+        time.sleep(0.1)
+
+
 def save(case: "Case", run: Run, *, place: Place | None = None, password: str | None = None,
          by: str = "") -> dict[str, Any]:
     """Save a case. The first time names the ``place`` and the ``password``; later ones follow the
@@ -109,6 +123,7 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         if late is not None:
             held = replace(late, lock=lock)
             link.write(case, held)
+        _filed(case, run)
         files = scan.snapshot(case, work, run.add)
         before = base_state(case, held) if held is not None else None
         changed = change_engine.between(before, state_of(files)) if before is not None else None
@@ -138,11 +153,11 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         tree.packs = _packs(tree, listing, packer.packs)
         listed = packer.add_bytes(tree.dump())
         packer.finish()
-        record_id, at = fmt.new_save(), _now()
+        record_id, at, named = fmt.new_save(), _now(), scan.named(case)
         database = files[scan.DATABASE].source
         things = [[kind, ident, how] for (kind, ident), how in changed.things.items()] if changed is not None else []
         data = {
-            "case_name": str(case.read().get("name") or case.id)[: fmt.MAX_NAME],
+            "case_name": str((named or [case.read().get("name")])[0] or case.id)[: fmt.MAX_NAME],
             "by": by, "device": keys.device(),
             "parents": held.parents if held is not None else [],
             "db_schema": SQLITE_SCHEMA, "case_schema": CASE_SCHEMA,
@@ -162,7 +177,8 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         opened = fmt.open_record(record.read_bytes(), key)
         # kept before the record goes: it may arrive though nobody hears of it (`landed_late`)
         link.expect(case, Link(vault=vault, place=where, lock=lock, base=record_id, base_at=at, base_by=by,
-                               base_mine=True, watch=held.watch if held is not None else False), tree, database)
+                               base_mine=True, watch=held.watch if held is not None else False, named=named),
+                    tree, database)
         store.put(vault, record.name, record)
         listing = store.listing(vault)
         if record.name not in listing or not history.arrived(opened, listing):

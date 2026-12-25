@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
 import stat
 import time
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ... import layout
 from ...workspace import CaseError, ensure_dir, write_text_atomic
-from .. import bundles
+from .. import bundles, horizon_finds
 from . import link
 from .format import MAX_FILES, SaveError
 
@@ -186,10 +187,31 @@ def _carry_mark(database: Path, found: dict[str, Any] | None) -> None:
             conn.execute("INSERT INTO meta(key, value) VALUES(?, ?)", (MARK, json.dumps(found, sort_keys=True)))
 
 
+def named(case: "Case") -> tuple[str, str] | None:
+    """The case's name in its saves and here, while nobody renamed it here."""
+    held = link.read(case)
+    return held.named if held is not None and held.named and case.read().get("name") == held.named[1] else None
+
+
 def manifest(case: "Case") -> bytes:
     """The manifest as it is saved: without what is written in it with no work of the analyst's."""
     data = {key: value for key, value in case.read().items() if key not in ("updated_at", MARK)}
+    if (names := named(case)) is not None:
+        data["name"] = names[0]
     return (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _stopped(case: "Case", work: Path) -> dict[str, Found]:
+    """The searches under way, saved as stopped with what they had found: they run on this computer
+    alone, and one nobody can stop would come back with the case."""
+    held = [path for path in (case.tool_root / layout.HORIZON_DIR / layout.HORIZON_FINDS_DIR).glob("*.json")
+            if horizon_finds.under_way(path)]
+    ensure_dir(work)
+    for path in held:
+        shutil.copyfile(path, work / path.name)
+    horizon_finds.settle_carried(work)
+    said = {path.relative_to(case.path).as_posix(): work / path.name for path in held}
+    return {rel: Found(path, size, sha) for rel, path in said.items() for sha, size in [digest(path)]}
 
 
 def snapshot(case: "Case", work: Path, step: Callable[[int], None] | None = None) -> dict[str, Found]:
@@ -203,7 +225,7 @@ def snapshot(case: "Case", work: Path, step: Callable[[int], None] | None = None
         bundles._clean_database(case.db_path, database)
         _carry_mark(database, case.link_pass())
         said.write_bytes(manifest(case))
-        out = files(case, step)
+        out = {**files(case, step), **_stopped(case, work / "finds")}
     except CaseError as exc:
         raise exc if isinstance(exc, SaveError) else SaveError(str(exc)) from exc
     for name, path in ((DATABASE, database), (MANIFEST, said)):

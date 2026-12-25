@@ -260,8 +260,8 @@ def bring(run: Run, vault: str, save: str, *, name: str = "", follow: bool = Tru
         shutil.copyfile(staging / scan.DATABASE, kept)
         try:
             run.step("opening")
+            said = json.loads((staging / scan.MANIFEST).read_text(encoding="utf-8"))
             if (mark := scan.mark(kept)) is not None:
-                said = json.loads((staging / scan.MANIFEST).read_text(encoding="utf-8"))
                 (staging / scan.MANIFEST).write_text(json.dumps({**said, scan.MARK: mark}), encoding="utf-8")
             landed = bundles.land(case, staging, old, name=str(case.read().get("name")), origin_case_id="",
                                   declared_schema=int(record.data["db_schema"]), received=False)
@@ -269,9 +269,11 @@ def bring(run: Run, vault: str, save: str, *, name: str = "", follow: bool = Tru
                                if path not in (scan.MANIFEST, scan.DATABASE)})
             if follow:
                 keys.keep(vault, held.key)
+                here = str(landed.read().get("name"))
                 link.stand_on(landed, Link(
                     vault=vault, place=held.place, lock=held.lock, base=record.id, base_at=record.at,
                     base_by=str(record.data.get("by") or ""), base_mine=record.data.get("device") == keys.device(),
+                    named=(str(said.get("name")), here) if said.get("name") != here else None,
                 ), tree, kept)
         finally:
             kept.unlink(missing_ok=True)

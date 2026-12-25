@@ -57,16 +57,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from ... import layout
 from ...sqlite_backend import SQLITE_SCHEMA, SqliteCase
 from ...workspace import CASE_SCHEMA, _replace_with_retry, ensure_dir, write_text_atomic
 from .. import bundles, workqueue
 from . import applying, bringing, changes, history, keys, link, packing, places, saving, scan
 from .changes import State
-from .comparing import MINE, THEIRS, Joined, join, worked_on
+from .comparing import MINE, THEIRS, Joined, join
 from .format import Record, SavedFile, SaveError, Tree
 from .link import Link
-from .records import said_of_media
 from .runs import Run
 from .sides import MAX_RECORD, RECORDS, Blobs, Held, Side, read
 from .stores import Store, Stored, open_store
@@ -251,31 +249,13 @@ def _read_here(case: "Case", work: Path, blobs: Blobs, run: Run | None = None) -
     return _Here(side, saving.state_of(found), stamped)
 
 
-def _said_of_media(database: Path) -> dict[str, Any]:
-    """What each media's sidecar says of it, by the sidecar's path. The base's own sidecars are in
-    their place, not here, but its database repeats them."""
-    with closing(changes.open_read(database)) as conn:
-        return {
-            f"{layout.TOOL_DIR}/{layout.sidecar_rel(str(path))}": said_of_media(json.loads(item))
-            for path, item in conn.execute("SELECT path, item_json FROM media_items")
-        }
-
-
-def _saved_first(case: "Case", held: Link, here: _Here, blobs: Blobs) -> None:
+def _saved_first(case: "Case", held: Link, here: _Here) -> None:
     """Refuse to touch work that is in no save yet: a mistake in a joining must always be undoable."""
     if len(held.parents) > 1:
         raise SaveError("this case was put together and not saved since; save it first")
-    tree, database = link.base_tree(case, held), link.base_database(case, held)
-    if tree is not None and database is not None:
-        files = {path: Held(one.sha256, one.size) for path, one in tree.files.items()}
-        if files[scan.MANIFEST].sha == here.state.files[scan.MANIFEST][0] and not worked_on(
-            read(database, files, blobs),
-            here.side,
-            _said_of_media(database),
-            _said_of_media(here.state.database),
-        ):
-            return
-    raise SaveError("save your own work first, then bring in the other one's")
+    base = saving.base_state(case, held)
+    if base is None or changes.between(base, here.state):
+        raise SaveError("save your own work first, then bring in the other one's")
 
 
 def _settle_work(case: "Case") -> None:
@@ -392,7 +372,7 @@ def _prepare(case: "Case", run: Run, *, alone: bool) -> tuple[dict[str, Any], Jo
         _check_tip(tip, listing)
         blobs = Blobs()
         here = _read_here(case, work, blobs, run)
-        _saved_first(case, held, here, blobs)
+        _saved_first(case, held, here)
         starts = meetings(records, held.parents, tip.id, listing)
         behind = history.ancestry(records, [tip.id])
         if alone and starts != [held.base]:
@@ -440,7 +420,7 @@ def _join(
 ) -> Joined:
     theirs = shelf.side(prepared["theirs"], blobs)
     start = shelf.start(prepared["recipe"], blobs)
-    joined = join(
+    return join(
         start,
         here.side,
         theirs,
@@ -450,10 +430,14 @@ def _join(
         who=prepared["who"],
         me=prepared["me"],
     )
-    name, given = here.side.manifest.get("name"), joined.side.manifest.get("name")
-    if given != name and shelf.case.name_taken(str(given), exclude_id=shelf.case.id):
-        joined.side.manifest = {**joined.side.manifest, "name": name}  # another case here goes by theirs
-    return joined
+
+
+def _names(case: "Case", before: Side, after: Side) -> tuple[str, str] | None:
+    """The name the saves give the case and the one it keeps here, when another case here has that one."""
+    given, name = str(after.manifest.get("name")), str(case.read().get("name"))
+    if given == before.manifest.get("name"):
+        return scan.named(case)
+    return (given, name) if given != name and case.name_taken(given, exclude_id=case.id) else None
 
 
 def _coming(case: "Case", here: _Here, joined: Joined, blobs: Blobs, work: Path) -> dict[str, Any]:
@@ -537,7 +521,7 @@ def _apply(case: "Case", run: Run, prepared: dict[str, Any], answers: Mapping[st
         blobs = Blobs()
         here = _read_here(case, work, blobs)
         try:
-            _saved_first(case, held, here, blobs)
+            _saved_first(case, held, here)
         except SaveError as exc:
             raise SaveError(
                 "the case changed since; save your work, then look at what comes in again"
@@ -565,6 +549,7 @@ def _apply(case: "Case", run: Run, prepared: dict[str, Any], answers: Mapping[st
                 base_mine=prepared["made_here"],
                 also=tuple(prepared["also"]),
                 lock=prepared["lock"],
+                named=_names(case, here.side, joined.side),
             ),
         )
         applying.apply(case)

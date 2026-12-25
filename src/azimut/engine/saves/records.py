@@ -19,10 +19,8 @@ from pydantic import ValidationError
 
 from .. import layerediting, sheets, walls
 from .carrying import layer_document
+from .changes import SAID_OF_MEDIA
 from .threeway import Meet, Table, tables
-
-#: What is said of a media by Azimut rather than by the analyst: everything in its sidecar but these.
-SAID_OF_MEDIA = ("filename", "title", "notes", "folder", "source")
 
 #: What a record says of itself, which nobody is asked about.
 _ITSELF = frozenset({"updated_at", "created_at", "app_version", "version", "enriched_at"})
@@ -89,12 +87,6 @@ def sidecar(meet: Meet, start: Any, mine: Any, theirs: Any, main: str) -> dict[s
         if found is not None and (found != "" or key in mine or key in theirs):
             out[key] = found
     return out
-
-
-def said_of_media(data: Any) -> dict[str, Any]:
-    """A sidecar without what Azimut writes in it by itself, so that a thumbnail made after a save
-    is not somebody's work."""
-    return {key: data[key] for key in SAID_OF_MEDIA if data.get(key)} if isinstance(data, dict) else {}
 
 
 def put_together(type_: str, meet: Meet, start: Any, mine: Any, theirs: Any) -> dict[str, Any] | None:

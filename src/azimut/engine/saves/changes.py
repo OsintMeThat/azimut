@@ -5,6 +5,10 @@ entity, with every file it owns (`artifacts.KINDS`): a proof whose picture and s
 is one proof. A file nobody owns counts as itself, and a relation is counted apart.
 
 A state is a database and the hashes of the files beside it, so either side may be a save.
+
+What Azimut writes in a case by itself is nobody's work and does not count: a preview, the country of a
+point, what it reads in a picture, a relation it suggests until somebody says yes or no to it. Counting
+is all this is about: the next save carries it with the rest.
 """
 
 from __future__ import annotations
@@ -18,12 +22,20 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ... import layout
-from .. import artifacts
+from .. import artifacts, enrich, notelinks, proposals
 from .scan import DATABASE, MANIFEST
 
 ADDED, CHANGED, REMOVED = "added", "changed", "removed"
 #: The columns of an entity that another one restates, or that only Azimut reads.
 _DERIVED = {"search_text"}
+#: What Azimut writes on an entity by itself: a preview's path, the country of a point.
+MACHINE = frozenset({"thumb", "geo"})
+#: What somebody says of a media in its sidecar: the rest is what the file is and what was read in it.
+SAID_OF_MEDIA = ("filename", "title", "notes", "folder", "source")
+#: Who suggests relations with nobody asking, as a relation's provenance names them.
+_SUGGESTS = {enrich.ENRICH_KIND, proposals.BY}
+#: A setting written when a case opens, not by the analyst.
+_NOT_SET = f"setting:{notelinks.RESTATED}"
 #: What a media can be counted as (`_KIND`).
 _MEDIA = {"media", "video", "audio", "file"}
 MAX_THINGS = 5000
@@ -109,9 +121,29 @@ def _same(old: tuple[Any, ...], new: tuple[Any, ...], attrs: int) -> bool:
     if attrs < 0 or old[:attrs] + old[attrs + 1:] != new[:attrs] + new[attrs + 1:]:
         return False
     try:
-        return bool(json.loads(old[attrs]) == json.loads(new[attrs]))
-    except (TypeError, ValueError):
+        was, now = ({key: value for key, value in json.loads(row[attrs]).items() if key not in MACHINE}
+                    for row in (old, new))
+        return bool(was == now)
+    except (AttributeError, TypeError, ValueError):
         return False
+
+
+def suggested(by: str, status: str) -> bool:
+    """A relation Azimut suggests and nobody has answered yet."""
+    return status == "suggested" and by in _SUGGESTS
+
+
+def said_of_media(data: Any) -> dict[str, Any]:
+    """A sidecar without what Azimut writes in it by itself."""
+    return {key: data[key] for key in SAID_OF_MEDIA if data.get(key)} if isinstance(data, dict) else {}
+
+
+def _words(conn: sqlite3.Connection, moved: set[str]) -> dict[str, dict[str, Any]]:
+    """What each of these sidecars says, by its path. The database repeats it, and a save's own files
+    are in its place, not here."""
+    rows = ((f"{layout.TOOL_DIR}/{layout.sidecar_rel(str(path))}", item)
+            for path, item in conn.execute("SELECT path, item_json FROM media_items"))
+    return {path: said_of_media(json.loads(item)) for path, item in rows if path in moved}
 
 
 class Owners:
@@ -195,7 +227,9 @@ def between(old: State, new: State) -> Changes:
 
         columns = [name for name in _columns(was, "links") if name in _columns(now, "links")]
         tied, ties = _rows(was, "links", columns, 1), _rows(now, "links", columns, 1)
-        out.links = sum(tied.get(key) != ties.get(key) for key in {*tied, *ties})
+        by, status = columns.index("prov_by"), columns.index("prov_status")
+        out.links = sum(tied.get(key) != ties.get(key) for key in {*tied, *ties}
+                        if key in tied or not suggested(ties[key][by], ties[key][status]))
 
         # A photo put on an entity, or taken off, changes that entity.
         images = [name for name in _columns(was, "entity_images") if name in _columns(now, "entity_images")]
@@ -214,10 +248,15 @@ def between(old: State, new: State) -> Changes:
         for table, keys in _CASE_ROWS.items():
             names = [name for name in _columns(was, table) if name in _columns(now, table)]
             out.other = out.other or _rows(was, table, names, keys) != _rows(now, table, names, keys)
-        settings = "SELECT key, value FROM meta WHERE key LIKE 'setting:%'"
-        out.other = out.other or dict(was.execute(settings).fetchall()) != dict(now.execute(settings).fetchall())
+        settings = "SELECT key, value FROM meta WHERE key LIKE 'setting:%' AND key <> ?"
+        out.other = out.other or (dict(was.execute(settings, (_NOT_SET,)).fetchall())
+                                  != dict(now.execute(settings, (_NOT_SET,)).fetchall()))
 
-        _files(out, old, new, owners(was), owners(now), before, after, type_at)
+        moved = {path for path, held in new.files.items() if path in old.files and old.files[path][0] != held[0]
+                 and f"/{layout.META_DIR}/" in path}
+        told, tells = (_words(was, moved), _words(now, moved)) if moved else ({}, {})
+        quiet = {path for path, said in tells.items() if told.get(path) == said}
+        _files(out, old, new, owners(was), owners(now), before, after, type_at, quiet)
         _pictures(out, now)
         said = {**dict(was.execute(_KIND).fetchall()), **dict(now.execute(_KIND).fetchall())}
         out.things = {(said[ident] if kind == "media" else kind, ident): how for (kind, ident), how in out.things.items()}
@@ -225,13 +264,13 @@ def between(old: State, new: State) -> Changes:
 
 
 def _files(out: Changes, old: State, new: State, had: Owners, has: Owners, before: dict[Any, Any],
-           after: dict[Any, Any], type_at: int) -> None:
+           after: dict[Any, Any], type_at: int, quiet: set[str]) -> None:
     held = {sha for sha, _ in old.files.values()}
     for path in {*old.files, *new.files}:
         if path == DATABASE:
             continue
         was, now = old.files.get(path), new.files.get(path)
-        if was is not None and now is not None and was[0] == now[0]:
+        if was is not None and now is not None and (was[0] == now[0] or path in quiet):
             continue
         if now is not None and now[0] not in held:
             out.size += now[1]

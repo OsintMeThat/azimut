@@ -312,17 +312,23 @@ def new_record(name: str, ask: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def under_way(path: Path) -> dict[str, Any] | None:
+    """The record of a search that is queued, running or stopping."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) and record.get("status") in (*ACTIVE, STOPPING) else None
+
+
 def settle_carried(folder: Path) -> int:
     """Searches a bundle carried while they were queued, running or stopping, kept as stopped:
     a bundle leaves the case's jobs behind, so nothing would ever run or stop them. What one
     had found by then is kept. How many were settled."""
     settled = 0
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(record, dict) or record.get("status") not in (*ACTIVE, STOPPING):
+        record = under_way(path)
+        if record is None:
             continue
         record["status"] = "cancelled"
         write_json_atomic(path, record)

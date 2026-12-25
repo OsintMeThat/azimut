@@ -27,11 +27,12 @@ from urllib.parse import unquote
 from ... import layout
 from ...store.folders import ancestors
 from ...workspace import CaseError
-from .. import artifacts, bundles, horizon_finds, renames, satellite, statements
+from .. import artifacts, bundles, renames, satellite, statements
 from .. import links as link_engine
 from . import records
 from .asking import Choice, shown, told
 from .carrying import Name, carried
+from .changes import MACHINE, said_of_media, suggested
 from .format import SaveError
 from .sides import RECORDS, Blobs, Held, Row, Side, main_of, owned, restated
 from .threeway import ABSENT, Clash, Meet, same
@@ -39,8 +40,6 @@ from .threeway import ABSENT, Clash, Meet, same
 MINE, THEIRS = "mine", "theirs"
 _OTHER = {MINE: THEIRS, THEIRS: MINE}
 
-#: What Azimut writes on an entity by itself: a preview's path, the country of a point.
-MACHINE = frozenset({"thumb", "geo"})
 #: The fields that say one thing together, so one side's never go with the other's.
 _POSITION = ("lat", "lon")
 _WITH_POSITION = (*_POSITION, satellite.COORD_KEY, "plus_code", "coords", "geo")
@@ -490,7 +489,7 @@ class _Joining:
         """What the work one side did since the start rests on."""
         side, out = self.sides[by], set()
         for ident, link in side.links.items():
-            if not _proposed(link) and self.start.links.get(ident) != link:
+            if not suggested(link["prov_by"], link["prov_status"]) and self.start.links.get(ident) != link:
                 out |= {link["from_id"], link["to_id"]}
         for key, image in side.images.items():
             if self.start.images.get(key) != image:
@@ -562,7 +561,7 @@ class _Joining:
                 continue
             if role != "side":
                 return True
-            before, after = (records.said_of_media(self.blobs.record(each)) for each in (one, two))
+            before, after = (said_of_media(self.blobs.record(each)) for each in (one, two))
             if {**before, "folder": ""} != {**after, "folder": ""}:
                 return True
         return False
@@ -1345,11 +1344,19 @@ class _Joining:
         if was is not None and not self.virtual and path != _BENCH:
             ident = _path_id(path)
             self.choices.append(
-                Choice(ident, "file", _file_name(path), [MINE, THEIRS], {"kind": "removed", "by": by})
+                Choice(ident, "file", self._called(path, left), [MINE, THEIRS], {"kind": "removed", "by": by})
             )
             if self.answers.get(ident) == by:
                 return
         out.loose[path] = left
+
+    def _called(self, path: str, held: Held) -> str:
+        """What the app calls a file nobody owns."""
+        if path == NOTES:
+            return "Case notes"
+        if path.startswith(_GRIDS):
+            return str((self.blobs.record(held) or {}).get("title") or "Search grid")
+        return PurePosixPath(path).name
 
     def _both_loose(self, path: str, was: Held | None, here: Held, there: Held, out: Side) -> None:
         ident = _path_id(path)
@@ -1404,7 +1411,9 @@ class _Joining:
             if pictures
             else shown(meet.clashes, "file", self.blobs, record=here)
         )
-        self.choices.append(Choice(ident, "file", _file_name(path), [MINE, THEIRS, "both"], show, pictures))
+        self.choices.append(
+            Choice(ident, "file", self._called(path, here), [MINE, THEIRS, "both"], show, pictures)
+        )
         if answer == "both" and path != NOTES:
             out.loose[path] = here
             self.paths.setdefault(path, _beside(path, self.who, 1))
@@ -1492,19 +1501,6 @@ class _Joining:
                 ]
                 if lost != (row["attrs"].get(link_engine.LOST) or []) and self.kept:
                     out.entities[ident] = {**row, "attrs": {**row["attrs"], link_engine.LOST: lost}}
-            if row["type"] == horizon_finds.TYPE:
-                self._settle_find(ident, out)
-
-    def _settle_find(self, ident: str, out: Side) -> None:
-        """A search somebody else had running has nobody to run it here (`horizon_finds.settle_carried`)."""
-        held = out.parts.get(ident, {}).get("main")
-        record = self.blobs.record(held)
-        if held == self.sides[MINE].parts.get(ident, {}).get("main") or not isinstance(record, dict):
-            return
-        if record.get("status") in (*horizon_finds.ACTIVE, horizon_finds.STOPPING):
-            out.parts[ident]["main"] = self.blobs.put(
-                restated({**record, "status": "cancelled"}, self.blobs.text(held) or "")
-            )
 
     # -- one file name for two things ------------------------------------------------------------
 
@@ -1578,37 +1574,8 @@ class _Joining:
                 said.append({"type": str(row["type"]), "from": self.was_named[ident], "to": name.label})
         for path, target in self.paths.items():
             if target in out.loose and _path_id(path) not in self.answers:
-                said.append({"type": "file", "from": _file_name(path), "to": _file_name(target)})
+                said.append({"type": "file", "from": PurePosixPath(path).name, "to": PurePosixPath(target).name})
         return said
-
-
-def worked_on(start: Side, now: Side, said_before: Mapping[str, Any], said_now: Mapping[str, Any]) -> bool:
-    """Whether somebody worked on the case since ``start``, its manifest aside: what Azimut adds by
-    itself, a preview, a country, a relation it proposes, does not count. The last two are what each
-    media's sidecar says of it, by the sidecar's path."""
-    if start.entities.keys() != now.entities.keys() or any(
-        (_said(start.entities[ident]), _folder(start.entities[ident])) != (_said(row), _folder(row))
-        for ident, row in now.entities.items()
-    ):
-        return True
-    ties = {ident: link for ident, link in now.links.items() if ident in start.links or not _proposed(link)}
-    if (start.links, start.images, start.pins, start.folders, start.settings) != (
-        ties,
-        now.images,
-        now.pins,
-        now.folders,
-        now.settings,
-    ):
-        return True
-    if {ident: _view_said(view) for ident, view in start.views.items()} != {
-        ident: _view_said(view) for ident, view in now.views.items()
-    }:
-        return True
-    before, after = start.files(), now.files()
-    return any(
-        before.get(path) != after.get(path) and said_before.get(path, 0) != said_now.get(path, 1)
-        for path in {*before, *after}
-    )
 
 
 # -- small readings ------------------------------------------------------------------------------
@@ -1633,11 +1600,6 @@ def _said(row: Row, own: str | None = None) -> tuple[Any, ...]:
         row["prov_status"],
         json.dumps(attrs, sort_keys=True, ensure_ascii=False),
     )
-
-
-def _proposed(link: Row) -> bool:
-    """A relation Azimut suggests and nobody has looked at yet."""
-    return bool(link["prov_status"] == "suggested" and link["prov_by"] != "user")
 
 
 def _own_words(side: Side) -> dict[str, str]:
@@ -1728,10 +1690,6 @@ def _key(path: str) -> str:
 
 def _path_id(path: str) -> str:
     return f"f-{hashlib.sha256(path.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
-
-
-def _file_name(path: str) -> str:
-    return PurePosixPath(path).name
 
 
 def _wordings(ours: str, theirs: str) -> str:

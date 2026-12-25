@@ -49,6 +49,8 @@ class Link:
     also: tuple[str, ...] = field(default_factory=tuple)
     #: Look in the place when the case opens, for a place that is not on this computer.
     watch: bool = False
+    #: The case's name in its saves and the one it goes by here, where another case had it already.
+    named: tuple[str, str] | None = None
 
     @property
     def parents(self) -> list[str]:
@@ -86,11 +88,12 @@ def _link(data: dict[str, Any]) -> Link | None:
     if (place is None or not isinstance(vault, str) or not VAULT_ID.match(vault) or not isinstance(base, str)
             or not SAVE_ID.match(base) or not isinstance(lock, dict)):
         return None
-    also = data.get("also")
+    also, named = data.get("also"), data.get("named")
     return Link(vault=vault, place=place, lock=lock, base=base, base_at=str(data.get("base_at") or ""),
                 base_by=str(data.get("base_by") or ""), base_mine=data.get("base_mine") is not False,
                 also=tuple(one for one in also if isinstance(one, str) and SAVE_ID.match(one))
-                if isinstance(also, list) else (), watch=data.get("watch") is True)
+                if isinstance(also, list) else (), watch=data.get("watch") is True,
+                named=(str(named[0]), str(named[1])) if isinstance(named, list) and len(named) == 2 else None)
 
 
 def write(case: "Case", link: Link) -> None:
@@ -101,7 +104,7 @@ def write(case: "Case", link: Link) -> None:
 def _write(path: Path, link: Link, **more: Any) -> None:
     said = {"vault": link.vault, "place": link.place.said(), "lock": link.lock, "base": link.base,
             "base_at": link.base_at, "base_by": link.base_by, "base_mine": link.base_mine,
-            "also": list(link.also), "watch": link.watch, **more}
+            "also": list(link.also), "watch": link.watch, "named": link.named, **more}
     write_text_atomic(path, json.dumps(said, indent=2) + "\n")
 
 

@@ -302,6 +302,8 @@ def write_plan(
     )
     if manifest is not None and out.mark is not None:
         manifest[scan.MARK] = out.mark
+    if manifest is not None and base.named is not None:
+        manifest["name"] = base.named[1]
     plan = {
         "id": uuid.uuid4().hex,
         "clear": [[path, *stamped.get(path, (-1, -1))] for path in clear],
@@ -315,6 +317,7 @@ def write_plan(
             "base_mine": base.base_mine,
             "also": list(base.also),
             "lock": base.lock,
+            "named": base.named,
         },
     }
     (folder / "base.json").write_bytes(tree.dump())
@@ -526,6 +529,7 @@ def _stand(case: "Case", plan: dict[str, Any]) -> None:
             base_by=said["base_by"],
             base_mine=said["base_mine"],
             also=tuple(said["also"]),
+            named=tuple(said["named"]) if said["named"] else None,
         ),
         Tree.load((folder / "base.json").read_bytes()),
         database,
