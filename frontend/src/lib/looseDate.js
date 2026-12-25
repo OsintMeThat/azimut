@@ -82,6 +82,19 @@ export function readDay(input, { min = '', max = '' } = {}) {
   return read;
 }
 
+const PLAIN_PERIOD = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+
+/**
+ * A day, or a whole month or year, for a field whose owner knows which of its days it reads: a
+ * range, a clock or a mark of doubt is refused. `{ value }`, '' when nothing is typed, or
+ * `{ value: null, error }`.
+ */
+export function readPeriod(input) {
+  const read = parseLooseDate(input);
+  if (read.error === HELP || (read.value && !PLAIN_PERIOD.test(read.value))) return fail('Give a day, a month or a year.');
+  return read;
+}
+
 /** A stored value, written the way `parseLooseDate` reads it back. */
 export function friendlyDate(raw) {
   const value = String(raw ?? '');

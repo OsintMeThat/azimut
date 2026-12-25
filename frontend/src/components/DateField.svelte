@@ -10,7 +10,8 @@
    *
    * `day` narrows it to one plain day, for a field that computes from a date
    * (the sky over a point) rather than stating one: a month, a range or a mark
-   * of doubt is refused there rather than guessed at.
+   * of doubt is refused there rather than guessed at. `day="period"` takes a whole
+   * month or year besides, for an owner that knows which of its days it reads.
    *
    * Outside `day`, text it cannot read is still handed on as typed, which is
    * what the old advanced mode did: the save refuses it with the reason, and
@@ -19,7 +20,7 @@
   import Icon from './Icon.svelte';
   import DateBuilder from './DateBuilder.svelte';
   import { formatTemporalValue } from '../lib/timeline.js';
-  import { LOOSE_DATE_HINT, friendlyDate, parseLooseDate, readDay } from '../lib/looseDate.js';
+  import { LOOSE_DATE_HINT, friendlyDate, parseLooseDate, readDay, readPeriod } from '../lib/looseDate.js';
 
   let {
     id = undefined,
@@ -53,7 +54,7 @@
     }
   });
 
-  const readText = $derived(day ? readDay : parseLooseDate);
+  const readText = $derived(day === 'period' ? readPeriod : day ? readDay : parseLooseDate);
   const parsed = $derived(readText(text));
   const said = $derived.by(() => {
     if (!text.trim()) return '';
@@ -103,7 +104,7 @@
       spellcheck="false"
       aria-label={label}
       aria-invalid={Boolean(parsed.error)}
-      title={day ? 'One day, as dd/mm/yyyy' : LOOSE_DATE_HINT}
+      title={day === 'period' ? 'A day as dd/mm/yyyy, a month or a year' : day ? 'One day, as dd/mm/yyyy' : LOOSE_DATE_HINT}
       {placeholder}
       {disabled}
       value={text}

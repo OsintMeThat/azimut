@@ -55,6 +55,15 @@ describe('the date field', () => {
     expect(field().getAttribute('placeholder')).toBe('dd/mm/yyyy');
   });
 
+  it('takes a month or a year for a day when its owner reads one', () => {
+    const { sent } = open({ day: 'period' });
+    type('2016');
+    type('Mar 2016');
+    type('2014 to 2016');
+    expect(sent).toEqual(['2016', '2016-03']);
+    expect(said()).toBe('Give a day, a month or a year.');
+  });
+
   it('hands on what it read, and says it under the field', () => {
     const { sent } = open();
     type('24 oct 2025');

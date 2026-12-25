@@ -5,6 +5,7 @@ import {
   friendlyDate,
   parseLooseDate,
   readDay,
+  readPeriod,
 } from './looseDate.js';
 import { TEMPORAL_SYNTAX } from './temporalInput.js';
 import { validateTemporalValue } from './timeline.js';
@@ -154,6 +155,16 @@ describe('one plain day', () => {
     expect(readDay('3/9/2022', bounds).value).toBe('2022-09-03');
     expect(readDay('2/9/2022', bounds).error).toBe('The first day here is 03/09/2022.');
     expect(readDay('6/9/2022', bounds).error).toBe('The last day here is 05/09/2022.');
+  });
+});
+
+describe('a day, a month or a year', () => {
+  it('is read as deep as it was given, and nothing looser', () => {
+    expect(['2016', 'Mar 2016', '3/2016', '14/03/2016', ' '].map((text) => readPeriod(text).value)).toEqual(['2016', '2016-03', '2016-03', '2016-03-14', '']);
+    for (const text of ['~2016', '2016?', '2014 to 2016', '14/03/2016 09:20', 'soon']) {
+      expect(readPeriod(text)).toEqual({ value: null, error: 'Give a day, a month or a year.' });
+    }
+    expect(readPeriod('31/02/2016').error).toBe('That date does not exist.');
   });
 });
 
