@@ -1378,28 +1378,27 @@ own title says a home, a witness or a number stays too.
 
 Whoever told a statement is *Witness 1* in the file, by a switch of its own that shows as
 soon as the case cites somebody. The name of anybody the case cites stays, title and file
-name included, and so does a photo of them when they have no card. The names of groups stay with the private
-notes. Where the case knows a newer answer that is not in the file, the older one leaves
-with the day it ended, nobody named, and *Inside* counts them; in *Units* that cell stays
-blank.
+name included, and so does a photo of them when they have no card. The names of groups stay
+with the private notes. Where the case knows a newer answer that is not in the file, the
+older one leaves with the day it ended, nobody named, and *Inside* counts them; in *Units*
+that cell stays blank.
 
 **Bring in** compares a file with the case before any of it enters. A table first has its
 columns said, and *Dates read as* when no date tells whether the day or the month comes
-first. A number that is part of a model's name is no count, and a comma parts two
-models only where a count follows it. A list is pasted instead of a file: its text and how it is read stand side by
-side, then it is compared like a table. What is under a unit belongs to it; somebody under
-somebody is their child on the Family tree only. Then, in order: *Is it the same?*, a
-doubtful match with its reason, answered in one press or by finding the right one; *They
-disagree*, yours beside theirs with date, certainty and source, or both kept as two
-statements that contradict each other (a birth keeps one, the other goes in the note); what
-is new, ticked; what the case has and the file completes; what it already holds, folded. What the file rules
-out is a disagreement only where the case holds that same tie, and what the case ruled out
-comes unticked.
-Nothing can be brought in while a line is to be decided. It lands on this wall, beside what
-is there, or on a new one, everything citing the sender as its source, and one Undo takes
-all of it back. An Undo or Redo that takes a moment says what it is doing. What cannot be
-written after the facts, a picture on a full disk, is counted, and the same Undo takes the
-rest back.
+first. A number that is part of a model's name is no count, and a comma parts two models
+only where a count follows it. A list is pasted instead of a file: its text and how it is
+read stand side by side, then it is compared like a table. What is under a unit belongs to
+it; somebody under somebody is their child on the Family tree only. Then, in order: *Is it
+the same?*, a doubtful match with its reason, answered in one press or by finding the right
+one; *They disagree*, yours beside theirs with date, certainty and source, or both kept as
+two statements that contradict each other (a birth keeps one, the other goes in the note);
+what is new, ticked; what the case has and the file completes; what it already holds,
+folded. What the file rules out is a disagreement only where the case holds that same tie,
+and what the case ruled out comes unticked. Nothing can be brought in while a line is to be
+decided. It lands on this wall, beside what is there, or on a new one, everything citing the
+sender as its source, and one Undo takes all of it back. An Undo or Redo that takes a moment
+says what it is doing. What cannot be written after the facts, a picture on a full disk, is
+counted, and the same Undo takes the rest back.
 
 ### The same ties in the other tabs
 
