@@ -751,12 +751,12 @@ refuses a statement whose ends do not fit in a sentence saying what does. A Clai
 - **Its sentence writes itself.** Filed with no words of its own, the Claim is called what
   its fields say (*Radko Vescar lives at Sarne barracks*), and `store/sentences.py` writes
   it again when either end is renamed or merged, or when the Claim changes. One somebody
-  typed is left as typed. `statementReading.fixture.json` holds the server's sentence and
-  the form's to the same rows.
+  typed is left as typed. A loose tie whose words lead to the other name is said in them:
+  *Ilen Corin, brother of Oren Falk*. `statementReading.fixture.json` holds the server's
+  sentence and the form's to the same rows.
 - **`ends` says the day it stopped**, when it began not being known: `when` is that day,
   and the tie holds up to it and no later. Refused with an interval, which already says
   when it began, and on `named`, `ended`, `seen-at` and `equipped-with`.
-
 - **A missing other end is an answer**, where a thing has one at a time: *no known leader
   from that day*. Anywhere else it is refused. So an end is never taken off by its
   connector, and the statement goes with either of the two things it ties, as a relation
@@ -765,10 +765,11 @@ refuses a statement whose ends do not fit in a sentence saying what does. A Clai
 - **`when` is a day, from then on, or an interval, between the two.** Of a tie a thing has
   one of, the last to start holds, and an interval gives way again to what was true
   before it. A source that says otherwise is a Claim of its own that `contradicts` the
-  first: the surer of the two holds, and neither when they are level, which is shown as
-  disputed. A later one rated lower than one that says something else and still held is
-  read, and disputed too. One ruled out silences the undated tie between the same two. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the
-  same for what the server writes; `day.fixture.json` holds the two together.
+  first: the surer of the two holds, and between two as sure of one day the first stays,
+  shown as disputed. A later one rated lower than one that says something else and still
+  held is read, and disputed too. One ruled out silences the undated tie between the same
+  two. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the same
+  for what the server writes; `day.fixture.json` holds the two together.
 - **Being under nobody is not an end.** A `part-of` with no other end says a unit left its
   parent. `ended` says it no longer exists: disbanded with nothing else, merged with
   `joins`, destroyed with `condition: destroyed`. A person does not end, they have `died`.
