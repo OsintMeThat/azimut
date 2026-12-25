@@ -5,7 +5,7 @@
  * was based, what it had lost. None of that is stored as a state. The case holds ties, which
  * carry no date, and dated statements (a Claim whose `states` names the tie); this module reads
  * both and answers for a day. `engine/wallday.py` answers the same for the server's exports,
- * and `day.fixture.json` holds the two to one reading.
+ * and `day.fixture.json` with `day.scenes.json` hold the two to one reading.
  *
  * The rules, for a tie a thing has one of at a time (its parent, its leader, its base, its name):
  *
@@ -29,19 +29,22 @@
  *
  * Where a thing is has two readings. A home and a base are one at a time, each on its own;
  * workplaces and sites are several (`placesAt`). A sighting holds on its day alone
- * (`sightingsOf`).
+ * (`sightingsOf`), so one nobody dated holds on none, and contradicts nothing there.
  *
  * Days are whole numbers, UTC days since 1970.
  */
 
 const DAY_MS = 86400000;
 
-/** A `YYYY-MM-DD` day as a number, null for anything else. */
+/** A `YYYY-MM-DD` day as a number, null for anything else, a day no calendar has included. */
 export function dayOf(iso) {
   const at = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''));
   if (!at) return null;
-  const time = Date.UTC(Number(at[1]), Number(at[2]) - 1, Number(at[3]));
-  return Number.isFinite(time) ? Math.round(time / DAY_MS) : null;
+  const [year, month, date] = at.slice(1).map(Number);
+  // `Date.UTC` takes a year under 100 for one of the 1900s
+  const time = new Date(0).setUTCFullYear(year, month - 1, date);
+  const read = new Date(time);
+  return year && read.getUTCMonth() === month - 1 && read.getUTCDate() === date ? Math.round(time / DAY_MS) : null;
 }
 
 /** A day number as `YYYY-MM-DD`. */
@@ -93,7 +96,7 @@ const RULED_OUT = -1;
 const HOME = 'home';
 const SEVERAL = new Set(STATES['based-at'].several.split(' '));
 /** The words a tie carries, or what kind of place it names: null for a base. */
-const wordsOf = (states, value) => (states === 'named' || (states === 'based-at' && value !== HOME && !SEVERAL.has(value)) ? null : value ?? null);
+const wordsOf = (states, value) => (states === 'named' || (states === 'based-at' && value !== HOME && !SEVERAL.has(value)) ? null : value || null);
 const keyOf = (states, subject) => `${states} ${subject}`;
 
 function pushTo(map, key, value) {
@@ -181,7 +184,7 @@ function indexed(scene, links, statements, own = null) {
       continue;
     }
     const entry = {
-      target: claim[rule.target] ?? null,
+      target: claim[rule.target] || null,
       from: dayOf(claim.when?.start),
       to: dayOf(claim.when?.end),
       confidence: sureness(claim.confidence),
@@ -200,7 +203,7 @@ function indexed(scene, links, statements, own = null) {
   for (const entry of byId.values()) {
     for (const id of entry.claim.contradicts ?? []) {
       const other = byId.get(id);
-      if (!other) continue;
+      if (!other || against.get(entry.statement)?.includes(other)) continue; // each filed against the other is one quarrel
       pushTo(against, entry.statement, other);
       pushTo(against, id, entry);
     }
@@ -209,9 +212,11 @@ function indexed(scene, links, statements, own = null) {
   return { scene, base, said, against, claims, units, waiting };
 }
 
-const lasts = ({ from, to }, day) => (from === null || from <= day) && (to === null || day <= to);
-const holds = (entry, day) =>
-  entry.confidence !== RULED_OUT && (entry.moment ? entry.from !== null && entry.from <= day && day <= (entry.to ?? entry.from) : lasts(entry, day));
+/** The last day of an entry, null for one that lasts: a sighting is over with its own. */
+const lastDay = (entry) => entry.to ?? (entry.moment ? entry.from : null);
+/** Whether it had begun by that day. With no date it always had, but for a sighting, which is then of no day. */
+const begun = (entry, day) => (entry.from === null ? !entry.moment : entry.from <= day);
+const holds = (entry, day) => entry.confidence !== RULED_OUT && begun(entry, day) && (lastDay(entry) === null || day <= lastDay(entry));
 /** What contradicts a statement, whichever of the two said so. */
 const clashing = (facts, entry) => (entry.statement && facts.against.get(entry.statement)) || [];
 const clash = (facts, a, b) => clashing(facts, a).some((other) => other.statement === b.statement);
@@ -300,13 +305,15 @@ export function placesAt(facts, id, day) {
 }
 
 /**
- * Every time a thing was seen somewhere, the last first, what nobody dated at the end:
+ * Every time a thing was seen somewhere, the last first (within an hour, the last filed), what
+ * nobody dated at the end:
  * `[{ …heldAll, day, raw }]`, `raw` the date as it was filed, its hour included.
  */
 export function sightingsOf(facts, id) {
   const hour = (entry) => /T(\d{2}:\d{2}(?::\d{2})?)/.exec(entry.claim.when?.raw ?? '')?.[1] ?? '';
   return (facts.said.get(keyOf('seen-at', id)) ?? [])
     .filter((entry) => entry.target && entry.confidence !== RULED_OUT && !clashing(facts, entry).some((other) => other.confidence > entry.confidence))
+    .reverse()
     .sort((a, b) => (b.from ?? -Infinity) - (a.from ?? -Infinity) || (hour(a) < hour(b) ? 1 : hour(a) > hour(b) ? -1 : 0))
     .map((entry) => ({ ...answer(entry, clashing(facts, entry).filter((other) => other.confidence === entry.confidence).map(rival)), day: entry.from, raw: entry.claim.when?.raw ?? '' }));
 }
@@ -345,7 +352,7 @@ function turns(facts, entries) {
   for (const entry of entries.flatMap((own) => [own, ...clashing(facts, own)])) {
     if (entry.confidence === RULED_OUT) continue;
     if (entry.from !== null) days.add(entry.from);
-    if (entry.to !== null) days.add(entry.to + 1);
+    if (lastDay(entry) !== null) days.add(lastDay(entry) + 1);
   }
   return [...days].sort((a, b) => a - b);
 }
@@ -358,7 +365,7 @@ export function historyOf(facts, states, subject) {
     const last = out.at(-1);
     if (last && last.target === (at?.target ?? null) && last.statement === (at?.statement ?? null) && last.link === (at?.link ?? null)) return;
     if (last) last.to = from - 1;
-    out.push({ target: null, statement: null, link: null, confidence: 0, disputed: false, rivals: [], ...at, nothing: !at, from, to: null });
+    out.push({ target: null, since: null, until: null, value: null, statement: null, link: null, confidence: 0, disputed: false, rivals: [], ...at, nothing: !at, from, to: null });
   };
   add(null, heldAt(facts, states, subject, days.length ? days[0] - 1 : 0));
   for (const day of days) add(day, heldAt(facts, states, subject, day));
@@ -406,10 +413,9 @@ const noLoss = () => ({ destroyed: 0, damaged: 0, abandoned: 0, lost: 0 });
  */
 export function kitAt(facts, unit, day) {
   const rows = new Map();
-  const begun = (entry) => entry.from === null || entry.from <= day;
   const isLoss = (entry) => LOSSES.has(entry.claim.condition);
   const counted = (facts.said.get(keyOf('equipped-with', unit)) ?? [])
-    .filter((entry) => entry.target && begun(entry) && entry.confidence !== RULED_OUT && !clashing(facts, entry).some((other) => begun(other) && other.confidence > entry.confidence))
+    .filter((entry) => entry.target && begun(entry, day) && entry.confidence !== RULED_OUT && !clashing(facts, entry).some((other) => begun(other, day) && other.confidence > entry.confidence))
     // of one day, the count is what stood that morning
     .sort((a, b) => (a.from ?? -Infinity) - (b.from ?? -Infinity) || Number(isLoss(a)) - Number(isLoss(b)));
   for (const entry of counted) {
@@ -435,7 +441,7 @@ export function turnsOf(facts, only = null) {
   for (const claim of facts.scene?.statements ?? []) {
     if (claim.status === 'suggested' || sureness(claim.confidence) === RULED_OUT) continue;
     if (!STATES[claim.states] || (only && !only.has(claim.about))) continue;
-    const row = { statement: claim.id, states: claim.states, subject: claim.about, target: claim[STATES[claim.states].target] ?? null };
+    const row = { statement: claim.id, states: claim.states, subject: claim.about, target: claim[STATES[claim.states].target] || null };
     const from = dayOf(claim.when?.start);
     const to = dayOf(claim.when?.end);
     if (from !== null) out.push({ day: from, ...row, ends: false });

@@ -2,9 +2,9 @@
 
 The Python half of ``frontend/src/lib/wall/day.js``, for what the server writes by
 itself: an export, a figure, a sheet of an order of battle. Its header gives the rules a
-day is read by; this follows it function for function, and ``day.fixture.json`` holds the
-two to one reading (``tests/test_wallday.py``). A rule changes in both, with its row in
-the fixture.
+day is read by; this follows it function for function, and ``day.fixture.json`` with
+``day.scenes.json`` hold the two to one reading (``tests/test_wallday.py``). A rule changes
+in both, with its row in the fixture.
 
 It reads a **scene** (``engine/wallscene.py``), never the case. Days are whole numbers,
 UTC days since 1970, and what a function answers carries the same keys as the front's.
@@ -12,12 +12,13 @@ UTC days since 1970, and what a function answers carries the same keys as the fr
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
-from .statements import STATEMENT_TYPES
+from .statements import STATEMENT_TYPES, StatementType
 
 _EPOCH = date(1970, 1, 1)
 _RATED = {"certain": 3, "probable": 2, "possible": 1, "refuted": -1}
@@ -28,10 +29,15 @@ _LOSSES = ("destroyed", "damaged", "abandoned")
 STATES = {entry.states: entry for entry in STATEMENT_TYPES}
 
 
+_DAY = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
+_HOUR = re.compile(r"T([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)")
+
+
 def day_of(iso: Any) -> int | None:
-    """A ``YYYY-MM-DD`` day as a number, None for anything else."""
+    """A ``YYYY-MM-DD`` day as a number, None for anything else, a day no calendar has included."""
+    at = _DAY.match(str(iso or ""))
     try:
-        return (date.fromisoformat(str(iso or "")[:10]) - _EPOCH).days
+        return (date(*map(int, at.groups())) - _EPOCH).days if at else None
     except ValueError:
         return None
 
@@ -61,16 +67,19 @@ class _Entry:
     claim: Mapping[str, Any] | None = None
     #: What it is, in the case's words: the statement's `value`, the link's `nature`.
     value: str | None = None
+    #: It happened (`StatementType.moment`): it holds between its two days, and on none without one.
+    moment: bool = False
 
     def toward(self, target: str) -> "_Entry":
         """The same tie read from its other end."""
         return replace(self, target=target)
 
     def holds(self, day: int) -> bool:
-        return self.begun(day) and self.confidence != _RULED_OUT and (self.end is None or day <= self.end)
+        end = self.start if self.moment and self.end is None else self.end
+        return self.begun(day) and self.confidence != _RULED_OUT and (end is None or day <= end)
 
     def begun(self, day: int) -> bool:
-        return self.start is None or self.start <= day
+        return self.start <= day if self.start is not None else not self.moment
 
 
 _Key = tuple[str, str]
@@ -111,6 +120,13 @@ def _threaded(own: Sequence[Mapping[str, Any]], far: Sequence[Mapping[str, Any]]
     return [*out, *rest]
 
 
+def _words(rule: StatementType, value: Any) -> str | None:
+    """What a tie says it is: a kind of place is one of the list, or none."""
+    if rule.target == "value" or (rule.kinds and rule.kind(value) is None):
+        return None
+    return value or None
+
+
 def read_facts(scene: Mapping[str, Any]) -> Facts:
     """The scene read. What it holds of things not on the wall (``beyond``) decides like the rest,
     for what is said of a thing on it: it adds no unit and nothing that waits."""
@@ -134,10 +150,10 @@ def read_facts(scene: Mapping[str, Any]) -> Facts:
             if rule.link != link["type"]:
                 continue
             subject, other = (link["from"], link["to"]) if rule.subject == "from" else (link["to"], link["from"])
-            words = link.get("nature") or None
-            if rule.kinds and rule.kind(words) is None:
-                words = None
-            entry = _Entry(other, None, None, sureness(link.get("confidence")), link=link["id"], value=words)
+            entry = _Entry(
+                other, None, None, sureness(link.get("confidence")), link=link["id"],
+                value=_words(rule, link.get("nature")),
+            )
             if drawn(subject, link):
                 facts.base.setdefault((rule.states, subject), []).append(entry)
             if rule.both and drawn(other, link):
@@ -156,11 +172,10 @@ def read_facts(scene: Mapping[str, Any]) -> Facts:
                 facts.waiting["statements"].append(claim)
             continue
         when = claim.get("when") or {}
-        start, end = day_of(when.get("start")), day_of(when.get("end"))
         entry = _Entry(
-            claim.get(rule_.target), start, start if rule_.moment and end is None else end,
+            claim.get(rule_.target) or None, day_of(when.get("start")), day_of(when.get("end")),
             sureness(claim.get("confidence")), statement=claim["id"], claim=claim,
-            value=None if rule_.target == "value" else claim.get("value") or None,
+            value=_words(rule_, claim.get("value")), moment=rule_.moment,
         )
         by_id[claim["id"]] = entry
         facts.claims[claim["id"]] = claim
@@ -174,8 +189,8 @@ def read_facts(scene: Mapping[str, Any]) -> Facts:
         assert entry.claim is not None and entry.statement is not None
         for ident in entry.claim.get("contradicts") or ():
             other_entry = by_id.get(ident)
-            if other_entry is None:
-                continue
+            if other_entry is None or other_entry in facts.against.get(entry.statement, ()):
+                continue  # each filed against the other is one quarrel
             facts.against.setdefault(entry.statement, []).append(other_entry)
             facts.against.setdefault(ident, []).append(entry)
     return facts
@@ -301,13 +316,11 @@ def held_all(
 ) -> list[dict[str, Any]]:
     """Every tie of a kind a thing may have several of, on that day.
 
-    A pair the case dates answers by its dates; one it only ties holds always, except a
-    sighting nobody dated, which is of no day.
+    A pair the case dates answers by its dates; one it only ties holds always. ``kind``
+    asks one kind of place alone.
     """
-    key, mine = (states, subject), _lane(states, kind)
+    key, mine = (states, subject), _lane(states, kind) if kind is not None else lambda entry: True
     claims = [entry for entry in facts.said.get(key, []) if mine(entry)]
-    if STATES[states].moment:
-        claims = [entry for entry in claims if entry.start is not None]
     dated = {entry.target for entry in claims}
     out: dict[str | None, _Entry] = {}
     for entry in sorted(_standing(facts, claims, day), key=_starts_last):
@@ -332,34 +345,35 @@ def places_at(facts: Facts, entity_id: str, day: int) -> list[dict[str, Any]]:
     for kind, one in sorted([*kinds, (None, True)], key=lambda row: not row[1]):
         if one:
             at = _one(facts, "based-at", entity_id, day, kind)
-            out += [at] if at is not None else []
+            out += [at] if at is not None and at["target"] else []
         else:
             out += held_all(facts, "based-at", entity_id, day, kind)
     return out
 
 
 def sightings_of(facts: Facts, entity_id: str) -> list[dict[str, Any]]:
-    """Everywhere it was seen, newest first, those with no day last:
-    ``[{target, day, until, raw, confidence, statement, disputed, rivals}]``.
+    """Everywhere it was seen, newest first and the last filed first within an hour, those
+    with no day last: what :func:`held_all` answers, with ``day`` and ``raw``, the date as filed.
 
     Two that contradict each other are rarely of one day, so the surer one wins whatever
     their days, and two as sure as each other are both ``disputed``.
     """
     rows = []
-    for entry in facts.said.get(("seen-at", entity_id), ()):
+    for entry in reversed(facts.said.get(("seen-at", entity_id), ())):
+        if not entry.target:
+            continue
         against = [other for other in _clashing(facts, entry) if other.confidence != _RULED_OUT]
         if entry.confidence == _RULED_OUT or any(other.confidence > entry.confidence for other in against):
             continue
         rivals = [_rival(other) for other in against if other.confidence == entry.confidence]
-        rows.append({
-            "target": entry.target, "day": entry.start, "until": entry.end if entry.end != entry.start else None,
-            "raw": str(((entry.claim or {}).get("when") or {}).get("raw") or ""),
-            "confidence": entry.confidence, "statement": entry.statement,
-            "disputed": bool(rivals), "rivals": rivals,
-        })
-    return sorted(
-        reversed(rows), key=lambda row: (float("-inf") if row["day"] is None else row["day"], row["raw"]), reverse=True
-    )
+        raw = str(((entry.claim or {}).get("when") or {}).get("raw") or "")
+        rows.append({**_answer(entry, rivals), "day": entry.start, "raw": raw})
+
+    def moment(row: Mapping[str, Any]) -> tuple[float, str]:
+        hour = _HOUR.search(row["raw"])
+        return (float("-inf") if row["day"] is None else row["day"], hour[1] if hour else "")
+
+    return sorted(rows, key=moment, reverse=True)
 
 
 def end_at(facts: Facts, subject: str, day: int) -> dict[str, Any] | None:
@@ -382,8 +396,9 @@ def _turns(facts: Facts, entries: Iterable[_Entry]) -> list[int]:
                 continue
             if entry.start is not None:
                 days.add(entry.start)
-            if entry.end is not None:
-                days.add(entry.end + 1)
+            last = entry.start if entry.moment and entry.end is None else entry.end
+            if last is not None:
+                days.add(last + 1)
     return sorted(days)
 
 
@@ -456,10 +471,14 @@ def kit_at(facts: Facts, unit: str, day: int) -> list[dict[str, Any]]:
     """A unit's own equipment that day, by model: what was last ``seen``, on which day
     (``seenOn``), and what was lost in all. ``seen`` is None when no statement counts it.
 
-    ``since`` holds the losses begun that day or after, all of them when nothing was
+    ``since`` holds the losses that came after that count, all of them when nothing was
     counted: what was counted after a loss was not among the lost. A count is a floor: a
     loss nobody counted adds one.
     """
+    def loss_of(entry: _Entry) -> str:
+        condition = str((entry.claim or {}).get("condition") or "")
+        return condition if condition in _LOSSES else ""
+
     claims = [entry for entry in facts.said.get(("equipped-with", unit), ()) if entry.begun(day)]
     counted = [
         entry for entry in claims
@@ -468,28 +487,23 @@ def kit_at(facts: Facts, unit: str, day: int) -> list[dict[str, Any]]:
         )
     ]
     rows: dict[str, dict[str, Any]] = {}
-    lost: dict[str, list[tuple[int | None, str, int]]] = {}
-    for entry in sorted(counted, key=lambda one: float("-inf") if one.start is None else one.start):
+    # Of one day, the count is what stood that morning.
+    for entry in sorted(counted, key=lambda one: (float("-inf") if one.start is None else one.start, bool(loss_of(one)))):
         if not entry.target or entry.claim is None:
             continue
         row = rows.setdefault(entry.target, {
             "type": entry.target, "seen": None, "seenOn": None, **_no_loss(),
             "since": _no_loss(), "statements": [],
         })
-        condition, count = entry.claim.get("condition"), entry.claim.get("count")
-        if condition in _LOSSES:
-            lost.setdefault(entry.target, []).append((entry.start, condition, count if count is not None else 1))
-        elif count is not None:
-            row["seen"], row["seenOn"] = count, entry.start
-        row["statements"].append(entry.statement)
-    for model, losses in lost.items():
-        row = rows[model]
-        for start, condition, count in losses:
-            after = row["seen"] is None or (start is not None and (row["seenOn"] is None or start >= row["seenOn"]))
-            for tally in (row, row["since"]) if after else (row,):
-                tally[condition] += count
+        condition, count = loss_of(entry), entry.claim.get("count")
+        if condition:
+            for tally in (row, row["since"]):
+                tally[condition] += 1 if count is None else count
                 if condition != "damaged":
-                    tally["lost"] += count
+                    tally["lost"] += 1 if count is None else count
+        elif count is not None:
+            row.update(seen=count, seenOn=entry.start, since=_no_loss())
+        row["statements"].append(entry.statement)
     return list(rows.values())
 
 
@@ -510,7 +524,7 @@ def turns_of(facts: Facts, only: Iterable[str] | None = None) -> list[dict[str, 
             continue
         row = {
             "statement": claim["id"], "states": rule.states, "subject": claim.get("about"),
-            "target": claim.get(rule.target),
+            "target": claim.get(rule.target) or None,
         }
         when = claim.get("when") or {}
         start, end = day_of(when.get("start")), day_of(when.get("end"))

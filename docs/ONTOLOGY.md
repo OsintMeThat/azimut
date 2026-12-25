@@ -750,8 +750,8 @@ refuses a statement whose ends do not fit in a sentence saying what does. A Clai
   `led-by`, `member-of`, `partner-of`, `associated-with`, `owns` and `uses`.
 - **Its sentence writes itself.** Filed with no words of its own, the Claim is called what
   its fields say (*Radko Vescar lives at Sarne barracks*), and `store/sentences.py` writes
-  it again when either end is renamed or merged, or when the Claim changes. One somebody
-  typed is left as typed. A loose tie whose words lead to the other name is said in them:
+  it again when either end is renamed or merged, when the Claim changes, or when it comes
+  back from the Trash. One somebody typed is left as typed. A loose tie whose words lead to the other name is said in them:
   *Ilen Corin, brother of Oren Falk*. `statementReading.fixture.json` holds the server's
   sentence and the form's to the same rows.
 - **`ends` says the day it stopped**, when it began not being known: `when` is that day,
@@ -768,8 +768,10 @@ refuses a statement whose ends do not fit in a sentence saying what does. A Clai
   first: the surer of the two holds, and between two as sure of one day the first stays,
   shown as disputed. A later one rated lower than one that says something else and still
   held is read, and disputed too. One ruled out silences the undated tie between the same
-  two. `lib/wall/day.js` reads a case at a day and `engine/wallday.py` reads it the same
-  for what the server writes; `day.fixture.json` holds the two together.
+  two. A `seen-at` holds on its own day alone, and one with no day on none. `lib/wall/day.js`
+  reads a case at a day and `engine/wallday.py` reads it the same for what the server writes;
+  `day.fixture.json`, written by hand, and `day.scenes.json`, drawn at random, hold the two
+  together.
 - **Being under nobody is not an end.** A `part-of` with no other end says a unit left its
   parent. `ended` says it no longer exists: disbanded with nothing else, merged with
   `joins`, destroyed with `condition: destroyed`. A person does not end, they have `died`.

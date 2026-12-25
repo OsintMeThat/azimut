@@ -2598,5 +2598,1893 @@
     ]
    ]
   }
+ ],
+ "days": [
+  [
+   "2026-03-14",
+   "2026-03-14"
+  ],
+  [
+   "2026-03-14T10:00:00Z",
+   "2026-03-14"
+  ],
+  [
+   "2024-02-29",
+   "2024-02-29"
+  ],
+  [
+   "0050-03-14",
+   "0050-03-14"
+  ],
+  [
+   "0001-01-01",
+   "0001-01-01"
+  ],
+  [
+   "2026-02-30",
+   null
+  ],
+  [
+   "2023-02-29",
+   null
+  ],
+  [
+   "2026-13-01",
+   null
+  ],
+  [
+   "2026-00-10",
+   null
+  ],
+  [
+   "2026-03-00",
+   null
+  ],
+  [
+   "0000-05-01",
+   null
+  ],
+  [
+   "20260314",
+   null
+  ],
+  [
+   "2026-W10-1",
+   null
+  ],
+  [
+   "2026-03",
+   null
+  ],
+  [
+   "",
+   null
+  ],
+  [
+   null,
+   null
+  ]
+ ],
+ "cases": [
+  {
+   "why": "a sighting nobody dated holds on no day, so it denies nothing on one, and is listed last",
+   "scene": {
+    "entities": {
+     "van": {
+      "type": "vehicle",
+      "label": "White van",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "mill": {
+      "type": "place",
+      "label": "Mill",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "yard": {
+      "type": "place",
+      "label": "Yard",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "tank": {
+      "type": "equipment-type",
+      "label": "T-72",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "seen-at",
+      "about": "van",
+      "when": null,
+      "confidence": "certain",
+      "contradicts": [
+       "s2",
+       "s3",
+       "s4"
+      ],
+      "status": "confirmed",
+      "at": "mill"
+     },
+     {
+      "id": "s2",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-14",
+       "start": "2026-03-14",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "certain",
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "yard"
+     },
+     {
+      "id": "s3",
+      "states": "based-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "possible",
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "yard"
+     },
+     {
+      "id": "s4",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "possible",
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "tank",
+      "count": 4
+     }
+    ]
+   },
+   "reads": [
+    [
+     "heldAll",
+     "seen-at",
+     "van",
+     "2026-03-14",
+     [
+      {
+       "target": "yard",
+       "since": "2026-03-14",
+       "until": null,
+       "value": null,
+       "confidence": 3,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "heldAll",
+     "seen-at",
+     "van",
+     "2026-03-15",
+     []
+    ],
+    [
+     "heldAt",
+     "based-at",
+     "van",
+     "2026-03-14",
+     {
+      "target": "yard",
+      "since": "2026-03-01",
+      "until": null,
+      "value": null,
+      "confidence": 1,
+      "statement": "s3",
+      "link": null,
+      "disputed": false,
+      "rivals": []
+     }
+    ],
+    [
+     "kitAt",
+     "bn3",
+     "2026-03-14",
+     [
+      {
+       "type": "tank",
+       "seen": 4,
+       "seenOn": "2026-03-01",
+       "destroyed": 0,
+       "damaged": 0,
+       "abandoned": 0,
+       "lost": 0,
+       "since": {
+        "destroyed": 0,
+        "damaged": 0,
+        "abandoned": 0,
+        "lost": 0
+       },
+       "statements": [
+        "s4"
+       ]
+      }
+     ]
+    ],
+    [
+     "sightingsOf",
+     "van",
+     [
+      {
+       "target": "yard",
+       "since": "2026-03-14",
+       "until": null,
+       "value": null,
+       "confidence": 3,
+       "statement": "s2",
+       "link": null,
+       "disputed": true,
+       "rivals": [
+        {
+         "subject": "van",
+         "target": "mill",
+         "statement": "s1",
+         "link": null,
+         "confidence": 3
+        }
+       ],
+       "day": "2026-03-14",
+       "raw": "2026-03-14"
+      },
+      {
+       "target": "mill",
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 3,
+       "statement": "s1",
+       "link": null,
+       "disputed": true,
+       "rivals": [
+        {
+         "subject": "van",
+         "target": "yard",
+         "statement": "s2",
+         "link": null,
+         "confidence": 3
+        }
+       ],
+       "day": null,
+       "raw": ""
+      }
+     ]
+    ],
+    [
+     "historyOf",
+     "based-at",
+     "van",
+     [
+      {
+       "target": "yard",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s3",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-01",
+       "to": null
+      }
+     ]
+    ],
+    [
+     "turnsOf",
+     [
+      {
+       "day": "2026-03-01",
+       "statement": "s3",
+       "states": "based-at",
+       "subject": "van",
+       "target": "yard",
+       "ends": false
+      },
+      {
+       "day": "2026-03-01",
+       "statement": "s4",
+       "states": "equipped-with",
+       "subject": "bn3",
+       "target": "tank",
+       "ends": false
+      },
+      {
+       "day": "2026-03-14",
+       "statement": "s2",
+       "states": "seen-at",
+       "subject": "van",
+       "target": "yard",
+       "ends": false
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "why": "a surer sighting outweighs a tie on its own day alone, and the tie answers again the day after",
+   "scene": {
+    "entities": {
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "radko": {
+      "type": "person",
+      "label": "Radko Vescar",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "kolm": {
+      "type": "place",
+      "label": "Kolm camp",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "led-by",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "possible",
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "radko"
+     },
+     {
+      "id": "s2",
+      "states": "seen-at",
+      "about": "radko",
+      "when": {
+       "raw": "2026-03-14",
+       "start": "2026-03-14",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "certain",
+      "contradicts": [
+       "s1"
+      ],
+      "status": "confirmed",
+      "at": "kolm"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "historyOf",
+     "led-by",
+     "bn3",
+     [
+      {
+       "target": "radko",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-01",
+       "to": "2026-03-13"
+      },
+      {
+       "target": null,
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": true,
+       "from": "2026-03-14",
+       "to": "2026-03-14"
+      },
+      {
+       "target": "radko",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-15",
+       "to": null
+      }
+     ]
+    ],
+    [
+     "heldAt",
+     "led-by",
+     "bn3",
+     "2026-03-14",
+     null
+    ],
+    [
+     "heldAt",
+     "led-by",
+     "bn3",
+     "2026-03-15",
+     {
+      "target": "radko",
+      "since": "2026-03-01",
+      "until": null,
+      "value": null,
+      "confidence": 1,
+      "statement": "s1",
+      "link": null,
+      "disputed": false,
+      "rivals": []
+     }
+    ]
+   ]
+  },
+  {
+   "why": "the same with its day written twice, as the case sends it, and with an interval",
+   "scene": {
+    "entities": {
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "radko": {
+      "type": "person",
+      "label": "Radko Vescar",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "kolm": {
+      "type": "place",
+      "label": "Kolm camp",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "led-by",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": "possible",
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "radko"
+     },
+     {
+      "id": "s2",
+      "states": "seen-at",
+      "about": "radko",
+      "when": {
+       "raw": "2026-03-14",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": "certain",
+      "contradicts": [
+       "s1"
+      ],
+      "status": "confirmed",
+      "at": "kolm"
+     },
+     {
+      "id": "s3",
+      "states": "seen-at",
+      "about": "radko",
+      "when": {
+       "raw": "2026-04-01/2026-04-03",
+       "start": "2026-04-01",
+       "end": "2026-04-03",
+       "approx": false
+      },
+      "confidence": "certain",
+      "contradicts": [
+       "s1"
+      ],
+      "status": "confirmed",
+      "at": "kolm"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "historyOf",
+     "led-by",
+     "bn3",
+     [
+      {
+       "target": "radko",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-01",
+       "to": "2026-03-13"
+      },
+      {
+       "target": null,
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": true,
+       "from": "2026-03-14",
+       "to": "2026-03-14"
+      },
+      {
+       "target": "radko",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-15",
+       "to": "2026-03-31"
+      },
+      {
+       "target": null,
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": true,
+       "from": "2026-04-01",
+       "to": "2026-04-03"
+      },
+      {
+       "target": "radko",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 1,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-04-04",
+       "to": null
+      }
+     ]
+    ],
+    [
+     "sightingsOf",
+     "radko",
+     [
+      {
+       "target": "kolm",
+       "since": "2026-04-01",
+       "until": "2026-04-03",
+       "value": null,
+       "confidence": 3,
+       "statement": "s3",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-04-01",
+       "raw": "2026-04-01/2026-04-03"
+      },
+      {
+       "target": "kolm",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 3,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "2026-03-14"
+      }
+     ]
+    ],
+    [
+     "heldAll",
+     "seen-at",
+     "radko",
+     "2026-04-03",
+     [
+      {
+       "target": "kolm",
+       "since": "2026-04-01",
+       "until": "2026-04-03",
+       "value": null,
+       "confidence": 3,
+       "statement": "s3",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "turnsOf",
+     [
+      {
+       "day": "2026-03-01",
+       "statement": "s1",
+       "states": "led-by",
+       "subject": "bn3",
+       "target": "radko",
+       "ends": false
+      },
+      {
+       "day": "2026-03-14",
+       "statement": "s2",
+       "states": "seen-at",
+       "subject": "radko",
+       "target": "kolm",
+       "ends": false
+      },
+      {
+       "day": "2026-04-01",
+       "statement": "s3",
+       "states": "seen-at",
+       "subject": "radko",
+       "target": "kolm",
+       "ends": false
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "why": "of one day the count is what stood that morning, no date being a day like another: the loss came after it",
+   "scene": {
+    "entities": {
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "army": {
+      "type": "organization",
+      "label": "Orsenian Army",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "tank": {
+      "type": "equipment-type",
+      "label": "T-72",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "ifv": {
+      "type": "equipment-type",
+      "label": "BMP-2",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "gun": {
+      "type": "equipment-type",
+      "label": "D-30",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": null,
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "ifv",
+      "condition": "destroyed",
+      "count": 2
+     },
+     {
+      "id": "s2",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": null,
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "tank",
+      "condition": "damaged",
+      "count": 1
+     },
+     {
+      "id": "s3",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": null,
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "ifv",
+      "count": 12
+     },
+     {
+      "id": "s4",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "tank",
+      "count": 5
+     },
+     {
+      "id": "s5",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "tank",
+      "condition": "abandoned"
+     },
+     {
+      "id": "s6",
+      "states": "equipped-with",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-02-01",
+       "start": "2026-02-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "gun"
+     },
+     {
+      "id": "s7",
+      "states": "equipped-with",
+      "about": "army",
+      "when": {
+       "raw": "2026-02-01",
+       "start": "2026-02-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "gun",
+      "count": 0
+     },
+     {
+      "id": "s8",
+      "states": "equipped-with",
+      "about": "army",
+      "when": {
+       "raw": "2026-02-02",
+       "start": "2026-02-02",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "gun",
+      "condition": "destroyed",
+      "count": 0
+     }
+    ]
+   },
+   "reads": [
+    [
+     "kitAt",
+     "bn3",
+     "2026-01-01",
+     [
+      {
+       "type": "ifv",
+       "seen": 12,
+       "seenOn": null,
+       "destroyed": 2,
+       "damaged": 0,
+       "abandoned": 0,
+       "lost": 2,
+       "since": {
+        "destroyed": 2,
+        "damaged": 0,
+        "abandoned": 0,
+        "lost": 2
+       },
+       "statements": [
+        "s3",
+        "s1"
+       ]
+      },
+      {
+       "type": "tank",
+       "seen": null,
+       "seenOn": null,
+       "destroyed": 0,
+       "damaged": 1,
+       "abandoned": 0,
+       "lost": 0,
+       "since": {
+        "destroyed": 0,
+        "damaged": 1,
+        "abandoned": 0,
+        "lost": 0
+       },
+       "statements": [
+        "s2"
+       ]
+      }
+     ]
+    ],
+    [
+     "kitAt",
+     "bn3",
+     "2026-03-01",
+     [
+      {
+       "type": "ifv",
+       "seen": 12,
+       "seenOn": null,
+       "destroyed": 2,
+       "damaged": 0,
+       "abandoned": 0,
+       "lost": 2,
+       "since": {
+        "destroyed": 2,
+        "damaged": 0,
+        "abandoned": 0,
+        "lost": 2
+       },
+       "statements": [
+        "s3",
+        "s1"
+       ]
+      },
+      {
+       "type": "tank",
+       "seen": 5,
+       "seenOn": "2026-03-01",
+       "destroyed": 0,
+       "damaged": 1,
+       "abandoned": 1,
+       "lost": 1,
+       "since": {
+        "destroyed": 0,
+        "damaged": 0,
+        "abandoned": 1,
+        "lost": 1
+       },
+       "statements": [
+        "s2",
+        "s4",
+        "s5"
+       ]
+      },
+      {
+       "type": "gun",
+       "seen": null,
+       "seenOn": null,
+       "destroyed": 0,
+       "damaged": 0,
+       "abandoned": 0,
+       "lost": 0,
+       "since": {
+        "destroyed": 0,
+        "damaged": 0,
+        "abandoned": 0,
+        "lost": 0
+       },
+       "statements": [
+        "s6"
+       ]
+      }
+     ]
+    ],
+    [
+     "kitAt",
+     "army",
+     "2026-03-01",
+     [
+      {
+       "type": "gun",
+       "seen": 0,
+       "seenOn": "2026-02-01",
+       "destroyed": 0,
+       "damaged": 0,
+       "abandoned": 0,
+       "lost": 0,
+       "since": {
+        "destroyed": 0,
+        "damaged": 0,
+        "abandoned": 0,
+        "lost": 0
+       },
+       "statements": [
+        "s7",
+        "s8"
+       ]
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "why": "sightings of one day go by their hour, the last first, then no hour; of one hour, the last filed first",
+   "scene": {
+    "entities": {
+     "van": {
+      "type": "vehicle",
+      "label": "White van",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "mill": {
+      "type": "place",
+      "label": "Mill",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "yard": {
+      "type": "place",
+      "label": "Yard",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "kolm": {
+      "type": "place",
+      "label": "Kolm camp",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "ford": {
+      "type": "place",
+      "label": "Ford",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "quay": {
+      "type": "place",
+      "label": "Quay",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-14",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "mill"
+     },
+     {
+      "id": "s2",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-14T09:22",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "yard"
+     },
+     {
+      "id": "s3",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "~2026-03-14T18:05:30",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "kolm"
+     },
+     {
+      "id": "s4",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-14T09:22",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "ford"
+     },
+     {
+      "id": "s5",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-14",
+       "start": "2026-03-14",
+       "end": "2026-03-14",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "quay"
+     },
+     {
+      "id": "s6",
+      "states": "seen-at",
+      "about": "van",
+      "when": {
+       "raw": "2026-03-15",
+       "start": "2026-03-15",
+       "end": "2026-03-15",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": null
+     }
+    ]
+   },
+   "reads": [
+    [
+     "sightingsOf",
+     "van",
+     [
+      {
+       "target": "kolm",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 0,
+       "statement": "s3",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "~2026-03-14T18:05:30"
+      },
+      {
+       "target": "ford",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 0,
+       "statement": "s4",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "2026-03-14T09:22"
+      },
+      {
+       "target": "yard",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 0,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "2026-03-14T09:22"
+      },
+      {
+       "target": "quay",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 0,
+       "statement": "s5",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "2026-03-14"
+      },
+      {
+       "target": "mill",
+       "since": "2026-03-14",
+       "until": "2026-03-14",
+       "value": null,
+       "confidence": 0,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "day": "2026-03-14",
+       "raw": "2026-03-14"
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "why": "a year before 100 is that year",
+   "scene": {
+    "entities": {
+     "ilka": {
+      "type": "person",
+      "label": "Ilka the Elder",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "kolm": {
+      "type": "place",
+      "label": "Kolm camp",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "named",
+      "about": "ilka",
+      "when": {
+       "raw": "0050-03-14",
+       "start": "0050-03-14",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "value": "Ilka of Kolm"
+     },
+     {
+      "id": "s2",
+      "states": "based-at",
+      "about": "ilka",
+      "when": {
+       "raw": "0049/0050",
+       "start": "0049-01-01",
+       "end": "0050-12-31",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "kolm"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "nameAt",
+     "ilka",
+     "0050-03-13",
+     "Ilka the Elder"
+    ],
+    [
+     "nameAt",
+     "ilka",
+     "0050-03-14",
+     "Ilka of Kolm"
+    ],
+    [
+     "historyOf",
+     "based-at",
+     "ilka",
+     [
+      {
+       "target": "kolm",
+       "since": "0049-01-01",
+       "until": "0050-12-31",
+       "value": null,
+       "confidence": 0,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "0049-01-01",
+       "to": "0050-12-31"
+      },
+      {
+       "target": null,
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": true,
+       "from": "0051-01-01",
+       "to": null
+      }
+     ]
+    ],
+    [
+     "nameAt",
+     "ilka",
+     "1950-03-13",
+     "Ilka of Kolm"
+    ]
+   ]
+  },
+  {
+   "why": "a kind of place the wall does not know is a base, and a place that says none is nowhere to be",
+   "scene": {
+    "entities": {
+     "radko": {
+      "type": "person",
+      "label": "Radko Vescar",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "mill": {
+      "type": "place",
+      "label": "Mill",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "yard": {
+      "type": "place",
+      "label": "Yard",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "quay": {
+      "type": "place",
+      "label": "Quay",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [
+     {
+      "id": "l1",
+      "type": "based-at",
+      "from": "radko",
+      "to": "mill",
+      "nature": "home",
+      "status": "confirmed"
+     },
+     {
+      "id": "l2",
+      "type": "based-at",
+      "from": "radko",
+      "to": "quay",
+      "nature": "den",
+      "status": "confirmed"
+     }
+    ],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "based-at",
+      "about": "radko",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "yard",
+      "value": "office"
+     },
+     {
+      "id": "s2",
+      "states": "based-at",
+      "about": "radko",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "at": "quay",
+      "value": "work"
+     },
+     {
+      "id": "s3",
+      "states": "based-at",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "placesAt",
+     "radko",
+     "2026-02-01",
+     [
+      {
+       "target": "mill",
+       "since": null,
+       "until": null,
+       "value": "home",
+       "confidence": 0,
+       "statement": null,
+       "link": "l1",
+       "disputed": false,
+       "rivals": []
+      },
+      {
+       "target": "quay",
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": "l2",
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "placesAt",
+     "radko",
+     "2026-03-14",
+     [
+      {
+       "target": "mill",
+       "since": null,
+       "until": null,
+       "value": "home",
+       "confidence": 0,
+       "statement": null,
+       "link": "l1",
+       "disputed": false,
+       "rivals": []
+      },
+      {
+       "target": "yard",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      },
+      {
+       "target": "quay",
+       "since": "2026-03-01",
+       "until": null,
+       "value": "work",
+       "confidence": 0,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "heldAll",
+     "based-at",
+     "radko",
+     "2026-03-14",
+     [
+      {
+       "target": "yard",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      },
+      {
+       "target": "quay",
+       "since": "2026-03-01",
+       "until": null,
+       "value": "work",
+       "confidence": 0,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": []
+      },
+      {
+       "target": "mill",
+       "since": null,
+       "until": null,
+       "value": "home",
+       "confidence": 0,
+       "statement": null,
+       "link": "l1",
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "heldAll",
+     "based-at",
+     "radko",
+     "2026-03-14",
+     "home",
+     [
+      {
+       "target": "mill",
+       "since": null,
+       "until": null,
+       "value": "home",
+       "confidence": 0,
+       "statement": null,
+       "link": "l1",
+       "disputed": false,
+       "rivals": []
+      }
+     ]
+    ],
+    [
+     "heldAt",
+     "based-at",
+     "radko",
+     "2026-03-14",
+     {
+      "target": "yard",
+      "since": "2026-03-01",
+      "until": null,
+      "value": null,
+      "confidence": 0,
+      "statement": "s1",
+      "link": null,
+      "disputed": false,
+      "rivals": []
+     }
+    ],
+    [
+     "placesAt",
+     "bn3",
+     "2026-03-14",
+     []
+    ],
+    [
+     "heldAt",
+     "based-at",
+     "bn3",
+     "2026-03-14",
+     {
+      "target": null,
+      "since": "2026-03-01",
+      "until": null,
+      "value": null,
+      "confidence": 0,
+      "statement": "s3",
+      "link": null,
+      "disputed": false,
+      "rivals": []
+     }
+    ]
+   ]
+  },
+  {
+   "why": "between two answers the case says nothing, and that is a line of its own",
+   "scene": {
+    "entities": {
+     "b41": {
+      "type": "organization",
+      "label": "41st Brigade",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "b12": {
+      "type": "organization",
+      "label": "12th Brigade",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "bn3": {
+      "type": "organization",
+      "label": "3rd Battalion",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "part-of",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-01",
+       "start": "2026-01-01",
+       "end": "2026-01-31",
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "b12"
+     },
+     {
+      "id": "s2",
+      "states": "part-of",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-03-01",
+       "start": "2026-03-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "b41"
+     },
+     {
+      "id": "s3",
+      "states": "ended",
+      "about": "bn3",
+      "when": {
+       "raw": "2026-06-01",
+       "start": "2026-06-01",
+       "end": null,
+       "approx": false
+      },
+      "confidence": null,
+      "contradicts": [],
+      "status": "confirmed",
+      "joins": "b41"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "historyOf",
+     "part-of",
+     "bn3",
+     [
+      {
+       "target": "b12",
+       "since": "2026-01-01",
+       "until": "2026-01-31",
+       "value": null,
+       "confidence": 0,
+       "statement": "s1",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-01-01",
+       "to": "2026-01-31"
+      },
+      {
+       "target": null,
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": null,
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": true,
+       "from": "2026-02-01",
+       "to": "2026-02-28"
+      },
+      {
+       "target": "b41",
+       "since": "2026-03-01",
+       "until": null,
+       "value": null,
+       "confidence": 0,
+       "statement": "s2",
+       "link": null,
+       "disputed": false,
+       "rivals": [],
+       "nothing": false,
+       "from": "2026-03-01",
+       "to": null
+      }
+     ]
+    ],
+    [
+     "treeAt",
+     "2026-02-01",
+     {
+      "parent": {},
+      "children": {}
+     }
+    ],
+    [
+     "treeAt",
+     "2026-03-01",
+     {
+      "parent": {
+       "bn3": {
+        "target": "b41",
+        "since": "2026-03-01",
+        "until": null,
+        "value": null,
+        "confidence": 0,
+        "statement": "s2",
+        "link": null,
+        "disputed": false,
+        "rivals": []
+       }
+      },
+      "children": {
+       "b41": [
+        "bn3"
+       ]
+      }
+     }
+    ],
+    [
+     "endAt",
+     "bn3",
+     "2026-06-01",
+     {
+      "target": "b41",
+      "since": "2026-06-01",
+      "until": null,
+      "value": null,
+      "confidence": 0,
+      "statement": "s3",
+      "link": null,
+      "disputed": false,
+      "rivals": [],
+      "how": "merged",
+      "into": "b41"
+     }
+    ],
+    [
+     "endAt",
+     "bn3",
+     "2026-05-31",
+     null
+    ],
+    [
+     "turnsOf",
+     [
+      {
+       "day": "2026-01-01",
+       "statement": "s1",
+       "states": "part-of",
+       "subject": "bn3",
+       "target": "b12",
+       "ends": false
+      },
+      {
+       "day": "2026-02-01",
+       "statement": "s1",
+       "states": "part-of",
+       "subject": "bn3",
+       "target": "b12",
+       "ends": true
+      },
+      {
+       "day": "2026-03-01",
+       "statement": "s2",
+       "states": "part-of",
+       "subject": "bn3",
+       "target": "b41",
+       "ends": false
+      },
+      {
+       "day": "2026-06-01",
+       "statement": "s3",
+       "states": "ended",
+       "subject": "bn3",
+       "target": "b41",
+       "ends": false
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "why": "two filed against each other are one quarrel, named once",
+   "scene": {
+    "entities": {
+     "ilse": {
+      "type": "person",
+      "label": "Ilse Marr",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "luc": {
+      "type": "person",
+      "label": "Luc Marr",
+      "attrs": {},
+      "status": "confirmed"
+     },
+     "josse": {
+      "type": "person",
+      "label": "Josse Marr",
+      "attrs": {},
+      "status": "confirmed"
+     }
+    },
+    "links": [],
+    "statements": [
+     {
+      "id": "s1",
+      "states": "parent-of",
+      "about": "ilse",
+      "when": null,
+      "confidence": "probable",
+      "contradicts": [
+       "s2",
+       "s2"
+      ],
+      "status": "confirmed",
+      "joins": "josse"
+     },
+     {
+      "id": "s2",
+      "states": "parent-of",
+      "about": "luc",
+      "when": null,
+      "confidence": "probable",
+      "contradicts": [
+       "s1"
+      ],
+      "status": "confirmed",
+      "joins": "josse"
+     }
+    ]
+   },
+   "reads": [
+    [
+     "heldAll",
+     "parent-of",
+     "ilse",
+     "2026-03-14",
+     [
+      {
+       "target": "josse",
+       "since": null,
+       "until": null,
+       "value": null,
+       "confidence": 2,
+       "statement": "s1",
+       "link": null,
+       "disputed": true,
+       "rivals": [
+        {
+         "subject": "luc",
+         "target": "josse",
+         "statement": "s2",
+         "link": null,
+         "confidence": 2
+        }
+       ]
+      }
+     ]
+    ]
+   ]
+  }
  ]
 }

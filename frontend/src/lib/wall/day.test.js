@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
+import scenes from './day.scenes.json';
 import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, placesAt, readFacts, readKnown, sightingsOf, sureness, today, treeAt, turnsOf } from './day.js';
 
 const facts = readFacts(fixture.scene);
@@ -56,6 +57,87 @@ describe('the shared reading', () => {
   it.each(fixture.children)('what $of holds on $day', (ask) => {
     expect(sorted(treeAt(facts, dayOf(ask.day)).children.get(ask.of) ?? [])).toEqual(sorted(ask.units));
   });
+});
+
+/** The keys an answer writes a day under. A kit row's `since` holds losses, and stays. */
+const DAY_KEYS = new Set(['since', 'until', 'from', 'to', 'day', 'seenOn']);
+/** An answer as the fixture writes it: every key, its days in words. */
+function plain(value, key = '') {
+  if (Array.isArray(value)) return value.map((held) => plain(held));
+  if (value instanceof Map) return plain(Object.fromEntries(value));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, held]) => [name, plain(held, name)]));
+  return DAY_KEYS.has(key) && typeof value === 'number' ? isoOf(value) : value;
+}
+const DAYLESS = { turnsOf, sightingsOf, historyOf };
+/** One question of the fixture, `[what, …of whom, day]`, as `tests/test_wallday.py` asks it. */
+function read(known, [what, ...of]) {
+  if (DAYLESS[what]) return plain(DAYLESS[what](known, ...of));
+  if (what === 'heldAll') return plain(heldAll(known, of[0], of[1], dayOf(of[2]), of[3]));
+  const day = dayOf(of.pop());
+  return plain({ heldAt, placesAt, endAt, kitAt, nameAt, treeAt }[what](known, ...of, day));
+}
+
+describe('whole readings, each written once and read by both', () => {
+  it.each(fixture.days)('reads %s as %s', (written, day) => {
+    expect(iso(dayOf(written))).toBe(day);
+  });
+
+  it.each(fixture.cases)('$why', ({ scene, reads }) => {
+    const known = readFacts(scene);
+    for (const row of reads) expect(read(known, row.slice(0, -1)), row.slice(0, -1).join(' ')).toStrictEqual(row.at(-1));
+  });
+});
+
+/** An answer in a few words, as `tests/test_wallday.py` writes it. */
+function short(at) {
+  if (!at) return '';
+  const words = [at.target ?? 'none', at.statement ?? at.link, at.since, at.until, at.confidence, at.value].map((word) => word ?? '-');
+  return [...words, ...at.rivals.map((one) => `!${one.subject} ${one.target ?? 'None'} ${one.statement ?? one.link} ${one.confidence}`)].join(' ');
+}
+const LOST = ['destroyed', 'damaged', 'abandoned', 'lost'];
+/** Every answer a drawn case gives, over the days on which one may change. */
+function allOf(scene) {
+  const known = readFacts(scene);
+  const turns = turnsOf(known);
+  const days = [...new Set([19700, ...turns.flatMap(({ day }) => [day - 1, day, day + 1])])].sort((a, b) => a - b);
+  const asked = sorted(new Set([
+    ...scene.statements.map((claim) => claim.states),
+    ...scene.links.flatMap((link) => Object.keys(STATES).filter((states) => STATES[states].link === link.type)),
+  ]));
+  const out = {
+    units: [...known.units].join(' '),
+    turns: turns.map((turn) => `${turn.day} ${turn.statement} ${turn.states} ${turn.subject} ${turn.target ?? 'none'} ${turn.ends ? 'ends' : 'starts'}`),
+  };
+  const put = (key, lines) => { if (lines.length) out[key] = lines; };
+  const through = (key, read) => {
+    const said = days.map(read);
+    put(key, days.map((day, at) => `${day}: ${said[at]}`).filter((_, at) => said[at] !== (at ? said[at - 1] : '')));
+  };
+  for (const thing of Object.keys(scene.entities)) {
+    for (const states of asked) {
+      if (STATES[states].one) {
+        through(`${states} ${thing}`, (day) => short(heldAt(known, states, thing, day)));
+        put(`history ${states} ${thing}`, historyOf(known, states, thing).map((one) => `${one.from ?? 'None'} ${one.to ?? 'None'} ${short(one)}`));
+      }
+      through(`every ${states} ${thing}`, (day) => heldAll(known, states, thing, day).map(short).join(', '));
+    }
+    put(`sightings ${thing}`, sightingsOf(known, thing).map((one) => `${one.day ?? 'None'} ${one.raw} ${short(one)}`));
+    through(`places ${thing}`, (day) => placesAt(known, thing, day).map(short).join(', '));
+    through(`name ${thing}`, (day) => nameAt(known, thing, day));
+    through(`end ${thing}`, (day) => endAt(known, thing, day)?.how ?? '');
+    through(`kit ${thing}`, (day) => kitAt(known, thing, day).map((row) => (
+      [row.type, row.seen, row.seenOn, ...LOST.map((key) => row[key]), ...LOST.map((key) => row.since[key]), ...row.statements].map((word) => word ?? 'None').join(' ')
+    )).join(', '));
+  }
+  through('chain', (day) => {
+    const { parent, children } = treeAt(known, day);
+    return [...[...parent].map(([unit, at]) => `${unit} ${at.target ?? 'none'}${at.loop ? ' loop' : ''}`), ...[...children].map(([unit, held]) => `${unit}: ${held.join(' ')}`)].join(', ');
+  });
+  return out;
+}
+
+describe('cases drawn at random, read here as the server reads them', () => {
+  it.each(scenes.map((row, at) => [at, row]))('case %i', (_, { scene, reads }) => expect(allOf(scene)).toEqual(reads));
 });
 
 describe('what a day needs beside the ties', () => {
