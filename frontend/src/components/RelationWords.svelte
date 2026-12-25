@@ -22,6 +22,13 @@
   const label = $derived(relationQualifier(type));
   const kinds = $derived(relationQualifiers(type, subjectType));
   const say = (event) => onset(event.currentTarget.value.trim());
+  /** What the field reads while it answers each keystroke: the space before the next word is there to stay. */
+  let typed = $state(null);
+  const shown = $derived(typed !== null && typed.trim() === (value ?? '') ? typed : value);
+  function write(event) {
+    typed = event.currentTarget.value;
+    say(event);
+  }
 </script>
 
 {#if kinds.length}
@@ -31,8 +38,8 @@
     {/each}
   </select>
 {:else if label}
-  <input class="input nature" class:set={Boolean(value)} {value} placeholder={label} title={label}
-    maxlength="200" dir="auto" {disabled} oninput={live ? say : undefined} onchange={live ? undefined : say} />
+  <input class="input nature" class:set={Boolean(value)} value={shown} placeholder={label} title={label}
+    maxlength="200" dir="auto" {disabled} oninput={live ? write : undefined} onchange={live ? undefined : say} />
 {/if}
 
 <style>
