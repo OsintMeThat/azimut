@@ -77,6 +77,9 @@
   const tieOf = (row) => (row?.statement ? ['statement', row.statement] : row?.link ? ['link', row.link] : null);
   const isPicked = (tie) => Boolean(tie && wall.state.sel?.kind === tie[0] && wall.state.sel.id === tie[1]);
   const nameOf = (id) => wall.nameOf(id) || facts.scene.entities[id]?.label || '';
+  /** The parents each is drawn under: of two said to be the same one, one alone. Words like "brother of" name none. */
+  const bornTo = $derived(new Map(kin.unions.flatMap(({ a, b, kids }) => kids.filter((kid) => !kid.beside).map((kid) => [kid.id, [a, b].filter(Boolean)]))));
+  const hasBoth = (id) => bornTo.get(id)?.length === 2;
   const isFolded = (id) => plan.folded.has(id);
   const holds = (id) => (kin.tree.nodes.get(id)?.units.length ?? 0) > 0;
   const homeOf = (id) => {
@@ -127,18 +130,23 @@
     if (rel === 'child') {
       const mates = at.couples.filter((union) => union.b && (union.a === by || union.b === by)).map((union) => ({ id: union.a === by ? union.b : union.a, over: union.over }));
       adding = { rel, by, of, at: where, mates, mate: (mates.find((one) => !one.over) ?? null)?.id ?? null };
-    } else if (rel === 'sibling' && kin.parents.get(by)?.length) {
-      adding = { rel, by, of: kin.parents.get(by).slice(0, 2).map((row) => row.id), at: where, asChild: true };
+    } else if (rel === 'sibling' && bornTo.has(by)) {
+      adding = { rel, by, of: bornTo.get(by), at: where, asChild: true };
     } else adding = { rel, by, of, at: where };
   }
-  async function add(person) {
-    const { rel, of, mate, asChild, by } = adding;
+  /** A name goes to who the box was about when it was entered, whoever it is about by its turn. */
+  const add = $derived.by(() => {
+    const to = adding;
+    return (person) => put(person, to);
+  });
+  async function put(person, { rel, of, mate, asChild, by }) {
+    const known = (kid) => kin.parents.get(kid)?.some((row) => row.id === person.id);
+    if (rel === 'parent' && of.some((kid) => hasBoth(kid) && !known(kid))) throw new Error(`${nameOf(by)} has two parents already.`);
     const id = await addKin(wall, person, { rel: asChild ? 'child' : rel, of: rel === 'child' && mate ? [...of, mate] : of });
     opened = new Set([...opened, by, ...above(kin.tree, by)]);
-    if (rel === 'parent' && (asChild || of.length > 1 || (kin.parents.get(by)?.length ?? 0) >= 2)) adding = null;
     await tick();
     await reveal(id);
-    if (!adding) sheet?.regain(id);
+    return rel === 'parent' && (of.length > 1 || hasBoth(by)) ? 'last' : true;
   }
   /** People pasted as a list (`linesIn`'s lines), each a child of the one it stands under. */
   const lists = {
@@ -151,6 +159,10 @@
   };
   /** A name typed in the box, which a press elsewhere does not throw away. */
   let dirty = $state(false);
+  let box = $state();
+  /** What the first box holds, kept while more is typed in it once it has drawn somebody. */
+  let typing = $state(false);
+  let filing = $state(false);
   function shut() {
     const id = adding?.by;
     adding = null;
@@ -169,13 +181,12 @@
     event.preventDefault();
     event.stopPropagation();
     const where = pointOf(event);
-    const full = (kin.parents.get(id)?.length ?? 0) >= 2;
     const own = readFamily(facts, [id]).people;
     const others = spec.family.roots.filter((root) => !own.has(root));
     menu = {
       at: where, title: nameOf(id),
       items: [
-        !full && { label: 'Add a parent', icon: 'plus', run: () => ask('parent', id, where) },
+        !hasBoth(id) && { label: 'Add a parent', icon: 'plus', run: () => ask('parent', id, where) },
         { label: 'Add a partner', icon: 'plus', run: () => ask('partner', id, where) },
         { label: 'Add a child', icon: 'plus', run: () => ask('child', id, where) },
         { label: 'Add a brother or sister', icon: 'plus', run: () => ask('sibling', id, where) },
@@ -229,7 +240,9 @@
   }
   /** Somebody found in the bar: shown where they stand, or put on the wall with their family. */
   async function bring(id) {
+    const here = wall.mark();
     if (!(await reveal(id))) {
+      if (!here()) return;
       await addFamily(wall, { id, label: wall.nameOf(id) || 'somebody' });
       await tick();
       await reveal(id);
@@ -264,7 +277,11 @@
   ]);
   untrack(() => oncanvas({
     reveal, add: bring,
-    list: async (lines) => lists.add(lines, await lists.held(lines)),
+    list: async (lines) => {
+      const here = wall.mark();
+      const held = await lists.held(lines);
+      if (here()) await lists.add(lines, held);
+    },
     fit: (ids = null) => sheet?.fit(ids),
     zoom: (factor) => sheet?.zoom(factor),
     visible: () => sheet?.camera.visible(),
@@ -294,25 +311,23 @@
     <button type="button" class="nobody" tabindex="-1" title="Known as brothers and sisters. Add a parent of theirs" onclick={(event) => ask('parent', kids[0].id, pointOf(event), kids.map((kid) => kid.id))}>Parents unknown</button>
   {:else if facts.scene.entities[box.id]}
     <KinCard entity={facts.scene.entities[box.id]} name={nameOf(box.id)} years={yearsOf(facts.scene.entities[box.id], wall.day)} home={show.homes ? homeOf(box.id) : ''} late={at.late.has(box.id)}
-      picked={picked === box.id} {active} {show} doubt={doubtOf(box.id)} full={(kin.parents.get(box.id)?.length ?? 0) >= 2} holds={holds(box.id)} folded={isFolded(box.id)} inside={plan.inside.get(box.id)}
+      picked={picked === box.id} {active} {show} doubt={doubtOf(box.id)} full={hasBoth(box.id)} holds={holds(box.id)} folded={isFolded(box.id)} inside={plan.inside.get(box.id)}
       waiting={offers.get(box.id) ?? []} oncard={() => wall.pick('entity', box.id)} onmenu={(event) => openMenu(event, box.id)} onadd={(rel, event) => ask(rel, box.id, pointOf(event))}
       onfold={() => fold(box.id, !isFolded(box.id))} onwaiting={(event) => (answering = { id: box.id, anchor: event.currentTarget })} />
   {/if}
 {/snippet}
 
 <TreeCanvas bind:this={sheet} {wall} part="family" label="Family tree" {boxes} {lines} whole={room ? plan.box : null} first={spec.family.roots[0] ?? null} {lit} {card} {line} {onkey} onground={() => wall.pick(null)}>
-  {#if bare}
-    <StartTree title="Whose family is this?" words="Pick somebody of the case, with their parents, partners and children, type a new name, or paste a list: what is indented is a child of the line above it.">
-      <AddCard caseId={wall.state.caseId} type="person" fresh={[wall.state.scene, wall.state.redos]} {lists} onadd={async (person) => { await addFamily(wall, person); }} />
-    </StartTree>
-  {/if}
+  <StartTree asks={bare} busy={typing || filing} title="Whose family is this?" words="Pick somebody of the case, with their parents, partners and children, type a new name, or paste a list: what is indented is a child of the line above it.">
+    <AddCard caseId={wall.state.caseId} type="person" fresh={[wall.state.scene, wall.state.redos]} {lists} bind:dirty={typing} bind:filing onadd={(person) => addFamily(wall, person)} onclose={bare ? null : () => {}} />
+  </StartTree>
 </TreeCanvas>
 
 <ContextMenu {menu} onclose={() => (menu = null)} />
 
 {#if adding}
-  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column stays={dirty} onclose={shut}>
-    <AddCard caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} bind:dirty onadd={add} onclose={shut}>
+  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column stays={dirty} onclose={() => box?.close()}>
+    <AddCard bind:this={box} caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} bind:dirty onadd={add} onclose={shut}>
       {#if adding.mates?.length}
         <div class="mates" role="radiogroup" aria-label="With whom">
           {#each [...adding.mates, { id: null }] as one (one.id)}

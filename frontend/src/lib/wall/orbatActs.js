@@ -74,14 +74,16 @@ async function standsUnder(wall, id) {
   return held && { ...held, name: held.target ? facts.scene.entities[held.target]?.label ?? '' : '' };
 }
 
-const parentBy = (forest, { where, by }) => (where === 'under' ? by : forest?.nodes.get(by)?.parent ?? null);
+/** The command a unit goes to by where it is added; one put over another takes the place that one has in the case. */
+const parentBy = (wall, forest, { where, by }) =>
+  (where === 'under' ? by : where === 'over' ? heldAt(wall.facts, 'part-of', by, wall.day)?.target ?? null : forest?.nodes.get(by)?.parent ?? null);
 
 /**
  * What adding a unit of the case by another would take it from: `{ parent, from }`, `from` a name
  * or null when it stood under nobody. Null when nothing moves, and the unit is simply added.
  */
 export async function movesFrom(wall, forest, unit, { where, by }) {
-  const parent = unit.id && where !== 'over' && where !== 'force' ? parentBy(forest, { where, by }) : null;
+  const parent = unit.id && where !== 'force' ? parentBy(wall, forest, { where, by }) : null;
   if (!parent) return null;
   const held = await standsUnder(wall, unit.id);
   if (!held || held.target === parent) return null;
@@ -91,14 +93,14 @@ export async function movesFrom(wall, forest, unit, { where, by }) {
 /**
  * Add a unit by another, `where` 'under' it, 'beside' it or 'over' it. Its tie carries no date:
  * the unit was simply not on the wall. One that stands elsewhere is moved instead (`movesFrom`,
- * `moveUnit`), since a move has a day. `forest` may be null for a unit put under another, which
+ * `moveUnit`, `moveOver`), since a move has a day. `forest` may be null for a unit put under another, which
  * a wall drawing no order of battle can do too. Answers its id.
  */
 export function addUnit(wall, forest, unit, { where, by }) {
   const node = forest?.nodes.get(by);
   const near = { id: by, label: wall.nameOf(by) || node?.label || '' };
   if (where === 'over') return putOver(wall, node, near, unit);
-  const parent = parentBy(forest, { where, by });
+  const parent = parentBy(wall, forest, { where, by });
   if (!parent) return forest.forces.some((force) => force.id === by) ? addForce(wall, unit) : addLoose(wall, unit);
   return wall.together(`Added ${unit.label}`, async () => {
     const made = await filed(wall, unit);
@@ -118,7 +120,7 @@ function putOver(wall, node, near, unit) {
     const made = await filed(wall, unit);
     const tie = commandTie(wall, near.id);
     if (tie?.target) {
-      await join(wall, { states: 'part-of', id: made.id, other: { id: tie.target, label: wall.nameOf(tie.target) } });
+      if (!unit.id || (await standsUnder(wall, made.id))?.target !== tie.target) await join(wall, { states: 'part-of', id: made.id, other: { id: tie.target, label: wall.nameOf(tie.target) } });
       await correct(wall, tie, made);
     } else {
       await join(wall, { states: 'part-of', id: near.id, other: made });
@@ -170,6 +172,14 @@ export function moveUnit(wall, forest, unit, { to, when = null, mistake = false,
       }
     });
     if (next !== undefined) await reorder(wall, forest, to, unit, next);
+  });
+}
+
+/** Put a unit of the case over another from a day on: it goes `to` the command that one had, and that one under it. */
+export function moveOver(wall, forest, unit, { by, to, when }) {
+  return wall.together(`Moved ${unit.label} over ${wall.nameOf(by)}`, async () => {
+    await moveUnit(wall, forest, unit.id, { to, when, label: unit.label });
+    await join(wall, { states: 'part-of', id: by, other: unit, when });
   });
 }
 

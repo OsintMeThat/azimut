@@ -26,7 +26,7 @@ vi.mock('../api.js', () => ({ api: { get: reply('get'), post: reply('post'), pat
 vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), toast: vi.fn() }));
 vi.mock('../trash.js', () => ({ restoreGroup: vi.fn() }));
 const { createWall } = await import('./state.svelte.js');
-const { addForce, addUnit, hide, movesFrom, moveUnit, reorder, setFolds, shiftForce, showHidden } = await import('./orbatActs.js');
+const { addForce, addUnit, hide, moveOver, movesFrom, moveUnit, reorder, setFolds, shiftForce, showHidden } = await import('./orbatActs.js');
 
 let wall;
 const forest = () => forcesAt(readTree(wall.facts), wall.state.spec, wall.day);
@@ -95,6 +95,24 @@ describe('adding units', () => {
     expect(wrote('post', '/links')).toEqual([{ from_id: id, to_id: 'army', type: 'part-of' }, { from_id: 'b41', to_id: id, type: 'part-of' }]);
     expect(wrote('del', '/links/')).toEqual(['/links/l2']);
     expect(wall.state.undos).toHaveLength(1);
+  });
+
+  it('moves the unit of the case that goes over another from a day on, and the other with it', async () => {
+    const b12 = { id: 'b12', label: '12th Brigade' };
+    expect(await movesFrom(wall, forest(), b12, { where: 'over', by: 'bn3' })).toEqual({ parent: 'b41', from: wall.nameOf('army') });
+    await moveOver(wall, forest(), b12, { by: 'bn3', to: 'b41', when: '2026-04-02' });
+    expect(wrote('post', '/timeline/claims')).toMatchObject([
+      { states: 'part-of', about: ['b12'], joins: ['b41'], when: '2026-04-02' }, { states: 'part-of', about: ['bn3'], joins: ['b12'], when: '2026-04-02' },
+    ]);
+    expect(wrote('post', '/links')).toEqual([]);
+    expect(wall.state.undos).toHaveLength(1);
+  });
+
+  it('ties a unit that goes over its neighbour to their command once', async () => {
+    const b41 = { id: 'b41', label: '41st Brigade' };
+    expect(await movesFrom(wall, forest(), b41, { where: 'over', by: 'b12' })).toBe(null);
+    await addUnit(wall, forest(), b41, { where: 'over', by: 'b12' });
+    expect(wrote('post', '/links')).toEqual([{ from_id: 'b12', to_id: 'b41', type: 'part-of' }]);
   });
 });
 

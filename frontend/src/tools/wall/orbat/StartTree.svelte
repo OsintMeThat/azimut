@@ -1,14 +1,42 @@
 <script>
-  /** A reading with nothing to draw yet: what it asks, and the one field that answers. */
-  let { title, words, children } = $props();
+  /**
+   * A reading with nothing to draw yet: what it asks, and the one field that answers. Once the
+   * first name is drawn the field alone stands under it for as long as more is typed, and a
+   * moment after: names typed one after the other all find it there.
+   */
+  let {
+    title, words,
+    /** Whether the reading still has nothing to draw. */
+    asks,
+    /** Whether something is typed in the field, or on its way to the case. */
+    busy = false,
+    children,
+  } = $props();
+
+  const WAITS = 1500;
+  let waits = $state(false);
+  $effect(() => {
+    if (asks || busy) {
+      waits = true;
+      return undefined;
+    }
+    const over = setTimeout(() => (waits = false), WAITS);
+    return () => clearTimeout(over);
+  });
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="start" aria-label={title} onpointerdown={(event) => event.stopPropagation()}>
-  <h2>{title}</h2>
-  <p>{words}</p>
-  <div class="box">{@render children()}</div>
-</section>
+{#if asks || busy || waits}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <section class="start" class:under={!asks} aria-label={title} onpointerdown={(event) => event.stopPropagation()}
+    onkeydowncapture={(event) => { if (event.key === 'Escape') waits = false; }}
+    onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) waits = false; }}>
+    {#if asks}
+      <h2>{title}</h2>
+      <p>{words}</p>
+    {/if}
+    <div class="box">{@render children()}</div>
+  </section>
+{/if}
 
 <style>
   .start {
@@ -23,6 +51,11 @@
     color: var(--text-1);
     text-align: center;
     cursor: default;
+  }
+  .under {
+    top: auto;
+    bottom: 12px;
+    transform: translateX(-50%);
   }
   h2 { margin: 0; font-size: var(--fs-lg); font-weight: 650; }
   p { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }

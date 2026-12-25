@@ -128,6 +128,37 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await expect(card(page, '1st Battalion')).toBeVisible();
 });
 
+test('names typed without a pause are each filed whole, in the first box and under a unit', async ({ page }) => {
+  const held = await install(page);
+  await page.route(`**/api/cases/${CASE_ID}/entities`, async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.fallback();
+  });
+  const typed = async (names) => {
+    for (const name of names) {
+      await page.keyboard.type(name, { delay: 20 });
+      await page.keyboard.press('Enter');
+    }
+  };
+  const labels = () => [...held.entities.values()].map((unit) => unit.label);
+  await page.getByRole('button', { name: /Order of battle/ }).click();
+  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toBeFocused();
+  await typed(['Orsenian Army', 'Kolm Guard']);
+  await expect.poll(labels).toEqual(['Orsenian Army', 'Kolm Guard']);
+  // both are drawn, and the hand is still in the field for the next one
+  await typed(['Tarsk Corps']);
+  await expect.poll(labels).toEqual(['Orsenian Army', 'Kolm Guard', 'Tarsk Corps']);
+  await expect(page.getByRole('searchbox', { name: 'Add a unit' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add its first unit' }).first().click();
+  const field = page.getByRole('searchbox', { name: 'Under Orsenian Army' });
+  await expect(field).toBeFocused();
+  await typed(['Alfa Company', 'Bravo Company', 'Charlie Company']);
+  await expect(field).toHaveValue('');
+  await expect(card(page, 'Charlie Company')).toBeVisible();
+  expect(labels().slice(3)).toEqual(['Alfa Company', 'Bravo Company', 'Charlie Company']);
+  await expect(page.locator('[data-card]')).toHaveCount(3);
+});
+
 test('a brigade pasted with its indents is shown as it is read, filed in one go and taken back in one', async ({ page }) => {
   const held = await install(page);
   await page.getByRole('button', { name: /Order of battle/ }).click();

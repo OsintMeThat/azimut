@@ -25,7 +25,7 @@
   import { dropAt } from '../../lib/wall/orbatDrop.js';
   import { above, foldOrder, roomOf } from '../../lib/wall/orbatFold.js';
   import { CARD, LOOSE, pathOf } from '../../lib/wall/orbatLayout.js';
-  import { readLives, readOut, readTree } from '../../lib/wall/orbatTree.js';
+  import { below, readLives, readOut, readTree } from '../../lib/wall/orbatTree.js';
   import { forcesShown } from '../../lib/wall/seeds.js';
   import { steady } from '../../lib/wall/steady.js';
   import ChangeForm from './card/ChangeForm.svelte';
@@ -178,6 +178,8 @@
     return () => clearTimeout(wait);
   });
 
+  /** Every unit under one: none of them can command it. */
+  const under = (id) => [...below(forest.nodes.get(id))].map((node) => node.id);
   const siblingsOf = (id) => {
     const { parent } = forest.nodes.get(id);
     return (parent ? forest.nodes.get(parent).units : forest.loose).map((unit) => unit.id);
@@ -199,6 +201,9 @@
     if (ids.length === 1) sheet?.reveal(ids);
     else sheet?.open(ids);
   }
+  /** What the first box holds, kept while more is typed in it once it has drawn something. */
+  let typing = $state(false);
+  let filing = $state(false);
   /** A list, in the first box or from the bar: `linesIn`'s lines, each under its own. */
   const lists = {
     held: (lines) => heldLines(wall, lines),
@@ -267,6 +272,8 @@
       window.removeEventListener('keydown', cancel, true);
       cancelAnimationFrame(frame);
       release?.();
+      // the days may have turned under it since it last moved
+      if (held) follow();
       const { drop } = held ?? {};
       held = null;
       if (drop && e.type === 'pointerup') land(box.id, drop, { x: e.clientX, y: e.clientY });
@@ -384,7 +391,9 @@
   }
   /** A unit found in the bar: shown where it stands, or put on the wall as a force or on its own. */
   async function bring(id) {
+    const here = wall.mark();
     if (await reveal(id)) return void wall.pick('entity', id);
+    if (!here()) return;
     const other = days.forests.filter((each) => each.nodes.has(id)).sort((a, b) => Math.abs(a.day - wall.day) - Math.abs(b.day - wall.day))[0];
     const label = wall.nameOf(id) || 'It';
     if (other) {
@@ -426,7 +435,11 @@
   untrack(() => oncanvas({
     reveal, add: bring,
     /** Units pasted in the bar as a list (`linesIn`'s lines), each filed under its own. */
-    list: async (lines) => lists.add(lines, await lists.held(lines)),
+    list: async (lines) => {
+      const here = wall.mark();
+      const held = await lists.held(lines);
+      if (here()) await lists.add(lines, held);
+    },
     fit: (ids = null) => sheet?.fit(ids),
     zoom: (factor) => sheet?.zoom(factor),
     visible: () => sheet?.camera.visible(),
@@ -477,7 +490,7 @@
   {#if drawing.box}
     <button type="button" class="more-force" style:left="{drawing.box.w + 24}px" onclick={(event) => ask('force', null, event)}><Icon name="plus" size={14} />Add a force</button>
   {/if}
-  {#if held}
+  {#if held && infos.has(held.id)}
     <div class="held" style:left="{held.x - held.dx}px" style:top="{held.y - held.dy}px" style:width="{held.box.w}px" style:height="{held.box.h}px">
       <UnitCard card={infos.get(held.id)} big={held.box.big} short={held.box.h < CARD.small} side={sideFor(held.id)} all={all.get(held.id)} {show} />
     </div>
@@ -486,22 +499,20 @@
 {/snippet}
 
 <TreeCanvas bind:this={sheet} {wall} part="orbat" label="Order of battle" {boxes} {lines} busy={Boolean(held)} {whole} {first} {start} {lit} {zone} {card} {line} {over} {onkey} onground={() => wall.pick(null)}>
-  {#if bare}
-    <StartTree title="Which force is this about?" words="Pick one of the case, with all that stands under it, type a new one, or paste a list: what is indented goes under the line above it.">
-      <AddCard caseId={wall.state.caseId} fresh={[wall.state.scene, wall.state.redos]} placeholder="An army, a company, a group…" {lists} onadd={async (unit) => { await addForce(wall, unit); }} />
-    </StartTree>
-  {/if}
+  <StartTree asks={bare} busy={typing || filing} title="Which force is this about?" words="Pick one of the case, with all that stands under it, type a new one, or paste a list: what is indented goes under the line above it.">
+    <AddCard caseId={wall.state.caseId} fresh={[wall.state.scene, wall.state.redos]} placeholder="An army, a company, a group…" {lists} bind:dirty={typing} bind:filing onadd={(unit) => addForce(wall, unit)} onclose={bare ? null : () => {}} />
+  </StartTree>
 </TreeCanvas>
 
 <ContextMenu {menu} onclose={() => (menu = null)} />
 
 {#if adding}
   <AddUnit {wall} {forest} where={adding.where} by={adding.by} at={adding.at} side={adding.by ? sideFor(adding.by) : null}
-    exclude={adding.by ? [adding.by, ...(adding.where === 'under' ? above(forest, adding.by) : [])] : spec.orbat.roots}
-    onadded={(ids) => bringIn(ids, adding?.where === 'under' ? adding.by : null)} onclose={() => shut(adding?.by)} />
+    exclude={adding.by ? [adding.by, ...above(forest, adding.by), ...(adding.where === 'over' ? under(adding.by) : [])] : []}
+    onadded={(ids, { where, by }) => bringIn(ids, where === 'under' ? by : null)} onclose={() => shut(adding?.by)} />
 {/if}
 {#if choosing}
-  <PickOne caseId={wall.state.caseId} anchor={choosing.anchor} types={['organization']} exclude={[choosing.id, commandOf(choosing.id)?.id].filter(Boolean)} label="Move {nameOf(choosing.id)} under" make={[]}
+  <PickOne caseId={wall.state.caseId} anchor={choosing.anchor} types={['organization']} exclude={[choosing.id, commandOf(choosing.id)?.id, ...under(choosing.id)].filter(Boolean)} label="Move {nameOf(choosing.id)} under" make={[]}
     onpick={(to) => (moving = { id: choosing.id, drop: { kind: 'under', parent: to.id, line: null }, at: choosing.at })} onclose={() => (choosing = null)} />
 {/if}
 {#if moving}
