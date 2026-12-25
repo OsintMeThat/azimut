@@ -1168,8 +1168,11 @@ wall's own (`lib/wall/spec.js`).
   card can make them one later.
 - **Lay out moves what the app placed, never what a hand did**, unless those are picked or
   it is asked for them all. Tied cards stand close, the long side lies flat, and what has
-  nothing to do with the rest is set beside it. It keeps room for the words of the ties, and
-  when nothing moved it says why and offers *Lay them all out*.
+  nothing to do with the rest is set beside it. When one card holds most of the ties, it goes in
+  the middle and the others round it on four sides, those tied to each other side by side, so that
+  its lines run clear of the cards (`lib/wall/peopleTable.js`); both drawings are made and the easier to
+  read is kept. A group stays in its frame, with nobody else in it. It keeps room for the words of
+  the ties, and when nothing moved it says why and offers *Lay them all out*.
 - **A place says what it is**: its kind, else whose home or base, else its address, then its
   coordinates.
 - **A wall saves itself.** Changed in another tab or by a program, the two are joined and kept;

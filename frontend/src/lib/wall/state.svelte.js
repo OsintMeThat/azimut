@@ -76,6 +76,8 @@ export function createWall() {
     error: '',
     /** What is picked: `{ kind: 'entity' | 'link' | 'statement' | 'free' | 'line' | 'group', id }`. */
     sel: null,
+    /** How many times a program had most of the wall laid out again: the eye goes back to the whole of it. */
+    laid: 0,
     /** Several cards picked at once, by id. */
     many: [],
     /** The day being looked at while the time bar moves; null is the wall's own. */
@@ -366,6 +368,7 @@ export function createWall() {
     const spots = seats(wall.spec, wall.scene, day);
     if (!spots.size) return;
     moveTo(wall.spec, spots, { auto: true });
+    if (spots.size * 2 > Object.keys(wall.spec.people.cards).length) wall.laid += 1;
     autosave.schedule();
   }
   /** `read`, waited with while something is held in hand. */

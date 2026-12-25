@@ -27,7 +27,7 @@ export function seats(spec, scene, day = today()) {
   if (!waiting.size) return new Map();
   const at = (card) => (isPlaced(card) ? card : { ...card, x: 0, y: 0 });
   const whole = { ...spec, people: { ...spec.people, cards: Object.fromEntries(Object.entries(cards).map(([id, card]) => [id, at(card)])), free: free.map(at) } };
-  return tidy(cardsOf(whole, scene.entities), tiesAt({ facts: readFacts(scene), spec: whole, day }), waiting);
+  return tidy(cardsOf(whole, scene.entities), tiesAt({ facts: readFacts(scene), spec: whole, day }), waiting, whole.people.groups);
 }
 
 /** Cards laid out by their ties, as a layout keeps them: `{ [id]: { x, y, auto } }`. */

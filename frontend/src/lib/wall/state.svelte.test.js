@@ -267,6 +267,19 @@ describe('a wall that is not only here', () => {
     await wall.catchUp();
     expect(wall.state.spec.people.cards).toEqual({ bn3: { x: 0, y: 0 }, b41: { x: expect.any(Number), y: expect.any(Number), auto: true } });
     expect(toast).toHaveBeenCalledWith('This wall was changed elsewhere, and is shown as it is now.');
+    // one card more leaves the eye where it is, a wall laid out again calls it back
+    const had = wall.state.laid;
+    answers['post /api/cases/c1/walls'] = { name: 'North', title: 'North', revision: 2 };
+    const again = structuredClone(theirs);
+    Object.assign(again.people, { cards: { bn3: { x: 0, y: 0 }, b41: { auto: true }, radko: { auto: true } }, groups: [{ id: 'g1', name: 'Staff', of: ['b41', 'radko'], tint: null }] });
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 3, spec: again };
+    answers['get /api/cases/c1/walls'] = [{ name: 'North', revision: 3 }];
+    await wall.finish();
+    await wall.refresh();
+    await wall.catchUp();
+    expect(wall.state.spec.people.groups.map((group) => group.name)).toEqual(['Staff']);
+    expect(wall.state.spec.people.cards.b41.x).toEqual(expect.any(Number));
+    expect(wall.state.laid).toBe(had + 1);
   });
 
   it('says a save that failed, and keeps the work for another try', async () => {

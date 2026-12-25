@@ -441,6 +441,44 @@ describe('what a wall opens on', () => {
     await settle();
     expect(wall.state.spec.camera.people.k).toBeLessThan(0.4);
   });
+  /** One person thirty others are tied to, put on the wall by a program: nobody has a place. */
+  const about = () => {
+    const spec = emptySpec();
+    for (let i = 0; i < 31; i += 1) {
+      held.entities[`q${i}`] = person(`q${i}`, `Somebody ${i}`);
+      spec.people.cards[`q${i}`] = { auto: true };
+    }
+    held.links = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, type: 'associated-with', from: 'q0', to: `q${i + 1}`, nature: null, confidence: null, status: 'confirmed' }));
+    return spec;
+  };
+  const wholeOn = () => {
+    const { x, y, k } = wall.state.spec.camera.people;
+    return canvas.drawing().cards.every((card) => Math.abs(card.x + card.w / 2 - x) * k < 600 && Math.abs(card.y + card.h / 2 - y) * k < 350);
+  };
+  it('is all of it when it is about one person, whom the others stand round', async () => {
+    await show(about());
+    await rest();
+    expect(wholeOn()).toBe(true);
+  });
+  it('is all of it again once a program had it laid out afresh', async () => {
+    await show(about());
+    await rest();
+    canvas.fit(['q3']);
+    await new Promise((done) => setTimeout(done, 900));
+    await settle();
+    expect(wholeOn()).toBe(false);
+    const spec = about();
+    spec.people.groups = [{ id: 'scout_1', name: 'Family', of: ['q1', 'q2', 'q3'], tint: null }];
+    await wall.finish();
+    held.saved = { ...held.saved, revision: 9, spec };
+    held.walls = [{ name: 'North', title: 'North', revision: 9 }];
+    await wall.refresh();
+    await wall.catchUp();
+    await new Promise((done) => setTimeout(done, 900));
+    await settle();
+    expect(document.body.textContent).toContain('Family');
+    expect(wholeOn()).toBe(true);
+  });
   it('is where it was left, unless that shows almost nobody or is too far to read', async () => {
     const spec = many();
     spec.camera.people = { x: 500, y: 200, k: 1 };

@@ -8,7 +8,8 @@
  */
 import { arrangeClusters } from '../graph.js';
 import { around, touch } from './camera.svelte.js';
-import { PLACE_DISC } from './peopleCards.js';
+import { frameOf, PLACE_DISC } from './peopleCards.js';
+import { table } from './peopleTable.js';
 import { wordRoom } from './peopleTies.js';
 
 const GRID = 8;
@@ -186,19 +187,107 @@ function families(ids, links) {
   return out.sort((a, b) => b.length - a.length);
 }
 
+/** Which side of the line from a to b a point is on. */
+const aside = (a, b, { x, y }) => (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+const cross = ([a, b], [c, d]) => aside(a, b, c) * aside(a, b, d) < 0 && aside(c, d, a) * aside(c, d, b) < 0;
+/** Whether the line from a to b passes over a box. */
+function passes([a, b], box) {
+  let [enter, leave] = [0, 1];
+  for (const [from, step, low, high] of [[a.x, b.x - a.x, box.x, box.x + box.w], [a.y, b.y - a.y, box.y, box.y + box.h]]) {
+    if (Math.abs(step) < 1e-6) {
+      if (from < low || from > high) return false;
+      continue;
+    }
+    const [one, two] = [(low - from) / step, (high - from) / step];
+    [enter, leave] = [Math.max(enter, Math.min(one, two)), Math.min(leave, Math.max(one, two))];
+  }
+  return enter < leave;
+}
+/** How hard a drawing is to read: how large it is, the more so for each line crossed, hidden by a card, or card in a group it is not of. */
+function hard(boxes, links, groups) {
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  const lines = links.map(({ from, to }) => ({ from, to, line: [heart(byId.get(from)), heart(byId.get(to))] }));
+  let tangle = 0;
+  lines.forEach(({ from, to, line }, i) => {
+    for (const box of boxes) if (box.id !== from && box.id !== to && passes(line, box)) tangle += 2;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const other = lines[j];
+      if (other.from !== from && other.from !== to && other.to !== from && other.to !== to && cross(line, other.line)) tangle += 1;
+    }
+  });
+  for (const ids of groups) {
+    const frame = frameOf(ids.map((id) => byId.get(id)));
+    for (const box of boxes) if (!ids.includes(box.id) && touch(box, frame, 0)) tangle += 6;
+  }
+  const { w, h } = around(boxes);
+  return Math.max(w / ROOM, h) * (1 + 0.06 * tangle);
+}
+
+/** The table is kept when it is plainly the easier of the two to read. */
+const PLAINLY = 0.9;
+/** From this many ties up, a card may be the one the others are set round. */
+const HUB = 7;
+/** The one card a lot is about: the one with the most ties, when it has many. */
+function hubOf(ids, links) {
+  const ties = new Map(ids.map((id) => [id, 0]));
+  for (const { from, to } of links) for (const id of [from, to]) ties.set(id, ties.get(id) + 1);
+  const most = ids.reduce((best, id) => (ties.get(id) > ties.get(best) || (ties.get(id) === ties.get(best) && id < best) ? id : best));
+  return ties.get(most) >= HUB ? most : null;
+}
+
+/** Cards tied together, nothing holding them in place, each near what it is tied to. */
+function drawnFree(cards, links) {
+  if (cards.length === 1) return cards.map((card) => ({ ...card, x: 0, y: 0 }));
+  const degree = new Map(cards.map((card) => [card.id, 0]));
+  for (const { from, to } of links) for (const id of [from, to]) degree.set(id, degree.get(id) + 1);
+  const seats = new Map(arrangeClusters(cards.map((card) => ({ id: card.id, type: card.shape, family: card.shape, degree: Math.max(1, degree.get(card.id)) })), links).map((seat) => [seat.id, seat]));
+  const middles = settle(new Map(cards.map(({ id }) => [id, seats.get(id)])), links);
+  return spread(cards.map((card) => ({ ...card, x: middles.get(card.id).x - card.w / 2, y: middles.get(card.id).y - card.h / 2 })), new Set(), AIR, links);
+}
+
+/** Cards by their ties, each group drawn on its own first, then set among the rest as one large card. */
+function drawnByGroup(cards, links, groups) {
+  if (!groups.length) return drawnFree(cards, links);
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  const held = new Map();
+  const insides = groups.map((ids, i) => {
+    const own = new Set(ids);
+    const id = `group ${i}`;
+    for (const one of ids) held.set(one, id);
+    const boxes = laidFree(ids.map((one) => byId.get(one)), links.filter(({ from, to }) => own.has(from) && own.has(to)), []);
+    const frame = frameOf(boxes);
+    return { id, shape: 'group', boxes, frame, w: frame.w, h: frame.h };
+  });
+  const pairs = new Map();
+  for (const link of links) {
+    const [from, to] = [held.get(link.from) ?? link.from, held.get(link.to) ?? link.to];
+    const pair = from < to ? `${from} ${to}` : `${to} ${from}`;
+    if (from !== to && !pairs.has(pair)) pairs.set(pair, { ...link, from, to, leaf: held.get(link.leaf) ?? link.leaf });
+  }
+  const whole = [...cards.filter(({ id }) => !held.has(id)), ...insides.map(({ id, shape, w, h }) => ({ id, shape, w, h, x: 0, y: 0 }))];
+  const at = new Map((whole.length > 1 ? drawnFree(whole, [...pairs.values()]) : whole).map((box) => [box.id, box]));
+  return [...cards.filter(({ id }) => !held.has(id)).map(({ id }) => at.get(id)), ...insides.flatMap(({ id, boxes, frame }) => boxes.map((box) => ({ ...box, x: box.x - frame.x + at.get(id).x, y: box.y - frame.y + at.get(id).y })))];
+}
+
+/** One lot, drawn both ways: every card near what it is tied to, or all of them round the one with the most ties. The easier to read is kept. */
+function laidLot(cards, links, groups) {
+  const drawn = drawnByGroup(cards, links, groups);
+  const hub = hubOf(cards.map(({ id }) => id), links);
+  if (!hub) return drawn;
+  const round = table(cards, links, hub, groups);
+  return hard(round, links, groups) < hard(drawn, links, groups) * PLAINLY ? round : drawn;
+}
+
 /**
- * Cards nothing holds in place: each lot tied together settled on its own, then the lots set in
+ * Cards nothing holds in place: each lot tied or grouped together on its own, then the lots set in
  * lines as wide as a room is, so that what has nothing to do with the rest does not push it away.
  */
-function laidFree(cards, links, seats) {
+function laidFree(cards, links, groups) {
   const byId = new Map(cards.map((card) => [card.id, card]));
-  const lots = families([...byId.keys()], links).map((ids) => {
+  const together = groups.flatMap((ids) => ids.slice(1).map((id) => ({ from: ids[0], to: id })));
+  const lots = families([...byId.keys()], [...links, ...together]).map((ids) => {
     const own = new Set(ids);
-    const middles = settle(new Map(ids.map((id) => [id, seats.get(id)])), links.filter((link) => own.has(link.from)));
-    const boxes = spread(ids.map((id) => {
-      const card = byId.get(id);
-      return { ...card, x: middles.get(id).x - card.w / 2, y: middles.get(id).y - card.h / 2 };
-    }), new Set(), AIR, links.filter((link) => own.has(link.from)));
+    const boxes = laidLot(ids.map((id) => byId.get(id)), links.filter(({ from }) => own.has(from)), groups.filter(([id]) => own.has(id)));
     return { boxes, ...around(boxes) };
   });
   // as wide as leaves it the largest once it is all in sight
@@ -231,10 +320,39 @@ function inRows(lots, most) {
 }
 
 /**
- * Where the movable cards go: `Map(id → { x, y })`. `cards` are boxes with an id, `ties` pairs of
- * ids. Cards tied to nothing are set in rows under the rest.
+ * The drawing made with nothing held, brought to where the cards placed by hand stand: on the one
+ * the others are set round when it is one of them, else on them all. What then lies over one gives way.
  */
-export function tidy(cards, ties, movable) {
+function roundHeld(cards, links, groups, fixed) {
+  const drawn = laidFree(cards, links, groups);
+  const was = new Map(cards.map((card) => [card.id, card]));
+  const held = drawn.filter(({ id }) => fixed.has(id));
+  const hub = hubOf(cards.map(({ id }) => id), links);
+  const on = fixed.has(hub) ? held.filter(({ id }) => id === hub) : held;
+  const off = (axis) => on.reduce((sum, box) => sum + was.get(box.id)[axis] - box[axis], 0) / on.length;
+  const [dx, dy] = [off('x'), off('y')];
+  const boxes = drawn.map((box) => (fixed.has(box.id) ? was.get(box.id) : { ...box, x: box.x + dx, y: box.y + dy }));
+  return held.length > 1 ? spread(boxes, fixed, AIR) : boxes;
+}
+
+/** Cards laid out among those placed by hand. */
+function aroundHeld(cards, links, groups, fixed) {
+  const degree = new Map(cards.map((card) => [card.id, 0]));
+  for (const { from, to } of links) for (const id of [from, to]) degree.set(id, degree.get(id) + 1);
+  const pins = new Map(cards.filter(({ id }) => fixed.has(id)).map((card) => [card.id, { x: (card.x + card.w / 2) / WIDE, y: (card.y + card.h / 2) / TALL }]));
+  const seats = new Map(arrangeClusters(cards.map((card) => ({ id: card.id, type: card.shape, family: card.shape, degree: Math.max(1, degree.get(card.id)) })), links, pins).map((seat) => [seat.id, seat]));
+  const drawn = spread(cards.map((card) => (fixed.has(card.id) ? card : { ...card, x: seats.get(card.id).x * WIDE - card.w / 2, y: seats.get(card.id).y * TALL - card.h / 2 })), fixed, AIR, links);
+  // a few cards brought to a wall already laid out only find their place in it
+  if (fixed.size * 2 > cards.length) return drawn;
+  const round = roundHeld(cards, links, groups, fixed);
+  return hard(round, links, groups) < hard(drawn, links, groups) * PLAINLY ? round : drawn;
+}
+
+/**
+ * Where the movable cards go: `Map(id → { x, y })`. `cards` are boxes with an id, `ties` pairs of
+ * ids, `groups` those framed together (`{ of }`). Cards tied to nothing are set in rows under the rest.
+ */
+export function tidy(cards, ties, movable, framed = []) {
   if (!movable.size) return new Map();
   // by id, so the drawing does not hang on the order they came in
   const all = [...cards].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -260,17 +378,15 @@ export function tidy(cards, ties, movable) {
   }
   // of two tied cards the one with fewer ties is the one to swing round the other
   for (const link of links) link.leaf = degree.get(link.from) < degree.get(link.to) ? link.from : link.to;
-  const pins = new Map(all.filter((card) => fixed.has(card.id)).map((card) => [card.id, { x: (card.x + card.w / 2) / WIDE, y: (card.y + card.h / 2) / TALL }]));
-  const nodes = all.map((card) => ({ id: card.id, type: card.shape, family: card.shape, degree: degree.get(card.id) }));
-  const seats = new Map(arrangeClusters(nodes, links, pins).map((seat) => [seat.id, seat]));
-  // the untied go in rows of their own
-  const tied = all.filter((card) => fixed.has(card.id) || degree.get(card.id) > 0);
-  const middle = (card) => ({ ...card, x: seats.get(card.id).x * WIDE - card.w / 2, y: seats.get(card.id).y * TALL - card.h / 2 });
-  const placed = !tied.length ? [] : fixed.size ? spread(tied.map((card) => (fixed.has(card.id) ? card : middle(card))), fixed, AIR, links) : laidFree(tied, links, seats);
+  const groups = framed.map(({ of }) => of.filter((id) => degree.has(id)).sort()).filter((ids) => ids.length > 1);
+  const grouped = new Set(groups.flat());
+  // those tied to nothing and in no group go in rows of their own
+  const tied = all.filter((card) => fixed.has(card.id) || degree.get(card.id) > 0 || grouped.has(card.id));
+  const placed = !tied.length ? [] : fixed.size ? aroundHeld(tied, links, groups, fixed) : laidFree(tied, links, groups);
   const out = new Map();
   for (const box of placed) if (!fixed.has(box.id)) out.set(box.id, { x: grid(box.x), y: grid(box.y) });
 
-  const loose = all.filter((card) => !fixed.has(card.id) && !degree.get(card.id));
+  const loose = all.filter((card) => !fixed.has(card.id) && !degree.get(card.id) && !grouped.has(card.id));
   if (loose.length) {
     const left = placed.length ? Math.min(...placed.map((box) => box.x)) : 0;
     const room = Math.sqrt(ROOM * loose.reduce((sum, card) => sum + (card.w + AIR) * (card.h + AIR), 0));

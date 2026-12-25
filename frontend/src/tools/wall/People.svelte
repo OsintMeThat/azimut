@@ -224,6 +224,8 @@
     for (const { from, to } of allTies) for (const id of [from, to]) ends.set(id, (ends.get(id) ?? 0) + 1);
     const on = cards.reduce((most, card) => ((ends.get(card.id) ?? 0) > (ends.get(most.id) ?? 0) ? card : most));
     camera.restore(openingOf({ whole, on, size: { width: camera.width, height: camera.height }, covered: camera.covered(), least: READ }));
+    // a wall about one card has the others all round it, past the edges: the whole of it says more then
+    if (new Set(allTies.flatMap(({ from, to }) => (from === on.id ? [to] : to === on.id ? [from] : []))).size * 2 > cards.length && inSight() < cards.length) fit({ now: true });
   }
   /** How many cards have their middle on screen, clear of what lies over the wall. */
   function inSight() {
@@ -240,6 +242,14 @@
     if (!looked) return;
     untrack(() => { if (!had && now && !inSight()) first(); });
     had = now;
+  });
+  // a program had it laid out again: what the eye was on is elsewhere now
+  let laid = untrack(() => wall.state.laid);
+  $effect(() => {
+    const now = wall.state.laid;
+    if (now === laid) return;
+    laid = now;
+    if (looked) void tick().then(() => fit());
   });
   // kept with the next save: looking about is not a change to the wall, and an empty one shows nothing
   $effect(() => {
@@ -391,7 +401,7 @@
     stands = null;
     if (!cards.length) return;
     const movable = new Set(whole ? cards.map((card) => card.id) : many.length > 1 ? many : cards.filter((card) => people.cards[card.id]?.auto).map((card) => card.id));
-    const spots = tidy(cards, allTies, movable);
+    const spots = tidy(cards, allTies, movable, people.groups);
     if (!cards.some(({ id, x, y }) => spots.has(id) && (spots.get(id).x !== x || spots.get(id).y !== y))) {
       const rest = !whole && movable.size < cards.length;
       const why = !movable.size ? 'You placed every card here yourself, so none was moved.' : rest ? 'The others already stand by their ties. Those you placed were not moved.' : 'They already stand by their ties.';
