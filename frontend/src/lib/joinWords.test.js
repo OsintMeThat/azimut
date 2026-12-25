@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api.js', () => ({ api: { get: vi.fn(async () => []) } }));
-const { answerRest, answersKept, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, question, removedAnswer,
+const { answerRest, answersKept, apart, comingWords, forgetAnswers, joinSummary, joinedWords, keepAnswers, nextAsked, passage, question, removedAnswer,
   renamedWords, sides, unanswered } = await import('./joinWords.js');
 
 const heron = sides({ by: 'Heron' }, 'Kestrel');
@@ -50,6 +50,27 @@ describe('a question', () => {
     expect(question(gone, heron)).toBe('Heron deleted “Old pier”, you changed it');
     expect(question({ ...gone, show: { kind: 'removed', by: 'mine' } }, sides({}, ''))).toBe('You deleted “Old pier”, they changed it');
     expect(question(gone, sides({ mine: true }))).toBe('Other computer: deleted “Old pier”. This computer: changed it.');
+  });
+
+  it('reads a passage as the page shows it', () => {
+    expect(passage('By [[entity:e_1|@harbor_watch]], see ![[media:e_2|quay.jpg]] [1].')).toBe('By @harbor_watch, see quay.jpg [1].');
+    expect(passage('# Shoreline\n\n**Two** launches, #7 and 2 ** 3.')).toBe('Shoreline\n\nTwo launches, #7 and 2 ** 3.');
+    expect(passage(undefined)).toBe('');
+  });
+
+  it('sets the words that differ apart from the ones both have', () => {
+    const cut = apart('The launch left the quay at 11:20, going north.', 'The launch left the quay at 11:35, going slowly north.');
+    expect(cut.mine).toEqual([{ text: 'The launch left the quay at', same: true }, { text: ' 11:20,', same: false }, { text: ' going north.', same: true }]);
+    expect(cut.theirs.filter((one) => !one.same).map((one) => one.text)).toEqual([' 11:35,', ' slowly']);
+    expect(cut.theirs.map((one) => one.text).join('')).toBe('The launch left the quay at 11:35, going slowly north.');
+  });
+
+  it('leaves two wordings with little in common whole', () => {
+    expect(apart('Seen at the quay', 'Never left port')).toEqual({ mine: [{ text: 'Seen at the quay', same: false }], theirs: [{ text: 'Never left port', same: false }] });
+    expect(apart('Gone', '').theirs).toEqual([{ text: '', same: false }]);
+    const long = Array.from({ length: 900 }, (_, i) => `w${i}`);
+    const cut = apart(long.join(' '), long.with(450, 'other').join(' '));
+    expect(cut.theirs.filter((one) => !one.same)).toEqual([{ text: ' other', same: false }]);
   });
 
   it('says what each answer to a deletion does', () => {

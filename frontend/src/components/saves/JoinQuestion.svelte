@@ -4,7 +4,7 @@
    * wordings, two pictures, two values, or one side's deletion against the other's change. The
    * press is always on the thing itself, and each answer names who made it.
    */
-  import { question, removedAnswer } from '../../lib/joinWords.js';
+  import { apart, passage, question, removedAnswer } from '../../lib/joinWords.js';
   import { joinPictureUrl } from '../../lib/savesApi.js';
   import JoinLine from './JoinLine.svelte';
   import JoinPictures from './JoinPictures.svelte';
@@ -13,7 +13,11 @@
 
   let { choice, who, caseId, plan, answer = '', at = '', disabled = false, onanswer } = $props();
 
-  const show = $derived(choice.show ?? {});
+  const show = $derived.by(() => {
+    const said = choice.show ?? {};
+    return said.kind === 'text' ? { ...said, before: passage(said.before), mine: passage(said.mine), theirs: passage(said.theirs), after: passage(said.after) } : said;
+  });
+  const wordings = $derived(show.kind === 'text' ? apart(show.mine.trim(), show.theirs.trim()) : null);
   const heading = $props.id();
   const SIDES = ['mine', 'theirs'];
   const single = $derived(show.kind === 'values' && show.rows.length === 1);
@@ -37,7 +41,7 @@
     <div class="text" class:long>
       {#if show.before?.trim()}<p dir="auto">{show.before.trimEnd()}</p>{/if}
       {#each SIDES as side (side)}
-        <JoinLine {side} {who} {answer} struck {onanswer} title="Keep this wording">{#if show[side].trim()}{show[side].trim()}{:else}<em>without this passage</em>{/if}</JoinLine>
+        <JoinLine {side} {who} {answer} struck {onanswer} title="Keep this wording">{#if show[side].trim()}{#each wordings[side] as piece, i (i)}<span class:same={piece.same}>{piece.text}</span>{/each}{:else}<em>without this passage</em>{/if}</JoinLine>
       {/each}
       {#if show.after?.trim()}<p class="after" dir="auto">{show.after.trimStart()}</p>{/if}
     </div>
@@ -95,6 +99,9 @@
   .text.long { font-size: var(--fs-md); }
   .text p { margin: 0 0 10px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
   .text .after { margin: 10px 0 0; }
+  /* the words both have step back behind the ones that differ */
+  .same { color: var(--text-2); }
+  :global(.no) .same { color: inherit; }
   em { color: var(--text-2); font-size: var(--fs-md); font-style: normal; }
 
   table { width: 100%; max-width: 1100px; border-collapse: collapse; font-size: var(--fs-md); table-layout: fixed; }

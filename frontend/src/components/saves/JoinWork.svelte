@@ -49,6 +49,8 @@
   const coming = $derived(comingWords(plan?.coming, pictures.length));
   const renamed = $derived(plan?.renamed ?? []);
   const share = $derived(runShare(run));
+  /** The case or its place moved on since it was read: it is read again, the answers kept. */
+  const outdated = $derived(/look at what comes in again/i.test(trouble));
 
   const watching = new AbortController();
   let lingering = 0;
@@ -236,8 +238,8 @@
       {/each}
     {/if}
     <button class="btn" title="Change nothing for now, and keep these answers" disabled={applying} data-guide="join.later" onclick={later}>Later</button>
-    {#if trouble && !plan}
-      <button class="btn btn-primary" title="Read both versions again" onclick={prepare}>Try again</button>
+    {#if trouble && (!plan || outdated)}
+      <button class="btn btn-primary" title="Read both versions again" onclick={prepare}>{outdated ? 'Look again' : 'Try again'}</button>
     {:else}
       <button class="btn btn-primary" title={left.length ? 'Answer every question first' : 'Bring both versions into this case'}
               disabled={!plan || Boolean(left.length) || applying} aria-busy={applying} data-guide="join.go" onclick={together}>
@@ -248,8 +250,8 @@
 </div>
 
 <style>
-  /* the tools' whole place: under the top bar, beside the rail, under menus and dialogs */
-  .join { position: fixed; inset: var(--topbar-h) 0 0 var(--rail-w); z-index: 80; display: flex; flex-direction: column; background: var(--bg-0);
+  /* the tools' whole place: under the top bar, beside the rail; over Scout and the plugins (850), under the dialogs (900) */
+  .join { position: fixed; inset: var(--topbar-h) 0 0 var(--rail-w); z-index: 860; display: flex; flex-direction: column; background: var(--bg-0);
     animation: motion-fade-in var(--motion-move) var(--ease) backwards; }
   .join:focus { outline: none; }
   /* the accent as words: deep enough to be read on paper */

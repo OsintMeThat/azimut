@@ -207,6 +207,23 @@ describe('what can go wrong', () => {
     expect(onclose).not.toHaveBeenCalled();
   });
 
+  it('because the case moved on has it read again, the answers kept', async () => {
+    await open([NOTE], { applied: run({ state: 'failed', error: 'the case changed since; look at what comes in again' }) });
+    press('1');
+    click(together());
+    await vi.waitFor(() => {
+      flushSync();
+      expect(button('Look again')).toBeTruthy();
+    });
+    click(button('Look again'));
+    await vi.waitFor(() => {
+      flushSync();
+      expect(line('its hull whole.')?.getAttribute('aria-pressed')).toBe('true');
+    });
+    expect(post.mock.calls.filter(([path]) => path.endsWith('/join'))).toHaveLength(2);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('leaves nothing to ask when nothing was changed twice', async () => {
     await open([]);
     expect(document.querySelector('header').textContent).toContain('Nothing needs you.');

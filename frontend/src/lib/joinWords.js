@@ -82,6 +82,57 @@ export function question(choice, who) {
 
 const subject = (label, inside = false) => (label === 'You' ? (inside ? 'you' : 'You') : label === 'Them' ? (inside ? 'they' : 'They') : label);
 
+/** A passage as it reads on the page: a link to something of the case is the name it goes by, and the marks of headings and bold are gone. */
+export const passage = (text) => String(text ?? '')
+  .replace(/!?\[\[[a-z-]+:[^\]|]*\|([^\]]*)\]\]/g, '$1')
+  .replace(/^#{1,6}[ \t]+/gm, '')
+  .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2');
+
+const LONGEST = 400; // words compared one by one; past it only the shared start and end are found
+
+/** Where both word lists agree, as two lists of booleans: the longest common run of words in order. */
+function agreed(a, b) {
+  const inA = a.map(() => false);
+  const inB = b.map(() => false);
+  if (a.length > LONGEST || b.length > LONGEST) return [inA, inB];
+  const table = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+  }
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (a[i] === b[j]) { inA[i++] = true; inB[j++] = true; } else if (table[i + 1][j] >= table[i][j + 1]) i++; else j++;
+  }
+  return [inA, inB];
+}
+
+const pieces = (words, same) => {
+  const out = [];
+  words.forEach((word, i) => {
+    if (out.at(-1)?.same === same[i]) out.at(-1).text += word; else out.push({ text: word, same: same[i] });
+  });
+  return out;
+};
+
+/**
+ * Two wordings cut where they part: `[{ text, same }]` for each side, so the words both have can
+ * step back behind the ones that differ. Two wordings with little in common are left whole.
+ */
+export function apart(mine, theirs) {
+  const a = mine.match(/\s*\S+/g) ?? [];
+  const b = theirs.match(/\s*\S+/g) ?? [];
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const [midA, midB] = agreed(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
+  const whole = (mid) => [...Array(head).fill(true), ...mid, ...Array(tail).fill(true)];
+  const sameA = whole(midA);
+  const sameB = whole(midB);
+  const shared = sameA.filter(Boolean).length;
+  if (shared * 2 < Math.max(a.length, b.length)) return { mine: [{ text: mine, same: false }], theirs: [{ text: theirs, same: false }] };
+  return { mine: pieces(a, sameA), theirs: pieces(b, sameB) };
+}
+
 /** What each answer to a deletion does. */
 export function removedAnswer(choice, side, who) {
   if (choice.show.by === side) return 'Leave it out';
