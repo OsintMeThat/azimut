@@ -238,12 +238,12 @@
     lit = new Map([[id, ++stamp]]);
     return true;
   }
-  /** Somebody found in the bar: shown where they stand, or put on the wall with their family. */
-  async function bring(id) {
+  /** Somebody found in the bar: shown where they stand, or put on the wall with their family. `on` is the wall as an act of several steps is given it. */
+  async function bring(id, { on = wall } = {}) {
     const here = wall.mark();
     if (!(await reveal(id))) {
       if (!here()) return;
-      await addFamily(wall, { id, label: wall.nameOf(id) || 'somebody' });
+      await addFamily(on, { id, label: wall.nameOf(id) || 'somebody' });
       await tick();
       await reveal(id);
     }

@@ -18,6 +18,7 @@ vi.mock('../state.svelte.js', () => ({ reloadCaseSoon: vi.fn(), dismissToast: vi
 const deleted = vi.fn();
 vi.mock('../trash.js', () => ({ restoreGroup: vi.fn(async (caseId, group) => calls.push(['restore', group])), deletedToast: (...words) => deleted(...words) }));
 const { createWall } = await import('./state.svelte.js');
+const { knownWall } = await import('./known.js');
 
 const refuse = (status, message) => () => { throw Object.assign(new Error(message), { status }); };
 /** An answer that waits for `open()`. */
@@ -283,6 +284,125 @@ describe('a wall that is not only here', () => {
     expect(sent('post', '/walls/scene')).toHaveLength(0);
     drop();
     await vi.waitFor(() => expect(sent('post', '/walls/scene')).toHaveLength(1));
+  });
+});
+
+describe('what is done by hand while an act of several steps runs', () => {
+  const gates = new Map();
+  /** An act that files `labels`, held back at the one named `stop` until `open()`. */
+  async function running(wall, label, labels, stop) {
+    let open;
+    gates.set(stop, new Promise((done) => (open = done)));
+    answers['post /api/cases/c1/entities'] = async (body) => { await gates.get(body.label); return { id: body.label, ...body }; };
+    const done = wall.together(label, async (wall) => {
+      for (const one of labels) {
+        const made = await wall.addEntity({ type: 'person', label: one });
+        await wall.edit('Put it here', (spec) => { spec.people.cards[made.id] = { x: 0, y: 0 }; });
+      }
+    });
+    await vi.waitFor(() => expect(sent('post', '/entities').some(([, , body]) => body.label === stop)).toBe(true));
+    return { open, done };
+  }
+  const labels = (list) => list.map((one) => one.label);
+  const deleted = () => sent('del', '/entities').map(([, path]) => path.replace('/entities/', ''));
+  const cards = (wall) => Object.keys(wall.state.spec.people.cards);
+  const move = (wall, x) => wall.edit('Moved a card', (spec) => { spec.people.cards.radko = { x, y: 0 }; });
+
+  it('is no part of it: its Undo leaves a card moved, a fact stated and a person added meanwhile', async () => {
+    const wall = await opened();
+    await move(wall, 0);
+    const act = await running(wall, 'Added 2 cards', ['One', 'Two'], 'Two');
+    await move(wall, 900);
+    await wall.addEntity({ type: 'person', label: 'By hand' });
+    act.open();
+    await act.done;
+    expect(labels(wall.state.undos)).toEqual(['Moved a card', 'Moved a card', 'Added By hand', 'Added 2 cards']);
+    await wall.undo();
+    expect(deleted()).toEqual(['Two', 'One']);
+    expect(wall.state.spec.people.cards).toEqual({ radko: { x: 900, y: 0 } });
+    await wall.undo();
+    await wall.undo();
+    expect([deleted().at(-1), wall.state.spec.people.cards.radko.x]).toEqual(['By hand', 0]);
+    for (let i = 0; i < 3; i += 1) await wall.redo();
+    expect(labels(wall.state.undos)).toEqual(['Moved a card', 'Moved a card', 'Added By hand', 'Added 2 cards']);
+    expect([cards(wall), wall.state.spec.people.cards.radko.x]).toEqual([['radko', 'One', 'Two'], 900]);
+  });
+
+  it('may be another act of several steps, each with its own and its own Undo, whichever ends first', async () => {
+    const wall = await opened();
+    const long = await running(wall, 'Added 2 cards', ['One', 'Two'], 'Two');
+    const short = await running(wall, 'Added 2 more', ['Three', 'Four'], 'Four');
+    short.open();
+    await short.done;
+    expect(labels(wall.state.undos)).toEqual(['Added 2 more']);
+    long.open();
+    await long.done;
+    expect(labels(wall.state.undos)).toEqual(['Added 2 more', 'Added 2 cards']);
+    await wall.undo();
+    expect([deleted(), cards(wall)]).toEqual([['Two', 'One'], ['Three', 'Four']]);
+    await wall.undo();
+    expect([deleted(), cards(wall)]).toEqual([['Two', 'One', 'Four', 'Three'], []]);
+  });
+
+  it('is taken back at once, and the act once it is done, whole', async () => {
+    const wall = await opened();
+    await move(wall, 0);
+    const act = await running(wall, 'Added 2 cards', ['One', 'Two'], 'Two');
+    // nothing by hand since it was begun: it is what Undo is about
+    expect([wall.canUndo, wall.undoLabel]).toEqual([true, 'Added 2 cards']);
+    await move(wall, 900);
+    expect(wall.undoLabel).toBe('Moved a card');
+    await wall.undo();
+    expect([wall.state.spec.people.cards.radko.x, deleted()]).toEqual([0, []]);
+    // what was undone meanwhile can be done again, during the act and after it
+    await wall.redo();
+    await wall.undo();
+    const undone = wall.undo();
+    await breath();
+    expect(deleted()).toEqual([]);
+    act.open();
+    await act.done;
+    await undone;
+    expect([deleted(), cards(wall), labels(wall.state.undos)]).toEqual([['Two', 'One'], ['radko'], ['Moved a card']]);
+    expect(labels(wall.state.redos)).toEqual(['Moved a card', 'Added 2 cards']);
+  });
+
+  it('keeps what an act that files nothing was begun over: Undo takes back no older step in its place', async () => {
+    const wall = await opened();
+    await move(wall, 0);
+    answers['post /api/cases/c1/links'] = refuse(400, 'a place cannot be the subject');
+    const tied = wall.tie({ type: 'part-of', from: 'sarne', to: 'army' }).catch(() => {});
+    await Promise.all([tied, wall.undo()]);
+    expect([cards(wall), wall.undoLabel]).toEqual([['radko'], 'Moved a card']);
+  });
+
+  it('gives the act the wall as whoever asked reads it', async () => {
+    const wall = await opened();
+    const known = knownWall(wall);
+    const read = await known.together('Tied two cards', async (wall) => {
+      const names = [wall.nameOf('b30'), Boolean(wall.facts.scene.entities.b30)];
+      await wall.together('inside', async (wall) => { names.push(wall.nameOf('b30')); await wall.tie({ type: 'leads', from: 'radko', to: 'army' }); });
+      return names;
+    });
+    expect(known.nameOf('b30')).not.toBe(wall.nameOf('b30'));
+    expect(read).toEqual([known.nameOf('b30'), true, known.nameOf('b30')]);
+    expect(labels(wall.state.undos)).toEqual(['Tied two cards']);
+  });
+
+  it('stops with every act under way when the wall is left, and is saved', async () => {
+    const wall = await opened();
+    const one = await running(wall, 'Added 2 cards', ['One', 'Two', 'Never'], 'Two');
+    const other = await running(wall, 'Added 2 more', ['Three', 'Four', 'Not either'], 'Four');
+    const said = Promise.all([one.done, other.done].map((done) => done.catch((error) => error.message)));
+    const left = wall.leave();
+    await breath();
+    await move(wall, 900);
+    one.open();
+    other.open();
+    expect(await said).toEqual([expect.stringContaining('Added One; Added Two'), expect.stringContaining('Added Three; Added Four')]);
+    await left;
+    expect(sent('post', '/entities').map(([, , body]) => body.label)).toEqual(['One', 'Two', 'Three', 'Four']);
+    expect(sent('post', '/walls').findLast(([, path]) => path === '/walls')[2].spec.people.cards.radko.x).toBe(900);
   });
 });
 

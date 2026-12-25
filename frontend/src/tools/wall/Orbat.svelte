@@ -389,8 +389,8 @@
     light([id]);
     return true;
   }
-  /** A unit found in the bar: shown where it stands, or put on the wall as a force or on its own. */
-  async function bring(id) {
+  /** A unit found in the bar: shown where it stands, or put on the wall as a force or on its own. `on` is the wall as an act of several steps is given it. */
+  async function bring(id, { on = wall } = {}) {
     const here = wall.mark();
     if (await reveal(id)) return void wall.pick('entity', id);
     if (!here()) return;
@@ -403,7 +403,7 @@
       return void (await reveal(id));
     }
     const small = (wall.entity(id)?.attrs?.echelon ?? null) !== null && tree.under.get(id) === undefined;
-    await (small ? addLoose(wall, { id, label }) : addForce(wall, { id, label }));
+    await (small ? addLoose(on, { id, label }) : addForce(on, { id, label }));
     await tick();
     await reveal(id);
   }

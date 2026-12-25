@@ -66,24 +66,23 @@
     const drawn = canvas?.drawing?.().cards ?? [];
     return drawn.map((card) => wall.entity(card.id)).filter(Boolean);
   }
-  function found(row) {
-    return doing(async () => {
-      if (row.kind === 'here') {
-        wall.pick('entity', row.entity.id);
-        canvas?.reveal(row.entity.id);
-      } else if (row.kind === 'many' && canvas?.list) {
-        await canvas.list(row.lines);
-      } else if (canvas?.place) {
-        await canvas.place(row);
-      } else if (row.kind === 'case') {
-        await canvas?.add(row.entity.id);
-      } else {
-        const names = row.kind === 'many' ? row.lines.map(({ type, label, attrs }) => ({ type, label, attrs })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
-        await wall.together(names.length > 1 ? `Added ${names.length} cards` : `Added ${names[0].label}`, async () => {
-          for (const one of names) await canvas?.add((await wall.addEntity(one)).id);
-        });
-      }
-    });
+  /** Refused, the field says why and has the name back (`FindBox`). */
+  async function found(row) {
+    if (row.kind === 'here') {
+      wall.pick('entity', row.entity.id);
+      canvas?.reveal(row.entity.id);
+    } else if (row.kind === 'many' && canvas?.list) {
+      await canvas.list(row.lines);
+    } else if (canvas?.place) {
+      await canvas.place(row);
+    } else if (row.kind === 'case') {
+      await canvas?.add(row.entity.id);
+    } else {
+      const names = row.kind === 'many' ? row.lines.map(({ type, label, attrs }) => ({ type, label, attrs })) : [{ type: row.type, label: row.label, attrs: row.attrs }];
+      await wall.together(names.length > 1 ? `Added ${names.length} cards` : `Added ${names[0].label}`, async (wall) => {
+        for (const one of names) await canvas?.add((await wall.addEntity(one)).id, { on: wall });
+      });
+    }
   }
 
   // -- what is shown -----------------------------------------------------------------------

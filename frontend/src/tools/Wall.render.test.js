@@ -137,6 +137,25 @@ it('goes on in the field of the bar with what was typed after the first name of 
   expect([field(), bar.value, document.activeElement === bar]).toEqual([null, 'Til', true]);
 });
 
+it('does not say a name was not added when it was filed as its wall was left', async () => {
+  let land;
+  held.gate = new Promise((done) => (land = done));
+  const field = document.querySelector('input[aria-label="Find or add on the wall"]');
+  field.focus();
+  field.value = 'Orla Venn';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((done) => setTimeout(done, 200));
+  await settle();
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(held.calls.some(([method, path]) => method === 'post' && path.endsWith('/entities'))).toBe(true));
+  const left = store.leave();
+  land();
+  await left;
+  await settle();
+  expect(Object.values(held.made).map((one) => one.label)).toEqual(['Orla Venn']);
+  expect(uiState.toasts.map((one) => one.message)).toEqual(['“Added Orla Venn” was stopped as you left the wall. Done in the case before that: Added Orla Venn. The rest was not.']);
+});
+
 it('takes what a wall opened from elsewhere was to show to no other wall', async () => {
   uiState.openWall = { name: 'North', day: '2026-02-01' };
   await settle();

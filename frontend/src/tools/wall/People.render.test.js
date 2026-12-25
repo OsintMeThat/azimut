@@ -90,7 +90,7 @@ beforeEach(() => {
   // the canvas has a size: everything within it is drawn
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
-  Object.assign(held, { entities: { p1: person('p1', 'Radko Vescar', { attrs: { role: 'Colonel' } }), p2: person('p2', 'Ilen Vescar') }, links: [], statements: [], walls: [], calls: [], outside: {}, gate: null });
+  Object.assign(held, { entities: { p1: person('p1', 'Radko Vescar', { attrs: { role: 'Colonel' } }), p2: person('p2', 'Ilen Vescar') }, links: [], statements: [], walls: [], calls: [], outside: {}, gate: null, down: null });
 });
 afterEach(async () => {
   if (app) await unmount(app);
@@ -794,6 +794,73 @@ describe('find or add', () => {
     press('Enter', {}, field);
     await settle();
     expect(picked).toEqual(['case Ilse Corvane']);
+  });
+
+  it('files the next names after a step that failed with nothing typed', async () => {
+    uiState.toasts = [];
+    held.entities = {};
+    const picked = [];
+    app = mount(FindBox, { target: document.body, props: { caseId: 'c1', takes: ['person'], onpick: async (row) => picked.push(row.label) } });
+    await settle();
+    const field = document.querySelector('input');
+    held.down = /catalog/;
+    field.focus();
+    press('ArrowDown', {}, field);
+    press('Enter', {}, field);
+    await settle();
+    held.down = null;
+    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['', ['No answer.']]);
+    for (const name of ['Tamsin Rook', 'Oren Vask']) {
+      field.value = name;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      press('Enter', {}, field);
+      await settle();
+    }
+    expect([picked, field.value]).toEqual([['Tamsin Rook', 'Oren Vask'], '']);
+  });
+
+  it.each([
+    ['of the bar', '.finder input', two],
+    ['of an empty wall', '.empty-wall input', emptySpec],
+  ])('gives a name the case refused back to the field %s, and files it at the next Enter', async (_, where, spec) => {
+    if (spec === emptySpec) held.entities = {};
+    await show(spec());
+    const bar = mount(WallBar, { target: document.body, props: { wall, canvas } });
+    await settle();
+    uiState.toasts = [];
+    const field = document.querySelector(where);
+    field.focus();
+    field.value = 'Tamsin Rook';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    held.down = /\/entities$/;
+    press('Enter', {}, field);
+    await settle();
+    expect([field.value, uiState.toasts.map((one) => one.message)]).toEqual(['Tamsin Rook', ['No answer.']]);
+    held.down = null;
+    press('Enter', {}, field);
+    await settle();
+    expect(cardsOn()).toContain('Tamsin Rook, person');
+    await unmount(bar);
+  });
+
+  it('opens the field again where it was on the wall, with the name the case refused', async () => {
+    await show(two());
+    uiState.toasts = [];
+    const field = () => document.querySelector('input[aria-label="Name of the card"]');
+    press('n');
+    await settle();
+    field().value = 'Tamsin Rook';
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    held.down = /\/entities$/;
+    press('Enter', {}, field());
+    await settle();
+    expect([field()?.value, uiState.toasts.map((one) => one.message)]).toEqual(['Tamsin Rook', ['No answer.']]);
+    held.down = null;
+    press('Enter', {}, field());
+    await settle();
+    expect([field(), cardsOn().includes('Tamsin Rook, person')]).toEqual([null, true]);
   });
 
   it('adds nobody on a stray Enter, and the one typed on the next', async () => {

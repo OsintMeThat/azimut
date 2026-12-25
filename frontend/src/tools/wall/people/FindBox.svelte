@@ -37,7 +37,7 @@
     written = $bindable(false),
     /** What the case already holds of a pasted list, line by line, or null for a reading that finds it by itself. */
     held = (lines) => heldOf(caseId, lines),
-    /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … })` (`peopleFind.offers`), answers a promise. */
+    /** `({ kind: 'here' | 'case' | 'new' | 'many' | 'note', … }, words)` (`peopleFind.offers`), `words` as they were typed. Answers a promise: refused, the name is given back. */
     onpick,
     onclose = null,
     /** Called with `{ waiting, typed }`, the names not filed yet, when the box goes. Answers true when another field takes them (`focus`). */
@@ -52,8 +52,14 @@
   /** The case could not be asked what it holds. */
   let failed = $state(false);
   let onWall = $state.raw([]);
-  /** The names entered and not filed yet, the one on its way first. */
+  /** The names entered and not filed yet, the one on its way first. Plain, for `onDestroy`: a state is read there as it was before its last change. */
+  let queue = [];
+  /** The same, for what is shown. */
   let waiting = $state.raw([]);
+  function queued(next) {
+    queue = next;
+    waiting = next;
+  }
   let input = $state();
   let box = $state();
   let seq = 0;
@@ -149,49 +155,51 @@
   let gone = false;
   /** One more to file, `pick` answering the row it is. The field is free for the next one at once. */
   function enter(words, pick) {
-    waiting = [...waiting, words];
+    queued([...queue, words]);
     seq += 1; // what was being looked for is this one's
     query = '';
     active = -1;
     open = false;
     [found, foundFor] = [[], null];
-    turn = turn.then(async () => {
-      if (gone) return;
-      let row = null;
-      try {
-        row = await pick();
-        if (gone) return;
-        filing = true;
-        if (row) await onpick(row);
-      } catch (error) {
-        toast(error.message, 'danger');
-        row = null;
-      } finally {
-        filing = false;
-        waiting = waiting.slice(1);
-      }
-      if (gone) return;
-      if (!row) {
-        // nothing it could be, or refused: it is given back, unless the next name is there by now
-        if (query || waiting.length) notAdded([words]);
-        else query = words;
-      }
-      if (waiting.length) return;
-      onWall = here();
-      // the next one is being typed already
-      if (query) return void typed();
-      if (row.kind === 'here' || !floating) return void close();
-      await look();
-      if (gone || query || waiting.length) return;
-      input?.focus();
-      open = true;
-    });
+    // whatever becomes of one, the next is filed
+    turn = turn.then(() => fileOne(words, pick)).catch((error) => { if (!gone) toast(error.message, 'danger'); });
     return turn;
+  }
+  async function fileOne(words, pick) {
+    if (gone) return;
+    let row = null;
+    try {
+      row = await pick();
+      if (gone) return;
+      filing = true;
+      if (row) await onpick(row, words);
+    } catch (error) {
+      if (filing || !gone) toast(error.message, 'danger');
+      row = null;
+    } finally {
+      filing = false;
+      queued(queue.slice(1));
+    }
+    if (gone) return;
+    if (!row && words.trim()) {
+      // nothing it could be, or refused: it is given back, unless the next name is there by now
+      if (query || queue.length) notAdded([words]);
+      else query = words;
+    }
+    if (queue.length) return;
+    onWall = here();
+    // the next one is being typed already
+    if (query) return void typed();
+    if (!row || row.kind === 'here' || !floating) return void close();
+    await look();
+    if (gone || query || queue.length) return;
+    input?.focus();
+    open = true;
   }
   onDestroy(() => {
     gone = true;
     seq += 1; // nothing more is looked for
-    const rest = { waiting: waiting.slice(filing ? 1 : 0), typed: query };
+    const rest = { waiting: queue.slice(filing ? 1 : 0), typed: query };
     if (!onrest?.(rest) && rest.waiting.length) notAdded(rest.waiting);
   });
 
@@ -220,7 +228,7 @@
       // nothing to take of it: why is said under the field
       if (known && !row) return;
       // one behind another may be the same name again: what it is then is asked in its turn
-      void enter(words, known && (at > 0 || !waiting.length) ? () => row : () => rowOf(words, at));
+      void enter(words, known && (at > 0 || !queue.length) ? () => row : () => rowOf(words, at));
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

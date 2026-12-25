@@ -25,6 +25,7 @@ import { createAutosave } from '../autosave.svelte.js';
 import { deletedToast, restoreGroup } from '../trash.js';
 import { dismissToast, reloadCaseSoon, toast } from '../state.svelte.js';
 import { dayOf, heldAt, isoOf, nameAt, readFacts, readKnown, STATES, today } from './day.js';
+import { allSaved, isSaving } from './inTurn.js';
 import { familyShown, forcesShown } from './seeds.js';
 import { emptySpec, followed, fullSpec, isBare, sceneAsk, VIEWS } from './spec.js';
 import { carry, same } from './specMerge.js';
@@ -242,11 +243,14 @@ export function createWall() {
     let last;
     try {
       do {
-        if (gathering) gathering.cut = true;
+        // what was typed is saved to its end: only what goes on by itself is stopped
+        await allSaved();
+        const acts = gathered();
+        for (const act of acts) act.cut = true;
         last = turning;
-        await Promise.allSettled([gathering?.run, last]);
+        await Promise.allSettled([...acts.map((act) => act.run), last]);
         await autosave.flush();
-      } while (gathering || turning !== last || (autosave.pending && !autosave.unsaved));
+      } while (gathered().length || isSaving() || turning !== last || (autosave.pending && !autosave.unsaved));
     } finally {
       clearTimeout(late);
       if (told !== null) dismissToast(told);
@@ -469,20 +473,62 @@ export function createWall() {
   // -- undo ---------------------------------------------------------------------------
 
   /**
-   * The act of several steps under way, one step of Undo in the end: `{ steps, run, cut, stopped }`,
-   * `cut` once its wall is being left, `stopped` when a step was not begun for it.
+   * What is on its way to the case, in the order it was begun: `{ label, at, begun, run, over, entry }`,
+   * `over` once the case holds it, `entry` the step of Undo it made. An act of several steps also has
+   * `steps`, `cut` once its wall is being left, and `stopped` when a step was not begun for it.
    */
-  let gathering = null;
-  function did(entry) {
-    if (gathering) return void gathering.steps.push(entry);
-    const last = entry instanceof Read ? entry : new Read(entry);
-    wall.undos = [...wall.undos.slice(1 - KEPT), last];
-    wall.redos = [];
+  let flying = $state.raw([]);
+  let stamps = 0;
+  function fly(act, go) {
+    Object.assign(act, { at: here(), begun: (stamps += 1) });
+    flying = [...flying, act];
+    act.run = go();
+    const landed = () => { flying = flying.filter((one) => one !== act); };
+    act.run.then(landed, landed);
+    return act.run;
   }
-  /** The answer to a step asked while its wall is being left, or null to go on. */
-  function halted() {
-    if (!gathering?.cut) return null;
-    gathering.stopped = true;
+  const gathered = () => flying.filter((one) => one.steps);
+  /** The last thing begun on this wall and still on its way. */
+  const underWay = () => flying.findLast((one) => !one.over && still(one.at));
+
+  /**
+   * The act of several steps that asks for a step, while it asks. Several can be under way, and
+   * the analyst goes on by hand meanwhile: a step is of the act whose wall (`inside`) it is asked
+   * of, and asked of the wall itself it is one of its own.
+   */
+  let asking = null;
+  let ambient = null;
+  const owner = () => { const act = asking ?? ambient; return act && !act.over ? act : null; };
+  function askedBy(act, go) {
+    const was = asking;
+    asking = act;
+    try {
+      return go();
+    } finally {
+      asking = was;
+    }
+  }
+  /** `on`, the wall as whoever asks reads it (`knownWall`), as an act of several steps is given it. */
+  function inside(act, on) {
+    const names = Object.entries(Object.getOwnPropertyDescriptors(store)).filter(([, { value }]) => typeof value === 'function').map(([name]) => name);
+    const its = Object.create(on, Object.fromEntries(names.map((name) => [name, { value: (...given) => askedBy(act, () => on[name].apply(its, given)) }])));
+    return its;
+  }
+
+  /** Remember a step: as one of `act`'s, or as the wall's own, made by what `flew` when it took a while. */
+  function did(entry, act, flew = null) {
+    if (act && !act.over) return void act.steps.push(entry);
+    const last = entry instanceof Read ? entry : new Read(entry);
+    last.at = stamps += 1;
+    if (flew) flew.entry = last;
+    wall.undos = [...wall.undos.slice(1 - KEPT), last];
+    // what was undone since this was begun can still be done again
+    wall.redos = wall.redos.filter((one) => one.at > (flew?.begun ?? last.at));
+  }
+  /** The answer to a step asked by an act whose wall is being left, or null to go on. */
+  function halted(act) {
+    if (!act?.cut) return null;
+    act.stopped = true;
     const answer = Promise.reject(new Parted('Not done: the wall was being left.'));
     answer.catch(() => {}); // a move nobody waits for
     return answer;
@@ -522,28 +568,31 @@ export function createWall() {
   }
 
   /**
-   * Several changes as one: `together('Added Ilse Corin', async () => { … })`. What was done
-   * before a step failed stays done, and is taken back as one. So it is when the wall is left
-   * halfway: the next step is not begun, and what was filed is said, with its Undo.
+   * Several changes as one: `together('Added Ilse Corin', async (wall) => { … })`. The steps of it
+   * are those asked of the wall it is given: what is done by hand meanwhile is not taken back with
+   * it. What was done before a step failed stays done, and is taken back as one. So it is when the
+   * wall is left halfway: the next step is not begun, and what was filed is said, with its Undo.
    */
   async function together(label, go) {
-    if (gathering) return halted() ?? go();
+    const outer = owner();
+    if (outer) return halted(outer) ?? askedBy(null, () => go(outer === asking ? this : inside(outer, this)));
     const at = here();
-    const own = { steps: [], run: null, cut: false, stopped: false };
-    gathering = own;
-    own.run = fly((async () => {
+    const own = { label, steps: [], over: false, cut: false, stopped: false };
+    return fly(own, async () => {
       let value;
       let failed = null;
+      if (!go.length) ambient = own;
       try {
-        value = await go();
+        value = await go(inside(own, this));
       } catch (e) {
         failed = e;
       }
-      gathering = null;
+      if (ambient === own) ambient = null;
+      own.over = true;
       const { steps } = own;
       const entry = steps.length ? asOne(label, steps, at) : null;
       if (entry && still(at)) {
-        did(entry);
+        did(entry, null, own);
         await settle();
       }
       if (own.stopped) {
@@ -555,31 +604,35 @@ export function createWall() {
       }
       if (failed) throw failed;
       return value;
-    })());
-    return own.run;
+    });
   }
 
-  /** The writes on their way: Undo waits for them, or it would take back the step before. */
-  const flying = new Set();
-  function fly(promise) {
-    flying.add(promise);
-    const landed = () => flying.delete(promise);
-    promise.then(landed, landed);
-    return promise;
+  /** The last thing done, or undone, unless something else was begun since that is still on its way. */
+  function latest(list) {
+    const act = underWay();
+    const entry = list.at(-1);
+    return !act || entry?.at > act.begun ? entry : null;
   }
-
+  /** What Undo or Redo takes: that, or else what is on its way, once it is done. */
+  async function due(list) {
+    const act = underWay();
+    const entry = latest(wall[list]);
+    if (entry || !act) return entry;
+    await Promise.allSettled([act.run]);
+    return list === 'undos' ? act.entry : wall.redos.at(-1);
+  }
   let turning = Promise.resolve();
-  function step(from, to, way) {
+  function step(from, to, way, which = null) {
     turning = turning.then(async () => {
-      await Promise.allSettled([...flying]);
+      const entry = which ?? await due(from);
       const at = here();
-      const place = wall[from].length - 1;
-      const entry = wall[from][place];
-      if (!entry) return;
-      wall[from] = wall[from].slice(0, -1);
+      const place = wall[from].indexOf(entry);
+      if (place < 0) return;
+      wall[from] = wall[from].filter((one) => one !== entry);
       try {
         await entry[way]();
         entry.undone = way === 'undo';
+        entry.at = stamps += 1;
         if (still(at)) wall[to] = [...wall[to], entry];
       } catch (e) {
         if (!refusal(e)) {
@@ -610,12 +663,12 @@ export function createWall() {
         turning = turning.then(() => entry.undo()).catch((e) => toast(e.message, 'danger'));
         return turning;
       }
-      if (entry && still(at) && wall.undos.at(-1) === entry) return undo();
+      if (entry && still(at) && wall.undos.at(-1) === entry) return step('undos', 'redos', 'undo', entry);
       return void toast(still(at) ? 'Something else was done since. Undo in the bar goes back one step at a time.' : 'That wall is no longer open.');
     };
   }
   /** `undoOf` the act just done, by its label. */
-  const undoLast = (label) => undoOf(!gathering && wall.undos.at(-1)?.label === label ? wall.undos.at(-1) : null);
+  const undoLast = (label) => undoOf(wall.undos.findLast((one) => one.label === label));
 
   // -- the layout ---------------------------------------------------------------------
 
@@ -639,7 +692,8 @@ export function createWall() {
    * the same `gather` are one step of Undo. Answers once the scene covers what the edit added.
    */
   function edit(label, change, { gather = null } = {}) {
-    const stopped = halted();
+    const own = owner();
+    const stopped = halted(own);
     if (stopped) return stopped;
     const at = here();
     const before = plain(wall.spec);
@@ -647,15 +701,16 @@ export function createWall() {
     change(after);
     if (same(before, after)) return Promise.resolve();
     const last = wall.undos.at(-1);
-    if (gather && last?.gather === gather && !gathering) {
+    if (gather && last?.gather === gather && !own) {
       // this change and no other: a day turned between the two is not of the gesture
       last.after = carry(last.after, before, after);
+      last.at = stamps += 1;
     } else {
       const entry = { label, gather, before, after };
       did(Object.assign(entry, {
         async undo() { if (still(at)) await moveSpec(() => carry(wall.spec, this.after, this.before)); },
         async redo() { if (still(at)) await moveSpec(() => carry(wall.spec, this.before, this.after)); },
-      }));
+      }), own);
     }
     return moveSpec(() => carry(wall.spec, before, after));
   }
@@ -673,22 +728,28 @@ export function createWall() {
    * acts made one go through `together`.
    */
   function act(label, go) {
-    const stopped = halted();
+    const own = owner();
+    const stopped = halted(own);
     if (stopped) return stopped;
     const at = here();
-    return fly((async () => {
+    const flight = { label, over: false };
+    const run = async () => {
       const done = await go(at);
+      flight.over = true;
       const turned = (way) => async () => {
         await done[way]();
-        if (!still(at)) reloadCaseSoon();
-        else if (!gathering) await settle();
+        if (still(at)) await settle();
+        else reloadCaseSoon();
       };
       if (still(at)) {
-        if (done.undo) did(gathering ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') });
-        if (!gathering) await settle();
+        // the act it is a step of reads the scene once, when it ends
+        const part = own && !own.over;
+        if (done.undo) did(part ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') }, own, own ? null : flight);
+        if (!part) await settle();
       } else reloadCaseSoon();
       return done.value;
-    })());
+    };
+    return own ? run() : fly(flight, run);
   }
   /** The act is done whatever this answers: a scene that could not be read says so by itself. */
   async function settle() {
@@ -739,8 +800,9 @@ export function createWall() {
   }
 
   /** `held` are the ties the case had: it holds one undated tie of a kind for a pair, and answers that one. */
-  async function fileLink(at, { type, from, to, nature = null, confidence = null }, held = []) {
-    const link = await api.post(`${at.case}/links`, { from_id: from, to_id: to, type, ...(nature ? { nature } : {}) });
+  async function fileLink(at, { type, from, to, nature = null, confidence = null, status = null }, held = []) {
+    // a proposal filed again is still one
+    const link = await api.post(`${at.case}/links`, { from_id: from, to_id: to, type, ...(nature ? { nature } : {}), ...(status === 'suggested' ? { status } : {}) });
     if (confidence === null || held.some((one) => one.id === link.id)) return link;
     return orNothing(() => api.patch(`${at.case}/links/${link.id}`, { confidence }), () => api.del(`${at.case}/links/${link.id}`));
   }
@@ -801,6 +863,43 @@ export function createWall() {
       const drop = () => api.del(`${at.case}/links/${nowId(id)}`);
       await drop();
       return { undo: async () => { const last = nowId(id); renamed.set(last, (await fileLink(at, now)).id); }, redo: drop };
+    });
+  }
+
+  /**
+   * Turn an undated tie round: `link`, `{ type, from, to, nature?, confidence? }`, takes the place of
+   * the one called `id`. The case holds one of a kind between two and no loop of command or descent,
+   * so the first goes before the second is filed, and is filed again when that one is refused. One
+   * step, which leaving the wall cannot stop between the two. Answers the link.
+   */
+  function turnTie(id, link) {
+    const first = { ...known.scene.links.find((one) => one.id === id) };
+    const own = owner();
+    return act('Turned a tie round', async (at) => {
+      const file = async (called, one) => { const last = nowId(called); renamed.set(last, (await fileLink(at, one)).id); };
+      const drop = (called) => api.del(`${at.case}/links/${nowId(called)}`);
+      await drop(id);
+      let filed;
+      try {
+        filed = await fileLink(at, link);
+      } catch (e) {
+        await file(id, first);
+        if (still(at)) {
+          if (!own) await settle();
+          if (wall.sel?.kind === 'link' && wall.sel.id === id) wall.sel = { kind: 'link', id: nowId(id) };
+        }
+        throw e;
+      }
+      const swap = (gone, back, one, other) => async () => {
+        await drop(gone);
+        try {
+          await file(back, one);
+        } catch (e) {
+          await file(gone, other);
+          throw e;
+        }
+      };
+      return { value: filed, undo: swap(filed.id, id, first, link), redo: swap(id, filed.id, link, first) };
     });
   }
 
@@ -899,7 +998,7 @@ export function createWall() {
     if (wall.sel) wall.many = [];
   }
 
-  return {
+  const store = {
     get state() { return wall; },
     /** `readFacts` of the scene: what `lib/wall/day.js` answers from, and what is drawn. */
     get facts() { return facts; },
@@ -910,10 +1009,10 @@ export function createWall() {
     get saving() { return autosave.state; },
     /** Whether the last save failed: leaving now would lose what it held. */
     get unsaved() { return autosave.unsaved; },
-    get canUndo() { return wall.undos.length > 0; },
+    get canUndo() { return wall.undos.length > 0 || Boolean(underWay()); },
     get canRedo() { return wall.redos.length > 0; },
     /** What Undo and Redo would take, in words. */
-    get undoLabel() { return wall.undos.at(-1)?.label ?? ''; },
+    get undoLabel() { return (latest(wall.undos) ?? underWay())?.label ?? ''; },
     get redoLabel() { return wall.redos.at(-1)?.label ?? ''; },
     entity: (id) => wall.scene.entities[id] ?? null,
     /** A tie of which a thing has one, that day (`heldAt`). */
@@ -931,8 +1030,9 @@ export function createWall() {
     enter, refresh, open, create, rename, copy, rescue, remove, leave, finish, closing, reload, hold, mark, keepThumb,
     retrySave: () => autosave.flush(),
     edit, look, undo, redo, undoLast, act, together,
-    addEntity, patchEntity, tie, patchTie, untie, say, patchClaim, drop, joined,
+    addEntity, patchEntity, tie, patchTie, turnTie, untie, say, patchClaim, drop, joined,
     pick,
     pickMany(ids) { wall.sel = null; wall.many = [...ids]; },
   };
+  return store;
 }

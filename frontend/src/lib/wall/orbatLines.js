@@ -82,7 +82,7 @@ async function filed(wall, lines, held, { type, by, tied, tie, onstep }) {
  */
 export function addLines(wall, lines, held, { by = null, onstep = () => {} } = {}) {
   const label = lines.length === 1 ? `Added ${lines[0].label}` : `Added ${many(lines.length, 'unit')}`;
-  return wall.together(label, async () => {
+  return wall.together(label, async (wall) => {
     const ids = await filed(wall, lines, held, {
       type: 'organization', by, onstep,
       tied: (known, id, command) => known?.under === command,
@@ -108,7 +108,7 @@ export function addLines(wall, lines, held, { by = null, onstep = () => {} } = {
 /** File a list of people, each a child of the one it stands under, those at its top each with a family. Answers their ids. */
 export function addPeople(wall, lines, held, { onstep = () => {} } = {}) {
   const label = lines.length === 1 ? `Added ${lines[0].label}` : `Added ${many(lines.length, 'person', 'people')}`;
-  return wall.together(label, async () => {
+  return wall.together(label, async (wall) => {
     const ids = await filed(wall, lines, held, {
       type: 'person', by: null, onstep,
       tied: (known, id, parent) => wall.known.scene.links.some((link) => link.type === 'parent-of' && link.status !== 'suggested' && link.from === parent && link.to === id),

@@ -277,10 +277,10 @@
 
   /**
    * Put entities on the wall: near `at` when given, else where the eye is. `by` is the card they
-   * are brought in by, which they come out of, `off` the one they are about to be tied to. Answers
-   * their ids.
+   * are brought in by, which they come out of, `off` the one they are about to be tied to, `on` the
+   * wall as the act of several steps this is part of is given it (`together`). Answers their ids.
    */
-  async function add(what, { at = null, by = null, hand = false, off = null } = {}) {
+  async function add(what, { at = null, by = null, hand = false, off = null, on = wall } = {}) {
     const list = [what].flat().map(known);
     const ids = list.map(({ id }) => id);
     const missing = list.filter(({ id }) => !(id in people.cards));
@@ -304,7 +304,7 @@
       if (from) origins.set(entity.id, { x: from.x, y: from.y });
     }
     fresh = new Set(spots.keys());
-    await wall.edit(missing.length > 1 ? `Put ${missing.length} cards on the wall` : `Put ${missing[0].label ?? 'a card'} on the wall`, (next) => moveTo(next, spots, { auto: !hand }));
+    await on.edit(missing.length > 1 ? `Put ${missing.length} cards on the wall` : `Put ${missing[0].label ?? 'a card'} on the wall`, (next) => moveTo(next, spots, { auto: !hand }));
     await tick();
     const cardsIn = [...spots.keys()].map((id) => boxes.get(id)).filter(Boolean);
     // already in sight, the wall stays still under the eye
@@ -334,12 +334,12 @@
     if (row.kind === 'case') return (await add(row.entity, { at, hand, off }))[0];
     const { type, label, attrs } = row;
     const made = row.kind === 'many' ? row.lines : [{ type, label, attrs }];
-    return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${label}`, async () => {
+    return wall.together(made.length > 1 ? `Added ${made.length} cards` : `Added ${label}`, async (wall) => {
       // what the case already holds of a list is put on the wall, not made twice
       const known = row.kind === 'many' ? await heldOf(caseId, made) : [];
       const entities = [];
       for (const [i, one] of made.entries()) entities.push(known[i] ?? await wall.addEntity({ type: one.type, label: one.label, attrs: one.attrs }));
-      return (await add(entities, { at, hand: hand && entities.length === 1, off }))[0];
+      return (await add(entities, { at, hand: hand && entities.length === 1, off, on: wall }))[0];
     });
   }
 
@@ -350,12 +350,17 @@
     typedNext = rest;
     return ours();
   }
-  const firstCard = (row) => doing(async () => {
-    const id = await place(row);
-    await tick();
-    if (id && (row.kind !== 'note' || typedNext?.typed || typedNext?.waiting.length)) onfind?.(typedNext);
-    typedNext = null;
-  });
+  async function firstCard(row) {
+    let id = null;
+    try {
+      id = await place(row);
+      await tick();
+    } finally {
+      const rest = typedNext;
+      typedNext = null;
+      if (rest?.typed || rest?.waiting.length || (id && row.kind !== 'note')) onfind?.(rest);
+    }
+  }
 
   /** The case laid out on the wall, once it is read: `laid` is what `fromTheCase` answers. */
   function layOut(laid) {
@@ -543,10 +548,12 @@
 
   /** A name is typed in the field open on the wall. */
   let nameTyped = $state(false);
-  async function added(row) {
-    const { at, from } = adding;
+  async function added(row, words) {
+    const asked = adding;
+    const { at, from } = asked;
+    const here = wall.mark();
     adding = null;
-    await doing(async () => {
+    try {
       const id = await place(row, at, { off: from });
       if (!id) return;
       await tick();
@@ -555,7 +562,11 @@
         wall.pick('entity', id);
         reveal(id);
       } else if (row.kind !== 'note') void focusOn(id);
-    });
+    } catch (error) {
+      // refused, the field is open again where it was, with what was typed in it
+      if (here() && !adding && words.trim()) adding = { ...asked, text: words };
+      throw error;
+    }
   }
 
   // -- the hand ----------------------------------------------------------------------------
@@ -723,7 +734,7 @@
     deleting = { ...deleting, busy: true };
     await doing(async () => {
       clear();
-      await wall.together(`Deleted ${name}`, async () => { for (const id of ids) await wall.drop(id, `Deleted ${nameOf(id)}`); });
+      await wall.together(`Deleted ${name}`, async (wall) => { for (const id of ids) await wall.drop(id, `Deleted ${nameOf(id)}`); });
       toast(ids.length > 1 ? `Deleted ${name}. Undo brings them back.` : `Deleted “${name}”. Undo brings it back.`, 'info');
     });
     deleting = null;

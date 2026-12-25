@@ -22,7 +22,7 @@ const SIBLING = 'brother or sister of';
  * first, or 'sibling' of the first by words alone, when nobody knows their parents. Answers their id.
  */
 export function addKin(wall, person, { rel, of }) {
-  return wall.together(`Added ${person.label}`, async () => {
+  return wall.together(`Added ${person.label}`, async (wall) => {
     const id = await filed(wall, person);
     // whoever is added comes with the family: one drawn from the wall's cards becomes its own first
     await wall.edit(`Added ${person.label}`, (spec) => {
@@ -44,7 +44,7 @@ export function addKin(wall, person, { rel, of }) {
 
 /** Start a family on this wall from somebody, of the case or new. Answers their id. */
 export function addFamily(wall, person) {
-  return wall.together(`Added ${person.label}`, async () => {
+  return wall.together(`Added ${person.label}`, async (wall) => {
     const id = await filed(wall, person);
     await wall.edit(`Added ${person.label}`, (spec) => {
       settleFamily(wall.facts, spec);

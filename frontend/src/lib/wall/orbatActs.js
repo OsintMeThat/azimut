@@ -36,7 +36,7 @@ export function commandTie(wall, id) {
 
 /** Put a force on the wall, one of the case or a new one: `{ id?, label, attrs? }`. Answers its id. */
 export function addForce(wall, unit, { side = null } = {}) {
-  return wall.together(`Added ${unit.label}`, async () => {
+  return wall.together(`Added ${unit.label}`, async (wall) => {
     const { id } = await filed(wall, unit);
     await forces(wall, `Added ${unit.label}`, (orbat) => {
       orbat.roots = listed(orbat.roots, id);
@@ -50,7 +50,7 @@ export function addForce(wall, unit, { side = null } = {}) {
 
 /** Put a unit on the wall with no command. Answers its id. */
 export function addLoose(wall, unit) {
-  return wall.together(`Added ${unit.label}`, async () => {
+  return wall.together(`Added ${unit.label}`, async (wall) => {
     const { id } = await filed(wall, unit);
     await forces(wall, `Added ${unit.label}`, (orbat) => {
       if (!orbat.roots.includes(id)) orbat.loose = listed(orbat.loose, id);
@@ -102,7 +102,7 @@ export function addUnit(wall, forest, unit, { where, by }) {
   if (where === 'over') return putOver(wall, node, near, unit);
   const parent = parentBy(wall, forest, { where, by });
   if (!parent) return forest.forces.some((force) => force.id === by) ? addForce(wall, unit) : addLoose(wall, unit);
-  return wall.together(`Added ${unit.label}`, async () => {
+  return wall.together(`Added ${unit.label}`, async (wall) => {
     const made = await filed(wall, unit);
     const to = { id: parent, label: wall.nameOf(parent) || forest?.nodes.get(parent)?.label || '' };
     // new units come with what is under this one: the forces drawn from the cards are kept
@@ -116,7 +116,7 @@ export function addUnit(wall, forest, unit, { where, by }) {
 
 /** A new command between a unit and the one it was under. */
 function putOver(wall, node, near, unit) {
-  return wall.together(`Added ${unit.label} over ${near.label}`, async () => {
+  return wall.together(`Added ${unit.label} over ${near.label}`, async (wall) => {
     const made = await filed(wall, unit);
     const tie = commandTie(wall, near.id);
     if (tie?.target) {
@@ -156,7 +156,7 @@ export const reorder = (wall, forest, parent, unit, next) =>
  */
 export function moveUnit(wall, forest, unit, { to, when = null, mistake = false, next, label = wall.nameOf(unit) || forest?.nodes.get(unit)?.label || 'a unit' }) {
   const other = to ? { id: to, label: wall.nameOf(to) || forest?.nodes.get(to)?.label || '' } : null;
-  return wall.together(other ? `Moved ${label} to ${other.label}` : `Took ${label} out of its command`, async () => {
+  return wall.together(other ? `Moved ${label} to ${other.label}` : `Took ${label} out of its command`, async (wall) => {
     const tie = commandTie(wall, unit);
     if (!mistake) await join(wall, { states: 'part-of', id: unit, other, when });
     else if (tie && other) await correct(wall, tie, other);
@@ -177,7 +177,7 @@ export function moveUnit(wall, forest, unit, { to, when = null, mistake = false,
 
 /** Put a unit of the case over another from a day on: it goes `to` the command that one had, and that one under it. */
 export function moveOver(wall, forest, unit, { by, to, when }) {
-  return wall.together(`Moved ${unit.label} over ${wall.nameOf(by)}`, async () => {
+  return wall.together(`Moved ${unit.label} over ${wall.nameOf(by)}`, async (wall) => {
     await moveUnit(wall, forest, unit.id, { to, when, label: unit.label });
     await join(wall, { states: 'part-of', id: by, other: unit, when });
   });
@@ -188,7 +188,7 @@ export function moveOver(wall, forest, unit, { by, to, when }) {
 /** Keep a proposal (`{ kind, id }`), with the unit it brought when that was only proposed too. */
 export function keepProposal(wall, { kind, id }, unit) {
   const entity = wall.entity(unit);
-  return wall.together(`Kept a proposal on ${entity?.label ?? 'a unit'}`, async () => {
+  return wall.together(`Kept a proposal on ${entity?.label ?? 'a unit'}`, async (wall) => {
     if (entity?.status === 'suggested') {
       await wall.act(`Kept ${entity.label}`, async (at) => {
         const put = (status) => api.patch(`${at.case}/entities/${unit}`, { status });
