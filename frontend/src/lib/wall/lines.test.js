@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { linesIn, textOf } from './lines.js';
+import { LINES, linesIn, textOf, whyNoList } from './lines.js';
 
 /** A list as its own indents: `label` under what it is under, two spaces a step. */
 const tree = (text, takes) => {
@@ -43,6 +43,16 @@ describe('a list read with its indents', () => {
 
   it('reads the same name twice under one line as one, and under two as two', () => {
     expect(tree('1st Battalion\n  A Company\n  A company\n  A Company:\n    1st Platoon')).toEqual(['1st Battalion', '  A Company', '    1st Platoon']);
+  });
+
+  it('says why a text is no list, its length first', () => {
+    const names = (count) => Array.from({ length: count }, (_, i) => `Unit ${i + 1}`).join('\n');
+    expect(linesIn(names(LINES))).toHaveLength(LINES);
+    expect(whyNoList(names(LINES))).toBe('');
+    expect(linesIn(names(LINES + 12))).toBe(null);
+    expect(whyNoList(names(LINES + 12))).toBe('A list has 200 names at most, this one has 212. Paste it in parts.');
+    expect(whyNoList('Ilona Marsh')).toBe('One name on each line, two at least.');
+    expect(whyNoList('Ilona Marsh\nShe was seen at the gate twice by the man who keeps it.')).toBe('“She was seen at the gate twice by the…” reads as a sentence, not as a name.');
   });
 
   it('is no list with one line, and leaves sentences whole', () => {

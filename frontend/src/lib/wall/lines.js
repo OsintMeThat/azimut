@@ -19,7 +19,8 @@ const COUNTED = /^(\d{1,3}(?:\.\d{1,3})*)(?:\.|\))\s+(?=\S)|^(\d{1,3}(?:\.\d{1,3
 const LETTERED = /^\(?(?:[a-z]|[ivx]{1,4})\)\s+(?=\S)/i;
 const TAB = 4;
 const STEP = 2;
-const LINES = 200;
+/** How many names a list holds at most: each of them is filed on its own. */
+export const LINES = 200;
 
 /** One line as `{ col, mark, steps, label, said }`: how far in it starts, what marks it, how many steps that mark goes down by itself. */
 function lineOf(raw) {
@@ -121,6 +122,23 @@ export function textOf(clipboard) {
   return /<li[\s>]/i.test(html) && html.length < 2_000_000 ? written(html) || plain : plain;
 }
 
+/** The lines of a text by name, `{ read }`, or `{ why }` it is no list. */
+function readLines(text) {
+  const all = String(text ?? '').split(/\r\n?|\n/).filter((raw) => raw.trim());
+  if (all.length < 2) return { why: 'One name on each line, two at least.' };
+  const read = all.map(lineOf).filter((line) => line.label);
+  if (read.length > LINES) return { why: `A list has ${LINES} names at most, this one has ${read.length.toLocaleString('en')}. Paste it in parts.` };
+  if (!counts(read)) for (const line of read) if (Number.isInteger(line.ordinal)) Object.assign(line, { mark: '', steps: 0, label: line.said });
+  for (const line of read) line.label = tidy(line.label);
+  const named = read.filter((line) => line.label);
+  if (named.length < 2) return { why: 'One name on each line, two at least.' };
+  const sentence = named.find((line) => isSentence(line.label))?.label;
+  if (sentence) return { why: `“${sentence.length > 40 ? `${sentence.slice(0, 38).trimEnd()}…` : sentence}” reads as a sentence, not as a name.` };
+  return { read: named, why: '' };
+}
+/** Why a text of several lines is no list, in words, or '' when it is one. */
+export const whyNoList = (text) => readLines(text).why;
+
 /**
  * A pasted list as `[{ label, type, attrs, under }]`, `under` the place in it of the line this one
  * stands under, or null; null when the text is no list (one line, or sentences).
@@ -129,12 +147,8 @@ export function textOf(clipboard) {
  * name twice under one line is one; under two lines it is two, as each battalion has its A Company.
  */
 export function linesIn(text, takes = null) {
-  const read = String(text ?? '').split(/\r\n?|\n/).filter((raw) => raw.trim()).map(lineOf).filter((line) => line.label);
-  if (read.length < 2 || read.length > LINES) return null;
-  if (!counts(read)) for (const line of read) if (Number.isInteger(line.ordinal)) Object.assign(line, { mark: '', steps: 0, label: line.said });
-  for (const line of read) line.label = tidy(line.label);
-  if (read.some((line) => !line.label || isSentence(line.label))) return null;
-
+  const { read, why } = readLines(text);
+  if (why) return null;
   const own = placed(read);
   const seen = new Map();
   const kept = [];

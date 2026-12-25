@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isUnknown } from './peopleFace.js';
-import { heldOf, matched, offers } from './peopleFind.js';
+import { heldOf, matched, offers, whyNone } from './peopleFind.js';
 
 const one = (id, label, type = 'person', attrs = {}) => ({ id, type, label, attrs });
 const ILEN = one('per_1', 'Ilen Vescar');
@@ -40,6 +40,23 @@ describe('what a typed name offers', () => {
     expect(row.lines.map(({ type, under }) => [type, under])).toEqual([['organization', null], ['person', 0], ['vehicle', null], ['phone', null], ['place', null]]);
     // a reading of forces alone takes them all as forces
     expect(offers({ query: 'Peter Vance\nQM 4471', takes: ['organization'] })[0].lines.map(({ type }) => type)).toEqual(['organization', 'organization']);
+  });
+
+  it('makes nobody of several lines that are no list, and says why', () => {
+    const letter = 'Dear Ilse,\nThe trucks left before the bridge was closed, and nobody saw them come back.';
+    expect(offers({ query: letter, takes: TAKES })).toEqual([]);
+    expect(offers({ query: letter, takes: TAKES, notes: true })).toEqual([{ key: 'note', kind: 'note', text: letter }]);
+    expect(whyNone(letter)).toContain('reads as a sentence, not as a name.');
+    const names = Array.from({ length: 212 }, (_, i) => `${i + 1}th Company`).join('\n');
+    expect(offers({ query: names, takes: TAKES })).toEqual([]);
+    expect(whyNone(names)).toBe('A list has 200 names at most, this one has 212. Paste it in parts.');
+    expect([whyNone('Ilse Corvane'), whyNone('Ilse Corvane\nHedda Corvane')]).toEqual(['', '']);
+  });
+
+  it('offers no note longer than a wall keeps', () => {
+    const long = 'word '.repeat(500);
+    expect(offers({ query: long, takes: TAKES, notes: true }).map((row) => row.kind)).toEqual(['new']);
+    expect(whyNone(long, { notes: true })).toBe('A note has 2,000 characters at most, this one would have 2,499.');
   });
 
   it('shows what the case holds before anything is typed', () => {

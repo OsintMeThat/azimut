@@ -16,7 +16,7 @@
   import { entityFor } from '../../../lib/wall/peopleCards.js';
   import { holdsKeys } from '../../../lib/wall/keys.js';
   import { textOf } from '../../../lib/wall/lines.js';
-  import { heldOf, offers } from '../../../lib/wall/peopleFind.js';
+  import { heldOf, offers, whyNone } from '../../../lib/wall/peopleFind.js';
   import Face from '../Face.svelte';
   import LinesRead from '../orbat/LinesRead.svelte';
 
@@ -58,6 +58,7 @@
   const shown = $derived(open || !floating);
   const rows = $derived(offers({ query, here: onWall, found, takes, notes: takes.includes('note') }));
   const now = $derived(Math.min(active, rows.length - 1));
+  const why = $derived(whyNone(query, { notes: takes.includes('note') }));
 
   const list = $derived(rows[0]?.kind === 'many' ? rows[0].lines : null);
   /** The names of a pasted list, which a field of one line would run together. */
@@ -197,7 +198,7 @@
     }
     event.preventDefault();
     // the first line keeps its indent: it says what the others are under
-    query = text.replace(/^(?:[^\S\n]*\n)+|\s+$/g, '').slice(0, 20000);
+    query = text.replace(/^(?:[^\S\n]*\n)+|\s+$/g, '');
     typed();
   }
 
@@ -209,13 +210,14 @@
   <div class="field" class:busy>
     <Icon name={floating ? 'search' : 'plus'} size={14} />
     <input bind:this={input} bind:value={() => (names ? `${names[0]} and ${names.length - 1} more` : query), (value) => (query = value)} readonly={Boolean(names)} {placeholder} aria-label={label} type="text" role="combobox" autocomplete="off" spellcheck="false"
-      maxlength="20000" aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}
+      aria-expanded={shown} aria-controls="{id}-list" aria-activedescendant={shown && now >= 0 ? `${id}-${now}` : undefined}
       onpointerdown={start} oninput={typed} onpaste={pasted} {onkeydown} />
     {#if floating && !query}<kbd>/</kbd>{/if}
   </div>
   {#if shown}
     <div class="offers" id="{id}-list" role="listbox" aria-label={label}>
       {#if floating && !query.trim()}<p class="hint" role="presentation">Type a name: a person, a unit, an account, a plate, coordinates…</p>{/if}
+      {#if why}<p class="hint" role="status">{why}</p>{/if}
       {#each rows as row, i (row.key)}
         {#if heads[i]}<div class="head" role="presentation">{heads[i]}</div>{/if}
         {#if row.kind === 'here' || row.kind === 'case'}
