@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, StrictInt
 
 from ...engine import entities as entity_engine
 from ...engine import links as link_engine
+from ...engine import statements as statement_engine
 from ...engine import timeline as timeline_engine
 from ...repository import EntityStatus
 from ...workspace import Case, CaseError
@@ -27,12 +28,18 @@ router = APIRouter(prefix="/api/cases", tags=["cases"])
 class NewSubjectIn(BaseModel):
     """A subject the entry line names for the first time, created with the Claim."""
 
-    slot: Literal["about", "at", "cites"]
+    slot: Literal["about", "joins", "at", "cites"]
     type: str = Field(min_length=1, max_length=40)
     label: str = Field(min_length=1, max_length=300)
 
 class TemporalClaimIn(BaseModel):
     statement: str = Field(min_length=1, max_length=300)
+    #: The tie this Claim dates between its subject and its other end, which is what
+    #: lets a day be read from it: `part-of`, `led-by`, `based-at`… `GET
+    #: /statement-types` lists them with what each one joins (`engine/statements.py`).
+    states: str | None = Field(default=None, max_length=40)
+    #: The new name, for a Claim that states `named`.
+    value: str | None = None
     when: str | None = None
     #: The IANA zone `when` was stated in: a day then spans that zone's day.
     when_zone: str | None = Field(default=None, max_length=64)
@@ -43,14 +50,21 @@ class TemporalClaimIn(BaseModel):
     count: StrictInt | None = None
     condition: Literal["intact", "damaged", "destroyed", "abandoned"] | None = None
     about: list[str] = Field(default_factory=list, max_length=200)
+    #: The other end of what the Claim states: a unit, a person, a model, an account. A
+    #: place is under `at`. One, or none when the answer is that there is none.
+    joins: list[str] = Field(default_factory=list, max_length=20)
     at: list[str] = Field(default_factory=list, max_length=50)
     cites: list[str] = Field(default_factory=list, max_length=200)
     #: Subjects named for the first time on this line. They are created in the same
     #: transaction as the Claim, so abandoning or failing the line leaves nothing.
     create: list[NewSubjectIn] = Field(default_factory=list, max_length=10)
+    #: `suggested` files a proposal the analyst keeps or drops: what a program states.
+    status: EntityStatus = "confirmed"
 
 class TemporalClaimPatch(BaseModel):
     statement: str | None = Field(default=None, min_length=1, max_length=300)
+    states: str | None = Field(default=None, max_length=40)
+    value: str | None = None
     when: str | None = None
     when_zone: str | None = Field(default=None, max_length=64)
     time_role: Literal["occurred", "observed", "valid"] | None = None
@@ -60,6 +74,7 @@ class TemporalClaimPatch(BaseModel):
     count: StrictInt | None = None
     condition: Literal["intact", "damaged", "destroyed", "abandoned"] | None = None
     about: list[str] | None = Field(default=None, max_length=200)
+    joins: list[str] | None = Field(default=None, max_length=20)
     at: list[str] | None = Field(default=None, max_length=50)
     cites: list[str] | None = Field(default=None, max_length=200)
     status: EntityStatus | None = None
@@ -325,7 +340,7 @@ def timeline_map(
     }
 
 _TEMPORAL_CLAIM_ATTRS = (
-    "when", "when_zone", "time_role", "confidence", "method", "verbatim", "count",
+    "states", "value", "when", "when_zone", "time_role", "confidence", "method", "verbatim", "count",
     "condition",
 )
 
@@ -335,7 +350,15 @@ def _without_orphan_zone(attrs: dict[str, Any]) -> dict[str, Any]:
     if not attrs.get("when"):
         attrs.pop("when_zone", None)
     return attrs
-_TEMPORAL_CONNECTORS = ("about", "at", "cites")
+
+
+def _without_orphan_name(attrs: dict[str, Any], given: set[str]) -> dict[str, Any]:
+    """A new name belongs to the Claim that says "is called", and leaves with it."""
+    if attrs.get("states") != "named" and "value" not in given:
+        attrs.pop("value", None)
+    return attrs
+
+_TEMPORAL_CONNECTORS = link_engine.CLAIM_CONNECTION_TYPES
 
 def _temporal_item(case: Case, claim_id: str) -> dict[str, Any]:
     """The row this Claim owns, wherever the entity scope puts it.
@@ -385,6 +408,18 @@ def _check_claim_connectors(
             except CaseError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+def _named_ends(
+    case: Case, connectors: dict[str, list[str]]
+) -> dict[str, list[dict[str, Any]]]:
+    """The entities a request names for each end a tie reads (`statements.check`)."""
+    return {
+        key: [
+            entity for entity_id in dict.fromkeys(connectors[key])
+            if (entity := case.get_entity(entity_id)) is not None
+        ]
+        for key in ("about", "joins", "at") if key in connectors
+    }
+
 @router.get("/{case_id}/timeline/claims/{claim_id}")
 def read_temporal_claim(case_id: str, claim_id: str) -> dict[str, Any]:
     """Where one Claim sits on the Timeline: its own row, dated, undated or off the
@@ -417,17 +452,21 @@ def create_temporal_claim(case_id: str, body: TemporalClaimIn) -> dict[str, Any]
         # refuses rolls the new subjects back with it.
         with case.batch():
             for entry, label in new_subjects:
-                entity = case.add_entity(entry.type, label, {}, by="user")
+                entity = case.add_entity(entry.type, label, {}, by="user", status=body.status)
                 connectors[entry.slot].append(entity["id"])
                 created.append({"id": entity["id"], "type": entry.type,
                                 "label": label, "slot": entry.slot})
             _check_claim_connectors(case, {"type": "claim"}, connectors)
+            statement_engine.check_claim(
+                case, attrs, _named_ends(case, connectors), status=body.status
+            )
             saved = case.save_temporal_claim(
                 entity_id=None,
                 label=statement,
                 attrs=attrs,
                 connectors=connectors,
                 by="user",
+                status=body.status,
             )
     except CaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -475,6 +514,7 @@ def update_temporal_claim(
         if key in body.model_fields_set:
             attrs[key] = getattr(body, key)
     _without_orphan_zone(attrs)
+    _without_orphan_name(attrs, body.model_fields_set)
     _check_attrs("claim", attrs, current=current.get("attrs") or {})
     connector_keys = set(_TEMPORAL_CONNECTORS) & body.model_fields_set
     connectors = (
@@ -484,15 +524,29 @@ def update_temporal_claim(
     )
     if connectors is not None:
         _check_claim_connectors(case, current, connectors)
+    before = str(current["provenance"]["status"])
+    status: EntityStatus = body.status or ("suggested" if before == "suggested" else "confirmed")
     try:
-        saved = case.save_temporal_claim(
-            entity_id=claim_id,
-            label=statement,
-            attrs=attrs,
-            connectors=connectors,
-            by="user",
-            status=body.status or current["provenance"]["status"],
-        )
+        # What it states is judged whole, as it will stand: a field changed alone is
+        # read beside the ends the Claim already has.
+        ends = {**statement_engine.ends_of(case, claim_id), **_named_ends(case, connectors or {})}
+        statement_engine.check_claim(case, attrs, ends, claim_id=claim_id, status=status)
+        with case.batch():
+            saved = case.save_temporal_claim(
+                entity_id=claim_id,
+                label=statement,
+                attrs=attrs,
+                connectors=connectors,
+                by="user",
+                status=status,
+            )
+            if status == "confirmed" and before == "suggested":
+                # Kept, and with it the edges and the proposed subjects it names.
+                link_engine.confirm_incident_relations(case, claim_id)
+                saved["links"] = [
+                    link for link in case.links_of(claim_id)
+                    if link["from"] == claim_id and link["type"] in _TEMPORAL_CONNECTORS
+                ]
     except CaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {**saved, "temporal": _temporal_item(case, claim_id)}
