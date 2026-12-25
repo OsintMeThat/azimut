@@ -2,9 +2,10 @@
   /**
    * What the wall does not know, behind one button: each line opens the card it is about.
    *
-   * The button counts only what somebody has to settle (`GAP_KINDS`). What nobody knows yet is in the list, folded by kind, and never counted on it: a wall
-   * full of that may be a good one. `lib/wall/gaps.js` finds them at the day the wall rests on:
-   * they wait while a hand is moving through the days.
+   * The button counts only what somebody has to settle (`GAP_KINDS`). What nobody knows yet is in
+   * the list, folded by kind, and never counted on it: a wall full of that may be a good one.
+   * `lib/wall/gaps.js` finds them at the day the wall rests on: they wait while a hand is moving
+   * through the days.
    */
   import FloatingMenu from '../../../components/FloatingMenu.svelte';
   import Icon from '../../../components/Icon.svelte';
