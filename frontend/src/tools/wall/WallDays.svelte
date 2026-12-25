@@ -4,14 +4,17 @@
    *
    * Dragged, played, typed or stepped from one change to the next, it moves the three readings
    * alike. Nothing is written while the hand is on it (`peekDay`); the day it is left on is the
-   * wall's own, and its right end is today. A wall with nothing dated has no bar.
+   * wall's own, and its right end is today. A month or a year typed is read on its last day, and
+   * says so. Tinted while the day is another than today: what was true then is never taken for
+   * now. A reading with nothing dated has no bar, and no foot either once it is read today.
    */
   import { onDestroy, untrack } from 'svelte';
   import DateField from '../../components/DateField.svelte';
   import FloatingMenu from '../../components/FloatingMenu.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { dayText, many } from '../../lib/wall/cardFacts.js';
-  import { dayOf, isoOf, today } from '../../lib/wall/day.js';
+  import { dayText, isCoarse, many, spanOf as periodOf } from '../../lib/wall/cardFacts.js';
+  import { isoOf, today } from '../../lib/wall/day.js';
+  import { formatTemporalValue } from '../../lib/timeline.js';
   import { around, changesOf, marksOf, spanOf, stepsOf, ticksOf } from '../../lib/wall/days.js';
 
   let { wall } = $props();
@@ -53,10 +56,25 @@
   const dayAt = (x) => (span ? Math.round(span.from + (Math.max(0, Math.min(width, x)) / width) * (span.to - span.from)) : now);
   const go = (value) => {
     stop();
+    asked = null;
     wall.setDay(value === null || (span && value >= span.to) || value === now ? null : value);
   };
-  /** Another day read on the way there, its cards walked to their places. */
-  const typed = (text) => { if (text && dayOf(text) !== null) go(dayOf(text)); else if (!text) go(null); };
+  /** What was typed and the day it was read as, so that "2016" stays "2016" in the field. */
+  let asked = $state.raw(null);
+  function typed(raw) {
+    if (!raw) return go(null);
+    const [first, last] = periodOf(raw);
+    stop();
+    const then = first <= now && now <= last ? null : last;
+    asked = { raw, day: then ?? now, wall: wall.state.name };
+    wall.setDay(then);
+  }
+  const kept = $derived(asked && asked.day === day && asked.wall === wall.state.name ? asked.raw : null);
+  const reading = $derived.by(() => {
+    if (onToday) return 'Today';
+    if (kept && isCoarse(kept)) return `At the end of ${formatTemporalValue(kept).label}`;
+    return `${here.length ? many(here.length, 'change') : 'No change'} that day`;
+  });
 
   let track = $state();
   let dragging = $state(false);
@@ -186,16 +204,18 @@
   }
 </script>
 
-{#if span}
-  <section class="days" aria-label="Days" data-guide="wall.days">
+{#if span || !onToday}
+  <section class="days" class:then={!onToday} aria-label="Days" data-guide="wall.days">
+    {#if span}
     <button type="button" class="play" title={playing ? 'Pause' : 'Play the days'} aria-label={playing ? 'Pause' : 'Play the days'} onclick={() => (playing ? pause() : play())}><Icon name={playing ? 'pause' : 'play'} size={16} /></button>
     <div class="steps">
       <button type="button" title="The change before" aria-label="The change before" disabled={beside.before === null} onclick={() => go(beside.before)}><Icon name="chevronLeft" size={16} /></button>
       <button type="button" title="The change after" aria-label="The change after" disabled={beside.after === null} onclick={() => go(beside.after)}><Icon name="chevronRight" size={16} /></button>
     </div>
+    {/if}
     <div class="when">
-      <DateField value={isoOf(day)} day calendar reading={false} label="Day the wall is read at" onchange={typed} />
-      <small>{onToday ? 'Today' : `${here.length ? many(here.length, 'change') : 'No change'} that day`}</small>
+      <DateField value={kept ?? isoOf(day)} day="period" calendar reading={false} label="Day the wall is read at" onchange={typed} />
+      <small>{reading}</small>
     </div>
     <div class="middle">
       <p class="said" aria-live={playing || dragging ? 'off' : 'polite'}>
@@ -205,9 +225,10 @@
         {:else if before}
           <button type="button" class="told last" title="Go to that day" onclick={() => go(before.day)}><span>{before.on}</span><bdi>{before.text}</bdi></button>
         {:else}
-          <span class="none">Nothing dated before {changes[0].on}</span>
+          <span class="none">{span ? `Nothing dated before ${changes[0].on}` : 'Nothing dated here'}</span>
         {/if}
       </p>
+      {#if span}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="track" class:dragging bind:this={track} bind:clientWidth={width} onpointerdown={drag}>
         <span class="rail"><i style:width="{at(day)}px"></i></span>
@@ -219,8 +240,9 @@
         <span class="handle" role="slider" tabindex="0" style:left="{at(day)}px" aria-label="Day" aria-valuemin={span.from} aria-valuemax={span.to} aria-valuenow={Math.min(span.to, Math.max(span.from, day))}
           aria-valuetext={[onToday ? 'Today' : dayText(day), ...here.map((change) => change.text)].join('. ')} onkeydown={key}></span>
       </div>
+      {/if}
     </div>
-    <button type="button" class="today" disabled={onToday} onclick={() => go(null)}>Today</button>
+    <button type="button" class="back" class:idle={onToday} disabled={onToday} onclick={() => go(null)}>Back to today</button>
   </section>
 {/if}
 
@@ -241,6 +263,11 @@
     border-top: 1px solid var(--border);
     background: var(--bg-1);
   }
+  .days.then {
+    border-top-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
+  }
+  .then small { color: var(--text-1); font-weight: 550; }
   .play {
     display: grid;
     flex: none;
@@ -259,9 +286,11 @@
     flex: none;
     align-content: center;
     gap: 3px;
-    width: 148px;
+    width: 160px;
     padding: 0 8px;
   }
+  /* what it could not read is said in the place of what it reads */
+  .when:has(:global(input[aria-invalid='true'])) small { display: none; }
   small { padding-left: 2px; color: var(--text-2); font-size: var(--fs-xs); }
   .middle { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 0 10px 0 8px; }
   .said {
@@ -368,16 +397,24 @@
   }
   .handle:focus-visible::after { box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 4px var(--accent); }
   .steps { display: flex; flex: none; align-items: center; }
-  .steps button,
-  .today { display: grid; place-items: center; height: 30px; border-radius: var(--r-md); color: var(--text-2); cursor: pointer; }
-  .steps button { width: 28px; }
-  .today { flex: none; margin: auto 0; padding: 0 10px; font-size: var(--fs-sm); }
-  .steps button:hover:not(:disabled),
-  .today:hover:not(:disabled) { background: var(--bg-3); color: var(--text-1); }
-  .steps button:disabled,
-  .today:disabled { color: var(--text-3); opacity: 0.55; cursor: default; }
-  @media (max-width: 820px) {
-    .when { width: 126px; }
-    .today { display: none; }
+  .steps button { display: grid; place-items: center; width: 28px; height: 30px; border-radius: var(--r-md); color: var(--text-2); cursor: pointer; }
+  .steps button:hover:not(:disabled) { background: var(--bg-3); color: var(--text-1); }
+  .steps button:disabled { color: var(--text-3); opacity: 0.55; cursor: default; }
+  .back {
+    flex: none;
+    height: 30px;
+    margin: auto 0;
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-1));
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
   }
+  .back:hover { background: color-mix(in srgb, var(--accent) 30%, var(--bg-1)); }
+  /* its place is kept: the track never changes width under the hand that leaves today */
+  .back.idle { visibility: hidden; }
 </style>
