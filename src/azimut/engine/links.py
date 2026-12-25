@@ -1474,9 +1474,14 @@ def _ends_a_tie(link: dict[str, Any], claim: dict[str, Any]) -> bool:
     states = (claim.get("attrs") or {}).get("states")
     if not states:
         return False
-    # `at` is an end only of the tie that has a place for one; anywhere else it says
+    if link["type"] != AT:
+        return True
+    from . import statements  # the registry is written with this module's verbs
+
+    # `at` is an end only of the ties that have a place for one; anywhere else it says
     # where the statement was seen to be true.
-    return link["type"] != AT or states == BASED_AT
+    spec = statements.statement_type(str(states))
+    return spec is not None and spec.target == AT
 
 
 def plan_delete_many(

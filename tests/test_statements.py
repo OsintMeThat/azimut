@@ -606,6 +606,39 @@ def test_a_statement_goes_with_either_of_the_two_things_it_ties(client, wall):
     assert ("joins", wall["b41"]) in wall.ends(moved) and ("about", wall["bn3"]) in wall.ends(moved)
 
 
+def test_a_sighting_goes_with_the_place_it_was_made_at(client, wall):
+    """The place is one of its two ends. Left behind without it, the claim could neither be
+    read nor edited: every later change was refused for want of a place."""
+    seen = wall.said(states="seen-at", about=[wall["lorry"]], at=[wall["sarne"]], when="2026-03-14")["entity"]["id"]
+    impact = _impact(client, wall, wall["sarne"])
+    assert {row["id"] for row in impact["cascade"]} == {seen}
+
+    group = _delete(client, wall, wall["sarne"])
+    assert wall.case.get_entity(seen) is None
+    assert _restore(client, wall, group).status_code == 200
+    assert wall.ends(seen) == {("about", wall["lorry"]), ("at", wall["sarne"])}
+    assert wall.change(seen, confidence="probable").status_code == 200
+
+
+@pytest.mark.parametrize("entry", statements.STATEMENT_TYPES, ids=lambda entry: entry.states)
+def test_deleting_an_end_never_leaves_a_statement_the_server_would_refuse(client, wall, entry):
+    """Whichever tie it is, and whichever end goes: no claim is left that cannot be edited."""
+    about = next(key for key in ("b41", "radko", "lorry") if wall.case.get_entity(wall[key])["type"] in entry.about)
+    target = next((key for key in ("sarne", "oren", "b12", "ifv", "lorry") if key != about and entry.target != "value"
+                   and wall.case.get_entity(wall[key])["type"] in entry.to), None)
+    said = {"value": "New name"} if target is None else {entry.target: [wall[target]]}
+    aside = {} if entry.target == "at" else {"at": [wall["sarne"]]}
+    claims = []
+    for gone in (key for key in (target, about, "sarne") if key):
+        claim = wall.said(statement="Said of them", states=entry.states, about=[wall[about]], when="2026-03-14", **said, **aside)
+        claims.append(claim["entity"]["id"])
+        group = _delete(client, wall, wall[gone])
+        for left in claims:
+            if wall.case.get_entity(left) is not None:
+                assert wall.change(left, confidence="probable").status_code == 200, (entry.states, gone)
+        assert _restore(client, wall, group).status_code == 200
+
+
 def test_a_statement_comes_back_whole_or_as_an_ordinary_claim(client, wall):
     claim = wall.said(states="part-of", about=[wall["bn3"]], joins=[wall["b41"]], when="2026-03-14")["entity"]["id"]
     nobody = wall.said(states="led-by", about=[wall["bn3"]])["entity"]["id"]
