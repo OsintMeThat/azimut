@@ -41,6 +41,8 @@ const { default: WallDays } = await import('./WallDays.svelte');
 let apps = [];
 let wall;
 let canvas;
+/** For what a slow machine takes longer to answer. */
+const WAIT = { timeout: 3000, interval: 10 };
 async function settle() {
   for (let i = 0; i < 8; i += 1) {
     await new Promise((done) => setTimeout(done));
@@ -333,10 +335,8 @@ describe('the order of battle', () => {
     await settle();
     enter('Kolm Guard');
     enter('Tarsk Corps');
-    await later(80);
-    await settle();
-    expect(labels()).toEqual(['Kolm Guard', 'Tarsk Corps']);
-    expect(document.querySelector('.float-menu')).toBe(null);
+    await vi.waitFor(() => expect(labels()).toEqual(['Kolm Guard', 'Tarsk Corps']), WAIT);
+    await vi.waitFor(() => expect(document.querySelector('.float-menu')).toBe(null), WAIT);
     await unmount(apps.pop());
 
     const sample = army();
@@ -344,14 +344,13 @@ describe('the order of battle', () => {
     await show(sample, [Orbat], emptySpec('orbat'));
     enter('First Army');
     type(document.querySelector('.start input'), 'Second');
-    await later(60);
-    await settle();
     // the first one is drawn, and the field still holds what is typed
-    expect(wall.state.spec.orbat.roots).toHaveLength(1);
+    await vi.waitFor(() => expect(wall.state.spec.orbat.roots).toHaveLength(1), WAIT);
+    await settle();
     expect(document.querySelector('.start input').value).toBe('Second');
     expect(document.querySelector('.start h2')).toBe(null);
     enter('Second Army');
-    await later(60);
+    await vi.waitFor(() => expect(wall.state.spec.orbat.roots).toHaveLength(2), WAIT);
     await settle();
     expect(labels()).toEqual(['First Army', 'Second Army']);
     // it goes as soon as the hand is elsewhere
@@ -367,11 +366,9 @@ describe('the order of battle', () => {
     [...document.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Add a force').click();
     await settle();
     enter('Orsenian Army');
-    await later(60);
-    await settle();
+    await vi.waitFor(() => expect(document.querySelector('.float-menu')).toBe(null), WAIT);
     expect(labels()).toEqual([]);
     expect(wall.state.spec.orbat.roots).toEqual(['army']);
-    expect(document.querySelector('.float-menu')).toBe(null);
   });
 
   it('says why a pasted text is no list, instead of running its lines together', async () => {

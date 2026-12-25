@@ -28,6 +28,8 @@ const waiting = (answer) => {
   return { open, answer: async (body) => { await gate; return typeof answer === 'function' ? answer(body) : answer; } };
 };
 const breath = () => new Promise((done) => setTimeout(done));
+/** What was asked to leave the case, one by one or several in one go. */
+const trashed = () => calls.flatMap(([how, path, body]) => (how === 'del' && path.startsWith('/entities/') ? [path.replace('/entities/', '')] : how === 'post' && path === '/entities/delete' ? body.ids : []));
 const sent = (method, start) => calls.filter(([how, path]) => how === method && path.startsWith(start));
 
 async function opened() {
@@ -304,7 +306,6 @@ describe('what is done by hand while an act of several steps runs', () => {
     return { open, done };
   }
   const labels = (list) => list.map((one) => one.label);
-  const deleted = () => sent('del', '/entities').map(([, path]) => path.replace('/entities/', ''));
   const cards = (wall) => Object.keys(wall.state.spec.people.cards);
   const move = (wall, x) => wall.edit('Moved a card', (spec) => { spec.people.cards.radko = { x, y: 0 }; });
 
@@ -318,11 +319,11 @@ describe('what is done by hand while an act of several steps runs', () => {
     await act.done;
     expect(labels(wall.state.undos)).toEqual(['Moved a card', 'Moved a card', 'Added By hand', 'Added 2 cards']);
     await wall.undo();
-    expect(deleted()).toEqual(['Two', 'One']);
+    expect(trashed()).toEqual(['Two', 'One']);
     expect(wall.state.spec.people.cards).toEqual({ radko: { x: 900, y: 0 } });
     await wall.undo();
     await wall.undo();
-    expect([deleted().at(-1), wall.state.spec.people.cards.radko.x]).toEqual(['By hand', 0]);
+    expect([trashed().at(-1), wall.state.spec.people.cards.radko.x]).toEqual(['By hand', 0]);
     for (let i = 0; i < 3; i += 1) await wall.redo();
     expect(labels(wall.state.undos)).toEqual(['Moved a card', 'Moved a card', 'Added By hand', 'Added 2 cards']);
     expect([cards(wall), wall.state.spec.people.cards.radko.x]).toEqual([['radko', 'One', 'Two'], 900]);
@@ -339,9 +340,9 @@ describe('what is done by hand while an act of several steps runs', () => {
     await long.done;
     expect(labels(wall.state.undos)).toEqual(['Added 2 more', 'Added 2 cards']);
     await wall.undo();
-    expect([deleted(), cards(wall)]).toEqual([['Two', 'One'], ['Three', 'Four']]);
+    expect([trashed(), cards(wall)]).toEqual([['Two', 'One'], ['Three', 'Four']]);
     await wall.undo();
-    expect([deleted(), cards(wall)]).toEqual([['Two', 'One', 'Four', 'Three'], []]);
+    expect([trashed(), cards(wall)]).toEqual([['Two', 'One', 'Four', 'Three'], []]);
   });
 
   it('is taken back at once, and the act once it is done, whole', async () => {
@@ -353,17 +354,17 @@ describe('what is done by hand while an act of several steps runs', () => {
     await move(wall, 900);
     expect(wall.undoLabel).toBe('Moved a card');
     await wall.undo();
-    expect([wall.state.spec.people.cards.radko.x, deleted()]).toEqual([0, []]);
+    expect([wall.state.spec.people.cards.radko.x, trashed()]).toEqual([0, []]);
     // what was undone meanwhile can be done again, during the act and after it
     await wall.redo();
     await wall.undo();
     const undone = wall.undo();
     await breath();
-    expect(deleted()).toEqual([]);
+    expect(trashed()).toEqual([]);
     act.open();
     await act.done;
     await undone;
-    expect([deleted(), cards(wall), labels(wall.state.undos)]).toEqual([['Two', 'One'], ['radko'], ['Moved a card']]);
+    expect([trashed(), cards(wall), labels(wall.state.undos)]).toEqual([['Two', 'One'], ['radko'], ['Moved a card']]);
     expect(labels(wall.state.redos)).toEqual(['Moved a card', 'Added 2 cards']);
   });
 
@@ -459,7 +460,7 @@ describe('leaving a wall', () => {
     calls.length = 0;
     await undo.onClick();
     await undo.onClick();
-    expect(calls.filter(([how]) => how === 'del').map(([, path]) => path)).toEqual(['/entities/Two', '/entities/One']);
+    expect(trashed()).toEqual(['Two', 'One']);
     expect(wall.state.spec.people.cards).toEqual({});
   });
 
@@ -585,6 +586,95 @@ describe('an undo that fails', () => {
     await wall.redo();
     expect(sent('del', '/entities').map(([, path]) => path)).toEqual(['/entities/ilen']);
     expect([wall.canUndo, wall.canRedo]).toEqual([true, false]);
+  });
+
+  describe('of a list', () => {
+    /** Three people under the army, each with a card, then a tie between two who were there. */
+    async function listed(wall) {
+      let made = 0;
+      answers['post /api/cases/c1/entities'] = (body) => ({ id: `n${(made += 1)}`, ...body });
+      answers['post /api/cases/c1/links'] = () => ({ id: `l${made}` });
+      answers['post /api/cases/c1/entities/delete'] = { trash: 'lot' };
+      await wall.together('Added 3 people', async (wall) => {
+        for (const label of ['A', 'B', 'C']) {
+          const { id } = await wall.addEntity({ type: 'person', label });
+          await wall.tie({ type: 'leads', from: id, to: 'army' });
+          await wall.edit('Added a card', (spec) => { spec.people.cards[id] = { x: made, y: 0 }; });
+        }
+      });
+      calls.length = 0;
+    }
+
+    it('is one deletion, its ties and its cards with it, and one way back', async () => {
+      const wall = await opened();
+      await listed(wall);
+      for (let turn = 0; turn < 2; turn += 1) {
+        calls.length = 0;
+        await wall.undo();
+        expect(sent('post', '/entities')).toEqual([['post', '/entities/delete', { ids: ['n3', 'n2', 'n1'] }]]);
+        expect(sent('del', '')).toEqual([]);
+        expect(wall.state.spec.people.cards).toEqual({});
+        calls.length = 0;
+        await wall.redo();
+        expect(calls.filter(([how]) => how === 'restore')).toEqual([['restore', 'lot']]);
+        expect([sent('post', '/entities'), sent('post', '/links')]).toEqual([[], []]);
+        expect(Object.keys(wall.state.spec.people.cards)).toEqual(['n1', 'n2', 'n3']);
+      }
+    });
+
+    it('goes one by one when one of them is gone already, and says which could not', async () => {
+      const wall = await opened();
+      await listed(wall);
+      answers['post /api/cases/c1/entities/delete'] = refuse(404, 'n2 not found');
+      answers['del /api/cases/c1/entities/n2'] = refuse(404, 'n2 not found');
+      await wall.undo();
+      expect(sent('del', '/entities').map(([, path]) => path)).toEqual(['/entities/n3', '/entities/n2', '/entities/n1']);
+      expect(wall.state.spec.people.cards).toEqual({});
+      expect(toast.mock.calls.at(-1)[0]).toBe('n2 not found The rest of “Added 3 people” was undone.');
+    });
+
+    it('waits whole for another try when the server was away', async () => {
+      const wall = await opened();
+      await listed(wall);
+      answers['post /api/cases/c1/entities/delete'] = refuse(0, 'Azimut is not running');
+      await wall.undo();
+      expect([wall.canUndo, Object.keys(wall.state.spec.people.cards).length]).toEqual([true, 3]);
+      answers['post /api/cases/c1/entities/delete'] = { trash: 'lot' };
+      await wall.undo();
+      expect([wall.canUndo, wall.canRedo, wall.state.spec.people.cards]).toEqual([false, true, {}]);
+    });
+
+    it('takes back by itself a tie between two who stay', async () => {
+      const wall = await opened();
+      answers['post /api/cases/c1/entities/delete'] = { trash: 'lot' };
+      await wall.together('Added', async (wall) => {
+        await wall.tie({ type: 'leads', from: 'radko', to: 'army' });
+        for (const label of ['A', 'B']) {
+          answers['post /api/cases/c1/entities'] = { id: label, label };
+          await wall.addEntity({ type: 'person', label });
+        }
+      });
+      calls.length = 0;
+      await wall.undo();
+      expect(trashed().sort()).toEqual(['A', 'B']);
+      expect(sent('del', '/links')).toHaveLength(1);
+    });
+  });
+
+  it('deletes several cards in one go, and brings back what went when the rest was refused', async () => {
+    const wall = await opened();
+    const ids = Array.from({ length: 250 }, (_, i) => `p${i}`);
+    let turn = 0;
+    answers['post /api/cases/c1/entities/delete'] = () => ({ trash: `lot${(turn += 1)}` });
+    await wall.drop(ids, 'Deleted 250 cards');
+    expect(sent('post', '/entities/delete').map(([, , body]) => body.ids.length)).toEqual([200, 50]);
+    calls.length = 0;
+    await wall.undo();
+    expect(calls.filter(([how]) => how === 'restore')).toEqual([['restore', 'lot1'], ['restore', 'lot2']]);
+    answers['post /api/cases/c1/entities/delete'] = () => { if (turn >= 3) refuse(404, 'gone')(); return { trash: `lot${(turn += 1)}` }; };
+    calls.length = 0;
+    await expect(wall.drop(ids, 'Deleted 250 cards')).rejects.toThrow('gone');
+    expect(calls.filter(([how]) => how === 'restore')).toEqual([['restore', 'lot3']]);
   });
 
   it('leaves the steps before it within reach when the case refuses it for good, and says so', async () => {

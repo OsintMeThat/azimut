@@ -43,6 +43,8 @@ const EMPTY = new Read({ entities: {}, links: [], statements: [], sources: {}, o
 const plain = (value) => structuredClone($state.snapshot(value));
 /** How far Undo goes back. */
 const KEPT = 100;
+/** The most the case deletes in one go (`EntityDeleteIn`). */
+const LOT = 200;
 /** How often a save is joined with another's before saying it cannot. */
 const JOINS = 4;
 const HELD = 'The wall could not be saved, so it stays open.';
@@ -536,6 +538,23 @@ export function createWall() {
   /** The steps of one act as one entry. A way that failed halfway is taken up where it stopped. */
   function asOne(label, steps, at) {
     let holding = steps.length;
+    /** By step, the lot it was deleted in: `{ group, back }`, brought back whole by the first of them. */
+    const lots = [];
+    /**
+     * The last steps still done that are one deletion: what they added, the ties that go with it,
+     * and the cards, which are the wall's own. One by one, 190 names take half a minute.
+     */
+    function lotOf() {
+      const ids = new Set();
+      const ties = [];
+      let from = holding;
+      while (from && ids.size < LOT && (steps[from - 1].adds || steps[from - 1].ties || steps[from - 1].after)) {
+        from -= 1;
+        if (steps[from].adds) ids.add(steps[from].adds);
+        if (steps[from].ties) ties.push(steps[from].ties);
+      }
+      return ids.size > 1 && ties.every((ends) => ends.some((id) => ids.has(id))) ? { from, ids: [...ids] } : null;
+    }
     const walk = (go) => async () => {
       try {
         await go();
@@ -550,7 +569,28 @@ export function createWall() {
       partly: () => holding > 0,
       undo: walk(async () => {
         let refused = null;
+        let apart = false;
         while (holding) {
+          const lot = apart ? null : lotOf();
+          if (lot) {
+            let group;
+            try {
+              group = (await api.post(`${at.case}/entities/delete`, { ids: lot.ids }))?.trash;
+            } catch (e) {
+              if (!refusal(e)) throw e;
+              // one of them is gone already: the rest goes one by one
+              apart = true;
+              continue;
+            }
+            const shared = { group, back: false };
+            while (holding > lot.from) {
+              const step = steps[holding - 1];
+              if (step.after) await step.undo();
+              else lots[holding - 1] = shared;
+              holding -= 1;
+            }
+            continue;
+          }
           // what the case will not take back holds up nothing of the rest
           await steps[holding - 1].undo().catch((e) => { if (!refusal(e)) throw e; refused ??= e; });
           holding -= 1;
@@ -559,7 +599,13 @@ export function createWall() {
       }),
       redo: walk(async () => {
         while (holding < steps.length) {
-          await steps[holding].redo();
+          const lot = lots[holding];
+          if (!lot) await steps[holding].redo();
+          else if (!lot.back) {
+            await restoreGroup(at.id, lot.group);
+            lot.back = true;
+          }
+          lots[holding] = null;
           holding += 1;
         }
       }),
@@ -721,8 +767,9 @@ export function createWall() {
 
   /**
    * Run one act on the case, read the scene again, and remember how to take it back. `go`
-   * answers `{ value, undo, redo }`, the value alone when the case held all of it already; several
-   * acts made one go through `together`.
+   * answers `{ value, undo, redo }`, the value alone when the case held all of it already; `adds`
+   * is the entity it filed, `ties` the two ends of the tie it filed, for `asOne` to delete many in
+   * one go. Several acts made one go through `together`.
    */
   function act(label, go) {
     const own = owner();
@@ -741,7 +788,7 @@ export function createWall() {
       if (still(at)) {
         // the act it is a step of reads the scene once, when it ends
         const part = own && !own.over;
-        if (done.undo) did(part ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') }, own, own ? null : flight);
+        if (done.undo) did(part ? { label, undo: done.undo, redo: done.redo, adds: done.adds, ties: done.ties } : { label, undo: turned('undo'), redo: turned('redo') }, own, own ? null : flight);
         if (!part) await settle();
       } else reloadCaseSoon();
       return done.value;
@@ -762,12 +809,20 @@ export function createWall() {
   const renamed = new Map();
   const nowId = (id) => { let held = id; while (renamed.has(held)) held = renamed.get(held); return held; };
 
-  /** Delete an entity of the case, and how to bring that very one back. */
+  /** Delete an entity of the case, or several in one go, and how to bring those very ones back. */
   function gone(at, id) {
-    let group = null;
+    const ids = [id].flat();
+    let groups = [];
+    const back = async () => { for (const group of groups) if (group) await restoreGroup(at.id, group); };
     return {
-      go: async () => { group = (await api.del(`${at.case}/entities/${id}`))?.trash ?? null; },
-      back: async () => { if (group) await restoreGroup(at.id, group); },
+      back,
+      go: async () => {
+        groups = [];
+        if (ids.length === 1) return void groups.push((await api.del(`${at.case}/entities/${ids[0]}`))?.trash);
+        await orNothing(async () => {
+          for (let i = 0; i < ids.length; i += LOT) groups.push((await api.post(`${at.case}/entities/delete`, { ids: ids.slice(i, i + LOT) }))?.trash);
+        }, back);
+      },
     };
   }
 
@@ -776,7 +831,7 @@ export function createWall() {
     return act(`Added ${label}`, async (at) => {
       const entity = await api.post(`${at.case}/entities`, { type, label, attrs });
       const trip = gone(at, entity.id);
-      return { value: entity, undo: trip.go, redo: trip.back };
+      return { value: entity, undo: trip.go, redo: trip.back, adds: entity.id };
     });
   }
 
@@ -825,6 +880,7 @@ export function createWall() {
       const was = held.find((one) => one.id === filed.id);
       if (!was) return {
         value: filed,
+        ties: [link.from, link.to],
         undo: () => api.del(`${at.case}/links/${nowId(filed.id)}`),
         redo: async () => { const last = nowId(filed.id); renamed.set(last, (await fileLink(at, link)).id); },
       };
@@ -937,7 +993,7 @@ export function createWall() {
       await orNothing(async () => {
         for (const id of contradicts) await fileLink(at, { type: 'contradicts', from: entity.id, to: id });
       }, trip.go);
-      return { value: entity, undo: trip.go, redo: trip.back };
+      return { value: entity, undo: trip.go, redo: trip.back, adds: entity.id };
     });
   }
 
@@ -979,7 +1035,7 @@ export function createWall() {
     }));
   }
 
-  /** Delete an entity or a statement from the case, to its Trash. */
+  /** Delete an entity or a statement from the case, to its Trash; `id` may be several, gone in one go. */
   function drop(id, label = 'Deleted') {
     return act(label, async (at) => {
       const trip = gone(at, id);

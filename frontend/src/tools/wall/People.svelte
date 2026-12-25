@@ -734,7 +734,7 @@
     deleting = { ...deleting, busy: true };
     await doing(async () => {
       clear();
-      await wall.together(`Deleted ${name}`, async (wall) => { for (const id of ids) await wall.drop(id, `Deleted ${nameOf(id)}`); });
+      await wall.drop(ids, `Deleted ${name}`);
       toast(ids.length > 1 ? `Deleted ${name}. Undo brings them back.` : `Deleted “${name}”. Undo brings it back.`, 'info');
     });
     deleting = null;

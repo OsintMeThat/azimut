@@ -64,7 +64,9 @@ describe('a list of units', () => {
     expect(wall.state.undos).toHaveLength(1);
     expect(wall.undoLabel).toBe('Added 6 units');
     await wall.undo();
-    expect(calls.filter(([method, path]) => method === 'del' && path.startsWith('/entities/'))).toHaveLength(6);
+    // in one go, the ties leaving with the units
+    expect(wrote('/entities/delete')).toEqual([{ ids: [...ids].reverse() }]);
+    expect(calls.filter(([method]) => method === 'del')).toEqual([]);
     expect(wall.state.spec.orbat).toMatchObject({ roots: ['army', 'b7'], loose: [] });
   });
 

@@ -95,6 +95,10 @@ beforeEach(() => {
 afterEach(async () => {
   if (app) await unmount(app);
   app = null;
+  // at rest, so that its last save is not counted in the next test
+  held.gate = held.down = null;
+  await wall?.leave({ anyway: true });
+  wall = null;
   document.body.innerHTML = '';
   vi.restoreAllMocks();
 });
