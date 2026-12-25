@@ -5,6 +5,7 @@
 import { api } from '../api.js';
 import { readingOffer } from '../notes/readingFigure.js';
 import { plateToPng, pngBlob } from '../plateExport.js';
+import { reloadCase } from '../state.svelte.js';
 import { isoOf } from './day.js';
 
 /** The same drawing is the same picture: a second press cites the one filed before. */
@@ -14,7 +15,7 @@ async function keyOf(text) {
 }
 
 /** File `page` (`wallPicture`) with the wall it was drawn from. Answers the note's `keep`. */
-export async function fileWall({ wall, page, signal, post = api.post, toPng = plateToPng }) {
+export async function fileWall({ wall, page, signal, post = api.post, toPng = plateToPng, reload = reloadCase }) {
   const { caseId, name, spec } = wall.state;
   const [day, view] = [isoOf(wall.day), spec.view];
   const png = pngBlob(await toPng(page.svg, { width: page.width, height: page.height }));
@@ -25,6 +26,8 @@ export async function fileWall({ wall, page, signal, post = api.post, toPng = pl
   form.append('frame', png, 'wall.png');
   for (const [field, value] of Object.entries({ filename: page.filename, day, view, key, reuse: 'true' })) form.append(field, value);
   const filed = await post(`/api/cases/${encodeURIComponent(caseId)}/walls/${encodeURIComponent(name)}/figure`, form, signal ? { signal } : undefined);
+  // the note finds the picture among the case's files, and this one is new
+  await reload();
   return { entity: { id: filed.entity }, label: page.title, fresh: !filed.reused, width: page.width, height: page.height };
 }
 
