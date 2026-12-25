@@ -178,7 +178,7 @@
 
     {#if plan}
       {#if pictures.length || coming.length || renamed.length}
-        <div class="come">
+        <div class="come" data-guide="join.said">
           {#each pictures as picture, k (k)}<img src={picture} alt="" />{/each}
           <div class="also">
             {#each coming as line (line)}<p>{line}</p>{/each}
@@ -193,14 +193,14 @@
       {/if}
 
       {#if choices.length && beside}
-        <div class="ask" class:one={choices.length === 1}>
+        <div class="ask" class:one={choices.length === 1} data-guide="join.question">
           {#each choices as choice (choice.id)}
             <JoinQuestion {choice} {who} {caseId} plan={plan.plan} answer={answers[choice.id] ?? ''} disabled={applying}
                           onanswer={(side) => answer(choice.id, side)} />
           {/each}
         </div>
       {:else if choices.length}
-        <div class="ask list">
+        <div class="ask list" data-guide="join.question">
           <nav aria-label="Every question">
             <ol>
               {#each choices as choice (choice.id)}
@@ -235,12 +235,12 @@
         <button class="btn btn-ghost" title="Answer the {left.length} left this way" onclick={() => all(side)}>{label}</button>
       {/each}
     {/if}
-    <button class="btn" title="Change nothing for now, and keep these answers" disabled={applying} onclick={later}>Later</button>
+    <button class="btn" title="Change nothing for now, and keep these answers" disabled={applying} data-guide="join.later" onclick={later}>Later</button>
     {#if trouble && !plan}
       <button class="btn btn-primary" title="Read both versions again" onclick={prepare}>Try again</button>
     {:else}
       <button class="btn btn-primary" title={left.length ? 'Answer every question first' : 'Bring both versions into this case'}
-              disabled={!plan || Boolean(left.length) || applying} aria-busy={applying} onclick={together}>
+              disabled={!plan || Boolean(left.length) || applying} aria-busy={applying} data-guide="join.go" onclick={together}>
         {applying ? 'Putting together' : 'Put together'}
       </button>
     {/if}
