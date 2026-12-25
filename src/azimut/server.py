@@ -507,7 +507,7 @@ def create_app() -> FastAPI:
         maplayers, media,
         notecharts, noteinfographics, notemaps, notes, notes_archive, osaimports, plates, postclips,
         proofimports, proofs, publishing,
-        proposals, satellite, saves, settings, sheetproofs, sheets, socialposts, templates, terrain,
+        proposals, satellite, saveplaces, saves, settings, sheetproofs, sheets, socialposts, templates, terrain,
     )
     from .api import osa as osa_api
     from .engine import sheets as sheet_engine
@@ -584,6 +584,7 @@ def create_app() -> FastAPI:
     app.include_router(settings.router)
     app.include_router(publishing.router)
     app.include_router(saves.case_router)
+    app.include_router(saveplaces.router)
     app.include_router(saves.router)
     app.include_router(ingest.router)
     app.include_router(events.router)

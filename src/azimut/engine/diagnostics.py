@@ -95,6 +95,8 @@ _CREDENTIAL_PARAM = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|key|secret|password|passwd)"
     r"=[^&\s\"'<>]+"
 )
+#: An email address. macOS names a drive's folder after its account, and a warning can name a file in it.
+_ADDRESS = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 # ---- the log tail -------------------------------------------------------------
@@ -203,6 +205,8 @@ def scrub(text: str) -> str:
       is useful. Twice over: the folders on disk are matched by name
       (:func:`_hide_case_folders`), and whatever that misses is caught by
       position.
+    - an address becomes ``<address>``: a drive's folder on this computer can be named
+      after the account it belongs to
     - a credential-shaped query parameter becomes ``<redacted>``
 
     None of this makes an arbitrary string safe to publish; it removes what this
@@ -247,6 +251,7 @@ def scrub(text: str) -> str:
             rf"\1\2{_CASE_PLACEHOLDER}",
             text,
         )
+    text = _ADDRESS.sub("<address>", text)
     return _CREDENTIAL_PARAM.sub(rf"\1={_REDACTED}", text)
 
 

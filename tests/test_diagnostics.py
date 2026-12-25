@@ -167,6 +167,12 @@ def test_scrub_keeps_a_very_short_machine_name(monkeypatch):
     assert diagnostics.scrub("a pc somewhere") == "a pc somewhere"
 
 
+def test_scrub_replaces_the_account_a_drives_folder_is_named_after():
+    scrubbed = diagnostics.scrub("cannot read /Volumes/GoogleDrive-analyst.one@desk.example.org/My Drive/a.azp")
+    assert "desk.example.org" not in scrubbed and "analyst.one" not in scrubbed
+    assert scrubbed.endswith("<address>/My Drive/a.azp")
+
+
 def test_scrub_survives_a_nameless_machine(monkeypatch):
     monkeypatch.setattr(
         diagnostics.socket, "gethostname", lambda: (_ for _ in ()).throw(OSError)

@@ -47,6 +47,7 @@ from ..engine import (
 )
 from .templates import MAX_PER_KIND as MAX_TEMPLATES_PER_KIND
 from ..engine.analysis_models import DetectPrefs, Model, Recipe, stored
+from ..engine.saves import places as saveplaces
 
 # A backup carries the signature logo as base64: 4 characters per 3 bytes, plus
 # slack for padding and any line breaks a hand-edited file picked up.
@@ -827,8 +828,9 @@ def export_settings() -> Response:
     machine), how much the 3D views draw (this machine's graphics card), the
     half-written Copernicus layer in the picker, the plugins and which of them are
     switched on (which code runs is this computer's own choice, and a plugin's
-    secrets stay in its own folder),
-    ``cookies.txt`` (a live login session), ``publishing.json`` (the WordPress
+    secrets stay in its own folder), where cases are saved (a folder of this computer),
+    ``saves.json`` (the keys of the cases saved from here: another computer opens them with
+    their password), ``cookies.txt`` (a live login session), ``publishing.json`` (the WordPress
     application password, the GitHub token and the Cloudflare API token: live
     credentials stay on the machine that made them, while the site's address, the
     username, the GitHub account, repository and branch, and the Cloudflare account
@@ -848,6 +850,9 @@ def export_settings() -> Response:
     portable_settings.pop("quality_3d", None)
     # Which plugins run is this computer's choice: a restored backup switches none on.
     portable_settings.pop("plugins_enabled", None)
+    # Where cases are saved is a folder of this computer, or a repository reached with a token that
+    # stays here. The name the saves are signed with and the reminder travel.
+    portable_settings.pop("saves_place", None)
     # A machine that never paired has no token to carry, and an empty one would
     # unpair the machine this backup is restored on.
     if not portable_settings.get("ingest_token"):
@@ -1038,6 +1043,9 @@ class ImportedSettings(BaseModel):
     reverse_prefill: bool = True
     support_heartbeat: bool = True
     scout_bubble: bool = True
+    # what saved cases are signed with, and the reminder; where they go stays on its computer
+    saves_name: str = Field(default="", max_length=200)
+    saves_remind: Literal[3, 7, 0] = 3
     signature_handle: str = Field(default=DEFAULT_SIGNATURE_HANDLE, max_length=64)
     report_name: str = Field(default="", max_length=REPORT_TEXT_MAX)
     report_role: str = Field(default="", max_length=REPORT_TEXT_MAX)
@@ -1073,6 +1081,11 @@ class ImportedSettings(BaseModel):
     # the WordPress site a note is sent to and its user; the password never travels
     wordpress_site: str = Field(default="", max_length=notes_wordpress.MAX_ADDRESS + 20)
     wordpress_user: str = Field(default="", max_length=notes_wordpress.MAX_USER + 20)
+
+    @field_validator("saves_name")
+    @classmethod
+    def readable_saves_name(cls, value: str) -> str:
+        return saveplaces.clean_name(value)
 
     @field_validator("wordpress_site")
     @classmethod

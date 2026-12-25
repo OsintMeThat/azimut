@@ -93,8 +93,12 @@ class Bring(BaseModel):
 
 
 @case_router.get("")
-def read_state(case_id: str, opened: bool = False) -> dict[str, Any]:
-    return status.state(get_case(case_id), opened=opened)
+def read_state(case_id: str, request: Request, opened: bool = False) -> dict[str, Any]:
+    said = status.state(get_case(case_id), opened=opened)
+    if said["place"] is not None and events.from_program(request.headers.keys()):
+        # a drive's folder can be named after the analyst's account
+        said["place"] = {"kind": said["place"]["kind"], "name": said["place"]["name"]}
+    return said
 
 
 @case_router.post("/look", dependencies=PRESS)

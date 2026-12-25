@@ -31,6 +31,8 @@ NOT_EXPORTED: dict[str, str] = {
     "sentinel_draft_layer": "a layer half-written in the picker, replaced by the next "
     "preview; the saved ones travel in sentinel_layers",
     "quality_3d": "how much the 3D views draw answers this computer's graphics card",
+    "saves_place": "where cases are saved is a folder of this computer, or a repository reached with a "
+    "token that stays here",
     "plugins_enabled": "which code runs is this computer's own choice, so a restored backup "
     "switches no plugin on",
 }
@@ -284,7 +286,8 @@ def test_export_leaves_the_login_session_behind(client):
 NOT_CARRIED_FILES: dict[str, str] = {
     "cookies.txt": "a live login session, which would expire in transit and trip device checks",
     "publishing.json": "live credentials stay on the machine that made them: the WordPress password and the "
-    "GitHub token, which write, and the Cloudflare API token, which reads",
+    "GitHub tokens, which write, and the Cloudflare API token, which reads",
+    "saves.json": "the keys of the cases saved from this computer: another one opens them with their password",
 }
 
 
@@ -302,6 +305,29 @@ def test_export_leaves_the_publishing_credentials_behind(client):
     blob = json.loads(raw)
     assert blob["settings"]["wordpress_site"] == "https://desk.example.org"
     assert blob["settings"]["wordpress_user"] == "desk"
+
+
+def test_the_name_on_saves_and_the_reminder_travel_and_where_cases_go_stays(client, tmp_path):
+    from azimut.engine.saves import keys
+
+    folder = tmp_path / "Azimut cases"
+    client.put("/api/saves/preferences", json={"me": "Kestrel", "remind": 7})
+    assert client.put("/api/saves/place", json={"kind": "folder", "path": str(folder)}).status_code == 200
+    keys.keep("a1" * 6, b"k" * 32)
+    assert keys.path().name in NOT_CARRIED_FILES
+    raw = client.get("/api/settings/export").text
+    blob = json.loads(raw)
+    assert "saves_place" not in blob["settings"] and "Azimut cases" not in raw
+    assert base64.b64encode(b"k" * 32).decode() not in raw
+
+    client.put("/api/saves/preferences", json={"me": "", "remind": 3})
+    client.post("/api/settings/import", json=blob)
+    said = client.get("/api/saves/places").json()
+    assert said["me"] == "Kestrel" and said["remind"] == 7 and said["chosen"]["path"] == str(folder)
+    # one written by hand
+    client.post("/api/settings/import", json={"settings": {"saves_name": " a\nb" + "c" * 100}})
+    assert client.get("/api/saves/places").json()["me"] == ("a b" + "c" * 100)[:60]
+    assert client.post("/api/settings/import", json={"settings": {"saves_remind": 5}}).status_code == 422
 
 
 def test_a_wordpress_address_settings_would_refuse_reads_as_none(client):
