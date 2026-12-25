@@ -22,8 +22,10 @@ describe('the menu of a new tie', () => {
 
   it('puts first the reading that typed words mean', () => {
     const { rows, own } = tieOffers({ from: RADKO, to: BRIGADE, text: 'works for' });
-    expect(rows[0]).toMatchObject({ type: 'member-of', direction: 'out' });
+    // and keeps them beside the case's own verb
+    expect(rows[0]).toMatchObject({ type: 'member-of', direction: 'out', words: 'is a member of', nature: 'works for', typed: 'works for' });
     expect(own).toBe(null);
+    expect(tieOffers({ from: RADKO, to: BRIGADE, text: 'member' }).rows[0]).toMatchObject({ type: 'member-of', nature: null });
   });
 
   it('keeps other words as they are', () => {

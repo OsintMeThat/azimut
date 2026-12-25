@@ -32,7 +32,8 @@ const said = (reading, from, to, ties) => ties.find((tie) => tie.type === readin
 
 /**
  * `{ rows, own }`: the readings to press, each with the tie that says it already as `held`, and
- * what the typed words mean when no row is them. `same` offers to make two cards of a type one.
+ * what the typed words mean when no row is them. The row they do mean comes first and keeps them
+ * as `typed`. `same` offers to make two cards of a type one.
  */
 export function tieOffers({ from, to, text = '', ties = [], loose = false, same = false }) {
   const typed = text.trim().toLowerCase();
@@ -42,9 +43,10 @@ export function tieOffers({ from, to, text = '', ties = [], loose = false, same 
   }
   const all = readings(from, to).map((reading) => ({ ...reading, held: said(reading, from, to, ties) ?? null }));
   const own = typed ? readWords(text, from, to) : null;
-  // "works for" is "is a member of": the row it means leads, whatever its words
-  const meant = own?.way ? all.find((row) => row.way === own.way)
-    : own?.type && !own.nature ? all.find((row) => row.type === own.type && row.direction === own.direction && !row.nature) : null;
+  // "works for" is "is a member of": the row it means leads, whatever its words, and keeps those typed
+  const at = !own?.meant ? -1 : all.findIndex((row) => (own.way ? row.way === own.way : row.type === own.type && row.direction === own.direction && !row.nature));
+  const meant = at < 0 ? null : { ...all[at], nature: own.nature, typed: own.way ? null : own.nature };
+  if (meant) all[at] = meant;
   const rows = all.filter((row) => row === meant || fits(row.words));
   if (meant) rows.sort((a, b) => Number(b === meant) - Number(a === meant));
   if (same) rows.push(...sameRows(from, to, all.some((row) => row.type === 'associated-with')).filter((row) => fits(row.words)));

@@ -30,7 +30,11 @@ describe('the words offered between two cards', () => {
       const { kind, type, direction, nature } = readWords(text, a, b);
       return [kind, type, direction, nature];
     };
-    expect(said('works at', ilse, archive)).toEqual(['case', 'member-of', 'out', null]);
+    // the case's verb, with the words it was typed in: they read true from the first card alone
+    expect(said('works at', ilse, archive)).toEqual(['case', 'member-of', 'out', 'works at']);
+    expect(said('Director of', ilse, archive)).toEqual(['case', 'leads', 'out', 'director of']);
+    expect(said('member of', ilse, archive)).toEqual(['case', 'member-of', 'out', null]);
+    expect(said('employs', archive, ilse)).toEqual(['case', 'member-of', 'in', null]);
     expect(said('Is a member of', ilse, archive)).toEqual(['case', 'member-of', 'out', null]);
     expect(said('married to', ilse, luc)).toEqual(['case', 'partner-of', 'out', 'married']);
     expect(said('is his son', luc, ilse)).toEqual(['case', 'parent-of', 'in', null]);

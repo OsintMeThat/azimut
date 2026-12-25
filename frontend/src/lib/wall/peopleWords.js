@@ -3,8 +3,9 @@
  *
  * The case's own vocabulary decides (`relations.svelte.js`): a person and a unit are offered
  * "is a member of" or "leads", never a verb's slug. Words of one's own are read for a verb the
- * case knows ("works for", "married to"); between two people or groups the rest is kept as the
- * tie's own words, and between anything else as a line of this wall alone.
+ * case knows and kept on it ("works for" is a member who works for it); between two people or
+ * groups the rest is kept as the tie's own words, and between anything else as a line of this
+ * wall alone.
  *
  * A place is asked which it is (`cardOffers.placeWays`): where somebody lives, where they work, or
  * where they were seen once, which holds on its day alone and so is never filed without one.
@@ -33,14 +34,14 @@ const SAID = [
   [/^acting (commander|head|director|chief|leader) of$/, 'leads', 'out', 'acting'],
   [/^(leads|commands|runs|heads|directs|chairs|commander of|head of|director of|chief of|in charge of|manages)$/, 'leads', 'out'],
   [/^(led|commanded|run|headed|directed) by$/, 'leads', 'in'],
-  [/^(member of|works (?:for|at|in)|serves (?:in|with|at)|belongs to|employed by|employee of|soldier (?:in|of)|staff of|in)$/, 'member-of', 'out'],
+  [/^(member of|(?:works|worked|working) (?:for|at|in)|(?:serves|served) (?:in|with|at|under)|belongs to|employed by|employee of|(?:soldier|officer|driver|accountant|agent|spokesman|spokeswoman) (?:in|of|for|at)|staff of|in)$/, 'member-of', 'out'],
   [/^(employs|has member|counts)$/, 'member-of', 'in'],
   [/^(part of|under|subordinate to|attached to|subsidiary of|branch of|belongs to)$/, 'part-of', 'out'],
   [/^(above|over|commands|parent of|contains)$/, 'part-of', 'in'],
   [/^(owns|owner of)$/, 'owns', 'out'],
   [/^(owned by|property of|belongs to|registered to)$/, 'owns', 'in'],
   [/^(uses|user of)$/, 'uses', 'out'],
-  [/^(drives|flies|carries|sails|rides|runs|rents|writes as|calls from)$/, 'uses', 'out', (words) => words],
+  [/^(drives|flies|carries|sails|rides|runs|rents|writes as|calls from)$/, 'uses', 'out'],
   [/^(used|driven|flown|run|carried) by$/, 'uses', 'in'],
   [/^(base of|home of)$/, 'based-at', 'in'],
   [/^(seen in|appears in|visible in|shown in|filmed in)$/, 'appears-in', 'out'],
@@ -51,6 +52,11 @@ const SAID = [
   [/^(shows|depicts)$/, 'depicts', 'out'],
   [/^(is a|kind of|type of|model)$/, 'instance-of', 'out'],
 ];
+
+/** The verbs that keep the words they were typed with, from the first card to the second. */
+const KEEPS = new Set(['member-of', 'leads', 'owns', 'uses']);
+/** Words that say no more than the verb itself. */
+const PLAIN = new Set(['in', 'member of', 'leads', 'owns', 'owner of', 'uses', 'user of', 'belongs to']);
 
 /** What people write of a place, and which of its ways they mean, likeliest first. */
 const SAID_OF_PLACES = [
@@ -94,7 +100,8 @@ export function readings(from, to) {
 
 /**
  * What typed words make of a tie: one of the case's verbs when they mean one, else the case's tie
- * with these words, else a line of this wall. `{ kind: 'case' | 'wall', type, direction, nature, words }`.
+ * with these words, else a line of this wall. `{ kind: 'case' | 'wall', type, direction, nature, words, meant }`,
+ * `meant` when the words are one of the case's verbs, whatever they say beside it.
  */
 export function readWords(text, from, to) {
   const words = String(text ?? '').trim().slice(0, 200);
@@ -102,17 +109,20 @@ export function readWords(text, from, to) {
   const said = clean(words);
   const open = from && to ? relationOptions(from, to, 'relation') : [];
   const exact = open.find((option) => option.type !== TIED && (clean(option.label) === said || clean(relationReading(option.type, option.direction)) === said));
-  if (exact) return { kind: 'case', type: exact.type, direction: exact.direction, nature: null, words };
+  if (exact) return { kind: 'case', type: exact.type, direction: exact.direction, nature: null, words, meant: true };
   const places = ofPlaces(from, to, open);
   for (const [form, ways] of places.length ? SAID_OF_PLACES : []) {
     if (!form.test(said)) continue;
     const place = ways.map((way) => places.find((one) => one.way === way)).find(Boolean);
-    if (place) return { ...place, kind: 'case', words };
+    if (place) return { ...place, kind: 'case', words, meant: true };
   }
   for (const [form, type, way, nature = null] of SAID) {
     if (!form.test(said)) continue;
     const option = open.find((one) => one.type === type && (way === 'both' || one.direction === way));
-    if (option) return { kind: 'case', type, direction: option.direction, nature: typeof nature === 'function' ? nature(said) : nature, words };
+    if (!option) continue;
+    // turned round, they would read from the wrong end
+    const kept = KEEPS.has(type) && option.direction === 'out' && !PLAIN.has(said) ? said : null;
+    return { kind: 'case', type, direction: option.direction, nature: nature ?? kept, words, meant: true };
   }
   if (open.some((option) => option.type === TIED)) return { kind: 'case', type: TIED, direction: 'out', nature: words, words };
   return { kind: 'wall', type: null, direction: 'out', nature: null, words };

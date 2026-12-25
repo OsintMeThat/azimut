@@ -28,6 +28,15 @@ describe('a statement of the wall as a sentence', () => {
     expect([said('brother of'), said('works with'), said('cousins'), said(null)]).toEqual(['Ilen Corin, brother of Oren Falk', 'Ilen Corin works with Oren Falk', 'Ilen Corin is tied to Oren Falk, cousins', 'Ilen Corin is tied to Oren Falk']);
   });
 
+  it('reads by the verb somebody typed, whichever tie of the case it was kept on', () => {
+    expect(sentence('associated-with', 'Ilona Marsh', 'Peter Vance', { value: 'knows' })).toBe('Ilona Marsh knows Peter Vance');
+    expect(sentence('member-of', 'Ilona Marsh', 'Quill Holdings', { value: 'works for' })).toBe('Ilona Marsh works for Quill Holdings');
+    expect(sentence('member-of', 'Ilona Marsh', 'Quill Holdings', { value: 'accountant' })).toBe('Ilona Marsh belongs to Quill Holdings, accountant');
+    // who leads comes first, though the case keeps it on what is led
+    expect(sentence('led-by', 'Quill Holdings', 'Peter Vance', { value: 'director of' })).toBe('Peter Vance, director of Quill Holdings');
+    expect(sentence('led-by', 'Quill Holdings', 'Peter Vance', { value: 'acting' })).toBe('Peter Vance leads Quill Holdings, acting');
+  });
+
   it('has words of its own for everything a statement may say', () => {
     for (const states of Object.keys(STATES)) {
       expect(sentence(states, 'One', 'Two'), states).not.toBe('One: Two');
@@ -42,8 +51,8 @@ describe('the words written on a line', () => {
   });
 
   it('are the analyst’s own once there are some', () => {
-    const said = [['associated-with', 'brother of'], ['partner-of', 'married'], ['member-of', 'accountant'], ['member-of', 'driver for'], ['leads', 'acting'], ['owns', '60 %'], ['uses', 'drives'], ['uses', 'on Sundays'],
+    const said = [['associated-with', 'brother of'], ['partner-of', 'married'], ['member-of', 'accountant'], ['member-of', 'driver for'], ['leads', 'acting'], ['leads', 'director of'], ['leads', 'runs'], ['member-of', 'works for'], ['owns', '60 %'], ['uses', 'drives'], ['uses', 'on Sundays'],
       ['based-at', 'home'], ['based-at', 'work'], ['based-at', 'site'], ['based-at', null]].map(([type, own]) => lineWords(type, own));
-    expect(said).toEqual(['brother of', 'married to', 'accountant at', 'driver for', 'leads, acting', 'owns 60 %', 'drives', 'uses, on Sundays', 'lives at', 'works at', 'has a site at', 'based at']);
+    expect(said).toEqual(['brother of', 'married to', 'accountant at', 'driver for', 'leads, acting', 'director of', 'runs', 'works for', 'owns 60 %', 'drives', 'uses, on Sundays', 'lives at', 'works at', 'has a site at', 'based at']);
   });
 });

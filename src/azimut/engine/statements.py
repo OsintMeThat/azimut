@@ -238,7 +238,28 @@ def stated_by(entity: Mapping[str, Any] | None) -> StatementType | None:
 
 #: Words of a tie that already lead to its other end, "brother of", and those that are a verb, "works with".
 _LEADING_ON = re.compile(r"\s(?:of|to|with|by|for|at|in|from|near)$", re.IGNORECASE)
-_A_VERB = re.compile(r"[^\W\d_]+(?<!s)s\s(?!of\b)", re.IGNORECASE)
+_A_VERB = re.compile(r"[^\W\d_]+(?<!s)s(?:$|\s(?!of\b))", re.IGNORECASE)
+#: Where one word alone is taken for a verb, "knows", and those of them that are not.
+_ONE_WORD = frozenset({link_engine.ASSOCIATED_WITH, "led-by", link_engine.USES})
+_PLURAL = re.compile(
+    r"(?:friends|cousins|colleagues|partners|associates|siblings|brothers|sisters|twins|neighbou?rs|rivals"
+    r"|lovers|relatives|allies|enemies|acquaintances|contacts|[^\W\d_]*mates|sweethearts|spouses|exes)$",
+    re.IGNORECASE,
+)
+
+
+def _own_reading(states: str, subject: str, other: str, value: str) -> str:
+    """A tie in the words somebody typed for it, or ``""`` when they do not lead to a name.
+
+    "Radko Vescar, brother of Oren Falk", "Ilen Corin knows Oren Falk". Who leads is named
+    before what is led. The front has the same in ``lib/wall/words.js`` (`ownReading`).
+    """
+    verb = bool(_A_VERB.match(value)) and not _PLURAL.match(value)
+    alone = verb and states in _ONE_WORD and " " not in value
+    if not (_LEADING_ON.search(value) or alone):
+        return ""
+    first, last = (other, subject) if states == "led-by" else (subject, other)
+    return f"{first}{'' if verb else ','} {value} {last}"
 
 
 #: What became of a model it was seen with, around how many.
@@ -262,9 +283,9 @@ def reading(
     form: StatementType | PlaceKind = entry.kind(value) or entry
     if not other:
         return f"{subject} {form.none or form.label}"
-    if entry.states == link_engine.ASSOCIATED_WITH and not ends and _LEADING_ON.search(value):
-        # said in its own words: "Radko Vescar, brother of Oren Falk"
-        return f"{subject}{'' if _A_VERB.match(value) else ','} {value} {other}"
+    own = _own_reading(entry.states, subject, other, value) if entry.words and not ends else ""
+    if own:
+        return own
     words = f", {value}" if entry.words and value else ""
     return f"{subject} {form.stopped if ends and form.stopped else form.label} {other}{words}"
 
